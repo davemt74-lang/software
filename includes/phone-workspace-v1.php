@@ -57,6 +57,8 @@ function vp3_phone_workspace_schema_ready_v1(PDO $pdo): bool
 }
 function vp3_phone_workspace_ensure_schema_v1(PDO $pdo): void
 {
+    require_once __DIR__.'/specialist-training-v1.php';
+    vp3_training_install_v1($pdo);
     if(vp3_phone_transaction_active_v1($pdo))throw new RuntimeException('Phone schema must initialize outside a transaction.');
     require_once __DIR__.'/phone-managed-callback-schema-v1.php';
     vp3_managed_callback_install_v1($pdo);
@@ -248,6 +250,7 @@ function vp3_phone_incoming_timelines_v1(PDO $pdo,array $scope,array $calls,arra
         if(in_array($phone['browser_route']??null,['another_call','no_registered_browser','different_agent','line_disabled','browser_unavailable'],true))$timelines[$id]['browser_route']=$phone['browser_route'];
         $signal=$phone['operator_signal']??[];
         if(($signal['version']??null)!==1||($signal['specialist']??null)!=='operator'||($signal['kind']??null)!=='incoming')continue;
+        if(is_bool($signal['voice_enabled_at_arrival']??null))$timelines[$id]['voice_enabled_at_arrival']=$signal['voice_enabled_at_arrival'];
         $epoch=(int)($signal['announced_epoch']??0);
         if($epoch>0){
             $timelines[$id]['voice']='spoken';$timelines[$id]['announced_at']=gmdate(DATE_ATOM,$epoch);
@@ -352,7 +355,7 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
             $trace[]=['call_id'=>$phone['call_id'],'message_id'=>(int)$delivery['chat_message_id'],'browser_route'=>$phone['browser_route']??''];
         }
     }
-    return $connection+['delivery_timelines'=>$timelines,'calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
+    return $connection+['training_private'=>vp3_phone_voicemail_owner_private_v1(),'delivery_timelines'=>$timelines,'calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
         'favorites'=>array_values(array_filter($contacts,static fn($c)=>$c['favorite'])),'calls'=>$calls,'voicemails'=>$voicemails,
         'companion_cards'=>vp3_phone_companion_cards_v1($pdo,$scope,$calls),'operator_trace'=>$trace,'operator_live'=>$liveCaption,'voicemail_settings'=>$selected>0?vp3_phone_voicemail_settings_v1($pdo,$scope,$selected):['available'=>false],
         'operator_admission_available'=>$scope['conversation_id']>0&&vp3_operator_admission_schema_ready_v1($pdo)&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),

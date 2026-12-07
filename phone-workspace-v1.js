@@ -485,6 +485,12 @@
       const target=new URL('phone-tracking.php',new URL(config.urlbase||'/',location.origin));
       if(target.origin===location.origin&&!target.username&&!target.password){target.searchParams.set('profile','managed');link.href=target.href;host.append(link);}
     }
+    if(state.training_private&&selectedNumber()){
+      const training=node('a','vp3-phone-report','Specialist Training');
+      const target=new URL('specialist-training.php',new URL(config.urlbase||'/',location.origin));
+      target.searchParams.set('number_id',selectedNumber().id);training.href=target.href;
+      training.target='_blank';training.rel='noopener';host.append(training);
+    }
     renderCurrentCall(host);renderPolicy(host);replacePhoneContent(sections.connections,...host.childNodes);
   }
   function renderConnectedDial(host,g){
