@@ -122,14 +122,18 @@ try{
   const [message]=messages();check(messages().length===1,'retried finish produces one private Chat message');
   const ownerPage=await browser.newPage({viewport:{width:390,height:844}});
   fs.writeFileSync(server.tmp+'/recap-review.html','<!doctype html><meta name="viewport" content="width=device-width"><article><div class="message-body"></div></article>');
-  await ownerPage.goto(server.base+'/recap-review.html');
-  await ownerPage.evaluate(()=>{window.VP3_ORB_CONFIG={csrf:'fixture',taskControlsEndpoint:'api/agent-task-controls-v1.php'};});
-  for(const script of ['task-workspace-v1.js','task-chat-actions-v1.js'])await ownerPage.addScriptTag({path:script});
-  await ownerPage.evaluate(m=>{
-    window.VP3TaskChatActionsV1.bind(document.querySelector('article'),JSON.parse(m.context_json),{
-      messageId:Number(m.id),scope:{owner:1,agent:7,cid:Number(m.conversation_id)},current:()=>true
-    });
-  },message);
+  async function mountRecap(recapMessage){
+    await ownerPage.goto(server.base+'/recap-review.html');
+    await ownerPage.evaluate(()=>{window.VP3_ORB_CONFIG={csrf:'fixture',taskControlsEndpoint:'api/agent-task-controls-v1.php'};});
+    for(const script of ['task-workspace-v1.js','task-chat-actions-v1.js'])await ownerPage.addScriptTag({path:script});
+    await ownerPage.evaluate(m=>{
+      window.VP3TaskChatActionsV1.bind(document.querySelector('article'),JSON.parse(m.context_json),{
+        messageId:Number(m.id),scope:{owner:1,agent:7,cid:Number(m.conversation_id)},current:()=>true
+      });
+    },recapMessage);
+    await ownerPage.addStyleTag({path:'task-workspace-v1.css'});
+  }
+  await mountRecap(message);
   await ownerPage.locator('summary').filter({hasText:'4 still needed'}).click();
   const recapRow=name=>ownerPage.locator('details p').filter({has:ownerPage.getByText(name,{exact:true})});
   await click(recapRow('3 eggs'),'Keep on list');await ownerPage.getByText(/Kept on list/).waitFor();
@@ -155,6 +159,52 @@ try{
   await share(list.id,false);await click(page,'Refresh and sync');
   await page.getByText('No shopping list is saved on this phone.').waitFor();
   check((await post(body)).status()!==200,'revoked grant erases offline copy and rejects old imports');
+  const weekly=await save('list','Weekly groceries');
+  const dairy=await save('task','Milk',weekly.id);
+  for(const title of ['Apples','Bread','Tea'])await save('task',title,weekly.id);
+  await share(weekly.id,true);
+  async function shopping(action,fields={}){
+    const response=await post({action,device_id:body.device_id,generation:body.generation,...fields});
+    const result=await response.json();assert.equal(response.status(),200,JSON.stringify(result));return result;
+  }
+  const share_ref=(await shopping('task_lists')).lists.find(l=>l.ref!==body.share_ref).ref;
+  const weeklyView=async()=>(await shopping('task_list_read',{share_ref,view:'checkout'})).list;
+  async function dairyReply(choice,extra={}){
+    const v=await weeklyView(),i=v.items.find(row=>row.id===dairy.id);
+    await shopping('task_list_reply',{share_ref,share_revision:v.share_revision,task_id:i.id,task_revision:i.revision,
+      assignment_revision:i.followthrough.assignment_revision,request_id:crypto.randomUUID(),choice,...extra});
+  }
+  await dairyReply('claim');await dairyReply('replacement',{text:'Oat milk'});
+  const proposal=(await owner({action:'replacement_pending'})).first.message_id;
+  await owner({action:'replacement_decide',message_id:proposal,choice:'use'});await dairyReply('pickup_decision',{decision_message:proposal});
+  const weeklyStop=await weeklyView();
+  await shopping('task_list_finish',{share_ref,share_revision:weeklyStop.share_revision,after_stop:weeklyStop.after_stop});
+  const weeklyMessage=messages().find(m=>m.id!==message.id);
+  const history=await owner({action:'shopping_recap_read',message_id:weeklyMessage.id});
+  for(const [width,choice] of [[390,'substitute'],[1280,'original']]){
+    await ownerPage.setViewportSize({width,height:844});await mountRecap(weeklyMessage);
+    await ownerPage.locator('summary').filter({hasText:'1 substitution'}).click();
+    await click(ownerPage,'Shop again');
+    const form=ownerPage.locator('.vp3-shop-again');
+    await form.getByRole('checkbox',{name:'Milk',exact:true}).check();
+    check(await form.getByRole('button',{name:'Create list'}).isDisabled(),'a previous substitute needs an explicit choice at '+width+'px');
+    await form.getByLabel('Use for Milk').selectOption(choice);
+    check(await ownerPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'the item review fits '+width+'px');
+    for(const title of ['Apples','Bread'])await form.getByRole('checkbox',{name:title,exact:true}).check();
+    await ownerPage.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    const newName='Trip '+width;
+    await form.getByLabel('New list name').fill(newName);
+    const createResponse=ownerPage.waitForResponse(r=>r.request().postData()?.includes('"action":"shopping_again_create"'));
+    await form.getByRole('button',{name:'Create list'}).dblclick();
+    const savedResponse=await createResponse,created=await savedResponse.json();
+    await ownerPage.getByText('Created '+newName+' with 3 items.').waitFor();
+    const repeated=await owner(savedResponse.request().postDataJSON());
+    const newItems=(await owner({action:'list_followthrough_read',id:created.list_id})).items.map(row=>row.record);
+    assert.deepEqual(newItems.map(r=>r.title).sort(),['Apples','Bread',choice==='original'?'Milk':'Oat milk'].sort());
+    check(created.list_id===repeated.list_id&&newItems.every(r=>r.status==='open')&&await ownerPage.getByRole('button',{name:'Open list'}).isVisible(),'double tap and replay produce one list with the three chosen open tasks at '+width+'px');
+    assert.deepEqual(await owner({action:'shopping_recap_read',message_id:weeklyMessage.id}),history);
+  }
+  check(true,'reopening the source recap preserves the original pickup and substitution');
   check(!errors.length,'mobile flow has no uncaught errors: '+errors.join(', '));
 }finally{await browser.close();await server.stop();}
 console.log(checks+' shopping and share checks passed.');

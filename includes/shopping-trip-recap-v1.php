@@ -102,6 +102,57 @@ function vp3_shopping_late_pickup_v1(PDO $pdo,array $g,array $task,array $input,
     }
 }
 
+/** Reuse the saved recap titles, including historical substitutions, under the owner's existing lock. */
+function vp3_shopping_again_v1(PDO $pdo,array $u,array $p,int $cid,array $recap,array $input,DateTimeImmutable $now):array
+{
+    $snapshot=json_decode($recap['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
+    $options=[];
+    foreach($snapshot['rows'] as $row){
+        $options[$row['id']]=['id'=>$row['id'],'original'=>$row['title'],'substitute'=>$row['picked']];
+    }
+    $revision=hash('sha256',json_encode($options,JSON_THROW_ON_ERROR));
+    if($input['action']==='shopping_again_preview'){
+        $base=mb_substr($recap['list_name'],0,92).' – next trip';
+        $name=$base;
+        for($n=2;vp3_task_list_find_v1($pdo,$u,$p,$name);$n++)$name=$base.' '.$n;
+        return ['ok'=>true,'name'=>$name,'revision'=>$revision,'items'=>array_values($options)];
+    }
+    $name=vp3_task_list_text_v1($input['name']??'',120);
+    $items=$input['items']??null;
+    if($name===''||!is_array($items)||!array_is_list($items)||!$items)throw new InvalidArgumentException('Name the list and select at least one item.');
+    $request='shop-again:'.hash('sha256',vp3_task_ft_request_key_v4($input['request_id']??null));
+    $owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);
+    $fingerprint=hash('sha256',json_encode([$cid,(int)$recap['message_id'],$name,$input['revision']??null,$items],JSON_THROW_ON_ERROR));
+    $prior=vp3_task_row_v3($pdo,'SELECT payload_hash,result_json FROM agent_task_control_requests_v1 WHERE owner_user_id=? AND agent_scope_id=? AND request_key=?',[$owner,$agent,$request]);
+    if($prior){
+        if(!hash_equals($prior['payload_hash'],$fingerprint))throw new RuntimeException('This request has already created a different list.',409);
+        $saved=json_decode($prior['result_json'],true,512,JSON_THROW_ON_ERROR);
+        vp3_task_controls_record_v1($pdo,$u,$p,'list',$saved['list_id']);
+        return $saved;
+    }
+    if(($input['revision']??null)!==$revision)throw new RuntimeException('The recap changed. Reopen Shop again to review the updated items.',409);
+    if(vp3_task_list_find_v1($pdo,$u,$p,$name))throw new RuntimeException('A list with that name already exists. Choose a new name.',409);
+    $titles=[];$keys=[];
+    foreach($items as $item){
+        if(!is_array($item)||!array_is_list($item)||count($item)!==2)throw new InvalidArgumentException('Invalid item selection.');
+        [$id,$choice]=$item;
+        if(!is_int($id)||!isset($options[$id])||isset($titles[$id])||!in_array($choice,['original','substitute'],true))throw new InvalidArgumentException('Choose an item and a title from this recap.');
+        $title=$options[$id][$choice];
+        if($title==='')throw new InvalidArgumentException('This item has no recorded substitute.');
+        $key=vp3_task_list_key_v1($title);
+        if(isset($keys[$key]))throw new InvalidArgumentException('Two selected items have the same title. Select one or choose its other title.');
+        $titles[$id]=$title;$keys[$key]=true;
+    }
+    $list=vp3_task_list_create_v1($pdo,$u,$p,$name);
+    foreach($titles as $id=>$title){
+        vp3_task_list_save_task_v1($pdo,$u,$p,$title,$list,$request.':'.$id,$cid);
+    }
+    $result=['ok'=>true,'list_id'=>(int)$list['id'],'name'=>$list['name'],'count'=>count($titles)];
+    $pdo->prepare('INSERT INTO agent_task_control_requests_v1(owner_user_id,agent_scope_id,request_key,payload_hash,result_json,created_at) VALUES(?,?,?,?,?,?)')
+        ->execute([$owner,$agent,$request,$fingerprint,json_encode($result,JSON_THROW_ON_ERROR),reminder_utc_v1($now)]);
+    return $result;
+}
+
 function vp3_shopping_recap_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $input,DateTimeImmutable $now):array
 {
     require_once __DIR__.'/private-owner-chat-v1.php';
@@ -114,9 +165,10 @@ function vp3_shopping_recap_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $
         $r=vp3_task_row_v3($pdo,"SELECT r.* FROM agent_shopping_recaps_v1 r JOIN chat_messages m ON m.id=r.message_id AND m.conversation_id=r.conversation_id AND m.role='assistant' WHERE r.message_id=? AND r.conversation_id=? AND r.owner_user_id=? AND r.agent_scope_id=?",[$mid,$cid,$u['id'],$agent]);
         if(!$r)throw new RuntimeException('Recap unavailable.',404);
         $list=vp3_task_controls_record_v1($pdo,$u,$p,'list',(int)$r['list_id']);
-        if($list['archived_at']!==null)throw new RuntimeException('The list has been archived.',409);
+        if(in_array($input['action'],['shopping_again_create','shopping_again_preview'],true))return vp3_shopping_again_v1($pdo,$u,$p,$cid,$r,$input,$now);
+        if($list['archived_at']!==null&&$input['action']==='shopping_recap_decide')throw new RuntimeException('The list has been archived.',409);
         $s=json_decode($r['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
-        $latest=vp3_shopping_last_stop_v1($pdo,$r['share_ref'])['stop_ref']===$r['stop_ref'];
+        $latest=$list['archived_at']===null&&vp3_shopping_last_stop_v1($pdo,$r['share_ref'])['stop_ref']===$r['stop_ref'];
         $write=$input['action']==='shopping_recap_decide';$target=$write?vp3_task_controls_id_v1($input['task_id']??0):0;
         $choice=$input['choice']??'';
         if($write&&(!isset($s['rows'][$target])||!in_array($choice,['keep','skip'],true)))throw new InvalidArgumentException('Choose a recap item and action.');
