@@ -3,11 +3,12 @@ declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/agent-try-on-v1.php';
 require_once __DIR__.'/includes/agent-specialist-runtime-v1.php';
+require_once __DIR__.'/includes/ad-topups.php';
 require_permission('chat.access');
 $db=db();$user=current_user();$owner=(int)$user['id'];
 header('Cache-Control: private, no-store');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
-if(!table_exists('vp3_aff_stores')||!table_exists('vp3_ad_published_revisions')||!table_exists('vp3_ad_budgets'))redirect(url('/upgrade.php'));
+if(!table_exists('vp3_aff_stores')||!table_exists('vp3_ad_published_revisions')||!table_exists('vp3_ad_wallet_entries'))redirect(url('/upgrade.php'));
 $access=vp3_specialist_runtime_access_v1($db,$user,'advertising');
 if(!$access['allowed']){
     if($access['reason']!=='user_disabled'){
@@ -46,7 +47,9 @@ function vp3_ad_upload(string $key): ?string
 if($_SERVER['REQUEST_METHOD']==='POST'){
     try{
         if(!verify_csrf())throw new DomainException('Refresh the page and try again.',403);
-        if(($_POST['action']??'')==='test'&&$row){
+        if(($_POST['action']??'')==='funds'){
+            redirect(ad_topup_checkout($db,$owner,(string)($_POST['request']??''),vp3_ad_cents((string)($_POST['amount']??'')),'billing_stripe_request'));
+        }elseif(($_POST['action']??'')==='test'&&$row){
             $guard=static function()use($db,$user):bool{
                 vp3_specialist_runtime_assert_v1($db,$user,'advertising');
                 vp3_image_reference_cloud_v1($db,$user,0);
@@ -78,6 +81,9 @@ $form=['id'=>$row['id']??bin2hex(random_bytes(16)),'revision'=>$row['revision']?
 if($error!==''&&($_POST['action']??'')==='save')foreach($form+array_fill_keys(['brand','product','description','product_url','affiliate_url','affiliate_subid','attachment_key','offer_cost'],'') as $k=>$_)
     if(isset($_POST[$k])&&is_string($_POST[$k]))$form[$k]=$_POST[$k];
 $budget=$row?ad_budget_read($db,$id):[];
+$retryFunding=($_POST['action']??'')==='funds'&&preg_match('/^[a-f0-9]{32}$/D',(string)($_POST['request']??''));
+$fundingRequest=$retryFunding?(string)$_POST['request']:ad_id();
+$fundingAmount=$retryFunding?(string)($_POST['amount']??''):'';
 $budgetForm=$row?'budget-settings':'campaign';
 $budgetValues=$error!==''&&isset($_POST['budget_version'])?$_POST:[];
 $money=static fn(int $cents):string=>'$'.number_format($cents/100,2);
@@ -91,6 +97,22 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
 <?php if($row):?><p><a href="<?=e(url('/ad-performance.php?id='.$row['id']))?>">Compare campaign performance</a></p><?php endif;?>
 <?php if($row && $row['status']==='active' && ($brief['affiliate_mode']??'')==='vp3'):?><label>Shareable VP3 affiliate link<input readonly onclick="this.select()" value="<?=e(agent_commerce_absolute_url_v800('/affiliate.php?c='.$row['id']))?>"></label><?php endif;?>
+<section id="funds"><h3>Advertising balance</h3>
+<?php $wallet=ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=?',[$owner]); ?>
+<p><strong><?=e($money((int)($wallet['balance']??0)))?></strong> available across your campaigns.</p>
+<?php if(($_GET['funding']??'')==='returned'):?><p role="status">Checkout returned. Refresh to see confirmed funds.</p><?php elseif(($_GET['funding']??'')==='canceled'):?><p role="status">Checkout canceled.</p><?php endif;?>
+<form method="post"><?=csrf_field()?><input type="hidden" name="action" value="funds"><input type="hidden" name="request" value="<?=e($fundingRequest)?>">
+<label>Top-up amount (USD)<input name="amount" type="number" min=".50" max="999999.99" step=".01" value="<?=e($fundingAmount)?>" required></label><button>Add funds</button></form>
+<?php if(preg_match('/^(sk|rk)_test_/',billing_stripe_secret_key())):?><p>Stripe test mode. Test payments appear in payment history and cannot fund live ads.</p><?php endif;?>
+<details><summary>Payment history</summary>
+<?php $deposits=ad_query($db,'SELECT * FROM vp3_ad_deposits WHERE brand=? ORDER BY created_at DESC,id LIMIT 30',[$owner])->fetchAll();
+if(!$deposits):?><p>No top-ups yet.</p><?php endif; foreach($deposits as $d):?>
+<p><?=e(gmdate('Y-m-d H:i',(int)$d['created_at']).' UTC · '.($d['live']?'':'Test · ').$money((int)$d['amount']).' · '.($d['paid']?'Paid':'Unconfirmed').($d['refunded']?' · Refunded '.$money((int)$d['refunded']):''))?></p><?php endforeach;?></details>
+<details><summary>Balance activity</summary>
+<?php $entries=ad_funds_history($db,$owner);if(!$entries):?><p>No balance activity yet.</p><?php endif; foreach($entries as $entry):?>
+<p><?=e(gmdate('Y-m-d H:i',(int)$entry['created_at']).' UTC · '.ucfirst($entry['kind']).' '.$money((int)$entry['delta']).' · Balance '.$money((int)$entry['balance_after']))?>
+<?php if($entry['campaign']):?><a href="<?=e(url('/ad-performance.php?id='.$entry['campaign']))?>">Campaign revision <?=(int)$entry['revision']?></a><?php endif;?></p>
+<?php endforeach;?></details></section>
 <section id="budget"><h3>Campaign budget</h3>
 <?php if(isset($_GET['budget_saved'])):?><p role="status">Budget settings saved.</p><?php endif;?>
 <?php if($row):?><form id="budget-settings" method="post"><?=csrf_field()?><input type="hidden" name="action" value="budget"><input type="hidden" name="id" value="<?=e($id)?>"></form><?php endif;?>

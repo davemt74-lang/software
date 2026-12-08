@@ -49,6 +49,7 @@ $db->exec('CREATE TABLE agent_commerce_products_v800(id BIGINT PRIMARY KEY,owner
 $db->exec('INSERT INTO users VALUES(17,1)');
 vp3_ad_install($db);
 vp3_ad_install($db);
+$db->exec('INSERT INTO vp3_ad_wallets(brand,balance) VALUES(17,10000)');
 $photo = file_get_contents(__DIR__.'/fixtures/advertising-espresso.jpg');
 $campaign = [
     'id'=>bin2hex(random_bytes(16)), 'revision'=>0, 'source'=>'external', 'brand'=>'Coffee Studio',
@@ -118,7 +119,7 @@ foreach($workers as [$proc,$pipes]){fwrite($pipes[0],"go\n");fclose($pipes[0]);}
 $out=[];
 foreach($workers as [$proc,$pipes]){
     $out[]=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
-    if(proc_close($proc)!==0)throw new RuntimeException($err);
+    if(proc_close($proc)!==0)throw new RuntimeException($out." ".$err);
 }
 sort($out);
 verify($out===['insufficient','paid']&&ad_balance($db,19)===0,'independent MySQL administrators cannot pay the same artist balance twice');
@@ -184,3 +185,53 @@ ad_budget_install($db);
 verify((int)ad_budget_read($db,$id)['spent']===50,'repeat upgrade preserves the budget');
 ad_query($db,'DELETE FROM vp3_ad_budgets WHERE campaign=?',[$id]);ad_budget_install($db);
 verify((int)ad_budget_read($db,$id)['spent']===50,'upgrading an older campaign imports its full posted spend');
+
+
+$brand=27;
+$db->exec("INSERT INTO users VALUES(27,1)");
+$one=array_replace($limited,['id'=>ad_id(),'daily_cap'=>'','lifetime_cap'=>'']);
+$two=array_replace($one,['id'=>ad_id()]);
+foreach([$one,$two] as $creative)vp3_ad_save($db,$brand,$creative,$photo);
+ad_query($db,'UPDATE vp3_ad_wallets SET balance=30,after_deposit=30 WHERE brand=?',[$brand]);
+$workers=[];
+foreach([$one,$two] as $creative){
+    $proc=proc_open([PHP_BINARY,__FILE__,'--budget-render',$creative['id']],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if(!is_resource($proc)||trim(fgets($pipes[1]))!=='ready')throw new RuntimeException('Shared-funds worker did not start');
+    $workers[]=[$proc,$pipes];
+}
+foreach($workers as [$proc,$pipes]){fwrite($pipes[0],"go\n");fclose($pipes[0]);}
+$tokens=[];
+foreach($workers as [$proc,$pipes]){
+    $out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+    if(proc_close($proc)!==0)throw new RuntimeException($out." ".$err);
+    if($out!=='capped')$tokens[]=$out;
+}
+verify(count($tokens)===1 && (int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=?',[$brand])['balance']===5
+    && count(ad_funds_history($db,$brand))===1,'Two campaigns compete for $0.30 and only one $0.25 render debits the shared brand balance');
+verify(ad_visit($db,18,$tokens[0],true)===$one['affiliate_url'] && count(ad_funds_history($db,$brand))===1,
+    'Existing affiliate link works when PPC exceeds available funds');
+
+require __DIR__.'/ad-prepaid.php';
+$recovery=ad_id();ad_query($db,'INSERT INTO vp3_ad_deposits(id,brand,amount,live,created_at) VALUES(?,27,100,1,?)',[$recovery,time()]);
+$paid=array_replace($object,['amount_total'=>100,'id'=>'cs_recovery','payment_intent'=>'pi_recovery','client_reference_id'=>$recovery,
+    'metadata'=>['vp3_kind'=>'advertising_funds','vp3_deposit'=>$recovery,'vp3_brand'=>'27']]);
+$send('checkout.session.completed',$paid);$send('checkout.session.completed',$paid);
+$live=vp3_ad_live($db,'ad-'.$two['id'].'-1');
+ad_placement_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
+verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===80,
+    'A replayed $1 confirmation restores both campaigns and the next $0.25 render leaves $0.80');
+
+$ppcOnly=array_replace($one,['id'=>ad_id(),'ppr'=>'0.00','ppc'=>'0.90','category'=>'jacket','keywords'=>'jacket']);
+vp3_ad_save($db,27,$ppcOnly,$photo);
+$live=vp3_ad_live($db,'ad-'.$ppcOnly['id'].'-1');
+$observation=['analysis'=>'complete','advertising_keywords'=>['jacket'],'winner'=>null,'eligible'=>[]];
+verify(vp3_ad_rank($db,$observation)['winner']===null,'an unfunded PPC-only campaign cannot publish free ad inventory');
+try{
+    ad_placement_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
+    throw new RuntimeException('Unaffordable PPC-only placement accepted');
+}catch(AdRenderBudgetUnavailable){}
+ad_query($db,'UPDATE vp3_ad_wallets SET balance=100 WHERE brand=27');
+$placement=ad_placement_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
+verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===100,'eligible PPC-only render is free');
+ad_visit($db,18,$placement['id'],true);
+verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===10,'PPC-only campaign debits once on the actual click');

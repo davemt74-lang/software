@@ -330,7 +330,11 @@ function billing_process_stripe_event(array $event,string $payload,?PDO $pdo=nul
     try{
         $type=(string)$event['type'];$object=$event['data']['object']??null;if(!is_array($object))throw new RuntimeException('Stripe webhook object is missing.');
         $result=['ignored'=>true,'type'=>$type];
-        if($type==='checkout.session.completed')$result=billing_process_checkout_session($object,$pdo)??$result;
+        if(($object['metadata']['vp3_kind']??'')==='advertising_funds'){
+            require_once __DIR__.'/ad-topups.php';
+            ad_topup_event($pdo,$event);
+            $result=['state'=>'advertising_funds_processed'];
+        }elseif($type==='checkout.session.completed')$result=billing_process_checkout_session($object,$pdo)??$result;
         elseif($type==='checkout.session.expired'){
             $sid=(string)($object['id']??'');$pdo->prepare("UPDATE billing_checkout_sessions SET status='expired',updated_at=NOW() WHERE provider='stripe' AND provider_session_id=?")->execute([$sid]);$result=['state'=>'expired'];
         }elseif(in_array($type,['customer.subscription.created','customer.subscription.updated','customer.subscription.deleted'],true))$result=billing_reconcile_stripe_subscription($object,$pdo);

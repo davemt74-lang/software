@@ -246,7 +246,11 @@ try{
     const id='a'.repeat(32);
     budgets.addMessage(42,{id:21,role:'assistant',message:'Campaign budget alert',created_at:'2026-10-30 14:00:50',
       context_json:JSON.stringify({source:'advertising_budget_notice',ad_budget_card:{campaign:id,product:'Navy shirt',summary:'Lifetime budget: $0.05 of $0.30 remaining'}})});
+    budgets.addMessage(42,{id:22,role:'assistant',message:'Low advertising funds',created_at:'2026-10-30 14:00:51',
+      context_json:JSON.stringify({source:'advertising_budget_notice',ad_budget_card:{campaign:'funds-1',summary:'Shared advertising balance: $0.05.'}})});
     const page=await budgets.open();
+    const funds=page.locator('.vp3-chat-app-result-card').filter({hasText:'Low advertising funds'});
+    assert.equal(new URL(await funds.getByRole('link',{name:'Add funds'}).getAttribute('href')).hash,'#funds');
     const card=page.locator('.vp3-chat-app-result-card').filter({hasText:'Navy shirt'});
     await card.getByText('Lifetime budget: $0.05 of $0.30 remaining').waitFor();
     assert.equal(new URL(await card.getByRole('link',{name:'Review campaign budget'}).getAttribute('href')).searchParams.get('id'),id);

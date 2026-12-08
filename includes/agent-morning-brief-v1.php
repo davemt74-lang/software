@@ -334,7 +334,7 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
             $assessment['message'].="\n\nAdvertising budgets";
             foreach(array_slice($budgets,0,3,true) as $alert){
                 $assessment['message'].="\n• ".vp3_top_of_mind_text_v1($alert['product'],100).' — '.$alert['summary'];
-                if(count($assessment['links'])<12)$assessment['links'][]=['source'=>'ad-budget:'.$alert['campaign'],'title'=>'Review campaign budget','url'=>$alert['url']];
+                if(count($assessment['links'])<12)$assessment['links'][]=['source'=>'ad-budget:'.$alert['campaign'],'title'=>$alert['action']??'Review campaign budget','url'=>$alert['url']];
             }
             if(count($budgets)>3)$assessment['message'].="\n".(count($budgets)-3).' more campaigns have low budgets.';
         }

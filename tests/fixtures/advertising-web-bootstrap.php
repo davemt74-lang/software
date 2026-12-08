@@ -26,6 +26,7 @@ function db(): PDO{
             CREATE TABLE IF NOT EXISTS chat_messages(id INTEGER PRIMARY KEY,conversation_id INT,user_id INT,role TEXT,message TEXT,context_json TEXT,created_at TEXT);
             CREATE TABLE IF NOT EXISTS user_media_assets(id INTEGER PRIMARY KEY,user_id INT,media_type TEXT,title TEXT,mime_type TEXT,file_path TEXT,file_size INT,duration_seconds INT,source TEXT,metadata_json TEXT,created_at TEXT,updated_at TEXT);");
         vp3_ad_install($db);
+        $db->exec('INSERT OR IGNORE INTO vp3_ad_wallets(brand,balance) VALUES(1,10000)');
     }
     return $db;
 }

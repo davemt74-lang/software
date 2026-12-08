@@ -8,9 +8,9 @@ require_login();require_permission('users.manage');
 $user=current_user();$db=db();
 if(!subscription_is_internal_admin($user)||vp3_participant_scope_v1()!==null){http_response_code(403);exit('Platform administrator required.');}
 header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
-if(!table_exists('vp3_aff_orders')){http_response_code(503);exit('Run Database Upgrade to install Advertising oversight.');}
+if(!table_exists('vp3_ad_wallet_entries')){http_response_code(503);exit('Run Database Upgrade to install Advertising oversight.');}
 $actor=(int)$user['id'];$error='';
-$tabs=['campaigns'=>'Campaigns','events'=>'Activity','affiliate'=>'Affiliate orders','deals'=>'Music partnerships','payouts'=>'Payouts'];
+$tabs=['campaigns'=>'Campaigns','events'=>'Activity','funds'=>'Brand balances','affiliate'=>'Affiliate orders','deals'=>'Music partnerships','payouts'=>'Payouts'];
 $tab=(string)($_GET['tab']??'campaigns');if(!isset($tabs[$tab]))$tab='campaigns';
 $campaign=(string)($_GET['campaign']??'');$search=trim((string)($_GET['q']??''));$page=max(1,min(100000,(int)($_GET['page']??1)));$offset=($page-1)*40;
 function ad_admin_url(array $params): string {return url('/admin/advertising.php?'.http_build_query($params));}
@@ -64,6 +64,15 @@ $items=ad_query($db,"SELECT c.id,c.owner_user_id,c.status,c.revision,c.category,
 <a href="<?=e(ad_admin_url(['tab'=>'events','campaign'=>$c['id']]))?>">View renders, saves, clicks and conversions</a>
 <form method="post"><?=csrf_field()?><input type="hidden" name="campaign" value="<?=e($c['id'])?>"><input type="hidden" name="revision" value="<?=(int)$c['revision']?>"><label>Moderation reason <input name="reason" required maxlength="250"></label> <button class="button" name="action" value="<?=$c['reason']?'reinstate':'suspend'?>"><?=$c['reason']?'Reinstate campaign':'Suspend campaign'?></button></form>
 <?php foreach(ad_query($db,'SELECT action,note,created_at,actor FROM vp3_ad_audit WHERE campaign=? ORDER BY created_at DESC LIMIT 5',[$c['id']]) as $a):?><small><?=e(gmdate('Y-m-d H:i',$a['created_at']).' UTC · Admin #'.$a['actor'].' · '.$a['action'].' · '.$a['note'])?></small><br><?php endforeach;?></article><?php endforeach;?>
+<?php elseif($tab==='funds'):
+$items=ad_query($db,"SELECT w.brand,w.balance,u.display_name FROM vp3_ad_wallets w JOIN users u ON u.id=w.brand
+    WHERE (?='' OR w.brand=? OR u.display_name LIKE ?) ORDER BY w.brand LIMIT 41 OFFSET $offset",[$search,(int)$search,'%'.$search.'%'])->fetchAll();
+?><form method="get"><input type="hidden" name="tab" value="funds"><label>Brand name or account ID <input name="q" value="<?=e($search)?>"></label><button>Find balance</button></form>
+<?php foreach(array_slice($items,0,40) as $wallet): $brand=(int)$wallet['brand'];?><article class="admin-card"><h3><?=e($wallet['display_name'])?> · <?=ad_money((int)$wallet['balance'])?></h3>
+<?php foreach(ad_funds_history($db,$brand) as $entry):?><p><?=e(gmdate('Y-m-d H:i',(int)$entry['created_at']).' UTC · '.ucfirst($entry['kind']).' '.ad_money((int)$entry['delta']).' · Balance '.ad_money((int)$entry['balance_after']))?>
+<?php if($entry['placement']):?><a href="<?=e(ad_admin_url(['tab'=>'events','campaign'=>$entry['campaign'],'q'=>$entry['placement']]))?>">Revision <?=(int)$entry['revision']?> · Artist share <?=ad_money((int)$entry['share'])?></a><?php else:?> · Deposit <?=e($entry['deposit'])?><?php endif;?></p><?php endforeach;?>
+<?php foreach(ad_query($db,'SELECT id,session_id,amount,live,paid,refunded FROM vp3_ad_deposits WHERE brand=? ORDER BY created_at DESC,id LIMIT 30',[$brand]) as $deposit):?>
+<p><?=e(($deposit['live']?'Live':'Test').' · '.($deposit['paid']?'Paid':'Unconfirmed').' '.ad_money((int)$deposit['amount']).' · Refunded '.ad_money((int)$deposit['refunded']).' · '.$deposit['id'].' · '.$deposit['session_id'])?></p><?php endforeach;?></article><?php endforeach;?>
 <?php elseif($tab==='events'):
 $args=[$campaign,$campaign,$search,$search,$search];$where=" WHERE (?='' OR e.campaign=?) AND (?='' OR e.placement=? OR e.reference=?)";
 $items=ad_query($db,"SELECT e.*,p.matched,p.decision,p.ppr,p.ppc,p.shopper,p.brand,p.product,p.personalized,c.brief,ac.placement network_click FROM vp3_ad_events e JOIN vp3_ad_placements p ON p.id=e.placement JOIN vp3_ad_campaigns_v1 c ON c.id=e.campaign LEFT JOIN vp3_aff_clicks ac ON ac.placement=p.id $where ORDER BY e.created_at DESC,e.id LIMIT 41 OFFSET $offset",$args)->fetchAll();

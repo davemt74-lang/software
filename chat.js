@@ -2142,13 +2142,14 @@
 
   function bindAdBudgetCard(element, card) {
     const body=element?.querySelector('.message-body');
-    if(!body||!card||!/^[a-f0-9]{32}$/.test(card.campaign)||typeof card.summary!=='string')return;
+    const funds=/^funds-[1-9][0-9]*$/.test(card?.campaign);
+    if(!body||!card||(!funds&&!/^[a-f0-9]{32}$/.test(card.campaign))||typeof card.summary!=='string')return;
     const panel=document.createElement('section');
     panel.className='vp3-chat-app-result-card';
     const title=document.createElement('strong'),summary=document.createElement('p'),action=document.createElement('a');
-    title.textContent='Campaign budget alert · '+card.product;
-    summary.textContent=card.summary;action.textContent='Review campaign budget';
-    action.href=new URL('advertising.php?id='+card.campaign+'#budget',location.href).href;
+    title.textContent=funds?'Low advertising funds':'Campaign budget alert · '+card.product;
+    summary.textContent=card.summary;action.textContent=funds?'Add funds':'Review campaign budget';
+    action.href=new URL(funds?'advertising.php#funds':'advertising.php?id='+card.campaign+'#budget',location.href).href;
     panel.append(title,summary,action);body.replaceChildren(panel);
   }
 
