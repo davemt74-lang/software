@@ -15,7 +15,8 @@ function ad_budget_alerts(PDO $db,array $user,int $agent,int $cid,int $now,bool 
         LEFT JOIN vp3_ad_budget_notices l ON l.campaign=c.id AND l.scope_kind='lifetime'
         WHERE c.owner_user_id=? AND c.status='active' AND b.paused=0 AND (daily_cap IS NOT NULL OR lifetime_cap IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id) ORDER BY b.campaign",[(int)$user['id']]);
-    $alerts=[];$day=ad_utc_day($now);
+    $funds=ad_funds_alert($db,(int)$user['id'],$pendingOnly);
+    $alerts=$funds?[$funds['campaign']=>$funds]:[];$day=ad_utc_day($now);
     foreach($rows as $row){
         $alert=ad_budget_alert_item($row,$day);
         if(!$alert)continue;
@@ -54,24 +55,30 @@ function ad_budget_announce(PDO $db,array $user,int $agent,int $cid,int $now): i
         vp3_private_owner_chat_scope_v1($db,$user,$agent,$cid,true);
         $posted=0;
         foreach(array_keys($alerts) as $id){
-            $row=ad_row($db,"SELECT b.*,c.brief,c.ppr FROM vp3_ad_budgets b JOIN vp3_ad_campaigns_v1 c ON c.id=b.campaign
-                WHERE b.campaign=? AND c.owner_user_id=? AND c.status='active' AND b.paused=0
-                AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id)".ad_lock($db),[$id,$user['id']]);
-            $fresh=$row?ad_budget_alert_item($row,ad_utc_day($now)):null;
-            if(!$fresh)continue;
-            $notify=false;
-            foreach($fresh['limits'] as $kind=>$limit){
-                $period=$kind==='daily'?ad_utc_day($now):0;
-                $params=[$id,$kind];
-                $last=ad_row($db,'SELECT period,tier FROM vp3_ad_budget_notices WHERE campaign=? AND scope_kind=?'.ad_lock($db),$params);
-                if($last&&(int)$last['period']===$period&&(int)$last['tier']>=$limit['tier'])continue;
-                if($last)ad_query($db,'UPDATE vp3_ad_budget_notices SET period=?,tier=? WHERE campaign=? AND scope_kind=?',[$period,$limit['tier'],...$params]);
-                else ad_query($db,'INSERT INTO vp3_ad_budget_notices(campaign,scope_kind,period,tier) VALUES(?,?,?,?)',[...$params,$period,$limit['tier']]);
-                $notify=true;
+            if($id==='funds-'.$user['id']){
+                $fresh=ad_funds_alert($db,(int)$user['id'],true,true);
+                if(!$fresh)continue;
+                ad_query($db,'UPDATE vp3_ad_wallets SET notice_tier=? WHERE brand=?',[$fresh['tier'],$user['id']]);
+            }else{
+                $row=ad_row($db,"SELECT b.*,c.brief,c.ppr FROM vp3_ad_budgets b JOIN vp3_ad_campaigns_v1 c ON c.id=b.campaign
+                    WHERE b.campaign=? AND c.owner_user_id=? AND c.status='active' AND b.paused=0
+                    AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id)".ad_lock($db),[$id,$user['id']]);
+                $fresh=$row?ad_budget_alert_item($row,ad_utc_day($now)):null;
+                if(!$fresh)continue;
+                $notify=false;
+                foreach($fresh['limits'] as $kind=>$limit){
+                    $period=$kind==='daily'?ad_utc_day($now):0;
+                    $params=[$id,$kind];
+                    $last=ad_row($db,'SELECT period,tier FROM vp3_ad_budget_notices WHERE campaign=? AND scope_kind=?'.ad_lock($db),$params);
+                    if($last&&(int)$last['period']===$period&&(int)$last['tier']>=$limit['tier'])continue;
+                    if($last)ad_query($db,'UPDATE vp3_ad_budget_notices SET period=?,tier=? WHERE campaign=? AND scope_kind=?',[$period,$limit['tier'],...$params]);
+                    else ad_query($db,'INSERT INTO vp3_ad_budget_notices(campaign,scope_kind,period,tier) VALUES(?,?,?,?)',[...$params,$period,$limit['tier']]);
+                    $notify=true;
+                }
+                if(!$notify)continue;
             }
-            if(!$notify)continue;
             $context=['source'=>'advertising_budget_notice','skip_brain_archive'=>true,'ad_budget_card'=>['campaign'=>$id,'product'=>$fresh['product'],'summary'=>$fresh['summary']]];
-            $message='Campaign budget alert · '.$fresh['product']."\n".$fresh['summary'];
+            $message=(isset($fresh['action'])?'Low advertising funds':'Campaign budget alert · '.$fresh['product'])."\n".$fresh['summary'];
             ad_query($db,"INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)",
                 [$cid,$message,json_encode($context,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s',$now)]);
             if(++$posted>=3)break;
@@ -86,7 +93,10 @@ function ad_budget_history_allowed(PDO $db,array $user,int $agent,int $cid,array
     try{
         vp3_private_owner_chat_scope_v1($db,$user,$agent,$cid);
         if(!vp3_specialist_runtime_access_v1($db,$user,'advertising')['allowed'])return false;
-        foreach($ids as $id)if(!is_string($id)||!ad_row($db,'SELECT id FROM vp3_ad_campaigns_v1 WHERE id=? AND owner_user_id=?',[$id,$user['id']]))return false;
+        foreach($ids as $id){
+            if($id==='funds-'.$user['id'])continue;
+            if(!is_string($id)||!ad_row($db,'SELECT id FROM vp3_ad_campaigns_v1 WHERE id=? AND owner_user_id=?',[$id,$user['id']]))return false;
+        }
         return (bool)$ids;
     }catch(Throwable){return false;}
 }

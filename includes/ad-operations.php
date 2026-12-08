@@ -7,6 +7,7 @@ require_once __DIR__.'/ad-campaign-test.php';
 require_once __DIR__.'/ad-art-draft.php';
 require_once __DIR__.'/ad-performance.php';
 require_once __DIR__.'/ad-budgets.php';
+require_once __DIR__.'/ad-funds.php';
 
 function ad_ops_install(PDO $db): void
 {
@@ -32,6 +33,7 @@ function ad_ops_install(PDO $db): void
     }
     ad_performance_install($db);
     ad_budget_install($db);
+    ad_funds_install($db);
 }
 function ad_query(PDO $db,string $sql,array $args=[]): PDOStatement
 {
@@ -97,7 +99,9 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
     $charge=$owner!==$brand&&$owner!==$p['artist'];
     $ppr=$charge&&!$publicLink?(int)$campaign['ppr']:0;$ppc=$charge&&!$publicLink?(int)$campaign['ppc']:0;
     $now=time();
-    if(!$publicLink&&!ad_budget_authorize($db,$cid,$ppr,!$prepareOnly,$now))throw new AdRenderBudgetUnavailable('Campaign delivery is paused or the render exceeds the remaining budget.');
+    // A PPC-only placement needs enough funds for a click before it can enter Chat.
+    $required=$ppr>0?$ppr:$ppc;
+    if(!$publicLink&&!ad_budget_authorize($db,$cid,$required,!$prepareOnly&&$ppr>0,$now,$brand,'render',$token))throw new AdRenderBudgetUnavailable('Campaign delivery is paused or the render exceeds available funds or the campaign budget.');
     if($prepareOnly)return [];
     ad_query($db,'INSERT INTO vp3_ad_placements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[
         $token,$row['generation_id'],$cid,$campaign['revision'],$owner,$brand,$campaign['product_id']??null,$p['artist'],$deal['id']??'',$deal['render_bp']??0,$deal['affiliate_bp']??0,
@@ -124,7 +128,7 @@ function ad_visit(PDO $db,int $shopper,string $token,bool $click): string
         $id=hash('sha256',json_encode([$p['campaign'],'click',$token]));
         if($click&&!ad_row($db,'SELECT id FROM vp3_ad_events WHERE id=?'.ad_lock($db),[$id])){
             $charge=(int)$p['ppc'];$now=time();
-            if($charge && !ad_budget_authorize($db,$p['campaign'],$charge,true,$now))$charge=0;
+            if($charge && (!table_exists('vp3_ad_wallets')||!ad_budget_authorize($db,$p['campaign'],$charge,true,$now,(int)$p['brand'],'click',$token)))$charge=0;
             ad_event($db,$p,'click',$token,$charge,0,0,false,'',$now);
         }
         return $p['destination'];
