@@ -5,6 +5,8 @@ declare(strict_types=1);
 function vp3_task_ft_schema_v4(PDO $pdo): void
 {
     $tail=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+    require_once __DIR__.'/shopping-trip-recap-v1.php';
+    vp3_shopping_recap_schema_v1($pdo,$tail);
     $owner='FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE';
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_list_settings_v4(owner_user_id INT UNSIGNED NOT NULL,agent_scope_id BIGINT NOT NULL,list_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL DEFAULT 0,owner_updates INT NOT NULL DEFAULT 0,alerts INT NOT NULL DEFAULT 0,timezone VARCHAR(64) NOT NULL DEFAULT 'UTC',quiet_start VARCHAR(5) NOT NULL DEFAULT '22:00',quiet_end VARCHAR(5) NOT NULL DEFAULT '08:00',revision INT NOT NULL DEFAULT 1,task_cursor BIGINT NOT NULL DEFAULT 0,last_scan_epoch BIGINT NOT NULL DEFAULT 0,PRIMARY KEY(owner_user_id,agent_scope_id,list_id),$owner)$tail");
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_list_assignments_v4(owner_user_id INT UNSIGNED NOT NULL,agent_scope_id BIGINT NOT NULL,list_id BIGINT NOT NULL,task_id BIGINT NOT NULL,assignee_ref CHAR(32) NULL,revision INT NOT NULL DEFAULT 1,response VARCHAR(24) NOT NULL DEFAULT 'assigned',PRIMARY KEY(owner_user_id,agent_scope_id,list_id,task_id),$owner)$tail");
@@ -239,6 +241,10 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
             $note='Picked up '.$pickup.' for '.($proposal['original_title']??$task['title']).'.';
         }
         $event=vp3_task_ft_event_v4($pdo,$g,$task,match($choice){'claim'=>'accepted','release'=>'unassigned','done'=>'completed','blocked'=>'blocked','reply'=>'reply'},$request,$now->getTimestamp(),$g['share_ref'],null,$note);$message=match($choice){'claim'=>'You are handling this item.','release'=>'Item released. Another phone can claim it.','done'=>'Item completed.','blocked'=>'Item marked blocked; the owner can review it.','reply'=>'Reply saved for the owner.'};
+        if($choice==='done'){
+            require_once __DIR__.'/shopping-trip-recap-v1.php';
+            vp3_shopping_late_pickup_v1($pdo,$g,$task,$input,$pickup);
+        }
         if($choice==='claim'||($input['choice']??null)==='pickup')vp3_shopping_phone_event_v1($pdo,$event,$pickup!==null);
     }
     if(isset($pickup))$message=$note;

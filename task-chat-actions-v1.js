@@ -12,7 +12,7 @@
       return;
     }
     const receipt = context.tool_receipt;
-    if (!context.task_context?.replacement_request && !context.task_context?.trip_checklist_recap && !context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
+    if (!context.task_context?.shopping_trip_recap && !context.task_context?.replacement_request && !context.task_context?.trip_checklist_recap && !context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
       && !['tasks.lists','tasks.manage'].includes(receipt?.capability)) return;
     if (!hooks.current()) return;
     const box = document.createElement('div'); box.className = 'vp3-task-chat-actions';
@@ -22,6 +22,50 @@
     const state = {dispose() { box.remove(); }}; bindings.set(element,state);
     const notice = text => { if (hooks.current()) status.textContent = text; };
     const make = (label,fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click',event => { if (event.isTrusted && !busy && hooks.current()) fn(); }); return b; };
+    if(context.task_context?.shopping_trip_recap){
+      const details=document.createElement('details'),summary=document.createElement('summary'),rows=document.createElement('div');
+      summary.textContent='View shopping trip recap';details.append(summary,rows);box.prepend(details);
+      let signature='',disposed=false,poll;
+      function render(data){
+        const key=JSON.stringify(data);
+        if(key===signature)return;
+        signature=key;rows.replaceChildren();
+        const count=kind=>data.rows.filter(item=>item.state===kind).length;
+        const substitutions=data.rows.filter(item=>item.state==='picked'&&item.picked).length;
+        summary.textContent=data.list+' · '+count('picked')+' picked up, '+substitutions+' substitution'+(substitutions===1?'':'s')+', '+(count('needed')+count('other'))+' still needed';
+        const owner=document.createElement('p');owner.textContent=data.shopper+' finished this stop.';rows.append(owner);
+        for(const item of data.rows){
+          const row=document.createElement('p'),label=document.createElement('strong');label.textContent=item.title;
+          const detail=item.state==='other'?'With '+item.shopper:item.state==='picked'?(item.picked?'Picked up '+item.picked+' instead':'Picked up'):item.state==='skipped'?'Skipped this time':item.state==='earlier'?'Picked up on an earlier stop':item.state==='removed'?'Removed from list':item.decision==='keep'?'Kept on list':'Still needed';
+          row.append(label,document.createTextNode(' · '+detail+' '));
+          if(item.can_decide)for(const [choice,title] of [['keep','Keep on list'],['skip','Skip this time']]){
+            row.append(make(title,()=>update({action:'shopping_recap_decide',task_id:item.id,task_revision:item.task_revision,assignment_revision:item.assignment_revision,choice})));
+          }
+          rows.append(row);
+        }
+      }
+      async function update(fields={action:'shopping_recap_read'}){
+        if(busy||disposed||!hooks.current()||document.hidden)return;
+        busy=true;
+        try{
+          const data=await window.VP3TaskWorkspaceV1.request(hooks.scope,{message_id:hooks.messageId,...fields});
+          if(!disposed&&hooks.current()){render(data);notice('');if(fields.choice)window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));}
+        }catch(error){
+          if(!disposed&&hooks.current()){
+            if([401,403,404,409,419].includes(error.status)){signature='';rows.replaceChildren();summary.textContent='View shopping trip recap';}
+            notice(error.message);
+            if(fields.choice)queueMicrotask(()=>update());
+          }
+        }finally{busy=false;}
+      }
+      const wake=()=>{if(!box.isConnected){dispose();return;}if(!hooks.current()){rows.replaceChildren();summary.textContent='View shopping trip recap';signature='';return;}if(!observer||onscreen)void update();};
+      let onscreen=false;
+      const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{onscreen=entries[0].isIntersecting;if(onscreen)wake();});
+      observer?.observe(box);
+      function dispose(){disposed=true;clearInterval(poll);observer?.disconnect();window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);box.remove();}
+      state.dispose=dispose;poll=setInterval(wake,15000);window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake);
+      details.addEventListener('toggle',()=>{if(details.open)void update();});if(!observer)void update();return;
+    }
     if(context.task_context?.replacement_request){
       const card=document.createElement('div');box.prepend(card);
       const request=(action,choice)=>window.VP3TaskWorkspaceV1.request(hooks.scope,{action,message_id:hooks.messageId,...(choice?{choice}:{})});

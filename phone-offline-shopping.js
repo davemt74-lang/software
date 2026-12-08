@@ -41,7 +41,7 @@
     return {id:d.id,generation:d.generation,ref:list.ref,name:list.name,items:list.items.map(i=>{
       const ft=i.followthrough,closed=['completed','cancelled'].includes(i.status);
       const action=!closed&&list.can_check&&ft?.can_respond&&ft.assignment==='this_phone'&&ft.response==='accepted'&&ft.replacement?.decision!=='pending'
-        ? {device_id:d.id,generation:d.generation,share_ref:list.ref,share_revision:list.share_revision,task_id:i.id,task_revision:i.revision,
+        ? {...(typeof list.after_stop==='string'?{after_stop:list.after_stop}:{}),device_id:d.id,generation:d.generation,share_ref:list.ref,share_revision:list.share_revision,task_id:i.id,task_revision:i.revision,
             assignment_revision:ft.assignment_revision,...(ft.replacement?.pickup_message?{choice:'pickup_decision',decision_message:ft.replacement.pickup_message}:{choice:'done'})}:null;
       const substitute=action&&ft.approved_replacement&&!ft.replacement?.pickup_message?{title:ft.approved_replacement.name,body:{...action,choice:'pickup',preference_version:ft.approved_replacement.version}}:null;
       const label=closed?(i.status==='completed'?'Picked up':'Skipped'):ft?.assignment==='another_phone'?(ft.claimed_by?'Claimed by '+ft.claimed_by:'Assigned to another phone'):
