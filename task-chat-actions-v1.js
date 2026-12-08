@@ -2,6 +2,132 @@
   'use strict';
   if (window.VP3TaskChatActionsV1) return;
   const bindings = new WeakMap();
+  function shopAgainPanel(host, hooks) {
+    let version = 0;
+    const current = ticket => ticket === version && host.isConnected && hooks.current();
+    const request = (action, fields = {}) => window.VP3TaskWorkspaceV1.request(hooks.scope, {
+      action, message_id: hooks.messageId, ...fields
+    });
+    function button(text, click) {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.textContent = text;
+      control.addEventListener('click', () => { if (hooks.current()) click(); });
+      return control;
+    }
+    function reset() {
+      version++;
+      host.replaceChildren();
+    }
+    function show() {
+      if (!host.hasChildNodes()) host.append(button('Shop again', open));
+    }
+    function close() {
+      reset();
+      show();
+      host.firstChild.focus();
+    }
+    async function open() {
+      reset();
+      const ticket = version;
+      const status = document.createElement('div');
+      status.setAttribute('role', 'status');
+      status.textContent = 'Loading items…';
+      const cancel = button('Cancel', close);
+      host.append(status, cancel);
+      try {
+        const preview = await request('shopping_again_preview');
+        if (!current(ticket)) return;
+        if (!preview.items.length) {
+          status.textContent = 'This recap has no items to copy.';
+          return;
+        }
+        const form = document.createElement('form');
+        form.className = 'vp3-shop-again';
+        const label = document.createElement('label'), name = document.createElement('input');
+        label.append('New list name', name);
+        name.value = preview.name;
+        name.maxLength = 120;
+        const picks = document.createElement('fieldset'), legend = document.createElement('legend');
+        legend.textContent = 'Choose items for the next trip';
+        picks.append(legend);
+        const options = preview.items.map(item => {
+          const row = document.createElement('div'), label = document.createElement('label');
+          const check = document.createElement('input');
+          check.type = 'checkbox';
+          label.append(check, ' ' + item.original);
+          row.append(label);
+          let select;
+          if (item.substitute) {
+            const last = document.createElement('small');
+            last.textContent = 'Picked up ' + item.substitute + ' last time';
+            select = document.createElement('select');
+            select.setAttribute('aria-label', 'Use for ' + item.original);
+            select.add(new Option('Choose original or substitute', ''));
+            select.add(new Option(item.original + ' (original)', 'original'));
+            select.add(new Option(item.substitute + ' (last pickup)', 'substitute'));
+            select.disabled = true;
+            check.addEventListener('change', () => { select.disabled = !check.checked; });
+            row.append(last, select);
+          }
+          picks.append(row);
+          return {id:item.id, check, select};
+        });
+        const create = document.createElement('button');
+        create.type = 'submit';
+        create.textContent = 'Create list';
+        const selection = () => options.filter(o => o.check.checked).map(o => [o.id, o.select ? o.select.value : 'original']);
+        let pending, saving = false;
+        const validate = () => {
+          const items = selection();
+          create.disabled = saving || !name.value.trim() || !items.length || items.some(([, choice]) => !choice);
+        };
+        form.addEventListener('input', validate);
+        form.addEventListener('change', validate);
+        form.append(label, picks, create, cancel);
+        host.replaceChildren(form, status);
+        status.textContent = '';
+        validate();
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          if (saving || create.disabled || !current(ticket)) return;
+          const fields = {name:name.value.trim(), items:selection(), revision:preview.revision};
+          const signature = JSON.stringify(fields);
+          if (pending?.signature !== signature) pending = {signature, id:crypto.randomUUID()};
+          saving = true;
+          name.disabled = picks.disabled = cancel.disabled = create.disabled = true;
+          status.textContent = 'Creating list…';
+          try {
+            const result = await request('shopping_again_create', {...fields, request_id:pending.id});
+            if (!current(ticket)) return;
+            status.textContent = 'Created ' + result.name + ' with ' + result.count + (result.count === 1 ? ' item.' : ' items.');
+            host.replaceChildren(status, button('Open list', () => {
+              if (!window.VP3AgentActivityHub?.openTaskList(result.list_id)) status.textContent = 'Open ' + result.name + ' in Tasks & Lists.';
+            }), button('Shop again', open));
+            window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));
+          } catch (error) {
+            if (!current(ticket)) return;
+            if ([401,403,404,419].includes(error.status)) {
+              reset();
+              status.textContent = error.message;
+              host.append(status);
+              return;
+            }
+            saving = false;
+            name.disabled = picks.disabled = cancel.disabled = false;
+            status.textContent = error.message;
+            validate();
+          }
+        });
+        name.focus();
+      } catch (error) {
+        if (!current(ticket)) return;
+        status.textContent = error.message;
+        host.append(button('Retry', open));
+      }
+    }
+    return {show, reset};
+  }
   function bind(element,context,hooks) {
     if (!element || !hooks || bindings.has(element) || !window.VP3TaskWorkspaceV1) return;
     if(context.task_context?.route_errands && hooks.current() && window.VP3RouteErrandsV1){
@@ -24,12 +150,13 @@
     const make = (label,fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click',event => { if (event.isTrusted && !busy && hooks.current()) fn(); }); return b; };
     if(context.task_context?.shopping_trip_recap){
       const details=document.createElement('details'),summary=document.createElement('summary'),rows=document.createElement('div');
-      summary.textContent='View shopping trip recap';details.append(summary,rows);box.prepend(details);
-      let signature='',disposed=false,poll;
+      const repeatHost=document.createElement('div'),repeat=shopAgainPanel(repeatHost,hooks);
+      summary.textContent='View shopping trip recap';details.append(summary,rows,repeatHost);box.prepend(details);
+      let signature='',disposed=false,poll,loading=false,epoch=0;
       function render(data){
         const key=JSON.stringify(data);
         if(key===signature)return;
-        signature=key;rows.replaceChildren();
+        signature=key;rows.replaceChildren();repeat.show();
         const count=kind=>data.rows.filter(item=>item.state===kind).length;
         const substitutions=data.rows.filter(item=>item.state==='picked'&&item.picked).length;
         summary.textContent=data.list+' · '+count('picked')+' picked up, '+substitutions+' substitution'+(substitutions===1?'':'s')+', '+(count('needed')+count('other'))+' still needed';
@@ -45,24 +172,26 @@
         }
       }
       async function update(fields={action:'shopping_recap_read'}){
-        if(busy||disposed||!hooks.current()||document.hidden)return;
-        busy=true;
+        const writing=Boolean(fields.choice);
+        if(busy||(!writing&&loading)||disposed||!hooks.current()||document.hidden)return;
+        const ticket=++epoch;
+        busy=writing;loading=true;
         try{
           const data=await window.VP3TaskWorkspaceV1.request(hooks.scope,{message_id:hooks.messageId,...fields});
-          if(!disposed&&hooks.current()){render(data);notice('');if(fields.choice)window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));}
+          if(ticket===epoch&&!disposed&&hooks.current()){render(data);notice('');if(fields.choice)window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));}
         }catch(error){
-          if(!disposed&&hooks.current()){
-            if([401,403,404,409,419].includes(error.status)){signature='';rows.replaceChildren();summary.textContent='View shopping trip recap';}
+          if(ticket===epoch&&!disposed&&hooks.current()){
+            if([401,403,404,409,419].includes(error.status)){signature='';rows.replaceChildren();repeat.reset();summary.textContent='View shopping trip recap';}
             notice(error.message);
             if(fields.choice)queueMicrotask(()=>update());
           }
-        }finally{busy=false;}
+        }finally{if(ticket===epoch){busy=false;loading=false;}}
       }
-      const wake=()=>{if(!box.isConnected){dispose();return;}if(!hooks.current()){rows.replaceChildren();summary.textContent='View shopping trip recap';signature='';return;}if(!observer||onscreen)void update();};
+      const wake=()=>{if(!box.isConnected){dispose();return;}if(!hooks.current()){repeat.reset();rows.replaceChildren();summary.textContent='View shopping trip recap';signature='';return;}if(!observer||onscreen)void update();};
       let onscreen=false;
       const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{onscreen=entries[0].isIntersecting;if(onscreen)wake();});
       observer?.observe(box);
-      function dispose(){disposed=true;clearInterval(poll);observer?.disconnect();window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);box.remove();}
+      function dispose(){disposed=true;repeat.reset();clearInterval(poll);observer?.disconnect();window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);box.remove();}
       state.dispose=dispose;poll=setInterval(wake,15000);window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake);
       details.addEventListener('toggle',()=>{if(details.open)void update();});if(!observer)void update();return;
     }

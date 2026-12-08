@@ -35,4 +35,36 @@ $finish($checkout());$next=$latest();ck($next!==$mid&&!isset($read($next)[$milk[
 ftPhone('a','task_list_reply',$offline);ftPhone('a','task_list_reply',$offline);
 ck($read($mid)[$bread['id']]['state']==='picked'&&$read($next)[$bread['id']]['state']==='earlier'&&$latest()===$next,'late replay finds the original stop after another stop has begun');
 ftShare($list,['a'=>null]);ftFails(fn()=>$finish($view),404,'revoked phone cannot replay a finish');
+$preview=['action'=>'shopping_again_preview','message_id'=>$mid];
+$listCount=fn()=>(int)$pdo->query('SELECT COUNT(*) FROM agent_task_lists_v1')->fetchColumn();
+$snapshot=fn()=>$pdo->query('SELECT snapshot_json FROM agent_shopping_recaps_v1 WHERE message_id='.(int)$mid)->fetchColumn();
+$before=$listCount();$history=$snapshot();$states=array_map('ftFresh',[$milk,$bread,$salt]);
+$draft=runControl($preview);
+ck($before===$listCount()&&array_column($draft['items'],null,'id')[$milk['id']]['substitute']==='Oat milk','preview reads recorded items without saving a list');
+$create=['action'=>'shopping_again_create','message_id'=>$mid,'name'=>$draft['name'],'revision'=>$draft['revision'],'items'=>[[$milk['id'],'substitute'],[$bread['id'],'original'],[$salt['id'],'original']],'request_id'=>bin2hex(random_bytes(16))];
+$pdo->exec('UPDATE chat_conversations SET is_shared=1 WHERE id=10');
+foreach([$preview,$create] as $input)ftFails(fn()=>runControl($input),403,'shared chats cannot preview or repeat a private trip');
+$pdo->exec('UPDATE chat_conversations SET is_shared=0 WHERE id=10');
+foreach([$preview,$create] as $input)ftFails(fn()=>vp3_shopping_recap_owner_v1($pdo,$u,$p,11,$input,$now),403,'another conversation cannot reuse the recap');
+ftFails(fn()=>runControl(array_replace($create,['revision'=>'stale'])),409,'recap changes require another review');
+foreach([[],[[$bread['id'],'substitute']],[[$milk['id'],'own title']],[[$milk['id'],'original'],[$milk['id'],'original']],[[999999,'original']]] as $invalid)
+    ftFails(fn()=>runControl(array_replace($create,['items'=>$invalid])),0,'invalid or foreign selections are rejected');
+$pdo->exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON agent_task_control_requests_v1 WHEN NEW.request_key LIKE 'shop-again:%' BEGIN SELECT RAISE(ABORT,'receipt fault'); END");
+try{runControl($create);throw new RuntimeException('missing receipt fault');}catch(PDOException $e){ck(str_contains($e->getMessage(),'receipt fault'),'late write failure exercised');}
+$pdo->exec('DROP TRIGGER fail_receipt');
+ck($before===$listCount(),'invalid selections and failed commits leave no partial list');
+$created=runControl($create);
+$copy=vp3_task_list_note_v1($pdo,$u,$p,$created['list_id']);
+ck(array_column($copy['items'],'title')===['Oat milk','Bread','Salt']&&array_unique(array_column($copy['items'],'status'))===['open'],'new list contains exactly the chosen fresh open tasks');
+ck(!array_intersect(array_column($copy['items'],'id'),[$milk['id'],$bread['id'],$salt['id']]),'copies have independent task identities');
+foreach(['agent_task_list_assignments_v4','agent_task_phone_shares_v3'] as $table)
+    ck(!(int)$pdo->query("SELECT COUNT(*) FROM $table WHERE list_id=".(int)$created['list_id'])->fetchColumn(),'new trip inherits no '.$table);
+ck(runControl($create)===$created&&$listCount()===$before+1,'retried creation returns one saved list');
+ftFails(fn()=>runControl(array_replace($create,['name'=>'different'])),409,'request identity is bound to its choices');
+ftFails(fn()=>runControl(array_replace($create,['request_id'=>bin2hex(random_bytes(16))])),409,'separate submissions cannot overwrite a named list');
+$otherDraft=runControl($preview);$original=runControl(array_replace($create,['name'=>$otherDraft['name'],'items'=>[[$milk['id'],'original']],'request_id'=>bin2hex(random_bytes(16))]));
+ck(array_column(vp3_task_list_note_v1($pdo,$u,$p,$original['list_id'])['items'],'title')===['Milk'],'owner can choose the original and omit other rows');
+ck($history===$snapshot()&&$states===array_map('ftFresh',[$milk,$bread,$salt]),'both creations preserve the original recap and task records');
+runControl(['action'=>'archive','kind'=>'list','id'=>$list['id'],'revision'=>ftFresh($list)['revision'],'request_id'=>bin2hex(random_bytes(16))]);
+ck($read($mid)[$milk['id']]['picked']==='Oat milk'&&runControl($preview)['items']===$draft['items'],'archived source keeps its recap and repeat choices');
 echo "SHOPPING_TRIP_RECAP=PASS ($checks cases)\n";
