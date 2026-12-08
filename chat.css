@@ -5971,4 +5971,4 @@ body.chat-create-modal-open{
 .chat-phone-test-card p{margin:8px 0}.chat-phone-test-card button{font:inherit;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#172538;cursor:pointer}
 
 #chatNeedsAnswer:not([hidden]) { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-#chatNeedsAnswer button { min-height: 44px; padding: .4rem .85rem; font: inherit; cursor: pointer; }
+#chatNeedsAnswer button { pointer-events: auto; min-height: 44px; padding: .4rem .85rem; font: inherit; cursor: pointer; }
