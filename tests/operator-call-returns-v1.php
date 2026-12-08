@@ -105,4 +105,76 @@ catch(VP3PhoneWorkspaceException $e){c($e->httpStatus===409,'retrying an old cle
 $pdo=$secondDevice;callback_fixture('outbound','completed',11,1,19);$pdo=$reader;
 $last=vp3_operator_daily_brief_v1($reader,user(),0,11);
 c(!in_array($after['message_id'],array_column($last['items'],'message_id'),true)&&$last['count']===53,'answered callback on phone clears the fresh group on desktop');
+require_once dirname(__DIR__).'/includes/operator-callback-reminders-v1.php';
+function reminder_fixture(string $number,int $days):array{
+    global $peer,$pdo;
+    $peer=$number;callback_fixture('inbound','missed');callback_fixture('inbound','busy');
+    $group=vp3_operator_daily_brief_v1($pdo,user(),0,11)['items'][0];
+    $key=['anchor'=>$group['message_id'],'through'=>$group['through'],'number_id'=>1];
+    $when=['date'=>gmdate('Y-m-d',time()+$days*86400),'time'=>'12:00','timezone'=>'UTC'];
+    $event=action('brief_callback_schedule',$key+$when)['event_id'];
+    return [$key,$event,strtotime($when['date'].' 12:00 UTC')];
+}
+$binding=['owner_user_id'=>1,'agent_id'=>0,'conversation_id'=>11];
+[$before,$beforeEvent,$deadline]=reminder_fixture('+16025558001',25);
+$pdo=$secondDevice;callback_fixture('outbound','completed',11,1,32);
+$pdo=$reader;
+vp3_callback_reminder_tick_v1($pdo,$binding,$deadline);
+$q=$pdo->prepare('SELECT chat_message_id FROM phone_callback_reminder_receipts_v1 WHERE owner_user_id=1 AND event_id=?');
+$q->execute([$beforeEvent]);$seen=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+c($seen&&$seen['chat_message_id']===null,'desktop appointment settled on phone before due produces no Chat card');
+c(user_calendar_event_v1300($pdo,1,$beforeEvent)['status']==='active','suppressing a reminder preserves its Calendar entry');
+[$open,$event,$deadline]=reminder_fixture('+16025558002',26);
+$pdo=$secondDevice;callback_fixture('outbound','no_answer');callback_fixture('outbound','completed',11,1,0);
+$pdo=$reader;
+c(vp3_callback_reminder_tick_v1($pdo,$binding,$deadline-1)===0,'an outstanding appointment cannot alert early');
+c(vp3_callback_reminder_tick_v1($pdo,$binding,$deadline)===1,'an unanswered return produces one due card');
+$pdo=$secondDevice;
+c(vp3_callback_reminder_tick_v1($pdo,null,$deadline)===0,'the reminder worker and another Chat session share one delivery');
+$pdo=$reader;
+$q=$pdo->prepare('SELECT m.* FROM phone_callback_reminder_receipts_v1 r JOIN chat_messages m ON m.id=r.chat_message_id WHERE r.event_id=?');
+$q->execute([$event]);$message=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();$context=json_decode($message['context_json'],true);
+$projection=static function(PDO $connection,int $now)use($message,$context):?array{
+    $history=vp3_callback_reminder_history_v1($connection,user(),0,11,$message,$context,$now);
+    return json_decode($history['context_json'],true)['operator_brief']??null;
+};
+$card=$projection($reader,$deadline);
+c($card['reminder']==='due'&&$card['items'][0]['message_id']===$open['anchor']&&$card['items'][0]['attempts']===2,'due card preserves original history for both misses');
+$wrong=vp3_callback_reminder_history_v1($reader,user(2),0,11,$message,$context,$deadline);
+c(!isset(json_decode($wrong['context_json'],true)['operator_brief']),'a different owner cannot project reminder details');
+$pdo=$secondDevice;
+$move=$open+['event_id'=>$event,'scheduled_at'=>$card['items'][0]['scheduled_at'],'date'=>gmdate('Y-m-d',$deadline+86400),'time'=>'13:15','timezone'=>'UTC'];
+action('brief_callback_reschedule',$move);
+try{action('brief_callback_reschedule',$move);throw new LogicException('Stale time accepted');}
+catch(VP3PhoneWorkspaceException $e){c($e->httpStatus===409,'a stale appointment cannot reverse another device’s reschedule');}
+$pdo=$reader;
+$newDue=strtotime($move['date'].' 13:15 UTC');
+c($projection($reader,$deadline)['reminder']==='scheduled'&&$projection($reader,$newDue)['reminder']==='due'
+    &&vp3_callback_reminder_tick_v1($reader,null,$newDue)===0,'the original card reflects the new due time without another post');
+$pdo=$secondDevice;callback_fixture('outbound','completed',11,1,18);$pdo=$reader;
+c($projection($reader,$newDue)===null,'an answered return on the phone removes due actions from the desktop card');
+callback_fixture('inbound','missed');
+$fresh=vp3_operator_daily_brief_v1($reader,user(),0,11)['items'][0];
+c($fresh['attempts']===1&&$fresh['message_id']>$open['through']&&$fresh['scheduled_event_id']===null
+    &&$projection($reader,$newDue)===null,'a later miss starts a fresh group and cannot revive the prior appointment');
+if(!$mysql&&function_exists('pcntl_fork')&&function_exists('stream_socket_pair')){
+    [, $raceEvent,$raceDue]=reminder_fixture('+16025558003',28);
+    [$parentSocket,$childSocket]=stream_socket_pair(STREAM_PF_UNIX,STREAM_SOCK_STREAM,0);
+    $pid=pcntl_fork();
+    if($pid===0){
+        fclose($parentSocket);
+        $pdo=new PDO($dsn,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+        fwrite($childSocket,'R');fread($childSocket,1);
+        $delivered=vp3_callback_reminder_tick_v1($pdo,$binding,$raceDue);
+        fwrite($childSocket,(string)$delivered);fclose($childSocket);exit(0);
+    }
+    if($pid<0)throw new RuntimeException('Cannot start competing reminder worker.');
+    fclose($childSocket);fread($parentSocket,1);fwrite($parentSocket,'R');
+    $delivered=vp3_callback_reminder_tick_v1($reader,null,$raceDue);
+    $other=fread($parentSocket,1);fclose($parentSocket);pcntl_waitpid($pid,$status);
+    $q=$reader->prepare("SELECT COUNT(*) FROM chat_messages WHERE message='Operator callback reminder.' AND context_json LIKE ?");
+    $q->execute(['%"event_id":'.$raceEvent.',%']);
+    c(pcntl_wexitstatus($status)===0&&$other!==''&&$delivered+(int)$other===1&&(int)$q->fetchColumn()===1,
+        'concurrent cron and Chat workers on independent connections commit exactly one due message');
+}
 echo "PASS Operator return list and callback scheduling\n";

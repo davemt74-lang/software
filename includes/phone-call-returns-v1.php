@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 function vp3_phone_return_settings_install_v1(PDO $pdo,string $suffix): void
 {
+    $pdo->exec('CREATE TABLE IF NOT EXISTS phone_callback_reminder_receipts_v1(owner_user_id BIGINT NOT NULL,event_id BIGINT NOT NULL,anchor BIGINT NOT NULL,chat_message_id BIGINT NULL,PRIMARY KEY(owner_user_id,event_id))'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_callback_dismissals_v1(owner_user_id BIGINT NOT NULL,through_message_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,through_message_id))'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_return_schedules_v1(owner_user_id BIGINT NOT NULL,anchor BIGINT NOT NULL,event_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,anchor))'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_caller_name_settings_v1(owner_user_id BIGINT PRIMARY KEY,enabled SMALLINT NOT NULL DEFAULT 0,revision BIGINT NOT NULL)'.$suffix);
@@ -95,7 +96,7 @@ function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visibl
         $q->execute([$owner,...$anchors]);$events=array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'anchor');
         foreach($rows as &$row){
             $e=$events[$row['anchor']]??null;
-            if($e&&$e['status']==='active'&&$e['start_at_utc']>=gmdate('Y-m-d H:i:s')){
+            if($e&&$e['status']==='active'){
                 $row['scheduled_event_id']=(int)$e['id'];$row['scheduled_at']=str_replace(' ','T',$e['start_at_utc']).'Z';
             }
         }unset($row);

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /** Keep the daily assessment's original incoming calls; re-read their outstanding state on each presentation. */
-function vp3_operator_daily_brief_v1(PDO $pdo,array $user,int $agent,int $cid,int $through=0): ?array
+function vp3_operator_daily_brief_v1(PDO $pdo,array $user,int $agent,int $cid,int $through=0,?int $anchor=null): ?array
 {
     if (!table_exists('phone_browser_deliveries_v1')) return null;
     require_once __DIR__.'/phone-workspace-v1.php';
@@ -15,7 +15,7 @@ function vp3_operator_daily_brief_v1(PDO $pdo,array $user,int $agent,int $cid,in
         $lines=array_column(vp3_phone_workspace_numbers_v1($pdo,$scope),null,'id');
         if (!$lines) return null;
         $states=[];
-        $queue=vp3_phone_returns_v1($pdo,$scope,$lines,[],$states,$through);
+        $queue=vp3_phone_returns_v1($pdo,$scope,$lines,[],$states,$through,$anchor);
         $groups=$queue['groups'];
         $names=vp3_phone_caller_contacts_lookup_v1($pdo,$scope['owner_user_id'],array_column($groups,'peer_e164'));
         $items=[];
@@ -88,13 +88,30 @@ function vp3_operator_brief_action_v1(PDO $pdo,array $scope,array $input): array
         }
         if(!vp3_phone_return_links_ready_v1($pdo)||!vp3_phone_contact_schedule_ready_v1($pdo))
             vp3_phone_workspace_error_v1('phone_upgrade_required',503,'Run Database Upgrade to schedule callbacks.');
-        if(!empty($group['scheduled_event_id']))return ['event_id'=>$group['scheduled_event_id'],'created'=>false];
-        $range=vp3_phone_contact_schedule_range_v1(['date'=>$input['date']??null,'time'=>$input['time']??null,
-            'timezone'=>$input['timezone']??null,'recurrence'=>'none','duration_minutes'=>15])['range'];
+        $reschedule=$action==='brief_callback_reschedule';
+        $event=null;
+        if($reschedule){
+            $id=vp3_phone_workspace_id_v1($input['event_id']??null);
+            if($id!==($group['scheduled_event_id']??null)||($input['scheduled_at']??null)!==$group['scheduled_at'])
+                vp3_phone_workspace_error_v1('callback_changed',409,'The appointment changed. Reopen the reminder.');
+            $event=user_calendar_event_v1300($pdo,$owner,$id);
+            if(!$event||$event['status']!=='active'||$event['recurrence']!=='none'||empty($event['agent_notifications']))
+                vp3_phone_workspace_error_v1('callback_changed',409,'The appointment changed. Open Calendar to review it.');
+        }
+        if(!$reschedule&&!empty($group['scheduled_event_id']))return ['event_id'=>$group['scheduled_event_id'],'created'=>false];
+        $duration=$event?max(1,(int)((strtotime($event['end_at_utc'].' UTC')-strtotime($event['start_at_utc'].' UTC'))/60)):15;
+        $times=vp3_phone_contact_schedule_range_v1(['date'=>$input['date']??null,'time'=>$input['time']??null,
+            'timezone'=>$input['timezone']??null,'recurrence'=>'none','duration_minutes'=>$duration]);
+        $range=$times['range'];
         $now=time();$start=user_calendar_validate_utc_v1300($range['start_at_utc'])->getTimestamp();
         if($start<$now+60||$start>$now+365*86400)
             vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Choose a time at least one minute ahead, within the next year.');
-        vp3_phone_schedule_check_conflicts_v1($pdo,$scope,$now,$start,$range,'none',15,0);
+        vp3_phone_schedule_check_conflicts_v1($pdo,$scope,$now,$start,$range,'none',$duration,(int)($event['id']??0));
+        if($event){
+            user_calendar_update_event_locked_v1300($pdo,$private['user'],$id,
+                array_replace($event,$times['local'],['expected_revision'=>section12_revision($event)]));
+            return ['event_id'=>$id,'updated'=>true];
+        }
         $names=vp3_phone_caller_contacts_lookup_v1($pdo,$owner,[$group['peer_e164']]);
         $name=$names[$group['peer_e164']]['name']??$group['peer_e164'];
         $values=$range+['title'=>'Call '.mb_substr($name,0,120),'description'=>'Return call to '.$group['peer_e164'].' from '.$line['phone_e164'],

@@ -51,6 +51,10 @@ if($action==='activity'){
         $stmt->execute(array_merge([$userId],$params));
         $activeConversationId=(int)$stmt->fetchColumn();
     }
+    if($activeConversationId>0){
+        require_once dirname(__DIR__).'/includes/operator-callback-reminders-v1.php';
+        vp3_callback_reminder_tick_v1($pdo,['owner_user_id'=>$userId,'agent_id'=>(int)$principal['agent_id'],'conversation_id'=>$activeConversationId]);
+    }
     $phoneUpdates=vp3_phone_chat_updates_v1($pdo,$user,$principal,$input);
     $initiativeUpdates=vp3_agent_chat_followthrough_updates_v2160($pdo,$user,$principal,$activeConversationId,$input);
     initiative_product_launch_chat_v1($pdo,$userId,(int)$principal['agent_id'],$activeConversationId);

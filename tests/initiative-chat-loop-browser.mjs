@@ -341,6 +341,43 @@ try{
     assert.equal(await panel.getByRole('link').count(),0);
     console.log('PASS mobile Operator briefing groups repeat calls, links both source cards and clears its count in place');
   }finally{await calls.context.close();}
+  const reminders=await fixture(17,{paused:true});
+  try{
+    const group={caller:'Maria',line:'+16025550101',attempts:2,message_id:2,through:5,number_id:1,
+      voicemail_message_id:3,scheduled_event_id:71,scheduled_at:'2027-01-12T22:30:00Z'};
+    const card={count:1,items:[group],reminder:'due'};
+    const row={id:24,role:'assistant',message:'Operator callback reminder.',created_at:'2027-01-12 22:30:00'};
+    const update=projection=>{row.context_json=JSON.stringify({source:'operator_callback_reminder',operator_brief:projection});};
+    update(card);reminders.addMessage(42,row);
+    const desktop=await reminders.open(),phone=await reminders.open();await phone.setViewportSize({width:390,height:800});
+    const panel=page=>page.locator('[data-chat-message-id="24"] [data-operator-brief]');
+    for(const page of [desktop,phone]){
+      await panel(page).getByText('Callback due',{exact:true}).waitFor();
+      for(const label of ['Call back','Reschedule','No callback needed'])assert.equal(await panel(page).getByRole('button',{name:label,exact:true}).count(),1);
+      assert.match(await panel(page).getByRole('link',{name:'Open voicemail'}).getAttribute('href'),/message_id=3/);
+    }
+    await reminders.context.route(origin+'/api/phone-workspace-v1.php',route=>{
+      const input=route.request().postDataJSON();
+      assert.equal(input.action,'brief_callback_reschedule');assert.equal(input.event_id,71);
+      assert.equal(input.scheduled_at,group.scheduled_at);assert.equal(input.time,'09:30');
+      card.reminder='scheduled';group.scheduled_at='2027-01-13T09:30:00Z';update(card);
+      return route.fulfill({json:{ok:true,event_id:71,updated:true}});
+    });
+    await panel(phone).getByRole('button',{name:'Reschedule'}).click();
+    await panel(phone).locator('input[type=datetime-local]').fill('2027-01-13T09:30');
+    await panel(phone).getByRole('button',{name:'Save callback'}).click();
+    await panel(phone).getByText('Callback rescheduled').waitFor();await desktop.clock.runFor(18000);
+    await panel(desktop).getByText('Callback rescheduled').waitFor();
+    card.reminder='due';update(card);await desktop.clock.runFor(18000);
+    await panel(desktop).getByText('Callback due',{exact:true}).waitFor();
+    assert.equal(await desktop.locator('[data-chat-message-id="24"]').count(),1);
+    update(null);
+    for(const page of [desktop,phone]){
+      await page.clock.runFor(18000);await panel(page).waitFor({state:'detached'});
+      assert.doesNotMatch(await page.locator('[data-chat-message-id="24"]').textContent(),/Maria|Callback due|Reschedule/);
+    }
+    console.log('PASS one Operator due card reschedules on phone and clears its private details and controls on both screens');
+  }finally{await reminders.context.close();}
   const github=await fixture(17,{paused:true});
   try{
     const page=await github.open();
