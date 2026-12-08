@@ -45,6 +45,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="phone-production-tasks-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-production-tasks-v1.js'), 0, 12) ?>" defer></script>
   <script src="voice-lease-v122.js?v=<?= substr(hash_file('sha256', __DIR__ . '/voice-lease-v122.js'), 0, 12) ?>" defer></script>
   <script src="task-controls-voice-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/task-controls-voice-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-companion-shortcuts-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-companion-shortcuts-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-task-lists-v3.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-task-lists-v3.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-review-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-holder-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-editor-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-editor-v1.css'), 0, 12) ?>">
@@ -266,6 +267,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
     <div id="phone-agent-workspace" class="phone-agent-workspace"></div>
   </section>
   <section id="phone-chat" role="tabpanel" aria-labelledby="phone-tab-chat" hidden>
+    <nav id="phone-companion-shortcuts" aria-label="Continue on this phone" hidden></nav>
     <div class="phone-chat-history" id="phone-chat-history" tabindex="0" aria-label="Chat history" role="region">
       <h1 id="phone-chat-title">Chat</h1>
       <p id="phone-chat-empty">Send a message to the account owner.</p>

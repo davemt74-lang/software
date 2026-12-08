@@ -90,6 +90,8 @@ function vp3_task_ft_public_v4(PDO $pdo,array $g,array $task,?array $proposal=nu
             ||(in_array($decision,['use','remember'],true)&&$task['title']===$proposal['suggestion'])||($decision==='skip'&&$task['status']==='cancelled'))
             $replacement=['decision'=>$decision==='remember'?'use':$decision,'original'=>$proposal['original_title'],'suggestion'=>$proposal['suggestion']]+($proposal['share_ref']===$g['share_ref']&&!empty($proposal['has_photo'])?['photo_message'=>(int)$proposal['message_id']]:[]);
     }
+    $pickupMessage=vp3_replacement_pickup_message_v1($proposal,$g,$a,$task);
+    if($pickupMessage!==null)$replacement['pickup_message']=$pickupMessage;
     return ['replacement'=>$replacement,'assignment_revision'=>(int)$a['revision'],'assignment'=>$ref===null?'unassigned':(!$valid?'unavailable':($ref===$g['share_ref']?'this_phone':'another_phone')),'response'=>$a['response'],
         'claimed_by'=>$valid&&$ref!==null&&$a['response']==='accepted'?$bound[1]['device_name']:null,
         'can_respond'=>(bool)$g['can_check']&&($ref===null||$ref===$g['share_ref']),
@@ -202,7 +204,13 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
         $message=vp3_replacement_ask_v1($pdo,$u,$g,$list,$task,$a,$input['text']??null,$now,$input['photo']??null);
     }else{
         $pickup=null;
-        if(($input['choice']??null)==='pickup'){
+        if(($input['choice']??null)==='pickup_decision'){
+            $proposal=vp3_replacement_page_v1($pdo,$list['id'],[$task['id']])[$task['id']]??null;
+            $messageId=vp3_replacement_pickup_message_v1($proposal,$g,$a,$task);
+            if($messageId===null || $messageId!==($input['decision_message']??null))
+                throw new RuntimeException('The replacement decision changed. Refresh the list.',409);
+            $pickup=$proposal['suggestion'];
+        }elseif(($input['choice']??null)==='pickup'){
             if($a['assignee_ref']!==$g['share_ref']||$a['response']!=='accepted')throw new RuntimeException('Claim this item first.',403);
             $pref=vp3_replacement_pref_v1($pdo,$list['id'],$task['title']);
             if(!$pref||$pref['version']!==($input['preference_version']??null))throw new RuntimeException('The approved replacement changed. Refresh the list.',409);
@@ -228,10 +236,10 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
             $pdo->prepare('DELETE FROM agent_task_replacement_pickups_v1 WHERE list_id=? AND task_id=?')->execute([$list['id'],$task['id']]);
             $pdo->prepare('INSERT INTO agent_task_replacement_pickups_v1(list_id,task_id,assignment_revision,replacement) VALUES(?,?,?,?)')
                 ->execute([$list['id'],$task['id'],$assignment['revision'],$pickup]);
-            $note='Picked up '.$pickup.' for '.$task['title'].'.';
+            $note='Picked up '.$pickup.' for '.($proposal['original_title']??$task['title']).'.';
         }
         $event=vp3_task_ft_event_v4($pdo,$g,$task,match($choice){'claim'=>'accepted','release'=>'unassigned','done'=>'completed','blocked'=>'blocked','reply'=>'reply'},$request,$now->getTimestamp(),$g['share_ref'],null,$note);$message=match($choice){'claim'=>'You are handling this item.','release'=>'Item released. Another phone can claim it.','done'=>'Item completed.','blocked'=>'Item marked blocked; the owner can review it.','reply'=>'Reply saved for the owner.'};
-        if($choice==='claim'||$pickup!==null)vp3_shopping_phone_event_v1($pdo,$event,$pickup!==null);
+        if($choice==='claim'||($input['choice']??null)==='pickup')vp3_shopping_phone_event_v1($pdo,$event,$pickup!==null);
     }
     if(isset($pickup))$message=$note;
     vp3_task_ft_receipt_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],$request,$signature,$now);
