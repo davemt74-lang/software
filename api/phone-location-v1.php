@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+if(($_GET['companion_remote']??null)==='1'){
+    define('VP3_COMPANION_REMOTE_HOLDER',true);
+    require __DIR__.'/companion-tools-v1.php';
+    exit;
+}
+
 // The paired-device cookie is scoped to this exact path. Keep private owner
 // routes here without broadening that holder credential's cookie authority.
 $workspaceRoutes=array_values(array_intersect(array_keys($_GET),[

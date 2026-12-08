@@ -893,7 +893,7 @@
     if(state.contacts_readiness?.ready===false){listEmpty(host,'Phone contacts need the Cloud database upgrade. Ask an administrator to run upgrade.php, then retry.');host.append(button('Retry',()=>void refresh()));return;}
     if(phoneContactDraft){renderPhoneContact(host);return;}
     const tools=node('div','vp3-phone-contact-toolbar'),search=node('input');search.type='search';search.placeholder='Search contacts';search.setAttribute('aria-label','Search phone contacts');search.dataset.phoneFocusKey='contact-search';search.value=contactQuery;
-    const add=button('+ Contact',()=>void openPhoneContact(0),'vp3-phone-button vp3-phone-primary');add.disabled=state.contact_details_ready!==true||Boolean(stateError||autoCallDraft||calendarDraft);tools.append(search,add);host.append(tools);
+    const add=button('+ Contact',()=>void openPhoneContact(0),'vp3-phone-button vp3-phone-primary');add.disabled=state.contact_details_ready!==true||Boolean(stateError||autoCallDraft||calendarDraft);const scan=node('a','vp3-phone-button','Scan a business card');scan.href=new URL('companion-tools.php?mode=scan',new URL(config.urlbase||'/',location.origin)).href;tools.append(search,add,scan);host.append(tools);
     if(state.contact_details_ready===false)host.append(node('p','vp3-phone-empty','Run the Cloud database upgrade to add contacts and save private notes.'));
     if(state.auto_call?.available===false)host.append(node('p','vp3-phone-empty','Auto Call preferences are unavailable. Run the Cloud database upgrade if needed. Manual calling is unchanged.'));
     else if(state.auto_call?.available===true&&!positive(context.conversation_id))host.append(node('p','vp3-phone-empty','Open a saved private Chat to change Auto Call permissions.'));

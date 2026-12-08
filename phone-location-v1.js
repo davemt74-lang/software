@@ -413,6 +413,12 @@
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});
     productionTasks?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     sharedTaskLists?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
+    const remoteLink=el('open-remote'),scanLink=el('open-card-scan');
+    if(remoteLink&&scanLink){
+      remoteLink.hidden=scanLink.hidden=!paired||paired.status!=='approved';
+      if(!remoteLink.hidden)remoteLink.href='companion-tools.php?mode=remote&device='+encodeURIComponent(paired.id);
+      else remoteLink.removeAttribute('href');
+    }
     shortcuts?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     mediaReviews?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     agentWorkspace?.bind(paired,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!queued&&!claim);

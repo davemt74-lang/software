@@ -73,6 +73,7 @@ await page.addInitScript(() => {
     }
     getPlayerState() { return this.state; }
     getCurrentTime() { return this.position; }
+    getDuration() { return 180; }
     getPlaybackRate() { return 1; }
     getVideoUrl() { return 'https://www.youtube.com/watch?v='+this.id; }
     change(state) { this.state = state; this.events.onStateChange({target:this,data:state}); }
@@ -106,6 +107,13 @@ try {
   const firstReceipt = waitForAction('record');
   await page.evaluate(()=>window.ytFixture.change(1));
   await firstReceipt;
+  const videoRemote=await page.evaluate(()=>{
+    const remote=window.VP3_CHAT_YOUTUBE_V1.remotePlayer();
+    remote.apply({command:'pause'});const paused=window.ytFixture.state;
+    remote.apply({command:'seek',position:16});remote.apply({command:'play'});
+    return [remote.title,remote.next,paused,window.ytFixture.position,window.ytFixture.state,remote.duration];
+  });
+  assert.deepEqual(videoRemote,['Workshop 1',true,2,16,1,180]);
 
   const persisted = waitForAction('position_save',fields=>fields.get('position_ms')==='27452');
   await page.evaluate(() => {
