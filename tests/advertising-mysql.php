@@ -265,6 +265,9 @@ verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['bal
 $first=ad_row($db,'SELECT * FROM vp3_ad_recoveries WHERE deposit=?',[$recovery]);
 verify($first['placement']!==$placement['id'] && (int)$first['delivery_balance']===80 && (int)$first['charge']===25,
     'first delivery proof survives subsequent clicks and renders while Chat is closed');
+$history=ad_campaign_deliveries($db,$brand,$ppcOnly['id']);
+verify(count($history['rows'])===1 && (int)$history['rows'][0]['gross']===0 && (int)$history['rows'][0]['clicks']===1
+    && ad_render_details($db,$brand,$history['rows'][0]['id'])['click_spend']===90,'delivery history includes the free render and attributes the paid click to it');
 $ppcStatus=$status()[$ppcOnly['id']];
 verify($ppcStatus['cost']===90 && $ppcStatus['blockers']===['funds'],'PPC-only status uses the click bid');
 ad_query($db,"UPDATE vp3_ad_campaigns_v1 SET status='paused',product_id=987 WHERE id=?",[$one['id']]);

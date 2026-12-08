@@ -71,3 +71,74 @@ function ad_performance_display(array $m): array
         'Net affiliate commission (USD)'=>$money($m['commission']),'Ad click-through rate'=>$rate($m['ctr']),
         'Purchase rate per click'=>$rate($m['purchase_rate'])];
 }
+
+function ad_delivery_report(PDO $db,int $brand,array $row): array
+{
+    $brief=json_decode($row['brief']??'{}',true);
+    $observed=vp3_ad_observed_terms(json_decode($row['matched'],true)?:[]);
+    $keywords=array_values(array_filter($brief['keywords']??[],static fn($term)=>isset($observed[$term])));
+    $reason=match(true){
+        str_starts_with($row['decision'],'Product brand matched.')=>'The photographed brand matched this campaign.',
+        str_starts_with($row['decision'],'Next eligible campaign')=>'This campaign was the next eligible match within budget.',
+        (bool)$keywords || str_starts_with($row['decision'],'Matched ')=>'The product photo matched this revision’s campaign keywords.',
+        default=>'No matching explanation was recorded for this delivery.'
+    };
+    $metrics=ad_revision_performance($db,$brand,$row['campaign'],(int)$row['revision'],$row['id']);
+    return ['product'=>$row['delivery_product']??$brief['product']??'Delivered ad','campaign'=>$row['campaign'],'revision'=>(int)$row['revision'],
+        'archived'=>$row['brief']!==null,'personalized'=>(bool)$row['personalized'],'delivered_at'=>(int)$row['created_at'],
+        'reason'=>$reason,'keywords'=>$keywords,'charge'=>(int)$row['charge'],
+        'clicks'=>$metrics['clicks'],'click_spend'=>$metrics['click_spend'],'saves'=>$metrics['saves'],'orders'=>$metrics['orders']];
+}
+
+/** Only a recorded render is a delivery. Public affiliate visits can also have placements. */
+function ad_campaign_deliveries(PDO $db,int $owner,string $campaign,string $before=''): array
+{
+    $brandCampaign=ad_row($db,'SELECT brief FROM vp3_ad_campaigns_v1 WHERE owner_user_id=? AND id=?',[$owner,$campaign]);
+    if(!$brandCampaign)throw new DomainException('Campaign unavailable.',404);
+    $args=[$campaign,$owner];
+    $boundary='';
+    if($before!==''){
+        $anchor=ad_row($db,"SELECT r.created_at FROM vp3_ad_events r JOIN vp3_ad_placements p ON p.id=r.placement
+            WHERE r.id=? AND r.kind='render' AND p.campaign=? AND p.brand=?",[$before,$campaign,$owner]);
+        if(!$anchor)throw new DomainException('History page unavailable.',404);
+        $boundary=' AND (r.created_at<? OR (r.created_at=? AND r.id<?))';
+        array_push($args,$anchor['created_at'],$anchor['created_at'],$before);
+    }
+    $rows=ad_query($db,"SELECT r.id,r.created_at,r.gross,p.revision,p.id placement,o.considered_at
+        FROM vp3_ad_events r JOIN vp3_ad_placements p ON p.id=r.placement AND p.campaign=r.campaign
+        LEFT JOIN vp3_ad_offers o ON o.placement=p.id
+        WHERE r.campaign=? AND p.brand=? AND r.kind='render' $boundary
+        ORDER BY r.created_at DESC,r.id DESC LIMIT 26",$args)->fetchAll(PDO::FETCH_ASSOC);
+    $next=null;
+    if(count($rows)>25){
+        array_pop($rows);
+        $next=end($rows)['id'];
+    }
+    if($rows){
+        $placements=array_column($rows,'placement');
+        $slots=implode(',',array_fill(0,count($placements),'?'));
+        $activity=ad_query($db,"SELECT e.placement,
+            COUNT(CASE WHEN e.kind='click' THEN 1 END) clicks,
+            COUNT(DISTINCT CASE WHEN e.kind IN ('purchase','sale') THEN e.reference END) orders
+            FROM vp3_ad_events e WHERE e.campaign=? AND e.placement IN ($slots) GROUP BY e.placement",
+            array_merge([$campaign],$placements))->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+        foreach($rows as &$row){
+            $row+=$activity[$row['placement']];
+            unset($row['placement']);
+        }
+        unset($row);
+    }
+    return ['product'=>json_decode($brandCampaign['brief'],true)['product'],'rows'=>$rows,'next'=>$next];
+}
+
+function ad_render_details(PDO $db,int $owner,string $render): array
+{
+    $row=ad_row($db,"SELECT p.id,p.campaign,p.revision,p.created_at,p.personalized,p.matched,p.decision,
+        r.gross AS charge,v.brief,o.product_name AS delivery_product
+        FROM vp3_ad_events r JOIN vp3_ad_placements p ON p.id=r.placement AND p.campaign=r.campaign
+        LEFT JOIN vp3_ad_published_revisions v ON v.campaign=p.campaign AND v.revision=p.revision AND v.brand=p.brand
+        LEFT JOIN vp3_ad_offers o ON o.placement=p.id
+        WHERE r.id=? AND r.kind='render' AND p.brand=?",[$render,$owner]);
+    if(!$row)throw new DomainException('Delivery unavailable.',404);
+    return ad_delivery_report($db,$owner,$row);
+}
