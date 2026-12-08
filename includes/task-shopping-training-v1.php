@@ -31,7 +31,13 @@ function vp3_shopping_phone_event_v1(PDO $pdo,array $event,bool $pickup): void
     if(!table_exists('specialist_training_shopping_v1'))return;
     $args=[$event['event_ref'],$event['list_id'],$event['task_id']];
     if($pickup){
-        $pdo->prepare('UPDATE specialist_training_shopping_v1 SET pickup_event=? WHERE list_id=? AND next_task_id=? AND approval_message IS NOT NULL AND pickup_event IS NULL')->execute($args);
+        $q=$pdo->prepare('UPDATE specialist_training_shopping_v1 SET pickup_event=? WHERE list_id=? AND next_task_id=? AND approval_message IS NOT NULL AND pickup_event IS NULL');
+        $q->execute($args);
+        if ($q->rowCount() && table_exists('specialist_training_reminders_v1')) {
+            require_once __DIR__.'/specialist-training-calendar-v1.php';
+            $run=vp3_shopping_run_v1($pdo,(int)$event['list_id']);
+            vp3_training_clear_reminder_v1($pdo,(int)$run['owner_user_id'],'shared-shopping',(string)$event['list_id']);
+        }
     }elseif($event['kind']==='accepted'){
         $pdo->prepare('UPDATE specialist_training_shopping_v1 SET claim_event=? WHERE list_id=? AND first_task_id=? AND claim_event IS NULL')->execute($args);
     }

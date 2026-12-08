@@ -3,6 +3,11 @@ declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';require_once __DIR__.'/includes/user-calendar-v1300.php';require_permission('account.access');
 $pdo=db();$user=current_user();if(!$pdo||!$user)redirect(url('/login.php'));if(!user_calendar_schema_ready_v1300($pdo))redirect(url('/upgrade.php'));
 $userId=(int)$user['id'];$eventId=max(0,(int)($_GET['id']??$_POST['event_id']??0));$event=$eventId>0?user_calendar_event_v1300($pdo,$userId,$eventId):null;if($eventId>0&&!$event)redirect(url('/calendar.php'));$wasExisting=$event!==null;
+if ($event && str_starts_with((string)$event['source_reference'],'training-reminder:') && table_exists('specialist_training_reminders_v1')) {
+    require_once __DIR__.'/includes/specialist-training-calendar-v1.php';
+    $row=vp3_training_rows_v1($pdo,'SELECT lesson,attempt FROM specialist_training_reminders_v1 WHERE owner_user_id=? AND event_id=?',[$userId,$eventId])[0]??null;
+    if ($row) {header('Location: '.vp3_training_reminder_link_v1($row['lesson'],$row['attempt']),true,303);exit;}
+}
 $manualMeetingReady=function_exists('video_meeting_manual_schema_ready_v1830')&&video_meeting_manual_schema_ready_v1830($pdo);
 $linkedMeeting=$event&&video_meeting_schema_ready_v1800($pdo)?video_meeting_for_calendar_event_v1800($pdo,(int)$event['id']):null;
 $error='';$notice=trim((string)($_GET['saved']??''));$defaultTimezone=user_calendar_default_timezone_v1300($pdo,$user);$tz=new DateTimeZone($defaultTimezone);$now=new DateTimeImmutable('now',$tz);$minute=(int)$now->format('i');$rounded=$now->modify('+'.(60-$minute).' minutes')->setTime((int)$now->modify('+'.(60-$minute).' minutes')->format('H'),0);$parts=$event?user_calendar_event_local_parts_v1300($event,$defaultTimezone):['timezone'=>$defaultTimezone,'all_day'=>false,'date'=>$rounded->format('Y-m-d'),'start_time'=>$rounded->format('H:i'),'end_date'=>$rounded->modify('+1 hour')->format('Y-m-d'),'end_time'=>$rounded->modify('+1 hour')->format('H:i')];

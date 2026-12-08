@@ -74,6 +74,10 @@ function vp3_training_change_v1(PDO $pdo,array $user,array $input,string $ua): s
 {
     vp3_phone_voicemail_require_private_v1();
     return vp3_phone_workspace_atomic_v1($pdo,function()use($pdo,$user,$input,$ua){
+        if (table_exists('specialist_training_reminders_v1')) {
+            require_once __DIR__.'/section12-data.php';
+            section12_lock_owner($pdo,(int)$user['id']);
+        }
         $scope=vp3_phone_workspace_scope_v1($pdo,$user,[]);
         $line=vp3_phone_workspace_number_v1($pdo,$scope,vp3_phone_workspace_id_v1($input['number_id']??null),false,true);
         $id=$input['run_id']??null;
@@ -125,6 +129,10 @@ function vp3_training_change_v1(PDO $pdo,array $user,array $input,string $ua): s
         $q=$pdo->prepare('UPDATE specialist_training_runs_v1 SET stage=?,revision=revision+1,updated_epoch=?,browser_floor=?,legacy_floor=?,evidence=? WHERE run_id=? AND revision=? AND owner_user_id=?');
         $q->execute([$stage,$now,$browser,$legacy,json_encode($ev,JSON_THROW_ON_ERROR),$id,$run['revision'],$scope['owner_user_id']]);
         if($q->rowCount()!==1)throw new RuntimeException('This attempt changed. Reload it to continue.',409);
+        if (($stage===4 && $run['mode']==='learn') && table_exists('specialist_training_reminders_v1')) {
+            require_once __DIR__.'/specialist-training-calendar-v1.php';
+            vp3_training_clear_reminder_v1($pdo,(int)$scope['owner_user_id'],'incoming',$id);
+        }
         return $id;
     });
 }

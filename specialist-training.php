@@ -13,7 +13,7 @@ if(($_GET['lesson']??'')==='shared-shopping'){
     <title>Tasks &amp; Lists · Specialist Training</title>
     <link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"><link rel="stylesheet" href="<?=e(url('/task-workspace-v1.css'))?>">
     </head><body><main><header><div>Tasks &amp; Lists</div><h1>Specialist Training</h1></header>
-    <section id="shopping-practice" data-owner="<?=(int)$user['id']?>" data-agent="<?=$agent?>" data-endpoint="<?=e(url('/api/agent-task-controls-v1.php'))?>" data-csrf="<?=e(csrf_token())?>"></section></main>
+    <section id="shopping-practice" data-list="<?=(int)filter_var($_GET['list']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]])?>" data-owner="<?=(int)$user['id']?>" data-agent="<?=$agent?>" data-endpoint="<?=e(url('/api/agent-task-controls-v1.php'))?>" data-csrf="<?=e(csrf_token())?>"></section></main>
     <script defer src="<?=e(url('/specialist-training.js').'?v='.filemtime(__DIR__.'/specialist-training.js'))?>"></script>
     <script defer src="<?=e(url('/task-workspace-v1.js').'?v='.filemtime(__DIR__.'/task-workspace-v1.js'))?>"></script>
     </body></html><?php return;
