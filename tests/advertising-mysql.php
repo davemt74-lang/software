@@ -20,6 +20,18 @@ function verify(bool $result, string $label): void
     if (!$result) throw new RuntimeException($label);
     echo "PASS $label\n";
 }
+if(($argv[1]??'')==='--budget-render'){
+    $ready=false;
+    try{
+        $result=ad_placement_tx($db,static function()use($db,$argv,&$ready){
+            $live=vp3_ad_live($db,'ad-'.$argv[2].'-1');
+            if(!$ready){echo "ready\n";flush();fgets(STDIN);$ready=true;}
+            return ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false);
+        });
+        echo $result['id'];
+    }catch(AdRenderBudgetUnavailable){echo 'capped';}
+    exit;
+}
 if (($argv[1]??'')==='--save-offer') {
     echo "ready\n"; flush(); fgets(STDIN);
     ad_save_offer($db,18,$argv[2]);
@@ -126,3 +138,49 @@ verify(ad_performance_revisions($db,17,$campaign['id'])===[6,5] &&
     ad_revision_performance($db,17,$campaign['id'],5)['orders']===2 &&
     ad_revision_performance($db,17,$campaign['id'],6)['orders']===0,
     'Legacy placements keep their revision without historical pixels, and repeated upgrades keep a single baseline');
+
+
+$limited=array_replace($campaign,['id'=>ad_id(),'revision'=>0,'ppr'=>'0.25','ppc'=>'0.10',
+    'budget_version'=>'0','daily_cap'=>'0.30','lifetime_cap'=>'0.30']);
+vp3_ad_save($db,17,$limited,$photo);$id=$limited['id'];
+$workers=[];
+for($i=0;$i<2;$i++){
+    $proc=proc_open([PHP_BINARY,__FILE__,'--budget-render',$id],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if(!is_resource($proc)||trim(fgets($pipes[1]))!=='ready')throw new RuntimeException('Budget worker did not start');
+    $workers[]=[$proc,$pipes];
+}
+foreach($workers as [$proc,$pipes]){fwrite($pipes[0],"go\n");fclose($pipes[0]);}
+$out=[];
+foreach($workers as [$proc,$pipes]){
+    $out[]=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+    if(proc_close($proc)!==0)throw new RuntimeException(end($out)." ".$err);
+}
+$tokens=array_values(array_filter($out,static fn($value)=>preg_match('/^[a-f0-9]{32}$/D',$value)));
+verify(count($tokens)===1&&in_array('capped',$out,true)&&
+    (int)ad_query($db,'SELECT COUNT(*) FROM vp3_ad_placements WHERE campaign=?',[$id])->fetchColumn()===1,
+    'Two independent try-ons with stale snapshots race for $0.30: exactly one $0.25 placement commits');
+$token=$tokens[0];
+vp3_ad_save($db,17,array_replace($limited,['revision'=>1]),null);
+verify(ad_visit($db,18,$token,true)===$limited['affiliate_url'],'the old affiliate destination still works');
+ad_visit($db,18,$token,true);
+ad_confirm_external_purchase($db,17,$token,'budget-order');
+$m=ad_revision_performance($db,17,$id,1);$b=ad_budget_read($db,$id);
+verify($m['spend']===25&&$m['clicks']===1&&$m['orders']===1&&
+    ad_revision_performance($db,17,$id,2)['orders']===0&&(int)$b['spent']===25&&(int)$b['day_spent']===25,
+    'Revision 2 keeps both limits. Revision 1 receives the free click and order without another debit');
+ad_budget_save($db,17,$id,['daily_cap'=>'0.30','lifetime_cap'=>'','budget_version'=>1]);
+try{ad_budget_save($db,18,$id,['daily_cap'=>'','lifetime_cap'=>'','budget_version'=>2]);throw new RuntimeException('Foreign edit accepted');}
+catch(DomainException $e){verify($e->getCode()===404,'foreign brand cannot edit caps');}
+try{ad_budget_save($db,17,$id,['daily_cap'=>'','lifetime_cap'=>'','budget_version'=>1]);throw new RuntimeException('Stale edit accepted');}
+catch(DomainException $e){verify($e->getCode()===409,'stale budget settings cannot overwrite edits');}
+$day=ad_utc_day(time());
+ad_query($db,'UPDATE vp3_ad_budgets SET day_start=? WHERE campaign=?',[$day-86400,$id]);
+$live=vp3_ad_live($db,'ad-'.$id.'-2');
+ad_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
+$b=ad_budget_read($db,$id);
+verify((int)$b['day_start']===$day&&(int)$b['day_spent']===25&&(int)$b['spent']===50,
+    'First render of a new UTC day resets only daily spend');
+ad_budget_install($db);
+verify((int)ad_budget_read($db,$id)['spent']===50,'repeat upgrade preserves the budget');
+ad_query($db,'DELETE FROM vp3_ad_budgets WHERE campaign=?',[$id]);ad_budget_install($db);
+verify((int)ad_budget_read($db,$id)['spent']===50,'upgrading an older campaign imports its full posted spend');

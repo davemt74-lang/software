@@ -7,7 +7,7 @@ require_permission('chat.access');
 $db=db();$user=current_user();$owner=(int)$user['id'];
 header('Cache-Control: private, no-store');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
-if(!table_exists('vp3_aff_stores')||!table_exists('vp3_ad_published_revisions'))redirect(url('/upgrade.php'));
+if(!table_exists('vp3_aff_stores')||!table_exists('vp3_ad_published_revisions')||!table_exists('vp3_ad_budgets'))redirect(url('/upgrade.php'));
 $access=vp3_specialist_runtime_access_v1($db,$user,'advertising');
 if(!$access['allowed']){
     if($access['reason']!=='user_disabled'){
@@ -56,11 +56,14 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $photo=vp3_ad_upload('test_photo')??throw new InvalidArgumentException('Choose a test photograph.');
             $image='data:'.vp3_ad_image_type($photo).';base64,'.base64_encode($photo);
             $test=vp3_ad_rank($db,vp3_ad_analyze_image($user,0,0,$image,$guard),$row);
+        }elseif(($_POST['action']??'')==='budget'&&$row){
+            ad_budget_save($db,$owner,$id,$_POST);
+            redirect(url('/advertising.php?id='.$id.'&budget_saved=1#budget'));
         }elseif(($_POST['action']??'')==='save'){
             $id=vp3_ad_save($db,$owner,$_POST,vp3_ad_upload('artwork'));
             redirect(url('/advertising.php?id='.$id.'&saved=1'));
         }else throw new InvalidArgumentException('Choose a saved campaign.');
-    }catch(DomainException|InvalidArgumentException $e){$error=$e->getMessage();http_response_code($e->getCode()===403?403:422);}
+    }catch(DomainException|InvalidArgumentException $e){$error=$e->getMessage();http_response_code(in_array($e->getCode(),[403,404,409],true)?$e->getCode():422);}
     catch(Throwable $e){$error='The request could not be completed. Reopen the saved campaign before retrying.';http_response_code(409);}
 }
 $q=$db->prepare('SELECT id,brief,status FROM vp3_ad_campaigns_v1 WHERE owner_user_id=? ORDER BY updated_at DESC,id');$q->execute([$owner]);$campaigns=$q->fetchAll(PDO::FETCH_ASSOC);
@@ -74,6 +77,10 @@ $form=['id'=>$row['id']??bin2hex(random_bytes(16)),'revision'=>$row['revision']?
     'status'=>$row['status']??'draft','product_id'=>$row['product_id']??'','likeness_instructions'=>$brief['instructions']??'']+$brief;
 if($error!==''&&($_POST['action']??'')==='save')foreach($form+array_fill_keys(['brand','product','description','product_url','affiliate_url','affiliate_subid','attachment_key','offer_cost'],'') as $k=>$_)
     if(isset($_POST[$k])&&is_string($_POST[$k]))$form[$k]=$_POST[$k];
+$budget=$row?ad_budget_read($db,$id):[];
+$budgetForm=$row?'budget-settings':'campaign';
+$budgetValues=$error!==''&&isset($_POST['budget_version'])?$_POST:[];
+$money=static fn(int $cents):string=>'$'.number_format($cents/100,2);
 $v=static fn($k)=>e((string)($form[$k]??''));
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advertising Specialist · VP3</title>
 <link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body>
@@ -84,6 +91,20 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
 <?php if($row):?><p><a href="<?=e(url('/ad-performance.php?id='.$row['id']))?>">Compare campaign performance</a></p><?php endif;?>
 <?php if($row && $row['status']==='active' && ($brief['affiliate_mode']??'')==='vp3'):?><label>Shareable VP3 affiliate link<input readonly onclick="this.select()" value="<?=e(agent_commerce_absolute_url_v800('/affiliate.php?c='.$row['id']))?>"></label><?php endif;?>
+<section id="budget"><h3>Campaign budget</h3>
+<?php if(isset($_GET['budget_saved'])):?><p role="status">Budget settings saved.</p><?php endif;?>
+<?php if($row):?><form id="budget-settings" method="post"><?=csrf_field()?><input type="hidden" name="action" value="budget"><input type="hidden" name="id" value="<?=e($id)?>"></form><?php endif;?>
+<input type="hidden" form="<?=$budgetForm?>" name="budget_version" value="<?=(int)($budget['version']??0)?>">
+<div class="pair"><?php foreach(['daily_cap'=>'Daily','lifetime_cap'=>'Lifetime'] as $field=>$label):
+$cap=$budget[$field]??null;$spent=$field==='daily_cap'?((int)($budget['day_start']??0)===ad_utc_day(time())?(int)$budget['day_spent']:0):(int)($budget['spent']??0);
+$value=$budgetValues[$field]??($cap===null?'':number_format($cap/100,2,'.',''));?>
+<label><?=e($label)?> limit (USD)<input form="<?=$budgetForm?>" type="number" name="<?=$field?>" min="0" max="999999.99" step=".01" placeholder="Unlimited" value="<?=e(is_string($value)?$value:'')?>">
+<?php if($row):?><small><?=e($money($spent))?> spent · <?=e($cap===null?'Unlimited remaining':$money(max(0,(int)$cap-$spent)).' remaining')?></small><?php endif;?></label>
+<?php endforeach;?></div>
+<p>Leave a limit blank for unlimited spend. Daily spend resets at midnight UTC. Both limits apply across all published revisions.</p>
+<p>Agent Chat and the daily briefing flag a budget at 20% remaining or when it can no longer cover one render.</p>
+<label><span><input form="<?=$budgetForm?>" type="checkbox" name="budget_paused" value="1" <?=(!empty($budgetValues)?isset($budgetValues['budget_paused']):!empty($budget['paused']))?'checked':''?>> Pause ad delivery</span></label>
+<?php if($row):?><button form="<?=$budgetForm?>">Save budget settings</button><?php endif;?></section>
 <form method="post" enctype="multipart/form-data" id="campaign"><?=csrf_field()?>
 <input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?=$v('id')?>"><input type="hidden" name="revision" value="<?=$v('revision')?>">
 <fieldset><legend>Product</legend><label>Brand<input name="brand" maxlength="120" required value="<?=$v('brand')?>"></label>
@@ -107,7 +128,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <label>Additional keywords<input name="keywords" maxlength="600" placeholder="ceramic, saucer, espresso" value="<?=$v('keywords')?>"></label>
 <div class="pair"><label>Pay per render bid (USD)<input name="ppr" type="number" min="0" max="999999.99" step=".01" required value="<?=$v('ppr')?>"></label>
 <label>Pay per click bid (USD)<input name="ppc" type="number" min="0" max="999999.99" step=".01" required value="<?=$v('ppc')?>"></label></div>
-<small>The primary term qualifies a campaign. More matching terms win, followed by PPR and then PPC. Bids rank placements. This release does not debit ad spend.</small></fieldset>
+<small>Matching the product category qualifies a campaign. A visible brand match gets first opportunity within budget, then keyword relevance, PPR and PPC determine placement.</small></fieldset>
 <div class="save"><label>Campaign status<select name="status"><?php foreach(['draft'=>'Draft','active'=>'Published','paused'=>'Paused'] as $k=>$name):?><option value="<?=$k?>" <?=$k===$form['status']?'selected':''?>><?=$name?></option><?php endforeach;?></select></label>
 <button>Save campaign</button></div></form>
 <?php if($row):?><section class="test"><a href="<?=e(url('/ad-partners.php?campaign='.$id))?>">Choose a music partner</a><h2>Campaign testing</h2><p><a href="<?=e(url('/chat.php?vp3_campaign_test='.vp3_ad_key($row)))?>">Test this campaign</a> in your private Try this on workspace. Follow a test order in Considering and Inbox.</p><?php if(table_exists('vp3_ad_art_drafts')): $drafts=ad_query($db,'SELECT d.test_id,d.version,d.published_revision,t.revision FROM vp3_ad_art_drafts d JOIN vp3_ad_tests t ON t.id=d.test_id WHERE t.campaign=? AND t.owner=? ORDER BY t.created_at DESC LIMIT 20',[$id,$owner])->fetchAll(PDO::FETCH_ASSOC);if($drafts):?><h3>Private artwork revisions</h3><ul><?php foreach($drafts as $d):?><li><a href="<?=e(url('/ad-art-draft.php?t='.$d['test_id']))?>"><?=e($d['published_revision']?'Published version '.$d['published_revision']:($d['version']?'Resume artwork draft '.$d['version']:'Design campaign artwork'))?></a> · From campaign version <?=(int)$d['revision']?></li><?php endforeach;?></ul><?php endif;endif;?><h3>Quick photo match</h3><p>Compare this saved campaign with published campaigns. The photo goes to your configured vision service.</p>

@@ -327,13 +327,25 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
             ?vp3_morning_brief_curiosity_item_v1($pdo,$user,$agent,$cid,reviewedAt:$now->getTimestamp()):null;
         if($curiosity!==null)$coverage['curiosity']='ready';
         $assessment=vp3_morning_brief_assess_v1(vp3_coordination_scan_items_v1($snapshot),$coverage,$settings,$work,$curiosity);
+        require_once __DIR__.'/ad-budget-alerts.php';
+        $budgets=ad_budget_alerts($pdo,$user,$agent,$cid,$now->getTimestamp());
+        if($budgets){
+            $assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
+            $assessment['message'].="\n\nAdvertising budgets";
+            foreach(array_slice($budgets,0,3,true) as $alert){
+                $assessment['message'].="\n• ".vp3_top_of_mind_text_v1($alert['product'],100).' — '.$alert['summary'];
+                if(count($assessment['links'])<12)$assessment['links'][]=['source'=>'ad-budget:'.$alert['campaign'],'title'=>'Review campaign budget','url'=>$alert['url']];
+            }
+            if(count($budgets)>3)$assessment['message'].="\n".(count($budgets)-3).' more campaigns have low budgets.';
+        }
         if($assessment===null)return false;
-        if($prioritySlot&&!array_filter($assessment['selected'],static fn(array $item):bool=>!in_array($item['specialist'],['media','curiosity'],true)))return false;
+        if($prioritySlot&&!$budgets&&!array_filter($assessment['selected'],static fn(array $item):bool=>!in_array($item['specialist'],['media','curiosity'],true)))return false;
 
         $proof=['local_day'=>$day,'timezone'=>$local->getTimezone()->getName(),'assessed_at'=>$now->getTimestamp(),
             'conversation_id'=>$cid,'binding_revision'=>$binding['revision'],'routing_revision'=>$settings['revision'],
             'checked'=>$assessment['checked'],'selected'=>$assessment['selected'],'work'=>$assessment['work'],'grouped'=>$assessment['grouped'],
             'payload_hash'=>vp3_morning_brief_payload_hash_v1($assessment['message'],$assessment['links'])];
+        if($budgets)$proof['budget_campaigns']=array_keys(array_slice($budgets,0,3,true));
         $id=agent_brain_v122_upsert_system_memory($user,'initiative_sweep',$subject,'Morning brief assessment',$proof);
         if($id<1)throw new RuntimeException('Morning brief assessment could not be saved.');
         $context=['source'=>VP3_MORNING_BRIEF_SOURCE_V1,'skip_brain_archive'=>true,'sources'=>$assessment['links'],
@@ -370,6 +382,10 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
             ||!is_string($bindingRevision)||!preg_match('/\A[a-f0-9]{32}\z/D',$bindingRevision)
             ||($saved['payload_hash']??null)!==vp3_morning_brief_payload_hash_v1($row['message'],$links)){
             throw new RuntimeException('Morning brief proof changed.');
+        }
+        if(!empty($saved['budget_campaigns'])){
+            require_once __DIR__.'/ad-budget-alerts.php';
+            if(!ad_budget_history_allowed($pdo,$user,$agent,$conversation,$saved['budget_campaigns']))throw new RuntimeException('Campaign budget unavailable.');
         }
         if($selected){
             $binding=['owner_user_id'=>$owner,'agent_id'=>$agent,'conversation_id'=>$conversation,'enabled'=>true,'revision'=>$bindingRevision];
