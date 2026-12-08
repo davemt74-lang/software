@@ -35,7 +35,7 @@ function vp3_task_ft_schema_v4(PDO $pdo): void
         first_task_id BIGINT UNSIGNED NOT NULL,next_task_id BIGINT UNSIGNED NULL,claim_event CHAR(32) NULL,
         approval_message BIGINT UNSIGNED NULL,pickup_event CHAR(32) NULL,
         FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE)$tail");
-    foreach(['specialist_training_shopping_v1'=>['owner'=>'owner_user_id,agent_scope_id,list_id'],'agent_task_replacements_v1'=>['latest'=>'list_id,task_id,message_id'],'agent_task_list_reminders_v4'=>['wake'=>'state,wake_epoch,reminder_ref'],'agent_task_list_events_v4'=>['notice'=>'notice_state,available_epoch,event_ref','owner'=>'owner_user_id,agent_scope_id,list_id,created_epoch,event_ref']] as $table=>$indexes)foreach($indexes as $key=>$columns){
+    foreach(['specialist_training_shopping_v1'=>['owner'=>'owner_user_id,agent_scope_id,list_id'],'agent_task_replacements_v1'=>['latest'=>'list_id,task_id,message_id','pending'=>'owner_user_id,agent_scope_id,decision,message_id'],'agent_task_list_reminders_v4'=>['wake'=>'state,wake_epoch,reminder_ref'],'agent_task_list_events_v4'=>['notice'=>'notice_state,available_epoch,event_ref','owner'=>'owner_user_id,agent_scope_id,list_id,created_epoch,event_ref']] as $table=>$indexes)foreach($indexes as $key=>$columns){
         $name='idx_'.$table.'_'.$key;
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table($columns)");
         else{$q=$pdo->prepare('SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=?');$q->execute([$table,$name]);if(!$q->fetchColumn())$pdo->exec("CREATE INDEX $name ON $table($columns)");}

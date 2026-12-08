@@ -14,6 +14,19 @@ $jpeg='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofH
 ftFails(fn()=>ftPhone('a','task_list_reply',$payload+['photo'=>base64_encode('plain text')]),422,'invalid photo cannot create a Chat card');
 $payload['photo']=$jpeg;
 ftPhone('a','task_list_reply',$payload);$mid=$lastMessage();
+$pending=static fn($cid=10)=>vp3_task_controls_execute_v1($pdo,$u,$p,$cid,['action'=>'replacement_pending'],$now);
+$first=['conversation_id'=>10,'message_id'=>$mid];
+ck($pending()===['ok'=>true,'count'=>1,'first'=>$first],'owner sees only a count and the exact saved message pointer');
+ck($pending(0)['first']===$first,'new private Chat can resume the existing decision');
+ftFails(fn()=>$pending(11),403,'another Agent cannot use this Chat as a viewing scope');
+$pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,updated_at) VALUES(91,1,7,'')");
+ck($pending(91)['first']===$first,'another private thread can open the original request');
+$pdo->exec("ALTER TABLE chat_conversations ADD COLUMN artist_workspace_id INTEGER");
+$pdo->exec("UPDATE chat_conversations SET artist_workspace_id=4 WHERE id=10");
+ck($pending(91)['count']===0,'a source that became a workspace is excluded');
+ftFails(fn()=>$pending(10),403,'workspace Chat cannot see the private count');
+$pdo->exec("UPDATE chat_conversations SET artist_workspace_id=NULL WHERE id=10");
+$pdo->exec("DELETE FROM chat_conversations WHERE id=91");
 $photoRead=static fn($letter)=>ftPhone($letter,'task_list_read',['share_ref'=>ftRead($letter,$shopping)['ref'],'photo_message'=>$mid]);
 ck($photoRead('a')['photo']==='data:image/jpeg;base64,'.$jpeg,'submitting credential can reopen its saved photo');
 ftFails(fn()=>$photoRead('b'),404,'another connected phone cannot fetch a guessed photo');
@@ -21,11 +34,20 @@ ck(!isset($project('b')['followthrough']['replacement']['photo_message']),'share
 ck(runControl(['action'=>'replacement_read','message_id'=>$mid])['photo']===$photoRead('a')['photo'],'private owner card returns the saved photo');
 
 ck(ftPhone('a','task_list_reply',$payload)['replayed']&&$lastMessage()===$mid,'retry posts exactly one decision card');
+$otherList=ftMake('list','Bakery');ftShare($otherList,['b'=>[true,false]]);
+$second=ftMake('task','Bread',['list_id'=>$otherList['id']]);
+foreach(['claim','replacement'] as $choice){
+    ftPhone('b','task_list_reply',ftInput(ftRead('b',$otherList),$second['id'],['choice'=>$choice,'text'=>'Rye bread']));
+}
+ck($pending()===['ok'=>true,'count'=>2,'first'=>$first],'multiple live questions keep the oldest first');
+$decide($lastMessage(),'skip');
 ftFails(fn()=>$send('a','replacement','Skim milk'),409,'second outstanding request is rejected');
 ck(runControl(['action'=>'replacement_read','message_id'=>$mid])['suggestion']==='2% milk'&&$project('b')['followthrough']['replacement']['decision']==='pending','private Chat and phones use the saved proposal');
 ftFails(fn()=>vp3_task_controls_execute_v1($pdo,$u,$p,11,['action'=>'replacement_decide','message_id'=>$mid,'choice'=>'skip'],$now),403,'another conversation cannot act on the card');
 ck($decide($mid,'look')['decision']==='look'&&$project('a')['title']==='Whole milk'&&$project('b')['followthrough']['replacement']['decision']==='look','keep looking preserves the original item and informs both phones');
+ck($pending()['count']===0,'answered questions clear across owner reads');
 $send('a','replacement','2% milk');$mid=$lastMessage();$send('a','release');
+ck($pending()['count']===0,'a released claim drops out even before an owner opens the card');
 ftFails(fn()=>$decide($mid,'use'),409,'releasing a claim expires the outstanding card');
 $send('a','claim');$send('a','replacement','2% milk');$mid=$lastMessage();
 $decide($mid,'use');$decide($mid,'use');
