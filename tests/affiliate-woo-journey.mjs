@@ -74,6 +74,7 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
   wp('pay',order,click);
   await tray('inbox');await shopper.getByText('Purchased · Network store',{exact:true}).waitFor();
   await page.goto(performanceUrl);
+  assert.deepEqual(await metric('Ad spend (USD)').allTextContents(),['$0.25','$0.00']);
   assert.deepEqual(await metric('Paid orders').allTextContents(),['1','0']);
   assert.deepEqual(await metric('Net affiliate commission (USD)').allTextContents(),['$10.00','$0.00']);
   wp('refund',order,click,'25');

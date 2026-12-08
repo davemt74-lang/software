@@ -69,6 +69,12 @@ try{
           'conversation_id'=>$conversationId,'working_attention_binding'=>$pageBinding,
           'health'=>vp3_initiative_worker_health_v1($pdo,$user,$agentId,$conversationId)];
         try{
+          require_once dirname(__DIR__).'/includes/ad-budget-alerts.php';
+          $core['agent_core_context']['budget_cards_posted']=ad_budget_announce($pdo,$user,$agentId,$conversationId,time());
+        }catch(Throwable $error){
+          agent_runtime_v125_trace('advertising.budget_notice_unavailable',['user_id'=>(int)$user['id'],'error_class'=>get_class($error)]);
+        }
+        try{
           require_once dirname(__DIR__).'/includes/agent-token-balance-notice-v1.php';
           vp3_token_balance_notice_sync_v1($pdo,$user);
         }catch(Throwable $error){

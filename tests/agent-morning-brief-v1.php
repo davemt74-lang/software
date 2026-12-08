@@ -306,4 +306,26 @@ $pdo->exec('UPDATE agent_connection_gmail_inbox_v1 SET enabled=1 WHERE owner_use
 $pdo->exec('DELETE FROM agent_email_running_report_v1 WHERE owner_user_id=1');
 canvas_pipeline_check(morning_brief_hidden($nextRow,$owner,$agent,14),'deleting the source report cannot leave its private summary readable');
 
+require_once dirname(__DIR__).'/includes/ad-budget-alerts.php';
+vp3_ad_install($pdo);
+$budgetDay=$morning->modify('+10 days');$stamp=$budgetDay->getTimestamp();$campaignId=ad_id();
+ad_query($pdo,'INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at)
+    VALUES(?,?,1,?,?,?,?,?,?,?,?,?)',[$campaignId,$owner['id'],'active','shirt',null,json_encode(['product'=>'Morning test shirt']),25,10,'image/jpeg','fixture',gmdate('Y-m-d H:i:s',$stamp)]);
+ad_query($pdo,'INSERT INTO vp3_ad_budgets(campaign,daily_cap,lifetime_cap,spent,day_start,day_spent) VALUES(?,?,?,?,?,?)',
+    [$campaignId,30,30,25,ad_utc_day($stamp),25]);
+canvas_pipeline_check(ad_budget_announce($pdo,$owner,8,12,$stamp)===1 && ad_budget_announce($pdo,$owner,8,12,$stamp)===0,
+    'two low limits produce one private owner Chat card and repeat heartbeats stay quiet');
+$card=ad_row($pdo,"SELECT message,context_json FROM chat_messages WHERE conversation_id=12 AND context_json LIKE '%advertising_budget_notice%' ORDER BY id DESC LIMIT 1");
+canvas_pipeline_check(str_contains($card['message'],'$0.05 of $0.30') && json_decode($card['context_json'],true)['ad_budget_card']['campaign']===$campaignId,
+    'budget card carries exact remaining cents and its campaign action');
+canvas_pipeline_check(!ad_budget_history_allowed($pdo,['id'=>99],8,12,[$campaignId]),'foreign owner cannot reopen a budget alert');
+canvas_pipeline_check(morning_brief_post($owner,$otherBinding,['coverage'=>[],'items'=>[]],$budgetDay),
+    'low advertising balance can supply the daily brief when no other specialist has data');
+$briefs=morning_brief_rows();$onlyBudget=end($briefs);
+canvas_pipeline_check(str_contains($onlyBudget['message'],'Morning test shirt') && str_contains($onlyBudget['message'],'$0.05 of $0.30') &&
+    !morning_brief_hidden($onlyBudget,$owner,8,12),'the daily brief includes verified low-budget data and passes saved proof checks');
+ad_query($pdo,'UPDATE vp3_ad_budgets SET daily_cap=NULL,lifetime_cap=NULL WHERE campaign=?',[$campaignId]);
+canvas_pipeline_check(!ad_budget_alerts($pdo,$owner,8,12,$stamp) && !ad_budget_announce($pdo,$owner,8,12,$stamp),
+    'healthy or unlimited campaigns supply neither a warning nor a briefing item');
+
 echo 'MORNING_BRIEF=PASS ('.($checks-$briefStart).' assertions, '.($mysql?'mysql':'sqlite').")\n";

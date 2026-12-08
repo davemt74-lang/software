@@ -1835,6 +1835,7 @@
       coordination_reply:raw.initiative_coordination_reply_v1===true && raw.initiative_coordination_source_changed_v1!==true,
       research_canvas_v1:raw.source==='agent_initiative' || raw.media_research_v1 ? raw.research_canvas_v1 : null,
       media_research_v1:raw.media_research_v1 && typeof raw.media_research_v1==='object' ? raw.media_research_v1 : null,
+      ad_budget_card:raw.source==='advertising_budget_notice' ? raw.ad_budget_card : null,
       coding_canvas_card_v1:raw.source==='agent_coding_canvas' ? raw.coding_canvas_card_v1 : null,
       screen_insights_v1:raw.source==='agent_screen_insights' ? raw.screen_insights_v1 : null,
       gmail_inbox_review_v1:['agent_connection_gmail_first_review','agent_connection_gmail_inbox_update'].includes(raw.source) ? raw.gmail_inbox_review_v1 : null,
@@ -2097,6 +2098,18 @@
       }
       node.src = image.href;
     }
+  }
+
+  function bindAdBudgetCard(element, card) {
+    const body=element?.querySelector('.message-body');
+    if(!body||!card||!/^[a-f0-9]{32}$/.test(card.campaign)||typeof card.summary!=='string')return;
+    const panel=document.createElement('section');
+    panel.className='vp3-chat-app-result-card';
+    const title=document.createElement('strong'),summary=document.createElement('p'),action=document.createElement('a');
+    title.textContent='Campaign budget alert · '+card.product;
+    summary.textContent=card.summary;action.textContent='Review campaign budget';
+    action.href=new URL('advertising.php?id='+card.campaign+'#budget',location.href).href;
+    panel.append(title,summary,action);body.replaceChildren(panel);
   }
 
   function bindCodingCanvasCardV1(element, card) {
@@ -4876,6 +4889,7 @@
       );
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
+        bindAdBudgetCard(renderedMessage,context.ad_budget_card);
         bindCodingCanvasCardV1(renderedMessage,context.coding_canvas_card_v1);
         bindGmailReviewProjectionV1(renderedMessage,context);
       }
@@ -5267,6 +5281,7 @@
       const renderedMessage=addMessage(message.role==='user'?'user':'assistant',message.message,context.sources,context.media,context.playlist_title,context.stem_media||[],context.actions||[],context.cards||[],context.system_app_action_card||null,context.knowledge_actions_r9||null,context.canvas_media||null,context.youtube_results||null,false);
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
+        bindAdBudgetCard(renderedMessage,context.ad_budget_card);
         bindCodingCanvasCardV1(renderedMessage,context.coding_canvas_card_v1);
         bindGmailReviewProjectionV1(renderedMessage,context);
       }

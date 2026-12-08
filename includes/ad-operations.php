@@ -6,6 +6,7 @@ require_once __DIR__.'/affiliate-network.php';
 require_once __DIR__.'/ad-campaign-test.php';
 require_once __DIR__.'/ad-art-draft.php';
 require_once __DIR__.'/ad-performance.php';
+require_once __DIR__.'/ad-budgets.php';
 
 function ad_ops_install(PDO $db): void
 {
@@ -30,6 +31,7 @@ function ad_ops_install(PDO $db): void
         $db->exec("CREATE TABLE IF NOT EXISTS vp3_ad_$name ($columns$index)");
     }
     ad_performance_install($db);
+    ad_budget_install($db);
 }
 function ad_query(PDO $db,string $sql,array $args=[]): PDOStatement
 {
@@ -70,11 +72,11 @@ function ad_moderate(PDO $db,int $actor,string $id,int $version,bool $hold,strin
         ad_query($db,'INSERT INTO vp3_ad_audit VALUES(?,?,?,?,?,?)',[ad_id(),$id,$actor,$hold?'suspend':'reinstate',$reason,time()]);
     });
 }
-function ad_event(PDO $db,array $p,string $kind,string $ref,int $gross,int $share,int $actor=0,bool $cleared=false,string $origin=''): void
+function ad_event(PDO $db,array $p,string $kind,string $ref,int $gross,int $share,int $actor=0,bool $cleared=false,string $origin='',?int $createdAt=null): void
 {
     $id=hash('sha256',json_encode([$p['campaign'],$kind,$ref],JSON_THROW_ON_ERROR));
     ad_query($db,'INSERT INTO vp3_ad_events(id,placement,campaign,artist,kind,reference,origin_ref,evidence,gross,share,cleared,receipt,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [$id,$p['id'],$p['campaign'],$p['artist'],$kind,$ref,$origin,in_array($kind,['sale','refund','purchase'],true)?hash('sha256',json_encode([$p['brand'],$kind,$ref])):null,$gross,$share,(int)$cleared,'',$actor,time()]);
+        [$id,$p['id'],$p['campaign'],$p['artist'],$kind,$ref,$origin,in_array($kind,['sale','refund','purchase'],true)?hash('sha256',json_encode([$p['brand'],$kind,$ref])):null,$gross,$share,(int)$cleared,'',$actor,$createdAt??time()]);
 }
 function ad_affiliate_destination(string $url,string $parameter,string $token): string
 {
@@ -87,20 +89,23 @@ function ad_affiliate_destination(string $url,string $parameter,string $token): 
     return $parts[0].(str_contains($parts[0],'?')?'&':'?').$parameter.'='.$token.(isset($parts[1])?'#'.$parts[1]:'');
 }
 /** Called inside the same transaction as the newly delivered chat card. */
-function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool $personal,bool $publicLink=false): array
+function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool $personal,bool $publicLink=false,bool $prepareOnly=false): array
 {
     $cid=$campaign['id'];$brand=(int)$campaign['owner_user_id'];$owner=(int)$row['owner_user_id'];
     $deal=ad_row($db,"SELECT id,artist,render_bp,affiliate_bp,title FROM vp3_ad_deals WHERE campaign=? AND status='accepted'".ad_lock($db),[$cid]);
     $token=ad_id();$p=['id'=>$token,'campaign'=>$cid,'artist'=>(int)($deal['artist']??0)];
     $charge=$owner!==$brand&&$owner!==$p['artist'];
     $ppr=$charge&&!$publicLink?(int)$campaign['ppr']:0;$ppc=$charge&&!$publicLink?(int)$campaign['ppc']:0;
+    $now=time();
+    if(!$publicLink&&!ad_budget_authorize($db,$cid,$ppr,!$prepareOnly,$now))throw new AdRenderBudgetUnavailable('Campaign delivery is paused or the render exceeds the remaining budget.');
+    if($prepareOnly)return [];
     ad_query($db,'INSERT INTO vp3_ad_placements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[
         $token,$row['generation_id'],$cid,$campaign['revision'],$owner,$brand,$campaign['product_id']??null,$p['artist'],$deal['id']??'',$deal['render_bp']??0,$deal['affiliate_bp']??0,
         $ppr,$ppc,ad_affiliate_destination($campaign['affiliate_url'],$campaign['affiliate_subid']??'',$token),json_encode(array_values($match['advertising_keywords']??[]),JSON_THROW_ON_ERROR),(string)($match['reason']??''),(int)$personal,time()]);
     if(($campaign['affiliate_mode']??'outside')==='vp3'){
         ad_query($db,'INSERT INTO vp3_aff_clicks VALUES(?,?,?,?)',[$token,$campaign['store'],$campaign['store_item'],($owner===$brand||($owner>0&&$owner===$p['artist']))?0:$campaign['commission_bp']]);
     }
-    if(!$publicLink)ad_event($db,$p,'render',$token,$ppr,ad_share($ppr,(int)($deal['render_bp']??0)));
+    if(!$publicLink)ad_event($db,$p,'render',$token,$ppr,ad_share($ppr,(int)($deal['render_bp']??0)),0,false,'',$now);
     $supportsOffers=table_exists('vp3_ad_offers');
     $paid=($campaign['offer_cost']??'paid')!=='free';
     if($supportsOffers&&!empty($campaign['product_id'])){
@@ -112,11 +117,16 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
 }
 function ad_visit(PDO $db,int $shopper,string $token,bool $click): string
 {
-    return ad_tx($db,static function()use($db,$shopper,$token,$click){
+    return ad_placement_tx($db,static function()use($db,$shopper,$token,$click){
         $p=ad_row($db,'SELECT * FROM vp3_ad_placements WHERE id=? AND shopper=?'.ad_lock($db),[$token,$shopper]);
         if(!$p||ad_row($db,'SELECT campaign FROM vp3_ad_holds WHERE campaign=?'.ad_lock($db),[$p['campaign']]))throw new DomainException('Placement unavailable.');
+        if($click && (int)$p['ppc']>0)ad_budget_read($db,$p['campaign'],true);
         $id=hash('sha256',json_encode([$p['campaign'],'click',$token]));
-        if($click&&!ad_row($db,'SELECT id FROM vp3_ad_events WHERE id=?'.ad_lock($db),[$id]))ad_event($db,$p,'click',$token,(int)$p['ppc'],0);
+        if($click&&!ad_row($db,'SELECT id FROM vp3_ad_events WHERE id=?'.ad_lock($db),[$id])){
+            $charge=(int)$p['ppc'];$now=time();
+            if($charge && !ad_budget_authorize($db,$p['campaign'],$charge,true,$now))$charge=0;
+            ad_event($db,$p,'click',$token,$charge,0,0,false,'',$now);
+        }
         return $p['destination'];
     });
 }

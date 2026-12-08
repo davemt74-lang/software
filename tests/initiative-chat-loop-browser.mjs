@@ -96,7 +96,15 @@ async function fixture(agentId,{enabled=false,paused=false,twoTabs=false,initial
       ].join('')});
     }
     if(sources[url.pathname.slice(1)])return route.fulfill({contentType:'text/javascript',body:sources[url.pathname.slice(1)]});
-    const body=request.method()==='POST'?request.postDataJSON():null;
+    let body=null;
+    if(request.method()==='POST'){
+      const contentType=request.headers()['content-type']||'';
+      if(contentType.startsWith('multipart/form-data')){
+        const fields=await new Response(request.postDataBuffer(),{headers:{'Content-Type':contentType}}).formData();
+        body=Object.fromEntries(fields);
+        if(typeof body.context==='string')body.context=JSON.parse(body.context);
+      }else body=request.postDataJSON();
+    }
     if(url.pathname==='/api/agent-activity-v94.php'){
       activities.push(body);
       const cid=Number(body.context.conversation_id),eligible=body.context.visible===true&&body.context.focused===true
@@ -233,6 +241,17 @@ async function fixture(agentId,{enabled=false,paused=false,twoTabs=false,initial
 }
 
 try{
+  const budgets=await fixture(17,{paused:true});
+  try{
+    const id='a'.repeat(32);
+    budgets.addMessage(42,{id:21,role:'assistant',message:'Campaign budget alert',created_at:'2026-10-30 14:00:50',
+      context_json:JSON.stringify({source:'advertising_budget_notice',ad_budget_card:{campaign:id,product:'Navy shirt',summary:'Lifetime budget: $0.05 of $0.30 remaining'}})});
+    const page=await budgets.open();
+    const card=page.locator('.vp3-chat-app-result-card').filter({hasText:'Navy shirt'});
+    await card.getByText('Lifetime budget: $0.05 of $0.30 remaining').waitFor();
+    assert.equal(new URL(await card.getByRole('link',{name:'Review campaign budget'}).getAttribute('href')).searchParams.get('id'),id);
+    console.log('PASS saved budget notice renders a balance card in Agent Chat with its own campaign link');
+  }finally{await budgets.context.close();}
   const github=await fixture(17,{paused:true});
   try{
     const page=await github.open();

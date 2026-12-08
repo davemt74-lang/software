@@ -141,3 +141,21 @@ ad_art_update($pdo,$user,$artId,1,'retest',[]);
 ad_moderate($pdo,9,$campaign['id'],1,true,'Under review');
 denyTry(fn()=>ad_art_update($pdo,$user,$artId,1,'publish',['confirm'=>'publish']),'moderation or a superseded base prevents publication');
 expectTry($jobs()===$trialJobs,'retest and design handoff create zero provider jobs');
+
+
+// The observation can outlive the quote while the user's try-on is being prepared.
+$preferred=array_replace($raw,['observed_brand'=>'Cafe Studio']);
+$primary=vp3_ad_rank($pdo,$preferred,null,false,1);
+expectTry($primary['winner']==='ad-'.$ext['id'].'-3','visible product brand has first opportunity before bid tie-breaks');
+ad_budget_save($pdo,2,$ext['id'],['daily_cap'=>'0.00','lifetime_cap'=>'','budget_version'=>'0']);
+$runner='ad-'.$tie['id'].'-2';
+expectTry(vp3_ad_rank($pdo,$preferred,null,false,1)['winner']===$runner,'over-budget brand yields to a matching funded campaign');
+$synthetic=['owner_user_id'=>1,'agent_id'=>7,'conversation_id'=>11,'generation_id'=>ad_id()];
+$beforeCards=count($cards());$late=vp3_sample_ads_card($pdo,$synthetic,$primary,false,123456);
+$list=$cards();$meta=json_decode(end($list)['context_json'],true);
+expectTry($late['winner']===$runner&&count($list)===$beforeCards+1&&!$meta['personalized']
+    &&$meta['canvas_media']['asset_ids']===[$meta['creative_asset']],'a late budget loss emits one fallback card with the correct brand artwork');
+expectTry(vp3_sample_ads_card($pdo,$synthetic,$primary)['message']===$late['message'],'retry returns the original fallback card');
+ad_budget_save($pdo,2,$tie['id'],['daily_cap'=>'','lifetime_cap'=>'','budget_paused'=>1,'budget_version'=>0]);
+$synthetic['generation_id']=ad_id();
+expectTry(vp3_sample_ads_card($pdo,$synthetic,$primary)['winner']===null&&count($cards())===$beforeCards+1,'exhausted inventory leaves the try-on intact without a billable ad');

@@ -635,7 +635,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             try{
                 $parent=vp3_image_row_v1($pdo,$user,$config['ad_delivery']['parent']);
                 vp3_image_authority_v1($pdo,$user,$parent);
-                vp3_sample_ads_card($pdo,$parent,['winner'=>$config['ad_delivery']['campaign']]);
+                vp3_sample_ads_card($pdo,$parent,['winner'=>$config['ad_delivery']['campaign']]+$config['ad_delivery']);
             }catch(Throwable){/* The parent result can recover the brand card. */}
         }
         if($callImage){try{vp3_call_image_reconcile_v1($pdo,$user,$row);}catch(Throwable){}}

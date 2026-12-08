@@ -105,11 +105,14 @@ function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
     ad_affiliate_destination($termsOfSale['affiliate_url'],$termsOfSale['affiliate_subid'],'preview');
     $brief=json_encode($termsOfSale+['offer_cost'=>$offerCost??'paid','attachment_key'=>$attachmentKey,'attachment_name'=>$attachmentName,'brand'=>$brand,'product'=>$name,'description'=>$description,'product_url'=>$productUrl,
         'keywords'=>$terms,'instructions'=>$instructions],JSON_THROW_ON_ERROR);
-    ad_tx($db,static function()use($db,$owner,$id,$rev,$status,$category,$productId,$brief,$ppr,$ppc,$mime,$image){
+    ad_tx($db,static function()use($db,$owner,$id,$rev,$input,$status,$category,$productId,$brief,$ppr,$ppc,$mime,$image){
         $now=gmdate('Y-m-d H:i:s');
         if(!$rev){
             $q=$db->prepare('INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at) VALUES(?,?,1,?,?,?,?,?,?,?,?,?)');
             $q->execute([$id,$owner,$status,$category,$productId,$brief,$ppr,$ppc,$mime,$image,$now]);
+            ad_query($db,'INSERT INTO vp3_ad_budgets(campaign) VALUES(?)',[$id]);
+            if(array_key_exists('daily_cap',$input)||array_key_exists('lifetime_cap',$input))
+                ad_budget_save($db,$owner,$id,$input);
         }else{
             $args=[$status,$category,$productId,$brief,$ppr,$ppc,$now];
             $sql='UPDATE vp3_ad_campaigns_v1 SET revision=revision+1,status=?,category=?,product_id=?,brief=?,ppr=?,ppc=?,updated_at=?';
@@ -139,10 +142,10 @@ function vp3_ad_observed_terms(array $keywords): array
     return $terms;
 }
 
-function vp3_ad_live_sql(): string
+function vp3_ad_live_sql(string $joins=''): string
 {
     return " FROM vp3_ad_campaigns_v1 c JOIN users u ON u.id=c.owner_user_id AND u.is_active=1
-        LEFT JOIN agent_commerce_products_v800 p ON p.id=c.product_id AND p.owner_user_id=c.owner_user_id
+        LEFT JOIN agent_commerce_products_v800 p ON p.id=c.product_id AND p.owner_user_id=c.owner_user_id $joins
         WHERE c.status='active' AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id) AND (c.product_id IS NULL OR p.is_active=1)";
 }
 
@@ -156,34 +159,42 @@ function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?
     return $row?json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR)+$row:null;
 }
 
-function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replaceCandidate=false): array
+function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replaceCandidate=false,int $shopper=0,bool $all=false): array
 {
     if(($match['analysis']??'')!=='complete'||!table_exists('vp3_ad_campaigns_v1'))return $match;
     if(!table_exists('vp3_ad_holds'))return array_replace($match,['winner'=>null,'eligible'=>[],'reason'=>'Advertising is awaiting Database Upgrade.']);
     $terms=vp3_ad_observed_terms($match['advertising_keywords']??[]);
     if(!$terms)return $match;
-    $q=$db->prepare('SELECT c.id,c.revision,c.brief,c.category,c.ppr,c.ppc'.vp3_ad_live_sql().' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')');
-    $q->execute(array_keys($terms));$eligible=[];
+    $budgetJoin=$testCampaign?'':' LEFT JOIN vp3_ad_budgets b ON b.campaign=c.id';
+    $fields=$testCampaign?'':',b.paused,b.daily_cap,b.lifetime_cap,b.spent,b.day_start,b.day_spent,
+        EXISTS(SELECT 1 FROM vp3_ad_deals d WHERE d.campaign=c.id AND d.status=\'accepted\' AND d.artist=?) artist_view';
+    $q=$db->prepare('SELECT c.id,c.owner_user_id,c.revision,c.brief,c.category,c.ppr,c.ppc'.$fields.vp3_ad_live_sql($budgetJoin).' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')');
+    $q->execute($testCampaign?array_keys($terms):[$shopper,...array_keys($terms)]);$eligible=[];
+    $day=ad_utc_day(time());$brand=vp3_ad_term($match['observed_brand']??'');
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
     if($testCampaign&&$replaceCandidate){
         $rows=array_filter($rows,static fn($row)=>$row['id']!==$testCampaign['id']);
     }
     if($testCampaign&&($replaceCandidate||$testCampaign['status']!=='active')&&isset($terms[$testCampaign['category']]))$rows[]=$testCampaign;
     foreach($rows as $row){
+        if(!$testCampaign){
+            $billable=$shopper!==(int)$row['owner_user_id'] && !$row['artist_view'];
+            if(!ad_budget_fits($row,$billable?(int)$row['ppr']:0,$day))continue;
+        }
         $ad=json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR);
         $hits=array_values(array_filter($ad['keywords'],static fn($term)=>isset($terms[$term])));
         $eligible[]=['id'=>vp3_ad_key($row),'label'=>$ad['brand'].' · '.$ad['product'],'hits'=>$hits,
-            'ppr'=>(int)$row['ppr'],'ppc'=>(int)$row['ppc'],'ad'=>$ad];
+            'priority'=>$brand!==''&&$brand===vp3_ad_term($ad['brand']),'ppr'=>(int)$row['ppr'],'ppc'=>(int)$row['ppc'],'ad'=>$ad];
     }
     if(!$eligible){
         if(!$testCampaign&&!$db->query('SELECT 1 FROM vp3_ad_campaigns_v1 LIMIT 1')->fetchColumn())return $match;
-        $match['winner']=null;$match['eligible']=[];$match['reason']='No published campaign targets a product keyword observed in this photo.';
+        unset($match['campaign'],$match['creative']);$match['winner']=null;$match['eligible']=[];$match['reason']='No available campaign matches this product within its delivery limits.';
         return $match;
     }
-    usort($eligible,static fn($a,$b)=>(count($b['hits'])<=>count($a['hits']))?:($b['ppr']<=>$a['ppr'])?:($b['ppc']<=>$a['ppc'])?:strcmp($a['id'],$b['id']));
+    usort($eligible,static fn($a,$b)=>($b['priority']<=>$a['priority'])?:(count($b['hits'])<=>count($a['hits']))?:($b['ppr']<=>$a['ppr'])?:($b['ppc']<=>$a['ppc'])?:strcmp($a['id'],$b['id']));
     $top=$eligible[0];$ad=$top['ad'];
-    $match['winner']=$top['id'];$match['reason']='Matched '.implode(', ',$top['hits']).'. Relevance ranks first. Equal matches use the render bid, then the click bid.';
-    $match['eligible']=array_map(static fn($item)=>array_intersect_key($item,array_flip(['id','label','hits'])),array_slice($eligible,0,15));
+    $match['winner']=$top['id'];$match['reason']=($top['priority']?'Product brand matched. ':'').'Matched '.implode(', ',$top['hits']).'. Relevance ranks first. Equal matches use the render bid, then the click bid.';
+    $match['eligible']=array_map(static fn($item)=>array_intersect_key($item,array_flip(['id','label','hits'])),$all?$eligible:array_slice($eligible,0,15));
     $match['campaign']=array_intersect_key($ad,array_flip(['brand','product','affiliate_url']));
     $match['creative']=url('/advertising-image.php?creative='.rawurlencode($top['id']));
     return $match;

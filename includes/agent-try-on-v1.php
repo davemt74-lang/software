@@ -136,6 +136,8 @@ function vp3_ad_analyze_image(array $user,int $agent,int $chat,string $image,Clo
         $match=vp3_sample_ads_match('photo',implode(' ',$words));
         $match['description']=trim($description);
         $match['advertising_keywords']=array_values(array_unique(array_map(static fn($term)=>strtolower(trim($term)),$words)));
+        $brand=$data['brand']??'';
+        if(is_string($brand)&&mb_strlen($brand)<=120)$match['observed_brand']=trim($brand);
         $match['analysis']='complete';
     }catch(Throwable){
         $match=vp3_sample_ads_match('photo','');
@@ -161,7 +163,7 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
         return vp3_sample_ads_follow($db,$user,$row);
     }
     if($in['action']==='try_on_ad_preview'&&($in['scenario']??'')==='photo'){
-        return ['match'=>vp3_sample_ads_preview(vp3_ad_rank($db,vp3_try_on_photo_match($db,$user,$principal,$context,$in['product']??[],$analyze)))];
+        return ['match'=>vp3_sample_ads_preview(vp3_ad_rank($db,vp3_try_on_photo_match($db,$user,$principal,$context,$in['product']??[],$analyze),null,false,(int)$user['id']))];
     }
     if($in['action']==='try_on_ad_preview')return ['match'=>vp3_sample_ads_preview(vp3_sample_ads_match((string)($in['scenario']??''),mb_substr((string)($in['details']??''),0,500)))];
     if($in['action']==='try_on_portraits')return ['likeness'=>vp3_ad_likeness($db,(int)$user['id']),'portraits'=>vp3_try_on_portraits($db,(int)$user['id'],$agent,$chat)];
@@ -189,7 +191,7 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
                 if($test['scenario']==='photo'){
                     $key=vp3_try_on_photo_key($user,$agent,$chat,$refs[1]);
                     $entry=$_SESSION['vp3_try_on_photo_matches'][$key]??null;
-                    $match=$previous['test_ad']['match']??(isset($entry['match'])?vp3_ad_rank($db,$entry['match']):null);
+                    $match=$previous['test_ad']['match']??(isset($entry['match'])?vp3_ad_rank($db,$entry['match'],null,false,(int)$user['id']):null);
                     if(($match['scenario']??null)!=='photo')throw new DomainException('Analyze the selected product photo again.',409);
                 }else $match=vp3_sample_ads_match($test['scenario'],$details);
                 $sample=['test_ad'=>['match'=>$match,'likeness'=>$test['likeness']]];

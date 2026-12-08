@@ -38,6 +38,13 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
     foreach($rows as &$row){
         if(($row['role']??null)!=='assistant')continue;
         $context=json_decode((string)($row['context_json']??''),true,32);
+        if(($context['source']??null)==='advertising_budget_notice'){
+            require_once __DIR__.'/ad-budget-alerts.php';
+            if(!ad_budget_history_allowed($pdo,$user,$agent,$conversation,[$context['ad_budget_card']['campaign']??null])){
+                $row['message']='Campaign budget unavailable.';$row['context_json']='{}';
+            }
+            continue;
+        }
         if(($context['source']??null)==='agent_initiative_morning_brief'){
             require_once __DIR__.'/agent-morning-brief-v1.php';
             $row=vp3_morning_brief_history_v1($pdo,$user,$agent,$conversation,$row,$context);
