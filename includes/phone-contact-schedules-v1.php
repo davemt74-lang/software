@@ -183,6 +183,22 @@ function vp3_phone_contact_schedule_range_v1(array $input): array
     return ['range'=>$range,'local'=>$local];
 }
 
+function vp3_phone_schedule_check_conflicts_v1(PDO $pdo,array $scope,int $now,int $start,array $range,string $recurrence,int $duration,int $id): void
+{
+    // All reminders use the canonical recurrence projection and Calendar/bookings conflict check.
+    $fromEpoch=max($now,$start);$fromDate=gmdate('Y-m-d H:i:s',$fromEpoch);
+    $until=$recurrence==='none'?$start+$duration*60:$fromEpoch+90*86400;
+    $candidate=['id'=>$id,'status'=>'active','start_at_utc'=>$range['start_at_utc'],'end_at_utc'=>$range['end_at_utc'],'timezone'=>$range['timezone'],'recurrence'=>$recurrence];
+    $occurrences=user_calendar_occurrences_v1340($candidate,$fromDate,gmdate('Y-m-d H:i:s',$until));
+    $events=user_calendar_events_v1300($pdo,$scope['user'],$fromDate,gmdate('Y-m-d H:i:s',$until),false);
+    foreach($events as $event){
+        if($id>0&&$event['kind']==='event'&&(int)$event['id']===$id)continue;
+        $from=user_calendar_validate_utc_v1300($event['start_at_utc'])->getTimestamp();$to=user_calendar_validate_utc_v1300($event['end_at_utc'])->getTimestamp();
+        foreach($occurrences as $occurrence){$a=user_calendar_validate_utc_v1300($occurrence['start_at_utc'])->getTimestamp();$b=user_calendar_validate_utc_v1300($occurrence['end_at_utc'])->getTimestamp();
+            if($a<$to&&$b>$from)vp3_phone_workspace_error_v1('phone_contact_schedule_conflict',409,'A scheduled time conflicts with your Cloud Calendar. Choose another time.');}
+    }
+}
+
 function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,int $now): array
 {
     $allowed=['action','csrf_token','agent_id','conversation_id','contact_id','contact_revision','number_id','event_id','expected_revision','mutation_id','date','time','timezone','recurrence','duration_minutes','objectives','confirmed','operator_call','assignment_revision','return_anchor'];
@@ -241,18 +257,7 @@ function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,i
             &&user_calendar_validate_utc_v1300((string)$old['start_at_utc'])->setTimezone(new DateTimeZone((string)$old['timezone']))->format('Y-m-d')===$input['date'];
         if(($start<$now+60&&!$keepsAnchor)||$start>$now+365*86400)
             vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Schedule the first call at least one minute from now, within the next year.');
-        // All reminders use the canonical recurrence projection and Calendar/bookings conflict check.
-        $fromEpoch=max($now,$start);$fromDate=gmdate('Y-m-d H:i:s',$fromEpoch);
-        $until=$recurrence==='none'?$start+$duration*60:$fromEpoch+90*86400;
-        $candidate=['id'=>$id,'status'=>'active','start_at_utc'=>$range['start_at_utc'],'end_at_utc'=>$range['end_at_utc'],'timezone'=>$range['timezone'],'recurrence'=>$recurrence];
-        $occurrences=user_calendar_occurrences_v1340($candidate,$fromDate,gmdate('Y-m-d H:i:s',$until));
-        $events=user_calendar_events_v1300($pdo,$scope['user'],$fromDate,gmdate('Y-m-d H:i:s',$until),false);
-        foreach($events as $event){
-            if($id>0&&$event['kind']==='event'&&(int)$event['id']===$id)continue;
-            $from=user_calendar_validate_utc_v1300($event['start_at_utc'])->getTimestamp();$to=user_calendar_validate_utc_v1300($event['end_at_utc'])->getTimestamp();
-            foreach($occurrences as $occurrence){$a=user_calendar_validate_utc_v1300($occurrence['start_at_utc'])->getTimestamp();$b=user_calendar_validate_utc_v1300($occurrence['end_at_utc'])->getTimestamp();
-                if($a<$to&&$b>$from)vp3_phone_workspace_error_v1('phone_contact_schedule_conflict',409,'A scheduled time conflicts with your Cloud Calendar. Choose another time.');}
-        }
+        vp3_phone_schedule_check_conflicts_v1($pdo,$scope,$now,$start,$range,$recurrence,$duration,$id);
         if($old){
             $event=user_calendar_update_event_locked_v1300($pdo,$scope['user'],$id,$values+$local);
         }else $event=user_calendar_create_event_locked_v1300($pdo,$scope['user'],$values,'user',null,$source);

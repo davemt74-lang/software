@@ -472,6 +472,10 @@ function vp3_phone_workspace_action_v1(PDO $pdo,array $user,array $input): array
         require_once __DIR__.'/agent-operator-phone-signals-v1.php';return vp3_operator_phone_signal_action_v1($pdo,$scope,$input);
     }
     if(in_array($action,['owner_phone_settings','save_owner_phone','save_owner_call_preferences','confirm_owner_test'],true))return vp3_owner_phone_chat_action_v1($pdo,$scope,$input);
+    if(in_array($action,['brief_callback_review','brief_callback_schedule','brief_callback_dismiss'],true)){
+        require_once __DIR__.'/operator-daily-brief-v1.php';
+        return vp3_operator_brief_action_v1($pdo,$scope,$input);
+    }
     if($action==='callback_preparation')return ['preparation'=>vp3_phone_callback_preparation_v1($pdo,$scope,$input)];
     if($action==='managed_review'){
         require_once __DIR__.'/agent-operator-managed-intelligence-v1.php';

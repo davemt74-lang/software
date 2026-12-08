@@ -2101,6 +2101,62 @@
     }
   }
 
+  function bindBriefCallbackActions(item,group,element) {
+    if (![group.number_id,group.message_id,group.through].every(id=>Number.isSafeInteger(id)&&id>0)) return;
+    const binding={owner_id:Number(cfg.userId),agent_id:Number(cfg.agentId||0),conversation_id:conversationId};
+    const active=()=>item.isConnected&&contextReady&&conversationId===binding.conversation_id
+      &&Number(window.STONEFELLOW_CHAT?.userId)===binding.owner_id&&Number(window.STONEFELLOW_CHAT?.agentId||0)===binding.agent_id
+      &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.();
+    const controls=document.createElement('div'),status=document.createElement('span');
+    status.setAttribute('role','status');
+    function button(label,fn){
+      const control=document.createElement('button');control.type='button';control.textContent=label;
+      control.addEventListener('click',fn);controls.append(control);return control;
+    }
+    async function submit(action,extra={},source){
+      if(!active()||controls.getAttribute('aria-busy')==='true')return;
+      controls.setAttribute('aria-busy','true');status.textContent='';
+      try {
+        const headers={'Content-Type':'application/json','X-VP3-Working-Attention':cfg.workingAttentionBinding};
+        const res=await fetch(new URL('api/phone-workspace-v1.php',location.href),{method:'POST',headers,credentials:'same-origin',
+          body:JSON.stringify({action:'brief_callback_'+action,anchor:group.message_id,through:group.through,number_id:group.number_id,
+            agent_id:binding.agent_id,conversation_id:binding.conversation_id,csrf_token:cfg.csrf,...extra})});
+        const result=await res.json();
+        if(!active())return;
+        if(!res.ok||!result.ok)throw new Error(result.message||'Refresh the briefing and try again.');
+        if(action==='review'){
+          if(!await window.VP3PhoneWorkspaceV1?.openBriefCallback?.(result,group.caller,source,binding))throw new Error('Phone is unavailable for this callback. Check your phone connection.');
+        }else status.textContent=action==='dismiss'?'Cleared.':'Callback scheduled.';
+      }catch(error){if(active())status.textContent=error.message||'Could not confirm this action.';}
+      finally{
+        controls.removeAttribute('aria-busy');
+        if(active())await syncConversationMessagesV101(binding.conversation_id,undefined,[],[Number(element.dataset.chatMessageId)])?.catch(()=>{});
+      }
+    }
+    button('Call back',e=>void submit('review',{},e.currentTarget));
+    if(Number.isSafeInteger(group.scheduled_event_id)&&group.scheduled_event_id>0){
+      const link=document.createElement('a'),time=new Date(group.scheduled_at);
+      link.href=new URL('calendar-event.php?id='+group.scheduled_event_id,location.href).href;
+      link.textContent='Scheduled for '+time.toLocaleString();controls.append(link);
+    }else{
+      button('Schedule callback',()=>{
+        if(controls.querySelector('form'))return;
+        const form=document.createElement('form'),when=document.createElement('input'),label=document.createElement('label');
+        const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+        label.textContent='Callback time ('+zone+') ';when.type='datetime-local';when.required=true;label.append(when);
+        const save=document.createElement('button'),cancel=document.createElement('button');
+        save.type='submit';save.textContent='Save callback';cancel.type='button';cancel.textContent='Cancel';
+        cancel.addEventListener('click',()=>form.remove());form.append(label,save,cancel);
+        form.addEventListener('submit',event=>{
+          event.preventDefault();const [date,time]=when.value.split('T');void submit('schedule',{date,time,timezone:zone});
+        });
+        controls.append(form);when.focus();
+      });
+    }
+    button('No callback needed',()=>void submit('dismiss'));
+    item.append(controls,status);
+  }
+
   function bindOperatorBrief(element, card) {
     const body=element?.querySelector('.message-body');
     if(!body)return;
@@ -2121,7 +2177,7 @@
       card.count+(card.count===1?' callback outstanding.':' callbacks outstanding.');
     panel.append(heading,summary);
     for(const group of card.items){
-      const item=document.createElement('p');
+      const item=document.createElement('div');
       item.append(document.createTextNode(group.caller+' · line '+group.line+' · '+group.attempts+(group.attempts===1?' missed call':' missed calls')));
       item.append(document.createElement('br'));
       for(const [id,label] of [[group.message_id,'Open original call'],[group.voicemail_message_id,'Open voicemail']]){
@@ -2132,6 +2188,7 @@
         if(item.querySelector('a'))item.append(' · ');
         item.append(link);
       }
+      bindBriefCallbackActions(item,group,element);
       panel.append(item);
     }
     if(card.count>card.items.length){

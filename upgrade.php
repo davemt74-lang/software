@@ -401,6 +401,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_phone_browser_settings_ready_v1($schemaConnection)
         && vp3_phone_caller_names_ready_v1($schemaConnection)
         && vp3_phone_return_links_ready_v1($schemaConnection)
+        && table_exists('phone_callback_dismissals_v1')
         && vp3_phone_test_ready_v1($schemaConnection)
         && vp3_profile_phone_ready_v1($schemaConnection)
         && vp3_profile_responses_ready_v1($schemaConnection)

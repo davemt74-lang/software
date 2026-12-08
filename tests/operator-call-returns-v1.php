@@ -72,4 +72,37 @@ for($i=0;$i<51;$i++){
 }
 $many=vp3_operator_daily_brief_v1($reader,user(),0,11);
 c($many['count']===53 && count($many['items'])===3,'brief reports the full count beyond the Phone list preview limit');
+// Two signed-in devices share the canonical callback group and Calendar appointment.
+$peer='+16025557891';$one=callback_fixture('inbound','missed');$two=callback_fixture('inbound','missed');
+$card=vp3_operator_daily_brief_v1($reader,user(),0,11)['items'][0];
+$key=['anchor'=>$card['message_id'],'through'=>$card['through'],'number_id'=>$card['number_id']];
+$review=action('brief_callback_review',$key);
+c($review['peer']===$peer&&$review['number_id']===1&&$review['agent_id']===7,'review binds an unknown caller to the original assigned line');
+$when=['date'=>gmdate('Y-m-d',time()+22*86400),'time'=>'08:15','timezone'=>'America/Phoenix'];
+$schedule=action('brief_callback_schedule',$key+$when);
+$pdo=$secondDevice;
+$fromPhone=vp3_operator_daily_brief_v1($pdo,user(),0,11)['items'][0];
+c($fromPhone['scheduled_event_id']===$schedule['event_id']&&$fromPhone['attempts']===2&&$fromPhone['scheduled_at']===$when['date'].'T15:15:00Z',
+    'phone sees the desktop appointment in the correct timezone attached to both missed calls');
+$again=action('brief_callback_schedule',$key+$when);
+c(!$again['created']&&$again['event_id']===$schedule['event_id'],'second device reuses the existing Calendar appointment');
+try{action('brief_callback_dismiss',array_replace($key,['number_id'=>3]));throw new LogicException('Wrong line');}
+catch(VP3PhoneWorkspaceException $e){c($e->httpStatus===409,'wrong line cannot clear this group');}
+$GLOBALS['participant_scope']=['participant_id'=>99];
+try{action('brief_callback_dismiss',$key);throw new LogicException('Participant wrote');}
+catch(VP3PhoneWorkspaceException $e){c($e->httpStatus===403,'participant cannot clear a private callback');}
+unset($GLOBALS['participant_scope']);
+$third=callback_fixture('inbound','missed');
+action('brief_callback_dismiss',$key);
+$pdo=$reader;
+$after=vp3_operator_daily_brief_v1($pdo,user(),0,11)['items'][0];
+c($after['attempts']===1&&$after['message_id']>$key['through']&&$after['scheduled_event_id']===null,
+    'clearing on phone covers the two reviewed misses only; a racing missed call starts a fresh unscheduled group on desktop');
+$states=[];vp3_phone_returns_v1($pdo,$scope,$lines,[$one,$two,$third],$states);
+c($states[$one]==='dismissed'&&$states[$two]==='dismissed'&&$states[$third]==='outstanding','Phone history distinguishes manual dismissal from an answered return');
+try{action('brief_callback_dismiss',$key);throw new LogicException('Stale callback cleared');}
+catch(VP3PhoneWorkspaceException $e){c($e->httpStatus===409,'retrying an old clear cannot affect a new missed call');}
+$pdo=$secondDevice;callback_fixture('outbound','completed',11,1,19);$pdo=$reader;
+$last=vp3_operator_daily_brief_v1($reader,user(),0,11);
+c(!in_array($after['message_id'],array_column($last['items'],'message_id'),true)&&$last['count']===53,'answered callback on phone clears the fresh group on desktop');
 echo "PASS Operator return list and callback scheduling\n";

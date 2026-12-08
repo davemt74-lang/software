@@ -258,7 +258,7 @@ try{
   }finally{await budgets.context.close();}
   const calls=await fixture(17,{paused:true});
   try{
-    const card={count:1,items:[{caller:'Maria',line:'+16025550101',attempts:3,message_id:2,voicemail_message_id:3}]};
+    const card={count:1,items:[{caller:'Maria',line:'+16025550101',attempts:3,message_id:2,through:5,number_id:1,voicemail_message_id:3}]};
     const row={id:22,role:'assistant',message:'Morning brief',created_at:'2026-10-30 14:00:00',
       context_json:JSON.stringify({source:'agent_initiative_morning_brief',operator_brief:card})};
     calls.addMessage(42,row);
@@ -269,9 +269,39 @@ try{
     const link=new URL(await panel.getByRole('link',{name:'Open original call'}).getAttribute('href'));
     assert.deepEqual(Object.fromEntries(link.searchParams),{agent:'17',conversation_id:'42',message_id:'2'});
     assert.equal(new URL(await panel.getByRole('link',{name:'Open voicemail'}).getAttribute('href')).searchParams.get('message_id'),'3');
-    row.context_json=JSON.stringify({source:'agent_initiative_morning_brief',operator_brief:{count:0,items:[]}});
+    const desktop=await calls.open();
+    const second=desktop.locator('[data-operator-brief]');
+    let reviewed=false;
+    await calls.context.route(origin+'/api/phone-workspace-v1.php',async route=>{
+      const request=route.request(),body=request.postDataJSON();
+      assert.deepEqual([request.method(),body.agent_id,body.conversation_id,body.anchor,body.through,body.number_id,body.csrf_token],
+        ['POST',17,42,2,5,1,'fixture']);
+      if(body.action==='brief_callback_review'){
+        reviewed=true;return route.fulfill({json:{ok:true,peer:'+16025550001',number_id:1,phone_e164:'+16025550101',agent_id:17}});
+      }
+      if(body.action==='brief_callback_schedule'){
+        assert.equal(body.time,'15:30');assert.equal(body.date,'2027-01-12');assert.ok(body.timezone);
+        Object.assign(card.items[0],{scheduled_event_id:71,scheduled_at:'2027-01-12T22:30:00Z'});
+      }else{assert.equal(body.action,'brief_callback_dismiss');card.count=0;card.items=[];}
+      row.context_json=JSON.stringify({source:'agent_initiative_morning_brief',operator_brief:card});
+      return route.fulfill({json:{ok:true}});
+    });
+    await page.evaluate(()=>{window.VP3PhoneWorkspaceV1={openBriefCallback:(review,name,button,binding)=>{
+      window.reviewedCallback=[review.peer,name,button.textContent,binding.conversation_id];return true;
+    }};});
+    await panel.getByRole('button',{name:'Call back',exact:true}).click();
+    await page.waitForFunction(()=>window.reviewedCallback?.length===4);assert.ok(reviewed);
+    assert.deepEqual(await page.evaluate(()=>reviewedCallback),['+16025550001','Maria','Call back',42]);
+    await second.getByRole('button',{name:'Schedule callback'}).click();
+    await second.locator('input[type=datetime-local]').fill('2027-01-12T15:30');
+    await second.getByRole('button',{name:'Save callback'}).click();
+    await second.getByRole('link',{name:/Scheduled for/}).waitFor();
     await page.clock.runFor(18000);
+    assert.match(await panel.getByRole('link',{name:/Scheduled for/}).getAttribute('href'),/calendar-event.php\?id=71$/);
+    await panel.getByRole('button',{name:'No callback needed'}).click();
     await panel.getByText('All calls in this briefing have cleared.').waitFor();
+    await desktop.clock.runFor(18000);
+    await second.getByText('All calls in this briefing have cleared.').waitFor();
     assert.equal(await panel.getByRole('link').count(),0);
     console.log('PASS mobile Operator briefing groups repeat calls, links both source cards and clears its count in place');
   }finally{await calls.context.close();}
