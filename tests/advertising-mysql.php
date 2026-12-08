@@ -212,14 +212,35 @@ verify(ad_visit($db,18,$tokens[0],true)===$one['affiliate_url'] && count(ad_fund
     'Existing affiliate link works when PPC exceeds available funds');
 
 require __DIR__.'/ad-prepaid.php';
+// Campaign A has exhausted today's cap. Both campaigns need $0.25 and share $0.05.
+$todaySpent=(int)ad_budget_read($db,$one['id'])['day_spent'];
+ad_budget_save($db,$brand,$one['id'],['budget_version'=>1,'daily_cap'=>number_format($todaySpent/100,2,'.',''),'lifetime_cap'=>'']);
+$status=static fn()=>ad_owner_delivery_status($db,$brand,time());
+$before=$status();
+verify($before[$one['id']]['blockers']===['funds','daily'] && $before[$two['id']]['blockers']===['funds'],
+    'Before top-up A shows funds and daily cap together, B shows only funds');
+verify(count(ad_owner_delivery_status($db,18,time()))===0,'another owner cannot read either status');
 $recovery=ad_id();ad_query($db,'INSERT INTO vp3_ad_deposits(id,brand,amount,live,created_at) VALUES(?,27,100,1,?)',[$recovery,time()]);
 $paid=array_replace($object,['amount_total'=>100,'id'=>'cs_recovery','payment_intent'=>'pi_recovery','client_reference_id'=>$recovery,
     'metadata'=>['vp3_kind'=>'advertising_funds','vp3_deposit'=>$recovery,'vp3_brand'=>'27']]);
 $send('checkout.session.completed',$paid);$send('checkout.session.completed',$paid);
+$after=$status();
+verify($after[$one['id']]['blockers']===['daily'] && $after[$two['id']]['blockers']===[] &&
+    (int)$after[$two['id']]['balance']===105 && count(ad_funds_history($db,$brand))===2,
+    'Replayed signed top-up leaves $1.05, A still capped, B ready; reads create no charges');
+$match=vp3_ad_rank($db,['analysis'=>'complete','advertising_keywords'=>['cup']],null,false,18,true);
+$eligible=array_column($match['eligible'],'id');
+verify(!in_array('ad-'.$one['id'].'-1',$eligible,true) && in_array('ad-'.$two['id'].'-1',$eligible,true),
+    'Live shopper ranking agrees with both delivery statuses after funding');
+try {
+    $blocked=vp3_ad_live($db,'ad-'.$one['id'].'-1');
+    ad_placement_tx($db,fn()=>ad_record_delivery($db,$blocked,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
+    throw new RuntimeException('Daily-capped campaign delivered after top-up');
+} catch (AdRenderBudgetUnavailable) {}
 $live=vp3_ad_live($db,'ad-'.$two['id'].'-1');
 ad_placement_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
 verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===80,
-    'A replayed $1 confirmation restores both campaigns and the next $0.25 render leaves $0.80');
+    'After top-up only campaign B delivers; its $0.25 render leaves $0.80');
 
 $ppcOnly=array_replace($one,['id'=>ad_id(),'ppr'=>'0.00','ppc'=>'0.90','category'=>'jacket','keywords'=>'jacket']);
 vp3_ad_save($db,27,$ppcOnly,$photo);
@@ -235,3 +256,20 @@ $placement=ad_placement_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_i
 verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===100,'eligible PPC-only render is free');
 ad_visit($db,18,$placement['id'],true);
 verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===10,'PPC-only campaign debits once on the actual click');
+
+$ppcStatus=$status()[$ppcOnly['id']];
+verify($ppcStatus['cost']===90 && $ppcStatus['blockers']===['funds'],'PPC-only status uses the click bid');
+ad_query($db,"UPDATE vp3_ad_campaigns_v1 SET status='paused',product_id=987 WHERE id=?",[$one['id']]);
+ad_query($db,'UPDATE vp3_ad_budgets SET lifetime_cap=0,paused=1 WHERE campaign=?',[$one['id']]);
+ad_moderate($db,17,$one['id'],1,true,'Verify offer terms');
+ad_query($db,'UPDATE users SET is_active=0 WHERE id=?',[$brand]);
+$stacked=$status()[$one['id']];
+verify($stacked['blockers']===['account','paused','hold','product','funds','budget_pause','daily','lifetime'] &&
+    $stacked['hold_reason']==='Verify offer terms','all eight simultaneous blockers and the moderation reason survive');
+ad_query($db,'UPDATE users SET is_active=1 WHERE id=?',[$brand]);
+ad_query($db,"UPDATE vp3_ad_campaigns_v1 SET status='draft',product_id=NULL,ppr=0,ppc=0 WHERE id=?",[$one['id']]);
+verify($status()[$one['id']]['blockers']===['draft','hold','budget_pause'],'zero bids ignore monetary blockers while publication, moderation and pause still apply');
+ad_query($db,'UPDATE vp3_ad_budgets SET daily_cap=25,day_start=?,day_spent=25 WHERE campaign=?',[ad_utc_day(time()),$two['id']]);
+$nextDay=ad_owner_delivery_status($db,$brand,ad_utc_day(time())+86400);
+verify(in_array('daily',$status()[$two['id']]['blockers'],true) && $nextDay[$two['id']]['blockers']===['funds'],
+    'UTC reset clears only daily spend without modifying stored counters');

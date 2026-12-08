@@ -150,6 +150,35 @@ function vp3_ad_live_sql(string $joins=''): string
         WHERE c.status='active' AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id) AND (c.product_id IS NULL OR p.is_active=1)";
 }
 
+/** Owner's view of ordinary billable delivery. No shopper, test placement or charge is created. */
+function ad_owner_delivery_status(PDO $db, int $owner, int $now): array
+{
+    $rows = ad_query($db, 'SELECT c.id,c.revision,c.brief,c.status,c.product_id,c.ppr,c.ppc,
+        u.is_active AS owner_active,p.is_active AS product_active,h.reason AS hold_reason,w.balance,
+        b.paused,b.daily_cap,b.lifetime_cap,b.spent,b.day_start,b.day_spent
+        FROM vp3_ad_campaigns_v1 c JOIN users u ON u.id=c.owner_user_id
+        LEFT JOIN agent_commerce_products_v800 p ON p.id=c.product_id AND p.owner_user_id=c.owner_user_id
+        LEFT JOIN vp3_ad_holds h ON h.campaign=c.id
+        LEFT JOIN vp3_ad_wallets w ON w.brand=c.owner_user_id
+        LEFT JOIN vp3_ad_budgets b ON b.campaign=c.id
+        WHERE c.owner_user_id=? ORDER BY c.updated_at DESC,c.id', [$owner]);
+    $day = ad_utc_day($now);
+    $campaigns = [];
+    foreach ($rows as $row) {
+        $cost = ad_delivery_cost((int)$row['ppr'], (int)$row['ppc']);
+        $blocked = [];
+        if (!(int)$row['owner_active']) $blocked[] = 'account';
+        if ($row['status'] !== 'active') $blocked[] = $row['status'] === 'paused' ? 'paused' : 'draft';
+        if ($row['hold_reason'] !== null) $blocked[] = 'hold';
+        if ($row['product_id'] !== null && !(int)$row['product_active']) $blocked[] = 'product';
+        if ($cost > 0 && $cost > (int)$row['balance']) $blocked[] = 'funds';
+        $row['blockers'] = array_merge($blocked, ad_budget_blockers($row, $cost, $day));
+        $row['cost'] = $cost;
+        $campaigns[$row['id']] = $row;
+    }
+    return $campaigns;
+}
+
 function vp3_ad_key(array $row): string{return 'ad-'.$row['id'].'-'.$row['revision'];}
 
 function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?array
@@ -180,7 +209,7 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
     foreach($rows as $row){
         if(!$testCampaign){
             $billable=$shopper!==(int)$row['owner_user_id'] && !$row['artist_view'];
-            $cost=$billable?(int)($row['ppr']?:$row['ppc']):0;
+            $cost=$billable?ad_delivery_cost((int)$row['ppr'],(int)$row['ppc']):0;
             if(!ad_budget_fits($row,$cost,$day)||($cost>0 && $cost>(int)$row['balance']))continue;
         }
         $ad=json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR);

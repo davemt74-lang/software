@@ -56,6 +56,9 @@ try{
   await f('artwork').setInputFiles(photo);await f('status').selectOption('active');
   await page.getByRole('button',{name:'Save campaign'}).click();await page.getByText('Campaign saved.').waitFor();
   assert(await page.locator('#current-image').evaluate(async img=>{await img.decode();return img.naturalWidth===600}));
+  const statusPanel=page.getByRole('region',{name:'Campaign delivery status'});
+  await statusPanel.getByText('Ready to show on a matching try-on.').waitFor();
+  assert.match(await statusPanel.getByRole('link',{name:'Test this campaign'}).getAttribute('href'),/vp3_campaign_test=/);
   await page.locator('[name=test_photo]').setInputFiles(photo);await page.getByRole('button',{name:'Test match'}).click();
   await page.getByText('This campaign won.').waitFor();assert.match(await page.locator('ol').innerText(),/Studio Cafe/);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -67,6 +70,8 @@ try{
   await f('category').fill('cup');await f('artwork').setInputFiles(photo);
   await page.getByRole('button',{name:'Save campaign'}).click();await page.getByText('Campaign saved.').waitFor();
   assert.equal(await f('source').inputValue(),'external');assert.equal(await f('status').inputValue(),'draft');
+  await statusPanel.getByRole('link',{name:'Publish campaign'}).click();
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'publication-status');
   await page.getByRole('link',{name:/Studio Espresso Cup/}).click();await f('status').selectOption('paused');
   await page.getByRole('button',{name:'Save campaign'}).click();await page.getByText('Campaign saved.').waitFor();
   assert.equal(await f('status').inputValue(),'paused');assert.deepEqual(errors,[]);
@@ -97,6 +102,11 @@ try{
   const selected=admin.getByRole('article').filter({hasText:'Studio Cafe · Studio Espresso Cup'});
   await selected.getByLabel('Moderation reason').fill('Verify pricing');
   await selected.getByRole('button',{name:'Suspend campaign'}).click();
+  await page.goto(url);
+  await page.getByRole('link',{name:/Studio Espresso Cup.*Admin hold/}).click();
+  await statusPanel.getByText('View hold details').click();
+  await statusPanel.getByText('Verify pricing',{exact:true}).waitFor();
+  assert.equal((await band.request.get(page.url())).status(),404);
   await selected.getByLabel('Moderation reason').fill('Pricing verified');
   await selected.getByRole('button',{name:'Reinstate campaign'}).click();
   await admin.getByRole('link',{name:'Music partnerships'}).click();
@@ -179,6 +189,8 @@ try{
   await page.getByLabel('Pause ad delivery').check();
   await page.getByRole('button',{name:'Save budget settings'}).click();
   assert(await page.getByLabel('Pause ad delivery').isChecked());
+  await statusPanel.getByRole('link',{name:'Edit delivery pause'}).click();
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'delivery-pause');
   await page.getByLabel('Pause ad delivery').uncheck();
   await page.getByRole('button',{name:'Save budget settings'}).click();
   assert.equal(await f('revision').inputValue(),'1');

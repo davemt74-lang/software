@@ -100,7 +100,7 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
     $ppr=$charge&&!$publicLink?(int)$campaign['ppr']:0;$ppc=$charge&&!$publicLink?(int)$campaign['ppc']:0;
     $now=time();
     // A PPC-only placement needs enough funds for a click before it can enter Chat.
-    $required=$ppr>0?$ppr:$ppc;
+    $required=ad_delivery_cost($ppr,$ppc);
     if(!$publicLink&&!ad_budget_authorize($db,$cid,$required,!$prepareOnly&&$ppr>0,$now,$brand,'render',$token))throw new AdRenderBudgetUnavailable('Campaign delivery is paused or the render exceeds available funds or the campaign budget.');
     if($prepareOnly)return [];
     ad_query($db,'INSERT INTO vp3_ad_placements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[

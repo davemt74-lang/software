@@ -26,3 +26,7 @@ textarea{min-height:5rem}button{cursor:pointer;background:#24543f;color:white;bo
 .campaign-performance caption{text-align:left;font-weight:700;padding:.5rem 0}.campaign-performance th,.campaign-performance td{text-align:left;border-bottom:1px solid #cbd5ce;padding:.65rem;vertical-align:top;font-variant-numeric:tabular-nums}
 .campaign-performance th img{display:block;width:100%;height:clamp(5rem,15vw,10rem);object-fit:contain;margin:.5rem 0}
 .campaign-performance td button{padding:.45rem;white-space:normal}
+
+#delivery{padding:1rem;margin-block:1rem;border:1px solid #bfcfc4;border-radius:.6rem;background:#f5f8f4;overflow-wrap:anywhere}
+#delivery h3,#delivery ul{margin:0 0 .5rem}#delivery li+li{margin-top:.8rem}
+#delivery p{margin:.25rem 0}#delivery summary{cursor:pointer;color:#215a42}

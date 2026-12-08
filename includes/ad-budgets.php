@@ -62,12 +62,27 @@ function ad_budget_save(PDO $db,int $owner,string $id,array $input): void
     });
 }
 
+function ad_delivery_cost(int $render, int $click): int
+{
+    return $render > 0 ? $render : $click;
+}
+
+/** Return every budget rule that prevents this charge, including an independent delivery pause. */
+function ad_budget_blockers(array $budget, int $cost, int $day): array
+{
+    $blocked = [];
+    if ((int)$budget['paused']) $blocked[] = 'budget_pause';
+    if ($cost === 0) return $blocked;
+
+    $today = (int)$budget['day_start'] === $day ? (int)$budget['day_spent'] : 0;
+    if ($budget['daily_cap'] !== null && $cost > (int)$budget['daily_cap'] - $today) $blocked[] = 'daily';
+    if ($budget['lifetime_cap'] !== null && $cost > (int)$budget['lifetime_cap'] - (int)$budget['spent']) $blocked[] = 'lifetime';
+    return $blocked;
+}
+
 function ad_budget_fits(array $b,int $cost,int $day): bool
 {
-    $today=(int)$b['day_start']===$day?(int)$b['day_spent']:0;
-    return !(int)$b['paused'] && ($cost===0 || (
-        ($b['daily_cap']===null || $cost<=(int)$b['daily_cap']-$today)
-        && ($b['lifetime_cap']===null || $cost<=(int)$b['lifetime_cap']-(int)$b['spent'])));
+    return ad_budget_blockers($b, $cost, $day) === [];
 }
 
 /** The caller holds the delivery/click transaction. A locking read sees charges committed by competing shoppers. */
