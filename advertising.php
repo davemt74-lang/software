@@ -69,7 +69,14 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     }catch(DomainException|InvalidArgumentException $e){$error=$e->getMessage();http_response_code(in_array($e->getCode(),[403,404,409],true)?$e->getCode():422);}
     catch(Throwable $e){$error='The request could not be completed. Reopen the saved campaign before retrying.';http_response_code(409);}
 }
-$q=$db->prepare('SELECT id,brief,status FROM vp3_ad_campaigns_v1 WHERE owner_user_id=? ORDER BY updated_at DESC,id');$q->execute([$owner]);$campaigns=$q->fetchAll(PDO::FETCH_ASSOC);
+$statusTime=time();
+$campaigns=ad_owner_delivery_status($db,$owner,$statusTime);
+$delivery=$campaigns[$id]??null;
+$blockerNames=[
+    'account'=>'Brand account inactive','draft'=>'Unpublished draft','paused'=>'Campaign paused',
+    'hold'=>'Admin hold','product'=>'Catalog product unavailable','funds'=>'Insufficient brand balance',
+    'budget_pause'=>'Budget delivery paused','daily'=>'Daily limit','lifetime'=>'Lifetime limit',
+];
 $q=$db->prepare('SELECT id,title,description,is_active FROM agent_commerce_products_v800 WHERE owner_user_id=? AND (is_active=1 OR id=?) ORDER BY title,id');
 $q->execute([$owner,(int)($row['product_id']??0)]);$products=$q->fetchAll(PDO::FETCH_ASSOC);
 $brief=$row?json_decode($row['brief'],true):[];$source=empty($row['product_id'])?'external':'vp3';
@@ -92,9 +99,37 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body>
 <header><a href="<?=e(url('/ad-partners.php'))?>">Music partnerships</a><a href="<?=e(url('/commerce.php'))?>">VP3 Commerce</a><a href="<?=e(url('/chat.php'))?>">Agent Chat</a></header>
 <main><h1>Advertising Specialist</h1><div class="layout"><nav aria-label="Your campaigns"><a class="new" href="<?=e(url('/advertising.php'))?>">+ New campaign</a>
-<?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'].' · '.ucfirst($item['status']))?></small></a><?php endforeach;?></nav>
+<?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>#delivery" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'])?></small><small><?=e($item['blockers']?implode(' · ',array_map(static fn($key)=>$blockerNames[$key],$item['blockers'])):'Ready to show')?></small></a><?php endforeach;?></nav>
 <div class="editor"><h2><?=$row?'Edit campaign':'New campaign'?></h2>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
+<?php if($delivery):?><section id="delivery" aria-labelledby="delivery-title">
+<h3 id="delivery-title">Campaign delivery status</h3>
+<?php if(!$delivery['blockers']):?><p>Ready to show on a matching try-on.</p>
+<a href="<?=e(url('/chat.php?vp3_campaign_test='.vp3_ad_key($delivery)))?>">Test this campaign</a>
+<?php else:?>
+<ul><?php foreach($delivery['blockers'] as $blocker):?><li><strong><?=e($blockerNames[$blocker])?></strong>
+<?php switch($blocker): case 'funds':?>
+<p><?=e($money((int)$delivery['balance']))?> available. This <?=((int)$delivery['ppr']>0?'render':'click-only campaign')?> needs <?=e($money($delivery['cost']))?>.</p>
+<a href="#funding-amount">Add funds</a>
+<?php break; case 'daily': $today=(int)$delivery['day_start']===ad_utc_day($statusTime)?(int)$delivery['day_spent']:0;?>
+<p><?=e($money(max(0,(int)$delivery['daily_cap']-$today)))?> remaining. Daily spend resets <?=e(gmdate('M j, Y',ad_utc_day($statusTime)+86400))?> at 00:00 UTC.
+<?php if((int)$delivery['daily_cap']<$delivery['cost']):?>The daily limit itself is below the required <?=e($money($delivery['cost']))?>.<?php endif;?></p>
+<a href="#daily_cap">Edit daily limit</a>
+<?php break; case 'lifetime':?>
+<p><?=e($money(max(0,(int)$delivery['lifetime_cap']-(int)$delivery['spent'])))?> remaining. Delivery requires <?=e($money($delivery['cost']))?>.</p>
+<a href="#lifetime_cap">Edit lifetime limit</a>
+<?php break; case 'hold':?>
+<details><summary>View hold details</summary><p><?=e($delivery['hold_reason'])?></p><p>Address the reason above and ask your administrator to reinstate this campaign.</p></details>
+<?php break; case 'product':?>
+<p>Select an active product you own and save the campaign.</p><a href="#catalog-product">Choose product</a>
+<?php break; case 'budget_pause':?>
+<p>Clear “Pause ad delivery” and save the budget settings.</p><a href="#delivery-pause">Edit delivery pause</a>
+<?php break; case 'paused': case 'draft':?>
+<p>Select Published and save the campaign.</p><a href="#publication-status"><?=$blocker==='paused'?'Resume campaign':'Publish campaign'?></a>
+<?php break; case 'account':?>
+<p>Ask your administrator to reactivate the brand account.</p>
+<?php endswitch;?></li><?php endforeach;?></ul>
+<?php endif;?></section><?php endif;?>
 <?php if($row):?><p><a href="<?=e(url('/ad-performance.php?id='.$row['id']))?>">Compare campaign performance</a></p><?php endif;?>
 <?php if($row && $row['status']==='active' && ($brief['affiliate_mode']??'')==='vp3'):?><label>Shareable VP3 affiliate link<input readonly onclick="this.select()" value="<?=e(agent_commerce_absolute_url_v800('/affiliate.php?c='.$row['id']))?>"></label><?php endif;?>
 <section id="funds"><h3>Advertising balance</h3>
@@ -102,7 +137,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <p><strong><?=e($money((int)($wallet['balance']??0)))?></strong> available across your campaigns.</p>
 <?php if(($_GET['funding']??'')==='returned'):?><p role="status">Checkout returned. Refresh to see confirmed funds.</p><?php elseif(($_GET['funding']??'')==='canceled'):?><p role="status">Checkout canceled.</p><?php endif;?>
 <form method="post"><?=csrf_field()?><input type="hidden" name="action" value="funds"><input type="hidden" name="request" value="<?=e($fundingRequest)?>">
-<label>Top-up amount (USD)<input name="amount" type="number" min=".50" max="999999.99" step=".01" value="<?=e($fundingAmount)?>" required></label><button>Add funds</button></form>
+<label>Top-up amount (USD)<input id="funding-amount" name="amount" type="number" min=".50" max="999999.99" step=".01" value="<?=e($fundingAmount)?>" required></label><button>Add funds</button></form>
 <?php if(preg_match('/^(sk|rk)_test_/',billing_stripe_secret_key())):?><p>Stripe test mode. Test payments appear in payment history and cannot fund live ads.</p><?php endif;?>
 <details><summary>Payment history</summary>
 <?php $deposits=ad_query($db,'SELECT * FROM vp3_ad_deposits WHERE brand=? ORDER BY created_at DESC,id LIMIT 30',[$owner])->fetchAll();
@@ -120,18 +155,18 @@ if(!$deposits):?><p>No top-ups yet.</p><?php endif; foreach($deposits as $d):?>
 <div class="pair"><?php foreach(['daily_cap'=>'Daily','lifetime_cap'=>'Lifetime'] as $field=>$label):
 $cap=$budget[$field]??null;$spent=$field==='daily_cap'?((int)($budget['day_start']??0)===ad_utc_day(time())?(int)$budget['day_spent']:0):(int)($budget['spent']??0);
 $value=$budgetValues[$field]??($cap===null?'':number_format($cap/100,2,'.',''));?>
-<label><?=e($label)?> limit (USD)<input form="<?=$budgetForm?>" type="number" name="<?=$field?>" min="0" max="999999.99" step=".01" placeholder="Unlimited" value="<?=e(is_string($value)?$value:'')?>">
+<label><?=e($label)?> limit (USD)<input form="<?=$budgetForm?>" type="number" id="<?=$field?>" name="<?=$field?>" min="0" max="999999.99" step=".01" placeholder="Unlimited" value="<?=e(is_string($value)?$value:'')?>">
 <?php if($row):?><small><?=e($money($spent))?> spent · <?=e($cap===null?'Unlimited remaining':$money(max(0,(int)$cap-$spent)).' remaining')?></small><?php endif;?></label>
 <?php endforeach;?></div>
 <p>Leave a limit blank for unlimited spend. Daily spend resets at midnight UTC. Both limits apply across all published revisions.</p>
 <p>Agent Chat and the daily briefing flag a budget at 20% remaining or when it can no longer cover one render.</p>
-<label><span><input form="<?=$budgetForm?>" type="checkbox" name="budget_paused" value="1" <?=(!empty($budgetValues)?isset($budgetValues['budget_paused']):!empty($budget['paused']))?'checked':''?>> Pause ad delivery</span></label>
+<label><span><input form="<?=$budgetForm?>" type="checkbox" id="delivery-pause" name="budget_paused" value="1" <?=(!empty($budgetValues)?isset($budgetValues['budget_paused']):!empty($budget['paused']))?'checked':''?>> Pause ad delivery</span></label>
 <?php if($row):?><button form="<?=$budgetForm?>">Save budget settings</button><?php endif;?></section>
 <form method="post" enctype="multipart/form-data" id="campaign"><?=csrf_field()?>
 <input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?=$v('id')?>"><input type="hidden" name="revision" value="<?=$v('revision')?>">
 <fieldset><legend>Product</legend><label>Brand<input name="brand" maxlength="120" required value="<?=$v('brand')?>"></label>
 <label>Product source<select name="source"><option value="external">External store</option><option value="vp3" <?=$form['source']==='vp3'?'selected':''?>>VP3 catalog</option></select></label>
-<section id="catalog"><label>VP3 product<select name="product_id"><option value="">Select a product</option><?php foreach($products as $p):?><option data-description="<?=e($p['description'])?>" value="<?=(int)$p['id']?>" <?=(int)$form['product_id']===(int)$p['id']?'selected':''?>><?=e($p['title'])?></option><?php endforeach;?></select></label><p id="catalog-description"></p></section>
+<section id="catalog"><label>VP3 product<select id="catalog-product" name="product_id"><option value="">Select a product</option><?php foreach($products as $p):?><option data-description="<?=e($p['description'])?>" value="<?=(int)$p['id']?>" <?=(int)$form['product_id']===(int)$p['id']?'selected':''?>><?=e($p['title'])?></option><?php endforeach;?></select></label><p id="catalog-description"></p></section>
 <section id="external"><label>Product name<input name="product" maxlength="190" value="<?=$v('product')?>"></label>
 <label>External product checkout<select name="offer_cost"><option value="paid">Payment required</option><option value="free" <?=($form['offer_cost']??'paid')==='free'?'selected':''?>>Free item</option></select></label>
 <label>Store product URL<input name="product_url" type="url" value="<?=$v('product_url')?>"></label><label>Product description<textarea name="description" maxlength="1000"><?=$v('description')?></textarea></label></section>
@@ -151,9 +186,9 @@ $value=$budgetValues[$field]??($cap===null?'':number_format($cap/100,2,'.',''));
 <div class="pair"><label>Pay per render bid (USD)<input name="ppr" type="number" min="0" max="999999.99" step=".01" required value="<?=$v('ppr')?>"></label>
 <label>Pay per click bid (USD)<input name="ppc" type="number" min="0" max="999999.99" step=".01" required value="<?=$v('ppc')?>"></label></div>
 <small>Matching the product category qualifies a campaign. A visible brand match gets first opportunity within budget, then keyword relevance, PPR and PPC determine placement.</small></fieldset>
-<div class="save"><label>Campaign status<select name="status"><?php foreach(['draft'=>'Draft','active'=>'Published','paused'=>'Paused'] as $k=>$name):?><option value="<?=$k?>" <?=$k===$form['status']?'selected':''?>><?=$name?></option><?php endforeach;?></select></label>
+<div class="save"><label>Campaign status<select id="publication-status" name="status"><?php foreach(['draft'=>'Draft','active'=>'Published','paused'=>'Paused'] as $k=>$name):?><option value="<?=$k?>" <?=$k===$form['status']?'selected':''?>><?=$name?></option><?php endforeach;?></select></label>
 <button>Save campaign</button></div></form>
-<?php if($row):?><section class="test"><a href="<?=e(url('/ad-partners.php?campaign='.$id))?>">Choose a music partner</a><h2>Campaign testing</h2><p><a href="<?=e(url('/chat.php?vp3_campaign_test='.vp3_ad_key($row)))?>">Test this campaign</a> in your private Try this on workspace. Follow a test order in Considering and Inbox.</p><?php if(table_exists('vp3_ad_art_drafts')): $drafts=ad_query($db,'SELECT d.test_id,d.version,d.published_revision,t.revision FROM vp3_ad_art_drafts d JOIN vp3_ad_tests t ON t.id=d.test_id WHERE t.campaign=? AND t.owner=? ORDER BY t.created_at DESC LIMIT 20',[$id,$owner])->fetchAll(PDO::FETCH_ASSOC);if($drafts):?><h3>Private artwork revisions</h3><ul><?php foreach($drafts as $d):?><li><a href="<?=e(url('/ad-art-draft.php?t='.$d['test_id']))?>"><?=e($d['published_revision']?'Published version '.$d['published_revision']:($d['version']?'Resume artwork draft '.$d['version']:'Design campaign artwork'))?></a> · From campaign version <?=(int)$d['revision']?></li><?php endforeach;?></ul><?php endif;endif;?><h3>Quick photo match</h3><p>Compare this saved campaign with published campaigns. The photo goes to your configured vision service.</p>
+<?php if($row):?><section class="test"><a href="<?=e(url('/ad-partners.php?campaign='.$id))?>">Choose a music partner</a><h2>Campaign testing</h2><?php if(!empty($delivery['blockers']) && $delivery['hold_reason']===null):?><p><a href="<?=e(url('/chat.php?vp3_campaign_test='.vp3_ad_key($row)))?>">Test this campaign</a> in your private Try this on workspace. Follow a test order in Considering and Inbox.</p><?php endif; if(table_exists('vp3_ad_art_drafts')): $drafts=ad_query($db,'SELECT d.test_id,d.version,d.published_revision,t.revision FROM vp3_ad_art_drafts d JOIN vp3_ad_tests t ON t.id=d.test_id WHERE t.campaign=? AND t.owner=? ORDER BY t.created_at DESC LIMIT 20',[$id,$owner])->fetchAll(PDO::FETCH_ASSOC);if($drafts):?><h3>Private artwork revisions</h3><ul><?php foreach($drafts as $d):?><li><a href="<?=e(url('/ad-art-draft.php?t='.$d['test_id']))?>"><?=e($d['published_revision']?'Published version '.$d['published_revision']:($d['version']?'Resume artwork draft '.$d['version']:'Design campaign artwork'))?></a> · From campaign version <?=(int)$d['revision']?></li><?php endforeach;?></ul><?php endif;endif;?><h3>Quick photo match</h3><p>Compare this saved campaign with published campaigns. The photo goes to your configured vision service.</p>
 <form method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="action" value="test"><input type="hidden" name="id" value="<?=e($id)?>">
 <label>Product photograph<input type="file" accept="image/jpeg,image/png,image/webp" name="test_photo" required></label><button>Test match</button></form>
 <?php if($test):?><div role="status"><p><?=e($test['description']??$test['reason'])?></p><p>Advertising keywords · <?=e(implode(', ',$test['advertising_keywords']??[]))?></p>
