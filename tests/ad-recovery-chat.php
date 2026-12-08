@@ -27,7 +27,7 @@ $photo=file_get_contents(__DIR__.'/fixtures/advertising-shirt.jpg');
 $sample=['revision'=>0,'source'=>'external','brand'=>'Studio','product_url'=>'https://example.com/item',
     'affiliate_url'=>'https://example.com/shop','category'=>'shirt','status'=>'active','ppr'=>'0.25','ppc'=>'0.10'];
 $a=vp3_ad_save($db,1,['id'=>ad_id(),'product'=>'Campaign A','daily_cap'=>'0.25','lifetime_cap'=>'','budget_version'=>0]+$sample,$photo);
-$b=vp3_ad_save($db,1,['id'=>ad_id(),'product'=>'Campaign B']+$sample,$photo);
+$b=vp3_ad_save($db,1,['id'=>ad_id(),'product'=>'Campaign B','keywords'=>'navy, striped']+$sample,$photo);
 ad_query($db,'UPDATE vp3_ad_budgets SET day_start=?,day_spent=25,spent=25 WHERE campaign=?',[ad_utc_day(time()),$a]);
 ad_query($db,'UPDATE vp3_ad_wallets SET balance=5 WHERE brand=1');
 $deposit=ad_id();
@@ -49,12 +49,12 @@ checkReceipt($initial['balance']==='Balance after top-up: $1.05' && $byId[$a]['a
     && $byId[$b]['status']==='Ready for a matching try-on' && $initial['delivery']===null,'funded summary and owner actions');
 $live=vp3_ad_live($db,'ad-'.$b.'-1');
 $deliver=static fn($shopper,$public=false,$prepare=false)=>ad_tx($db,fn()=>ad_record_delivery($db,$live,
-    ['owner_user_id'=>$shopper,'generation_id'=>ad_id()],[],false,$public,$prepare));
+    ['owner_user_id'=>$shopper,'generation_id'=>ad_id()],['advertising_keywords'=>['navy striped shirts','private-observation']],true,$public,$prepare));
 $deliver(1);$deliver(2,true);$deliver(2,false,true);
 checkReceipt($card($read())['delivery']===null,'owner, public affiliate and preflight activity cannot confirm shopper delivery');
 $db->beginTransaction();$deliver(2);$db->rollBack();
 checkReceipt($card($read())['delivery']===null,'rolled back placement leaves the recovery waiting');
-$deliver(2);
+$originalDelivery=$deliver(2);
 $after=$read();
 checkReceipt($card($after)['delivery']==='First ad delivered after funding · Campaign B · $0.25 charged · Balance after delivery: $0.80','first actual charge and resulting balance');
 $deliver(2);ad_topup_event($db,$event);
@@ -67,4 +67,37 @@ checkReceipt($wrong['context_json']==='{}'&&vp3_coordination_chat_history_v1($db
 ad_query($db,'UPDATE chat_conversations SET is_shared=1 WHERE id=42');
 $hidden=$read();
 checkReceipt($hidden['context_json']==='{}'&&!str_contains($hidden['message'],'$'),'shared conversation removes the financial projection');
+try {
+    ad_recovery_delivery_details($db,$owner,$deposit);
+    throw new RuntimeException('shared conversation reopened receipt');
+} catch (Vp3PrivateOwnerChatExceptionV1) {}
+try {
+    ad_recovery_delivery_details($db,['id'=>2,'is_active'=>1],$deposit);
+    throw new RuntimeException('foreign account reopened receipt');
+} catch (DomainException $error) { checkReceipt($error->getCode()===404,'foreign delivery is undiscoverable'); }
+ad_query($db,'UPDATE chat_conversations SET is_shared=0 WHERE id=42');
+$details=static fn()=>ad_tx($db,fn()=>ad_recovery_delivery_details($db,$owner,$deposit));
+$first=$details();
+checkReceipt($first['personalized']&&$first['revision']===1&&$first['charge']===25&&$first['clicks']===0
+    && $first['keywords']===['shirt','navy','striped']&&!str_contains(json_encode($first),'private-observation'),
+    'only original brand keyword matches are disclosed');
+vp3_ad_save($db,1,['id'=>$b,'revision'=>1,'product'=>'Different creative','keywords'=>'red','ppr'=>'0.70']+$sample,
+    file_get_contents(__DIR__.'/fixtures/advertising-espresso.jpg'));
+ad_save_offer($db,2,$originalDelivery['id']);
+ad_visit($db,2,$originalDelivery['id'],true);
+ad_confirm_external_purchase($db,1,$originalDelivery['id'],'test-order');
+ad_confirm_external_purchase($db,1,$originalDelivery['id'],'test-order');
+ad_conversion($db,1,$originalDelivery['id'],'test-order',100,false);
+$updated=$details();
+checkReceipt($updated['revision']===1&&$updated['archived']&&$updated['product']==='Campaign B'&&$updated['charge']===25
+    && $updated['saves']===1&&$updated['clicks']===1&&$updated['click_spend']===10&&$updated['orders']===1,
+    'old offer click, save and deduplicated order follow exact personalized placement after republish');
+$fresh=vp3_ad_live($db,'ad-'.$b.'-2');
+ad_query($db,'UPDATE vp3_ad_wallets SET balance=1000 WHERE brand=1');
+$other=ad_tx($db,fn()=>ad_record_delivery($db,$fresh,['owner_user_id'=>2,'generation_id'=>ad_id()],[],false));
+ad_visit($db,2,$other['id'],true);
+ad_confirm_external_purchase($db,1,$other['id'],'unrelated-order');
+checkReceipt($details()===$updated,'other placements cannot contribute outcomes');
+ad_query($db,'DELETE FROM vp3_ad_published_revisions WHERE campaign=? AND revision=1',[$b]);
+checkReceipt(!$details()['archived']&&$details()['keywords']===[]&&$details()['orders']===1,'missing historical artwork never falls back to current creative');
 echo json_encode(compact('before','after','cleared','hidden'),JSON_THROW_ON_ERROR);

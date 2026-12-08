@@ -30,3 +30,8 @@ textarea{min-height:5rem}button{cursor:pointer;background:#24543f;color:white;bo
 #delivery{padding:1rem;margin-block:1rem;border:1px solid #bfcfc4;border-radius:.6rem;background:#f5f8f4;overflow-wrap:anywhere}
 #delivery h3,#delivery ul{margin:0 0 .5rem}#delivery li+li{margin-top:.8rem}
 #delivery p{margin:.25rem 0}#delivery summary{cursor:pointer;color:#215a42}
+
+.delivery-details{max-width:48rem;overflow-wrap:anywhere}
+.delivery-details figure{margin:1rem 0}.delivery-details img{display:block;max-width:100%;height:auto;max-height:22rem}
+.delivery-details dl>div{display:flex;justify-content:space-between;gap:1rem;padding:.5rem 0;border-bottom:1px solid #cbd5ce}
+.delivery-details dd{margin:0;font-weight:700;font-variant-numeric:tabular-nums}

@@ -14,7 +14,7 @@ const port=socket.address().port;await new Promise(ok=>socket.close(ok));
 fs.mkdirSync(path.join(root,'includes'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
 fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
-for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','chat-try-on.js','chat-campaign-test.js','chat-initiative-workbench-v1.js','chat-marketing-creative-render-v1.js','ad-campaign-test.php','ad-art-draft.php','ad-art-draft.js','ad-performance.php','media-library-file-v86.php','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
+for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','chat-try-on.js','chat-campaign-test.js','chat-initiative-workbench-v1.js','chat-marketing-creative-render-v1.js','ad-campaign-test.php','ad-art-draft.php','ad-art-draft.js','ad-performance.php','ad-delivery.php','media-library-file-v86.php','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
 fs.writeFileSync(path.join(root,'tray-test.php'),`<?php
 require __DIR__.'/includes/bootstrap.php';
 $tray=['sent'=>[],'claimed'=>[],'counts'=>['sent'=>0,'claimed'=>0]];
