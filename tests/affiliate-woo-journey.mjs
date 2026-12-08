@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 
-export async function wooJourney({page,shopper,origin,root,store,secret,endpoint,productId}) {
+export async function wooJourney({page,shopper,origin,root,store,secret,endpoint,productId,compareCampaign,performanceUrl,metric}) {
   const config=JSON.stringify({id:store,secret,endpoint});
   const wp=(...args)=>execFileSync('php',['tests/fixtures/affiliate-woo-store.php',...args],{
     env:{...process.env,VP3_WOO_REPORT_CONFIG:config},encoding:'utf8'}).trim();
@@ -40,6 +40,14 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
     return shopper.locator('#rewardTrayList').getByRole('heading',{name:'Affiliate shirt'}).locator('..');
   }
   await tray('considering');
+  await compareCampaign(); // Explicitly publish the Marketing revision AFTER the real shopper saved revision 1.
+  await page.goto(performanceUrl);
+  assert.deepEqual(await metric('Saved to Considering').allTextContents(),['1','0']);
+  assert.deepEqual(await metric('Paid orders').allTextContents(),['0','0']);
+  const images=page.getByRole('table').getByRole('img');
+  assert.equal(await images.count(),2);
+  const pixels=await Promise.all((await images.evaluateAll(nodes=>nodes.map(n=>n.src))).map(async src=>Buffer.from(await (await page.request.get(src)).body())));
+  assert(!pixels[0].equals(pixels[1]));
   const shopLink=shopper.getByRole('link',{name:'Shop now'}).and(shopper.locator('[href="'+path+'"]'));
   const redirect=await shopper.request.get(new URL(await shopLink.getAttribute('href'),origin).href,{maxRedirects:0});
   assert.equal(redirect.status(),302);
@@ -65,10 +73,16 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
   await tray('considering');
   wp('pay',order,click);
   await tray('inbox');await shopper.getByText('Purchased · Network store',{exact:true}).waitFor();
+  await page.goto(performanceUrl);
+  assert.deepEqual(await metric('Paid orders').allTextContents(),['1','0']);
+  assert.deepEqual(await metric('Net affiliate commission (USD)').allTextContents(),['$10.00','$0.00']);
   wp('refund',order,click,'25');
   const trace=origin+'/affiliate-trace.php?store='+store+'&q='+order;
   await page.goto(trace);
   await page.getByText(/Partial refund · Order .*Commission \$7.50/).waitFor();
+  await page.goto(performanceUrl);
+  assert.deepEqual(await metric('Merchandise refunded (USD)').allTextContents(),['$25.00','$0.00']);
+  assert.deepEqual(await metric('Net affiliate commission (USD)').allTextContents(),['$7.50','$0.00']);
   wp('refund',order,click,'75');
   await tray('inbox');await shopper.getByText('Refunded · Network store',{exact:true}).waitFor();
   await page.goto(trace);
@@ -76,5 +90,19 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
     await page.getByRole('listitem').filter({hasText:stage}).waitFor();
   }
   await page.getByText(/Current commission \$0.00/).waitFor();
+  await page.goto(performanceUrl);
+  for(const k of ['Ad renders','Clicks','Saved to Considering','Paid orders','Orders with a reported refund'])
+    assert.deepEqual(await metric(k).allTextContents(),['1','0']);
+  assert.deepEqual(await metric('Merchandise refunded (USD)').allTextContents(),['$100.00','$0.00']);
+  assert.deepEqual(await metric('Net affiliate commission (USD)').allTextContents(),['$0.00','$0.00']);
+  assert.deepEqual(await metric('Ad click-through rate').allTextContents(),['100.0%','—']);
+  assert.deepEqual(await metric('Purchase rate per click').allTextContents(),['100.0%','—']);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.locator('select[name=a]').selectOption('2');await page.locator('select[name=b]').selectOption('1');
+  await page.getByRole('button',{name:'Compare revisions'}).click();
+  assert.deepEqual(await metric('Paid orders').allTextContents(),['0','1']);
+  await page.getByRole('button',{name:'Review revision 1 with Marketing'}).click();
+  await page.getByRole('heading',{name:'Affiliate shirt · Revision 1'}).waitFor();
+  console.log('PASS revision 1 save before revision 2 publication, original checkout and partial/full refund attribution, mobile comparison, historical artwork and Marketing review');
   console.log('PASS one sponsored placement, Considering, real WooCommerce Store API checkout, Inbox, partial and full refunds, merchant trace');
 }

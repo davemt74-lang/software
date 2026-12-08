@@ -105,17 +105,20 @@ function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
     ad_affiliate_destination($termsOfSale['affiliate_url'],$termsOfSale['affiliate_subid'],'preview');
     $brief=json_encode($termsOfSale+['offer_cost'=>$offerCost??'paid','attachment_key'=>$attachmentKey,'attachment_name'=>$attachmentName,'brand'=>$brand,'product'=>$name,'description'=>$description,'product_url'=>$productUrl,
         'keywords'=>$terms,'instructions'=>$instructions],JSON_THROW_ON_ERROR);
-    $now=gmdate('Y-m-d H:i:s');
-    if(!$rev){
-        $q=$db->prepare('INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at) VALUES(?,?,1,?,?,?,?,?,?,?,?,?)');
-        $q->execute([$id,$owner,$status,$category,$productId,$brief,$ppr,$ppc,$mime,$image,$now]);
-    }else{
-        $args=[$status,$category,$productId,$brief,$ppr,$ppc,$now];
-        $sql='UPDATE vp3_ad_campaigns_v1 SET revision=revision+1,status=?,category=?,product_id=?,brief=?,ppr=?,ppc=?,updated_at=?';
-        if($image!==null){$sql.=',mime=?,artwork=?';array_push($args,$mime,$image);}
-        $q=$db->prepare($sql.' WHERE id=? AND owner_user_id=? AND revision=?');$q->execute([...$args,$id,$owner,$rev]);
-        if($q->rowCount()!==1)throw new DomainException('Campaign changed. Reopen it before saving.',409);
-    }
+    ad_tx($db,static function()use($db,$owner,$id,$rev,$status,$category,$productId,$brief,$ppr,$ppc,$mime,$image){
+        $now=gmdate('Y-m-d H:i:s');
+        if(!$rev){
+            $q=$db->prepare('INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at) VALUES(?,?,1,?,?,?,?,?,?,?,?,?)');
+            $q->execute([$id,$owner,$status,$category,$productId,$brief,$ppr,$ppc,$mime,$image,$now]);
+        }else{
+            $args=[$status,$category,$productId,$brief,$ppr,$ppc,$now];
+            $sql='UPDATE vp3_ad_campaigns_v1 SET revision=revision+1,status=?,category=?,product_id=?,brief=?,ppr=?,ppc=?,updated_at=?';
+            if($image!==null){$sql.=',mime=?,artwork=?';array_push($args,$mime,$image);}
+            $q=$db->prepare($sql.' WHERE id=? AND owner_user_id=? AND revision=?');$q->execute([...$args,$id,$owner,$rev]);
+            if($q->rowCount()!==1)throw new DomainException('Campaign changed. Reopen it before saving.',409);
+        }
+        ad_archive_published($db,$id);
+    });
     return $id;
 }
 

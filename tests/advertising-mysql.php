@@ -110,3 +110,19 @@ foreach($workers as [$proc,$pipes]){
 }
 sort($out);
 verify($out===['insufficient','paid']&&ad_balance($db,19)===0,'independent MySQL administrators cannot pay the same artist balance twice');
+
+
+ad_confirm_external_purchase($db,17,$query['p'],'merchant-order-229');
+$report=ad_revision_performance($db,17,$campaign['id'],5);
+verify($report['orders']===2 && $report['commission']===2778 && $report['spend']===50 &&
+    $report['saves']===1 && $report['renders']===1 && $report['clicks']===1,
+    'Revision reporting counts paid and settled evidence once per order, nets outside commission reversals, and preserves cent spend');
+verify(ad_performance_revisions($db,17,$campaign['id'])===[5,3,1],
+    'Publication history includes live versions, excluding paused and held versions');
+ad_query($db,'DELETE FROM vp3_ad_published_revisions WHERE campaign=?',[$campaign['id']]);
+$campaign['revision']=5;vp3_ad_save($db,17,$campaign,null);
+ad_performance_install($db);ad_performance_install($db);
+verify(ad_performance_revisions($db,17,$campaign['id'])===[6,5] &&
+    ad_revision_performance($db,17,$campaign['id'],5)['orders']===2 &&
+    ad_revision_performance($db,17,$campaign['id'],6)['orders']===0,
+    'Legacy placements keep their revision without historical pixels, and repeated upgrades keep a single baseline');
