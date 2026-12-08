@@ -22,7 +22,8 @@ function vp3_operator_daily_brief_v1(PDO $pdo,array $user,int $agent,int $cid,in
         foreach ($groups as $group) {
             $line=$lines[$group['number_id']];
             $items[]=['caller'=>$names[$group['peer_e164']]['name']??$group['peer_e164'],
-                'line'=>$line['phone_e164'],'attempts'=>$group['attempts'],'message_id'=>$group['anchor'],
+                'line'=>$line['phone_e164'],'number_id'=>$group['number_id'],'through'=>$group['latest_message_id'],
+                'scheduled_event_id'=>$group['scheduled_event_id']??null,'scheduled_at'=>$group['scheduled_at']??null,'attempts'=>$group['attempts'],'message_id'=>$group['anchor'],
                 'voicemail_message_id'=>vp3_operator_brief_voicemail_v1($pdo,$scope,$line,$group)];
         }
         return ['count'=>$queue['count'],'items'=>$items,'through'=>$through?:($groups[0]['latest_message_id']??0)];
@@ -57,4 +58,50 @@ function vp3_operator_brief_voicemail_v1(PDO $pdo,array $scope,array $line,array
             && ($phone['voicemail_id']??null)==='job-'.$row['job_id'] && ($phone['call_id']??null)===$row['call_public_id']) return (int)$row['id'];
     }
     return null;
+}
+
+/** Resolve actions against private call receipts again, even when the caller opens an older briefing. */
+function vp3_operator_brief_action_v1(PDO $pdo,array $scope,array $input): array
+{
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    require_once __DIR__.'/agent-specialist-runtime-v1.php';
+    require_once __DIR__.'/phone-contact-schedules-v1.php';
+    $owner=$scope['owner_user_id'];
+    return section12_owner_transaction($pdo,$owner,function()use($pdo,$scope,$owner,$input){
+        try{$private=vp3_private_owner_chat_scope_v1($pdo,$scope['user'],$scope['agent_id'],$scope['conversation_id'],true,true);}
+        catch(Vp3PrivateOwnerChatExceptionV1){vp3_phone_workspace_error_v1('private_chat_required',403,'Open your private Chat to manage this callback.');}
+        if(!vp3_specialist_runtime_access_v1($pdo,$private['user'],'operator',true)['allowed'])
+            vp3_phone_workspace_error_v1('operator_unavailable',403,'Operator is unavailable for this account.');
+        $line=vp3_phone_workspace_number_v1($pdo,$scope,vp3_phone_workspace_id_v1($input['number_id']??null),false,true);
+        $anchor=vp3_phone_workspace_id_v1($input['anchor']??null);
+        $through=vp3_phone_workspace_id_v1($input['through']??null);
+        $states=[];
+        $group=vp3_phone_returns_v1($pdo,$scope,[$line],[],$states,$through,$anchor)['groups'][0]??null;
+        if(!$group||$group['latest_message_id']!==$through)
+            vp3_phone_workspace_error_v1('callback_changed',409,'This callback changed. Refresh the briefing.');
+        $action=$input['action'];
+        if($action==='brief_callback_review')return ['peer'=>$group['peer_e164'],'number_id'=>(int)$line['id'],'phone_e164'=>$line['phone_e164'],'agent_id'=>(int)$line['agent_id']];
+        if($action==='brief_callback_dismiss'){
+            if(!table_exists('phone_callback_dismissals_v1'))vp3_phone_workspace_error_v1('phone_upgrade_required',503,'Run Database Upgrade to clear callbacks.');
+            $pdo->prepare('INSERT INTO phone_callback_dismissals_v1(owner_user_id,through_message_id) VALUES(?,?)')->execute([$owner,$through]);
+            return ['cleared'=>true];
+        }
+        if(!vp3_phone_return_links_ready_v1($pdo)||!vp3_phone_contact_schedule_ready_v1($pdo))
+            vp3_phone_workspace_error_v1('phone_upgrade_required',503,'Run Database Upgrade to schedule callbacks.');
+        if(!empty($group['scheduled_event_id']))return ['event_id'=>$group['scheduled_event_id'],'created'=>false];
+        $range=vp3_phone_contact_schedule_range_v1(['date'=>$input['date']??null,'time'=>$input['time']??null,
+            'timezone'=>$input['timezone']??null,'recurrence'=>'none','duration_minutes'=>15])['range'];
+        $now=time();$start=user_calendar_validate_utc_v1300($range['start_at_utc'])->getTimestamp();
+        if($start<$now+60||$start>$now+365*86400)
+            vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Choose a time at least one minute ahead, within the next year.');
+        vp3_phone_schedule_check_conflicts_v1($pdo,$scope,$now,$start,$range,'none',15,0);
+        $names=vp3_phone_caller_contacts_lookup_v1($pdo,$owner,[$group['peer_e164']]);
+        $name=$names[$group['peer_e164']]['name']??$group['peer_e164'];
+        $values=$range+['title'=>'Call '.mb_substr($name,0,120),'description'=>'Return call to '.$group['peer_e164'].' from '.$line['phone_e164'],
+            'location'=>'','all_day'=>false,'recurrence'=>'none','agent_notifications'=>true];
+        $event=user_calendar_create_event_locked_v1300($pdo,$private['user'],$values,'user',null,'brief-callback:'.$anchor.':'.bin2hex(random_bytes(8)));
+        $pdo->prepare('DELETE FROM phone_return_schedules_v1 WHERE owner_user_id=? AND anchor=?')->execute([$owner,$anchor]);
+        $pdo->prepare('INSERT INTO phone_return_schedules_v1(owner_user_id,anchor,event_id) VALUES(?,?,?)')->execute([$owner,$anchor,$event['id']]);
+        return ['event_id'=>(int)$event['id'],'created'=>true];
+    });
 }

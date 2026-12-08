@@ -133,6 +133,7 @@ const server=http.createServer((req,res)=>{
    if(req.method==='POST'&&values.csrf_token!=='fixture-csrf'){res.statusCode=419;return res.end(JSON.stringify({ok:false}));}
    let result={};
    if(values.action==='state'&&stateFailure){res.statusCode=stateFailure.status;return res.end(JSON.stringify({ok:false,error:stateFailure.code,message:stateFailure.message}));}
+   if(values.action==='select_number')state.selected_number_id=Number(values.number_id);
    if(values.action==='state')result={state:structuredClone(state)};
    if(values.action==='set_browser_calling'){
     assert.equal(typeof values.enabled,'boolean');assert.equal(values.revision,state.browser_calling.revision);
@@ -475,6 +476,17 @@ try{
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.deliveryVoicemail),'job-82');
   state.delivery_timelines={};await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   assert.equal(await page.locator('[data-delivery-call]').count(),0);
+ });
+ await fresh();await enable();
+ await check('brief callback opens the original line for review without dialing automatically',async()=>{
+   state.numbers.push({...state.numbers[0],id:5,phone_e164:'+16025550555'});
+   const result=await page.evaluate(()=>VP3PhoneWorkspaceV1.openBriefCallback(
+     {peer:'+16025550888',number_id:5,phone_e164:'+16025550555',agent_id:2},'Caller',document.body,
+     {owner_id:1,agent_id:2,conversation_id:10}));
+   assert.equal(result,true);assert.equal(state.selected_number_id,5);
+   assert.equal(await page.getByLabel('Phone number to call').inputValue(),'+16025550888');
+   assert.equal(await page.getByLabel('Phone number to call').evaluate(input=>input.readOnly),true);
+   assert.equal(apiCalls.some(c=>c.action==='prepare_call'),false);
  });
  await fresh();await enable();
  await check('Recent calls combines browser and legacy history; legacy Chat callback starts a new authorized call',async()=>{

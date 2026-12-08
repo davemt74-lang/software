@@ -8,7 +8,7 @@
   try{if(parent!==window&&parent.location.origin===location.origin&&parent.VP3PhoneWorkspaceV1?.ownerId===Number(config.owner_id)){
     const shared=parent.VP3PhoneWorkspaceV1;
     window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:shared.ownerId,bindMessage:shared.bindMessage,open:shared.open,openHistory:shared.openHistory,openRecordings:shared.openRecordings,
-      openOwnerSetup:shared.openOwnerSetup,openConnectedPhone:shared.openConnectedPhone,openPlaceDialer:shared.openPlaceDialer,close:shared.close,
+      openOwnerSetup:shared.openOwnerSetup,openConnectedPhone:shared.openConnectedPhone,openBriefCallback:shared.openBriefCallback,openPlaceDialer:shared.openPlaceDialer,close:shared.close,
       operatorDiagnostics:shared.operatorDiagnostics,presentVoicemailReadout:shared.presentVoicemailReadout,contextChanged:()=>{},refresh:shared.refresh});
     document.addEventListener('click',event=>{if(event.target.closest?.('[data-phone-workspace-toggle]')){event.preventDefault();shared.open();}});
     window.dispatchEvent(new Event('vp3:phone-workspace-ready'));return;
@@ -528,6 +528,25 @@
     connectedDraft=null;windowReview=null;recordThisCall=false;
     placeDialDraft={number,name};dialDraft=number;
     selectTab('connections');open(source);return true;
+  }
+  async function openBriefCallback(review,name,source,binding){
+    const g=generation;
+    const available=()=>current(g)&&authorized&&context.ready&&context.conversation_id===binding.conversation_id
+      &&context.agent_id===binding.agent_id&&Number(config.owner_id)===binding.owner_id
+      &&!active&&!callBusy&&!setupPending&&!pending.size&&!remoteState().attention;
+    if(!available())return false;
+    await refresh();
+    if(!available()||stateError||!originalLine(review))return false;
+    if(Number(selectedNumber()?.id)!==review.number_id){
+      await api('select_number',{number_id:review.number_id},'POST',g);
+      if(!available())return false;
+      if(config.global_surface){try{localStorage.setItem('vp3-browser-calls-selected.'+config.owner_id,String(review.number_id));}catch(_){}}
+      await refresh();
+    }
+    if(!available()||stateError||!originalLine(review)||Number(selectedNumber()?.id)!==review.number_id)return false;
+    if(!openPlaceDialer(review.peer,name,source))return false;
+    placeDialDraft.callback={number_id:review.number_id,phone_e164:review.phone_e164,agent_id:review.agent_id};
+    render();return true;
   }
   function openConnectedPhone(device,source=document.activeElement){
     if(!authorized||disposed||!document.getElementById('phone-workspace'))return false;
@@ -2377,6 +2396,7 @@
     if(!entry&&!remoteControlled&&!readOnlyLegacy&&!managed&&['ringing','incoming','offered'].includes(currentState))actions.append(button('Open Phone',()=>open()));
     if(!entry&&!managed&&['ended','completed','voicemail_ready','voicemail','no_answer','no-answer','busy','failed','declined','cancelled','canceled','missed'].includes(currentState)){
       const group=state?.calls_to_return?.find(item=>item.public_id===id||info.return_state==='outstanding'&&item.number_id===info.number_id&&item.peer_e164===info.peer_e164);
+      if(info.return_state==='dismissed')card.append(node('p','vp3-phone-meta','No callback needed'));
       if(info.return_state==='returned')card.append(node('p','vp3-phone-meta','Call returned · Outbound connection confirmed'));
       if(!info.connected_phone)returnActions(actions,info,group,renderGeneration,incoming&&(Boolean(group)||Number(info.conversation_id)===context.conversation_id&&context.conversation_id>0));
     }
@@ -2863,7 +2883,7 @@
     open();selectTab('connections');say('Review the destination and choose Call in this window.');render();return true;
   }
   const publicAccept=id=>remoteView()?continuity.control('answer',id):acceptCall(id),publicDecline=id=>remoteView()?continuity.control('decline',id):declineCall(id);
-  window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:Number(config.owner_id),attention,acceptCall:publicAccept,declineCall:publicDecline,endCall:id=>{if(remoteView())return continuity.control('hangup',id);if(active?.info.public_id===id)endActive('Call ended.');},operatorDiagnostics,presentVoicemailReadout,open,openHistory,openRecordings,openOwnerSetup,openConnectedPhone,openPlaceDialer,close,bindMessage,contextChanged,refresh,dispose,continuitySnapshot,continuityControl,continuityReview});
+  window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:Number(config.owner_id),attention,acceptCall:publicAccept,declineCall:publicDecline,endCall:id=>{if(remoteView())return continuity.control('hangup',id);if(active?.info.public_id===id)endActive('Call ended.');},operatorDiagnostics,presentVoicemailReadout,open,openHistory,openRecordings,openOwnerSetup,openConnectedPhone,openBriefCallback,openPlaceDialer,close,bindMessage,contextChanged,refresh,dispose,continuitySnapshot,continuityControl,continuityReview});
   layer.id='vp3PhoneWorkspace';
   continuity?.attach(window.VP3PhoneWorkspaceV1);
   window.addEventListener('vp3:phone-continuity-changed',()=>{if(!disposed){render();window.dispatchEvent(new CustomEvent('vp3:phone-call-state',{detail:{busy:Boolean(remoteState().attention),source:'phone-window'}}));}});

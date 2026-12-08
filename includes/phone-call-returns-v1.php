@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 function vp3_phone_return_settings_install_v1(PDO $pdo,string $suffix): void
 {
+    $pdo->exec('CREATE TABLE IF NOT EXISTS phone_callback_dismissals_v1(owner_user_id BIGINT NOT NULL,through_message_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,through_message_id))'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_return_schedules_v1(owner_user_id BIGINT NOT NULL,anchor BIGINT NOT NULL,event_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,anchor))'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_caller_name_settings_v1(owner_user_id BIGINT PRIMARY KEY,enabled SMALLINT NOT NULL DEFAULT 0,revision BIGINT NOT NULL)'.$suffix);
     require_once __DIR__.'/schema-metadata.php';
@@ -10,7 +11,7 @@ function vp3_phone_return_settings_install_v1(PDO $pdo,string $suffix): void
 }
 
 /** Private Chat deliveries establish which calls a callback can settle. */
-function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visible=[],array &$cardStates=[],?int $briefThrough=null): array
+function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visible=[],array &$cardStates=[],?int $briefThrough=null,?int $targetAnchor=null): array
 {
     if(!$numbers||!$scope['conversation_id']||!vp3_phone_voicemail_owner_private_v1())return [];
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -37,10 +38,17 @@ function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visibl
             WHERE l.owner_user_id=? AND l.phone_number_id IN ($marks) AND l.provider='twilio' AND l.state='voicemail_ready'";
         $args=[...$args,$scope['owner_user_id'],...array_keys($allowed)];
     }
+    $dismissJoin='';
+    $dismissal='0';
+    if(table_exists('phone_callback_dismissals_v1')){
+        $dismissJoin=' LEFT JOIN phone_callback_dismissals_v1 cleared ON cleared.owner_user_id=? AND cleared.through_message_id=receipts.mid';
+        $args[]=$owner;
+        $dismissal='COALESCE(cleared.through_message_id,0)';
+    }
     $cardSql='';
     if($visible){
         $slots=implode(',',array_fill(0,count($visible),'?'));
-        $cardSql=" UNION ALL SELECT public_id,number_id,agent_id,peer_e164,0,CASE WHEN mid<last_return THEN 0 ELSE mid END,0 FROM history WHERE returned=0 AND public_id IN ($slots)";
+        $cardSql=" UNION ALL SELECT public_id,number_id,agent_id,peer_e164,0,CASE WHEN mid<last_return THEN 0 WHEN mid<=last_dismissal THEN -1 ELSE mid END,0 FROM history WHERE returned=0 AND public_id IN ($slots)";
     }
     // Briefs freeze the incoming receipt boundary, but always include later return receipts.
     $cutoff='';
@@ -55,30 +63,32 @@ function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visibl
         $cutoff=' AND mid<=?';
         $args[]=$briefThrough;
     }
+    $target='';
+    if ($targetAnchor!==null){$target=$sqlite?' AND anchor=CAST(? AS INTEGER)':' AND anchor=?';$args[]=$targetAnchor;}
     if ($visible) $args=[...$args,...$visible];
     $limit=$briefThrough===null?' LIMIT 50':'';
     $q=$pdo->prepare("WITH deliveries AS (
         SELECT event_key,chat_message_id FROM phone_browser_deliveries_v1 WHERE owner_user_id=? AND conversation_id=? AND chat_agent_id=?
     ), receipts AS ($sources), history AS (
-        SELECT receipts.*,MAX(CASE WHEN returned=1 THEN mid ELSE 0 END) OVER (PARTITION BY number_id,agent_id,peer_e164) AS last_return FROM receipts
+        SELECT receipts.*,MAX(CASE WHEN returned=1 THEN mid ELSE 0 END) OVER (PARTITION BY number_id,agent_id,peer_e164) AS last_return,
+            MAX($dismissal) OVER (PARTITION BY number_id,agent_id,peer_e164) AS last_dismissal FROM receipts $dismissJoin
     ), outstanding AS (
         SELECT history.*,MIN(mid) OVER (PARTITION BY number_id,agent_id,peer_e164) AS anchor,COUNT(*) OVER (PARTITION BY number_id,agent_id,peer_e164) AS attempts,
             ROW_NUMBER() OVER (PARTITION BY number_id,agent_id,peer_e164 ORDER BY mid DESC) AS position_in_group
-        FROM history WHERE returned=0 AND mid>last_return $proofJoin $cutoff
-    ), queue AS (SELECT public_id,number_id,agent_id,peer_e164,attempts,anchor,mid FROM outstanding WHERE position_in_group=1 ORDER BY mid DESC $limit)
+        FROM history WHERE returned=0 AND mid>last_return AND mid>last_dismissal $proofJoin $cutoff
+    ), queue AS (SELECT public_id,number_id,agent_id,peer_e164,attempts,anchor,mid FROM outstanding WHERE position_in_group=1 $target ORDER BY mid DESC $limit)
     SELECT * FROM queue $cardSql ORDER BY mid DESC");
     $q->execute($args);$rows=[];$total=0;
     while($r=$q->fetch(PDO::FETCH_ASSOC)){
         $line=(int)$r['number_id'];$peer=$r['peer_e164'];
         if((int)$allowed[$line] !== (int)$r['agent_id']||!preg_match('/^\+[1-9][0-9]{7,14}$/D',$peer))continue;
-        if(!(int)$r['attempts']){$cardStates[$r['public_id']]=(int)$r['anchor']?'outstanding':'returned';continue;}
+        if(!(int)$r['attempts']){$cardStates[$r['public_id']]=match((int)$r['anchor']){0=>'returned',-1=>'dismissed',default=>'outstanding'};continue;}
         ++$total;
         if ($briefThrough!==null && $total>3) continue;
         $rows[]=['public_id'=>$r['public_id'],'number_id'=>$line,'peer_e164'=>$peer,'attempts'=>(int)$r['attempts'],'anchor'=>(int)$r['anchor']];
         if ($briefThrough!==null) $rows[array_key_last($rows)]['latest_message_id']=(int)$r['mid'];
     }
     $q->closeCursor();
-    if ($briefThrough!==null) return ['count'=>$total,'groups'=>$rows];
     if($rows&&vp3_phone_return_links_ready_v1($pdo)&&table_exists('user_calendar_events')){
         $anchors=array_column($rows,'anchor');$slots=implode(',',array_fill(0,count($anchors),'?'));
         $q=$pdo->prepare("SELECT r.anchor,e.id,e.start_at_utc,e.status FROM phone_return_schedules_v1 r JOIN user_calendar_events e ON e.owner_user_id=r.owner_user_id AND e.id=r.event_id WHERE r.owner_user_id=? AND r.anchor IN ($slots)");
@@ -90,7 +100,7 @@ function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visibl
             }
         }unset($row);
     }
-    return $rows;
+    return $briefThrough!==null ? ['count'=>$total,'groups'=>$rows] : $rows;
 }
 
 function vp3_phone_caller_names_ready_v1(PDO $pdo): bool
