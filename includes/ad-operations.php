@@ -99,7 +99,9 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
     $charge=$owner!==$brand&&$owner!==$p['artist'];
     $ppr=$charge&&!$publicLink?(int)$campaign['ppr']:0;$ppc=$charge&&!$publicLink?(int)$campaign['ppc']:0;
     $now=time();
-    if(!$publicLink&&!ad_budget_authorize($db,$cid,$ppr,!$prepareOnly,$now,$brand,'render',$token))throw new AdRenderBudgetUnavailable('Campaign delivery is paused or the render exceeds available funds or the campaign budget.');
+    // A PPC-only placement needs enough funds for a click before it can enter Chat.
+    $required=$ppr>0?$ppr:$ppc;
+    if(!$publicLink&&!ad_budget_authorize($db,$cid,$required,!$prepareOnly&&$ppr>0,$now,$brand,'render',$token))throw new AdRenderBudgetUnavailable('Campaign delivery is paused or the render exceeds available funds or the campaign budget.');
     if($prepareOnly)return [];
     ad_query($db,'INSERT INTO vp3_ad_placements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[
         $token,$row['generation_id'],$cid,$campaign['revision'],$owner,$brand,$campaign['product_id']??null,$p['artist'],$deal['id']??'',$deal['render_bp']??0,$deal['affiliate_bp']??0,

@@ -180,7 +180,7 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
     foreach($rows as $row){
         if(!$testCampaign){
             $billable=$shopper!==(int)$row['owner_user_id'] && !$row['artist_view'];
-            $cost=$billable?(int)$row['ppr']:0;
+            $cost=$billable?(int)($row['ppr']?:$row['ppc']):0;
             if(!ad_budget_fits($row,$cost,$day)||($cost>0 && $cost>(int)$row['balance']))continue;
         }
         $ad=json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR);

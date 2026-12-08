@@ -220,3 +220,18 @@ $live=vp3_ad_live($db,'ad-'.$two['id'].'-1');
 ad_placement_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
 verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===80,
     'A replayed $1 confirmation restores both campaigns and the next $0.25 render leaves $0.80');
+
+$ppcOnly=array_replace($one,['id'=>ad_id(),'ppr'=>'0.00','ppc'=>'0.90','category'=>'jacket','keywords'=>'jacket']);
+vp3_ad_save($db,27,$ppcOnly,$photo);
+$live=vp3_ad_live($db,'ad-'.$ppcOnly['id'].'-1');
+$observation=['analysis'=>'complete','advertising_keywords'=>['jacket'],'winner'=>null,'eligible'=>[]];
+verify(vp3_ad_rank($db,$observation)['winner']===null,'an unfunded PPC-only campaign cannot publish free ad inventory');
+try{
+    ad_placement_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
+    throw new RuntimeException('Unaffordable PPC-only placement accepted');
+}catch(AdRenderBudgetUnavailable){}
+ad_query($db,'UPDATE vp3_ad_wallets SET balance=100 WHERE brand=27');
+$placement=ad_placement_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
+verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===100,'eligible PPC-only render is free');
+ad_visit($db,18,$placement['id'],true);
+verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===10,'PPC-only campaign debits once on the actual click');
