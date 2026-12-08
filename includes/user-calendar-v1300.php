@@ -236,6 +236,7 @@ function user_calendar_update_event_locked_v1300(PDO $pdo, array $user, int $eve
     $existing = user_calendar_event_v1300($pdo, $ownerUserId, $eventId);
     if (!$existing || (string)$existing['status'] !== 'active') throw new RuntimeException('Calendar event not found.');
     section12_assert_revision($existing,isset($input['expected_revision'])?(string)$input['expected_revision']:null);
+    if (str_starts_with((string)$existing['source_reference'],'training-reminder:')) throw new RuntimeException('Open the training reminder to change its time.',409);
     $range = user_calendar_local_range_v1300($input, (string)$existing['timezone']);
     $options = user_calendar_options_v1340($input,$existing);
     user_calendar_validate_options_v1340($pdo,$options,$range);
@@ -273,6 +274,11 @@ function user_calendar_cancel_event_locked_v1300(PDO $pdo, array $user, int $eve
     if($changed&&$existing&&function_exists('vp3_cognitive_calendar_event_v2380')){
         $existing['status']='cancelled';$existing['cancelled_at']=gmdate('Y-m-d H:i:s');
         vp3_cognitive_calendar_event_v2380($pdo,$ownerUserId,'calendar.event_cancelled',$existing);
+    }
+    if ($changed && str_starts_with((string)$existing['source_reference'],'training-') && table_exists('specialist_training_reminders_v1')) {
+        require_once __DIR__.'/specialist-training-calendar-v1.php';
+        if (str_starts_with($existing['source_reference'],'training-practice:')) vp3_training_clear_reminder_v1($pdo,$ownerUserId,'reschedule',(string)$eventId);
+        if (str_starts_with($existing['source_reference'],'training-reminder:')) vp3_training_forget_reminder_v1($pdo,$ownerUserId,$eventId);
     }
     if($changed)vp3_coordination_source_changed_v1($pdo,$ownerUserId);
     return $changed;

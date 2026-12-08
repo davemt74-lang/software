@@ -23,6 +23,10 @@ try {
     }
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new RuntimeException('Use GET or POST.',405);
     $progress = vp3_training_first_list_progress_v1($pdo,(int)$user['id']);
+    if (isset($_GET['list']) && (string)$_GET['list']!==(string)$progress['list_id']) {
+        $progress=null;
+        throw new RuntimeException('This practice list has been replaced.',404);
+    }
     if ($progress['list_id']) $list = vp3_task_controls_record_v1($pdo,$user,$principal,'list',(int)$progress['list_id']);
     if ($progress['task_id']) $item = vp3_task_controls_record_v1($pdo,$user,$principal,'task',(int)$progress['task_id']);
 } catch (Throwable $ex) {

@@ -62,6 +62,10 @@ function vp3_training_first_list_change_v1(PDO $pdo, array $user, array $princip
         $sql = $progress['revision'] === '' ? 'INSERT INTO specialist_training_first_list_v1(list_id,task_id,stage,best_stage,revision,owner_user_id) VALUES(?,?,?,?,?,?)'
             : 'UPDATE specialist_training_first_list_v1 SET list_id=?,task_id=?,stage=?,best_stage=?,revision=? WHERE owner_user_id=?';
         $pdo->prepare($sql)->execute($args);
+        if (($stage===0 || $stage===4) && table_exists('specialist_training_reminders_v1')) {
+            require_once __DIR__.'/specialist-training-calendar-v1.php';
+            vp3_training_clear_reminder_v1($pdo,$owner,'first-list',(string)$progress['list_id']);
+        }
         $pdo->commit();
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) $pdo->rollBack();

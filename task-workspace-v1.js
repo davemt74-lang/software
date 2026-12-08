@@ -20,7 +20,7 @@
     row.append(button('Remind in',() => act({action:'remind',schedule:{days:Number(select.value),timezone:zone(),recurrence:'none',delivery:'both'}})),select,el('span','days'));
     return row;
   }
-  function mount({host,scope,current,onChange = () => {},shoppingTraining=false}) {
+  function mount({host,scope,current,onChange = () => {},shoppingTraining=false,practiceListId=0}) {
     let disposed = false, generation = 0, controller = null, dictation = null, busy = false, pending = null;
     let productionQueue = null, reviewInbox = null;
     let collection = 'tasks', filter = 'active', search = '', list = null, items = [], cursor = null, view = 'inventory', record = null, dayView = 'all';
@@ -543,7 +543,7 @@
         for(const e of data.activity)body.append(el('p',e.phone+' · '+e.operation+' · '+e.title+' · '+new Date(e.created_epoch*1000).toLocaleString()));
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
     }
-    if(shoppingTraining)void practiceView();else void load();
+    if(shoppingTraining)void practiceView(practiceListId);else void load();
     const changed = () => { if (live() && !busy && view === 'inventory') void load(); };
     window.addEventListener('vp3:task-record-changed',changed);
     const refreshTimer=setInterval(()=>{if(live()&&view==='inventory'&&list&&!busy&&!pending&&!dictation&&!document.hidden&&!selected.size&&items.length<=12&&!root.querySelector('input:focus,textarea:focus,select:focus'))void load(false,true);},15000);

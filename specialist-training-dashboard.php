@@ -4,11 +4,16 @@ require __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/specialist-training-dashboard-v1.php';
 header('Cache-Control: private, no-store');
 header('Referrer-Policy: same-origin');
+$sessions=[]; $reminders=[]; $remindersReady=false;
 $cards = []; $error = '';
 try {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new RuntimeException('Use GET to open the dashboard.',405);
     if (!current_user()) throw new RuntimeException('Sign in to see your training.',403);
-    $cards = vp3_training_dashboard_v1(db(),current_user());
+    $cards = vp3_training_dashboard_v1(db(),current_user(),$sessions);
+    $remindersReady=table_exists('specialist_training_reminders_v1') && user_calendar_schema_ready_v1300(db());
+    if ($remindersReady) foreach (vp3_training_rows_v1(db(),'SELECT lesson,attempt FROM specialist_training_reminders_v1 WHERE owner_user_id=?',[current_user()['id']]) as $row) {
+        $reminders[$row['lesson']][$row['attempt']]=true;
+    }
 } catch (Throwable $ex) {
     $denied = in_array((int)$ex->getCode(),[403,405],true);
     http_response_code($denied ? (int)$ex->getCode() : 503);
@@ -22,6 +27,12 @@ $complete=count(array_filter($lessons,static fn(array $course)=>$course['best']=
 <body><main class="training-dashboard"><nav><a href="<?=e(url('/home.php'))?>">Home</a> · <a href="<?=e(url('/chat.php'))?>">Agent Chat</a></nav>
 <header><h1>Specialist Training</h1><?php if ($cards): ?><p><?=count($cards)?> specialists · <?=$complete?> of <?=count($lessons)?> published lessons completed</p><?php endif; ?></header>
 <?php if ($error): ?><p role="alert"><?=e($error)?></p><?php endif; ?>
+<?php if ($sessions && !$error): ?><section id="continue-training"><h2>Continue training</h2><div class="training-grid">
+<?php foreach ($sessions as $lesson=>$attempts): foreach ($attempts as $attempt=>$session): ?>
+<article class="training-resume-card"><h3><?=e($session['name'])?></h3><p><?=e($session['specialist'])?> · <?=(int)$session['stage']?> of <?=$session['total']?> checkpoints<?=e($session['detail']?' · '.$session['detail']:'')?></p>
+<a href="<?=e($session['url'])?>">Resume lesson</a>
+<?php if ($remindersReady): ?> · <a href="<?=e(vp3_training_reminder_link_v1($lesson,(string)$attempt))?>"><?=isset($reminders[$lesson][$attempt])?'Manage reminder':'Remind me'?></a><?php endif; ?></article>
+<?php endforeach; endforeach; ?></div></section><?php endif; ?>
 <?php foreach (['Your lessons'=>$published,'Upcoming lessons'=>array_diff_key($cards,$published)] as $group=>$rows): if (!$rows) continue; ?>
 <section><h2><?=e($group)?></h2><div class="training-grid">
 <?php foreach ($rows as $card): ?>

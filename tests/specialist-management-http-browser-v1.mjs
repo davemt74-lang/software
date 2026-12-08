@@ -13,7 +13,7 @@ import {fileURLToPath} from 'node:url';
 const source=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'vp3-sm1-http-browser-'));
 const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
-const files=['specialist-training-dashboard.php','specialist-training.css','media-library-picker-v1.js','chat-settings-v237.js','chat-settings-v237.css','chat-specialist-management-v1.js',
+const files=['specialist-training-dashboard.php','specialist-training-planning.php','specialist-training-reminder.php','specialist-training.css','media-library-picker-v1.js','chat-settings-v237.js','chat-settings-v237.css','chat-specialist-management-v1.js',
   'chat-specialist-management-v1.css','specialist-usage-v1.js','specialist-usage-v1.css','chat-specialist-rail-v1.js','chat-specialist-rail-v1.css','chat-mobile-specialists-v1.js',
   'api/specialist-management-v1.php','admin/specialists.php'];
 for(const dir of ['api','admin','includes'])await fs.mkdir(path.join(root,dir));
@@ -37,6 +37,20 @@ function url(string $value):string{return $value;}
 await fs.writeFile(path.join(root,'includes/agent-specialist-management-http-v1.php'),`<?php require_once ${quote(path.join(source,'includes/agent-specialist-management-http-v1.php'))};`);
 await fs.writeFile(path.join(root,'api/chat-settings-v237.php'),`<?php header('Content-Type: application/json'); echo json_encode(['ok'=>true,'chat'=>['presence_mode'=>'online','social_chat_enabled'=>true,'sound_enabled'=>true,'agent_voice_enabled'=>false]]);`);
 await fs.writeFile(path.join(root,'includes/specialist-training-dashboard-v1.php'),`<?php require_once ${quote(path.join(source,'includes/specialist-training-dashboard-v1.php'))};`);
+for (const file of ['specialist-training-calendar-v1.php','agent-specialist-management-v1.php']) {
+  await fs.writeFile(path.join(root,'includes',file),`<?php require_once ${quote(path.join(source,'includes',file))};`);
+}
+await fs.appendFile(path.join(root,'includes/bootstrap.php'),`require_once ${quote(path.join(source,'tests/fixtures/specialist-training-calendar-v1.php'))};`);
+// Exercise the production update kernel called by the calendar event editor.
+await fs.writeFile(path.join(root,'calendar-event.php'),`<?php require __DIR__.'/includes/bootstrap.php';
+$id=(int)$_GET['id'];$event=user_calendar_event_v1300(db(),1,$id);
+user_calendar_update_event_v1300(db(),current_user(),$id,['title'=>$event['title'],'date'=>'2035-06-01','start_time'=>'14:30','timezone'=>'America/Phoenix']);
+echo 'Event updated';`);
+await fs.writeFile(path.join(root,'clock.php'),`<?php require __DIR__.'/includes/bootstrap.php';
+if(isset($_GET['due']))db()->exec("UPDATE user_calendar_events SET start_at_utc='2001-01-01 00:00:00' WHERE id IN (SELECT event_id FROM specialist_training_reminders_v1)");
+echo json_encode(['delivered'=>vp3_training_reminder_tick_v1(db()),'notifications'=>db()->query('SELECT target_url FROM notifications')->fetchAll(PDO::FETCH_COLUMN),
+'reminders'=>db()->query('SELECT COUNT(*) FROM specialist_training_reminders_v1')->fetchColumn(),
+'events'=>db()->query("SELECT COUNT(*) FROM user_calendar_events WHERE status='active'")->fetchColumn()]);`);
 await fs.writeFile(path.join(root,'chat.php'),"<?php require __DIR__.'/index.php';");
 const chat=await fs.readFile(path.join(source,'chat.php'),'utf8');
 const runtime=chat.slice(chat.indexOf('$chatSettingsRuntime ='),chat.indexOf('\n$cognitiveCardsRuntime ='));
@@ -124,6 +138,65 @@ try{
     assert.equal(item((await api()).state,'research').photo_asset_id,0);
     const denied=await page.request.get(base+'/specialist-training-dashboard.php',{headers:{'X-Fixture-Participant':'1'}});
     assert.equal(denied.status(),403);assert.ok(!(await denied.text()).includes('Edit specialist'));
+  });
+  await check('Planning verifies a calendar change and optional reminders resume the exact unfinished attempt',async()=>{
+    const clock=async(query='')=>(await page.request.get(base+'/clock.php'+query)).json();
+    const start=async(time)=>{
+      await page.goto(base+'/specialist-training-planning.php');
+      await page.getByLabel('Date and time').fill(time);
+      await page.getByLabel('Time zone',{exact:true}).selectOption('America/Phoenix');
+      await page.getByRole('button',{name:'Create practice event'}).click();
+      return page.url();
+    };
+    const lesson=await start('2035-06-01T12:00');
+    assert.ok(lesson.includes('event=1'));
+    await page.getByRole('button',{name:'Open saved event'}).click();
+    assert.equal((await clock()).reminders,0);
+    await page.getByRole('button',{name:'Check saved change'}).click();
+    await page.getByRole('alert').getByText(/Move the start time/).waitFor();
+    await page.goto(base+'/specialist-training-dashboard.php');
+    await page.setViewportSize({width:375,height:720});
+    const block=page.locator('#continue-training');
+    assert.equal(new URL(await block.getByText('Resume lesson').getAttribute('href'),base).href,lesson);
+    await block.getByText('Remind me').click();
+    const reminder=page.url();
+    assert.equal((await page.request.get(reminder,{headers:{'X-Fixture-User':'2'}})).status(),404);
+    assert.equal((await page.request.post(reminder,{form:{action:'save',owner:'1'}})).status(),403);
+    const schedule=async(time,button)=>{
+      await page.getByLabel('Date and time').fill(time);
+      await page.getByLabel('Time zone',{exact:true}).selectOption('America/Phoenix');
+      await page.getByRole('button',{name:button,exact:true}).click();
+    };
+    await schedule('2001-01-01T12:00','Save reminder');
+    await page.getByRole('alert').getByText(/future/).waitFor();
+    await schedule('2035-06-01T13:00','Save reminder');
+    assert.equal((await clock()).events,2);
+    await block.getByText('Manage reminder').click();
+    await schedule('2035-06-02T13:00','Reschedule reminder');
+    assert.equal((await clock()).events,2);
+    await block.getByText('Manage reminder').click();
+    await page.getByRole('button',{name:'Cancel reminder'}).click();
+    assert.equal((await clock()).events,1);
+    await block.getByText('Remind me').click();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await schedule('2035-06-02T13:00','Save reminder');
+    const second=await start('2035-06-03T12:00');
+    assert.notEqual(second,lesson);
+    const due=await clock('?due=1');assert.equal(due.delivered,1);assert.equal((await clock()).delivered,0);
+    await page.goto(base+due.notifications[0]);assert.equal(page.url(),lesson);
+    const editor=await page.getByRole('link',{name:/Edit practice event/}).getAttribute('href');
+    await page.request.get(base+editor);
+    await page.getByRole('button',{name:'Check saved change'}).click();
+    await page.getByText('2035-06-01 14:30 America/Phoenix',{exact:false}).waitFor();
+    await page.getByRole('checkbox').check();
+    await page.getByRole('button',{name:'Finish lesson'}).click();
+    await page.getByRole('heading',{name:'Lesson completed'}).waitFor();
+    assert.deepEqual(await clock(),{delivered:0,notifications:[],reminders:0,events:2});
+    assert.equal((await page.request.get(reminder)).status(),404);
+    await page.goto(base+'/specialist-training-dashboard.php');
+    assert.equal(await block.getByText('Resume lesson').count(),1);
+    assert.equal(new URL(await block.getByText('Resume lesson').getAttribute('href'),base).href,second);
+    await page.setViewportSize({width:1280,height:900});
   });
   await page.goto(base);
   await page.waitForFunction(()=>window.VP3ChatSpecialists?.snapshot({includeResults:true}).length===5);
