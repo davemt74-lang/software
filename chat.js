@@ -1835,7 +1835,7 @@
       coordination_reply:raw.initiative_coordination_reply_v1===true && raw.initiative_coordination_source_changed_v1!==true,
       research_canvas_v1:raw.source==='agent_initiative' || raw.media_research_v1 ? raw.research_canvas_v1 : null,
       media_research_v1:raw.media_research_v1 && typeof raw.media_research_v1==='object' ? raw.media_research_v1 : null,
-      operator_brief:raw.source==='agent_initiative_morning_brief' ? raw.operator_brief : null,
+      operator_brief:['agent_initiative_morning_brief','operator_callback_reminder'].includes(raw.source) ? raw.operator_brief : null,
       ad_recovery_card:raw.source==='advertising_recovery' ? raw.ad_recovery_card : null,
       ad_budget_card:raw.source==='advertising_budget_notice' ? raw.ad_budget_card : null,
       coding_canvas_card_v1:raw.source==='agent_coding_canvas' ? raw.coding_canvas_card_v1 : null,
@@ -2102,7 +2102,7 @@
     }
   }
 
-  function bindBriefCallbackActions(item,group,element) {
+  function bindBriefCallbackActions(item,group,element,reminder=false) {
     if (![group.number_id,group.message_id,group.through].every(id=>Number.isSafeInteger(id)&&id>0)) return;
     const binding={owner_id:Number(cfg.userId),agent_id:Number(cfg.agentId||0),conversation_id:conversationId};
     const active=()=>item.isConnected&&contextReady&&conversationId===binding.conversation_id
@@ -2139,8 +2139,9 @@
       const link=document.createElement('a'),time=new Date(group.scheduled_at);
       link.href=new URL('calendar-event.php?id='+group.scheduled_event_id,location.href).href;
       link.textContent='Scheduled for '+time.toLocaleString();controls.append(link);
-    }else{
-      button('Schedule callback',()=>{
+    }
+    if(!group.scheduled_event_id||reminder){
+      button(reminder?'Reschedule':'Schedule callback',()=>{
         if(controls.querySelector('form'))return;
         const form=document.createElement('form'),when=document.createElement('input'),label=document.createElement('label');
         const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
@@ -2149,7 +2150,8 @@
         save.type='submit';save.textContent='Save callback';cancel.type='button';cancel.textContent='Cancel';
         cancel.addEventListener('click',()=>form.remove());form.append(label,save,cancel);
         form.addEventListener('submit',event=>{
-          event.preventDefault();const [date,time]=when.value.split('T');void submit('schedule',{date,time,timezone:zone});
+          event.preventDefault();const [date,time]=when.value.split('T');void submit(reminder?'reschedule':'schedule',{date,time,timezone:zone,
+            ...(reminder?{event_id:group.scheduled_event_id,scheduled_at:group.scheduled_at}:{})});
         });
         controls.append(form);when.focus();
       });
@@ -2173,10 +2175,10 @@
     panel._operatorState=signature;
     panel._operatorCheckedAt=Date.now();
     const heading=document.createElement('strong'),summary=document.createElement('p');
-    heading.textContent='Operator · Calls to return';
+    heading.textContent=card.reminder==='due'?'Callback due':card.reminder==='scheduled'?'Callback rescheduled':'Operator · Calls to return';
     summary.textContent=card.count===0?'All calls in this briefing have cleared.':
       card.count+(card.count===1?' callback outstanding.':' callbacks outstanding.');
-    panel.append(heading,summary);
+    panel.append(heading);if(!card.reminder)panel.append(summary);
     for(const group of card.items){
       const item=document.createElement('div');
       item.append(document.createTextNode(group.caller+' · line '+group.line+' · '+group.attempts+(group.attempts===1?' missed call':' missed calls')));
@@ -2189,7 +2191,7 @@
         if(item.querySelector('a'))item.append(' · ');
         item.append(link);
       }
-      bindBriefCallbackActions(item,group,element);
+      bindBriefCallbackActions(item,group,element,Boolean(card.reminder));
       panel.append(item);
     }
     if(card.count>card.items.length){
@@ -3731,7 +3733,8 @@
       .map(card=>Number(card.closest('[data-chat-message-id]')?.dataset.chatMessageId))
       .filter(id=>Number.isSafeInteger(id)&&id>0);
     const operatorBriefs=Array.from(thread.querySelectorAll('[data-operator-brief="outstanding"]'))
-      .filter(card=>Date.now()-card._operatorCheckedAt>=15000).slice(-3)
+      .filter(card=>Date.now()-card._operatorCheckedAt>=15000)
+      .sort((left,right)=>left._operatorCheckedAt-right._operatorCheckedAt).slice(0,3)
       .map(card=>Number(card.closest('[data-chat-message-id]')?.dataset.chatMessageId))
       .filter(id=>Number.isSafeInteger(id)&&id>0);
     const recoveries=Array.from(thread.querySelectorAll('[data-ad-recovery]'))
