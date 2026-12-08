@@ -20,7 +20,8 @@ function setup(options={}){
     requests.push({url,request});return options.fetch?options.fetch(url,request):{ok:true,status:200};
   },
   setTimeout:(fn,ms)=>{const id=Symbol('timeout');timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)};
- for(const key of ['caches','indexedDB','navigator','localStorage','sessionStorage'])Object.defineProperty(sandbox,key,{get(){throw Error('Forbidden background state or sensors: '+key);}});
+ sandbox.caches={open:async name=>{assert.equal(name,'vp3-shopping-v1:'+app.pathname);return {addAll:async urls=>assert.deepEqual(Array.from(urls),['html','js','css'].map(ext=>new URL('phone-offline-shopping.'+ext,app).href))};}};
+ for(const key of ['indexedDB','navigator','localStorage','sessionStorage'])Object.defineProperty(sandbox,key,{get(){throw Error('Forbidden background state or sensors: '+key);}});
  vm.runInNewContext(source,sandbox);
  const fire=(name,fields={})=>{const waits=[],event={...fields,waitUntil:promise=>waits.push(Promise.resolve(promise))};handlers.get(name)(event);return {event,promise:Promise.all(waits)};};
  const push=value=>fire('push',{data:value===undefined?undefined:{text:()=>typeof value==='string'?value:JSON.stringify(value)}});
@@ -28,8 +29,11 @@ function setup(options={}){
  return {handlers,shown,requests,previews,opened,facts,timers,app,fire,push,click,expire:(ms=5000)=>{for(const [id,timer] of [...timers]){timers.delete(id);assert.equal(timer.ms,ms);timer.fn();}}};
 }
 let checks=0;async function test(name,fn){await fn();checks++;console.log('PASS '+name);}
-await test('installation lifecycle keeps the exact existing scope without fetch or background handlers',async()=>{
- const b=setup();await b.fire('install').promise;await b.fire('activate').promise;assert.equal(b.facts.skip,1);assert.equal(b.facts.claim,1);assert.deepEqual([...b.handlers.keys()],['install','activate','push','notificationclick']);assert.equal(b.requests.length,0);
+await test('installation lifecycle keeps the exact existing scope and caches only the three public shopping shell assets',async()=>{
+ const b=setup();await b.fire('install').promise;await b.fire('activate').promise;assert.equal(b.facts.skip,1);assert.equal(b.facts.claim,1);assert.deepEqual([...b.handlers.keys()],['fetch','install','activate','push','notificationclick']);assert.equal(b.requests.length,0);
+ for(const [url,method] of [['/api/phone-location-v1.php','GET'],['/vp3/phone-location.php?receive=1','POST'],['/vp3/phone-location.php?push_event=a','GET'],['/vp3/phone-location.php/extra','GET']]){
+   b.fire('fetch',{request:{url:new URL(url,b.app).href,method,mode:'navigate'},respondWith(){assert.fail('private request intercepted');}});
+ }
 });
 await test('valid push shows only fixed generic text and keeps receipt capability out of notification data',async()=>{
  const b=setup();await b.push(payload).promise;assert.equal(b.shown.length,1);const notification=b.shown[0];assert.equal(notification.title,'VP3 Phone');assert.equal(notification.body,'Open VP3 Phone to check your updates.');assert.equal(notification.silent,false);assert.equal(notification.renotify,false);assert.equal(notification.tag,'vp3-phone-'+reference);assert.deepEqual(notification.data,{v:1,event_ref:reference});assert.equal(notification.icon,'https://phone.test/vp3/assets/phone-pwa/icon-192.png');assert.equal(Object.hasOwn(notification,'actions'),false);assert.equal(JSON.stringify(notification).includes(token),false);

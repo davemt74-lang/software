@@ -7,6 +7,23 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Permissions-Policy: geolocation=(self), camera=(self), microphone=()');
 header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob: https://tile.openstreetmap.org; media-src 'self' blob: mediastream:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+if (($_GET['shopping']??'')==='offline') { readfile(__DIR__.'/phone-offline-shopping.html'); exit; }
+$shared=[];
+if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
+    foreach (['title','text','url'] as $key) {
+        if (is_string($_POST[$key]??null)) $shared[$key]=mb_substr($_POST[$key],0,10000);
+    }
+    if (isset($_FILES['photo'])) {
+        $file=$_FILES['photo'];
+        if ($file['error']===UPLOAD_ERR_OK && $file['size']>0 && $file['size']<=8388608 && is_uploaded_file($file['tmp_name'])) {
+            $info=@getimagesize($file['tmp_name']);
+            if ($info && in_array($info['mime'],['image/jpeg','image/png','image/webp'],true)) {
+                $shared['photo']=['mime'=>$info['mime'],'bytes'=>base64_encode(file_get_contents($file['tmp_name']))];
+            }
+        }
+        if (!isset($shared['photo'])) $shared['error']='Choose a JPEG, PNG or WebP photo up to 8 MB.';
+    }
+}
 ?>
 <!doctype html>
 <html lang="en">
@@ -46,6 +63,9 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="voice-lease-v122.js?v=<?= substr(hash_file('sha256', __DIR__ . '/voice-lease-v122.js'), 0, 12) ?>" defer></script>
   <script src="task-controls-voice-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/task-controls-voice-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-companion-shortcuts-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-companion-shortcuts-v1.js'), 0, 12) ?>" defer></script>
+  <link rel="stylesheet" href="phone-share.css">
+  <script src="phone-share.js" defer></script>
+  <script src="./phone-offline-shopping.js" defer></script>
   <script src="phone-task-lists-v3.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-task-lists-v3.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-review-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-holder-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-editor-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-editor-v1.css'), 0, 12) ?>">
@@ -241,6 +261,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         </section>
     </details>
   </section>
+
   <section id="phone-lists" role="tabpanel" aria-labelledby="phone-tab-lists" hidden>
     <div class="phone-card"><section id="phone-shared-task-lists" class="phone-shared-lists-v3" hidden></section></div>
   </section>
@@ -267,6 +288,8 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
     <div id="phone-agent-workspace" class="phone-agent-workspace"></div>
   </section>
   <section id="phone-chat" role="tabpanel" aria-labelledby="phone-tab-chat" hidden>
+  <p id="phone-offline-entry" hidden><a href="?shopping=offline">Open offline shopping list</a></p>
+    <button type="button" id="phone-share-open" hidden>Send this to my agent</button>
     <nav id="phone-companion-shortcuts" aria-label="Continue on this phone" hidden></nav>
     <div class="phone-chat-history" id="phone-chat-history" tabindex="0" aria-label="Chat history" role="region">
       <h1 id="phone-chat-title">Chat</h1>
@@ -348,5 +371,30 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   </footer>
 </main>
 <?php require __DIR__.'/includes/phone-save-place-view.php'; ?>
+<dialog id="phone-share-dialog" aria-labelledby="phone-share-heading">
+  <h2 id="phone-share-heading">Send this to my agent</h2>
+  <button type="button" id="share-close">Close</button>
+  <label>Shared text or recipe link<textarea id="share-text" rows="4" maxlength="10000"></textarea></label>
+  <button id="share-paste" type="button">Paste from clipboard</button>
+  <label id="share-photo-label">Choose a photo<input id="share-photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
+  <p id="share-filename"></p>
+  <div id="share-actions">
+    <button id="share-chat" type="button">Review message in Chat</button>
+    <button id="share-lists" type="button">Choose a shopping list</button>
+    <button id="share-editor" type="button" hidden>Review photo in Editor</button>
+  </div>
+  <section id="share-review" hidden>
+    <label>Destination list<select id="share-destination"></select></label>
+    <button id="share-preview" type="button">Preview ingredients</button>
+    <div id="share-items"></div>
+    <button id="share-add" type="button" hidden>Add selected items</button>
+  </section>
+  <p id="share-status" role="status"></p>
+  <details><summary>Share from an iPhone app</summary>
+    <p>In Apple Shortcuts, create “Send to VP3” and turn on Show in Share Sheet for text, URLs and images. Add Copy to Clipboard using Shortcut Input, then Open URLs using the link below. Run the shortcut from Safari or Photos, then tap Paste from clipboard here.</p>
+    <label>Shortcut URL<input id="share-address" readonly></label>
+  </details>
+</dialog>
+<template id="share-incoming"><?= htmlspecialchars(json_encode($shared, JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') ?></template>
 </body>
 </html>

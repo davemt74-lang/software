@@ -136,7 +136,7 @@
 
   async function request(action, data = {}, keepalive = false) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), action === 'chat_send' ? 90000 : (['information_attach_file','information_download'].includes(action)||(action==='task_list_reply'&&data.photo))?30000:10000);
+    const timer = setTimeout(() => controller.abort(), action === 'chat_send' ? 90000 : action==='task_recipe_preview'?20000 : (['information_attach_file','information_download'].includes(action)||(action==='task_list_reply'&&data.photo))?30000:10000);
     const target=new URL(endpoint);
     if(action==='information_attach_file')target.searchParams.set('information_file','1');
     try {
@@ -176,6 +176,7 @@
       queueMicrotask(()=>{if(view==='requests'&&el('information'))el('information').open=true;renderInformation();});
     }
   });
+  const shareIntake=window.VP3PhoneShare?.({request,chat,mediaSubmission});
   const shortcuts=window.VP3CompanionShortcuts?.({request,lists:sharedTaskLists,
     openLists:()=>chat?.openLists(),openTrip:()=>chat?.openLocation()});
   el('open-shared-lists')?.addEventListener('click',()=>void chat?.openLists());
@@ -246,6 +247,7 @@
     pending = null;
   }
   function endDevice(message) {
+    void window.VP3OfflineShopping?.clear().catch(()=>{});
     cancelWatch();
     clearPending();
     for (const scope of scopes) clearWithdrawal(scope);
@@ -269,6 +271,11 @@
     if (run && !awaitingStart && (next.id !== run.id || next.generation !== run.generation ||
         next.status !== 'approved' || !next.allow_location || !mobileActive(next))) cancelWatch();
     if (gpsNotice && !gpsNotice.end && (gpsNotice.id !== next.id || gpsNotice.generation !== next.generation)) gpsNotice = null;
+    if(device&&(device.id!==next.id||device.generation!==next.generation)){
+      void window.VP3OfflineShopping?.clear().catch(()=>{});
+    }else if(!device){
+      void window.VP3OfflineShopping?.sync().catch(()=>{});
+    }
     device = next;
     owner = typeof result.owner_name === 'string' ? result.owner_name : '';
     initial = false;
@@ -384,6 +391,7 @@
     }));
   }
   function render() {
+    void window.VP3OfflineShopping?.state().then(saved=>{if(el('offline-entry'))el('offline-entry').hidden=!saved||(device&&saved.id!==device.id);}).catch(()=>{});
     dialer?.bind(device,dialerAvailable());
     managedCall?.bind(device,dialerAvailable());
     renderInformation();
@@ -401,6 +409,7 @@
     savedPlace?.bind(paired, owner, available && !queued && navigator.onLine !== false);
     ownerLocation?.bind(paired,owner,available&&!queued&&navigator.onLine!==false&&!dead);
     chat?.bind(paired?.id || null, available && navigator.onLine !== false);
+    shareIntake?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});
     productionTasks?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     sharedTaskLists?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
@@ -921,7 +930,7 @@
   el('places-allow').addEventListener('click',() => grantScope('places'));
   el('places-stop').addEventListener('click',() => withdrawScope('places'));
   el('retry').addEventListener('click',schedulePoll);
-  window.addEventListener('online',schedulePoll);
+  window.addEventListener('online',()=>{schedulePoll();void window.VP3OfflineShopping?.sync().catch(()=>{});});
   window.addEventListener('offline',() => {
     if (run) discardDeferred(run);
     available = false; info = ''; render();
