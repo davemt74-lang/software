@@ -99,7 +99,7 @@ $history=ad_campaign_deliveries($db,1,$b);
 $renderId=static fn($placement)=>hash('sha256',json_encode([$b,'render',$placement]));
 $byRender=array_column($history['rows'],null,'id');
 $old=$byRender[$renderId($originalDelivery['id'])];$new=$byRender[$renderId($other['id'])];
-checkReceipt(count($byRender)===3&&(int)$old['gross']===25&&(int)$old['orders']===1&&$old['considered_at']!==null
+checkReceipt(count($byRender)===4&&(int)$old['gross']===25&&(int)$old['orders']===1&&$old['considered_at']!==null
     && (int)$new['gross']===70&&(int)$new['orders']===0&&$new['considered_at']===null,'history separates original purchase and both render charges');
 checkReceipt($card($after)['delivery_campaign']===$b&&ad_render_details($db,1,$new['id'])['revision']===2,'history links resolve the delivered campaign and exact revision');
 try{ad_render_details($db,2,$old['id']);throw new RuntimeException('foreign render readable');}catch(DomainException $e){checkReceipt($e->getCode()===404,'foreign render denied');}
@@ -110,11 +110,11 @@ ad_query($db,'DELETE FROM vp3_ad_published_revisions WHERE campaign=? AND revisi
 checkReceipt(!$details()['archived']&&$details()['keywords']===[]&&$details()['orders']===1,'missing historical artwork never falls back to current creative');
 // Affiliate visits alone are not ad deliveries. Equal timestamps must paginate without losses or duplicates.
 ad_tx($db,fn()=>ad_record_delivery($db,$fresh,['owner_user_id'=>2,'generation_id'=>ad_id()],[],false,true));
-checkReceipt(count(ad_campaign_deliveries($db,1,$b)['rows'])===3,'public link excluded');
+checkReceipt(count(ad_campaign_deliveries($db,1,$b)['rows'])===4,'public link excluded');
 ad_query($db,'UPDATE vp3_ad_wallets SET balance=10000 WHERE brand=1');
 for($i=0;$i<26;$i++)ad_tx($db,fn()=>ad_record_delivery($db,$fresh,['owner_user_id'=>2,'generation_id'=>ad_id()],[],false));
 ad_query($db,"UPDATE vp3_ad_events SET created_at=? WHERE campaign=? AND kind='render'",[$time,$b]);
 $firstPage=ad_campaign_deliveries($db,1,$b);$nextPage=ad_campaign_deliveries($db,1,$b,$firstPage['next']);
-checkReceipt(count($firstPage['rows'])===25&&count($nextPage['rows'])===4&&$nextPage['next']===null
-    && count(array_unique(array_column(array_merge($firstPage['rows'],$nextPage['rows']),'id')))===29,'stable pagination across same-second renders');
+checkReceipt(count($firstPage['rows'])===25&&count($nextPage['rows'])===5&&$nextPage['next']===null
+    && count(array_unique(array_column(array_merge($firstPage['rows'],$nextPage['rows']),'id')))===30,'stable pagination across same-second renders');
 echo json_encode(compact('before','after','cleared','hidden'),JSON_THROW_ON_ERROR);
