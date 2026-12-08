@@ -8,7 +8,10 @@ const sources=Object.fromEntries(await Promise.all(files.map(async name=>[name,a
 const origin='https://chat-progress.test';
 const oldFixture=await fs.readFile(new URL('./chat-history-slow-browser-v1.mjs',import.meta.url),'utf8');
 const base=oldFixture.match(/const html=`([\s\S]*?)`;/)?.[1];assert.ok(base&&!base.includes('${'),'Reuse the established static Chat test shell');
-const html=base.replace('</style>','#chatThread{height:650px;max-height:calc(100vh - 180px);overflow-y:auto;flex:none}</style>').replace('</body>', '<aside class="vp3-orb-root"><button type="button" class="vp3-orb-ball" aria-label="Open Agent Chat"><span class="vp3-public-orb"></span></button><span class="vp3-orb-state"><span data-orb-voice-state>Ready</span></span></aside><script>window.VP3_CHAT_MESSAGE_UNREAD_V1={endpoint:"/api/agent-chat-read-v1.php"};window.VP3_ORB_CONFIG={ownerKey:"1",workingAttentionBinding:"owner-session"};</script><link rel="stylesheet" href="/agent-orb.css"><script src="/chat-loading-progress-v1.js"></script><link rel="stylesheet" href="/chat-message-unread-v1.css"><script src="/chat-message-unread-v1.js"></script></body>');
+const shell=await fs.readFile(new URL('../chat-legacy-v108.php',import.meta.url),'utf8');
+const startup=shell.match(/<div id="chatStartupProgress"[\s\S]*?<\/script>/)?.[0];
+assert.ok(startup,'Use the initial counter from the real page template');
+const html=base.replace('<div id="chatWelcome">',startup+'<div id="chatWelcome">').replace('</style>','#chatThread{height:650px;max-height:calc(100vh - 180px);overflow-y:auto;flex:none}</style>').replace('</body>', '<aside class="vp3-orb-root"><button type="button" class="vp3-orb-ball" aria-label="Open Agent Chat"><span class="vp3-public-orb"></span></button><span class="vp3-orb-state"><span data-orb-voice-state>Ready</span></span></aside><script>window.VP3_CHAT_MESSAGE_UNREAD_V1={endpoint:"/api/agent-chat-read-v1.php"};window.VP3_ORB_CONFIG={ownerKey:"1",workingAttentionBinding:"owner-session"};</script><link rel="stylesheet" href="/agent-orb.css"><script src="/chat-loading-progress-v1.js"></script><link rel="stylesheet" href="/chat-message-unread-v1.css"><script src="/chat-message-unread-v1.js"></script></body>');
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 const artifacts=path.resolve(process.env.VP3_CHAT_PROGRESS_ARTIFACTS||'test-results/chat-history-progress');await fs.mkdir(artifacts,{recursive:true});
 let cases=0;
@@ -47,6 +50,9 @@ try{
    await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().history?.state==='loading');
    await page.getByLabel('Message',{exact:true}).fill('Keep my draft while opening.');
    await page.clock.runFor(12000);await page.evaluate(()=>VP3ChatLoadingProgressV1.refresh());
+   assert.equal(await page.locator('#chatStartupProgress').isVisible(),true);
+   assert.match(await page.locator('.chat-startup-ring').innerText(),/\d+s/);
+   assert.equal(requests.some(r=>r.action==='activity'),false,'Background activity waits for the first history restore');
    const progress=page.getByRole('progressbar',{name:'Opening Chat',exact:true});await progress.waitFor({state:'attached'});
    assert.equal(await progress.getAttribute('aria-valuenow'),null,'Waiting for the server has no invented percentage');
    assert.match(await progress.getAttribute('aria-valuetext'),/12 seconds elapsed/);
@@ -99,6 +105,7 @@ try{
    assert.equal(new Set(await page.locator('#chatThread [data-chat-message-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.chatMessageId))).size,125);
    await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.historyLoad({state:'loading',conversationId:37,phase:'rendering',loaded:20,total:40}));
    await page.evaluate(()=>VP3ChatLoadingProgressV1.refresh());assert.equal(await progress.getAttribute('aria-valuenow'),'50');
+   assert.equal(await page.locator('#chatStartupProgress').count(),0,'The initial counter clears once Chat restores');
    await page.screenshot({path:path.join(artifacts,'orb-chat-progress-'+width+'.png')});
    await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.historyLoad({state:'failed',conversationId:37,reason:'timeout',durationMs:30013}));
    await page.evaluate(()=>VP3ChatLoadingProgressV1.refresh());await page.getByText('Chat timed out · Retry',{exact:true}).waitFor();

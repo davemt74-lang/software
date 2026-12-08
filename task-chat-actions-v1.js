@@ -149,6 +149,7 @@
     const notice = text => { if (hooks.current()) status.textContent = text; };
     const make = (label,fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click',event => { if (event.isTrusted && !busy && hooks.current()) fn(); }); return b; };
     if(context.task_context?.shopping_trip_recap){
+      box.dataset.shoppingRecap = '';
       const details=document.createElement('details'),summary=document.createElement('summary'),rows=document.createElement('div');
       const repeatHost=document.createElement('div'),repeat=shopAgainPanel(repeatHost,hooks);
       summary.textContent='View shopping trip recap';details.append(summary,rows,repeatHost);box.prepend(details);
@@ -196,6 +197,7 @@
       details.addEventListener('toggle',()=>{if(details.open)void update();});if(!observer)void update();return;
     }
     if(context.task_context?.replacement_request){
+      box.dataset.shoppingReplacement = '';
       const card=document.createElement('div');box.prepend(card);
       const request=(action,choice)=>window.VP3TaskWorkspaceV1.request(hooks.scope,{action,message_id:hooks.messageId,...(choice?{choice}:{})});
       function render(data){

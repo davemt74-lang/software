@@ -8,6 +8,16 @@
     for(const b of [send,refresh,report])b.type='button';feedback.setAttribute('role','status');
     actions.className='phone-command-row';actions.append(send,refresh,report);historyDetails.append(historySummary,history);
     host.append(title,health,actions,feedback,historyDetails);
+    const stamp=epoch=>Number.isSafeInteger(epoch)&&epoch>0?new Date(epoch*1000).toLocaleString():'';
+    function testSummary(test){
+      if(!test)return 'No test in recent notification history.';
+      const parts=[test.stage];
+      if(Number.isSafeInteger(test.attempts))parts.push(test.attempts+' delivery attempt'+(test.attempts===1?'':'s'));
+      if(test.reason)parts.push(test.reason);
+      if(stamp(test.retry_at))parts.push('Next retry '+stamp(test.retry_at));
+      if(test.stage==='queued'&&stamp(test.expires_epoch))parts.push('Test expires '+stamp(test.expires_epoch));
+      return parts.join(' · ');
+    }
     function issue(){
       if(!status)return 'Checking notification setup…';
       if(status.upgrade_required)return 'Run Database Upgrade to enable notification delivery.';
@@ -20,7 +30,13 @@
       if(delivery?.state==='upgrade_required')return 'Run Database Upgrade to enable notification delivery.';
       if(delivery?.state==='credential_unavailable')return 'The protected notification key is unavailable. Ask the administrator to check Admin → Phone.';
       if(!delivery?.enabled)return 'Server background delivery is Off. Enable Connected phone notifications in Admin → Phone.';
-      if(delivery?.state==='worker_unavailable')return 'The notification worker has not run recently. Check the once-per-minute phone-push-worker-v1.php cron job.';
+      if(delivery?.state==='worker_unavailable'){
+        const last=stamp(delivery.worker?.last_observed_epoch);
+        const heartbeat=last?'Last worker check-in '+last+'.':'No worker check-in has been recorded.';
+        const test=status.history.items.find(row=>row.kind==='test');
+        const pending=test?.stage==='queued'&&test.attempts===0?' The queued test is waiting for its first delivery attempt.':'';
+        return heartbeat+pending+' Check the once-per-minute phone-push-worker-v1.php cron job in Admin → Phone, then refresh notification status.';
+      }
       if(delivery?.state==='transport_unavailable')return 'The notification worker cannot send. Check PHP 8.2 or newer and its required extensions in Admin → Phone.';
       return 'Subscription saved · worker '+(delivery?.worker?.state||'unavailable')+'. A test checks delivery while the phone is backgrounded or locked.';
     }
@@ -64,7 +80,12 @@
       if(!event.isTrusted||report.disabled)return;
       const v=generation,id=device.id;
       const latest=status.history.items.find(row=>row.kind==='test');
-      const text=['VP3 Phone notification health','Phone: '+device.name,'Application notifications: '+(status.enabled?'On':'Off'),'Subscription: '+(status.subscribed?'Saved':'Missing'),issue(),'Worker: '+(status.delivery.worker?.state||'unavailable'),'Last worker: '+(status.delivery.worker?.last_observed_epoch?new Date(status.delivery.worker.last_observed_epoch*1000).toLocaleString():'Never seen'),latest?'Last test: '+latest.stage+' · '+(latest.reason||'No recorded failure'):'Last test: No saved test'].join('\n');
+      const worker=status.delivery.worker;
+      const lines=['VP3 Phone notification health','Phone: '+device.name,'Application notifications: '+(status.enabled?'On':'Off'),'Subscription: '+(status.subscribed?'Saved':'Missing'),issue(),'Worker: '+(worker?.state||'unavailable'),'Last worker: '+(stamp(worker?.last_observed_epoch)||'Never seen')];
+      if(worker?.code&&worker.code!=='never_seen')lines.push('Last worker result: '+worker.code+(worker.runtime?' (PHP '+worker.runtime+')':''));
+      if(checkedAt)lines.push('Status checked: '+new Date(checkedAt).toLocaleString());
+      lines.push('Last test: '+testSummary(latest));
+      const text=lines.join('\n');
       try{await navigator.clipboard.writeText(text);if(v===generation&&id===device?.id){notice='Notification health copied.';render();}}
       catch(_error){if(v===generation){notice=text;render();}}
     });

@@ -61,7 +61,9 @@ $delayInput=['device_id'=>$id,'trip_ref'=>$t['trip_ref'],'request_id'=>bin2hex(r
 $sendDelay=fn(array $input)=>vp3_phone_trip_delay_owner_v1($pdo,1,$input);
 $delayCount=fn()=>(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='owner_trip_delay'")->fetchColumn();
 $preview=fn(array $phone,string $ref)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$ref])['trip_delay_minutes'];
-ppd_check($preview($a,$sent[0]['event_ref'])===null,'ordinary trip alerts keep their generic preview');
+$tripPreview=fn(array $phone)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$sent[0]['event_ref']]);
+ppd_check($tripPreview($a)['activity_preview']['body']==='The account owner is on the way.','trip notification shows the current stage');
+ppd_check(!isset($tripPreview($b)['activity_preview'])&&!isset($tripPreview($c)['activity_preview']),'another phone or account cannot preview trip activity');
 foreach([0,7,'10',null] as $invalid)ppd_reject(422,fn()=>$sendDelay(array_replace($delayInput,['delay_minutes'=>$invalid])),'only a supported integer delay is accepted');
 ppd_reject(404,fn()=>vp3_phone_trip_delay_owner_v1($pdo,2,$delayInput),'another owner cannot send a delay to the selected phone');
 ppd_reject(422,fn()=>vp3_phone_device_v1($pdo,$a['token'],'owner_trip_delay',$delayInput),'a receiving phone cannot send an owner delay');

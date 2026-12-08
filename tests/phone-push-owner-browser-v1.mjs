@@ -8,7 +8,8 @@ const css=await fs.readFile(new URL('../phone-tracking-v1.css',import.meta.url),
 const id='a'.repeat(32),second='b'.repeat(32),now=Math.floor(Date.now()/1000);let tests=0,lost=false,hold=false,release;const calls=[];
 const item=(stage,index=1)=>({event_ref:index.toString(16).padStart(32,'0'),device_id:id,subscription_revision:4,kind:'test',state:['shown','opened','attempting'].includes(stage)?'accepted':stage,stage,attempts:stage==='queued'?0:1,created_epoch:now-10,expires_epoch:now+600,send_started_epoch:stage==='queued'?0:now-8,provider_accepted_epoch:['accepted','shown','opened'].includes(stage)?now-7:0,client_observed_epoch:['shown','opened'].includes(stage)?now-6:0,opened_epoch:stage==='opened'?now-5:0,retry_at:stage==='retry'?now+60:0,reason:stage==='failed'?'The push service rejected the notification.':''});
 let entries=['queued','attempting','accepted','shown','opened','retry','uncertain','failed','cancelled','expired'].map((stage,i)=>item(stage,i+1));
-const status=device=>({ok:true,device_id:device,subscription_revision:4,enabled:true,subscribed:true,delivery:{revision:3,enabled:true,state:'ready',ready:true,worker:{state:'observed',last_observed_epoch:now}},history:{available:true,retention_days:30,items:device===id?entries:[]}});
+let stale=false;
+const status=device=>({ok:true,device_id:device,subscription_revision:4,enabled:true,subscribed:true,delivery:{revision:3,enabled:true,state:stale?'worker_unavailable':'ready',ready:!stale,worker:{state:stale?'stale':'observed',last_observed_epoch:stale?now-300:now,code:'ready',runtime:'8.2'}},history:{available:true,retention_days:30,items:device===id?entries:[]}});
 const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>*,*::before,*::after{box-sizing:border-box}body{font:16px sans-serif;margin:0}button{margin:4px;max-width:100%}section{max-width:700px}li p{overflow-wrap:anywhere}</style><link rel="stylesheet" href="/phone-tracking-v1.css"><main class="phone-workspace"><section class="phone-notification-panel" id="owner"></section><script src="/phone-push-history-v1.js"></script><script src="/phone-push-owner-v1.js"></script><script>window.ownerPhone=VP3PhonePushOwnerV1({host:document.getElementById("owner"),request:async(action,fields)=>{const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...fields})});if(!response.ok)throw Object.assign(Error(),{status:response.status});return response.json();}});ownerPhone.bind({id:"'+id+'",name:"Test phone",status:"approved"},true);</script>';
 const server=http.createServer(async(req,res)=>{
  if(req.url==='/phone-tracking-v1.css'){res.writeHead(200,{'Content-Type':'text/css'}).end(css);return;}
@@ -41,6 +42,15 @@ try{
  const attempts=calls.filter(row=>row.action==='push_test_owner');check(attempts.length===2&&attempts[0].request_id===attempts[1].request_id,'lost response retry keeps the same test identity');
  check(/^[a-f0-9]{32}$/.test(attempts[0].request_id),'owner test uses native bounded idempotency key');
  await page.reload();await page.getByText('View notification history',{exact:true}).click();await page.getByText('Test · Queued',{exact:true}).first().waitFor();check(await page.locator('li').count()===11,'saved history survives a real Chrome reload');
+ stale=true;await page.getByRole('button',{name:'Refresh notification status'}).click();
+ await page.getByText(/waiting for its first delivery attempt/).waitFor();
+ await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+ await page.getByRole('button',{name:'Copy notification health'}).click();
+ await page.getByText('Notification health copied.').waitFor();
+ const report=await page.evaluate(()=>navigator.clipboard.readText());
+ check(report.includes('Worker: stale')&&report.includes('Last worker result: ready (PHP 8.2)')&&report.includes('Status checked:'),'copied health distinguishes a stale heartbeat from its last runtime result');
+ check(report.includes('Last test: queued · 0 delivery attempts · Test expires')&&!report.includes('No recorded failure'),'queued report gives actual attempt count and expiry');
+ stale=false;
  hold=true;await page.getByRole('button',{name:'Send test PWA notification'}).click();await page.waitForFunction(()=>document.querySelector('button').disabled);
  await page.evaluate(id=>ownerPhone.bind({id,name:'Other phone',status:'approved'},true),second);await page.getByText('No saved notifications for this phone.').waitFor();
  release();hold=false;await page.waitForTimeout(50);check(await page.getByText('No saved notifications for this phone.').count()===1,'late old-phone test response cannot populate newly selected phone');

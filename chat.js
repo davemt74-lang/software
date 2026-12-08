@@ -1212,7 +1212,7 @@
   }
 
   async function pollAgentActivity(force = false) {
-    if (navigator.onLine === false || (document.hidden && !force)) return;
+    if (initialRestorePending || navigator.onLine === false || (document.hidden && !force)) return;
     if (activityRequest) {
       if (force && activityRequest.signal.aborted) activityWakePending = true;
       return;
@@ -7269,11 +7269,10 @@
         });
         document.getElementById('chatRecoveryStatus')?.append(' ',button);
       }
-    } finally { initialRestorePending = false; window.dispatchEvent(new Event('vp3:chat-context-ready')); }
+    } finally { document.getElementById('chatStartupProgress')?.remove(); initialRestorePending = false; window.dispatchEvent(new Event('vp3:chat-context-ready')); }
     presentIntroV101();
   }
   void restoreInitialConversationV101();
-
   startAgentActivityPolling();
 })();
 

@@ -480,11 +480,9 @@ if ($pdo) {
 
     $adminHistoryScope=$adminAgentSurface?' AND c.user_agent_id=?':(user_agent_system_schema_ready_v236($pdo)?" AND NOT EXISTS (SELECT 1 FROM user_agents admin_a WHERE admin_a.id=c.user_agent_id AND admin_a.agent_role='platform_admin')":'');
     $stmt = $pdo->prepare(
-        'SELECT c.id,c.title,c.updated_at,COALESCE(MAX(m.id),0) AS latest_message_id
+        'SELECT c.id,c.title,c.updated_at,COALESCE((SELECT cm.id FROM chat_messages cm WHERE cm.conversation_id=c.id ORDER BY cm.id DESC LIMIT 1),0) AS latest_message_id
          FROM chat_conversations c
-         LEFT JOIN chat_messages m ON m.conversation_id=c.id
          WHERE c.user_id=?'.$adminHistoryScope.'
-         GROUP BY c.id
          ORDER BY latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 40'
     );
     $stmt->execute($adminAgentSurface?[(int)$user['id'],(int)$adminSurfaceAgent['id']]:[(int)$user['id']]);
@@ -820,6 +818,30 @@ foreach ($chatPosts as $post) {
     </header>
 
     <section class="chat-thread" id="chatThread">
+      <?php if (!empty($chatShowStartupProgress) && ($_GET['view'] ?? 'chat') === 'chat' && ($_GET['orb_embed'] ?? '') !== '1'): ?>
+      <div id="chatStartupProgress" role="status" class="chat-startup-progress" hidden>
+        <span class="chat-startup-ring" aria-hidden="true"><span>0s</span></span> Opening Chat
+      </div>
+      <script>
+      (() => {
+        const el = document.getElementById('chatStartupProgress');
+        const counter = el.querySelector('.chat-startup-ring span');
+        const startedAt = performance.now();
+        el.hidden = false;
+        function finish() { clearInterval(timer); el.remove(); }
+        const timer = setInterval(() => {
+          if (!el.isConnected) { clearInterval(timer); return; }
+          if (performance.now() - startedAt > 45000) {
+            clearInterval(timer);
+            el.textContent = 'Chat is taking longer than expected. Reload to try again.';
+            return;
+          }
+          counter.textContent = Math.floor(performance.now() / 1000) + 's';
+        }, 500);
+        window.addEventListener('pagehide', finish, {once:true});
+      })();
+      </script>
+      <?php endif; ?>
 
       <section
         class="chat-canvas-view chat-player-canvas"

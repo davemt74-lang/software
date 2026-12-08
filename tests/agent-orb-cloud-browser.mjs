@@ -64,6 +64,27 @@ try{
   await check('full Chat links preserve conversation and selected agent within the subdirectory',async()=>{const link=await page.evaluate(()=>VP3_ORB_ADAPTER.conversationUrl({id:73,agent:5}));assert.match(link,/\/sub\/chat.php\?conversation_id=73&agent=5$/);});
   await check('trained profiles remain separate, account scoped and absent from server payloads',async()=>{await page.evaluate(async()=>{const v=Array.from({length:512},(_,i)=>i===0?1:0);for(let i=0;i<3;i++)await VP3_ORB_ADAPTER.saveTrainedVoiceSample({id:'7',embedding:v,isCurrent:()=>true});});const p=(await page.evaluate(()=>VP3_ORB_ADAPTER.loadVoiceProfiles()))[0];assert.equal(p.voiceTrainedProfile.embeddings.length,3);assert.equal(p.voiceTrainedProfile.rawAudioStored,false);assert.equal(p.voiceEmbeddings.length,0);assert.equal((await page.evaluate(()=>VP3_ORB_ADAPTER.loadEyesProfiles()))[0].embeddings.length,3);assert.equal(writes.some(w=>JSON.stringify(w).includes('embeddings')),false);const other=await context.newPage();await other.goto(url+'?owner=2');assert.equal((await other.evaluate(()=>VP3_ORB_ADAPTER.loadVoiceProfiles()))[0].voiceTrainedProfile,null);await other.close();await page.evaluate(()=>VP3_ORB_ADAPTER.forgetVoice('7'));assert.equal((await page.evaluate(()=>VP3_ORB_ADAPTER.loadVoiceProfiles()))[0].voiceTrainedProfile,null);});
   await check('TV overlay styling applies with ordinary and reduced motion',async()=>{await page.evaluate(()=>{const node=document.createElement('div');node.id='motionProbe';node.className='vp3-eyes-box vp3-tv-box';document.body.append(node);});for(const reducedMotion of ['no-preference','reduce']){await page.emulateMedia({reducedMotion});assert.equal(await page.locator('#motionProbe').evaluate(node=>getComputedStyle(node).borderTopColor),'rgb(240, 191, 97)');if(reducedMotion==='reduce')assert.equal(await page.locator('#motionProbe').evaluate(node=>getComputedStyle(node).transitionDuration),'0s');}await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#motionProbe').evaluate(node=>node.remove());});
+  await check('opening the real orb shows elapsed time before the embedded page responds',async()=>{
+    const host=await page.context().newPage();
+    try{
+      await host.goto(page.url());
+      await host.evaluate(()=>{window.VP3_ORB_CONFIG.workingAttentionBinding='progress-fixture';});
+      await host.addScriptTag({content:fs.readFileSync('chat-loading-progress-v1.js','utf8')});
+      let release;
+      const hold=new Promise(resolve=>release=resolve);
+      await host.route('**/chat.php?*orb_embed=1',async route=>{
+        await hold;
+        await route.fulfill({contentType:'text/html',body:'<!doctype html><title>Chat</title>'}).catch(()=>{});
+      });
+      try{
+        await host.locator('.vp3-orb-ball').click();
+        const counter=host.locator('[data-chat-load-seconds]');
+        await counter.waitFor({state:'visible'});
+        await host.waitForFunction(()=>/^[1-9]\d*s$/.test(document.querySelector('[data-chat-load-seconds]')?.textContent));
+      }finally{release();}
+      await host.locator('.vp3-orb-chat-progress').waitFor({state:'hidden'});
+    }finally{await host.close();}
+  });
   await check('orb opens and toggles the off-page popup using one embedded runtime',async()=>{await page.locator('.vp3-orb-ball').click();await page.locator('#vp3AgentChatPopup').waitFor({state:'visible'});assert.equal(await page.locator('iframe').count(),1);assert.match(await page.locator('iframe').getAttribute('src'),/\/sub\/chat\.php\?orb_embed=1$/);await page.getByRole('button',{name:'Close Agent Chat',exact:true}).click();assert.equal(await page.locator('.vp3-orb-ball').getAttribute('aria-expanded'),'false');await page.locator('.vp3-orb-ball').click();assert.equal(await page.locator('iframe').count(),1);await page.getByRole('button',{name:'Close Agent Chat',exact:true}).click();});
   await check('embedded status uses the existing parent orb and clears when the popup closes',async()=>{
     await page.locator('.vp3-orb-ball').click();

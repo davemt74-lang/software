@@ -5972,3 +5972,9 @@ body.chat-create-modal-open{
 
 #chatNeedsAnswer:not([hidden]) { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 #chatNeedsAnswer button { pointer-events: auto; min-height: 44px; padding: .4rem .85rem; font: inherit; cursor: pointer; }
+
+.chat-startup-progress:not([hidden]){display:flex;align-items:center;gap:.6rem;padding:.75rem 1rem;font-size:.875rem}
+.chat-startup-ring{position:relative;display:inline-grid;place-items:center;width:2.5rem;height:2.5rem;font-variant-numeric:tabular-nums}
+.chat-startup-ring::before{content:'';position:absolute;inset:0;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:chat-startup-turn 1.4s linear infinite}
+@keyframes chat-startup-turn{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.chat-startup-ring::before{animation:none}}

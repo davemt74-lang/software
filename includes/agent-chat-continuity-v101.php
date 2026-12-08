@@ -15,10 +15,8 @@ function agent_chat_v101_latest_conversation_id(PDO $pdo, int $userId): int
         $stmt=$pdo->prepare(
             'SELECT c.id
              FROM chat_conversations c
-             INNER JOIN chat_messages m ON m.conversation_id=c.id
-             WHERE c.user_id=?
-             GROUP BY c.id
-             ORDER BY MAX(m.id) DESC,c.updated_at DESC,c.id DESC
+             WHERE c.user_id=? AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id=c.id)
+             ORDER BY (SELECT m.id FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) DESC,c.updated_at DESC,c.id DESC
              LIMIT 1'
         );
         $stmt->execute([$userId]);

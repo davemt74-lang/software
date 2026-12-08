@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+$chatRequestStarted = hrtime(true);
 // Keep the original destination before legacy selection or return-token routing can rewrite GET.
 $profileAnalyticsOriginalQuery = (string)($_SERVER['QUERY_STRING'] ?? '');
 $marketingFollowthroughOriginalQuery = $profileAnalyticsOriginalQuery;
@@ -91,9 +92,11 @@ if (!headers_sent()) {
     header('Permissions-Policy: microphone=(self), camera=(self)');
 }
 
+$chatShowStartupProgress = true;
 ob_start();
 require __DIR__ . '/chat-legacy-v108.php';
 $html = (string)ob_get_clean();
+$chatShellRendered = hrtime(true);
 $phoneButton=vp3_phone_workspace_button_v1($user);
 if($phoneButton!=='')$html=str_replace('<div class="chat-topbar-actions">','<div class="chat-topbar-actions">'.$phoneButton,$html);
 
@@ -805,6 +808,7 @@ $cognitiveOrchestrationRuntime = '<script data-cognitive-orchestration-config>wi
     . ';</script>'
     . '<script data-cognitive-orchestration-v560 src="' . e(url('/chat-cognitive-orchestration-v560.js?v=' . $cognitiveOrchestrationBuild)) . '"></script>';
 
+require_once __DIR__.'/includes/agent-specialist-catalog-v1.php';
 $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-v510 href="' . e(url('/chat-cognitive-presentation-v510.css?v=' . $cognitivePresentationAssetBuild)) . '">'
     . '<script data-cognitive-presentation-config>window.VP3_COGNITIVE_PRESENTATION_V510='
     . json_encode([
@@ -812,6 +816,7 @@ $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-
         'csrf'=>csrf_token(),
         'agentId'=>(int)($activeUserAgent['id'] ?? 0),
         'workingAttentionBinding'=>$workingAttentionBinding,
+        'specialistLabels'=>array_column(vp3_specialist_catalog_v1(),'label','id'),
         'greetingPreview'=>($_GET['greeting_preview']??'')==='1',
         'liveContext'=>true,
         'initiativeRuntime'=>true,
@@ -953,4 +958,8 @@ $runtime = $headerUiRuntime
 
 $runtime .= vp3_phone_workspace_runtime_v1($user,(int)($activeUserAgent['id']??0),(int)$agentInitialConversationId);
 $html = str_replace('</body>', $runtime . '</body>', $html);
+if (!headers_sent()) {
+    header(sprintf('Server-Timing: chat_shell;dur=%.1F, chat_assembly;dur=%.1F',
+        ($chatShellRendered-$chatRequestStarted)/1e6, (hrtime(true)-$chatShellRendered)/1e6), false);
+}
 echo $html;

@@ -621,16 +621,18 @@
     fullLink.addEventListener('click',event=>{if(adapter.attachChat&&adapter.isMainChat?.()){event.preventDefault();close();adapter.focusChat?.();}});
     function command(kind){if(frame?.contentWindow)frame.contentWindow.postMessage({channel:'vp3-orb',kind},origin);else adapter[kind]?.();}
     function syncOrbExpanded(){ball.setAttribute('aria-expanded',String(!panel.hidden||root.dataset.activityOpen==='true'));}
-    function close(){panel.hidden=true;root.dataset.popupOpen='false';syncOrbExpanded();footerObserver?.disconnect();restorePanel?.();restorePanel=null;document.querySelectorAll('[data-orb-chat]').forEach(b=>b.setAttribute('aria-expanded','false'));if(frame)setInitiativeStatus(null);resize();returnFocus?.focus?.();}
+    function close(){panel.hidden=true;root.dataset.popupOpen='false';window.VP3ChatLoadingProgressV1?.refresh();syncOrbExpanded();footerObserver?.disconnect();restorePanel?.();restorePanel=null;document.querySelectorAll('[data-orb-chat]').forEach(b=>b.setAttribute('aria-expanded','false'));if(frame)setInitiativeStatus(null);resize();returnFocus?.focus?.();}
     function open(){
       returnFocus=document.activeElement;
       if(adapter.attachChat)rememberRef(adapter.conversationRef?.());
       if(adapter.isMainChat?.()&&!adapter.attachChat){adapter.focusChat?.();return;}
       if(adapter.attachChat)restorePanel=restorePanel||adapter.attachChat(host);
       else if(!frame){
-        frame=document.createElement('iframe');frame.title='VP3 Agent Chat';frame.allow='microphone; camera';const url=new URL(adapter.conversationUrl&&conversationRef?adapter.conversationUrl(conversationRef):adapter.chatUrl,location.href);url.searchParams.set('orb_embed','1');if(pendingActivity)url.searchParams.set('agent',pendingActivity.agent>0?String(pendingActivity.agent):'system');frame.src=url.href;host.append(frame);
+        frame=document.createElement('iframe');frame.title='VP3 Agent Chat';frame.allow='microphone; camera';const url=new URL(adapter.conversationUrl&&conversationRef?adapter.conversationUrl(conversationRef):adapter.chatUrl,location.href);url.searchParams.set('orb_embed','1');if(pendingActivity)url.searchParams.set('agent',pendingActivity.agent>0?String(pendingActivity.agent):'system');frame.dataset.openedAt=String(Date.now());
+        frame.addEventListener('load',()=>{delete frame.dataset.openedAt;window.VP3ChatLoadingProgressV1?.refresh();},{once:true});
+        frame.src=url.href;host.append(frame);
       }
-      panel.hidden=false;root.dataset.popupOpen='true';syncOrbExpanded();document.querySelectorAll('[data-orb-chat]').forEach(b=>b.setAttribute('aria-expanded','true'));
+      panel.hidden=false;root.dataset.popupOpen='true';window.VP3ChatLoadingProgressV1?.refresh();syncOrbExpanded();document.querySelectorAll('[data-orb-chat]').forEach(b=>b.setAttribute('aria-expanded','true'));
       reservePopupFooter();
       footerObserver?.observe(popupFooter);
       if(composer&&composer!==popupFooter)footerObserver?.observe(composer);
