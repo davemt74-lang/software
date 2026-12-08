@@ -228,6 +228,11 @@ $after=$status();
 verify($after[$one['id']]['blockers']===['daily'] && $after[$two['id']]['blockers']===[] &&
     (int)$after[$two['id']]['balance']===105 && count(ad_funds_history($db,$brand))===2,
     'Replayed signed top-up leaves $1.05, A still capped, B ready; reads create no charges');
+$funded=ad_row($db,'SELECT * FROM vp3_ad_recoveries WHERE deposit=?',[$recovery]);
+$snapshot=array_column(json_decode($funded['snapshot'],true),null,'id');
+verify((int)$funded['balance']===105 && $funded['placement']===null && $snapshot[$one['id']]['blockers']===['daily']
+    && $snapshot[$two['id']]['blockers']===[],'a single live deposit captures both campaign outcomes before any Chat is open');
+verify(!ad_row($db,'SELECT deposit FROM vp3_ad_recoveries WHERE deposit=?',[$test]),'test mode never creates a recovery card');
 $match=vp3_ad_rank($db,['analysis'=>'complete','advertising_keywords'=>['cup']],null,false,18,true);
 $eligible=array_column($match['eligible'],'id');
 verify(!in_array('ad-'.$one['id'].'-1',$eligible,true) && in_array('ad-'.$two['id'].'-1',$eligible,true),
@@ -257,6 +262,9 @@ verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['bal
 ad_visit($db,18,$placement['id'],true);
 verify((int)ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=27')['balance']===10,'PPC-only campaign debits once on the actual click');
 
+$first=ad_row($db,'SELECT * FROM vp3_ad_recoveries WHERE deposit=?',[$recovery]);
+verify($first['placement']!==$placement['id'] && (int)$first['delivery_balance']===80 && (int)$first['charge']===25,
+    'first delivery proof survives subsequent clicks and renders while Chat is closed');
 $ppcStatus=$status()[$ppcOnly['id']];
 verify($ppcStatus['cost']===90 && $ppcStatus['blockers']===['funds'],'PPC-only status uses the click bid');
 ad_query($db,"UPDATE vp3_ad_campaigns_v1 SET status='paused',product_id=987 WHERE id=?",[$one['id']]);

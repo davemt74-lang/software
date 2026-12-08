@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import fs from 'node:fs/promises';
 import {chromium} from 'playwright';
 
@@ -256,6 +258,40 @@ try{
     assert.equal(new URL(await card.getByRole('link',{name:'Review campaign budget'}).getAttribute('href')).searchParams.get('id'),id);
     console.log('PASS saved budget notice renders a balance card in Agent Chat with its own campaign link');
   }finally{await budgets.context.close();}
+  const serverRows=JSON.parse(execFileSync(process.env.VP3_PHP||'php',[fileURLToPath(new URL('./ad-recovery-chat.php',import.meta.url))],{encoding:'utf8'}));
+  const recoverySessions=[];
+  try{
+    const saved={...serverRows.before};
+    for(const width of [1280,390]){
+      const session=await fixture(17,{paused:true});
+      recoverySessions.push(session);
+      session.addMessage(42,saved);
+      const page=await session.open();
+      await page.setViewportSize({width,height:844});
+      const card=page.locator('[data-ad-recovery]');
+      await card.getByText('Balance after top-up: $1.05',{exact:true}).waitFor();
+      assert.match(await card.innerText(),/Campaign B.*Ready for a matching try-on/);
+      assert.equal(new URL(await card.getByRole('link',{name:'Edit daily limit'}).getAttribute('href')).hash,'#daily_cap');
+      assert(await card.evaluate(el=>el.getBoundingClientRect().width<=innerWidth));
+    }
+    for(const stage of ['after','cleared','hidden']){
+      Object.assign(saved,serverRows[stage]);
+      for(const {pages:[page]} of recoverySessions){
+        await page.clock.runFor(18500);
+        const message=page.locator('[data-chat-message-id="'+saved.id+'"]');
+        assert.equal(await message.count(),1);
+        const card=message.locator('[data-ad-recovery]');
+        if(stage==='hidden'){
+          await message.getByText('Advertising update unavailable.',{exact:true}).waitFor();
+          assert.equal(await card.count(),0);
+        }else{
+          await card.getByText(/Campaign B · \$0\.25 charged · Balance after delivery: \$0\.80/).waitFor();
+          assert.equal(await card.getByRole('link',{name:'Edit daily limit'}).count(),stage==='after'?1:0);
+        }
+      }
+    }
+    console.log('PASS signed top-up, first real shopper placement, resolved cap and access revocation refresh one saved card in desktop and phone-width Agent Chat');
+  }finally{for(const session of recoverySessions)await session.context.close();}
   const calls=await fixture(17,{paused:true});
   try{
     const card={count:1,items:[{caller:'Maria',line:'+16025550101',attempts:3,message_id:2,through:5,number_id:1,voicemail_message_id:3}]};

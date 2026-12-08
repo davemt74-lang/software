@@ -8,6 +8,7 @@ require_once __DIR__.'/ad-art-draft.php';
 require_once __DIR__.'/ad-performance.php';
 require_once __DIR__.'/ad-budgets.php';
 require_once __DIR__.'/ad-funds.php';
+require_once __DIR__.'/ad-recovery.php';
 
 function ad_ops_install(PDO $db): void
 {
@@ -15,6 +16,9 @@ function ad_ops_install(PDO $db): void
     ad_test_install($db);
     ad_art_install($db);
     $tables = [
+        'recoveries' => 'deposit CHAR(32) PRIMARY KEY, brand BIGINT NOT NULL, amount BIGINT NOT NULL, balance BIGINT NOT NULL,
+            snapshot MEDIUMTEXT NOT NULL, created_at BIGINT NOT NULL, placement CHAR(32) NULL, delivery_product VARCHAR(190) NULL,
+            charge BIGINT NULL, delivery_balance BIGINT NULL, conversation_id BIGINT NULL, message_id BIGINT NULL UNIQUE',
         'holds' => 'campaign CHAR(32) PRIMARY KEY, actor BIGINT NOT NULL, reason VARCHAR(250) NOT NULL',
         'audit' => 'id CHAR(32) PRIMARY KEY, campaign CHAR(32) NOT NULL, actor BIGINT NOT NULL, action VARCHAR(24) NOT NULL, note VARCHAR(250) NOT NULL, created_at BIGINT NOT NULL',
         'rates' => 'track BIGINT PRIMARY KEY, artist BIGINT NOT NULL, render_bp INT NOT NULL, affiliate_bp INT NOT NULL',
@@ -25,7 +29,7 @@ function ad_ops_install(PDO $db): void
         'accounts' => "artist BIGINT PRIMARY KEY, test_account VARCHAR(100) NOT NULL DEFAULT '', live_account VARCHAR(100) NOT NULL DEFAULT ''",
         'payouts' => "id CHAR(32) PRIMARY KEY, artist BIGINT NOT NULL, amount BIGINT NOT NULL, returned BIGINT NOT NULL DEFAULT 0, attempted_at BIGINT NOT NULL DEFAULT 0, mode VARCHAR(16) NOT NULL, status VARCHAR(16) NOT NULL, destination VARCHAR(100) NOT NULL, reference VARCHAR(150) NULL, actor BIGINT NOT NULL, created_at BIGINT NOT NULL, UNIQUE(mode,reference)",
     ];
-    $indexes=['offers'=>'shopper,saved_at','deals'=>'campaign,status','placements'=>'campaign,created_at','events'=>'artist,cleared','payouts'=>'artist,status','audit'=>'campaign,created_at'];
+    $indexes=['recoveries'=>'brand,placement','offers'=>'shopper,saved_at','deals'=>'campaign,status','placements'=>'campaign,created_at','events'=>'artist,cleared','payouts'=>'artist,status','audit'=>'campaign,created_at'];
     foreach($tables as $name=>$columns){
         $index=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'&&isset($indexes[$name])?', INDEX lookup_'.$name.'('.$indexes[$name].')':'';
         if($name==='events'&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$index.=', INDEX by_placement(placement,kind), INDEX by_campaign(campaign,created_at), INDEX by_reference(campaign,kind,reference)';
@@ -109,6 +113,7 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
     if(($campaign['affiliate_mode']??'outside')==='vp3'){
         ad_query($db,'INSERT INTO vp3_aff_clicks VALUES(?,?,?,?)',[$token,$campaign['store'],$campaign['store_item'],($owner===$brand||($owner>0&&$owner===$p['artist']))?0:$campaign['commission_bp']]);
     }
+    if($charge && !$publicLink)ad_recovery_delivered($db,$brand,$token,$campaign['product'],$ppr);
     if(!$publicLink)ad_event($db,$p,'render',$token,$ppr,ad_share($ppr,(int)($deal['render_bp']??0)),0,false,'',$now);
     $supportsOffers=table_exists('vp3_ad_offers');
     $paid=($campaign['offer_cost']??'paid')!=='free';
