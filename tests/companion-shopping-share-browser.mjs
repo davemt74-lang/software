@@ -99,9 +99,15 @@ try{
   await page.context().setOffline(true);
   await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Groceries'}).waitFor();
   for(const name of ['Milk','Bread'])await click(page.locator('article').filter({has:page.getByText(name,{exact:true})}),'Mark picked up');
-  await page.getByRole('status').getByText('Offline · 2 waiting to sync').waitFor();
+  const waiting=page.getByText('Waiting to sync',{exact:true});
+  try{
+    await waiting.nth(1).waitFor();
+    await page.getByRole('status').filter({hasText:'2 waiting to sync'}).waitFor();
+  }catch(error){throw Error('Offline queue: '+await page.locator('#offline-shopping').innerText(),{cause:error});}
+  check((await owner({action:'read',kind:'task',id:bread.id})).record.status!=='completed','offline pickups remain local until reconnect');
   await page.reload();
-  check(await page.getByText('Waiting to sync',{exact:true}).count()===2,'two offline pickups survive closing the document and reopening');
+  await waiting.nth(1).waitFor();
+  check(await waiting.count()===2,'two offline pickups survive closing the document and reopening');
   const view=await listView(),entry=view.items.find(i=>i.record.id===milk.id),other=view.phones.find(d=>d.name==='Shopping');
   await owner({action:'list_assign',id:list.id,revision:view.record.revision,task_id:milk.id,task_revision:entry.record.revision,assignment_revision:entry.assignment_revision,assignee_ref:other.ref,share_revision:other.revision});
   await page.context().setOffline(false);await click(page,'Refresh and sync');

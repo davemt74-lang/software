@@ -102,13 +102,30 @@
   if(!panel)return;
   const items=document.getElementById('offline-items'),feedback=document.getElementById('offline-status');
   const el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
+  const rendered=new Map(),notes=el('div','');
+  items.before(notes);
+  let renderVersion=0;
   async function display(){
-    const s=await state();items.replaceChildren();document.getElementById('offline-name').textContent=s?.name||'Offline shopping';
-    if(!s){feedback.textContent='No shopping list is saved on this phone.';return;}
+    const version=++renderVersion,s=await state();
+    if(version!==renderVersion)return;
+    document.getElementById('offline-name').textContent=s?.name||'Offline shopping';
+    if(!s){feedback.textContent='No shopping list is saved on this phone.';rendered.clear();items.replaceChildren();notes.replaceChildren();return;}
     feedback.textContent=(navigator.onLine?'':'Offline · ')+s.pending.length+' waiting to sync';
-    for(const note of s.notes)items.append(el('p',note));
-    for(const item of s.items){
-      const row=el('article',''),queued=s.pending.find(q=>q.body.task_id===item.id);
+    notes.replaceChildren(...s.notes.map(note=>el('p',note)));
+    const visible=new Set(s.items.map(item=>item.id));
+    for(const [id,existing] of rendered){
+      if(!visible.has(id)){existing.row.remove();rendered.delete(id);}
+    }
+    for(const [index,item] of s.items.entries()){
+      const queued=s.pending.find(q=>q.body.task_id===item.id);
+      const signature=JSON.stringify([s.id,s.ref,s.generation,item,queued?.body.request_id]);
+      const old=rendered.get(item.id);
+      // Keep other pickup buttons mounted while the previous IndexedDB write is acknowledged.
+      if(old?.signature===signature){
+        if(items.children[index]!==old.row)items.insertBefore(old.row,items.children[index]||null);
+        continue;
+      }
+      const row=el('article','');
       row.append(el('strong',item.title),el('span',queued?'Waiting to sync':item.label));
       function control(text,body,title){
         const button=el('button',text);button.onclick=async()=>{
@@ -126,7 +143,9 @@
         };row.append(button);
       }
       if(item.action&&!queued){control('Mark picked up',item.action,item.title);if(item.substitute)control('Picked up '+item.substitute.title,item.substitute.body,item.substitute.title);}
-      items.append(row);
+      old?.row.remove();
+      items.insertBefore(row,items.children[index]||null);
+      rendered.set(item.id,{row,signature});
     }
   }
   async function check(){

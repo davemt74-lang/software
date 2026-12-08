@@ -78,6 +78,8 @@ jobs:
       - run: |
           npm install --no-save --ignore-scripts playwright@1.62.1
           bash tools/install-ci-chromium.sh
+      - name: Offline shopping and reviewed companion shares
+        run: node tests/companion-shopping-share-browser.mjs
       - name: Exact named Media offer acceptance
         run: php tests/agent-media-offer-named-reply-v1.php
       - name: Initiative media invitations and verified automatic preparation
@@ -247,7 +249,6 @@ jobs:
           node tests/task-routines-browser-v3.mjs
           node tests/task-list-followthrough-browser-v4.mjs
           node tests/companion-checkout-browser.mjs
-          node tests/companion-shopping-share-browser.mjs
           node tests/agent-eyes-listening-handoff-browser.mjs
       - name: Shared Agent Voice menu, greeting and movement
         run: |
