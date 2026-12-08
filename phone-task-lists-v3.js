@@ -81,6 +81,13 @@
       }
       if(!listData)return;host.append(el('h3',listData.name),el('p',listData.can_check?(listData.can_add?'You can check off and add items.':'You can check off items.'):(listData.can_add?'You can add items.':'View only.')));
       if(view==='checkout'){renderCheckout();return;}
+      if(window.VP3OfflineShopping)controls.append(button('Keep for offline shopping',async()=>{
+        const ref=selected,buttonScope=identity;
+        try{
+          await window.VP3OfflineShopping.save(device,ref);
+          if(ref===selected&&buttonScope===identity)location.assign('?shopping=offline');
+        }catch(error){if(ref===selected&&buttonScope===identity)status(error.message);}
+      }));
       controls.append(button('Review before checkout',()=>{openGroups.clear();showView('checkout');}));
       if(listData.practice){
         const lesson=listData.practice,section=el('section');

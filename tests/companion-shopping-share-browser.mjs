@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {chromium} from 'playwright';
+import {taskControlsServer} from './fixtures/task-controls-http-v1.mjs';
+
+const server=await taskControlsServer({followthrough:true});
+const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+let checks=0;
+const check=(condition,message)=>{assert.ok(condition,message);checks++;console.log('PASS '+message);};
+async function owner(data){
+  const res=await fetch(server.base+'/api/agent-task-controls-v1.php',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({csrf_token:'fixture',owner_key:'1',agent_id:7,conversation_id:10,request_id:crypto.randomUUID(),...data})});
+  const body=await res.json();assert.equal(res.status,200,JSON.stringify(body));return body;
+}
+const save=async(kind,title,list_id)=>(await owner({action:'save',kind,title,list_id})).record;
+async function share(id,enabled){
+  const view=await owner({action:'share_read',id});
+  await owner({action:'share_save',id,revision:view.record.revision,shares:view.devices.map(d=>({
+    device_id:d.id,fingerprint:d.fingerprint,expected_revision:d.revision,enabled,can_check:enabled,can_add:enabled}))});
+}
+async function phone(letter,width){
+  const page=await browser.newPage({viewport:{width,height:844},hasTouch:true,serviceWorkers:'allow'});
+  const device={id:letter.repeat(32),status:'approved',generation:1,name:letter,editor_access:{enabled:true,revision:1,destination:{revision:1}},role:'owner',allow_location:false,location_state:'off',
+    owner_location:{trip:{current:{trip_ref:'e'.repeat(32),state:'on_my_way'}}}};
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(9000);
+  await page.context().addCookies([{name:'vp3_phone_device_v1',value:letter.repeat(43),url:server.base+'/api/phone-location-v1.php',httpOnly:true,sameSite:'Strict'}]);
+  await page.route('**/api/phone-location-v1.php*',route=>{
+    const action=route.request().postDataJSON()?.action;
+    if(action?.startsWith('task_list'))return route.continue();
+    return route.fulfill({json:{ok:true,device,owner_name:'Owner',turns:[]}});
+  });
+  await page.goto(server.base+'/phone-location.php');
+  return {page,device,errors};
+}
+const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
+const tab=(p,name)=>p.getByRole('tab',{name,exact:true}).click();
+const item=(p,id)=>p.locator('[data-shared-task="'+id+'"]');
+try{
+  // Serve the deployed companion entry point with its actual scripts and styles.
+  for(const file of fs.readdirSync('.').filter(f=>['phone-location.php','phone-app.webmanifest','phone-offline-shopping.html'].includes(f)||/^(phone-|voice-lease-|task-controls-voice-|agent-email-call-settings-).*\.(js|css)$/.test(f)))fs.copyFileSync(file,server.tmp+'/'+file);
+  const list=await save('list','Groceries');await save('list','Private list');
+  const bread=await save('task','Bread',list.id),milk=await save('task','Milk',list.id);
+  await share(list.id,true);
+  const {page,errors}=await phone('a',390);
+  await click(page,'Send this to my agent');
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('Shared text or recipe link').fill('Ingredients\n2 eggs\n1 tsp salt\n1 lemon\nDirections\nMix.');
+  await click(dialog,'Choose a shopping list');
+  await dialog.getByRole('option',{name:'Groceries'}).waitFor({state:'attached'});
+  check(await dialog.getByRole('option').count()===1,'phone sees only its permitted destination');
+  await click(dialog,'Preview ingredients');
+  await dialog.getByRole('checkbox',{name:'Include 1 lemon'}).uncheck();
+  const listView=()=>owner({action:'list_followthrough_read',id:list.id});
+  await dialog.getByRole('textbox',{name:'Ingredient',exact:true}).first().fill('3 eggs');
+  check((await listView()).items.length===2,'editing the recipe preview writes nothing');
+  const write=page.waitForRequest(r=>r.method()==='POST'&&r.postData()?.includes('"action":"task_list_import"'));
+  await click(dialog,'Add selected items');const body=(await write).postDataJSON();
+  await dialog.getByText('Added 2 to Groceries. Already on list: 0.').waitFor();
+  const post=async payload=>page.request.post(server.base+'/api/phone-location-v1.php',{headers:{'X-VP3-Phone':'1',Origin:server.base},data:payload});
+  const retry=await post(body);check((await retry.json()).replayed,'retry after delivery uses original receipt');
+  const sample='<script type="application/ld+json">'+JSON.stringify({'@graph':[{'@type':'Recipe',recipeIngredient:['2 eggs','1 cup flour']}]})+'</script>';
+  const domain=fs.readFileSync(server.tmp+'/includes/phone-shared-recipe.php','utf8');
+  // Substitute only the public web transport. Parsing, URL validation, grants and HTTP remain real.
+  fs.writeFileSync(server.tmp+'/includes/phone-shared-recipe.php',domain.replace("cloud_mission_web_request_v1($url,[],static function(){},null,4)","['status'=>200,'content_type'=>'text/html','body'=>base64_decode('"+Buffer.from(sample).toString('base64')+"')]"));
+  const preview=(url)=>post({action:'task_recipe_preview',device_id:body.device_id,generation:body.generation,share_ref:body.share_ref,url});
+  const recipe=await preview('https://example.com/recipe');
+  assert.deepEqual((await recipe.json()).ingredients,['2 eggs','1 cup flour']);
+  check((await preview('https://localhost/recipe')).status()===422,'recipe URL imports use structured ingredients and reject private destinations');
+  const records=(await listView()).items.map(i=>i.record.title);
+  check(records.includes('3 eggs')&&records.includes('1 tsp salt')&&!records.includes('1 lemon')&&records.length===4,'only selected quantities saved once');
+  check((await post({...body,share_ref:'0'.repeat(32)})).status()!==200,'ungranted destination cannot receive items');
+  await click(dialog,'Close');
+  // POST through the installed-app share target, as a browser would when sharing a photo.
+  const manifest=JSON.parse(fs.readFileSync('phone-app.webmanifest'));
+  const receiver=new URL(manifest.share_target.action,server.base+'/');
+  const picture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jk1EAAAAASUVORK5CYII=','base64');
+  const shared=await page.request.post(receiver.href,{multipart:{title:'Recipe card',photo:{name:'recipe.png',mimeType:'image/png',buffer:picture}}});
+  assert.equal(shared.status(),200);
+  await page.route(receiver.href,route=>route.fulfill({response:shared}),{times:1});
+  await page.goto(receiver.href);
+  await dialog.getByRole('button',{name:'Review photo in Editor'}).waitFor();
+  check(await dialog.getByLabel('Shared text or recipe link').inputValue()==='Recipe card','native multipart share preserves the title and photo');
+  await click(dialog,'Review photo in Editor');
+  await page.locator('#phone-media-image').waitFor();
+  check(await page.getByRole('button',{name:'Submit to owner'}).isEnabled(),'photo opens in the authorized Editor and waits for submission');
+  await page.goto(server.base+'/phone-location.php?receive=1');
+  await dialog.getByRole('textbox',{name:'Shared text or recipe link'}).fill('Please check this recipe');
+  await click(dialog,'Review message in Chat');
+  check(await page.locator('#phone-chat-input').inputValue()==='Please check this recipe','shortcut opens a reviewable Chat draft');
+  await tab(page,'Lists');await click(page,'Open Groceries');
+  for(const entry of [milk,bread]){
+    await click(item(page,entry.id),'I’ll get this');await item(page,entry.id).getByRole('button',{name:'Release claim'}).waitFor();
+  }
+  await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+  await click(page,'Keep for offline shopping');
+  await page.waitForURL('**/phone-location.php?shopping=offline');
+  await page.getByRole('heading',{name:'Groceries'}).waitFor();
+  await page.context().setOffline(true);
+  await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'Groceries'}).waitFor();
+  for(const name of ['Milk','Bread'])await click(page.locator('article').filter({has:page.getByText(name,{exact:true})}),'Mark picked up');
+  await page.getByRole('status').getByText('Offline · 2 waiting to sync').waitFor();
+  await page.reload();
+  check(await page.getByText('Waiting to sync',{exact:true}).count()===2,'two offline pickups survive closing the document and reopening');
+  const view=await listView(),entry=view.items.find(i=>i.record.id===milk.id),other=view.phones.find(d=>d.name==='Shopping');
+  await owner({action:'list_assign',id:list.id,revision:view.record.revision,task_id:milk.id,task_revision:entry.record.revision,assignment_revision:entry.assignment_revision,assignee_ref:other.ref,share_revision:other.revision});
+  await page.context().setOffline(false);await click(page,'Refresh and sync');
+  await page.getByText('Bread · Pickup confirmed.').waitFor();
+  check((await owner({action:'read',kind:'task',id:bread.id})).record.status==='completed','unchanged offline pickup reaches the owner');
+  check((await owner({action:'read',kind:'task',id:milk.id})).record.status!=='completed'&&await page.getByText(/Milk · Reassigned/).isVisible(),'competing reassignment wins and the phone explains it');
+  await share(list.id,false);await click(page,'Refresh and sync');
+  await page.getByText('No shopping list is saved on this phone.').waitFor();
+  check((await post(body)).status()!==200,'revoked grant erases offline copy and rejects old imports');
+  check(!errors.length,'mobile flow has no uncaught errors: '+errors.join(', '));
+}finally{await browser.close();await server.stop();}
+console.log(checks+' shopping and share checks passed.');

@@ -166,7 +166,7 @@ try {
   const manifest=JSON.parse(await manifestResponse.text());
   assert.equal(manifest.scope,'./phone-location.php');assert.equal(manifest.start_url,'./phone-location.php');assert.equal(manifest.display,'standalone');
   for(const icon of manifest.icons){const response=await firstGuest.request.get('/'+icon.src);assert.equal(response.status(),200);const bytes=await response.body();assert.equal(bytes.readUInt32BE(16),Number(icon.sizes.split('x')[0]));assert.equal(bytes.readUInt32BE(20),Number(icon.sizes.split('x')[1]));}
-  const sw=await firstGuest.request.get('/phone-service-worker-v1.js');assert.equal(sw.status(),200);const workerText=await sw.text();assert.ok(!/addEventListener\(['"]fetch|caches\.open|PushManager|pushManager\.subscribe/.test(workerText),'installation worker must not cache or subscribe');
+  const sw=await firstGuest.request.get('/phone-service-worker-v1.js');assert.equal(sw.status(),200);const workerText=await sw.text();assert.ok(!/PushManager|pushManager\.subscribe/.test(workerText),'installation must not subscribe');assert.match(workerText,/cache\.addAll\(shoppingAssets\)/);assert.equal(manifest.share_target.action,'./phone-location.php?receive=1');
 
   await verifyTwoPhoneRoutes(baseURL, apiOwner, owner, other);
   await apiOwner.request.dispose();

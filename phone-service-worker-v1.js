@@ -1,4 +1,4 @@
-/* Visible phone notifications only. No fetch interception, private caches or background sensors. */
+/* Notifications and a public offline shopping shell. Private API responses are never cached. */
 'use strict';
 const phoneAppURL=new URL('./phone-location.php',self.location.href);
 const phoneReceiptURL=new URL('./api/phone-push-receipt-v1.php',self.location.href);
@@ -63,7 +63,19 @@ async function phonePushOpen(reference){
   }
   if(typeof self.clients.openWindow==='function')await self.clients.openWindow(target.href);
 }
-self.addEventListener('install',event=>{event.waitUntil(self.skipWaiting());});
+const shoppingAssets=['phone-offline-shopping.html','phone-offline-shopping.js','phone-offline-shopping.css'].map(name=>new URL(name,phoneAppURL).href);
+const shellCache='vp3-shopping-v1:'+phoneAppURL.pathname;
+self.addEventListener('fetch',event=>{
+  const req=event.request,url=new URL(req.url);
+  if(!phonePushScope()||req.method!=='GET'||url.origin!==phoneAppURL.origin)return;
+  if(shoppingAssets.includes(url.href)){
+    event.respondWith(caches.open(shellCache).then(async cache=>(await cache.match(req))||fetch(req)));return;
+  }
+  if(req.mode==='navigate'&&url.pathname===phoneAppURL.pathname&&(!url.search||url.search==='?shopping=offline')){
+    event.respondWith(fetch(req).catch(async()=>(await (await caches.open(shellCache)).match(shoppingAssets[0]))||Response.error()));
+  }
+});
+self.addEventListener('install',event=>{event.waitUntil(caches.open(shellCache).then(cache=>cache.addAll(shoppingAssets)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',event=>{event.waitUntil(self.clients.claim());});
 self.addEventListener('push',event=>{
   const payload=phonePushPayload(event);

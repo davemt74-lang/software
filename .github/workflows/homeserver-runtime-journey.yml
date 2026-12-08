@@ -247,6 +247,7 @@ jobs:
           node tests/task-routines-browser-v3.mjs
           node tests/task-list-followthrough-browser-v4.mjs
           node tests/companion-checkout-browser.mjs
+          node tests/companion-shopping-share-browser.mjs
           node tests/agent-eyes-listening-handoff-browser.mjs
       - name: Shared Agent Voice menu, greeting and movement
         run: |

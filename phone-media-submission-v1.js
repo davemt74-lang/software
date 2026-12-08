@@ -181,7 +181,10 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
     }
   });
   window.addEventListener('pagehide',()=>{controller?.abort();});
-  return {setAssignment(row){if(!ready()||busy||take&&!take.sent||row?.state!=='accepted'||row.available!==true||!['photo','video'].includes(row.media_type)||!/^[a-f0-9]{32}$/.test(row.id)||!Number.isSafeInteger(row.assignment_revision)||row.assignment_revision<1)return false;clear();retake=null;assignment=row;message='Capture or choose the assigned media. Review it, then tap Submit.';render();return true;},setRetake(review){if(!ready()||busy||take&&!take.sent||review?.state!=='retake_requested'||review.retake?.state!=='pending'||!['photo','video'].includes(review.media_type)||!/^[a-f0-9]{32}$/.test(review.retake.request_ref))return false;
+  return {reviewSharedPhoto(file){
+    if(!ready()||busy||assignment||retake||(take&&!take.sent)||!['image/jpeg','image/png','image/webp'].includes(file.type))return false;
+    select(file);return take?.file===file;
+  },setAssignment(row){if(!ready()||busy||take&&!take.sent||row?.state!=='accepted'||row.available!==true||!['photo','video'].includes(row.media_type)||!/^[a-f0-9]{32}$/.test(row.id)||!Number.isSafeInteger(row.assignment_revision)||row.assignment_revision<1)return false;clear();retake=null;assignment=row;message='Capture or choose the assigned media. Review it, then tap Submit.';render();return true;},setRetake(review){if(!ready()||busy||take&&!take.sent||review?.state!=='retake_requested'||review.retake?.state!=='pending'||!['photo','video'].includes(review.media_type)||!/^[a-f0-9]{32}$/.test(review.retake.request_ref))return false;
     clear();assignment=null;retake=review;message='Capture or choose the new take. Review it, then tap Submit to owner.';render();return true;},bind(next,enabled) {
     if (device?.id!==next?.id || device?.generation!==next?.generation || device?.editor_access?.revision!==next?.editor_access?.revision || device?.editor_access?.enabled!==next?.editor_access?.enabled) {clear();retake=null;assignment=null;message='';}
     if(take&&!take.sent&&!take.retakeRef&&!take.assignmentRef&&next?.editor_access?.destination?.revision!==undefined&&take.routeRevision!==next.editor_access.destination.revision)
