@@ -32,10 +32,11 @@ function ad_performance_revisions(PDO $db,int $owner,string $campaign): array
     return array_map('intval',$rows->fetchAll(PDO::FETCH_COLUMN));
 }
 
-function ad_revision_performance(PDO $db,int $owner,string $campaign,int $revision): array
+function ad_revision_performance(PDO $db,int $owner,string $campaign,int $revision,?string $placement=null): array
 {
     $args=[$owner,$campaign,$revision];
     $filter='p.brand=? AND p.campaign=? AND p.revision=?';
+    if($placement!==null){$filter.=' AND p.id=?';$args[]=$placement;}
     // Aggregate each source independently. Joining order snapshots directly to individual events multiplies spend and refunds.
     $events=ad_row($db,"SELECT
         COUNT(CASE WHEN e.kind='render' THEN 1 END) renders,
@@ -44,6 +45,7 @@ function ad_revision_performance(PDO $db,int $owner,string $campaign,int $revisi
         COUNT(CASE WHEN e.kind='purchase' OR (e.kind='sale' AND NOT EXISTS (SELECT 1 FROM vp3_ad_events v
             WHERE v.placement=p.id AND v.kind='purchase' AND v.reference=e.reference)) THEN 1 END) orders,
         COUNT(DISTINCT CASE WHEN e.kind IN ('purchase','sale') AND EXISTS (SELECT 1 FROM vp3_ad_events v WHERE v.placement=p.id AND v.kind='click') THEN p.id END) converted,
+        SUM(CASE WHEN e.kind='click' THEN e.gross ELSE 0 END) click_spend,
         SUM(CASE WHEN e.kind IN ('render','click') THEN e.gross ELSE 0 END) spend,
         SUM(CASE WHEN e.kind IN ('sale','refund') THEN e.gross ELSE 0 END) outside_commission
         FROM vp3_ad_placements p JOIN vp3_ad_events e ON e.placement=p.id WHERE $filter",$args);

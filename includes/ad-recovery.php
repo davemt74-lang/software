@@ -89,6 +89,7 @@ function ad_recovery_history(PDO $db, array $user, int $agent, int $cid, array $
             $lines[]=$item['product'].' · '.$status;
         }
         if ($receipt['placement'] !== null) {
+            $card['delivery_deposit']=$receipt['deposit'];
             $card['delivery']='First ad delivered after funding · '.$receipt['delivery_product'].' · '.$money($receipt['charge'])
                 .' charged · Balance after delivery: '.$money($receipt['delivery_balance']);
             $lines[]=$card['delivery'];
@@ -96,4 +97,35 @@ function ad_recovery_history(PDO $db, array $user, int $agent, int $cid, array $
         $context['ad_recovery_card']=$card;
         return array_replace($row,['message'=>implode("\n",$lines),'context_json'=>json_encode($context,JSON_THROW_ON_ERROR)]);
     } catch (Throwable) { return $unavailable; }
+}
+
+/** Read the first recorded shopper placement through its private, owner-bound recovery receipt. */
+function ad_recovery_delivery_details(PDO $db, array $user, string $deposit): array
+{
+    $brand=(int)$user['id'];
+    $row=ad_row($db,'SELECT r.delivery_product,r.charge,r.delivery_balance,r.conversation_id,r.message_id,
+        c.user_agent_id,p.id,p.campaign,p.revision,p.personalized,p.created_at,p.matched,p.decision,v.brief
+        FROM vp3_ad_recoveries r JOIN vp3_ad_placements p ON p.id=r.placement AND p.brand=r.brand
+        JOIN chat_conversations c ON c.id=r.conversation_id AND c.user_id=r.brand
+        JOIN chat_messages m ON m.id=r.message_id AND m.conversation_id=c.id
+        LEFT JOIN vp3_ad_published_revisions v ON v.campaign=p.campaign AND v.revision=p.revision AND v.brand=p.brand
+        WHERE r.deposit=? AND r.brand=?',[$deposit,$brand]);
+    if (!$row) throw new DomainException('Delivery unavailable.',404);
+    $agent=(int)$row['user_agent_id']; $cid=(int)$row['conversation_id'];
+    vp3_private_owner_chat_scope_v1($db,$user,$agent,$cid,false,true);
+    $brief=json_decode($row['brief']??'{}',true);
+    $observed=vp3_ad_observed_terms(json_decode($row['matched'],true)?:[]);
+    $keywords=array_values(array_filter($brief['keywords']??[],static fn($term)=>isset($observed[$term])));
+    $reason=match(true){
+        str_starts_with($row['decision'],'Product brand matched.')=>'The photographed brand matched this campaign.',
+        str_starts_with($row['decision'],'Next eligible campaign')=>'This campaign was the next eligible match within budget.',
+        (bool)$keywords || str_starts_with($row['decision'],'Matched ')=>'The product photo matched this revision’s campaign keywords.',
+        default=>'No matching explanation was recorded for this delivery.'
+    };
+    $metrics=ad_revision_performance($db,$brand,$row['campaign'],(int)$row['revision'],$row['id']);
+    return ['product'=>$row['delivery_product'],'campaign'=>$row['campaign'],'revision'=>(int)$row['revision'],
+        'archived'=>$row['brief']!==null,'personalized'=>(bool)$row['personalized'],'delivered_at'=>(int)$row['created_at'],
+        'reason'=>$reason,'keywords'=>$keywords,'charge'=>(int)$row['charge'],'balance'=>(int)$row['delivery_balance'],
+        'clicks'=>$metrics['clicks'],'click_spend'=>$metrics['click_spend'],'saves'=>$metrics['saves'],'orders'=>$metrics['orders'],
+        'agent'=>$agent,'conversation'=>$cid,'message'=>(int)$row['message_id']];
 }

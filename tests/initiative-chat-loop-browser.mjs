@@ -285,6 +285,10 @@ try{
           await message.getByText('Advertising update unavailable.',{exact:true}).waitFor();
           assert.equal(await card.count(),0);
         }else{
+          const detailLink=card.getByRole('link',{name:'View delivery details'});
+          const deposit=JSON.parse(saved.context_json).ad_recovery_card.delivery_deposit;
+          assert.equal(new URL(await detailLink.getAttribute('href')).pathname,'/ad-delivery.php');
+          assert.equal(new URL(await detailLink.getAttribute('href')).searchParams.get('deposit'),deposit);
           await card.getByText(/Campaign B · \$0\.25 charged · Balance after delivery: \$0\.80/).waitFor();
           assert.equal(await card.getByRole('link',{name:'Edit daily limit'}).count(),stage==='after'?1:0);
         }

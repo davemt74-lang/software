@@ -17,9 +17,23 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
        if(($live['store']??null)===getenv('VP3_WOO_STORE'))break;
     }
     if(($live['store']??null)!==getenv('VP3_WOO_STORE'))throw new LogicException('Missing merchant campaign');
-    echo ad_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>3,'generation_id'=>ad_id()],['advertising_keywords'=>['shirt']],false))['url'];`;
-  const path=execFileSync('php',['-r',php],{cwd:root,encoding:'utf8',env:{...process.env,
-    ADVERTISING_WEB_DB:root+'/test.sqlite',VP3_WOO_STORE:store}}).trim();
+    require_once 'includes/ad-topups.php';
+    require_once 'includes/ad-budget-alerts.php';
+    $deposit=ad_id();
+    ad_query($db,'INSERT INTO vp3_ad_deposits(id,brand,amount,live,created_at) VALUES(?,1,100,1,?)',[$deposit,time()]);
+    ad_topup_event($db,['type'=>'checkout.session.completed','livemode'=>true,'data'=>['object'=>[
+      'metadata'=>['vp3_kind'=>'advertising_funds','vp3_brand'=>'1','vp3_deposit'=>$deposit],'client_reference_id'=>$deposit,
+      'payment_intent'=>'pi_woo','id'=>'cs_woo','currency'=>'usd','amount_total'=>100,'mode'=>'payment','payment_status'=>'paid','livemode'=>true]]]);
+    ad_recovery_announce($db,current_user(),0,11,time());
+    $delivery=ad_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>3,'generation_id'=>ad_id()],
+        ['advertising_keywords'=>['shirt','private-observation']],true));
+    $msg=ad_row($db,'SELECT m.* FROM chat_messages m JOIN vp3_ad_recoveries r ON r.message_id=m.id WHERE r.deposit=?',[$deposit]);
+    $view=ad_recovery_history($db,current_user(),0,11,$msg,json_decode($msg['context_json'],true));
+    echo json_encode(['path'=>$delivery['url'],'deposit'=>json_decode($view['context_json'],true)['ad_recovery_card']['delivery_deposit']]);`;
+  const {path,deposit}=JSON.parse(execFileSync('php',['-r',php],{cwd:root,encoding:'utf8',env:{...process.env,
+    ADVERTISING_WEB_DB:root+'/test.sqlite',VP3_WOO_STORE:store}}));
+  const detailsUrl=origin+'/ad-delivery.php?deposit='+deposit;
+  assert.equal((await shopper.request.get(detailsUrl)).status(),404);
   const click=new URL(path,origin).searchParams.get('p');
   await shopper.goto(origin+'/advertising.php');
   const csrf=await shopper.locator('[name=csrf_token]').first().inputValue();
@@ -77,6 +91,27 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
   assert.deepEqual(await metric('Ad spend (USD)').allTextContents(),['$0.25','$0.00']);
   assert.deepEqual(await metric('Paid orders').allTextContents(),['1','0']);
   assert.deepEqual(await metric('Net affiliate commission (USD)').allTextContents(),['$10.00','$0.00']);
+  const viewport=page.viewportSize();
+  for(const width of [1280,390]){
+    await page.setViewportSize({width,height:844});
+    await page.goto(detailsUrl);
+    await page.getByRole('heading',{name:'Affiliate shirt',exact:true}).waitFor();
+    const artwork=page.getByRole('img',{name:/revision 1/});
+    const src=await artwork.getAttribute('src');
+    assert((await (await page.request.get(new URL(src,origin).href)).body()).equals(pixels[0]));
+    const result=label=>page.getByText(label,{exact:true}).locator('..').locator('dd').textContent();
+    assert.equal(await result('Render charge'),'$0.25');
+    assert.equal(await result('Click charges'),'$0.00');
+    assert.equal(await result('Clicks'),'1');
+    assert.equal(await result('Saved to Considering'),'Yes');
+    assert.equal(await result('Confirmed orders'),'1');
+    assert.match(await page.locator('main').innerText(),/Personalized/);
+    assert(!((await page.content()).includes('private-observation')));
+    assert.equal(await page.locator('img').count(),1);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
+  await page.setViewportSize(viewport);
+  console.log('PASS original recovery placement on desktop and phone after version 2 publication and WooCommerce checkout');
   wp('refund',order,click,'25');
   const trace=origin+'/affiliate-trace.php?store='+store+'&q='+order;
   await page.goto(trace);

@@ -2234,7 +2234,13 @@
       }
       panel.append(item);
     }
-    if(card.delivery)line('p',card.delivery);
+    if(card.delivery){
+      line('p',card.delivery);
+      if(/^[a-f0-9]{32}$/.test(card.delivery_deposit)){
+        const link=line('a','View delivery details');
+        link.href=new URL('ad-delivery.php?deposit='+card.delivery_deposit,location.href).href;
+      }
+    }
     body.replaceChildren(panel);
   }
 
