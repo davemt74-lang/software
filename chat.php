@@ -110,6 +110,7 @@ $html = str_replace($chatScript,
     . '<link rel="stylesheet" href="'.e(url('/phone-media-review-v1.css?v='.substr(hash_file('sha256',__DIR__.'/phone-media-review-v1.css'),0,12))).'">'
     . '<script data-review-endpoint="'.e(url('/api/phone-tracking-v1.php')).'" src="'.e(url('/phone-media-review-owner-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-media-review-owner-v1.js'),0,12))).'"></script>'
     . '<script src="'.e(url('/ad-offer-chat.js?v='.substr(hash_file('sha256',__DIR__.'/ad-offer-chat.js'),0,12))).'"></script>'
+    . '<script defer src="'.e(url('/chat-needs-answer-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-needs-answer-v1.js'),0,12))).'"></script>'
     . $chatScript, $html);
 $html = str_replace('chat.js?v=101', 'chat.js?v=' . $controlBuild, $html);
 $html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $controlBuild, $html);
@@ -398,7 +399,7 @@ $cognitiveBriefMarkup = <<<'HTML'
 HTML;
 $html = str_replace(
     '<form class="chat-composer" id="chatForm">',
-    $cognitiveBriefMarkup . '<form class="chat-composer" id="chatForm">',
+    $cognitiveBriefMarkup . '<div id="chatNeedsAnswer" hidden><button type="button">Needs my answer</button> <span role="status"></span></div><form class="chat-composer" id="chatForm">',
     $html
 );
 

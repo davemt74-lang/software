@@ -30,7 +30,7 @@ function vp3_private_owner_agent_v1(PDO $pdo,array $user,int $agent,bool $curren
     return $row;
 }
 
-function vp3_private_owner_chat_scope_v1(PDO $pdo,array $actor,int $agent,int $conversation,bool $currentRead=false):array
+function vp3_private_owner_chat_scope_v1(PDO $pdo,array $actor,int $agent,int $conversation,bool $currentRead=false,bool $excludeArtistWorkspace=false):array
 {
     $owner=(int)($actor['id']??0);
     if($owner<1)throw new Vp3PrivateOwnerChatExceptionV1('owner_unavailable');
@@ -42,7 +42,8 @@ function vp3_private_owner_chat_scope_v1(PDO $pdo,array $actor,int $agent,int $c
     if($agent<0||$conversation<1)throw new Vp3PrivateOwnerChatExceptionV1('private_chat_required');
     $selected=vp3_private_owner_agent_v1($pdo,$user,$agent,$currentRead);
     $q=$pdo->prepare('SELECT * FROM chat_conversations WHERE id=? AND user_id=?'.$suffix);$q->execute([$conversation,$owner]);$chat=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-    if(!$chat||($agent===0?$chat['user_agent_id']!==null:(int)$chat['user_agent_id']!==$agent)||!empty($chat['team_workspace_id'])||!empty($chat['is_shared']))
+    if(!$chat||($agent===0?$chat['user_agent_id']!==null:(int)$chat['user_agent_id']!==$agent)||!empty($chat['team_workspace_id'])||!empty($chat['is_shared'])
+        ||($excludeArtistWorkspace&&!empty($chat['artist_workspace_id'])))
         throw new Vp3PrivateOwnerChatExceptionV1('chat_unavailable');
     return ['user'=>$user,'owner_user_id'=>$owner,'agent_id'=>$agent,'conversation_id'=>$conversation,'agent'=>$selected];
 }

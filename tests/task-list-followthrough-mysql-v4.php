@@ -104,9 +104,12 @@ try{
     $holder=static fn($choice,$text='')=>nativePhoneFtV4('a','task_list_reply',nativePhoneInputFtV4(nativeReadFtV4('a',$l),$newItem['id'],['choice'=>$choice,'text'=>$text]));
     $holder('claim');$holder('replacement','Black beans');
     $mid=(int)$pdo->query('SELECT MAX(message_id) FROM agent_task_replacements_v1')->fetchColumn();
+    $pending=nativeControlFtV4(['action'=>'replacement_pending']);
+    ck($pending['count']===1&&$pending['first']['message_id']===$mid,'owner count points to the live native decision');
     $answers=parallelFtV4('decision',['action'=>'replacement_decide','message_id'=>$mid]);
     $decisions=array_unique(array_column($answers,'decision'));
     ck(count($decisions)===1&&count(array_filter($answers,fn($answer)=>!empty($answer['conflict'])))===2,'contradictory owner decisions commit one outcome across four connections');
+    ck(nativeControlFtV4(['action'=>'replacement_pending'])['count']===0,'racing owner decisions clear the unanswered count');
     $decision=reset($decisions);
     foreach(['a','b'] as $letter){
         $row=array_values(array_filter(nativeReadFtV4($letter,$l)['items'],fn($i)=>$i['id']===$newItem['id']))[0];

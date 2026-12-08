@@ -13,6 +13,28 @@ const voice=`window.fakeVoice={active:null,aborts:0};class Recognizer{start(){fa
 const html=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px system-ui;margin:0;padding:12px}button,input,select,textarea{font:inherit}button{padding:8px}</style><style>${fs.readFileSync('phone-location-v1.css','utf8')}</style><button role="tab" id="phone-tab-requests" onclick="document.getElementById('phone-requests').hidden=false">Requests</button><button role="tab" id="phone-tab-location" onclick="document.getElementById('phone-requests').hidden=true">Location</button><section id="phone-requests"><section id="phone-shared-task-lists" class="phone-shared-lists-v3"></section></section><script>${voice}</script>${['voice-lease-v122.js','task-controls-voice-v1.js','phone-task-lists-v3.js'].map(f=>'<script>'+fs.readFileSync(f,'utf8')+'</script>').join('')}<script>const letter=new URLSearchParams(location.search).get('phone');window.lists=VP3PhoneTaskListsV3({request:async(action,data)=>{const r=await fetch('/api/phone-location-v1.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action,...data})});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d;}});lists.bind({id:letter.repeat(32),generation:1,status:'approved'},true);</script></html>`;
 fs.writeFileSync(server.tmp+'/phone-ft.html',html);
 async function phonePage(letter,viewport){const page=await browser.newPage({viewport});page.setDefaultTimeout(12000);await page.context().addCookies([{name:'vp3_phone_device_v1',value:letter.repeat(43),url:server.base+'/api/phone-location-v1.php',httpOnly:true,sameSite:'Strict'}]);await page.goto(server.base+'/phone-ft.html?phone='+letter);return page;}
+// Run the actual Chat composer, stylesheet, history navigation and decision binding.
+const ownerScripts=['task-workspace-v1.js','task-chat-actions-v1.js','chat.js','chat-needs-answer-v1.js'];
+const tray=fs.readFileSync('chat.php','utf8').match(/<div id="chatNeedsAnswer".*?<\/div>/)[0];
+fs.writeFileSync(server.tmp+'/owner.html',`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <div class="chat-app"><aside class="chat-sidebar"><button id="newChatButton">New Chat</button><div id="chatHistory"></div></aside>
+  <main class="chat-main"><header class="chat-topbar">Agent Chat</header><section class="chat-thread" id="chatThread"><div id="chatWelcome" hidden></div></section>
+  <div class="chat-composer-shell" id="chatComposerShell">${tray}<form class="chat-composer" id="chatForm"><textarea id="chatInput"></textarea>
+  <button id="sendChatButton">Send</button></form></div></main></div><link rel="stylesheet" href="/chat.css">
+  <script>window.STONEFELLOW_CHAT={userId:1,agentId:7,workingAttentionBinding:'fixture',endpoint:'/fixture-history',csrf:'fixture',initialView:'chat',initialConversationId:91};
+  window.VP3_ORB_CONFIG={ownerKey:'1',agentId:7,workingAttentionBinding:'fixture',csrf:'fixture',taskControlsEndpoint:'/api/agent-task-controls-v1.php'};</script>
+  ${ownerScripts.map(file=>'<script src="/'+file+'"></script>').join('')}`);
+for(const file of ['chat.css',...ownerScripts])fs.copyFileSync(file,server.tmp+'/'+file);
+async function ownerPage(viewport,saved){
+  const owner=await browser.newPage({viewport});
+  await owner.route('**/fixture-history',route=>{
+    const body=route.request().postDataJSON();
+    const original=body.conversation_id===Number(saved.conversation_id)&&body.source_message_id===Number(saved.id);
+    return route.fulfill({json:{ok:true,conversations:[],updates:[],messages:body.action==='load'&&original?[{...saved,role:'assistant',message:'A shopper is asking about a replacement.'}]:[]}});
+  });
+  await owner.goto(server.base+'/owner.html');
+  return owner;
+}
 try{
  for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
   const suffix=String(viewport.width),list=(await post({action:'save',kind:'list',title:'Shared shift '+suffix,request_id:crypto.randomUUID()})).record;
@@ -136,13 +158,15 @@ try{
   await own.getByRole('button',{name:'Ask owner'}).click();
   await own.getByText('Waiting for owner · '+suggested,{exact:true}).waitFor();
   const saved=JSON.parse(execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',
-    '$db=new PDO("sqlite:".$argv[1]); echo json_encode($db->query("SELECT m.id,m.context_json,m.conversation_id FROM chat_messages m JOIN agent_task_replacements_v1 r ON r.message_id=m.id ORDER BY m.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC));',server.tmp+'/state.sqlite'],{encoding:'utf8'}));
-  const ownerChat=await browser.newPage({viewport});await ownerChat.goto(server.base+'/index.html');
-  await ownerChat.addScriptTag({path:'task-chat-actions-v1.js'});
-  await ownerChat.evaluate(saved=>{
-    const post=document.createElement('article');document.body.append(post);
-    window.VP3TaskChatActionsV1.bind(post,JSON.parse(saved.context_json),{scope:{owner:1,agent:7,cid:Number(saved.conversation_id)},messageId:Number(saved.id),current:()=>true});
-  },saved);
+    '$db=new PDO("sqlite:".$argv[1]); $db->exec("INSERT OR IGNORE INTO chat_conversations(id,user_id,user_agent_id) VALUES(91,1,7)"); echo json_encode($db->query("SELECT m.id,m.context_json,m.conversation_id FROM chat_messages m JOIN agent_task_replacements_v1 r ON r.message_id=m.id ORDER BY m.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC));',server.tmp+'/state.sqlite'],{encoding:'utf8'}));
+  const ownerChat=await ownerPage(viewport,saved);
+  const answer=ownerChat.getByRole('button',{name:'Needs my answer (1)',exact:true});
+  await answer.waitFor();
+  await ownerChat.reload();
+  const otherOwner=await ownerPage(viewport,saved);
+  const otherAnswer=otherOwner.getByRole('button',{name:'Needs my answer (1)',exact:true});
+  await otherAnswer.waitFor();
+  await answer.click();
   await ownerChat.getByAltText('Shopper’s replacement photo').waitFor();
   assert.equal(await ownerChat.getByAltText('Shopper’s replacement photo').getAttribute('src'),preview);
   await own.getByRole('button',{name:'View your photo',exact:true}).click();
@@ -151,7 +175,11 @@ try{
   await ownerChat.getByRole('button',{name:'Use '+suggested,exact:true}).click();
   const remember=viewport.width===390;
   await ownerChat.getByRole('button',{name:remember?'Remember for this list':'Use once',exact:true}).click();
-  await ownerChat.getByText(remember?'Replacement approved and remembered for this list.':'Replacement approved.',{exact:true}).waitFor();await ownerChat.close();
+  await ownerChat.getByText(remember?'Replacement approved and remembered for this list.':'Replacement approved.',{exact:true}).waitFor();
+  await answer.waitFor({state:'hidden'});
+  await otherAnswer.waitFor({state:'hidden',timeout:22000});
+  ck(true,'reopening private Chat restores the question and a separate owner session clears after approval '+suffix);
+  await ownerChat.close();await otherOwner.close();
   for(const device of [a,b])await device.getByRole('button',{name:'Refresh shared lists'}).click();
   await own.getByText('Claimed by you',{exact:true}).waitFor();await other.getByText('Claimed by Kitchen',{exact:true}).waitFor();
   ck(await own.getByRole('checkbox',{name:'Complete '+suggested,exact:true}).count()===1&&await other.getByRole('checkbox',{name:'Complete '+suggested,exact:true}).isDisabled(),'Chat approval reaches both phones and preserves the claimant '+suffix);

@@ -25,8 +25,7 @@ function vp3_replacement_chat_v1(PDO $pdo,array $u,int $agent,int $preferred): i
         require_once __DIR__.'/agent-chat-boundary-v380.php';
         $cid=(int)vp3_agent_chat_create_conversation_v380($pdo,$u,vp3_private_owner_agent_v1($pdo,$u,$agent,true),'Shared list requests')['id'];
     }
-    $scope=vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$cid,true);
-    if(!empty($scope['conversation']['artist_workspace_id']))throw new RuntimeException('Open a private Chat.',403);
+    vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$cid,currentRead:true,excludeArtistWorkspace:true);
     return $cid;
 }
 
@@ -147,6 +146,60 @@ function vp3_replacement_photo_v1(PDO $pdo,int $mid): ?string
     return $jpeg===false?null:'data:image/jpeg;base64,'.base64_encode($jpeg);
 }
 
+function vp3_replacement_actionable_v1(PDO $pdo,array $row,array $task,DateTimeImmutable $now): bool
+{
+    $grant=vp3_task_ft_bound_v4($pdo,$row['share_ref'],(int)$row['owner_user_id'],
+        (int)$row['agent_scope_id'],(int)$row['list_id'],$now->getTimestamp());
+    $assignment=vp3_task_ft_assignment_v4($pdo,$row,$task['id']);
+    return vp3_replacement_current_v1($row,$task,$assignment,$grant[0]??null);
+}
+
+/** Only return links to decisions the owner could still make in the original private Chat. */
+function vp3_replacement_pending_v1(PDO $pdo,array $u,array $p,int $cid,DateTimeImmutable $now): array
+{
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    $agent=vp3_task_list_agent_v1($p);
+    $private=[];
+    if($cid){
+        vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$cid,excludeArtistWorkspace:true);
+        $private[$cid]=true;
+    }else{
+        vp3_private_owner_agent_v1($pdo,$u,$agent);
+    }
+    $result=['ok'=>true,'count'=>0,'first'=>null];
+    if(!table_exists('agent_task_replacements_v1'))return $result;
+    $query=$pdo->prepare("SELECT r.* FROM agent_task_replacements_v1 r
+        JOIN chat_messages m ON m.id=r.message_id AND m.conversation_id=r.conversation_id AND m.role='assistant'
+        JOIN agent_task_list_assignments_v4 a ON a.owner_user_id=r.owner_user_id AND a.agent_scope_id=r.agent_scope_id
+            AND a.list_id=r.list_id AND a.task_id=r.task_id AND a.revision=r.assignment_revision
+            AND a.assignee_ref=r.share_ref AND a.response='accepted'
+        WHERE r.owner_user_id=? AND r.agent_scope_id=? AND r.decision='pending' ORDER BY r.message_id");
+    $query->execute([(int)$u['id'],$agent]);
+    $lists=[];
+    foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $source=(int)$row['conversation_id'];
+        $listId=(int)$row['list_id'];
+        try{
+            if(!isset($private[$source])){
+                $private[$source]=false;
+                vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$source,excludeArtistWorkspace:true);
+                $private[$source]=true;
+            }
+            if(!$private[$source])continue;
+            $list=$lists[$listId]??=vp3_task_controls_record_v1($pdo,$u,$p,'list',$listId);
+            if($list['archived_at']!==null)continue;
+            $task=vp3_task_ft_member_v4($pdo,$u,$p,$list,(int)$row['task_id']);
+            if(!vp3_replacement_actionable_v1($pdo,$row,$task,$now))continue;
+        }catch(RuntimeException $e){
+            if(!in_array($e->getCode(),[403,404],true))throw $e;
+            continue;
+        }
+        $result['count']++;
+        $result['first']??=['conversation_id'=>$source,'message_id'=>(int)$row['message_id']];
+    }
+    return $result;
+}
+
 function vp3_replacement_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $input,DateTimeImmutable $now): array
 {
     require_once __DIR__.'/private-owner-chat-v1.php';
@@ -155,19 +208,14 @@ function vp3_replacement_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $inp
     return vp3_phone_transaction_v1($pdo,function()use($pdo,$u,$p,$cid,$input,$mid,$now):array{
         $owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);
         vp3_phone_account_v1($pdo,$owner,true);
-        $scope=vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$cid,true);
-        if(!empty($scope['conversation']['artist_workspace_id']))throw new RuntimeException('Open the original private Chat.',403);
+        vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$cid,currentRead:true,excludeArtistWorkspace:true);
         $r=vp3_task_row_v3($pdo,"SELECT r.* FROM agent_task_replacements_v1 r JOIN chat_messages m ON m.id=r.message_id AND m.conversation_id=r.conversation_id AND m.role='assistant' WHERE r.message_id=? AND r.conversation_id=? AND r.owner_user_id=? AND r.agent_scope_id=?",[$mid,$cid,$owner,$agent]);
         if(!$r)throw new RuntimeException('Replacement request unavailable.',404);
         $list=vp3_task_controls_record_v1($pdo,$u,$p,'list',(int)$r['list_id']);
         if($list['archived_at']!==null)throw new RuntimeException('The list is archived.',409);
         $task=vp3_task_ft_member_v4($pdo,$u,$p,$list,(int)$r['task_id']);
         $state=$r['decision'];
-        if($state==='pending'){
-            $bound=vp3_task_ft_bound_v4($pdo,$r['share_ref'],$owner,$agent,$list['id'],$now->getTimestamp());
-            $a=vp3_task_ft_assignment_v4($pdo,$r,$task['id']);
-            if(!vp3_replacement_current_v1($r,$task,$a,$bound[0]??null))$state='expired';
-        }
+        if($state==='pending'&&!vp3_replacement_actionable_v1($pdo,$r,$task,$now))$state='expired';
         if($input['action']==='replacement_decide'){
             $choice=$input['choice']??null;
             if(!in_array($choice,['use','remember','look','skip'],true))throw new InvalidArgumentException('Choose a replacement decision.');
