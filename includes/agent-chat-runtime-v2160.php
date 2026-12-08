@@ -655,7 +655,7 @@ function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,
     $rows=vp3_music_performance_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=agent_connection_gmail_inbox_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=agent_connection_email_followup_history_v1($pdo,$user,$agentId,$conversationId,$rows);
-    $rows=vp3_coordination_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
+    $rows=vp3_coordination_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows,true);
     $rows=vp3_agent_gmail_capture_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_chat_sources_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_chat_github_watches_history_v1($pdo,$user,$agentId,$conversationId,$rows);

@@ -138,6 +138,22 @@ function vp3_phone_return_links_ready_v1(PDO $pdo): bool
     catch(PDOException){return false;}
 }
 
+/** Use a complete sentence from one saved segment so conditions and negation stay with the request. */
+function vp3_phone_callback_quote_v1(PDO $pdo,int $session,bool $requestOnly): string
+{
+    $q=$pdo->prepare("SELECT transcript_text FROM artist_transcript_segments_v172 WHERE session_id=? AND segment_type='transcript' ORDER BY segment_index,id LIMIT 12");
+    $q->execute([$session]);
+    $segments=$q->fetchAll(PDO::FETCH_COLUMN);
+    foreach($segments as $segment){
+        $sentences=preg_split('/(?<=[.!?])\s+|\R+/u',trim((string)$segment),-1,PREG_SPLIT_NO_EMPTY);
+        foreach($sentences?:[] as $sentence){
+            if(mb_strlen($sentence)<=260 && preg_match('/\b(?:call me|call us|call back|return my call|give me a call|(?:can|could|would) you|please (?:call|send|confirm|bring|check|let|email|text|return))\b/iu',$sentence))
+                return $sentence;
+        }
+    }
+    return $requestOnly?'':mb_substr(trim(implode(' ',$segments)),0,260);
+}
+
 function vp3_phone_callback_preparation_v1(PDO $pdo,array $scope,array $input): array
 {
     vp3_phone_voicemail_require_private_v1();
@@ -149,15 +165,20 @@ function vp3_phone_callback_preparation_v1(PDO $pdo,array $scope,array $input): 
     if(!has_permission('artist_listening.access',$scope['user'])||!vp3_phone_recording_schema_ready_v1($pdo))return $out;
     require_once __DIR__.'/agent-operator-followups-v1.php';
     require_once __DIR__.'/agent-chat-boundary-v380.php';
-    $q=$pdo->prepare("SELECT * FROM phone_recording_jobs_v1 WHERE owner_user_id=? AND conversation_id=? AND agent_id=? AND phone_number_id=? AND peer_e164=? AND state='ready' AND error_code<>'recording_unavailable' ORDER BY created_epoch DESC,id DESC LIMIT 8");
-    $q->execute([$scope['owner_user_id'],$scope['conversation_id'],$line['agent_id'],$line['id'],$group['peer_e164']]);
+    $callKey=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?"'call:' || j.call_public_id":"CONCAT('call:',j.call_public_id)";
+    $q=$pdo->prepare("SELECT j.*,d.chat_message_id AS original_message_id FROM phone_recording_jobs_v1 j
+        LEFT JOIN phone_browser_deliveries_v1 d ON d.owner_user_id=j.owner_user_id AND d.conversation_id=j.conversation_id
+        AND d.chat_agent_id=? AND d.event_key=$callKey
+        WHERE j.owner_user_id=? AND j.conversation_id=? AND j.agent_id=? AND j.phone_number_id=? AND j.peer_e164=?
+        AND j.state='ready' AND j.error_code<>'recording_unavailable' ORDER BY j.created_epoch DESC,j.id DESC LIMIT 8");
+    $q->execute([$scope['agent_id'],$scope['owner_user_id'],$scope['conversation_id'],$line['agent_id'],$line['id'],$group['peer_e164']]);
     $refs=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
         if(vp3_phone_voicemail_deleted_v1($pdo,(string)$job['provider_recording_sid']))continue;
         try{$call=vp3_phone_recording_call_v1($pdo,$job);}catch(RuntimeException){continue;}
         if(($call['transport_kind']??'browser')!=='browser'||!empty($call['paired_profile_id'])||(int)($call['conversation_id']??0)!==$scope['conversation_id']
             ||($call['peer_e164']??$call['caller_e164']??'')!==$group['peer_e164'])continue;
-        $latestVoicemail=!$out['recorded_at']&&vp3_phone_voicemail_job_v1($job);
+        $latestVoicemail=!$out['recorded_at']&&(int)$job['original_message_id']>=$anchor&&vp3_phone_voicemail_job_v1($job);
         if($latestVoicemail){
             $out['voicemail_id']='job-'.(int)$job['id'];$out['recorded_at']=gmdate(DATE_ATOM,(int)$job['created_epoch']);
         }
@@ -168,11 +189,7 @@ function vp3_phone_callback_preparation_v1(PDO $pdo,array $scope,array $input): 
             if(!$out['report_url'])$out['report_url']=url('/artist-listening.php?session='.(int)$job['session_id']);
         }
         if($latestVoicemail){
-            $s=$pdo->prepare("SELECT transcript_text FROM artist_transcript_segments_v172 WHERE session_id=? AND segment_type='transcript' ORDER BY segment_index,id LIMIT 12");
-            $s->execute([(int)$job['session_id']]);$transcript=trim(implode(' ',$s->fetchAll(PDO::FETCH_COLUMN)));
-            // Preserve the actual request, including any qualifier such as “after two”.
-            preg_match('/[^.!?\n]{0,90}\b(?:call me|call us|call back|return my call|give me a call)\b[^.!?\n]{0,170}/iu',$transcript,$match);
-            $out['quote']=trim($match[0]??mb_substr($transcript,0,260));
+            $out['quote']=vp3_phone_callback_quote_v1($pdo,(int)$job['session_id'],false);
         }
     }
     if($refs){

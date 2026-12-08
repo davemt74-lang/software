@@ -345,6 +345,8 @@ try{
   try{
     const group={caller:'Maria',line:'+16025550101',attempts:2,message_id:2,through:5,number_id:1,
       voicemail_message_id:3,scheduled_event_id:71,scheduled_at:'2027-01-12T22:30:00Z'};
+    const request='Can you call me back about Friday’s <delivery> after two?';
+    group.voicemail_quote=request;
     const card={count:1,items:[group],reminder:'due'};
     const row={id:24,role:'assistant',message:'Operator callback reminder.',created_at:'2027-01-12 22:30:00'};
     const update=projection=>{row.context_json=JSON.stringify({source:'operator_callback_reminder',operator_brief:projection});};
@@ -353,8 +355,14 @@ try{
     const panel=page=>page.locator('[data-chat-message-id="24"] [data-operator-brief]');
     for(const page of [desktop,phone]){
       await panel(page).getByText('Callback due',{exact:true}).waitFor();
+      await panel(page).getByText('Maria said, “'+request+'”',{exact:true}).waitFor();
       for(const label of ['Call back','Reschedule','No callback needed'])assert.equal(await panel(page).getByRole('button',{name:label,exact:true}).count(),1);
       assert.match(await panel(page).getByRole('link',{name:'Open voicemail'}).getAttribute('href'),/message_id=3/);
+    }
+    delete group.voicemail_quote;update(card);
+    for(const page of [desktop,phone]){
+      await page.clock.runFor(18000);await panel(page).getByText(request,{exact:false}).waitFor({state:'detached'});
+      await panel(page).getByRole('link',{name:'Open voicemail'}).waitFor();
     }
     await reminders.context.route(origin+'/api/phone-workspace-v1.php',route=>{
       const input=route.request().postDataJSON();

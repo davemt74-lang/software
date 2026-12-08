@@ -56,7 +56,7 @@ function vp3_callback_reminder_tick_v1(PDO $pdo,?array $chat=null,?int $now=null
 }
 
 /** Only a delivered receipt can project a card. The saved message contains no caller details. */
-function vp3_callback_reminder_history_v1(PDO $pdo,array $user,int $agent,int $cid,array $row,array $context,?int $now=null): array
+function vp3_callback_reminder_history_v1(PDO $pdo,array $user,int $agent,int $cid,array $row,array $context,?int $now=null,bool $withRequest=true): array
 {
     $view=['source'=>'operator_callback_reminder','skip_brain_archive'=>true];
     $row['message']='Operator callback reminder.';
@@ -69,7 +69,7 @@ function vp3_callback_reminder_history_v1(PDO $pdo,array $user,int $agent,int $c
             WHERE r.owner_user_id=? AND r.event_id=? AND r.chat_message_id=? AND d.conversation_id=? AND d.chat_agent_id=?
             AND e.status='active' AND e.agent_notifications=1 AND e.recurrence='none'");
         $q->execute([$user['id'],$id,$row['id'],$cid,$agent]);$anchor=(int)$q->fetchColumn();$q->closeCursor();
-        $card=$anchor?vp3_operator_daily_brief_v1($pdo,$user,$agent,$cid,0,$anchor):null;
+        $card=$anchor?vp3_operator_daily_brief_v1($pdo,$user,$agent,$cid,0,$anchor,$withRequest):null;
         $group=$card['items'][0]??null;
         if($group&&$group['scheduled_event_id']===$id){
             $due=strtotime($group['scheduled_at'])<=($now??time());

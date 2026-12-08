@@ -158,7 +158,7 @@ try{
  c(api('GET',$returnScope)['state']['delivery_timelines']===[],'participant never receives owner delivery receipts');
  unset($GLOBALS['fixture_participant_scope']);
  $prep=api('GET',$returnScope+['action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']])['preparation'];
- c($prep['quote']==='Please return my call tomorrow'&&$prep['voicemail_id']==='job-'.$id,'callback preparation reads the signed voicemail transcript and original audio');
+ c($prep['quote']==='Please return my call tomorrow.'&&$prep['voicemail_id']==='job-'.$id,'callback preparation reads the signed voicemail transcript and original audio');
  bad(fn()=>api('GET',['conversation_id'=>11,'agent_id'=>0,'action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']]),'another owner Chat cannot open this caller preparation');
  $media=vp3_phone_recording_audio_any_v1($pdo,user(),'job-'.$id);c(is_file($media['path']),'voicemail keeps private canonical playback');
  bad(fn()=>vp3_phone_voicemail_post_v1($pdo,$foreignScope,'job-'.$id),'foreign owner cannot post voicemail');bad(fn()=>vp3_phone_voicemail_delete_v1($pdo,array_replace($scope,['agent_id'=>9]),'job-'.$id),'another scoped Agent cannot delete voicemail');

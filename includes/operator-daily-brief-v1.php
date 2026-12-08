@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /** Keep the daily assessment's original incoming calls; re-read their outstanding state on each presentation. */
-function vp3_operator_daily_brief_v1(PDO $pdo,array $user,int $agent,int $cid,int $through=0,?int $anchor=null): ?array
+function vp3_operator_daily_brief_v1(PDO $pdo,array $user,int $agent,int $cid,int $through=0,?int $anchor=null,bool $withRequest=false): ?array
 {
     if (!table_exists('phone_browser_deliveries_v1')) return null;
     require_once __DIR__.'/phone-workspace-v1.php';
@@ -23,8 +23,8 @@ function vp3_operator_daily_brief_v1(PDO $pdo,array $user,int $agent,int $cid,in
             $line=$lines[$group['number_id']];
             $items[]=['caller'=>$names[$group['peer_e164']]['name']??$group['peer_e164'],
                 'line'=>$line['phone_e164'],'number_id'=>$group['number_id'],'through'=>$group['latest_message_id'],
-                'scheduled_event_id'=>$group['scheduled_event_id']??null,'scheduled_at'=>$group['scheduled_at']??null,'attempts'=>$group['attempts'],'message_id'=>$group['anchor'],
-                'voicemail_message_id'=>vp3_operator_brief_voicemail_v1($pdo,$scope,$line,$group)];
+                'scheduled_event_id'=>$group['scheduled_event_id']??null,'scheduled_at'=>$group['scheduled_at']??null,'attempts'=>$group['attempts'],'message_id'=>$group['anchor']
+            ]+vp3_operator_brief_voicemail_v1($pdo,$scope,$line,$group,$withRequest);
         }
         return ['count'=>$queue['count'],'items'=>$items,'through'=>$through?:($groups[0]['latest_message_id']??0)];
     } catch (Vp3PrivateOwnerChatExceptionV1|VP3PhoneWorkspaceException $e) {
@@ -32,14 +32,16 @@ function vp3_operator_daily_brief_v1(PDO $pdo,array $user,int $agent,int $cid,in
     }
 }
 
-/** Prefer the newest surviving voicemail card for any attempt in this group. Never return a carrier URL. */
-function vp3_operator_brief_voicemail_v1(PDO $pdo,array $scope,array $line,array $group): ?int
+/** Link a displayed request to its own voicemail, falling back to the newest surviving voicemail card. */
+function vp3_operator_brief_voicemail_v1(PDO $pdo,array $scope,array $line,array $group,bool $withRequest=false): array
 {
-    if (!table_exists('phone_recording_jobs_v1')||!table_exists('phone_voicemail_deletions_v1')) return null;
+    $fallback=['voicemail_message_id'=>null];
+    if (!table_exists('phone_recording_jobs_v1')||!table_exists('phone_voicemail_deletions_v1')) return $fallback;
+    $canQuote=$withRequest&&has_permission('artist_listening.access',$scope['user'],true);
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $callKey=$sqlite?"'call:' || j.call_public_id":"CONCAT('call:',j.call_public_id)";
     $vmKey=$sqlite?"'phone-recording:' || j.public_id":"CONCAT('phone-recording:',j.public_id)";
-    $q=$pdo->prepare("SELECT m.id,m.context_json,j.id AS job_id,j.call_public_id
+    $q=$pdo->prepare("SELECT m.id AS message_id,m.context_json,j.*
         FROM phone_recording_jobs_v1 j
         JOIN phone_browser_deliveries_v1 c ON c.owner_user_id=j.owner_user_id AND c.event_key=$callKey
         JOIN phone_browser_deliveries_v1 v ON v.owner_user_id=c.owner_user_id AND v.event_key=$vmKey
@@ -54,10 +56,26 @@ function vp3_operator_brief_voicemail_v1(PDO $pdo,array $scope,array $line,array
         $scope['agent_id'],$group['anchor'],$group['latest_message_id']]);
     while ($row=$q->fetch(PDO::FETCH_ASSOC)) {
         $phone=json_decode((string)$row['context_json'],true)['phone_v1']??[];
-        if (($phone['kind']??null)==='voicemail' && ($phone['voicemail_offer']??false)===true
-            && ($phone['voicemail_id']??null)==='job-'.$row['job_id'] && ($phone['call_id']??null)===$row['call_public_id']) return (int)$row['id'];
+        if (($phone['kind']??null)!=='voicemail'||($phone['voicemail_offer']??false)!==true
+            ||($phone['voicemail_id']??null)!=='job-'.$row['id']||($phone['call_id']??null)!==$row['call_public_id'])continue;
+        $mid=(int)$row['message_id'];
+        $fallback['voicemail_message_id']??=$mid;
+        if(!$canQuote)return $fallback;
+        if($row['state']!=='ready'||(int)$row['session_id']<1||(int)$row['conversation_id']!==$scope['conversation_id']
+            ||!vp3_phone_voicemail_job_v1($row))continue;
+        require_once __DIR__.'/agent-operator-history-v1.php';
+        try{
+            $call=vp3_phone_recording_call_v1($pdo,$row);
+            if((int)($call['conversation_id']??0)!==$scope['conversation_id']||($call['peer_e164']??$call['caller_e164']??'')!==$group['peer_e164']
+                ||($call['transport_kind']??'browser')!=='browser'||!empty($call['paired_profile_id'])
+                ||($call['direction']??'inbound')!=='inbound')continue;
+            $evidence=vp3_operator_recording_evidence_v1($pdo,$scope['user'],$scope['agent_id'],$row,$call);
+            if(empty($evidence['transcript_saved']))continue;
+            $quote=vp3_phone_callback_quote_v1($pdo,(int)$row['session_id'],true);
+            if($quote!=='')return ['voicemail_message_id'=>$mid,'voicemail_quote'=>$quote];
+        }catch(RuntimeException){continue;}
     }
-    return null;
+    return $fallback;
 }
 
 /** Resolve actions against private call receipts again, even when the caller opens an older briefing. */
