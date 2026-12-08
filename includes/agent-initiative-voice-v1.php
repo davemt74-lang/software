@@ -234,7 +234,7 @@ function vp3_initiative_voice_notice_record_v1(PDO $pdo,array $context,int $run,
             throw new Vp3InitiativeVoiceRefusalV1('post_changed','The Chat post is no longer current.');
         if($isBrief){
             require_once __DIR__.'/agent-morning-brief-v1.php';
-            $verified=vp3_morning_brief_history_v1($pdo,$scope['user'],$scope['agent_id'],$cid,$row,$post);
+            $verified=vp3_morning_brief_history_v1($pdo,$scope['user'],$scope['agent_id'],$cid,$row,$post,false);
             if($verified!==$row)throw new Vp3InitiativeVoiceRefusalV1('post_changed','The morning brief is no longer current.');
         }
         if($isReminder){

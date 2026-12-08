@@ -328,6 +328,40 @@ ad_query($pdo,'UPDATE vp3_ad_budgets SET daily_cap=NULL,lifetime_cap=NULL WHERE 
 canvas_pipeline_check(!ad_budget_alerts($pdo,$owner,8,12,$stamp) && !ad_budget_announce($pdo,$owner,8,12,$stamp),
     'healthy or unlimited campaigns supply neither a warning nor a briefing item');
 
+// Run the real daily coordinator, saved proof and history projection together in the isolated SQLite fixture.
+if (!$mysql) {
+    require_once dirname(__DIR__).'/includes/phone-workspace-v1.php';
+    if (!function_exists('subscription_entitlement_limit')) {
+        function subscription_entitlement_limit(...$args): int {return 1;}
+    }
+    $pdo->exec("CREATE TABLE phone_cloud_numbers_v100(id INTEGER PRIMARY KEY,provider TEXT,phone_e164 TEXT,owner_user_id INTEGER,agent_id INTEGER,status TEXT,voice_enabled INTEGER);
+        INSERT INTO phone_cloud_numbers_v100 VALUES(99,'twilio','+16025550101',1,8,'ready',1);
+        CREATE TABLE phone_sms_assignment_migrations_v111(id INTEGER);INSERT INTO phone_sms_assignment_migrations_v111 VALUES(1);
+        CREATE TABLE phone_sms_threads_v110(phone_number_id INTEGER,owner_user_id INTEGER,agent_id INTEGER,contact_e164 TEXT,UNIQUE(phone_number_id,owner_user_id,agent_id,contact_e164))");
+    vp3_phone_workspace_ensure_schema_v1($pdo);
+    $insert=$pdo->prepare("INSERT INTO phone_browser_calls_v1(public_id,owner_user_id,agent_id,phone_number_id,phone_e164,peer_e164,direction,conversation_id,chat_agent_id,state,created_epoch,updated_epoch,provider_child_sid,duration_seconds,ended_epoch)
+        VALUES(?,1,8,99,'+16025550101','+16025550202',?,12,8,?,1,1,?,?,2)");
+    $miss=bin2hex(random_bytes(16));$insert->execute([$miss,'inbound','missed',null,0]);
+    $receipt=function(string $id)use($pdo){
+        $q=$pdo->prepare('SELECT * FROM phone_browser_calls_v1 WHERE public_id=?');$q->execute([$id]);
+        return vp3_phone_workspace_delivery_v1($pdo,$q->fetch(),'call','call:'.$id,'Operator test call');
+    };
+    $incoming=$receipt($miss);
+    canvas_pipeline_check(morning_brief_post($owner,$otherBinding,['coverage'=>[],'items'=>[]],$budgetDay->modify('+2 days +3 hours'),true),
+        'outstanding calls alone can produce the private daily briefing');
+    $rows=morning_brief_rows();$original=end($rows);
+    $read=function()use($pdo,$owner,$original){
+        $view=vp3_coordination_chat_history_v1($pdo,$owner,8,12,[$original])[0];
+        return json_decode($view['context_json'],true)['operator_brief']??null;
+    };
+    canvas_pipeline_check($read()['count']===1 && $read()['items'][0]['message_id']===$incoming['message_id']
+        && !str_contains(json_encode($original),'+16025550202'),'history projects the live call with an exact link without persisting the caller in the brief');
+    $return=bin2hex(random_bytes(16));$insert->execute([$return,'outbound','completed','CA'.bin2hex(random_bytes(16)),15]);$receipt($return);
+    canvas_pipeline_check($read()===['count'=>0,'items'=>[]],'the same saved daily brief clears after a confirmed return');
+    $pdo->exec('UPDATE phone_cloud_numbers_v100 SET owner_user_id=2 WHERE id=99');
+    canvas_pipeline_check($read()===null,'removing the line withdraws its briefing section');
+}
+
 ad_funds_ensure($pdo,(int)$owner['id']);
 ad_query($pdo,'UPDATE vp3_ad_wallets SET balance=5,after_deposit=30 WHERE brand=?',[$owner['id']]);
 $funds=ad_budget_alerts($pdo,$owner,8,12,$stamp);

@@ -10,7 +10,7 @@ function vp3_phone_return_settings_install_v1(PDO $pdo,string $suffix): void
 }
 
 /** Private Chat deliveries establish which calls a callback can settle. */
-function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visible=[],array &$cardStates=[]): array
+function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visible=[],array &$cardStates=[],?int $briefThrough=null): array
 {
     if(!$numbers||!$scope['conversation_id']||!vp3_phone_voicemail_owner_private_v1())return [];
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -41,8 +41,22 @@ function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visibl
     if($visible){
         $slots=implode(',',array_fill(0,count($visible),'?'));
         $cardSql=" UNION ALL SELECT public_id,number_id,agent_id,peer_e164,0,CASE WHEN mid<last_return THEN 0 ELSE mid END,0 FROM history WHERE returned=0 AND public_id IN ($slots)";
-        $args=[...$args,...$visible];
     }
+    // Briefs freeze the incoming receipt boundary, but always include later return receipts.
+    $cutoff='';
+    $proofJoin='';
+    if ($briefThrough!==null) {
+        // A deleted Chat card cannot be the source link. Keep completed returns authoritative
+        // even if their presentation was removed.
+        $proofJoin=" AND EXISTS(SELECT 1 FROM chat_messages m WHERE m.id=history.mid AND m.role='assistant' AND m.conversation_id=?)";
+        $args[]=$scope['conversation_id'];
+    }
+    if ($briefThrough>0) {
+        $cutoff=' AND mid<=?';
+        $args[]=$briefThrough;
+    }
+    if ($visible) $args=[...$args,...$visible];
+    $limit=$briefThrough===null?' LIMIT 50':'';
     $q=$pdo->prepare("WITH deliveries AS (
         SELECT event_key,chat_message_id FROM phone_browser_deliveries_v1 WHERE owner_user_id=? AND conversation_id=? AND chat_agent_id=?
     ), receipts AS ($sources), history AS (
@@ -50,16 +64,21 @@ function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visibl
     ), outstanding AS (
         SELECT history.*,MIN(mid) OVER (PARTITION BY number_id,agent_id,peer_e164) AS anchor,COUNT(*) OVER (PARTITION BY number_id,agent_id,peer_e164) AS attempts,
             ROW_NUMBER() OVER (PARTITION BY number_id,agent_id,peer_e164 ORDER BY mid DESC) AS position_in_group
-        FROM history WHERE returned=0 AND mid>last_return
-    ), queue AS (SELECT public_id,number_id,agent_id,peer_e164,attempts,anchor,mid FROM outstanding WHERE position_in_group=1 ORDER BY mid DESC LIMIT 50)
+        FROM history WHERE returned=0 AND mid>last_return $proofJoin $cutoff
+    ), queue AS (SELECT public_id,number_id,agent_id,peer_e164,attempts,anchor,mid FROM outstanding WHERE position_in_group=1 ORDER BY mid DESC $limit)
     SELECT * FROM queue $cardSql ORDER BY mid DESC");
-    $q->execute($args);$rows=[];
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+    $q->execute($args);$rows=[];$total=0;
+    while($r=$q->fetch(PDO::FETCH_ASSOC)){
         $line=(int)$r['number_id'];$peer=$r['peer_e164'];
         if((int)$allowed[$line] !== (int)$r['agent_id']||!preg_match('/^\+[1-9][0-9]{7,14}$/D',$peer))continue;
         if(!(int)$r['attempts']){$cardStates[$r['public_id']]=(int)$r['anchor']?'outstanding':'returned';continue;}
+        ++$total;
+        if ($briefThrough!==null && $total>3) continue;
         $rows[]=['public_id'=>$r['public_id'],'number_id'=>$line,'peer_e164'=>$peer,'attempts'=>(int)$r['attempts'],'anchor'=>(int)$r['anchor']];
+        if ($briefThrough!==null) $rows[array_key_last($rows)]['latest_message_id']=(int)$r['mid'];
     }
+    $q->closeCursor();
+    if ($briefThrough!==null) return ['count'=>$total,'groups'=>$rows];
     if($rows&&vp3_phone_return_links_ready_v1($pdo)&&table_exists('user_calendar_events')){
         $anchors=array_column($rows,'anchor');$slots=implode(',',array_fill(0,count($anchors),'?'));
         $q=$pdo->prepare("SELECT r.anchor,e.id,e.start_at_utc,e.status FROM phone_return_schedules_v1 r JOIN user_calendar_events e ON e.owner_user_id=r.owner_user_id AND e.id=r.event_id WHERE r.owner_user_id=? AND r.anchor IN ($slots)");

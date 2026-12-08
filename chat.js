@@ -1835,6 +1835,7 @@
       coordination_reply:raw.initiative_coordination_reply_v1===true && raw.initiative_coordination_source_changed_v1!==true,
       research_canvas_v1:raw.source==='agent_initiative' || raw.media_research_v1 ? raw.research_canvas_v1 : null,
       media_research_v1:raw.media_research_v1 && typeof raw.media_research_v1==='object' ? raw.media_research_v1 : null,
+      operator_brief:raw.source==='agent_initiative_morning_brief' ? raw.operator_brief : null,
       ad_budget_card:raw.source==='advertising_budget_notice' ? raw.ad_budget_card : null,
       coding_canvas_card_v1:raw.source==='agent_coding_canvas' ? raw.coding_canvas_card_v1 : null,
       screen_insights_v1:raw.source==='agent_screen_insights' ? raw.screen_insights_v1 : null,
@@ -2098,6 +2099,45 @@
       }
       node.src = image.href;
     }
+  }
+
+  function bindOperatorBrief(element, card) {
+    const body=element?.querySelector('.message-body');
+    if(!body)return;
+    const prior=body.querySelector('[data-operator-brief]');
+    if(!card||!Number.isSafeInteger(card.count)||card.count<0||!Array.isArray(card.items)){
+      prior?.remove();return;
+    }
+    const signature=JSON.stringify(card);
+    if(prior?._operatorState===signature){prior._operatorCheckedAt=Date.now();return;}
+    const panel=document.createElement('section');
+    panel.dataset.operatorBrief=card.count>0?'outstanding':'clear';
+    panel.className='vp3-chat-app-result-card';
+    panel._operatorState=signature;
+    panel._operatorCheckedAt=Date.now();
+    const heading=document.createElement('strong'),summary=document.createElement('p');
+    heading.textContent='Operator · Calls to return';
+    summary.textContent=card.count===0?'All calls in this briefing have cleared.':
+      card.count+(card.count===1?' callback outstanding.':' callbacks outstanding.');
+    panel.append(heading,summary);
+    for(const group of card.items){
+      const item=document.createElement('p');
+      item.append(document.createTextNode(group.caller+' · line '+group.line+' · '+group.attempts+(group.attempts===1?' missed call':' missed calls')));
+      item.append(document.createElement('br'));
+      for(const [id,label] of [[group.message_id,'Open original call'],[group.voicemail_message_id,'Open voicemail']]){
+        if(!Number.isSafeInteger(id)||id<1)continue;
+        const link=document.createElement('a'),href=new URL('chat.php',location.href);
+        href.search=new URLSearchParams({agent:cfg.agentId||'system',conversation_id:conversationId,message_id:id});
+        link.href=href.href;link.textContent=label;
+        if(item.querySelector('a'))item.append(' · ');
+        item.append(link);
+      }
+      panel.append(item);
+    }
+    if(card.count>card.items.length){
+      const more=document.createElement('p');more.textContent='Showing the '+card.items.length+' most recent. Open Phone for the return list.';panel.append(more);
+    }
+    if(prior)prior.replaceWith(panel);else body.append(panel);
   }
 
   function bindAdBudgetCard(element, card) {
@@ -3592,7 +3632,11 @@
     const reviews=Array.from(thread.querySelectorAll('[data-meeting-action-status="approval_pending"][data-meeting-action-plan]'))
       .map(card=>Number(card.closest('[data-chat-message-id]')?.dataset.chatMessageId))
       .filter(id=>Number.isSafeInteger(id)&&id>0);
-    return [...new Set([...reviews,...pendingAssistantMessages.keys()])].slice(0,40);
+    const operatorBriefs=Array.from(thread.querySelectorAll('[data-operator-brief="outstanding"]'))
+      .filter(card=>Date.now()-card._operatorCheckedAt>=15000).slice(-3)
+      .map(card=>Number(card.closest('[data-chat-message-id]')?.dataset.chatMessageId))
+      .filter(id=>Number.isSafeInteger(id)&&id>0);
+    return [...new Set([...reviews,...pendingAssistantMessages.keys(),...operatorBriefs])].slice(0,40);
   }
 
   function unconfirmedAssistantMessage(message,context) {
@@ -4890,6 +4934,7 @@
       );
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
+        bindOperatorBrief(renderedMessage,context.operator_brief);
         bindAdBudgetCard(renderedMessage,context.ad_budget_card);
         bindCodingCanvasCardV1(renderedMessage,context.coding_canvas_card_v1);
         bindGmailReviewProjectionV1(renderedMessage,context);
@@ -5250,6 +5295,7 @@
         }
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
+          bindOperatorBrief(stored,context.operator_brief);
           bindVideoSubmissionV1(stored,context.video_submission_v1);
           window.VP3PhoneMediaReviewOwnerV1?.mount(stored,context.media_review_v1);
           if((context.source==='agent_screen_insights'||stored._vp3ScreenInsightsV1)&&typeof message.message==='string'){
@@ -5282,6 +5328,7 @@
       const renderedMessage=addMessage(message.role==='user'?'user':'assistant',message.message,context.sources,context.media,context.playlist_title,context.stem_media||[],context.actions||[],context.cards||[],context.system_app_action_card||null,context.knowledge_actions_r9||null,context.canvas_media||null,context.youtube_results||null,false);
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
+        bindOperatorBrief(renderedMessage,context.operator_brief);
         bindAdBudgetCard(renderedMessage,context.ad_budget_card);
         bindCodingCanvasCardV1(renderedMessage,context.coding_canvas_card_v1);
         bindGmailReviewProjectionV1(renderedMessage,context);

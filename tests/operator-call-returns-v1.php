@@ -20,6 +20,32 @@ function returns():array{global $pdo,$scope,$lines;return vp3_phone_returns_v1($
 $first=callback_fixture('inbound','no_answer');$second=callback_fixture('inbound','busy');
 callback_fixture('outbound','no_answer');callback_fixture('outbound','completed',12,1,34);callback_fixture('outbound','completed',11,3,12);
 $groups=returns();c(count($groups)===1&&$groups[0]['public_id']===$second&&$groups[0]['attempts']===2,'only a confirmed return on the same line and private Chat resolves the group');
+require_once dirname(__DIR__).'/includes/operator-daily-brief-v1.php';
+$reader=$pdo;
+$secondDevice=new PDO($dsn,$mysql?(getenv('VP3_PHONE_MYSQL_USER')?:'root'):null,$mysql?(getenv('VP3_PHONE_MYSQL_PASSWORD')?:''):null,
+    [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$brief=vp3_operator_daily_brief_v1($reader,user(),0,11);
+c($brief['count']===1 && $brief['items'][0]['attempts']===2 && $brief['items'][0]['message_id']===$groups[0]['anchor'],
+    'brief groups two misses, keeps unanswered callbacks outstanding and links the first original card');
+$cutoff=$brief['through'];
+c(vp3_operator_daily_brief_v1($reader,user(2),0,11)===null,'foreign owner cannot read briefing call details');
+$GLOBALS['participant_scope']=['participant_id'=>99];
+c(vp3_operator_daily_brief_v1($reader,user(),0,11)===null,'participant cannot project an owner briefing');
+unset($GLOBALS['participant_scope']);
+vp3_phone_recording_ensure_schema_v1($pdo);
+$q=$pdo->prepare('SELECT * FROM phone_browser_calls_v1 WHERE public_id=?');$q->execute([$first]);$missed=$q->fetch();$q->closeCursor();
+$vmRef=bin2hex(random_bytes(16));$sid='RE'.bin2hex(random_bytes(16));
+$pdo->prepare("INSERT INTO phone_recording_jobs_v1(public_id,owner_user_id,agent_id,phone_number_id,origin_kind,call_id,call_public_id,provider_call_sid,
+    provider_account_sid,provider_recording_sid,phone_e164,peer_e164,duration_seconds,policy_json,state,conversation_id,created_epoch,updated_epoch)
+    VALUES(?,1,7,1,'browser',?,?,?,?,?,'+16025550101',?,15,?,'ready',11,?,?)")->execute([$vmRef,$missed['id'],$first,'CA'.bin2hex(random_bytes(16)),
+    'AC'.str_repeat('a',32),$sid,$peer,'{"purpose":"voicemail"}',time(),time()]);
+$jobId=$pdo->lastInsertId();
+$vm=vp3_phone_workspace_delivery_v1($pdo,$missed,'voicemail','phone-recording:'.$vmRef,'Fixture voicemail.',
+    ['voicemail_offer'=>true,'voicemail_id'=>'job-'.$jobId,'status'=>'ready']);
+c(vp3_operator_daily_brief_v1($reader,user(),0,11,$cutoff)['items'][0]['voicemail_message_id']===$vm['message_id'],
+    'repeat group retains a voicemail left on its earlier call');
+$pdo->prepare('INSERT INTO phone_voicemail_deletions_v1(provider_recording_sid,owner_user_id,provider_account_sid,deleted_epoch,updated_epoch) VALUES(?,1,?,?,?)')->execute([$sid,'AC'.str_repeat('a',32),time(),time()]);
+c(vp3_operator_daily_brief_v1($reader,user(),0,11,$cutoff)['items'][0]['voicemail_message_id']===null,'deleted voicemail drops its link while the original call stays outstanding');
 $input=schedule_input(1,['return_anchor'=>$groups[0]['anchor'],'date'=>gmdate('Y-m-d',time()+13*86400),'time'=>'03:05','recurrence'=>'none','mutation_id'=>'reviewed-return-schedule-fixture']);
 $saved=schedule_save($input)['schedule'];$replay=schedule_save($input);
 c(!$replay['created']&&returns()[0]['scheduled_event_id']===$saved['event_id'],'Calendar replay and return list share one saved event');
@@ -28,8 +54,22 @@ action('cancel_phone_contact_schedule',['contact_id'=>1,'event_id'=>$saved['even
 c(!isset(returns()[0]['scheduled_event_id']),'cancellation restores the outstanding callback');
 $GLOBALS['participant_scope']=['participant_id'=>99];c(returns()===[],'participant cannot read the owner return list');unset($GLOBALS['participant_scope']);
 callback_fixture('outbound','completed',11,1,0);c(count(returns())===1,'zero-duration completion has no answer evidence');
-callback_fixture('outbound','completed',11,1,27);$cards=[];
+$pdo=$secondDevice;
+callback_fixture('outbound','completed',11,1,27);
+$pdo=$reader;
+$cleared=vp3_operator_daily_brief_v1($reader,user(),0,11,$cutoff);
+c($cleared['count']===0 && $cleared['items']===[],'device A rereads zero outstanding after device B commits an answered return');
+$cards=[];
 c(vp3_phone_returns_v1($pdo,$scope,$lines,[$first,$second],$cards)===[]&&count($cards)===2&&$cards[$first]==='returned'&&$cards[$second]==='returned','completed outbound connection closes the matching cards');
 $next=callback_fixture('inbound','no_answer');$new=returns()[0];
 c($new['public_id']===$next&&$new['attempts']===1&&$new['anchor']!==$input['return_anchor'],'later missed call reopens with a fresh schedule anchor');
+c(vp3_operator_daily_brief_v1($reader,user(),0,11,$cutoff)['count']===0,'a new missed call cannot reopen yesterday’s cleared briefing');
+callback_fixture('inbound','missed',11,3);
+c(vp3_operator_daily_brief_v1($reader,user(),0,11)['count']===2,'the same caller on two assigned lines has two separate callbacks');
+for($i=0;$i<51;$i++){
+    $peer='+1602555'.str_pad((string)$i,4,'0',STR_PAD_LEFT);
+    callback_fixture('inbound','missed');
+}
+$many=vp3_operator_daily_brief_v1($reader,user(),0,11);
+c($many['count']===53 && count($many['items'])===3,'brief reports the full count beyond the Phone list preview limit');
 echo "PASS Operator return list and callback scheduling\n";

@@ -211,7 +211,7 @@ async function fixture(agentId,{enabled=false,paused=false,twoTabs=false,initial
     }
     if(url.pathname==='/api/chat-v236.php'){
       const id=Number(body.conversation_id||42),messages=histories.get(id);
-      if(body.action==='messages_after')return route.fulfill({json:{ok:true,messages:messages.filter(m=>m.id>body.after_id)}});
+      if(body.action==='messages_after')return route.fulfill({json:{ok:true,conversation_id:body.conversation_id,messages:messages.filter(m=>m.id>body.after_id||body.pending_message_ids?.includes(m.id))}});
       if(body.action==='activity')return route.fulfill({json:{ok:true,conversation_id:id,latest_message_id:messages.at(-1).id,updates:[],latest_id:0,unread_count:0}});
       return route.fulfill({json:{ok:true,messages:body.action==='load'?messages:[],
         conversations:[{id:42,title:'Current Chat'},{id:43,title:'Other Chat'}]}});
@@ -256,6 +256,25 @@ try{
     assert.equal(new URL(await card.getByRole('link',{name:'Review campaign budget'}).getAttribute('href')).searchParams.get('id'),id);
     console.log('PASS saved budget notice renders a balance card in Agent Chat with its own campaign link');
   }finally{await budgets.context.close();}
+  const calls=await fixture(17,{paused:true});
+  try{
+    const card={count:1,items:[{caller:'Maria',line:'+16025550101',attempts:3,message_id:2,voicemail_message_id:3}]};
+    const row={id:22,role:'assistant',message:'Morning brief',created_at:'2026-10-30 14:00:00',
+      context_json:JSON.stringify({source:'agent_initiative_morning_brief',operator_brief:card})};
+    calls.addMessage(42,row);
+    const page=await calls.open();await page.setViewportSize({width:390,height:800});
+    const panel=page.locator('[data-operator-brief]');
+    await panel.getByText('1 callback outstanding.').waitFor();
+    assert.match(await panel.textContent(),/Maria.*3 missed calls/);
+    const link=new URL(await panel.getByRole('link',{name:'Open original call'}).getAttribute('href'));
+    assert.deepEqual(Object.fromEntries(link.searchParams),{agent:'17',conversation_id:'42',message_id:'2'});
+    assert.equal(new URL(await panel.getByRole('link',{name:'Open voicemail'}).getAttribute('href')).searchParams.get('message_id'),'3');
+    row.context_json=JSON.stringify({source:'agent_initiative_morning_brief',operator_brief:{count:0,items:[]}});
+    await page.clock.runFor(18000);
+    await panel.getByText('All calls in this briefing have cleared.').waitFor();
+    assert.equal(await panel.getByRole('link').count(),0);
+    console.log('PASS mobile Operator briefing groups repeat calls, links both source cards and clears its count in place');
+  }finally{await calls.context.close();}
   const github=await fixture(17,{paused:true});
   try{
     const page=await github.open();
