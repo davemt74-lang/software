@@ -196,7 +196,7 @@ foreach($agentContacts as $agentContact){
       $memberHeaderUser = $user;
       $memberHeaderTitle = 'My Contacts';
       $memberHeaderSubtitle = 'People + AI agents + relationship history · CRM + HomeServer';
-      $memberHeaderActions = '<button class="contacts-button primary" id="contactsNewContact" type="button">New contact</button><a class="contacts-button" href="' . e(url('/chat.php')) . '">Ask Agent</a><a class="contacts-button" href="' . e(url('/profile-agent.php?tab=radar')) . '">Agent Radar</a>';
+      $memberHeaderActions = '<button class="contacts-button primary" id="contactsNewContact" type="button">New contact</button><a class="contacts-button" href="' . e(url('/companion-tools.php?mode=scan')) . '">Scan a business card</a><a class="contacts-button" href="' . e(url('/chat.php')) . '">Ask Agent</a><a class="contacts-button" href="' . e(url('/profile-agent.php?tab=radar')) . '">Agent Radar</a>';
       require __DIR__ . '/includes/member-header.php';
     ?>
 
@@ -374,6 +374,8 @@ foreach($agentContacts as $agentContact){
       <label><span>Relationship</span><input id="federatedContactRelationship" maxlength="160"></label>
       <label class="contacts-contact-form-wide"><span>Notes</span><textarea id="federatedContactNotes" maxlength="50000" rows="5"></textarea><small>Notes are supported for HomeServer address-book contacts. Core CRM keeps its existing native CRM fields.</small></label>
       <div class="contacts-contact-form-actions">
+        <button type="button" id="olderContactCard" class="contacts-button" hidden>Previous card</button>
+        <img id="savedContactCard" hidden alt="Saved business card" style="max-width:100%;max-height:18rem;object-fit:contain">
         <button class="contacts-button danger" id="federatedContactDelete" type="button" hidden>Delete</button>
         <span></span>
         <button class="contacts-button" type="button" data-federated-contact-close>Cancel</button>
@@ -384,6 +386,7 @@ foreach($agentContacts as $agentContact){
 </div>
 
 <script>window.VP3_CONTACTS=<?= json_encode([
+    'owner'=>(int)$user['id'],'cardEndpoint'=>url('/api/companion-tools-v1.php'),
     'policyEndpoint'=>url('/api/agent-radar-policy.php'),
     'continuityEndpoint'=>url('/api/homeserver-contacts-v241.php'),
     'csrf'=>csrf_token(),
@@ -469,6 +472,17 @@ foreach($agentContacts as $agentContact){
     if(!contactModal||!contactForm)return;
     const item=canonical?federated[canonical]:null;
     editingContact=item||null;
+    const card=document.getElementById('savedContactCard');
+    const older=document.getElementById('olderContactCard');
+    card.hidden=older.hidden=true;card.removeAttribute('src');
+    if(item?.authority_source==='vp3_cloud'&&/^core_crm:[1-9][0-9]*$/.test(item.authority_key)){
+      const loadCard=(before=0)=>fetch(cfg.cardEndpoint,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        action:'card_read',owner:cfg.owner,csrf:cfg.csrf,before,contact_id:Number(item.authority_key.slice(9))
+      })}).then(r=>r.ok?r.json():null).then(data=>{
+        if(editingContact===item&&data?.image){card.src=data.image;card.hidden=false;older.hidden=!data.older;older.onclick=()=>loadCard(data.older);}
+      }).catch(()=>{});
+      void loadCard();
+    }
     contactForm.reset();
     const authority=String(item?.authority_source||'vp3_cloud');
     if(contactAuthority){contactAuthority.value=authority;contactAuthority.disabled=Boolean(item);}

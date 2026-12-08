@@ -335,6 +335,7 @@
     const dockHandle=window.VP3FooterMediaV1?.mount('youtube',panel,{title:'YouTube · '+title,compactControl:compactPlayback});
     if(!dockHandle)row.append(panel);
     button.setAttribute('aria-expanded', 'true');
+    window.VP3CompanionRemoteHost?.mount(panel);
     const active = {panel, button, video, messageId, suggestion, playlistId, queue, index, musicToken, onMusicState,dockHandle,compactPlayback,navigationPosition:navigation?.position_ms||0,navigationPaused:navigation?.paused===true,
       interruptionControls:{status,resume:resumePlayback,watch}};
     active.play = newPlay(active);
@@ -958,5 +959,19 @@
     if(!active)return null;return {receipt:()=>activePlayer===active&&active.play.recorded&&canCapture(active,active.play)?{kind:active.playlistId?'p':'y',id:active.play.fields.play_id}:null,pause:()=>{if(activePlayer===active)pauseForMusic();},resume:()=>{if(activePlayer===active)active.player?.playVideo();},stop:()=>{if(activePlayer===active)stopPlayer();}};
   }
 
-  window.VP3_CHAT_YOUTUBE_V1 = Object.freeze({playDockSource,stopDock:()=>stopPlayer(),isOpen:()=>!!activePlayer,attach, command, runCommand, isPlaying, playMusic, pauseForMusic, settingsUrl:config.connections});
+  function remotePlayer() {
+    const a = activePlayer;
+    if (!a?.ready || !a.panel.isConnected || !expectedVideo(a)) return null;
+    const player = a.player, next = a.queue[a.index+1];
+    return {key:a,title:a.video.title || 'YouTube video',cover:'https://i.ytimg.com/vi/'+a.video.video_id+'/hqdefault.jpg',
+      position:player.getCurrentTime(),duration:player.getDuration(),paused:player.getPlayerState()!==1,next:Boolean(next),
+      apply({command,position}) {
+        if (command==='play') player.playVideo();
+        if (command==='pause') pauseForMusic();
+        if (command==='seek') player.seekTo(position,true);
+        if (command==='next') next?.();
+      }
+    };
+  }
+  window.VP3_CHAT_YOUTUBE_V1 = Object.freeze({remotePlayer,playDockSource,stopDock:()=>stopPlayer(),isOpen:()=>!!activePlayer,attach, command, runCommand, isPlaying, playMusic, pauseForMusic, settingsUrl:config.connections});
 })();

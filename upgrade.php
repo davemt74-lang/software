@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__.'/includes/companion-tools-schema.php';
 require_once __DIR__.'/includes/agent-specialist-installer-v1.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
 require_once __DIR__.'/includes/music-preferences-v1.php';
@@ -431,6 +432,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_operator_live_schema_ready_v1($schemaConnection)
         && vp3_operator_live_controls_ready_v1($schemaConnection)
         && VP3OperatorOwnerPhoneV1::ready($schemaConnection)
+        && schema_metadata_table_exists($schemaConnection,'vp3_contact_cards') && schema_metadata_table_exists($schemaConnection,'vp3_companion_players')
         && vp3_phone_contact_details_schema_ready_v1($schemaConnection)
         && vp3_ai_service_usage_ready_v1($schemaConnection)
         && vp3_ai_service_usage_specialist_ready_v1($schemaConnection)
@@ -795,6 +797,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             campaigns_rewards_platform_ensure_schema_v100($pdo);
             vp3_profile_visitor_replies_crm_install_v1($pdo);
             vp3_phone_caller_contacts_ensure_schema_v1($pdo);
+            vp3_companion_tools_schema($pdo);
             campaigns_rewards_ensure_schema_v100($pdo);
             campaigns_rewards_journey_release_ensure_schema_v123($pdo);
             campaigns_rewards_journey_operations_ensure_schema_v124($pdo);

@@ -4026,6 +4026,22 @@
         : playerTitle(audio);
   }
 
+  window.VP3RemoteAudio = () => {
+    const a = activeAudio;
+    if (historyParticipant || !a?.isConnected || !a.dataset.trackId && !a.dataset.playerTitle || a.error) return null;
+    const pos = playerQueuePosition(a);
+    const music = a.dataset.musicChatToken && window.VP3_MUSIC_CHAT_V1;
+    const queue = music?.queueSnapshot?.();
+    return {key:a,track:a.dataset.trackId||a.currentSrc,title:playerTitle(a),cover:a.dataset.playerCover,paused:a.paused,
+      position:a.currentTime,duration:a.duration,next:queue ? queue.current_index + 1 < queue.entries.length : pos.index + 1 < pos.total,
+      apply({command,position}) {
+        if (command === 'play') requestAudioPlay(a);
+        if (command === 'pause') a.pause();
+        if (command === 'seek' && Number.isFinite(a.duration)) a.currentTime = Math.min(a.duration, position);
+        if (command === 'next') return queue ? music.runCommand('next') : playQueueOffset(a,1);
+      }
+    };
+  };
   function updateNowPlaying(audio) {
     if (
       !audio ||

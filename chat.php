@@ -111,6 +111,7 @@ $html = str_replace($chatScript,
     . '<script data-review-endpoint="'.e(url('/api/phone-tracking-v1.php')).'" src="'.e(url('/phone-media-review-owner-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-media-review-owner-v1.js'),0,12))).'"></script>'
     . '<script src="'.e(url('/ad-offer-chat.js?v='.substr(hash_file('sha256',__DIR__.'/ad-offer-chat.js'),0,12))).'"></script>'
     . '<script defer src="'.e(url('/chat-needs-answer-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-needs-answer-v1.js'),0,12))).'"></script>'
+    . '<script defer src="'.e(url('/companion-remote-host.js?v='.substr(hash_file('sha256',__DIR__.'/companion-remote-host.js'),0,12))).'"></script>'
     . $chatScript, $html);
 $html = str_replace('chat.js?v=101', 'chat.js?v=' . $controlBuild, $html);
 $html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $controlBuild, $html);

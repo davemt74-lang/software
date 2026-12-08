@@ -20,5 +20,6 @@ function vp3_footer_media_assets_v1(array $user): string
         .'<script>window.VP3_FOOTER_MEDIA_V1='.json_encode($config,JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';'
         .'window.VP3_YOUTUBE_PLAYBACK_V1??='.json_encode(['ownerId'=>(int)$user['id'],'endpoint'=>$config['youtube_endpoint'],'csrf'=>$config['csrf'],
             'connections'=>url('/connections.php?app=youtube#connections-app-youtube')],JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
+        .'<script src="'.e($asset('companion-remote-host.js')).'" defer></script>'
         .'<script src="'.e($asset('footer-media-v1.js')).'" defer></script><script src="'.e($asset('chat-youtube-v1.js')).'" defer></script>';
 }

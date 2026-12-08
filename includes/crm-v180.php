@@ -236,7 +236,7 @@ function crm_v180_sync_primary_channels(PDO $pdo,int $id,string $email,string $p
         $pdo->prepare("UPDATE $table SET is_primary=0 WHERE contact_id=?")->execute([$id]);
         if($key==='')continue;
         $find=$pdo->prepare("SELECT id FROM $table WHERE contact_id=? AND $keyColumn=? LIMIT 1");$find->execute([$id,$key]);$channelId=(int)$find->fetchColumn();
-        if($channelId>0)$pdo->prepare("UPDATE $table SET $valueColumn=?,is_primary=1,updated_at=UTC_TIMESTAMP() WHERE id=?")->execute([$value,$channelId]);
+        if($channelId>0)$pdo->prepare("UPDATE $table SET $valueColumn=?,is_primary=1,updated_at=? WHERE id=?")->execute([$value,gmdate('Y-m-d H:i:s'),$channelId]);
         else $pdo->prepare("INSERT INTO $table (contact_id,$valueColumn,$keyColumn,label,is_primary) VALUES (?,?,?,'primary',1)")->execute([$id,$value,$key]);
     }
 }

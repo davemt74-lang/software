@@ -96,6 +96,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
             <a href="account.php">Your account</a><a href="chat.php">Open VP3</a>
             <button type="button" data-phone-open="connection">Phone settings</button>
             <button type="button" data-phone-open="notifications">Notifications</button>
+            <a id="phone-open-remote" hidden>Now playing</a>
+            <a id="phone-open-card-scan" href="companion-tools.php?mode=scan" hidden>Scan a business card</a>
             <button type="button" id="phone-tab-info">Help &amp; setup</button>
           </div>
         </details>

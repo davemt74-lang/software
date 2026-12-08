@@ -80,6 +80,8 @@ jobs:
           bash tools/install-ci-chromium.sh
       - name: Offline shopping and reviewed companion shares
         run: node tests/companion-shopping-share-browser.mjs
+      - name: Companion media remote and business card scanner
+        run: node tests/companion-tools-browser.mjs
       - name: Exact named Media offer acceptance
         run: php tests/agent-media-offer-named-reply-v1.php
       - name: Initiative media invitations and verified automatic preparation
