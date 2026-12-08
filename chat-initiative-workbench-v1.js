@@ -122,7 +122,9 @@
   const result = make('div');
   result.dataset.workbenchResult = '';
   result.setAttribute('aria-live', 'polite');
-  dialog.append(header, intro, label('Work to create', lane), sourceLabel, productLabel, productStart, imageActions,
+  const performanceReview = make('section');
+  performanceReview.hidden = true;
+  dialog.append(header, intro, performanceReview, label('Work to create', lane), sourceLabel, productLabel, productStart, imageActions,
     selectedImagePanel, pickerHost, productDescriptionLabel, screenOptions, status, reviewPanel, actions, result);
   document.body.append(dialog);
 
@@ -202,6 +204,7 @@
     productDescription.disabled = !active || !!pending;
     productLabel.hidden = lane.value !== 'marketing';
     product.disabled = !active || !!pending;
+    performanceReview.hidden = !active || lane.value !== 'marketing' || !performanceReview.dataset.source || source.value !== performanceReview.dataset.source;
     adRevision.hidden=!active||lane.value!=='marketing'||!campaignReturn;
     const needsProduct = lane.value === 'marketing' && product.options.length === 1;
     productStart.hidden = !needsProduct;
@@ -240,6 +243,8 @@
     closeImagePicker('stale');
     marketingHandoff = handoff ? {...handoff, settings:{...handoff.settings}} : null;
     listingHandoff = Boolean(pair && options?.listingHandoff === true);
+    performanceReview.replaceChildren();
+    delete performanceReview.dataset.source;
     requestedSourceRevision = sourceRevision;
     campaignBrief = tool === 'marketing' && validCampaignBrief(options?.campaignBrief) ? {...options.campaignBrief} : null;
     const hints = tool === 'marketing' ? options?.marketingPrefill : null;
@@ -896,6 +901,40 @@
     };
     window.addEventListener('vp3:chat-context-ready', resume);
     resume();
+  }
+  const reviewToken = resumeUrl.searchParams.get('performance_review');
+  const adCampaign = resumeUrl.searchParams.get('ad_campaign');
+  if (/^[a-f0-9]{32}$/.test(reviewToken || '') && /^[a-f0-9]{32}$/.test(adCampaign || '')) {
+    const resumePerformance = async () => {
+      const bound = currentScope();
+      if (!bound) return;
+      window.removeEventListener('vp3:chat-context-ready', resumePerformance);
+      const endpoint = new URL('ad-performance.php', location.href);
+      endpoint.searchParams.set('id', adCampaign);
+      endpoint.searchParams.set('handoff', reviewToken);
+      try {
+        const response = await fetch(endpoint, {credentials:'same-origin', cache:'no-store'});
+        if (!response.ok) throw new Error();
+        const review = await response.json();
+        const now = currentScope();
+        if (!now || now.conversation_id !== bound.conversation_id || now.agent_id !== bound.agent_id
+            || String(review.owner) !== account.owner || review.campaign !== adCampaign || dialog.open) return;
+        const asset = String(review.source);
+        if (!open('marketing',asset,{productId:review.product})) return;
+        performanceReview.dataset.source = asset;
+        performanceReview.append(make('h3',review.title));
+        const list = make('dl');
+        for (const [label,value] of Object.entries(review.metrics)) list.append(make('dt',label),make('dd',String(value)));
+        performanceReview.append(list);
+        controls();
+      } catch {
+        if (configurationMatches() && currentScope()?.conversation_id === bound.conversation_id && !dialog.open) {
+          if (open('marketing')) intro.textContent = 'The performance review could not be opened. Return to campaign performance and select Review with Marketing again.';
+        }
+      }
+    };
+    window.addEventListener('vp3:chat-context-ready',resumePerformance);
+    void resumePerformance();
   }
   function validCampaignBrief(value){
     return value&&Number.isSafeInteger(value.campaign_id)&&value.campaign_id>0

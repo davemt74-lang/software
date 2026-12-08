@@ -102,6 +102,7 @@ function ad_art_update(PDO $db,array $user,string $id,int $version,string $actio
         $changed=ad_query($db,"UPDATE vp3_ad_campaigns_v1 SET artwork=?,mime=?,category=?,brief=?,status='active',revision=revision+1,updated_at=?
             WHERE id=? AND owner_user_id=? AND revision=?",[$draft['artwork'],$draft['mime'],$draft['category'],json_encode($brief,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s'),$test['campaign'],$owner,$test['revision']]);
         if($changed->rowCount()!==1)throw new DomainException('Campaign changed. Start a fresh private test.',409);
+        ad_archive_published($db,$test['campaign']);
         ad_query($db,'UPDATE vp3_ad_art_drafts SET published_revision=? WHERE test_id=?',[(int)$test['revision']+1,$id]);
     });
 }

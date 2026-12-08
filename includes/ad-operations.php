@@ -5,6 +5,7 @@ require_once __DIR__.'/ad-saved-offers.php';
 require_once __DIR__.'/affiliate-network.php';
 require_once __DIR__.'/ad-campaign-test.php';
 require_once __DIR__.'/ad-art-draft.php';
+require_once __DIR__.'/ad-performance.php';
 
 function ad_ops_install(PDO $db): void
 {
@@ -28,6 +29,7 @@ function ad_ops_install(PDO $db): void
         if($name==='events'&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$index.=', INDEX by_placement(placement,kind), INDEX by_campaign(campaign,created_at), INDEX by_reference(campaign,kind,reference)';
         $db->exec("CREATE TABLE IF NOT EXISTS vp3_ad_$name ($columns$index)");
     }
+    ad_performance_install($db);
 }
 function ad_query(PDO $db,string $sql,array $args=[]): PDOStatement
 {
@@ -64,6 +66,7 @@ function ad_moderate(PDO $db,int $actor,string $id,int $version,bool $hold,strin
         if($hold)ad_query($db,'INSERT INTO vp3_ad_holds(campaign,actor,reason) VALUES(?,?,?)',[$id,$actor,$reason]);
         else if(ad_query($db,'DELETE FROM vp3_ad_holds WHERE campaign=?',[$id])->rowCount()!==1)throw new DomainException('No active hold.');
         ad_query($db,'UPDATE vp3_ad_campaigns_v1 SET revision=revision+1 WHERE id=?',[$id]);
+        ad_archive_published($db,$id);
         ad_query($db,'INSERT INTO vp3_ad_audit VALUES(?,?,?,?,?,?)',[ad_id(),$id,$actor,$hold?'suspend':'reinstate',$reason,time()]);
     });
 }

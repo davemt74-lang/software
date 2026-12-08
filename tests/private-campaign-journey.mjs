@@ -122,7 +122,7 @@ export async function privateCampaignJourney({page,band,origin,root,store,secret
     assert.deepEqual({...now,keywords:prior.keywords},prior);assert.deepEqual(now.keywords,['shirt','gray']);
     assert.equal((await post('publish',3,{confirm:'publish'})).status(),303);
     assert.deepEqual(campaign(),published);assert.equal(ledger(),before);
-    await p.close();
+
     console.log('PASS same-photo Marketing design, durable private draft, two ranked one-image ads, stale draft and CSRF denial, explicit idempotent publication and zero ledger events');
   };
 }

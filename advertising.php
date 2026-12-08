@@ -7,7 +7,7 @@ require_permission('chat.access');
 $db=db();$user=current_user();$owner=(int)$user['id'];
 header('Cache-Control: private, no-store');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
-if(!table_exists('vp3_aff_stores'))redirect(url('/upgrade.php'));
+if(!table_exists('vp3_aff_stores')||!table_exists('vp3_ad_published_revisions'))redirect(url('/upgrade.php'));
 $access=vp3_specialist_runtime_access_v1($db,$user,'advertising');
 if(!$access['allowed']){
     if($access['reason']!=='user_disabled'){
@@ -82,6 +82,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'].' · '.ucfirst($item['status']))?></small></a><?php endforeach;?></nav>
 <div class="editor"><h2><?=$row?'Edit campaign':'New campaign'?></h2>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
+<?php if($row):?><p><a href="<?=e(url('/ad-performance.php?id='.$row['id']))?>">Compare campaign performance</a></p><?php endif;?>
 <?php if($row && $row['status']==='active' && ($brief['affiliate_mode']??'')==='vp3'):?><label>Shareable VP3 affiliate link<input readonly onclick="this.select()" value="<?=e(agent_commerce_absolute_url_v800('/affiliate.php?c='.$row['id']))?>"></label><?php endif;?>
 <form method="post" enctype="multipart/form-data" id="campaign"><?=csrf_field()?>
 <input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?=$v('id')?>"><input type="hidden" name="revision" value="<?=$v('revision')?>">

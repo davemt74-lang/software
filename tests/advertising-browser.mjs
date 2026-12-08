@@ -14,7 +14,7 @@ const port=socket.address().port;await new Promise(ok=>socket.close(ok));
 fs.mkdirSync(path.join(root,'includes'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
 fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
-for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','chat-try-on.js','chat-campaign-test.js','chat-initiative-workbench-v1.js','chat-marketing-creative-render-v1.js','ad-campaign-test.php','ad-art-draft.php','ad-art-draft.js','media-library-file-v86.php','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
+for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','chat-try-on.js','chat-campaign-test.js','chat-initiative-workbench-v1.js','chat-marketing-creative-render-v1.js','ad-campaign-test.php','ad-art-draft.php','ad-art-draft.js','ad-performance.php','media-library-file-v86.php','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
 fs.writeFileSync(path.join(root,'tray-test.php'),`<?php
 require __DIR__.'/includes/bootstrap.php';
 $tray=['sent'=>[],'claimed'=>[],'counts'=>['sent'=>0,'claimed'=>0]];
@@ -168,9 +168,18 @@ try{
   const shared=await page.getByLabel('Shareable VP3 affiliate link').inputValue();
   const {privateCampaignJourney}=await import('./private-campaign-journey.mjs');
   const compareCampaign=await privateCampaignJourney({page,band,origin,root,store,secret,endpoint,woo:Boolean(process.env.VP3_WOO_PRODUCT)});
+  const campaignId=new URL(shared).searchParams.get('c');
+  const performanceUrl=origin+'/ad-performance.php?id='+campaignId;
+  const metric=(name)=>page.getByRole('row').filter({has:page.getByRole('rowheader',{name,exact:true})}).getByRole('cell');
+  await page.goto(performanceUrl);
+  for(const label of ['Ad renders','Clicks','Saved to Considering','Paid orders','Orders with a reported refund'])
+    assert.deepEqual(await metric(label).allTextContents(),['0']);
+  assert.equal((await band.request.get(performanceUrl)).status(),404);
+  assert.equal((await band.request.get(performanceUrl+'&image=1')).status(),404);
+  assert.equal((await page.request.get(performanceUrl+'&a=99')).status(),404);
   if(process.env.VP3_WOO_PRODUCT){
     const {wooJourney}=await import('./affiliate-woo-journey.mjs');
-    await wooJourney({page,shopper,origin,root,store,secret,endpoint,productId:process.env.VP3_WOO_PRODUCT});
+    await wooJourney({page,shopper,origin,root,store,secret,endpoint,productId:process.env.VP3_WOO_PRODUCT,compareCampaign,performanceUrl,metric});
     await page.goto(origin+'/affiliate-stores.php');
   }
   await shopper.goto(shared);
@@ -192,6 +201,13 @@ try{
   await page.getByRole('button',{name:'Find purchase'}).click();
   await page.getByText(/Full refund · Order woo-http-53/).waitFor();
   assert.equal((await band.request.get(page.url())).status(),404);
+  assert.equal((await send(10000)).status(),204);
+  await page.goto(performanceUrl);
+  const expectedOrders=process.env.VP3_WOO_PRODUCT?['1','1']:['1'];
+  assert.deepEqual(await metric('Paid orders').allTextContents(),expectedOrders);
+  assert.deepEqual(await metric('Orders with a reported refund').allTextContents(),expectedOrders);
+  assert.deepEqual(await metric('Merchandise refunded (USD)').allTextContents(),expectedOrders.map(()=>'$100.00'));
+  assert.deepEqual(await metric('Ad click-through rate').allTextContents(),process.env.VP3_WOO_PRODUCT?['100.0%','—']:['—']);
   await page.goto(origin+'/affiliate-stores.php');
   await page.getByRole('link',{name:'Test store connection'}).click();
   const probe='b'.repeat(32);
@@ -232,7 +248,7 @@ try{
   const saved=storefront.waitForResponse('**/fr/cart/update.js');
   await storefront.addScriptTag({path:embed});await saved;assert.equal(writes,1);
   await storefront.close();
-  await compareCampaign();
+  if(!process.env.VP3_WOO_PRODUCT)await compareCampaign();
   console.log('PASS Shopify theme embed carries a valid click into the localized storefront cart');
   console.log('PASS merchant connections, installable downloads, first-party link, signed purchase, refund and merchant reporting');
   console.log('PASS platform-only moderation, artist listing, brand offer, private band feed, acceptance, excerpt playback and admin terms');
