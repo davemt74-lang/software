@@ -2247,6 +2247,10 @@
         const link=line('a','View delivery details');
         link.href=new URL('ad-delivery.php?deposit='+card.delivery_deposit,location.href).href;
       }
+      if(/^[a-f0-9]{32}$/.test(card.delivery_campaign)){
+        panel.append(' · ');
+        line('a','View campaign history').href=new URL('ad-history.php?id='+card.delivery_campaign,location.href).href;
+      }
     }
     body.replaceChildren(panel);
   }

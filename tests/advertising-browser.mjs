@@ -14,7 +14,7 @@ const port=socket.address().port;await new Promise(ok=>socket.close(ok));
 fs.mkdirSync(path.join(root,'includes'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
 fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
-for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','chat-try-on.js','chat-campaign-test.js','chat-initiative-workbench-v1.js','chat-marketing-creative-render-v1.js','ad-campaign-test.php','ad-art-draft.php','ad-art-draft.js','ad-performance.php','ad-delivery.php','media-library-file-v86.php','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
+for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','chat-try-on.js','chat-campaign-test.js','chat-initiative-workbench-v1.js','chat-marketing-creative-render-v1.js','ad-campaign-test.php','ad-art-draft.php','ad-art-draft.js','ad-performance.php','ad-delivery.php','ad-history.php','media-library-file-v86.php','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
 fs.writeFileSync(path.join(root,'tray-test.php'),`<?php
 require __DIR__.'/includes/bootstrap.php';
 $tray=['sent'=>[],'claimed'=>[],'counts'=>['sent'=>0,'claimed'=>0]];
@@ -186,6 +186,10 @@ try{
   await f('artwork').setInputFiles('tests/fixtures/advertising-shirt.jpg');await f('status').selectOption('active');
   await page.getByRole('button',{name:'Save campaign'}).click();
   const shared=await page.getByLabel('Shareable VP3 affiliate link').inputValue();
+  await page.getByRole('link',{name:'Delivery history',exact:true}).click();
+  await page.getByText('No ads delivered yet.').waitFor();
+  assert.equal((await band.request.get(page.url())).status(),404);
+  await page.getByRole('link',{name:'Back to campaign'}).click();
   await page.getByLabel('Pause ad delivery').check();
   await page.getByRole('button',{name:'Save budget settings'}).click();
   assert(await page.getByLabel('Pause ad delivery').isChecked());
@@ -236,7 +240,7 @@ try{
   assert.deepEqual(await metric('Paid orders').allTextContents(),expectedOrders);
   assert.deepEqual(await metric('Orders with a reported refund').allTextContents(),expectedOrders);
   assert.deepEqual(await metric('Merchandise refunded (USD)').allTextContents(),expectedOrders.map(()=>'$100.00'));
-  assert.deepEqual(await metric('Ad click-through rate').allTextContents(),process.env.VP3_WOO_PRODUCT?['100.0%','—']:['—']);
+  assert.deepEqual(await metric('Ad click-through rate').allTextContents(),process.env.VP3_WOO_PRODUCT?['100.0%','0.0%']:['—']);
   await page.goto(origin+'/affiliate-stores.php');
   await page.getByRole('link',{name:'Test store connection'}).click();
   const probe='b'.repeat(32);

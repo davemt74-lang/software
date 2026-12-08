@@ -126,7 +126,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <p>Ask your administrator to reactivate the brand account.</p>
 <?php endswitch;?></li><?php endforeach;?></ul>
 <?php endif;?></section><?php endif;?>
-<?php if($row):?><p><a href="<?=e(url('/ad-performance.php?id='.$row['id']))?>">Compare campaign performance</a></p><?php endif;?>
+<?php if($row):?><p><a href="<?=e(url('/ad-performance.php?id='.$row['id']))?>">Compare campaign performance</a> · <a href="<?=e(url('/ad-history.php?id='.$row['id']))?>">Delivery history</a></p><?php endif;?>
 <?php if($row && $row['status']==='active' && ($brief['affiliate_mode']??'')==='vp3'):?><label>Shareable VP3 affiliate link<input readonly onclick="this.select()" value="<?=e(agent_commerce_absolute_url_v800('/affiliate.php?c='.$row['id']))?>"></label><?php endif;?>
 <section id="funds"><h3>Advertising balance</h3>
 <?php $wallet=ad_row($db,'SELECT balance FROM vp3_ad_wallets WHERE brand=?',[$owner]); ?>

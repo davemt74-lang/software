@@ -67,6 +67,14 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
   assert.equal(redirect.status(),302);
   const target=new URL(redirect.headers().location);
   assert.equal(target.hostname,'testshop.example');assert.equal(target.searchParams.get('vp3_click'),click);
+  // The first click is already recorded under the original limit. Allow delivery of the new revision.
+  const campaignId=new URL(performanceUrl).searchParams.get('id');
+  execFileSync('php',['-r',`require 'includes/bootstrap.php';$db=db();$id=getenv('VP3_HISTORY_CAMPAIGN');
+    $budget=ad_budget_read($db,$id);
+    ad_budget_save($db,1,$id,['budget_version'=>$budget['version'],'daily_cap'=>'1.00','lifetime_cap'=>'1.00']);
+    $live=vp3_ad_live($db,'ad-'.$id.'-2');
+    ad_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>3,'generation_id'=>ad_id()],['advertising_keywords'=>['gray']],false));`],
+    {cwd:root,env:{...process.env,ADVERTISING_WEB_DB:root+'/test.sqlite',VP3_HISTORY_CAMPAIGN:campaignId}});
   // The disposable WordPress storefront runs on HTTP on a dedicated local port.
   const woo='http://testshop.example:18882';
   const land=await shopper.request.get(woo+'/?p='+productId+'&'+target.searchParams);
@@ -88,7 +96,7 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
   wp('pay',order,click);
   await tray('inbox');await shopper.getByText('Purchased · Network store',{exact:true}).waitFor();
   await page.goto(performanceUrl);
-  assert.deepEqual(await metric('Ad spend (USD)').allTextContents(),['$0.25','$0.00']);
+  assert.deepEqual(await metric('Ad spend (USD)').allTextContents(),['$0.25','$0.25']);
   assert.deepEqual(await metric('Paid orders').allTextContents(),['1','0']);
   assert.deepEqual(await metric('Net affiliate commission (USD)').allTextContents(),['$10.00','$0.00']);
   const viewport=page.viewportSize();
@@ -109,6 +117,22 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
     assert(!((await page.content()).includes('private-observation')));
     assert.equal(await page.locator('img').count(),1);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.getByRole('link',{name:'View campaign history'}).click();
+    const historyUrl=page.url();
+    assert.equal((await shopper.request.get(historyUrl)).status(),404);
+    assert.equal(await page.getByRole('listitem').count(),2);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    for(const [index,revision] of [2,1].entries()){
+      const row=page.getByRole('listitem').nth(index);
+      await row.getByText('Revision '+revision,{exact:true}).waitFor();
+      assert.deepEqual(await row.locator('dd').allTextContents(),revision===1?['$0.25','1','Yes','1']:['$0.25','0','No','0']);
+      await row.getByRole('link',{name:'View delivery details'}).click();
+      const image=page.getByRole('img',{name:new RegExp('revision '+revision)});
+      assert((await (await page.request.get(new URL(await image.getAttribute('src'),origin).href)).body()).equals(pixels[revision-1]));
+      assert.equal((await shopper.request.get(page.url())).status(),404);
+      assert.equal(await result('Confirmed orders'),revision===1?'1':'0');
+      await page.getByRole('link',{name:'View campaign history'}).click();
+    }
   }
   await page.setViewportSize(viewport);
   console.log('PASS original recovery placement on desktop and phone after version 2 publication and WooCommerce checkout');
@@ -127,11 +151,12 @@ export async function wooJourney({page,shopper,origin,root,store,secret,endpoint
   }
   await page.getByText(/Current commission \$0.00/).waitFor();
   await page.goto(performanceUrl);
-  for(const k of ['Ad renders','Clicks','Saved to Considering','Paid orders','Orders with a reported refund'])
+  assert.deepEqual(await metric('Ad renders').allTextContents(),['1','1']);
+  for(const k of ['Clicks','Saved to Considering','Paid orders','Orders with a reported refund'])
     assert.deepEqual(await metric(k).allTextContents(),['1','0']);
   assert.deepEqual(await metric('Merchandise refunded (USD)').allTextContents(),['$100.00','$0.00']);
   assert.deepEqual(await metric('Net affiliate commission (USD)').allTextContents(),['$0.00','$0.00']);
-  assert.deepEqual(await metric('Ad click-through rate').allTextContents(),['100.0%','—']);
+  assert.deepEqual(await metric('Ad click-through rate').allTextContents(),['100.0%','0.0%']);
   assert.deepEqual(await metric('Purchase rate per click').allTextContents(),['100.0%','—']);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.locator('select[name=a]').selectOption('2');await page.locator('select[name=b]').selectOption('1');
