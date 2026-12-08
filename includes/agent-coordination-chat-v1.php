@@ -30,7 +30,7 @@ function vp3_coordination_chat_origin_current_v1(PDO $pdo,array $origin,?array $
 }
 
 /** Apply the same live access check to saved Chat display and model history. */
-function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $rows): array
+function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $rows,bool $displayCallbackQuotes=false): array
 {
     $principal=null;
     $origins=[];
@@ -40,7 +40,7 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
         $context=json_decode((string)($row['context_json']??''),true,32);
         if(($context['source']??null)==='operator_callback_reminder'){
             require_once __DIR__.'/operator-callback-reminders-v1.php';
-            $row=vp3_callback_reminder_history_v1($pdo,$user,$agent,$conversation,$row,$context);
+            $row=vp3_callback_reminder_history_v1($pdo,$user,$agent,$conversation,$row,$context,null,$displayCallbackQuotes);
             continue;
         }
         if(($context['source']??null)==='advertising_recovery'){

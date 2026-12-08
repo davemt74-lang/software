@@ -138,6 +138,51 @@ $projection=static function(PDO $connection,int $now)use($message,$context):?arr
     $history=vp3_callback_reminder_history_v1($connection,user(),0,11,$message,$context,$now);
     return json_decode($history['context_json'],true)['operator_brief']??null;
 };
+// A transcript from the first of two missed calls must stay attached to its own voicemail.
+ddl('CREATE TABLE artist_transcript_sessions_v172(id INTEGER PRIMARY KEY,created_by_user_id INTEGER,metadata_json TEXT,discarded_at DATETIME)');
+ddl('CREATE TABLE artist_transcript_segments_v172(id INTEGER PRIMARY KEY,session_id INTEGER,segment_index INTEGER,segment_type VARCHAR(24),transcript_text TEXT)');
+$source=$pdo->prepare("SELECT b.* FROM phone_browser_calls_v1 b JOIN phone_browser_deliveries_v1 d
+    ON d.owner_user_id=b.owner_user_id AND d.event_key LIKE 'call:%' AND b.public_id=SUBSTR(d.event_key,6)
+    WHERE d.owner_user_id=1 AND d.chat_message_id=?");
+$source->execute([$open['anchor']]);$original=$source->fetch();$source->closeCursor();
+$ref=bin2hex(random_bytes(16));$recordingSid='RE'.bin2hex(random_bytes(16));$callSid='CA'.bin2hex(random_bytes(16));
+$pdo->prepare('UPDATE phone_browser_calls_v1 SET provider_call_sid=? WHERE id=?')->execute([$callSid,$original['id']]);
+$pdo->prepare("INSERT INTO phone_recording_jobs_v1(public_id,owner_user_id,agent_id,phone_number_id,origin_kind,call_id,call_public_id,
+    provider_call_sid,provider_account_sid,provider_recording_sid,phone_e164,peer_e164,duration_seconds,policy_json,state,conversation_id,
+    created_epoch,updated_epoch,session_id,transcript_hash) VALUES(?,1,7,1,'browser',?,?,?,?,?,'+16025550101',?,14,?,'ready',11,?,?,321,?)")
+    ->execute([$ref,$original['id'],$original['public_id'],$callSid,'AC'.str_repeat('a',32),$recordingSid,$original['peer_e164'],
+        '{"purpose":"voicemail"}',time(),time(),str_repeat('a',64)]);
+$job=(int)$pdo->lastInsertId();
+$meta=['source'=>'phone_call_v1','phone_recording_v1'=>['job_id'=>$job,'call_kind'=>'browser','call_id'=>$original['public_id'],'agent_id'=>7]];
+$pdo->prepare('INSERT INTO artist_transcript_sessions_v172 VALUES(321,1,?,NULL)')->execute([json_encode($meta)]);
+$request='Can you call me back about Friday’s delivery after two?';
+$pdo->prepare("INSERT INTO artist_transcript_segments_v172 VALUES(1,321,0,'transcript',?)")->execute(['Hi there. '.$request.' Thanks.']);
+$sourceCard=vp3_phone_workspace_delivery_v1($pdo,$original,'voicemail','phone-recording:'.$ref,'Voicemail.',
+    ['voicemail_offer'=>true,'voicemail_id'=>'job-'.$job,'status'=>'ready']);
+$quoteCard=$projection($reader,$deadline)['items'][0];
+c($quoteCard['voicemail_quote']===$request&&$quoteCard['voicemail_message_id']===$sourceCard['message_id'],'due card quotes the exact request from its linked voicemail on the earlier missed call');
+c(!str_contains(json_encode($message),$request),'the saved reminder contains no transcript');
+require_once dirname(__DIR__).'/includes/agent-coordination-chat-v1.php';
+$model=vp3_coordination_chat_history_v1($reader,user(),0,11,[$message]);
+c(!str_contains($model[0]['context_json'],$request),'model history does not receive the display-only quote');
+$pdo->prepare('UPDATE artist_transcript_sessions_v172 SET metadata_json=? WHERE id=321')->execute(['{}']);
+c(!isset($projection($reader,$deadline)['items'][0]['voicemail_quote']),'a transcript linked to the wrong source cannot supply a quote');
+$pdo->prepare('UPDATE artist_transcript_sessions_v172 SET metadata_json=? WHERE id=321')->execute([json_encode($meta)]);
+$GLOBALS['deny_transcript']=true;
+$redacted=$projection($secondDevice,$deadline)['items'][0];
+c(!isset($redacted['voicemail_quote'])&&$redacted['voicemail_message_id']===$sourceCard['message_id'],'permission revocation removes the quote on another device and retains the permitted voicemail link');
+unset($GLOBALS['deny_transcript']);
+$pdo->exec("UPDATE artist_transcript_segments_v172 SET transcript_text='Just saying hello.' WHERE id=1");
+c(!isset($projection($reader,$deadline)['items'][0]['voicemail_quote']),'a greeting alone supplies no request');
+$pdo->prepare('UPDATE artist_transcript_segments_v172 SET transcript_text=? WHERE id=1')->execute([$request]);
+$pdo->exec('UPDATE artist_transcript_sessions_v172 SET discarded_at=CURRENT_TIMESTAMP WHERE id=321');
+c(!isset($projection($reader,$deadline)['items'][0]['voicemail_quote']),'discarded transcript disappears even while its audio survives');
+$pdo->exec('UPDATE artist_transcript_sessions_v172 SET discarded_at=NULL WHERE id=321');
+$pdo->prepare('INSERT INTO phone_voicemail_deletions_v1(provider_recording_sid,owner_user_id,provider_account_sid,deleted_epoch,updated_epoch) VALUES(?,1,?,?,?)')
+    ->execute([$recordingSid,'AC'.str_repeat('a',32),time(),time()]);
+$deleted=$projection($secondDevice,$deadline)['items'][0];
+c(!isset($deleted['voicemail_quote'])&&$deleted['voicemail_message_id']===null,'deleted voicemail removes both its quote and source link');
+$pdo->prepare('DELETE FROM phone_voicemail_deletions_v1 WHERE provider_recording_sid=?')->execute([$recordingSid]); // Restore fixture to exercise a surviving older message.
 $card=$projection($reader,$deadline);
 c($card['reminder']==='due'&&$card['items'][0]['message_id']===$open['anchor']&&$card['items'][0]['attempts']===2,'due card preserves original history for both misses');
 $wrong=vp3_callback_reminder_history_v1($reader,user(2),0,11,$message,$context,$deadline);
@@ -157,6 +202,8 @@ callback_fixture('inbound','missed');
 $fresh=vp3_operator_daily_brief_v1($reader,user(),0,11)['items'][0];
 c($fresh['attempts']===1&&$fresh['message_id']>$open['through']&&$fresh['scheduled_event_id']===null
     &&$projection($reader,$newDue)===null,'a later miss starts a fresh group and cannot revive the prior appointment');
+$freshCard=vp3_operator_daily_brief_v1($reader,user(),0,11,0,$fresh['message_id'],true)['items'][0];
+c(!isset($freshCard['voicemail_quote'])&&$freshCard['voicemail_message_id']===null,'later missed group from same caller cannot inherit a surviving older voicemail or quote');
 if(!$mysql&&function_exists('pcntl_fork')&&function_exists('stream_socket_pair')){
     [, $raceEvent,$raceDue]=reminder_fixture('+16025558003',28);
     [$parentSocket,$childSocket]=stream_socket_pair(STREAM_PF_UNIX,STREAM_SOCK_STREAM,0);

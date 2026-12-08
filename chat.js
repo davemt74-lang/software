@@ -2183,6 +2183,11 @@
       const item=document.createElement('div');
       item.append(document.createTextNode(group.caller+' · line '+group.line+' · '+group.attempts+(group.attempts===1?' missed call':' missed calls')));
       item.append(document.createElement('br'));
+      if(card.reminder&&group.voicemail_message_id>0&&typeof group.voicemail_quote==='string'&&group.voicemail_quote){
+        const request=document.createElement('p');
+        request.textContent=group.caller+' said, “'+group.voicemail_quote+'”';
+        item.append(request);
+      }
       for(const [id,label] of [[group.message_id,'Open original call'],[group.voicemail_message_id,'Open voicemail']]){
         if(!Number.isSafeInteger(id)||id<1)continue;
         const link=document.createElement('a'),href=new URL('chat.php',location.href);
