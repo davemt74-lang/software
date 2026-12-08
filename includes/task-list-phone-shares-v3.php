@@ -165,14 +165,54 @@ function vp3_task_phone_public_list_v3(PDO $pdo,array $g,array $u,array $p,array
     }
     return $lesson+['ref'=>$g['share_ref'],'name'=>$list['title'],'revision'=>vp3_task_phone_list_revision_v3($g,$list),'share_revision'=>(int)$g['revision'],'can_check'=>(bool)$g['can_check'],'can_add'=>(bool)$g['can_add'],'photo_enabled'=>table_exists('agent_task_replacement_photos_v1'),'replacements_enabled'=>table_exists('agent_task_replacements_v1'),'items'=>$items,'next_cursor'=>$next]+(vp3_task_ft_ready_v4()?['followthrough'=>['preferences'=>array_intersect_key(vp3_task_ft_pref_v4($pdo,$g),array_flip(['enabled','revision'])),'alerts_allowed'=>(bool)vp3_task_ft_settings_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'])['alerts']]]:[]);
 }
+/** The landing page gets labels and navigation targets only, scoped to the calling phone. */
+function vp3_task_phone_resume_v3(PDO $pdo,array $device,array $input): array
+{
+    $result=['list'=>null,'decision'=>null];
+    $bookmark=$input['share_ref']??'';
+    if($bookmark!==''){
+        try{
+            [$grant,,,$list]=vp3_task_phone_grant_v3($pdo,$device,vp3_task_ref_v3($bookmark));
+            $result['list']=['ref'=>$grant['share_ref'],'name'=>$list['title']];
+        }catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404],true))throw $e;}
+    }
+    if(!vp3_task_ft_ready_v4() || !table_exists('agent_task_replacements_v1'))return $result;
+    $seen=$input['seen_skip']??0;
+    if(!is_int($seen)||$seen<0)throw new InvalidArgumentException('Invalid decision pointer.');
+    $rows=vp3_phone_sql_v1($pdo,"SELECT r.* FROM agent_task_phone_shares_v3 g
+        JOIN agent_task_replacements_v1 r ON r.share_ref=g.share_ref AND r.owner_user_id=g.owner_user_id
+            AND r.list_id=g.list_id AND r.agent_scope_id=g.agent_scope_id AND r.share_revision=g.revision
+        JOIN agent_task_list_assignments_v4 a ON a.list_id=r.list_id AND a.task_id=r.task_id
+            AND a.owner_user_id=r.owner_user_id AND a.agent_scope_id=r.agent_scope_id
+        WHERE g.owner_user_id=? AND g.device_id=? AND g.credential_hash=? AND g.enabled=1 AND g.can_check=1
+            AND ((r.decision IN ('use','remember','look') AND a.response='accepted' AND a.assignee_ref=g.share_ref AND a.revision=r.assignment_revision)
+                OR (r.decision='skip' AND r.message_id>? AND a.assignee_ref IS NULL AND a.revision=r.assignment_revision+1))
+            AND NOT EXISTS(SELECT 1 FROM agent_task_replacements_v1 newer WHERE newer.list_id=r.list_id AND newer.task_id=r.task_id AND newer.message_id>r.message_id)
+        ORDER BY r.message_id DESC",[$device['owner_user_id'],$device['id'],$device['token_hash'],$seen])->fetchAll(PDO::FETCH_ASSOC);
+    foreach($rows as $r){
+        try{
+            [$g,$u,$p,$list]=vp3_task_phone_grant_v3($pdo,$device,$r['share_ref']);
+            $task=vp3_task_ft_member_v4($pdo,$u,$p,$list,(int)$r['task_id']);
+            $ft=vp3_task_ft_public_v4($pdo,$g,$task,$r);
+        }catch(RuntimeException $e){if(in_array($e->getCode(),[403,404],true))continue;throw $e;}
+        $decision=$ft['replacement'];
+        if(!$decision || ($decision['decision']==='use' && empty($decision['pickup_message'])))continue;
+        $result['decision']=['ref'=>$g['share_ref'],'task_id'=>$task['id'],'message_id'=>(int)$r['message_id'],
+            'choice'=>$decision['decision'],'original'=>$decision['original'],'suggestion'=>$decision['suggestion']];
+        break;
+    }
+    return $result;
+}
+
 /** The cookie holder reaches only its current explicit list grants, never owner APIs or Chat. */
 function vp3_task_phone_holder_v3(PDO $pdo,string $token,string $action,array $input,?DateTimeImmutable $now=null): array
 {
     $now??=reminder_now_v1();$read=$action==='task_lists';$exact=$action==='task_list_read';
     $common=['device_id','generation'];$follow=in_array($action,['task_list_reply','task_list_preferences','task_list_remind','task_list_reminder_cancel'],true);
-    $extra=match($action){'task_list_reply'=>['task_id','task_revision','assignment_revision','choice','text',...(($input['choice']??null)==='pickup'?['preference_version']:[]),...(($input['choice']??null)==='replacement'?['photo']:[])],'task_list_preferences'=>['enabled','preference_revision'],'task_list_remind'=>['task_id','task_revision','assignment_revision','days','timezone'],'task_list_reminder_cancel'=>['task_id','task_revision','assignment_revision'],default=>[]};
+    $extra=match($action){'task_list_reply'=>['task_id','task_revision','assignment_revision','choice','text',...(($input['choice']??null)==='pickup'?['preference_version']:[]),...(($input['choice']??null)==='pickup_decision'?['decision_message']:[]),...(($input['choice']??null)==='replacement'?['photo']:[])],'task_list_preferences'=>['enabled','preference_revision'],'task_list_remind'=>['task_id','task_revision','assignment_revision','days','timezone'],'task_list_reminder_cancel'=>['task_id','task_revision','assignment_revision'],default=>[]};
     $fields=$read?[...$common,'cursor']:($exact?[...$common,'share_ref','cursor','view','photo_message']:[...$common,'share_ref','share_revision','request_id',...($follow?$extra:match($action){'task_list_check'=>['task_id','task_revision','done'],'task_list_remove'=>['task_id','task_revision','remove_ref'],default=>['title','list_revision']})]);
-    if(!in_array($action,['task_lists','task_list_read','task_list_check','task_list_add','task_list_remove','task_list_reply','task_list_preferences','task_list_remind','task_list_reminder_cancel'],true)||array_diff(array_keys($input),$fields)||array_diff($common,array_keys($input)))throw new RuntimeException('Invalid shared list request.',422);
+    if($action==='task_list_resume')$fields=[...$common,'share_ref','seen_skip'];
+    if(!in_array($action,['task_lists','task_list_resume','task_list_read','task_list_check','task_list_add','task_list_remove','task_list_reply','task_list_preferences','task_list_remind','task_list_reminder_cancel'],true)||array_diff(array_keys($input),$fields)||array_diff($common,array_keys($input)))throw new RuntimeException('Invalid shared list request.',422);
     if(!vp3_task_phone_shares_ready_v3())throw new RuntimeException('Upgrade required.',503);
     if(!vp3_phone_secret_valid_v1($token))throw new RuntimeException('Phone unavailable.',403);
     $hash=vp3_extension_hash_v2000($token);$hint=vp3_task_row_v3($pdo,'SELECT id,owner_user_id FROM vp3_phone_devices_v1 WHERE token_hash=?',[$hash]);if(!$hint)throw new RuntimeException('Phone unavailable.',403);
@@ -181,6 +221,7 @@ function vp3_task_phone_holder_v3(PDO $pdo,string $token,string $action,array $i
         $d=vp3_task_row_v3($pdo,'SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND id=?',[$owner,$hint['id']]);
         if(!$d||!hash_equals($d['token_hash'],$hash)||($input['device_id']??null)!==$d['id']||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now->getTimestamp())throw new RuntimeException('Phone unavailable.',403);
         vp3_phone_generation_v1($d,$input);
+        if($action==='task_list_resume')return vp3_task_phone_resume_v3($pdo,$d,$input);
         if($read){
             $cursor=$input['cursor']??'';if($cursor!=='')vp3_task_ref_v3($cursor);
             $q=$pdo->prepare('SELECT share_ref FROM agent_task_phone_shares_v3 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND enabled=1'.($cursor!==''?' AND share_ref<?':'').' ORDER BY share_ref DESC LIMIT 21');$q->execute([$owner,$d['id'],$hash,...($cursor!==''?[$cursor]:[])]);$rows=$q->fetchAll(PDO::FETCH_COLUMN);$out=[];
@@ -203,6 +244,16 @@ function vp3_task_phone_holder_v3(PDO $pdo,string $token,string $action,array $i
             $photo=vp3_replacement_photo_v1($pdo,$mid);
             if($photo===null)throw new RuntimeException('Photo unavailable.',404);
             return ['photo'=>$photo];
+        }
+        if($exact && ($input['view']??null)==='checkout'){
+            // All groups describe the same revision, including items beyond the first page.
+            $review=vp3_task_phone_public_list_v3($pdo,$g,$u,$p,$list);
+            while($review['next_cursor']!==null){
+                $page=vp3_task_phone_public_list_v3($pdo,$g,$u,$p,$list,$review['next_cursor']);
+                array_push($review['items'],...$page['items']);
+                $review['next_cursor']=$page['next_cursor'];
+            }
+            return ['list'=>$review];
         }
         if($exact){$view=$input['view']??'all';if(!in_array($view,['all','mine','available'],true))throw new RuntimeException('Unknown list view.',422);$cursor=$input['cursor']??0;if(!(is_int($cursor)&&$cursor>=0)&&!(is_string($cursor)&&preg_match('/^[a-f0-9]{32}:[01]:[1-9][0-9]{0,18}$/D',$cursor)))throw new RuntimeException('Refresh shared list.',422);return ['list'=>vp3_task_phone_public_list_v3($pdo,$g,$u,$p,$list,$cursor,$view)];}
         if($follow)return vp3_task_ft_holder_locked_v4($pdo,$d,$g,$u,$p,$list,$action,$input,$now);

@@ -170,11 +170,14 @@
     leaveAgent: () => agentWorkspace?.leave() ?? true,
     onTabChange: view => {
       agentWorkspace?.setVisible(view === 'agent');
+      queueMicrotask(()=>shortcuts?.wake());
       if(view==='lists')void sharedTaskLists?.open();
       if(view==='location')ownerLocation?.visible();
       queueMicrotask(()=>{if(view==='requests'&&el('information'))el('information').open=true;renderInformation();});
     }
   });
+  const shortcuts=window.VP3CompanionShortcuts?.({request,lists:sharedTaskLists,
+    openLists:()=>chat?.openLists(),openTrip:()=>chat?.openLocation()});
   el('open-shared-lists')?.addEventListener('click',()=>void chat?.openLists());
   el('camera-editor')?.addEventListener('click',()=>{camera?.close?.();void chat?.openEditor?.();});
   const shell=window.VP3PhoneShellV1?.({chat});
@@ -401,6 +404,7 @@
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});
     productionTasks?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     sharedTaskLists?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
+    shortcuts?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     mediaReviews?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     agentWorkspace?.bind(paired,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!queued&&!claim);
     const gps = Boolean(secure && navigator.geolocation);

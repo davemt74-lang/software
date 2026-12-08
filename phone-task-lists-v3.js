@@ -8,6 +8,11 @@
     const intents=new Map(),drafts=new Map();
     const panel=document.getElementById('phone-lists')||document.getElementById('phone-requests');
     let view='all',photoPicker=null;
+    const openGroups=new Set();
+    function showView(key){
+      if(saving)return;
+      stopVoice();++serial;loading=false;view=key;listData=null;frame();void refresh(true);
+    }
     // Persist only an opaque selection. Each read still validates the active pairing and list grant.
     function remember(ref){
       try{const key='vp3:last-list:'+location.pathname+':'+identity;if(ref)localStorage.setItem(key,ref);else localStorage.removeItem(key);}catch{}
@@ -19,10 +24,10 @@
     const fields=()=>({device_id:device.id,generation:device.generation});
     function stopVoice(){voice?.cancel();voice=null;}
     function status(text){const n=host.querySelector('[role=status]');if(n)n.textContent=text;}
-    function clear(){photoPicker=null;view='all';++serial;loading=false;stopVoice();selected='';lists=[];listData=null;next=null;last=0;intents.clear();drafts.clear();host.removeAttribute('aria-busy');host.replaceChildren();}
+    function clear(){openGroups.clear();photoPicker=null;view='all';++serial;loading=false;stopVoice();selected='';lists=[];listData=null;next=null;last=0;intents.clear();drafts.clear();host.removeAttribute('aria-busy');host.replaceChildren();}
     function frame(){host.removeAttribute('aria-busy');host.replaceChildren(el('h2','Shared lists'));const p=el('p');p.role='status';host.append(p);}
     function errorMessage(error,writing=false){return [401,403,404,419].includes(error.status)?'List access changed. Refresh this phone to check its current shares.':error.status===409?'This list or its permissions changed. Refresh before trying again.':writing?'The change could not be confirmed. Retry the same action or refresh to read the saved list.':'Shared lists could not be read. Use Refresh shared lists to try again.';}
-    async function refresh(force=false,more=false){
+    async function refresh(force=false,more=false,target=0){
       if(force)stopVoice();
       if(!visible()||loading||saving||voice||photoPicker?.isConnected||(!force&&Date.now()-last<14000))return;
       loading=true;last=Date.now();const token=++serial,ref=selected;status('Refreshing shared lists…');
@@ -31,7 +36,7 @@
         const data=await request(ref?'task_list_read':'task_lists',{...fields(),...(ref?{share_ref:ref,...(view==='all'?{}:{view}),cursor:more?(listData?.next_cursor||0):0}:{cursor:more?(next||''):''})});
         if(token!==serial||!visible())return;
         if(ref&&!more){
-          while(data.list.next_cursor&&data.list.items.length<loadedCount){
+          while(data.list.next_cursor&&(data.list.items.length<loadedCount||target&&!data.list.items.some(item=>item.id===target))){
             const page=await request('task_list_read',{...fields(),share_ref:ref,...(view==='all'?{}:{view}),cursor:data.list.next_cursor});
             if(token!==serial||!visible())return;
             data.list.items.push(...page.list.items);data.list.next_cursor=page.list.next_cursor;
@@ -52,12 +57,12 @@
       const disabled=[...host.querySelectorAll('button,input,select,textarea')].map(n=>[n,n.disabled]);disabled.forEach(([n])=>n.disabled=true);
       try{
         const data=await request(action,{...base,request_id:intents.get(signature)});if(token!==serial||!visible())return;
-        intents.delete(signature);if(payload.choice==='replacement')drafts.delete(ref+':replacement:'+payload.task_id+':photo');if(action==='task_list_add')drafts.delete(ref);if(action==='task_list_reply')drafts.delete(ref+(payload.choice==='replacement'?':replacement:':':reply:')+payload.task_id);if(view!=='all'){
+        intents.delete(signature);if(payload.choice==='replacement')drafts.delete(ref+':replacement:'+payload.task_id+':photo');if(action==='task_list_add')drafts.delete(ref);if(action==='task_list_reply')drafts.delete(ref+(payload.choice==='replacement'?':replacement:':':reply:')+payload.task_id);if(view!=='all'||data.list.next_cursor&&listData.items.length>data.list.items.length){
           saving=false;if(!await refresh(true))return;
         }else{listData=data.list;render();}
         status(data.message||'Saved.');
       }catch(error){if(token!==serial||!visible())return;
-        if((action==='task_list_check'||action==='task_list_remove'||action==='task_list_reply'&&['claim','release','done','replacement'].includes(payload.choice))&&[403,404,409].includes(error.status)){
+        if((action==='task_list_check'||action==='task_list_remove'||action==='task_list_reply'&&['claim','release','done','replacement','pickup','pickup_decision'].includes(payload.choice))&&[403,404,409].includes(error.status)){
           intents.delete(signature);saving=false;const updated=await refresh(true);
           if(updated&&selected===ref)status('The item changed. Showing the current list.');
           return;
@@ -75,6 +80,8 @@
         if(next)host.append(button('Load more shared lists',()=>refresh(true,true)));return;
       }
       if(!listData)return;host.append(el('h3',listData.name),el('p',listData.can_check?(listData.can_add?'You can check off and add items.':'You can check off items.'):(listData.can_add?'You can add items.':'View only.')));
+      if(view==='checkout'){renderCheckout();return;}
+      controls.append(button('Review before checkout',()=>{openGroups.clear();showView('checkout');}));
       if(listData.practice){
         const lesson=listData.practice,section=el('section');
         section.append(el('h4','Practice a shared shopping trip'),el('p',lesson.completed+' of 3 checkpoints · Resume anytime'),el('p',lesson.next));
@@ -113,6 +120,61 @@
           if(voice&&!voice.active)voice=null;
         });form.append(dictate);const add=el('button','Add shared item');add.type='submit';form.append(add);form.addEventListener('submit',e=>{e.preventDefault();void mutate('task_list_add',{title:input.value,list_revision:listData.revision});});host.append(form);
       }
+    }
+    function checkoutGroup(item){
+      const ft=item.followthrough;
+      if(item.status==='completed')return 'Picked up';
+      if(item.status==='cancelled')return 'Skipped';
+      if(ft?.replacement?.decision==='pending')return 'Waiting for an answer';
+      if(ft?.replacement?.pickup_message)return 'Ready for pickup';
+      if(ft?.assignment==='another_phone')return 'With another shopper';
+      if(!ft||ft.assignment==='unassigned')return 'Unclaimed';
+      if(ft.assignment==='unavailable'||ft.response==='blocked')return 'Needs attention';
+      return 'On this phone';
+    }
+    function renderCheckout(){
+      host.append(el('h3','Review before checkout'));
+      const groups=new Map();
+      for(const item of listData.items){
+        const key=checkoutGroup(item);
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(item);
+      }
+      if(!groups.size)host.append(el('p','This list is empty.'));
+      for(const key of ['Waiting for an answer','Ready for pickup','On this phone','Needs attention','Unclaimed','With another shopper','Picked up','Skipped']){
+        const items=groups.get(key);
+        if(!items)continue;
+        const section=el('details'),summary=el('summary',key+' ('+items.length+')');
+        section.className='phone-checkout-group';section.open=openGroups.has(key);
+        section.append(summary);
+        section.addEventListener('toggle',()=>{
+          if(section.isConnected){if(section.open)openGroups.add(key);else openGroups.delete(key);}
+        });
+        for(const item of items){
+          const row=el('article'),ft=item.followthrough,proposal=ft?.replacement;
+          row.append(el('strong',ft?.picked_up||item.title));
+          if(ft?.claimed_by)row.append(el('p',ft.assignment==='this_phone'?'Claimed by you':'Claimed by '+ft.claimed_by));
+          if(proposal?.decision==='pending')row.append(el('p','Asked about '+proposal.suggestion));
+          if(proposal?.decision==='look')row.append(el('p','Keep looking for '+proposal.original));
+          if(proposal?.decision==='use')row.append(el('p','Approved for '+proposal.original));
+          if(['Ready for pickup','On this phone'].includes(key)&&ft.can_respond&&ft.response==='accepted'){
+            const base={task_id:item.id,task_revision:item.revision,assignment_revision:ft.assignment_revision};
+            const confirm=(label,fields)=>row.append(button(label,()=>mutate('task_list_reply',{...base,...fields})));
+            if(proposal?.pickup_message)confirm('Mark picked up',{choice:'pickup_decision',decision_message:proposal.pickup_message});
+            else {
+              confirm('Mark picked up',{choice:'done'});
+              if(ft.approved_replacement)confirm('Picked up '+ft.approved_replacement.name,{choice:'pickup',preference_version:ft.approved_replacement.version});
+            }
+          }else if(!['Picked up','Skipped'].includes(key))row.append(button('View item',()=>openNotification(selected,item.id)));
+          section.append(row);
+        }
+        host.append(section);
+      }
+      host.append(el('p','Finishing your stop leaves unfinished items and claims on the shared list.'),button('Back to list',()=>showView('all')),button('Finish my stop',async()=>{
+        if(saving)return;
+        remember('');clear();
+        if(await refresh(true))status('Stop finished on this phone. Unfinished items stay on the shared list.');
+      }));
     }
     function photoImage(src,alt){
       const img=el('img');img.alt=alt;img.src=src;img.style.maxWidth='100%';img.style.maxHeight='22rem';return img;
@@ -181,6 +243,9 @@
       const reply=(choice,text='')=>mutate('task_list_reply',{...base,choice,text});
       if(ft.response!=='accepted'||ft.assignment!=='this_phone')actions.append(button('I’ll get this',()=>reply('claim')));
       else {
+        if(proposal?.pickup_message)actions.append(button('Mark picked up',()=>mutate('task_list_reply',{
+          ...base,choice:'pickup_decision',decision_message:proposal.pickup_message
+        })));
         if(ft.approved_replacement)actions.append(button('Got the replacement',()=>mutate('task_list_reply',{
           ...base,choice:'pickup',preference_version:ft.approved_replacement.version
         })));
@@ -224,12 +289,23 @@
       form.append(mic,el('small','Say “I’ll get this”, “Release claim”, “Done”, “Blocked”, or “Remind me in 3 days” to save that response. Other speech stays here for review.'));
       const send=el('button','Send reply');send.type='submit';form.append(send);form.addEventListener('submit',event=>{event.preventDefault();void reply('reply',text.value);});row.append(form);
     }
-    const timer=setInterval(()=>{if(!host.querySelector('input:focus,textarea:focus,select:focus')&&(selected||lists.length<=20))void refresh();},15000);
+    const timer=setInterval(()=>{if(!host.querySelector('input:focus,textarea:focus,select:focus')&&(selected||lists.length<=20))void refresh(view==='checkout');},15000);
     const tab=document.getElementById('phone-lists')?null:document.getElementById('phone-tab-requests');const open=()=>{if(enabled&&!saving){stopVoice();if(!selected)selected=lastList();frame();status('Checking current list access…');void refresh(true);}};tab?.addEventListener('click',open);
     const navigation=event=>{if(event.target.closest?.('[role="tab"]'))queueMicrotask(()=>{if(!visible())stopVoice();});};
     document.addEventListener('click',navigation);document.addEventListener('keydown',navigation);
     const visibility=()=>{if(photoPicker?.isConnected)return;if(document.hidden){++serial;loading=false;stopVoice();frame();}else void refresh(true);};document.addEventListener('visibilitychange',visibility);
-    const dispose=()=>{clearInterval(timer);tab?.removeEventListener('click',open);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('click',navigation);document.removeEventListener('keydown',navigation);clear();};window.addEventListener('pagehide',dispose,{once:true});
-    return {open:open,async openNotification(ref,taskId){if(!visible()||typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref))return;if(saving){status('Finish the current save before opening another item.');return;}stopVoice();++serial;loading=false;selected=ref;view='all';listData=null;await refresh(true);const row=host.querySelector('[data-shared-task="'+Number(taskId)+'"]');if(row)row.scrollIntoView({block:'nearest'});else if(taskId&&listData?.next_cursor)status('Use Load more list items to reach the requested item.');},bind(d,active){const nextIdentity=d?.status==='approved'?[d.id,d.generation].join(':'):'';const nextEnabled=!!active&&!!nextIdentity;const changed=identity!==nextIdentity||enabled!==nextEnabled;if(changed)clear();identity=nextIdentity;if(changed&&nextEnabled)selected=lastList();device=d;enabled=nextEnabled;host.hidden=!enabled;if(enabled){if(!host.children.length){frame();status('Open Lists to read shared lists.');}void refresh();}}};
+    const focus=()=>{if(view==='checkout')void refresh(true);};window.addEventListener('focus',focus);
+    const dispose=event=>{if(event.persisted)return;clearInterval(timer);window.removeEventListener('focus',focus);tab?.removeEventListener('click',open);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('click',navigation);document.removeEventListener('keydown',navigation);clear();};window.addEventListener('pagehide',dispose);
+    async function openNotification(ref,taskId=0){
+      if(!visible()||typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref))return false;
+      if(saving){status('Finish the current save before opening another item.');return false;}
+      stopVoice();++serial;loading=false;selected=ref;view='all';listData=null;frame();
+      if(!await refresh(true,false,Number(taskId)))return false;
+      if(!taskId)return true;
+      const row=host.querySelector('[data-shared-task="'+Number(taskId)+'"]');
+      if(!row){status('This item is no longer on the shared list.');return false;}
+      row.tabIndex=-1;row.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});return true;
+    }
+    return {open,openNotification,lastList,bind(d,active){const nextIdentity=d?.status==='approved'?[d.id,d.generation].join(':'):'';const nextEnabled=!!active&&!!nextIdentity;const changed=identity!==nextIdentity||enabled!==nextEnabled;if(changed)clear();identity=nextIdentity;if(changed&&nextEnabled)selected=lastList();device=d;enabled=nextEnabled;host.hidden=!enabled;if(enabled){if(!host.children.length){frame();status('Open Lists to read shared lists.');}void refresh();}}};
   };
 })();

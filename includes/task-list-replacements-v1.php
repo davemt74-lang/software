@@ -72,6 +72,18 @@ function vp3_replacement_page_v1(PDO $pdo,int $list,array $ids): array
     $q->execute([$list,...$ids]);return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'task_id');
 }
 
+/** A one-time approval belongs to this occurrence and its original live claimant. */
+function vp3_replacement_pickup_message_v1(?array $proposal,array $g,array $a,array $task): ?int
+{
+    if (!$proposal || !in_array($proposal['decision'],['use','remember'],true)
+        || !$g['can_check'] || $proposal['share_ref']!==$g['share_ref']
+        || (int)$proposal['share_revision']!==(int)$g['revision']
+        || $a['assignee_ref']!==$g['share_ref'] || $a['response']!=='accepted'
+        || (int)$a['revision']!==(int)$proposal['assignment_revision']
+        || in_array($task['status'],['completed','cancelled'],true) || $task['title']!==$proposal['suggestion']) return null;
+    return (int)$proposal['message_id'];
+}
+
 function vp3_replacement_pref_v1(PDO $pdo,int $list,string $original): ?array
 {
     if(!table_exists('agent_task_replacement_prefs_v1'))return null;

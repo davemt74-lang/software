@@ -41,10 +41,14 @@ foreach(['claim','replacement'] as $choice){
 }
 ck($pending()===['ok'=>true,'count'=>2,'first'=>$first],'multiple live questions keep the oldest first');
 $decide($lastMessage(),'skip');
+$resume=static fn($phone,$seen=0)=>ftPhone($phone,'task_list_resume',['seen_skip'=>$seen]);
+ck($resume('b')['decision']['choice']==='skip'&&$resume('b',$lastMessage())['decision']===null,'skipped decision shortcut clears after this phone has viewed it');
+ck($resume('a')['decision']===null,'pending and other-phone decisions do not appear on the landing page');
 ftFails(fn()=>$send('a','replacement','Skim milk'),409,'second outstanding request is rejected');
 ck(runControl(['action'=>'replacement_read','message_id'=>$mid])['suggestion']==='2% milk'&&$project('b')['followthrough']['replacement']['decision']==='pending','private Chat and phones use the saved proposal');
 ftFails(fn()=>vp3_task_controls_execute_v1($pdo,$u,$p,11,['action'=>'replacement_decide','message_id'=>$mid,'choice'=>'skip'],$now),403,'another conversation cannot act on the card');
 ck($decide($mid,'look')['decision']==='look'&&$project('a')['title']==='Whole milk'&&$project('b')['followthrough']['replacement']['decision']==='look','keep looking preserves the original item and informs both phones');
+ck($resume('a')['decision']['choice']==='look','keep-looking decision returns the exact shopper to the original');
 ck($pending()['count']===0,'answered questions clear across owner reads');
 $send('a','replacement','2% milk');$mid=$lastMessage();$send('a','release');
 ck($pending()['count']===0,'a released claim drops out even before an owner opens the card');
@@ -53,6 +57,12 @@ $send('a','claim');$send('a','replacement','2% milk');$mid=$lastMessage();
 $decide($mid,'use');$decide($mid,'use');
 ftFails(fn()=>$decide($mid,'skip'),409,'contradictory decisions cannot overwrite an approval');
 ck($project('b')['title']==='2% milk'&&$project('a')['followthrough']['claimed_by']==='Kitchen'&&ftFresh($product)['notes']==='Owner note'&&ftFresh($product)['priority_rating']===8,'approval retains claim, notes and priority');
+$pickupInput=static fn($letter,$message)=>ftInput(ftRead($letter,$shopping),$product['id'],['choice'=>'pickup_decision','decision_message'=>$message]);
+ftFails(fn()=>ftPhone('a','task_list_reply',$pickupInput('a',$mid+1)),409,'a changed decision pointer cannot complete an item');
+ftFails(fn()=>ftPhone('b','task_list_reply',$pickupInput('b',$mid)),403,'the decision cannot be picked up by a different shopper');
+$GLOBALS['denied']['brain:'.$product['id']]=true;
+ck($resume('a')['decision']===null,'a denied item disappears from the shortcut even with an active list grant');
+unset($GLOBALS['denied']['brain:'.$product['id']]);
 $send('a','replacement','Oat milk');$mid=$lastMessage();$decide($mid,'skip');
 ck($project('a')['status']==='cancelled'&&$project('b')['followthrough']['replacement']['decision']==='skip','skip closes the item on both phones');
 

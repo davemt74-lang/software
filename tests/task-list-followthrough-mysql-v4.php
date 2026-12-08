@@ -120,6 +120,11 @@ try{
     $reply($coffee,'claim');$reply($coffee,'replacement','House blend');
     $card=(int)$pdo->query('SELECT MAX(message_id) FROM agent_task_replacements_v1')->fetchColumn();
     nativeControlFtV4(['action'=>'replacement_decide','message_id'=>$card,'choice'=>'remember']);
+    $resume=nativePhoneFtV4('a','task_list_resume',[]);
+    ck($resume['decision']['message_id']===$card,'native resume reads the latest approved item for the claimant');
+    $approvedPickup=nativePhoneInputFtV4(nativeReadFtV4('a',$l),$coffee['id'],['choice'=>'pickup_decision','decision_message'=>$card]);
+    $approvedReceipts=parallelFtV4('pickup',$approvedPickup);
+    ck(count(array_filter($approvedReceipts,fn($r)=>$r['replayed']))===3,'four concurrent confirmations commit the approved occurrence once');
     $later=nativeMakeFtV4('task','Ground coffee',['list_id'=>$l['id']]);$reply($later,'claim');
     $pref=vp3_replacement_pref_v1($pdo,$l['id'],'Ground coffee');
     $pickup=nativePhoneInputFtV4(nativeReadFtV4('a',$l),$later['id'],['choice'=>'pickup','preference_version'=>$pref['version']]);

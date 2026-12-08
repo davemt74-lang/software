@@ -62,7 +62,7 @@ try {
     $recordAction=in_array($action,['camera_record_accept','camera_record_review','camera_record_decline'],true);
     $mediaAction=in_array($action,['media_submit_discard','media_submit_status'],true);
     $productionAction=in_array($action,['production_tasks','production_task_read','production_accept','production_decline','production_question'],true);
-    $taskListAction=in_array($action,['task_lists','task_list_read','task_list_check','task_list_add','task_list_remove','task_list_reply','task_list_preferences','task_list_remind','task_list_reminder_cancel'],true);
+    $taskListAction=in_array($action,['task_lists','task_list_resume','task_list_read','task_list_check','task_list_add','task_list_remove','task_list_reply','task_list_preferences','task_list_remind','task_list_reminder_cancel'],true);
     $reviewAction=in_array($action,['media_review_list','media_review_read','media_review_file'],true);
     $handoffTargetAction=in_array($action,['handoff_claim','handoff_check','handoff_finish'],true);
     if (!$taskListAction && !$productionAction && !$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','trip_eta','trip_history','trip_coming_out','trip_pickup','trip_pickup_withdraw','trip_stop_suggest','pickup_request','pickup_request_withdraw','start','fix','stop','denied','disconnect', 'push_preview',
