@@ -3,6 +3,7 @@ declare(strict_types=1);
 require __DIR__.'/agent-try-on-v1.php';
 require_once dirname(__DIR__).'/includes/agent-commerce-v800-part2.php';
 vp3_ad_install($pdo);vp3_ad_install($pdo);
+$pdo->exec('INSERT INTO vp3_ad_wallets(brand,balance) VALUES(2,10000),(1,10000)');
 $pdo->exec("CREATE TABLE agent_commerce_products_v800(id INTEGER PRIMARY KEY,owner_user_id INTEGER,is_active INTEGER,title VARCHAR(190),description VARCHAR(1000));
 INSERT INTO agent_commerce_products_v800 VALUES(91,2,1,'Cafe porcelain cup','Brown espresso cup and saucer'),(92,1,1,'Other owner','Private product')");
 $photo=file_get_contents(__DIR__.'/fixtures/advertising-espresso.jpg');

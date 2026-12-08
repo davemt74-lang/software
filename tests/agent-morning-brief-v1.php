@@ -328,4 +328,15 @@ ad_query($pdo,'UPDATE vp3_ad_budgets SET daily_cap=NULL,lifetime_cap=NULL WHERE 
 canvas_pipeline_check(!ad_budget_alerts($pdo,$owner,8,12,$stamp) && !ad_budget_announce($pdo,$owner,8,12,$stamp),
     'healthy or unlimited campaigns supply neither a warning nor a briefing item');
 
+ad_funds_ensure($pdo,(int)$owner['id']);
+ad_query($pdo,'UPDATE vp3_ad_wallets SET balance=5,after_deposit=30 WHERE brand=?',[$owner['id']]);
+$funds=ad_budget_alerts($pdo,$owner,8,12,$stamp);
+canvas_pipeline_check(count($funds)===1 && reset($funds)['action']==='Add funds' && ad_budget_announce($pdo,$owner,8,12,$stamp)===1
+    && ad_budget_announce($pdo,$owner,8,12,$stamp)===0,'one shared low balance produces one private Add funds card');
+canvas_pipeline_check(morning_brief_post($owner,$otherBinding,['coverage'=>[],'items'=>[]],$budgetDay->modify('+1 day')),
+    'shared funds can supply a morning briefing');
+$briefs=morning_brief_rows();$fundsBrief=end($briefs);
+canvas_pipeline_check(str_contains($fundsBrief['message'],'$0.05') && str_contains($fundsBrief['context_json'],'Add funds')
+    && !morning_brief_hidden($fundsBrief,$owner,8,12),'shared funds carry a verified funding link into the private briefing');
+
 echo 'MORNING_BRIEF=PASS ('.($checks-$briefStart).' assertions, '.($mysql?'mysql':'sqlite').")\n";

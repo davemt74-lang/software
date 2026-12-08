@@ -23,6 +23,7 @@ if(($argv[1]??'')==='--woo-verify'){
     check((int)$db->query("SELECT COUNT(*) FROM vp3_ad_events WHERE kind='purchase'")->fetchColumn()===1,'Woo retries retain one purchase');exit;
 }
 vp3_ad_install($db);
+$db->exec('INSERT INTO vp3_ad_wallets(brand,balance) VALUES(2,10000)');
 $db->exec("CREATE TABLE users(id INT PRIMARY KEY,is_active INT);
     CREATE TABLE agent_commerce_products_v800(id INT,owner_user_id INT,payment_mode TEXT,price_cents INT,is_active INT);
     CREATE TABLE agent_commerce_order_items_v800(order_id INT,product_id INT,total_cents INT);

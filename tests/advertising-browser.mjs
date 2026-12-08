@@ -43,6 +43,8 @@ try{
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);
+  await page.getByRole('heading',{name:'Advertising balance'}).waitFor();
+  assert.match(await page.locator('#funds').innerText(),/\$100\.00/);
   const f=n=>page.locator('#campaign [name="'+n+'"]');
   await f('brand').fill('Studio Cafe');await f('source').selectOption('vp3');await f('product_id').selectOption('23');
   assert.match(await page.locator('#catalog-description').innerText(),/Ceramic espresso cup/);
@@ -108,6 +110,11 @@ try{
     $placement=ad_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>3,'generation_id'=>ad_id()],['advertising_keywords'=>['espresso','cup']],false));
     echo $placement['url'];
   `],{cwd:root,env:{...process.env,ADVERTISING_WEB_DB:path.join(root,'test.sqlite')}}).toString().trim();
+  await admin.goto(origin+'/admin/advertising.php?tab=funds');
+  const statement=admin.getByRole('article').filter({hasText:'Studio Cafe'});
+  assert.match(await statement.innerText(),/\$99\.65/);
+  await statement.getByRole('link',{name:/Artist share/}).click();
+  await admin.getByRole('heading',{name:'Campaign activity'}).waitFor();
   const shopper=await as(3);
   await shopper.goto(url);
   const csrf=await shopper.locator('input[name=csrf_token]').first().inputValue();

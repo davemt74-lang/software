@@ -166,6 +166,7 @@ return [
         'currency' => 'usd',
         'stripe' => [
             'secret_key' => '',
+            // Prepaid ads use /billing-webhook.php for checkout.session.completed and charge.refunded.
             'webhook_secret' => '',
             'allow_promotion_codes' => true,
             'automatic_tax' => false,

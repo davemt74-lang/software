@@ -110,6 +110,7 @@ function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
         if(!$rev){
             $q=$db->prepare('INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at) VALUES(?,?,1,?,?,?,?,?,?,?,?,?)');
             $q->execute([$id,$owner,$status,$category,$productId,$brief,$ppr,$ppc,$mime,$image,$now]);
+            ad_funds_ensure($db,$owner);
             ad_query($db,'INSERT INTO vp3_ad_budgets(campaign) VALUES(?)',[$id]);
             if(array_key_exists('daily_cap',$input)||array_key_exists('lifetime_cap',$input))
                 ad_budget_save($db,$owner,$id,$input);
@@ -162,11 +163,11 @@ function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?
 function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replaceCandidate=false,int $shopper=0,bool $all=false): array
 {
     if(($match['analysis']??'')!=='complete'||!table_exists('vp3_ad_campaigns_v1'))return $match;
-    if(!table_exists('vp3_ad_holds'))return array_replace($match,['winner'=>null,'eligible'=>[],'reason'=>'Advertising is awaiting Database Upgrade.']);
+    if(!table_exists('vp3_ad_holds')||(!$testCampaign&&!table_exists('vp3_ad_wallets')))return array_replace($match,['winner'=>null,'eligible'=>[],'reason'=>'Advertising is awaiting Database Upgrade.']);
     $terms=vp3_ad_observed_terms($match['advertising_keywords']??[]);
     if(!$terms)return $match;
-    $budgetJoin=$testCampaign?'':' LEFT JOIN vp3_ad_budgets b ON b.campaign=c.id';
-    $fields=$testCampaign?'':',b.paused,b.daily_cap,b.lifetime_cap,b.spent,b.day_start,b.day_spent,
+    $budgetJoin=$testCampaign?'':' LEFT JOIN vp3_ad_budgets b ON b.campaign=c.id LEFT JOIN vp3_ad_wallets w ON w.brand=c.owner_user_id';
+    $fields=$testCampaign?'':',w.balance,b.paused,b.daily_cap,b.lifetime_cap,b.spent,b.day_start,b.day_spent,
         EXISTS(SELECT 1 FROM vp3_ad_deals d WHERE d.campaign=c.id AND d.status=\'accepted\' AND d.artist=?) artist_view';
     $q=$db->prepare('SELECT c.id,c.owner_user_id,c.revision,c.brief,c.category,c.ppr,c.ppc'.$fields.vp3_ad_live_sql($budgetJoin).' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')');
     $q->execute($testCampaign?array_keys($terms):[$shopper,...array_keys($terms)]);$eligible=[];
@@ -179,7 +180,8 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
     foreach($rows as $row){
         if(!$testCampaign){
             $billable=$shopper!==(int)$row['owner_user_id'] && !$row['artist_view'];
-            if(!ad_budget_fits($row,$billable?(int)$row['ppr']:0,$day))continue;
+            $cost=$billable?(int)$row['ppr']:0;
+            if(!ad_budget_fits($row,$cost,$day)||($cost>0 && $cost>(int)$row['balance']))continue;
         }
         $ad=json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR);
         $hits=array_values(array_filter($ad['keywords'],static fn($term)=>isset($terms[$term])));
