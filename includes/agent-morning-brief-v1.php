@@ -338,13 +338,18 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
             }
             if(count($budgets)>3)$assessment['message'].="\n".(count($budgets)-3).' more campaigns have low budgets.';
         }
+        require_once __DIR__.'/operator-daily-brief-v1.php';
+        $operator=vp3_operator_daily_brief_v1($pdo,$user,$agent,$cid);
+        $through=(int)($operator['through']??0);
+        if($through>0)$assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
         if($assessment===null)return false;
-        if($prioritySlot&&!$budgets&&!array_filter($assessment['selected'],static fn(array $item):bool=>!in_array($item['specialist'],['media','curiosity'],true)))return false;
+        if($prioritySlot&&!$through&&!$budgets&&!array_filter($assessment['selected'],static fn(array $item):bool=>!in_array($item['specialist'],['media','curiosity'],true)))return false;
 
         $proof=['local_day'=>$day,'timezone'=>$local->getTimezone()->getName(),'assessed_at'=>$now->getTimestamp(),
             'conversation_id'=>$cid,'binding_revision'=>$binding['revision'],'routing_revision'=>$settings['revision'],
             'checked'=>$assessment['checked'],'selected'=>$assessment['selected'],'work'=>$assessment['work'],'grouped'=>$assessment['grouped'],
             'payload_hash'=>vp3_morning_brief_payload_hash_v1($assessment['message'],$assessment['links'])];
+        if($through>0)$proof['operator_through']=$through;
         if($budgets)$proof['budget_campaigns']=array_keys(array_slice($budgets,0,3,true));
         $id=agent_brain_v122_upsert_system_memory($user,'initiative_sweep',$subject,'Morning brief assessment',$proof);
         if($id<1)throw new RuntimeException('Morning brief assessment could not be saved.');
@@ -358,7 +363,7 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
 }
 
 /** An earlier brief keeps its assessment, but Chat can show only evidence the owner can still read. */
-function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $row,array $context): array
+function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $row,array $context,bool $presentOperator=true): array
 {
     try{
         $owner=(int)($user['id']??0);
@@ -400,6 +405,19 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
                     ||!in_array(vp3_coordination_item_route_v1($rules,$item)['action'],['ask','report'],true)){
                     throw new RuntimeException('Morning brief source changed.');
                 }
+            }
+        }
+        // Caller details are a read-time projection and cannot be supplied by a saved Chat payload.
+        if (array_key_exists('operator_brief',$context)) {
+            unset($context['operator_brief']);
+            $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
+        }
+        if ($presentOperator && !empty($saved['operator_through'])) {
+            require_once __DIR__.'/operator-daily-brief-v1.php';
+            $card=vp3_operator_daily_brief_v1($pdo,$user,$agent,$conversation,(int)$saved['operator_through']);
+            if ($card!==null) {
+                $context['operator_brief']=['count'=>$card['count'],'items'=>$card['items']];
+                $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
             }
         }
         return $row;

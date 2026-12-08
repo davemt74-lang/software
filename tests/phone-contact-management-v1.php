@@ -10,7 +10,7 @@ require_once dirname(__DIR__).'/includes/agent-operator-history-v1.php';
 require_once dirname(__DIR__).'/includes/agent-operator-followups-v1.php';
 require_once dirname(__DIR__).'/includes/phone-contact-management-v1.php';
 require_once dirname(__DIR__).'/includes/phone-contact-schedules-v1.php';
-$dsn=getenv('VP3_PHONE_MYSQL_DSN')?:'sqlite::memory:';$mysql=str_starts_with($dsn,'mysql:');
+$dsn=getenv('VP3_PHONE_MYSQL_DSN')?:'sqlite:file:operator-'.bin2hex(random_bytes(8)).'?mode=memory&cache=shared';$mysql=str_starts_with($dsn,'mysql:');
 $pdo=new PDO($dsn,$mysql?(getenv('VP3_PHONE_MYSQL_USER')?:'root'):null,$mysql?(getenv('VP3_PHONE_MYSQL_PASSWORD')?:''):null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 if($mysql)$pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES,false);
 function db(): PDO{return $GLOBALS['pdo'];}
