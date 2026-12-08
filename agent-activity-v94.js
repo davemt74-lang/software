@@ -89,7 +89,7 @@
       ||Number(chat.conversationId?.())!==core.conversation_id
       ||Number(chat.agentId?.()??pageAgent)!==pageAgent||!core.health
       ||core.health.agent_id!==pageAgent||core.health.conversation_id!==core.conversation_id)return;
-    if(core.budget_cards_posted>0)void chat.syncConversation?.(core.conversation_id)?.catch(()=>{});
+    if(core.budget_cards_posted>0||core.recovery_cards_posted>0)void chat.syncConversation?.(core.conversation_id)?.catch(()=>{});
     lastCoreContext=core;lastCoreKey=sentKey;lastCoreAt=Date.now();
     window.dispatchEvent(new CustomEvent('vp3:agent-core-context',{detail:core}));
   }

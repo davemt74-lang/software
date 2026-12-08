@@ -38,6 +38,11 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
     foreach($rows as &$row){
         if(($row['role']??null)!=='assistant')continue;
         $context=json_decode((string)($row['context_json']??''),true,32);
+        if(($context['source']??null)==='advertising_recovery'){
+            require_once __DIR__.'/ad-budget-alerts.php';
+            $row=ad_recovery_history($pdo,$user,$agent,$conversation,$row,$context);
+            continue;
+        }
         if(($context['source']??null)==='advertising_budget_notice'){
             require_once __DIR__.'/ad-budget-alerts.php';
             if(!ad_budget_history_allowed($pdo,$user,$agent,$conversation,[$context['ad_budget_card']['campaign']??null])){

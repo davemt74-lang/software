@@ -8,7 +8,7 @@ require_permission('chat.access');
 $db=db();$user=current_user();$owner=(int)$user['id'];
 header('Cache-Control: private, no-store');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
-if(!table_exists('vp3_aff_stores')||!table_exists('vp3_ad_published_revisions')||!table_exists('vp3_ad_wallet_entries'))redirect(url('/upgrade.php'));
+if(!table_exists('vp3_aff_stores')||!table_exists('vp3_ad_published_revisions')||!table_exists('vp3_ad_wallet_entries')||!table_exists('vp3_ad_recoveries'))redirect(url('/upgrade.php'));
 $access=vp3_specialist_runtime_access_v1($db,$user,'advertising');
 if(!$access['allowed']){
     if($access['reason']!=='user_disabled'){
@@ -72,11 +72,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
 $statusTime=time();
 $campaigns=ad_owner_delivery_status($db,$owner,$statusTime);
 $delivery=$campaigns[$id]??null;
-$blockerNames=[
-    'account'=>'Brand account inactive','draft'=>'Unpublished draft','paused'=>'Campaign paused',
-    'hold'=>'Admin hold','product'=>'Catalog product unavailable','funds'=>'Insufficient brand balance',
-    'budget_pause'=>'Budget delivery paused','daily'=>'Daily limit','lifetime'=>'Lifetime limit',
-];
+
 $q=$db->prepare('SELECT id,title,description,is_active FROM agent_commerce_products_v800 WHERE owner_user_id=? AND (is_active=1 OR id=?) ORDER BY title,id');
 $q->execute([$owner,(int)($row['product_id']??0)]);$products=$q->fetchAll(PDO::FETCH_ASSOC);
 $brief=$row?json_decode($row['brief'],true):[];$source=empty($row['product_id'])?'external':'vp3';
@@ -99,7 +95,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body>
 <header><a href="<?=e(url('/ad-partners.php'))?>">Music partnerships</a><a href="<?=e(url('/commerce.php'))?>">VP3 Commerce</a><a href="<?=e(url('/chat.php'))?>">Agent Chat</a></header>
 <main><h1>Advertising Specialist</h1><div class="layout"><nav aria-label="Your campaigns"><a class="new" href="<?=e(url('/advertising.php'))?>">+ New campaign</a>
-<?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>#delivery" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'])?></small><small><?=e($item['blockers']?implode(' · ',array_map(static fn($key)=>$blockerNames[$key],$item['blockers'])):'Ready to show')?></small></a><?php endforeach;?></nav>
+<?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>#delivery" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'])?></small><small><?=e($item['blockers']?implode(' · ',array_map(static fn($key)=>AD_DELIVERY_BLOCKERS[$key],$item['blockers'])):'Ready to show')?></small></a><?php endforeach;?></nav>
 <div class="editor"><h2><?=$row?'Edit campaign':'New campaign'?></h2>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
 <?php if($delivery):?><section id="delivery" aria-labelledby="delivery-title">
@@ -107,7 +103,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <?php if(!$delivery['blockers']):?><p>Ready to show on a matching try-on.</p>
 <a href="<?=e(url('/chat.php?vp3_campaign_test='.vp3_ad_key($delivery)))?>">Test this campaign</a>
 <?php else:?>
-<ul><?php foreach($delivery['blockers'] as $blocker):?><li><strong><?=e($blockerNames[$blocker])?></strong>
+<ul><?php foreach($delivery['blockers'] as $blocker):?><li><strong><?=e(AD_DELIVERY_BLOCKERS[$blocker])?></strong>
 <?php switch($blocker): case 'funds':?>
 <p><?=e($money((int)$delivery['balance']))?> available. This <?=((int)$delivery['ppr']>0?'render':'click-only campaign')?> needs <?=e($money($delivery['cost']))?>.</p>
 <a href="#funding-amount">Add funds</a>

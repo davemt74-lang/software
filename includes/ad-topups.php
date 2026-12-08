@@ -68,6 +68,7 @@ function ad_topup_event(PDO $db,array $event): void
         if($r['live']){
             if(!ad_funds_entry($db,$brand,'deposit',$amount,$id))throw new RuntimeException('Wallet unavailable.');
             if($returned&&!ad_funds_entry($db,$brand,'refund',-$returned,$id.':'.$returned))throw new RuntimeException('Wallet unavailable.');
+            ad_recovery_funded($db,$brand,$id,$amount);
         }
     });
 }

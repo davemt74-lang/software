@@ -150,6 +150,12 @@ function vp3_ad_live_sql(string $joins=''): string
         WHERE c.status='active' AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id) AND (c.product_id IS NULL OR p.is_active=1)";
 }
 
+const AD_DELIVERY_BLOCKERS = [
+    'account'=>'Brand account inactive','draft'=>'Unpublished draft','paused'=>'Campaign paused',
+    'hold'=>'Admin hold','product'=>'Catalog product unavailable','funds'=>'Insufficient brand balance',
+    'budget_pause'=>'Budget delivery paused','daily'=>'Daily limit','lifetime'=>'Lifetime limit',
+];
+
 /** Owner's view of ordinary billable delivery. No shopper, test placement or charge is created. */
 function ad_owner_delivery_status(PDO $db, int $owner, int $now): array
 {

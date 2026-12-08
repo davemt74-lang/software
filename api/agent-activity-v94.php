@@ -70,6 +70,7 @@ try{
           'health'=>vp3_initiative_worker_health_v1($pdo,$user,$agentId,$conversationId)];
         try{
           require_once dirname(__DIR__).'/includes/ad-budget-alerts.php';
+          $core['agent_core_context']['recovery_cards_posted']=ad_recovery_announce($pdo,$user,$agentId,$conversationId,time());
           $core['agent_core_context']['budget_cards_posted']=ad_budget_announce($pdo,$user,$agentId,$conversationId,time());
         }catch(Throwable $error){
           agent_runtime_v125_trace('advertising.budget_notice_unavailable',['user_id'=>(int)$user['id'],'error_class'=>get_class($error)]);
