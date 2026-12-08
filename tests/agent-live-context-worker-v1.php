@@ -146,6 +146,20 @@ live_worker_verify($pdo,'actual Brain-missing CLI cycle');
 live_worker_check($pdo->query("SELECT name FROM sqlite_master WHERE name='agent_memory_items'")->fetchColumn()===false,
     'Brain-missing worker cleanup installs no memory or policy table');
 
+// An optional mission scheduler failure and an incomplete first-review install
+// must not prevent independent inbox and report work in the same CLI pass.
+require_once $production.'/includes/agent-connection-gmail-inbox-initial-v1.php';
+$pdo->exec('CREATE TABLE agent_connection_gmail_inbox_v1(owner_user_id INTEGER PRIMARY KEY)');
+agent_connection_gmail_inbox_initial_install_v1($pdo);
+$pdo->exec('DROP TABLE agent_cloud_mission_scheduler_v1');
+$pdo->exec('CREATE TABLE agent_cloud_mission_scheduler_v1(incomplete INTEGER)');
+$partial=live_worker_run('agent-worker-v1910.php',$brainFile);
+live_worker_check($partial['exit']===0,'independent worker stages survive an incomplete mission scheduler');
+$cycle=json_decode(trim($partial['output']),true,32,JSON_THROW_ON_ERROR)['cycle'];
+live_worker_check(isset($cycle['gmail_inbox_review']) && !isset($cycle['gmail_first_review'])
+    && $cycle['gmail_content_report']===0 && $cycle['failed']>=2,
+    'a failed initial Gmail review still allows the running-report sweep in the same pass');
+
 $scheduleFile=$workerRoot.'/schedule-missing.sqlite';$pdo=live_worker_seed($scheduleFile,false);
 $scheduled=live_worker_run('schedule.php',$scheduleFile);
 live_worker_check($scheduled['exit']===0,'the actual direct scheduling entry returns safely with durable jobs unavailable'

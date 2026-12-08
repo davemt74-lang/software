@@ -16,7 +16,9 @@ assert.doesNotMatch(legacyWrapper, /Stem Studio|Video Editor|workspace-main-side
 
 // Primary navigation is rendered from canonical keyed destinations. Keep the source
 // contract aligned with the consolidated shell rather than expecting duplicated anchors.
-assert.match(mainSidebar, /\$mainSidebarPrimaryOrder = \['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','canvases','transcriptions','calendar','scheduling','profile_commerce','campaigns','rewards','team'\]/, 'canonical Agent sidebar must retain the primary destination order');
+assert.match(mainSidebar, /\$mainSidebarPrimaryOrder = \['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','canvases','transcriptions','calendar','scheduling','profile_commerce','campaigns','advertising','rewards','team'\]/, 'canonical Agent sidebar must retain the primary destination order');
+assert.ok(mainSidebar.includes("'advertising'=>'Plan & Sell'"));
+assert.ok(memberNavigation.includes("'advertising','Advertising',url('/advertising.php')"));
 for (const [key, label] of [
   ['home', 'Home'],
   ['chat', 'Agent Chat'],
@@ -28,6 +30,7 @@ for (const [key, label] of [
   ['transcriptions', 'Transcriptions'],
   ['calendar', 'Calendar'],
   ['campaigns', 'Campaigns'],
+  ['advertising', 'Advertising'],
   ['rewards', 'Rewards'],
 ]) {
   assert.ok(mainSidebar.includes(`'${key}'=>'${label}'`), `canonical Agent sidebar must retain ${label}`);

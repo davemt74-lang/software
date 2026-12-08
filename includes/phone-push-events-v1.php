@@ -131,7 +131,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             'test'=>['VP3 Phone test','Your test notification reached this phone.'],
             'approval'=>['Phone approved','This phone is now connected to VP3.'],
             'agent_request'=>['Your agent has a request',(string)vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$owner,$current['id'],$id])->fetchColumn()],
-            'private_chat'=>['New reply in Phone Chat',(string)vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_owner_replies_v1 WHERE owner_message_id=?',[$id])->fetchColumn()],
+            'private_chat'=>['Phone Chat · '.vp3_phone_account_v1($pdo,$owner,false),(string)vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_owner_replies_v1 WHERE owner_message_id=?',[$id])->fetchColumn()],
             'location_visit'=>['Visit completed','Your phone recorded that you left the shared area.'],
             'owner_location'=>['Location shared','The account owner is sharing their location with you.'],
             'owner_arrival'=>['Arrival update','The account owner has arrived.'],

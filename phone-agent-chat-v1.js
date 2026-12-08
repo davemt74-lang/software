@@ -20,6 +20,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   let agentEnabled = false, navigated = false, navigationVersion = 0;
   let editorEnabled = false;
   let deviceId = null, online = false, generation = 0, nextPoll = 0, polling = false;
+  let phoneName = 'You', ownerName = 'Owner';
   let turns = [], outgoing = null, sending = false, lastTranscript = '';
   let followReplies = true;
   let notificationRequest = null, focusNotification = false;
@@ -148,7 +149,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   function render() {
     const visible = turns.slice();
     if (outgoing && !visible.some(t => t.request_id === outgoing.request_id)) visible.push(outgoing);
-    const signature = JSON.stringify([visible,online,sending]);
+    const signature = JSON.stringify([visible,online,sending,phoneName,ownerName]);
     if (signature === lastTranscript) return;
     lastTranscript = signature;
     const keepBottom = !chat.hidden && followReplies;
@@ -159,7 +160,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
       const id = turn.request_id;
       retained.add(id);
       const retryable = turn.state === 'failed' || turn.state === 'unconfirmed';
-      const key = JSON.stringify([turn,retryable && (sending || !online || !!outgoing && outgoing.request_id !== id)]);
+      const key = JSON.stringify([turn,phoneName,ownerName,retryable && (sending || !online || !!outgoing && outgoing.request_id !== id)]);
       let row = existing.get(id);
       if (!row) {
         row = document.createElement('div');
@@ -171,14 +172,14 @@ window.VP3PhoneAgentChat = function (request, apps) {
       previous = row;
       if (row.dataset.render === key) continue;
       row.dataset.render = key;
-      const user = bubble('You',turn.message,true);
+      const user = bubble(phoneName,turn.message,true);
       const replied = turn.state === 'replied';
       const text = replied ? turn.reply :
         turn.state === 'awaiting_owner' ? 'Sent. Waiting for the owner to reply.' :
         turn.state === 'failed' ? (turn.failure_message || 'The agent could not reply.') :
         turn.state === 'unconfirmed' ? (turn.failure_message || 'Delivery could not be confirmed.') :
         outgoing?.request_id === id ? 'Sending…' : 'Waiting for a reply…';
-      const reply = bubble(replied ? (turn.reply_author === 'owner' ? 'Owner' : 'Agent') : 'Message status',text,false);
+      const reply = bubble(replied ? (turn.reply_author === 'owner' ? ownerName : 'Agent') : 'Message status',text,false);
       if (retryable) {
         const retry = document.createElement('button');
         retry.type = 'button';
@@ -190,7 +191,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
       }
       row.replaceChildren(user,reply);
       if (replied && turn.reply_author !== 'owner' && turn.owner_reply) {
-        row.append(bubble('Owner',turn.owner_reply,false));
+        row.append(bubble(ownerName,turn.owner_reply,false));
       }
     }
     for (const [id,row] of existing) if (!retained.has(id)) row.remove();
@@ -277,7 +278,9 @@ window.VP3PhoneAgentChat = function (request, apps) {
     if (chat.hidden) selectTab('chat');
     else closeApps();
   });
-  function bind(id,reachable) {
+  function bind(id,reachable,registeredName,accountName) {
+    phoneName = id && registeredName?.trim() || 'You';
+    ownerName = id && accountName?.trim() || 'Owner';
     const changed = id !== deviceId;
     const reconnected = reachable && !online;
     if (changed) {

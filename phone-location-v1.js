@@ -408,7 +408,7 @@
     mediaSubmission?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     savedPlace?.bind(paired, owner, available && !queued && navigator.onLine !== false);
     ownerLocation?.bind(paired,owner,available&&!queued&&navigator.onLine!==false&&!dead);
-    chat?.bind(paired?.id || null, available && navigator.onLine !== false);
+    chat?.bind(paired?.id || null, available && navigator.onLine !== false, paired?.name, owner);
     shareIntake?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});
     productionTasks?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);

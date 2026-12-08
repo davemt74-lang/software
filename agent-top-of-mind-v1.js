@@ -839,6 +839,13 @@
       const state=snapshot.state;
       if(state!=='ready')markup+='<p>'+esc({no_chat:'No saved work is attached to this Agent yet.',starting:'This Chat is connecting to the Agent loop.',paused:'Agent background work is paused.',linked_elsewhere:'The Agent is following another saved Chat.'}[state]||'Work status could not be verified.')+'</p>';
       const currentContext=!staleSnapshot&&!participantSelected();
+      const runner=snapshot.background_worker;
+      if(currentContext && ['never_seen','stale','failed'].includes(runner?.state)){
+        const description={never_seen:'No background Agent check-in has been recorded.',stale:'The background Agent check-in is overdue.',failed:'The background Agent check failed.'}[runner.state];
+        const last=Date.parse(runner.last_success_at);
+        markup+='<p class="agent-top-of-mind-error">'+esc(description+(Number.isFinite(last)?' Last successful check: '+new Date(last).toLocaleString()+'.':''))
+          +' Check the server cron for <code>agent-worker-v1910.php</code> with the cloud or all executor.</p>';
+      }
       const youtubeActivity=currentContext?renderYoutubeActivity(current,snapshot.youtube_activity,snapshot.music):'';
       const mediaActivity=(currentContext?renderYoutubePlaylist(current,snapshot.youtube_activity)
         +renderMediaFindings(current,snapshot.media_findings)+renderMusicPerformance(current)+renderRecentListening(snapshot.recent_listening):'')+youtubeActivity;

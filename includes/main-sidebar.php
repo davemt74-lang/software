@@ -15,7 +15,7 @@ $mainSidebarCanChat = $mainSidebarUser && has_permission('chat.access', $mainSid
 $mainSidebarCodingCanvas = $mainSidebarIsChat && $mainSidebarCanChat && personal_knowledge_available($mainSidebarUser);
 $mainSidebarCurrentSection = function_exists('member_navigation_section_label') ? member_navigation_section_label($mainSidebarActive) : 'Workspace';
 
-$mainSidebarPrimaryOrder = ['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','canvases','transcriptions','calendar','scheduling','profile_commerce','campaigns','rewards','team'];
+$mainSidebarPrimaryOrder = ['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','canvases','transcriptions','calendar','scheduling','profile_commerce','campaigns','advertising','rewards','team'];
 $mainSidebarPrimaryKeys = array_fill_keys($mainSidebarPrimaryOrder, true);
 $mainSidebarPrimaryKeys['hosting']=true;
 $mainSidebarPrimaryKeys['apps']=true;
@@ -43,6 +43,7 @@ $mainSidebarPrimaryLabels = [
     'apps'=>'Apps',
     'workspace_data'=>'HomeServer data',
     'campaigns'=>'Campaigns',
+    'advertising'=>'Advertising',
     'rewards'=>'Rewards',
     'team'=>'Team',
 ];
@@ -68,6 +69,7 @@ $mainSidebarPrimaryIcons = [
     'apps'=>'▦',
     'workspace_data'=>'⇄',
     'campaigns'=>'◆',
+    'advertising'=>'◉',
     'rewards'=>'◇',
     'team'=>'◎',
 ];
@@ -93,6 +95,7 @@ $mainSidebarPrimarySections = [
     'apps'=>'Build & Host',
     'workspace_data'=>'Workspace',
     'campaigns'=>'Plan & Sell',
+    'advertising'=>'Plan & Sell',
     'rewards'=>'Plan & Sell',
     'team'=>'Team',
 ];
