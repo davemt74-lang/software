@@ -64,7 +64,7 @@ async function phonePushOpen(reference){
   if(typeof self.clients.openWindow==='function')await self.clients.openWindow(target.href);
 }
 const shoppingAssets=['phone-offline-shopping.html','phone-offline-shopping.js','phone-offline-shopping.css'].map(name=>new URL(name,phoneAppURL).href);
-const shellCache='vp3-shopping-v1:'+phoneAppURL.pathname;
+const shellCache='vp3-shopping-v2:'+phoneAppURL.pathname;
 self.addEventListener('fetch',event=>{
   const req=event.request,url=new URL(req.url);
   if(!phonePushScope()||req.method!=='GET'||url.origin!==phoneAppURL.origin)return;
@@ -76,7 +76,7 @@ self.addEventListener('fetch',event=>{
   }
 });
 self.addEventListener('install',event=>{event.waitUntil(caches.open(shellCache).then(cache=>cache.addAll(shoppingAssets)).then(()=>self.skipWaiting()));});
-self.addEventListener('activate',event=>{event.waitUntil(self.clients.claim());});
+self.addEventListener('activate',event=>{event.waitUntil(caches.delete('vp3-shopping-v1:'+phoneAppURL.pathname).then(()=>self.clients.claim()));});
 self.addEventListener('push',event=>{
   const payload=phonePushPayload(event);
   // Every push attempts a visible alert, including invalid or unsupported data.

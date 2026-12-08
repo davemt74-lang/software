@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright';
 import {taskControlsServer} from './fixtures/task-controls-http-v1.mjs';
 
@@ -108,12 +109,49 @@ try{
   await page.reload();
   await waiting.nth(1).waitFor();
   check(await waiting.count()===2,'two offline pickups survive closing the document and reopening');
+  // Finish the same checkout from a second online session while the first holds unsynced pickups.
+  const second=(await phone('a',1280)).page;
+  await tab(second,'Lists');await click(second,'Open Groceries');await click(second,'Review before checkout');
+  const finishRequest=second.waitForRequest(r=>r.postData()?.includes('"action":"task_list_finish"'));
+  await click(second,'Finish my stop');const finishBody=(await finishRequest).postDataJSON();
+  await second.getByText(/Recap sent to private Agent Chat/).waitFor();
+  const replay=await second.request.post(server.base+'/api/phone-location-v1.php',{headers:{'X-VP3-Phone':'1',Origin:server.base},data:finishBody});
+  assert.equal(replay.status(),200);
+  const messages=()=>JSON.parse(execFileSync('php',['-r',
+    'echo json_encode((new PDO("sqlite:".$argv[1]))->query("SELECT m.id,m.conversation_id,m.context_json FROM chat_messages m JOIN agent_shopping_recaps_v1 r ON r.message_id=m.id")->fetchAll(PDO::FETCH_ASSOC));',server.tmp+'/state.sqlite'],{encoding:'utf8'}));
+  const [message]=messages();check(messages().length===1,'retried finish produces one private Chat message');
+  const ownerPage=await browser.newPage({viewport:{width:390,height:844}});
+  fs.writeFileSync(server.tmp+'/recap-review.html','<!doctype html><meta name="viewport" content="width=device-width"><article><div class="message-body"></div></article>');
+  await ownerPage.goto(server.base+'/recap-review.html');
+  await ownerPage.evaluate(()=>{window.VP3_ORB_CONFIG={csrf:'fixture',taskControlsEndpoint:'api/agent-task-controls-v1.php'};});
+  for(const script of ['task-workspace-v1.js','task-chat-actions-v1.js'])await ownerPage.addScriptTag({path:script});
+  await ownerPage.evaluate(m=>{
+    window.VP3TaskChatActionsV1.bind(document.querySelector('article'),JSON.parse(m.context_json),{
+      messageId:Number(m.id),scope:{owner:1,agent:7,cid:Number(m.conversation_id)},current:()=>true
+    });
+  },message);
+  await ownerPage.locator('summary').filter({hasText:'4 still needed'}).click();
+  const recapRow=name=>ownerPage.locator('details p').filter({has:ownerPage.getByText(name,{exact:true})});
+  await click(recapRow('3 eggs'),'Keep on list');await ownerPage.getByText(/Kept on list/).waitFor();
+  await click(recapRow('1 tsp salt'),'Skip this time');await ownerPage.getByText(/Skipped this time/).waitFor();
+  const stale=await owner({action:'shopping_recap_read',message_id:Number(message.id)});
+  const staleMilk=stale.rows.find(r=>r.id===milk.id);
   const view=await listView(),entry=view.items.find(i=>i.record.id===milk.id),other=view.phones.find(d=>d.name==='Shopping');
   await owner({action:'list_assign',id:list.id,revision:view.record.revision,task_id:milk.id,task_revision:entry.record.revision,assignment_revision:entry.assignment_revision,assignee_ref:other.ref,share_revision:other.revision});
+  const act=await second.request.post(server.base+'/api/agent-task-controls-v1.php',{data:{csrf_token:'fixture',owner_key:'1',agent_id:7,conversation_id:10,action:'shopping_recap_decide',message_id:Number(message.id),task_id:milk.id,task_revision:staleMilk.task_revision,assignment_revision:staleMilk.assignment_revision,choice:'skip'}});
+  check(act.status()===409,'a stale owner action cannot skip a reassigned item');
+  await ownerPage.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await recapRow('Milk').getByText(/With Shopping/).waitFor();
+  check(await recapRow('Milk').getByRole('button').count()===0,'other shopper is named and keeps control of the item');
   await page.context().setOffline(false);await click(page,'Refresh and sync');
   await page.getByText('Bread · Pickup confirmed.').waitFor();
   check((await owner({action:'read',kind:'task',id:bread.id})).record.status==='completed','unchanged offline pickup reaches the owner');
   check((await owner({action:'read',kind:'task',id:milk.id})).record.status!=='completed'&&await page.getByText(/Milk · Reassigned/).isVisible(),'competing reassignment wins and the phone explains it');
+  await ownerPage.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await ownerPage.locator('summary').filter({hasText:'1 picked up, 0 substitutions, 2 still needed'}).waitFor();
+  check(messages().length===1&&await recapRow('Bread').isVisible(),'late pickup updates the same expanded private card');
+  await ownerPage.setViewportSize({width:1280,height:820});
+  check(await recapRow('3 eggs').isVisible()&&await recapRow('1 tsp salt').isVisible(),'desktop retains both owner decisions');
   await share(list.id,false);await click(page,'Refresh and sync');
   await page.getByText('No shopping list is saved on this phone.').waitFor();
   check((await post(body)).status()!==200,'revoked grant erases offline copy and rejects old imports');

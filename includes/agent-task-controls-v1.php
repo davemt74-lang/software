@@ -186,6 +186,10 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
     }
     if(in_array($action,['shopping_practice_read','shopping_practice_start'],true))return vp3_shopping_owner_v1($pdo,$u,$p,$cid,$input);
     if(in_array($action,['replacement_pref_read','replacement_pref_save'],true))return vp3_replacement_pref_edit_v1($pdo,$u,$p,$input);
+    if(in_array($action,['shopping_recap_read','shopping_recap_decide'],true)){
+        require_once __DIR__.'/shopping-trip-recap-v1.php';
+        return vp3_shopping_recap_owner_v1($pdo,$u,$p,$cid,$input,$now);
+    }
     if($action==='replacement_pending')return vp3_replacement_pending_v1($pdo,$u,$p,$cid,$now);
     if(in_array($action,['replacement_read','replacement_decide'],true))return vp3_replacement_owner_v1($pdo,$u,$p,$cid,$input,$now);
     if(in_array($action,['post_read','post_execute'],true))return vp3_task_controls_post_request_v1($pdo,$u,$p,$cid,$input,$now);

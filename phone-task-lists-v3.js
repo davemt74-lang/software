@@ -57,6 +57,11 @@
       const disabled=[...host.querySelectorAll('button,input,select,textarea')].map(n=>[n,n.disabled]);disabled.forEach(([n])=>n.disabled=true);
       try{
         const data=await request(action,{...base,request_id:intents.get(signature)});if(token!==serial||!visible())return;
+        if(action==='task_list_finish'){
+          remember('');clear();saving=false;
+          if(await refresh(true))status(data.message);
+          return;
+        }
         intents.delete(signature);if(payload.choice==='replacement')drafts.delete(ref+':replacement:'+payload.task_id+':photo');if(action==='task_list_add')drafts.delete(ref);if(action==='task_list_reply')drafts.delete(ref+(payload.choice==='replacement'?':replacement:':':reply:')+payload.task_id);if(view!=='all'||data.list.next_cursor&&listData.items.length>data.list.items.length){
           saving=false;if(!await refresh(true))return;
         }else{listData=data.list;render();}
@@ -179,6 +184,10 @@
       }
       host.append(el('p','Finishing your stop leaves unfinished items and claims on the shared list.'),button('Back to list',()=>showView('all')),button('Finish my stop',async()=>{
         if(saving)return;
+        if(listData.can_check){
+          if(typeof listData.after_stop!=='string'){status('Run Database Upgrade to enable shopping trip recaps.');return;}
+          return mutate('task_list_finish',{after_stop:listData.after_stop});
+        }
         remember('');clear();
         if(await refresh(true))status('Stop finished on this phone. Unfinished items stay on the shared list.');
       }));

@@ -20,7 +20,7 @@ function setup(options={}){
     requests.push({url,request});return options.fetch?options.fetch(url,request):{ok:true,status:200};
   },
   setTimeout:(fn,ms)=>{const id=Symbol('timeout');timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)};
- sandbox.caches={open:async name=>{assert.equal(name,'vp3-shopping-v1:'+app.pathname);return {addAll:async urls=>assert.deepEqual(Array.from(urls),['html','js','css'].map(ext=>new URL('phone-offline-shopping.'+ext,app).href))};}};
+ sandbox.caches={delete:async key=>assert.equal(key,'vp3-shopping-v1:'+app.pathname),open:async name=>{assert.equal(name,'vp3-shopping-v2:'+app.pathname);return {addAll:async urls=>assert.deepEqual(Array.from(urls),['html','js','css'].map(ext=>new URL('phone-offline-shopping.'+ext,app).href))};}};
  for(const key of ['indexedDB','navigator','localStorage','sessionStorage'])Object.defineProperty(sandbox,key,{get(){throw Error('Forbidden background state or sensors: '+key);}});
  vm.runInNewContext(source,sandbox);
  const fire=(name,fields={})=>{const waits=[],event={...fields,waitUntil:promise=>waits.push(Promise.resolve(promise))};handlers.get(name)(event);return {event,promise:Promise.all(waits)};};

@@ -96,6 +96,7 @@ jobs:
           php tests/task-routines-phone-v3.php
           node tests/task-routines-api-v3.mjs
           php tests/task-list-followthrough-v4.php
+          php tests/shopping-trip-recap-v1.php
           php tests/task-list-followthrough-push-v4.php
           node tests/task-list-followthrough-api-v4.mjs
           php tests/task-reminder-push-v2.php
