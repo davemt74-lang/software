@@ -74,7 +74,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
   <script src="phone-agent-workspace-v1.js?v=4" defer></script>
   <script src="phone-save-place-v1.js?v=2" defer></script>
-  <script src="phone-information-ui-v1.js?v=5" defer></script>
+  <script src="phone-information-ui-v1.js?v=6" defer></script>
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
   <script src="phone-managed-call-ui-v1.js?v=5" defer></script>
   <script src="phone-handoff-v1.js?v=1" defer></script>
@@ -159,6 +159,13 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
           <button id="phone-push-test" type="button" class="secondary" hidden>Send test notification</button>
           <p id="phone-push-feedback" role="status"></p>
           <p id="phone-push-test-state" role="status"></p>
+          <label id="phone-lock-screen-control" hidden>Lock-screen text
+            <select id="phone-lock-screen-mode">
+              <option value="action">Action only</option>
+              <option value="preview">Action + preview</option>
+              <option value="private">Private</option>
+            </select>
+          </label>
           <details><summary>View notification history</summary><div id="phone-push-history"></div></details>
         </div>
         <p class="phone-install-note">When background delivery is enabled, alerts can notify you about private replies and information requests for this phone. Test status distinguishes push-service acceptance from an alert reported by this installation. Opening an alert checks your current connection and permissions.</p>

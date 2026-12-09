@@ -183,7 +183,9 @@
     }
     function openNotification(exchangeId){
       if(!device||!holder||!hex(exchangeId))return;
-      notificationExchange=exchangeId;focusNotification();nextRead=0;void read();
+      notificationExchange=exchangeId;
+      items=[];signature='';list.replaceChildren();setStatus('Loading request…');
+      nextRead=0;void read();
     }
     async function read(){
       if(!device||reading||writing||document.hidden)return;

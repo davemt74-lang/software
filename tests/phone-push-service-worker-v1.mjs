@@ -36,7 +36,7 @@ await test('installation lifecycle keeps the exact existing scope and caches onl
  }
 });
 await test('valid push shows only fixed generic text and keeps receipt capability out of notification data',async()=>{
- const b=setup();await b.push(payload).promise;assert.equal(b.shown.length,1);const notification=b.shown[0];assert.equal(notification.title,'VP3 Phone');assert.equal(notification.body,'Open VP3 Phone to check your updates.');assert.equal(notification.silent,false);assert.equal(notification.renotify,false);assert.equal(notification.tag,'vp3-phone-'+reference);assert.deepEqual(notification.data,{v:1,event_ref:reference});assert.equal(notification.icon,'https://phone.test/vp3/assets/phone-pwa/icon-192.png');assert.equal(Object.hasOwn(notification,'actions'),false);assert.equal(JSON.stringify(notification).includes(token),false);
+ const b=setup();await b.push(payload).promise;assert.equal(b.shown.length,1);const notification=b.shown[0];assert.equal(notification.title,'New update');assert.equal(notification.body,'Tap to view your update.');assert.equal(notification.silent,false);assert.equal(notification.renotify,false);assert.equal(notification.tag,'vp3-phone-'+reference);assert.deepEqual(notification.data,{v:1,event_ref:reference});assert.equal(notification.icon,'https://phone.test/vp3/assets/phone-pwa/icon-192.png');assert.equal(Object.hasOwn(notification,'actions'),false);assert.equal(JSON.stringify(notification).includes(token),false);
 });
 await test('authenticated preview gives a fixed preset title and preserves the existing tap',async()=>{
  const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:10,name:'Private name',url:'/admin'})})});
@@ -66,19 +66,19 @@ await test('a current ETA appears in the authenticated preview without changing 
  await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
  for(const invalid of [String(arrival),arrival-1200,arrival+8*86400]){
   const rejected=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_eta_arrival_epoch:invalid})})});
-  await rejected.push(payload).promise;assert.equal(rejected.shown[0].title,'VP3 Phone');
+  await rejected.push(payload).promise;assert.equal(rejected.shown[0].title,'New update');
  }
 });
 await test('preview timeout, unapproved details and missing sessions preserve a generic tappable alert',async()=>{
  const hung=setup({preview:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
  const pending=hung.push(payload);await flush();hung.expire(3000);await pending.promise;
- assert.equal(hung.shown[0].title,'VP3 Phone');assert.deepEqual(hung.shown[0].data,{v:1,event_ref:reference});
+ assert.equal(JSON.parse(hung.requests[0].request.body).preview_result,'timeout');assert.equal(hung.shown[0].title,'New update');assert.deepEqual(hung.shown[0].data,{v:1,event_ref:reference});
  for(const preview of [()=>({ok:false,status:401}),()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:60})})]){
-  const b=setup({preview});await b.push(payload).promise;assert.equal(b.shown[0].title,'VP3 Phone');assert.equal(b.requests.length,1);
+  const b=setup({preview});await b.push(payload).promise;assert.equal(b.shown[0].title,'New update');assert.equal(b.requests.length,1);
  }
 });
 await test('display receipt is a bounded credential-free POST to the fixed deployment-local endpoint',async()=>{
- const b=setup();await b.push(payload).promise;assert.equal(b.requests.length,1);const {url,request}=b.requests[0];assert.equal(url,'https://phone.test/vp3/api/phone-push-receipt-v1.php');assert.equal(request.method,'POST');assert.equal(request.credentials,'omit');assert.equal(request.mode,'same-origin');assert.equal(request.cache,'no-store');assert.equal(request.redirect,'error');assert.equal(request.referrerPolicy,'no-referrer');assert.equal(request.headers['X-VP3-Phone'],'1');assert.equal(request.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,receipt_token:token,kind:'displayed'});assert.equal(b.timers.size,0);
+ const b=setup();await b.push(payload).promise;assert.equal(b.requests.length,1);const {url,request}=b.requests[0];assert.equal(url,'https://phone.test/vp3/api/phone-push-receipt-v1.php');assert.equal(request.method,'POST');assert.equal(request.credentials,'omit');assert.equal(request.mode,'same-origin');assert.equal(request.cache,'no-store');assert.equal(request.redirect,'error');assert.equal(request.referrerPolicy,'no-referrer');assert.equal(request.headers['X-VP3-Phone'],'1');assert.equal(request.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,receipt_token:token,kind:'displayed',preview_result:'unavailable'});assert.equal(b.timers.size,0);
 });
 await test('no displayed receipt is sent before notification rendering succeeds',async()=>{
  const gate=defer(),b=setup({show:()=>gate.promise}),pending=b.push(payload);await flush();assert.equal(b.shown.length,1);assert.equal(b.requests.length,0);gate.resolve();await pending.promise;assert.equal(b.requests.length,1);
@@ -94,7 +94,7 @@ await test('a hung receipt request aborts after its bounded lifetime',async()=>{
 });
 await test('missing malformed oversized and unknown payloads still display a generic alert without a capability or tap action',async()=>{
  const invalid=[undefined,'{',null,[],{},'x'.repeat(1025),{...payload,v:2},{...payload,event_ref:'../../admin.php'},{...payload,event_ref:'A'.repeat(32)},{...payload,receipt_token:'x'.repeat(43)},{...payload,url:'https://private.invalid/secret'},{...payload,device_id:'d'.repeat(32)},{...payload,title:'Private Chat text',body:'private transcript',actions:[{action:'call'}]}];
- for(const value of invalid){const b=setup();await b.push(value).promise;assert.equal(b.shown.length,1);assert.equal(b.shown[0].title,'VP3 Phone');assert.equal(b.shown[0].data,null);assert.equal(b.requests.length,0);assert.equal(b.previews.length,0);assert.doesNotMatch(JSON.stringify(b.shown),/private transcript|private\.invalid|Private Chat text/);const click=b.click();await click.promise;assert.equal(click.closed(),1);assert.equal(b.opened.length,0);assert.equal(b.facts.matches,0);}
+ for(const value of invalid){const b=setup();await b.push(value).promise;assert.equal(b.shown.length,1);assert.equal(b.shown[0].title,'New update');assert.equal(b.shown[0].data,null);assert.equal(b.requests.length,0);assert.equal(b.previews.length,0);assert.doesNotMatch(JSON.stringify(b.shown),/private transcript|private\.invalid|Private Chat text/);const click=b.click();await click.promise;assert.equal(click.closed(),1);assert.equal(b.opened.length,0);assert.equal(b.facts.matches,0);}
 });
 await test('unexpected worker scope displays a generic alert but cannot navigate or issue a receipt',async()=>{
  const b=setup({scope:'https://phone.test/'});await b.push(payload).promise;assert.equal(b.shown.length,1);assert.equal(b.shown[0].data,null);assert.equal(b.requests.length,0);await b.click({data:{v:1,event_ref:reference},tag:'vp3-phone-'+reference}).promise;assert.equal(b.opened.length,0);

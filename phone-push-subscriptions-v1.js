@@ -6,6 +6,7 @@
     const enable=document.getElementById('phone-push-enable'),disable=document.getElementById('phone-push-disable'),feedback=document.getElementById('phone-push-feedback');
     const test=document.getElementById('phone-push-test'),testState=document.getElementById('phone-push-test-state');
     const historyHost=document.getElementById('phone-push-history');
+    const privacy=document.getElementById('phone-lock-screen-mode'),privacyControl=document.getElementById('phone-lock-screen-control');
     const setupLink=document.getElementById('phone-push-server-setup');
     if(!root||!info||!controls||!status||!enable||!disable||!feedback)return null;
     const scope=new URL('./phone-location.php',location.href),script=new URL('./phone-service-worker-v1.js',location.href);
@@ -120,6 +121,11 @@
     function render(){
       const p=view(),perm=permission(),isApproved=connected();
       controls.hidden=!isApproved;
+      if (privacy && privacyControl) {
+        privacyControl.hidden=!['private','action','preview'].includes(p?.lock_screen_mode);
+        privacy.value=p?.lock_screen_mode || 'action';
+        privacy.disabled=busy || !ready || navigator.onLine===false;
+      }
       enable.hidden=!isApproved||!supported()||!installed()||perm==='denied'||sameLocal(p)||(local&&!localKeyOK);
       enable.disabled=!canEnable();
       enable.textContent=local?'Save notification subscription':perm==='granted'?'Finish enabling notifications':'Enable notifications';
@@ -200,6 +206,20 @@
       d=next;ready=Boolean(available);
       render();void inspect(changed);void resolveNavigation();
     }
+    privacy?.addEventListener('change',async event=>{
+      if(!event.isTrusted||busy||!ready||d?.status!=='approved')return;
+      const mode=privacy.value,prior=view()?.lock_screen_mode,id=d.id,v=version;
+      if(!['action','preview','private'].includes(mode)||mode===prior)return;
+      busy=true;render();
+      try {
+        const saved=await request('push_lock_screen',{device_id:id,expected_mode:prior,mode});
+        if(v!==version||d?.id!==id)return;
+        if(saved.lock_screen_mode!==mode)throw Error();
+        view().lock_screen_mode=mode;notice='Lock-screen preference saved.';
+      } catch (_) {
+        if(v===version)notice='Could not confirm the lock-screen preference. Refresh connection status.';
+      } finally { if(v===version){busy=false;render();} }
+    });
     enable.addEventListener('click',async event=>{
       // Ask permission directly in this tap. Subscription then gets its own
       // trusted tap, preserving Safari activation across the OS prompt.

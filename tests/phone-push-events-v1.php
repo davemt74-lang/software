@@ -48,7 +48,7 @@ vp3_paired_phone_bind_v1($pdo,$id,1,0,8);vp3_paired_phone_bind_v1($pdo,$b['d']['
 $rid='11223344-5566-4aaa-8bbb-ccccccccccc1';
 vp3_paired_phone_chat_v1($pdo,$a['token'],'chat_send',['device_id'=>$id,'request_id'=>$rid,'message'=>'Private holder question']);
 ppe_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_push_outbox_v1')->fetchColumn()===0,'holder send is not pushed back to holder');
-$replyArgs=['agent_id'=>0,'conversation_id'=>8,'device_id'=>$id,'request_id'=>$rid,'message'=>'Private owner response'];
+$replyArgs=['agent_id'=>0,'conversation_id'=>8,'device_id'=>$id,'request_id'=>$rid,"message"=>"Private owner response\nA second private line"];
 $reply=vp3_paired_phone_owner_reply_v1($pdo,['id'=>1],['agent_id'=>0],$replyArgs);
 $event=$pdo->query('SELECT * FROM vp3_phone_push_outbox_v1')->fetch();
 ppe_check($event['device_id']===$id&&$event['source_type']==='private_chat'&&$event['source_id']===(string)$reply['reply_message_id'],'production owner reply atomically queues exact phone source');
@@ -68,7 +68,16 @@ $transport=static function(array $sub,array $vapid,string $payload,array $option
 vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,time());
 ppe_check(array_keys($payloads[0])===['v','event_ref','receipt_token'],'push payload carries only version, opaque reference and display capability');
 $preview=fn(array $phone)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$event['event_ref']])['activity_preview']??null;
-ppe_check($preview($a)===['title'=>'Phone Chat · Owner','body'=>'Private owner response'],'phone sees the actual reply on the lock screen');
+$setMode=fn(string $from,string $to)=>vp3_phone_device_v1($pdo,$a['token'],'push_lock_screen',['device_id'=>$id,'expected_mode'=>$from,'mode'=>$to]);
+ppe_check($preview($a)===['title'=>'Owner replied','body'=>'Tap to read the message.'],'default excludes reply text');
+vp3_phone_push_delivery_receipt_v1($pdo,['event_ref'=>$event['event_ref'],'receipt_token'=>$payloads[0]['receipt_token'],'kind'=>'displayed','preview_result'=>'timeout'],$now);
+$diagnosis=vp3_phone_notification_history_v1($pdo,$a['d'],$now,true)['items'][0];
+ppe_check($diagnosis['preview_result']==='timeout' && !str_contains(json_encode($diagnosis),'Private owner response'),'history records the display reason without message text');
+$setMode('action','private');
+ppe_check($preview($a)===null,'private mode excludes the sender and reply');
+ppe_reject(409,fn()=>$setMode('action','preview'),'a stale settings screen cannot enable previews');
+$setMode('private','preview');
+ppe_check($preview($a)===['title'=>'Owner replied','body'=>'Private owner response'],'phone sees the actual reply on the lock screen');
 ppe_check($preview($b)===null&&$preview($c)===null,'another phone and account cannot preview the reply');
 ppe_check((int)vp3_phone_push_delivery_event_v1($pdo,$event['event_ref'])['opened_epoch']===0,'preview does not mark the notification as opened');
 $resolved=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$event['event_ref']]);
@@ -93,16 +102,23 @@ ppe_check(vp3_paired_phone_chat_v1($pdo,$b['token'],'chat_status',['device_id'=>
 
 $profile=bin2hex(random_bytes(16));
 vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_communication_profiles_v1(owner_user_id,device_id,profile_id,revision,owner_requests,holder_requests,updated_epoch) VALUES(?,?,?,1,1,1,?)',[1,$id,$profile,$now]);
-$exchange=bin2hex(random_bytes(16));$info=['device_id'=>$id,'generation'=>1,'profile_id'=>$profile,'profile_revision'=>1,'exchange_id'=>$exchange,'kind'=>'question','message'=>'Private information request'];
+$setMode('preview','action');
+$pdo->exec("CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGER,display_name TEXT,is_active INTEGER,is_default INTEGER,agent_role TEXT)");
+$pdo->exec("INSERT INTO user_agents VALUES(1,2,'Other agent',1,1,'personal'),(2,1,'Nova',1,1,'personal')");
+$exchange=bin2hex(random_bytes(16));$info=['device_id'=>$id,'generation'=>1,'profile_id'=>$profile,'profile_revision'=>1,'exchange_id'=>$exchange,'kind'=>'photo_request','message'=>'Private information request'];
 vp3_phone_information_owner_v1($pdo,1,'information_create',$info);
 vp3_phone_information_owner_v1($pdo,1,'information_create',$info);
 $requestEvent=$pdo->query("SELECT * FROM vp3_phone_push_outbox_v1 WHERE source_type='agent_request'")->fetch();
 ppe_check($requestEvent&&$requestEvent['source_id']===$exchange&&(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='agent_request'")->fetchColumn()===1,'canonical request creation queues one exact event');
 vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,time());
+$photoPreview=vp3_phone_device_v1($pdo,$a['token'],'push_preview',['event_ref'=>$requestEvent['event_ref']]);
+ppe_check($photoPreview['activity_preview']===['title'=>'Nova requested a photo','body'=>'Tap to accept or decline.'],'photo request has actual default agent and action');
+ppe_check(vp3_phone_action_caption_v1('gmail_draft','Nova')===['Nova prepared an email draft','Tap to review the suggested reply.'],'draft action uses the verified workspace agent');
 $opened=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$requestEvent['event_ref']]);
 ppe_check($opened['target']===['tab'=>'requests','exchange_id'=>$exchange],'request notification resolves exact exchange');
 vp3_phone_device_v1($pdo,$a['token'],'information_accept',['device_id'=>$id,'generation'=>1,'profile_id'=>$profile,'profile_revision'=>1,'exchange_id'=>$exchange,'version'=>1]);
-ppe_reject(404,fn()=>vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$requestEvent['event_ref']]),'already handled request cannot reopen actionable alert');
+$reopened=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$requestEvent['event_ref']]);
+ppe_check($reopened['target']===$opened['target'] && !vp3_phone_push_source_current_v1($pdo,$a['d'],vp3_phone_push_delivery_event_source_v1($requestEvent),$now),'handled request opens its current record without issuing another alert');
 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_communication_profiles_v1 SET holder_requests=0,revision=2 WHERE device_id=?',[$id]);
 ppe_check(!vp3_phone_push_source_current_v1($pdo,$a['d'],vp3_phone_push_delivery_event_source_v1($requestEvent),$now),'request consent withdrawal invalidates source');
 

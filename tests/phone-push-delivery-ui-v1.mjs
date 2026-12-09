@@ -16,7 +16,7 @@ function fixture(){return {id:'d'.repeat(32),status:'approved',generation:8,push
 function receipt(device,overrides={}){const now=Math.floor(Date.now()/1000);return {event_ref:eventRef,device_id:device.id,subscription_revision:device.push.revision,state:'queued',attempts:0,created_epoch:now-5,expires_epoch:now+300,provider_accepted_epoch:0,client_observed_epoch:0,opened_epoch:0,retry_at:0,last_code:'',...overrides};}
 function setup(options={}){
  const location=new URL(options.url||'https://phone.test/vp3/phone-location.php'),window=new Events(),document=new Events(),elements=new Map(),calls=[],resolved=[],unavailable=[],historyCalls=[],observers=[];
- for(const id of ['phone-location','phone-info','phone-push-controls','phone-guide-notification-state','phone-push-enable','phone-push-disable','phone-push-feedback','phone-push-test','phone-push-test-state'])elements.set(id,new Element(id));
+ for(const id of ['phone-location','phone-info','phone-lock-screen-mode','phone-lock-screen-control','phone-push-controls','phone-guide-notification-state','phone-push-enable','phone-push-disable','phone-push-feedback','phone-push-test','phone-push-test-state'])elements.set(id,new Element(id));
  if(options.noTestElements){elements.delete('phone-push-test');elements.delete('phone-push-test-state');}
  document.getElementById=id=>elements.get(id)||null;document.hidden=Boolean(options.hidden);elements.get('phone-info').hidden=Boolean(options.infoHidden);
  const facts={subscriptions:0,unsubscribed:0,permissionPrompts:0,inspections:0,gesture:false,order:[]};let permission=options.permission||'granted',device=fixture(),handler=options.request||null,registrationError=false,controller;
@@ -62,6 +62,13 @@ await test('actual PHP delivery projections preserve current blockers alongside 
  }
 });
 async function ready(options={}){const b=setup(options);b.bind(options.device||fixture(),options.available!==false);await flush();return b;}
+await test('per-phone lock-screen control saves the selected privacy level',async()=>{
+ const device=fixture();device.push.lock_screen_mode='action';
+ const b=await ready({device,request:async(action,body)=>{assert.equal(action,'push_lock_screen');return {lock_screen_mode:body.mode};}});
+ const control=b.elements.get('phone-lock-screen-mode');assert.equal(control.value,'action');
+ control.value='private';await control.emit('change',{isTrusted:true});
+ assert.equal(control.value,'private');assert.equal(b.calls.at(-1).expected_mode,'action');
+});
 await test('opening Info only inspects a subscription and never requests permission or sends a test',async()=>{
  const b=await ready();assert.equal(b.facts.subscriptions,0);assert.equal(b.facts.permissionPrompts,0);assert.equal(b.calls.length,0);assert.equal(b.elements.get('phone-push-test').disabled,false);assert.match(b.elements.get('phone-push-test-state').textContent,/saved subscription does not confirm delivery/);await b.dispose();
 });

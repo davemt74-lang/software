@@ -65,6 +65,15 @@ function vp3_phone_push_delivery_install_v1(PDO $pdo,string $options=''):void
         try{$pdo->exec('ALTER TABLE vp3_phone_push_outbox_v1 ADD COLUMN source_grant_id CHAR(32) NULL');}
         catch(PDOException $e){if(!in_array((int)($e->errorInfo[1]??0),[1,1060],true)||!schema_metadata_column_exists($pdo,'vp3_phone_push_outbox_v1','source_grant_id'))throw $e;}
     }
+    foreach ([
+        ['vp3_phone_devices_v1','lock_screen_mode',"VARCHAR(10) NOT NULL DEFAULT 'action'"],
+        ['vp3_phone_devices_v1','lock_screen_binding','CHAR(64) NULL'],
+        ['vp3_phone_push_outbox_v1','preview_result','VARCHAR(24) NULL'],
+    ] as [$table,$column,$definition]) {
+        if (schema_metadata_column_exists($pdo,$table,$column)) continue;
+        try { $pdo->exec("ALTER TABLE $table ADD COLUMN $column $definition"); }
+        catch (PDOException $e) { if (!schema_metadata_column_exists($pdo,$table,$column)) throw $e; }
+    }
     foreach(['vp3_phone_push_dispatch_v1'=>'state,available_epoch,lease_expires_epoch,expires_epoch',
         'vp3_phone_push_device_events_v1'=>'owner_user_id,device_id,created_epoch'] as $name=>$columns){
         if(!$mysql){$pdo->exec('CREATE INDEX IF NOT EXISTS '.$name.' ON vp3_phone_push_outbox_v1('.$columns.')');continue;}
@@ -526,7 +535,8 @@ function vp3_phone_push_delivery_run_v1(PDO $pdo,int $limit,callable $sourceCurr
 function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):array
 {
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
-    vp3_phone_push_delivery_need_v1(!array_diff(array_keys($input),['event_ref','receipt_token','kind'])
+    vp3_phone_push_delivery_need_v1(!array_diff(array_keys($input),['event_ref','receipt_token','kind','preview_result'])
+        && (!array_key_exists('preview_result',$input)||in_array($input['preview_result'],['activity','private','timeout','unavailable','access','no_template','network','invalid'],true))
         &&is_string($input['event_ref']??null)&&preg_match('/^[a-f0-9]{32}$/D',$input['event_ref'])===1
         &&vp3_phone_push_decode_v1($input['receipt_token']??null,32)!==null&&($input['kind']??null)==='displayed');
     $hint=vp3_phone_push_delivery_event_v1($pdo,$input['event_ref']);
@@ -547,6 +557,9 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
             &&in_array($e['state'],['claimed','sending','accepted','uncertain','retry','failed'],true)
             &&hash_equals($e['receipt_hash'],hash('sha256',$input['receipt_token'])),404);
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=CASE WHEN client_observed_epoch=0 THEN ? ELSE client_observed_epoch END,updated_epoch=? WHERE event_ref=?',[$now,$now,$e['event_ref']]);
+        if (isset($input['preview_result']) && array_key_exists('preview_result',$e)) {
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET preview_result=? WHERE event_ref=?',[$input['preview_result'],$e['event_ref']]);
+        }
         $e['client_observed_epoch']=max((int)$e['client_observed_epoch'],$now);vp3_phone_push_delivery_observe_source_v1($pdo,$e);
         if(in_array($e['state'],['claimed','retry'],true))vp3_phone_push_delivery_terminal_v1($pdo,$e,'uncertain','client_observed',$now);
         return ['ok'=>true];

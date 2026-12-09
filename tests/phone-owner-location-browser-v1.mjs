@@ -58,6 +58,24 @@ try{
   for(const p of [main,phone])p.on('pageerror',error=>errors.push(error.message));
   await main.goto('/phone-tracking.php');await phone.goto('/phone-location.php');
   main.setDefaultTimeout(15000);phone.setDefaultTimeout(15000);
+  if(tripMode){
+    const openSettings=async()=>{
+      await phone.getByText('Connected to ',{exact:false}).first().waitFor({state:'attached'});
+      await phone.waitForFunction(()=>document.querySelector('#phone-menu-label')?.textContent==='Location receiver');
+      await phone.locator('#phone-user-menu > summary').click();
+      await phone.locator('[data-phone-open="notifications"]').click();
+      await phone.locator('#phone-lock-screen-mode').waitFor({state:'visible'});
+    };
+    const mode=phone.locator('#phone-lock-screen-mode');
+    await openSettings();
+    assert.equal(await mode.inputValue(),'action');
+    await mode.focus();await mode.press('End');
+    await phone.getByText('Lock-screen preference saved.',{exact:true}).waitFor();
+    await phone.reload();await openSettings();
+    assert.equal(await mode.inputValue(),'private');
+    await mode.focus();await mode.press('ArrowUp');
+    await phone.getByText('Lock-screen preference saved.',{exact:true}).waitFor();
+  }
   await main.locator('[data-focus="'+firstId+'"]').click();
   await main.locator('#phone-owner-share-duration').selectOption('15');
   await phone.getByRole('tab',{name:'Location',exact:true}).click();
