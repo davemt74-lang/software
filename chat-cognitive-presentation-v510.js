@@ -1548,6 +1548,12 @@
     if (assignment?.status === 'unavailable' || scan?.coverage === 'unavailable') return view('error','Could not verify');
     if (id === 'gmail' && Array.isArray(snapshot.gmail?.stages) && snapshot.gmail.stages.some(stage =>
       ['blocked','overdue','failed'].includes(stage?.state))) return view('error','Needs attention');
+    if (id === 'gmail' && Array.isArray(snapshot.gmail?.stages)) {
+      const stages = snapshot.gmail.stages;
+      if (stages.some(stage => stage?.state === 'retrying')) return view('waiting','Inbox retry scheduled');
+      if (stages.some(stage => stage?.label === 'Content analysis' && stage.state === 'partial')) return view('checked','Partial inbox analysis');
+      if (stages.some(stage => stage?.label === 'Classification' && stage.state === 'complete')) return view('checked','Inbox classification complete');
+    }
     if (!actionable && scan?.offer_gate === 'awaiting_reply') return view('waiting','Awaiting reply');
     if (scan?.offer_gate === 'handoff_pending') return view('waiting','Awaiting Chat delivery');
     const waitingGate = scan?.handoff_gate || scan?.offer_gate;

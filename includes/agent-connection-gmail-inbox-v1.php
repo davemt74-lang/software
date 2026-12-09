@@ -598,7 +598,10 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
         $failure = match (true) {
             $error instanceof PDOException => 'storage',
             $error instanceof AgentConnectionGmailExceptionV1 => match ($error->getCode()) {
-                429 => 'provider_throttled', 401,403 => 'provider_access', default => 'provider_read',
+                429 => 'provider_throttled', 401,403 => 'provider_access',
+                500,502,503,504 => $error->providerError === 'upstream_server' ? 'provider_unavailable' : 'provider_read',
+                default => in_array($error->providerError,['transport_timeout','transport_failure'],true)
+                    ? $error->providerError : 'provider_read',
             },
             $error instanceof AgentConnectionExceptionV1 => 'connection',
             default => 'scan_processing',

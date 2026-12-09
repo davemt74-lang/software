@@ -1004,7 +1004,7 @@
       const url=new URL(sent.endpoint,location.href);url.searchParams.set('agent_id',String(sent.agent));url.searchParams.set('conversation_id',String(sent.cid));
       if(sent.hasChat)url.searchParams.set('scope','chat');
       const read=(async()=>{const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{'X-VP3-Working-Attention':sent.binding},signal:request.signal});return {response,data:await response.json()};})();
-      const deadline=new Promise((resolve,reject)=>{timeout=window.setTimeout(()=>{request.abort();reject(new Error('Status deadline expired.'));},8000);});
+      const deadline=new Promise((resolve,reject)=>{timeout=window.setTimeout(()=>{request.abort();reject(new Error('Status deadline expired.'));},30000);});
       const {response,data}=await Promise.race([read,deadline]);
       if(request.signal.aborted)throw new Error('Status deadline expired.');
       if(!visible()||mine!==generation||sentKey!==key(scope())||participantSelected())return;

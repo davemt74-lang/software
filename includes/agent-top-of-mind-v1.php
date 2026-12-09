@@ -7,13 +7,13 @@ require_once __DIR__.'/agent-top-of-mind-specialists-v1.php';
 /** A small owner/Agent work read for the global orb. Never opens the feed,
  * schedules work, claims a job or invokes a model. */
 function vp3_top_of_mind_work_v1(PDO $pdo,array $user,int $agentId,int $conversationId=0,bool $exactChat=false,
-    bool $includeEngagements=false,bool $includeTranscriptReports=false): array
+    bool $includeEngagements=false,bool $includeTranscriptReports=false,?string $focusedSpecialist=null): array
 {
     if($agentId<0||$conversationId<0||(int)($user['id']??0)<1||vp3_participant_scope_v1()!==null){
         throw new RuntimeException('Agent work is unavailable for this context.',403);
     }
     return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$conversationId,$exactChat,
-        $includeEngagements,$includeTranscriptReports):array{
+        $includeEngagements,$includeTranscriptReports,$focusedSpecialist):array{
         try{$agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$agentId);}
         catch(PDOException $error){throw $error;}
         catch(RuntimeException $error){throw new RuntimeException('Agent access changed.',403,$error);}
@@ -51,7 +51,7 @@ function vp3_top_of_mind_work_v1(PDO $pdo,array $user,int $agentId,int $conversa
                 'enabled'=>($health['enabled']??false)===true,'active_jobs'=>$jobs]];
         if($gmailExpiresAt>$now)$out['gmail_job']=['id'=>'gmail:inbox-updates','expiresAt'=>$gmailExpiresAt];
         $out['specialists']=vp3_top_of_mind_specialists_v1($pdo,$live,$principal,$agentId,$cid,$policy,$health,$gmail,intdiv($now,1000),
-            includeEngagements:$includeEngagements,includeTranscriptReports:$includeTranscriptReports,privateChat:$exactChat);
+            includeEngagements:$includeEngagements,includeTranscriptReports:$includeTranscriptReports,privateChat:$exactChat,focusedSpecialist:$focusedSpecialist);
         $out['coordination']=vp3_top_of_mind_coordination_v1($cid>0?$health:['state'=>'no_chat'],$out['specialists'],intdiv($now,1000));
         return $out;
     });

@@ -126,7 +126,8 @@ function agent_connection_gmail_http_v1(string $method, string $url, array $head
     $options[CURLOPT_HTTPHEADER] = $headers;
     try {
         if (!curl_setopt_array($curl, $options) || curl_exec($curl) === false) {
-            throw new AgentConnectionGmailExceptionV1('Gmail could not complete the provider request.');
+            $reason = curl_errno($curl) === CURLE_OPERATION_TIMEDOUT ? 'transport_timeout' : 'transport_failure';
+            throw new AgentConnectionGmailExceptionV1('Gmail could not complete the provider request.',0,$reason);
         }
         return ['status' => (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'json' => json_decode($raw, true)];
     } finally {
@@ -157,7 +158,7 @@ function agent_connection_gmail_request_v1(
             429 => 'Gmail is limiting requests. Try again later.',
             default => 'Gmail could not complete the provider request.',
         };
-        throw new AgentConnectionGmailExceptionV1($message, $status, $known);
+        throw new AgentConnectionGmailExceptionV1($message, $status, $status >= 500 ? 'upstream_server' : $known);
     }
     if (!is_array($json) && !str_ends_with($url, '/revoke')) {
         throw new AgentConnectionGmailExceptionV1('Gmail returned an unreadable provider response.');

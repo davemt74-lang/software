@@ -233,6 +233,11 @@ try {
     inbox_check($reviewRow()['scan_failure'] === 'provider_throttled' && str_contains($retryStep[1],'rate-limited'),
         'the saved retry distinguishes provider throttling without exposing provider text');
     inbox_check($scanStatus() === $completedScan,'a throttled provider does not overwrite the last verified scan');
+    $historyResponses[] = ['status'=>503,'json'=>[]];
+    $due();
+    $sweep();
+    inbox_check($reviewRow()['scan_failure']==='provider_unavailable' && $scanStatus()===$completedScan,
+        'a provider outage is recorded separately and keeps the previous completed scan');
     $historyResponses[] = ['status'=>404,'json'=>[]];
     $due();
     inbox_check($sweep() === ['processed'=>1,'reviewed'=>0] && $reviewRow()['last_status'] === 'restart_required'

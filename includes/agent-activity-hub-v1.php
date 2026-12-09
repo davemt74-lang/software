@@ -928,7 +928,7 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
         require_once __DIR__.'/agent-top-of-mind-v1.php';
         try {
             $work = vp3_top_of_mind_work_v1($pdo, $fresh['user'], $agentId, $conversationId, true,
-                includeEngagements:true, includeTranscriptReports:$transcriptsOnly);
+                includeEngagements:true, includeTranscriptReports:$transcriptsOnly, focusedSpecialist:$view);
             $attention['specialists'] = array_values(array_filter($work['specialists'], static fn(array $row): bool => $row['id'] === $view));
         } catch (Throwable $error) {
             if (in_array($error->getCode(),[403,404],true)) throw $error;

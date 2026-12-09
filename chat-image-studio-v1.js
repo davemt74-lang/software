@@ -303,7 +303,7 @@
       const request = new AbortController();request.action = action;controller = request;
       feedback.textContent = action === 'brainstorm' ? 'Preparing ideas from your current inspiration…' : state ? 'Refreshing…' : 'Loading image history…';
       render();
-      const timeout = setTimeout(() => request.abort(),action === 'brainstorm' ? 70000 : 12000);
+      const timeout = setTimeout(() => request.abort(),action === 'brainstorm' ? 70000 : 30000);
       try {
         const response = await fetch(config.endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:request.signal,
           headers:{'Content-Type':'application/json','X-VP3-Working-Attention':initial.binding},

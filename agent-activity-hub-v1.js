@@ -1726,7 +1726,7 @@
   }
   function specialistRows(inbox,{specialistNames,specialistLabels}) {
     const rows = new Map();
-    for (const row of Array.isArray(snapshot?.specialists) ? snapshot.specialists.slice(0,24) : []) {
+    for (const row of Array.isArray(snapshot?.specialists) ? snapshot.specialists : []) {
       if (!Object.hasOwn(specialistNames,row?.id) || !Object.hasOwn(specialistLabels,row?.state)) continue;
       const expired = activeSpecialist(row.state) && row.lease_expires_at && !leaseCurrent(row.lease_expires_at);
       rows.set(row.id,{...row,state:expired ? 'interrupted' : row.state,progress:expired ? null : row.progress,
@@ -2152,8 +2152,8 @@
     return data?.contract === 'vp3.agent.activity.v1' && data.owner_user_id === current.owner && data.agent_id === current.agent &&
       data.conversation_id === current.cid && data.working_attention_binding === current.binding &&
       typeof data.observed_at === 'string' && Number.isFinite(Date.parse(data.observed_at)) && Array.isArray(data.sections) &&
-      data.sections.length <= 13 && data.sections.every(section => typeof section.id === 'string' && typeof section.label === 'string' &&
-        Array.isArray(section.items) && section.items.length <= 12 && section.items.every(item => typeof item.id === 'string' &&
+      data.sections.length <= 14 && data.sections.every(section => typeof section.id === 'string' && typeof section.label === 'string' &&
+        Array.isArray(section.items) && section.items.length <= (section.id === 'missions' ? 20 : 12) && section.items.every(item => typeof item.id === 'string' &&
           typeof item.title === 'string' && item.title.length <= 500 && (item.detail === undefined || typeof item.detail === 'string' && item.detail.length <= 1600) &&
           (!['office_reviews','marketing'].includes(section.id) || ['next_step','followup_question'].every(field => item[field] === undefined ||
             typeof item[field] === 'string' && item[field].length <= 1000)) &&
@@ -3916,7 +3916,11 @@
     const mine = generation;
     const request = new AbortController();
     controller = request;
-    const timeout = setTimeout(() => request.abort(),10000);
+    let failureHint = 'The server could not be reached.';
+    const timeout = setTimeout(() => {
+      failureHint = 'The report request timed out.';
+      request.abort();
+    },30000);
     const selected = family(selectedSpecialist);
     const view = specialistMode && (['annotation','research','gmail','tasks','media','curiosity','transcripts','coding','marketing','profile','location','operator'].includes(selected) || selected === 'planning' && workspace) ? selected : '';
     const list = officeWorkspace() ? officeList : null;
@@ -3942,8 +3946,10 @@
         status.append(button('Reload Chat',() => location.reload()));
         return;
       }
+      failureHint = response.ok ? 'The server returned an unreadable report.' : 'The server returned HTTP '+response.status+'.';
       const data = await response.json();
       if (!isCurrent()) return;
+      if (response.ok) failureHint = 'The report could not be verified for this Chat.';
       if (!response.ok || data?.ok !== true || !validState(data.state,current)) throw new Error('Top of Mind could not be refreshed.');
       if (view === 'operator' && (!operatorHistoryModel(data.state.operator_history) || !operatorFollowupModel(data.state.operator_followups) || !operatorCalendarModel(data.state.operator_calendar))) throw new Error('The Operator history or follow-ups could not be verified.');
       if (view === 'profile' && (!profileReportModel(data.state.profile_report)
@@ -3967,6 +3973,7 @@
       officeAllLoaded = fullInventory;
       if (fullInventory) for (const id of ['reminders','tasks','lists']) checkOfficePage(data.state,id);
       snapshot = data.state;
+      failureHint = 'The report arrived but could not be displayed.';
       render();
       if (fullInventory) refreshVisibleOfficePage(current);
     } catch (error) {
@@ -3994,7 +4001,7 @@
           : fullInventory ? 'Saved tasks, lists and reminders could not be loaded. Retrying shortly.'
           : specialistMode ? 'Activity could not be refreshed. Retrying shortly.'
             : 'The latest items are unavailable. Use Refresh to try again.';
-        if (specialistMode) status.append(' ',button('Retry now',() => { stop(); void read(); }));
+        if (specialistMode) status.append(' '+failureHint+' ',button('Retry now',() => { stop(); void read(); }));
       }
     } finally {
       clearTimeout(timeout);

@@ -14,7 +14,10 @@
     'Location and shared trips':['phone-location-v1.php','phone-tracking-v1.php'],
     'Productions and video reviews':['productions-v1.php','production-desk-v1.php','video-rough-cut-v1.php','video-export-v1.php'],
     'GitHub watches and repairs':['agent-github-v1.php','chat-github-watches-v1.php','agent-development-github-v1.php'],
-    'Annotations':['annotation.php','annotations.php']
+    'Annotations':['annotation.php','annotations.php'],
+    'Specialist reports':['agent-activity-hub-v1.php'],
+    'Top of Mind':['agent-top-of-mind-v1.php'],
+    'Image history':['chat-image-studio-v1.php']
   };
   const endpoints=new Set(['chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
     'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
@@ -49,6 +52,10 @@
     try{if(typeof init?.body==='string'&&init.body.length<=16384){const value=JSON.parse(init.body)?.action;if(actions.has(value))action=value;}}
     catch{}
     if(!action)try{const value=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href).searchParams.get('action');if(actions.has(value))action=value;}catch{}
+    if(name==='agent-activity-hub-v1.php'){
+      const view=new URL(input instanceof Request?input.url:String(input),location.href).searchParams.get('view');
+      action=['gmail','media','tasks','annotation','planning','research','curiosity','operator','profile','coding','marketing','transcripts','location'].includes(view)?view:'overview';
+    }
     const start=performance.now(),signal=init?.signal||input?.signal;
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
