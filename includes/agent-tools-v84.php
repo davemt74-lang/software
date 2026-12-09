@@ -323,7 +323,7 @@ function booking_agent_web_search_response(string $query,int $limit=8,int $timeo
     ]);
     $ok = curl_exec($curl);
     $status = (int)curl_getinfo($curl,CURLINFO_HTTP_CODE);
-    $timedOut=curl_errno($curl)===CURLE_OPERATION_TIMEDOUT;
+    $timedOut=$ok===false&&curl_errno($curl)===CURLE_OPERATION_TIMEDOUT;
     curl_close($curl);
     if ($ok===false || $status !== 200) {
         $failure=match(true){$timedOut=>'timeout',$ok===false=>'transport',$status===429=>'rate_limit',
