@@ -79,7 +79,7 @@ try{
         require_once dirname(__DIR__).'/includes/agent-initiative-engagement-status-v1.php';
         require_once dirname(__DIR__).'/includes/agent-connection-gmail-inbox-status-v1.php';
         $releasePath=dirname(__DIR__).'/VP3_RELEASE.json';
-        $release=is_readable($releasePath)?json_decode((string)file_get_contents($releasePath,false,null,0,8192),true):null;
+        $release=is_readable($releasePath)&&filesize($releasePath)<=65536?json_decode((string)file_get_contents($releasePath,false,null,0,65536),true):null;
         $commit=$release['commit']??'';
         $overlay=$release['overlay_id']??'';
         $build=is_string($overlay)&&preg_match('/^[a-f0-9]{12}$/D',$overlay)?$overlay:
