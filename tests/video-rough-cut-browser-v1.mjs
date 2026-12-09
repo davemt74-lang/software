@@ -103,7 +103,7 @@ try {
     ${JSON.stringify(receipts)}.forEach((take,i)=>VP3PhoneMediaReviewOwnerV1.mount(document.querySelectorAll('article')[i],take));
     document.querySelector('#videoSpecialist').onclick=event=>VP3AgentActivityHub.openSpecialist('video',event.currentTarget,{label:'Video Specialist'});
     </script>`);
-  browser = await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  browser = await chromium.launch({headless:true,args:['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'],...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
     ? {executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH} : {})});
   const context = await browser.newContext({viewport:{width:360,height:820}});
   await context.addCookies([{name:'PHPSESSID',value:owner.session,url:origin}]);

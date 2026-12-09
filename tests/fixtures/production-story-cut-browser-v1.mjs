@@ -60,6 +60,42 @@ export async function checkStoryCut({context,origin,owner,ownerCall,tracking,hol
         message_id:review.message_id,expected_revision:review.revision,operation_id:op()});
       assert.equal(approved.ok,true,JSON.stringify(approved));
     }
+    for (const target of [page,mobile]) {
+      const shotList = await open(target);
+      await shotList.getByRole('button',{name:'Match this shot'}).first().click();
+      const match = target.getByRole('dialog',{name:/Match this shot/});
+      await match.getByRole('button',{name:'Stop camera'}).waitFor();
+      const live = match.locator('video').first();
+      const track = await live.evaluateHandle(v=>v.srcObject.getVideoTracks()[0]);
+      const opacity = match.getByLabel('Reference opacity');
+      await opacity.fill('20');
+      assert.equal(await match.locator('[aria-label="Approved take reference"]').evaluate(v=>v.style.opacity),'0.2');
+      const frame = match.getByLabel('Reference frame');
+      if(target===page){
+        await frame.fill('100');
+        await match.getByRole('button',{name:'Save reference frame'}).click();
+        await match.getByText('Reference frame saved to this shot.').waitFor();
+      }else assert.equal(await frame.inputValue(),'100');
+      check(await match.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'live camera and approved frame fit the viewport');
+      await match.getByRole('button',{name:'Close',exact:true}).click();
+      check(await track.evaluate(t=>t.readyState==='ended'),'closing the shot releases the camera');
+      await track.dispose();
+      if (target===mobile) {
+        await target.evaluate(()=>{
+          const devices=navigator.mediaDevices, original=devices.getUserMedia.bind(devices);
+          devices.getUserMedia=constraints=>{
+            devices.getUserMedia=original;
+            return Promise.reject(new DOMException('Permission denied','NotAllowedError'));
+          };
+        });
+        await shotList.getByRole('button',{name:'Match this shot'}).first().click();
+        await match.getByText(/access was declined/).waitFor();
+        await match.getByRole('button',{name:'Start camera'}).click();
+        await match.getByRole('button',{name:'Stop camera'}).click();
+        check(await match.getByText('Camera stopped.').isVisible(),'phone camera can recover from declined permission and stop without losing the reference');
+        await match.getByRole('button',{name:'Close',exact:true}).click();
+      }
+    }
     await mobile.goto(url);
     await mobile.locator('#desk-dialog').getByRole('button',{name:'Draft rough cut from this story',exact:true}).click();
     const editor=mobile.locator('#desk-dialog .vp3-video-rough-cut');

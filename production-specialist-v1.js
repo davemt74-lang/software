@@ -178,6 +178,17 @@
         if(b.can_manage)body.append(button('Draft rough cut from this story',()=>storyRoughCut(b,s)));
       }catch(e){report(e,t);}
     }
+    function matchButton(b,storyId,shot,t){
+      return button('Match this shot',()=>{
+        const scope={production_id:b.id,story_id:storyId,task_id:shot.id};
+        window.VP3ShotMatch.open({
+          title:shot.title, editable:b.can_manage, signal:active.signal,
+          read:()=>api('shot_match_read',scope,active.signal,true),
+          save:fields=>api('shot_match_save',{...scope,...fields},active.signal,true),
+          current:()=>valid(t)
+        });
+      });
+    }
     async function capturePanel(b,task,story=null){
       const t=start(task.title);
       if(story)body.append(button('Back to shot list',()=>shotPlan(b,story)));
@@ -185,6 +196,7 @@
         const d=await api('detail',{id:b.id},active.signal,true);if(!valid(t))return;
         const c=d.tasks.find(x=>x.id===task.id);if(!c)throw Error('Capture assignment unavailable.');
         body.append(el('p',c.instructions),el('p',label(c.state)+' · '+c.phone_name));
+        if(c.state==='completed'&&c.story_id&&b.role==='owner')body.append(matchButton(b,c.story_id,c,t));
         if(c.review){const u=new URL('chat.php',new URL(config.deskUrl,location.href));u.searchParams.set('agent',c.review.agent_id||'system');u.searchParams.set('conversation_id',c.review.conversation_id);u.searchParams.set('message_id',c.review.message_id);
           const link=el('a','Review submitted take');link.href=u;body.append(link);}
         if(b.can_manage&&c.available&&!['draft','cancelled','completed'].includes(c.state)){
@@ -234,6 +246,7 @@
             if(r.device_id&&!phones.some(p=>p.id===r.device_id))options.push([r.device_id,'Previously selected phone · unavailable']);
             const phone=select(row,'Connected phone',options);phone.value=r.device_id||'';phone.onchange=()=>{r.device_id=phone.value||null;};
           }else if(r.phone_name)row.append(el('p',r.phone_name+(r.sent&&!r.available&&['assigned','accepted','retake_requested'].includes(r.state)?' · Phone unavailable':'')));
+          if(r.state==='completed')row.append(matchButton(b,story.native_id,r,t));
           if(r.sent)row.append(button('Open capture',()=>capturePanel(b,r,story)));
           if(editable){
             const move=offset=>{rows.splice(index,1);rows.splice(index+offset,0,r);render();list.children[index+offset].querySelector('button')?.focus();};

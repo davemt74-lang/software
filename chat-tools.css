@@ -65,3 +65,11 @@
 
 #chatForm #chatStopButton[hidden]{display:none!important}
 #chatForm #chatStopButton{background:#f3f4f6;color:#374151}
+
+.vp3-soundcheck { box-sizing:border-box; width:min(26rem,calc(100% - 1rem)); max-height:94dvh; padding:1rem; border:1px solid #798595; border-radius:.75rem; }
+.vp3-soundcheck::backdrop { background:rgba(0,0,0,.58); }
+.vp3-soundcheck h3 { margin:0; }
+.vp3-soundcheck label { display:grid; gap:.25rem; }
+.vp3-soundcheck select,.vp3-soundcheck audio { width:100%; max-width:100%; }
+.vp3-soundcheck button,.vp3-soundcheck select { min-height:2.75rem; }
+.vp3-soundcheck audio:not([hidden]) { display:block; margin:.75rem 0; }
