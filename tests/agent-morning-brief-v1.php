@@ -362,6 +362,21 @@ if (!$mysql) {
     canvas_pipeline_check($read()===null,'removing the line withdraws its briefing section');
 }
 
+require_once dirname(__DIR__).'/includes/specialist-events-v1.php';
+vp3_specialist_events_install_v1($pdo);
+ad_funds_ensure($pdo,(int)$owner['id']);
+ad_query($pdo,'UPDATE vp3_ad_wallets SET balance=10,after_deposit=50,notice_tier=0 WHERE brand=?',[$owner['id']]);
+$pdo->beginTransaction();
+$spendNow=time();
+$charged=ad_budget_authorize($pdo,$campaignId,1,true,$spendNow,(int)$owner['id'],'render',bin2hex(random_bytes(16)));
+$pdo->commit();
+$pending=ad_row($pdo,"SELECT * FROM vp3_specialist_events_v1 WHERE source_key='funds-1' AND state='pending'");
+canvas_pipeline_check($charged&&$pending&&$pending['specialist']==='advertising','a committed charge emits a private brand balance event without opening brand Chat');
+$pdo->exec('UPDATE vp3_specialist_events_v1 SET created_epoch=created_epoch-3600');
+$drain=vp3_specialist_events_drain_v1($pdo,10);
+canvas_pipeline_check($drain['recovered']>=1&&vp3_specialist_events_drain_v1($pdo,10)['posted']===0,
+    'the closed-Chat worker revalidates an overdue low balance, posts a catch-up and does not repeat it');
+ad_query($pdo,'UPDATE vp3_ad_wallets SET notice_tier=0 WHERE brand=?',[$owner['id']]);
 ad_funds_ensure($pdo,(int)$owner['id']);
 ad_query($pdo,'UPDATE vp3_ad_wallets SET balance=5,after_deposit=30 WHERE brand=?',[$owner['id']]);
 $funds=ad_budget_alerts($pdo,$owner,8,12,$stamp);

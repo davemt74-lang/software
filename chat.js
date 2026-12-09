@@ -2015,7 +2015,7 @@
         +'" data-revision="'+action.revision+'" data-message-id="'+action.message_id+'">'
         +button('acknowledge','Acknowledge',action.acknowledged===true)+button('start','Start revisions',action.in_progress===true)
         +'<label>Remind in <select aria-label="Remind in days">'+options+'</select> days</label>'+button('remind','Remind me')
-        +button('text','Reply')+button('voice','🎤 Reply')
+        +button('voice','🎤 Reply')
         +'<span data-revision-reply hidden><textarea maxlength="1000" rows="3" aria-label="Revision reply"></textarea>'+button('reply','Send reply')+'</span>'
         +'<span role="status" data-revision-status></span></span>';
     }
@@ -3393,15 +3393,27 @@
       ?post.child_execution_state?'Private work interrupted. Reply to review or retry.':'Follow-through needs review'
       :post.state==='open'&&post.coordinationQuestion?'Awaiting your reply':labels[post.state] || '';
     if(post.status.textContent!==status)post.status.textContent=status;
-    if(post.unavailable||!initiativeReplyStates.has(post.state)){
+    if(post.unavailable||!initiativeReplyStates.has(post.state)||post.element.querySelector('[data-initiative-action-reply]')){
       post.replyButton?.remove();post.replyButton=null;
     }else if(!post.replyButton){
       const button=document.createElement('button');button.type='button';button.className='chat-agent-action';
       button.dataset.initiativeReply=String(post.message_id);button.textContent='Reply';
-      button.addEventListener('click',()=>chooseInitiativeReplyV1(post));
-      post.actions.prepend(button);post.replyButton=button;
+      button.addEventListener('click',event=>{
+        const voice=event.detail!==0&&window.VP3TaskDictationV1&&(window.SpeechRecognition||window.webkitSpeechRecognition);
+        if(voice&&(busy||input.value.trim())){recoveryStatus('Your draft is kept. Send or clear it before using the microphone.');return;}
+        chooseInitiativeReplyV1(post,false,!voice);
+        if(!voice||initiativeReplyTarget?.message_id!==post.message_id)return;
+        const revision=post.revision;
+        const live=()=>initiativeReplyTarget?.message_id===post.message_id&&post.revision===revision&&!post.unavailable&&thread.contains(post.element)&&initiativeIdentityMatchesV1();
+        window.VP3TaskDictationV1.capture({current:live,onStatus:recoveryStatus,onText:(text,final)=>{
+          if(final&&live()&&!busy&&!input.value.trim())void sendMessage(text);
+        }});
+      });
+      post.actions.append(button);post.replyButton=button;
     }
-    if(post.quickActions){post.quickActions.remove();post.quickActions=null;}
+    if(post.quickActions){
+      post.quickActions.remove();post.quickActions=null;
+    }
     if(post.replyButton&&window.VP3TaskDictationV1){
       const quick=document.createElement('span');quick.className='vp3-task-chat-actions';
       const respond=text=>{
@@ -3414,13 +3426,10 @@
       if(post.coordinationQuestion&&/(?:^|[.!]\s|\n)\s*(?:would|do|did|does|can|could|should|shall|will|are|is|have|has)\b[^?]*\?\s*$/i.test(text)){
         for(const [label,answer] of [['Yes','Yes'],['No thanks','No thanks'],['Later','Let’s revisit this later']])add(label,()=>respond(answer));
       }
-      add('🎤 Reply',()=>{
-        if(busy||input.value.trim()){recoveryStatus('Your draft is kept. Send or clear it before replying by voice.');return;}
-        chooseInitiativeReplyV1(post,false,false);const revision=post.revision;
-        const live=()=>initiativeReplyTarget?.message_id===post.message_id&&post.revision===revision&&!post.unavailable&&thread.contains(post.element)&&initiativeIdentityMatchesV1();
-        window.VP3TaskDictationV1.capture({current:live,onStatus:recoveryStatus,onText:(text,final)=>{recoveryStatus(text);if(final&&live())respond(text);}});
-      });
-      post.actions.append(quick);post.quickActions=quick;
+      post.replyButton.textContent=(window.SpeechRecognition||window.webkitSpeechRecognition)?'🎤 Reply':'Reply';
+      post.replyButton.title='Reply to this post. Press Enter to type.';
+      post.actions.insertBefore(quick,post.replyButton);post.quickActions=quick;
+      post.element.querySelector('[data-task-voice-reply]')?.remove();
     }
     if(parkedReplies.size&&!restoringConversation)renderParkedInitiativeRepliesV1();
   }
@@ -3695,6 +3704,8 @@
       });review.append(button);
     }
     (element.querySelector('.message-body')||element).append(review);
+    const proposal=initiativePosts.get(outcome.message_id);
+    if(proposal?.element===element)renderInitiativePostV1(proposal);
   }
 
   /** The server freezes and authorizes the action; this card only presents it

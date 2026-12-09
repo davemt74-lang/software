@@ -38,6 +38,11 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
     foreach($rows as &$row){
         if(($row['role']??null)!=='assistant')continue;
         $context=json_decode((string)($row['context_json']??''),true,32);
+        if(($context['source']??null)==='specialist_event_v1'){
+            require_once __DIR__.'/specialist-events-v1.php';
+            $row['message']=vp3_specialist_event_history_v1($pdo,$user,$agent,$conversation,$row,$context);
+            continue;
+        }
         if(($context['source']??null)==='operator_callback_reminder'){
             require_once __DIR__.'/operator-callback-reminders-v1.php';
             $row=vp3_callback_reminder_history_v1($pdo,$user,$agent,$conversation,$row,$context,null,$displayCallbackQuotes);

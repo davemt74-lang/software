@@ -117,6 +117,9 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
             try { $counts['expired_phone_history_points']=vp3_phone_history_sweep_v1($pdo,time()); }
             catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.phone_history.sweep_failed',['error_class'=>get_class($e)]);}
         }
+        require_once __DIR__.'/includes/specialist-events-v1.php';
+        try{$counts['specialist_events']=vp3_specialist_events_drain_v1($pdo,$ownerLimit);}
+        catch(Throwable $error){$counts['failed']++;agent_runtime_v125_trace('worker.specialist_events.failed',['error_class'=>get_class($error)]);}
         $counts['profile_speech']=agent_worker_profile_speech_maintenance_v1910($pdo,$ownerLimit);
         $counts['profile_attention']=agent_worker_profile_attention_maintenance_v1910($pdo,$ownerLimit);
         $counts['profile_reply_notifications']=agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit);

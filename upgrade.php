@@ -527,6 +527,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_production_ready_v1($schemaConnection)
         && vp3_story_shot_ready_v1($schemaConnection)
         && schema_metadata_table_exists($schemaConnection,'vp3_shot_match_frames_v1')
+        && schema_metadata_table_exists($schemaConnection,'vp3_specialist_events_v1')
+        && schema_metadata_table_exists($schemaConnection,'vp3_finding_deferrals_v1')
         && vp3_pickup_ready_v1($schemaConnection)
         && vp3_desk_ready_v1($schemaConnection)
         && vp3_desk_video_ready_v1($schemaConnection)
@@ -588,6 +590,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_extension_device_token_ensure_schema_v2100();
             vp3_extension_notifications_ensure_schema_v2140();
             agent_event_ensure_schema_v1920($pdo);
+            require_once __DIR__.'/includes/specialist-events-v1.php';
+            vp3_specialist_events_install_v1($pdo);
             vp3_live_session_ensure_schema_v2370($pdo);
             vp3_browser_memory_ensure_schema_v2170();
             vp3_browser_execution_ensure_schema_v2180();

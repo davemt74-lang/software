@@ -28,6 +28,8 @@ $sharedListTables=['specialist_training_shopping_v1','agent_task_replacement_pre
 $newTables=array_merge($newTables,$sharedListTables);
 $shotTables=['vp3_story_shot_lists_v1','vp3_story_shots_v1','vp3_shot_match_frames_v1','vp3_story_pickups_v1','vp3_story_pickup_chunks_v1'];
 $newTables=array_merge($newTables,$shotTables);
+$eventTables=['vp3_specialist_events_v1','vp3_finding_deferrals_v1'];
+$newTables=array_merge($newTables,$eventTables);
 $newTables[]='vp3_video_rough_cut_saves_v1';
 $newTables[]='vp3_video_exports_v1';
 $newTables[]='vp3_video_export_chat_v1';
@@ -382,7 +384,8 @@ $missingDeskTasks=in_array($mode,['missing-vp3_desk_tasks_v1','missing-vp3_desk_
 $missingRoughCut=in_array($mode,['missing-vp3_video_rough_cut_saves_v1','missing-vp3_video_exports_v1','missing-vp3_video_export_chat_v1'],true);
 $missingTrip=in_array($mode,array_map(fn($table)=>'missing-'.$table,$tripTables),true);
 $missingShotList=in_array($mode,array_map(fn($table)=>'missing-'.$table,$shotTables),true);
-$missingTable=in_array($mode,['missing-vp3_companion_queue_views','missing-vp3_contact_card_backs','missing-vp3_companion_players','missing-vp3_contact_cards'],true)||(str_starts_with($mode,'missing-')&&in_array(substr($mode,8),$sharedListTables,true))||$missingShotList||$missingTrip||$missingRoughCut||$missingDeskTasks||$missingGithubCi||in_array($mode,['missing-phone_browser_account_settings_v1','missing-phone_return_schedules_v1','missing-phone_callback_reminder_receipts_v1','missing-phone_callback_dismissals_v1','missing-phone_caller_name_settings_v1'],true)||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
+$missingEventTable=str_starts_with($mode,'missing-')&&in_array(substr($mode,8),$eventTables,true);
+$missingTable=$missingEventTable||in_array($mode,['missing-vp3_companion_queue_views','missing-vp3_contact_card_backs','missing-vp3_companion_players','missing-vp3_contact_cards'],true)||(str_starts_with($mode,'missing-')&&in_array(substr($mode,8),$sharedListTables,true))||$missingShotList||$missingTrip||$missingRoughCut||$missingDeskTasks||$missingGithubCi||in_array($mode,['missing-phone_browser_account_settings_v1','missing-phone_return_schedules_v1','missing-phone_callback_reminder_receipts_v1','missing-phone_callback_dismissals_v1','missing-phone_caller_name_settings_v1'],true)||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
 $modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-replacement-pending-index','missing-operator-dispatch-index','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
 $fixture->exec('CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY)');
 if($modern&&$mode!=='missing-ai-service-usage')$fixture->exec('ALTER TABLE ai_execution_ledger ADD COLUMN service_attempt_key TEXT');
@@ -454,7 +457,11 @@ if($music){
     }
 }
 require_once dirname(__DIR__).'/includes/companion-tools-schema.php';
-if($modern)vp3_companion_tools_schema($fixture);
+require_once dirname(__DIR__).'/includes/specialist-events-v1.php';
+if($modern){
+    vp3_companion_tools_schema($fixture);
+    vp3_specialist_events_install_v1($fixture);
+}
 if($missingTable){$missing=substr($mode,8);if(!in_array($missing,$newTables,true))throw new RuntimeException('Invalid missing table fixture.');$fixture->exec('DROP TABLE '.$missing);}
 if(isset($partialSpeech[$mode])){[$table,$column]=$partialSpeech[$mode];$fixture->exec('ALTER TABLE '.$table.' RENAME COLUMN '.$column.' TO removed_'.$column);unset(schema_metadata_state($fixture)->columns[$table][$column]);}
 // This page fixture isolates the broad Phone installers. Represent their indexed
@@ -678,7 +685,7 @@ if($music){
 } elseif ($mode === 'csrf') {
     check($error === 'Session expired. Please try again.' && $dbCalls === 0 && $calls === [], 'CSRF rejection allowed upgrade work');
 } else {
-    $needsConnection = in_array($mode,['missing-vp3_companion_queue_views','missing-vp3_contact_card_backs','missing-vp3_companion_players','missing-vp3_contact_cards'],true) || $missingShotList || $missingTrip || $missingRoughCut || $missingDeskTasks || str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || $missingGithubCi || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-phone_browser_account_settings_v1','missing-phone_return_schedules_v1','missing-phone_callback_reminder_receipts_v1','missing-phone_callback_dismissals_v1','missing-phone_caller_name_settings_v1','missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-replacement-pending-index','missing-operator-dispatch-index','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
+    $needsConnection = $missingEventTable || in_array($mode,['missing-vp3_companion_queue_views','missing-vp3_contact_card_backs','missing-vp3_companion_players','missing-vp3_contact_cards'],true) || $missingShotList || $missingTrip || $missingRoughCut || $missingDeskTasks || str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || $missingGithubCi || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-phone_browser_account_settings_v1','missing-phone_return_schedules_v1','missing-phone_callback_reminder_receipts_v1','missing-phone_callback_dismissals_v1','missing-phone_caller_name_settings_v1','missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-replacement-pending-index','missing-operator-dispatch-index','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
     if($missingDeskTasks)check(!table_exists(substr($mode,8))&&vp3_desk_ready_v1($fixture),'Missing follow-through storage must leave the existing desk installed and show the upgrade control');

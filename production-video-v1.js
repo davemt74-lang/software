@@ -226,6 +226,7 @@
     const command=control.dataset.videoRevisionCommand;
     if(command==='text'){reply.hidden=!reply.hidden;if(!reply.hidden)note.focus();return;}
     if(command==='voice'){
+      reply.hidden=false;note.focus();
       if(state.capture?.active){state.capture.cancel();state.capture=null;notice('Voice input stopped.');return;}
       if(!window.VP3TaskDictationV1){reply.hidden=false;notice('Voice input is unavailable. Type your reply here.');note.focus();return;}
       state.capture=window.VP3TaskDictationV1.capture({current,onStatus:notice,onEnd:()=>{state.capture=null;},onText:(value,final)=>{

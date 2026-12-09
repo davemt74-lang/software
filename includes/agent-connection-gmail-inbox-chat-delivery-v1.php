@@ -541,23 +541,31 @@ function agent_connection_gmail_content_legacy_delivered_v1(PDO $pdo,array $scop
         $lookup->execute([$scope['owner'],$receipt]);
         if ($lookup->fetchColumn() !== false) return true;
     }
+    return agent_connection_gmail_content_legacy_post_v1($pdo,$scope,$agentId,$threadKey,$sealed)!==null;
+}
+
+/** A private deduplication receipt alone cannot identify a post in this Chat. */
+function agent_connection_gmail_content_legacy_post_v1(PDO $pdo,array $scope,int $agentId,string $threadKey,string $sealed,
+    ?int $conversationId=null): ?int
+{
     $agent = $agentId > 0 ? ['id'=>$agentId] : null;
     [$agentScope,$args] = vp3_agent_chat_scope_sql_v380($agent,'c');
-    $query = $pdo->prepare("SELECT m.conversation_id,m.context_json FROM chat_messages m
+    $chatFilter=$conversationId===null?'':' AND m.conversation_id=?';
+    $query = $pdo->prepare("SELECT m.id,m.conversation_id,m.context_json FROM chat_messages m
         JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=? AND $agentScope
-        WHERE m.user_id IS NULL AND m.role='assistant' AND m.message=? AND m.context_json LIKE ?
+        WHERE m.user_id IS NULL AND m.role='assistant' AND m.message=? AND m.context_json LIKE ? $chatFilter
         ORDER BY m.id DESC LIMIT 16");
-    $query->execute([$scope['owner'],...$args,VP3_GMAIL_CONTENT_CHAT_MARKER_V1,'%'.$threadKey.'%']);
+    $query->execute([$scope['owner'],...$args,VP3_GMAIL_CONTENT_CHAT_MARKER_V1,'%'.$threadKey.'%',...($conversationId===null?[]:[$conversationId])]);
     foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $context = json_decode($row['context_json'],true,12);
         $marker = $context['gmail_content_chat_v1'] ?? null;
         if (($context['source'] ?? null) === 'agent_connection_gmail_content'
             && ($marker['thread_key'] ?? null) === $threadKey && is_string($marker['ref'] ?? null)
             && hash_equals(agent_connection_gmail_content_ref_v1($scope,$agentId,(int)$row['conversation_id'],$threadKey,$sealed),$marker['ref'])) {
-            return true;
+            return (int)$row['id'];
         }
     }
-    return false;
+    return null;
 }
 
 function agent_connection_gmail_content_chat_finding_v1(string $sealed): ?array

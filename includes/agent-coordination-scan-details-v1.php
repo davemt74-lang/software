@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-coordination-rules-v1.php';
 
 const VP3_COORDINATION_SCAN_DISPOSITIONS_V1=[
-    'queued','existing_handoff','handoff_pending','already_handled','dedupe_conflicts','handoff_failed','handoff_cancelled','handoff_paused',
+    'shared_question','queued','existing_handoff','handoff_pending','already_handled','dedupe_conflicts','handoff_failed','handoff_cancelled','handoff_paused',
     'quiet_chat_required','owner_turn_pending','recent_proactive_post','playing','cooldown','new_activity_required',
     'already_offered','route_unavailable','transcript_history','transcript_pacing','native_presentation','next_scan','observe_only',
 ];
@@ -50,5 +50,27 @@ function vp3_coordination_scan_dispositions_v1(array $matches): array
     $groups=[];
     foreach($matches as $match)$groups[$match['specialist']][]=$match;
     foreach($groups as $family=>$rows)$groups[$family]=vp3_coordination_scan_disposition_rows_v1($family,$rows);
+    return $groups;
+}
+
+/** These in-memory keys never enter the checkpoint. Only opaque revision tokens and closed codes persist. */
+function vp3_coordination_finding_routes_v1(array $items,array $routes): array
+{
+    $rows=[];
+    foreach($routes as $ref=>$route){
+        $rows[$ref]=['family'=>$items[$ref]['specialist'],'token'=>hash('sha256',$ref."\0".$items[$ref]['revision']),
+            'action'=>$route['action']];
+    }
+    return $rows;
+}
+
+function vp3_coordination_finding_decisions_v1(array $routes,array $matches): array
+{
+    $groups=[];
+    foreach($routes as $ref=>$row){
+        $family=$row['family'];
+        if(count($groups[$family]??[])>=120)continue;
+        $groups[$family][$row['token']]=[$row['action'],$matches[$ref]['reason']??null];
+    }
     return $groups;
 }

@@ -775,6 +775,14 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
             if(isset($specialists[$id]))$specialists[$id]+=$page;
         }
     }
+    if($includeEngagements&&$privateChat&&$cid>0){
+        foreach($checkpoint['specialists']??[] as $id=>$scan){
+            if(!isset($specialists[$id])||!in_array($scan['coverage'],['ready','limited'],true))continue;
+            $specialists[$id]['finding_scan']=['at'=>$checkpoint['at'],'coverage'=>$scan['coverage'],
+                'url'=>url('/agent-finding-report.php').'?'.http_build_query([
+                    'agent_id'=>$agentId,'conversation_id'=>$cid,'specialist'=>$id])];
+        }
+    }
     if($transcripts===null)unset($specialists['transcripts']);
     elseif(isset($transcripts['transcript_reports']))$specialists['transcripts']['transcript_reports']=$transcripts['transcript_reports'];
     if($profile===null)unset($specialists['profile']);

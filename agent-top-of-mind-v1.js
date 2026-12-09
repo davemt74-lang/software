@@ -11,7 +11,7 @@
   const initialBinding=String(window.STONEFELLOW_CHAT?.workingAttentionBinding||window.STONEFELLOW_NOTIFICATION_DRAWER?.workingAttentionBinding||window.VP3_ORB_CONFIG?.workingAttentionBinding||'');
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
   const labels={working:'Working',queued:'Queued',interrupted:'Interrupted — worker lease expired',failed:'Failed',superseded:'Sources changed. Waiting for the next review.',cancelled:'Cancelled',paused:'Paused',unknown:'Status unknown',unverified:'Completion not verified',withheld:'Withheld — source or conversation changed',waiting_owner:'Waiting for your review',ready_to_report:'Prepared — waiting to report',completed:'Completed private preparation',assessed:'Assessment complete'};
-  const specialistNames={annotation:'Annotation',gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
+  const specialistNames={production:'Production Specialist',advertising:'Advertising Specialist','app-suggestions':'App Suggestions',annotation:'Annotation',gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
     media:'Media & Entertainment',curiosity:'Curiosity',transcripts:'Transcriptions',canvas:'Canvas Apps',casual:'Casual check-ins',research:'Research',ob1:'OB1',brainstorm:'Brainstorming','image-generator':'Image Generator',
     coding:'Coding Agent',development:'Agent Development',github:'GitHub',eyes:'Agent Eyes',mission:'Missions','connected-sites':'Connected Sites',
     marketing:'Marketing',commerce:'Commerce',profile:'Profile',location:'Location Specialist',operator:'Operator Specialist',video:'Video Specialist'};
@@ -21,7 +21,10 @@
     if(!known(handoff?.to)||!Array.isArray(handoff.from)||!handoff.from.length||handoff.from.length>5
       ||!handoff.from.every(known))return '';
     const from=[...new Set(handoff.from)].map(id=>handoffNames[id]);
-    return from.join(' + ')+(from.length===1?' result':' results')+' → '+handoffNames[handoff.to];
+    const state=['Awaiting acceptance','Accepted and working','Result verified','Handoff stopped','Awaiting verification'].includes(handoff.status)?handoff.status:'';
+    const assigned=Date.parse(String(handoff.assigned_at||'').replace(' ','T')+'Z');
+    const late=state==='Awaiting acceptance'&&Number.isFinite(assigned)&&Date.now()-assigned>300000;
+    return from.join(' + ')+(from.length===1?' result':' results')+' → '+handoffNames[handoff.to]+(state?' · '+state:'')+(late?' · Unclaimed for over five minutes':'');
   }
   const specialistLabels={thinking:'Thinking',working:'Working',waiting_specialist:'Waiting for another agent',
     waiting_agent:'Waiting for another agent',waiting_owner:'Waiting for your review',waiting_reply:'Awaiting your reply',
@@ -199,7 +202,7 @@
   function specialistRows(current){
     const rows=new Map();
     if(Array.isArray(snapshot.specialists)){
-      for(const row of snapshot.specialists.slice(0,24)){
+      for(const row of snapshot.specialists.slice(0,32)){
         if(Object.hasOwn(specialistNames,row?.id)&&Object.hasOwn(specialistLabels,row.state))rows.set(row.id,row);
       }
     }
@@ -239,6 +242,18 @@
     }
     return rows;
   }
+  function findingReport(current,row){
+    const scan=row.finding_scan;
+    const href=safeUrl(scan?.url);
+    if(!href)return '';
+    const link=new URL(href,location.origin);
+    const checked=Date.parse(scan.at);
+    if(!link.pathname.endsWith('/agent-finding-report.php')||link.searchParams.get('specialist')!==row.id
+      ||link.searchParams.get('conversation_id')!==String(snapshot.conversation_id)
+      ||link.searchParams.get('agent_id')!==String(current.agent)||!Number.isFinite(checked))return '';
+    return `<p><small>Last source check · ${esc(new Date(checked).toLocaleString())}${scan.coverage==='limited'?' · Partial coverage':''}</small>
+      <a href="${esc(href)}">See findings and what the agent did</a></p>`;
+  }
   function renderSpecialist(current,row,contents){
     const name=specialistNames[row.id];
     const conversation=row.conversation_id??snapshot.conversation_id;
@@ -267,7 +282,7 @@
       ${specialistHeading(name,row.state,row.progress,row.work_phase)}
       ${typeof row.detail==='string'&&row.detail?`<p>${esc(row.detail)}</p>`:''}
       ${specialistCycleMarkup(row)}${specialistTasksMarkup(row)}
-      ${profile}${result}${entries?`<ul aria-label="${esc(name)} work">${entries}</ul>`:''}${renderOpenEngagements(current,row)}${contents}</section>`;
+      ${findingReport(current,row)}${profile}${result}${entries?`<ul aria-label="${esc(name)} work">${entries}</ul>`:''}${renderOpenEngagements(current,row)}${contents}</section>`;
   }
   function transcriptReportRows(row){
     const reports=[];
@@ -294,10 +309,9 @@
       ${report.question?`<p><b>Question for you </b>${esc(report.question)}</p>`:''}
       <a href="${esc(report.href)}">Open source finding</a></li>`).join('')+'</ul>';
   }
-  function renderOpenEngagements(current,row){
-    const unavailable=row?.open_engagements_status==='unavailable';
-    if(!Array.isArray(row?.open_engagements))return unavailable?'<p>Open questions could not be verified.</p>':'';
-    const items=[];
+  function verifiedQuestions(current,row){
+    const items=new Map();
+    if(!Array.isArray(row?.open_engagements))return items;
     for(const item of row.open_engagements.slice(0,30)){
       const href=safeUrl(item?.result_url);
       if(!href||item.conversation_id!==snapshot.conversation_id||!Number.isSafeInteger(item.message_id)||item.message_id<1
@@ -305,9 +319,14 @@
       const url=new URL(href,location.origin);
       if(!url.pathname.endsWith('/chat.php')||url.searchParams.get('agent')!==String(current.agent||'system')
         ||url.searchParams.get('conversation_id')!==String(item.conversation_id)||url.searchParams.get('message_id')!==String(item.message_id))continue;
-      items.push(`<li><p>${esc(item.question.slice(0,1000))}</p>${sourceLink(current,{chat_url:href,
+      items.set(item.message_id,`<li><p>${esc(item.question.slice(0,1000))}</p>${sourceLink(current,{chat_url:href,
         conversation_id:item.conversation_id,message_id:item.message_id},'View in Chat')}</li>`);
     }
+    return items;
+  }
+  function renderOpenEngagements(current,row){
+    const unavailable=row?.open_engagements_status==='unavailable';
+    const items=[...verifiedQuestions(current,row).values()];
     if(!items.length)return unavailable?'<p>Open questions could not be verified.</p>':'';
     const expanded=host?.querySelector(`[data-top-of-mind-engagements="${row.id}"]`)?.open===true;
     const hasMore=Number.isSafeInteger(row.open_engagements_next_before)&&row.open_engagements_next_before>0;
@@ -513,10 +532,12 @@
       return `<li>${esc(item.subject||'(No subject)')} · ${esc(stageLabel)}${watchDetails}${tracked}${reply}
         ${mailbox.length?`<small>${esc(mailbox.join(' · '))}</small>`:''}${controls}</li>`;
     };
-    const items=Array.isArray(matters?.items)?matters.items.filter(item=>Object.hasOwn(stages,item?.stage)).slice(0,3):[];
+    const items=Array.isArray(matters?.items)?matters.items.filter(item=>Object.hasOwn(stages,item?.stage)):[];
     if(items.length){
       const actions=[['snooze','Snooze 1 hour'],['dismiss','Dismiss'],['resolve','Mark resolved']];
-      result+=`<ul aria-label="Open email matters">${items.map(item=>formatItem(item,item.stage==='snoozed'?[['reopen','Resume']]:actions)).join('')}</ul>`;
+      const waiting=items.filter(item=>item.stage==='awaiting_reply');
+      if(waiting.length)result+=`<p><b>Waiting for someone else</b></p><ul>${waiting.map(item=>formatItem(item,actions)).join('')}</ul>`;
+      result+=`<ul aria-label="Open email matters">${items.filter(item=>item.stage!=='awaiting_reply').slice(0,3).map(item=>formatItem(item,item.stage==='snoozed'?[['reopen','Resume']]:actions)).join('')}</ul>`;
     }
     const closed=Array.isArray(matters?.closed)?matters.closed.filter(item=>['dismissed','resolved'].includes(item?.stage)).slice(0,3):[];
     if(closed.length)result+=`<details data-top-of-mind-email-closed${showClosed?' open':''}><summary>Recently closed email matters</summary>
@@ -852,12 +873,24 @@
       const specialists=currentContext?specialistRows(current):new Map();
       const groupedRuns=new Set();
       if(currentContext){
+        if(snapshot.conversation_id>0&&snapshot.health?.enabled!==false){
+          const report=new URL('specialist-engagements.php',location.href);
+          report.searchParams.set('agent_id',String(current.agent));
+          report.searchParams.set('conversation_id',String(snapshot.conversation_id));
+          markup+=`<p><a href="${esc(report.pathname+report.search)}">Catch me up · Specialist engagement report</a></p>`;
+        }
+        const questions=new Map();
+        for(const row of specialists.values()){
+          for(const [id,link] of verifiedQuestions(current,row))questions.set(id,link);
+        }
+        if(questions.size)markup+=`<section class="agent-top-of-mind-context"><strong>What needs me?</strong>
+          <ul aria-label="Questions awaiting your reply">${[...questions.values()].slice(0,5).join('')}</ul></section>`;
         markup+=renderVideoSubmissions(current,snapshot.video_submissions);
         markup+=renderVideoExports(current,snapshot.video_exports);
         markup+=renderProductionReviews(current,snapshot.production_video_reviews);
         const coordination=snapshot.coordination;
         if(Object.hasOwn(coordinationLabels,coordination?.phase)&&!expiredLease(coordination.lease_expires_at)){
-          specialists.delete('brainstorm');
+          if(!snapshot.specialists?.some(row=>row.id==='brainstorm'))specialists.delete('brainstorm');
           for(const item of snapshot.items)if(item.kind==='assessment'&&item.state==='working')groupedRuns.add(item.run_id);
           markup+=`<section class="agent-top-of-mind-context agent-top-of-mind-coordination" aria-label="Agent coordination">
             <strong>OB1 coordination</strong><span>${coordinationLabels[coordination.phase]}</span>
@@ -897,7 +930,7 @@
           const extra=id==='planning'?calendar:id==='research'?research:id==='media'?mediaActivity
             :id==='transcripts'?transcriptReportsMarkup(row):'';
           const gmail=id==='gmail'?renderGmail(current,snapshot.gmail_inbox,openGmailDetails,row,
-            specialistCycleMarkup(row)+specialistTasksMarkup(row)+renderOpenEngagements(current,row)+work):'';
+            findingReport(current,row)+specialistCycleMarkup(row)+specialistTasksMarkup(row)+renderOpenEngagements(current,row)+work):'';
           markup+=gmail||renderSpecialist(current,row,extra+work);
         }
         const recording=snapshot.recording, recordingUrl=safeUrl(recording?.url);

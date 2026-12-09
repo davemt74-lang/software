@@ -1909,6 +1909,7 @@
     current.features.textContent=features.join('\n');
     report.current=[...connectionLines,'','Specialists in this build',...roster,
       ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
+    if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
     if (current.historyReport.textContent !== report.history) current.historyReport.textContent = report.history;
     current.history.hidden = !report.history;
@@ -2026,6 +2027,31 @@
       '<details><summary>Feature activity in this Chat tab</summary><pre data-initiative-debug-features></pre></details>' +
       '<details data-initiative-debug-technical><summary>Full diagnostic report</summary><pre data-initiative-debug-report></pre></details>' +
       '<details data-initiative-debug-history hidden><summary>History</summary><pre data-initiative-debug-history-report></pre></details></div>';
+    if(conversationId>0){
+      const report=document.createElement('a');
+      const url=new URL('specialist-engagements.php',location.href);
+      url.searchParams.set('agent_id',String(pageAgent));
+      url.searchParams.set('conversation_id',String(conversationId));
+      report.href=url.href;report.textContent='Trace findings and test specialist delivery';
+      const trace=document.createElement('button');trace.type='button';trace.textContent='Include Gmail timeline in DDD';
+      trace.addEventListener('click',async()=>{
+        if(!canRefreshInitiativeDebug(current)||trace.disabled)return;
+        trace.disabled=true;current.gmailTrace='';updateInitiativeDebug();
+        try{
+          const endpoint=new URL('agent-finding-report.php',location.href);
+          endpoint.searchParams.set('agent_id',String(pageAgent));
+          endpoint.searchParams.set('conversation_id',String(conversationId));
+          endpoint.searchParams.set('specialist','gmail');endpoint.searchParams.set('format','trace');
+          const response=await fetch(endpoint,{credentials:'same-origin',cache:'no-store',redirect:'error'});
+          if(!response.ok||!response.headers.get('Content-Type')?.startsWith('text/plain'))throw Error();
+          const text=await response.text();
+          if(!canRefreshInitiativeDebug(current))return;
+          current.gmailTrace=text.slice(0,24000);updateInitiativeDebug();trace.textContent='Refresh Gmail timeline in DDD';
+        }catch{if(canRefreshInitiativeDebug(current))trace.textContent='Timeline unavailable · Retry';}
+        finally{trace.disabled=false;}
+      });
+      panel.querySelector('#initiativeDebugSpecialists').after(report,trace);
+    }
     const copy = panel.querySelector('[data-initiative-debug-copy]');
     const status = panel.querySelector('[data-initiative-debug-copy-status]');
     const refresh = panel.querySelector('[data-initiative-debug-refresh]');

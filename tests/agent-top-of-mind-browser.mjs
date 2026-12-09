@@ -23,12 +23,15 @@ writeFileSync(join(temp,'includes/bootstrap.php'),[
   'if(($frame["function"]??null)==="ai_generate_chat_response"){file_put_contents(getenv("VP3_TOP_OF_MIND_MODEL_GUARD"),"attempt\\n",FILE_APPEND|LOCK_EX);throw new LogicException("Top of Mind must not invoke a model.");}}};',
   'if(isset($_SERVER["HTTP_X_FIXTURE_PARTICIPANT"]))$GLOBALS["VP3_PARTICIPANT_RESOURCE_SCOPE_V1"]=["owner"=>1,"agent"=>7,"participant"=>2,"revision"=>1];'
 ].join('\n'));
-const assets=['agent-top-of-mind-v1.js','agent-top-of-mind-v1.css','agent-orb.js','agent-orb-adapter.js','agent-eyes-core.js','chat-notifications-drawer-v240.js','chat-notifications-drawer-v240.css','agent-orb.css','gmail-inbox-initial-v1.js','chat-email-v1.css'];
+for(const name of ['specialist-engagements.php','agent-finding-report.php'])copyFileSync(join(source,name),join(temp,name));
+writeFileSync(join(temp,'includes/agent-finding-report-v1.php'),'<?php require_once '+JSON.stringify(join(source,'includes/agent-finding-report-v1.php'))+';');
+const assets=['specialist-training.css','specialist-engagements-v1.js','agent-finding-report-v1.js','agent-top-of-mind-v1.js','agent-top-of-mind-v1.css','agent-orb.js','agent-orb-adapter.js','agent-eyes-core.js','chat-notifications-drawer-v240.js','chat-notifications-drawer-v240.css','agent-orb.css','gmail-inbox-initial-v1.js','chat-email-v1.css'];
 writeFileSync(join(temp,'router.php'),[
   '<?php $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);$source='+JSON.stringify(source)+';',
   'if($path==="/health"){echo "ready";return;}',
   '$assets='+JSON.stringify(assets)+';',
   'if(in_array(ltrim($path,"/"),$assets,true)){header("Content-Type: ".(str_ends_with($path,".css")?"text/css":"text/javascript"));readfile($source.ltrim($path,"/"));return;}',
+  'if(in_array($path,["/agent-finding-report.php","/specialist-engagements.php"],true)){if(!function_exists("e")){function e($v){return htmlspecialchars($v,ENT_QUOTES);}}if(!function_exists("verify_csrf")){function verify_csrf(){return ($_POST["csrf_token"]??"")===csrf_token();}}require __DIR__.$path;return;}',
   'if($path==="/api/agent-top-of-mind-v1.php"){require __DIR__.$path;return;}',
   'require __DIR__."/includes/bootstrap.php";',
   'if($path==="/session"){header("Content-Type:application/json");echo json_encode(["binding"=>vp3_catch_up_page_binding_v1(current_user())]);return;}',
@@ -36,6 +39,7 @@ writeFileSync(join(temp,'router.php'),[
   'if($path==="/seed"||$path==="/expire"||$path==="/source-change"){',
   'if($_SERVER["REQUEST_METHOD"]!=="POST"||($_SERVER["HTTP_X_FIXTURE_CSRF"]??"")!==csrf_token()){http_response_code(419);exit;}',
   '$u=current_user();$a=vp3_agent_chat_resolve_agent_v380(db(),$u,7);$p=vp3_agent_chat_principal_v380($u,$a);',
+  'if($path==="/seed"){require_once $source."/includes/specialist-events-v1.php";vp3_specialist_events_install_v1(db());}',
   'if($path==="/source-change"){db()->exec("UPDATE agent_memory_items SET subject=\'Changed launch task\',memory_text=\'Changed launch facts\' WHERE id=100");echo "{}";return;}',
   'if($path==="/expire"){db()->exec("UPDATE agent_workflow_runs SET lease_expires_at=\'2000-01-01 00:00:00\' WHERE status=\'executing\'");echo "{}";return;}',
   'vp3_initiative_chat_v1(db(),$u,$p,["conversation_id"=>11],"on",null);$policy=vp3_initiative_policy_v1($u,7);$coverage=[];',
@@ -97,6 +101,20 @@ try{
   const seed=await fetch(base+'/seed',{method:'POST',headers:{...headers,'X-Fixture-CSRF':'fixture'}});assert.equal(seed.status,200,await seed.clone().text());
   const {run_id:runId,interest_run_id:interestRunId,artist_report_id:artistReportId,topic_message_id:topicMessageId,calendar_boundaries:calendarBoundaries}=await seed.json();
   assert.equal(Date.parse(calendarBoundaries.after_midnight.at)-Date.parse(calendarBoundaries.before_midnight.at),2000);
+  const engagement=base+'/specialist-engagements.php?agent_id=7&conversation_id=11';
+  const reportRead=await fetch(engagement,{headers});const markup=await reportRead.text();
+  assert.equal(reportRead.status,200,markup);
+  for(const label of ['Catch me up','Specialist health and tests','Handoffs','Test Gmail delivery'])assert.ok(markup.includes(label),label);
+  assert.equal((await fetch(engagement.replace('conversation_id=11','conversation_id=12'),{headers})).status,403);
+  const immutable=await fetch(engagement,{headers,method:'POST',body:new URLSearchParams({csrf_token:'wrong'})});
+  assert.equal(immutable.status,403);
+  const finding=base+'/agent-finding-report.php?agent_id=7&conversation_id=11&specialist=planning';
+  const preview=await fetch(finding+'&trigger=conflict&route=ask',{headers});
+  assert.match(await preview.text(),/current findings match/);
+  const trace=await fetch(finding.replace('specialist=planning','specialist=gmail&format=trace'),{headers});
+  assert.equal(trace.status,200);assert.match(trace.headers.get('content-type'),/^text\/plain/);
+  const exported=await trace.text();assert.match(exported,/Server worker/);assert.match(exported,/Inbox check/);
+  console.log('PASS authorized Debug and catch-up report, private scope, CSRF and read-only routing preview');
   for(const boundary of ['before_midnight','after_midnight']){
     assert.deepEqual(calendarBoundaries[boundary].items.map(({id,title,all_day})=>({id,title,all_day})),
       [{id:4,title:'Fixture planning session',all_day:true}],boundary+' must retain the same active all-day event');
@@ -185,7 +203,11 @@ try{
       data.state.coordination={phase:'planning',detail:'Preparing the next verified step.',finding:'Research found a supplier option <img src=bad>.'};
       data.state.specialists=[
         {id:'planning',state:'waiting_specialist',detail:'Waiting for Research to verify supplier availability.'},
-        {id:'tasks',state:'thinking',detail:'Reviewing saved tasks <img src=bad>.'},
+        {id:'tasks',state:'thinking',detail:'Reviewing saved tasks <img src=bad>.',
+          finding_scan:{at:new Date().toISOString(),coverage:'limited',url:'/agent-finding-report.php?agent_id=7&conversation_id=11&specialist=tasks'},
+          open_engagements:[{conversation_id:11,message_id:artistReportId,question:'Which task needs review first?',
+            result_url:`/chat.php?agent=7&conversation_id=11&message_id=${artistReportId}`}]},
+        {id:'production',state:'idle'},{id:'advertising',state:'idle'},{id:'app-suggestions',state:'idle'},
         {id:'research',state:'ready',progress:100,run_ids:[interestRunId],
           conversation_id:11,message_id:artistReportId,result_url:`/chat.php?agent=7&conversation_id=11&message_id=${artistReportId}`},
         {id:'gmail',state:'idle'},
@@ -244,6 +266,10 @@ try{
     await planning.getByText('Waiting for Research to verify supplier availability.',{exact:true}).waitFor();
     assert.equal(await planning.getByRole('progressbar').count(),0,'a specialist wait carries no percent');
     const tasks=feed.getByRole('region',{name:'Tasks & Lists'});
+    assert.equal(await tasks.getByRole('link',{name:'See findings and what the agent did'}).getAttribute('href'),
+      '/agent-finding-report.php?agent_id=7&conversation_id=11&specialist=tasks');
+    await feed.getByRole('list',{name:'Questions awaiting your reply'}).getByText('Which task needs review first?').waitFor();
+    for(const id of ['production','advertising','app-suggestions'])assert.equal(await feed.locator(`[data-top-of-mind-specialist="${id}"]`).count(),1);
     await tasks.getByText('Thinking',{exact:true}).waitFor();
     const taskProgress=tasks.getByRole('progressbar',{name:'Tasks & Lists progress'});
     assert.equal(await taskProgress.getAttribute('aria-valuenow'),null,'unmeasured thinking is indeterminate');

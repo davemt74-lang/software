@@ -1,0 +1,202 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/private-owner-chat-v1.php';
+require_once __DIR__.'/schema-metadata.php';
+
+function vp3_specialist_events_install_v1(PDO $db): void
+{
+    $mysql=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+    $key=$mysql?'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY':'INTEGER PRIMARY KEY AUTOINCREMENT';
+    $index=$mysql?', INDEX pending_events(state,next_epoch,id), INDEX private_history(owner_id,agent_id,chat_id,id)':'';
+    $db->exec("CREATE TABLE IF NOT EXISTS vp3_specialist_events_v1 (
+        id $key,owner_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,chat_id BIGINT NOT NULL,policy_revision VARCHAR(64) NOT NULL,
+        specialist VARCHAR(48) NOT NULL,kind VARCHAR(32) NOT NULL,source_key VARCHAR(190) NOT NULL,dedupe CHAR(64) NOT NULL UNIQUE,
+        state VARCHAR(24) NOT NULL,created_epoch BIGINT NOT NULL,next_epoch BIGINT NOT NULL DEFAULT 0,
+        checked_epoch BIGINT NOT NULL DEFAULT 0,message_id BIGINT NOT NULL DEFAULT 0,attempts INTEGER NOT NULL DEFAULT 0 $index)");
+    $db->exec("CREATE TABLE IF NOT EXISTS vp3_finding_deferrals_v1 (
+        owner_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,chat_id BIGINT NOT NULL,policy_revision CHAR(32) NOT NULL,
+        source_hash CHAR(64) NOT NULL,revision CHAR(64) NOT NULL,until_epoch BIGINT NOT NULL,
+        PRIMARY KEY(owner_id,agent_id,chat_id,policy_revision,source_hash))");
+}
+
+function vp3_specialist_event_binding_v1(PDO $db,int $owner,?int $agent=null,?int $chat=null): ?array
+{
+    if(!schema_metadata_table_exists($db,'agent_memory_items'))return null;
+    $q=$db->prepare("SELECT user_agent_id,metadata_json FROM agent_memory_items WHERE user_id=? AND memory_type='initiative_policy'
+        AND subject='owner-opt-in' AND is_active=1 ORDER BY last_seen_at DESC,id DESC");
+    $q->execute([$owner]);
+    foreach($q as $row){
+        $policy=json_decode($row['metadata_json'],true);
+        if(($agent===null||(int)$row['user_agent_id']===$agent)&&($chat===null||($policy['conversation_id']??0)===$chat)
+            &&($policy['enabled']??false)===true&&($policy['conversation_id']??0)>0
+            &&preg_match('/^[a-f0-9]{32}$/D',$policy['revision']??''))return ['agent'=>(int)$row['user_agent_id'],'chat'=>$policy['conversation_id'],'revision'=>$policy['revision']];
+    }
+    return null;
+}
+
+/** Written in the producing transaction. References carry no task, email or voicemail text. */
+function vp3_specialist_event_record_v1(PDO $db,int $owner,string $family,string $kind,string $source,string $identity,
+    ?array $binding=null,int $message=0,int $due=0): void
+{
+    if(!schema_metadata_table_exists($db,'vp3_specialist_events_v1'))return;
+    $binding??=vp3_specialist_event_binding_v1($db,$owner);
+    if(!$binding)return;
+    if($kind==='budget'||$kind==='assignment'){
+        $pending=$db->prepare("SELECT id FROM vp3_specialist_events_v1 WHERE owner_id=? AND agent_id=? AND chat_id=? AND policy_revision=?
+            AND kind=? AND source_key=? AND state='pending' LIMIT 1");
+        $pending->execute([$owner,$binding['agent'],$binding['chat'],$binding['revision'],$kind,$source]);
+        if($pending->fetchColumn())return;
+    }
+    $key=hash('sha256',json_encode([$owner,$family,$kind,$identity,$binding],JSON_THROW_ON_ERROR));
+    $q=$db->prepare('INSERT INTO vp3_specialist_events_v1(owner_id,agent_id,chat_id,policy_revision,specialist,kind,source_key,dedupe,state,created_epoch,message_id,next_epoch)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+    try{$q->execute([$owner,$binding['agent'],$binding['chat'],$binding['revision'],$family,$kind,$source,$key,$message?'posted':'pending',time(),$message,$due]);}
+    catch(PDOException $error){
+        if((string)$error->getCode()!=='23000')throw $error;
+        $q=$db->prepare('SELECT id FROM vp3_specialist_events_v1 WHERE dedupe=?');$q->execute([$key]);
+        if(!$q->fetchColumn())throw $error;
+    }
+}
+
+function vp3_specialist_event_scope_v1(PDO $db,array $row): array
+{
+    $owner=(int)$row['owner_id'];$agent=(int)$row['agent_id'];$cid=(int)$row['chat_id'];
+    $scope=vp3_private_owner_chat_scope_v1($db,['id'=>$owner],$agent,$cid,$db->inTransaction(),true);
+    require_once __DIR__.'/agent-initiative-v1.php';
+    $policy=vp3_initiative_policy_v1($scope['user'],$agent);
+    if(($policy['enabled']??null)!==true||$policy['conversation_id']!==$cid||$policy['revision']!==$row['policy_revision'])
+        throw new RuntimeException('Initiative destination changed.',403);
+    require_once __DIR__.'/agent-specialist-runtime-v1.php';
+    vp3_specialist_runtime_assert_v1($db,$scope['user'],$row['specialist']);
+    return $scope;
+}
+
+/** Check live task membership, assignment, account access and completion before revealing details. */
+function vp3_specialist_event_task_v1(PDO $db,array $row): ?array
+{
+    require_once __DIR__.'/production-desk-v1.php';
+    require_once __DIR__.'/production-desk-tasks-v1.php';
+    [$production,$task]=array_pad(explode('/',$row['source_key'],2),2,'');
+    $s=vp3_desk_scope_v1($db,(int)$row['owner_id'],$production,$db->inTransaction());
+    $node=vp3_desk_row_v1($db,$s,'nodes',$task);
+    if($s['production']['state']!=='active'||$node['kind']!=='production_task'||!vp3_desk_node_visible_v1($db,$s,$node))return null;
+    $view=vp3_desk_task_view_v1($db,$s,$node);
+    if(empty($view['available'])||($view['task']['assignee_id']??0)!==(int)$row['owner_id']||!empty($view['task']['completed']))return null;
+    return ['title'=>$view['title'],'url'=>url('/production-desk.php?'.http_build_query(['production'=>$production,'task'=>$task]))];
+}
+
+function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text): int
+{
+    $context=json_encode(['source'=>'specialist_event_v1','specialist_event_id'=>(int)$row['id'],'skip_brain_archive'=>true],JSON_THROW_ON_ERROR);
+    $now=gmdate('Y-m-d H:i:s');
+    $db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")
+        ->execute([$row['chat_id'],$text,$context,$now]);
+    $id=(int)$db->lastInsertId();
+    $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$row['chat_id'],$row['owner_id']]);
+    return $id;
+}
+
+/** The locked private conversation serializes recovery across concurrent workers. */
+function vp3_specialist_event_recovery_v1(PDO $db,array $row): int
+{
+    $q=$db->prepare("SELECT m.id FROM vp3_specialist_events_v1 e JOIN chat_messages m ON m.id=e.message_id AND m.conversation_id=e.chat_id
+        WHERE e.state='recovered' AND e.owner_id=? AND e.agent_id=? AND e.chat_id=? AND e.policy_revision=? AND e.checked_epoch>=?
+        ORDER BY e.id DESC LIMIT 1");
+    $q->execute([$row['owner_id'],$row['agent_id'],$row['chat_id'],$row['policy_revision'],time()-300]);
+    return (int)$q->fetchColumn()?:vp3_specialist_event_chat_v1($db,$row,'Specialist catch-up is available.');
+}
+
+function vp3_specialist_event_deliver_v1(PDO $db,array $row,array $scope): array
+{
+    $recovery=time()-(int)$row['created_epoch']>=900;
+    switch($row['kind']){
+        case 'test':
+            $label=vp3_specialist_catalog_v1()[$row['specialist']]['label'];
+            return ['posted',vp3_specialist_event_chat_v1($db,$row,$label.' test · The background worker received this test and delivered it to your Chat.')];
+        case 'finding_due':
+            if(!vp3_specialist_event_deferred_v1($db,$row,$scope))return ['superseded',0];
+            return ['posted',vp3_specialist_event_chat_v1($db,$row,'A deferred finding reached its review time.')];
+        case 'assignment':
+            if(!vp3_specialist_event_task_v1($db,$row))return ['superseded',0];
+            // Hydrate confidential task details on authorized history reads only.
+            return $recovery?['recovered',vp3_specialist_event_recovery_v1($db,$row)]:['posted',vp3_specialist_event_chat_v1($db,$row,'Production assigned you a task.')];
+        case 'budget':
+            require_once __DIR__.'/ad-budget-alerts.php';
+            $ids=[];
+            ad_budget_announce($db,$scope['user'],(int)$row['agent_id'],(int)$row['chat_id'],time(),$ids,$row['source_key'],
+                $recovery?static fn()=>vp3_specialist_event_recovery_v1($db,$row):null);
+            return $ids?[$recovery?'recovered':'posted',$ids[0]]:['superseded',0];
+    }
+    return ['superseded',0];
+}
+
+function vp3_specialist_events_drain_v1(PDO $db,int $limit): array
+{
+    $stats=['posted'=>0,'recovered'=>0,'superseded'=>0,'retry'=>0];
+    if(!schema_metadata_table_exists($db,'vp3_specialist_events_v1'))return $stats;
+    $ids=$db->query("SELECT id FROM vp3_specialist_events_v1 WHERE state='pending' AND next_epoch<=".time()
+        .' ORDER BY id LIMIT '.max(1,min(30,$limit)))->fetchAll(PDO::FETCH_COLUMN);
+    foreach($ids as $id){
+        $db->beginTransaction();
+        try{
+            $q=$db->prepare("SELECT * FROM vp3_specialist_events_v1 WHERE id=? AND state='pending'".vp3_private_owner_chat_lock_v1($db,true));
+            $q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+            if(!$row){$db->commit();continue;}
+            try{[$state,$mid]=vp3_specialist_event_deliver_v1($db,$row,vp3_specialist_event_scope_v1($db,$row));}
+            catch(RuntimeException $error){
+                if(!in_array($error->getCode(),[403,404,410],true))throw $error;
+                $state='superseded';$mid=0;
+            }
+            $db->prepare('UPDATE vp3_specialist_events_v1 SET state=?,message_id=?,checked_epoch=?,attempts=attempts+1 WHERE id=?')
+                ->execute([$state,$mid,time(),$id]);
+            $db->commit();++$stats[$state];
+        }catch(Throwable $error){
+            if($db->inTransaction())$db->rollBack();
+            $db->prepare("UPDATE vp3_specialist_events_v1 SET attempts=attempts+1,next_epoch=?,checked_epoch=? WHERE id=? AND state='pending'")
+                ->execute([time()+60,time(),$id]);
+            ++$stats['retry'];
+        }
+    }
+    return $stats;
+}
+
+function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $chat,array $post,array $context): string
+{
+    $hidden='Specialist update is no longer available.';
+    $q=$db->prepare('SELECT * FROM vp3_specialist_events_v1 WHERE id=? AND message_id=? AND owner_id=? AND agent_id=? AND chat_id=?');
+    $q->execute([$context['specialist_event_id']??0,$post['id'],$user['id'],$agent,$chat]);
+    $row=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$row)return $hidden;
+    try{
+        vp3_specialist_event_scope_v1($db,$row);
+        if($row['state']==='recovered')return 'Specialist catch-up · Review activity that was still current when delivery resumed. '
+            .url('/specialist-engagements.php?'.http_build_query(['agent_id'=>$agent,'conversation_id'=>$chat]));
+        if($row['kind']==='test')return $post['message'];
+        if($row['kind']==='finding_due')return 'A deferred finding reached its review time. '.url('/agent-finding-report.php?'.http_build_query([
+            'agent_id'=>$agent,'conversation_id'=>$chat,'specialist'=>$row['specialist']])).'#finding-'.explode('/',$row['source_key'])[0];
+        if($row['kind']==='assignment'&&($task=vp3_specialist_event_task_v1($db,$row)))return 'Production assigned you “'.$task['title'].'”. '.$task['url'];
+    }catch(RuntimeException $error){if(!in_array($error->getCode(),[403,404],true))throw $error;}
+    return $hidden;
+}
+
+function vp3_finding_holds_v1(PDO $db,array $user,array $binding): array
+{
+    if(!schema_metadata_table_exists($db,'vp3_finding_deferrals_v1'))return [];
+    $q=$db->prepare('SELECT source_hash,revision,until_epoch FROM vp3_finding_deferrals_v1
+        WHERE owner_id=? AND agent_id=? AND chat_id=? AND policy_revision=? AND (until_epoch=0 OR until_epoch>?)');
+    $q->execute([$user['id'],(int)($binding['agent_id']??0),$binding['conversation_id'],$binding['revision'],time()]);
+    return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'source_hash');
+}
+
+function vp3_specialist_event_deferred_v1(PDO $db,array $row,array $scope): bool
+{
+    require_once __DIR__.'/agent-finding-report-v1.php';
+    [$token,$due]=array_pad(explode('/',$row['source_key'],2),2,'');
+    $report=vp3_finding_report_v1($db,$scope['user'],(int)$row['agent_id'],(int)$row['chat_id'],$row['specialist']);
+    $finding=array_column($report['rows'],null,'token')[$token]??null;
+    if(!$finding||in_array($finding['state'],['resolved','completed','closed'],true))return false;
+    $q=$db->prepare('SELECT until_epoch FROM vp3_finding_deferrals_v1 WHERE owner_id=? AND agent_id=? AND chat_id=? AND policy_revision=? AND source_hash=? AND revision=?');
+    $q->execute([$row['owner_id'],$row['agent_id'],$row['chat_id'],$row['policy_revision'],$finding['source_hash'],$finding['revision']]);
+    return (int)$q->fetchColumn()===(int)$due&&(int)$due>0;
+}

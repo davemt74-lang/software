@@ -8,6 +8,7 @@ require_once __DIR__.'/agent-profile-specialist-v1.php';
 require_once __DIR__.'/agent-product-marketing-summary-v1.php';
 
 const VP3_COORDINATION_SPECIALISTS_V1=['annotation','gmail','planning','tasks','media','canvas','curiosity','connected-sites','transcripts','marketing','profile','operator'];
+const VP3_COORDINATION_REPORT_FAMILIES_V1=[...VP3_COORDINATION_SPECIALISTS_V1,'github'];
 const VP3_COORDINATION_MARKETING_REPORT_V1='vp3.marketing-report.v1';
 const VP3_COORDINATION_MEDIA_REPORT_V1='vp3.media-report.v1';
 
@@ -19,7 +20,7 @@ function vp3_coordination_scan_id_v1(array $user,array $binding,string $ref): st
 }
 
 function vp3_coordination_runs_v1(PDO $pdo,array $user,array $binding,?string $id=null,int $limit=36,?string $primaryFamily=null,
-    ?array $primaryRevisions=null): array
+    ?array $primaryRevisions=null,bool $includeRelated=false): array
 {
     $agent=(int)($binding['agent_id']??0);
     $conversation=(int)($binding['conversation_id']??0);
@@ -40,8 +41,9 @@ function vp3_coordination_runs_v1(PDO $pdo,array $user,array $binding,?string $i
         if(!$sqlite)$revision="JSON_UNQUOTE($revision)";
         foreach(array_slice($primaryRevisions,0,32,true) as $ref=>$hash){
             if(!vp3_coordination_source_ref_valid_v1($ref)||!is_string($hash)||!preg_match('/\A[a-f0-9]{64}\z/D',$hash))continue;
-            $versions[]="($primary=? AND $revision=?)";
-            array_push($args,$ref,'$.sources.'.json_encode($ref,JSON_THROW_ON_ERROR),$hash);
+            $versions[]=$includeRelated?"($revision=?)":"($primary=? AND $revision=?)";
+            if(!$includeRelated)$args[]=$ref;
+            array_push($args,'$.sources.'.json_encode($ref,JSON_THROW_ON_ERROR),$hash);
         }
         if(!$versions)return [];
         $primaryWhere.=' AND ('.implode(' OR ',$versions).')';
@@ -470,6 +472,9 @@ function vp3_coordination_route_current_v1(PDO $pdo,array $user,array $goal,arra
     if(isset($goal['followthrough']))return [];
     $primary=$evidence[$goal['primary']]??null;
     if($primary===null||!isset($goal['coordination_route']))throw new RuntimeException('Top of Mind rule changed.',409);
+    require_once __DIR__.'/specialist-events-v1.php';
+    $holds=vp3_finding_holds_v1($pdo,$user,$goal['binding']);
+    if(($holds[hash('sha256',$goal['primary'])]['revision']??null)===$primary['revision'])throw new RuntimeException('Finding deferred by owner.',409);
     $settings=vp3_coordination_rules_v1($pdo,$user,vp3_initiative_binding_agent_v1($goal['binding']));
     $route=vp3_coordination_item_route_v1($settings,$primary);
     if($goal['coordination_route']!==$route)throw new RuntimeException('Top of Mind rule changed.',409);
@@ -494,6 +499,28 @@ function vp3_coordination_gmail_terms_v1(string $text): array
 }
 
 /** The scheduler, saved fallback and model selection use the same bounded relation proof. */
+/** Only combine a saved owner question with another Ask backed by matching source evidence. */
+function vp3_coordination_shared_decisions_v1(array $items,array $routes): array
+{
+    $groups=[];$owned=[];
+    foreach($items as $ref=>$item){
+        if(($item['specialist']??'')!=='gmail'||!vp3_coordination_gmail_ask_v1($routes[$ref]??[])
+            ||!empty($item['legacy_delivered']))continue;
+        $question=mb_strtolower(trim($item['question']??''));
+        if($question==='')continue;
+        $material=vp3_coordination_planning_conflict_for_gmail_v1($item,$items);
+        $related=vp3_coordination_gmail_related_v1($item,$items);
+        foreach(array_keys($related) as $other){
+            if(isset($owned[$other])||($routes[$other]['action']??null)!=='ask')continue;
+            if(mb_strtolower(trim($items[$other]['question']??''))!==$question
+                &&!(($routes[$other]['trigger']??null)==='conflict'&&in_array($other,$material['related_refs']??[],true)))continue;
+            if(count($groups[$ref]??[])>=4)break;
+            $groups[$ref][$other]=$items[$other]['revision'];$owned[$other]=true;
+        }
+    }
+    return $groups;
+}
+
 function vp3_coordination_gmail_related_v1(array $primary,array $items): array
 {
     if(($primary['specialist']??null)!=='gmail')return [];
@@ -994,17 +1021,17 @@ function vp3_coordination_handoff_repairable_v1(PDO $pdo,array $user,array $run,
 }
 
 /** Bounded current findings for the shared orb, with the original specialist evidence intact. */
-function vp3_coordination_visible_v1(PDO $pdo,array $user,int $agentId,int $conversationId): array
+function vp3_coordination_visible_v1(PDO $pdo,array $user,int $agentId,int $conversationId,?array $findingRevisions=null): array
 {
     if($conversationId<1||$agentId<0||vp3_participant_scope_v1()!==null||!agent_job_engine_schema_ready_v1900($pdo))return [];
-    return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$conversationId):array{
+    return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$conversationId,$findingRevisions):array{
         $principal=vp3_initiative_principal_v1($pdo,$user,$agentId);
         $live=vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$conversationId],null);
         if(!has_permission('account.access',$live)||!has_permission('chat.access',$live)
             ||!vp3_agent_chat_conversation_v380($pdo,$conversationId,(int)$live['id'],$agentId>0?['id'=>$agentId]:null))return [];
         $binding=['agent_id'=>$agentId,'conversation_id'=>$conversationId];
         $policy=vp3_initiative_policy_v1($live,$agentId);$active=[];$seen=[];$rows=[];
-        $runs=vp3_coordination_runs_v1($pdo,$live,$binding,null,32);
+        $runs=vp3_coordination_runs_v1($pdo,$live,$binding,null,$findingRevisions===null?32:60,primaryRevisions:$findingRevisions,includeRelated:$findingRevisions!==null);
         foreach($runs as $run){
             $goal=json_decode((string)$run['goal'],true);$id=$goal['coordination_id']??null;
             if(!is_string($id)||isset($seen[$id])||($run['source_key']??null)!=='coordination:'.$id)continue;
@@ -1065,6 +1092,10 @@ function vp3_coordination_visible_v1(PDO $pdo,array $user,int $agentId,int $conv
             if(in_array($row['delivery'],['withheld','private'],true)&&$row['state']==='needs_owner'){
                 $row['state']='watching';$row['question']='';
             }
+            if($findingRevisions!==null&&$chat!==null&&($goal['coordination_route']['action']??null)==='ask'){
+                $group=vp3_coordination_shared_decisions_v1($evidence,$goal['coordination_routes']??[]);
+                $row['shared_revisions']=array_intersect_key($chatRevisions,$group[$primary]??[]);
+            }
             if($chat!==null){
                 $row+=array_intersect_key($chat,['message_id'=>true,'url'=>true]);
                 if(in_array($chat['reply_state'],['owner_resolved','completed','declined','deferred','stale'],true)){
@@ -1084,7 +1115,7 @@ function vp3_coordination_visible_v1(PDO $pdo,array $user,int $agentId,int $conv
             }
             if($row['state']==='watching'&&count($row['sources'])<2&&!isset($row['routing']))continue;
             $rows[]=$row;
-            if(count($rows)>=8)break;
+            if($findingRevisions===null&&count($rows)>=8)break;
         }
         return $rows;
     });

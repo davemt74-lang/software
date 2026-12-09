@@ -135,13 +135,20 @@ function vp3_desk_task_time_v1(mixed $value, DateTimeZone $zone, int $now): int
 /** The action receipt, task revision and in-app notice commit together. */
 function vp3_desk_task_notice_v1(PDO $pdo, array $s, int $recipient, string $id, string $type): void
 {
-    if ($recipient<1 || $recipient===$s['actor'] || !schema_metadata_table_exists($pdo,'notifications')) return;
+    if ($recipient<1 || $recipient===$s['actor']) return;
     $title=match ($type) {
         'production_task_assigned'=>'Production task assigned',
         'production_task_due_changed'=>'Production task due date changed',
         'production_task_blocked'=>'Production task blocked',
         'production_task_reply'=>'Reply on production task',
     };
+    if($type==='production_task_assigned'){
+        require_once __DIR__.'/specialist-events-v1.php';
+        $source=$s['production']['id'].'/'.$id;
+        $node=vp3_desk_row_v1($pdo,$s,'nodes',$id);
+        vp3_specialist_event_record_v1($pdo,$recipient,'production','assignment',$source,$source.':'.$node['revision']);
+    }
+    if(!schema_metadata_table_exists($pdo,'notifications'))return;
     require_once __DIR__.'/notifications.php';
     notification_create_locked($recipient,$type,$title,'Open the task to see its current details.',
         url('/production-desk.php?production='.$s['production']['id'].'&task='.$id),'production_task');

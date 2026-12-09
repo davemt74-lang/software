@@ -376,6 +376,30 @@ vp3_initiative_schedule_coordination_v1($pdo,$owner,$warmBinding,true,$scanOutco
 canvas_pipeline_check($scanOutcome==='handoff_already_handled' && canvas_pipeline_count('chat_messages','conversation_id=16')===1,
     'a repeated shared scan records an already handled exact handoff without reposting it');
 
+require_once dirname(__DIR__).'/includes/agent-finding-report-v1.php';
+$beforeReads=canvas_pipeline_count('chat_messages','conversation_id=16');
+$report=vp3_finding_report_v1($pdo,$owner,$agentId,$warmChat,'gmail');
+$reported=array_values(array_filter($report['rows'],static fn(array $row):bool=>$row['summary']===$warmSummary));
+canvas_pipeline_check(count($reported)===1&&str_contains($reported[0]['outcome'],'prior handling')
+    &&$reported[0]['url']===vp3_top_of_mind_media_href_v1($agentId,$warmChat,(int)$warmReceipt['initiative_message_id'])
+    &&canvas_pipeline_count('chat_messages','conversation_id=16')===$beforeReads,
+    'finding report links an already handled Gmail revision to the exact surviving post without reposting');
+require __DIR__.'/fixtures/specialist-engagements-v1.php';
+$pdo->beginTransaction();
+try{
+    $pdo->prepare('DELETE FROM chat_messages WHERE id=? AND conversation_id=?')->execute([$warmReceipt['initiative_message_id'],$warmChat]);
+    $afterDelete=vp3_finding_report_v1($pdo,$owner,$agentId,$warmChat,'gmail');
+    $deleted=array_values(array_filter($afterDelete['rows'],static fn(array $row):bool=>$row['summary']===$warmSummary));
+    canvas_pipeline_check(count($deleted)===1&&$deleted[0]['url']===null
+        &&str_contains($deleted[0]['delivery'],'No exact Chat post'),
+        'deleting the exact message preserves the source report without claiming a surviving Chat delivery');
+}finally{$pdo->rollBack();}
+try{
+    vp3_finding_report_v1($pdo,$owner,$agentId,$warmChat+1,'gmail');
+    $wrongChat=false;
+}catch(RuntimeException $error){$wrongChat=$error->getCode()===403;}
+canvas_pipeline_check($wrongChat,'finding report rejects another conversation');
+
 coordination_fixture_gmail_observe($pdo,$owner,8,'The vendor needs a fresh decision for the rehearsal.');
 $pdo->exec("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE conversation_id=16");
 $resetScan();

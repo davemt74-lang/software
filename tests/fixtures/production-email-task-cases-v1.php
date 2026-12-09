@@ -5,6 +5,13 @@ $noticeId=$mysql?'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY':'INTEGER PRIMARY K
 $pdo->exec("CREATE TABLE notifications (id $noticeId, user_id INT, type VARCHAR(50), title VARCHAR(190),
     body VARCHAR(500), target_url VARCHAR(500), source_type VARCHAR(80), source_id BIGINT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
+require_once dirname(__DIR__,2).'/includes/specialist-events-v1.php';
+vp3_specialist_events_install_v1($pdo);
+foreach(['user_agent_id INT','metadata_json TEXT','last_seen_at DATETIME'] as $field)
+    $pdo->exec('ALTER TABLE agent_memory_items ADD COLUMN '.$field);
+$eventPolicy=['enabled'=>true,'conversation_id'=>10,'revision'=>str_repeat('a',32)];
+$pdo->prepare("INSERT INTO agent_memory_items(user_id,memory_type,subject,is_active,metadata_json,last_seen_at) VALUES(2,'initiative_policy','owner-opt-in',1,?,CURRENT_TIMESTAMP)")
+    ->execute([json_encode($eventPolicy)]);
 $linkedMail=$attach($input($reader('task-source'),['shared'=>true,'story_id'=>$story]));
 $taskWhen=intdiv(time()+600,60)*60;
 $taskArgs=[
@@ -46,6 +53,10 @@ $memberTask=$taskView(2,$taskId);
 $memberDetails=$memberTask['source']['task'];
 yes($ownerTask['folder_id']===$linkedMail['folder_id']&&$ownerTask['source']['task']['story_id']===$linkedMail['folder_id'],'the task inherits the original canonical story card');
 yes($memberTask['folder_id']===null&&$memberDetails['story_id']===null&&$memberDetails['email_id']===$linkedMail['id'],'sharing the task exposes the shared email link and preserves private story access');
+$events=$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE kind='assignment'")->fetchAll(PDO::FETCH_ASSOC);
+yes(count($events)===1&&(int)$events[0]['owner_id']===2&&(int)$events[0]['chat_id']===10
+    &&vp3_specialist_event_task_v1($pdo,$events[0])['title']===$taskArgs['title'],
+    'a committed assignment enqueues one private reference and resolves its current task and assignee');
 yes($memberTask['title']===$taskArgs['title']&&$memberTask['note']===$taskArgs['note']&&$memberDetails['assignee_id']===2&&$memberDetails['due_epoch']===$taskWhen+3600&&$memberDetails['reminder_epoch']===$taskWhen,'the assignee can read the exact authored task and schedule');
 yes($memberDetails['can_update']&&!$memberTask['can_edit']&&!$taskView(3,$taskId)['source']['task']['can_update'],'the assignee may update status and the viewer may view');
 no(fn()=>$call(3,'task_status',['id'=>$taskId,'expected_revision'=>1,'completed'=>true]),403,'viewers cannot change task status');
