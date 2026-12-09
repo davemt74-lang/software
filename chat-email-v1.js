@@ -769,6 +769,7 @@
   const tools = document.getElementById('chatToolsContent');
   if (tools) {
     const help = element('details');
+    help.className = 'vp3-chat-gmail';
     const link = element('a','Open Connections');
     link.href = cfg.connectionsUrl;
     help.append(element('summary','Gmail'),

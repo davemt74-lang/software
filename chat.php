@@ -917,7 +917,11 @@ $runtime = $headerUiRuntime
          . $hardening
          . $composerControls
          . '<link rel="stylesheet" href="' . e(url('/chat-tools.css?v=' . substr(hash_file('sha256', __DIR__ . '/chat-tools.css'), 0, 12))) . '">'
-         . '<script src="' . e(url('/chat-tools.js?v=' . $controlBuild)) . '"></script>'
+         . '<script src="' . e(url('/chat-tools.js?v=' . substr(hash_file('sha256', __DIR__.'/chat-tools.js'), 0, 12))) . '"></script>'
+         . ((has_permission('account.access',$user) && vp3_participant_scope_v1() === null)
+             ? '<script defer src="'.e(url('/chat-phone-tools.js?v='.substr(hash_file('sha256',__DIR__.'/chat-phone-tools.js'),0,12))).'"'
+                 .' data-health="'.e(url('/phone-push-owner-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-push-owner-v1.js'),0,12))).'"'
+                 .' data-history="'.e(url('/phone-push-history-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-push-history-v1.js'),0,12))).'"></script>' : '')
          . '<script src="' . e(url('/chat-soundcheck.js?v=' . substr(hash_file('sha256', __DIR__ . '/chat-soundcheck.js'), 0, 12))) . '"></script>'
          . '<script>window.VP3_CONNECTED_GELATO_V1=' . json_encode([
              'endpoint'=>url('/api/connected-gelato-v1.php'),

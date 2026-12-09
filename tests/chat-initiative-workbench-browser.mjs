@@ -374,6 +374,7 @@ try {
   assert.deepEqual(calls, [], 'loading ordinary Chat does not run or collect workbench activity');
   assert.equal(await dialog.isVisible(), false);
   await page.getByRole('button', { name: 'Chat tools', exact: true }).click();
+  await page.locator('#chatAdvancedTools > summary').click();
   await page.locator('#chatToolsContent').getByRole('button', { name: 'Initiative workbench', exact: true }).click();
   await dialog.waitFor();
   pass('Workbench opens through Chat tools and stays closed without a user action');

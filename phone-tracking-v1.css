@@ -209,3 +209,7 @@ body.phone-tracking-page.vp3-orb-has-bar {
 .phone-notification-panel ol { padding-inline-start:20px; }
 .phone-notification-panel li { margin:12px 0; overflow-wrap:anywhere; }
 .phone-notification-panel li p { margin-top:5px; font-size:.85rem; color:var(--muted); }
+
+.phone-chat-pairing .chat-app{visibility:hidden}
+.phone-chat-pairing #phone-pairing[open]{visibility:visible;box-sizing:border-box;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;box-shadow:none;border-radius:0}
+.phone-chat-pairing #phone-pairing::backdrop{background:white}

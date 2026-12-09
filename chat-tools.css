@@ -73,3 +73,26 @@
 .vp3-soundcheck select,.vp3-soundcheck audio { width:100%; max-width:100%; }
 .vp3-soundcheck button,.vp3-soundcheck select { min-height:2.75rem; }
 .vp3-soundcheck audio:not([hidden]) { display:block; margin:.75rem 0; }
+
+#chatToolsQuickActions,#chatContactChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px}
+#chatToolsQuickActions>button,#chatToolsQuickActions>a,#chatToolsQuickActions .vp3-image-upload-tool>button,#chatContactChoices>a{
+  display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:0;padding:8px 10px;
+  background:#f9fafb;color:#172033;border:1px solid #cbd5e1;border-radius:9px;font:600 13px/1.35 system-ui;text-decoration:none;text-align:center;cursor:pointer
+}
+#chatToolsQuickActions>button:hover,#chatToolsQuickActions>a:hover,#chatContactChoices>a:hover{background:#edf2f7}
+#chatToolsQuickActions>[aria-pressed=true],#chatToolsQuickActions>[aria-expanded=true]{background:#e8f0ff;border-color:#638ac4}
+#chatToolsPanel a:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+#chatToolsQuickActions .vp3-image-upload-tool{padding:0;margin:0;border:0}
+#chatToolsQuickActions .vp3-image-upload-tool>p:not([role=status]),#chatToolsQuickActions .vp3-image-upload-status:empty,#chatContactChoices[hidden],#chatAdvancedTools[hidden]{display:none}
+#chatContactChoices{padding:10px;background:#f1f5f9;border-radius:9px;margin-top:8px}
+#chatTeamTools:empty,#chatConnectionTools:empty{display:none}
+#chatTeamTools,#chatConnectionTools,#chatAdvancedTools{margin-top:12px;border-top:1px solid #e5e7eb;padding-top:10px}
+#chatTeamTools .vp3-chat-task-mode,#chatAdvancedTools .chat-knowledge-scope-v162{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0}
+#chatConnectionTools>details{padding:0;border:0}
+#chatConnectionTools>details>summary,#chatAdvancedTools>summary{padding:9px 2px;font-weight:600}
+#chatAdvancedTools details[open]{max-height:none;overflow:visible}
+#chatToolsContent .chat-phone-pairing-frame{display:block;width:100%;height:min(46dvh,460px);border:1px solid #d1d5db;border-radius:9px;box-sizing:border-box;margin-top:8px}
+#chatToolsContent p[role=status]:empty{margin:0}
+.vp3-chat-phone-notifications label{display:block;margin:8px 0}
+.vp3-chat-phone-notifications label input[type=checkbox]{margin-right:8px}
+.vp3-chat-phone-notifications button,.vp3-chat-phone-notifications select{min-height:38px;margin:4px 6px 4px 0;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#172033;padding:5px 8px;font:inherit}

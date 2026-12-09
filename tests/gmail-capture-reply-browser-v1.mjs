@@ -626,7 +626,10 @@ try{
   await check('a native deadline editor survives a multi-row saved-history refresh without losing its value or focus',async()=>{
     await historyCard(hp).getByRole('button',{name:'Open follow-up',exact:true}).click();
     await nativeFollow(historyCard(hp)).getByText('Manage follow-up',{exact:true}).click();await nativeFollow(historyCard(hp)).getByRole('button',{name:'Change deadline',exact:true}).click();
-    const when=nativeFollow(historyCard(hp)).getByLabel('Reply expected by',{exact:true}),value=new Date(Date.now()+2*86400000).toISOString().slice(0,19);
+    const when=nativeFollow(historyCard(hp)).getByLabel('Reply expected by',{exact:true});
+    // A datetime-local field normalizes zero seconds away. Exercise retained seconds consistently.
+    const futureDay=new Date(Date.now()+2*86400000).toISOString().slice(0,10);
+    const value=futureDay+'T14:35:27';
     await when.fill(value);await when.focus();await when.evaluate(el=>window.retainedFollowDeadline=el);
     history.setFollowthrough({state_version:history.followthrough().state_version+1});await history.showHistory();await hp.waitForTimeout(120);
     assert.equal(await nativeFollow(historyCard(hp)).getByLabel('Reply expected by',{exact:true}).inputValue(),value);

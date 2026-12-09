@@ -335,7 +335,7 @@
     const dockHandle=window.VP3FooterMediaV1?.mount('youtube',panel,{title:'YouTube · '+title,compactControl:compactPlayback});
     if(!dockHandle)row.append(panel);
     button.setAttribute('aria-expanded', 'true');
-    window.VP3CompanionRemoteHost?.mount(panel);
+    if (!document.getElementById('chatForm')) window.VP3CompanionRemoteHost?.mount(panel);
     const active = {panel, button, video, messageId, suggestion, playlistId, queue, index, musicToken, onMusicState,dockHandle,compactPlayback,navigationPosition:navigation?.position_ms||0,navigationPaused:navigation?.paused===true,
       interruptionControls:{status,resume:resumePlayback,watch}};
     active.play = newPlay(active);

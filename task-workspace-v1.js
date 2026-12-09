@@ -20,10 +20,10 @@
     row.append(button('Remind in',() => act({action:'remind',schedule:{days:Number(select.value),timezone:zone(),recurrence:'none',delivery:'both'}})),select,el('span','days'));
     return row;
   }
-  function mount({host,scope,current,onChange = () => {},shoppingTraining=false,practiceListId=0}) {
+  function mount({host,scope,current,onChange = () => {},shoppingTraining=false,practiceListId=0,listAlertsOnly=false}) {
     let disposed = false, generation = 0, controller = null, dictation = null, busy = false, pending = null;
     let productionQueue = null, reviewInbox = null;
-    let collection = 'tasks', filter = 'active', search = '', list = null, items = [], cursor = null, view = 'inventory', record = null, dayView = 'all';
+    let collection = listAlertsOnly ? 'lists' : 'tasks', filter = 'active', search = '', list = null, items = [], cursor = null, view = 'inventory', record = null, dayView = 'all';
     const selected = new Map();
     const root = el('section','','vp3-task-workspace'), status = el('p','','vp3-task-status'), body = el('div'), nav = el('nav','','vp3-task-toolbar');
     root.dataset.taskWorkspace = ''; status.setAttribute('role','status'); nav.setAttribute('aria-label','Tasks and lists controls');
@@ -36,6 +36,7 @@
       if (view !== 'review') { reviewInbox?.dispose(); reviewInbox=null; }
       nav.replaceChildren();
       if (view !== 'inventory') { nav.append(button('Back',() => { endVoice(); view = 'inventory'; void load(); })); return; }
+      if (listAlertsOnly) return;
       nav.append(button('Specialist Training',()=>practiceView()));
       if (list) nav.append(button('All lists',() => { list = null; collection = 'lists'; void load(); }),el('strong',list.title));
       else for (const [key,label] of [['tasks','Tasks'],['lists','Lists'],['reminders','Reminders']]) { const b = button(label,() => { collection = key; void load(); }); b.setAttribute('aria-pressed',String(collection === key)); nav.append(b); }
@@ -109,6 +110,12 @@
     }
     function inventory() {
       toolbar(); body.replaceChildren();
+      if (listAlertsOnly) {
+        body.append(...items.map(item => button(item.title,() => followthroughView(item))));
+        if (!items.length) body.append(el('p','No active lists for this Agent.'));
+        if (cursor) body.append(button('Load more lists',() => load(true)));
+        return;
+      }
       const controls = el('div','','vp3-task-toolbar'), select = el('select'); select.setAttribute('aria-label','Task visibility');
       for (const key of ['active','completed','archived','all']) { const option = el('option',key[0].toUpperCase()+key.slice(1)); option.value = key; option.selected = key === filter; select.append(option); }
       select.addEventListener('change',() => { filter = select.value; void load(); });
@@ -344,7 +351,7 @@
         const data=await request(scope,{action:'list_followthrough_read',id:item.id,cursor:more?previous.next_cursor:0},controller.signal);
         if(!live()||token!==generation)return;
         if(more)data.items=[...previous.items,...data.items];notice('');body.replaceChildren(el('h3','Shared-list follow-through: '+data.record.title));
-        body.append(el('p','Assign shared items, review phone responses, and choose optional updates. Phones must have check-off permission to receive an assignment.'),button('Share with phones',()=>shareView(data.record)),button('Refresh follow-through',()=>followthroughView(data.record)));
+        if (!listAlertsOnly) body.append(el('p','Assign shared items, review phone responses, and choose optional updates. Phones must have check-off permission to receive an assignment.'),button('Share with phones',()=>shareView(data.record)),button('Refresh follow-through',()=>followthroughView(data.record)));
         const settings=el('form','','vp3-task-editor'),s=data.settings;
         const updates=field(settings,'Post specialist updates in this Chat','input','checkbox');updates.checked=!!Number(s.owner_updates);
         const alerts=field(settings,'Allow phone alerts for this list','input','checkbox');alerts.checked=!!Number(s.alerts);
@@ -353,6 +360,7 @@
         settings.append(el('small','Each phone also chooses whether to receive this list’s alerts and must already have notifications set up. Equal quiet-hour times disable quiet hours. Updates are saved without an AI call.'));
         const save=el('button','Save follow-through settings');save.type='submit';settings.append(save);body.append(settings);
         settings.addEventListener('submit',event=>{event.preventDefault();void command(data.record,{action:'list_followthrough_settings',settings_revision:Number(s.revision),settings:{owner_updates:updates.checked,alerts:alerts.checked,timezone:timezone.value,quiet_start:start.value,quiet_end:end.value}},async()=>{busy=false;await followthroughView(data.record);notice('List follow-through settings saved.');});});
+        if(listAlertsOnly)return;
         if(!data.items.length)body.append(el('p','No visible items in this list.'));
         for(const row of data.items){
           const t=row.record,entry=el('article','','vp3-task-entry');entry.dataset.taskAssignment=String(t.id);

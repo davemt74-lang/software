@@ -39,8 +39,9 @@ function vp3_phone_agent_device_owner_view_v1(PDO $pdo,array $d):array
     $ready=vp3_phone_agent_device_grants_ready_v1($pdo)&&vp3_phone_agent_workspace_ready_v1($pdo);
     $e=$ready?vp3_phone_agent_workspace_enrollment_v1($pdo,(int)$d['owner_user_id'],$d['id']):null;
     $password=$e?vp3_phone_sql_v1($pdo,'SELECT password_hash FROM users WHERE id=?',[(int)$d['owner_user_id']])->fetchColumn():null;
-    return ['ready'=>$ready,'enabled'=>$e!==null&&(int)$e['enabled']===1&&hash_equals($e['credential_hash'],$d['token_hash'])
-            &&is_string($password)&&hash_equals($e['owner_fingerprint'],hash('sha256',(int)$d['owner_user_id'].':'.$password))&&vp3_phone_agent_device_marker_v1($pdo,$e),
+    $enrolled=$e!==null&&(int)$e['enabled']===1&&hash_equals($e['credential_hash'],$d['token_hash'])
+        &&is_string($password)&&hash_equals($e['owner_fingerprint'],hash('sha256',(int)$d['owner_user_id'].':'.$password));
+    return ['ready'=>$ready,'enabled'=>$enrolled&&vp3_phone_agent_device_marker_v1($pdo,$e),'notification_eligible'=>$enrolled,
         'revision'=>(int)($e['revision']??0),'agent_id'=>(int)($e['selected_agent_id']??0),
         'notifications_enabled'=>$e!==null&&(bool)$e['notifications_enabled']];
 }
@@ -76,5 +77,27 @@ function vp3_phone_agent_device_owner_action_v1(PDO $pdo,array $user,array $inpu
         $user=vp3_phone_agent_workspace_owner_v1($pdo,$live,true);$d=vp3_phone_row_v1($pdo,(int)$user['id'],$id);
         $access=vp3_phone_agent_device_grant_v1($pdo,$user,$d,$input,time());
         return ['agent_access'=>$access,'device'=>vp3_phone_public_v1($d,time())+['agent_access'=>$access]];
+    });
+}
+
+/** Updating delivery must preserve the phone's current grant, Agent, and conversation. */
+function vp3_phone_owner_agent_notifications_v1(PDO $pdo,array $user,array $input):array
+{
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$user,$input){
+        $owner=(int)vp3_phone_agent_workspace_owner_v1($pdo,$user,true)['id'];
+        $device=vp3_phone_row_v1($pdo,$owner,vp3_phone_agent_workspace_id_v1($input['device_id']??null));
+        vp3_phone_generation_v1($device,$input);
+        $now=time();
+        vp3_phone_agent_workspace_need_v1($device['device_status']==='approved'&&(int)$device['expires_at']>$now,403);
+        $access=vp3_phone_agent_device_owner_view_v1($pdo,$device);
+        vp3_phone_agent_workspace_need_v1($access['notification_eligible'],403);
+        vp3_phone_agent_workspace_need_v1($access['revision']===($input['expected_revision']??null),409);
+        vp3_phone_agent_workspace_need_v1(is_bool($input['enabled']??null));
+        if($access['notifications_enabled']!==$input['enabled']){
+            $update=vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET notifications_enabled=?,notifications_since_epoch=?,revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND device_id=? AND revision=?',
+                [(int)$input['enabled'],$input['enabled']?$now:0,$now,$owner,$device['id'],$access['revision']]);
+            vp3_phone_agent_workspace_need_v1($update->rowCount()===1,409);
+        }
+        return ['agent_access'=>vp3_phone_agent_device_owner_view_v1($pdo,$device)];
     });
 }

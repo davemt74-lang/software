@@ -90,6 +90,6 @@
     });
   }
   window.VP3CompanionRemoteHost = {mount};
-  mount(document.getElementById('chatNowPlaying'));
+  mount(document.getElementById('chatToolsQuickActions'));
   window.addEventListener('pagehide', () => { if(enabled)disconnect(); });
 })();

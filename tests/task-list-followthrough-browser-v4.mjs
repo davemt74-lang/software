@@ -43,6 +43,19 @@ try{
   const page=await browser.newPage({viewport});page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/api/hub**',route=>route.fulfill({json:{ok:true,state:{contract:'vp3.agent.activity.v1',owner_user_id:1,agent_id:7,conversation_id:10,working_attention_binding:'fixture-binding',observed_at:new Date().toISOString(),agent_name:'Agent',poll_seconds:30,coverage:{},pages:Object.fromEntries(['tasks','lists','reminders'].map(k=>[k,{next_cursor:null}])),sections:['tasks','lists','reminders'].map(id=>({id,label:id,items:[]}))}}}));
   await page.goto(server.base+'/index.html');await page.addScriptTag({path:'task-chat-actions-v1.js'});
+  await page.evaluate(()=>{
+    const host=document.createElement('section');host.id='chatPhoneLists';document.body.append(host);
+    window.phoneLists=window.VP3TaskWorkspaceV1.mount({host,scope:{owner:1,agent:7,cid:10},current:()=>true,listAlertsOnly:true});
+  });
+  const phoneLists=page.locator('#chatPhoneLists');
+  await phoneLists.getByRole('button',{name:list.title,exact:true}).click();
+  await phoneLists.getByLabel('Allow phone alerts for this list').check();
+  await phoneLists.getByLabel('Quiet hours start').fill('21:15');
+  await phoneLists.getByRole('button',{name:'Save follow-through settings'}).click();
+  await phoneLists.getByText('List follow-through settings saved.',{exact:true}).waitFor();
+  const savedAlerts=(await post({action:'list_followthrough_read',id:list.id})).settings;
+  ck(Number(savedAlerts.alerts)===1&&savedAlerts.quiet_start==='21:15','Chat phone settings persist alerts and quiet hours '+suffix);
+  await page.evaluate(()=>window.phoneLists.dispose());
   await page.evaluate(id=>{
     const message=document.createElement('article');document.body.append(message);
     window.VP3TaskChatActionsV1.bind(message,{tool_receipt:{capability:'tasks.lists',operation:'claim_status',status:'read_complete',record_id:id}},{current:()=>true});
