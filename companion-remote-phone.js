@@ -49,7 +49,7 @@
     showQueue(p);
     if(p?.media!==player?.media)editing=false;
     player=p;el('remote').hidden=!p;
-    if(!p){status('Play music or a video in VP3 on your desktop, then choose Enable phone remote on the player.');return;}
+    if(!p){status('In desktop Agent Chat, open Chat tools (+) and choose Enable phone remote. Play music or a video to connect. For video on another member page, use its player control.');return;}
     el('title').textContent=p.title;el('art').hidden=!p.cover;
     if(p.cover&&el('art').getAttribute('src')!==p.cover)el('art').src=p.cover;
     el('toggle').textContent=p.paused?'Play':'Pause';el('time').textContent=format(p.position)+' / '+format(p.duration);

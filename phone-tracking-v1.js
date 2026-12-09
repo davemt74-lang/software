@@ -2,6 +2,15 @@
   'use strict';
   const root = document.querySelector('#phone-workspace');
   if (!root) return;
+  const chatPairing = root.dataset.chatPairing === '1';
+  if (chatPairing) {
+    let sameChat = false;
+    try { sameChat = window.parent !== window && window.parent.STONEFELLOW_CHAT?.workingAttentionBinding === root.dataset.binding; } catch {}
+    if (!sameChat) {
+      document.body.textContent = 'Reopen private Agent Chat before connecting a phone.';
+      return;
+    }
+  }
   const byId = id => document.getElementById(id);
   const status = byId('phone-status');
   const pairing = byId('phone-pairing');
@@ -1130,6 +1139,10 @@
   }
   window.addEventListener('vp3:phone-workspace-ready',()=>render());
   function render() {
+    if (chatPairing) {
+      renderPending(devices.filter(d => d.status === 'pending'));
+      return;
+    }
     const approved = devices.filter(d => d.status === 'approved');
     if (requestNotice && !status.dataset.failure) {
       const phone = approved.find(d => d.id === requestNotice.id && d.generation === requestNotice.generation);
@@ -1161,6 +1174,10 @@
     byId('phone-qr').replaceChildren();
     byId('phone-join').removeAttribute('href');
     byId('phone-join').hidden = true;
+    byId('phone-copy-invite').hidden = true;
+    const field = byId('phone-copy-invite-field');
+    field.value = '';
+    field.hidden = true;
     byId('phone-install-code').value='';byId('phone-install-code-box').open=false;byId('phone-install-code-box').hidden=true;
     byId('phone-copy-install-status').textContent='';
     byId('phone-expiry').textContent = '';
@@ -1269,7 +1286,7 @@
         resumeSelection = null;
       }
       render();
-      void archive.refresh();
+      if (!chatPairing) void archive.refresh();
       if(selected())void loadDestinations();
     } catch (error) {
       if (revision === version && !document.hidden) reportFailure(error);
@@ -1293,6 +1310,7 @@
       const join = byId('phone-join');
       join.href = url.href;
       join.hidden = false;
+      byId('phone-copy-invite').hidden = false;
       byId('phone-install-code').value=url.hash.slice('#invite='.length);byId('phone-install-code-box').hidden=false;
       // The local encoder returns rectangles derived from its boolean matrix only.
       try {
@@ -1317,6 +1335,25 @@
   byId('phone-pair-close').addEventListener('click', () => pairing.close());
   pairing.addEventListener('close', () => { eraseInvite(); byId('phone-pair-status').textContent = ''; });
   byId('phone-refresh-invite').addEventListener('click',newInvite);
+  byId('phone-copy-invite').addEventListener('click', async event => {
+    const link = byId('phone-join'), version = inviteVersion;
+    if (!event.isTrusted || link.hidden || !pairing.open || document.hidden || expires <= seconds()) return;
+    try {
+      await navigator.clipboard.writeText(link.href);
+      if (version === inviteVersion) byId('phone-pair-status').textContent = 'Pairing link copied.';
+    } catch {
+      if (version !== inviteVersion) return;
+      const field = byId('phone-copy-invite-field');
+      field.value = link.href;
+      field.hidden = false;
+      field.focus();
+      field.select();
+      byId('phone-pair-status').textContent = 'Select and copy the pairing link.';
+    }
+  });
+  if (chatPairing) pairing.addEventListener('close', () => {
+    if (window.parent !== window) parent.postMessage({type:'vp3:phone-pairing-closed', message:status.textContent}, location.origin);
+  });
   byId('phone-copy-install-code').addEventListener('click',async event=>{
     const field=byId('phone-install-code'),notice=byId('phone-copy-install-status'),version=inviteVersion;
     if(!event.isTrusted||document.hidden||!pairing.open||!byId('phone-install-code-box').open||!expires||expires<=seconds()||!/^[A-Za-z0-9_-]{43}$/.test(field.value))return;

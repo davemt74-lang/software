@@ -680,7 +680,9 @@ foreach($agentContacts as $agentContact){
   });
   document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if(contactModal&&!contactModal.hidden)closeContactEditor();else if(modal&&!modal.hidden)closeAgentDetail();});
   apply();
-  const sourceContact=new URLSearchParams(location.search).get('edit_cloud');
+  const params=new URLSearchParams(location.search);
+  if(params.get('new_contact')==='1'&&!params.has('edit_cloud'))openContactEditor();
+  const sourceContact=params.get('edit_cloud');
   if(sourceContact&&/^[1-9][0-9]*$/.test(sourceContact)){
     const focused=Object.values(federated).find(item=>item.authority_source==='vp3_cloud'&&item.authority_key==='core_crm:'+sourceContact);
     if(focused)openContactEditor(focused.canonical_id,Number(new URLSearchParams(location.search).get('meeting_note'))||0);

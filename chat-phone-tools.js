@@ -1,0 +1,177 @@
+(() => {
+  'use strict';
+  const cfg = window.STONEFELLOW_CHAT;
+  const panel = document.getElementById('chatToolsPanel');
+  const quick = document.getElementById('chatToolsQuickActions');
+  const connections = document.getElementById('chatConnectionTools');
+  if (!panel || !quick || !connections || !cfg?.workingAttentionBinding) return;
+  const assets = document.currentScript.dataset;
+  const el = (tag, text) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    return node;
+  };
+  const button = text => Object.assign(el('button', text), {type:'button'});
+  const newPhone = button('+ New phone');
+  quick.append(newPhone);
+  const pairing = el('section');
+  pairing.hidden = true;
+  const pairingStatus = el('p');
+  pairingStatus.setAttribute('role','status');
+  quick.after(pairing, pairingStatus);
+  let frame;
+  function endPairing(message = '') {
+    frame?.remove();
+    frame = null;
+    pairing.hidden = true;
+    pairingStatus.textContent = message;
+    newPhone.setAttribute('aria-expanded','false');
+  }
+  endPairing();
+  newPhone.addEventListener('click', () => {
+    if (frame) { endPairing(); return; }
+    const url = new URL('phone-tracking.php', location.href);
+    url.searchParams.set('chat_pairing','1');
+    url.searchParams.set('connect','1');
+    const cid = window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.();
+    if (cid > 0) {
+      url.searchParams.set('conversation_id', String(cid));
+      url.searchParams.set('agent', String(cfg.agentId || 0));
+    }
+    frame = el('iframe');
+    frame.title = 'Connect and approve a phone';
+    frame.allow = "clipboard-write 'self'";
+    frame.className = 'chat-phone-pairing-frame';
+    frame.src = url.href;
+    pairingStatus.textContent = '';
+    pairing.hidden = false;
+    pairing.append(frame);
+    newPhone.setAttribute('aria-expanded','true');
+    frame.focus();
+    frame.scrollIntoView({block:'nearest'});
+  });
+  window.addEventListener('message', event => {
+    if (!frame || event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.type !== 'vp3:phone-pairing-closed') return;
+    endPairing(typeof event.data.message === 'string' ? event.data.message : '');
+    newPhone.focus();
+  });
+
+  const notifications = el('details');
+  notifications.className = 'vp3-chat-phone-notifications';
+  const phones = el('select');
+  phones.setAttribute('aria-label','Phone for notifications');
+  const refresh = button('Reload phones');
+  const feedback = el('p');
+  feedback.setAttribute('role','status');
+  const settings = el('div'), health = el('div');
+  const listOptions = el('details'), listBody = el('div');
+  listOptions.append(el('summary','Shared list alerts and quiet hours'),listBody);
+  notifications.append(el('summary','Phone notifications'), phones, refresh, feedback, settings, health, listOptions);
+  connections.append(notifications);
+  let devices = [], revision = 0, healthPanel;
+  const active = () => notifications.open && !panel.hidden && !document.hidden;
+  async function request(action, fields = {}) {
+    const url = new URL('api/phone-tracking-v1.php',location.href);
+    const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
+      headers:{'X-VP3-Working-Attention':cfg.workingAttentionBinding}};
+    if (action === 'state' || action === 'push_status') {
+      url.search = new URLSearchParams({action,...fields});
+    } else {
+      opts.method = 'POST';
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify({action,csrf_token:cfg.csrf,request_id:crypto.randomUUID(),...fields});
+    }
+    const response = await fetch(url,opts);
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw Object.assign(Error(data.error || 'Phone settings are unavailable.'),{status:response.status});
+    return data;
+  }
+  function displayDevice() {
+    const version = ++revision;
+    const device = devices.find(row => row.id === phones.value);
+    settings.replaceChildren();
+    healthPanel?.bind(device, !!device);
+    if (!device) return;
+    const access = device.agent_access, trip = device.owner_location?.trip?.current;
+    async function save(action, fields) {
+      phones.disabled = refresh.disabled = true;
+      settings.querySelectorAll('input').forEach(input => input.disabled = true);
+      feedback.textContent = 'Saving…';
+      let message;
+      try { await request(action,{device_id:device.id,...fields}); message = 'Settings saved for '+device.name+'.'; }
+      catch(error) { message = error.message; }
+      if (active() && version === revision) await loadPhones(message);
+    }
+    function preference(label, checked, disabled, change) {
+      const field = el('label'), input = el('input');
+      input.type = 'checkbox';input.checked = !!checked;input.disabled = disabled;
+      field.append(input,document.createTextNode(label));settings.append(field);
+      input.addEventListener('change',()=>void change(input.checked));
+    }
+    preference('Notify this phone about new Agent items',access?.notification_eligible && access.notifications_enabled,
+      !access?.notification_eligible, enabled => save('agent_notifications',{enabled,generation:device.generation,expected_revision:access.revision}));
+    if (!access?.notification_eligible) settings.append(el('p','Approve Agent access for this phone to receive private Agent updates.'));
+    const alerts = trip?.route_sharing?.eta_alerts;
+    if (alerts?.enabled || alerts?.can_enable) preference('Notify this phone about ETA changes on this trip', alerts.enabled, false,
+      enabled => save('owner_trip_eta_alerts_set',{trip_ref:trip.trip_ref,route_revision:trip.route_sharing.revision,enabled}));
+    settings.append(el('p','The phone holder controls background delivery, shared-list opt-ins and arrival alerts. On that phone, use Account → Notifications to allow or turn off background alerts.'));
+    const holderLink = el('a','Open notification settings on this device');
+    holderLink.href = 'phone-location.php?notification_settings=1';
+    holderLink.target = '_blank';
+    holderLink.rel = 'noopener';
+    settings.append(holderLink);
+  }
+  async function loadPhones(message = '') {
+    const version = ++revision, previous = phones.value;
+    phones.disabled = refresh.disabled = true;
+    settings.replaceChildren();
+    healthPanel?.bind(null,false);
+    feedback.textContent = 'Loading phones…';
+    try {
+      const [result] = await Promise.all([request('state'),import(assets.history),import(assets.health)]);
+      if (version !== revision || !active()) return;
+      healthPanel ||= window.VP3PhonePushOwnerV1({host:health,request});
+      devices = result.devices.filter(d => d.status === 'approved');
+      phones.replaceChildren(...devices.map(d => new Option(d.name,d.id)));
+      if (devices.some(d => d.id === previous)) phones.value = previous;
+      phones.disabled = !devices.length;
+      refresh.disabled = false;
+      feedback.textContent = message || (devices.length ? '' : 'No approved phones yet. Choose + New phone to connect one.');
+      displayDevice();
+    } catch(error) {
+      if (version !== revision || !active()) return;
+      devices = [];
+      phones.replaceChildren();
+      refresh.disabled = false;
+      feedback.textContent = error.message || 'Phone settings could not be loaded. Reload phones to retry.';
+    }
+  }
+  phones.addEventListener('change',()=>{feedback.textContent='';displayDevice();});
+  refresh.addEventListener('click',()=>void loadPhones());
+
+  // Use the same list editor and revision checks as Tasks & Lists.
+  let listWorkspace;
+  listOptions.addEventListener('toggle',() => {
+    listWorkspace?.dispose();
+    listWorkspace = null;
+    if (!listOptions.open || !active()) return;
+    const tool = window.VP3TaskWorkspaceV1;
+    if (!tool) { listBody.textContent = 'Open Tasks & Lists to change shared-list alerts and quiet hours.'; return; }
+    listWorkspace = tool.mount({host:listBody,scope:{owner:String(cfg.userId),agent:Number(cfg.agentId || 0),
+      cid:Number(window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.() || 0)},current:()=>active() && listOptions.open,
+      listAlertsOnly:true});
+  });
+  function clear() {
+    revision++;
+    healthPanel?.bind(null,false);
+    listWorkspace?.dispose();listWorkspace=null;listOptions.open=false;
+    devices=[];phones.replaceChildren();settings.replaceChildren();feedback.textContent='';
+  }
+  notifications.addEventListener('toggle',()=>{if (active()) void loadPhones(); else clear();});
+  function close() { endPairing();notifications.open=false;clear(); }
+  panel.addEventListener('vp3:chat-tools-close',close);
+  window.addEventListener('stonefellow:chat-context-changing',close);
+  window.addEventListener('vp3:participant-selection-changed',close);
+  window.addEventListener('pagehide',close);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) close();});
+})();

@@ -80,7 +80,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-handoff-v1.js?v=1" defer></script>
   <script src="phone-push-history-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-push-history-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-push-subscriptions-v1.js?v=<?= rawurlencode(substr(hash_file('sha256',__DIR__.'/phone-push-subscriptions-v1.js'),0,12)) ?>" defer></script>
-  <script src="phone-shell-v1.js?v=2" defer></script>
+  <script src="phone-shell-v1.js?v=<?= substr(hash_file('sha256',__DIR__.'/phone-shell-v1.js'),0,12) ?>" defer></script>
   <script src="phone-location-checkins-v1.js?v=1" defer></script>
   <script src="phone-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.js'), 0, 12) ?>" defer></script>
 </head>

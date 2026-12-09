@@ -11,6 +11,12 @@ header('Cache-Control: private, no-store, max-age=0');
 header('Referrer-Policy: same-origin');
 header('Permissions-Policy: camera=(), microphone=(self), geolocation=(self)');
 
+$chatPairing = ($_GET['chat_pairing'] ?? '') === '1';
+if ($chatPairing) {
+    require_once __DIR__.'/includes/participant-updates-v1.php';
+    header('X-Frame-Options: SAMEORIGIN');
+    if (vp3_participant_scope_v1() !== null) { http_response_code(403); exit('Open private Agent Chat to connect a phone.'); }
+}
 $phoneChatParams = [];
 foreach (['agent' => '/^(?:system|0|[1-9][0-9]{0,18})$/D', 'conversation_id' => '/^[1-9][0-9]{0,18}$/D'] as $key => $pattern) {
     if (is_string($_GET[$key] ?? null) && preg_match($pattern, $_GET[$key])) $phoneChatParams[$key] = $_GET[$key];
@@ -30,7 +36,7 @@ $asset = static function (string $path): string {
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>">
 <link rel="stylesheet" href="<?= e($asset('assets/phone-map/leaflet.css')) ?>">
 <link rel="stylesheet" href="<?= e($asset('phone-tracking-v1.css')) ?>">
-<script defer src="<?= e($asset('assets/phone-map/leaflet.js')) ?>"></script>
+<?php if (!$chatPairing): ?><script defer src="<?= e($asset('assets/phone-map/leaflet.js')) ?>"></script><?php endif; ?>
 <script defer src="<?= e($asset('assets/phone-map/qr.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-archive-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-camera-ice-v1.js')) ?>"></script>
@@ -55,17 +61,17 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
 </head>
-<body class="phone-tracking-page">
+<body class="phone-tracking-page<?= $chatPairing ? ' phone-chat-pairing' : '' ?>">
 <div class="chat-app">
-<?php $mainSidebarUser=$user; $mainSidebarActive='phone_tracking'; require __DIR__.'/includes/main-sidebar.php'; ?>
+<?php $mainSidebarUser=$user; $mainSidebarActive='phone_tracking'; if (!$chatPairing) require __DIR__.'/includes/main-sidebar.php'; ?>
 <div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
 <main class="chat-main phone-tracking-main">
 <?php
 $memberHeaderUser=$user;
 $memberHeaderTitle='Phone Tracking';
-require __DIR__.'/includes/member-header.php';
+if (!$chatPairing) require __DIR__.'/includes/member-header.php';
 ?>
-<div class="phone-workspace" id="phone-workspace" data-endpoint="<?= e(url('/api/phone-tracking-v1.php')) ?>"
+<div class="phone-workspace" id="phone-workspace" data-chat-pairing="<?= $chatPairing ? 1 : 0 ?>" data-endpoint="<?= e(url('/api/phone-tracking-v1.php')) ?>"
      data-task-api="<?= e(url('/api/agent-task-controls-v1.php')) ?>" data-list-owner="<?= (int)$user['id'] ?>"
      data-basemap="<?= e($asset('assets/phone-map/world.json')) ?>" data-csrf="<?= e(csrf_token()) ?>"
      data-binding="<?= e(vp3_catch_up_page_binding_v1($user)) ?>"
@@ -295,7 +301,7 @@ require __DIR__.'/includes/member-header.php';
     <div id="phone-invite-box" hidden>
       <p>Scan with the phone you want to connect. You’ll review its name and access here.</p>
       <div id="phone-qr"></div><p class="phone-expiry" id="phone-expiry"></p>
-      <div class="phone-invite-actions"><a id="phone-join" target="_blank" rel="noopener noreferrer" hidden>Open pairing link</a><button type="button" id="phone-refresh-invite" hidden>Create new code</button></div>
+      <div class="phone-invite-actions"><a id="phone-join" target="_blank" rel="noopener noreferrer" hidden>Open pairing link</a><button type="button" id="phone-copy-invite" hidden>Copy pairing link</button><input id="phone-copy-invite-field" aria-label="Pairing link" readonly hidden><button type="button" id="phone-refresh-invite" hidden>Create new code</button></div>
       <details id="phone-install-code-box" hidden>
         <summary>Pair an installed VP3 Phone app instead</summary>
         <p>Open VP3 Phone from the Home Screen and enter this fresh one-use code. Share only with the intended phone holder. You still approve the resulting connection.</p>

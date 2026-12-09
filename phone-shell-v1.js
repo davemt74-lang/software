@@ -19,12 +19,17 @@
     get('tab-info')?.addEventListener('click',()=>{menu.open=false;});
     document.addEventListener('pointerdown',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;});
     menu.addEventListener('keydown',event=>{if(event.key==='Escape'){menu.open=false;summary.focus();event.preventDefault();}});
+    let openNotifications = new URLSearchParams(location.search).get('notification_settings') === '1';
     let identity='';
     function bind(device,owner,confirmed){
       const next=device?.id||'';if(next!==identity){menu.open=false;identity=next;}
       get('menu-label').textContent=device?.name||'Account';
       get('menu-connection').textContent=device?.status==='approved'&&owner?'Connected to '+owner:'This phone is not connected.';
       const active=device?.status==='approved';
+      if (openNotifications && active && confirmed) {
+        openNotifications=false;
+        queueMicrotask(()=>void open('notifications'));
+      }
       if(get('home-status'))get('home-status').textContent=active?(confirmed?'Connected and ready.':'Checking the connection…'):'Connect this phone to get started.';
       const pending=device?.communication?.information_pending,known=Number.isSafeInteger(pending)&&pending>=0;
       if(get('home-requests'))get('home-requests').textContent=active&&known&&pending>0?pending+' information request'+(pending===1?'':'s')+' to review.':'Review messages and requests when you are ready.';

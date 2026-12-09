@@ -36,26 +36,85 @@
   panel.append(header, content);
   shell.appendChild(panel);
 
+  const quick = document.createElement('div');
+  quick.id = 'chatToolsQuickActions';
+  quick.setAttribute('role', 'group');
+  quick.setAttribute('aria-label', 'Quick actions');
+
+  function contactLink(label, path) {
+    const link = document.createElement('a');
+    link.textContent = label;
+    link.href = path;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    return link;
+  }
+  const newContact = document.createElement('button');
+  newContact.type = 'button';
+  newContact.textContent = '+ New contact / Scan card';
+  newContact.setAttribute('aria-expanded', 'false');
+  newContact.setAttribute('aria-controls', 'chatContactChoices');
+  quick.append(contactLink('My Contact QR code', 'my-contact-qr.php'), newContact);
+  const choices = document.createElement('div');
+  choices.id = 'chatContactChoices';
+  choices.setAttribute('role', 'group');
+  choices.setAttribute('aria-label', 'Add a contact');
+  choices.hidden = true;
+  choices.append(contactLink('Enter contact manually', 'contacts.php?new_contact=1'),
+    contactLink('Scan a business card', 'companion-tools.php?mode=scan'));
+  function showChoices(show) {
+    choices.hidden = !show;
+    newContact.setAttribute('aria-expanded', String(show));
+    if (show) choices.firstElementChild.focus();
+  }
+  newContact.addEventListener('click', () => showChoices(choices.hidden));
+  const team = document.createElement('div');
+  team.id = 'chatTeamTools';
+  const connections = document.createElement('div');
+  connections.id = 'chatConnectionTools';
+  const advanced = document.createElement('details');
+  advanced.id = 'chatAdvancedTools';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Knowledge & workbench';
+  advanced.append(summary);
+  content.append(quick, choices, team, connections, advanced);
+  window.VP3CompanionRemoteHost?.mount(quick);
+
   function setOpen(open, restoreFocus = false) {
     panel.hidden = !open;
     button.setAttribute('aria-expanded', String(open));
     if (open) close.focus();
-    else if (restoreFocus) button.focus();
+    else {
+      panel.dispatchEvent(new Event('vp3:chat-tools-close'));
+      showChoices(false);
+      advanced.open = false;
+      if (restoreFocus) button.focus();
+    }
   }
 
   // These modules retain their event handlers, selected scope and review state.
   // Observe direct children only: moving a panel must not rebuild any module.
-  const selector = '.chat-knowledge-scope-v162,.vp3-agent-teams-a3,.vp3-chat-task-mode,' +
-    '.project-knowledge-r5,.project-knowledge-r6,.project-knowledge-r7,.knowledge-actions-r8,' +
-    '.vp3-chat-research';
+  const docks = [
+    [quick, '.vp3-image-upload-button,.vp3-image-upload-tool,[data-soundcheck],.vp3-workbench-launch,.vp3-chat-advertising'],
+    [team, '.vp3-agent-teams-a3,.vp3-chat-task-mode'],
+    [connections, '.vp3-connected-sites,.vp3-chat-gmail'],
+    [advanced, '.chat-knowledge-scope-v162,.project-knowledge-r5,.project-knowledge-r6,.project-knowledge-r7,.knowledge-actions-r8']
+  ];
   function dockTools() {
-    for (const child of [...shell.children]) {
-      if (child.matches(selector)) content.appendChild(child);
+    for (const child of [...shell.children, ...content.children]) {
+      if (child.matches('[data-initiative-workbench-launch]')) advanced.append(child);
+      else if (child.matches('.vp3-chat-research') && child.parentNode === shell) content.prepend(child);
+      else {
+        const dock = docks.find(([, selector]) => child.matches(selector));
+        if (dock) dock[0].append(child);
+      }
     }
+    advanced.hidden = advanced.childElementCount === 1;
   }
   dockTools();
   const observer = new MutationObserver(dockTools);
   observer.observe(shell, {childList: true});
+  observer.observe(content, {childList: true});
 
   button.addEventListener('click', () => setOpen(panel.hidden));
   close.addEventListener('click', () => setOpen(false, true));
