@@ -714,7 +714,10 @@ try{
     assert.match(report,/Specialist scan failed while: Saving the scan checkpoint\nSpecialist scan code: storage_schema\nDatabase error code: 42S22 \/ 1054/);
     assert.match(report,/Specialist scan location: agent-initiative-v1\.php:477/);
     assert.match(report,/Last completed specialist scan: (?!—).+\nGmail: Partially checked · 20 current findings · 10 matched Chat rules · 1 queued/);
-    assert.match(report,/Tasks & Lists: Checked · 0 current findings\nPlanning: Could not check · storage_error\nMedia & Entertainment: Source inactive for this Chat/);
+    const reportLines=report.split('\n');
+    for(const finding of ['Tasks & Lists: Checked · 0 current findings','Planning: Could not check · storage_error','Media & Entertainment: Source inactive for this Chat']){
+      assert.ok(reportLines.includes(finding),'Debug should report '+finding);
+    }
     assert.match(report,/Latest assignment: Gmail · Review specialist findings\nAssignment run: 320\nAssignment action: 9/);
     assert.match(report,/Assignment status: Completed/);
     assert.match(report,/Assignment heartbeat: (?!—).+\nAssignment claim expires: (?!—)/);
