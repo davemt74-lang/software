@@ -299,6 +299,34 @@ try{
     }
     console.log('PASS signed top-up, first real shopper placement, resolved cap and access revocation refresh one saved card in desktop and phone-width Agent Chat');
   }finally{for(const session of recoverySessions)await session.context.close();}
+  const adBrief=await fixture(17,{paused:true});
+  try{
+    const id='a'.repeat(32),second='b'.repeat(32);
+    const campaigns=[
+      {id,product:'Navy shirt',spend:35,renders:1,clicks:1,saves:0,orders:1},
+      {id:second,product:'Cap',spend:0,renders:0,clicks:0,saves:0,orders:2}
+    ];
+    adBrief.addMessage(42,{id:21,role:'assistant',message:'Morning brief',created_at:'2027-03-15 14:00:00',
+      context_json:JSON.stringify({source:'agent_initiative_morning_brief',advertising_summary:{date:'2027-03-14',campaigns}})});
+    adBrief.addMessage(42,{id:22,role:'assistant',message:'Morning brief',created_at:'2027-03-16 14:00:00',
+      context_json:JSON.stringify({source:'agent_initiative_morning_brief'})});
+    const page=await adBrief.open();
+    for(const width of [1280,390]){
+      await page.setViewportSize({width,height:844});
+      const summary=page.locator('[data-advertising-brief]');
+      assert.equal(await summary.count(),1);
+      await summary.getByRole('heading',{name:'Yesterday’s advertising · 2027-03-14'}).waitFor();
+      const first=summary.locator('p').filter({hasText:'Navy shirt'});
+      assert.match(await first.innerText(),/\$0\.35 spent · 1 render · 1 click · 0 saves · 1 confirmed order/);
+      assert.match(await summary.locator('p').filter({hasText:'Cap'}).innerText(),/\$0\.00 spent · 0 renders · 0 clicks · 0 saves · 2 confirmed orders/);
+      for(const campaign of campaigns){
+        const link=summary.getByRole('link',{name:'View delivery history for '+campaign.product,exact:true});
+        assert.equal(new URL(await link.getAttribute('href')).href,origin+'/ad-history.php?id='+campaign.id);
+        assert(await link.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+      }
+    }
+    console.log('PASS yesterday’s per-campaign advertising outcomes and delivery-history links in desktop and phone-width Daily Briefing');
+  }finally{await adBrief.context.close();}
   const calls=await fixture(17,{paused:true});
   try{
     const card={count:1,items:[{caller:'Maria',line:'+16025550101',attempts:3,message_id:2,through:5,number_id:1,voicemail_message_id:3}]};
