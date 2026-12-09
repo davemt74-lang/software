@@ -26,7 +26,8 @@
     draft.write(snapshot()).catch(()=>status('This browser could not keep the unfinished card. Save it before closing the scanner.'));
   }
   async function drawFile(file,canvas){
-    const url=URL.createObjectURL(file);
+    const blob=file instanceof Blob?file:new Blob([file.bytes],{type:file.type});
+    const url=URL.createObjectURL(blob);
     try{
       const pic=new Image();pic.src=url;await pic.decode();
       const scale=Math.min(1,1800/Math.max(pic.naturalWidth,pic.naturalHeight));
@@ -168,7 +169,10 @@
     try{
       if(file.size>30*1024*1024)throw Error('Choose a photo under 30 MB.');
       const next=document.createElement('canvas');await drawFile(file,next);if(ticket!==version)return;
-      originalFile=file;if(eventId)id('discardEventCard').hidden=false;original.width=next.width;original.height=next.height;
+      // WebKit ephemeral sessions cannot store File objects in IndexedDB. Keep the bytes and MIME type.
+      const source=eventId?{type:file.type,bytes:await file.arrayBuffer()}:file;
+      if(ticket!==version)return;
+      originalFile=source;if(eventId)id('discardEventCard').hidden=false;original.width=next.width;original.height=next.height;
       original.getContext('2d').drawImage(next,0,0);
       corners=image.detect(original);turns=0;id('exposure').value=0;drawHandles();id('crop').hidden=false;status('');
     }catch(e){if(ticket===version)status('Could not open the photo. Choose a JPEG, PNG, or another image this browser can display.');}

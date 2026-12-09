@@ -43,9 +43,10 @@ try {
   }
   async function save(label){
     await button('Review contact').click();
-    const result=page.waitForResponse(r=>r.request().postData()?.includes('"action":"card_save"'));
-    await button(label).click();
-    const payload=await (await result).json();
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>r.request().postData()?.includes('"action":"card_save"')),button(label).click()
+    ]).catch(async error=>{throw Error('Saving '+label+' failed. Scanner displayed: '+await page.locator('#status').innerText(),{cause:error});});
+    const payload=await response.json();
     assert.equal(payload.ok,true);
     await page.getByRole('link',{name:'Open contact'}).waitFor();
     return payload.contact_id;
