@@ -1,17 +1,25 @@
 (() => {
   'use strict';
-  const tools = document.getElementById('chatToolsContent');
-  if (!tools) return;
+  if (window.VP3Soundcheck) { window.VP3Soundcheck.mountChat(); return; }
   const make = (tag, text) => {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
     return node;
   };
-  const launcher = make('button', 'Soundcheck');
-  launcher.type = 'button';
-  tools.prepend(launcher);
-  launcher.onclick = () => {
-    document.querySelector('#chatToolsPanel .chat-tools-header button')?.click();
+  function mountChat() {
+    const tools = document.getElementById('chatToolsContent');
+    if (!tools || tools.querySelector('[data-soundcheck]')) return;
+    const launcher = make('button', 'Soundcheck');
+    launcher.type = 'button';
+    launcher.dataset.soundcheck = '';
+    tools.prepend(launcher);
+    launcher.onclick = () => {
+      document.querySelector('#chatToolsPanel .chat-tools-header button')?.click();
+      open({restore:document.getElementById('chatToolsButton')});
+    };
+  }
+  function open({onUse,restore,signal} = {}) {
+    if (signal?.aborted) return;
     const dialog = make('dialog');
     dialog.className = 'vp3-soundcheck';
     dialog.setAttribute('aria-label', 'Soundcheck');
@@ -31,9 +39,19 @@
     audio.controls = true;
     audio.hidden = true;
     dialog.append(title, prompt, label, actual, record, status, audio, close);
+    const use = make('button', 'Use this microphone');
+    use.type = 'button';
+    use.disabled = true;
+    if (onUse) dialog.insertBefore(use,close);
     document.body.append(dialog);
     let session = null, url = '', alive = true;
+    let checked = null;
     const devices = navigator.mediaDevices;
+    function dropChecked() {
+      checked?.release();
+      checked = null;
+      use.disabled = true;
+    }
     function clearSample() {
       audio.pause();
       audio.removeAttribute('src');
@@ -42,14 +60,16 @@
       if (url) URL.revokeObjectURL(url);
       url = '';
     }
-    function stop(s) {
+    function stop(s, keepMic = false) {
       if (session !== s) return;
       session = null;
       clearTimeout(s.timer);
       clearInterval(s.meter);
       if (s.recorder && s.recorder.state !== 'inactive') s.recorder.stop();
-      s.stream?.getTracks().forEach(track => track.stop());
-      s.lease?.release();
+      if (!keepMic) {
+        s.stream?.getTracks().forEach(track => track.stop());
+        s.lease?.release();
+      }
       if (s.context && s.context.state !== 'closed') s.context.close().catch(() => {});
       select.disabled = record.disabled = false;
     }
@@ -60,6 +80,8 @@
       if (!alive) return;
       alive = false;
       if (session) stop(session);
+      dropChecked();
+      signal?.removeEventListener('abort',dismiss);
       clearSample();
       window.removeEventListener('pagehide', dismiss);
       window.removeEventListener('stonefellow:chat-context-changing', dismiss);
@@ -67,10 +89,10 @@
       document.removeEventListener('visibilitychange', visibility);
       if (dialog.open) dialog.close();
       dialog.remove();
-      document.getElementById('chatToolsButton')?.focus();
+      restore?.focus();
     }
     function visibility() { if (document.hidden) interrupt('Recording interrupted. Start again when ready.'); }
-    function lost() { interrupt('Microphone access changed. Start again when ready.'); }
+    function lost() { dropChecked(); interrupt('Microphone access changed. Start again when ready.'); }
     async function choices() {
       try {
         const list = await devices.enumerateDevices();
@@ -85,6 +107,7 @@
     }
     async function run() {
       if (session) return;
+      dropChecked();
       clearSample();
       actual.textContent = '';
       const s = {};
@@ -124,7 +147,14 @@
         s.recorder.onerror = () => { if (session === s) interrupt('Recording failed. Check the microphone and try again.'); };
         s.recorder.onstop = () => {
           if (session !== s) return;
-          stop(s);
+          const keep = !!onUse && chunks.length > 0 && track.readyState === 'live';
+          stop(s,keep);
+          if (keep) {
+            checked = {track, current:()=>track.readyState==='live' && !track.muted && (!s.lease || s.lease.isCurrent()),
+              release:()=>{ track.onended=null; s.stream.getTracks().forEach(t=>t.stop()); s.lease?.release(); }};
+            track.onended = () => { dropChecked(); status.textContent = 'Microphone disconnected. Run Soundcheck again.'; };
+            use.disabled = false;
+          }
           if (!chunks.length) { status.textContent = 'No sample was recorded. Try again.'; return; }
           url = URL.createObjectURL(new Blob(chunks, {type:s.recorder.mimeType || chunks[0].type}));
           audio.src = url;
@@ -159,6 +189,15 @@
           : error.message;
       }
     }
+    select.onchange = dropChecked;
+    use.onclick = () => {
+      if (!checked?.current()) { dropChecked(); status.textContent='Microphone changed. Run Soundcheck again.'; return; }
+      const mic=checked;
+      checked=null;
+      dismiss();
+      onUse(mic);
+    };
+    signal?.addEventListener('abort',dismiss,{once:true});
     close.onclick = dismiss;
     record.onclick = run;
     dialog.onclose = dismiss;
@@ -169,5 +208,7 @@
     document.addEventListener('visibilitychange', visibility);
     dialog.showModal();
     void choices();
-  };
+  }
+  window.VP3Soundcheck=Object.freeze({open,mountChat});
+  mountChat();
 })();

@@ -176,6 +176,7 @@ function vp3_production_task_cancel_v1(PDO $pdo,array $task): void
 /** One account lock serializes editor/holder/owner changes. Nonces preserve operation meaning. */
 function vp3_production_owner_v1(PDO $pdo,int $owner,string $action,array $input,callable $authority): array
 {
+    if ($action==='shot_pickup_chunk') return vp3_pickup_chunk_v1($pdo,$owner,$input,$authority);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$action,$input,$authority):array{
         vp3_phone_account_v1($pdo,$owner,true);$authority();vp3_production_need_v1($pdo);
         $perform=static function(string $action,array $input) use($pdo,$owner):array {
@@ -267,6 +268,7 @@ function vp3_production_owner_v1(PDO $pdo,int $owner,string $action,array $input
         vp3_phone_sql_v1($pdo,'INSERT INTO vp3_production_operations_v1 VALUES(?,?,?,?,?,?,?)',[$op,$owner,'owner',$sig,$id,$action,$now]);
         return ['id'=>$id,'replayed'=>false];
         };
+        if ($action === 'shot_pickup_choose') return vp3_pickup_choose_v1($pdo,$owner,$input);
         if ($action === 'shot_match_read' || $action === 'shot_match_save') return vp3_shot_match_v1($pdo, $owner, $input, $action === 'shot_match_save');
         if (in_array($action,['shot_list_read','shot_list_save','shot_list_send'],true)) return vp3_story_shot_action_v1($pdo,$owner,$action,$input,$perform);
         if ($action!=='shot_assign') return $perform($action,$input);

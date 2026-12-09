@@ -12,6 +12,8 @@ function vp3_production_email_runtime_v1(array $user,string $binding): string
         .'<script src="'.$asset('production-task-queue-v1.js').'" defer></script>'
         .'<script src="'.$asset('production-review-inbox-v1.js').'" defer></script>'
         .'<link rel="stylesheet" href="'.$asset('production-specialist-v1.css').'">'
+        .'<script src="'.$asset('chat-soundcheck.js').'" defer></script>'
+        .'<script src="'.$asset('production-pickup.js').'" defer></script>'
         .'<script src="'.$asset('production-shot-match.js').'" defer></script>'
         .'<script src="'.$asset('production-specialist-v1.js').'" defer></script>';
 }

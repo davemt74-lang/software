@@ -106,12 +106,25 @@ function vp3_video_rough_cut_story_context_v1(PDO $pdo,int $owner,array $scope,b
     $takes=[];
     foreach ($plan['rows'] as $id=>$shot) {
         $task=$plan['tasks'][$id]??null;
-        if (!$task || $task['state']==='cancelled' || $task['media_type']!=='video' || !$task['latest_asset_id']) continue;
+        if (!$task || $task['state']==='cancelled' || !$task['latest_asset_id']) continue;
         $asset=(int)$task['latest_asset_id'];
         $review=vp3_phone_media_review_row_v1($pdo,$owner,$asset);
         if (!$review || $review['state']!=='approved' || (int)$review['root_asset_id']!==(int)$task['root_asset_id']) continue;
-        $take=vp3_video_rough_cut_candidate_v1($pdo,$owner,$asset,$review);
-        if (!$take) continue;
+        $pickup=vp3_pickup_selected_v1($pdo,$owner,$task,$asset);
+        if ($pickup) {
+            if (!is_file(STONEFELLOW_ROOT.'/'.$pickup['file_path'])) continue;
+            // Check the original signed source even when it was a still image.
+            try { $original=vp3_phone_media_review_source_v1($pdo,$owner,$asset); }
+            catch (RuntimeException $e) { if ($e->getCode()===404) continue; throw $e; }
+            if (!hash_equals($review['source_binding'],$original['binding'])) continue;
+            $asset=(int)$pickup['asset_id'];
+            $take=['asset_id'=>$asset,'title'=>$pickup['title'],'duration_ms'=>vp3_video_rough_cut_ms_v1($pickup['duration_seconds']),
+                'receipt_id'=>(int)$original['receipt_id'],'review_revision'=>(int)$review['revision']];
+        } else {
+            if ($task['media_type']!=='video') continue;
+            $take=vp3_video_rough_cut_candidate_v1($pdo,$owner,$asset,$review);
+            if (!$take) continue;
+        }
         $take['shot_title']=$shot['title'];
         $takes[$asset]=$take;
     }
