@@ -129,7 +129,7 @@ async function ownerUI(context,first,turn,action,second) {
   const turnEl=first.page.locator('#phone-chat-turns .phone-turn[data-request="'+turn.request_id+'"]');
   const ownerBubble=turnEl.locator('.phone-bubble').filter({hasText:responseText});
   await ownerBubble.waitFor({timeout:20000});
-  assert.equal(await ownerBubble.locator('small').innerText(),'Owner','the holder sees the human author');
+  assert.equal(await ownerBubble.locator('small').innerText(),'Map Operator','the holder sees the account name of the human author');
   await first.page.reload({waitUntil:'commit'});
   await first.page.getByRole('tab',{name:'Chat',exact:true}).click();
   await ownerBubble.waitFor({timeout:20000});

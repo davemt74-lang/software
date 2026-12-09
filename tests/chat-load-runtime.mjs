@@ -27,6 +27,8 @@ context.window.STONEFELLOW_CHAT=context.cfg;
 // reply/voice UI initialization in this isolated transport VM.
 vm.createContext(context);vm.runInContext(binding+identity+api+pendingIds+poll+'\nglobalThis.poll=pollAgentActivity;',context);
 response=async()=>({ok:true,json:async()=>({ok:true,latest_id:8,unread_count:2,updates:[],conversation_id:1,latest_message_id:5})});
+await context.poll(true);assert.equal(requestCount,0,'History restoration takes priority over background activity');
+Object.assign(context,{initialRestorePending:false,restoringConversation:0});
 await context.poll(true);assert.equal(context.activityCursor,8);assert.equal(context.unread,2);assert.equal(context.activityRequest,null);
 assert.deepEqual(requestBodies[0],{action:'activity',after_id:0,conversation_id:0,agent_context:{user_agent_id:7},csrf_token:'token'});
 assert.deepEqual(syncedConversations,[],'Startup activity must load notifications without syncing unfinished Chat history');

@@ -7272,8 +7272,7 @@
     } finally { document.getElementById('chatStartupProgress')?.remove(); initialRestorePending = false; window.dispatchEvent(new Event('vp3:chat-context-ready')); }
     presentIntroV101();
   }
-  void restoreInitialConversationV101();
-  startAgentActivityPolling();
+  void restoreInitialConversationV101().then(startAgentActivityPolling);
 })();
 
 /* ============================================================

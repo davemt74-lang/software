@@ -48,8 +48,9 @@ try {
       return ok({messages:threads.get(body.conversation_id)});
     }
     if (body.action === 'activity') {
-      if (!body.conversation_id) await initialActivityGate;
-      const id = body.conversation_id || other;
+      const firstPoll = calls.filter(row => row.action === 'activity').length === 1;
+      if (firstPoll) await initialActivityGate;
+      const id = firstPoll ? other : body.conversation_id || other;
       return ok({conversation_id:id,latest_message_id:threads.get(id).at(-1).id,
         latest_id:0,unread_count:0,updates:[]});
     }
@@ -71,12 +72,14 @@ try {
   await page.evaluate(id => { window.STONEFELLOW_CHAT = {userId:1,agentId:0,endpoint:'/api/chat-v236.php',
     csrf:'fixture',initialView:'chat',initialConversationId:id,activityPollMs:2000}; }, current);
   const restoring = page.waitForRequest(matches('load',{conversation_id:current}));
-  const initialPoll = page.waitForRequest(matches('activity',{conversation_id:0}));
   await page.addScriptTag({path:fileURLToPath(new URL('../chat.js',import.meta.url))});
-  await Promise.all([restoring,initialPoll]);
+  await restoring;
+  assert.equal(calls.some(row => row.action === 'activity'),false,'Background work waits for the saved Chat');
+  const initialPoll = page.waitForRequest(matches('activity',{conversation_id:current}));
   releaseRestore();
+  await initialPoll;
   await thread.getByText('Earlier meeting conversation',{exact:true}).waitFor();
-  const initialReply = page.waitForResponse(response => matches('activity',{conversation_id:0})(response.request()));
+  const initialReply = page.waitForResponse(response => matches('activity',{conversation_id:current})(response.request()));
   releaseInitialActivity();
   await (await initialReply).finished();
   assert.equal(await thread.getByText('Only the other conversation',{exact:true}).count(),0);
