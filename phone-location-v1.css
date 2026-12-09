@@ -135,7 +135,8 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 .phone-user-menu{position:relative;margin-left:auto;min-width:0;max-width:55%}
 .phone-user-menu>summary{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 12px;list-style:none;border:1px solid #d8dde4;border-radius:9px;background:#fff;cursor:pointer}
 .phone-user-menu>summary::-webkit-details-marker{display:none}.phone-user-menu>summary>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.phone-user-dropdown{position:absolute;right:0;top:calc(100% + 6px);z-index:80;width:240px;max-width:calc(100vw - 32px);padding:10px;background:#fff;border:1px solid #d8dde4;border-radius:10px;box-shadow:0 12px 35px #15223824}
+.phone-header:has(.phone-user-menu[open]){z-index:4}
+.phone-user-dropdown{max-height:calc(100dvh - 5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain;position:absolute;right:0;top:calc(100% + 6px);z-index:80;width:240px;max-width:calc(100vw - 32px);padding:10px;background:#fff;border:1px solid #d8dde4;border-radius:10px;box-shadow:0 12px 35px #15223824}
 .phone-user-dropdown p{margin:4px 8px 10px;color:#566273;font-size:13px;overflow-wrap:anywhere}
 .phone-user-dropdown a,.phone-user-dropdown button{display:block;width:100%;min-height:44px;padding:12px;text-align:left;border:0;border-radius:7px;background:#fff;color:#111;text-decoration:none;font:inherit;box-sizing:border-box}
 .phone-user-dropdown a:focus-visible,.phone-user-dropdown button:focus-visible,.phone-user-menu summary:focus-visible{outline:2px solid #2461b4;outline-offset:2px}

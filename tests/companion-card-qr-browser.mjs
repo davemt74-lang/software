@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {execFileSync,spawn} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -14,7 +15,7 @@ const site=path.join(temp,'site'),sessions=path.join(temp,'sessions');
 const php=process.env.VP3_PHP_BINARY||'php';
 let browser,server,logs='';
 try {
-  const [owner]=preparePhoneSite(repo,site,sessions,php);
+  const [owner,other]=preparePhoneSite(repo,site,sessions,php);
   for(const fixture of ['phone-agent-paired-http-v1.php','companion-tools-schema.php']){
     execFileSync(php,['-d','session.save_path='+sessions,path.join(repo,'tests/fixtures',fixture),site]);
   }
@@ -27,6 +28,7 @@ try {
     executablePath:engine==='chromium'?process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:undefined});
   const context=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await context.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);
+  context.setDefaultTimeout(15000);
   const page=await context.newPage();
   const errors=[],requests=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -96,4 +98,74 @@ try {
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   console.log('PASS front-side MECARD, printed versus QR review, existing contact match, scan history and mobile width');
+  await page.getByRole('link',{name:'Show my contact QR'}).click();
+  await button('Show my contact QR').click();
+  assert.match(await page.locator('#qr-status').textContent(),/Choose at least one/);
+  const check = field => page.getByRole('checkbox',{name:'Share '+field,exact:true});
+  const input = label => page.getByRole('textbox',{name:label,exact:true});
+  const sharedName = 'Renée Rivera';
+  const sharedCompany = 'A;B, ' + 'Café '.repeat(18) + 'Studio';
+  await check('name').check();await input('Name').fill(sharedName);
+  await check('company').check();await input('Company').fill(sharedCompany);
+  await check('email').check();await input('Email').fill('hidden@example.org');await check('email').uncheck();
+  await check('phone').check();await input('Phone').fill('+1 602 555 0199');
+  await button('Show my contact QR').click();
+  const recipient = await browser.newContext();
+  recipient.setDefaultTimeout(15000);
+  const reader = await recipient.newPage();
+  await reader.addScriptTag({path:path.join(repo,'assets/vendor/jsQR-1.4.0.js')});
+  async function readScreenCode(){
+    const screenshot=await page.locator('#contact-code').screenshot();
+    return reader.evaluate(async data => {
+      const img=new Image();img.src='data:image/png;base64,'+data;await img.decode();
+      const canvas=document.createElement('canvas');canvas.width=img.width;canvas.height=img.height;
+      const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
+      return jsQR(ctx.getImageData(0,0,img.width,img.height).data,img.width,img.height)?.data;
+    },screenshot.toString('base64'));
+  }
+  const payload=await readScreenCode();
+  assert.ok(payload.startsWith('BEGIN:VCARD\r\nVERSION:3.0\r\n'));
+  assert.ok(payload.includes('FN:'+sharedName+'\r\n'));assert.ok(payload.includes('TEL:+1 602 555 0199'));
+  assert.ok(payload.includes('\r\n '));assert.ok(payload.replace(/\r\n /g,'').includes('ORG:'+sharedCompany.replace(/[;,]/g,c=>'\\'+c)));
+  assert.ok(!payload.includes('EMAIL')&&!payload.includes('hidden@example.org'));
+  assert.deepEqual(await page.locator('#shared-details dd').allTextContents(),[sharedName,sharedCompany,'+1 602 555 0199']);
+  await page.goto('/contacts.php',{waitUntil:'domcontentloaded'});await page.getByRole('link',{name:'Show my contact QR',exact:true}).click();
+  assert.equal(await readScreenCode(),payload);
+  await page.setViewportSize({width:320,height:640});assert.equal(await readScreenCode(),payload);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.setViewportSize({width:1280,height:800});assert.equal(await readScreenCode(),payload);
+  await context.addCookies([{name:'PHPSESSID',value:other.session,url:baseURL}]);await page.reload();
+  assert.equal(await page.locator('#qr-editor').isVisible(),true);
+  assert.equal(await input('Name').inputValue(),'');
+  await context.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);await page.reload();
+  await button('Edit shared details').click();await check('name').uncheck();await check('company').uncheck();
+  await button('Show my contact QR').click();
+  const phoneOnly=await readScreenCode();assert.ok(!phoneOnly.includes(sharedName)&&!phoneOnly.includes('ORG:'));
+  assert.ok(phoneOnly.includes('TEL:+1 602 555 0199'));
+  await button('Forget this card').click();await page.reload();assert.equal(await check('phone').isChecked(),false);
+  console.log('PASS saved-card and Contacts links, anonymous recipient, selected fields, UTF-8, narrow and desktop screens, account isolation and forgetting');
+  const tracking=async(action,params)=> (await context.request.post('/api/phone-tracking-v1.php',{
+    data:{action,csrf_token:owner.csrf,...params},headers:{'X-VP3-Working-Attention':owner.binding}})).json();
+  const invite=await tracking('invite',{request_id:randomUUID()});
+  const claim=await (await recipient.request.post(baseURL+'/api/phone-location-v1.php',{
+    data:{action:'claim',invite:new URL(invite.phone_url,baseURL).hash.slice(8),name:'Contact QR phone'},
+    headers:{'X-VP3-Phone':'1'}})).json();
+  assert.equal(claim.ok,true);
+  await reader.goto(baseURL+'/my-contact-qr.php?phone=1');
+  await reader.getByText('Open your contact QR from an approved phone.').waitFor();
+  assert.equal(await reader.locator('#qr-editor').isVisible(),false);
+  const d=claim.device;
+  const approved=await tracking('approve',{device_id:d.id,generation:d.generation,role:'owner',allow_location:false,request_id:randomUUID()});
+  assert.equal(approved.ok,true);
+  await reader.goto(baseURL+'/phone-location.php');
+  await reader.locator('#phone-open-contact-qr:not([hidden])').waitFor({state:'attached'});
+  await reader.locator('#phone-user-menu summary').click();
+  await reader.getByRole('link',{name:'Show my contact QR'}).click();
+  await reader.getByRole('checkbox',{name:'Share email'}).check();
+  await reader.getByRole('textbox',{name:'Email',exact:true}).fill('phone@example.org');
+  await reader.getByRole('button',{name:'Show my contact QR'}).click();
+  await reader.reload();await reader.locator('#shared-details dd').waitFor();
+  assert.deepEqual(await reader.locator('#shared-details dd').allTextContents(),['phone@example.org']);
+  assert.deepEqual(errors,[]);
+  console.log('PASS approved companion without member login can reopen its own QR from the phone menu');
 } catch(e){console.error(logs.slice(-1600));throw e;}finally{await browser?.close();server?.kill();rmSync(temp,{recursive:true,force:true});}

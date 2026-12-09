@@ -214,6 +214,7 @@ foreach($agentContacts as $agentContact){
 
         <section class="contacts-toolbar" aria-label="Contact filters">
           <label class="contacts-search"><span aria-hidden="true">⌕</span><input id="contactsSearch" type="search" placeholder="Search people, agents, operators, stages, intent…" autocomplete="off"></label>
+          <a class="contacts-button" href="<?= e(url('/my-contact-qr.php')) ?>">Show my contact QR</a>
           <div class="contacts-filters" role="group" aria-label="Filter contacts">
             <button class="contacts-filter active" type="button" data-contact-filter="all">All</button>
             <button class="contacts-filter" type="button" data-contact-filter="human">People</button>
