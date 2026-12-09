@@ -9,7 +9,7 @@ CREATE TABLE crm_contact_emails(id INTEGER PRIMARY KEY,contact_id INT,email TEXT
 CREATE TABLE crm_contact_phones(id INTEGER PRIMARY KEY,contact_id INT,phone TEXT,phone_normalized TEXT,label TEXT,is_primary INT,updated_at TEXT)");
 vp3_companion_tools_schema($db);vp3_companion_tools_schema($db);
 
-$db->exec("INSERT INTO tracks(id,title,album,duration,audio_path,cover_path,sort_order,is_published,visibility,created_at) VALUES (1,'Track 1','Record','2:00','test.wav','cover.png',1,1,'public','2026-01-02'),(2,'Track 2','Record','2:00','test.wav','cover.png',2,1,'public','2026-01-01'),(3,'Desert Sunset','Phoenix','2:00','test.wav','cover.png',3,1,'public','2025-01-01'),(4,'Desert Rain','Phoenix','2:00','test.wav','cover.png',4,1,'public','2024-01-01'),(5,'Desert Draft','Phoenix','2:00','test.wav','cover.png',5,0,'public','2023-01-01')");
+$db->exec("INSERT INTO tracks(id,title,album,duration,audio_path,cover_path,sort_order,is_published,visibility,created_at) VALUES (1,'Track 1','Record','2:00','test.wav','cover.png',1,1,'public','2026-01-02'),(2,'Track 2','Record','2:00','test.wav','cover.png',2,1,'public','2026-01-01'),(3,'Desert Sunset','Phoenix','2:00','test.wav','cover.png',3,1,'public','2025-01-01'),(4,'Desert Rain','Phoenix','2:00','test.wav','cover.png',4,1,'members','2024-01-01'),(5,'Desert Draft','Phoenix','2:00','test.wav','cover.png',5,0,'public','2023-01-01')");
 
 // Contacts also lists profile visitors. Provide its empty profile schema in the SQLite site.
 $db->exec("CREATE TABLE IF NOT EXISTS user_profiles(user_id INT PRIMARY KEY,username TEXT,is_public INT);

@@ -9,8 +9,10 @@ const chat = fs.readFileSync('chat-legacy-v108.php', 'utf8');
 // platform catalog. This was the production-wide empty-player root cause.
 assert.match(functions, /function merge_player_track_catalogs\(/);
 assert.match(functions, /\$platformTracks = \$pdo->query\(/);
-assert.match(functions, /artist_workspace_v181_schema_ready\(\$pdo\)[\s\S]*artist_workspace_v181_public_records\('tracks', current_user\(\)\)/);
-assert.match(functions, /merge_player_track_catalogs\(\$platformTracks, \$artistTracks\)[\s\S]*'can_view_track'/);
+assert.match(functions, /\$viewer \?\?= current_user\(\);/);
+assert.match(functions, /\$visible = static fn\(array \$track\): bool => can_view_track\(\$track, \$viewer\)/);
+assert.match(functions, /artist_workspace_v181_schema_ready\(\$pdo\)[\s\S]*artist_workspace_v181_public_records\('tracks', \$viewer\)/);
+assert.match(functions, /merge_player_track_catalogs\(\$platformTracks, \$artistTracks\)\s*,\s*\$visible/);
 assert.doesNotMatch(functions, /if \(artist_workspace_v181_schema_ready\(\$pdo\)\) \{\s*\$rows = artist_workspace_v181_public_records\('tracks'/);
 
 // Migrated workspace shadows cannot duplicate platform songs; truly native
