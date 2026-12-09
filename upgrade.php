@@ -527,6 +527,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_production_ready_v1($schemaConnection)
         && vp3_story_shot_ready_v1($schemaConnection)
         && schema_metadata_table_exists($schemaConnection,'vp3_shot_match_frames_v1')
+        && vp3_pickup_ready_v1($schemaConnection)
         && vp3_desk_ready_v1($schemaConnection)
         && vp3_desk_video_ready_v1($schemaConnection)
         && vp3_desk_video_revisions_ready_v1($schemaConnection)

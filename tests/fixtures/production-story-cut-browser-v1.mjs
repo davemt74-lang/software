@@ -13,7 +13,7 @@ export async function checkStoryCut({context,origin,owner,ownerCall,tracking,hol
     title:'Doorway interview',note:'Film the wide shot. Record the interview.',shared:true,folder_id:null});
   assert.equal(story.ok,true,JSON.stringify(story));
   const page=await context.newPage();
-  const other=await context.browser().newContext({viewport:{width:390,height:844}});
+  const other=await context.browser().newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await other.addCookies([{name:'PHPSESSID',value:owner.session,url:origin}]);
   const mobile=await other.newPage();
   const url=origin+'/production-desk.php?production='+pid+'&source='+sid;
@@ -109,5 +109,7 @@ export async function checkStoryCut({context,origin,owner,ownerCall,tracking,hol
     await link.click();
     await mobile.waitForURL(/video-editor\.php\?project=\d+/);
     check(true,'saving the story sequence opens a separate editable project in the native Video Editor');
+    const {checkPickups}=await import('./production-pickup-browser.mjs');
+    await checkPickups({page,mobile,open,request,scope,task:saved.shots[0].id,check});
   }finally{await other.close();await page.close();}
 }

@@ -1,9 +1,11 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/production-shot-pickup-v1.php';
 
 /** A plan keeps its own order. The native capture task owns dispatch, progress and take review. */
 function vp3_story_shot_schema_v1(PDO $pdo, string $options): void
 {
+    vp3_pickup_schema_v1($pdo,$options);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_story_shot_lists_v1 (
         story_id CHAR(32) PRIMARY KEY, revision INT NOT NULL,
         FOREIGN KEY(story_id) REFERENCES vp3_production_stories_v1(id) ON DELETE CASCADE
@@ -149,9 +151,9 @@ function vp3_story_shot_action_v1(PDO $pdo,int $owner,string $action,array $inpu
 }
 
 /** Runs inside the normal owner transaction and rechecks take approval on every read and save. */
-function vp3_shot_match_v1(PDO $pdo, int $owner, array $input, bool $save): array
+function vp3_shot_match_v1(PDO $pdo, int $owner, array $input, bool $save, bool $requireWrite=false): array
 {
-    [, $story] = vp3_story_shot_scope_v1($pdo, $owner, $input, $save);
+    [, $story] = vp3_story_shot_scope_v1($pdo, $owner, $input, $save || $requireWrite);
     $task = vp3_production_row_v1($pdo, $owner, 'task', vp3_phone_camera_id_v1($input['task_id'] ?? null));
     if ($task['story_id'] !== $story['id'] || $task['production_id'] !== $story['production_id']) {
         throw new RuntimeException('Shot unavailable in this story.', 404);
@@ -160,6 +162,17 @@ function vp3_shot_match_v1(PDO $pdo, int $owner, array $input, bool $save): arra
     $take = $view['review'];
     if ($view['state'] !== 'completed' || ($take['state'] ?? '') !== 'approved') {
         throw new RuntimeException('An approved take is required to match this shot.', 409);
+    }
+    $original = $take['asset_id'];
+    $enabled = vp3_pickup_ready_v1($pdo);
+    if ($requireWrite && !$enabled) throw new RuntimeException('Run Database Upgrade for pickup recording.',503);
+    $selected = $enabled ? vp3_pickup_selected_v1($pdo,$owner,$task,$original) : null;
+    if ($selected) {
+        if (!$selected['file_path'] || !is_file(STONEFELLOW_ROOT.'/'.$selected['file_path'])) throw new RuntimeException('The approved pickup media is unavailable.',409);
+        $take['asset_id']=(int)$selected['asset_id'];
+        $take['media_url']=media_studio_asset_url($take['asset_id']);
+        $take['duration_ms']=(int)round(1000*(float)$selected['duration_seconds']);
+        $take['media_type']='video';
     }
     $asset = $take['asset_id'];
     $params = [$task['id'], $story['id'], $asset];
@@ -180,5 +193,6 @@ function vp3_shot_match_v1(PDO $pdo, int $owner, array $input, bool $save): arra
             $frame = $next;
         }
     }
-    return ['asset_id'=>$asset, 'media_type'=>$take['media_type'], 'media_url'=>$take['media_url'], 'duration_ms'=>$take['duration_ms'], 'frame_ms'=>$frame];
+    return ['original_asset'=>$original,'pickups_enabled'=>$enabled,'max_bytes'=>vp3_phone_record_max_v1(),
+        'pending'=>$enabled?vp3_pickup_pending_v1($pdo,$owner,$task,$asset):[], 'asset_id'=>$asset, 'media_type'=>$take['media_type'], 'media_url'=>$take['media_url'], 'duration_ms'=>$take['duration_ms'], 'frame_ms'=>$frame];
 }

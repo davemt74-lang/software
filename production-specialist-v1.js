@@ -184,6 +184,7 @@
         window.VP3ShotMatch.open({
           title:shot.title, editable:b.can_manage, signal:active.signal,
           read:()=>api('shot_match_read',scope,active.signal,true),
+          pickup:(action,fields,signal)=>api(action,{...scope,...fields},signal,true),
           save:fields=>api('shot_match_save',{...scope,...fields},active.signal,true),
           current:()=>valid(t)
         });

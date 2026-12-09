@@ -7,7 +7,7 @@
     return node;
   };
 
-  function open({title, editable, signal, current, read, save}) {
+  function open({title, editable, signal, current, read, save, pickup}) {
     active?.();
     if (signal.aborted || !current()) return;
     const dialog = element('dialog');
@@ -33,17 +33,20 @@
     camera.disabled = true;
     dialog.append(header, stage, controls, camera, status);
     document.body.append(dialog);
-    let reference, stream, cameraRequest = 0;
+    let reference, stream, pickupPanel, cameraRequest = 0;
+    const lifetime = new AbortController();
     const valid = () => dialog.open && !signal.aborted && current();
     function stopCamera() {
       ++cameraRequest;
       stream?.getTracks().forEach(track => track.stop());
       stream = null;
       live.srcObject = null;
+      pickupPanel?.cameraStopped();
       if (reference) reference.style.opacity = '1';
       camera.textContent = 'Start camera';
     }
     function dismiss() {
+      lifetime.abort();
       stopCamera();
       if (reference) {
         reference.removeAttribute('src');
@@ -102,6 +105,7 @@
           await live.play();
           if (!valid() || request !== cameraRequest) return;
           stream.getVideoTracks()[0].onended = () => { stopCamera(); status.textContent = 'Camera disconnected. Reconnect and start it again.'; };
+          pickupPanel?.cameraReady();
           opacity.oninput();
           camera.textContent = 'Stop camera';
           status.textContent = 'Line up the camera with the approved frame.';
@@ -146,6 +150,11 @@
             controls.append(remember);
           }
         } else if (video && take.frame_ms) reference.currentTime = take.frame_ms / 1000;
+        if (editable && take.pickups_enabled && pickup) {
+          pickupPanel=window.VP3ProductionPickup.mount({dialog,take,title,signal:lifetime.signal,
+            camera:()=>stream?.getVideoTracks()[0],pickup,
+            reopen:()=>{dismiss();open({title,editable,signal,current,read,save,pickup});}});
+        }
         camera.disabled = false;
         void startCamera();
       }

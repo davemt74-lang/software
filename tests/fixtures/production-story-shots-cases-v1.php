@@ -86,7 +86,35 @@ declare(strict_types=1);
         $out=$race($jobs);
         review_ok($out[0]['ok']&&$out[1]['ok']&&$out[0]['result']['replayed']!==$out[1]['result']['replayed'],'concurrent database saves produce one write and one replay');
     }
+    $scopeShot=$scope+['task_id'=>$shots[0]['id']];
+    $native=$match()['asset_id'];
+    $sendPickup=$scopeShot+['expected_asset'=>$native,'pickup_id'=>$id(),'index'=>0,'total_bytes'=>strlen($video),
+        'duration_ms'=>1000,'mime_type'=>'video/webm','chunk'=>base64_encode($video)];
+    // An EBML Void element pads the streaming WebM to exercise a multi-request upload.
+    $padded=$video.hex2bin('ec280000').str_repeat(chr(0),VP3_PHONE_RECORD_CHUNK_V1);
+    $first=array_replace($sendPickup,['pickup_id'=>$id(),'total_bytes'=>strlen($padded),'chunk'=>base64_encode(substr($padded,0,VP3_PHONE_RECORD_CHUNK_V1))]);
+    $last=array_replace($first,['index'=>1,'chunk'=>base64_encode(substr($padded,VP3_PHONE_RECORD_CHUNK_V1))]);
+    review_reject(fn()=>$ownerCall('shot_pickup_chunk',$last),409,'out-of-order pickup chunks cannot create a take');
+    $receipt=$ownerCall('shot_pickup_chunk',$first);
+    review_ok(!$receipt['saved'] && $ownerCall('shot_pickup_chunk',$first)===$receipt && !$match()['pending'],'replayed partial uploads remain invisible until complete');
+    review_reject(fn()=>$ownerCall('shot_pickup_chunk',array_replace($first,['chunk'=>base64_encode(str_repeat('z',VP3_PHONE_RECORD_CHUNK_V1))])),409,'a retry cannot change accepted bytes');
+    $ownerCall('shot_pickup_chunk',$last);
+    $candidate=$ownerCall('shot_pickup_chunk',$sendPickup);
+    review_ok($candidate['saved'] && $ownerCall('shot_pickup_chunk',$sendPickup)===$candidate && count($match()['pending'])===2,'retrying the final pickup chunk produces one pending take');
+    review_ok($match()['asset_id']===$native && in_array($native,array_column(vp3_video_rough_cut_story_preview_v1($pdo,1,$scope)['takes'],'asset_id'),true),'saving a pickup preserves the approved frame and rough cut');
+    $choose=$scopeShot+['expected_asset'=>$native,'pickup_id'=>$sendPickup['pickup_id']];
+    review_reject(fn()=>$ownerCall('shot_pickup_choose',array_replace($choose,['task_id'=>$shots[1]['id']])),404,'a pickup cannot be selected from a different shot');
+    review_reject(fn()=>vp3_production_owner_v1($pdo,2,'shot_pickup_choose',$choose,static fn()=>true),404,'another owner cannot choose a pickup');
+    $selected=$ownerCall('shot_pickup_choose',$choose);
+    review_ok($selected['asset_id']!==$native && $ownerCall('shot_pickup_choose',$choose)['asset_id']===$selected['asset_id'],'one explicit choice selects the pickup and a retry preserves it');
+    review_reject(fn()=>$ownerCall('shot_pickup_choose',array_replace($choose,['pickup_id'=>$first['pickup_id']])),409,'a second device cannot select an obsolete candidate');
+    review_ok(in_array($selected['asset_id'],array_column(vp3_video_rough_cut_story_preview_v1($pdo,1,$scope)['takes'],'asset_id'),true)
+        && !in_array($native,array_column(vp3_video_rough_cut_story_preview_v1($pdo,1,$scope)['takes'],'asset_id'),true),'new story rough cuts use only the chosen replacement for the shot');
+    review_reject(fn()=>$ownerCall('shot_pickup_chunk',array_replace($sendPickup,['pickup_id'=>$id()])),409,'a stale browser cannot upload against a superseded source');
+    $invalid=array_replace($sendPickup,['pickup_id'=>$id(),'expected_asset'=>$selected['asset_id'],'chunk'=>base64_encode(str_repeat('x',strlen($video)))]);
+    review_reject(fn()=>$ownerCall('shot_pickup_chunk',$invalid),422,'invalid video is rolled back without altering the approved take');
     $ownerCall('production_archive',$op($pid,1));
+    review_reject(fn()=>$ownerCall('shot_pickup_choose',$choose),409,'archived productions reject replacement actions');
     review_ok(count($read()['shots'])===6,'archived shooting plans retain the ordered history');
     review_reject(fn()=>$ownerCall('shot_list_send',$dispatch),409,'an archived production cannot dispatch or replay a send');
     review_reject(fn()=>vp3_video_rough_cut_story_preview_v1($pdo,1,$scope),409,'an archived story cannot open a new rough cut');
