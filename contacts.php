@@ -364,6 +364,7 @@ foreach($agentContacts as $agentContact){
         <span class="contacts-person-avatar" aria-hidden="true">C</span>
         <div><small id="federatedContactKicker">Federated Contacts</small><h2 id="federatedContactTitle">New contact</h2><p id="federatedContactMeta">Choose where this contact should be authoritative.</p></div>
       </div>
+    <div id="contact-email-actions" hidden><a class="contacts-button" id="contact-email-follow">Follow up</a> <span id="contact-email-priority"></span></div>
       <button class="contacts-agent-modal-close" type="button" data-federated-contact-close aria-label="Close contact editor">×</button>
     </header>
     <form class="contacts-contact-form" id="federatedContactForm">
@@ -479,6 +480,8 @@ foreach($agentContacts as $agentContact){
     const card=document.getElementById('savedContactCard');
     const meetingHost=document.getElementById('contact-meeting-notes');
     meetingHost.replaceChildren();
+    const emailActions=document.getElementById('contact-email-actions'),priority=document.getElementById('contact-email-priority');
+    emailActions.hidden=true;priority.textContent='';
     let cardVersion=0;
     const older=document.getElementById('olderContactCard');
     const back=document.getElementById('savedContactCardBack');
@@ -499,6 +502,11 @@ foreach($agentContacts as $agentContact){
         back.hidden=card.hidden=older.hidden=true;
         if(data?.image){card.src=data.image;card.hidden=false;back.hidden=!data.back_image;if(data.back_image)back.src=data.back_image;else back.removeAttribute('src');older.hidden=!data.older;older.onclick=()=>loadCard(data.older);}
       };
+      emailActions.hidden=false;
+      document.getElementById('contact-email-follow').href='contact-email-followup.php?contact='+contact+(eventScan?'&scan='+eventScan:'');
+      request('contact_priority_status',{contact_id:contact}).then(data=>{
+        if(editingContact===item)priority.textContent=data.listed?'High-priority email sender':'';
+      }).catch(()=>{});
       void loadCard(0,eventScan);
       window.VP3MeetingNotes(meetingHost,{contact,request,focus:meetingNote,history:true,showCard:scan=>loadCard(0,scan)});
       const events=document.createElement('section');

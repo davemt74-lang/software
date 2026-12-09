@@ -17,7 +17,7 @@ try{
     }else{
         $user=vp3_phone_agent_workspace_owner_v1($db,current_user());
         if(!is_string($in['csrf']??null)||!hash_equals(csrf_token(),$in['csrf'])||($in['owner']??null)!==(int)$user['id'])throw new RuntimeException('Refresh your owner session.',419);
-        if(!in_array($action,['remote_close','remote_publish','card_read','card_match','card_save','card_extract','meeting_note_save','meeting_note_list','event_start','event_finish','event_history'],true))throw new RuntimeException('Unknown action.',422);
+        if(!in_array($action,['remote_close','remote_publish','card_read','card_match','card_save','card_extract','meeting_note_save','meeting_note_list','event_start','event_finish','event_history','contact_priority_status','contact_draft_status'],true))throw new RuntimeException('Unknown action.',422);
     }
     $owner=(int)$user['id'];if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     if($action==='remote_search'){
@@ -52,6 +52,23 @@ try{
     elseif(in_array($action,['meeting_note_save','meeting_note_list'],true)){
         require_once dirname(__DIR__).'/includes/contact-meeting-notes.php';
         $out=$action==='meeting_note_save'?vp3_meeting_note_save($db,$owner,$in):vp3_meeting_note_list($db,$owner,$in);
+    }
+    elseif($action==='contact_draft_status'){
+        if(!has_permission('chat.access',$user))throw new RuntimeException('Chat access changed.',403);
+        require_once dirname(__DIR__).'/includes/contact-email-followup.php';
+        $contact=(int)($in['contact_id']??0);$scan=(int)($in['scan_id']??0);
+        vp3_contact_followup_source($db,$owner,$contact,$scan);
+        $link=vp3_contact_followup_link($db,$owner,$contact,$scan);
+        if(!$link)throw new RuntimeException('Draft unavailable.',403);
+        vp3_trip_pickup_private_chat_v1($db,$owner,(int)$link['conversation_id'],false);
+        $row=agent_connection_email_chat_draft_v1($db,$owner,0,(int)$link['conversation_id'],$link['draft_id']);
+        $out=['status'=>$row['status'],'revision'=>agent_connection_email_chat_review_hash_v1($row,false)];
+    }
+    elseif($action==='contact_priority_status'){
+        require_once dirname(__DIR__).'/includes/contact-email-followup.php';
+        $source=vp3_contact_followup_source($db,$owner,(int)($in['contact_id']??0),0);
+        $model=vp3_contact_followup_priority($db,$user,(string)$source['person']['email']);
+        $out=['listed'=>$model['listed']];
     }
     elseif($action==='event_history')$out=vp3_contact_event_history($db,$owner,(int)($in['contact_id']??0),(int)($in['before']??0));
     elseif($action==='event_start'||$action==='event_finish')$out=vp3_card_event_change($db,$owner,$action,$in);

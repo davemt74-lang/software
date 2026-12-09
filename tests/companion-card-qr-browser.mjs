@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync,spawn} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -16,7 +16,7 @@ const php=process.env.VP3_PHP_BINARY||'php';
 let browser,server,logs='';
 try {
   const [owner,other]=preparePhoneSite(repo,site,sessions,php);
-  for(const fixture of ['phone-agent-paired-http-v1.php','companion-tools-schema.php']){
+  for(const fixture of ['phone-agent-paired-http-v1.php','companion-tools-schema.php','contact-followup-phone-site.php']){
     execFileSync(php,['-d','session.save_path='+sessions,path.join(repo,'tests/fixtures',fixture),site]);
   }
   const port=await localPort(),baseURL='http://127.0.0.1:'+port;
@@ -191,11 +191,42 @@ try {
   assert.equal(await page.locator('article').count(),4);
   const repeats=page.locator('article').filter({has:page.getByRole('heading',{name:'Alice Moreno'})});
   assert.equal(await repeats.count(),2);
-  const firstLink=await repeats.first().getByRole('link').getAttribute('href'),secondLink=await repeats.last().getByRole('link').getAttribute('href');
+  const firstLink=await repeats.first().getByRole('link',{name:'Open card from this meeting'}).getAttribute('href'),secondLink=await repeats.last().getByRole('link',{name:'Open card from this meeting'}).getAttribute('href');
   const eventContact=await noteApi(context,{action:'event_history',owner:1,csrf:owner.csrf,contact_id:alice});
   assert.deepEqual(eventContact.meetings.map(row=>row.name),['Phoenix Food Expo','Phoenix Food Expo']);
   assert.ok(firstLink.includes('edit_cloud='+alice));assert.ok(secondLink.includes('edit_cloud='+alice));assert.notEqual(firstLink,secondLink);
+  const followHref=await repeats.first().getByRole('link',{name:'Follow up'}).getAttribute('href');
+  await page.goto('/'+followHref);
+  await page.getByText('Second visit, brought a price sheet.',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Brought the lemon sample.',{exact:true}).count(),0);
+  async function submitFollow(view,label,expected){
+    await view.getByRole('button',{name:label,exact:true}).click();
+    await expected.waitFor({timeout:8000}).catch(async e=>{throw Error(await view.locator('main').innerText(),{cause:e});});
+  }
+  await submitFollow(page,'Meeting follow-up',page.getByRole('button',{name:'Save and review'}));
+  assert.equal(await page.getByLabel('To',{exact:true}).inputValue(),'alice@expo.example');
+  await page.getByRole('button',{name:'Insert meeting note into email'}).click();
+  assert.ok((await page.getByLabel('Message',{exact:true}).inputValue()).includes('Second visit'));
+  await page.getByLabel('Subject',{exact:true}).fill('Expo price sheet');
+  await submitFollow(page,'Save and review',page.getByRole('button',{name:'Send email'}));
+  await detail.goto('/contacts.php?edit_cloud='+alice);
+  await detail.getByRole('link',{name:'Follow up',exact:true}).click();
+  await detail.getByText('Expo price sheet',{exact:true}).waitFor();
+  await submitFollow(detail,'Add to high-priority list',detail.getByRole('button',{name:'Remove from high-priority list'}));
+  await detail.goto('/contacts.php?edit_cloud='+alice);
+  await detail.getByText('High-priority email sender',{exact:true}).waitFor();
+  // Project the same verified ledger fields used by the native MySQL send test into the browser fixture.
+  const draftId=await page.locator('input[name=draft_id]').first().inputValue();assert.match(draftId,/^[a-f0-9]{32}$/);
+  const operation=createHash('sha256').update('vp3-chat-email-v1:'+draftId).digest('hex');
+  updateFixture("INSERT INTO agent_connection_sends_v1(owner_user_id,connection_id,operation_key,provider_message_id,status,sent_at) VALUES(1,7,'"+operation+"','expo_sent','sent',1700000000);UPDATE agent_connection_email_drafts_v1 SET status='sent',sent_message_id='expo_sent' WHERE id='"+draftId+"'");
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await page.getByRole('status').filter({hasText:'Nov 14, 2023 22:13:20 UTC'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Send email'}).count(),0);
+  const savedLink=await singleScanner.getByRole('link',{name:'Follow up',exact:true}).getAttribute('href');
+  assert.match(savedLink,/contact-email-followup\.php\?contact=\d+&scan=\d+/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.goto('/companion-tools.php');await button('Finish event').click();
+  console.log('PASS scan, event and contact follow-up entry points, encounter-specific email, cross-device draft and inbox priority');
   await page.getByText('Scan cards at an event',{exact:true}).waitFor();
   const roster=await chat('Who did I meet at the Phoenix Food Expo?',randomUUID());
   assert.ok(roster.ok,JSON.stringify(roster));assert.match(roster.answer,/Alice Moreno · 2 meetings/);
@@ -214,6 +245,7 @@ try {
   await page.close();page=singleScanner;
   console.log('PASS interrupted crop and reviewed draft, three people, four encounters, acknowledged-save replay, finished event desktop recall and history redaction');
   await desktop.addCookies([{name:'PHPSESSID',value:other.session,url:baseURL}]);
+  assert.equal((await desktop.request.get('/'+followHref)).status(),404);
   assert.equal((await desktop.request.get('/contact-card-event.php?event='+eventID)).status(),404);
   assert.equal((await noteApi(desktop,{action:'meeting_note_list',csrf:other.csrf,owner:2,contact_id:who})).ok,false);
   const otherChat=await (await desktop.request.post('/api/chat.php',{headers:{'X-VP3-Working-Attention':other.binding},data:{

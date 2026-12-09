@@ -21,5 +21,5 @@ $page=vp3_card_event_encounters($db,$owner,$event,(int)($_GET['before']??0));
 <?php foreach($page['rows'] as $row):?><article><h2><?=e($row['name'])?></h2>
 <time><?=e(gmdate('M j, Y · H:i',(int)$row['created_epoch']))?> UTC</time>
 <?php foreach($row['notes'] as $note):?><p><?=nl2br(e($note))?></p><?php endforeach;?>
-<p><a href="contacts.php?edit_cloud=<?=(int)$row['contact_id']?>&amp;event_scan=<?=(int)$row['id']?>">Open card from this meeting</a></p></article><?php endforeach;?>
+<p><a href="contacts.php?edit_cloud=<?=(int)$row['contact_id']?>&amp;event_scan=<?=(int)$row['id']?>">Open card from this meeting</a> · <a href="contact-email-followup.php?contact=<?=(int)$row['contact_id']?>&amp;scan=<?=(int)$row['id']?>">Follow up</a></p></article><?php endforeach;?>
 <?php if($page['before']):?><a href="?event=<?=$event?>&amp;before=<?=$page['before']?>">Earlier meetings</a><?php endif;?></main></html>
