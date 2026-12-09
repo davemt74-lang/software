@@ -4,3 +4,5 @@
 #results li{margin-block:1rem}
 #alternatives button{margin:.3rem}
 figure{margin:.75rem 0}figcaption{font-weight:600}#correctedBack{max-height:52vh;margin:auto}
+
+#qrReview,#alternatives{overflow-wrap:anywhere}#qrReview button,#alternatives button{max-width:100%}

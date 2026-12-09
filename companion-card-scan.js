@@ -11,6 +11,92 @@
     const result=await r.json();if(!r.ok||!result.ok)throw Error(result.error||'Request failed. Try again.');return result;
   }
   function clearMatch(){matchVersion++;id('match').replaceChildren();intent=null;}
+  const fieldSources = new Map();
+  function choose(field, value, card){
+    id(field).value=value;
+    fieldSources.set(field,{card,value});
+  }
+  function discardSide(which){
+    const card=sides[which];
+    if(!card)return;
+    card.stopDecode?.();
+    sides[which]=null;
+    for(const [field,source] of fieldSources){
+      if(source.card!==card)continue;
+      fieldSources.delete(field);
+      if(id(field).value!==source.value)continue;
+      const remaining=choicesFor(field).find(choice=>choice.value.toLowerCase()===source.value.toLowerCase());
+      if(remaining)choose(field,remaining.value,remaining.card);
+      else id(field).value='';
+    }
+  }
+  function choicesFor(field){
+    const options=[];
+    function add(value,label,card){
+      if(value && !options.some(option=>option.value.toLowerCase()===value.toLowerCase())){
+        options.push({value,label,card});
+      }
+    }
+    for(const [which,card] of Object.entries(sides)){
+      if(card?.useQR)for(const value of card.qr?.fields?.[field]||[])add(value,which+' QR',card);
+    }
+    for(const [which,card] of Object.entries(sides))add(card?.printed?.[field]?.trim(),which,card);
+    return options;
+  }
+  function showChoices(fillBlanks=false){
+    id('alternatives').replaceChildren();
+    for(const field of fields){
+      const choices=choicesFor(field);
+      if(fillBlanks && !id(field).value && choices.length)choose(field,choices[0].value,choices[0].card);
+      for(const {value,label,card} of choices){
+        if(value.toLowerCase()===id(field).value.trim().toLowerCase())continue;
+        const button=document.createElement('button');button.type='button';
+        button.textContent='Use '+field+' from '+label+': '+value;
+        button.onclick=()=>{choose(field,value,card);clearMatch();showChoices();};
+        id('alternatives').append(button);
+      }
+    }
+  }
+  function renderQR(){
+    const panel=id('qrReview');panel.replaceChildren();
+    for(const [which,card] of Object.entries(sides)){
+      if(!card||card.qr?.kind==='none')continue;
+      const row=document.createElement('div'),label=document.createElement('p');
+      row.append(label);panel.append(row);
+      if(!card.qr){label.textContent='Checking the '+which+' for a contact QR code…';continue;}
+      if(card.qr.kind!=='contact'){
+        label.textContent=card.qr.kind==='error'?'QR reading is unavailable. You can still read the printed details.':
+          'The QR code on the '+which+' has no importable contact details.';
+        continue;
+      }
+      label.textContent=(which==='front'?'Front':'Back')+' QR · '+Object.values(card.qr.fields).flat().join(' · ');
+      if(card.useQR)continue;
+      const use=document.createElement('button');use.type='button';use.textContent='Use QR details from '+which;
+      use.onclick=()=>{
+        if(saving||sides[which]!==card)return;
+        card.useQR=true;clearMatch();showChoices(true);renderQR();
+        status('Review the QR details before saving.');
+      };
+      row.append(use);
+    }
+  }
+  function decodeQR(canvas,card,which){
+    let worker,timer,done;
+    card.decoded=new Promise(resolve=>{done=resolve;});
+    function stop(){clearTimeout(timer);worker?.terminate();card.stopDecode=null;done();}
+    function finish(result){
+      stop();if(sides[which]!==card)return;
+      card.qr=result;renderQR();
+    }
+    try{
+      worker=new Worker(id('qrReview').dataset.worker);card.stopDecode=stop;
+      worker.onmessage=event=>finish(event.data);
+      worker.onerror=()=>finish({kind:'error'});
+      timer=setTimeout(()=>finish({kind:'error'}),12000);
+      const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+      worker.postMessage(pixels,[pixels.data.buffer]);
+    }catch{finish({kind:'error'});}
+  }
   function drawHandles(){handles.forEach((h,i)=>{h.style.left=corners[i][0]*100+'%';h.style.top=corners[i][1]*100+'%';});}
   ['Top left','Top right','Bottom right','Bottom left'].forEach((label,i)=>{
     const b=document.createElement('button');b.type='button';b.textContent=String(i+1);b.setAttribute('aria-label',label+' corner');outline.append(b);handles.push(b);
@@ -38,6 +124,7 @@
     id('scanBack').hidden=Boolean(sides.back);
     if(sides.back)id('correctedBack').src=sides.back.jpeg;
     else id('correctedBack').removeAttribute('src');
+    renderQR();showChoices();
   }
   function edit(which){
     const saved=sides[which];
@@ -67,7 +154,7 @@
   id('scanBack').onclick=id('adjustBack').onclick=()=>edit('back');
   id('adjust').onclick=()=>edit('front');
   id('cancelBack').onclick=()=>{++version;showPreview();status('');};
-  id('removeBack').onclick=()=>{++version;clearMatch();sides.back=null;id('alternatives').replaceChildren();showPreview();status('Check the contact details before saving.');};
+  id('removeBack').onclick=()=>{++version;clearMatch();discardSide('back');showPreview();status('Check the contact details before saving.');};
   id('full').onclick=()=>{corners=image.rectangle();drawHandles();};
   id('rotate').onclick=()=>{turns=(turns+1)%4;status('Preview rotation: '+turns*90+'°');};
   id('review').onclick=()=>{
@@ -78,8 +165,9 @@
       if(jpeg.length>1400000)throw Error('Choose a closer crop.');
       const canvas=document.createElement('canvas');canvas.width=original.width;canvas.height=original.height;
       canvas.getContext('2d').drawImage(original,0,0);
+      discardSide(side);
       sides[side]={canvas,corners:corners.map(p=>p.slice()),turns,exposure:Number(id('exposure').value),jpeg};
-      ++version;clearMatch();showPreview();status('Review the image, then read or enter the contact details.');
+      ++version;clearMatch();showPreview();decodeQR(c,sides[side],side);status('Review the image, then read or enter the contact details.');
     }catch(e){status(e.message);}
   };
   id('read').onclick=async()=>{
@@ -87,27 +175,22 @@
     id('read').disabled=true;status('Reading the printed text…');
     try{
       const chosen=Object.entries(sides).filter(([,v])=>v);
-      const readings=await Promise.allSettled(chosen.map(([,v])=>request('card_extract',{image:v.jpeg})));
+      const [readings]=await Promise.all([
+        Promise.allSettled(chosen.map(([,v])=>request('card_extract',{image:v.jpeg}))),
+        Promise.all(chosen.map(([,v])=>v.decoded))
+      ]);
       if(ticket!==version||start!==matchVersion)return;
-      id('alternatives').replaceChildren();clearMatch();
-      for(const field of fields){
-        const seen=new Set([id(field).value.trim().toLowerCase()]);
-        readings.forEach((result,index)=>{
-          const value=result.status==='fulfilled'&&result.value.fields[field]?.trim();
-          if(!value||seen.has(value.toLowerCase()))return;
-          seen.add(value.toLowerCase());
-          if(!id(field).value){id(field).value=value;return;}
-          const choice=document.createElement('button');choice.type='button';
-          choice.textContent='Use '+field+' from '+chosen[index][0]+': '+value;
-          choice.onclick=()=>{id(field).value=value;clearMatch();choice.remove();};
-          id('alternatives').append(choice);
-        });
+      clearMatch();
+      for(const [index,[,card]] of chosen.entries()){
+        if(readings[index].status==='fulfilled')card.printed=readings[index].value.fields;
+        if(card.qr?.kind==='contact')card.useQR=true;
       }
+      showChoices(true);renderQR();
       const unread=chosen.filter((_,index)=>readings[index].status==='rejected').map(([key])=>key);
       status(unread.length?'Could not read the '+unread.join(' or ')+'. Enter any missing details.':'Check the transcribed details before saving.');
     }finally{id('read').disabled=false;}
   };
-  id('details').oninput=()=>{clearMatch();status('');};
+  id('details').oninput=event=>{fieldSources.delete(event.target.id);clearMatch();showChoices();status('');};
   id('details').onsubmit=async e=>{
     e.preventDefault();if(saving)return;
     const ticket=++matchVersion,values=Object.fromEntries(fields.map(k=>[k,id(k).value.trim()]));
@@ -125,7 +208,7 @@
         const controls=[...root.querySelectorAll('input,button')].filter(b=>!b.disabled);controls.forEach(b=>b.disabled=true);
         try{
           const result=await request('card_save',{...values,request_id:intent.id,image:sides.front.jpeg,back_image:sides.back?.jpeg||null,revision:match?.revision||''});
-          ++version;clearMatch();sides.front=sides.back=null;side='front';id('details').reset();id('alternatives').replaceChildren();showPicker();
+          ++version;clearMatch();discardSide('front');discardSide('back');fieldSources.clear();side='front';id('details').reset();id('alternatives').replaceChildren();showPicker();
           id('reviewed').hidden=true;id('match').replaceChildren();status('Saved the corrected card with '+values.name+'. ');
           const a=document.createElement('a');a.href='contacts.php?edit_cloud='+result.contact_id;a.textContent='Open contact';id('status').append(a);
         }catch(err){status(err.message);}finally{saving=false;controls.forEach(b=>b.disabled=false);}
