@@ -784,6 +784,10 @@ try{
     const diagnosticRead=page.waitForResponse(response=>response.url().includes('action=initiative_diagnostics'));
     await panel.getByRole('button',{name:'Refresh',exact:true}).click();
     assert.equal((await diagnosticRead).ok(),true);
+    await page.route('**/*action=initiative_diagnostics*',route=>route.fulfill({status:503,json:{ok:false}}),{times:1});
+    await panel.getByRole('button',{name:'Refresh',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-report]')?.textContent.includes('Gmail: Last scan: partially checked'));
+    assert.match(await panel.locator('[data-initiative-debug-report]').textContent(),/Tasks & Lists: Last scan: checked/);
     await panel.getByRole('button',{name:'Close',exact:true}).click();
     assert.equal(await panel.count(),0);
     await shortcut.press();

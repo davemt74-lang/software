@@ -21,8 +21,8 @@
     'phone-workspace-v1.php','gmail-inbox-initial-v1.php',...Object.values(featureRoutes).flat()]);
   const actions=new Set(['load','list','activity','messages_after','new','send','state','history','attention','recent_history',
     'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent','replacement_pending','shopping_recap_read','shopping_recap_decide','replacement_pref_read','replacement_pref_save']);
-  const requests=[],assets=[];let history=null,historyRequest=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0;
-  const clear=()=>{requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;};
+  const requests=[],assets=[];let history=null,historyRequest=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0,firstChatReady=null;
+  const clear=()=>{requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner
     &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')===binding
     &&!participant&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -112,7 +112,8 @@
     const elapsed=(start,end)=>Number.isFinite(start)&&Number.isFinite(end)&&end>0&&end>=start?Math.round(end-start):null;
     const server=Object.fromEntries(Array.from(nav.serverTiming||[]).filter(t=>['bootstrap','chat_shell','chat_assembly'].includes(t.name)&&Number.isFinite(t.duration)).map(t=>[t.name,Math.round(t.duration)]));
     return {server,firstByte:elapsed(nav.requestStart,nav.responseStart),
-      html:elapsed(nav.responseStart,nav.responseEnd),dom:elapsed(nav.startTime,nav.domContentLoadedEventEnd)};
+      html:elapsed(nav.responseStart,nav.responseEnd),interactive:elapsed(nav.startTime,nav.domInteractive),
+      deferred:elapsed(nav.domInteractive,nav.domContentLoadedEventEnd),chatReady:firstChatReady,dom:elapsed(nav.startTime,nav.domContentLoadedEventEnd)};
   }
   function snapshot({includeFeatures=false}={}){
     if(!current()){clear();return null;}
@@ -128,7 +129,11 @@
   window.addEventListener('stonefellow:chat-context-changing',()=>{
     if(history?.state==='loading'){history={...history,state:'cancelled',reason:'aborted',at:new Date().toISOString()};changed();}
   });
-  window.addEventListener('vp3:chat-context-ready',changed);
+  window.addEventListener('vp3:chat-context-ready',()=>{
+    const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87;
+    if(current() && firstChatReady===null && runtime?.isReady?.() && !runtime.isRestoring?.())firstChatReady=Math.round(performance.now());
+    changed();
+  });
   window.addEventListener('vp3:participant-selection-changed',()=>{clear();changed();});
   window.addEventListener('vp3:participant-task-context',event=>{participant=Math.max(0,Number(event.detail?.participant_id)||0);clear();changed();});
   for(const event of ['stonefellow:session-expired','stonefellow:logout','pagehide'])window.addEventListener(event,()=>{disposed=true;clear();changed();});

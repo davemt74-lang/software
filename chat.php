@@ -116,6 +116,9 @@ $html = str_replace($chatScript,
     . '<script defer src="'.e(url('/chat-needs-answer-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-needs-answer-v1.js'),0,12))).'"></script>'
     . '<script defer src="'.e(url('/companion-remote-host.js?v='.substr(hash_file('sha256',__DIR__.'/companion-remote-host.js'),0,12))).'"></script>'
     . $chatScript, $html);
+// Fetch the core script while the browser parses the workspace views.
+$html = str_replace('<head>', '<head><link rel="preload" as="script" fetchpriority="high" href="'
+    . e(url('/chat.js?v=' . $controlBuild)) . '">', $html);
 $html = str_replace('chat.js?v=101', 'chat.js?v=' . $controlBuild, $html);
 $html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $controlBuild, $html);
 $html = str_replace('agent-activity-v94.js?v=101', 'agent-activity-v94.js?v=' . $activityBuild, $html);

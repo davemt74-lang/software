@@ -870,7 +870,7 @@ foreach ($chatPosts as $post) {
           <?php if ($chatNewestTracks): ?>
             <?php $heroTrack = $chatNewestTracks[0]; $heroTrackId = (int)$heroTrack['id']; ?>
             <article class="chat-player-feature">
-              <img
+              <img loading="lazy"
                 class="chat-player-feature-art"
                 src="<?= e(url('/media.php?track='.$heroTrackId.'&type=cover')) ?>"
                 alt=""
@@ -925,7 +925,7 @@ foreach ($chatPosts as $post) {
                   class="chat-player-new-card"
                   data-player-search-text="<?= e(mb_strtolower((string)$newTrack['title'].' '.(string)$newTrack['album'])) ?>"
                 >
-                  <img
+                  <img loading="lazy"
                     src="<?= e(url('/media.php?track='.$newTrackId.'&type=cover')) ?>"
                     alt=""
                   >
@@ -981,7 +981,7 @@ foreach ($chatPosts as $post) {
                 class="chat-player-recent-card"
                 data-player-search-text="<?= e(mb_strtolower((string)$recentTrack['title'].' '.(string)$recentTrack['album'])) ?>"
               >
-                <img
+                <img loading="lazy"
                   src="<?= e(url('/media.php?track='.$recentTrackId.'&type=cover')) ?>"
                   alt=""
                 >
@@ -1033,7 +1033,7 @@ foreach ($chatPosts as $post) {
                 class="chat-player-for-you-card"
                 data-player-search-text="<?= e(mb_strtolower((string)$forTrack['title'].' '.(string)$forTrack['album'].' '.(string)($forTrack['genre'] ?? '').' '.(string)($forTrack['mood'] ?? ''))) ?>"
               >
-                <img
+                <img loading="lazy"
                   src="<?= e(url('/media.php?track='.$forTrackId.'&type=cover')) ?>"
                   alt=""
                 >
@@ -1102,7 +1102,7 @@ foreach ($chatPosts as $post) {
                 data-album-open="<?= (int)$album['id'] ?>"
               >
                 <?php if (trim((string)$album['cover_path']) !== ''): ?>
-                  <img
+                  <img loading="lazy"
                     src="<?= e(url('/content-image.php?type=album&id='.(int)$album['id'])) ?>"
                     alt=""
                   >
@@ -1151,7 +1151,7 @@ foreach ($chatPosts as $post) {
               >
                 <span class="chat-player-rank"><?= $rank + 1 ?></span>
 
-                <img
+                <img loading="lazy"
                   src="<?= e(url('/media.php?track='.$popularTrackId.'&type=cover')) ?>"
                   alt=""
                 >
@@ -1211,7 +1211,7 @@ foreach ($chatPosts as $post) {
                 data-player-search-text="<?= e(mb_strtolower((string)$favoriteTrack['title'].' '.(string)$favoriteTrack['album'])) ?>"
                 <?= $isFavorite ? '' : 'hidden' ?>
               >
-                <img
+                <img loading="lazy"
                   src="<?= e(url('/media.php?track='.$favoriteTrackId.'&type=cover')) ?>"
                   alt=""
                 >
@@ -1269,7 +1269,7 @@ foreach ($chatPosts as $post) {
                 <?= !empty($savedAlbum['favorite']) ? '' : 'hidden' ?>
               >
                 <?php if (trim((string)$savedAlbum['cover_path']) !== ''): ?>
-                  <img
+                  <img loading="lazy"
                     src="<?= e(url('/content-image.php?type=album&id='.(int)$savedAlbum['id'])) ?>"
                     alt=""
                   >
@@ -1378,7 +1378,7 @@ foreach ($chatPosts as $post) {
             <?php foreach ($chatPosts as $post): ?>
               <article class="chat-player-post-card">
                 <?php if (trim((string)$post['image_path']) !== ''): ?>
-                  <img
+                  <img loading="lazy"
                     src="<?= e(url('/content-image.php?type=post&id='.(int)$post['id'])) ?>"
                     alt=""
                   >
@@ -1426,7 +1426,7 @@ foreach ($chatPosts as $post) {
                 data-merch-track="<?= (int)($merch['track_id'] ?? 0) ?>"
               >
                 <?php if (trim((string)$merch['image_path']) !== ''): ?>
-                  <img
+                  <img loading="lazy"
                     src="<?= e(url('/content-image.php?type=merch&id='.(int)$merch['id'])) ?>"
                     alt=""
                   >
@@ -1481,7 +1481,7 @@ foreach ($chatPosts as $post) {
               >
                 <span><?= $allIndex + 1 ?></span>
 
-                <img
+                <img loading="lazy"
                   src="<?= e(url('/media.php?track='.$allTrackId.'&type=cover')) ?>"
                   alt=""
                 >
@@ -1692,7 +1692,7 @@ foreach ($chatPosts as $post) {
                 <?php foreach ($playlist['tracks'] as $playlistTrack): ?>
                   <?php $playlistTrackId = (int)$playlistTrack['id']; ?>
                   <article class="chat-audio-card">
-                    <img
+                    <img loading="lazy"
                       class="chat-audio-cover"
                       src="<?= e(url('/media.php?track='.$playlistTrackId.'&type=cover')) ?>"
                       alt=""
@@ -1820,7 +1820,7 @@ foreach ($chatPosts as $post) {
         <div class="chat-canvas-photo-grid">
           <?php foreach ($chatPhotos as $chatPhoto): ?>
             <figure class="chat-canvas-photo-card">
-              <img src="<?= e((string)$chatPhoto['src']) ?>" alt="<?= e((string)($chatPhoto['alt'] ?? '')) ?>">
+              <img loading="lazy" src="<?= e((string)$chatPhoto['src']) ?>" alt="<?= e((string)($chatPhoto['alt'] ?? '')) ?>">
               <figcaption>
                 <strong><?= e((string)$chatPhoto['title']) ?></strong>
                 <span><?= e((string)$chatPhoto['caption']) ?></span>
@@ -1847,7 +1847,7 @@ foreach ($chatPosts as $post) {
           <?php foreach ($chatMerch as $merchItem): ?>
             <article class="chat-canvas-merch-card">
               <?php if (trim((string)$merchItem['image_path']) !== ''): ?>
-                <img
+                <img loading="lazy"
                   src="<?= e(url('/content-image.php?type=merch&id='.(int)$merchItem['id'])) ?>"
                   alt="<?= e((string)$merchItem['title']) ?>"
                 >
@@ -1898,7 +1898,7 @@ foreach ($chatPosts as $post) {
 
         <div class="chat-canvas-about-grid">
           <article class="chat-canvas-about-hero">
-            <img src="<?= e(url('/images/stonefellow-studio.png')) ?>" alt="">
+            <img loading="lazy" src="<?= e(url('/images/stonefellow-studio.png')) ?>" alt="">
             <div>
               <span>Artist</span>
               <h2>Stonefellow</h2>

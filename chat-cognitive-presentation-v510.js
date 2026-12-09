@@ -930,7 +930,7 @@
       'Browser network: '+(connection.online?'Online':'Offline'),
       'Voice and Canvas: '+(connection.ready?'Chat ready':'Waiting for Chat')];
     const nav=connection.navigation;
-    if(nav)for(const [key,name] of [['firstByte','Document request to first byte'],['html','HTML download'],['dom','Navigation to DOM ready']]){
+    if(nav)for(const [key,name] of [['firstByte','Document request to first byte'],['html','HTML download'],['interactive','Navigation to HTML parsed'],['deferred','HTML parsed to DOM ready'],['chatReady','Navigation to first Chat ready'],['dom','Navigation to DOM ready']]){
       if(Number.isFinite(nav[key]))lines.push(name+': '+nav[key]+' ms');
     }
     for(const [key,name] of [['chat_shell','Server Chat shell'],['chat_assembly','Server page assembly']]){
@@ -1479,9 +1479,16 @@
     }
     const {snapshot} = current;
     if (current.conversationId === 0) return view('inactive',current.connectionState&&current.connectionState!=='ready'?'Waiting for Chat':'Save this Chat');
-    if (current.readFailed) return view('stale','Latest read unavailable');
-    if (!snapshot || !clock) return view('inactive','Waiting for a snapshot');
-    if (clock.age >= debugSnapshotMaxAge) return view('stale','Snapshot out of date');
+    if (!snapshot || !clock) return current.readFailed ? view('stale','Latest read unavailable') : view('inactive','Waiting for a snapshot');
+    if (current.readFailed || clock.age >= debugSnapshotMaxAge) {
+      const scan = snapshot.engagement?.specialist_scan;
+      const coverage = scan?.specialists?.[id]?.coverage;
+      const labels = {ready:'checked',limited:'partially checked',unavailable:'could not check',unconfigured:'source inactive'};
+      if (Object.hasOwn(labels,coverage) && Number.isFinite(debugActivityDate(scan.at))) {
+        return view('stale','Last scan: ' + labels[coverage] + ' · ' + initiativeDebugTime(scan.at));
+      }
+      return view('stale',current.readFailed ? 'Latest read unavailable' : 'Snapshot out of date');
+    }
     if (snapshot.initiative?.state === 'paused') return view('inactive','Paused');
     if (snapshot.initiative?.state === 'off') return view('inactive','Initiative off');
     if (snapshot.initiative?.state === 'linked_elsewhere') return view('inactive','Linked to another Chat');
@@ -1928,7 +1935,7 @@
     if (automatic && current.refreshDue && requestedAt < current.refreshDue) return;
     window.clearTimeout(current.refreshTimer);
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(),10000);
+    const timeout = window.setTimeout(() => controller.abort(),25000);
     current.request = controller;
     current.refresh.disabled = true;
     if (!automatic || !current.snapshot) {

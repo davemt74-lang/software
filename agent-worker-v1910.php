@@ -129,7 +129,13 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
             if(!$ready)$counts['failed']++;
         }catch(Throwable $e){$counts['failed']++;agent_worker_health_observe_v1(false);agent_runtime_v125_trace('initiative.sweep_failed',['error_class'=>get_class($e)]);}
     }
-    $ownerIds=agent_worker_runner_owner_ids_v1910($pdo,$ownerLimit);
+    try {
+        $ownerIds=agent_worker_runner_owner_ids_v1910($pdo,$ownerLimit);
+    } catch(Throwable $error) {
+        $ownerIds=[];
+        $counts['failed']++;
+        agent_runtime_v125_trace('worker.workflow_queue.read_failed',['error_class'=>get_class($error)]);
+    }
     $schedulesReady=false;
     if($executor==='all'||$executor==='cloud'){
         try{
@@ -144,7 +150,13 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         }
     }
     foreach($ownerIds as $uid){
-        $user=agent_cognitive_loop_v310_user($uid);
+        try {
+            $user=agent_cognitive_loop_v310_user($uid);
+        } catch(Throwable $error) {
+            $counts['failed']++;
+            agent_runtime_v125_trace('worker.workflow_owner.read_failed',['user_id'=>$uid,'error_class'=>get_class($error)]);
+            continue;
+        }
         if(!$user)continue;
         $counts['owners']++;
         if($executor==='all'||$executor==='cloud'){
