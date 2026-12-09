@@ -97,6 +97,7 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
         'client_observed'=>'The app reported receiving this event.'];
     foreach($saved as $e){
         $row=vp3_phone_push_delivery_public_v1($e);$row['kind']=$e['source_type'];$row['updated_epoch']=(int)$e['updated_epoch'];
+        if (!empty($e['preview_result'])) $row['preview_result']=$e['preview_result'];
         if($e['source_type']==='owner_trip'){
             $trip=$trips[$e['source_id']]??null;
             if($trip){$row['trip_state']=$trip['state'];$row['trip_ref']=$trip['trip_ref'];}

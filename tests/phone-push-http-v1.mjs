@@ -77,6 +77,13 @@ try {
       assert.deepEqual(opened.target,{tab:'info'});noPrivateProjection(opened);
     }
   });
+  await check('privacy choices persist only for the authenticated installation',async()=>{
+    assert.equal((await phoneCall(a,'status')).result.device.push.lock_screen_mode,'action');
+    assert.equal((await phoneCall(a,'push_lock_screen',{expected_mode:'action',mode:'private'})).result.lock_screen_mode,'private');
+    assert.equal((await phoneCall(a,'status')).result.device.push.lock_screen_mode,'private');
+    assert.equal((await phoneCall(b,'status')).result.device.push.lock_screen_mode,'action');
+    await phoneCall(a,'push_lock_screen',{expected_mode:'private',mode:'action'});
+  });
   const intent={action:'push_test',device_id:a.id,subscription_revision:1,confirmed:true,request_id:randomBytes(16).toString('hex')};
   let event,payload;
   await check('test enrollment requires holder authority exact scope confirmation and revision',async()=>{

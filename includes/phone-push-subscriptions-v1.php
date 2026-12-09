@@ -167,6 +167,9 @@ function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?st
     $out=['upgrade_required'=>!empty($preference['upgrade_required']),'default_enabled'=>(bool)$preference['enabled'],'pending_approval'=>$d['device_status']==='pending','revision'=>(int)($s['revision']??0),'state'=>$registered?'registered':(($s&&$s['state']==='registered')?'unavailable':'off'),
         'enrollment_enabled'=>$valid&&(int)$c['enrollment_enabled']===1,'delivery_ready'=>false,
         'registered_epoch'=>$registered?(int)$s['updated_epoch']:0];
+    if ($holder && $d['device_status']==='approved' && array_key_exists('lock_screen_binding',$d)) {
+        $out['lock_screen_mode']=vp3_phone_lock_screen_mode_v1($d);
+    }
     if($holder&&$valid){
         $out['key_id']=$keyId;$out['application_server_key']=$c['public_key'];
         if($registered)$out['endpoint_hash']=$s['endpoint_hash'];

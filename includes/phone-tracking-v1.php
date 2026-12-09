@@ -532,6 +532,15 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             vp3_phone_push_revoke_v1($pdo,$row,$now);
             return [];
         }
+        if ($action==='push_lock_screen') {
+            vp3_phone_push_delivery_need_v1($row['device_status']==='approved' && ($input['device_id']??null)===$row['id'],403);
+            vp3_phone_push_delivery_need_v1(array_key_exists('lock_screen_binding',$row),503);
+            vp3_phone_push_delivery_need_v1(count($input)===3 && in_array($input['mode']??null,['action','preview','private'],true));
+            vp3_phone_push_delivery_need_v1(($input['expected_mode']??null)===vp3_phone_lock_screen_mode_v1($row),409);
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_devices_v1 SET lock_screen_mode=?,lock_screen_binding=? WHERE id=? AND owner_user_id=?',
+                [$input['mode'],$row['token_hash'],$row['id'],$owner]);
+            return ['lock_screen_mode'=>$input['mode']];
+        }
         if($action==='push_preview')return vp3_phone_push_activity_preview_v1($pdo,$row,$input,$now,$token);
         if($action==='trip_history')return ['trip_history'=>vp3_phone_trip_history_page_v1($pdo,$row,$input,$now)];
         if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];
