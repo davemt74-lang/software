@@ -90,7 +90,7 @@ function vp3_finding_report_v1(PDO $pdo,array $user,int $agent,int $cid,string $
             $hash=hash('sha256',$ref);
             $hold=$holds[$hash]??null;
             $rows[]=['source_hash'=>$hash,'revision'=>$item['revision'],'trigger'=>$route['trigger'],
-                'proposed_action'=>$route['action'],'timeline'=>array_filter($timeline),
+                'source_at'=>$item['created_at']??null,'scan_disposition'=>$decision[1]??null,'proposed_action'=>$route['action'],'timeline'=>array_filter($timeline),
                 'held'=>($hold['revision']??null)===$item['revision']?$hold:null,'token'=>$token,'title'=>$item['title'],'summary'=>$item['summary'],'next'=>$item['next_step'],
                 'question'=>$item['question'],'action'=>$action,'outcome'=>$outcome,'delivery'=>$delivery,
                 'contributors'=>array_values(array_intersect_key($labels,array_flip(array_column($receipt['sources']??[],'specialist')))),

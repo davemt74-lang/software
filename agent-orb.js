@@ -387,6 +387,12 @@
           const exact=Number.isSafeInteger(action.message_id)&&action.message_id>0;
           if(await chat.openConversation(action.conversation_id,exact?{messageId:action.message_id}:{})!==true||window.VP3ParticipantContinuity?.selectedContext?.())return false;
           if(exact){const row=document.querySelector('#chatThread [data-chat-message-id="'+action.message_id+'"][data-chat-conversation-id="'+action.conversation_id+'"]');if(!row)return false;row.scrollIntoView({block:'center'});}
+          if(action.discussion){
+            const input=$('chatInput');
+            if(action.kind!=='chat'||typeof action.discussion!=='string'||action.discussion.length>1100||!input)return false;
+            if(!input.value.trim()){input.value=action.discussion;input.dispatchEvent(new Event('input',{bubbles:true}));}
+            input.focus();
+          }
           return true;
         }
         return false;
@@ -508,7 +514,7 @@
       if(action.kind==='mission'&&(typeof action.mission_id!=='string'||action.mission_id.length>128))return Promise.resolve(false);
       cancelActivity();
       const agent=Number(conversationRef?.agent??window.VP3_ORB_CONFIG?.agentId??0);
-      if(!Number.isSafeInteger(agent)||agent<0)return Promise.resolve(false);
+      if(!Number.isSafeInteger(agent)||agent<0||action.agent_id!==undefined&&action.agent_id!==agent)return Promise.resolve(false);
       return new Promise(resolve=>{
         const intent={action,agent,resolve,epoch:frameActivityContext?.epoch??null,dispatched:false,requestId:'',timer:0};
         pendingActivity=intent;

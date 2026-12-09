@@ -23,7 +23,8 @@
     ||window.VP3PhoneWorkspaceV1?.attention?.()||window.VP3LiveContext?.voiceDeferral?.()?.defer
     ||!ownSpeech&&window.VP3_ORB_ADAPTER?.busy?.()||['recording','processing','thinking',...(!ownSpeech?['speaking']:[])].includes(document.body.dataset.stonefellowAgentState)
     ||document.querySelector('[data-recording="true"],.is-recording,[data-agent-state="recording"]'));
-  function clear(){card.hidden=true;card.replaceChildren();}
+  let openerVoice=null,autoGreet=window.VP3_AGENT_PREFERENCE_STATE?.autoGreetEnabled!==false;
+  function clear(){openerVoice=null;voiceController?.abort();card.hidden=true;card.replaceChildren();}
   function context(extra={}){return {agent_id:agent,conversation_id:state?.conversation_id,policy_revision:state?.policy_revision,
     activity_tab:tab,working_attention_binding:binding,...extra};}
   async function request(url,body,signal){
@@ -73,6 +74,43 @@
     try{localStorage.setItem(seenKey(row.message_id),'shown');}catch{}
     void speak(row,mine);
   }
+  let openerPending=typeof cfg.specialistPage==='string'&&cfg.specialistPage===location.pathname.split('/').pop();
+  function showOpener(row,mine){
+    if(!row||row.page!==cfg.specialistPage||typeof row.name!=='string'||typeof row.text!=='string'||!row.text.trim()
+      ||!/^([a-f0-9]{64})$/.test(row.token)||!foreground()||busy())return;
+    const chat=new URL(cfg.chatUrl,location.href),report=new URL(row.report_url,location.href);
+    if(report.origin!==chat.origin||report.pathname!==new URL('agent-finding-report.php',chat).pathname
+      ||report.searchParams.get('agent_id')!==String(agent)||report.searchParams.get('conversation_id')!==String(state.conversation_id))return;
+    const exact=row.chat_url?new URL(row.chat_url,location.href):null;
+    if(exact&&(exact.origin!==chat.origin||exact.pathname!==chat.pathname||exact.searchParams.get('agent')!==(agent?String(agent):'system')
+      ||exact.searchParams.get('conversation_id')!==String(state.conversation_id)||!(/^[1-9]\d*$/).test(exact.searchParams.get('message_id')||'')))return;
+    const key=`vp3:page-specialist:${owner}:${agent}:${state.conversation_id}:${report.searchParams.get('specialist')}`;
+    try{if(localStorage.getItem(key)===row.token)return;localStorage.setItem(key,row.token);}catch{}
+    clear();const title=document.createElement('strong');title.textContent=row.name;
+    const text=document.createElement('p');text.textContent=row.text;
+    const source=document.createElement('a');source.href=(exact||report).href;source.textContent=exact?'Open Chat post':'View specialist report';
+    const discuss=document.createElement('button');discuss.type='button';discuss.textContent='Discuss in Chat';
+    discuss.addEventListener('click',async()=>{
+      if(!foreground()||mine!==generation)return;
+      const cid=state.conversation_id;
+      const action={kind:'chat',agent_id:agent,conversation_id:cid};
+      if(exact)action.message_id=Number(exact.searchParams.get('message_id'));
+      else action.discussion='Let’s discuss this update from '+row.name+': '+row.text;
+      if(await window.VP3AgentOrb?.activityAction?.(action))clear();
+      else if(foreground()&&mine===generation){text.textContent=row.text+' Open the source to continue.';}
+    });
+    const close=document.createElement('button');close.type='button';close.textContent='Dismiss';close.onclick=clear;
+    card.append(title,text,source,discuss,close);card.hidden=false;position();nextNotice=Date.now()+60000;
+    if(autoGreet&&exact&&row.post_voice?.message_id===Number(exact.searchParams.get('message_id'))&&Number.isSafeInteger(row.post_voice.run_id)){
+      openerVoice=row.post_voice;
+    }
+    if(row.speech_enabled===true&&autoGreet&&voiceEnabled&&window.STONEFELLOW_NOTIFICATION_CENTER?.announceWhen){
+      const control=new AbortController();voiceController=control;
+      const allowed=()=>!control.signal.aborted&&autoGreet&&voiceEnabled&&mine===generation&&foreground()&&!busy(true)&&!card.hidden;
+      void Promise.resolve(window.STONEFELLOW_NOTIFICATION_CENTER.announceWhen(row.name+'. '+row.text,allowed,{signal:control.signal,autoReply:false}))
+        .catch(()=>{}).finally(()=>{if(voiceController===control)voiceController=null;});
+    }
+  }
   function observation(visible=foreground()){return context({action:'pulse',after_id:cursor,visible,focused:visible,
     page_busy:!visible||busy(),activity_observed_at:Date.now(),activity_sequence:++sequence});}
   async function tick(mine){
@@ -91,6 +129,8 @@
       const boot=!state;
       const url=new URL(cfg.pageEngagementEndpoint,location.href);url.searchParams.set('agent_id',String(agent));
       const input=boot?null:observation();
+      const wantsOpener=openerPending&&!busy()&&(boot||state.enabled);
+      if(wantsOpener){if(boot)url.searchParams.set('page',cfg.specialistPage);else input.page=cfg.specialistPage;}
       const data=await request(url.href,input,control.signal);
       if(mine!==generation||!foreground()||!valid(data.state))return;
       if(!boot&&(data.state.conversation_id!==state.conversation_id||data.state.policy_revision!==state.policy_revision)){
@@ -101,6 +141,13 @@
       else if(!input.page_busy&&Date.now()>=nextNotice){
         for(const row of (Array.isArray(state.updates)?state.updates:[]).slice(0,1))present(row,mine);
         cursor=Math.max(cursor,state.latest_id);
+      }
+      if(wantsOpener&&!busy()&&Object.hasOwn(data.state,'opener')){
+        openerPending=false;
+        if(card.hidden)showOpener(data.state.opener,mine);
+      }
+      if(!boot&&!input.page_busy&&openerVoice&&!busy()){
+        const row=openerVoice;openerVoice=null;void speak(row,mine);
       }
       if(state.enabled&&!boot)void tick(mine);
     }catch(error){
@@ -123,6 +170,10 @@
   for(const event of ['focus','blur','online','offline','pageshow','vp3:participant-selection-changed','vp3:phone-attention-changed'])window.addEventListener(event,wake);
   for(const event of ['stonefellow:session-expired','stonefellow:logout'])window.addEventListener(event,dispose);
   window.addEventListener('stonefellow:agent-voice',event=>{voiceEnabled=event.detail?.enabled!==false;if(!voiceEnabled)voiceController?.abort();});
+  window.addEventListener('vp3:agent-auto-greet',event=>{
+    autoGreet=event.detail?.enabled===true;
+    if(!autoGreet){openerVoice=null;voiceController?.abort();}
+  });
   window.addEventListener('storage',event=>{if(event.key!==`vp3:agent-voice-sync:${owner}`)return;try{
     const update=JSON.parse(event.newValue);if(typeof update?.enabled==='boolean'){voiceEnabled=update.enabled;if(!voiceEnabled)voiceController?.abort();}
   }catch{}});

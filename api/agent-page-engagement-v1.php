@@ -25,7 +25,16 @@ try{
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $state=vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$agent,$input,$method):array{
         $scope=vp3_agent_page_scope_v1($pdo,$user,$agent);
-        return $method==='GET'?vp3_agent_page_state_v1($pdo,$scope):vp3_agent_page_pulse_v1($pdo,$scope,$input);
+        $state=$method==='GET'?vp3_agent_page_state_v1($pdo,$scope):vp3_agent_page_pulse_v1($pdo,$scope,$input);
+        if(isset($input['page'])&&($method==='GET'||($input['visible']&&$input['focused']&&!$input['page_busy']))){
+            if(!is_string($input['page'])||vp3_agent_page_specialist_v1($input['page'])===null)throw new RuntimeException('Unknown page.',422);
+            try{$state['opener']=vp3_agent_page_opener_v1($pdo,$scope,$input['page']);}
+            catch(Throwable $failure){
+                $state['opener']=null;
+                error_log('VP3 page specialist read unavailable: '.get_class($failure));
+            }
+        }
+        return $state;
     });
     // A response started before another tab signed out/switched account cannot
     // release private result text into the old page after its session changed.

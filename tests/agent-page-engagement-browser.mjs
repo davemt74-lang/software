@@ -71,6 +71,46 @@ try{
   assert.equal(requests.length,stopped,'authorization loss stops the page loop');assert.equal(await page.locator('.vp3-agent-page-engagement').isVisible(),false);
   assert.deepEqual(errors,[]);await page.close();journeys++;
  }
+ for(const width of [1280,390]){
+  const context=await browser.newContext({viewport:{width,height:850}});
+  const page=await context.newPage();
+  let version=1;
+  const calls=[];
+  await page.addInitScript(()=>{
+    window.VP3_ORB_CONFIG={ownerKey:'1',agentId:7,workingAttentionBinding:'session',csrf:'token',agentVoiceEnabled:false,
+      specialistPage:location.pathname.slice(1),pageEngagementEndpoint:'/api/page',presentationEndpoint:'/api/voice',chatUrl:'/chat.php'};
+    window.VP3AgentOrb={activityAction:async action=>{window.lastDiscussion=action;return true;}};
+    window.VP3_ORB_ADAPTER={ownerKey:'1',isMainChat:()=>false,busy:()=>false,greet:()=>{throw Error('Generic greeting on specialist page');}};
+    window.VP3_AGENT_PREFERENCE_STATE={agent:{name:'Lead'},enabled:true,allowed:true};
+  });
+  await page.route('https://opener.test/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname!=='/api/page')return route.fulfill({contentType:'text/html',body:'<main>Workspace</main>'});
+    const key=url.searchParams.get('page');calls.push(key);
+    const family=key==='media-library.php'?'media':'planning';
+    const token=(family==='media'?'e':String(version)).repeat(64);
+    return route.fulfill({json:{ok:true,state:{contract:'vp3.agent.page-engagement.v1',owner_user_id:1,agent_id:7,conversation_id:35,
+      working_attention_binding:'session',enabled:true,policy_revision:'a'.repeat(32),latest_id:20,
+      opener:{page:key,name:family==='media'?'Media & Entertainment':'Planning & Scheduling',token,
+        text:family==='media'?'You paused Summer Rain. Resume listening?':'Rehearsal moved to '+version+' PM. Review the plan?',
+        report_url:'/agent-finding-report.php?agent_id=7&conversation_id=35&specialist='+family+'#finding-'+token,
+        chat_url:family==='media'?'/chat.php?agent=7&conversation_id=35&message_id=19':null,speech_enabled:false}}}});
+  });
+  const welcome=await fs.readFile(new URL('../agent-welcome.js',import.meta.url),'utf8');
+  async function visit(name){
+    await page.goto('https://opener.test/'+name);await page.addScriptTag({content:script});await page.addScriptTag({content:welcome});
+  }
+  await visit('calendar.php');await page.getByText('Rehearsal moved to 1 PM. Review the plan?').waitFor();
+  await page.getByRole('button',{name:'Discuss in Chat'}).click();
+  assert.match(await page.evaluate(()=>window.lastDiscussion.discussion),/Rehearsal moved to 1 PM/);
+  await visit('media-library.php');await page.getByText('You paused Summer Rain. Resume listening?').waitFor();
+  assert.match(await page.getByRole('link',{name:'Open Chat post'}).getAttribute('href'),/message_id=19$/);
+  await visit('calendar.php');await page.waitForFunction(()=>!window.VP3AgentPageEngagement.status().checking);await page.waitForTimeout(100);
+  assert.equal(await page.locator('.vp3-agent-page-engagement').isVisible(),false,'returning to an unchanged specialist is quiet');
+  version=2;await visit('calendar.php');await page.getByText('Rehearsal moved to 2 PM. Review the plan?').waitFor();
+  assert.ok(calls.includes('calendar.php')&&calls.includes('media-library.php'));
+  await context.close();journeys++;
+ }
  for(const route of ['chat','admin/settings']){
   const page=await browser.newPage();let calls=0;
   await page.route('https://guard.test/**',r=>r.fulfill({contentType:'text/html',body:'<h1>Existing surface</h1>'}));
