@@ -49,10 +49,10 @@ function vp3_card_save(PDO $db,int $owner,array $in):array
     if($back!==null)$parts[]=hash('sha256',$back);
     $hash=hash('sha256',json_encode($parts,JSON_THROW_ON_ERROR));
     return section12_owner_transaction($db,$owner,function()use($db,$owner,$request,$hash,$expected,$fields,$bytes,$back){
-        $q=$db->prepare('SELECT contact_id,fingerprint FROM vp3_contact_cards WHERE owner_id=? AND request_id=?');$q->execute([$owner,$request]);
+        $q=$db->prepare('SELECT id,contact_id,fingerprint FROM vp3_contact_cards WHERE owner_id=? AND request_id=?');$q->execute([$owner,$request]);
         if($receipt=$q->fetch(PDO::FETCH_ASSOC)){
             if(!hash_equals($receipt['fingerprint'],$hash))throw new RuntimeException('Review this scan again.',409);
-            return ['contact_id'=>(int)$receipt['contact_id']];
+            return ['contact_id'=>(int)$receipt['contact_id'],'scan_id'=>(int)$receipt['id']];
         }
         $match=vp3_card_match($db,$owner,$fields);
         if(($match?section12_revision($match):'')!==$expected)throw new RuntimeException('A matching contact changed. Review the match again.',409);
@@ -68,19 +68,20 @@ function vp3_card_save(PDO $db,int $owner,array $in):array
         crm_v180_sync_primary_channels($db,$id,$email,$phone);
         $q=$db->prepare('INSERT INTO vp3_contact_cards(owner_id,request_id,contact_id,fingerprint,image,created_epoch) VALUES(?,?,?,?,?,?)');
         $q->bindValue(1,$owner);$q->bindValue(2,$request);$q->bindValue(3,$id);$q->bindValue(4,$hash);$q->bindValue(5,$bytes,PDO::PARAM_LOB);$q->bindValue(6,time());$q->execute();
+        $scanId=(int)$db->lastInsertId();
         if($back!==null){
             $insert=$db->prepare('INSERT INTO vp3_contact_card_backs(scan_id,image) VALUES(?,?)');
             $insert->bindValue(1,(int)$db->lastInsertId(),PDO::PARAM_INT);
             $insert->bindValue(2,$back,PDO::PARAM_LOB);
             $insert->execute();
         }
-        return ['contact_id'=>$id];
+        return ['contact_id'=>$id,'scan_id'=>$scanId];
     });
 }
-function vp3_card_read(PDO $db,int $owner,int $id,int $before=0):array
+function vp3_card_read(PDO $db,int $owner,int $id,int $before=0,int $exact=0):array
 {
-    $q=$db->prepare("SELECT s.id,s.image,b.image AS back_image,EXISTS(SELECT 1 FROM vp3_contact_cards prior WHERE prior.owner_id=s.owner_id AND prior.contact_id=s.contact_id AND prior.id<s.id) AS has_more FROM vp3_contact_cards s LEFT JOIN vp3_contact_card_backs b ON b.scan_id=s.id JOIN crm_contacts c ON c.id=s.contact_id AND c.owner_user_id=s.owner_id WHERE s.owner_id=? AND s.contact_id=? AND c.status<>'archived' AND (?=0 OR s.id<?) ORDER BY s.id DESC LIMIT 1");
-    $q->bindValue(1,$owner,PDO::PARAM_INT);$q->bindValue(2,$id,PDO::PARAM_INT);$q->bindValue(3,$before,PDO::PARAM_INT);$q->bindValue(4,$before,PDO::PARAM_INT);$q->execute();
+    $q=$db->prepare("SELECT s.id,s.image,b.image AS back_image,EXISTS(SELECT 1 FROM vp3_contact_cards prior WHERE prior.owner_id=s.owner_id AND prior.contact_id=s.contact_id AND prior.id<s.id) AS has_more FROM vp3_contact_cards s LEFT JOIN vp3_contact_card_backs b ON b.scan_id=s.id JOIN crm_contacts c ON c.id=s.contact_id AND c.owner_user_id=s.owner_id WHERE s.owner_id=? AND s.contact_id=? AND c.status<>'archived' AND (?=0 OR s.id<?) AND (?=0 OR s.id=?) ORDER BY s.id DESC LIMIT 1");
+    $q->bindValue(1,$owner,PDO::PARAM_INT);$q->bindValue(2,$id,PDO::PARAM_INT);$q->bindValue(3,$before,PDO::PARAM_INT);$q->bindValue(4,$before,PDO::PARAM_INT);$q->bindValue(5,$exact,PDO::PARAM_INT);$q->bindValue(6,$exact,PDO::PARAM_INT);$q->execute();
     $scan=$q->fetch(PDO::FETCH_ASSOC);return ['image'=>$scan?'data:image/jpeg;base64,'.base64_encode($scan['image']):null,'back_image'=>isset($scan['back_image'])?'data:image/jpeg;base64,'.base64_encode($scan['back_image']):null,'older'=>$scan&&!empty($scan['has_more'])?(int)$scan['id']:null];
 }
 /** Optional local OCR keeps card pixels on this host when Tesseract is installed. */

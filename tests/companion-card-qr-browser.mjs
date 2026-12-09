@@ -76,6 +76,22 @@ try {
   assert.equal(first.image,front);assert.equal(first.back_image,back);
   console.log('PASS URL ignored, back-side vCard, preferred and alternate emails, manual edit, removal and saved image pair');
 
+  const firstNote='Met at the Phoenix food expo. She supplies the pistachio paste we liked for the gelato shop.';
+  const secondNote='Talked again about frozen desserts.';
+  async function meeting(text){
+    await button('Add meeting note').click();
+    await page.getByLabel('Meeting note',{exact:true}).fill(text);
+    const saved=page.waitForResponse(r=>r.request().postData()?.includes('"action":"meeting_note_save"'));
+    await button('Save meeting note').click();
+    const res=await saved, body=res.request().postDataJSON();
+    const data=await res.json();assert.ok(data.ok,JSON.stringify(data));
+    return {data,body};
+  }
+  const note=await meeting(firstNote);
+  const noteApi=async(ctx,data)=>(await ctx.request.post('/api/companion-tools-v1.php',{data})).json();
+  const replay=await noteApi(context,note.body);
+  assert.equal(replay.note_id,note.data.note_id);
+  assert.equal((await noteApi(context,{...note.body,note:'Different text'})).ok,false);
   await photo('mecard');
   await button('Use QR details from front').click();
   assert.equal(await value('phone'),'+1-602-555-0199');
@@ -92,6 +108,41 @@ try {
   assert.match(await value('phone'),/0177/);
   assert.equal(await value('email'),'jordan@north.example');
   assert.equal(await save('Update this contact and save card'),who);
+  await meeting(secondNote);
+  const desktop=await browser.newContext({baseURL,viewport:{width:1365,height:900}});
+  await desktop.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);
+  const chat=async(message,id)=> (await desktop.request.post('/api/chat.php',{
+    headers:{'X-VP3-Working-Attention':owner.binding},
+    data:{csrf_token:owner.csrf,conversation_id:9,agent_context:{user_agent_id:0},action:'send',input_mode:'text',message,idempotency_key:id}})).json();
+  const matched=await chat('Who had the pistachio paste?',randomUUID());
+  assert.equal(matched.ok,true,JSON.stringify(matched));
+  assert.ok(matched.answer.includes(firstNote)&&matched.answer.includes('Jordan Lee'));
+  assert.ok(!matched.answer.includes(secondNote));
+  const deep=matched.actions.find(a=>a.url?.includes('meeting_note='));
+  assert.equal(Number(new URL(deep.url,baseURL).searchParams.get('meeting_note')),note.data.note_id);
+  const detail=await desktop.newPage();detail.setDefaultTimeout(45000);
+  await detail.goto('/chat.php?conversation_id=8',{waitUntil:'domcontentloaded'});
+  await detail.waitForFunction(()=>typeof window.STONEFELLOW_CHAT_CONTINUITY_V87==='object' && window.STONEFELLOW_CHAT_CONTINUITY_V87!==null);
+  const composer=detail.locator('#chatInput');
+  await composer.fill('Who had the pistachio paste?');
+  await detail.locator('#chatForm button[type=submit]').last().click();
+  await detail.getByRole('link',{name:'Open meeting note · Jordan Lee'}).last().click({noWaitAfter:true});
+  await detail.waitForURL(url=>url.pathname.endsWith('/contacts.php'),{waitUntil:'commit'});
+
+  await detail.getByText('Matched meeting note',{exact:true}).waitFor();
+  await detail.locator('#contact-meeting-notes').getByText(firstNote,{exact:true}).waitFor();
+  await detail.locator('#contact-meeting-notes').getByText(secondNote,{exact:true}).waitFor();
+  await detail.waitForFunction(expected=>document.getElementById('savedContactCardBack').getAttribute('src')===expected,back);
+  assert.equal(await detail.locator('#savedContactCard').getAttribute('src'),front);
+  await desktop.addCookies([{name:'PHPSESSID',value:other.session,url:baseURL}]);
+  assert.equal((await noteApi(desktop,{action:'meeting_note_list',csrf:other.csrf,owner:2,contact_id:who})).ok,false);
+  const otherChat=await (await desktop.request.post('/api/chat.php',{headers:{'X-VP3-Working-Attention':other.binding},data:{
+    action:'send',message:'Search my meeting notes for pistachio paste',idempotency_key:randomUUID(),csrf_token:other.csrf,
+    conversation_id:10,agent_context:{user_agent_id:0}}})).json();
+  assert.equal(otherChat.ok,true,JSON.stringify(otherChat));assert.deepEqual(otherChat.actions,[]);
+  assert.ok(!otherChat.answer.includes(firstNote));
+  await desktop.close();
+  console.log('PASS mobile meeting notes, safe retry, private desktop Chat recall, exact earlier scan, repeat meetings and account isolation');
   const latest=await (await context.request.post('/api/companion-tools-v1.php',{data:{
     action:'card_read',owner:1,csrf:owner.csrf,contact_id:who}})).json();
   assert.ok(latest.older);assert.equal(latest.back_image,null);
@@ -128,6 +179,7 @@ try {
   assert.ok(payload.includes('FN:'+sharedName+'\r\n'));assert.ok(payload.includes('TEL:+1 602 555 0199'));
   assert.ok(payload.includes('\r\n '));assert.ok(payload.replace(/\r\n /g,'').includes('ORG:'+sharedCompany.replace(/[;,]/g,c=>'\\'+c)));
   assert.ok(!payload.includes('EMAIL')&&!payload.includes('hidden@example.org'));
+  assert.ok(!payload.includes(firstNote)&&!payload.includes(secondNote));
   assert.deepEqual(await page.locator('#shared-details dd').allTextContents(),[sharedName,sharedCompany,'+1 602 555 0199']);
   await page.goto('/contacts.php',{waitUntil:'domcontentloaded'});await page.getByRole('link',{name:'Show my contact QR',exact:true}).click();
   assert.equal(await readScreenCode(),payload);

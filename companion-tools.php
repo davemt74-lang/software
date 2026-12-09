@@ -28,5 +28,5 @@ $title=$mode==='remote'?'Now playing':'Scan a business card';
 <div id="qrReview" aria-live="polite" data-worker="<?=$asset('companion-card-qr-worker.js')?>"></div>
 <div id="alternatives"></div><form id="details"><label>Name<input id="name" maxlength="120" required></label><label>Company<input id="company" maxlength="190"></label><label>Email<input id="email" type="email" maxlength="190"></label><label>Phone<input id="phone" type="tel" maxlength="80"></label>
 <button>Review contact</button></form><div id="match"></div></section>
-<?php endif;?><p id="status" role="status"></p></main>
-<?php if($mode==='scan'):?><script src="<?=$asset('companion-card-image.js')?>"></script><script src="<?=$asset('companion-card-scan.js')?>" defer></script><?php else:?><script src="<?=$asset('companion-remote-phone.js')?>" defer></script><?php endif;?></html>
+<?php endif;?><p id="status" role="status"></p><?php if($mode==='scan'):?><div id="scan-meeting-note"></div><?php endif;?></main>
+<?php if($mode==='scan'):?><script src="<?=$asset('companion-card-image.js')?>"></script><script src="<?=$asset('companion-card-meeting-notes.js')?>" defer></script><script src="<?=$asset('companion-card-scan.js')?>" defer></script><?php else:?><script src="<?=$asset('companion-remote-phone.js')?>" defer></script><?php endif;?></html>
