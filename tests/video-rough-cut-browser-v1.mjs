@@ -654,7 +654,11 @@ try {
     console.log(`PRODUCTION_VIDEO_REVIEW_INBOX_BROWSER_V1=PASS (${inboxChecks} cases)`);
   }
   const {checkStoryCut}=await import('./fixtures/production-story-cut-browser-v1.mjs');
-  await checkStoryCut({context,origin,owner,ownerCall,tracking,holderCookie,binding,video,op,check});
+  // End the export/review sessions before opening a fresh desktop and phone on the fixture server.
+  for (const previous of browser.contexts()) await previous.close();
+  const desktop = await browser.newContext({viewport:{width:1280,height:900}});
+  await desktop.addCookies([{name:'PHPSESSID',value:owner.session,url:origin}]);
+  await checkStoryCut({context:desktop,origin,owner,ownerCall,tracking,holderCookie,binding,video,op,check});
   check(!errors,'story planning and video handoff complete without PHP errors: '+errors);
 } finally {
   await browser?.close();

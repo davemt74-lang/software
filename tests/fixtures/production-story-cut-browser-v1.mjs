@@ -18,7 +18,7 @@ export async function checkStoryCut({context,origin,owner,ownerCall,tracking,hol
   const mobile=await other.newPage();
   const url=origin+'/production-desk.php?production='+pid+'&source='+sid;
   const open=async p=>{
-    await p.goto(url);
+    await p.goto(url,{waitUntil:'domcontentloaded'});
     await p.locator('#desk-dialog').getByRole('button',{name:'Shot list',exact:true}).click();
     const panel=p.locator('#desk-dialog .vp3-production-specialist');
     await panel.getByRole('button',{name:'Save shot list',exact:true}).waitFor();
