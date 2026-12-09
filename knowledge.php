@@ -373,7 +373,7 @@ require __DIR__.'/includes/member-header.php';
                         <p><?= e(mb_strimwidth(trim((string)$item['description'])!==''?(string)$item['description']:(string)$item['content_text'],0,220,'…')) ?></p>
                         <div class="personal-knowledge-meta"><span><?= e(strtoupper((string)$item['file_type'])) ?></span><span><?= (int)$item['chunk_count'] ?> chunks</span><span class="personal-knowledge-folder-chip"><?= e((string)($item['folder_name']??'Unfiled')) ?></span><?php if(!empty($item['track_title'])):?><span>Music: <?= e((string)$item['track_title']) ?></span><?php endif;?><span>Updated <?= e(date('M j',strtotime((string)$item['updated_at']))) ?></span></div>
                         <?php if($artistSource['is_source']&&$artistSource['url']!==''):?><a class="personal-knowledge-source" href="<?= e($artistSource['url']) ?>">Source: Artist Listening · Open evidence</a><?php endif;?>
-                        <details><summary>View knowledge</summary><p><?= nl2br(e((string)$item['content_text'])) ?></p></details>
+                        <details><summary>View knowledge</summary><p><?= nl2br(e((string)$item['content_text'])) ?></p><?php foreach(personal_knowledge_chat_citations_v1((string)$item['content_text']) as $href=>$label):?><a href="<?=e($href)?>"><?=e($label)?></a> <?php endforeach;?></details>
                     </div>
                     <div class="personal-knowledge-actions">
                         <?php if(!empty($item['file_path'])):?><a href="<?= e(url('/knowledge-file.php?id='.(int)$item['id'])) ?>" target="_blank">Open file</a><?php endif;?>
@@ -388,6 +388,7 @@ require __DIR__.'/includes/member-header.php';
         <aside class="personal-knowledge-panel" id="knowledge-form">
             <?php if($canManage):?>
             <div class="personal-knowledge-panel-head"><div><h2><?= $editing?'Edit Knowledge':'Add Knowledge' ?></h2><p><?= $editing?'Update this private record or move it to another shared folder.':'Create or upload a private Cloud record and choose its shared folder.' ?></p></div><?php if($editing):?><a href="<?= e(url(personal_knowledge_redirect_target($folderFilter,$typeFilter).'#knowledge-form')) ?>">New</a><?php endif;?></div>
+            <?php if($editing&&($citations=personal_knowledge_chat_citations_v1((string)$editing['content_text']))):?><nav id="chat-recall-citations" aria-label="Source posts"><?php foreach($citations as $href=>$label):?><a href="<?=e($href)?>"><?=e($label)?></a> <?php endforeach;?></nav><?php endif;?>
             <form class="personal-knowledge-form" method="post" enctype="multipart/form-data">
                 <?= csrf_field() ?><input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?= (int)($editing['id']??0) ?>"><input type="hidden" name="expected_revision" value="<?= e($editing?section12_revision($editing):'') ?>">
                 <label class="personal-knowledge-field"><span>Title</span><input name="title" maxlength="190" required value="<?= e((string)($editing['title']??'')) ?>" placeholder="What should your Agent know?"></label>

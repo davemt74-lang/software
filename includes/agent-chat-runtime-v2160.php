@@ -86,6 +86,12 @@ function vp3_agent_chat_initiative_reply_v2160(array $input): ?array
     return ['message_id'=>$value['message_id'],'reply_ref'=>$value['reply_ref'],'revision'=>$value['revision']];
 }
 
+function vp3_chat_archive_requested_v1(string $text): bool
+{
+    if(preg_match('~^\s*(?:search|find)\b.*\b(?:gmail|inbox|emails?|voicemails?|texts?)\b~iu',$text))return false;
+    return preg_match('~^\s*(?:/recall(?:\s|$)|(?:search|find|recall) (?:my |our |the |old |archived |saved |past )*(?:chats?|chat history|conversations?|messages?)\b|what did (?:we|i) (?:decide|agree|discuss|say)\b|(?:save|file) (?:a |the |this )?(?:decision|project summary)\b)~iu',$text)===1;
+}
+
 /** Re-run the canonical reported-speaker fence on cache, inference and commit. */
 function vp3_agent_chat_followthrough_owner_v2160(PDO $pdo,array $user,array $input): void
 {
@@ -1071,6 +1077,7 @@ $initiativeReply=vp3_agent_chat_initiative_reply_v2160($input);
 if($userId<1)throw new RuntimeException('Agent Chat user context is invalid.');
 $query=trim((string)($input['message']??''));$conversationId=(int)($input['conversation_id']??0);$inputMode=(string)($input['input_mode']??'text');$inputMode=$inputMode==='voice'?'voice':'text';if($query==='')throw new RuntimeException('Enter a message.');if(mb_strlen($query)>6000)throw new RuntimeException('That message is too long.');$ephemeralProtocol=!empty($input['ephemeral_protocol']);
 $activeAgentId=vp3_agent_chat_agent_id_v380($activeAgent);
+$archiveRecall=!$ephemeralProtocol&&$initiativeReply===null&&!isset($input['working_context_ref'])&&!array_key_exists('gmail_capture_v1',$input)&&!array_key_exists('chat_sources_v1',$input)&&vp3_chat_archive_requested_v1($query);
 $musicPerformanceRequestedConversationId=$conversationId;
 $musicPerformanceRequest=!$ephemeralProtocol&&vp3_music_performance_request_v1($query);
 if($conversationId<1){$workspaceId=artist_workspace_v181_scope_id($user);$conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$activeAgent,vp3_agent_chat_public_prompt_v2160($query),$workspaceId);$conversationId=(int)$conversation['id'];}elseif(!vp3_agent_chat_runtime_conversation_v2160($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');
@@ -1174,7 +1181,7 @@ if(!$ephemeralProtocol){
         $userMessageId=vp3_agent_chat_followthrough_save_user_v2160($pdo,$user,$activeAgent,$principal,$conversationId,$query,$currentAuthority,$initiativeProgress['implicit_reply']??null);
     }else{
         $stmt=$pdo->prepare('INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,?,?,?,?)');
-        $userContext=$initiativeStatusRead?'{"initiative_status_read_v1":true,"skip_brain_archive":true}':($emailRequest||$musicPerformanceRequest||$musicPlan!==null||$musicSessionRequest||$musicHistoryRequest||$musicPreferencesRequest?'{"skip_brain_archive":true}':null);
+        $userContext=$archiveRecall?'{"skip_brain_archive":true}':($initiativeStatusRead?'{"initiative_status_read_v1":true,"skip_brain_archive":true}':($emailRequest||$musicPerformanceRequest||$musicPlan!==null||$musicSessionRequest||$musicHistoryRequest||$musicPreferencesRequest?'{"skip_brain_archive":true}':null));
         $stmt->execute([$conversationId,$userId,'user',vp3_agent_chat_public_prompt_v2160($query),$userContext]);
         $userMessageId=(int)$pdo->lastInsertId();
     }
@@ -1195,7 +1202,7 @@ $youtubeFollowup=$allowConnectedSites&&!$ephemeralProtocol&&$initiativeReply===n
 $youtubeQuery=$allowConnectedSites&&!$ephemeralProtocol&&!$youtubeHistoryRequest&&$youtubeFollowup===null
     ?agent_connection_youtube_chat_plan_v1($query):null;
 $mediaCommand=$allowConnectedSites&&!$ephemeralProtocol&&($musicSessionRequest||$musicPreferencesRequest||$musicHistoryRequest||vp3_media_chat_command_v2160($query));
-if($imageTurn===null&&empty($imageReferenceContext['image_reference_asset_id'])&&!$ephemeralProtocol&&!$mediaCommand&&!$musicPerformanceRequest&&!$initiativeStatusRead&&!$emailRequest&&!$youtubeHistoryRequest&&$youtubeFollowup===null&&$youtubeQuery===null&&$publicResearchPlan===null&&$meetingResearchPlan===null&&$connectedSitePlan===null){
+if(!$archiveRecall&&$imageTurn===null&&empty($imageReferenceContext['image_reference_asset_id'])&&!$ephemeralProtocol&&!$mediaCommand&&!$musicPerformanceRequest&&!$initiativeStatusRead&&!$emailRequest&&!$youtubeHistoryRequest&&$youtubeFollowup===null&&$youtubeQuery===null&&$publicResearchPlan===null&&$meetingResearchPlan===null&&$connectedSitePlan===null){
     $priorAuthority=$currentAuthority;
     $followthroughAuthority=static function()use($pdo,$user,$input,$priorAuthority):void{
         if($priorAuthority)$priorAuthority();
@@ -1218,7 +1225,16 @@ $connectionAuthority=static function()use($pdo,$user,$input,$currentAuthority):v
     vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input);
 };
 $capabilityTool=null;
-if($imageTurn!==null){
+if($archiveRecall){
+    if(!$brainAllowed||!knowledge_retrieval_v162_owner_session($user,$principal))throw new RuntimeException('Private Brain access is required.',403);
+    $connectionAuthority();
+    require_once __DIR__.'/chat-archive-recall-v1.php';
+    $legacyScope=knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null);
+    if(!empty($r6Input['attachments'])||$legacyScope['mode']==='off'||($legacyScope['mode']==='folder'&&($r6Packet['state']['scope']['folder_id']??0)!==$legacyScope['folder_id'])){
+        $capabilityTool=vp3_agent_tool_empty_v400();$capabilityTool['handled']=true;
+        $capabilityTool['answer']='Open an owner Chat with the All Knowledge scope to search your Chat archive.';
+    }else $capabilityTool=vp3_chat_recall_tool_v1($pdo,$user,$activeAgentId,$conversationId,$query);
+}elseif($imageTurn!==null){
     $capabilityTool=vp3_agent_chat_image_turn_result_v2160($pdo,$user,$principal,$imageTurn,$conversationId,$userMessageId,$connectionAuthority);
 }elseif($mediaCommand){
     require_once __DIR__.'/agent-media-playback-v1.php';
@@ -1309,7 +1325,7 @@ if(is_array($capabilityTool['music_performance_snapshot_v1']??null)){
         ->execute(['{"skip_brain_archive":true}',$userMessageId,$conversationId,$userId]);
     return vp3_music_performance_runtime_finish_v1($pdo,$user,$principal,$conversationId,$capabilityTool,$input,$connectionAuthority);
 }
-if($archiveOrdinaryUser&&!$musicPerformanceRequest&&($capabilityTool['tool_receipt']['capability']??null)!=='music.performance.read')agent_brain_archive_and_parse($user,$conversationId,$userMessageId,'user',$query,$inputMode);
+if(!$archiveRecall&&$archiveOrdinaryUser&&!$musicPerformanceRequest&&($capabilityTool['tool_receipt']['capability']??null)!=='music.performance.read')agent_brain_archive_and_parse($user,$conversationId,$userMessageId,'user',$query,$inputMode);
 $knowledgeDraft=null;$knowledgeTool=null;
 if($capabilityTool===null&&(knowledge_r9_intent($query)||knowledge_r11_intent($query))&&knowledge_retrieval_v162_owner_session($user,$principal)){
     $knowledgeTool=vp3_agent_tool_empty_v400();$knowledgeTool['handled']=true;
@@ -1430,9 +1446,9 @@ $youtubeTool=in_array($toolCapability,['youtube.search','youtube.history','youtu
 $musicChatTool=!empty($toolResult['music_chat_handled_v1'])||($toolResult['tool_receipt']['capability']??null)==='music.performance.read';
 $publicResearchTool=in_array($toolCapability,['artist.research','topic.research'],true);
 $meetingPrep=is_array($toolResult['meeting_prep']??null)?$toolResult['meeting_prep']:null;
-$allowLibraryMedia=empty($toolResult['email_private_read_v1'])&&$meetingPrep===null&&!isset($toolResult['connected_site_context_v1'])&&!$youtubeTool&&!$musicChatTool&&!$publicResearchTool;
+$allowLibraryMedia=!$archiveRecall&&empty($toolResult['email_private_read_v1'])&&$meetingPrep===null&&!isset($toolResult['connected_site_context_v1'])&&!$youtubeTool&&!$musicChatTool&&!$publicResearchTool;
 $mediaLimit=track_is_playlist_request($query)?7:(track_is_next_request($query)?1:4);$answerMedia=$allowLibraryMedia?track_media_from_answer($answer,$user,$mediaLimit):[];$queryMedia=$allowLibraryMedia?track_media_suggestions($query,$user,$mediaLimit):[];$media=vp3_agent_chat_runtime_authorized_media_v2160(array_slice(track_merge_media_suggestions($answerMedia,$queryMedia),0,$mediaLimit),$context);$playlistTitle=$media?track_playlist_title($query):'';$toolSources=!empty($toolResult['sources'])&&is_array($toolResult['sources'])?$toolResult['sources']:[];$meetingSources=array_merge(video_meeting_memory_chat_sources_v18120($meetingMemory),video_meeting_commitment_command_chat_sources_v18230($meetingMemory));$publicSources=array_merge($publicSources,$toolSources,$meetingSources,[chat_execution_v019_source($execution)]);$publicSources=array_values(array_filter($publicSources,static function($item):bool{if(!is_array($item))return false;$source=(string)($item['source']??'');return !function_exists('chat_context_is_internal_source')||!chat_context_is_internal_source($source);}));$cardNamespace=vp3_cognitive_agent_namespace_v500($pdo,$user,$activeAgentId);$cardRequests=function_exists('vp3_cognitive_cards_chat_requests_v520')?vp3_cognitive_cards_chat_requests_v520($pdo,$user,$cardNamespace,$query,8):[];$toolActions=!empty($toolResult['actions'])&&is_array($toolResult['actions'])?$toolResult['actions']:[];$allActions=array_values(array_merge($toolActions,$responseActions));
-if(!$knowledgeDraft&&!$turnPrepared&&$meetingPrep===null&&!isset($toolResult['connected_site_context_v1'])&&empty($toolResult['email_private_read_v1'])&&!$youtubeTool&&!$musicChatTool&&!$publicResearchTool&&
+if(!$archiveRecall&&!$knowledgeDraft&&!$turnPrepared&&$meetingPrep===null&&!isset($toolResult['connected_site_context_v1'])&&empty($toolResult['email_private_read_v1'])&&!$youtubeTool&&!$musicChatTool&&!$publicResearchTool&&
     ($toolResult['tool_receipt']['capability']??'')!=='brief.attention.read'&&function_exists('vp3_cognitive_turn_prepare_v2430')){
     try{
         $turnSeed=is_array($context??null)?$context:[];
@@ -1511,6 +1527,10 @@ if($gmailCapture!==null){
     $messageContext['gmail_capture_id']=$gmailCapture['request']['capture_id'];
     $messageContext['skip_brain_archive']=true;
 }
+if($archiveRecall){
+    $storedAnswer='A private Chat archive search was requested.';
+    $messageContext['sources']=[];$messageContext['actions']=[];$messageContext['skip_brain_archive']=true;
+}
 $contextJson=json_encode($messageContext,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 $assistantMessageId=0;$verifiedEmailReceipt=null;
 if(!$ephemeralProtocol&&!empty($toolResult['email_outcome_chat_message_id'])){
@@ -1563,7 +1583,7 @@ if($assistantMessageId===0){
             try{agent_connection_youtube_results_save_v1($pdo,$userId,$conversationId,$assistantMessageId,$youtubeSearchResults);}
             catch(PDOException $error){error_log('VP3 YouTube result history could not be saved.');}
         }
-        if($gmailCapture===null&&$brainAllowed&&$meetingPrep===null&&empty($toolResult['transcript_context'])&&!isset($toolResult['connected_site_context_v1'])&&empty($toolResult['email_private_read_v1'])&&!$musicChatTool&&!$publicResearchTool&&!$initiativeStatusRead)agent_brain_archive_and_parse($user,$conversationId,$assistantMessageId,'assistant',$answer,$inputMode);
+        if(!$archiveRecall&&$gmailCapture===null&&$brainAllowed&&$meetingPrep===null&&empty($toolResult['transcript_context'])&&!isset($toolResult['connected_site_context_v1'])&&empty($toolResult['email_private_read_v1'])&&!$musicChatTool&&!$publicResearchTool&&!$initiativeStatusRead)agent_brain_archive_and_parse($user,$conversationId,$assistantMessageId,'assistant',$answer,$inputMode);
         $pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=?')->execute([$conversationId]);
     }
 }elseif($gmailCapture===null&&$verifiedEmailReceipt&&$brainAllowed&&function_exists('agent_brain_archive_message')){
@@ -1606,6 +1626,6 @@ return ($youtubeResults!==null?['youtube_results'=>$youtubeResults]:[])
     +($meetingPrep!==null?['private_meeting_prep'=>true]:[])
     +(!empty($toolResult['email_private_read_v1'])&&is_array($toolResult['gmail_message_display_v1']??null)
         ? ['gmail_message_display_v1'=>$toolResult['gmail_message_display_v1']] : [])
-    +($workingSelection!==null?['working_context_ref'=>$workingSelection['working_context']['reference']]:[])+['ok'=>true,'private_email_read'=>!empty($toolResult['email_private_read_v1']),'gmail_conversation_offer'=>!empty($toolResult['gmail_reply_offer_v1']),'gmail_local_read_aloud'=>!empty($toolResult['gmail_local_read_aloud']),'canvas_media'=>$messageContext['canvas_media'],'sticky_notes'=>$messageContext['sticky_notes'],'tool_receipt'=>$toolReceipt,'knowledge_actions_r9'=>$knowledgeDraft,'project_knowledge_r6'=>$r6Packet,'conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'sources'=>$publicSources,'knowledge'=>$knowledgeContext,'media'=>$media,'stem_media'=>$messageContext['stem_media'],'actions'=>$meetingPrep!==null?$allActions:$messageContext['actions'],'profile_webmcp_plan'=>$messageContext['profile_webmcp_plan'],'profile_webmcp_return'=>$messageContext['profile_webmcp_return'],'system_app_plan'=>$messageContext['system_app_plan'],'system_app_action_card'=>$messageContext['system_app_action_card'],'cards'=>$messageContext['cards'],'playlist_title'=>$playlistTitle,'input_mode'=>$inputMode,'agent_name'=>(string)$principal['display_name'],'agent_id'=>(int)$principal['agent_id'],'execution'=>$execution,'turn'=>$turn,'ephemeral_protocol'=>$ephemeralProtocol];
+    +($workingSelection!==null?['working_context_ref'=>$workingSelection['working_context']['reference']]:[])+['ok'=>true,'private_email_read'=>!empty($toolResult['email_private_read_v1']),'gmail_conversation_offer'=>!empty($toolResult['gmail_reply_offer_v1']),'gmail_local_read_aloud'=>!empty($toolResult['gmail_local_read_aloud']),'canvas_media'=>$messageContext['canvas_media'],'sticky_notes'=>$messageContext['sticky_notes'],'tool_receipt'=>$toolReceipt,'knowledge_actions_r9'=>$knowledgeDraft,'project_knowledge_r6'=>$r6Packet,'conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'sources'=>$publicSources,'knowledge'=>$knowledgeContext,'media'=>$media,'stem_media'=>$messageContext['stem_media'],'actions'=>($archiveRecall||$meetingPrep!==null)?$allActions:$messageContext['actions'],'profile_webmcp_plan'=>$messageContext['profile_webmcp_plan'],'profile_webmcp_return'=>$messageContext['profile_webmcp_return'],'system_app_plan'=>$messageContext['system_app_plan'],'system_app_action_card'=>$messageContext['system_app_action_card'],'cards'=>$messageContext['cards'],'playlist_title'=>$playlistTitle,'input_mode'=>$inputMode,'agent_name'=>(string)$principal['display_name'],'agent_id'=>(int)$principal['agent_id'],'execution'=>$execution,'turn'=>$turn,'ephemeral_protocol'=>$ephemeralProtocol];
 }finally{ai_v100_service_context($previousServiceContext);}
 }

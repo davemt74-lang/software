@@ -207,6 +207,21 @@ function personal_knowledge_transcript_highlight_prefix_v1(int $sessionId): stri
     return 'personal-transcript-highlight-'.$sessionId.'-';
 }
 
+/** Turn only canonical Chat citation lines into links when displaying a saved note. */
+function personal_knowledge_chat_citations_v1(string $body): array
+{
+    $parts=explode("\n\nChat sources\n",$body);
+    if(count($parts)<2)return [];
+    $path=preg_quote(url('/chat.php'),'~');
+    $links=[];
+    foreach(explode("\n",end($parts)) as $line){
+        if(preg_match('~^'.$path.'\?agent=(system|[1-9]\d*)&conversation_id=[1-9]\d*&message_id=([1-9]\d*)$~D',trim($line),$m))
+            $links[trim($line)]='Chat post '.$m[2];
+        if(count($links)>=12)break;
+    }
+    return $links;
+}
+
 function personal_knowledge_note_by_key(PDO $pdo, array $user, string $key, bool $withFolder = false): ?array
 {
     $columns = $withFolder ? 'id,folder_id' : 'id';
