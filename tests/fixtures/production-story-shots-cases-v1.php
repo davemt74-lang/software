@@ -99,6 +99,7 @@ declare(strict_types=1);
     review_ok(!$receipt['saved'] && $ownerCall('shot_pickup_chunk',$first)===$receipt && !$match()['pending'],'replayed partial uploads remain invisible until complete');
     review_reject(fn()=>$ownerCall('shot_pickup_chunk',array_replace($first,['chunk'=>base64_encode(str_repeat('z',VP3_PHONE_RECORD_CHUNK_V1))])),409,'a retry cannot change accepted bytes');
     $ownerCall('shot_pickup_chunk',$last);
+    $sendPickup['recorded_epoch']=time()-300;
     $candidate=$ownerCall('shot_pickup_chunk',$sendPickup);
     review_ok($candidate['saved'] && $ownerCall('shot_pickup_chunk',$sendPickup)===$candidate && count($match()['pending'])===2,'retrying the final pickup chunk produces one pending take');
     review_ok($match()['asset_id']===$native && in_array($native,array_column(vp3_video_rough_cut_story_preview_v1($pdo,1,$scope)['takes'],'asset_id'),true),'saving a pickup preserves the approved frame and rough cut');
@@ -113,7 +114,35 @@ declare(strict_types=1);
     review_reject(fn()=>$ownerCall('shot_pickup_chunk',array_replace($sendPickup,['pickup_id'=>$id()])),409,'a stale browser cannot upload against a superseded source');
     $invalid=array_replace($sendPickup,['pickup_id'=>$id(),'expected_asset'=>$selected['asset_id'],'chunk'=>base64_encode(str_repeat('x',strlen($video)))]);
     review_reject(fn()=>$ownerCall('shot_pickup_chunk',$invalid),422,'invalid video is rolled back without altering the approved take');
+    $history=static fn()=>$ownerCall('shot_history_read',$scopeShot);
+    $select=static fn($snapshot,$asset)=>$ownerCall('shot_history_select',$scopeShot+['asset_id'=>$asset,'expected_asset'=>$snapshot['approved_asset'],'expected_revision'=>$snapshot['revision']]);
+    $h=$history();$picked=$selected['asset_id'];
+    review_ok(count($h['takes'])===3 && $h['approved_asset']===$picked && $h['takes'][0]['original']
+        && $h['takes'][1]['recorded_epoch']===null && $h['takes'][1]['saved_epoch']>0
+        && $h['takes'][2]['recorded_epoch']===$sendPickup['recorded_epoch'],'history distinguishes original, all completed pickups, recorded time and legacy save time');
+    $ownerCall('shot_match_save',$scopeShot+['asset_id'=>$picked,'frame_ms'=>200,'expected_ms'=>0]);
+    $cutWithPickup=vp3_video_rough_cut_story_preview_v1($pdo,1,$scope);
+    $existing=$cut(['project_revision'=>$cutWithPickup['project']['revision'],'operation_id'=>$id(),
+        'takes'=>array_map(static fn($r)=>array_intersect_key($r,$keys),$cutWithPickup['takes'])],$scope);
+    $priorTimeline=vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$existing['draft']['id']))['timeline'];
+    $restored=$select($h,$native);
+    review_ok($restored['approved_asset']===$native && $select($h,$native)===$restored && $match()['frame_ms']===500,'restoring the original is idempotent and recovers its reference frame');
+    $next=array_column(vp3_video_rough_cut_story_preview_v1($pdo,1,$scope)['takes'],'asset_id');
+    review_ok(in_array($native,$next,true) && !in_array($picked,$next,true) && in_array($picked,array_column($priorTimeline,'source_id'),true)
+        && $priorTimeline===vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$existing['draft']['id']))['timeline'],'future rough cuts use the restored take and the saved pickup edit stays intact');
+    $again=$select($restored,$picked);
+    review_ok($match()['frame_ms']===200 && $again['approved_asset']===$picked,'a previously approved pickup can be selected again with its own frame');
+    review_reject(fn()=>$select($h,$native),409,'outdated approval cannot overwrite a complete switch away and back');
+    review_reject(fn()=>$select($again,$wide['asset_id']),404,'a different shot cannot supply a history selection');
+    review_reject(fn()=>vp3_production_owner_v1($pdo,2,'shot_history_read',$scopeShot,static fn()=>true),404,'another account cannot enumerate take history');
+    $assetRow=vp3_phone_sql_v1($pdo,'SELECT file_path FROM user_media_assets WHERE id=?',[$picked])->fetchColumn();
+    $file=STONEFELLOW_ROOT.'/'.$assetRow;rename($file,$file.'.temporarily-missing');
+    try {
+        $missing=$history();review_ok($missing['approved_asset']===$picked && end($missing['takes'])['media_url']===null,'a missing file keeps its place and its approval in history');
+        $select($missing,$native);review_reject(fn()=>$select($history(),$picked),404,'the owner can restore the original while a missing pickup cannot be selected');
+    } finally { rename($file.'.temporarily-missing',$file); }
     $ownerCall('production_archive',$op($pid,1));
+    review_reject(fn()=>$select($history(),$picked),409,'archived shot history remains readable but cannot change its selection');
     review_reject(fn()=>$ownerCall('shot_pickup_choose',$choose),409,'archived productions reject replacement actions');
     review_ok(count($read()['shots'])===6,'archived shooting plans retain the ordered history');
     review_reject(fn()=>$ownerCall('shot_list_send',$dispatch),409,'an archived production cannot dispatch or replay a send');

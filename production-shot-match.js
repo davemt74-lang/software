@@ -33,7 +33,7 @@
     camera.disabled = true;
     dialog.append(header, stage, controls, camera, status);
     document.body.append(dialog);
-    let reference, stream, pickupPanel, cameraRequest = 0;
+    let reference, stream, pickupPanel, activeAsset, cameraRequest = 0;
     const lifetime = new AbortController();
     const valid = () => dialog.open && !signal.aborted && current();
     function stopCamera() {
@@ -67,6 +67,20 @@
     signal.addEventListener('abort', dismiss, {once:true});
     window.addEventListener('pagehide', dismiss);
     document.addEventListener('visibilitychange', visibility);
+    const reopen = () => { dismiss(); open({title,editable,signal,current,read,save,pickup}); };
+    if (pickup) {
+      const history=element('button','Take history');
+      history.type='button';
+      history.onclick=()=>{
+        if (pickupPanel?.busy()) { status.textContent='Save or discard the local pickup before opening take history.';return; }
+        window.VP3TakeHistory.open({request:pickup,signal:lifetime.signal,editable,onClose:approved=>{
+          if (!valid()) return;
+          if (approved && approved!==activeAsset) reopen();
+          else history.focus();
+        }});
+      };
+      header.insertBefore(history,close);
+    }
     dialog.showModal();
 
     function slider(label, max, value, step) {
@@ -81,6 +95,7 @@
     async function load() {
       const take = await read();
       if (!valid()) return;
+      activeAsset = take.asset_id;
       const url = new URL(take.media_url, location.href);
       if (url.origin !== location.origin) throw Error('The approved take is unavailable.');
       const video = take.media_type === 'video';
@@ -153,7 +168,7 @@
         if (editable && take.pickups_enabled && pickup) {
           pickupPanel=window.VP3ProductionPickup.mount({dialog,take,title,signal:lifetime.signal,
             camera:()=>stream?.getVideoTracks()[0],pickup,
-            reopen:()=>{dismiss();open({title,editable,signal,current,read,save,pickup});}});
+            reopen});
         }
         camera.disabled = false;
         void startCamera();
