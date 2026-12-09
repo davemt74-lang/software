@@ -244,6 +244,11 @@
         throw new Error(data?.error || 'The email review could not be verified.');
       }
       render(data.draft);
+      if (action==='review') {
+        const host=element('div');details.append(host);
+        window.VP3DraftPhoneReview?.(host,data.draft,{endpoint:cfg.endpoint,csrf_token:cfg.csrf,owner_key:cfg.ownerKey,
+          agent_id:selection.agent_id,conversation_id:selection.conversation_id},()=>valid(selection));
+      }
       watchWriting(selection,data.draft);
       if (action === 'confirm' && data.draft.watch_registered) refreshSpecialistSoon();
       if (action === 'revise') status.textContent = 'Changes saved. Review the updated email before sending.';

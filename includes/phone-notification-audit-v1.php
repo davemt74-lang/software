@@ -62,6 +62,28 @@ function vp3_phone_notification_approval_v1(PDO $pdo,array $d,int $now,?string $
     if($old)return vp3_phone_push_delivery_public_v1($old);
     return vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'approval','id'=>$p['approval_ref'],'revision'=>1,'expires_epoch'=>(int)$p['approved_epoch']+86400],$now,$testKey);
 }
+function vp3_phone_notification_explanation_v1(array $event,array $status,int $now):string
+{
+    $started=(int)$event['send_started_epoch'];$created=(int)$event['created_epoch'];
+    $reason=match(true){
+        (int)$event['opened_epoch']>0=>'Opened on the phone.',
+        (int)$event['client_observed_epoch']>0=>'The phone reported displaying the alert.',
+        (int)$event['provider_accepted_epoch']>0=>'The push service accepted the alert. The phone has not reported displaying it.',
+        ($event['last_code']??'')==='draft_reviewed'=>'You reviewed this draft before the phone alert was sent.',
+        $event['state']==='retry'=>'The last delivery attempt did not complete. A retry was scheduled.',
+        $event['state']==='cancelled'=>'Delivery was canceled before confirmation.',
+        $event['state']==='failed'=>'Delivery failed.',
+        $event['state']==='uncertain'=>'The sender could not confirm delivery. An automatic resend could duplicate the alert.',
+        $event['state']==='expired'||(int)$event['expires_epoch']<=$now=>'The alert expired before delivery was confirmed.',
+        $started>0=>'The worker started a delivery attempt.',
+        ($status['worker']['state']??'')==='stale'=>'No attempt is recorded. The notification worker has stopped checking in recently.',
+        ($status['worker']['state']??'')==='never_seen'=>'No attempt is recorded. The notification worker has not checked in.',
+        default=>'Queued and waiting for the notification worker.',
+    };
+    if($started>$created)$reason.=' Time from queue to last attempt: '.($started-$created).' seconds.';
+    return $reason;
+}
+
 function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $holder=false):array
 {
     if(!vp3_phone_push_delivery_ready_v1($pdo))return ['items'=>[],'retention_days'=>30,'available'=>false];
@@ -91,12 +113,13 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
     }
     $codes=[''=>'','provider_accepted'=>'','provider_busy'=>'The push service is busy. Delivery will retry at the saved time.','provider_auth_failed'=>'The push service rejected server credentials. Check Admin → Phone.','subscription_expired'=>'The phone subscription expired. Reopen the installed phone app.','provider_outcome_unknown'=>'The push service outcome is unknown. No automatic resend.','transport_outcome_unknown'=>'The network outcome is unknown. No automatic resend.','push_transport_unavailable'=>'The notification transport is unavailable. Check Admin → Phone.','dispatch_preflight_unavailable'=>'The sender preflight could not complete. Delivery will retry.','vapid_cache_unavailable'=>'The sender authorization cache is unavailable. Check private storage permissions.','configuration_changed'=>'Notification settings changed.','device_changed'=>'The connection changed.',
         'subscription_changed'=>'The phone subscription changed.','permission_changed'=>'Notification permission changed.',
-        'source_unavailable'=>'The original item is no longer available.','event_expired'=>'The notification expired.',
+        'draft_reviewed'=>'Draft reviewed in Agent Chat.','source_unavailable'=>'The original item is no longer available.','event_expired'=>'The notification expired.',
         'dispatch_outcome_unknown'=>'The send outcome is unknown. It will not be sent again automatically.','attempt_limit'=>'The retry limit was reached.','credential_unavailable'=>'The protected notification key is unavailable. Ask the administrator to check Admin → Phone.','provider_redirect_blocked'=>'The push service returned an unsupported redirect.','worker_failed'=>'The notification worker failed.','transport_unavailable'=>'The sending service is unavailable.',
         'provider_rejected'=>'The push service rejected the notification.','subscription_gone'=>'The push subscription expired.',
         'client_observed'=>'The app reported receiving this event.'];
+    $deliveryStatus=$saved?vp3_phone_push_delivery_status_v1($pdo,$now):[];
     foreach($saved as $e){
-        $row=vp3_phone_push_delivery_public_v1($e);$row['kind']=$e['source_type'];$row['updated_epoch']=(int)$e['updated_epoch'];
+        $row=vp3_phone_push_delivery_public_v1($e);$row['kind']=$e['source_type'];$row['explanation']=vp3_phone_notification_explanation_v1($e,$deliveryStatus,$now);$row['updated_epoch']=(int)$e['updated_epoch'];
         if (!empty($e['preview_result'])) $row['preview_result']=$e['preview_result'];
         if($e['source_type']==='owner_trip'){
             $trip=$trips[$e['source_id']]??null;

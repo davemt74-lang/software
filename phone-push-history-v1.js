@@ -29,6 +29,7 @@
       if(item.kind==='owner_trip_eta'&&stamp(item.eta_arrival_epoch))parts.unshift('Estimated arrival '+stamp(item.eta_arrival_epoch));
       for(const [key,label] of [['send_started_epoch','Attempt started'],['provider_accepted_epoch','Service accepted'],['client_observed_epoch','Display reported'],['opened_epoch','Opened'],['retry_at','Next retry']])if(stamp(item[key]))parts.push(label+' '+stamp(item[key]));
       add(li,'p',parts.join(' · '));
+      if(item.explanation)add(li,'p',item.explanation);
       if(Object.hasOwn(previewLabels,item.preview_result))add(li,'p',previewLabels[item.preview_result]);
       if(typeof item.reason==='string'&&item.reason)add(li,'p',item.reason);
     }

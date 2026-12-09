@@ -99,8 +99,16 @@ function vp3_phone_agent_source_gmail_draft_v1(PDO $pdo,array $scope,string $id,
         $connection=agent_connections_require_grant_v1($pdo,(int)$scope['user']['id'],(int)$draft['connection_id'],'read',$draft['authorization_key']);
         if($connection['account_email']!==$draft['account_email']||!agent_connection_gmail_ready_v1())throw new RuntimeException('Gmail access changed.',409);
     }
+    $reviewed=null;
+    if ($state==='needs_review' && schema_metadata_table_exists($pdo,'vp3_phone_draft_reviews_v1')) {
+        $query=$pdo->prepare('SELECT reviewed_epoch FROM vp3_phone_draft_reviews_v1 WHERE owner_user_id=? AND draft_id=? AND edit_revision=?');
+        $query->execute([(int)$scope['user']['id'],$id,$row['edit_revision']]);
+        $reviewed=$query->fetchColumn() ?: null;
+    }
+    if ($reviewed) $summary='Reviewed in Agent Chat. The draft is saved.';
     return vp3_phone_agent_source_item_v1($scope,'gmail_draft',$id,$revision,$title,$summary,$state,
-        $state==='needs_review',$priority,$created,$updated,['kind'=>'gmail_draft','draft_id'=>$id]);
+        $state==='needs_review' && !$reviewed,$priority,$created,$updated,['kind'=>'gmail_draft','draft_id'=>$id])
+        + ['desktop_reviewed_epoch'=>$reviewed,'notification_eligible'=>!$reviewed];
 }
 
 /** Mailbox ownership does not imply a historical Chat origin. Pick only an existing discussion target. */

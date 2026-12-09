@@ -56,6 +56,11 @@ function vp3_phone_agent_workspace_install_v1(PDO $pdo): void
         $addedWake=true;
     }
     if($addedWake)$pdo->exec('UPDATE vp3_phone_agent_receipts_v1 SET wake_revision=1,wake_requested_epoch=updated_epoch WHERE snoozed_until IS NOT NULL AND wake_revision=0');
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_draft_reviews_v1 (
+        owner_user_id INT UNSIGNED NOT NULL, draft_id CHAR(32) NOT NULL,
+        edit_revision CHAR(64) NOT NULL, reviewed_epoch BIGINT NOT NULL,
+        PRIMARY KEY(owner_user_id,draft_id)
+    )".$tail);
     // Durable semantic identities outlive the short-lived provider outbox.
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_agent_alerts_v1(
         owner_user_id INT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,grant_id CHAR(32) NOT NULL,item_ref CHAR(32) NOT NULL,

@@ -1,0 +1,32 @@
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__,2).'/includes/phone-draft-review-v1.php';
+$send=static fn(int $at)=>vp3_phone_push_delivery_run_v1($pdo,3,'vp3_phone_push_source_current_v1',
+    static fn()=>['state'=>'accepted','code'=>'provider_accepted','http_status'=>201,'retry_after'=>0,'dispatched'=>true],$at,null,static fn()=>$at);
+pas_check($send($clock+22)['attempted']===1,'phone receives one fixture push before desktop review');
+$_SESSION=$session;
+$otherDraft=pas_draft();
+$otherItem=vp3_phone_agent_workspace_ingest_v1($pdo,1,7,[['source_kind'=>'gmail_draft','source_id'=>$otherDraft['id']]],$clock+22)[0];
+$principal=vp3_phone_agent_source_scope_v1($pdo,$owner,7,11)['principal'];
+$review=agent_connection_email_chat_action_v1($pdo,$owner,$principal,11,['action'=>'review','draft_id'=>$new['id']],random_bytes(32));
+$record=static fn($rev,$at)=>vp3_phone_draft_review_v1($pdo,$owner,$principal,11,$new['id'],$rev,$at);
+$recorded=$record($review['edit_revision'],$clock+23);
+pas_check(count($recorded['phones'])===1&&str_contains($recorded['phones'][0]['reason'],'push service accepted'),'details identify the correct phone and distinguish acceptance from display');
+$record($review['edit_revision'],$clock+24);
+pas_check((int)$pdo->query('SELECT reviewed_epoch FROM vp3_phone_draft_reviews_v1')->fetchColumn()===$clock+23,'reopening is idempotent');
+pas_check(!vp3_phone_push_source_current_v1($pdo,$device,$eventSource,$clock+24),'desktop review suppresses another delivery');
+$scope=vp3_phone_agent_workspace_scope_v1($pdo,$owner,$token,$deviceId,false,$clock+24);
+$item=vp3_phone_agent_workspace_item_v1($pdo,$scope,$event['source_id'])['item'];
+pas_check($item['receipt']['acknowledged_at']!==null&&!$item['needs_action']&&$item['receipt']['snoozed_until']===null,'phone reminder clears on refresh');
+pas_check(vp3_phone_agent_workspace_item_v1($pdo,$scope,$otherItem['item_ref'])['item']['needs_action'],'second draft remains pending');
+$old=vp3_phone_push_delivery_holder_v1($pdo,$device,'push_resolve',['device_id'=>$deviceId,'event_ref'=>$event['event_ref']],$clock+3700);
+pas_check($old['target']===['tab'=>'agent','item_ref'=>$event['source_id']],'old alert opens original reviewed item after delivery window');
+$detail=vp3_phone_agent_workspace_item_v1($pdo,$scope,$old['target']['item_ref'],null,true);
+pas_check($detail['source']['target']['draft_id']===$new['id']&&$detail['source']['target']['draft_id']!==$otherDraft['id'],'native viewer opens exact reviewed draft after a second draft exists');
+pas_check(!vp3_phone_push_source_target_v1($pdo,$device,array_replace($eventSource,['grant_id'=>str_repeat('0',32)]),$clock+24,true),'changed enrollment cannot reopen reviewed email');
+$changed=$newPayload;$changed['body']='A different saved version';$changed['composer']['saved_at']=$clock+25;
+$pdo->prepare('UPDATE agent_connection_email_drafts_v1 SET message_enc=? WHERE id=?')->execute([ai_encrypt_secret(json_encode($changed)),$new['id']]);
+pas_reject(409,fn()=>$record($review['edit_revision'],$clock+26),'stale desktop response cannot clear a later draft revision');
+$scope=vp3_phone_agent_workspace_scope_v1($pdo,$owner,$token,$deviceId,false,$clock+26);
+pas_check(vp3_phone_agent_workspace_item_v1($pdo,$scope,$event['source_id'])['item']['needs_action'],'a new draft revision needs review again');
+echo "DRAFT_NOTIFICATION_FOLLOWTHROUGH=PASS\n";
