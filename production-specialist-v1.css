@@ -13,3 +13,13 @@
 .vp3-production-specialist article { padding:.65rem 0; border-bottom:1px solid color-mix(in srgb,currentColor 22%,transparent); }
 .vp3-production-specialist [role=status]:empty { display:none; }
 .vp3-production-specialist button { white-space:normal; max-width:100%; }
+
+.vp3-shot-match { box-sizing:border-box; width:min(46rem,calc(100% - 1rem)); max-height:94dvh; padding:1rem; border:1px solid #778391; border-radius:.75rem; }
+.vp3-shot-match::backdrop { background:rgba(0,0,0,.65); }
+.vp3-shot-match header { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+.vp3-shot-match h3 { margin:.4rem 0; overflow-wrap:anywhere; }
+.vp3-shot-match label { display:grid; margin:.5rem 0; }
+.vp3-shot-match input { width:100%; margin:0; min-height:2rem; }
+.vp3-shot-match button { min-height:2.75rem; }
+.vp3-shot-stage { display:grid; background:#111; margin:.5rem 0; }
+.vp3-shot-stage > * { grid-area:1/1; width:100%; height:min(52dvh,26rem); object-fit:contain; pointer-events:none; }

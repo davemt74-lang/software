@@ -519,6 +519,7 @@ jobs:
           php tests/video-export-v1.php
           node tests/video-rough-cut-browser-v1.mjs --with-export
           node tests/production-workspace-browser-v1.mjs
+          node tests/chat-soundcheck-browser.mjs
           node tests/production-desk-browser-v1.mjs
           node tests/production-email-browser-v1.mjs
           node tests/canvas-phone-chat-browser-v1.mjs

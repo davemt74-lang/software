@@ -14,6 +14,11 @@ function vp3_story_shot_schema_v1(PDO $pdo, string $options): void
         device_id CHAR(32) NULL, UNIQUE(story_id,position_index),
         FOREIGN KEY(story_id) REFERENCES vp3_story_shot_lists_v1(story_id) ON DELETE CASCADE
     )".$options);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_shot_match_frames_v1 (
+        task_id CHAR(32) PRIMARY KEY, story_id CHAR(32) NOT NULL,
+        asset_id BIGINT UNSIGNED NOT NULL, frame_ms INT NOT NULL,
+        FOREIGN KEY(story_id) REFERENCES vp3_production_stories_v1(id) ON DELETE CASCADE
+    )".$options);
 }
 
 function vp3_story_shot_ready_v1(PDO $pdo): bool
@@ -141,4 +146,39 @@ function vp3_story_shot_action_v1(PDO $pdo,int $owner,string $action,array $inpu
         $state=vp3_story_shot_state_v1($pdo,$owner,$story);
     }
     return vp3_story_shot_view_v1($pdo,$owner,$story,$state)+['replayed'=>(bool)$prior];
+}
+
+/** Runs inside the normal owner transaction and rechecks take approval on every read and save. */
+function vp3_shot_match_v1(PDO $pdo, int $owner, array $input, bool $save): array
+{
+    [, $story] = vp3_story_shot_scope_v1($pdo, $owner, $input, $save);
+    $task = vp3_production_row_v1($pdo, $owner, 'task', vp3_phone_camera_id_v1($input['task_id'] ?? null));
+    if ($task['story_id'] !== $story['id'] || $task['production_id'] !== $story['production_id']) {
+        throw new RuntimeException('Shot unavailable in this story.', 404);
+    }
+    $view = vp3_production_task_view_v1($pdo, $owner, $task);
+    $take = $view['review'];
+    if ($view['state'] !== 'completed' || ($take['state'] ?? '') !== 'approved') {
+        throw new RuntimeException('An approved take is required to match this shot.', 409);
+    }
+    $asset = $take['asset_id'];
+    $params = [$task['id'], $story['id'], $asset];
+    $stored = vp3_phone_sql_v1($pdo, 'SELECT frame_ms FROM vp3_shot_match_frames_v1 WHERE task_id=? AND story_id=? AND asset_id=?', $params)->fetchColumn();
+    $frame = $stored === false ? 0 : (int)$stored;
+    if ($save) {
+        $next = $input['frame_ms'] ?? null;
+        $end = $take['duration_ms'] > 0 ? min(2147483647, $take['duration_ms'] - 1) : 2147483647;
+        if (!is_int($next) || $next < 0 || $next > $end || ($take['media_type'] !== 'video' && $next !== 0)) {
+            throw new RuntimeException('Choose a valid frame.', 422);
+        }
+        if (($input['asset_id'] ?? null) !== $asset || (($input['expected_ms'] ?? null) !== $frame && $next !== $frame)) {
+            throw new RuntimeException('The reference changed. Reopen Match this shot.', 409);
+        }
+        if ($next !== $frame) {
+            vp3_phone_sql_v1($pdo, 'DELETE FROM vp3_shot_match_frames_v1 WHERE task_id=?', [$task['id']]);
+            vp3_phone_sql_v1($pdo, 'INSERT INTO vp3_shot_match_frames_v1(task_id,story_id,asset_id,frame_ms) VALUES(?,?,?,?)', [...$params, $next]);
+            $frame = $next;
+        }
+    }
+    return ['asset_id'=>$asset, 'media_type'=>$take['media_type'], 'media_url'=>$take['media_url'], 'duration_ms'=>$take['duration_ms'], 'frame_ms'=>$frame];
 }

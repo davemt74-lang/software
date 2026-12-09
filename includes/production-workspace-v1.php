@@ -267,6 +267,7 @@ function vp3_production_owner_v1(PDO $pdo,int $owner,string $action,array $input
         vp3_phone_sql_v1($pdo,'INSERT INTO vp3_production_operations_v1 VALUES(?,?,?,?,?,?,?)',[$op,$owner,'owner',$sig,$id,$action,$now]);
         return ['id'=>$id,'replayed'=>false];
         };
+        if ($action === 'shot_match_read' || $action === 'shot_match_save') return vp3_shot_match_v1($pdo, $owner, $input, $action === 'shot_match_save');
         if (in_array($action,['shot_list_read','shot_list_save','shot_list_send'],true)) return vp3_story_shot_action_v1($pdo,$owner,$action,$input,$perform);
         if ($action!=='shot_assign') return $perform($action,$input);
         $fields=['id','operation_id','production_id','story_id','title','instructions','media_type','device_id'];

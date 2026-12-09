@@ -159,6 +159,7 @@ function vp3_phone_media_review_view_v1(PDO $pdo,int $owner,array $source,?array
     if(!$holder){
         $device=vp3_phone_row_v1($pdo,$owner,$source['device_id']);$access=vp3_phone_editor_view_v1($pdo,$device);
         $out+=['asset_id'=>$asset,'agent_id'=>(int)$source['agent_id'],'conversation_id'=>(int)$source['conversation_id'],'message_id'=>(int)$source['receipt_id'],
+            'duration_ms'=>(int)round(1000 * (float)($source['asset']['duration_seconds'] ?? 0)),
             'media_url'=>media_studio_asset_url($asset),'can_request'=>$access['enabled']&&!in_array($state,['retake_requested','approved','new_take_received'],true),
             'can_replace'=>$state==='approved'&&(int)($row['parent_asset_id']??0)>0];
     }
