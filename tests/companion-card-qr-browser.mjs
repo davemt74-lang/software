@@ -122,7 +122,10 @@ try {
   assert.equal(Number(new URL(deep.url,baseURL).searchParams.get('meeting_note')),note.data.note_id);
   const detail=await desktop.newPage();detail.setDefaultTimeout(45000);
   await detail.goto('/chat.php?conversation_id=8',{waitUntil:'domcontentloaded'});
-  await detail.waitForFunction(()=>typeof window.STONEFELLOW_CHAT_CONTINUITY_V87==='object' && window.STONEFELLOW_CHAT_CONTINUITY_V87!==null);
+  await detail.waitForFunction(()=>{
+    const chat=window.STONEFELLOW_CHAT_CONTINUITY;
+    return chat?.isReady() && !chat.isBusy() && chat.conversationId()===8;
+  });
   const composer=detail.locator('#chatInput');
   await composer.fill('Who had the pistachio paste?');
   await detail.locator('#chatForm button[type=submit]').last().click();
@@ -134,6 +137,18 @@ try {
   await detail.locator('#contact-meeting-notes').getByText(secondNote,{exact:true}).waitFor();
   await detail.waitForFunction(expected=>document.getElementById('savedContactCardBack').getAttribute('src')===expected,back);
   assert.equal(await detail.locator('#savedContactCard').getAttribute('src'),front);
+  const reloadChat = async () => (await desktop.request.post('/api/chat-v236.php',{headers:{'X-VP3-Working-Attention':owner.binding},
+    data:{csrf_token:owner.csrf,conversation_id:9,action:'load',agent_context:{user_agent_id:0}}})).json();
+  function updateFixture(sql){
+    execFileSync(php,['-r',"$db=new PDO('sqlite:'.$argv[1]); $db->exec($argv[2]);",path.join(temp,'data.sqlite'),sql]);
+  }
+  const privateHistory=await reloadChat();assert.ok(privateHistory.ok);assert.ok(JSON.stringify(privateHistory).includes(firstNote));
+  updateFixture('ALTER TABLE chat_conversations ADD COLUMN is_shared INTEGER DEFAULT 0; UPDATE chat_conversations SET is_shared=1 WHERE id=9');
+  assert.ok(!JSON.stringify(await reloadChat()).includes(firstNote));
+  updateFixture("UPDATE chat_conversations SET is_shared=0 WHERE id=9; UPDATE crm_contacts SET status='archived' WHERE id="+Number(who));
+  assert.ok(!JSON.stringify(await reloadChat()).includes(firstNote));
+  updateFixture("UPDATE crm_contacts SET status='active' WHERE id="+Number(who));
+  console.log('PASS shared Chat and archived contact redact earlier private meeting notes on reload');
   await desktop.addCookies([{name:'PHPSESSID',value:other.session,url:baseURL}]);
   assert.equal((await noteApi(desktop,{action:'meeting_note_list',csrf:other.csrf,owner:2,contact_id:who})).ok,false);
   const otherChat=await (await desktop.request.post('/api/chat.php',{headers:{'X-VP3-Working-Attention':other.binding},data:{
