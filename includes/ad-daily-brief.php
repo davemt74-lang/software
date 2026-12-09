@@ -21,7 +21,7 @@ function ad_daily_brief(PDO $db, array $user, int $agent, int $conversation, Dat
         || !ad_daily_brief_allowed($db,$user,$agent,$conversation)) return null;
 
     $end=$local->setTime(0,0);
-    $start=$end->modify('-1 day');
+    $start=$local->modify('-1 day')->setTime(0,0);
     // A purchase and its commission can arrive on different days. Only the first confirmation counts.
     $rows=ad_query($db,"SELECT c.id,c.brief,
             SUM(CASE WHEN e.kind IN ('render','click') THEN e.gross ELSE 0 END) AS spend,

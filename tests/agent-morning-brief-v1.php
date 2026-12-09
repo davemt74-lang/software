@@ -416,6 +416,12 @@ foreach([90*60,150*60,24*3600+59*60] as $offset)$record($hat,'render','fall-'.$o
 $fallSummary=ad_daily_brief($pdo,$reportOwner,8,12,$fall);
 canvas_pipeline_check(count($fallSummary['campaigns'])===1 && $fallSummary['campaigns'][0]['renders']===3,
     'both repeated hours and the final hour of the 25-hour day count, including zero-charge renders');
+$santiago=new DateTimeZone('America/Santiago');
+$midnightJump=new DateTimeImmutable('2027-09-05 10:00:00',$santiago);
+$previousMidnight=new DateTimeImmutable('2027-09-04 00:00:00',$santiago);
+$record($hat,'click','midnight-jump',0,$previousMidnight->getTimestamp());
+canvas_pipeline_check(ad_daily_brief($pdo,$reportOwner,8,12,$midnightJump)['campaigns'][0]['clicks']===1,
+    'a missing midnight on briefing day still includes the first hour of yesterday');
 for($i=0;$i<13;$i++)$record($campaign('Additional campaign '.$i),'click','free-click-'.$i,0,$start+90);
 ad_query($pdo,'UPDATE vp3_ad_wallets SET balance=10000,after_deposit=10000 WHERE brand=1');
 canvas_pipeline_check(morning_brief_post($reportOwner,$otherBinding,['coverage'=>[],'items'=>[]],$reportMorning,true)
