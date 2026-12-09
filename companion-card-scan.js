@@ -210,7 +210,8 @@
           const result=await request('card_save',{...values,request_id:intent.id,image:sides.front.jpeg,back_image:sides.back?.jpeg||null,revision:match?.revision||''});
           ++version;clearMatch();discardSide('front');discardSide('back');fieldSources.clear();side='front';id('details').reset();id('alternatives').replaceChildren();showPicker();
           id('reviewed').hidden=true;id('match').replaceChildren();status('Saved the corrected card with '+values.name+'. ');
-          const a=document.createElement('a');a.href='contacts.php?edit_cloud='+result.contact_id;a.textContent='Open contact';id('status').append(a);
+          const a=document.createElement('a');a.href='contacts.php?edit_cloud='+result.contact_id;a.textContent='Open contact';const share=document.createElement('a');share.href='my-contact-qr.php';share.textContent='Show my contact QR';
+          id('status').append(a, ' · ', share);
         }catch(err){status(err.message);}finally{saving=false;controls.forEach(b=>b.disabled=false);}
       };
     }catch(err){if(ticket===matchVersion)status(err.message);}

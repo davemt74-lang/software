@@ -413,6 +413,8 @@
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});
     productionTasks?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     sharedTaskLists?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
+    const contactQR=el('open-contact-qr');
+    if(contactQR)contactQR.hidden=paired?.status!=='approved';
     const remoteLink=el('open-remote'),scanLink=el('open-card-scan');
     if(remoteLink&&scanLink){
       remoteLink.hidden=scanLink.hidden=!paired||paired.status!=='approved';
