@@ -25,6 +25,7 @@ $title=$mode==='remote'?'Now playing':'Scan a business card';
 <label>Exposure <input id="exposure" type="range" min="-0.5" max="0.5" value="0" step=".05"></label><button id="review">Preview corrected card</button></section>
 <section id="reviewed" hidden><h2>Corrected card</h2><figure><figcaption>Front</figcaption><img id="corrected" alt="Straightened business card front"></figure>
 <figure id="backPreview" hidden><figcaption>Back</figcaption><img id="correctedBack" alt="Straightened business card back"></figure><div class="actions"><button id="adjust">Adjust front</button><button id="scanBack">Scan back</button><button id="adjustBack" hidden>Adjust back</button><button id="removeBack" hidden>Remove back</button><button id="read">Read contact details</button></div>
+<div id="qrReview" aria-live="polite" data-worker="<?=$asset('companion-card-qr-worker.js')?>"></div>
 <div id="alternatives"></div><form id="details"><label>Name<input id="name" maxlength="120" required></label><label>Company<input id="company" maxlength="190"></label><label>Email<input id="email" type="email" maxlength="190"></label><label>Phone<input id="phone" type="tel" maxlength="80"></label>
 <button>Review contact</button></form><div id="match"></div></section>
 <?php endif;?><p id="status" role="status"></p></main>
