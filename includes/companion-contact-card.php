@@ -83,9 +83,10 @@ function vp3_card_save(PDO $db,int $owner,array $in):array
         $q=$db->prepare('INSERT INTO vp3_contact_cards(owner_id,request_id,contact_id,fingerprint,image,created_epoch) VALUES(?,?,?,?,?,?)');
         $q->bindValue(1,$owner);$q->bindValue(2,$request);$q->bindValue(3,$id);$q->bindValue(4,$hash);$q->bindValue(5,$bytes,PDO::PARAM_LOB);$q->bindValue(6,time());$q->execute();
         $scanId=(int)$db->lastInsertId();
+        $db->prepare('INSERT INTO vp3_card_scan_emails(scan_id,email) VALUES(?,?)')->execute([$scanId,$fields['email']]);
         if($back!==null){
             $insert=$db->prepare('INSERT INTO vp3_contact_card_backs(scan_id,image) VALUES(?,?)');
-            $insert->bindValue(1,(int)$db->lastInsertId(),PDO::PARAM_INT);
+            $insert->bindValue(1,$scanId,PDO::PARAM_INT);
             $insert->bindValue(2,$back,PDO::PARAM_LOB);
             $insert->execute();
         }

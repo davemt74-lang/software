@@ -20,7 +20,7 @@ header('Cache-Control: private, no-store');header('Referrer-Policy: same-origin'
 $title=$mode==='remote'?'Now playing':'Scan a business card';
 ?><!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?=e($title)?> · VP3</title>
 <link rel="stylesheet" href="<?=$asset('companion-tools.css')?>"><main id="companion-tool" <?=$event?'inert':''?> data-mode="<?=e($mode)?>" data-device="<?=e($device)?>" data-event="<?=(int)($event['id']??0)?>" data-owner="<?=$owner?>" data-csrf="<?=e($csrf)?>">
-<nav><a href="phone-location.php">VP3 Phone</a><?php if($mode==='scan'):?> · <a href="contacts.php">Contacts</a><?php endif;?></nav>
+<nav><a href="phone-location.php">VP3 Phone</a><?php if($mode==='scan'):?> · <a href="contacts.php">Contacts</a> · <a href="contact-card-event.php?recent=1">Recent card scans</a><?php endif;?></nav>
 <h1><?=e($title)?></h1>
 <?php if($mode==='remote'):?>
 <section id="remote" hidden><img id="art" alt="" hidden><h2 id="title"></h2><label>Playback position <input id="seek" type="range" min="0" step="1"></label><output id="time"></output>

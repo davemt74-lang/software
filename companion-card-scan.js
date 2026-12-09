@@ -248,7 +248,8 @@
           ++version;clearMatch();discardSide('front');discardSide('back');fieldSources.clear();side='front';id('details').reset();id('alternatives').replaceChildren();showPicker();
           id('reviewed').hidden=true;id('match').replaceChildren();status('Saved the corrected card with '+values.name+'. ');
           const a=document.createElement('a');a.href='contacts.php?edit_cloud='+result.contact_id;a.textContent='Open contact';const share=document.createElement('a');share.href='my-contact-qr.php';share.textContent='Show my contact QR';
-          id('status').append(a, ' · ', share);
+          const follow=document.createElement('a');follow.href='contact-email-followup.php?contact='+result.contact_id+'&scan='+result.scan_id;follow.textContent='Follow up';
+          id('status').append(a,' · ',follow,' · ',share);
           window.VP3MeetingNotes(id('scan-meeting-note'),{contact:result.contact_id,scan:result.scan_id,request});
         }catch(err){status(err.message);}finally{saving=false;controls.forEach(b=>b.disabled=false);}
       };

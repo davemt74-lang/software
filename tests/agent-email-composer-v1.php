@@ -232,6 +232,7 @@ try {
         && $repaired['edit_revision']!==$repair['edit_revision'],
         'removing an unavailable image creates a fresh reviewed snapshot');
 
+    require __DIR__.'/fixtures/contact-email-followup-assertions.php';
     $revoked=$act(['action'=>'compose_create','request_id'=>str_repeat('e',32)]);
     $pdo->prepare('UPDATE agent_connections_v1 SET authorization_key=? WHERE id=7')->execute([str_repeat('b',64)]);
     composer_reject(409,static fn()=>$save($revoked,'recipient@example.test','Subject','Body'),

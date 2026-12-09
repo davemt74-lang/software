@@ -159,7 +159,7 @@ function agent_connections_permissions_v1(array $row): array
 function agent_connections_find_v1(PDO $pdo, int $ownerId, string|int $selector, bool $lock = false): ?array
 {
     $key = is_int($selector) ? 'id' : 'provider';
-    $stmt = $pdo->prepare("SELECT * FROM agent_connections_v1 WHERE owner_user_id=? AND $key=?".($lock ? ' FOR UPDATE' : ''));
+    $stmt = $pdo->prepare("SELECT * FROM agent_connections_v1 WHERE owner_user_id=? AND $key=?".($lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql' ? ' FOR UPDATE' : ''));
     $stmt->execute([$ownerId,$selector]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     return is_array($row) ? $row : null;
