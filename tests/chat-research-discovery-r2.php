@@ -2,18 +2,21 @@
 declare(strict_types=1);
 if(($argv[1]??'')==='--transport-fixture'){
  if(function_exists('curl_init'))throw new RuntimeException('Transport fixture requires the explicit no-INI child.');
- $names=['CURLOPT_RETURNTRANSFER','CURLOPT_WRITEFUNCTION','CURLOPT_CONNECTTIMEOUT','CURLOPT_TIMEOUT','CURLOPT_FOLLOWLOCATION','CURLOPT_MAXREDIRS','CURLOPT_USERAGENT','CURLOPT_HTTPHEADER','CURLINFO_HTTP_CODE'];foreach($names as $i=>$n)define($n,$i+1);
+ $names=['CURLOPT_RETURNTRANSFER','CURLOPT_WRITEFUNCTION','CURLOPT_CONNECTTIMEOUT','CURLOPT_TIMEOUT','CURLOPT_FOLLOWLOCATION','CURLOPT_MAXREDIRS','CURLOPT_USERAGENT','CURLOPT_HTTPHEADER','CURLINFO_HTTP_CODE','CURLE_OPERATION_TIMEDOUT'];foreach($names as $i=>$n)define($n,$i+1);
  $options=[];$status=200;$body='<html><body>Controlled search result</body></html>';$written=null;$target='';
  function curl_init(string $url):object{global $target;$target=$url;return new stdClass();}
  function curl_setopt_array(object $ch,array $opts):bool{global $options;$options=$opts;return true;}
  function curl_exec(object $ch):bool{global $options,$body,$written;$written=$options[CURLOPT_WRITEFUNCTION]($ch,$body);return $written===strlen($body);}
  function curl_getinfo(object $ch,int $key):int{global $status;return $status;}
+ function curl_errno(object $ch):int{return $GLOBALS['transportErrno']??0;}
  function curl_close(object $ch):void{}
  require __DIR__.'/../includes/agent-tools-v84.php';
  booking_agent_web_search('scoped question',2);
  if($target!=='https://html.duckduckgo.com/html/?q=scoped%20question'||$options[CURLOPT_FOLLOWLOCATION]!==false||$options[CURLOPT_TIMEOUT]!==9||$options[CURLOPT_CONNECTTIMEOUT]!==4||$written!==strlen($body))throw new RuntimeException('Transport query, redirect or timeout boundary failed.');
  $status=302;if(booking_agent_web_search('query',2)!==[])throw new RuntimeException('Redirect accepted.');
  $status=200;$body=str_repeat('x',2000001);if(booking_agent_web_search('query',2)!==[]||$written!==0)throw new RuntimeException('Oversized response accepted.');
+ $transportErrno=CURLE_OPERATION_TIMEDOUT;
+ if((booking_agent_web_search_response('query')['failure']??'')!=='timeout')throw new RuntimeException('Transport timeout was not identified.');
  echo 'PASS transport';exit;
 }
 require __DIR__.'/../includes/chat-browser-research-v1.php';

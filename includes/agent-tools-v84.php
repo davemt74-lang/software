@@ -307,7 +307,7 @@ function booking_agent_web_search(string $query, int $limit = 8): array
 /** Structured status for collectors that must distinguish a provider failure from no matches. */
 function booking_agent_web_search_response(string $query,int $limit=8,int $timeout=9): array
 {
-    if (!function_exists('curl_init') || !class_exists('DOMDocument')) return ['ok'=>false,'provider'=>'DuckDuckGo','results'=>[],'failure'=>'missing_extension'];
+    if (!function_exists('curl_init')) return ['ok'=>false,'provider'=>'DuckDuckGo','results'=>[],'failure'=>'missing_extension'];
     $timeout=max(1,min(9,$timeout));
     $url = 'https://html.duckduckgo.com/html/?q=' . rawurlencode($query);
     $curl = curl_init($url);$html='';
@@ -332,7 +332,7 @@ function booking_agent_web_search_response(string $query,int $limit=8,int $timeo
     }
     $results=booking_agent_parse_web_search($html,$limit);
     $confirmed=($results!==[]||preg_match('/no-results|result--no-result|No results found/i',$html))&&!preg_match('/anomaly-modal|challenge-form|bots use DuckDuckGo|captcha/i',$html);
-    return ['ok'=>(bool)$confirmed,'provider'=>'DuckDuckGo','results'=>$results]+($confirmed?[]:['failure'=>'unverified_page']);
+    return ['ok'=>(bool)$confirmed,'provider'=>'DuckDuckGo','results'=>$results]+($confirmed?[]:['failure'=>class_exists('DOMDocument')?'unverified_page':'missing_extension']);
 }
 
 function booking_agent_parse_web_search(string $html,int $limit=8): array
