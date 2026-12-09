@@ -88,6 +88,7 @@ function member_navigation_active_key(?string $scriptName = null): string
         'appointment-lifecycle.php'=>'appointment_lifecycle',
         'commerce.php'=>'commerce',
         'campaigns.php'=>'campaigns',
+        'advertising.php'=>'advertising',
         'rewards.php'=>'rewards',
         'reward-inbox.php'=>'chat',
         'reward-considering.php'=>'chat',
@@ -116,7 +117,7 @@ function member_navigation_section_label(string $key): string
     return match($key){
         'home','chat','profile_agent','voice_profile'=>'Agent',
         'messages','contacts','connections','knowledge','media_library','phone_tracking','canvases','local_knowledge','memory','transcriptions','calendar'=>'Workspace',
-        'meetings','scheduling','appointment_lifecycle','commerce','campaigns','rewards','claim_terminal','profile_commerce','profile_commerce_delivery','profile_commerce_refunds'=>'Business',
+        'meetings','scheduling','appointment_lifecycle','commerce','campaigns','advertising','rewards','claim_terminal','profile_commerce','profile_commerce_delivery','profile_commerce_refunds'=>'Business',
         'team','team_scheduling','team_workspaces'=>'Team',
         'music_workspace','music_library','music_releases','music_player'=>'Music',
         'account','homeserver','hosting','apps','client_updates','plugins','subscription','token_packs','ai_usage'=>'Account',
@@ -158,6 +159,9 @@ function member_navigation_menu_links(?array $user = null): array
     if($chatAllowed)$add($links,'chat','Main Feed',url('/chat.php'),'primary');
     if($accountAllowed && $chatAllowed && (!function_exists('vp3_participant_scope_v1') || vp3_participant_scope_v1() === null))
         $add($links,'specialist_training','Specialist Training',url('/specialist-training-dashboard.php'),'agent');
+
+    if($chatAllowed && (!function_exists('vp3_participant_scope_v1') || vp3_participant_scope_v1() === null))
+        $add($links,'advertising','Advertising',url('/advertising.php'),'agent');
 
     $profileUrl=member_navigation_profile_url($user);if($profileUrl!=='')$add($links,'profile','View Profile',$profileUrl,'identity');
     if($accountAllowed){

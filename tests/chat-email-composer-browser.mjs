@@ -24,6 +24,8 @@ function makeDraft(cid,{reply = false,...values} = {}) {
   drafts.set(id,draft);return draft;
 }
 const publicDraft = draft => ({...draft,can_send:!!draft.to && !!draft.body && (!!draft.subject || draft.is_reply) && draft.status === 'prepared'});
+const createdByRequest = new Map();
+let loseCreateResponse = true;
 const nextToken = draft => { draft.review_token += '-next';draft.edit_revision=draft.id+draft.review_token.length.toString(16).padStart(32,'0');draft.saved_at = new Date().toISOString(); };
 const originalReply = makeDraft(42,{reply:true,to:'sender@example.test',subject:'Re: Project details',body:'The Agent’s source-bound reply.'});
 page.on('pageerror',error => errors.push(error.message));
@@ -48,7 +50,9 @@ await page.route('https://compose.test/api/chat-email-v1.php',async route => {
   const ok = result => route.fulfill({json:{ok:true,...result}}).catch(() => {});
   if (input.action === 'compose_create') {
     assert.match(input.request_id,/^[a-f0-9]{32}$/);
-    return ok({draft:publicDraft(makeDraft(input.conversation_id,{to:input.to || '',subject:input.subject || '',body:input.body || ''}))});
+    if (!createdByRequest.has(input.request_id)) createdByRequest.set(input.request_id,makeDraft(input.conversation_id,{to:input.to || '',subject:input.subject || '',body:input.body || ''}));
+    if (loseCreateResponse) { loseCreateResponse=false;return route.abort('failed'); }
+    return ok({draft:publicDraft(createdByRequest.get(input.request_id))});
   }
   if (input.action === 'compose_list') {
     const all = [...drafts.values()].filter(d => input.queue_scope === 'agent' || d.cid === input.conversation_id);
@@ -142,7 +146,10 @@ try {
   await bootstrap();
   await page.getByRole('button',{name:'Gmail',exact:true}).click();
   await page.getByRole('button',{name:'Compose new email',exact:true}).click();
-  await editor().getByLabel('To',{exact:true}).waitFor();
+  await editor().getByRole('button',{name:'Retry opening draft'}).click();
+  await editor().getByLabel('Subject',{exact:true}).waitFor();
+  assert.equal(createdByRequest.size,1);
+  assert.equal(requests.filter(r=>r.action==='compose_create').length,2);
   const first = [...drafts.values()].at(-1);
   await editor().getByLabel('Subject',{exact:true}).fill('A partial draft');
   await editor().getByRole('button',{name:'Save draft',exact:true}).click();

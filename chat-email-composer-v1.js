@@ -247,6 +247,7 @@
       state.followSettings.root.hidden = draft?.status === 'sent' || draft?.is_followup === true || !draft?.watch_review_token && !following;
       state.followSettings.setDisabled(busy || locked || draft?.is_followup === true || !draft?.watch_review_token);
     }
+    state.reopen.hidden = !state.createInput || Boolean(draft) || busy;
     state.refresh.hidden = !draft;
     state.refresh.disabled = Boolean(busy);
     state.discard.disabled = Boolean(busy || !draft || !['prepared','write_failed','write_queued','stale','source_check','answered','failed','expired'].includes(draft.status));
@@ -993,6 +994,7 @@
     state.changed = node('small');
     state.save = button('Save draft',() => void save(state));state.save.dataset.emailSave = '';
     state.send = button('Send',() => void send(state),'vp3-email-compose-primary');state.send.dataset.emailSend = '';
+    state.reopen = button('Retry opening draft',() => void createDraft(state));state.reopen.hidden = true;
     state.refresh = button('Reload saved draft',() => navigate(state,() => void refreshDraft(state)));
     state.checkSend = button('Check send status',() => void checkSend(state));
     state.retry = button('Retry Agent draft',() => void write(state,true));
@@ -1001,7 +1003,7 @@
     const secondary = node('div','','vp3-email-compose-secondary');secondary.append(state.retry,state.latest,state.checkSend,state.refresh,state.discard);
     actions.append(state.changed,state.save,state.send);editor.append(secondary,actions);
     state.list = node('section','','vp3-email-compose-list');state.list.hidden = true;
-    shell.append(header,state.notice,state.leave,state.conflict,state.followRecordHost,editor,state.list);
+    shell.append(header,state.notice,state.reopen,state.leave,state.conflict,state.followRecordHost,editor,state.list);
     return state;
   }
   async function start(options = {}) {
@@ -1039,14 +1041,23 @@
   async function openCompose(options = {}) {
     if (cfg.fixedDraftId) return false;
     const state = await start(options);if (!state) return false;
-    state.busy = true;controls(state);
+    state.createInput = {request_id:nonce(),
+      ...(typeof options.to === 'string' ? {to:options.to} : {}),
+      ...(typeof options.subject === 'string' ? {subject:options.subject} : {}),
+      ...(typeof options.body === 'string' ? {body:options.body} : {})};
+    return createDraft(state);
+  }
+  async function createDraft(state) {
+    if (!current(state) || state.busy || !state.createInput) return false;
+    state.busy = true;controls(state);setNotice(state,'Opening Gmail draft…');
     try {
-      const result = await api(state,'compose_create',{request_id:nonce(),
-        ...(typeof options.to === 'string' ? {to:options.to} : {}),
-        ...(typeof options.subject === 'string' ? {subject:options.subject} : {}),
-        ...(typeof options.body === 'string' ? {body:options.body} : {})});
-      adopt(state,result.draft);state.to.focus();return true;
-    } catch (error) { failure(state,error);return false; }
+      const result = await api(state,'compose_create',state.createInput);
+      adopt(state,result.draft);state.createInput = null;state.to.focus();return true;
+    } catch (error) {
+      if (error.name !== 'AbortError' && !error.status) setNotice(state,'The draft could not be confirmed. Retry opening this same draft.');
+      else failure(state,error);
+      return false;
+    }
     finally { state.busy = false;controls(state); }
   }
   async function openDraft(selection,options = {}) {

@@ -67,6 +67,10 @@ $transport=static function(array $sub,array $vapid,string $payload,array $option
 };
 vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,time());
 ppe_check(array_keys($payloads[0])===['v','event_ref','receipt_token'],'push payload carries only version, opaque reference and display capability');
+$preview=fn(array $phone)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$event['event_ref']])['activity_preview']??null;
+ppe_check($preview($a)===['title'=>'Phone Chat · Owner','body'=>'Private owner response'],'phone sees the actual reply on the lock screen');
+ppe_check($preview($b)===null&&$preview($c)===null,'another phone and account cannot preview the reply');
+ppe_check((int)vp3_phone_push_delivery_event_v1($pdo,$event['event_ref'])['opened_epoch']===0,'preview does not mark the notification as opened');
 $resolved=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$event['event_ref']]);
 ppe_check($resolved['target']===['tab'=>'chat','request_id'=>$rid]&&$resolved['opened_epoch']>0,'real holder action resolves exact private Chat turn');
 ppe_check(!isset($resolved['source']),'canonical source identifiers are not an unrestricted projection');

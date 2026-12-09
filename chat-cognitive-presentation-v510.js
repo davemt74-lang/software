@@ -616,7 +616,7 @@
         owner_turn_pending:'Waiting for the current Chat turn',recent_proactive_post:'Waiting after a recent proactive update',
         awaiting_reply:'Earlier question still open. Continuing to explore other topics.',no_question:'No current question',higher_priority:'Higher-priority work is queued',
         report_only:'The last scan kept questions in the Curiosity report',already_offered:'This question already appeared in Chat'};
-      for (const family of ['gmail','tasks','planning','media','canvas','curiosity','connected-sites','transcripts','marketing','profile']) {
+      for (const [family] of debugSpecialists) {
         const result = scan.specialists?.[family];
         if (!Object.hasOwn(coverageLabels,result?.coverage)) continue;
         const details = [coverageLabels[result.coverage]];
@@ -703,7 +703,7 @@
     };
     const replyStates = {open:'Awaiting your reply',discussed:'Reply recorded',deferred:'Follow-up deferred',
         queued:'Follow-up queued',stale:'Finding changed',declined:'Declined',owner_resolved:'Marked resolved by owner',completed:'Follow-up completed'};
-    for (const family of ['tasks','planning','gmail','canvas','curiosity','media','connected-sites','transcripts','marketing','profile']) {
+    for (const [family] of debugSpecialists) {
       const handoff = engagement.specialist_handoffs?.[family];
       if (!id(handoff?.run_id) || !Object.hasOwn(handoffStates,handoff.state)) continue;
       const details = [handoffStates[handoff.state]];
@@ -919,7 +919,7 @@
 
   function browserConnectionSnapshot() {
     if(!configurationMatches()||participantContext())return null;
-    try{return window.VP3ChatConnectionDiagnosticsV1?.snapshot?.()||null;}catch{return null;}
+    try{return window.VP3ChatConnectionDiagnosticsV1?.snapshot?.({includeFeatures:true})||null;}catch{return null;}
   }
   function browserConnectionLines(connection) {
     if(!connection)return ['Chat connection: Browser diagnostics are unavailable in this page.'];
@@ -929,6 +929,13 @@
     const lines=['Chat connection: '+(labels[connection.state]||'Unavailable'),
       'Browser network: '+(connection.online?'Online':'Offline'),
       'Voice and Canvas: '+(connection.ready?'Chat ready':'Waiting for Chat')];
+    const nav=connection.navigation;
+    if(nav)for(const [key,name] of [['firstByte','Document request to first byte'],['html','HTML download'],['dom','Navigation to DOM ready']]){
+      if(Number.isFinite(nav[key]))lines.push(name+': '+nav[key]+' ms');
+    }
+    for(const [key,name] of [['chat_shell','Server Chat shell'],['chat_assembly','Server page assembly']]){
+      if(Number.isFinite(nav?.server?.[key]))lines.push(name+': '+nav.server[key]+' ms');
+    }
     const last=connection.history;
     if(last){
       const state={loading:'Loading',ready:'Loaded',failed:'Failed',cancelled:'Cancelled'}[last.state]||'Unknown';
@@ -941,6 +948,8 @@
     }
     if(connection.historyRequest){
       const request=connection.historyRequest;
+      if(Number.isFinite(request.history_rows)&&Number.isFinite(request.history_cards))
+        lines.push('History on server: '+request.history_rows+' ms reading rows · '+request.history_cards+' ms preparing message cards');
       lines.push('Latest history request: '+[request.reason==='pending'?'Pending':request.reason==='complete'?'Completed':request.reason==='aborted'?'Cancelled':'Failed',request.status?'HTTP '+request.status:'No HTTP response',request.durationMs===null?'':request.durationMs+' ms'].filter(Boolean).join(' · '));
     }
     const phone=connection.phone;
@@ -1363,7 +1372,7 @@
     return {current:lines.join('\n'),history};
   }
 
-  const debugSpecialists = [
+  const legacyDebugSpecialists = [
     ['gmail','Gmail'],['planning','Planning & Scheduling'],['tasks','Tasks & Lists'],
     ['transcripts','Transcriptions'],['media','Media & Entertainment'],['profile','Profile'],['curiosity','Curiosity'],
     ['connected-sites','Connected Sites'],['canvas','Canvas Apps'],['research','Research'],
@@ -1371,6 +1380,14 @@
     ['marketing','Marketing'],['commerce','Commerce'],['development','Agent Development'],['app-suggestions','App Suggestions'],
     ['eyes','Agent Eyes'],['operator','Operator'],['ob1','OB1'],['brainstorm','Brainstorming']
   ];
+  // Older Chat shells supply no catalog. OB1 is a runtime coordinator.
+  const debugSpecialists = cfg.specialistLabels && typeof cfg.specialistLabels === 'object'
+    ? [...Object.entries(cfg.specialistLabels).filter(([id,name]) =>
+        /^[a-z][a-z0-9-]{0,47}$/.test(id) && typeof name === 'string' && name.trim()), ['ob1','OB1']]
+    : legacyDebugSpecialists;
+  for(const [id,name] of debugSpecialists){
+    if(!Object.hasOwn(initiativeEngagementLabels.specialist,id))initiativeEngagementLabels.specialist[id]=name;
+  }
   const debugOpportunityLanes = {research:'research',mission:'missions','app-suggestions':'app_suggestions','image-generator':'media_images',brainstorm:'brainstorm'};
   const debugCoverage = {ready:'Checked',limited:'Partially checked',unconfigured:'Source inactive',unavailable:'Could not check'};
   const debugHandoff = {working:'Preparing for Chat',queued:'Queued for Chat',waiting:'Ready for delivery',
@@ -1550,10 +1567,10 @@
   }
 
   function createDebugActivity(current,container) {
-    const coordinator = debugSpecialists.at(-1);
-    for (const [id,title] of [coordinator,...debugSpecialists.slice(0,-1)]) {
+    const ordered = [...debugSpecialists].sort(([a],[b]) => Number(b==='brainstorm')-Number(a==='brainstorm'));
+    for (const [id,title] of ordered) {
       const lane = document.createElement('li');
-      lane.style.setProperty('--initiative-debug-signal',debugActivityColors[id]);
+      lane.style.setProperty('--initiative-debug-signal',debugActivityColors[id] || '#426577');
       const name = document.createElement('span');
       name.className = 'initiative-debug-signal-name';
       name.textContent = title;
@@ -1864,7 +1881,27 @@
       eyesDebugLines(browserEyes,null,browserVoice).join('\n'),
       browserVoice ? browserVoiceDebugLines(browserVoice).join('\n') : ''].filter(Boolean).join('\n\n'),history:''}
       : initiativeDebugReport(current.snapshot?.initiative ?? initiativeHealth(),current.snapshot,current.readStatus,browserVoice,browserEyes,browserCanvas,signals);
-    report.current=connectionLines.join('\n')+'\n\n'+report.current;
+    const roster = debugSpecialists.map(([id,name]) => name + ': ' + (signals.get(id)?.label || 'No activity verified'));
+    const features=(connection?.features||[]).map(({name,latest})=>{
+      const evidence=latest ? [latest.endpoint,latest.action,latest.status?'HTTP '+latest.status:latest.reason,
+        initiativeDebugTime(latest.at)].filter(Boolean).join(' · ') : 'No recent request observed in this Chat tab';
+      return name+': '+evidence;
+    });
+    if(connection?.ready && current.conversationId>0){
+      for(const [name,selector] of [
+        ['Shopping trip recaps and Shop again','[data-shopping-recap]'],
+        ['Shopping replacement decisions','[data-shopping-replacement]'],
+        ['Operator briefing and callback reminders','[data-operator-brief]'],
+        ['Advertising recovery and delivery details','[data-ad-recovery]'],
+        ['Production review and video delivery','[data-production-video-review],[data-production-video-revision],[data-production-video-export]']
+      ]){
+        const count=thread.querySelectorAll(selector).length;
+        if(count)features.push(name+': '+count+' rendered in this conversation');
+      }
+    }
+    current.features.textContent=features.join('\n');
+    report.current=[...connectionLines,'','Specialists in this build',...roster,
+      ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
     if (current.historyReport.textContent !== report.history) current.historyReport.textContent = report.history;
     current.history.hidden = !report.history;
@@ -1979,13 +2016,14 @@
       '<aside id="initiativeDebugDetail" class="initiative-debug-detail" aria-labelledby="initiativeDebugDetailTitle" tabindex="0">' +
       '<h4 id="initiativeDebugDetailTitle"></h4><p data-initiative-debug-detail-status></p>' +
       '<p data-initiative-debug-detail-empty>No further details are available for this specialist.</p><dl></dl><div data-initiative-debug-groups></div></aside></div></section>' +
+      '<details><summary>Feature activity in this Chat tab</summary><pre data-initiative-debug-features></pre></details>' +
       '<details data-initiative-debug-technical><summary>Full diagnostic report</summary><pre data-initiative-debug-report></pre></details>' +
       '<details data-initiative-debug-history hidden><summary>History</summary><pre data-initiative-debug-history-report></pre></details></div>';
     const copy = panel.querySelector('[data-initiative-debug-copy]');
     const status = panel.querySelector('[data-initiative-debug-copy-status]');
     const refresh = panel.querySelector('[data-initiative-debug-refresh]');
     refresh.disabled = conversationId === 0;
-    const current = {panel,conversationId,refresh,report:panel.querySelector('[data-initiative-debug-report]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
+    const current = {panel,conversationId,refresh,report:panel.querySelector('[data-initiative-debug-report]'),features:panel.querySelector('[data-initiative-debug-features]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
       motionRuntime:panel.querySelector('[data-initiative-debug-motion-runtime]'),motionReport:panel.querySelector('[data-initiative-debug-motion-report]'),
       eyesStartup:panel.querySelector('[data-initiative-debug-eyes-startup]'),eyesStartupReport:panel.querySelector('[data-initiative-debug-eyes-startup-report]'),
       history:panel.querySelector('[data-initiative-debug-history]'),historyReport:panel.querySelector('[data-initiative-debug-history-report]'),

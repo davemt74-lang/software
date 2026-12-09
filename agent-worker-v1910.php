@@ -124,22 +124,34 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         $counts['scheduled_followups']=vp3_initiative_followup_worker_maintenance_v1($pdo,$ownerLimit);
         try{
             vp3_initiative_sweep_v1($pdo,$ownerLimit);
-            if(agent_brain_schema_ready()&&agent_job_engine_schema_ready_v1900($pdo)){
-                agent_worker_health_observe_v1(true);
-            }
-        }catch(Throwable $e){agent_worker_health_observe_v1(false);agent_runtime_v125_trace('initiative.sweep_failed',['error_class'=>get_class($e)]);}
+            $ready=agent_brain_schema_ready()&&agent_job_engine_schema_ready_v1900($pdo);
+            agent_worker_health_observe_v1($ready);
+            if(!$ready)$counts['failed']++;
+        }catch(Throwable $e){$counts['failed']++;agent_worker_health_observe_v1(false);agent_runtime_v125_trace('initiative.sweep_failed',['error_class'=>get_class($e)]);}
     }
     $ownerIds=agent_worker_runner_owner_ids_v1910($pdo,$ownerLimit);
-    if($executor==='all'||$executor==='cloud'){cloud_mission_schema_v1($pdo);cloud_mission_schedules_schema_v1($pdo);cloud_mission_schedule_background_v1($pdo);$ownerIds=array_values(array_unique(array_merge(cloud_mission_schedule_owner_ids_v1($pdo,$ownerLimit),$ownerIds)));}
+    $schedulesReady=false;
+    if($executor==='all'||$executor==='cloud'){
+        try{
+            cloud_mission_schema_v1($pdo);
+            cloud_mission_schedules_schema_v1($pdo);
+            cloud_mission_schedule_background_v1($pdo);
+            $ownerIds=array_values(array_unique(array_merge(cloud_mission_schedule_owner_ids_v1($pdo,$ownerLimit),$ownerIds)));
+            $schedulesReady=true;
+        }catch(Throwable $e){
+            $counts['failed']++;
+            agent_runtime_v125_trace('worker.mission_schedules.failed',['error_class'=>get_class($e)]);
+        }
+    }
     foreach($ownerIds as $uid){
         $user=agent_cognitive_loop_v310_user($uid);
         if(!$user)continue;
         $counts['owners']++;
         if($executor==='all'||$executor==='cloud'){
             try{
-                cloud_mission_schedule_tick_v1($pdo,$user);
+                if($schedulesReady)cloud_mission_schedule_tick_v1($pdo,$user);
                 $result=agent_worker_cloud_execute_once_v1910($pdo,$user,25);
-                cloud_mission_schedule_tick_v1($pdo,$user);
+                if($schedulesReady)cloud_mission_schedule_tick_v1($pdo,$user);
                 if(($result['reason']??'')==='completed')$counts['cloud_completed']++;
                 elseif(($result['reason']??'')==='no_work')$counts['no_work']++;
                 elseif(empty($result['ok']))$counts['failed']++;
@@ -179,11 +191,15 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         try{
             require_once __DIR__.'/includes/agent-connection-gmail-inbox-v1.php';
             $counts['gmail_inbox_review']=agent_connection_gmail_inbox_sweep_v1($pdo,$ownerLimit);
+        }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
+        try{
             require_once __DIR__.'/includes/agent-connection-gmail-inbox-initial-v1.php';
             $counts['gmail_first_review']=agent_connection_gmail_inbox_initial_sweep_v1($pdo);
+        }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_initial.sweep_failed',['error_class'=>get_class($e)]);}
+        try{
+            require_once __DIR__.'/includes/agent-email-running-report-v1.php';
             $counts['gmail_content_report']=agent_email_running_report_sweep_v1($pdo);
-        }
-        catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
+        }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_report.sweep_failed',['error_class'=>get_class($e)]);}
     }
     if(($executor==='all'||$executor==='cloud')&&table_exists('vp3_desk_email_watch_v1')){
         try {
@@ -239,6 +255,7 @@ if(!$lock){fwrite(STDOUT,json_encode(['ok'=>true,'reason'=>'runner_already_activ
 
 $pdo=db();
 if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
+    if($executor==='cloud'||$executor==='all')agent_worker_health_observe_v1(false);
     if($pdo instanceof PDO){
         try{vp3_initiative_sweep_v1($pdo,$ownerLimit);}
         catch(Throwable $e){agent_runtime_v125_trace('live_context.cleanup_unavailable',['error_class'=>get_class($e)]);}

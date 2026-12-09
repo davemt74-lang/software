@@ -28,6 +28,16 @@ function request_performance_chat_history_read(): bool
     return $read = in_array($input['action'] ?? 'send', ['list','load','messages_after'], true);
 }
 
+function request_performance_interactive_agent_request(): bool
+{
+    $script = realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    return match ($_SERVER['REQUEST_METHOD'] ?? '') {
+        'POST' => $script === STONEFELLOW_ROOT.'/api/chat-email-v1.php',
+        'GET' => $script === STONEFELLOW_ROOT.'/api/agent-top-of-mind-v1.php',
+        default => false,
+    };
+}
+
 /** Saved Phone tabs must not wait on unrelated request-driven queues. */
 function request_performance_phone_state_read(): bool
 {

@@ -22,7 +22,7 @@ if(isset($_SERVER['HTTP_X_VP3_WORKING_ATTENTION'])&&!hash_equals(vp3_catch_up_pa
     http_response_code(403);echo json_encode(['ok'=>false,'code'=>'account_changed','error'=>'Your Chat session changed. Refresh the page and try again.']);exit;
 }
 $pdo=db();if(!$pdo||!table_exists('chat_conversations')||!user_agent_system_schema_ready_v236($pdo)){http_response_code(503);echo json_encode(['ok'=>false,'error'=>'Agent Chat storage is not ready. An administrator needs to run the database upgrade.']);exit;}
-$userId=(int)$user['id'];$brainAllowed=personal_capability_has_v242('agent_brain.access',$user);
+$userId=(int)$user['id'];
 $requestedAgentId=max(0,(int)($_GET['agent']??0));
 try{$activeAgent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$requestedAgentId);}catch(RuntimeException $e){http_response_code(404);echo json_encode(['ok'=>false,'error'=>$e->getMessage()]);exit;}
 $principal=vp3_agent_chat_principal_v380($user,$activeAgent);
@@ -37,7 +37,7 @@ function chat_v236_authorized_media(array $media,array $context): array{$titles=
 function chat_v236_calendar_context_events(array $awareness): array{$events=[];if(empty($awareness['available']))return $events;$current=is_array($awareness['current']??null)?$awareness['current']:null;if($current){$events[]=['id'=>'calendar-current-'.(string)($current['ref']??''),'type'=>'event','event_kind'=>'calendar_current','title'=>(string)($current['title']??'Current commitment'),'summary'=>'In progress until '.(string)($current['end_local']??'').'.','source'=>'calendar_awareness'];}$next=is_array($awareness['next']??null)?$awareness['next']:null;if($next){$events[]=['id'=>'calendar-next-'.(string)($next['ref']??''),'type'=>'event','event_kind'=>'calendar_next','title'=>(string)($next['title']??'Next commitment'),'summary'=>'Starts '.(string)($next['start_local']??'').' · '.max(0,(int)($next['starts_in_minutes']??0)).' minutes from now.','source'=>'calendar_awareness'];}foreach(array_slice((array)($awareness['conflicts']??[]),0,2) as $index=>$conflict){if(!is_array($conflict))continue;$events[]=['id'=>'calendar-conflict-'.$index.'-'.sha1((string)($conflict['left_ref']??'').'|'.(string)($conflict['right_ref']??'')),'type'=>'event','event_kind'=>'calendar_conflict','title'=>'Calendar overlap','summary'=>(string)($conflict['left_title']??'Scheduled item').' overlaps '.(string)($conflict['right_title']??'Scheduled item').' by about '.max(1,(int)($conflict['overlap_minutes']??0)).' minutes.','source'=>'calendar_awareness'];}return array_slice($events,0,4);}
 
 try{
-if($action==='list'){[$scope,$params]=chat_v236_scope_sql($activeAgent,'c');$stmt=$pdo->prepare("SELECT c.id,c.title,c.created_at,c.updated_at,COALESCE(MAX(m.id),0) latest_message_id FROM chat_conversations c LEFT JOIN chat_messages m ON m.conversation_id=c.id WHERE c.user_id=? AND {$scope} GROUP BY c.id ORDER BY latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 50");$stmt->execute(array_merge([$userId],$params));echo json_encode(['ok'=>true,'conversations'=>$stmt->fetchAll(),'agent_name'=>(string)$principal['display_name'],'agent_id'=>(int)$principal['agent_id']]);exit;}
+if($action==='list'){[$scope,$params]=chat_v236_scope_sql($activeAgent,'c');$stmt=$pdo->prepare("SELECT c.id,c.title,c.created_at,c.updated_at,COALESCE((SELECT cm.id FROM chat_messages cm WHERE cm.conversation_id=c.id ORDER BY cm.id DESC LIMIT 1),0) latest_message_id FROM chat_conversations c WHERE c.user_id=? AND {$scope} ORDER BY latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 50");$stmt->execute(array_merge([$userId],$params));echo json_encode(['ok'=>true,'conversations'=>$stmt->fetchAll(),'agent_name'=>(string)$principal['display_name'],'agent_id'=>(int)$principal['agent_id']]);exit;}
 if($action==='activity'){
     $activeConversationId=0;
     if(array_key_exists('conversation_id',$input)){
@@ -62,6 +62,7 @@ if($action==='activity'){
     $activeMessageId=0;if($activeConversationId>0){$m=$pdo->prepare('SELECT COALESCE(MAX(id),0) FROM chat_messages WHERE conversation_id=?');$m->execute([$activeConversationId]);$activeMessageId=(int)$m->fetchColumn();}if(!table_exists('notifications')){echo json_encode(['ok'=>true,'updates'=>[],'latest_id'=>0,'unread_count'=>0,'conversation_id'=>$activeConversationId,'latest_message_id'=>$activeMessageId,'phone_updates'=>$phoneUpdates,'initiative_updates'=>$initiativeUpdates]);exit;}$afterId=max(0,(int)($input['after_id']??0));if($afterId>0){$n=$pdo->prepare("SELECT id,type,title,body,target_url,created_at FROM notifications WHERE user_id=? AND id>? AND type IN ('agent_track_share','producer_track_share','agent_supervisor_listen','stem_region_note','production_note','new_track_release','new_album_release','show_reminder','artist_post','release_deadline','release_action') ORDER BY id ASC LIMIT 30");$n->execute([$userId,$afterId]);$updates=$n->fetchAll();}else{$n=$pdo->prepare("SELECT id,type,title,body,target_url,created_at FROM notifications WHERE user_id=? AND type IN ('agent_track_share','producer_track_share','agent_supervisor_listen','stem_region_note','production_note','new_track_release','new_album_release','show_reminder','artist_post','release_deadline','release_action') AND created_at>=DATE_SUB(NOW(),INTERVAL 7 DAY) ORDER BY id DESC LIMIT 10");$n->execute([$userId]);$updates=array_reverse($n->fetchAll());}$latest=$pdo->prepare("SELECT COALESCE(MAX(id),0) FROM notifications WHERE user_id=? AND type IN ('agent_track_share','producer_track_share','agent_supervisor_listen','stem_region_note','production_note','new_track_release','new_album_release','show_reminder','artist_post','release_deadline','release_action')");$latest->execute([$userId]);echo json_encode(['ok'=>true,'updates'=>$updates,'latest_id'=>(int)$latest->fetchColumn(),'unread_count'=>notification_unread_count($user),'conversation_id'=>$activeConversationId,'latest_message_id'=>$activeMessageId,'phone_updates'=>$phoneUpdates,'initiative_updates'=>$initiativeUpdates],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);exit;}
 if($action==='new'){$workspaceId=artist_workspace_v181_scope_id($user);$conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$activeAgent,'New chat',$workspaceId);echo json_encode(['ok'=>true,'conversation_id'=>(int)$conversation['id']]);exit;}
 if($action==='load'){
+    $historyStarted=hrtime(true);
     $conversationId=(int)($input['conversation_id']??0);
     $conversation=chat_v236_conversation($pdo,$conversationId,$userId,$activeAgent);
     if(!$conversation){http_response_code(404);echo json_encode(['ok'=>false,'code'=>'conversation_not_found','error'=>'Conversation not found for this agent.']);exit;}
@@ -69,7 +70,10 @@ if($action==='load'){
     $agentId=(int)$principal['agent_id'];
     $window=vp3_chat_history_window_v1($pdo,$conversationId,$input,$userId,$agentId);
     $rows=vp3_agent_chat_include_source_v380($pdo,$user,$activeAgent,$conversationId,$window['rows'],$input['source_message_id']??null);
+    $rowsReady=hrtime(true);
     $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input);
+    header(sprintf('Server-Timing: history_rows;dur=%.1F, history_cards;dur=%.1F',
+        ($rowsReady-$historyStarted)/1e6,(hrtime(true)-$rowsReady)/1e6),false);
     echo json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'history_page'=>$window['page'],'agent_name'=>(string)$principal['display_name']]);
     exit;
 }
@@ -96,6 +100,7 @@ if($action==='messages_after'){
 }
 if($action==='delete'){$conversationId=(int)($input['conversation_id']??0);if(!chat_v236_conversation($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');homeserver_agent_v018_forget($userId,$conversationId);$pdo->prepare('DELETE FROM chat_conversations WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);echo json_encode(['ok'=>true]);exit;}
 if($action==='send'){
+    $brainAllowed=personal_capability_has_v242('agent_brain.access',$user);
     $payload=vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,allowConnectedSites:true);
     echo json_encode($payload,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
     exit;

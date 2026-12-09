@@ -65,7 +65,7 @@ const checks=[
  ['Reward routed pages render tabs/actions only in the top header',trayPage.includes('$memberHeaderShowTitle=false')&&trayPage.includes("$memberHeaderTitle=''")&&trayPage.includes("$memberHeaderSubtitle=''")],
  ['Reward routed pages omit redundant page title and description block',!trayPage.includes('class="reward-tray-head"')&&!trayPage.includes('id="rewardTrayTitle"')&&!trayPage.includes('id="rewardTraySubtitle"')&&!trayPage.includes('Your claimed certificate history.')],
  ['Enabled Campaigns plugin stays visible in navigation even before schema readiness',nav.includes("$campaignNavVisible=!empty($campaignState['enabled'])")&&nav.includes("$add($links,'campaigns','Campaigns'")&&nav.includes("$add($links,'rewards','Rewards'")],
- ['Primary sidebar order contains Campaigns then Rewards then Team',sidebar.includes("'profile_commerce','campaigns','rewards','team'")&&sidebar.includes("'campaigns'=>'Campaigns'")&&sidebar.includes("'rewards'=>'Rewards'")],
+ ['Primary sidebar order contains Campaigns, Advertising, Rewards and Team',sidebar.includes("'profile_commerce','campaigns','advertising','rewards','team'")&&sidebar.includes("'campaigns'=>'Campaigns'")&&sidebar.includes("'rewards'=>'Rewards'")],
  ['Campaigns and Rewards duplicate into bottom user menu',sidebar.includes("array_reverse(['campaigns','rewards'])")&&sidebar.includes('$dualFooterLink')],
  ['Reward Wallet is not a sidebar key',!sidebar.includes('reward_wallet')],
  ['Fresh setup and upgrade run canonical platform schema migration',setup.includes('campaigns_rewards_platform_ensure_schema_v100')&&upgrade.includes('campaigns_rewards_platform_ensure_schema_v100')],

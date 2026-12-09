@@ -53,9 +53,10 @@ function vp3_paired_phone_pending_v1(PDO $pdo,int $uid,int $aid,int $cid): bool
 /** Both history and foreground announcements use the same scoped markers and reply action. */
 function vp3_paired_phone_owner_rows_v1(PDO $pdo,int $uid,int $aid,int $cid,string $filter,array $params,int $limit=0): array
 {
-    return vp3_phone_sql_v1($pdo,"SELECT t.*,d.device_name,d.device_status,d.expires_at,
+    return vp3_phone_sql_v1($pdo,"SELECT t.*,d.device_name,d.device_status,d.expires_at,u.display_name AS owner_name,
         o.owner_message_id,o.message AS owner_reply,o.announced AS announced_owner
         FROM vp3_paired_phone_turns_v1 t JOIN vp3_phone_devices_v1 d ON d.owner_user_id=t.owner_user_id AND d.id=t.device_id
+        JOIN users u ON u.id=t.owner_user_id
         LEFT JOIN vp3_paired_phone_owner_replies_v1 o ON o.phone_message_id=t.user_message_id
         WHERE t.owner_user_id=? AND t.agent_id=? AND t.conversation_id=? AND ($filter)
         ORDER BY t.user_message_id".($limit>0?" LIMIT ".$limit:""),[$uid,$aid,$cid,...$params])->fetchAll(PDO::FETCH_ASSOC);
@@ -75,7 +76,8 @@ function vp3_paired_phone_prompt_context_v1(array $row): array
 function vp3_paired_phone_reply_text_v1(array $row,bool $owner): string
 {
     $name=vp3_phone_chat_label_v1(['name'=>$row['device_name']]);
-    return ($owner?'Your reply to ':'Reply to ').$name."\n".($owner?$row['owner_reply']:$row['reply']);
+    $sender=$owner?(trim((string)$row['owner_name']) ?: 'VP3 account owner'):'Agent';
+    return 'From '.$sender.' to '.$name."\n".($owner?$row['owner_reply']:$row['reply']);
 }
 
 /** Called inside the private Chat poll's owner lock. Each side is announced at most once. */

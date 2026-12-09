@@ -27,6 +27,7 @@ if(!$pdo)vp3_chat_read_api_json_v1(503,['ok'=>false,'error'=>'database_unavailab
 $method=strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'));
 if(!in_array($method,['GET','POST'],true))vp3_chat_read_api_json_v1(405,['ok'=>false,'error'=>'method_not_allowed']);
 try{
+    if($method==='GET'&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $input=$_GET;
     if($method==='GET'&&($input['action']??'')==='sidebar'){
         $raw=$input['conversation_ids']??null;

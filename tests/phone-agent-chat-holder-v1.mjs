@@ -214,7 +214,7 @@ try {
   await page.locator('#phone-tab-agent').press('ArrowLeft');
   await page.getByText('A personal follow-up.').waitFor();
   const historic = page.locator('[data-request="old-auto-turn"]');
-  assert.deepEqual(await historic.locator('small').allTextContents(),['You','Agent','Owner']);
+  assert.deepEqual(await historic.locator('small').allTextContents(),['Field phone','Agent','Studio']);
   assert.equal(await page.locator('.phone-chat-retry').count(),0);
   assert.equal(await page.locator('.phone-bubble.mine').count(),2);
   // The owner answers the earlier prompt, making its turn the latest server activity.
@@ -224,7 +224,8 @@ try {
   await chat.click();
   const lastTurn = page.locator('#phone-chat-turns .phone-turn').last();
   await lastTurn.getByText('Use the + button to open Camera.').waitFor();
-  assert.equal(await lastTurn.locator('.phone-bubble:not(.mine) small').textContent(),'Owner');
+  assert.equal(await lastTurn.locator('.phone-bubble.mine small').textContent(),'Field phone');
+  assert.equal(await lastTurn.locator('.phone-bubble:not(.mine) small').textContent(),'Studio');
   const footer = await page.locator('#phone-dock').boundingBox();
   assert.ok(footer && Math.abs(footer.y + footer.height - 550) <= 2,'composer must stay at viewport bottom');
   await input.fill('Unsent chat draft');

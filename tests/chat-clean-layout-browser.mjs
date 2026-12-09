@@ -42,7 +42,7 @@ function member_navigation_menu_links($user){
  $items=['home'=>'Home','chat'=>'Agent Chat','profile_agent'=>'Profile Agent','messages'=>'Messages',
   'contacts'=>'Contacts','connections'=>'Connections','knowledge'=>'My Knowledge','media_library'=>'Media Library',
   'transcriptions'=>'My Transcriptions','calendar'=>'My Calendar','scheduling'=>'Scheduling','profile_commerce'=>'Products',
-  'campaigns'=>'Campaigns','rewards'=>'Rewards','team'=>'Team','account'=>'Account','ai_usage'=>'AI Usage History'];
+  'campaigns'=>'Campaigns','advertising'=>'Advertising','rewards'=>'Rewards','team'=>'Team','account'=>'Account','ai_usage'=>'AI Usage History'];
  $out=[];foreach($items as $key=>$label)$out[]=['key'=>$key,'label'=>$label,'url'=>'/'.$key.'.php','group'=>'identity'];return $out;
 }
 $root=$argv[1];$mainSidebarActive='chat';$mainSidebarUseNewChatButton=true;
@@ -143,6 +143,9 @@ try{
     await page.waitForFunction(()=>document.querySelector('[data-agent-brief-content]').getAttribute('aria-busy')==='false');
     await page.waitForFunction(limited=>limited?document.getElementById('vp3CodingAgentModel').title.includes('No coding model is available'):
       !document.getElementById('vp3CodingAgentModel').disabled,limited);
+    const adLink=page.locator('[data-agent-primary-nav] [data-vp3-nav-key="advertising"]');
+    assert.equal(await adLink.getAttribute('href'),'/advertising.php');
+    assert.equal(await adLink.locator('xpath=preceding-sibling::div[contains(@class,"agent-nav-group-label")][1]').textContent(),'Plan & Sell');
     const input=page.locator('#chatInput');await input.fill(draft);await input.focus();
     await page.evaluate(()=>window.VP3_COGNITIVE_PRESENTATION.refresh());
     assert.equal(await input.inputValue(),draft);

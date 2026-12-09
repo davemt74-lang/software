@@ -4,6 +4,8 @@ declare(strict_types=1);
 /** Stable specialist identities. Display names and Soul text never select tools. */
 function vp3_specialist_catalog_v1(): array
 {
+    static $catalog = null;
+    if ($catalog !== null) return $catalog;
     $rows = [
         'production'=>['Production Specialist', 'basic', false, 'Review production decisions, assign team tasks and plan captures on request.'],
         'tasks'=>['Tasks & Lists', 'basic', true, 'Track tasks, lists, reminders and the next useful follow-up.'],

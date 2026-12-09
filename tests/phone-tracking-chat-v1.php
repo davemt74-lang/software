@@ -505,7 +505,7 @@ phone_chat_test($reply()===$sent,'replaying a manual reply yields its original m
 phone_chat_reject(fn()=>$reply(['message'=>'Another answer']),409,'simultaneous different replies cannot replace the first answer');
 $replySeen=$activity(2);
 phone_chat_test(count($replySeen)===1 && $replySeen[0]['phone_owner_reply'] && $replySeen[0]['phone_reply_to']===$fields['message_id']
-    && $replySeen[0]['speech']==="Your reply to Stage phone\nThe studio opens at noon." && $activity(2)===[],
+    && $replySeen[0]['speech']==="From Owner to Stage phone\nThe studio opens at noon." && $activity(2)===[],
     'the reply arrives in the originating private Chat once and is labeled as the owner');
 $holderTurns=static fn()=>vp3_paired_phone_chat_v1($pdo,$inbox['token'],'chat_status',['device_id'=>$inboxId])['turns'];
 phone_chat_test($holderTurns()[0]['reply']===$replyInput['message'] && $holderTurns()[0]['reply_author']==='owner','the holder receives the exact reply as an owner message');

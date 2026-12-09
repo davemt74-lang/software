@@ -14,9 +14,9 @@ function phonePushPayload(event){
     return {v:1,event_ref:value.event_ref,receipt_token:value.receipt_token};
   }catch(_error){return null;}
 }
-async function phonePushTripPreview(payload){
+async function phonePushActivityPreview(payload){
   if(!payload)return null;
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),1000);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3000);
   try{
     const response=await fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action:'push_preview',event_ref:payload.event_ref})});
@@ -30,6 +30,11 @@ async function phonePushTripPreview(payload){
       const sameDay=date.toDateString()===new Date().toDateString();
       const format={hour:'numeric',minute:'2-digit',...(sameDay?{}:{weekday:'short',month:'short',day:'numeric'})};
       return {title:'Arrival time changed',body:'New estimated arrival · '+date.toLocaleString([],format)};
+    }
+    const preview=value.activity_preview;
+    if(typeof preview?.title==='string'&&preview.title.trim()&&Array.from(preview.title).length<=80
+      &&typeof preview.body==='string'&&preview.body.trim()&&Array.from(preview.body).length<=160){
+      return {title:preview.title,body:preview.body};
     }
     return null;
   }catch(_error){return null;}
@@ -83,7 +88,7 @@ self.addEventListener('push',event=>{
   // Duplicate delivery uses the same tag instead of silently discarding a push.
   const options={body:'Open VP3 Phone to check your updates.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
     tag:payload?'vp3-phone-'+payload.event_ref:'vp3-phone-update',renotify:false,silent:false,data:payload?{v:1,event_ref:payload.event_ref}:null};
-  event.waitUntil(phonePushTripPreview(payload).then(preview=>{
+  event.waitUntil(phonePushActivityPreview(payload).then(preview=>{
     if(preview)options.body=preview.body;
     return self.registration.showNotification(preview?.title??'VP3 Phone',options);
   }).then(()=>payload?phonePushDisplayed(payload):undefined));

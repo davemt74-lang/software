@@ -504,7 +504,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
     $hash = vp3_extension_hash_v2000($token);
     $hint = vp3_phone_sql_v1($pdo,'SELECT id,owner_user_id FROM vp3_phone_devices_v1 WHERE token_hash=?',[$hash])->fetch(PDO::FETCH_ASSOC);
     if (!$hint) throw new RuntimeException('Phone connection unavailable.',403);
-    $result = vp3_phone_transaction_v1($pdo,static function() use ($pdo,$action,$input,$hint,$hash): array {
+    $result = vp3_phone_transaction_v1($pdo,static function() use ($pdo,$action,$input,$hint,$hash,$token): array {
         $owner = (int)$hint['owner_user_id'];
         $ownerName = vp3_phone_authorized_owner_v1($pdo,$owner,true);
         $now = time();
@@ -532,7 +532,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             vp3_phone_push_revoke_v1($pdo,$row,$now);
             return [];
         }
-        if($action==='push_preview')return vp3_phone_push_trip_preview_v1($pdo,$row,$input,$now);
+        if($action==='push_preview')return vp3_phone_push_activity_preview_v1($pdo,$row,$input,$now,$token);
         if($action==='trip_history')return ['trip_history'=>vp3_phone_trip_history_page_v1($pdo,$row,$input,$now)];
         if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];
         if($action==='trip_stop_suggest')return ['stop_suggest_claim'=>vp3_phone_trip_stop_suggest_claim_v1($pdo,$row,$input,$now)];

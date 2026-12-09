@@ -17,7 +17,7 @@ $check = static function(bool $ok, string $message) use (&$failures): void {
 
 // The consolidated authenticated shell renders primary navigation from canonical
 // keyed member-navigation entries rather than hard-coded anchors in this template.
-$primaryOrder = "['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','transcriptions','calendar','scheduling','profile_commerce','campaigns','rewards','team']";
+$primaryOrder = "['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','canvases','transcriptions','calendar','scheduling','profile_commerce','campaigns','advertising','rewards','team']";
 $check(str_contains($sidebar, '$mainSidebarPrimaryOrder = ' . $primaryOrder), 'Canonical primary Agent navigation order is missing.');
 foreach ([
     'home' => 'Home',

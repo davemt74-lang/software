@@ -355,6 +355,9 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
             }
             $health=$out['state']==='ready'?vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)
                 :['state'=>$out['state'],'active_jobs'=>[]];
+            if(!empty($health['enabled']) && isset($health['runner_state'])){
+                $out['background_worker']=['state'=>$health['runner_state'],'last_success_at'=>$health['runner_last_success_at']??''];
+            }
             $out['specialists']=vp3_top_of_mind_specialists_v1($pdo,$live,$principal,$agentId,$cid,$policy,$health,$out['gmail_inbox']??null,
                 $now,$out['items'],includeEngagements:true,includeTranscriptReports:true,privateChat:$exactChat);
             $out['coordination']=vp3_top_of_mind_coordination_v1($health,$out['specialists'],$now,$out['items']);

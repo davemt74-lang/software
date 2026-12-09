@@ -4,19 +4,22 @@
   if(!cfg||window.VP3ChatLoadingProgressV1)return;
   const owner=String(cfg.ownerKey||''),binding=String(cfg.workingAttentionBinding||'');
   if(!/^[1-9][0-9]*$/.test(owner)||!binding)return;
-  let disposed=false,root=null,meter=null,label=null,accessible=null,lastState='';
+  let disposed=false,root=null,meter=null,label=null,accessible=null,lastState='',timer=0;
   function source() {
     if(disposed||String(window.VP3_ORB_CONFIG?.ownerKey)!==owner||String(window.VP3_ORB_CONFIG?.workingAttentionBinding)!==binding)return null;
     let target=window;
-    if(!window.STONEFELLOW_CHAT){
-      const panel=document.getElementById('vp3AgentChatPopup'),frame=panel&&!panel.hidden?panel.querySelector('iframe'):null;
-      if(!frame)return null;
-      try{if(new URL(frame.src,location.href).origin!==location.origin)return null;target=frame.contentWindow;}catch{return null;}
+    const panel=document.getElementById('vp3AgentChatPopup');
+    const frame=panel&&!panel.hidden?panel.querySelector('iframe'):null;
+    if(frame){
+      try{if(new URL(frame.src,location.href).origin!==location.origin)return null;target=frame.contentWindow;
+        const opened=Number(frame.dataset.openedAt);
+        if(opened>0&&!target.STONEFELLOW_CHAT)return {state:'loading',phase:'document',startedAt:opened};}catch{return null;}
     }
     try {
       const chat=target.STONEFELLOW_CHAT;
       if(String(chat?.userId)!==owner||String(chat?.workingAttentionBinding||'')!==binding)return null;
-      return target.VP3ChatConnectionDiagnosticsV1?.snapshot()?.history||null;
+      const diagnostics=target.VP3ChatConnectionDiagnosticsV1;
+      return diagnostics?.historyProgress ? diagnostics.historyProgress() : diagnostics?.snapshot()?.history||null;
     }catch{return null;}
   }
   function paint() {
@@ -30,6 +33,10 @@
       accessible=document.createElement('span');accessible.className='vp3-orb-chat-progress-accessible';accessible.setAttribute('role','progressbar');accessible.setAttribute('aria-label','Opening Chat');root.append(accessible);
     }
     const history=source(),loading=history?.state==='loading',failed=history?.state==='failed';
+    const popup=document.getElementById('vp3AgentChatPopup');
+    const ticking=!disposed && !document.hidden && (loading || (popup && !popup.hidden && popup.querySelector('iframe')));
+    if(ticking && !timer)timer=setInterval(paint,500);
+    if(!ticking && timer){clearInterval(timer);timer=0;}
     const state=loading?'loading':failed?'failed':'';root.dataset.chatConnection=state;
     meter.hidden=label.hidden=accessible.hidden=!state;if(!state){lastState='';return;}
     const started=Number.isFinite(history.startedAt)?history.startedAt:Date.parse(history.at)-(history.durationMs||0);
@@ -47,7 +54,7 @@
     const text=failed?(history.reason==='timeout'?'Chat timed out · Retry':'Chat unavailable · Retry'):rendering?'Showing messages':'Opening Chat';
     if(text!==lastState){label.textContent=text;lastState=text;}
   }
-  const timer=setInterval(paint,500);
+  document.addEventListener('visibilitychange',paint);
   window.addEventListener('vp3:chat-connection-diagnostics-changed',paint);
   window.addEventListener('vp3:agent-orb-ready',paint);
   for(const event of ['stonefellow:session-expired','stonefellow:logout','pagehide'])window.addEventListener(event,()=>{disposed=true;clearInterval(timer);paint();},{once:true});

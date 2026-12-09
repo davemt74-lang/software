@@ -10,7 +10,7 @@ const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="
 <button id="chatAgentBriefButton">Agent Brief</button><aside id="chatAgentBriefPopover" hidden><div data-agent-brief-content></div><footer></footer></aside>
 <section id="chatThread" data-view="chat"><div id="chatWelcome"></div><section id="chatLiveContext" hidden></section></section><form id="chatForm"><textarea id="chatInput"></textarea><button id="sendChatButton">Send</button></form>
 <script>window.STONEFELLOW_CHAT={userId:1,agentId:0,initialConversationId:42,initialView:'chat',endpoint:'/api/chat.php',csrf:'PRIVATE_CSRF_CANARY',workingAttentionBinding:'PRIVATE_BINDING_CANARY'};
-window.VP3_COGNITIVE_PRESENTATION_V510={agentId:0,workingAttentionBinding:'PRIVATE_BINDING_CANARY',initiativeRuntime:true,liveContext:true};</script>
+window.VP3_COGNITIVE_PRESENTATION_V510={specialistLabels:{advertising:'Advertising Specialist',location:'Location',future:'Future specialist'},agentId:0,workingAttentionBinding:'PRIVATE_BINDING_CANARY',initiativeRuntime:true,liveContext:true};</script>
 <script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat.js"></script><script src="/chat-cognitive-presentation-v510.js"></script>`;
 try{
  for(const missingCore of [false,true]){
@@ -110,7 +110,13 @@ try{
     await page.setViewportSize({width:1280,height:720});
    }
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
+   await page.evaluate(()=>fetch('/api/agent-task-controls-v1.php?action=replacement_pending&token=PRIVATE_FEATURE_TOKEN'));
+   await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-features]').textContent.includes('replacement_pending'));
+   await panel.getByRole('button',{name:'Copy report',exact:true}).click();
    const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.match(copied,/Phone failure: connections.*missing_column/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
+   assert.match(copied,/Future specialist:/);
+   assert.match(copied,/Navigation to DOM ready: \d+ ms/);
+   assert.match(copied,/Shopping, replacements and trip recaps: agent-task-controls-v1.php · replacement_pending/);
    assert.match(copied,/Motion versions: pacing-metrics-v1.*Pinch 1.7.0.*human-3.3.6/);
    assert.match(copied,/Camera runtime: Human 3.3.6.*eyes-startup-v1/);
    assert.match(copied,/Last gesture action: Double pinch → Focus Chat · Preview only/);

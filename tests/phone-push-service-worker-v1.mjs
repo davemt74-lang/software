@@ -49,6 +49,12 @@ await test('authenticated preview gives a fixed preset title and preserves the e
  assert.deepEqual(b.shown[0].data,{v:1,event_ref:reference});assert.doesNotMatch(JSON.stringify(b.shown),/Private name|\/admin/);
  await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
 });
+await test('a current agent activity shows its title and summary with a fixed tap target',async()=>{
+ const caption={title:'Image ready · Album cover',body:'3 generated images are ready.'};
+ const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,activity_preview:{...caption,url:'/admin'}})})});
+ await b.push(payload).promise;assert.equal(b.shown[0].title,caption.title);assert.equal(b.shown[0].body,caption.body);
+ assert.deepEqual(b.shown[0].data,{v:1,event_ref:reference});await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
+});
 await test('a current ETA appears in the authenticated preview without changing push data or navigation',async()=>{
  const arrival=Math.floor(Date.now()/1000)+600;
  const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_eta_arrival_epoch:arrival,name:'Private name',url:'/admin'})})});
@@ -65,7 +71,7 @@ await test('a current ETA appears in the authenticated preview without changing 
 });
 await test('preview timeout, unapproved details and missing sessions preserve a generic tappable alert',async()=>{
  const hung=setup({preview:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
- const pending=hung.push(payload);await flush();hung.expire(1000);await pending.promise;
+ const pending=hung.push(payload);await flush();hung.expire(3000);await pending.promise;
  assert.equal(hung.shown[0].title,'VP3 Phone');assert.deepEqual(hung.shown[0].data,{v:1,event_ref:reference});
  for(const preview of [()=>({ok:false,status:401}),()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:60})})]){
   const b=setup({preview});await b.push(payload).promise;assert.equal(b.shown[0].title,'VP3 Phone');assert.equal(b.requests.length,1);

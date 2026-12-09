@@ -69,6 +69,7 @@ if (!$pdo) {
 }
 
 $action = trim((string)($input['action'] ?? ''));
+if ($action === 'recent_history' && session_status() === PHP_SESSION_ACTIVE) session_write_close();
 $userId = (int)$user['id'];
 
 function player_library_playlist(
