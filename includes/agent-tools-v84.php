@@ -307,7 +307,7 @@ function booking_agent_web_search(string $query, int $limit = 8): array
 /** Structured status for collectors that must distinguish a provider failure from no matches. */
 function booking_agent_web_search_response(string $query,int $limit=8,int $timeout=9): array
 {
-    if (!function_exists('curl_init')) return ['ok'=>false,'provider'=>'DuckDuckGo','results'=>[]];
+    if (!function_exists('curl_init') || !class_exists('DOMDocument')) return ['ok'=>false,'provider'=>'DuckDuckGo','results'=>[],'failure'=>'missing_extension'];
     $timeout=max(1,min(9,$timeout));
     $url = 'https://html.duckduckgo.com/html/?q=' . rawurlencode($query);
     $curl = curl_init($url);$html='';
@@ -323,11 +323,16 @@ function booking_agent_web_search_response(string $query,int $limit=8,int $timeo
     ]);
     $ok = curl_exec($curl);
     $status = (int)curl_getinfo($curl,CURLINFO_HTTP_CODE);
+    $timedOut=curl_errno($curl)===CURLE_OPERATION_TIMEDOUT;
     curl_close($curl);
-    if ($ok===false || strlen($html)>2000000 || $status !== 200) return ['ok'=>false,'provider'=>'DuckDuckGo','results'=>[]];
+    if ($ok===false || $status !== 200) {
+        $failure=match(true){$timedOut=>'timeout',$ok===false=>'transport',$status===429=>'rate_limit',
+            $status===403||$status===202=>'provider_refused',default=>'http_error'};
+        return ['ok'=>false,'provider'=>'DuckDuckGo','results'=>[],'failure'=>$failure];
+    }
     $results=booking_agent_parse_web_search($html,$limit);
     $confirmed=($results!==[]||preg_match('/no-results|result--no-result|No results found/i',$html))&&!preg_match('/anomaly-modal|challenge-form|bots use DuckDuckGo|captcha/i',$html);
-    return ['ok'=>(bool)$confirmed,'provider'=>'DuckDuckGo','results'=>$results];
+    return ['ok'=>(bool)$confirmed,'provider'=>'DuckDuckGo','results'=>$results]+($confirmed?[]:['failure'=>'unverified_page']);
 }
 
 function booking_agent_parse_web_search(string $html,int $limit=8): array

@@ -114,7 +114,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
     $overview=!$general&&$plan['focus']==='overview';
     $topics=$general?['topic']:($overview?['news','shows','merch','videos']:[$plan['focus']]);
     $labels=['news'=>'news and releases','shows'=>'upcoming shows','merch'=>'merchandise','videos'=>'performance videos','topic'=>'the topic'];
-    $checked=[];$unavailable=[];$groups=[];$attempts=[];
+    $checked=[];$unavailable=[];$groups=[];$attempts=[];$searchFailure='unverified_page';
     foreach($topics as $focus){
         $authority();
         $query=$general?$subject:vp3_artist_research_query_v1($plan,$focus);
@@ -122,6 +122,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
         catch(Throwable $e){$discovery=[];}
         $authority();
         if(($discovery['ok']??false)!==true||!is_array($discovery['results']??null)){
+            $searchFailure=$discovery['failure']??'unverified_page';
             $unavailable[]=$labels[$focus];continue;
         }
         $checked[]=$labels[$focus];$attempts[$focus]=true;$group=[];
@@ -138,7 +139,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
         $groups[$focus]=$group;
     }
     if(!$checked){
-        return $result('failed','provider_unavailable','Public web search is unavailable right now. I couldn’t verify any new findings.');
+        return $result('failed','provider_unavailable','Public web search is unavailable right now. I couldn’t verify any new findings.')+['search_failure'=>in_array($searchFailure,['missing_extension','timeout','transport','rate_limit','provider_refused','http_error','unverified_page'],true)?$searchFailure:'unverified_page'];
     }
     $coverage=$overview?'Checked '.implode(', ',$checked).'.':'';
     if($unavailable)$coverage.=' Search unavailable for '.implode(', ',$unavailable).'.';
