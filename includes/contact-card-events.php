@@ -47,13 +47,16 @@ function vp3_contact_event_history(PDO $db,int $owner,int $contact,int $before):
     return ['meetings'=>$rows,'before'=>$more?(int)end($rows)['id']:0];
 }
 
-function vp3_card_event_encounters(PDO $db,int $owner,int $event,int $before=0): array
+function vp3_card_event_encounters(PDO $db,int $owner,?int $event,int $before=0): array
 {
-    $q=$db->prepare("SELECT s.id,s.contact_id,c.name,s.created_epoch FROM vp3_event_card_scans e
-        JOIN vp3_contact_cards s ON s.id=e.scan_id JOIN crm_contacts c ON c.id=s.contact_id AND c.owner_user_id=s.owner_id
-        JOIN vp3_card_events v ON v.id=e.event_id AND v.owner_id=s.owner_id
-        WHERE v.owner_id=? AND v.id=? AND c.status<>'archived'".($before?' AND s.id<?':'').' ORDER BY s.id DESC LIMIT 51');
-    $q->execute($before?[$owner,$event,$before]:[$owner,$event]);
+    $params=[$owner];
+    if($event!==null)$params[]=$event;
+    if($before)$params[]=$before;
+    $q=$db->prepare("SELECT s.id,s.contact_id,c.name,s.created_epoch,v.name AS event_name FROM vp3_contact_cards s
+        JOIN crm_contacts c ON c.id=s.contact_id AND c.owner_user_id=s.owner_id
+        LEFT JOIN vp3_event_card_scans e ON e.scan_id=s.id LEFT JOIN vp3_card_events v ON v.id=e.event_id AND v.owner_id=s.owner_id
+        WHERE s.owner_id=? AND c.status<>'archived'".($event!==null?' AND v.id=?':'').($before?' AND s.id<?':'').' ORDER BY s.id DESC LIMIT 51');
+    $q->execute($params);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
     $more=count($rows)>50;
     if($more)array_pop($rows);

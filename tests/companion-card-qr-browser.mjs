@@ -223,6 +223,10 @@ try {
   await page.getByRole('status').filter({hasText:'Nov 14, 2023 22:13:20 UTC'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Send email'}).count(),0);
   const savedLink=await singleScanner.getByRole('link',{name:'Follow up',exact:true}).getAttribute('href');
+  const recent=await desktop.newPage();await recent.goto('/companion-tools.php?mode=scan');
+  await recent.getByRole('link',{name:'Recent card scans'}).click();
+  const recentLinks=await recent.getByRole('link',{name:'Follow up',exact:true}).evaluateAll(links=>links.map(a=>a.getAttribute('href')));
+  assert.ok(recentLinks.includes(followHref)&&recentLinks.includes(savedLink));await recent.close();
   assert.match(savedLink,/contact-email-followup\.php\?contact=\d+&scan=\d+/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.goto('/companion-tools.php');await button('Finish event').click();

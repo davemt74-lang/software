@@ -16,6 +16,7 @@ $db->exec("CREATE TABLE IF NOT EXISTS agent_connections_v1(id INTEGER PRIMARY KE
  operation_key TEXT,provider_message_id TEXT,status TEXT,sent_at INTEGER)");
 agent_connection_email_draft_schema_v1($db);agent_connection_email_followup_install_v1($db);
 agent_connection_gmail_inbox_install_v1($db);agent_connection_gmail_inbox_initial_install_v1($db);
+agent_connection_gmail_inbox_receipts_install_v1($db);agent_connection_gmail_inbox_batches_install_v1($db);
 $grant=str_repeat('a',64);
 $db->prepare("INSERT INTO agent_connections_v1(id,owner_user_id,provider,status,read_enabled,send_enabled,followups_enabled,external_account_id,account_email,authorization_key,client_fingerprint)
  VALUES (7,1,'gmail','connected',1,1,1,'test','owner@example.test',?,?)")->execute([$grant,agent_connections_client_fingerprint_v1()]);
