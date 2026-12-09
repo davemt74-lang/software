@@ -137,6 +137,7 @@
     corners=saved.corners.map(p=>p.slice());turns=saved.turns;id('exposure').value=saved.exposure;drawHandles();
   }
   async function load(file){
+    if(file)id('scan-meeting-note').replaceChildren();
     if(!file||saving)return;
     const ticket=++version;clearMatch();id('crop').hidden=true;
     const url=URL.createObjectURL(file);
@@ -212,6 +213,7 @@
           id('reviewed').hidden=true;id('match').replaceChildren();status('Saved the corrected card with '+values.name+'. ');
           const a=document.createElement('a');a.href='contacts.php?edit_cloud='+result.contact_id;a.textContent='Open contact';const share=document.createElement('a');share.href='my-contact-qr.php';share.textContent='Show my contact QR';
           id('status').append(a, ' · ', share);
+          window.VP3MeetingNotes(id('scan-meeting-note'),{contact:result.contact_id,scan:result.scan_id,request});
         }catch(err){status(err.message);}finally{saving=false;controls.forEach(b=>b.disabled=false);}
       };
     }catch(err){if(ticket===matchVersion)status(err.message);}

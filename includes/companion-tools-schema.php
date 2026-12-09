@@ -19,6 +19,14 @@ function vp3_companion_tools_schema(PDO $db): void
     $db->exec("CREATE TABLE IF NOT EXISTS vp3_contact_card_backs(
         scan_id BIGINT UNSIGNED PRIMARY KEY, image MEDIUMBLOB NOT NULL,
         FOREIGN KEY(scan_id) REFERENCES vp3_contact_cards(id) ON DELETE CASCADE)$tail");
+    $index=$mysql?'INDEX meeting_contact_history(owner_id,contact_id,id),':'';
+    $db->exec("CREATE TABLE IF NOT EXISTS vp3_contact_meeting_notes(
+        id $id, owner_id INT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL,
+        scan_id BIGINT UNSIGNED NULL, request_id CHAR(36) NOT NULL, note TEXT NOT NULL, search_text TEXT NOT NULL, created_epoch BIGINT NOT NULL,
+        UNIQUE(owner_id,request_id), $index FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY(contact_id) REFERENCES crm_contacts(id) ON DELETE CASCADE,
+        FOREIGN KEY(scan_id) REFERENCES vp3_contact_cards(id) ON DELETE SET NULL)$tail");
+    if(!$mysql)$db->exec('CREATE INDEX IF NOT EXISTS meeting_contact_history ON vp3_contact_meeting_notes(owner_id,contact_id,id)');
     $db->exec("CREATE TABLE IF NOT EXISTS vp3_companion_queue_views(
         owner_id INT UNSIGNED PRIMARY KEY, revision CHAR(36) NOT NULL, titles MEDIUMTEXT NOT NULL,
         FOREIGN KEY(owner_id) REFERENCES vp3_companion_players(owner_id) ON DELETE CASCADE)$tail");

@@ -180,7 +180,7 @@ foreach($agentContacts as $agentContact){
 <meta name="theme-color" content="#f6f7f8">
 <title><?= e(system_agent_name()) ?> | My Contacts</title>
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>">
-<link rel="stylesheet" href="<?= e(url('/contacts.css?v=agent-crm-detail-v312-20260907')) ?>">
+<link rel="stylesheet" href="<?= e(url('/contacts.css?v='.substr(hash_file('sha256',__DIR__.'/contacts.css'),0,12))) ?>">
 </head>
 <body class="contacts-page">
 <div class="chat-app">
@@ -384,9 +384,11 @@ foreach($agentContacts as $agentContact){
         <button class="contacts-button primary" id="federatedContactSave" type="submit">Save contact</button>
       </div>
     </form>
+    <div id="contact-meeting-notes" class="contacts-contact-form"></div>
   </section>
 </div>
 
+<script src="<?= e(url('/companion-card-meeting-notes.js?v='.substr(hash_file('sha256',__DIR__.'/companion-card-meeting-notes.js'),0,12))) ?>"></script>
 <script>window.VP3_CONTACTS=<?= json_encode([
     'owner'=>(int)$user['id'],'cardEndpoint'=>url('/api/companion-tools-v1.php'),
     'policyEndpoint'=>url('/api/agent-radar-policy.php'),
@@ -470,21 +472,35 @@ foreach($agentContacts as $agentContact){
     if(!contactModal||contactModal.hidden)return;
     contactModal.hidden=true;contactModal.setAttribute('aria-hidden','true');document.body.classList.remove('contacts-agent-modal-open');editingContact=null;
   }
-  function openContactEditor(canonical=''){
+  function openContactEditor(canonical='',meetingNote=0){
     if(!contactModal||!contactForm)return;
     const item=canonical?federated[canonical]:null;
     editingContact=item||null;
     const card=document.getElementById('savedContactCard');
+    const meetingHost=document.getElementById('contact-meeting-notes');
+    meetingHost.replaceChildren();
+    let cardVersion=0;
     const older=document.getElementById('olderContactCard');
     const back=document.getElementById('savedContactCardBack');
     back.hidden=card.hidden=older.hidden=true;card.removeAttribute('src');back.removeAttribute('src');
     if(item?.authority_source==='vp3_cloud'&&/^core_crm:[1-9][0-9]*$/.test(item.authority_key)){
-      const loadCard=(before=0)=>fetch(cfg.cardEndpoint,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-        action:'card_read',owner:cfg.owner,csrf:cfg.csrf,before,contact_id:Number(item.authority_key.slice(9))
-      })}).then(r=>r.ok?r.json():null).then(data=>{
-        if(editingContact===item&&data?.image){card.src=data.image;card.hidden=false;back.hidden=!data.back_image;if(data.back_image)back.src=data.back_image;else back.removeAttribute('src');older.hidden=!data.older;older.onclick=()=>loadCard(data.older);}
-      }).catch(()=>{});
+      const contact=Number(item.authority_key.slice(9));
+      const request=async(action,data)=>{
+        const res=await fetch(cfg.cardEndpoint,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({action,owner:cfg.owner,csrf:cfg.csrf,...data})});
+        const result=await res.json();
+        if(!res.ok||!result.ok)throw Error(result.error||'Could not open the contact details.');
+        return result;
+      };
+      const loadCard=async(before=0,scan=0)=>{
+        const ticket=++cardVersion;
+        const data=await request('card_read',{contact_id:contact,before,scan_id:scan}).catch(()=>null);
+        if(editingContact!==item||ticket!==cardVersion)return;
+        back.hidden=card.hidden=older.hidden=true;
+        if(data?.image){card.src=data.image;card.hidden=false;back.hidden=!data.back_image;if(data.back_image)back.src=data.back_image;else back.removeAttribute('src');older.hidden=!data.older;older.onclick=()=>loadCard(data.older);}
+      };
       void loadCard();
+      window.VP3MeetingNotes(meetingHost,{contact,request,focus:meetingNote,history:true,showCard:scan=>loadCard(0,scan)});
     }
     contactForm.reset();
     const authority=String(item?.authority_source||'vp3_cloud');
@@ -667,7 +683,7 @@ foreach($agentContacts as $agentContact){
   const sourceContact=new URLSearchParams(location.search).get('edit_cloud');
   if(sourceContact&&/^[1-9][0-9]*$/.test(sourceContact)){
     const focused=Object.values(federated).find(item=>item.authority_source==='vp3_cloud'&&item.authority_key==='core_crm:'+sourceContact);
-    if(focused)openContactEditor(focused.canonical_id);
+    if(focused)openContactEditor(focused.canonical_id,Number(new URLSearchParams(location.search).get('meeting_note'))||0);
   }
 })();
 </script>
