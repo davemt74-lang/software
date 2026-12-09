@@ -3925,10 +3925,15 @@
     const view = specialistMode && (['annotation','research','gmail','tasks','media','curiosity','transcripts','coding','marketing','profile','location','operator'].includes(selected) || selected === 'planning' && workspace) ? selected : '';
     const list = officeWorkspace() ? officeList : null;
     const fullInventory = officeWorkspace() && !list;
+    const finishRead=window.VP3ChatConnectionDiagnosticsV1?.beginReport?.(specialistMode?selected:'overview',current);
+    let readStage='network error',http=null;
     try {
       const collection = list ? 'list_items' : fullInventory ? 'all' : view === 'tasks' ? 'reviews' : '';
       const url = activityUrl(current,view,collection,view==='annotation'?annotationCursor:'',list?.id);
       const response = await requestActivity(url,current,request);
+      http=response.status;
+      if ([401,403,419].includes(http))finishRead?.('access denied',http);
+      readStage=response.ok?'invalid response':'HTTP error';
       const isCurrent = () => visible() && mine === generation && signature(current) === signature(scope()) && !request.signal.aborted;
       if (!isCurrent()) return;
       if (list && response.status === 403) {
@@ -3949,12 +3954,19 @@
       failureHint = response.ok ? 'The server returned an unreadable report.' : 'The server returned HTTP '+response.status+'.';
       const data = await response.json();
       if (!isCurrent()) return;
+      if(response.ok)readStage='wrong scope or format';
       if (response.ok) failureHint = 'The report could not be verified for this Chat.';
       if (!response.ok || data?.ok !== true || !validState(data.state,current)) throw new Error('Top of Mind could not be refreshed.');
       if (view === 'operator' && (!operatorHistoryModel(data.state.operator_history) || !operatorFollowupModel(data.state.operator_followups) || !operatorCalendarModel(data.state.operator_calendar))) throw new Error('The Operator history or follow-ups could not be verified.');
       if (view === 'profile' && (!profileReportModel(data.state.profile_report)
         || data.state.coverage?.profile_report !== data.state.profile_report.coverage)) throw new Error('The Profile report could not be verified.');
       accessRejected = false;
+      readStage='display error';
+      const reportLoaded=()=>{
+        const state=data.state,coverage=Object.values(state.coverage||{});
+        const items=state.sections.reduce((n,section)=>n+section.items.length,0);
+        finishRead?.(coverage.some(v=>['limited','unavailable','forbidden'].includes(v))?'partial':'loaded',http,items);
+      };
       if (list) {
         if (data.state.list_id !== list.id || data.state.sections.length !== 1 || !officeCollectionSource(data.state,'list_items')
           || !hasOfficePage(data.state,'list_items')) {
@@ -3965,6 +3977,7 @@
         list.error = '';
         render();
         refreshVisibleOfficePage(current);
+        reportLoaded();
         return;
       }
       if (fullInventory && ['reminders','tasks','lists'].some(id => !hasOfficePage(data.state,id) || !officeCollectionSource(data.state,id))) {
@@ -3976,8 +3989,10 @@
       failureHint = 'The report arrived but could not be displayed.';
       render();
       if (fullInventory) refreshVisibleOfficePage(current);
+      reportLoaded();
     } catch (error) {
       if (visible() && mine === generation && signature(current) === signature(scope())) {
+        finishRead?.(request.signal.aborted?'timed out':readStage,http);
         if (list) {
           list.data = null;
           list.error = 'List contents could not be loaded.';
@@ -4005,6 +4020,7 @@
       }
     } finally {
       clearTimeout(timeout);
+      finishRead?.('cancelled',http);
       if (controller === request) controller = null;
       if (visible() && mine === generation) {
         const inbox = snapshot?.sections.find(section => section.id === 'gmail_inbox')?.items || [];
