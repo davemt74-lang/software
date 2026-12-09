@@ -11,7 +11,7 @@ assert(voice.includes("scheduleListening(260,'start-throw')")&&voice.includes('r
 assert(voice.includes('if(!recognition)recognition=createRecognition()'),'direct owner creates a fresh normal recognizer when needed');
 assert(voice.includes('recognitionStarting=false')&&voice.includes('recognitionListening=false')&&voice.includes('proof.ends+=1'),'native normal onend resets recognizer state');
 assert(voice.includes("scheduleListening(reason==='pause-window'?100:reason==='echo-tail'?260:180,'onend')"),'unexpected native end returns to LISTEN, pause-window continuation is fast, and echo-tail recovery remains bounded');
-assert(voice.includes("setAgentState('error','Microphone permission is blocked.')"),'permission failures stop retrying and surface honestly');
+assert(voice.includes("if(result.state==='denied')show('microphone_permission_denied')"),'permission failures stop retrying and surface honestly');
 assert(voice.includes('bargeRecognition=null')&&voice.includes('bargeRestartTimer=setTimeout(()=>startBarge(),180)'),'native barge recognizer can recover independently while Stonefellow is speaking');
 assert(voice.includes('directOwner:true')&&voice.includes('singleChatApi:true')&&voice.includes('sharedConversationController:false'),'recovery remains inside direct single-API Chat owner');
 

@@ -816,6 +816,7 @@
     ];
     if (greetingReplies.length) channels.splice(1,0,['Page greeting reply window',greetingReplies.at(-1),greetingReplies]);
     const lines = ['Voice in this browser'];
+    if(snapshot?.microphone)lines.push('Last Listen failure: '+browserVoiceTraceLine(snapshot.microphone,false));
     for (const [label,record,events] of channels) {
       const latest = browserVoiceTraceLine(record);
       const unavailable = snapshot ? 'No attempt recorded.' : 'Browser trace unavailable.';

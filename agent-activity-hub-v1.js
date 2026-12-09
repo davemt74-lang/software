@@ -3925,7 +3925,7 @@
     const view = specialistMode && (['annotation','research','gmail','tasks','media','curiosity','transcripts','coding','marketing','profile','location','operator'].includes(selected) || selected === 'planning' && workspace) ? selected : '';
     const list = officeWorkspace() ? officeList : null;
     const fullInventory = officeWorkspace() && !list;
-    const finishRead=window.VP3ChatConnectionDiagnosticsV1?.beginReport?.(specialistMode?selected:'overview',current);
+    const finishRead=globalThis.VP3ChatConnectionDiagnosticsV1?.beginReport?.(specialistMode?selected:'overview',current);
     let readStage='network error',http=null;
     try {
       const collection = list ? 'list_items' : fullInventory ? 'all' : view === 'tasks' ? 'reviews' : '';
