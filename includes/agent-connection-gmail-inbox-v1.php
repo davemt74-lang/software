@@ -273,7 +273,7 @@ function agent_connection_gmail_inbox_scan_checkpoint_v1(
         if ($error->getCode() === 404) return $out + ['status'=>'restart_required'];
         if ($error->getCode() === 400 && $page !== '') {
             $out['page'] = '';
-            return $out + ['status'=>'retrying'];
+            return $out + ['status'=>'retrying','failure'=>'page_expired'];
         }
         throw $error;
     }
@@ -450,7 +450,7 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
         $status = $scan['status'];
         if (!agent_connection_gmail_ready_v1()
             || !hash_equals((string)$connection['client_fingerprint'],agent_connections_client_fingerprint_v1())) {
-            $scan = [];
+            $scan = ['failure'=>'provider_setup'];
             $status = 'retrying';
         }
         $historical = ($scan['historical'] ?? false) === true;
@@ -500,13 +500,16 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
         }
         $next = match ($status) {
             'restart_required'=>null,
-            'retrying'=>gmdate('Y-m-d H:i:s',time()+900),
+            'retrying'=>($scan['failure'] ?? '') === 'page_expired' ? $now : gmdate('Y-m-d H:i:s',time()+900),
             default=>gmdate('Y-m-d H:i:s',time()+(!empty($scan['more'])?0:300)),
         };
-        $pdo->prepare('UPDATE agent_connection_gmail_inbox_v1 SET history_id=?,history_page_token=?,pending_event_id=?,
+        // Older installations can continue scanning until Database Upgrade adds scan_failure.
+        $failureSet = array_key_exists('scan_failure',$live) ? 'scan_failure=?,' : '';
+        $failureValues = $failureSet === '' ? [] : [$status === 'retrying' ? ($scan['failure'] ?? 'scan_interrupted') : null];
+        $pdo->prepare('UPDATE agent_connection_gmail_inbox_v1 SET '.$failureSet.'history_id=?,history_page_token=?,pending_event_id=?,
             pending_fingerprint=?,pending_offset=?,claim_key=NULL,next_check_at=?,last_checked_at=?,last_status=?,
             last_review_json=COALESCE(?,last_review_json) WHERE owner_user_id=?')
-            ->execute([$scan['cursor']??$live['history_id'],($scan['page']??$live['history_page_token'])?:null,
+            ->execute([...$failureValues,$scan['cursor']??$live['history_id'],($scan['page']??$live['history_page_token'])?:null,
                 $scan['pending']??$live['pending_event_id'],$scan['fingerprint']??$live['pending_fingerprint'],
                 $scan['offset']??$live['pending_offset'],$next,$status === 'checked' ? $now : $live['last_checked_at'],$status,
                 $reviewJson,$owner]);
@@ -592,7 +595,15 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
             }
         }
     } catch (Throwable $error) {
-        $scan = ['status'=>'retrying'];
+        $failure = match (true) {
+            $error instanceof PDOException => 'storage',
+            $error instanceof AgentConnectionGmailExceptionV1 => match ($error->getCode()) {
+                429 => 'provider_throttled', 401,403 => 'provider_access', default => 'provider_read',
+            },
+            $error instanceof AgentConnectionExceptionV1 => 'connection',
+            default => 'scan_processing',
+        };
+        $scan = ['status'=>'retrying','failure'=>$failure];
         if (function_exists('agent_runtime_v125_trace')) {
             agent_runtime_v125_trace('worker.gmail_inbox.poll_failed',['error_class'=>get_class($error)]);
         }

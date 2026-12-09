@@ -202,6 +202,13 @@ try {
         && ($historyQueries[0]['maxResults']??'') === '5',
         'the final history page advances the exact mailbox cursor and a filtered-only review produces no notification');
     $completedScan = $scanStatus();
+    $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET history_page_token='expired_page' WHERE owner_user_id=1");
+    $historyResponses[] = ['status'=>400,'json'=>[]];
+    $due();
+    $sweep();
+    inbox_check($reviewRow()['history_page_token'] === null && $reviewRow()['history_id'] === $latest
+        && $reviewRow()['scan_failure'] === 'page_expired' && $reviewRow()['next_check_at'] <= gmdate('Y-m-d H:i:s'),
+        'an expired page retries the durable cursor on the next worker visit');
     inbox_check($completedScan['total'] === 5 && $completedScan['important'] === 1 && $completedScan['replies'] === 1
         && is_string($completedScan['at']) && !$completedScan['in_progress'],
         'the completed scan reports deduplicated totals across all verified provider pages');
@@ -222,6 +229,9 @@ try {
     inbox_check($sweep() === ['processed'=>1,'reviewed'=>0] && $reviewRow()['history_id'] === $latest && $reviewRow()['last_status'] === 'retrying'
         && $reviewRow()['claim_key'] === null && $review()['filtered'] === 1,
         'provider throttling preserves the durable cursor and latest review while scheduling retry');
+    $retryStep = agent_connection_gmail_diagnostics_scan_v1($pdo,['policy'=>$reviewRow()],['state'=>'retrying']);
+    inbox_check($reviewRow()['scan_failure'] === 'provider_throttled' && str_contains($retryStep[1],'rate-limited'),
+        'the saved retry distinguishes provider throttling without exposing provider text');
     inbox_check($scanStatus() === $completedScan,'a throttled provider does not overwrite the last verified scan');
     $historyResponses[] = ['status'=>404,'json'=>[]];
     $due();
