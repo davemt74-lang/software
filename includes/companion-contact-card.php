@@ -43,8 +43,12 @@ function vp3_card_match(PDO $db,int $owner,array $fields):?array
 function vp3_card_save(PDO $db,int $owner,array $in):array
 {
     $fields=vp3_card_fields($in);$bytes=vp3_card_jpeg($in['image']??null);$request=vp3_remote_uuid($in['request_id']??null);
-    $expected=$in['revision']??'';$hash=hash('sha256',json_encode([$fields,$expected,hash('sha256',$bytes)],JSON_THROW_ON_ERROR));
-    return section12_owner_transaction($db,$owner,function()use($db,$owner,$request,$hash,$expected,$fields,$bytes){
+    $back=isset($in['back_image'])?vp3_card_jpeg($in['back_image']):null;
+    $expected=$in['revision']??'';
+    $parts=[$fields,$expected,hash('sha256',$bytes)];
+    if($back!==null)$parts[]=hash('sha256',$back);
+    $hash=hash('sha256',json_encode($parts,JSON_THROW_ON_ERROR));
+    return section12_owner_transaction($db,$owner,function()use($db,$owner,$request,$hash,$expected,$fields,$bytes,$back){
         $q=$db->prepare('SELECT contact_id,fingerprint FROM vp3_contact_cards WHERE owner_id=? AND request_id=?');$q->execute([$owner,$request]);
         if($receipt=$q->fetch(PDO::FETCH_ASSOC)){
             if(!hash_equals($receipt['fingerprint'],$hash))throw new RuntimeException('Review this scan again.',409);
@@ -64,14 +68,20 @@ function vp3_card_save(PDO $db,int $owner,array $in):array
         crm_v180_sync_primary_channels($db,$id,$email,$phone);
         $q=$db->prepare('INSERT INTO vp3_contact_cards(owner_id,request_id,contact_id,fingerprint,image,created_epoch) VALUES(?,?,?,?,?,?)');
         $q->bindValue(1,$owner);$q->bindValue(2,$request);$q->bindValue(3,$id);$q->bindValue(4,$hash);$q->bindValue(5,$bytes,PDO::PARAM_LOB);$q->bindValue(6,time());$q->execute();
+        if($back!==null){
+            $insert=$db->prepare('INSERT INTO vp3_contact_card_backs(scan_id,image) VALUES(?,?)');
+            $insert->bindValue(1,(int)$db->lastInsertId(),PDO::PARAM_INT);
+            $insert->bindValue(2,$back,PDO::PARAM_LOB);
+            $insert->execute();
+        }
         return ['contact_id'=>$id];
     });
 }
 function vp3_card_read(PDO $db,int $owner,int $id,int $before=0):array
 {
-    $q=$db->prepare("SELECT s.id,s.image,EXISTS(SELECT 1 FROM vp3_contact_cards prior WHERE prior.owner_id=s.owner_id AND prior.contact_id=s.contact_id AND prior.id<s.id) AS has_more FROM vp3_contact_cards s JOIN crm_contacts c ON c.id=s.contact_id AND c.owner_user_id=s.owner_id WHERE s.owner_id=? AND s.contact_id=? AND c.status<>'archived' AND (?=0 OR s.id<?) ORDER BY s.id DESC LIMIT 1");
+    $q=$db->prepare("SELECT s.id,s.image,b.image AS back_image,EXISTS(SELECT 1 FROM vp3_contact_cards prior WHERE prior.owner_id=s.owner_id AND prior.contact_id=s.contact_id AND prior.id<s.id) AS has_more FROM vp3_contact_cards s LEFT JOIN vp3_contact_card_backs b ON b.scan_id=s.id JOIN crm_contacts c ON c.id=s.contact_id AND c.owner_user_id=s.owner_id WHERE s.owner_id=? AND s.contact_id=? AND c.status<>'archived' AND (?=0 OR s.id<?) ORDER BY s.id DESC LIMIT 1");
     $q->bindValue(1,$owner,PDO::PARAM_INT);$q->bindValue(2,$id,PDO::PARAM_INT);$q->bindValue(3,$before,PDO::PARAM_INT);$q->bindValue(4,$before,PDO::PARAM_INT);$q->execute();
-    $scan=$q->fetch(PDO::FETCH_ASSOC);return ['image'=>$scan?'data:image/jpeg;base64,'.base64_encode($scan['image']):null,'older'=>$scan&&!empty($scan['has_more'])?(int)$scan['id']:null];
+    $scan=$q->fetch(PDO::FETCH_ASSOC);return ['image'=>$scan?'data:image/jpeg;base64,'.base64_encode($scan['image']):null,'back_image'=>isset($scan['back_image'])?'data:image/jpeg;base64,'.base64_encode($scan['back_image']):null,'older'=>$scan&&!empty($scan['has_more'])?(int)$scan['id']:null];
 }
 /** Optional local OCR keeps card pixels on this host when Tesseract is installed. */
 function vp3_card_local_text(string $bytes):?array
@@ -91,8 +101,8 @@ function vp3_card_local_text(string $bytes):?array
         $line=trim($line);
         if($line!==''&&!preg_match('/[@\d]|https?:|www\./i',$line))$labels[]=$line;
     }
-    if(!$labels||(!$phone&&!$email))return null;
-    return ['name'=>mb_substr($labels[0],0,120),'company'=>mb_substr($labels[1]??'',0,190),'email'=>$email[0]??'','phone'=>trim($phone[0]??'')];
+    if(!$labels&&!$phone&&!$email)return null;
+    return ['name'=>mb_substr($labels[0]??'',0,120),'company'=>mb_substr($labels[1]??'',0,190),'email'=>$email[0]??'','phone'=>trim($phone[0]??'')];
 }
 function vp3_card_extract(array $user,string $image,?callable $vision=null):array
 {

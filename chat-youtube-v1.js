@@ -728,7 +728,7 @@
           playVideo(row,button,video,title || 'YouTube video',history ? video.message_id : resultMessageId(),
             musicOffer,{playlistId:playlist,queue,index});
         };
-        if (draft) queue.push(start);
+        if (draft) { start.trackTitle=title||'YouTube video';queue.push(start); }
         if (result.selected_video_id === videoId) {
           row.classList.add('vp3-youtube-selected');
           if (result.play_selected === true) playSelected = start;
@@ -963,13 +963,16 @@
     const a = activePlayer;
     if (!a?.ready || !a.panel.isConnected || !expectedVideo(a)) return null;
     const player = a.player, next = a.queue[a.index+1];
-    return {key:a,title:a.video.title || 'YouTube video',cover:'https://i.ytimg.com/vi/'+a.video.video_id+'/hqdefault.jpg',
-      position:player.getCurrentTime(),duration:player.getDuration(),paused:player.getPlayerState()!==1,next:Boolean(next),
-      apply({command,position}) {
+    const music=a.musicToken && window.VP3_MUSIC_CHAT_V1;
+    const upcoming=music?music.remoteTitles():a.queue.slice(a.index+1).map(start=>start.trackTitle||'YouTube video');
+    return {upcoming,editable:!!music,track:a.video.video_id,key:a,title:a.video.title || 'YouTube video',cover:'https://i.ytimg.com/vi/'+a.video.video_id+'/hqdefault.jpg',
+      position:player.getCurrentTime(),duration:player.getDuration(),paused:player.getPlayerState()!==1,next:upcoming.length>0,
+      apply({command,position,track_id}) {
+        if(command==='queue_next'||command==='queue_end')return music?.remoteEnqueue(track_id,command);
         if (command==='play') player.playVideo();
         if (command==='pause') pauseForMusic();
         if (command==='seek') player.seekTo(position,true);
-        if (command==='next') next?.();
+        if (command==='next') return music?music.runCommand('next'):next?.();
       }
     };
   }

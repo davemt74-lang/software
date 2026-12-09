@@ -111,9 +111,9 @@ try {
     const remote=window.VP3_CHAT_YOUTUBE_V1.remotePlayer();
     remote.apply({command:'pause'});const paused=window.ytFixture.state;
     remote.apply({command:'seek',position:16});remote.apply({command:'play'});
-    return [remote.title,remote.next,paused,window.ytFixture.position,window.ytFixture.state,remote.duration];
+    return [remote.title,remote.next,remote.upcoming,paused,window.ytFixture.position,window.ytFixture.state,remote.duration];
   });
-  assert.deepEqual(videoRemote,['Workshop 1',true,2,16,1,180]);
+  assert.deepEqual(videoRemote,['Workshop 1',true,['Workshop 2'],2,16,1,180]);
 
   const persisted = waitForAction('position_save',fields=>fields.get('position_ms')==='27452');
   await page.evaluate(() => {

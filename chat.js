@@ -4032,13 +4032,16 @@
     const pos = playerQueuePosition(a);
     const music = a.dataset.musicChatToken && window.VP3_MUSIC_CHAT_V1;
     const queue = music?.queueSnapshot?.();
-    return {key:a,track:a.dataset.trackId||a.currentSrc,title:playerTitle(a),cover:a.dataset.playerCover,paused:a.paused,
-      position:a.currentTime,duration:a.duration,next:queue ? queue.current_index + 1 < queue.entries.length : pos.index + 1 < pos.total,
-      apply({command,position}) {
+    const library = !music && window.VP3PlayerRemoteQueue?.(a,pos);
+    const upcoming = queue ? music.remoteTitles() : library?.titles ?? pos.queue.slice(pos.index+1).map(playerTitle);
+    return {upcoming,editable:Boolean(library?.edit||music?.remoteEnqueue),key:a,track:a.dataset.trackId||a.currentSrc,title:playerTitle(a),cover:a.dataset.playerCover,paused:a.paused,
+      position:a.currentTime,duration:a.duration,next:upcoming.length>0,
+      apply({command,position,track_id}) {
+        if(command==='queue_next'||command==='queue_end')return music?music.remoteEnqueue(track_id,command):library?.edit?.(track_id,command);
         if (command === 'play') requestAudioPlay(a);
         if (command === 'pause') a.pause();
         if (command === 'seek' && Number.isFinite(a.duration)) a.currentTime = Math.min(a.duration, position);
-        if (command === 'next') return queue ? music.runCommand('next') : playQueueOffset(a,1);
+        if (command === 'next') return queue ? music.runCommand('next') : library ? library.advance() : playQueueOffset(a,1);
       }
     };
   };
@@ -8253,6 +8256,32 @@
     renderQueue();
     return true;
   }
+
+  // The desktop Player owns this queue and its playing track. Phone edits use the same order and storage.
+  window.VP3PlayerRemoteQueue = (audio,position) => {
+    const current=Number(audio.dataset.trackId);
+    if(!tracks[current] || mediaQueue || audio.hasAttribute('data-connected-site-playback') ||
+       audio.hasAttribute('data-listening-resume-audio') || window.VP3ParticipantContinuity?.selectedContext?.())return null;
+    const listed=queueActive && queue.length>0;
+    const fallback=position.queue.slice(position.index+1).map(row=>Number(row.dataset.trackId)).filter(id=>tracks[id]);
+    const upcoming=listed?queue.slice(queue.indexOf(current)+1):fallback;
+    return {
+      titles:upcoming.map(id=>tracks[id].title),
+      advance(){if(upcoming.length)return playTrack(upcoming[0],null,Boolean(listed));},
+      edit(id,command){
+        if(!tracks[id] || !audioForTrack(id))return 'This track is unavailable on the desktop. Refresh its music catalog.';
+        if(id===current)return 'That track is already playing.';
+        const existing=queueActive&&queue.length?queue:[current,...fallback];
+        const index=existing.indexOf(current);
+        const played=index>=0?existing.slice(0,index):[];
+        const remaining=(index>=0?existing.slice(index+1):existing).filter(track=>track!==id);
+        if(command==='queue_next')remaining.unshift(id);else remaining.push(id);
+        queue=[...played.filter(track=>track!==id),current,...remaining];
+        queueIndex=queue.indexOf(current);queueActive=true;saveQueue();renderQueue();
+        return (command==='queue_next'?'Playing next: ':'Added to end: ')+tracks[id].title;
+      }
+    };
+  };
 
   function queueMove(
     index,

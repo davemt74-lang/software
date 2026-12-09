@@ -312,6 +312,15 @@ try {
   equal(await page.locator('audio').evaluateAll(elements => elements.filter(audio => !audio.paused).map(audio => audio.dataset.trackId)), ['42'],
     'Previous returns across source boundaries to the exact queued selection');
   await page.evaluate(() => window.VP3_MUSIC_CHAT_V1.runCommand('stop'));
+  await queueCard.getByRole('button',{name:'Play playlist',exact:true}).click();
+  await nativeStarted(page,queueCard);
+  const remoteAddition=await page.evaluate(()=>window.VP3_MUSIC_CHAT_V1.remoteEnqueue(42,'queue_next'));
+  check(remoteAddition.startsWith('Playing next:'),'A paired catalog choice enters the active mixed queue: '+remoteAddition);
+  const queuedFromPhone=page.getByRole('region',{name:'Queued from phone'}).last();
+  await page.evaluate(()=>window.VP3_MUSIC_CHAT_V1.runCommand('next'));
+  await nativeStarted(page,queuedFromPhone);
+  equal(await page.locator('audio').evaluateAll(a=>a.filter(v=>!v.paused).map(v=>v.dataset.trackId)),['42'],'The phone selection uses native playback');
+  await page.evaluate(()=>window.VP3_MUSIC_CHAT_V1.runCommand('stop'));
   const ready = await fixture.seed({intent:'queue_append',autoplay:true,items:[{source:'vp3',source_id:'41'}]});
   const readyCount = nativeCount(), readyYouTube = youtubeCount();
   const readyCard = await attach(page, ready, true);
