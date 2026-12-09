@@ -875,7 +875,8 @@
       if(currentContext){
         if(snapshot.conversation_id>0&&snapshot.health?.enabled!==false){
           const report=new URL('specialist-engagements.php',location.href);
-          report.search=new URLSearchParams({agent_id:current.agent,conversation_id:snapshot.conversation_id});
+          report.searchParams.set('agent_id',String(current.agent));
+          report.searchParams.set('conversation_id',String(snapshot.conversation_id));
           markup+=`<p><a href="${esc(report.pathname+report.search)}">Catch me up · Specialist engagement report</a></p>`;
         }
         const questions=new Map();

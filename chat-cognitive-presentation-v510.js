@@ -2030,7 +2030,8 @@
     if(conversationId>0){
       const report=document.createElement('a');
       const url=new URL('specialist-engagements.php',location.href);
-      url.search=new URLSearchParams({agent_id:pageAgent,conversation_id:conversationId});
+      url.searchParams.set('agent_id',String(pageAgent));
+      url.searchParams.set('conversation_id',String(conversationId));
       report.href=url.href;report.textContent='Trace findings and test specialist delivery';
       const trace=document.createElement('button');trace.type='button';trace.textContent='Include Gmail timeline in DDD';
       trace.addEventListener('click',async()=>{
@@ -2038,7 +2039,9 @@
         trace.disabled=true;current.gmailTrace='';updateInitiativeDebug();
         try{
           const endpoint=new URL('agent-finding-report.php',location.href);
-          endpoint.search=new URLSearchParams({agent_id:pageAgent,conversation_id:conversationId,specialist:'gmail',format:'trace'});
+          endpoint.searchParams.set('agent_id',String(pageAgent));
+          endpoint.searchParams.set('conversation_id',String(conversationId));
+          endpoint.searchParams.set('specialist','gmail');endpoint.searchParams.set('format','trace');
           const response=await fetch(endpoint,{credentials:'same-origin',cache:'no-store',redirect:'error'});
           if(!response.ok||!response.headers.get('Content-Type')?.startsWith('text/plain'))throw Error();
           const text=await response.text();
