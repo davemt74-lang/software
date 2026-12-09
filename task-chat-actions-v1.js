@@ -358,7 +358,10 @@
           if (model.record.kind === 'task' && !['completed','cancelled'].includes(model.record.status)) box.prepend(make('Complete task',() => execute('complete_task')));
           if (model.record.kind !== 'task' || !['completed','cancelled'].includes(model.record.status)) box.prepend(window.VP3TaskWorkspaceV1.daysControl(model.record,payload => execute('remind_days',{days:payload.schedule.days,timezone:payload.schedule.timezone})));
         }
-        if (hooks.voice) box.append(make('🎤 Reply',() => hooks.voice(notice,model.record)));
+        if (hooks.voice && !element.querySelector('[data-initiative-reply]')) {
+          const reply=make('🎤 Reply',() => hooks.voice(notice,model.record));
+          reply.dataset.taskVoiceReply='';box.append(reply);
+        }
       } catch (error) { if (hooks.current() && ![403,404,409].includes(error.status)) notice(error.message); else box.remove(); }
     })();
   }

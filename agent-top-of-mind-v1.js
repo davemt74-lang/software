@@ -21,7 +21,10 @@
     if(!known(handoff?.to)||!Array.isArray(handoff.from)||!handoff.from.length||handoff.from.length>5
       ||!handoff.from.every(known))return '';
     const from=[...new Set(handoff.from)].map(id=>handoffNames[id]);
-    return from.join(' + ')+(from.length===1?' result':' results')+' → '+handoffNames[handoff.to];
+    const state=['Awaiting acceptance','Accepted and working','Result verified','Handoff stopped','Awaiting verification'].includes(handoff.status)?handoff.status:'';
+    const assigned=Date.parse(String(handoff.assigned_at||'').replace(' ','T')+'Z');
+    const late=state==='Awaiting acceptance'&&Number.isFinite(assigned)&&Date.now()-assigned>300000;
+    return from.join(' + ')+(from.length===1?' result':' results')+' → '+handoffNames[handoff.to]+(state?' · '+state:'')+(late?' · Unclaimed for over five minutes':'');
   }
   const specialistLabels={thinking:'Thinking',working:'Working',waiting_specialist:'Waiting for another agent',
     waiting_agent:'Waiting for another agent',waiting_owner:'Waiting for your review',waiting_reply:'Awaiting your reply',
@@ -870,6 +873,11 @@
       const specialists=currentContext?specialistRows(current):new Map();
       const groupedRuns=new Set();
       if(currentContext){
+        if(snapshot.conversation_id>0&&snapshot.health?.enabled!==false){
+          const report=new URL('specialist-engagements.php',location.href);
+          report.search=new URLSearchParams({agent_id:current.agent,conversation_id:snapshot.conversation_id});
+          markup+=`<p><a href="${esc(report.pathname+report.search)}">Catch me up · Specialist engagement report</a></p>`;
+        }
         const questions=new Map();
         for(const row of specialists.values()){
           for(const [id,link] of verifiedQuestions(current,row))questions.set(id,link);

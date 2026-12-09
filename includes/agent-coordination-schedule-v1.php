@@ -339,6 +339,15 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
         if($prior!==null&&!in_array($prior['route']['specialist']??null,['casual','curiosity'],true))$baselines[$prior['id']]=$prior;
     }
     [$items,$checked]=vp3_coordination_scan_recover_refs_v1($pdo,$user,$binding,$items,$baselines);
+    require_once __DIR__.'/specialist-events-v1.php';
+    $holds=vp3_finding_holds_v1($pdo,$user,$binding);
+    $held=[];
+    foreach($items as $ref=>$item){
+        if(($holds[hash('sha256',$ref)]['revision']??null)===$item['revision']){
+            $held[$ref]=true;
+            unset($items[$ref]);
+        }
+    }
     if(!$items){
         if($allowDelivery&&($recurring=vp3_coordination_admit_recurring_v1($pdo,$user,$binding,$snapshot))!==null)return $recurring;
         return vp3_coordination_admit_casual_v1($pdo,$user,$binding,$snapshot['items'],$coverage,$discovery,$pending,
@@ -354,6 +363,10 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
         $discovery['curiosity']['offer_gate']='higher_priority';
     }
     [$materials,$covered]=vp3_coordination_material_discovery_v1($items,$routes);
+    $sharedDecisions=vp3_coordination_shared_decisions_v1($items,$routes);
+    foreach($sharedDecisions as $group){
+        foreach($group as $ref=>$revision){$covered[$ref]=true;vp3_coordination_scan_mark_v1($matches,$ref,'shared_question');}
+    }
     foreach($routes as $ref=>$route){
         if(!vp3_coordination_chat_route_v1($route)
             &&!(in_array($route['specialist'],['media','curiosity'],true)&&in_array($route['action'],['ask','report'],true)))continue;
@@ -612,6 +625,7 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
                 $prior=vp3_coordination_scan_baseline_v1($pdo,$user,$run);
                 if($prior===null)continue;
                 [$items]=vp3_coordination_scan_recover_refs_v1($pdo,$user,$binding,$items,[$prior]);
+                $items=array_diff_key($items,$held);
                 $available=array_intersect_key($items,$prior['revisions']);
                 $versions=array_column($available,'revision','ref');
                 ksort($versions);
@@ -673,6 +687,10 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
         if($saved&&!$gmailAsk&&!$materialRefs){
             $related=$items[$primary]['related_ref']??null;
             $sources=array_intersect_key($sources,array_fill_keys(array_filter([$primary,$related]),true));
+        }
+        if(isset($sharedDecisions[$primary])){
+            $sources=array_slice([$primary=>$items[$primary]['revision']]+$sharedDecisions[$primary]+$sources,0,5,true);
+            ksort($sources);
         }
         $work=['binding'=>$binding,'tool'=>'coordination.review','coordination_id'=>$candidate['id'],
             'primary'=>$primary,'sources'=>$sources,'focus'=>'Synthesize the current specialist reports.',

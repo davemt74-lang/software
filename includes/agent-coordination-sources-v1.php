@@ -62,6 +62,7 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
                 $result = ['items'=>[],'coverage'=>$failure==='access_changed'?'unconfigured':'unavailable','failure'=>$failure];
             }
             $out['items'] += $result['items'];
+            if($findingReport&&$specialist==='gmail')$out['pending_trace']=$result['pending_trace']??[];
             $out['coverage'][$specialist] = $result['coverage'];
             if (isset($result['failure'])) $out['failures'][$specialist] = $result['failure'];
             if (isset($result['offer_gate'])) $out['offer_gates'][$specialist] = $result['offer_gate'];
@@ -254,7 +255,7 @@ function vp3_coordination_gmail_sources_v1(PDO $pdo, array $scope, array $bindin
         $where .= ' AND thread_key IN ('.implode(',',array_fill(0,count($refs),'?')).')';
         array_push($args,...$refs);
     }
-    $findings = "SELECT thread_key,source_triage_id,received_ms,finding_enc,finding_state
+    $findings = "SELECT thread_key,source_triage_id,received_ms,finding_enc,finding_state,analyzed_at
         FROM agent_email_running_report_v1 WHERE $where";
     $query = $pdo->prepare("$findings ORDER BY finding_priority DESC,analyzed_at DESC,thread_key LIMIT 24");
     $query->execute($args);
@@ -269,11 +270,29 @@ function vp3_coordination_gmail_sources_v1(PDO $pdo, array $scope, array $bindin
     foreach ($rows as $row) {
         $item = vp3_coordination_gmail_item_v1($pdo,$mailbox,$bound,$row,$scope['agent_id']);
         if ($item === null) continue;
+        if (!empty($scope['finding_report'])) {
+            $triage=agent_email_triage_find_v1($pdo,$bound,$row['source_triage_id']);
+            $item['timeline']=['Received by Gmail'=>gmdate(DATE_ATOM,intdiv((int)$row['received_ms'],1000)),
+                'Observed by inbox review'=>isset($triage['observed_at'])?$triage['observed_at'].' UTC':null,
+                'Analysis saved'=>($row['analyzed_at']??'')!==''?$row['analyzed_at'].' UTC':null];
+        }
         if (!empty($scope['finding_report']) && !empty($item['legacy_delivered'])) {
             $item['legacy_message_id']=agent_connection_gmail_content_legacy_post_v1($pdo,$mailbox,$scope['agent_id'],
                 $row['thread_key'],$row['finding_enc'],$scope['conversation_id']);
         }
         $out['items'][$item['ref']] = $item;
+    }
+    if(!empty($scope['finding_report'])){
+        $pending=$pdo->prepare('SELECT r.thread_key,r.received_ms,t.observed_at,r.due_at,r.failures FROM agent_email_running_report_v1 r
+            JOIN agent_email_triage_v1 t ON t.triage_id=r.source_triage_id AND t.owner_user_id=r.owner_user_id
+                AND t.connection_id=r.connection_id AND t.grant_key=r.grant_key
+            WHERE r.owner_user_id=? AND r.connection_id=? AND r.grant_key=? AND (r.due_at IS NOT NULL OR r.failures>0)
+            ORDER BY r.received_ms DESC LIMIT 12');
+        $pending->execute($bound);
+        foreach($pending->fetchAll(PDO::FETCH_ASSOC) as $waiting)$out['pending_trace'][]=[
+            'id'=>substr(hash('sha256',$waiting['thread_key']),0,12),
+            'received'=>gmdate(DATE_ATOM,intdiv((int)$waiting['received_ms'],1000)),
+            'observed'=>$waiting['observed_at'].' UTC','due'=>$waiting['due_at'],'failures'=>(int)$waiting['failures']];
     }
     if ($refs === null && $out['coverage'] === 'ready') {
         $pending = $pdo->prepare('SELECT 1 FROM agent_email_running_report_v1 WHERE owner_user_id=? AND connection_id=?

@@ -110,6 +110,7 @@ try{
     try{
       quick.state('discussed');const page=await quick.open(),post=page.locator('[data-chat-message-id="10"]');
       await post.getByRole('button',{name:'Yes',exact:true}).waitFor();
+      assert.equal(await post.getByRole('button',{name:/^(?:🎤 )?Reply$/}).count(),1,'only the current reply control is mounted');
       assert.equal(await post.getByRole('button',{name:'No thanks',exact:true}).count(),1);
       assert.equal(await post.getByRole('button',{name:'Later',exact:true}).count(),1);
       await page.locator('#chatInput').fill('Keep this draft');await post.getByRole('button',{name:'Yes',exact:true}).click();

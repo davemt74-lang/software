@@ -481,7 +481,15 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                 $canvasSuggestion=($goal['tool']??null)==='canvas.prepare'&&($goal['opportunity_lane']??null)==='app_suggestions';
                 if(!$assessment&&is_string($goal['tool']??null)){
                     $handoff=vp3_initiative_handoff_view_v1($goal['tool'],$goal['sources'],$sources);
-                    if($handoff!==null)$item['handoff']=$handoff;
+                    if($handoff!==null){
+                        $handoff['status']=match($state){
+                            'queued'=>'Awaiting acceptance','working'=>'Accepted and working',
+                            'completed','ready_to_report','assessed'=>'Result verified',
+                            'failed','interrupted','cancelled','paused'=>'Handoff stopped',default=>'Awaiting verification',
+                        };
+                        $handoff['assigned_at']=$run['created_at']??null;
+                        $item['handoff']=$handoff;
+                    }
                 }
                 foreach(array_slice($sources,0,3) as $source){
                     $item['sources'][]=['title'=>vp3_top_of_mind_text_v1($source['title']??'',140)];

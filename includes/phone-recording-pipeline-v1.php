@@ -237,6 +237,15 @@ function vp3_phone_recording_announce_v1(PDO $pdo,array $job,array $call): void
     $delivery=vp3_phone_workspace_delivery_v1($pdo,$call,'voicemail','phone-recording:'.$job['public_id'],
         $job['state']==='failed'?'The phone recording was unavailable.':(vp3_phone_voicemail_job_v1($job)?vp3_phone_voicemail_text_v1($pdo,$job,$call):'A saved voice message is available.'),
         ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>$job['state'],'voicemail_offer'=>vp3_phone_voicemail_job_v1($job)]);
+    if(vp3_phone_voicemail_job_v1($job)&&$job['state']!=='failed'&&!empty($delivery['message_id'])){
+        require_once __DIR__.'/specialist-events-v1.php';
+        if(schema_metadata_table_exists($pdo,'vp3_specialist_events_v1')){
+            $binding=vp3_specialist_event_binding_v1($pdo,(int)$job['owner_user_id'],(int)$delivery['chat_agent_id'],(int)$delivery['conversation_id']);
+            if($binding)
+                vp3_specialist_event_record_v1($pdo,(int)$job['owner_user_id'],'operator','voicemail',(string)$job['id'],
+                    $job['public_id'],$binding,(int)$delivery['message_id']);
+        }
+    }
     if((int)($delivery['conversation_id']??0)>0)$pdo->prepare('UPDATE phone_recording_jobs_v1 SET conversation_id=? WHERE id=?')->execute([(int)$delivery['conversation_id'],(int)$job['id']]);
     });
 }

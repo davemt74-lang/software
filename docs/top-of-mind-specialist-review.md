@@ -43,3 +43,9 @@ This review follows the catalog, coordination source adapters, routing rules and
 - [Executor ownership and verified specialist handoffs](../includes/agent-initiative-specialist-registry-v1.php)
 - [Idle review and worker checkpoints](../includes/agent-specialist-work-cycle-v1.php)
 - [Finding report and delivery verification](../includes/agent-finding-report-v1.php)
+
+## Event delivery with Chat closed
+
+Run Database Upgrade to install the event and deferral tables. The existing cloud or all worker drains events. Production task assignments and Advertising low-balance events enter the queue during the source transaction. Account-wide events use the most recently enabled private Initiative destination. Operator records the original voicemail post in its own destination. Delivery rechecks access and current source state. Older eligible assignments and budget events share a catch-up post after a worker interruption.
+
+Open the specialist engagement report from Top of Mind or Debug to review waiting decisions, handoffs, completed work, quiet specialists and event receipts. A delivery test exercises the real queue and Chat delivery path for that specialist. Gmail findings have an on-demand timeline for the DDD report. The rule preview reads current findings. Deferring a finding applies to its current revision, with an optional review deadline. Only eligible specialists with supporting evidence share a Chat question.

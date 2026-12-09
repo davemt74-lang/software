@@ -98,6 +98,14 @@ function ad_budget_authorize(PDO $db,string $id,int $cost,bool $post,int &$now,i
         if(!isset($budget['campaign']))ad_query($db,'INSERT INTO vp3_ad_budgets(campaign) VALUES(?)',[$id]);
         $today=(int)$budget['day_start']===$day?(int)$budget['day_spent']:0;
         ad_query($db,'UPDATE vp3_ad_budgets SET spent=spent+?,day_start=?,day_spent=? WHERE campaign=?',[$cost,$day,$today+$cost,$id]);
+        require_once __DIR__.'/specialist-events-v1.php';
+        if(schema_metadata_table_exists($db,'vp3_specialist_events_v1')){
+            require_once __DIR__.'/ad-budget-alerts.php';
+            $funds=ad_funds_alert($db,$brand,true);
+            if($funds)vp3_specialist_event_record_v1($db,$brand,'advertising','budget','funds-'.$brand,$kind.':'.$placement.':wallet');
+            $latest=ad_row($db,'SELECT b.*,c.brief,c.ppr FROM vp3_ad_budgets b JOIN vp3_ad_campaigns_v1 c ON c.id=b.campaign WHERE b.campaign=?',[$id]);
+            if($latest&&ad_budget_alert_item($latest,$day))vp3_specialist_event_record_v1($db,$brand,'advertising','budget',$id,$kind.':'.$placement.':budget');
+        }
     }
     return true;
 }

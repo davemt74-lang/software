@@ -384,6 +384,7 @@ canvas_pipeline_check(count($reported)===1&&str_contains($reported[0]['outcome']
     &&$reported[0]['url']===vp3_top_of_mind_media_href_v1($agentId,$warmChat,(int)$warmReceipt['initiative_message_id'])
     &&canvas_pipeline_count('chat_messages','conversation_id=16')===$beforeReads,
     'finding report links an already handled Gmail revision to the exact surviving post without reposting');
+require __DIR__.'/fixtures/specialist-engagements-v1.php';
 $pdo->beginTransaction();
 try{
     $pdo->prepare('DELETE FROM chat_messages WHERE id=? AND conversation_id=?')->execute([$warmReceipt['initiative_message_id'],$warmChat]);

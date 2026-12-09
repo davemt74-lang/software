@@ -47,11 +47,12 @@ function ad_budget_alert_item(array $row,int $day): ?array
 }
 
 /** A brand's active private Chat heartbeat owns card delivery, independently of shoppers and their checkouts. */
-function ad_budget_announce(PDO $db,array $user,int $agent,int $cid,int $now): int
+function ad_budget_announce(PDO $db,array $user,int $agent,int $cid,int $now,array &$messageIds=[],?string $only=null,?callable $recoveryPost=null): int
 {
     $alerts=ad_budget_alerts($db,$user,$agent,$cid,$now,true);
+    if($only!==null)$alerts=array_intersect_key($alerts,[$only=>true]);
     if(!$alerts)return 0;
-    return ad_placement_tx($db,static function()use($db,$user,$agent,$cid,$now,$alerts){
+    return ad_placement_tx($db,static function()use($db,$user,$agent,$cid,$now,$alerts,&$messageIds,$recoveryPost,$only){
         vp3_private_owner_chat_scope_v1($db,$user,$agent,$cid,true);
         $posted=0;
         foreach(array_keys($alerts) as $id){
@@ -77,10 +78,21 @@ function ad_budget_announce(PDO $db,array $user,int $agent,int $cid,int $now): i
                 }
                 if(!$notify)continue;
             }
+            if($recoveryPost!==null){
+                $messageIds[]=$recoveryPost();++$posted;continue;
+            }
             $context=['source'=>'advertising_budget_notice','skip_brain_archive'=>true,'ad_budget_card'=>['campaign'=>$id,'product'=>$fresh['product'],'summary'=>$fresh['summary']]];
             $message=(isset($fresh['action'])?'Low advertising funds':'Campaign budget alert · '.$fresh['product'])."\n".$fresh['summary'];
             ad_query($db,"INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)",
                 [$cid,$message,json_encode($context,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s',$now)]);
+            $messageIds[]=$mid=(int)$db->lastInsertId();
+            if($only===null&&schema_metadata_table_exists($db,'vp3_specialist_events_v1')){
+                require_once __DIR__.'/specialist-events-v1.php';
+                $binding=vp3_specialist_event_binding_v1($db,(int)$user['id'],$agent,$cid);
+                if($binding)ad_query($db,"UPDATE vp3_specialist_events_v1 SET state='posted',message_id=?,checked_epoch=?
+                    WHERE owner_id=? AND agent_id=? AND chat_id=? AND policy_revision=? AND kind='budget' AND source_key=? AND state='pending'",
+                    [$mid,$now,$user['id'],$agent,$cid,$binding['revision'],$id]);
+            }
             if(++$posted>=3)break;
         }
         if($posted)ad_query($db,'UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?',[gmdate('Y-m-d H:i:s',$now),$cid,$user['id']]);
