@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
+      qr: ${{ steps.scope.outputs.qr }}
       changed: ${{ steps.scope.outputs.changed }}
       connection: ${{ steps.scope.outputs.connection }}
     steps:
@@ -56,10 +57,44 @@ jobs:
           task_controls = r'^(?:task-(?:workspace|chat-actions|controls-voice)-v1\.(?:js|css)|phone-task-lists-v3\.js|task-reminder-open-v2\.php|(?:includes|tests)/task-(?:daily|reminder|routines|list-phone|list-followthrough)[^/]*\.(?:php|mjs)|(?:api|includes|tests)/agent-task-controls[^/]*\.(?:php|mjs)|tests/fixtures/task-(?:controls-http-v1|daily-page-v2|routines-state-v3|followthrough[^/]*)\.(?:mjs|php))$'
           changed = diff.returncode != 0 or any(re.match(task_controls, p) or re.match(phone_test, p) or re.match(chat_recovery, p) or re.match(media_picker, p) or re.match(image_chat, p) or re.match(screen_reports, p) or re.match(media_entertainment, p) or re.match(meeting_actions, p) or re.match(working_ui, p) or re.match(ai_service, p) or re.match(research, p) or re.match(coding, p) or re.match(coding_controls, p) or re.match(activity_hub, p) or re.match(coordination, p) or re.match(pattern, p) or re.match(initiative, p) or re.match(workbench, p) or re.match(live, p) or re.match(connections, p) or re.match(gmail_first_review, p) or re.match(email_specialist, p) or re.match(development, p) for p in diff.stdout.splitlines())
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              qr_paths = r'^(?:companion-(?:tools\.(?:css|php)|card-[^/]+\.js)|assets/vendor/jsQR[^/]*|tests/companion-card-qr[^/]*|tests/fixtures/card-qr/.*|\.github/workflows/homeserver-runtime-journey\.yml)$'
+              qr = diff.returncode != 0 or any(re.match(qr_paths, p) for p in diff.stdout.splitlines())
+              output.write('qr=' + str(qr).lower() + '\n')
               output.write('changed=' + str(changed).lower() + '\n')
               connection = diff.returncode != 0 or any(re.match(r'^(includes/homeserver-(https-relay-v1300|cloud-pairing-actions-v1200|reconciliation-v246|shared-agent-v210)\.php|api/homeserver-https-poll-v1300\.php|tests/(connection_lifecycle|homeserver-continuity-permissions|homeserver-https-transient-inference(?:-mysql)?)\.php|\.github/workflows/homeserver-runtime-journey\.yml)$', p) for p in diff.stdout.splitlines())
               output.write('connection=' + str(connection).lower() + '\n')
           PY_SCOPE
+  card-qr-import:
+    needs: transfer-scope
+    if: needs.transfer-scope.outputs.qr == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, dom, curl
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps "$QR_BROWSER"
+        env:
+          QR_BROWSER: ${{ matrix.browser }}
+      - name: Scan and save QR contacts
+        run: |
+          node tests/companion-card-qr-parser.mjs
+          node tests/companion-card-qr-browser.mjs
+        env:
+          QR_BROWSER: ${{ matrix.browser }}
   transfer-browser:
     needs: transfer-scope
     if: needs.transfer-scope.outputs.changed == 'true'
