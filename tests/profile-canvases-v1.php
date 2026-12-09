@@ -74,6 +74,8 @@ foreach ([[1,11],[1,12],[2,21],[1,11]] as $index=>[$owner,$agent]) {
 $snapshot = json_encode(['commands'=>[],'artifact'=>['html'=>'<h1>Published content</h1>','css'=>'h1{color:navy}','js'=>'']], JSON_THROW_ON_ERROR);
 $insert = $pdo->prepare('INSERT INTO vp3_coding_canvas_publications_v1(canvas_id,owner_user_id,slug,generation,revision,title,snapshot_json,snapshot_hash) VALUES(?,?,?,1,1,?,?,?)');
 foreach ([[1,'front-page'],[1,'another-page'],[2,'other-owner']] as $index=>[$owner,$slug]) {
+    $pdo->prepare('INSERT INTO vp3_coding_canvas_versions_v1(canvas_id,revision,code_item_id,artifact_hash,ever_activated) VALUES(?,1,?,?,1)')
+        ->execute([$ids[$index],$index+1,hash('sha256',$snapshot)]);
     $insert->execute([$ids[$index],$owner,$slug,'Published '.$slug,$snapshot,hash('sha256',$snapshot)]);
 }
 $profile = ['user_id'=>1,'username'=>'owner-one','is_public'=>1,'is_active'=>1];
