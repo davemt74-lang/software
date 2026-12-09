@@ -66,7 +66,7 @@ function vp3_coding_canvas_publication_view_v1(array $canvas, ?array $row): arra
 
 function vp3_coding_canvas_public_revision_row_v1(PDO $pdo, array $canvas, int $revision): ?array
 {
-    $query = $pdo->prepare('SELECT run_id,code_item_id,artifact_hash,ever_activated FROM vp3_coding_canvas_versions_v1
+    $query = $pdo->prepare('SELECT * FROM vp3_coding_canvas_versions_v1
         WHERE canvas_id=? AND revision=?');
     $query->execute([$canvas['id'], $revision]);
     return $query->fetch(PDO::FETCH_ASSOC) ?: null;
@@ -76,7 +76,30 @@ function vp3_coding_canvas_public_revision_row_v1(PDO $pdo, array $canvas, int $
 function vp3_coding_canvas_public_private_origin_v1(PDO $pdo, array $canvas, int $revision, array $version): bool
 {
     $query = null;
-    while ($version['run_id'] !== null) {
+    for ($depth = 0; $depth < 64; $depth++) {
+        if ($depth > 0) {
+            try {
+                $ancestor = vp3_coding_canvas_artifact_projection_v1($pdo, $canvas, $version);
+                if (!vp3_coding_canvas_public_commands_v1($ancestor['commands'])
+                    || preg_match('/\bCanvasData\b/', $ancestor['artifact']['js'])
+                    || vp3_coding_canvas_library_image_manifest_v1($pdo, $canvas, $revision)['image'] !== null) return true;
+            } catch (RuntimeException|InvalidArgumentException|JsonException $error) {
+                if ($error instanceof PDOException) throw $error;
+                return true;
+            }
+        }
+        $base = $version['edit_base_revision'] ?? null;
+        $origin = $version['edit_origin_revision'] ?? null;
+        if ($base !== null || $origin !== null || isset($version['edit_request_id']) || isset($version['edit_request_hash'])) {
+            if ($version['run_id'] !== null || (int)$origin < 1 || (int)$origin > (int)$base || (int)$base >= $revision
+                || !preg_match('/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/D', (string)($version['edit_request_id'] ?? ''))
+                || !preg_match('/\A[0-9a-f]{64}\z/D', (string)($version['edit_request_hash'] ?? ''))) return true;
+            $revision = (int)$base;
+            $version = vp3_coding_canvas_public_revision_row_v1($pdo, $canvas, $revision);
+            if (!$version || (int)($version['edit_origin_revision'] ?? $revision) !== (int)$origin) return true;
+            continue;
+        }
+        if ($version['run_id'] === null) return $revision !== 1;
         $query ??= $pdo->prepare("SELECT capability_key,goal FROM agent_workflow_runs
             WHERE id=? AND owner_user_id=? AND COALESCE(agent_id,0)=? AND source_kind='coding_canvas' AND status='completed'");
         $query->bindValue(1, (int)$version['run_id'], PDO::PARAM_INT);
@@ -97,7 +120,7 @@ function vp3_coding_canvas_public_private_origin_v1(PDO $pdo, array $canvas, int
         if (!$version) return true;
         $revision = $source;
     }
-    return false;
+    return true;
 }
 
 function vp3_coding_canvas_public_commands_v1(array $commands): bool
@@ -106,12 +129,12 @@ function vp3_coding_canvas_public_commands_v1(array $commands): bool
 }
 
 /** Validate the exact activated source. This does not read or take a snapshot of app data or grants. */
-function vp3_coding_canvas_publishing_source_v1(PDO $pdo, array $canvas, ?int $revision): array
+function vp3_coding_canvas_publishing_source_v1(PDO $pdo, array $canvas, ?int $revision, bool $preview = false): array
 {
     $unavailable = ['source'=>null,'reason'=>'Activate this version in the Canvas before publishing.'];
-    if ($revision === null || (int)$canvas['draft_revision'] === $revision) return $unavailable;
+    if ($revision === null || (!$preview && (int)$canvas['draft_revision'] === $revision)) return $unavailable;
     $version = vp3_coding_canvas_public_revision_row_v1($pdo, $canvas, $revision);
-    if (!$version || (int)$version['ever_activated'] !== 1) return $unavailable;
+    if (!$version || (!$preview && (int)$version['ever_activated'] !== 1)) return $unavailable;
     try {
         $source = vp3_coding_canvas_artifact_projection_v1($pdo, $canvas, $version);
         $image = vp3_coding_canvas_library_image_manifest_v1($pdo,$canvas,$revision)['image'];
@@ -123,9 +146,11 @@ function vp3_coding_canvas_publishing_source_v1(PDO $pdo, array $canvas, ?int $r
         return ['source'=>null,'reason'=>'This version includes a private Media Library image. Choose a version without the image to publish.'];
     }
     if (!vp3_coding_canvas_public_commands_v1($source['commands'])
-        || preg_match('/\bCanvasData\b/', $source['artifact']['js'])
-        || vp3_coding_canvas_public_private_origin_v1($pdo, $canvas, $revision, $version)) {
+        || preg_match('/\bCanvasData\b/', $source['artifact']['js'])) {
         return ['source'=>null,'reason'=>'This version uses a private command or source. Build a public version using public sources.'];
+    }
+    if (vp3_coding_canvas_public_private_origin_v1($pdo, $canvas, $revision, $version)) {
+        return ['source'=>null,'reason'=>'The revision history includes a private source or cannot be verified. Start a separate Canvas with public sources.'];
     }
     // Owner-authored test values stay private; published apps contain source and commands only.
     return ['source'=>['artifact'=>$source['artifact'],'commands'=>$source['commands']],'reason'=>null];
@@ -139,10 +164,16 @@ function vp3_coding_canvas_publication_status_v1(
     if (!vp3_coding_canvas_publishing_ready_v1($pdo)) throw new RuntimeException('Run Database Upgrade to publish Canvases.', 503);
     $publication = vp3_coding_canvas_publication_view_v1($canvas, vp3_coding_canvas_publication_row_v1($pdo, $canvas));
     $revision ??= isset($canvas['active_revision']) ? (int)$canvas['active_revision'] : null;
-    $reason = personal_capability_has_v242('personal_knowledge.manage', $user)
-        ? vp3_coding_canvas_publishing_source_v1($pdo, $canvas, $revision)['reason']
-        : 'This account does not have permission to publish the Canvas.';
-    return ['publication'=>$publication,'eligibility'=>['can_publish'=>$reason === null,'reason'=>$reason]];
+    $review = personal_capability_has_v242('personal_knowledge.manage', $user)
+        ? vp3_coding_canvas_publishing_source_v1($pdo, $canvas, $revision, true)
+        : ['source'=>null,'reason'=>'This account does not have permission to publish the Canvas.'];
+    $reason = $review['reason'];
+    if ($reason === null && $revision !== (int)$canvas['active_revision']) $reason = 'Activate this version before publishing.';
+    if ($publication['revision'] !== null) {
+        $publication['withheld'] = vp3_coding_canvas_public_release_v1($pdo, $publication['slug']) === null;
+    }
+    return ['publication'=>$publication,'eligibility'=>['can_publish'=>$reason === null,'reason'=>$reason],
+        'review'=>['revision'=>$revision,'can_preview'=>$review['source'] !== null,'commands'=>$review['source']['commands'] ?? []]];
 }
 
 function vp3_coding_canvas_publish_v1(
@@ -182,9 +213,9 @@ function vp3_coding_canvas_set_publication_v1(
             throw new RuntimeException('This Canvas already has a reserved public URL.', 409);
         }
         $selection = $publishing ? vp3_coding_canvas_publishing_source_v1($pdo, $canvas, $revision) : null;
+        if ($publishing && $selection['source'] === null) throw new RuntimeException($selection['reason'], 409);
         if (!$same) {
             if ($publishing) {
-                if ($selection['source'] === null) throw new RuntimeException($selection['reason'], 409);
                 vp3_coding_canvas_write_publication_v1($pdo, $canvas, $current, $revision, $slug, $selection['source']);
             } else {
                 $update = $pdo->prepare('UPDATE vp3_coding_canvas_publications_v1 SET generation=generation+1,
@@ -237,7 +268,7 @@ function vp3_coding_canvas_write_publication_v1(PDO $pdo, array $canvas, ?array 
 function vp3_coding_canvas_public_release_v1(PDO $pdo, string $slug): ?array
 {
     if (!vp3_coding_canvas_public_slug_v1($slug) || !vp3_coding_canvas_publishing_ready_v1($pdo)) return null;
-    $query = $pdo->prepare('SELECT p.owner_user_id,p.slug,p.title,p.revision,p.snapshot_json,p.snapshot_hash
+    $query = $pdo->prepare('SELECT c.id,c.conversation_id,c.folder_id,c.agent_id,p.owner_user_id,p.slug,p.title,p.revision,p.snapshot_json,p.snapshot_hash
         FROM vp3_coding_canvas_publications_v1 p
         JOIN vp3_coding_canvases_v1 c ON c.id=p.canvas_id AND c.owner_user_id=p.owner_user_id
         JOIN users u ON u.id=p.owner_user_id AND u.is_active=1
@@ -245,6 +276,8 @@ function vp3_coding_canvas_public_release_v1(PDO $pdo, string $slug): ?array
     $query->execute([$slug]);
     $row = $query->fetch(PDO::FETCH_ASSOC);
     if (!$row || !hash_equals((string)$row['snapshot_hash'], hash('sha256', (string)$row['snapshot_json']))) return null;
+    $version = vp3_coding_canvas_public_revision_row_v1($pdo, $row, (int)$row['revision']);
+    if (!$version || !(int)$version['ever_activated'] || vp3_coding_canvas_public_private_origin_v1($pdo, $row, (int)$row['revision'], $version)) return null;
     try {
         $snapshot = json_decode($row['snapshot_json'], true, 8, JSON_THROW_ON_ERROR);
         $commands = vp3_coding_canvas_command_list_v1($snapshot['commands'] ?? null);

@@ -375,6 +375,7 @@ jobs:
           node tests/chat-coding-canvas-email-browser.mjs
           node tests/coding-canvas-diff-v1.mjs
           node tests/coding-canvas-editor-workspace-browser.mjs
+          node tests/canvas-release-review-browser.mjs
           php tests/coding-canvas-source-v1.php
           php tests/coding-canvas-source-context-v1.php
           node tests/coding-canvas-source-editor-v1.mjs

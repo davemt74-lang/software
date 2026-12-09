@@ -48,3 +48,6 @@
   border: 0;
   background: #fff;
 }
+
+.public-canvas-header:has(p) { flex-wrap: wrap; column-gap: 1rem; }
+.public-canvas-header p { margin: .4rem 0; font-size: .9rem; }

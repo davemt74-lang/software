@@ -32,13 +32,14 @@
     links.set(key,new Map(source.links.map(row => [row.id,row.url])));
   }
 
+  const recordPreview = Object.hasOwn(payload,'recordCopy');
   const frame = document.createElement('iframe');
   frame.title = document.title;
   frame.className = 'public-canvas-frame';
   frame.setAttribute('sandbox','allow-scripts');
   frame.referrerPolicy = 'no-referrer';
   frame.srcdoc = createDocument({channel,nonce,parentOrigin:location.origin,artifact:payload.artifact,
-    state:{},workerKey:token(),maxText,stateLimit,canSaveState:false,sources,fullPage:payload.fullPage === true,
+    state:recordPreview ? payload.recordCopy : {},workerKey:token(),maxText,stateLimit,canSaveState:recordPreview,sources,fullPage:payload.fullPage === true,
     openableSources:Object.fromEntries([...links].map(([key,records]) => [key,[...records.keys()]]))});
 
   let ready = false;
@@ -51,6 +52,15 @@
   function receive(event) {
     if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data?.channel !== channel ||
       event.data?.nonce !== nonce) return;
+    if (recordPreview && ready && event.data.kind === 'save' && Number.isSafeInteger(event.data.id)) {
+      let value = null, error;
+      try {
+        if (typeof event.data.json !== 'string' || event.data.json.length > stateLimit) throw Error();
+        value = JSON.parse(event.data.json);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error();
+      } catch (_) { value = null; error = 'The preview could not save this change.'; }
+      frame.contentWindow.postMessage({channel,nonce,kind:'saved',id:event.data.id,value,error},'*');
+    }
     if (event.data.kind === 'error') fail();
     if (event.data.kind === 'ready' && !ready) {
       ready = true;

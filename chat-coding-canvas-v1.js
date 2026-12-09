@@ -384,6 +384,13 @@
     editInChat:async value=>{const attached=await window.VP3ImageComposer?.attachCanvasImage(value);if(attached)closePanel();return attached===true;}});
   const publishing = node('details','','vp3-coding-canvas-commands vp3-coding-canvas-publishing');
   const publishingSummary = node('summary','Public publishing');
+  const recordPreviewLink = node('a','Preview with saved records');
+  const visitorPreviewLink = node('a','Preview as visitor');
+  for (const link of [recordPreviewLink,visitorPreviewLink]) {
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  }
+  const reviewSummary = node('p');
   const publishingBody = node('div','','vp3-coding-canvas-publishing-body');
   const publishingState = node('p');
   const publishingLink = node('a');
@@ -432,7 +439,7 @@
   profileCanvasCheck.addEventListener('change',updateProfileCanvasControls);
   profileCanvasPanel.append(profileCanvasLabel,profileCanvasDescription,profileCanvasState,profileCanvasLink,
     saveProfileCanvas,profileCanvasStatus,retryProfileCanvas);
-  publishingBody.append(publishingState,publishingLink,publishingNote,publishingFields,publicationStatus,retryPublication,profileCanvasPanel);
+  publishingBody.append(node('h4','Release review'),reviewSummary,visitorPreviewLink,publishingState,publishingLink,publishingNote,publishingFields,publicationStatus,retryPublication,profileCanvasPanel);
   publishing.append(publishingSummary,publishingBody);
   publishing.addEventListener('toggle',() => {
     if (publishing.open && !publication && !publicationRequest) void loadPublication();
@@ -512,7 +519,7 @@
     deleteLabel,deleteConfirm,button('Cancel',() => showDelete(false)));
   deletion.hidden = true;
   const appSettings = node('div','','vp3-coding-canvas-app-settings');
-  appSettings.append(imageGalleryHost,libraryImagePanel,permissions,publishing);
+  appSettings.append(recordPreviewLink,imageGalleryHost,libraryImagePanel,permissions,publishing);
   const stage=node('div','','vp3-canvas-editor-stage');stage.append(source,frameHost);
   workspace.append(workspaceTitle,versionStatus,previewDescription,viewTabs,stage,changes);
   const appTools=node('details','','vp3-canvas-app-tools');
@@ -1052,6 +1059,7 @@
       } catch (_error) { return null; }
     }
     return {state:record.state,slug:record.slug,revision:record.revision,version:record.version,url,
+      withheld:record.withheld === true, review:data.review,
       canPublish:eligibility.can_publish,reason:typeof eligibility.reason === 'string' ? eligibility.reason : ''};
   }
 
@@ -1059,6 +1067,19 @@
     const published = publication?.state === 'published';
     const revision = current?.revision?.id;
     const active = revision === current?.canvas?.active_revision;
+    const review = publication?.review;
+    const available = Boolean(current?.canvas && revision && editing() && matches() && !locked && !sourceEditor?.dirty());
+    for (const [link,mode,enabled] of [[recordPreviewLink,'records',commandSettings?.app_data?.app_access !== false],
+      [visitorPreviewLink,'visitor',review?.revision === revision && review?.can_preview]]) {
+      link.hidden = !available || !enabled;
+      if (link.hidden) link.removeAttribute('href');
+      else link.href = sourceBasePath+'/canvas-app.php?'+new URLSearchParams({preview:mode,agent,canvas:current.canvas.id,revision});
+    }
+    reviewSummary.hidden = !review || review.revision !== revision;
+    const sources = Array.isArray(review?.commands) ? review.commands.map(key => key.replace(/^public-/,'').replaceAll('-',' ')) : [];
+    reviewSummary.textContent = reviewSummary.hidden ? '' : review.can_preview ?
+      'Version '+revision+' · Visitors see the app'+(sources.length ? ' and public '+sources.join(', ') : '')+'. Saved records stay private.' :
+      'Version '+revision+' · Visitor preview unavailable.';
     const isPublicVersion = published && revision === publication.revision;
     const canPublish = publication?.canPublish && active && !isPublicVersion;
     publishingSummary.textContent = !publication ? 'Public publishing' : published ?
@@ -1066,8 +1087,12 @@
     publishingState.textContent = !publication ? '' : published ?
       (isPublicVersion ? `Version ${publication.revision} is public.` : `Version ${publication.revision} is public. You’re viewing version ${revision}.`) :
       'This Canvas is private.';
-    publishingLink.hidden = !published;
-    if (published) {
+    if (publication?.withheld) {
+      publishingSummary.textContent = 'Public publishing · Release withheld';
+      publishingState.textContent = 'Version '+publication.revision+' is withheld from visitors. Review its source history or take the release offline.';
+    }
+    publishingLink.hidden = !published || publication?.withheld;
+    if (published && !publication.withheld) {
       publishingLink.href = publication.url;
       publishingLink.textContent = publication.url;
     } else {
@@ -1076,6 +1101,7 @@
     }
     publishingNote.textContent = !publication || isPublicVersion ? '' : !active ? 'Make this version active before publishing it.' :
       !publication.canPublish ? publication.reason || 'This version is ineligible for public publishing.' : 'Anyone with the public link can open the published version.';
+    if (review && !review.can_preview && publication.reason) publishingNote.textContent = publication.reason;
     publishingNote.hidden = !publishingNote.textContent;
     publishingFields.hidden = !canPublish && !published;
     publishingSlugLabel.hidden = !canPublish;
@@ -1319,7 +1345,7 @@
       publication = verified;
       publishingSlug.value = verified.slug;
       publicationStatus.textContent = isPublish ? 'Public link ready.' : 'Public link taken offline.';
-      void loadProfileCanvas();
+      await loadPublication(true);
     } catch (error) {
       if (!stillSelected()) return;
       publicationStatus.textContent = error.message;
