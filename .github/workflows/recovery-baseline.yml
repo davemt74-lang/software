@@ -70,6 +70,8 @@ jobs:
 
       - name: Current capability awareness and permission isolation
         run: |
+          php tests/chat-archive-recall-v1.php
+          node tests/chat-archive-recall-api-v1.mjs
           php tests/agent-capability-awareness-v1.php
           php tests/agent-capability-contract-v1.php
           php tests/agent-capability-chat-v1.php
