@@ -375,7 +375,8 @@ foreach($agentContacts as $agentContact){
       <label class="contacts-contact-form-wide"><span>Notes</span><textarea id="federatedContactNotes" maxlength="50000" rows="5"></textarea><small>Notes are supported for HomeServer address-book contacts. Core CRM keeps its existing native CRM fields.</small></label>
       <div class="contacts-contact-form-actions">
         <button type="button" id="olderContactCard" class="contacts-button" hidden>Previous card</button>
-        <img id="savedContactCard" hidden alt="Saved business card" style="max-width:100%;max-height:18rem;object-fit:contain">
+        <img id="savedContactCard" hidden alt="Saved business card front" style="max-width:100%;max-height:18rem;object-fit:contain">
+        <img id="savedContactCardBack" hidden alt="Saved business card back" style="max-width:100%;max-height:18rem;object-fit:contain">
         <button class="contacts-button danger" id="federatedContactDelete" type="button" hidden>Delete</button>
         <span></span>
         <button class="contacts-button" type="button" data-federated-contact-close>Cancel</button>
@@ -474,12 +475,13 @@ foreach($agentContacts as $agentContact){
     editingContact=item||null;
     const card=document.getElementById('savedContactCard');
     const older=document.getElementById('olderContactCard');
-    card.hidden=older.hidden=true;card.removeAttribute('src');
+    const back=document.getElementById('savedContactCardBack');
+    back.hidden=card.hidden=older.hidden=true;card.removeAttribute('src');back.removeAttribute('src');
     if(item?.authority_source==='vp3_cloud'&&/^core_crm:[1-9][0-9]*$/.test(item.authority_key)){
       const loadCard=(before=0)=>fetch(cfg.cardEndpoint,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         action:'card_read',owner:cfg.owner,csrf:cfg.csrf,before,contact_id:Number(item.authority_key.slice(9))
       })}).then(r=>r.ok?r.json():null).then(data=>{
-        if(editingContact===item&&data?.image){card.src=data.image;card.hidden=false;older.hidden=!data.older;older.onclick=()=>loadCard(data.older);}
+        if(editingContact===item&&data?.image){card.src=data.image;card.hidden=false;back.hidden=!data.back_image;if(data.back_image)back.src=data.back_image;else back.removeAttribute('src');older.hidden=!data.older;older.onclick=()=>loadCard(data.older);}
       }).catch(()=>{});
       void loadCard();
     }

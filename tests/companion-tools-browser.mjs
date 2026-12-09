@@ -61,8 +61,24 @@ try {
   await first.evaluate(v=>{v.pause();v.currentTime=33;});await remote.getByRole('button',{name:'Play',exact:true}).waitFor();
   await remote.locator('#time').filter({hasText:'0:33'}).waitFor();await remote.getByRole('button',{name:'Back 10 seconds'}).click();await remote.locator('#time').filter({hasText:'0:23'}).waitFor();
   await remote.getByRole('button',{name:'Next',exact:true}).click();await remote.getByRole('heading',{name:'Track 2'}).waitFor();
-  assert.equal(await remote.locator('#next').isDisabled(),true);
+  await remote.locator('#catalog input').fill('Desert');await remote.getByRole('button',{name:'Search',exact:true}).click();
+  const sunset=remote.locator('#results li').filter({hasText:'Desert Sunset'});
+  const rain=remote.locator('#results li').filter({hasText:'Desert Rain'});
+  await sunset.waitFor();assert.equal(await remote.locator('#results li').count(),2);
+  await rain.getByRole('button',{name:'Play next'}).click();
+  await remote.waitForFunction(()=>document.querySelector('#upcoming li')?.textContent==='Desert Rain');
+  assert.equal(await host.locator('#chatQueueList strong').allTextContents().then(t=>t.includes('Desert Rain')),true);
+  await rain.getByRole('button',{name:'Add to end'}).click();
+  await remote.waitForFunction(()=>document.querySelector('#upcoming li:last-child')?.textContent==='Desert Rain');
+  await host.getByRole('button',{name:'Open Up Next queue'}).click();
+  await host.locator('#chatQueueList article').filter({hasText:'Desert Rain'}).getByRole('button',{name:'Move up'}).click();
+  await remote.waitForFunction(()=>document.querySelector('#upcoming li')?.textContent==='Desert Rain');
+  await remote.getByRole('button',{name:'Next',exact:true}).click();
+  await remote.getByRole('heading',{name:'Desert Rain'}).waitFor();
+  assert.ok(await host.evaluate(()=>Array.from(document.querySelectorAll('audio')).some(a=>!a.paused&&a.dataset.trackId==='4')));
+  console.log('PASS published catalog search, Play next, Add to end, desktop reordering and native playback');
   assert.match(await remote.locator('#art').getAttribute('src'),/^data:image\/jpeg/);
+  await host.keyboard.press('Escape');
   await host.getByRole('button',{name:'Turn off phone remote',exact:true}).last().click();
   await remote.getByText(/Enable phone remote on the player/).waitFor();
   ok(await tracking('agent_access',{device_id:d.id,generation:d.generation,expected_revision:1,enabled:false}));
@@ -91,6 +107,27 @@ try {
   }else{
     for(const [field,val] of Object.entries({name:'Jordan Lee',company:'North Print',email:'jordan@example.com',phone:'+1 602 555 0124'}))await scan.locator('#'+field).fill(val);
   }
+  await scan.getByRole('button',{name:'Scan back'}).click();
+  await scan.getByRole('button',{name:'Cancel back scan'}).click();
+  assert.equal(await scan.locator('#corrected').getAttribute('src'),jpeg);
+  const reverse=await scan.evaluate(()=>{
+    const c=document.createElement('canvas');c.width=860;c.height=480;
+    const g=c.getContext('2d');g.fillStyle='#f7e6c5';g.fillRect(0,0,c.width,c.height);
+    g.fillStyle='#202020';g.font='bold 44px sans-serif';g.fillText('+1 480 555 0188',80,200);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  await scan.getByRole('button',{name:'Scan back'}).click();
+  await scan.locator('#upload').setInputFiles({name:'reverse.png',mimeType:'image/png',buffer:Buffer.from(reverse,'base64')});
+  await scan.getByRole('button',{name:'Use full photo'}).click();
+  await scan.getByRole('button',{name:'Preview corrected card'}).click();
+  const backJpeg=await scan.locator('#correctedBack').getAttribute('src');assert.notEqual(backJpeg,jpeg);
+  assert.equal(await scan.locator('#corrected').getAttribute('src'),jpeg);
+  if(process.env.VP3_TEST_LOCAL_OCR){
+    await scan.getByRole('button',{name:'Read contact details'}).click();
+    await scan.getByRole('button',{name:/Use phone from back/}).click();
+    assert.match(await scan.locator('#phone').inputValue(),/480/);
+    assert.equal(await scan.locator('#email').inputValue(),'jordan@example.com');
+  }
   assert.equal(await scan.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await scan.getByRole('button',{name:'Review contact'}).click();
   const response=scan.waitForResponse(r=>r.request().postData()?.includes('"action":"card_save"'));
@@ -99,15 +136,25 @@ try {
   await scan.getByRole('link',{name:'Open contact'}).waitFor();
   assert.equal(ok(await post(desktop,'/api/companion-tools-v1.php',saved)).contact_id,created.contact_id);
   assert.equal(ok(await request('card_read',{contact_id:created.contact_id})).image,jpeg);
+  assert.equal(ok(await request('card_read',{contact_id:created.contact_id})).back_image,backJpeg);
+  const contact=await desktop.newPage();await contact.goto('/contacts.php?edit_cloud='+created.contact_id,{waitUntil:'domcontentloaded'});
+  await contact.locator('#savedContactCardBack').waitFor();
+  assert.equal(await contact.locator('#savedContactCard').getAttribute('src'),jpeg);
+  assert.equal(await contact.locator('#savedContactCardBack').getAttribute('src'),backJpeg);
+  await contact.close();
+  assert.equal((await request('card_save',{...saved,back_image:jpeg})).code,409);
+  assert.equal((await request('card_save',{...saved,request_id:randomUUID(),back_image:'broken'})).code,422);
   assert.equal((await request('card_save',{...saved,request_id:randomUUID()})).code,409);
   const match=ok(await request('card_match',{name:saved.name,email:saved.email,phone:saved.phone,company:saved.company})).match;assert.equal(match.name,'Jordan Lee');
-  const next=ok(await request('card_save',{...saved,action:'card_save',company:'North Print Studio',revision:match.revision,request_id:randomUUID()}));
+  const next=ok(await request('card_save',{...saved,action:'card_save',company:'North Print Studio',back_image:null,revision:match.revision,request_id:randomUUID()}));
   assert.equal(next.contact_id,created.contact_id);
   const gallery=ok(await request('card_read',{contact_id:next.contact_id}));
+  assert.equal(gallery.back_image,null);assert.equal(ok(await request('card_read',{contact_id:next.contact_id,before:gallery.older})).back_image,backJpeg);
   assert.ok(gallery.older);assert.equal(ok(await request('card_read',{contact_id:next.contact_id,before:gallery.older})).image,jpeg);
   assert.equal((await request('card_save',{...saved,action:'card_save',revision:match.revision,request_id:randomUUID()})).code,409);
   const foreign=await browser.newContext({baseURL});await foreign.addCookies([{name:'PHPSESSID',value:other.session,url:baseURL}]);
   assert.equal(ok(await post(foreign,'/api/companion-tools-v1.php',{action:'card_read',contact_id:created.contact_id,owner:2,csrf:other.csrf})).image,null);
   assert.equal((await post(phone,'/api/companion-tools-v1.php',saved)).code,401);
+  console.log('PASS front/back independent correction, combined review, atomic save, single-sided history and private access');
   console.log('PASS crop, perspective, brand color, review, save, retries, matched contact update and owner-only card retrieval');
 } catch(e){console.error(logs.slice(-2400));throw e;}finally{await browser?.close();server?.kill();rmSync(temp,{recursive:true,force:true});}

@@ -147,6 +147,31 @@
       owner_user_id:queueState.hostRecord.payload.owner_user_id, entries,
       current_index:queueState.position, receipt};
   }
+  function remoteTitles(){
+    if(!queueState || !current(queueState.hostRecord))return [];
+    return queueState.entries.slice(queueState.position+1).map(entry=>entry.payload.items[entry.index].title);
+  }
+  async function remoteEnqueue(trackId,command){
+    const observed=active,anchor=observed?.record;
+    if(!anchor||!current(anchor,true))return 'Return to the active music Chat and try again.';
+    const messageId=Number(anchor.message.dataset.chatMessageId || anchor.payload.source_message_id);
+    let record;
+    try{
+      const response=await api(anchor.payload,'catalog_selection',{message_id:messageId,track_id:trackId,request_id:crypto.randomUUID()});
+      if(active!==observed||!current(anchor,true))return 'The playing selection changed. Try again.';
+      if(!validPayload(response.music_chat_v1))throw Error('This song is unavailable.');
+      const card=node('section','vp3-music-chat');
+      card.setAttribute('aria-label','Queued from phone');
+      anchor.card.after(card);
+      record={message:anchor.message,card,payload:ownPayload(response.music_chat_v1),rows:[],editing:false,busy:false,pickerRevision:0,refreshing:false};
+      records.add(record);render(record);
+      if(!await enqueue(record,[0],command==='queue_next'))throw Error('The queue changed or is full. Check Up next.');
+      return (command==='queue_next'?'Playing next: ':'Added to end: ')+record.payload.items[0].title;
+    }catch(error){
+      if(record){records.delete(record);record.card.remove();}
+      return error.message||'This song could not be queued.';
+    }
+  }
   function sessionChanged(reason = 'queue') {
     const snapshot = queueSnapshot();
     if (snapshot) window.VP3_MUSIC_SESSION_V1?.observeQueue?.(snapshot, reason);
@@ -890,7 +915,7 @@
     records.delete(record); attached.delete(record.message); record.card.remove();
   }
   window.VP3_MUSIC_CHAT_V1 = Object.freeze({attach, claimSource, command, runCommand:control, requestId, completeRequest,
-    openPlaylistPicker, refreshMessage, queueSnapshot, updateSession, resumeSession, detachSession,
+    openPlaylistPicker, refreshMessage, queueSnapshot, remoteTitles, remoteEnqueue, updateSession, resumeSession, detachSession,
     flushSession:() => {try {active?.handle?.flush?.();} catch {} sessionChanged('checkpoint');},
     isPlaying:() => active?.state === 'playing', stop:() => cleanupActive()});
 })();

@@ -8,10 +8,10 @@ vp3_phone_http_headers_v1();
 try{
     vp3_phone_http_transport_v1();
     if(($_SERVER['REQUEST_METHOD']??'')!=='POST')throw new RuntimeException('Use POST.',405);
-    $in=vp3_phone_http_json_v1([],['remote_publish'=>51000,'card_extract'=>1410000,'card_save'=>1410000]);
+    $in=vp3_phone_http_json_v1([],['remote_publish'=>1100000,'card_extract'=>1410000,'card_save'=>2810000]);
     $action=$in['action']??'';$db=db();if(!$db)throw new RuntimeException('Storage unavailable.',503);
     if(defined('VP3_COMPANION_REMOTE_HOLDER')){
-        if(!in_array($action,['remote_read','remote_command'],true)||($_SERVER['HTTP_X_VP3_PHONE']??'')!=='1'||($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin')!=='same-origin'||(!empty($_SERVER['HTTP_ORIGIN'])&&$_SERVER['HTTP_ORIGIN']!==(vp3_phone_http_secure_v1()?'https://':'http://').$_SERVER['HTTP_HOST']))throw new RuntimeException('Open the remote in your companion.',403);
+        if(!in_array($action,['remote_read','remote_command','remote_search'],true)||($_SERVER['HTTP_X_VP3_PHONE']??'')!=='1'||($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin')!=='same-origin'||(!empty($_SERVER['HTTP_ORIGIN'])&&$_SERVER['HTTP_ORIGIN']!==(vp3_phone_http_secure_v1()?'https://':'http://').$_SERVER['HTTP_HOST']))throw new RuntimeException('Open the remote in your companion.',403);
         $scope=vp3_phone_agent_workspace_scope_v1($db,current_user(),(string)($_COOKIE['vp3_phone_device_v1']??''),vp3_phone_agent_workspace_id_v1($in['device_id']??null));
         $user=$scope['user'];
     }else{
@@ -20,9 +20,31 @@ try{
         if(!in_array($action,['remote_close','remote_publish','card_read','card_match','card_save','card_extract'],true))throw new RuntimeException('Unknown action.',422);
     }
     $owner=(int)$user['id'];if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-    if($action==='remote_command'){
+    if($action==='remote_search'){
+        $query=$in['query']??null;
+        if(!is_string($query)||trim($query)===''||mb_strlen($query)>100)throw new RuntimeException('Enter a title, artist or album.',422);
+        $player=vp3_remote_state($db,$owner,'remote_read',$in,time())['player'];
+        if(empty($player['editable'])||$player['media']!==($in['media']??null))throw new RuntimeException('The player changed. Open the VP3 Music queue again.',409);
+        $rows=[];
+        foreach(get_tracks($user) as $track){
+            $artist=(string)($track['artist_name']??$track['artist']??'');
+            if($artist===''&&(!empty($track['workspace_id'])||!empty($track['catalog_workspace_id']))){
+                require_once dirname(__DIR__).'/includes/agent-media-playback-v1.php';
+                $artist=vp3_media_track_details_v1($db,$track)['artist'];
+            }
+            $album=(string)($track['album']??'');$title=(string)$track['title'];
+            if(mb_stripos("$title $artist $album",trim($query))===false)continue;
+            $rows[]=['id'=>(int)$track['id'],'title'=>$title,'artist'=>$artist,'album'=>$album];
+            if(count($rows)>=40)break;
+        }
+        $out=['tracks'=>$rows];
+    }elseif($action==='remote_command'){
         $out=section12_owner_transaction($db,$owner,function()use($db,$owner,$scope,$action,$in){
             vp3_phone_agent_workspace_scope_current_v1($db,$scope,true);
+            if(in_array($in['command']??null,['queue_next','queue_end'],true)){
+                $allowed=array_column(get_tracks($scope['user']),'id');
+                if(!is_int($in['track_id']??null)||!in_array($in['track_id'],array_map('intval',$allowed),true))throw new RuntimeException('This track is unavailable.',409);
+            }
             $grant=['device'=>$scope['device']['id'],'grant'=>$scope['enrollment']['grant_id'],'revision'=>(int)$scope['enrollment']['revision']];
             return vp3_remote_state($db,$owner,$action,$in,time(),$grant);
         });

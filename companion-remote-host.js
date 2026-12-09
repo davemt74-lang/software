@@ -40,29 +40,36 @@
     };
     img.src=u.href;
   }
+  let serializedTitles=null,queueRevision=null,acknowledgedQueue=null,queueNotice='';
   async function sync() {
     if (busy || !enabled) return;
     const s = source(); if (!s) return;
-    if (s.key !== lastSource || s.track !== lastTrack) { lastSource = s.key; lastTrack = s.track; acknowledgedArt=null; media = crypto.randomUUID(); ack = -1; }
+    if (s.key !== lastSource || s.track !== lastTrack) { lastSource = s.key; lastTrack = s.track; acknowledgedArt=null;acknowledgedQueue=null;queueNotice=''; media = crypto.randomUUID(); ack = -1; }
     const token = generation;
     busy = true;
     try {
       thumbnail(s.cover);
       const cover=acknowledgedArt===artwork?null:artwork;
+      const titles=(s.upcoming||[]).slice(0,5000).map(title=>Array.from(String(title)).slice(0,240).join(''));
+      const serialized=JSON.stringify(titles);
+      if(serialized!==serializedTitles){serializedTitles=serialized;queueRevision=crypto.randomUUID();}
+      const publishQueue=acknowledgedQueue!==queueRevision;
       const res = await fetch(endpoint, {method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({action:'remote_publish',owner,csrf:cfg.csrf,host,media,ack,title:String(s.title).slice(0,240),cover,
+        body:JSON.stringify({action:'remote_publish',owner,csrf:cfg.csrf,host,media,ack,queue_revision:queueRevision,upcoming:publishQueue?titles:null,editable:!!s.editable,queue_notice:queueNotice,title:String(s.title).slice(0,240),cover,
           position:Number.isFinite(s.position)?s.position:0,duration:Number.isFinite(s.duration)?s.duration:0,paused:s.paused,next:s.next})});
       const data = await res.json();
       if (!enabled || token !== generation) return;
       if (!res.ok || !data.ok || data.occupied) {
         updateButtons(data.occupied ? 'Other desktop connected · Turn off' : 'Remote unavailable · Turn off'); return;
       }
+      acknowledgedQueue=queueRevision;
       if(cover!==null)acknowledgedArt=cover;
       updateButtons();
       const fresh = source();
       if (data.instruction && fresh?.key === s.key && fresh.track === s.track && data.seq !== ack) {
         ack = data.seq;
-        await fresh.apply(data.instruction);
+        const result=await fresh.apply(data.instruction);
+        if(data.instruction.command.startsWith('queue_'))queueNotice=typeof result==='string'?result:'The player changed. Check Up next.';
       }
     } catch { if (enabled) updateButtons('Remote disconnected · Turn off'); }
     finally { busy = false; }

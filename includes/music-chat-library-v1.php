@@ -409,6 +409,18 @@ function vp3_music_chat_result_store_v1(PDO $pdo,array $user,int $agent,int $cid
     });
 }
 
+/** Resolve a phone catalog choice as a normal Chat selection so session saving and playback share its identity. */
+function vp3_music_chat_catalog_selection_v1(PDO $pdo,array $user,int $agent,int $cid,int $messageId,int $trackId,string $request):array
+{
+    $key='companion-queue:'.$request;
+    if(!preg_match('/^[a-f0-9-]{36}$/D',$request))throw new RuntimeException('Invalid queue request.',422);
+    return agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$agent,$cid,$key,$messageId,$trackId){
+        $result=vp3_music_chat_result_store_v1($pdo,$user,$agent,$cid,$key,hash('sha256',$messageId.':'.$trackId),
+            [['source'=>'vp3','source_id'=>(string)$trackId]],['source'=>'vp3']);
+        return vp3_music_chat_result_bind_v1($pdo,$user,$agent,$cid,$result['result_id'],$messageId);
+    });
+}
+
 /** Replay the exact request before source search or quota consumption. */
 function vp3_music_chat_result_request_v1(PDO $pdo,array $user,int $agent,int $cid,string $requestKey,string $requestHash): ?array
 {

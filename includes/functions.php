@@ -269,11 +269,13 @@ function merge_player_track_catalogs(array $platformTracks, array $artistTracks)
     return $merged;
 }
 
-function get_tracks(): array
+function get_tracks(?array $viewer = null): array
 {
+    $viewer ??= current_user();
+    $visible = static fn(array $track): bool => can_view_track($track, $viewer);
     $pdo = db();
     if (!$pdo) {
-        return array_values(array_filter(fallback_tracks(), 'can_view_track'));
+        return array_values(array_filter(fallback_tracks(), $visible));
     }
 
     try {
@@ -285,7 +287,7 @@ function get_tracks(): array
              ORDER BY sort_order ASC, id ASC"
         )->fetchAll();
         $artistTracks = artist_workspace_v181_schema_ready($pdo)
-            ? artist_workspace_v181_public_records('tracks', current_user())
+            ? artist_workspace_v181_public_records('tracks', $viewer)
             : [];
 
         if($artistTracks){
@@ -297,10 +299,10 @@ function get_tracks(): array
         // an older Artist Workspace migration shadow with the same source id.
         return array_values(array_filter(
             merge_player_track_catalogs($platformTracks, $artistTracks),
-            'can_view_track'
+            $visible
         ));
     } catch (Throwable $e) {
-        return array_values(array_filter(fallback_tracks(), 'can_view_track'));
+        return array_values(array_filter(fallback_tracks(), $visible));
     }
 }
 

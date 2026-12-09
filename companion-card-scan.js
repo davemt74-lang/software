@@ -2,7 +2,8 @@
   'use strict';
   const id=k=>document.getElementById(k),root=id('companion-tool'),image=window.VP3CardImage;
   const original=id('original'),outline=id('outline'),status=t=>id('status').textContent=t;
-  let corners=[],turns=0,photo='',version=0,matchVersion=0,saving=false,intent=null;
+  let corners=[],turns=0,side='front',version=0,matchVersion=0,saving=false,intent=null;
+  const sides={front:null,back:null};
   const fields=['name','company','email','phone'],handles=[];
   async function request(action,data){
     const r=await fetch('api/companion-tools-v1.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
@@ -21,9 +22,36 @@
     b.onpointermove=e=>{if(!b.hasPointerCapture(e.pointerId))return;const r=original.getBoundingClientRect();move((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);};
     b.onkeydown=e=>{const d={ArrowLeft:[-.005,0],ArrowRight:[.005,0],ArrowUp:[0,-.005],ArrowDown:[0,.005]}[e.key];if(d){e.preventDefault();move(corners[i][0]+d[0],corners[i][1]+d[1]);}};
   });
+  function showPicker(choosingBack=false){
+    id('sideLabel').hidden=!choosingBack;
+    id('sideLabel').textContent=choosingBack?'Take or choose a photo of the back.':'';
+    id('cancelBack').hidden=!choosingBack;
+    id('pickPhoto').hidden=false;
+  }
+  function showPreview(){
+    id('crop').hidden=true;
+    id('reviewed').hidden=false;
+    id('pickPhoto').hidden=true;
+    id('sideLabel').hidden=true;
+    id('corrected').src=sides.front.jpeg;
+    id('backPreview').hidden=id('adjustBack').hidden=id('removeBack').hidden=!sides.back;
+    id('scanBack').hidden=Boolean(sides.back);
+    if(sides.back)id('correctedBack').src=sides.back.jpeg;
+    else id('correctedBack').removeAttribute('src');
+  }
+  function edit(which){
+    const saved=sides[which];
+    side=which;++version;clearMatch();id('alternatives').replaceChildren();
+    id('reviewed').hidden=true;showPicker(which==='back');
+    id('crop').hidden=!saved;
+    if(!saved){status('');return;}
+    original.width=saved.canvas.width;original.height=saved.canvas.height;
+    original.getContext('2d').drawImage(saved.canvas,0,0);
+    corners=saved.corners.map(p=>p.slice());turns=saved.turns;id('exposure').value=saved.exposure;drawHandles();
+  }
   async function load(file){
     if(!file||saving)return;
-    const ticket=++version;clearMatch();photo='';id('crop').hidden=id('reviewed').hidden=true;id('details').reset();
+    const ticket=++version;clearMatch();id('crop').hidden=true;
     const url=URL.createObjectURL(file);
     try{
       if(file.size>30*1024*1024)throw Error('Choose a photo under 30 MB.');
@@ -36,23 +64,48 @@
     finally{URL.revokeObjectURL(url);}
   }
   for(const k of ['camera','upload'])id(k).onchange=e=>{void load(e.target.files[0]);e.target.value='';};
+  id('scanBack').onclick=id('adjustBack').onclick=()=>edit('back');
+  id('adjust').onclick=()=>edit('front');
+  id('cancelBack').onclick=()=>{++version;showPreview();status('');};
+  id('removeBack').onclick=()=>{++version;clearMatch();sides.back=null;id('alternatives').replaceChildren();showPreview();status('Check the contact details before saving.');};
   id('full').onclick=()=>{corners=image.rectangle();drawHandles();};
   id('rotate').onclick=()=>{turns=(turns+1)%4;status('Preview rotation: '+turns*90+'°');};
   id('review').onclick=()=>{
     try{
       const c=image.correct(original,corners,turns,Number(id('exposure').value));
-      for(const quality of [.93,.83,.7,.55]){photo=c.toDataURL('image/jpeg',quality);if(photo.length<=1400000)break;}
-      if(photo.length>1400000)throw Error('Choose a closer crop.');
-      ++version;clearMatch();id('corrected').src=photo;id('crop').hidden=true;id('reviewed').hidden=false;status('Review the image, then read or enter the contact details.');
+      let jpeg;
+      for(const quality of [.93,.83,.7,.55]){jpeg=c.toDataURL('image/jpeg',quality);if(jpeg.length<=1400000)break;}
+      if(jpeg.length>1400000)throw Error('Choose a closer crop.');
+      const canvas=document.createElement('canvas');canvas.width=original.width;canvas.height=original.height;
+      canvas.getContext('2d').drawImage(original,0,0);
+      sides[side]={canvas,corners:corners.map(p=>p.slice()),turns,exposure:Number(id('exposure').value),jpeg};
+      ++version;clearMatch();showPreview();status('Review the image, then read or enter the contact details.');
     }catch(e){status(e.message);}
   };
-  id('adjust').onclick=()=>{++version;clearMatch();id('reviewed').hidden=true;id('crop').hidden=false;status('');};
   id('read').onclick=async()=>{
-    const ticket=version,start=matchVersion;id('read').disabled=true;status('Reading the printed text…');
+    const ticket=version,start=matchVersion;
+    id('read').disabled=true;status('Reading the printed text…');
     try{
-      const r=await request('card_extract',{image:photo});if(ticket!==version||start!==matchVersion)return;
-      fields.forEach(k=>{id(k).value=r.fields[k]||'';});clearMatch();status('Check the transcribed details before saving.');
-    }catch(e){if(ticket===version)status(e.message);}finally{id('read').disabled=false;}
+      const chosen=Object.entries(sides).filter(([,v])=>v);
+      const readings=await Promise.allSettled(chosen.map(([,v])=>request('card_extract',{image:v.jpeg})));
+      if(ticket!==version||start!==matchVersion)return;
+      id('alternatives').replaceChildren();clearMatch();
+      for(const field of fields){
+        const seen=new Set([id(field).value.trim().toLowerCase()]);
+        readings.forEach((result,index)=>{
+          const value=result.status==='fulfilled'&&result.value.fields[field]?.trim();
+          if(!value||seen.has(value.toLowerCase()))return;
+          seen.add(value.toLowerCase());
+          if(!id(field).value){id(field).value=value;return;}
+          const choice=document.createElement('button');choice.type='button';
+          choice.textContent='Use '+field+' from '+chosen[index][0]+': '+value;
+          choice.onclick=()=>{id(field).value=value;clearMatch();choice.remove();};
+          id('alternatives').append(choice);
+        });
+      }
+      const unread=chosen.filter((_,index)=>readings[index].status==='rejected').map(([key])=>key);
+      status(unread.length?'Could not read the '+unread.join(' or ')+'. Enter any missing details.':'Check the transcribed details before saving.');
+    }finally{id('read').disabled=false;}
   };
   id('details').oninput=()=>{clearMatch();status('');};
   id('details').onsubmit=async e=>{
@@ -71,7 +124,8 @@
         if(saving||ticket!==matchVersion)return;saving=true;
         const controls=[...root.querySelectorAll('input,button')].filter(b=>!b.disabled);controls.forEach(b=>b.disabled=true);
         try{
-          const result=await request('card_save',{...values,request_id:intent.id,image:photo,revision:match?.revision||''});
+          const result=await request('card_save',{...values,request_id:intent.id,image:sides.front.jpeg,back_image:sides.back?.jpeg||null,revision:match?.revision||''});
+          ++version;clearMatch();sides.front=sides.back=null;side='front';id('details').reset();id('alternatives').replaceChildren();showPicker();
           id('reviewed').hidden=true;id('match').replaceChildren();status('Saved the corrected card with '+values.name+'. ');
           const a=document.createElement('a');a.href='contacts.php?edit_cloud='+result.contact_id;a.textContent='Open contact';id('status').append(a);
         }catch(err){status(err.message);}finally{saving=false;controls.forEach(b=>b.disabled=false);}

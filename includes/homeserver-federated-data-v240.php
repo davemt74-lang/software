@@ -161,11 +161,14 @@ function homeserver_federated_v240_observe(int $userId,array $record,string $obs
     if($supplied!==''&&!hash_equals($canonical,$supplied))throw new RuntimeException('Federated record identity is invalid.');
     $revision=homeserver_federated_v240_text($record['record_revision']??'',64);
     if($revision==='')$revision=homeserver_federated_v240_revision((string)($record['title']??''),(string)($record['content']??''),(string)($record['updated_at']??''));
+    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $now=$sqlite?'CURRENT_TIMESTAMP':'UTC_TIMESTAMP()';
+    $update=$sqlite
+      ? 'ON CONFLICT(user_id,authority_source,dataset,authority_key,observed_source) DO UPDATE SET canonical_id=excluded.canonical_id,record_hash=excluded.record_hash,source_updated_at=excluded.source_updated_at,tombstoned=0,last_seen_at=CURRENT_TIMESTAMP'
+      : 'ON DUPLICATE KEY UPDATE canonical_id=VALUES(canonical_id),record_hash=VALUES(record_hash),source_updated_at=VALUES(source_updated_at),tombstoned=0,last_seen_at=UTC_TIMESTAMP()';
     $pdo->prepare("INSERT INTO homeserver_federated_records
       (user_id,authority_source,dataset,authority_key,canonical_id,observed_source,record_hash,source_updated_at,tombstoned,last_seen_at)
-      VALUES (?,?,?,?,?,?,?,?,0,UTC_TIMESTAMP())
-      ON DUPLICATE KEY UPDATE canonical_id=VALUES(canonical_id),record_hash=VALUES(record_hash),
-        source_updated_at=VALUES(source_updated_at),tombstoned=0,last_seen_at=UTC_TIMESTAMP()")
+      VALUES (?,?,?,?,?,?,?,?,0,$now) $update")
       ->execute([$userId,$source,$dataset,$key,$canonical,$observed,$revision,homeserver_federated_v240_text($record['updated_at']??'',80)?:null]);
     return ['canonical_id'=>$canonical,'record_revision'=>$revision,'observed_source'=>$observed];
 }

@@ -19,7 +19,15 @@ function vp3_remote_state(PDO $db,int $owner,string $action,array $in,int $now,?
     };
     if($action==='remote_read'){
         $r=$fetch();
-        return ['player'=>$r&&(int)$r['seen']>=$now-18?json_decode($r['snapshot'],true)+['media'=>$r['media_key'],'seq'=>(int)$r['seq'],'waiting'=>$r['pending']!==''&&(int)$r['sent']>$now-8]:null];
+        if(!$r||(int)$r['seen']<$now-18)return ['player'=>null];
+        $player=json_decode($r['snapshot'],true)+['media'=>$r['media_key'],'seq'=>(int)$r['seq'],'waiting'=>$r['pending']!==''&&(int)$r['sent']>$now-8];
+        if(!empty($player['queue_revision'])&&($in['known_queue']??null)!==$player['queue_revision']){
+            $q=$db->prepare('SELECT titles FROM vp3_companion_queue_views WHERE owner_id=? AND revision=?');
+            $q->execute([$owner,$player['queue_revision']]);
+            $titles=$q->fetchColumn();
+            if($titles!==false)$player['upcoming']=json_decode($titles,true);
+        }
+        return ['player'=>$player];
     }
     return section12_owner_transaction($db,$owner,function()use($db,$owner,$action,$in,$now,$fetch,$grant){
         $r=$fetch();$active=$r&&(int)$r['seen']>=$now-18;
@@ -32,12 +40,19 @@ function vp3_remote_state(PDO $db,int $owner,string $action,array $in,int $now,?
             if(!$grant)throw new RuntimeException('Connect this phone first.',403);
             if(!$active||$media!==$r['media_key']||($in['seq']??null)!==(int)$r['seq']||($r['pending']!==''&&(int)$r['sent']>$now-8))throw new RuntimeException('The player changed. Try again.',409);
             $command=$in['command']??null;
-            if(!in_array($command,['play','pause','next','seek'],true))throw new RuntimeException('Unknown playback control.',422);
+            if(!in_array($command,['play','pause','next','seek','queue_next','queue_end'],true))throw new RuntimeException('Unknown playback control.',422);
             $snapshot=json_decode($r['snapshot'],true);
+            $instruction=['command'=>$command,'grant'=>$grant];
+            if(in_array($command,['queue_next','queue_end'],true)){
+                if(empty($snapshot['editable']))throw new RuntimeException('Open the VP3 Music player to edit its queue.',409);
+                $track=$in['track_id']??null;
+                if(!is_int($track)||$track<1)throw new RuntimeException('Choose a catalog track.',422);
+                $instruction['track_id']=$track;
+            }
             $position=$command==='seek'?vp3_remote_seconds($in['position']??null):0;
             if(($command==='seek'&&(!$snapshot['duration']||$position>$snapshot['duration']))||($command==='next'&&!$snapshot['next']))throw new RuntimeException('This control is unavailable.',409);
             $q=$db->prepare('UPDATE vp3_companion_players SET seq=seq+1,pending=?,sent=? WHERE owner_id=?');
-            $q->execute([json_encode(['command'=>$command,'position'=>$position,'grant'=>$grant]),$now,$owner]);return [];
+            $q->execute([json_encode($instruction+['position'=>$position]),$now,$owner]);return [];
         }
         if($action!=='remote_publish')throw new RuntimeException('Unknown player action.',422);
         $host=vp3_remote_uuid($in['host']??null);
@@ -49,7 +64,13 @@ function vp3_remote_state(PDO $db,int $owner,string $action,array $in,int $now,?
             $bytes=base64_decode(substr($cover,23),true);$size=$bytes?@getimagesizefromstring($bytes):null;
             if(!$size||$size[2]!==IMAGETYPE_JPEG||max($size[0],$size[1])>160)$cover='';
         }elseif(!is_string($cover)||!preg_match('~^https://i\.ytimg\.com/vi/[A-Za-z0-9_-]{11}/hqdefault\.jpg$~D',$cover))$cover='';
-        $snapshot=json_encode(['title'=>$title,'cover'=>$cover,'paused'=>$in['paused'],'next'=>$in['next'],'duration'=>vp3_remote_seconds($in['duration']??0),'position'=>vp3_remote_seconds($in['position']??0)],JSON_THROW_ON_ERROR);
+        $revision=isset($in['queue_revision'])?vp3_remote_uuid($in['queue_revision']):null;
+        $titles=$in['upcoming']??null;
+        if($titles!==null&&(!is_array($titles)||!array_is_list($titles)||count($titles)>5000||!$revision))throw new RuntimeException('Invalid queue.',422);
+        foreach($titles??[] as $label){
+            if(!is_string($label)||mb_strlen($label)>240)throw new RuntimeException('Invalid queue title.',422);
+        }
+        $snapshot=json_encode(['queue_revision'=>$revision,'editable'=>($in['editable']??false)===true,'queue_notice'=>mb_substr((string)($in['queue_notice']??''),0,160),'title'=>$title,'cover'=>$cover,'paused'=>$in['paused'],'next'=>$in['next'],'duration'=>vp3_remote_seconds($in['duration']??0),'position'=>vp3_remote_seconds($in['position']??0)],JSON_THROW_ON_ERROR);
         $pending=$active&&$media===$r['media_key']&&$host===$r['host_key']&&(int)$r['sent']>$now-8&&($in['ack']??null)!==(int)$r['seq']?$r['pending']:'';
         $instruction=null;
         if($pending!==''){
@@ -61,6 +82,10 @@ function vp3_remote_state(PDO $db,int $owner,string $action,array $in,int $now,?
         }
         if($r)$db->prepare('UPDATE vp3_companion_players SET host_key=?,media_key=?,seen=?,snapshot=?,pending=? WHERE owner_id=?')->execute([$host,$media,$now,$snapshot,$pending,$owner]);
         else $db->prepare("INSERT INTO vp3_companion_players(owner_id,host_key,media_key,seen,snapshot,seq,pending,sent) VALUES(?,?,?,?,?,0,'',0)")->execute([$owner,$host,$media,$now,$snapshot]);
+        if($titles!==null){
+            $db->prepare('DELETE FROM vp3_companion_queue_views WHERE owner_id=?')->execute([$owner]);
+            $db->prepare('INSERT INTO vp3_companion_queue_views(owner_id,revision,titles) VALUES(?,?,?)')->execute([$owner,$revision,json_encode($titles,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+        }
         return ['seq'=>(int)($r['seq']??0),'instruction'=>$instruction];
     });
 }

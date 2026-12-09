@@ -41,6 +41,7 @@ try{
     };
     $agent=$integer('agent_id');$cid=$integer('conversation_id',1);$action=$string('action');
     $fields=match($action){
+        'catalog_selection'=>['message_id','track_id','request_id'],
         'result'=>['result_id'], 'playlists'=>['limit','offset'], 'playlist'=>['playlist_id'],
         'resolve'=>['result_id','playlist_id','index','revision','auto_action_id'],
         'playlist_create'=>['result_id','title','request_key'],
@@ -53,6 +54,7 @@ try{
     $pdo=db();
     if(!$pdo)throw new RuntimeException('Music is temporarily unavailable.',503);
     $value=match($action){
+        'catalog_selection'=>['music_chat_v1'=>vp3_music_chat_catalog_selection_v1($pdo,$user,$agent,$cid,$integer('message_id',1),$integer('track_id',1),$string('request_id'))],
         'result'=>['music_chat_v1'=>vp3_music_chat_result_read_v1($pdo,$user,$agent,$cid,$string('result_id'))],
         'playlists'=>vp3_music_chat_playlist_list_v1($pdo,$user,$agent,$cid,isset($input['limit'])?$integer('limit',1,100):25,isset($input['offset'])?$integer('offset',0,1000000):0),
         'playlist'=>['music_chat_v1'=>vp3_music_chat_playlist_get_v1($pdo,$user,$agent,$cid,$string('playlist_id'))],

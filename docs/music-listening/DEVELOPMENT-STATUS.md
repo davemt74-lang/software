@@ -5,7 +5,11 @@
 The companion media remote lets an owner enable control on one active Chat
 player. An approved phone with private Agent access can see the title and
 artwork, play or pause, seek and advance an existing queue. The desktop
-player continues to own the audio, video and listening receipts. The two
+player continues to own the audio, video and listening receipts. Up next mirrors
+the order from the Player, Music Chat or a YouTube playlist. The phone can
+search the owner’s VP3 Music catalog and choose Play next or Add to end
+during Player or Music Chat playback. Music Chat keeps mixed-source selections
+in the current queue through the existing playback and session adapters. The two
 companion browser suites cover native music and the YouTube player adapter.
 
 Production Desk v1 adds read-only music and playlist references through the
