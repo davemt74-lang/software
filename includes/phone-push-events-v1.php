@@ -8,7 +8,7 @@ declare(strict_types=1);
 function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $now,bool $opening=false):?array
 {
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
-        ||!is_int($source['expires_epoch']??null)||($source['expires_epoch']<=$now && !($opening&&($source['type']??null)==='agent_item')))return null;
+        ||!is_int($source['expires_epoch']??null)||($source['expires_epoch']<=$now && !($opening&&in_array($source['type']??null,['agent_item','draft_bundle'],true))))return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
     if($type==='shared_list'){
         require_once __DIR__.'/agent-task-controls-v1.php';
@@ -42,6 +42,11 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
         return !empty($p['enabled'])&&($p['approval_ref']??null)===$id&&$revision===1&&is_string($p['credential_hash']??null)&&hash_equals($d['token_hash'],$p['credential_hash'])?['tab'=>'info']:null;
     }
     if($type==='test')return is_string($id)&&preg_match('/^[a-f0-9]{32}$/D',$id)===1&&$revision===1?['tab'=>'info']:null;
+    if($type==='draft_bundle'){
+        require_once __DIR__.'/phone-agent-workspace-v1.php';
+        require_once __DIR__.'/phone-draft-bundles-v1.php';
+        return vp3_phone_draft_bundle_target_v1($pdo,$d,$source,$now,$opening);
+    }
     if($type==='agent_item'){
         require_once __DIR__.'/phone-agent-workspace-v1.php';
         // This opaque navigation target never grants private content access.
@@ -90,9 +95,9 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
             [(int)$d['owner_user_id'],$d['id'],$id,$p['profile_id'],$revision,$now]);
         $request=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
         if (!$request) return null;
-        if ($request['state']==='pending' && (int)$request['version']===1) return ['tab'=>'requests','exchange_id'=>$id];
+        if ($request['state']==='pending' && (int)$request['version']===(int)($source['wake_revision']??1)) return ['tab'=>'requests','exchange_id'=>$id];
         // Opening the exact request shows its current status. Only a pending request can generate an alert.
-        return $opening && in_array($request['state'],['accepted','completed','acknowledged','declined','canceled'],true)
+        return $opening && in_array($request['state'],['pending','accepted','completed','acknowledged','declined','canceled'],true)
             ? ['tab'=>'requests','exchange_id'=>$id] : null;
     }
     return null;
@@ -196,7 +201,12 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             'capture_task'=>['Production assignment',$mode==='preview'?vp3_production_row_v1($pdo,$owner,'task',$id)['title']:'Tap to view the assignment.'],
             default=>null,
         };
-        if ($type==='agent_request') {
+        if ($type==='draft_bundle'){
+            $scope=vp3_phone_agent_workspace_scope_v1($pdo,function_exists('current_user')?current_user():null,$token,$current['id'],true,$now);
+            $actor=$scope['agent']['id']?$scope['agent']['name']:vp3_phone_lock_screen_agent_v1($pdo,$owner);
+            $count=count($target['item_refs']);
+            $caption=[$actor.' has '.$count.' email '.($count===1?'draft':'drafts').' ready','Tap to review.'];
+        } elseif ($type==='agent_request') {
             $request=vp3_phone_sql_v1($pdo,'SELECT kind,message FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$owner,$current['id'],$id])->fetch(PDO::FETCH_ASSOC);
             if (!$request) return $empty;
             $caption=vp3_phone_action_caption_v1($request['kind'],vp3_phone_lock_screen_agent_v1($pdo,$owner));

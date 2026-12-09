@@ -2,7 +2,7 @@
   'use strict';
   const labels={queued:'Queued',attempting:'Attempting delivery',accepted:'Push service accepted · display unconfirmed',shown:'Installation reported showing',opened:'Opened in VP3 Phone',retry:'Waiting to retry',uncertain:'Send outcome uncertain · no automatic resend',failed:'Failed',cancelled:'Canceled',expired:'Expired'};
   const previewLabels={activity:'Action displayed',private:'Details hidden by your preference',timeout:'Preview timed out',unavailable:'Preview unavailable or no longer current',access:'Phone access could not be verified',no_template:'No description configured for this action',network:'Preview connection failed',invalid:'Preview could not be verified'};
-  const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',location_visit:'Location update',owner_location:'Owner location',owner_arrival:'Account owner arrived',owner_trip:'Trip update',media_review:'Media review',capture_task:'Capture assignment'};
+  const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',draft_bundle:'Email drafts',location_visit:'Location update',owner_location:'Owner location',owner_arrival:'Account owner arrived',owner_trip:'Trip update',media_review:'Media review',capture_task:'Capture assignment'};
   const tripLabels={on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended'};
   kinds.owner_trip_dest='Destination changed';
   kinds.owner_trip_here='I’m here';

@@ -203,7 +203,7 @@
     if(target.tab==='info')chat?.openConnection();
     else if(target.tab==='location'||target.tab==='phone')chat?.openLocation?.();
     else if(target.tab==='chat')chat?.openNotification(target.request_id);
-    else if(target.tab==='agent')await agentWorkspace?.openNotification(target.item_ref);
+    else if(target.tab==='agent')await agentWorkspace?.openNotification(target.item_refs||target.item_ref);
     else if(target.tab==='editor'){if(target.assignment_ref)await productionTasks?.openNotification(target.assignment_ref);else await mediaReviews?.openNotification(target.media_review_ref);}
     else if(target.tab==='requests'&&target.shared_list_ref){
       if(await chat?.openLists?.()===false||dead||pending||notification.device_id!==device?.id)return;

@@ -61,6 +61,17 @@ function vp3_phone_agent_workspace_install_v1(PDO $pdo): void
         edit_revision CHAR(64) NOT NULL, reviewed_epoch BIGINT NOT NULL,
         PRIMARY KEY(owner_user_id,draft_id)
     )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_alert_routes_v1 (
+        owner_user_id INT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,credential_hash CHAR(64) NOT NULL,
+        category VARCHAR(12) NOT NULL,route VARCHAR(8) NOT NULL,changed_epoch BIGINT NOT NULL,
+        PRIMARY KEY(owner_user_id,device_id,category),
+        FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
+    )".$tail);
+    if(schema_metadata_table_exists($pdo,'vp3_phone_push_outbox_v1'))$pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_draft_bundle_items_v1 (
+        bundle_ref CHAR(32) NOT NULL,member_event CHAR(32) NOT NULL UNIQUE,owner_user_id INT UNSIGNED NOT NULL,
+        device_id CHAR(32) NOT NULL,grant_id CHAR(32) NOT NULL,item_ref CHAR(32) NOT NULL,item_revision BIGINT NOT NULL,
+        PRIMARY KEY(bundle_ref,member_event), FOREIGN KEY(member_event) REFERENCES vp3_phone_push_outbox_v1(event_ref) ON DELETE CASCADE
+    )".$tail);
     // Durable semantic identities outlive the short-lived provider outbox.
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_agent_alerts_v1(
         owner_user_id INT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,grant_id CHAR(32) NOT NULL,item_ref CHAR(32) NOT NULL,

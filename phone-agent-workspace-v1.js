@@ -323,6 +323,15 @@
     function detailActions(row){
       const actions=make('div','','phone-agent-actions');actions.dataset.agentActions='true';
       if(!row.receipt.read_at)actions.append(button('Mark read',()=>mutate('read',row.item_ref),'secondary'));
+      if(!row.receipt.read_at&&!row.receipt.acknowledged_at){
+        if(!row.receipt.snoozed_until){
+          actions.append(button('Remind me in 30 minutes',()=>mutate('snooze',row.item_ref,new Date(Date.now()+1800000)),'secondary'));
+          actions.append(button('Tomorrow at 9 AM',()=>{
+            const morning=new Date();morning.setDate(morning.getDate()+1);morning.setHours(9,0,0,0);
+            return mutate('snooze',row.item_ref,morning);
+          },'secondary'));
+        }
+      }
       if(!row.needs_action&&!row.receipt.acknowledged_at)actions.append(button('Acknowledge',()=>mutate('ack',row.item_ref),'secondary'));
       actions.append(button(row.source_kind==='gmail_attention'?'Discuss with your Agent':'Open original Chat',()=>discuss(row.item_ref),'secondary'));
       for(const control of actions.querySelectorAll('button'))control.disabled=!live()||writing;
@@ -389,15 +398,15 @@
         failure(error,capture);return false;
       }
     }
-    async function mutate(operation,ref){
-      if(!live()||writing||!['read','ack'].includes(operation))return;
+    async function mutate(operation,ref,until=null){
+      if(!live()||writing||!['read','ack','snooze'].includes(operation))return;
       const capture=captured(),row=model.get(ref);if(!row)return;writing=true;listSerial++;loading=false;statusSerial++;statusLoading=false;controls();
       if(opened)updateDetailRow(opened.item);
       try{
-        const result=await api('mutate',{item_ref:ref,expected_revision:row.revision,operation},capture);scopeResponse(result,capture.scope);
+        const result=await api('mutate',{item_ref:ref,expected_revision:row.revision,operation,...(until?{snooze_until:until.toISOString().replace(/\.\d{3}Z$/,'Z')}:{})},capture);scopeResponse(result,capture.scope);
         const changed=model.merge(item(result.item,capture.scope.agent_id));check(changed.item_ref===ref);
         if(!current(capture))return;rows=rows.map(value=>value.item_ref===ref?changed:value);updateDetailRow(changed);
-        if(result.counts)setCounts(counts(result.counts));message(operation==='read'?'Marked read. Any requested approval is still pending.':'Acknowledged.');
+        if(result.counts)setCounts(counts(result.counts));message(operation==='snooze'?'Reminder scheduled.':operation==='read'?'Marked read. Any requested approval is still pending.':'Acknowledged.');
       }catch(error){failure(error,capture);}
       finally{if(current(capture)){writing=false;renderFeed();if(opened)updateDetailRow(opened.item);void loadFeed(false,{silent:true});void refreshStatus(true);}}
     }
@@ -472,7 +481,7 @@
       if(next&&!visible)void refreshBadge();
       else if(next&&visible&&opened)void auditOpenSource();
       if(next)void refreshCalls();
-      if(next&&pendingNotification){const ref=pendingNotification;pendingNotification=null;void shell.openAgent().then(ok=>{if(ok)void openItem(ref,{notification:true});});}
+      if(next&&pendingNotification){const ref=pendingNotification;pendingNotification=null;void shell.openAgent().then(ok=>{if(ok)void showNotification(ref);});}
     }
     async function refreshStatus(force=false){
       if(!device||!reachable||document.hidden||statusLoading||!force&&Date.now()-statusAt<30000)return;
@@ -497,9 +506,26 @@
       renderEnrollment();controls();if(reachable)void refreshStatus(!wasReachable||changed);
     }
     function setVisible(value){visible=value===true;if(visible){void refreshStatus();if(live()&&!opened)void loadFeed(false,{silent:rows.length>0});}void refreshCalls();}
+    async function showNotification(ref){
+      if(!Array.isArray(ref))return openItem(ref,{notification:true});
+      if(ref.length===1)return openItem(ref[0],{notification:true});
+      const capture=captured(),serial=++detailSerial;
+      closeNative();opened=null;feed.hidden=true;detailHost.hidden=false;
+      detailHost.replaceChildren(button('← Back to Inbox',back,'phone-agent-back'),make('h3','Email drafts'));
+      for(const member of ref){
+        try{
+          const row=detail(await api('detail',{item_ref:member},capture),capture.scope).item;
+          if(!current(capture)||serial!==detailSerial)return false;
+          if(row.source_kind==='gmail_draft'&&row.item_ref===member)
+            detailHost.append(button(row.title,()=>openItem(member,{notification:true}),'secondary'));
+        }catch{if(!current(capture)||serial!==detailSerial)return false;}
+      }
+      if(detailHost.children.length===2)detailHost.append(make('p','These email drafts are no longer available.'));
+      return true;
+    }
     async function openNotification(ref){
-      if(!reference(ref))return false;pendingNotification=ref;
-      if(live()){pendingNotification=null;if(await shell.openAgent())return openItem(ref,{notification:true});return false;}
+      if(Array.isArray(ref)?!ref.length||ref.length>12||!ref.every(reference):!reference(ref))return false;pendingNotification=ref;
+      if(live()){pendingNotification=null;if(await shell.openAgent())return showNotification(ref);return false;}
       await refreshStatus(true);return false;
     }
     document.addEventListener('visibilitychange',()=>{

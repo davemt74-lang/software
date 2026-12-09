@@ -341,6 +341,13 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
         }
         require_once __DIR__.'/operator-daily-brief-v1.php';
         $operator=vp3_operator_daily_brief_v1($pdo,$user,$agent,$cid);
+        require_once __DIR__.'/phone-alert-routing-v1.php';
+        $phoneDigest=$prioritySlot?[]:vp3_phone_alert_brief_v1($pdo,$user,$agent,$cid,$now->getTimestamp());
+        if($phoneDigest){
+            $assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
+            $assessment['message'].="\n\nPhone notification summary";
+            foreach($phoneDigest as $label=>$count)$assessment['message'].="\n".$label.': '.$count;
+        }
         $through=(int)($operator['through']??0);
         if($through>0||$advertising!==null)$assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
         if($assessment===null)return false;

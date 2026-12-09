@@ -69,6 +69,8 @@ function vp3_phone_notification_explanation_v1(array $event,array $status,int $n
         (int)$event['opened_epoch']>0=>'Opened on the phone.',
         (int)$event['client_observed_epoch']>0=>'The phone reported displaying the alert.',
         (int)$event['provider_accepted_epoch']>0=>'The push service accepted the alert. The phone has not reported displaying it.',
+        ($event['last_code']??'')==='draft_grouped'=>'Included in a grouped email draft notification.',
+        ($event['last_code']??'')==='reminder_rescheduled'=>'A later reminder replaced this notification.',
         ($event['last_code']??'')==='draft_reviewed'=>'You reviewed this draft before the phone alert was sent.',
         $event['state']==='retry'=>'The last delivery attempt did not complete. A retry was scheduled.',
         $event['state']==='cancelled'=>'Delivery was canceled before confirmation.',
@@ -113,7 +115,7 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
     }
     $codes=[''=>'','provider_accepted'=>'','provider_busy'=>'The push service is busy. Delivery will retry at the saved time.','provider_auth_failed'=>'The push service rejected server credentials. Check Admin → Phone.','subscription_expired'=>'The phone subscription expired. Reopen the installed phone app.','provider_outcome_unknown'=>'The push service outcome is unknown. No automatic resend.','transport_outcome_unknown'=>'The network outcome is unknown. No automatic resend.','push_transport_unavailable'=>'The notification transport is unavailable. Check Admin → Phone.','dispatch_preflight_unavailable'=>'The sender preflight could not complete. Delivery will retry.','vapid_cache_unavailable'=>'The sender authorization cache is unavailable. Check private storage permissions.','configuration_changed'=>'Notification settings changed.','device_changed'=>'The connection changed.',
         'subscription_changed'=>'The phone subscription changed.','permission_changed'=>'Notification permission changed.',
-        'draft_reviewed'=>'Draft reviewed in Agent Chat.','source_unavailable'=>'The original item is no longer available.','event_expired'=>'The notification expired.',
+        'draft_grouped'=>'Included in one email draft alert.','reminder_rescheduled'=>'Reminder rescheduled.','draft_reviewed'=>'Draft reviewed in Agent Chat.','source_unavailable'=>'The original item is no longer available.','event_expired'=>'The notification expired.',
         'dispatch_outcome_unknown'=>'The send outcome is unknown. It will not be sent again automatically.','attempt_limit'=>'The retry limit was reached.','credential_unavailable'=>'The protected notification key is unavailable. Ask the administrator to check Admin → Phone.','provider_redirect_blocked'=>'The push service returned an unsupported redirect.','worker_failed'=>'The notification worker failed.','transport_unavailable'=>'The sending service is unavailable.',
         'provider_rejected'=>'The push service rejected the notification.','subscription_gone'=>'The push subscription expired.',
         'client_observed'=>'The app reported receiving this event.'];
