@@ -16,7 +16,7 @@
       const video=node('video'); video.controls=true; video.playsInline=true; video.preload='metadata';
       video.setAttribute('aria-label',label); video.src=src; host.append(video); return video;
     }
-    let mic,recorder,draft,preview,recording=false,saving=false,bytes=0,started=0;
+    let mic,recorder,draft,preview,recording=false,saving=false,bytes=0,started=0,recordedEpoch=0;
     const sound=button('Soundcheck',()=>{
       releaseMic();
       window.VP3Soundcheck.open({signal,restore:sound,onUse:input=>{
@@ -53,13 +53,13 @@
           recorder=null; recording=false;
           if(!chunks.length){status.textContent='No video was recorded. Try again.';update();return;}
           const blob=new Blob(chunks,{type:r.mimeType.split(';')[0]});
-          draft={blob,ms:Math.max(1,Math.round(performance.now()-started)),id:crypto.randomUUID().replaceAll('-',''),url:URL.createObjectURL(blob)};
+          draft={blob,recordedEpoch,ms:Math.max(1,Math.round(performance.now()-started)),id:crypto.randomUUID().replaceAll('-',''),url:URL.createObjectURL(blob)};
           preview=player('Clean pickup preview',draft.url,box);
           status.textContent='Review the clean pickup, then save it to this shot.';
           update();
         };
         r.onerror=()=>cancelRecording('Recording failed. Check the camera and microphone.');
-        bytes=0; started=performance.now(); r.start(500); recording=true;
+        bytes=0; started=performance.now(); recordedEpoch=Math.floor(Date.now()/1000); r.start(500); recording=true;
         status.textContent='Recording with '+(mic.track.label || 'the checked microphone')+'…';
       } catch(error){cancelRecording(error.message);}
       update();
@@ -77,7 +77,7 @@
           if(signal.aborted)return;
           status.textContent='Saving pickup · '+Math.floor(index*chunkSize/size*100)+'%';
           const result=await pickup('shot_pickup_chunk',{expected_asset:take.asset_id,pickup_id:draft.id,index,total_bytes:size,
-            duration_ms:draft.ms,mime_type:draft.blob.type,chunk:base64},signal);
+            duration_ms:draft.ms,recorded_epoch:draft.recordedEpoch,mime_type:draft.blob.type,chunk:base64},signal);
           if (!Number.isInteger(result.next_index)||result.next_index<=index)throw Error('Could not confirm upload progress. Retry saving.');
           index=result.next_index;
         }
@@ -101,7 +101,7 @@
       comparison.append(original,candidate);section.append(comparison);
       const choose=button('Use pickup as approved take',async()=>{
         choose.disabled=true;
-        try {await pickup('shot_pickup_choose',{expected_asset:take.asset_id,pickup_id:p.id},signal);if(!signal.aborted)reopen();}
+        try {await pickup('shot_pickup_choose',{expected_asset:take.asset_id,expected_revision:take.approval_revision,pickup_id:p.id},signal);if(!signal.aborted)reopen();}
         catch(error){if(!signal.aborted){status.textContent=error.message;choose.disabled=false;}}
       },section);
       takes.append(section);
@@ -131,7 +131,7 @@
       cancelRecording('');releaseMic();clearDraft();
       for(const v of takes.querySelectorAll('video')){v.pause();v.removeAttribute('src');v.load();}
     },{once:true});
-    update();return {cameraReady:update,cameraStopped};
+    update();return {cameraReady:update,cameraStopped,busy:()=>recording||saving||!!draft};
   }
   window.VP3ProductionPickup=Object.freeze({mount});
 })();

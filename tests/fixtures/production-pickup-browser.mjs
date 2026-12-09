@@ -76,5 +76,27 @@ export async function checkPickups({page,mobile,open,request,scope,task,check}) 
   await page.evaluate(()=>window.checkedTrack.dispatchEvent(new Event('ended')));
   await dialog.getByText('Microphone disconnected. Run Soundcheck again before recording.').waitFor();
   check(await dialog.getByRole('button',{name:'Record pickup'}).isDisabled() && await page.evaluate(()=>window.checkedTrack.readyState==='ended'),'a disconnected checked mic blocks pickup recording until another Soundcheck');
+  await dialog.getByRole('button',{name:'Take history'}).click();
+  const history=page.getByRole('dialog',{name:'Take history',exact:true});
+  const original=history.getByRole('listitem',{name:'Original take'});
+  await history.getByRole('listitem',{name:'Pickup 2'}).getByText('Currently approved').waitFor();
+  await original.getByRole('button',{name:'Use this take'}).click();
+  await original.getByText('Currently approved').waitFor();
+  await history.getByRole('button',{name:'Back to shot'}).click();
+  await page.waitForFunction(id=>document.querySelector('.vp3-shot-stage [aria-label="Approved take reference"]')?.src.endsWith('id='+id),before.asset_id);
   await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  for (const device of [mobile,page]) {
+    const shotDialog=await match(device);
+    await shotDialog.getByRole('button',{name:'Take history'}).click();
+    const historyDialog=device.getByRole('dialog',{name:'Take history',exact:true});
+    await historyDialog.getByRole('listitem',{name:'Original take'}).getByText('Currently approved').waitFor();
+    const saved=historyDialog.getByRole('listitem',{name:'Pickup 2'});
+    assert.match(await saved.locator('time').innerText(),/^Recorded /);
+    await saved.getByRole('button',{name:'Play take'}).click();
+    await saved.locator('video').evaluate(async v=>{await v.play();v.pause();});
+    check(await historyDialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1),'the reopened shot identifies the restored original and plays the superseded pickup within this viewport');
+    await historyDialog.getByRole('button',{name:'Back to shot'}).click();
+    await shotDialog.getByRole('button',{name:'Close',exact:true}).click();
+  }
+
 }

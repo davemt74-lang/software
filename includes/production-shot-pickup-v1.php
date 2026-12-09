@@ -47,12 +47,11 @@ function vp3_pickup_choose_v1(PDO $pdo,int $owner,array $input): array
         [$id,$owner,$input['story_id'],$input['task_id']])->fetch(PDO::FETCH_ASSOC);
     if (!$row) throw new RuntimeException('Pickup unavailable for this shot.',404);
     if ($row['state']==='selected' && $take['asset_id']===(int)$row['asset_id']) return $take;
-    if ($row['state']!=='pending' || $take['asset_id']!==($input['expected_asset']??null) || $take['asset_id']!==(int)$row['parent_asset'])
+    if ($row['state']!=='pending' || (isset($input['expected_revision']) && $take['approval_revision']!==$input['expected_revision']) || $take['asset_id']!==($input['expected_asset']??null) || $take['asset_id']!==(int)$row['parent_asset'])
         throw new RuntimeException('The approved take changed. Reopen the shot to review it.',409);
     $asset=vp3_phone_sql_v1($pdo,"SELECT file_path FROM user_media_assets WHERE id=? AND user_id=? AND source='production_pickup'",[$row['asset_id'],$owner])->fetchColumn();
     if (!$asset || !is_file(STONEFELLOW_ROOT.'/'.$asset)) throw new RuntimeException('The pickup media is unavailable.',404);
-    vp3_phone_sql_v1($pdo,"UPDATE vp3_story_pickups_v1 SET state='superseded' WHERE owner_user_id=? AND task_id=? AND state='selected'",[$owner,$row['task_id']]);
-    vp3_phone_sql_v1($pdo,"UPDATE vp3_story_pickups_v1 SET state='selected' WHERE id=?",[$id]);
+    vp3_shot_history_apply_v1($pdo,$owner,$input['task_id'],$id);
     return vp3_shot_match_v1($pdo,$owner,$input,false);
 }
 
@@ -74,7 +73,11 @@ function vp3_pickup_chunk_v1(PDO $pdo,int $owner,array $input,callable $authorit
             if ($index>=$parts||!is_string($bytes)||strlen($bytes)!==min(VP3_PHONE_RECORD_CHUNK_V1,$size-$index*VP3_PHONE_RECORD_CHUNK_V1))
                 throw new RuntimeException('Incomplete pickup chunk.',422);
             $scope=[$owner,$input['story_id'],$input['task_id'],$parent];
-            $signature=hash('sha256',json_encode([...$scope,$size,$mime,$ms],JSON_THROW_ON_ERROR));
+            $recorded=$input['recorded_epoch']??null;
+            if ($recorded!==null && (!is_int($recorded)||$recorded<1||$recorded>4102444800)) throw new RuntimeException('Invalid recording time.',422);
+            $descriptor=[...$scope,$size,$mime,$ms];
+            if ($recorded!==null) $descriptor[]=$recorded;
+            $signature=hash('sha256',json_encode($descriptor,JSON_THROW_ON_ERROR));
             vp3_phone_sql_v1($pdo,"DELETE FROM vp3_story_pickups_v1 WHERE owner_user_id=? AND state='uploading' AND created_epoch<?",[$owner,time()-86400]);
             $row=vp3_phone_sql_v1($pdo,'SELECT signature,hashes,asset_id FROM vp3_story_pickups_v1 WHERE id=?',[$id])->fetch(PDO::FETCH_ASSOC);
             if ($row && !hash_equals($row['signature'],$signature)) throw new RuntimeException('Pickup upload changed.',409);
@@ -112,8 +115,8 @@ function vp3_pickup_chunk_v1(PDO $pdo,int $owner,array $input,callable $authorit
             $task=vp3_production_row_v1($pdo,$owner,'task',$input['task_id']);
             $title=mb_substr($task['title'].' · Pickup',0,190);
             vp3_phone_sql_v1($pdo,"INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,metadata_json,created_at,updated_at)
-                VALUES(?,'video',?,?,?,?,?,'production_pickup','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
-                [$owner,$title,$mime,'private/user-media/'.$owner.'/'.$filename,$size,$ms/1000]);
+                VALUES(?,'video',?,?,?,?,?,'production_pickup',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                [$owner,$title,$mime,'private/user-media/'.$owner.'/'.$filename,$size,$ms/1000,$recorded===null?'{}':json_encode(['recorded_epoch'=>$recorded],JSON_THROW_ON_ERROR)]);
             $asset=(int)$pdo->lastInsertId();
             vp3_phone_sql_v1($pdo,"UPDATE vp3_story_pickups_v1 SET asset_id=?,state='pending' WHERE id=?",[$asset,$id]);
             vp3_phone_sql_v1($pdo,'DELETE FROM vp3_story_pickup_chunks_v1 WHERE pickup_id=?',[$id]);
