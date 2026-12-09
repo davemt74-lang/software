@@ -1835,6 +1835,7 @@
       coordination_reply:raw.initiative_coordination_reply_v1===true && raw.initiative_coordination_source_changed_v1!==true,
       research_canvas_v1:raw.source==='agent_initiative' || raw.media_research_v1 ? raw.research_canvas_v1 : null,
       media_research_v1:raw.media_research_v1 && typeof raw.media_research_v1==='object' ? raw.media_research_v1 : null,
+      advertising_summary:raw.source==='agent_initiative_morning_brief' ? raw.advertising_summary : null,
       operator_brief:['agent_initiative_morning_brief','operator_callback_reminder'].includes(raw.source) ? raw.operator_brief : null,
       ad_recovery_card:raw.source==='advertising_recovery' ? raw.ad_recovery_card : null,
       ad_budget_card:raw.source==='advertising_budget_notice' ? raw.ad_budget_card : null,
@@ -2158,6 +2159,41 @@
     }
     button('No callback needed',()=>void submit('dismiss'));
     item.append(controls,status);
+  }
+
+  function bindAdvertisingBrief(element, summary) {
+    const body=element.querySelector('.message-body');
+    const previous=body?.querySelector('[data-advertising-brief]');
+    if(!body || !Array.isArray(summary?.campaigns) || !summary.campaigns.length){
+      previous?.remove();
+      return;
+    }
+    const signature=JSON.stringify(summary);
+    if(previous?._advertisingSummary===signature)return;
+    const panel=document.createElement('section');
+    panel.className='vp3-chat-app-result-card';
+    panel.dataset.advertisingBrief='';
+    panel._advertisingSummary=signature;
+    const heading=document.createElement('h3');
+    heading.textContent='Yesterday’s advertising · '+summary.date;
+    panel.append(heading);
+    const spend=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+    for(const campaign of summary.campaigns){
+      if(!/^[a-f0-9]{32}$/.test(campaign.id))continue;
+      const item=document.createElement('p'),name=document.createElement('strong');
+      name.textContent=campaign.product;
+      item.append(name,document.createElement('br'),spend.format(campaign.spend/100)+' spent');
+      for(const [key,label] of [['renders','render'],['clicks','click'],['saves','save'],['orders','confirmed order']]){
+        item.append(' · '+campaign[key]+' '+label+(campaign[key]===1?'':'s'));
+      }
+      const link=document.createElement('a');
+      link.href=new URL('ad-history.php?id='+campaign.id,location.href).href;
+      link.textContent='View delivery history';
+      link.setAttribute('aria-label','View delivery history for '+campaign.product);
+      item.append(document.createElement('br'),link);
+      panel.append(item);
+    }
+    if(previous)previous.replaceWith(panel);else body.append(panel);
   }
 
   function bindOperatorBrief(element, card) {
@@ -5071,6 +5107,7 @@
       );
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
+        bindAdvertisingBrief(renderedMessage,context.advertising_summary);
         bindOperatorBrief(renderedMessage,context.operator_brief);
         bindAdBudgetCard(renderedMessage,context.ad_budget_card);
         bindAdRecoveryCard(renderedMessage,context.ad_recovery_card);
@@ -5433,6 +5470,7 @@
         }
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
+          bindAdvertisingBrief(stored,context.advertising_summary);
           bindOperatorBrief(stored,context.operator_brief);
           bindAdRecoveryCard(stored,context.ad_recovery_card);
           bindVideoSubmissionV1(stored,context.video_submission_v1);
@@ -5467,6 +5505,7 @@
       const renderedMessage=addMessage(message.role==='user'?'user':'assistant',message.message,context.sources,context.media,context.playlist_title,context.stem_media||[],context.actions||[],context.cards||[],context.system_app_action_card||null,context.knowledge_actions_r9||null,context.canvas_media||null,context.youtube_results||null,false);
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
+        bindAdvertisingBrief(renderedMessage,context.advertising_summary);
         bindOperatorBrief(renderedMessage,context.operator_brief);
         bindAdBudgetCard(renderedMessage,context.ad_budget_card);
         bindAdRecoveryCard(renderedMessage,context.ad_recovery_card);

@@ -373,4 +373,73 @@ $briefs=morning_brief_rows();$fundsBrief=end($briefs);
 canvas_pipeline_check(str_contains($fundsBrief['message'],'$0.05') && str_contains($fundsBrief['context_json'],'Add funds')
     && !morning_brief_hidden($fundsBrief,$owner,8,12),'shared funds carry a verified funding link into the private briefing');
 
+// Yesterday follows the owner's calendar, even when a local day has 23 or 25 hours.
+$reportOwner=array_replace($owner,['timezone'=>'America/New_York']);
+$reportMorning=new DateTimeImmutable('2027-03-15 10:00:00',new DateTimeZone($reportOwner['timezone']));
+$end=$reportMorning->setTime(0,0)->getTimestamp();
+$start=$reportMorning->setTime(0,0)->modify('-1 day')->getTimestamp();
+$campaign=function(string $name,string $status='active',int $brand=1)use($pdo):array{
+    $id=ad_id();$token=ad_id();
+    ad_query($pdo,'INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,brief,ppr,ppc,mime,artwork,updated_at)
+        VALUES(?,?,1,?,?,?,?,?,?,?,?)',[$id,$brand,$status,'shirt',json_encode(['product'=>$name]),500,400,'image/jpeg','test','2027-02-01 00:00:00']);
+    ad_query($pdo,'INSERT INTO vp3_ad_placements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [$token,ad_id(),$id,1,9,$brand,null,0,'',0,0,500,400,'https://example.test','[]','',0,1]);
+    return ['id'=>$token,'campaign'=>$id,'artist'=>0,'brand'=>$brand];
+};
+$shirt=$campaign('Navy shirt');$hat=$campaign('Cap');$quiet=$campaign('Quiet');
+$paused=$campaign('Paused','paused');$foreign=$campaign('Foreign','active',99);
+$record=static function(array $placement,string $kind,string $ref,int $gross,int $at)use($pdo):void{
+    ad_event($pdo,$placement,$kind,$ref,$gross,0,0,false,'',$at);
+};
+$record($shirt,'render','before',900,$start-1);
+$record($shirt,'render','inside',25,$start);
+$record($shirt,'click','actual-cost',10,$end-1);
+$record($shirt,'save','saved',0,$start+20);
+$record($shirt,'render','today',600,$end);
+$record($shirt,'sale','previous-order',75,$start-10);
+$record($shirt,'purchase','previous-order',0,$start+30);
+$record($shirt,'sale','new-order',150,$start+40);
+$record($shirt,'purchase','new-order',0,$start+40);
+$record($shirt,'refund','refund',-25,$start+60);
+$record($hat,'purchase','older-placement',0,$end-1);
+$record($quiet,'refund','quiet-refund',-25,$start+1);
+$record($paused,'render','paused-render',25,$start);
+$record($foreign,'render','foreign-render',25,$start);
+$summary=ad_daily_brief($pdo,$reportOwner,8,12,$reportMorning);
+canvas_pipeline_check($end-$start===23*3600 && $summary['date']==='2027-03-14' && $summary['campaigns']===[
+    ['id'=>$shirt['campaign'],'product'=>'Navy shirt','spend'=>35,'renders'=>1,'clicks'=>1,'saves'=>1,'orders'=>1],
+    ['id'=>$hat['campaign'],'product'=>'Cap','spend'=>0,'renders'=>0,'clicks'=>0,'saves'=>0,'orders'=>1]],
+    'local day boundaries, recorded spend, late purchases, same-second and cross-day order deduplication, owner and active campaign filtering');
+$fall=new DateTimeImmutable('2027-11-08 08:00:00',new DateTimeZone('America/New_York'));
+$fallStart=$fall->setTime(0,0)->modify('-1 day')->getTimestamp();
+foreach([90*60,150*60,24*3600+59*60] as $offset)$record($hat,'render','fall-'.$offset,0,$fallStart+$offset);
+$fallSummary=ad_daily_brief($pdo,$reportOwner,8,12,$fall);
+canvas_pipeline_check(count($fallSummary['campaigns'])===1 && $fallSummary['campaigns'][0]['renders']===3,
+    'both repeated hours and the final hour of the 25-hour day count, including zero-charge renders');
+for($i=0;$i<13;$i++)$record($campaign('Additional campaign '.$i),'click','free-click-'.$i,0,$start+90);
+ad_query($pdo,'UPDATE vp3_ad_wallets SET balance=10000,after_deposit=10000 WHERE brand=1');
+canvas_pipeline_check(morning_brief_post($reportOwner,$otherBinding,['coverage'=>[],'items'=>[]],$reportMorning,true)
+    && !morning_brief_post($reportOwner,$otherBinding,['coverage'=>[],'items'=>[]],$reportMorning,true),
+    'advertising alone can publish the daily brief once');
+$briefs=morning_brief_rows();$report=end($briefs);
+$project=static function()use($pdo,$reportOwner,$report){
+    $row=vp3_coordination_chat_history_v1($pdo,$reportOwner,8,12,[$report])[0];
+    return json_decode($row['context_json'],true)['advertising_summary']??null;
+};
+$visible=$project();
+canvas_pipeline_check($visible['date']===$summary['date'] && count($visible['campaigns'])===15
+    && array_column($visible['campaigns'],null,'id')[$hat['campaign']]['orders']===1,
+    'all fifteen campaigns project through authorized daily brief history without the general source-link limit');
+$record($hat,'click','post-brief',20,$start+55);
+canvas_pipeline_check($project()===$visible,'reopening a posted brief preserves its original daily figures');
+ad_query($pdo,'UPDATE vp3_ad_campaigns_v1 SET owner_user_id=99 WHERE id=?',[$hat['campaign']]);
+canvas_pipeline_check(count($project()['campaigns'])===14 && !in_array($hat['campaign'],array_column($project()['campaigns'],'id'),true),
+    'a campaign no longer owned by the brand disappears on reread');
+$GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['id'=>4];
+canvas_pipeline_check($project()===null && ad_daily_brief($pdo,$reportOwner,8,12,$reportMorning)===null,
+    'participant sessions cannot read or produce the brand summary');
+unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
+canvas_pipeline_check(ad_daily_brief($pdo,$reportOwner,8,12,$fall->modify('+2 days'))===null,
+    'quiet local days have no advertising section');
+
 echo 'MORNING_BRIEF=PASS ('.($checks-$briefStart).' assertions, '.($mysql?'mysql':'sqlite').")\n";

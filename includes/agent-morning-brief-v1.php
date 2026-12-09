@@ -327,7 +327,8 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
             ?vp3_morning_brief_curiosity_item_v1($pdo,$user,$agent,$cid,reviewedAt:$now->getTimestamp()):null;
         if($curiosity!==null)$coverage['curiosity']='ready';
         $assessment=vp3_morning_brief_assess_v1(vp3_coordination_scan_items_v1($snapshot),$coverage,$settings,$work,$curiosity);
-        require_once __DIR__.'/ad-budget-alerts.php';
+        require_once __DIR__.'/ad-daily-brief.php';
+        $advertising=ad_daily_brief($pdo,$user,$agent,$cid,$local);
         $budgets=ad_budget_alerts($pdo,$user,$agent,$cid,$now->getTimestamp());
         if($budgets){
             $assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
@@ -341,14 +342,15 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
         require_once __DIR__.'/operator-daily-brief-v1.php';
         $operator=vp3_operator_daily_brief_v1($pdo,$user,$agent,$cid);
         $through=(int)($operator['through']??0);
-        if($through>0)$assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
+        if($through>0||$advertising!==null)$assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
         if($assessment===null)return false;
-        if($prioritySlot&&!$through&&!$budgets&&!array_filter($assessment['selected'],static fn(array $item):bool=>!in_array($item['specialist'],['media','curiosity'],true)))return false;
+        if($prioritySlot&&!$through&&!$budgets&&$advertising===null&&!array_filter($assessment['selected'],static fn(array $item):bool=>!in_array($item['specialist'],['media','curiosity'],true)))return false;
 
         $proof=['local_day'=>$day,'timezone'=>$local->getTimezone()->getName(),'assessed_at'=>$now->getTimestamp(),
             'conversation_id'=>$cid,'binding_revision'=>$binding['revision'],'routing_revision'=>$settings['revision'],
             'checked'=>$assessment['checked'],'selected'=>$assessment['selected'],'work'=>$assessment['work'],'grouped'=>$assessment['grouped'],
             'payload_hash'=>vp3_morning_brief_payload_hash_v1($assessment['message'],$assessment['links'])];
+        if($advertising!==null)$proof['advertising_summary']=$advertising;
         if($through>0)$proof['operator_through']=$through;
         if($budgets)$proof['budget_campaigns']=array_keys(array_slice($budgets,0,3,true));
         $id=agent_brain_v122_upsert_system_memory($user,'initiative_sweep',$subject,'Morning brief assessment',$proof);
@@ -363,7 +365,7 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
 }
 
 /** An earlier brief keeps its assessment, but Chat can show only evidence the owner can still read. */
-function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $row,array $context,bool $presentOperator=true): array
+function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $row,array $context,bool $presentCards=true): array
 {
     try{
         $owner=(int)($user['id']??0);
@@ -407,12 +409,24 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
                 }
             }
         }
+        if (array_key_exists('advertising_summary',$context)) {
+            unset($context['advertising_summary']);
+            $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
+        }
+        if ($presentCards && isset($saved['advertising_summary'])) {
+            require_once __DIR__.'/ad-daily-brief.php';
+            $visible=ad_daily_brief_visible($pdo,$user,$agent,$conversation,$saved['advertising_summary']);
+            if ($visible!==null) {
+                $context['advertising_summary']=$visible;
+                $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
+            }
+        }
         // Caller details are a read-time projection and cannot be supplied by a saved Chat payload.
         if (array_key_exists('operator_brief',$context)) {
             unset($context['operator_brief']);
             $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
         }
-        if ($presentOperator && !empty($saved['operator_through'])) {
+        if ($presentCards && !empty($saved['operator_through'])) {
             require_once __DIR__.'/operator-daily-brief-v1.php';
             $card=vp3_operator_daily_brief_v1($pdo,$user,$agent,$conversation,(int)$saved['operator_through']);
             if ($card!==null) {
