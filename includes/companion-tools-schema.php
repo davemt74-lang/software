@@ -19,6 +19,14 @@ function vp3_companion_tools_schema(PDO $db): void
     $db->exec("CREATE TABLE IF NOT EXISTS vp3_contact_card_backs(
         scan_id BIGINT UNSIGNED PRIMARY KEY, image MEDIUMBLOB NOT NULL,
         FOREIGN KEY(scan_id) REFERENCES vp3_contact_cards(id) ON DELETE CASCADE)$tail");
+    $db->exec("CREATE TABLE IF NOT EXISTS vp3_card_events(
+        id $id, owner_id INT UNSIGNED NOT NULL, name VARCHAR(120) NOT NULL, name_key CHAR(64) NOT NULL, last_started BIGINT NOT NULL, active_slot TINYINT NULL,
+        UNIQUE(owner_id,name_key), UNIQUE(owner_id,active_slot), FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE)$tail");
+    $db->exec("CREATE TABLE IF NOT EXISTS vp3_event_card_scans(
+        scan_id BIGINT UNSIGNED PRIMARY KEY,event_id BIGINT UNSIGNED NOT NULL,
+        FOREIGN KEY(scan_id) REFERENCES vp3_contact_cards(id) ON DELETE CASCADE,
+        FOREIGN KEY(event_id) REFERENCES vp3_card_events(id) ON DELETE CASCADE)$tail");
+    if(!$mysql)$db->exec('CREATE INDEX IF NOT EXISTS event_scan_history ON vp3_event_card_scans(event_id,scan_id)');
     $index=$mysql?'INDEX meeting_contact_history(owner_id,contact_id,id),':'';
     $db->exec("CREATE TABLE IF NOT EXISTS vp3_contact_meeting_notes(
         id $id, owner_id INT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL,

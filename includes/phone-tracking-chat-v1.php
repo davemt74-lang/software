@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-transactions-v1.php';
-require_once __DIR__.'/contact-meeting-notes.php';
+require_once __DIR__.'/contact-card-events.php';
 
 require_once __DIR__.'/phone-tracking-v1.php';
 require_once __DIR__.'/phone-camera-chat-v1.php';
@@ -250,6 +250,7 @@ function vp3_phone_chat_result_v1(array $row,string $mode,?PDO $pdo=null): array
         if($row['map_link']==='paststop')$row['answer']=vp3_past_stop_answer_v1($pdo,$row,time(),$stopRef);
     }
     $extra=[];
+    if($row['map_link']==='cardevent')$extra=vp3_card_event_result($pdo??db(),$row);
     if($row['map_link']==='meetingnote')$extra=vp3_meeting_note_result($pdo??db(),$row);
     if($row['map_link']==='routeerrands'){
         require_once __DIR__.'/phone-route-errands-v1.php';
@@ -439,6 +440,10 @@ function vp3_phone_chat_save_place_v1(PDO $pdo,int $uid,int $aid,int $cid,array 
 function vp3_phone_chat_execute_v1(PDO $pdo,int $uid,int $aid,int $cid,array $plan,string $key): array
 {
     $action=$plan['action'];
+    if($action==='cardevent'){
+        vp3_trip_pickup_private_chat_v1($pdo,$uid,$cid,true);
+        return [(string)$plan['event_id'],'cardevent'];
+    }
     if($action==='meetingnote'){
         vp3_trip_pickup_private_chat_v1($pdo,$uid,$cid,true);
         return [json_encode(vp3_meeting_note_matches($pdo,$uid,$plan['words']),JSON_THROW_ON_ERROR),'meetingnote'];
@@ -548,6 +553,10 @@ function vp3_phone_chat_route_v1(PDO $pdo,array $user,array $principal,array $in
         if($meeting && schema_metadata_table_exists($pdo,'vp3_contact_meeting_notes')){
             vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
             if($cid>0)vp3_trip_pickup_private_chat_v1($pdo,$uid,$cid,false);
+            if(!$meeting['explicit'] && schema_metadata_table_exists($pdo,'vp3_card_events')){
+                $event=vp3_card_event_plan($pdo,$uid,$text);
+                if($event)return $event;
+            }
             if($meeting['explicit']||vp3_meeting_note_matches($pdo,$uid,$meeting['words']))return $meeting;
             if($requestHash && $cid>0 && vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_phone_chat_turns_v1 WHERE request_hash=? AND query_hash=? AND owner_user_id=? AND conversation_id=? AND map_link='meetingnote'",[$requestHash,hash('sha256',trim($text)),$uid,$cid])->fetchColumn())return $meeting;
         }
@@ -650,7 +659,7 @@ function vp3_phone_chat_send_v1(PDO $pdo,array $user,?array $agent,array $princi
             return vp3_phone_chat_result_v1($saved,$mode,$pdo);
         }
         if (!$cid) {
-            $conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$agent,$plan['action']==='meetingnote'?'Contact meeting notes':'Phone tracking',artist_workspace_v181_scope_id($user));
+            $conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$agent,in_array($plan['action'],['meetingnote','cardevent'],true)?'Contact meeting notes':'Phone tracking',artist_workspace_v181_scope_id($user));
             $cid=(int)$conversation['id'];
         }
         vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid,$authority);
@@ -798,7 +807,7 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
         AND (t.assistant_message_id IN ($marks) OR t.user_message_id IN ($marks))",[...$params,(int)$user['id'],$aid,$cid,...$ids,...$ids]);
     foreach ($records->fetchAll(PDO::FETCH_ASSOC) as $record) {
         $assistant=(int)$record['assistant_message_id']; $author=(int)$record['user_message_id'];
-        if(in_array($record['map_link'],['meetingnote','paststop','placecmd','placealert','placelist','listoffer','listrecap','researchlist','routeerrands'],true)){
+        if(in_array($record['map_link'],['cardevent','meetingnote','paststop','placecmd','placealert','placelist','listoffer','listrecap','researchlist','routeerrands'],true)){
             try{vp3_trip_pickup_private_chat_v1($pdo,(int)$user['id'],$cid,false);}
             catch(Vp3PrivateOwnerChatExceptionV1){continue;}
         }
@@ -880,6 +889,9 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 $reply=vp3_phone_information_chat_reply_v1($pdo,(int)$user['id'],$aid,$cid,(string)$record['map_device_id'],$record['query_hash']);
                 $rows[$i]['message']=$reply?$reply['speech']:'This connected-phone reply is unavailable.';
                 if(!$reply)$context['actions']=[];
+            } elseif ($record['map_link']==='cardevent') {
+                $view=vp3_card_event_result($pdo,$record);
+                $rows[$i]['message']=$view['answer'];$context['actions']=$view['actions'];
             } elseif ($record['map_link']==='meetingnote') {
                 $view=vp3_meeting_note_result($pdo,$record);
                 $rows[$i]['message']=$view['answer'];$context['actions']=$view['actions'];

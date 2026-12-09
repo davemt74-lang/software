@@ -41,4 +41,16 @@ checkNote(vp3_meeting_note_matches($db,2,$plan['words'])===[]);
 checkNote(vp3_meeting_note_matches($db,1,['café'])===[$id]);
 $db->exec("UPDATE crm_contacts SET status='archived' WHERE id=10");
 checkNote(vp3_meeting_note_matches($db,1,$plan['words'])===[]);
+$expo=vp3_card_event_change($db,1,'event_start',['name'=>'Phoenix Food Expo'])['event'];
+checkNote($expo['id']===vp3_card_event_change($db,1,'event_start',['name'=>'Phoenix food expo'])['event']['id']);
+$private=vp3_card_event_change($db,2,'event_start',['name'=>'Phoenix Food Expo'])['event'];
+checkNote((int)$private['id']!==(int)$expo['id']);
+try{vp3_card_event_change($db,1,'event_start',['name'=>'Another event']);throw new LogicException('Replaced active event');}catch(RuntimeException $e){checkNote($e->getCode()===409);}
+vp3_card_event_change($db,2,'event_finish',['event_id'=>$expo['id']]);
+checkNote(vp3_card_event_active($db,1)!==null && vp3_card_event_active($db,2)!==null);
+vp3_card_event_change($db,1,'event_finish',['event_id'=>$expo['id']]);
+checkNote(vp3_card_event_active($db,1)===null);
+checkNote(vp3_card_event_plan($db,1,'Who did I meet at the Phoenix Food Expo?')['event_id']===(int)$expo['id']);
+checkNote(vp3_card_event_plan($db,2,'Who did I meet at this event?')['event_id']===(int)$private['id']);
+echo "PASS owner-specific active events, safe start and finish, recalled named and recent events\n";
 echo "PASS meeting note upgrade, idempotent writes, history paging, Unicode recall and archived/foreign contact isolation\n";

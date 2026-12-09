@@ -433,7 +433,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_operator_live_controls_ready_v1($schemaConnection)
         && VP3OperatorOwnerPhoneV1::ready($schemaConnection)
         && schema_metadata_table_exists($schemaConnection,'vp3_contact_cards') && schema_metadata_table_exists($schemaConnection,'vp3_companion_players')
-        && schema_metadata_table_exists($schemaConnection,'vp3_contact_meeting_notes') && schema_metadata_table_exists($schemaConnection,'vp3_contact_card_backs') && schema_metadata_table_exists($schemaConnection,'vp3_companion_queue_views')
+        && schema_metadata_table_exists($schemaConnection,'vp3_card_events') && schema_metadata_table_exists($schemaConnection,'vp3_event_card_scans') && schema_metadata_table_exists($schemaConnection,'vp3_contact_meeting_notes') && schema_metadata_table_exists($schemaConnection,'vp3_contact_card_backs') && schema_metadata_table_exists($schemaConnection,'vp3_companion_queue_views')
         && vp3_phone_contact_details_schema_ready_v1($schemaConnection)
         && vp3_ai_service_usage_ready_v1($schemaConnection)
         && vp3_ai_service_usage_specialist_ready_v1($schemaConnection)

@@ -17,7 +17,7 @@ try{
     }else{
         $user=vp3_phone_agent_workspace_owner_v1($db,current_user());
         if(!is_string($in['csrf']??null)||!hash_equals(csrf_token(),$in['csrf'])||($in['owner']??null)!==(int)$user['id'])throw new RuntimeException('Refresh your owner session.',419);
-        if(!in_array($action,['remote_close','remote_publish','card_read','card_match','card_save','card_extract','meeting_note_save','meeting_note_list'],true))throw new RuntimeException('Unknown action.',422);
+        if(!in_array($action,['remote_close','remote_publish','card_read','card_match','card_save','card_extract','meeting_note_save','meeting_note_list','event_start','event_finish','event_history'],true))throw new RuntimeException('Unknown action.',422);
     }
     $owner=(int)$user['id'];if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     if($action==='remote_search'){
@@ -53,11 +53,13 @@ try{
         require_once dirname(__DIR__).'/includes/contact-meeting-notes.php';
         $out=$action==='meeting_note_save'?vp3_meeting_note_save($db,$owner,$in):vp3_meeting_note_list($db,$owner,$in);
     }
+    elseif($action==='event_history')$out=vp3_contact_event_history($db,$owner,(int)($in['contact_id']??0),(int)($in['before']??0));
+    elseif($action==='event_start'||$action==='event_finish')$out=vp3_card_event_change($db,$owner,$action,$in);
     elseif($action==='card_extract')$out=vp3_card_extract($user,$in['image']??'');
     elseif($action==='card_read')$out=vp3_card_read($db,$owner,(int)($in['contact_id']??0),(int)($in['before']??0),(int)($in['scan_id']??0));
     elseif($action==='card_save')$out=vp3_card_save($db,$owner,$in);
     else{
-        $r=vp3_card_match($db,$owner,vp3_card_fields($in));
+        $r=vp3_card_match($db,$owner,vp3_card_fields($in),(int)($in['event_id']??0));
         $out=['match'=>$r?['name'=>$r['name'],'company'=>$r['company'],'phone'=>$r['phone'],'email'=>$r['email'],'revision'=>section12_revision($r)]:null];
     }
     vp3_phone_http_send_v1($out);

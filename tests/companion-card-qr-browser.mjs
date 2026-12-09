@@ -29,7 +29,7 @@ try {
   const context=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await context.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);
   context.setDefaultTimeout(15000);
-  const page=await context.newPage();
+  let page=await context.newPage();
   const errors=[],requests=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>requests.push(r.url()));
@@ -149,7 +149,71 @@ try {
   assert.ok(!JSON.stringify(await reloadChat()).includes(firstNote));
   updateFixture("UPDATE crm_contacts SET status='active' WHERE id="+Number(who));
   console.log('PASS shared Chat and archived contact redact earlier private meeting notes on reload');
+  const singleScanner=page;
+  page=await context.newPage();
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('/companion-tools.php');
+  await page.getByText('Scan cards at an event',{exact:true}).click();
+  await page.getByLabel('Event name').fill('Phoenix Food Expo');
+  await button('Start event').click();
+  await page.getByRole('heading',{name:'Phoenix Food Expo'}).waitFor();
+  const eventID=Number(await page.locator('main').getAttribute('data-event'));
+  async function enterEventCard(name,email,note){
+    await photo('website');
+    await page.locator('#name').fill(name);await page.locator('#email').fill(email);
+    await page.locator('#eventNote').fill(note);
+  }
+  const alice=await (async()=>{
+    await enterEventCard('Alice Moreno','alice@expo.example','Brought the lemon sample.');
+    return save('Save & scan next');
+  })();
+  await page.locator('#upload').setInputFiles(path.join(repo,'tests/fixtures/card-qr/website.png'));
+  await button('Use full photo').click();
+  await page.reload();await page.getByText('Resumed your unfinished card.').waitFor();
+  await button('Preview corrected card').click();
+  await page.locator('#name').fill('Ben Chan');await page.locator('#email').fill('ben@expo.example');
+  await page.locator('#eventNote').fill('Discussed a fall delivery.');
+  await page.reload();await page.getByText('Resumed your unfinished card.').waitFor();
+  assert.equal(await value('name'),'Ben Chan');assert.equal(await value('eventNote'),'Discussed a fall delivery.');
+  await save('Save & scan next');
+  await enterEventCard('Casey Park','casey@expo.example','');await save('Save & scan next');
+  await enterEventCard('Alice Moreno','alice@expo.example','Second visit, brought a price sheet.');
+  await button('Review contact').click();
+  const dropped=page.waitForEvent('requestfailed',r=>r.postData()?.includes('"action":"card_save"'));
+  await page.route('**/api/companion-tools-v1.php',async r=>{
+    if(r.request().postDataJSON().action==='card_save'){assert.equal((await r.fetch()).ok(),true);await r.abort();}else await r.fallback();
+  });
+  await button('Confirm contact & scan next').click();await dropped;
+  await page.unroute('**/api/companion-tools-v1.php');
+  await page.reload();await page.getByText('Your last card was saved. Scan the next card.').waitFor();
+  await page.getByRole('link',{name:'View event meetings'}).click();
+  assert.equal(await page.locator('article').count(),4);
+  const repeats=page.locator('article').filter({has:page.getByRole('heading',{name:'Alice Moreno'})});
+  assert.equal(await repeats.count(),2);
+  const firstLink=await repeats.first().getByRole('link').getAttribute('href'),secondLink=await repeats.last().getByRole('link').getAttribute('href');
+  const eventContact=await noteApi(context,{action:'event_history',owner:1,csrf:owner.csrf,contact_id:alice});
+  assert.deepEqual(eventContact.meetings.map(row=>row.name),['Phoenix Food Expo','Phoenix Food Expo']);
+  assert.ok(firstLink.includes('edit_cloud='+alice));assert.ok(secondLink.includes('edit_cloud='+alice));assert.notEqual(firstLink,secondLink);
+  await page.goto('/companion-tools.php');await button('Finish event').click();
+  await page.getByText('Scan cards at an event',{exact:true}).waitFor();
+  const roster=await chat('Who did I meet at the Phoenix Food Expo?',randomUUID());
+  assert.ok(roster.ok,JSON.stringify(roster));assert.match(roster.answer,/Alice Moreno · 2 meetings/);
+  assert.match(roster.answer,/Ben Chan/);assert.match(roster.answer,/Casey Park/);assert.match(roster.answer,/Second visit, brought a price sheet/);
+  assert.equal(roster.actions.filter(a=>a.url.includes('event_scan=')).length,3);
+  await detail.goto('/chat.php?conversation_id=8',{waitUntil:'domcontentloaded'});
+  await detail.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY?.isReady()&&!window.STONEFELLOW_CHAT_CONTINUITY.isBusy()&&window.STONEFELLOW_CHAT_CONTINUITY.conversationId()===8);
+  await composer.fill('Who did I meet at the Phoenix Food Expo?');await detail.locator('#chatForm button[type=submit]').last().click();
+  await detail.getByRole('link',{name:'View all event meetings and notes'}).last().click();
+  await detail.getByText('Second visit, brought a price sheet.').waitFor();
+  updateFixture("UPDATE crm_contacts SET status='archived' WHERE id="+Number(alice));
+  assert.ok(!JSON.stringify(await reloadChat()).includes('Alice Moreno'));
+  updateFixture('UPDATE chat_conversations SET is_shared=1 WHERE id=9');
+  assert.ok(!JSON.stringify(await reloadChat()).includes('Casey Park'));
+  updateFixture('UPDATE chat_conversations SET is_shared=0 WHERE id=9');
+  await page.close();page=singleScanner;
+  console.log('PASS interrupted crop and reviewed draft, three people, four encounters, acknowledged-save replay, finished event desktop recall and history redaction');
   await desktop.addCookies([{name:'PHPSESSID',value:other.session,url:baseURL}]);
+  assert.equal((await desktop.request.get('/contact-card-event.php?event='+eventID)).status(),404);
   assert.equal((await noteApi(desktop,{action:'meeting_note_list',csrf:other.csrf,owner:2,contact_id:who})).ok,false);
   const otherChat=await (await desktop.request.post('/api/chat.php',{headers:{'X-VP3-Working-Attention':other.binding},data:{
     action:'send',message:'Search my meeting notes for pistachio paste',idempotency_key:randomUUID(),csrf_token:other.csrf,

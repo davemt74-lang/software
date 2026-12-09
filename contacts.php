@@ -472,7 +472,7 @@ foreach($agentContacts as $agentContact){
     if(!contactModal||contactModal.hidden)return;
     contactModal.hidden=true;contactModal.setAttribute('aria-hidden','true');document.body.classList.remove('contacts-agent-modal-open');editingContact=null;
   }
-  function openContactEditor(canonical='',meetingNote=0){
+  function openContactEditor(canonical='',meetingNote=0,eventScan=0){
     if(!contactModal||!contactForm)return;
     const item=canonical?federated[canonical]:null;
     editingContact=item||null;
@@ -499,8 +499,26 @@ foreach($agentContacts as $agentContact){
         back.hidden=card.hidden=older.hidden=true;
         if(data?.image){card.src=data.image;card.hidden=false;back.hidden=!data.back_image;if(data.back_image)back.src=data.back_image;else back.removeAttribute('src');older.hidden=!data.older;older.onclick=()=>loadCard(data.older);}
       };
-      void loadCard();
+      void loadCard(0,eventScan);
       window.VP3MeetingNotes(meetingHost,{contact,request,focus:meetingNote,history:true,showCard:scan=>loadCard(0,scan)});
+      const events=document.createElement('section');
+      const heading=document.createElement('h3');heading.textContent='Event meetings';
+      const entries=document.createElement('ul'),more=document.createElement('button');
+      more.type='button';more.textContent='Earlier event meetings';events.append(heading,entries,more);events.hidden=true;
+      meetingHost.append(events);
+      async function loadEvents(before=0){
+        more.disabled=true;
+        try{
+          const response=await request('event_history',{contact_id:contact,before});
+          for(const row of response.meetings){
+            const li=document.createElement('li'),open=document.createElement('button');open.type='button';
+            open.textContent=row.name+' · '+new Date(Number(row.created_epoch)*1000).toLocaleString();
+            open.onclick=()=>loadCard(0,Number(row.id));li.append(open);entries.append(li);
+          }
+          events.hidden=!entries.childElementCount;more.hidden=!response.before;more.onclick=()=>loadEvents(response.before);
+        }catch(e){if(before)setNotice(e.message,true);}finally{more.disabled=false;}
+      }
+      void loadEvents();
     }
     contactForm.reset();
     const authority=String(item?.authority_source||'vp3_cloud');
@@ -683,7 +701,7 @@ foreach($agentContacts as $agentContact){
   const sourceContact=new URLSearchParams(location.search).get('edit_cloud');
   if(sourceContact&&/^[1-9][0-9]*$/.test(sourceContact)){
     const focused=Object.values(federated).find(item=>item.authority_source==='vp3_cloud'&&item.authority_key==='core_crm:'+sourceContact);
-    if(focused)openContactEditor(focused.canonical_id,Number(new URLSearchParams(location.search).get('meeting_note'))||0);
+    if(focused)openContactEditor(focused.canonical_id,Number(new URLSearchParams(location.search).get('meeting_note'))||0,Number(new URLSearchParams(location.search).get('event_scan'))||0);
   }
 })();
 </script>
