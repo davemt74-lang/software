@@ -23,11 +23,11 @@ function vp3_coordination_scan_due_v1(array $user,array $binding): bool
 }
 
 /** Only a completed discovery for this Agent, Chat and policy can explain a scan. */
-function vp3_coordination_scan_checkpoint_v1(array $user,array $binding): ?array
+function vp3_coordination_scan_checkpoint_v1(array $user,array $binding,?string $findingFamily=null): ?array
 {
     if(($binding['enabled']??false)!==true||!is_int($binding['conversation_id']??null)
         ||$binding['conversation_id']<1||!is_string($binding['revision']??null))return null;
-    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($user,$binding):?array{
+    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($user,$binding,$findingFamily):?array{
         $state=agent_brain_v122_memory($user,'initiative_sweep','coordination-scan')['metadata']??[];
         $scanned=$state['scanned_at']??null;
         $outcome=$state['outcome']??null;
@@ -37,7 +37,7 @@ function vp3_coordination_scan_checkpoint_v1(array $user,array $binding): ?array
                 'morning_brief_posted','morning_brief_waiting','reminder_posted','no_candidate','handoff_already_handled',
                 'handoff_failed','handoff_cancelled','handoff_paused'],true))return null;
         $specialists=[];
-        foreach(VP3_COORDINATION_SPECIALISTS_V1 as $family){
+        foreach(VP3_COORDINATION_REPORT_FAMILIES_V1 as $family){
             $entry=$state['specialists'][$family]??null;
             $coverage=$entry['coverage']??null;
             if(!is_array($entry)||!in_array($coverage,['ready','limited','unavailable','unconfigured'],true))continue;
@@ -65,7 +65,12 @@ function vp3_coordination_scan_checkpoint_v1(array $user,array $binding): ?array
                 'no_playable_sources','handoff_pending','handoff_stopped'],true))$summary['handoff_gate']=$handoffGate;
             $specialists[$family]=$summary;
         }
-        return ['at'=>gmdate(DATE_ATOM,$scanned),'outcome'=>$outcome,'specialists'=>$specialists];
+        $result=['at'=>gmdate(DATE_ATOM,$scanned),'outcome'=>$outcome,'specialists'=>$specialists];
+        if($findingFamily!==null&&isset($specialists[$findingFamily])){
+            $result['findings']=$state['finding_decisions'][$findingFamily]??[];
+            $result['office_before']=max(0,(int)($state['office_before']??0));
+        }
+        return $result;
     });
 }
 
@@ -114,12 +119,12 @@ function vp3_coordination_pending_v1(PDO $pdo,array $user,array $binding,bool $s
     return $query->fetchColumn()!==false;
 }
 
-function vp3_coordination_scan_items_v1(array $snapshot): array
+function vp3_coordination_scan_items_v1(array $snapshot,array $families=VP3_COORDINATION_SPECIALISTS_V1): array
 {
     $items=[];
     foreach($snapshot['items']??[] as $ref=>$item){
         if(!is_string($ref)||!vp3_coordination_source_ref_valid_v1($ref)||!is_array($item)||($item['ref']??null)!==$ref
-            ||!in_array($item['specialist']??null,VP3_COORDINATION_SPECIALISTS_V1,true)
+            ||!in_array($item['specialist']??null,$families,true)
             ||($item['history_only']??false)===true
             ||!is_string($item['revision']??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$item['revision']))continue;
         $items[$ref]=$item;
@@ -272,13 +277,16 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
             ||!is_int($before)||$before<0)$before=0;
         $next=$before;
         $matches=[];
+        $decisions=[];
         if($observeOnly){
             $phase='specialist_scan';
             $snapshot=vp3_coordination_sources_v1($pdo,$live,$binding,officeBefore:$before);
             $discovery=vp3_coordination_discovery_summary_v1($snapshot);
             $settings=vp3_coordination_rules_v1($pdo,$live,vp3_initiative_binding_agent_v1($binding));
+            $items=vp3_coordination_scan_items_v1($snapshot,VP3_COORDINATION_REPORT_FAMILIES_V1);
             $routes=array_map(static fn(array $item):array=>vp3_coordination_item_route_v1($settings,$item),
-                vp3_coordination_scan_items_v1($snapshot));
+                $items);
+            $decisions=vp3_coordination_finding_routes_v1($items,$routes);
             $matches=vp3_coordination_scan_matches_v1($routes,'observe_only');
             $outcome='sources_checked';
         }else{
@@ -286,7 +294,7 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
             $pending=vp3_coordination_pending_v1($pdo,$live,$binding,!$executionReady);
             $phase='candidate_selection';
             $discovery=[];
-            $outcome=vp3_coordination_admit_v1($pdo,$live,$binding,$executionReady,$pending,$discovery,$before,$next,$matches,$allowDelivery);
+            $outcome=vp3_coordination_admit_v1($pdo,$live,$binding,$executionReady,$pending,$discovery,$before,$next,$matches,$allowDelivery,$decisions);
             if($pending&&$outcome==='no_candidate')$outcome='queued_work';
         }
         foreach(vp3_coordination_scan_dispositions_v1($matches) as $family=>$rows){
@@ -300,14 +308,15 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
         ])<1)throw new RuntimeException('Tasks report scan position could not be saved.',503);
         if(agent_brain_v122_upsert_system_memory($live,'initiative_sweep','coordination-scan','Top of Mind source scan.',[
             'conversation_id'=>$binding['conversation_id'],'revision'=>$binding['revision'],'scanned_at'=>time(),
-            'outcome'=>$outcome,'specialists'=>$discovery,
+            'outcome'=>$outcome,'specialists'=>$discovery,'office_before'=>$before,
+            'finding_decisions'=>vp3_coordination_finding_decisions_v1($decisions,$matches),
         ])<1)throw new RuntimeException('Top of Mind scan checkpoint could not be saved.',503);
         return $outcome;
     });
 }
 
 function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $executionReady,bool $pending,array &$discovery,
-    int $officeBefore,int &$nextOfficeBefore,array &$matches,bool $allowDelivery): string
+    int $officeBefore,int &$nextOfficeBefore,array &$matches,bool $allowDelivery,array &$decisions=[]): string
 {
     $snapshot=vp3_coordination_sources_v1($pdo,$user,$binding,officeBefore:$officeBefore);
     $officePage=$snapshot['office_page']??null;
@@ -318,6 +327,9 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
     }
     unset($family);
     $items=vp3_coordination_scan_items_v1($snapshot);
+    // GitHub is a watch-only report source. A cached PR observation never admits new work.
+    $observations=vp3_coordination_scan_items_v1($snapshot,['github']);
+    $decisions=vp3_coordination_finding_routes_v1($observations,array_fill_keys(array_keys($observations),['action'=>'watch']));
     $coverage=vp3_coordination_scan_coverage_v1($snapshot['coverage']??null);
     $baselines=[];
     foreach(vp3_coordination_runs_v1($pdo,$user,$binding) as $run){
@@ -336,6 +348,7 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
     $sharedContext=array_filter($items,static fn(array $item):bool=>!in_array($item['specialist'],['media','canvas','curiosity','connected-sites','transcripts','marketing'],true)
         &&$item['ref']!==VP3_COORDINATION_PLANNING_START_V1);
     $routes=array_map(static fn(array $item):array=>vp3_coordination_item_route_v1($settings,$item),$items);
+    $decisions+=vp3_coordination_finding_routes_v1($items,$routes);
     $matches=vp3_coordination_scan_matches_v1($routes);
     if(($discovery['curiosity']['offer_gate']??null)==='candidate'){
         $discovery['curiosity']['offer_gate']='higher_priority';

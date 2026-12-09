@@ -185,7 +185,11 @@ try{
       data.state.coordination={phase:'planning',detail:'Preparing the next verified step.',finding:'Research found a supplier option <img src=bad>.'};
       data.state.specialists=[
         {id:'planning',state:'waiting_specialist',detail:'Waiting for Research to verify supplier availability.'},
-        {id:'tasks',state:'thinking',detail:'Reviewing saved tasks <img src=bad>.'},
+        {id:'tasks',state:'thinking',detail:'Reviewing saved tasks <img src=bad>.',
+          finding_scan:{at:new Date().toISOString(),coverage:'limited',url:'/agent-finding-report.php?agent_id=7&conversation_id=11&specialist=tasks'},
+          open_engagements:[{conversation_id:11,message_id:artistReportId,question:'Which task needs review first?',
+            result_url:`/chat.php?agent=7&conversation_id=11&message_id=${artistReportId}`}]},
+        {id:'production',state:'idle'},{id:'advertising',state:'idle'},{id:'app-suggestions',state:'idle'},
         {id:'research',state:'ready',progress:100,run_ids:[interestRunId],
           conversation_id:11,message_id:artistReportId,result_url:`/chat.php?agent=7&conversation_id=11&message_id=${artistReportId}`},
         {id:'gmail',state:'idle'},
@@ -244,6 +248,10 @@ try{
     await planning.getByText('Waiting for Research to verify supplier availability.',{exact:true}).waitFor();
     assert.equal(await planning.getByRole('progressbar').count(),0,'a specialist wait carries no percent');
     const tasks=feed.getByRole('region',{name:'Tasks & Lists'});
+    assert.equal(await tasks.getByRole('link',{name:'See findings and what the agent did'}).getAttribute('href'),
+      '/agent-finding-report.php?agent_id=7&conversation_id=11&specialist=tasks');
+    await feed.getByRole('list',{name:'Questions awaiting your reply'}).getByText('Which task needs review first?').waitFor();
+    for(const id of ['production','advertising','app-suggestions'])assert.equal(await feed.locator(`[data-top-of-mind-specialist="${id}"]`).count(),1);
     await tasks.getByText('Thinking',{exact:true}).waitFor();
     const taskProgress=tasks.getByRole('progressbar',{name:'Tasks & Lists progress'});
     assert.equal(await taskProgress.getAttribute('aria-valuenow'),null,'unmeasured thinking is indeterminate');

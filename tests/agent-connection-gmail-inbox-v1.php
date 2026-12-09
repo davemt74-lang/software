@@ -766,6 +766,9 @@ try {
         VALUES (12,NULL,'assistant',?,?,?)")->execute([VP3_GMAIL_CONTENT_CHAT_MARKER_V1,$legacyContext,agent_commerce_time_pa2()]);
     $legacyPost = $pdo->query('SELECT * FROM chat_messages WHERE conversation_id=12 ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
     $legacyChat = agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,0,12,[$legacyPost])[0];
+    inbox_check(agent_connection_gmail_content_legacy_post_v1($pdo,$scope,0,$firstFinding['id'],$sealed,12)===(int)$legacyPost['id']
+        && agent_connection_gmail_content_legacy_post_v1($pdo,$scope,0,$firstFinding['id'],$sealed,13)===null,
+        'a historical Gmail marker links only to its original Chat');
     inbox_check($sources(13)[$ref]['legacy_delivered']===true
         && str_contains($legacyChat['message'],'Question for you: Which dates can you offer?')
         && agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,0,11,[$legacyPost])[0]['message']===VP3_GMAIL_CONTENT_CHAT_MARKER_V1,

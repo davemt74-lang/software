@@ -10,7 +10,7 @@ require_once __DIR__.'/agent-coordination-planning-material-v1.php';
 
 /** The same scoped adapters discover new reports and re-read exact saved references. */
 function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?array $selectedRefs = null,
-    ?DateTimeImmutable $now = null, bool $usePostedCasual = true, ?string $specialistOnly = null, ?int $officeBefore = null): array
+    ?DateTimeImmutable $now = null, bool $usePostedCasual = true, ?string $specialistOnly = null, ?int $officeBefore = null, bool $findingReport = false): array
 {
     $agent = vp3_initiative_binding_agent_v1($binding);
     $conversation = $binding['conversation_id'] ?? null;
@@ -33,8 +33,8 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
             $selected[$family][$native] = true;
         }
     }
-    $read = static function () use ($pdo,$user,$agent,$conversation,$binding,$now,$registry,$selectedRefs,$selected,$usePostedCasual,$specialistOnly,$officeBefore): array {
-        $scope = ['verification_only'=>true] + vp3_agent_activity_scope_v1($pdo,$user,$agent,$conversation);
+    $read = static function () use ($pdo,$user,$agent,$conversation,$binding,$now,$registry,$selectedRefs,$selected,$usePostedCasual,$specialistOnly,$officeBefore,$findingReport): array {
+        $scope = ['verification_only'=>true,'finding_report'=>$findingReport] + vp3_agent_activity_scope_v1($pdo,$user,$agent,$conversation);
         $out = ['items'=>[],'coverage'=>[]];
         foreach ($registry as $family=>$adapter) {
             $specialist = $adapter['specialist'];
@@ -268,7 +268,12 @@ function vp3_coordination_gmail_sources_v1(PDO $pdo, array $scope, array $bindin
     }
     foreach ($rows as $row) {
         $item = vp3_coordination_gmail_item_v1($pdo,$mailbox,$bound,$row,$scope['agent_id']);
-        if ($item !== null) $out['items'][$item['ref']] = $item;
+        if ($item === null) continue;
+        if (!empty($scope['finding_report']) && !empty($item['legacy_delivered'])) {
+            $item['legacy_message_id']=agent_connection_gmail_content_legacy_post_v1($pdo,$mailbox,$scope['agent_id'],
+                $row['thread_key'],$row['finding_enc'],$scope['conversation_id']);
+        }
+        $out['items'][$item['ref']] = $item;
     }
     if ($refs === null && $out['coverage'] === 'ready') {
         $pending = $pdo->prepare('SELECT 1 FROM agent_email_running_report_v1 WHERE owner_user_id=? AND connection_id=?

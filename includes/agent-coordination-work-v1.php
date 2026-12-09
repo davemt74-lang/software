@@ -8,6 +8,7 @@ require_once __DIR__.'/agent-profile-specialist-v1.php';
 require_once __DIR__.'/agent-product-marketing-summary-v1.php';
 
 const VP3_COORDINATION_SPECIALISTS_V1=['annotation','gmail','planning','tasks','media','canvas','curiosity','connected-sites','transcripts','marketing','profile','operator'];
+const VP3_COORDINATION_REPORT_FAMILIES_V1=[...VP3_COORDINATION_SPECIALISTS_V1,'github'];
 const VP3_COORDINATION_MARKETING_REPORT_V1='vp3.marketing-report.v1';
 const VP3_COORDINATION_MEDIA_REPORT_V1='vp3.media-report.v1';
 
@@ -994,17 +995,17 @@ function vp3_coordination_handoff_repairable_v1(PDO $pdo,array $user,array $run,
 }
 
 /** Bounded current findings for the shared orb, with the original specialist evidence intact. */
-function vp3_coordination_visible_v1(PDO $pdo,array $user,int $agentId,int $conversationId): array
+function vp3_coordination_visible_v1(PDO $pdo,array $user,int $agentId,int $conversationId,?array $findingRevisions=null): array
 {
     if($conversationId<1||$agentId<0||vp3_participant_scope_v1()!==null||!agent_job_engine_schema_ready_v1900($pdo))return [];
-    return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$conversationId):array{
+    return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$conversationId,$findingRevisions):array{
         $principal=vp3_initiative_principal_v1($pdo,$user,$agentId);
         $live=vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$conversationId],null);
         if(!has_permission('account.access',$live)||!has_permission('chat.access',$live)
             ||!vp3_agent_chat_conversation_v380($pdo,$conversationId,(int)$live['id'],$agentId>0?['id'=>$agentId]:null))return [];
         $binding=['agent_id'=>$agentId,'conversation_id'=>$conversationId];
         $policy=vp3_initiative_policy_v1($live,$agentId);$active=[];$seen=[];$rows=[];
-        $runs=vp3_coordination_runs_v1($pdo,$live,$binding,null,32);
+        $runs=vp3_coordination_runs_v1($pdo,$live,$binding,null,$findingRevisions===null?32:60,primaryRevisions:$findingRevisions);
         foreach($runs as $run){
             $goal=json_decode((string)$run['goal'],true);$id=$goal['coordination_id']??null;
             if(!is_string($id)||isset($seen[$id])||($run['source_key']??null)!=='coordination:'.$id)continue;
@@ -1084,7 +1085,7 @@ function vp3_coordination_visible_v1(PDO $pdo,array $user,int $agentId,int $conv
             }
             if($row['state']==='watching'&&count($row['sources'])<2&&!isset($row['routing']))continue;
             $rows[]=$row;
-            if(count($rows)>=8)break;
+            if($findingRevisions===null&&count($rows)>=8)break;
         }
         return $rows;
     });
