@@ -219,7 +219,7 @@ function agent_connection_gmail_inbox_scan_v1(
     // After a mailbox-wide denial, use the first permitted retry to check live history.
     $retryLiveFirst = !empty($sync['retry_at']) && $policy['last_status'] === 'retrying'
         && in_array($policy['scan_failure'] ?? '', ['provider_access','provider_throttled'],true);
-    if (($sync['status'] ?? null) === 'pending' && !$retryLiveFirst
+    if (($sync['status'] ?? null) === 'pending' && !$retryLiveFirst && !($pendingCatchup && !empty($policy['_check_arrivals_now']))
         && (empty($sync['retry_at']) || $sync['retry_at'] <= agent_commerce_time_pa2())) {
         $scope = agent_email_matters_policy_scope_v1($policy);
         $reportLookup = agent_email_running_report_enabled_v1($policy) && agent_email_running_report_ready_v1($pdo)
@@ -453,10 +453,10 @@ function agent_connection_gmail_inbox_review_v1(PDO $pdo,array $policy,array $me
 }
 
 /** Finalize the claimed cursor and private review atomically with its notification. */
-function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string $claim, array $scan): bool
+function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string $claim, array $scan, ?array &$outcome=null): bool
 {
     if (!agent_commerce_sqlite_pa2($pdo)) $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-    return agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$claim,$scan): bool {
+    return agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$claim,$scan,&$outcome): bool {
         vp3_specialist_runtime_assert_v1($pdo,['id'=>$policy['owner_user_id']],'gmail',
             ($policy['_specialist_background']??true)!==false,$policy['_specialist_management']??null);
         $owner = (int)$policy['owner_user_id'];
@@ -585,12 +585,14 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
                 if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id']);
             }
         }
+        $outcome = ['status'=>$status,'historical'=>$historical,'total'=>$review['total']];
         return $reviewed || $reviewJson !== null;
     });
 }
 
 /** Process one exact due checkpoint outside inbox state locks. Null means the claim changed. */
-function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?callable $http=null, bool $background=true): ?bool
+function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?callable $http=null, bool $background=true,
+    bool $checkArrivalsNow=false, ?array &$outcome=null): ?bool
 {
     if ($pdo->inTransaction()) return null;
     try{$specialistState=vp3_specialist_runtime_assert_v1($pdo,['id'=>$policy['owner_user_id']],'gmail',$background);}
@@ -599,11 +601,13 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
     $policy['_specialist_background']=$background;
     $now = agent_commerce_time_pa2();
     $claim = bin2hex(random_bytes(16));
+    $early = $checkArrivalsNow && !$background && empty($policy['claim_key']) && $policy['last_status'] !== 'retrying';
+    $policy['_check_arrivals_now'] = $checkArrivalsNow;
     $reserve = $pdo->prepare("UPDATE agent_connection_gmail_inbox_v1 SET claim_key=?,next_check_at=?
         WHERE owner_user_id=? AND connection_id=? AND authorization_key=? AND revision=? AND enabled=1
-          AND next_check_at=? AND COALESCE(claim_key,'')=? AND next_check_at<=?");
+          AND next_check_at=? AND COALESCE(claim_key,'')=?".($early ? '' : ' AND next_check_at<=?'));
     $reserve->execute([$claim,gmdate('Y-m-d H:i:s',time()+180),$policy['owner_user_id'],$policy['connection_id'],
-        $policy['authorization_key'],$policy['revision'],$policy['next_check_at'],(string)$policy['claim_key'],$now]);
+        $policy['authorization_key'],$policy['revision'],$policy['next_check_at'],(string)$policy['claim_key'],...($early ? [] : [$now])]);
     if ($reserve->rowCount() !== 1) return null;
 
     $policy['rules'] = agent_connection_gmail_inbox_policy_rules_v1($policy);
@@ -651,7 +655,7 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
     }
     try {
         if ($catchupRetry !== null) $scan['catchup_retry'] = $catchupRetry;
-        return agent_connection_gmail_inbox_finish_v1($pdo,$policy,$claim,$scan);
+        return agent_connection_gmail_inbox_finish_v1($pdo,$policy,$claim,$scan,$outcome);
     } catch (Throwable $error) {
         if (function_exists('agent_runtime_v125_trace')) {
             agent_runtime_v125_trace('worker.gmail_inbox.commit_failed',['error_class'=>get_class($error)]);

@@ -25,6 +25,50 @@ function agent_connection_gmail_inbox_overdue_ref_v1(array $policy,?array $sync=
     return agent_connection_gmail_inbox_key_v1($policy,'overdue-check-v1:'.$policy['revision'].':'.$policy['next_check_at'].':'.$policy['claim_key'].$checkpoint);
 }
 
+/** Bind the form to the exact live checkpoint, including a completed empty scan. */
+function agent_connection_gmail_inbox_manual_ref_v1(array $policy): string
+{
+    return agent_connection_gmail_inbox_key_v1($policy,'connections-check:'.json_encode([
+        $policy['revision'],$policy['history_id'],$policy['history_page_token'],$policy['pending_offset'],
+        $policy['claim_key'],$policy['next_check_at'],$policy['last_checked_at'],
+    ],JSON_THROW_ON_ERROR));
+}
+
+function agent_connection_gmail_inbox_latest_post_url_v1(PDO $pdo,array $scope): ?string
+{
+    $latest = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
+    return $latest ? url('/chat.php?agent='.($latest['agent_id'] ?: 'system').'&conversation_id='.$latest['conversation_id']
+        .'&message_id='.$latest['message_id']) : null;
+}
+
+function agent_connection_gmail_inbox_check_now_v1(PDO $pdo,array $user,string $ref,?callable $http=null): string
+{
+    $scope = agent_connection_gmail_inbox_bound_scope_v1($pdo,$user);
+    if ($scope['state'] !== 'ready' || !$scope['provider_ready'] || !$scope['generation']
+        || !agent_connection_gmail_inbox_receipts_ready_v1($pdo) || !agent_connection_gmail_inbox_batches_ready_v1($pdo)) {
+        return 'inbox_unavailable';
+    }
+    $policy = $scope['policy'];
+    if (!hash_equals(agent_connection_gmail_inbox_manual_ref_v1($policy),$ref)) return 'inbox_check_changed';
+    if (!$policy['next_check_at']) return 'inbox_unavailable';
+    $now = agent_commerce_time_pa2();
+    if ($policy['next_check_at'] > $now) {
+        if (!empty($policy['claim_key'])) return 'inbox_check_working';
+        if ($policy['last_status'] === 'retrying') return 'inbox_check_retry';
+    }
+    $outcome = null;
+    $before = agent_connection_gmail_inbox_latest_post_url_v1($pdo,$scope);
+    $ran = agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http,false,true,$outcome);
+    if ($ran === null) return 'inbox_check_changed';
+    if (($outcome['status'] ?? '') !== 'checked') return 'inbox_check_incomplete';
+    if ($outcome['historical']) return 'inbox_check_recovery';
+    if (agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) return 'inbox_check_pending';
+    if (agent_connection_gmail_inbox_latest_post_url_v1($pdo,$scope) !== $before) {
+        return $outcome['total'] > 0 ? 'inbox_check_posted_'.$outcome['total'] : 'inbox_check_delivered';
+    }
+    return $outcome['total'] > 0 ? 'inbox_check_found' : 'inbox_check_empty';
+}
+
 /** Offer one due thread or one initial catch-up for a previously opted-in account. */
 function agent_connection_gmail_inbox_content_work_v1(PDO $pdo,array $scope,DateTimeImmutable $now): ?array
 {

@@ -89,3 +89,47 @@ $commitArrivals(['default-private-agent'=>$named],56);
 $latestNamed = agent_connection_gmail_inbox_update_latest_v1($pdo,agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner));
 inbox_check($latestNamed['agent_id']===70 && $latestNamed['conversation_id']===56,
     'a named default agent receives mail in its own private conversation despite newer system and profile conversations');
+
+$pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET history_id='900', history_page_token=NULL,
+    pending_event_id='',pending_fingerprint='',pending_offset=0,last_status='checked' WHERE owner_user_id=1");
+$ref = agent_connection_gmail_inbox_manual_ref_v1($reviewRow());
+$countMessages = static fn(): int => (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();
+$beforeManual = $countMessages();
+$manualReads = 0;
+$manualHttp = static function(string $method,string $url) use ($pdo,$owner,$ref,$history,$priorityArrived,&$manualReads): array {
+    $path = (string)parse_url($url,PHP_URL_PATH);
+    if (str_ends_with($path,'/history')) {
+        ++$manualReads;
+        if ($manualReads === 1) {
+            inbox_check(agent_connection_gmail_inbox_check_now_v1($pdo,$owner,$ref)==='inbox_check_changed',
+                'a simultaneous second click cannot acquire the running manual scan');
+        }
+        return $history([inbox_event('901',['manual-mail-1','manual-mail-2'])],'901');
+    }
+    $id = basename($path);
+    if (str_contains($path,'/messages/') && in_array($id,['manual-mail-1','manual-mail-2'],true)) {
+        return ['status'=>200,'json'=>inbox_message($id,(int)$priorityArrived,'routine@other.test','Manual check '.$id)];
+    }
+    return ['status'=>404,'json'=>[]];
+};
+$manualResult = agent_connection_gmail_inbox_check_now_v1($pdo,$owner,$ref,$manualHttp);
+inbox_check($manualResult === 'inbox_check_posted_2','Check Gmail now runs before the scheduled time and reports two arrivals: '.$manualResult);
+inbox_check(agent_connection_gmail_inbox_check_now_v1($pdo,$owner,$ref,$manualHttp)==='inbox_check_changed'
+    && $manualReads===1 && $countMessages()===$beforeManual+1,'an identical form submitted twice posts exactly one grouped update');
+$scope = agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner);
+$exactMessage = (int)$pdo->query('SELECT MAX(id) FROM chat_messages WHERE conversation_id=56')->fetchColumn();
+$latestUrl = agent_connection_gmail_inbox_latest_post_url_v1($pdo,$scope);
+inbox_check($latestUrl==='/chat.php?agent=70&conversation_id=56&message_id='.$exactMessage,
+    'Connections links to the exact saved update for this named agent and conversation');
+$manualPosts=$pdo->query('SELECT * FROM chat_messages WHERE id='.$exactMessage)->fetchAll();
+$manualCard=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,70,56,$manualPosts);
+$manualView=json_decode($manualCard[0]['context_json'],true)['gmail_inbox_review_v1']['review'];
+inbox_check(array_column($manualView['items'],'subject')===['Manual check manual-mail-1','Manual check manual-mail-2'],
+    'following the stored message binding resolves both original emails');
+$emptyHttp = static fn()=> $history([],'901');
+inbox_check(agent_connection_gmail_inbox_check_now_v1($pdo,$owner,agent_connection_gmail_inbox_manual_ref_v1($reviewRow()),$emptyHttp)
+    ==='inbox_check_empty' && $countMessages()===$beforeManual+1 && agent_connection_gmail_inbox_latest_post_url_v1($pdo,$scope)===$latestUrl,
+    'a fresh check without arrivals preserves the existing post and exact link');
+$pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET last_status='retrying' WHERE owner_user_id=1");
+inbox_check(agent_connection_gmail_inbox_check_now_v1($pdo,$owner,agent_connection_gmail_inbox_manual_ref_v1($reviewRow()),$manualHttp)
+    ==='inbox_check_retry' && $manualReads===1,'a manual request respects the active provider retry window');
