@@ -1,6 +1,35 @@
 <?php
 declare(strict_types=1);
 
+final class Vp3ChatCardTimings
+{
+    private ?string $active = null;
+    private int $started = 0;
+    private array $elapsed = [];
+
+    /** Callers pass fixed handler labels only. Measurements live for one history request. */
+    public function start(?string $type): void
+    {
+        $now = hrtime(true);
+        if ($this->active !== null) {
+            $this->elapsed[$this->active] = ($this->elapsed[$this->active] ?? 0) + $now - $this->started;
+        }
+        $this->started = $now;
+        $this->active = $type;
+    }
+
+    public function serverTiming(): string
+    {
+        $this->start(null);
+        arsort($this->elapsed, SORT_NUMERIC);
+        $metrics = [];
+        foreach ($this->elapsed as $type => $nanoseconds) {
+            $metrics[] = sprintf('card_%s;dur=%.1F', $type, $nanoseconds / 1e6);
+        }
+        return implode(', ', $metrics);
+    }
+}
+
 /** Caller must first authorize the live account, Agent and conversation. */
 function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int $owner=0,int $agent=0): array
 {
@@ -14,7 +43,9 @@ function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int 
     $latestQuery=$pdo->prepare('SELECT COALESCE(MAX(id),0) FROM chat_messages WHERE conversation_id=?');
     $latestQuery->execute([$conversation]);$latest=(int)$latestQuery->fetchColumn();
     $through=$position($input['through_message_id']??0);if($through)$latest=min($latest,$through);
-    $unread=0;$limit=15;
+    $unread=0;
+    // A slow-chat recovery starts at the same unread anchor. Subsequent pages keep their usual size.
+    $limit=!$before&&!$after&&($input['compact_history']??false)===true ? 3 : 15;
     if(!$before&&!$after&&empty($input['source_message_id'])&&$owner>0){
         require_once __DIR__.'/agent-chat-read-v1.php';
         if(vp3_chat_read_schema_ready_v1($pdo)){

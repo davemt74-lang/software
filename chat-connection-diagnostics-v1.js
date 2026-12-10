@@ -19,6 +19,17 @@
     'Top of Mind':['agent-top-of-mind-v1.php'],
     'Image history':['chat-image-studio-v1.php']
   };
+  const cardLabels = {
+    admin:'Admin report', phone:'Phone', youtube:'YouTube', research_canvas:'Research Canvas',
+    media_research:'Media research', music:'Artist performance', gmail:'Gmail access and setup',
+    gmail_priority:'Priority Gmail', gmail_content:'Gmail content', gmail_update:'Gmail inbox update',
+    gmail_first:'First inbox review', email_followup:'Email follow-up', coordination:'Specialist routing',
+    specialist_event:'Specialist event', operator_callback:'Operator callback', advertising:'Advertising',
+    morning_brief:'Morning brief', initiative_reminder:'Initiative reminder', canvas_feedback:'Canvas feedback',
+    top_of_mind:'Top of Mind', gmail_capture:'Gmail capture', reviewed_sources:'Reviewed sources',
+    github_watches:'GitHub watches', coding_canvas:'Coding Canvas', screen_insights:'Screen insights',
+    meeting_action:'Meeting actions', meeting_prep:'Meeting preparation', card_dispatch:'Other card handling'
+  };
   const endpoints=new Set(['chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
     'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
     'phone-workspace-v1.php','gmail-inbox-initial-v1.php',...Object.values(featureRoutes).flat()]);
@@ -66,9 +77,15 @@
   window.fetch=function(input,init){
     const name=filename(typeof input==='string'||input instanceof URL?String(input):input?.url);
     if(!current()||!endpoints.has(name))return previousFetch.apply(this,arguments);
-    let action='';
-    try{if(typeof init?.body==='string'&&init.body.length<=16384){const value=JSON.parse(init.body)?.action;if(actions.has(value))action=value;}}
-    catch{}
+    let action='', openingHistory=false;
+    try {
+      if(typeof init?.body==='string' && init.body.length<=16384) {
+        const payload=JSON.parse(init.body);
+        if(actions.has(payload?.action))action=payload.action;
+        openingHistory=action==='load' && history?.state==='loading' && payload.conversation_id===history.conversationId
+          && !payload.before_message_id && !payload.after_message_id;
+      }
+    } catch {}
     if(!action)try{const value=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href).searchParams.get('action');if(actions.has(value))action=value;}catch{}
     if(name==='agent-activity-hub-v1.php'){
       const view=new URL(input instanceof Request?input.url:String(input),location.href).searchParams.get('view');
@@ -78,12 +95,19 @@
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
     if(name==='phone-workspace-v1.php'&&action==='state')phoneWorkspace=row;
-    if(['chat.php','chat-v236.php'].includes(name)&&action==='load')historyRequest=row;
+    if(['chat.php','chat-v236.php'].includes(name)&&openingHistory)historyRequest=row;
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
       if(row===historyRequest && current()){
+        const stage=response.headers?.get('X-VP3-History-Stage');
+        if(['rows','cards','encoding','ready'].includes(stage))row.serverStage=stage;
         const timing=response.headers?.get('Server-Timing')||'';
-        for(const [,key,value] of timing.matchAll(/(?:^|,)\s*(history_rows|history_cards);dur=(\d{1,8}(?:\.\d+)?)(?=,|$)/g)){
+        const cardTimes = new Map();
+        for (const [,type,ms] of timing.matchAll(/(?:^|,)\s*card_([a-z_]{1,32});dur=(\d{1,8}(?:\.\d{1,3})?)(?=,|$)/g)) {
+          if (Object.hasOwn(cardLabels,type)) cardTimes.set(cardLabels[type],Number(ms));
+        }
+        if (cardTimes.size) row.cardTimes = Object.freeze(Object.fromEntries(cardTimes));
+        for(const [,key,value] of timing.matchAll(/(?:^|,)\s*(history_setup|history_rows|history_cards);dur=(\d{1,8}(?:\.\d+)?)(?=,|$)/g)){
           row[key]=Math.round(Number(value));
         }
       }
@@ -115,7 +139,8 @@
   function historyLoad(value){
     if(!current()||!['loading','ready','failed','cancelled'].includes(value?.state)
       ||!Number.isSafeInteger(value.conversationId)||value.conversationId<1)return;
-    const reason=['server','session','network','timeout','aborted','response','unavailable'].includes(value.reason)?value.reason:null;
+    const reason=['server','session','network','timeout','aborted','response','unavailable','history_empty','history_markup','history_json','history_body_read','history_rejected'].includes(value.reason)?value.reason:null;
+    if(value.state==='loading' && value.phase==='request')historyRequest=null;
     const same=history?.conversationId===value.conversationId&&!(value.state==='loading'&&history.state!=='loading');
     history={state:value.state,conversationId:value.conversationId,reason,
       phase:['request','response','rendering'].includes(value.phase)?value.phase:same?history.phase:'request',

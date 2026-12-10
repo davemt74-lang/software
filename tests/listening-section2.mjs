@@ -227,7 +227,7 @@ if(cloud){
   b.window.STONEFELLOW_CHAT={userId:1,agentId:0,endpoint:'/api/chat.php',csrf:'fixture',workingAttentionBinding:'fixture-session'};
   vm.runInNewContext(ui.slice(bindingFrom,bindingTo)+ui.slice(stateFrom,stateTo)
    +['readChat','initiativeIdentityMatchesV1','validInitiativeReplyV1','recoveryDrafts','privateParkedReplies',
-     'restoreInitiativeReplyV1','renderParkedInitiativeRepliesV1','historyPage','renderHistoryPager','renderNewerHistoryPager','loadConversation'].map(chatFunction).join('')
+     'restoreInitiativeReplyV1','renderParkedInitiativeRepliesV1','recentlySlowHistory','historyPage','renderHistoryPager','renderNewerHistoryPager','loadConversation'].map(chatFunction).join('')
    +'\nwindow.loadHistoryForTest=loadConversation;',b.context);
   const turn=b.window.loadHistoryForTest(7).catch(error=>error);await timer.advance(10000);
   assert.equal(signal.aborted,false,'A slow read must survive the former ten-second cutoff');
@@ -235,8 +235,10 @@ if(cloud){
   await timer.advance(20000);
   assert.match((await turn).message,/timed out/i);assert.equal(signal.aborted,true);assert.equal(b.context.restoringConversation,0);assert.equal(commits,0);
   waiting.resolve({messages:[]});await flush();assert.equal(b.context.conversationId,1);assert.equal(commits,0);
-  b.context.api=async()=>({messages:[]});await b.window.loadHistoryForTest(8);
-  assert.equal(b.context.conversationId,8);assert.equal(b.context.contextReady,true);assert.equal(b.context.restoringConversation,0);assert.equal(commits,1);assert.equal(timer.pending.size,0);
+  const retryPayloads=[];b.context.api=async payload=>{retryPayloads.push(payload);return {messages:[]};};
+  await b.window.loadHistoryForTest(7);assert.equal(retryPayloads[0].compact_history,true);
+  await b.window.loadHistoryForTest(8);assert.equal(retryPayloads[1].compact_history,undefined);
+  assert.equal(b.context.conversationId,8);assert.equal(b.context.contextReady,true);assert.equal(b.context.restoringConversation,0);assert.equal(commits,2);assert.equal(timer.pending.size,0);
  });
  await test('Chat bounds recognizers ending before startup and allows an explicit retry',async()=>{
   const b=browser(),timer=clock(b);let starts=0;

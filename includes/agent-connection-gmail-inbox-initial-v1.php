@@ -141,7 +141,7 @@ function agent_connection_gmail_inbox_answered_messages_v1(PDO $pdo,array $scope
 
 /** The authenticated projection exposes only display fields and opaque selectors. */
 function agent_connection_gmail_inbox_review_items_v1(PDO $pdo,array $report, array $scope, string $version,
-    bool $includeLegacyMatches=false, bool $routineDigest=false): array
+    bool $includeLegacyMatches=false, bool $routineDigest=false, ?int $onlyIndex=null): array
 {
     $items = [];
     $ids = [];
@@ -154,6 +154,7 @@ function agent_connection_gmail_inbox_review_items_v1(PDO $pdo,array $report, ar
         if (agent_email_triage_ready_v1($pdo)) $triageScope = agent_email_matters_bound_scope_v1($scope);
     }
     foreach (array_slice((array)($report['items'] ?? []),0,50) as $index=>$item) {
+        if ($onlyIndex !== null && $index !== $onlyIndex) continue;
         if (!is_array($item) || !is_string($item['from'] ?? null) || !is_string($item['subject'] ?? null)) continue;
         if ($routineDigest && (!agent_connection_gmail_inbox_routine_item_v1($item,($report['all_unwatched'] ?? false) === true)
             || agent_connection_gmail_inbox_ignored_v1($item,$scope['policy']['rules']))) continue;
