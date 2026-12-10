@@ -181,7 +181,6 @@ function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutabl
         if($selected===null&&$counts[$family]>4)continue;
         $evidence[$ref]=['ref'=>$ref,'kind'=>$kinds[$family],'title'=>$item['title'],'detail'=>$item['reason'],
             'url'=>$item['url'],'revision'=>$current['source_revisions'][$ref]];
-        if(($priorities[$ref]??0)>=90)$evidence[$ref]['priority']='high';
     }
     if($includeScreen&&$agentId===0){
         require_once __DIR__.'/agent-initiative-screen-v1.php';
@@ -266,6 +265,10 @@ function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutabl
             if(preg_match('/\Aopen-task:([1-9][0-9]*)\z/D',$ref,$match)
                 &&($evidence['task:'.$match[1]]['capability_tool']??null)==='tasks.read')unset($evidence[$ref]);
         }
+    }
+    // Office adapters may replace a task with its actionable form. Keep the owner's urgency on the final row.
+    foreach($priorities as $ref=>$score){
+        if($score>=90&&isset($evidence[$ref]))$evidence[$ref]['priority']='high';
     }
     require_once __DIR__.'/agent-initiative-creative-starters-v1.php';
     $evidence+=vp3_creative_starter_evidence_v1($pdo,$user,$binding,$selectedRefs,$evidence);

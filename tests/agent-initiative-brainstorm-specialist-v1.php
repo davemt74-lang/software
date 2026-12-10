@@ -14,6 +14,13 @@ foreach(canvas_pipeline_runs('initiative.prepare') as $prior){
 }
 
 $binding=vp3_initiative_policy_v1($owner,7);
+require_once dirname(__DIR__).'/includes/specialist-events-v1.php';
+vp3_specialist_events_install_v1($pdo);
+$pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_controls_v1(owner_user_id INT NOT NULL,agent_scope_id BIGINT NOT NULL,
+    kind VARCHAR(12) NOT NULL,record_id BIGINT NOT NULL,priority_rating INT NOT NULL DEFAULT 5,archived_at VARCHAR(20),
+    revision INT NOT NULL DEFAULT 1,updated_at VARCHAR(20) NOT NULL,PRIMARY KEY(owner_user_id,agent_scope_id,kind,record_id))");
+$pdo->prepare("INSERT INTO agent_task_controls_v1(owner_user_id,agent_scope_id,kind,record_id,priority_rating,updated_at)
+    VALUES(1,7,'task',11001,10,?)")->execute([gmdate('Y-m-d H:i:s')]);
 $snapshot=vp3_initiative_in_scope_v1($owner,7,static fn()=>vp3_brainstorm_snapshot_v1(db(),$GLOBALS['owner'],$GLOBALS['binding']));
 $catalog=vp3_initiative_specialist_catalog_v1([]);
 canvas_pipeline_check(array_keys($snapshot['briefs'])===array_values(array_diff(array_keys($snapshot['briefs']),['ob1','brainstorm']))
@@ -93,6 +100,17 @@ $board=vp3_opportunity_board($pdo,$owner,7,$chat);
 $idea=array_values(array_filter($board['items'],static fn($item)=>$item['objective']===$creative[0]['ideas'][0]['objective']))[0]??null;
 canvas_pipeline_check($idea!==null&&$idea['sources']&&$idea['contributors'],'Opportunities includes the verified creative result and its contributors');
 canvas_pipeline_check(!isset(vp3_opportunity_public_board($board)['items'][0]['work']),'Public projection keeps the internal queue payload private');
+canvas_pipeline_check($idea['priority']==='high','The actionable task keeps the priority the owner set');
+vp3_opportunity_announce($pdo,$owner,$binding);
+vp3_opportunity_announce($pdo,$owner,$binding);
+canvas_pipeline_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_specialist_events_v1 WHERE kind='opportunity'")->fetchColumn()===1,
+    'Repeated scans enqueue a single high-priority announcement');
+$stats=vp3_specialist_events_drain_v1($pdo,10);
+$event=$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE kind='opportunity'")->fetch(PDO::FETCH_ASSOC);
+$post=$pdo->query('SELECT * FROM chat_messages WHERE id='.(int)$event['message_id'])->fetch(PDO::FETCH_ASSOC);
+canvas_pipeline_check($stats['posted']===1&&$post&&str_contains(vp3_specialist_event_history_v1($pdo,$owner,7,$chat,$post,
+    json_decode($post['context_json'],true)),$idea['objective']),'The worker delivers one verified opportunity in the correct private Chat');
+$beforeMessages++;
 vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'alerts','enabled'=>false]);
 canvas_pipeline_check(!vp3_opportunity_board($pdo,$owner,7,$chat)['alerts']&&vp3_opportunity_digest($pdo,$owner,7,$chat)===[],
     'Owner can silence opportunity announcements while keeping the opportunity visible');
