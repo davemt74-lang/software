@@ -88,7 +88,9 @@ function vp3_specialist_event_task_v1(PDO $db,array $row): ?array
 
 function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text): int
 {
-    $context=json_encode(['source'=>'specialist_event_v1','specialist_event_id'=>(int)$row['id'],'skip_brain_archive'=>true],JSON_THROW_ON_ERROR);
+    $metadata=['source'=>'specialist_event_v1','specialist_event_id'=>(int)$row['id'],'skip_brain_archive'=>true];
+    if($row['kind']==='opportunity')$metadata['priority_opportunity']=true;
+    $context=json_encode($metadata,JSON_THROW_ON_ERROR);
     $now=gmdate('Y-m-d H:i:s');
     $db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")
         ->execute([$row['chat_id'],$text,$context,$now]);
@@ -111,6 +113,10 @@ function vp3_specialist_event_deliver_v1(PDO $db,array $row,array $scope): array
 {
     $recovery=time()-(int)$row['created_epoch']>=900;
     switch($row['kind']){
+        case 'opportunity':
+            require_once __DIR__.'/agent-opportunity-board.php';
+            if(!vp3_opportunity_event_card($db,$row,$scope['user']))return ['superseded',0];
+            return ['posted',vp3_specialist_event_chat_v1($db,$row,'A high-priority specialist opportunity is ready in Top of Mind.')];
         case 'test':
             $label=vp3_specialist_catalog_v1()[$row['specialist']]['label'];
             return ['posted',vp3_specialist_event_chat_v1($db,$row,$label.' test · The background worker received this test and delivered it to your Chat.')];
@@ -172,6 +178,11 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
         vp3_specialist_event_scope_v1($db,$row);
         if($row['state']==='recovered')return 'Specialist catch-up · Review activity that was still current when delivery resumed. '
             .url('/specialist-engagements.php?'.http_build_query(['agent_id'=>$agent,'conversation_id'=>$chat]));
+        if($row['kind']==='opportunity'){
+            require_once __DIR__.'/agent-opportunity-board.php';
+            $card=vp3_opportunity_event_card($db,$row,$user);
+            return $card?'High priority · '.$card['lead']."\n".$card['objective']."\n".$card['rationale']."\nTop of Mind → Opportunities":$hidden;
+        }
         if($row['kind']==='test')return $post['message'];
         if($row['kind']==='finding_due')return 'A deferred finding reached its review time. '.url('/agent-finding-report.php?'.http_build_query([
             'agent_id'=>$agent,'conversation_id'=>$chat,'specialist'=>$row['specialist']])).'#finding-'.explode('/',$row['source_key'])[0];

@@ -233,7 +233,7 @@ function vp3_catch_up_rewards_v1(PDO $pdo,array $user,DateTimeImmutable $now): a
 }
 
 /** Collect authorized current records before each surface applies its presentation budget. */
-function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0): array
+function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int $agentId=0,bool $includeWorkingSources=true,?DateTimeImmutable $now=null,bool $includeActiveMissions=false,int $conversationId=0,?array &$sourcePriorities=null): array
 {
     if(!in_array($scope,['all','office','commerce'],true)||$agentId<0||$conversationId<0||$conversationId>9007199254740991)throw new InvalidArgumentException('Invalid catch-up scope.');
     if((int)($user['id']??0)<1||!has_permission('chat.access',$user)||!has_permission('account.access',$user)
@@ -287,6 +287,7 @@ function vp3_catch_up_candidates_v1(PDO $pdo,array $user,string $scope='all',int
         if(($revision['status']??'')==='active')unset($revision['time'],$revision['source_updated_at']);
         if(str_starts_with($item['id'],'task:')&&isset($revision['_source_revision']))unset($revision['time'],$revision['source_updated_at']);
         $sourceRevisions[$item['id']]=hash('sha256',json_encode($revision,JSON_THROW_ON_ERROR));
+        if(is_array($sourcePriorities))$sourcePriorities[$item['id']]=(int)$item['priority'];
         unset($item['priority'],$item['time'],$item['_calendar_event_id'],$item['_source_kind'],$item['_source_revision']);
         $item['source_revision']=$sourceRevisions[$item['id']];
         $selected[$item['id']]=$item;

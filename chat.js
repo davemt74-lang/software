@@ -1841,6 +1841,7 @@
       profile_call:raw.profile_call && typeof raw.profile_call==='object' ? raw.profile_call : null,
       phone_test_v1:raw.source==='phone_test_mode'&&raw.phone_test_v1&&typeof raw.phone_test_v1==='object'?raw.phone_test_v1:null,
       phone_v1:raw.phone_v1 && typeof raw.phone_v1==='object' ? raw.phone_v1 : null,
+      priority_opportunity:raw.source==='specialist_event_v1' && raw.priority_opportunity===true,
       profile_speech:raw.profile_speech && typeof raw.profile_speech==='object' ? raw.profile_speech : null,
       profile_attention:raw.profile_attention && typeof raw.profile_attention==='object' ? raw.profile_attention : null,
       initiative_work:raw.initiative_work && typeof raw.initiative_work==='object' ? raw.initiative_work : null,
@@ -3300,7 +3301,7 @@
     const gmail = context.gmail_inbox_review_v1;
     const priorityEmail = context.source === 'agent_connection_gmail_inbox_update' && gmail?.priority_item === true
       && gmail.message_id === messageId && gmail.conversation_id === conversationId && gmail.agent_id === initiativePage.agent;
-    const notice = priorityEmail || ['agent_initiative_morning_brief','agent_initiative_reminder'].includes(context.source);
+    const notice = priorityEmail || context.priority_opportunity === true || ['agent_initiative_morning_brief','agent_initiative_reminder'].includes(context.source);
     if ((!notice && !['agent_initiative','agent_coding_canvas'].includes(context.source)) || !initiativeIdentityMatchesV1()) return;
     const voice = window.VP3InitiativeVoice;
     const post = context.source === 'agent_initiative' ? initiativePosts.get(messageId) : null;

@@ -73,7 +73,14 @@ return false;`);
     }
     return {root,base,run,value,scalar,call,close,cookie,session,get logs(){return logs;},
       source:(action,fields={},options={})=>call(action,fields,{...options,endpoint:'/api/chat-sources-v1.php'}),
-      async configure(changes){const previous=JSON.parse(await fs.readFile(path.join(root,'state.json'),'utf8'));await fs.writeFile(path.join(root,'state.json'),JSON.stringify({...previous,...changes}));},
+      async configure(changes){
+        const statePath=path.join(root,'state.json');
+        const previous=JSON.parse(await fs.readFile(statePath,'utf8'));
+        // PHP workers read this file while the browser changes simulated provider state.
+        const nextPath=path.join(root,'next-state.json');
+        await fs.writeFile(nextPath,JSON.stringify({...previous,...changes}));
+        await fs.rename(nextPath,statePath);
+      },
       async providerReads(){try{return (await fs.readFile(path.join(root,'provider-reads.jsonl'),'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));}catch{return [];}},
       worker:outcome=>value('csg_http_fixture_worker('+JSON.stringify(outcome)+')'),
     };

@@ -225,7 +225,8 @@ function vp3_initiative_voice_notice_record_v1(PDO $pdo,array $context,int $run,
     $originalId=vp3_initiative_followthrough_id_v1($reminder['message_id']??null);
     $isReminder=($post['source']??null)==='agent_initiative_reminder'&&$originalId>0&&$originalId<$message;
     $isGmail=($post['source']??null)==='agent_connection_gmail_inbox_update'&&is_array($post['gmail_inbox_priority_v1']??null);
-    if($run!==$message||!$row||(!$isBrief&&!$isReminder&&!$isGmail)||!is_string($row['message'])||trim($row['message'])===''
+    $isOpportunity=($post['source']??null)==='specialist_event_v1'&&($post['priority_opportunity']??false)===true;
+    if($run!==$message||!$row||(!$isBrief&&!$isReminder&&!$isGmail&&!$isOpportunity)||!is_string($row['message'])||trim($row['message'])===''
         ||mb_strlen($row['message'])>vp3_initiative_limits_v1()['max_draft_chars'])
         throw new Vp3InitiativeVoiceRefusalV1('post_unverified','Only a verified proactive Chat post may start a voice turn.');
     if($claim){
@@ -240,6 +241,12 @@ function vp3_initiative_voice_notice_record_v1(PDO $pdo,array $context,int $run,
         }elseif(($policy['enabled']??false)!==true||($policy['conversation_id']??null)!==$cid
             ||vp3_initiative_binding_agent_v1($policy)!==$scope['agent_id'])
             throw new Vp3InitiativeVoiceRefusalV1('post_changed','The Chat post is no longer current.');
+        if($isOpportunity){
+            require_once __DIR__.'/specialist-events-v1.php';
+            $verified=vp3_specialist_event_history_v1($pdo,$scope['user'],$scope['agent_id'],$cid,['id'=>$message]+$row,$post);
+            if(!str_starts_with($verified,'High priority · '))throw new Vp3InitiativeVoiceRefusalV1('post_changed','The opportunity is no longer current.');
+            $row['message']=$verified;
+        }
         if($isBrief){
             require_once __DIR__.'/agent-morning-brief-v1.php';
             $verified=vp3_morning_brief_history_v1($pdo,$scope['user'],$scope['agent_id'],$cid,$row,$post,false);

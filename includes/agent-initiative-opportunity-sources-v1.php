@@ -8,6 +8,7 @@ require_once __DIR__.'/agent-capability-chat-v1.php';
 require_once __DIR__.'/agent-memory-scope-v410.php';
 require_once __DIR__.'/coding-canvas-store-v1.php';
 require_once __DIR__.'/player-v76.php';
+require_once __DIR__.'/agent-initiative-recording-lyrics.php';
 
 const VP3_INITIATIVE_OPPORTUNITY_SOURCES_V1='initiative-opportunity-sources-v1';
 
@@ -172,8 +173,12 @@ function vp3_initiative_opportunity_songs_v1(PDO $pdo,array $user,array $princip
             $state['music_preference']=array_intersect_key($preference,array_flip([
                 'preference','preference_revision','play_count','measured_plays','measured_seconds','deliberate_skips','reason']));
         }
+        // Lyrics belong to the exact accessible recording; a same-title track is not interchangeable.
+        $lyricExcerpt=vp3_initiative_recording_lyrics($track,(int)$user['id']);
+        if($lyricExcerpt!=='')$state['lyric_excerpt']=$lyricExcerpt;
         $position=(int)$state['position_seconds'];
         $evidence[$ref]=['ref'=>$ref,'kind'=>'song_history','title'=>$state['title'],
+            'album'=>$state['album'],'lyric_excerpt'=>$lyricExcerpt,
             'detail'=>($state['album']!==''?$state['album'].'. ':'').'Owner listening history: '.$state['session_count'].' sessions, '
                 .(int)$state['listened_seconds'].' recorded listening seconds, '.$state['qualified_plays'].' qualified plays. Last played '
                 .$state['last_played_at'].'. Resume position '.intdiv($position,60).':'.str_pad((string)($position%60),2,'0',STR_PAD_LEFT)
@@ -196,7 +201,7 @@ function vp3_initiative_opportunity_sources_v1(PDO $pdo,array $user,array $princ
         ||(int)($principal['viewer_user_id']??$owner)!==$owner||vp3_participant_scope_v1()!==null){
         throw new RuntimeException('Private Initiative opportunity access is required.',403);
     }
-    return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$principal,$aid,$now,$selectedRefs,&$coverage):array{
+    return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$principal,$aid,$owner,$now,$selectedRefs,&$coverage):array{
         $live=vp3_capability_live_user_v1($pdo,$user,$principal,[],null);
         if(!has_permission('account.access',$live))throw new RuntimeException('Initiative opportunity access changed.',403);
         $selected=[
@@ -208,6 +213,52 @@ function vp3_initiative_opportunity_sources_v1(PDO $pdo,array $user,array $princ
         foreach(['chat_history'=>'chat','canvas_work'=>'canvases','song_history'=>'songs'] as $family=>$reader){
             try{[$coverage[$family],$rows]=('vp3_initiative_opportunity_'.$reader.'_v1')($pdo,$live,$principal,$selected[$family]);$evidence+=$rows;}
             catch(Throwable $error){$coverage[$family]=in_array($error->getCode(),[403,404],true)?'forbidden':'unavailable';}
+        }
+        $places=vp3_initiative_opportunity_selected_v1($selectedRefs,'saved-place','/\Asaved-place:([a-f0-9]{32})\z/D');
+        $campaigns=vp3_initiative_opportunity_selected_v1($selectedRefs,'ad-campaign','/\Aad-campaign:([a-f0-9]{32})\z/D');
+        if($places!==[]||$campaigns!==[]){
+            require_once __DIR__.'/agent-specialist-runtime-v1.php';
+            $policy=vp3_initiative_policy_v1($live,$aid);
+            if(!empty($policy['enabled'])){
+                if($places!==[])try{
+                    require_once __DIR__.'/phone-location-memory-v1.php';
+                    if(vp3_location_memory_ready_v1($pdo)&&vp3_specialist_runtime_access_v1($pdo,$live,'location',true)['allowed']
+                        &&($aid===0||user_data_policy_can_use_v236($pdo,$principal,$owner,'knowledge','saved-places',false))){
+                        require_once __DIR__.'/phone-tracking-v1.php';
+                        $saved=vp3_location_memory_rows_v1($pdo,$owner,'saved',$now->getTimestamp(),array_values($places??[]));
+                        foreach(array_slice($saved,0,$places===null?3:count($saved)) as $place){
+                            $label=vp3_initiative_opportunity_text_v1($place['label'],100);
+                            if($label==='')continue;
+                            $ref='saved-place:'.$place['memory_ref'];
+                            $evidence[$ref]=['ref'=>$ref,'kind'=>'saved_place','specialist'=>'location','title'=>$label,
+                                'detail'=>'Owner-saved place. Its relevance to this project must be established separately.',
+                                'url'=>url('/phone-tracking.php'),'revision'=>hash('sha256',json_encode([$owner,$ref,$label],JSON_THROW_ON_ERROR))];
+                        }
+                    }
+                }catch(Throwable $error){$coverage['saved_places']='unavailable';}
+                if($campaigns!==[])try{
+                    require_once __DIR__.'/ad-daily-brief.php';
+                    if(vp3_specialist_runtime_access_v1($pdo,$live,'advertising',true)['allowed']
+                        &&ad_daily_brief_allowed($pdo,$live,$aid,$policy['conversation_id'])){
+                        $filter=$campaigns===null?'':' AND c.id IN ('.implode(',',array_fill(0,count($campaigns),'?')).')';
+                        $q=$pdo->prepare("SELECT c.id,c.revision,c.brief,c.product_id FROM vp3_ad_campaigns_v1 c WHERE c.owner_user_id=?
+                            AND c.status='active' AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id)".$filter
+                            .' ORDER BY c.updated_at DESC,c.id LIMIT '.($campaigns===null?3:count($campaigns)));
+                        $q->execute([$owner,...array_values($campaigns??[])]);
+                        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $campaign){
+                            if($campaign['product_id']&&empty(agent_commerce_product_v800($pdo,(int)$campaign['product_id'],$owner)['is_active']))continue;
+                            $brief=json_decode($campaign['brief'],true);
+                            $title=vp3_initiative_opportunity_text_v1($brief['product']??'',170);
+                            if($title==='')continue;
+                            $ref='ad-campaign:'.$campaign['id'];
+                            $detail=vp3_initiative_opportunity_text_v1($brief['description']??'',350);
+                            $evidence[$ref]=['ref'=>$ref,'kind'=>'campaign','specialist'=>'advertising','title'=>$title,
+                                'detail'=>'Active advertising campaign. '.$detail,'url'=>url('/advertising.php'),
+                                'revision'=>hash('sha256',json_encode([$owner,$ref,$campaign['revision'],$title,$detail],JSON_THROW_ON_ERROR))];
+                        }
+                    }
+                }catch(Throwable $error){$coverage['ad_campaigns']='unavailable';}
+            }
         }
         require_once __DIR__.'/media-library-lyrics.php';
         try {

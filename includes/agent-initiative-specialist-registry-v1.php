@@ -106,6 +106,10 @@ function vp3_initiative_specialist_catalog_v1(array $tools): array
             'ob1' => 'coordinator', 'eyes', 'development', 'location', 'operator' => 'owner_requested', default => 'no_ready_tool',
         }, 'report_sources' => [], 'ready_tools' => []];
     }
+    require_once __DIR__.'/agent-specialist-catalog-v1.php';
+    foreach (vp3_specialist_catalog_v1() as $id=>$definition) {
+        $catalog[$id] ??= ['label'=>$definition['label'],'state'=>'no_ready_tool','report_sources'=>[],'ready_tools'=>[]];
+    }
     foreach ($tools as $id => $tool) {
         if (!is_string($id) || !is_array($tool) || ($tool['ready'] ?? null) !== true) continue;
         $specialist = vp3_initiative_tool_specialist_v1($id);

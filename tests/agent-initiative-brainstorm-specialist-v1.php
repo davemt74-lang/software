@@ -14,6 +14,13 @@ foreach(canvas_pipeline_runs('initiative.prepare') as $prior){
 }
 
 $binding=vp3_initiative_policy_v1($owner,7);
+require_once dirname(__DIR__).'/includes/specialist-events-v1.php';
+vp3_specialist_events_install_v1($pdo);
+$pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_controls_v1(owner_user_id INT NOT NULL,agent_scope_id BIGINT NOT NULL,
+    kind VARCHAR(12) NOT NULL,record_id BIGINT NOT NULL,priority_rating INT NOT NULL DEFAULT 5,archived_at VARCHAR(20),
+    revision INT NOT NULL DEFAULT 1,updated_at VARCHAR(20) NOT NULL,PRIMARY KEY(owner_user_id,agent_scope_id,kind,record_id))");
+$pdo->prepare("INSERT INTO agent_task_controls_v1(owner_user_id,agent_scope_id,kind,record_id,priority_rating,updated_at)
+    VALUES(1,7,'task',11001,10,?)")->execute([gmdate('Y-m-d H:i:s')]);
 $snapshot=vp3_initiative_in_scope_v1($owner,7,static fn()=>vp3_brainstorm_snapshot_v1(db(),$GLOBALS['owner'],$GLOBALS['binding']));
 $catalog=vp3_initiative_specialist_catalog_v1([]);
 canvas_pipeline_check(array_keys($snapshot['briefs'])===array_values(array_diff(array_keys($snapshot['briefs']),['ob1','brainstorm']))
@@ -68,6 +75,52 @@ $creative=array_values(array_filter($reports,static fn(array $report):bool=>$rep
 canvas_pipeline_check(count($creative)===1&&$creative[0]['ideas'][0]['primary']===$ideaRef
     &&$authority['brainstorm']['run_id']===$run,
     'OB1 receives the same receipt-verified ideas with the exact original source references');
+require_once dirname(__DIR__).'/includes/agent-opportunity-board.php';
+$track=['owner_user_id'=>1,'lyrics'=>"Midnight waves\non the shore"];
+$lyrics=vp3_initiative_recording_lyrics($track,1);
+canvas_pipeline_check($lyrics==='Midnight waves on the shore'&&vp3_initiative_recording_lyrics($track,2)==='',
+    'The recording adapter supplies bounded lyrics only for the owner of that exact track');
+$play='media-image:music:45';$place='saved-place:'.str_repeat('a',32);
+$music=['ref'=>$play,'kind'=>'media_image_play','title'=>'Evergreen','revision'=>str_repeat('b',64),'specialist'=>'media',
+    'visual_context'=>['music'=>true,'album'=>'Rehearsal','lyric_excerpt'=>$lyrics]];
+$location=['ref'=>$place,'kind'=>'saved_place','title'=>'The stage','specialist'=>'location','revision'=>str_repeat('c',64)];
+canvas_pipeline_check(str_contains(vp3_initiative_media_image_prompt_v1($music),'turquoise water'),
+    'A scheduled concept uses the verified lyric motif even when the title suggests a different scene');
+$concept=vp3_initiative_image_prepare_v1(['primary'=>$play,'refs'=>[$play,$place],'focus'=>'Design cover artwork'],
+    [$play=>$music,$place=>$location],static function(string $json)use($lyrics):string{
+        $input=json_decode($json,true,flags:JSON_THROW_ON_ERROR);
+        canvas_pipeline_check($input['evidence'][0]['lyric_excerpt']===$lyrics&&$input['evidence'][0]['album']==='Rehearsal'
+            &&$input['evidence'][1]['title']==='The stage','The concept worker receives the exact lyrics, album and selected place together');
+        return json_encode(['draft'=>'A square cover illustration with indigo water surrounding a solitary amber stage.']);
+    });
+canvas_pipeline_check(count($concept['output']['source_revisions'])===2&&$concept['output']['media']['service']==='music',
+    'The written concept binds both contributors and retains its verified playback identity');
+$chat=$binding['conversation_id'];
+$board=vp3_opportunity_board($pdo,$owner,7,$chat);
+$idea=array_values(array_filter($board['items'],static fn($item)=>$item['objective']===$creative[0]['ideas'][0]['objective']))[0]??null;
+canvas_pipeline_check($idea!==null&&$idea['sources']&&$idea['contributors'],'Opportunities includes the verified creative result and its contributors');
+canvas_pipeline_check(!isset(vp3_opportunity_public_board($board)['items'][0]['work']),'Public projection keeps the internal queue payload private');
+canvas_pipeline_check($idea['priority']==='high','The actionable task keeps the priority the owner set');
+vp3_opportunity_announce($pdo,$owner,$binding);
+vp3_opportunity_announce($pdo,$owner,$binding);
+canvas_pipeline_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_specialist_events_v1 WHERE kind='opportunity'")->fetchColumn()===1,
+    'Repeated scans enqueue a single high-priority announcement');
+$stats=vp3_specialist_events_drain_v1($pdo,10);
+$event=$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE kind='opportunity'")->fetch(PDO::FETCH_ASSOC);
+$post=$pdo->query('SELECT * FROM chat_messages WHERE id='.(int)$event['message_id'])->fetch(PDO::FETCH_ASSOC);
+canvas_pipeline_check($stats['posted']===1&&$post&&str_contains(vp3_specialist_event_history_v1($pdo,$owner,7,$chat,$post,
+    json_decode($post['context_json'],true)),$idea['objective']),'The worker delivers one verified opportunity in the correct private Chat');
+$beforeMessages++;
+vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'alerts','enabled'=>false]);
+canvas_pipeline_check(!vp3_opportunity_board($pdo,$owner,7,$chat)['alerts']&&vp3_opportunity_digest($pdo,$owner,7,$chat)===[],
+    'Owner can silence opportunity announcements while keeping the opportunity visible');
+vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'revisit','id'=>$idea['id'],'revision'=>$idea['revision']]);
+canvas_pipeline_check(!in_array($idea['id'],array_column(vp3_opportunity_board($pdo,$owner,7,$chat)['items'],'id'),true),
+    'Wait for a change suppresses the exact current opportunity');
+$conflict=false;
+try{vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'dismiss','id'=>$idea['id'],'revision'=>$idea['revision']]);}
+catch(RuntimeException $error){$conflict=$error->getCode()===409;}
+canvas_pipeline_check($conflict,'A stale review cannot dismiss a different opportunity');
 require_once dirname(__DIR__).'/includes/agent-specialist-invitations-v1.php';
 $invitationReports=vp3_specialist_invitation_reports_v1($pdo,vp3_agent_activity_scope_v1($pdo,$owner,7,(int)$binding['conversation_id']),$binding);
 canvas_pipeline_check(count(array_filter($invitationReports,static fn(array $row):bool=>$row['family']==='brainstorm'

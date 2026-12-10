@@ -163,7 +163,8 @@ function vp3_initiative_evidence_v1(PDO $pdo,array $user,DateTimeImmutable $now,
 function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutable $now,bool $includeScreen,array $screenSessions,?array &$coverage,?array $selectedRefs,int $agentId,bool $includeBrainstorm=true): array
 {
     $principal=vp3_initiative_principal_v1($pdo,$user,$agentId);
-    $current=vp3_catch_up_candidates_v1($pdo,$user,'all',$agentId,true,$now,true);
+    $priorities=[];
+    $current=vp3_catch_up_candidates_v1($pdo,$user,'all',$agentId,true,$now,true,0,$priorities);
     $coverage=$current['coverage']+['transcripts'=>'ready','screen_followup'=>$includeScreen?'ready':'forbidden'];
     $selected=$selectedRefs===null?null:array_fill_keys($selectedRefs,true);
     $kinds=[
@@ -264,6 +265,10 @@ function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutabl
             if(preg_match('/\Aopen-task:([1-9][0-9]*)\z/D',$ref,$match)
                 &&($evidence['task:'.$match[1]]['capability_tool']??null)==='tasks.read')unset($evidence[$ref]);
         }
+    }
+    // Office adapters may replace a task with its actionable form. Keep the owner's urgency on the final row.
+    foreach($priorities as $ref=>$score){
+        if($score>=90&&isset($evidence[$ref]))$evidence[$ref]['priority']='high';
     }
     require_once __DIR__.'/agent-initiative-creative-starters-v1.php';
     $evidence+=vp3_creative_starter_evidence_v1($pdo,$user,$binding,$selectedRefs,$evidence);

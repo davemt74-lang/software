@@ -350,6 +350,14 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
         }
         $through=(int)($operator['through']??0);
         if($through>0||$advertising!==null)$assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
+        $opportunities=[];
+        if(!$prioritySlot){
+            try{
+                require_once __DIR__.'/agent-opportunity-board.php';
+                $opportunities=vp3_opportunity_digest($pdo,$user,$agent,$cid);
+            }catch(Throwable $error){if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('morning_brief.opportunities_unavailable',['error_class'=>get_class($error)]);}
+        }
+        if($opportunities)$assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
         if($assessment===null)return false;
         if($prioritySlot&&!$through&&!$budgets&&$advertising===null&&!array_filter($assessment['selected'],static fn(array $item):bool=>!in_array($item['specialist'],['media','curiosity'],true)))return false;
 
@@ -358,6 +366,7 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
             'checked'=>$assessment['checked'],'selected'=>$assessment['selected'],'work'=>$assessment['work'],'grouped'=>$assessment['grouped'],
             'payload_hash'=>vp3_morning_brief_payload_hash_v1($assessment['message'],$assessment['links'])];
         if($advertising!==null)$proof['advertising_summary']=$advertising;
+        if($opportunities)$proof['opportunities']=array_column($opportunities,'revision','id');
         if($through>0)$proof['operator_through']=$through;
         if($budgets)$proof['budget_campaigns']=array_keys(array_slice($budgets,0,3,true));
         $id=agent_brain_v122_upsert_system_memory($user,'initiative_sweep',$subject,'Morning brief assessment',$proof);
@@ -440,6 +449,15 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
                 $context['operator_brief']=['count'=>$card['count'],'items'=>$card['items']];
                 $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
             }
+        }
+        if($presentCards&&!empty($saved['opportunities'])){
+            try{
+                require_once __DIR__.'/agent-opportunity-board.php';
+                foreach(vp3_opportunity_digest($pdo,$user,$agent,$conversation) as $card){
+                    if(($saved['opportunities'][$card['id']]??null)===$card['revision'])
+                        $row['message'].="\n\n".$card['lead'].' opportunity · '.$card['objective'];
+                }
+            }catch(Throwable $error){if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('morning_brief.opportunities_unavailable',['error_class'=>get_class($error)]);}
         }
         if ($presentCards && count($links)<12 && $day === (new DateTimeImmutable('now',new DateTimeZone($saved['timezone'] ?? 'UTC')))->format('Y-m-d')) {
             require_once __DIR__.'/specialist-training-dashboard-v1.php';
