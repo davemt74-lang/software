@@ -155,6 +155,7 @@ async function send(page, message) {
   return data;
 }
 async function apply(page, card, fields) {
+  if (!await card.locator('.vp3-history-filter-panel').evaluate(panel=>panel.open)) await card.getByText('Filter history',{exact:true}).click();
   for (const [name, value] of Object.entries(fields)) {
     const input = card.locator(`[name="${name}"]`);
     if (['source','limit'].includes(name)) await input.selectOption(String(value));
@@ -203,6 +204,7 @@ async function select(page, card, ref, operation) {
   const row = await rowFor(card, ref);
   const response = historyResponse(page, 'selection');
   const resolve = operation === 'add_to_playlist' ? null : resolveResponse(page);
+  if (operation !== 'play' && !await row.locator('details').evaluate(node=>node.open)) await row.locator('summary').click();
   const control = operation === 'resume' ? row.getByRole('button', {name:/^Resume listen /})
     : operation === 'play' ? row.getByRole('button', {name:/^Play listen /}) : row.getByRole('button', {name:/^Add listen /});
   await control.click();
@@ -285,8 +287,14 @@ try {
   let filtered = await apply(page, card, {limit:5}); card = filtered.card;
   equal(filtered.data.music_history_v1.items.map(item => item.entry_ref), [fixture.seeded.refs.native,fixture.seeded.refs.ordinary,
     fixture.seeded.refs.playlist,fixture.seeded.refs.repeat,fixture.seeded.refs.legacy], 'Individual receipt order preserves native and YouTube repeats');
-  check((await card.innerText()).includes('Reported listening'), 'Legacy reported duration is not labeled as accepted measurement');
-  await capture(page, 'desktop-history', card, rows(card).last().getByRole('button', {name:/^Add listen /}));
+  check(await card.locator('.vp3-history-duration[title*="Reported listening"]').count() > 0, 'Legacy reported duration is not labeled as accepted measurement');
+  const firstRow=rows(card).first();
+  check(await firstRow.locator('summary').isVisible() && !await firstRow.getByText('Add to playlist',{exact:true}).isVisible(),'Only compact primary playback controls appear on the row');
+  await firstRow.locator('summary').click();
+  await firstRow.getByRole('button',{name:'Lyrics',exact:true}).waitFor();
+  await firstRow.getByRole('button',{name:'Remove from history',exact:true}).waitFor();
+  await firstRow.locator('summary').press('Escape');
+  await capture(page, 'desktop-history', card, rows(card).last().locator('summary'));
 
   const firstRefs = filtered.data.music_history_v1.items.map(item => item.entry_ref);
   const olderResponse = historyResponse(page, 'query'); await card.getByRole('button', {name:'Older listens',exact:true}).click();
@@ -294,7 +302,7 @@ try {
   check(older.music_history_v1.items.every(item => !firstRefs.includes(item.entry_ref)), 'Older page does not repeat first-page receipts');
   equal(older.music_history_v1.as_of, filtered.data.music_history_v1.as_of, 'Older pagination preserves the original snapshot cutoff');
   check(await card.getByRole('button', {name:'Refresh newest',exact:true}).isEnabled(), 'Returning to newest is explicitly a fresh query');
-  await capture(page, 'desktop-older', card, rows(card).last().getByRole('button', {name:/^Add listen /}));
+  await capture(page, 'desktop-older', card, rows(card).last().locator('summary'));
   const newestResponse = historyResponse(page, 'query'); await card.getByRole('button', {name:'Refresh newest',exact:true}).click();
   const newest = await (await newestResponse).json(); card = await readyHistory(page, newest);
   equal(newest.music_history_v1.items.map(item => item.entry_ref), firstRefs, 'A deliberate newest refresh restores current top-page order');
@@ -328,7 +336,7 @@ try {
   check((await card.locator('.vp3-music-history-window').innerText()).includes('Time window:'), 'Exact-time history displays its actual window instead of a whole-day claim');
   const retainedWindow = await apply(page,card,{query:'Moonlight'}); card=retainedWindow.card;
   equal(retainedWindow.data.music_history_v1.filters.from_at,fresh.music_history_v1.filters.from_at,'Changing a title filter preserves the exact time window');
-  await capture(page,'desktop-time-window',card,rows(card).last().getByRole('button',{name:/^Add listen /}));
+  await capture(page,'desktop-time-window',card,rows(card).last().locator('summary'));
   equal([nativeCount(),youtubeCount()], quietCounts, 'Reads, filters and pagination remain quiet');
   const day = new Date(fixture.seeded.clock*1000).toISOString().slice(0,10);
   filtered = await apply(page, card, {source:'vp3',query:'Moonlight',from:day,to:day,limit:5}); card = filtered.card;
@@ -336,7 +344,7 @@ try {
     'Editing calendar dates explicitly replaces the exact-time window');
   equal(filtered.data.music_history_v1.items.map(item => item.entry_ref), [fixture.seeded.refs.native,fixture.seeded.refs.repeat], 'Source, date and title filters preserve separate matching plays');
   equal(await rows(card).nth(1).getByRole('button', {name:/^Resume listen /}).count(), 0, 'Started-only receipt cannot claim a resumable position');
-  await capture(page, 'desktop-filtered', card, rows(card).last().getByRole('button', {name:/^Add listen /}));
+  await capture(page, 'desktop-filtered', card, rows(card).last().locator('summary'));
 
   // Keep the real media response pending while a real recent-history refresh
   // returns the same song at22seconds. An explicit historical Play owns its
@@ -455,7 +463,7 @@ try {
     const result = await send(mobile.page, 'show my listening history');
     const initialCard = historyCard(mobile.page, result);
     const narrow = await apply(mobile.page, initialCard, {source:'vp3',query:'Moonlight',limit:5});
-    await capture(mobile.page, 'phone-'+width+'-history', narrow.card, rows(narrow.card).last().getByRole('button', {name:/^Add listen /}));
+    await capture(mobile.page, 'phone-'+width+'-history', narrow.card, rows(narrow.card).last().locator('summary'));
     const nativeBefore = nativeCount();
     const shown = await select(mobile.page, narrow.card, fixture.seeded.refs.native, 'resume');
     await nativeStarted(mobile.page, shown.card);

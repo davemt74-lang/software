@@ -58,6 +58,7 @@ function vp3_music_chat_parse_v1(string $request): ?array
     $mixedSources=preg_match('~\byou\s*tube(?:\s+videos?)?\s+(?:and|or|\+)\s+(?:VP3|(?:(?:my|the|main)\s+)?(?:music|audio)\s+library)\b~iu',$text)===1;
     $musicRequest=preg_match('/\byou\s*tube\s+(?:music\s+)?(?:playlist|songs?|tracks?|music)\b/iu',$text)===1
         ||preg_match($countPattern,$text)===1;
+    if(!$mixedSources&&preg_match('/^search\s+you\s*tube\b/iu',$text))return null;
     if(($youtubeFirst||$youtubeLast)&&!$mixedSources&&!$musicRequest)return null;
     // These named local services already have their own read/capability route.
     // The public parser shields quoted song and playlist titles before this check.
@@ -159,6 +160,7 @@ function vp3_music_chat_parse_v1(string $request): ?array
     }elseif(preg_match('/\A(?:just\s+|only\s+)?('.$numeric.')\s+(?:recommendations?|picks?|results?)\b/iu',$subject,$n)){
         $count=vp3_music_chat_number_v1($n[1])??$count;$explicitCount=true;$musicMarker=true;
     }
+    $literalTitle=$subject;
     $title='';
     if($playlist&&preg_match('/\s+(?:called|named|titled)\s+["“]([^"”]{1,160})["”]\z/u',$subject,$named)){
         $title=trim($named[1]);$subject=substr($subject,0,-strlen($named[0]));
@@ -187,8 +189,18 @@ function vp3_music_chat_parse_v1(string $request): ?array
         $subject=trim($artistMatch[1]);$artist=trim($artistMatch[2]);
     }
     if($quotedTitle!==null){$subject=$quotedTitle;$artist=$quotedArtist;$descriptive=false;}
+    $namedPlay=$intent==='play'&&!$explicitCount&&!$playlist&&!$explicitSource&&$count===1;
+    if(!$explicitSource)$source='vp3';
+    if($namedPlay&&!$descriptive){
+        if($quotedTitle===null){
+            $subject=preg_replace('/^(?:(?:the|a)\s+)?(?:song|track)\s+/iu','',$literalTitle);
+            if($artist!=='')$subject=preg_replace('/\s+by\s+.+$/iu','',$subject);
+        }
+    }
     return ['intent'=>$intent,'source'=>$source,'requested_count'=>$count,'query'=>$subject,'exact'=>!$descriptive&&$subject!=='',
         'autoplay'=>$autoplay,'requires_match'=>!$musicMarker&&!$autoplay,'playlist_title'=>$title,'artist'=>$artist,
+        'public_title'=>$namedPlay&&$quotedTitle===null?trim(preg_replace('/^(?:(?:the|a)\s+)?(?:song|track)\s+/iu','',$literalTitle)):'',
+        'public_only'=>!$explicitSource,
         'error'=>$unsupportedSource||($excludeYoutube&&$excludeVp3)?'unsupported_source':($count<1||$count>VP3_MUSIC_CHAT_MAX_ITEMS_V1?'count_out_of_range':(mb_strlen($subject)>200?'query_too_long':null))];
 }
 
@@ -263,14 +275,15 @@ function vp3_music_chat_dependencies_v1(): void
 }
 
 /** Current native transport access and canonical recording identity, never a title-only playback URL. */
-function vp3_music_chat_native_items_v1(PDO $pdo,array $user,array $principal): array
+function vp3_music_chat_native_items_v1(PDO $pdo,array $user,array $principal,bool $publicOnly=false): array
 {
     $map=player_visible_track_map($user);
     $ordered=vp3_media_playback_history_allowed_v1($pdo,$user,$principal)?player_for_you($user,$map,count($map)):array_values($map);
     $items=[];
     foreach($ordered as $row){
+        if($publicOnly&&!vp3_media_public_recording_v1($row))continue;
         $track=vp3_media_playable_track_v1($pdo,$user,(int)$row['id']);
-        if($track===null)continue;
+        if($track===null||($publicOnly&&!vp3_media_public_recording_v1($track)))continue;
         $details=vp3_media_track_details_v1($pdo,$track);
         if($details['title']==='')continue;
         $display=track_media_payload($track);
@@ -422,7 +435,7 @@ function vp3_music_chat_execute_v1(PDO $pdo,array $user,array $principal,int $ci
         // A bare Find/Show request belongs here only if the current permitted
         // catalog identifies music. An outstanding upgrade must not capture
         // unrelated Chat commands before their normal tools can handle them.
-        if(!empty($plan['requires_match'])&&vp3_music_chat_rank_v1(vp3_music_chat_native_items_v1($pdo,$live,$current),$plan)===[])return null;
+        if(!empty($plan['requires_match'])&&vp3_music_chat_rank_v1(vp3_music_chat_native_items_v1($pdo,$live,$current,!empty($plan['public_only'])),$plan)===[])return null;
         return ['handled'=>true,'answer'=>'Music Chat needs the current VP3 database upgrade.',
             'actions'=>[],'sources'=>[],'music_chat_handled_v1'=>true];
     }
@@ -489,7 +502,19 @@ function vp3_music_chat_execute_v1(PDO $pdo,array $user,array $principal,int $ci
         $plan['requested_count']=max(1,count($items));$plan['query']=$selectedPlaylist['title'];
     }else{
         if($plan['source']!=='youtube'){
-            $items=vp3_music_chat_native_items_v1($pdo,$live,$current);
+            $items=vp3_music_chat_native_items_v1($pdo,$live,$current,!empty($plan['public_only']));
+            $literal=vp3_music_chat_words_v1($plan['public_title']??'');
+            if($literal!==''){
+                $named=array_filter($items,static fn($item)=>vp3_music_chat_words_v1($item['title'])===$literal);
+                if(!$named){
+                    $named=array_filter($items,static fn($item)=>($item['artist']??'')!==''
+                        &&vp3_music_chat_words_v1($item['title'].' by '.$item['artist'])===$literal);
+                }
+                if($named){
+                    $items=array_values($named);
+                    $plan['query']=$items[0]['title'];$plan['artist']='';$plan['exact']=true;
+                }
+            }
             $coverage[]=['source'=>'vp3','status'=>'available','reason'=>''];
         }
         $native=vp3_music_chat_rank_v1($items,$plan);
@@ -506,6 +531,11 @@ function vp3_music_chat_execute_v1(PDO $pdo,array $user,array $principal,int $ci
             if(vp3_music_preferences_ready_v1($pdo))$preferences=vp3_music_preferences_snapshot_v1($pdo,$live,(int)$current['agent_id'],$cid,$items,$verifiedProviderItems);
         }
         $ranked=vp3_music_chat_rank_v1($items,$plan,$preferences);
+        if(!empty($plan['exact'])){
+            $titleKey=vp3_music_chat_words_v1($plan['query']);
+            $exactTitles=array_filter($ranked,static fn($item)=>vp3_music_chat_words_v1($item['title'])===$titleKey);
+            if($exactTitles)$ranked=array_values($exactTitles);
+        }
         $ambiguous=false;
         if(!empty($plan['exact'])&&count($ranked)>1){
             $topTitle=vp3_music_chat_words_v1($ranked[0]['title']);

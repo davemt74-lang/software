@@ -189,14 +189,18 @@ try {
     equal(data.ok, expected === 200);
     return data;
   };
-  const one = await chat('Show me one calm song.', 'api-one-global-result');
+  const usageBeforeSuggestions = fixture.readDb('SELECT * FROM agent_connection_youtube_usage_v1');
+  const picks = await chat('Suggest three calm songs.', 'api-public-picks');
+  equal(picks.music_chat_v1.items.map(item => item.source), ['vp3', 'vp3'], 'Offer the available public recordings for a fresh suggestion.');
+  equal(fixture.readDb('SELECT * FROM agent_connection_youtube_usage_v1'), usageBeforeSuggestions, 'No external lookup fills a short public selection.');
+  const one = await chat('Show me one calm song from both VP3 and YouTube.', 'api-one-global-result');
   equal(one.music_chat_v1.requested_count, 1);
   equal(one.music_chat_v1.items.length, 1, 'Two searched sources still produce one result total.');
   equal(one.music_chat_v1.autoplay, undefined);
   const onlyYoutube = await chat('Show one song from YouTube only.', 'api-one-youtube-result');
   equal(onlyYoutube.music_chat_v1.items.map(item => item.source), ['youtube']);
   equal(onlyYoutube.music_chat_v1.requested_count, 1);
-  const originalRequest = 'Create a 3-song calm playlist named "HTTP request retry".';
+  const originalRequest = 'Create a 3-song calm playlist from both VP3 and YouTube named "HTTP request retry".';
   const created = await chat(originalRequest, 'api-stable-create-request');
   equal(created.music_chat_v1.items.length, 3);
   equal(created.music_chat_v1.playlist.visibility, 'private');
@@ -210,7 +214,7 @@ try {
   equal(retried.music_chat_v1.autoplay, undefined);
   equal(count('music_chat_playlists_v1'), 1, 'A response retry never creates a second saved list.');
   equal(fixture.readDb('SELECT * FROM agent_connection_youtube_usage_v1'), used, 'A retried request does not perform another provider search.');
-  await chat('Create a 4-song calm playlist named "HTTP request retry".', 'api-stable-create-request', 409);
+  await chat('Create a 4-song calm playlist from both VP3 and YouTube named "HTTP request retry".', 'api-stable-create-request', 409);
   equal(count('music_chat_playlists_v1'), 1);
   const ordinal = await chat('Play the second one.', 'api-selected-second-song');
   equal(ordinal.music_chat_v1.items.map(item => [item.source,item.source_id]),

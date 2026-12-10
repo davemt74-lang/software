@@ -171,7 +171,7 @@ function vp3_music_history_sources_v1(PDO $pdo,array $scope): array
     $capture=$youtube&&vp3_music_history_columns_v1($pdo,'vp3_youtube_history_settings_v1','owner_user_id,capture_key')
         &&vp3_youtube_capture_key_v1($pdo,$scope['owner_user_id'])!=='';
     $watch=$youtube&&vp3_youtube_watch_research_enabled_v1($pdo,$scope['owner_user_id']);
-    return ['native'=>$native,'measured'=>$measured,'youtube'=>$youtube,'consent_at'=>$accepted,'ordinary'=>$ordinary,'playlist'=>$playlist,
+    return ['hidden_entries'=>vp3_music_history_columns_v1($pdo,'music_history_hidden_v1','owner_id,entry_ref'),'native'=>$native,'measured'=>$measured,'youtube'=>$youtube,'consent_at'=>$accepted,'ordinary'=>$ordinary,'playlist'=>$playlist,
         'capture'=>$capture,'watch'=>$watch,'watch_table'=>$ordinary&&vp3_youtube_watch_ready_v1($pdo),
         'position_table'=>$ordinary&&vp3_youtube_playhead_ready_v1($pdo)];
 }
@@ -259,6 +259,11 @@ function vp3_music_history_native_resume_v1(PDO $pdo,array $row,array $track): ?
 
 function vp3_music_history_project_v1(PDO $pdo,array $scope,array $sources,string $kind,string $id,string $timezone,int $now): ?array
 {
+    if(!empty($sources['hidden_entries'])){
+        $hidden=$pdo->prepare('SELECT 1 FROM music_history_hidden_v1 WHERE owner_id=? AND entry_ref=?');
+        $hidden->execute([$scope['owner_user_id'],vp3_music_history_reference_v1($scope['owner_user_id'],$kind,$id)]);
+        if($hidden->fetchColumn())return null;
+    }
     $owner=$scope['owner_user_id'];$item=null;$display=null;$resume=null;$listened=null;$measurement='started_only';$expired=false;
     if($kind==='n'){
         if(!$sources['native'])return null;

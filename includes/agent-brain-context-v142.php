@@ -67,6 +67,11 @@ function agent_brain_v99_context(array $user,string $query,int $limit=12): array
     require_once __DIR__.'/media-library-lyrics.php';
     foreach(vp3_lyrics_brain_context($pdo,$user,$agentId,$conversationId,$query) as $item)$context[]=$item;
     foreach(vp3_media_preferences_brain_context_v1($pdo,$user,$agentId,$conversationId,$query) as $item)$context[]=$item;
+    if(preg_match('/\b(?:music|songs?|tracks?|playlists?|listen(?:ing)?|youtube)\b/iu',$query)){
+        $context[]=['source'=>'agent-brain:music-commands','title'=>'Listening suggestions and playlists',
+            'text'=>'Choose playable recordings from the verified public VP3 catalog. Offer Play “title” by artist and keep each track ID in playlist order. '
+                .'If several recordings match, ask which one. For fresh external discovery, offer Search YouTube followed by the topic. Wait for the owner to choose playback or search.'];
+    }
 
     $archiveCount=agent_brain_v99_scalar('SELECT COUNT(*) FROM agent_chat_archive a WHERE a.user_id=? AND '.$archiveScope,array_merge([$uid],$archiveParams));
     $memoryCount=agent_brain_v99_scalar('SELECT COUNT(*) FROM agent_memory_items m WHERE m.user_id=? AND '.$memoryScope.' AND m.is_active=1',array_merge([$uid],$memoryParams));

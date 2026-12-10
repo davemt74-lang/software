@@ -746,12 +746,32 @@
     try { sessionStorage.setItem(key, JSON.stringify([...stored.slice(-99), id])); } catch {}
     return false;
   }
+  async function startRequestedPlayback(record, automatic) {
+    if (current(record,true) && automatic && idPattern.test(automatic.action_id || '') && Number.isSafeInteger(automatic.index)
+        && Number.isSafeInteger(automatic.expires_at) && automatic.expires_at * 1000 > Date.now()
+        && !autoConsumed(automatic.action_id)) {
+      if (['queue_append', 'play_next'].includes(record.payload.intent)) {
+        const indices = record.payload.items.map((item, index) => item.available ? index : -1).filter(index => index >= 0);
+        await enqueue(record, indices, record.payload.intent === 'play_next', automatic.action_id);
+      } else await playIndex(record, automatic.index, Boolean(record.payload.playlist), automatic.action_id);
+    }
+  }
   async function attach(message, payload, {live = false} = {}) {
-    if (!message?.isConnected || !payload || !currentScope(payload) || attached.has(message)) return null;
+    if (!message?.isConnected || !payload || !currentScope(payload)) return null;
     if (!isSession(payload) && !idPattern.test(payload.result_id || '') && !idPattern.test(payload.playlist?.id || '')) return null;
+    const existing = attached.get(message);
+    if (existing) {
+      if (live && payload.autoplay && !isSession(payload) && payload.result_id === existing.payload.result_id) {
+        await existing.ready;
+        if (existing.loaded) await startRequestedPlayback(existing,payload.autoplay);
+      }
+      return existing;
+    }
     const card = node('section', 'vp3-music-chat'); card.setAttribute('aria-label', 'Music selection');
     card.dataset.musicChat = '1';
-    const record = {message, card, payload:ownPayload(payload), rows:[], editing:false, busy:false, pickerRevision:0, refreshing:false};
+    let finishLoading;
+    const ready = new Promise(resolve => { finishLoading = resolve; });
+    const record = {message, card, ready, payload:ownPayload(payload), rows:[], editing:false, busy:false, pickerRevision:0, refreshing:false};
     const host = message.querySelector('.message-body') || message;
     host.append(card); records.add(record); attached.set(message, record);
     card.append(node('p', '', 'Loading music…'));
@@ -764,19 +784,13 @@
         record.payload = ownPayload(response.music_chat_v1);
       }
       render(record);
-      if (automatic && idPattern.test(automatic.action_id || '') && Number.isSafeInteger(automatic.index)
-          && Number.isSafeInteger(automatic.expires_at) && automatic.expires_at * 1000 > Date.now()
-          && !autoConsumed(automatic.action_id)) {
-        if (['queue_append', 'play_next'].includes(record.payload.intent)) {
-          const indices = record.payload.items.map((item, index) => item.available ? index : -1).filter(index => index >= 0);
-          await enqueue(record, indices, record.payload.intent === 'play_next', automatic.action_id);
-        } else await playIndex(record, automatic.index, Boolean(record.payload.playlist), automatic.action_id);
-      }
+      record.loaded = true;
+      await startRequestedPlayback(record,automatic);
     } catch (error) {
       if (current(record)) card.replaceChildren(node('p', '', error.message), button('Try again', () => {
         records.delete(record); attached.delete(message); card.remove(); void attach(message, payload, {live:false});
       }));
-    }
+    } finally { finishLoading(); }
     return record;
   }
   function clear() {

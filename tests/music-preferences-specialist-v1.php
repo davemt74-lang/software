@@ -246,6 +246,10 @@ music_preference_specialist_check_v1(count($bounded['items'])===12&&$bounded['co
     &&$bounded['coverage']['context_available_items']>12&&str_contains($bounded['rules'],'bounded selection'),
     'the Main Agent receives an explicitly bounded selection instead of mistaking twelve items for the complete profile');
 
+$pdo->exec("UPDATE tracks SET visibility='members' WHERE id=71");
+music_preference_specialist_check_v1(!in_array(71,$ids($choose()),true),'Proactive playlists select only public recordings');
+music_preference_specialist_check_v1(vp3_media_native_track_v1($pdo,$user,7,71)===null,'A stale offer cannot select a newly restricted recording');
+$pdo->exec("UPDATE tracks SET visibility='public' WHERE id=71");
 require_once dirname(__DIR__).'/includes/media-library-lyrics.php';
 $pdo->exec("CREATE TABLE user_media_assets(id INTEGER,user_id INTEGER,title TEXT,media_type TEXT, UNIQUE(user_id,id));
     INSERT INTO user_media_assets VALUES(901,11,'Station light','audio')");

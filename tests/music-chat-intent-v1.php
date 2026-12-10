@@ -22,45 +22,45 @@ function music_intent_reject(callable $call,int $status,string $message): void
 
 // The actual shared parser runs with the production mood rules loaded by native playback.
 foreach([
-    ['Play just one acoustic song','play',1,'both',true,'acoustic'],
-    ['Show me one chill song','show',1,'both',false,'chill'],
+    ['Play just one acoustic song','play',1,'vp3',true,'acoustic'],
+    ['Show me one chill song','show',1,'vp3',false,'chill'],
     ['Show me three songs on YouTube','show',3,'youtube',false,''],
     ['Show YouTube songs','show',4,'youtube',false,''],
     ['Find YouTube tracks','show',4,'youtube',false,''],
     ['Search for two songs on YouTube','show',2,'youtube',false,''],
     ['Search for 3 calm songs on YouTube','show',3,'youtube',false,'calm'],
-    ['Create a six-song driving playlist','create_playlist',6,'both',false,'driving'],
-    ['Create a playlist of acoustic songs and play it','create_playlist',8,'both',true,'acoustic'],
-    ['Create and play a playlist of acoustic songs','create_playlist',8,'both',true,'acoustic'],
-    ['Create a playlist but do not play it','create_playlist',8,'both',false,''],
-    ['Play one song, not a playlist','play',1,'both',true,''],
-    ["Play one song but don't create a playlist",'play',1,'both',true,''],
+    ['Create a six-song driving playlist','create_playlist',6,'vp3',false,'driving'],
+    ['Create a playlist of acoustic songs and play it','create_playlist',8,'vp3',true,'acoustic'],
+    ['Create and play a playlist of acoustic songs','create_playlist',8,'vp3',true,'acoustic'],
+    ['Create a playlist but do not play it','create_playlist',8,'vp3',false,''],
+    ['Play one song, not a playlist','play',1,'vp3',true,''],
+    ["Play one song but don't create a playlist",'play',1,'vp3',true,''],
     ['Please show me a calm song from VP3.','show',1,'vp3',false,'calm'],
     ['Give me two calm songs from both YouTube and VP3','show',2,'both',false,'calm'],
     ['Suggest 25 songs from YouTube','suggest',25,'youtube',false,''],
     ['Create a ten-song playlist from VP3 called "Night Drive"','create_playlist',10,'vp3',false,''],
     ['Play a song without YouTube','play',1,'vp3',true,''],
     ['Show one song from YouTube only','show',1,'youtube',false,''],
-    ['Play "The Song Remains the Same" by Led Zeppelin','play',1,'both',true,'The Song Remains the Same'],
-    ['Play "Song 2" by Blur','play',1,'both',true,'Song 2'],
-    ['Play "Music" by Madonna','play',1,'both',true,'Music'],
-    ['Play "Video Games" by Lana Del Rey','play',1,'both',true,'Video Games'],
-    ['Play "Playlist" by Artist Name','play',1,'both',true,'Playlist'],
-    ['Play "YouTube" by Artist Name','play',1,'both',true,'YouTube'],
+    ['Play "The Song Remains the Same" by Led Zeppelin','play',1,'vp3',true,'The Song Remains the Same'],
+    ['Play "Song 2" by Blur','play',1,'vp3',true,'Song 2'],
+    ['Play "Music" by Madonna','play',1,'vp3',true,'Music'],
+    ['Play "Video Games" by Lana Del Rey','play',1,'vp3',true,'Video Games'],
+    ['Play "Playlist" by Artist Name','play',1,'vp3',true,'Playlist'],
+    ['Play "YouTube" by Artist Name','play',1,'vp3',true,'YouTube'],
     ['Play "YouTube" by Artist Name from VP3','play',1,'vp3',true,'YouTube'],
-    ['Play "Twenty Songs" by Artist Name','play',1,'both',true,'Twenty Songs'],
+    ['Play "Twenty Songs" by Artist Name','play',1,'vp3',true,'Twenty Songs'],
     ['Play "HomeServer" by Artist Name from VP3','play',1,'vp3',true,'HomeServer'],
     ['Play "Home Server" by Artist Name from VP3','play',1,'vp3',true,'Home Server'],
     ['Play "Music Server" by Artist Name on YouTube','play',1,'youtube',true,'Music Server'],
-    ['Play "Media Server" by Artist Name','play',1,'both',true,'Media Server'],
-    ['Play "The Next One" by Artist Name','play',1,'both',true,'The Next One'],
+    ['Play "Media Server" by Artist Name','play',1,'vp3',true,'Media Server'],
+    ['Play "The Next One" by Artist Name','play',1,'vp3',true,'The Next One'],
     ['Play "Previous Track" by Artist Name on YouTube','play',1,'youtube',true,'Previous Track'],
     ['Show me 2 songs but not from YouTube','show',2,'vp3',false,''],
     ['Show me 2 songs not on VP3','show',2,'youtube',false,''],
     ['Play one song from VP3 and not YouTube','play',1,'vp3',true,''],
     ['Queue one calm song from VP3','queue_append',1,'vp3',true,'calm'],
-    ['Play "Native Midnight" next','play_next',1,'both',true,'Native Midnight'],
-    ['Play one calm song next','play_next',1,'both',true,'calm'],
+    ['Play "Native Midnight" next','play_next',1,'vp3',true,'Native Midnight'],
+    ['Play one calm song next','play_next',1,'vp3',true,'calm'],
 ] as [$request,$intent,$count,$source,$autoplay,$query]){
     $plan=vp3_music_chat_plan_v1($request);
     music_intent_assert($plan!==null,'Recognized music request: '.$request);
@@ -103,6 +103,8 @@ foreach([
     'Play the previous track',
     'Play the next YouTube song',
 ] as $request)music_intent_equal(vp3_music_chat_plan_v1($request),null,'Unrelated discussion, negation, video, or history stays on its route: '.$request);
+music_intent_equal(vp3_music_chat_plan_v1('Search YouTube for three songs about moonlight'),null,'Explicit external discovery belongs to the YouTube search route');
+music_intent_equal(vp3_youtube_search_topic_v1('Search YouTube for three songs about moonlight'),'three songs about moonlight','YouTube receives the actual requested topic');
 music_intent_equal(vp3_music_chat_plan_v1('Play the second one')['selection']['index'],2,'Ordinal is global result position');
 foreach(['Search YouTube and VP3 for calm music','Search YouTube and my music library for jazz'] as $request)
     music_intent_equal(vp3_music_chat_plan_v1($request)['source']??null,'both','Combined source search remains in Music Chat: '.$request);
@@ -217,7 +219,7 @@ music_intent_equal($single['music_chat_v1']['items'][0]['source'],'vp3','Native 
 music_intent_assert(!isset($single['music_chat_v1']['autoplay']),'Showing a song never starts playback');
 music_intent_equal((int)$pdo->query('SELECT COUNT(*) FROM music_chat_playlists_v1')->fetchColumn(),0,'A song search never creates a playlist');
 
-$oneBoth=$bind($execute('Play just one calm song'));
+$oneBoth=$bind($execute('Play just one calm song from both YouTube and VP3'));
 music_intent_equal(count($oneBoth['music_chat_v1']['items']),1,'Combined providers enforce one global card');
 music_intent_assert(isset($oneBoth['music_chat_v1']['autoplay']['action_id']),'Explicit play issues a bound one-use action');
 music_intent_equal(count($oneBoth['music_chat_v1']['coverage']['sources']??array_filter($oneBoth['music_chat_v1']['coverage'],'is_array')),2,'Combined request records coverage for exactly two sources');
@@ -331,6 +333,14 @@ music_intent_equal($literalSong['music_chat_v1']['intent'],'play','Quoted playli
 music_intent_equal((int)$pdo->query('SELECT COUNT(*) FROM music_chat_playlists_v1')->fetchColumn(),$beforeQuotedLists,'Quoted song title cannot create a saved list');
 $pdo->prepare('UPDATE tracks SET title=? WHERE id=41')->execute(['Native Midnight']);
 
+$pdo->prepare('UPDATE tracks SET title=? WHERE id=41')->execute(['Stand by Me']);
+foreach(['Play Stand by Me','Play Stand by Me by Fixture Artist','Play “Stand by Me” by Fixture Artist'] as $command){
+    $picked=$bind($execute($command,null,static fn()=>throw new LogicException('Unexpected YouTube lookup')));
+    music_intent_equal($picked['music_chat_v1']['items'][0]['source_id'],'41','Artist-qualified and spoken commands resolve the offered public track');
+    music_intent_assert(isset($picked['music_chat_v1']['autoplay']),'Confirmed title carries a playback action');
+}
+$pdo->prepare('UPDATE tracks SET title=? WHERE id=41')->execute(['Native Midnight']);
+
 $otherTitle='Native Midnight';$otherArtist='Different Artist';
 $sameTitleProvider=static function(string $url,array $headers)use(&$otherTitle,&$otherArtist):array{
     $id='msc00000099';$snippet=['title'=>$otherTitle,'channelTitle'=>$otherArtist,'categoryId'=>'10',
@@ -339,16 +349,19 @@ $sameTitleProvider=static function(string $url,array $headers)use(&$otherTitle,&
         :['id'=>$id,'snippet'=>$snippet,'status'=>['privacyStatus'=>'public','embeddable'=>true,'madeForKids'=>false]];
     return ['status'=>200,'json'=>['items'=>[$item]]];
 };
-$twoArtists=$bind($execute('Play "Native Midnight"',null,$sameTitleProvider));
+$named=$bind($execute('Play Native Midnight',null,static fn()=>throw new LogicException('Unexpected YouTube lookup')));
+music_intent_equal($named['music_chat_v1']['items'][0]['source'],'vp3','Plain named request chooses native library');
+music_intent_assert(isset($named['music_chat_v1']['autoplay']),'Plain named request issues autoplay');
+$twoArtists=$bind($execute('Play "Native Midnight" from VP3 and YouTube',null,$sameTitleProvider));
 music_intent_equal($twoArtists['music_chat_v1']['status'],'ambiguous','Same title by different artists across sources requires clarification');
 music_intent_assert(!isset($twoArtists['music_chat_v1']['autoplay']),'Cross-source ambiguity cannot start the arbitrary preferred source');
 $otherArtist='Fixture Artist';
-$sameRecording=$bind($execute('Play "Native Midnight"',null,$sameTitleProvider));
+$sameRecording=$bind($execute('Play "Native Midnight" from VP3 and YouTube',null,$sameTitleProvider));
 music_intent_equal(count($sameRecording['music_chat_v1']['items']),1,'Same title and artist through both sources still produces one result total');
 music_intent_equal($sameRecording['music_chat_v1']['status'],'ready','Equivalent cross-source title and artist do not force a duplicate choice');
 $otherTitle='Native Midnight (Live)';
 $twoVersions=$bind($execute('Play "Native Midnight"',null,$sameTitleProvider));
-music_intent_equal($twoVersions['music_chat_v1']['status'],'ambiguous','A distinct cross-source version requires clarification');
+music_intent_equal($twoVersions['music_chat_v1']['status'],'ready','An exact VP3 title wins over a partial version label');
 
 $pdo->prepare('UPDATE tracks SET title=? WHERE id=42')->execute(['Native Midnight']);
 $ambiguous=$bind($execute('Play "Native Midnight" from VP3'));

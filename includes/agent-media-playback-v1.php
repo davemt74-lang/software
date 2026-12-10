@@ -106,10 +106,15 @@ function vp3_media_resume_read_v1(PDO $pdo,array $live,array $principal,int $now
             vp3_media_track_revision_v1((int)$live['id'],(int)$principal['agent_id'],$track)],JSON_THROW_ON_ERROR))];
 }
 
-/** Reuse the merged platform and Artist Workspace library and its existing owner preferences. */
+function vp3_media_public_recording_v1(array $track): bool
+{
+    return ($track['visibility']??'public')==='public' && (int)($track['is_published']??1)===1;
+}
+
+/** Rank playable public catalog tracks using the owner's permitted listening evidence. */
 function vp3_media_native_choices_v1(PDO $pdo,array $live,array $principal,string $taste,int $limit,int $excludeTrackId=0): array
 {
-    $map=player_visible_track_map($live);
+    $map=array_filter(player_visible_track_map($live),'vp3_media_public_recording_v1');
     unset($map[$excludeTrackId]);
     if(!$map)return [];
     $historyAllowed=vp3_media_playback_history_allowed_v1($pdo,$live,$principal);
@@ -143,7 +148,7 @@ function vp3_media_native_choices_v1(PDO $pdo,array $live,array $principal,strin
     $choices=[];
     foreach($ordered as $row){
         $track=vp3_media_playable_track_v1($pdo,$live,(int)$row['id'],true);
-        if($track===null)continue;
+        if($track===null||!vp3_media_public_recording_v1($track))continue;
         $choices[]=$track;
         if(count($choices)>=$limit)break;
     }
@@ -163,7 +168,7 @@ function vp3_media_native_track_v1(PDO $pdo,array $user,int $agentId,int $trackI
 {
     [$live]=vp3_media_playback_user_v1($pdo,$user,$agentId);
     $track=vp3_media_playable_track_v1($pdo,$live,$trackId,true);
-    return $track===null?null:vp3_media_track_details_v1($pdo,$track)
+    return $track===null||!vp3_media_public_recording_v1($track)?null:vp3_media_track_details_v1($pdo,$track)
         +['revision'=>vp3_media_track_revision_v1((int)$live['id'],$agentId,$track)];
 }
 
@@ -211,7 +216,8 @@ function vp3_media_native_pick_action_v1(PDO $pdo,array $user,int $agentId,int $
 {
     [$live]=vp3_media_playback_user_v1($pdo,$user,$agentId,$conversationId);
     $track=vp3_media_playable_track_v1($pdo,$live,$trackId,true);
-    if($track===null||!hash_equals(vp3_media_track_revision_v1((int)$live['id'],$agentId,$track),$revision))return null;
+    if($track===null||!vp3_media_public_recording_v1($track)
+        ||!hash_equals(vp3_media_track_revision_v1((int)$live['id'],$agentId,$track),$revision))return null;
     $selection=['track_id'=>$trackId,'revision'=>$revision];
     if($offerMessageId!==null&&$offerMessageId>0)$selection['offer_message_id']=$offerMessageId;
     return vp3_media_playback_action_v1($live,$agentId,$conversationId,'play',$selection);
@@ -330,9 +336,11 @@ function vp3_media_playback_resolve_v1(PDO $pdo,array $user,array $action): ?arr
             'position_seconds'=>$source['position_seconds']]);
     }
     $selection=$operation==='play'?[['track_id'=>$action['track_id'],'revision'=>$action['revision']]]:$action['queue'];
+    $requiresPublic=isset($action['offer_message_id'])||in_array($operation,['dj_start','playlist'],true);
     foreach($selection as $item){
         $track=vp3_media_playable_track_v1($pdo,$live,$item['track_id'],true);
-        if($track===null||!hash_equals(vp3_media_track_revision_v1($owner,$agent,$track),$item['revision']))return null;
+        if($track===null||($requiresPublic&&!vp3_media_public_recording_v1($track))
+            ||!hash_equals(vp3_media_track_revision_v1($owner,$agent,$track),$item['revision']))return null;
         $result['tracks'][]=track_media_payload($track);
     }
     return $result['tracks']?$result:null;

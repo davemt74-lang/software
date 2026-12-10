@@ -350,7 +350,7 @@
     avatar.setAttribute('aria-hidden', 'true');
     const body = element.querySelector('.message-text');
     body.setAttribute('role', 'status');
-    thread.insertBefore(element, thread.querySelector('.chat-listening-continuation'));
+    thread.insertBefore(element, thread.querySelector(':scope > .chat-listening-continuation'));
     body.textContent = message;
     thread.scrollTop = thread.scrollHeight;
   }
@@ -2543,7 +2543,7 @@
   function addMessage(role, text, sources = [], media = [], playlistTitle = '', stemMedia = [], actions = [], cards = [], systemAppActionCard = null, knowledgeDraft = null, canvasMedia = null, youtubeResults = null, scrollToEnd = true) {
     if (welcome) welcome.hidden = true;
     const el = messageElement(role, text, sources, media, playlistTitle, stemMedia, actions, cards, systemAppActionCard, canvasMedia, youtubeResults);
-    const listening=thread.querySelector('.chat-listening-continuation');
+    const listening=thread.querySelector(':scope > .chat-listening-continuation');
     if(listening)thread.insertBefore(el,listening);else thread.appendChild(el);
     window.VP3KnowledgeActionsR9?.show(knowledgeDraft,el.querySelector('.message-body')||el);
     if(systemAppActionCard && systemAppActionCard.action_id){
@@ -2580,7 +2580,7 @@
     if (welcome) welcome.hidden = true;
     const el = messageElement('assistant', 'Searching Stonefellow data');
     el.classList.add('typing');
-    const listening=thread.querySelector('.chat-listening-continuation');
+    const listening=thread.querySelector(':scope > .chat-listening-continuation');
     if(listening)thread.insertBefore(el,listening);else thread.appendChild(el);
     thread.scrollTop = thread.scrollHeight;
     return el;
@@ -5187,7 +5187,7 @@
   function insertHistoryMessage(element,id) {
     const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>node!==element&&Number(node.dataset.chatMessageId)>Number(id));
     const pending=thread.querySelector('.message:not([data-chat-message-id])');
-    thread.insertBefore(element,next||pending||thread.querySelector('.chat-listening-continuation'));
+    thread.insertBefore(element,next||pending||thread.querySelector(':scope > .chat-listening-continuation'));
   }
   async function openParkedHistorySource(record,button) {
     if(busy||restoringConversation||!contextReady)return;
@@ -5229,7 +5229,7 @@
     historyPager.addEventListener('click',()=>void loadEarlierHistory());thread.prepend(historyPager);
   }
   function renderNewerHistoryPager() {
-    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>Number(node.dataset.chatMessageId)>Number(historyPaging?.after_message_id||0))||thread.querySelector('.message:not([data-chat-message-id])')||thread.querySelector('.chat-listening-continuation');
+    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>Number(node.dataset.chatMessageId)>Number(historyPaging?.after_message_id||0))||thread.querySelector('.message:not([data-chat-message-id])')||thread.querySelector(':scope > .chat-listening-continuation');
     historyNewerPager?.remove();historyNewerPager=null;
     if(!historyPaging?.has_newer)return;
     historyNewerPager=document.createElement('button');historyNewerPager.type='button';historyNewerPager.className='chat-history-earlier';
@@ -6131,7 +6131,7 @@
       if(data.chat_sources_v1){reply._vp3ChatSources=data.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(reply,data.chat_sources_v1);}
       bindResearchCanvasV1(reply,data.research_canvas_v1,data.media_research_v1);
       bindMediaResearchV1(reply,data);
-      if(!existingReply&&data.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(reply,data.music_chat_v1,{live:data.replayed!==true});
+      if(data.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(reply,data.music_chat_v1,{live:data.replayed!==true});
       if(existingReply&&data.music_chat_v1?.history_operation)void window.VP3_MUSIC_CHAT_V1?.refreshMessage?.(reply);
       if(data.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(reply,data.music_history_v1,{live:!existingReply&&data.replayed!==true});
       if(data.music_preferences_v1)void window.VP3_MUSIC_PREFERENCES_V1?.attach(reply,data.music_preferences_v1,{live:!existingReply&&data.replayed!==true});
@@ -7170,7 +7170,7 @@
       previous?.remove();
       const element = messageElement('assistant',text);
       element.dataset.agentVoiceGreeting = text;
-      const listening = thread.querySelector('.chat-listening-continuation');
+      const listening = thread.querySelector(':scope > .chat-listening-continuation');
       thread.insertBefore(element,listening);
       thread.scrollTop = thread.scrollHeight;
       return element;
@@ -7639,7 +7639,7 @@
       &&activityPlayerParticipant<=0&&!window.VP3ParticipantContinuity?.selectedContext?.();
   }
   const recentHistoryPlaying=grid=>!!grid&&[...grid.querySelectorAll('audio')].some(audio=>!audio.paused&&!audio.ended);
-  function listeningHost(){
+  function listeningHost(replyHost=null){
     const thread = document.getElementById('chatThread');
     if (!thread) return null;
     let host = document.getElementById('chatListeningContinuation');
@@ -7651,11 +7651,17 @@
       host.setAttribute('aria-label', 'Continue listening');
       host.setAttribute('data-player-queue', '');
     }
-    const destination=document.querySelector('[data-agent-activity-listening]')||thread;
+    const requested=replyHost instanceof HTMLElement && replyHost.isConnected;
+    const pinned=host.parentElement?.closest('[data-chat-message-role="assistant"]') && mediaResumeFallback?.audio===host.querySelector('audio') && mediaResumeFallback?.conversationId===window.STONEFELLOW_CHAT_CONTINUITY?.conversationId?.();
+    const destination=requested?replyHost:pinned?host.parentElement:document.querySelector('[data-agent-activity-listening]')||thread;
     if(host.parentElement!==destination){
       if(destination.moveBefore&&host.isConnected)destination.moveBefore(host,null);
-      else if(!recentHistoryPlaying(host))destination.append(host);
+      else if(requested||!recentHistoryPlaying(host))destination.append(host);
     }
+    // The thread locates its direct insertion marker by class. An inline player lives within the reply.
+    const inline = !!host.parentElement?.closest('[data-chat-message-role="assistant"]');
+    host.classList.toggle('chat-listening-continuation',!inline);
+    host.classList.toggle('chat-inline-music-player',inline);
     return host;
   }
   window.addEventListener('vp3:agent-activity-listening-slot',listeningHost);
@@ -8141,7 +8147,9 @@
         if(rows.length!==1||track.id!==action.track_id||typeof position!=='number'||!Number.isFinite(position)
           ||position<0||(result.operation==='resume'&&position!==action.position_seconds))return false;
         stopMediaQueue();
-        const host=listeningHost();
+        const activeReply=currentReply();
+        const inlineReply=options.musicChat===true && activeReply?.matches('[data-chat-message-role="assistant"]');
+        const host=listeningHost(inlineReply?(activeReply.querySelector('.message-body')||activeReply):null);
         const fromOffer=Number.isSafeInteger(action.offer_message_id)&&action.offer_message_id>0;
         renderListeningContinuation(host,{...track,last_position_seconds:position},fromOffer||options.musicChat===true);
         const audio=host?.querySelector('audio');

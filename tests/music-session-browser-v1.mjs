@@ -39,7 +39,7 @@ async function appendResult(page,source,source_id){
     message.dataset.chatMessageId=String(seed.assistant_message_id);
     message.dataset.chatConversationId='43';message.dataset.chatMessageRole='assistant';
     const body=document.createElement('div');body.className='message-body';message.append(body);
-    const thread=document.querySelector('#chatThread');thread.insertBefore(message,thread.querySelector('.chat-listening-continuation'));
+    const thread=document.querySelector('#chatThread');thread.insertBefore(message,thread.querySelector(':scope > .chat-listening-continuation'));
     await window.VP3_MUSIC_CHAT_V1.attach(message,seed.music_chat_v1,{live:true});
   },seed);
 }
@@ -174,9 +174,10 @@ try {
   await receiptSaved(page);
   const nativeBeforeAppend=await page.evaluateHandle(()=>[...document.querySelectorAll('audio.chat-audio-player')].find(audio=>!audio.paused));
   const nativePlayCount=count('track_play_sessions');
-  const nativeAppend=sessionResponse(page,'checkpoint',body=>body.entries?.length===4);
-  await appendResult(page,'vp3','45');
-  const nativeAppended=await checkResponse(nativeAppend);
+  const [nativeAppended]=await Promise.all([
+    checkResponse(sessionResponse(page,'checkpoint',body=>body.entries?.length===4)),
+    appendResult(page,'vp3','45'),
+  ]);
   equal(nativeAppended.session.items.map(item=>[item.source,item.source_id]),[['vp3','71'],['youtube','vp300000006'],['vp3','42'],['vp3','45']],
     'Appending a bound native result preserves the exact restored queue and adds one tail entry');
   await page.waitForFunction(()=>document.querySelectorAll('[data-chat-view="player"] [data-music-session] .vp3-music-items > li').length===4);
@@ -197,9 +198,10 @@ try {
   const youtubeBeforeAppend=await page.evaluateHandle(()=>window.__sessionYouTube.active().frame);
   const youtubePlayers=await page.evaluate(()=>window.__sessionYouTube.players.length);
   const youtubePlayCount=count('vp3_youtube_playback_v1')+count('vp3_youtube_playlist_plays_v1');
-  const youtubeAppend=sessionResponse(page,'checkpoint',body=>body.entries?.length===5);
-  await appendResult(page,'youtube','vp300000003');
-  const youtubeAppended=await checkResponse(youtubeAppend);
+  const [youtubeAppended]=await Promise.all([
+    checkResponse(sessionResponse(page,'checkpoint',body=>body.entries?.length===5)),
+    appendResult(page,'youtube','vp300000003'),
+  ]);
   equal(youtubeAppended.session.items.map(item=>[item.source,item.source_id]),
     [['vp3','71'],['youtube','vp300000006'],['vp3','42'],['vp3','45'],['youtube','vp300000003']],
     'Appending another bound source preserves mixed queue order and the restored YouTube entry');

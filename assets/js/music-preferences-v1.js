@@ -229,7 +229,7 @@
     } finally { pending.finish(); }
     if (conflict && current(record)) await read(record);
   }
-  function attachItem(host, {payload, item, selection, current:isCurrent, onUnavailable, clearOnly = false, state = null} = {}) {
+  function attachItem(host, {payload, item, selection, current:isCurrent, onUnavailable, clearOnly = false, menuOnly = false, state = null} = {}) {
     if (!host || !currentScope(payload) || !validSelection(selection) || !clearOnly && !identity(item)) return null;
     if (attached.has(host)) {
       const existing = attached.get(host);
@@ -242,8 +242,8 @@
     const choices = node('div', 'vp3-music-preference-choices');
     const record = {host:box, payload, item, selection:JSON.parse(JSON.stringify(selection)), isCurrent, onUnavailable,
       clearOnly, state:null, retry:null, requestId:0, controller:null, busy:false, readFailed:false, generation, buttons:{}};
-    for (const [choice, title] of clearOnly ? [['clear','Clear preference']] : [['like','Like'],['dislike','Dislike'],['clear','Clear']]) {
-      const control = button(title, () => void set(record, choice));
+    for (const [choice, title] of clearOnly ? [['clear','Clear preference']] : menuOnly ? [['like','Like'],['dislike','Dislike']] : [['like','Like'],['dislike','Dislike'],['clear','Clear']]) {
+      const control = button(title, () => void set(record, menuOnly && record.state?.preference === choice ? 'clear' : choice));
       control.dataset.musicPreference = choice;
       control.setAttribute('aria-label', (choice === 'clear' ? 'Clear preference for ' : title + ' ') + label);
       if (choice !== 'clear') control.setAttribute('aria-pressed', 'false');

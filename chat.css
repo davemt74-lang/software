@@ -5842,7 +5842,7 @@ body.chat-create-modal-open{
 }
 
 /* Current listening is account context, separate from saved Chat messages. */
-.chat-listening-continuation{
+:is(.chat-listening-continuation,.chat-inline-music-player){
   display:flex;
   align-items:center;
   gap:10px;
@@ -5855,8 +5855,8 @@ body.chat-create-modal-open{
   color:#202226;
   font-size:13px;
 }
-.chat-listening-continuation[hidden],
-.chat-thread[data-view]:not([data-view="chat"]) .chat-listening-continuation{
+:is(.chat-listening-continuation,.chat-inline-music-player)[hidden],
+.chat-thread[data-view]:not([data-view="chat"]) :is(.chat-listening-continuation,.chat-inline-music-player){
   display:none;
 }
 .chat-listening-resume-cover{
@@ -5866,18 +5866,18 @@ body.chat-create-modal-open{
   border-radius:5px;
   object-fit:cover;
 }
-.chat-listening-continuation [data-listening-title]{
+:is(.chat-listening-continuation,.chat-inline-music-player) [data-listening-title]{
   flex:1;
   min-width:0;
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
 }
-.chat-listening-continuation [data-listening-position]{
+:is(.chat-listening-continuation,.chat-inline-music-player) [data-listening-position]{
   color:#4b5563;
   font-variant-numeric:tabular-nums;
 }
-.chat-listening-continuation [data-listening-toggle]{
+:is(.chat-listening-continuation,.chat-inline-music-player) [data-listening-toggle]{
   min-width:66px;
   min-height:36px;
   padding:0 10px;
@@ -5888,9 +5888,9 @@ body.chat-create-modal-open{
   font:inherit;
   cursor:pointer;
 }
-.chat-listening-continuation [data-listening-toggle]:hover{background:#f3f4f6}
-.chat-listening-continuation [data-listening-toggle]:focus-visible{outline:2px solid #1d4ed8;outline-offset:2px}
-.chat-listening-continuation [data-listening-resume-audio]{display:none}
+:is(.chat-listening-continuation,.chat-inline-music-player) [data-listening-toggle]:hover{background:#f3f4f6}
+:is(.chat-listening-continuation,.chat-inline-music-player) [data-listening-toggle]:focus-visible{outline:2px solid #1d4ed8;outline-offset:2px}
+:is(.chat-listening-continuation,.chat-inline-music-player) [data-listening-resume-audio]{display:none}
 
 .chat-initiative-reply-cue{display:flex;align-items:center;gap:10px;max-width:790px;margin:0 auto 8px;padding:8px 10px;border:1px solid #d7e1ed;border-radius:10px;background:#f5f8fc;color:#344054;font-size:12px}
 .chat-initiative-reply-cue>div{display:grid;gap:3px;min-width:0;flex:1;overflow-wrap:anywhere}.chat-initiative-reply-cue strong{font-size:11px}.chat-initiative-reply-cue span{white-space:normal}

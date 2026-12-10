@@ -453,6 +453,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_hardware_store_payment_ready_schema_v1($schemaConnection)
         && vp3_hardware_owned_ready_v1($schemaConnection)
         && vp3_device_ready_v1($schemaConnection)
+        && table_exists('music_history_hidden_v1')
         && vp3_lyrics_ready($schemaConnection)
         && vp3_media_collections_ready_v1($schemaConnection)
         && vp3_profile_image_catalog_ready_v1($schemaConnection)
@@ -646,6 +647,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_hardware_owned_install_v1($pdo);
             vp3_device_install_v1($pdo);
             vp3_media_collections_install_v1($pdo);
+            $pdo->exec("CREATE TABLE IF NOT EXISTS music_history_hidden_v1 (
+                owner_id INT UNSIGNED NOT NULL,
+                entry_ref VARBINARY(240) NOT NULL,
+                PRIMARY KEY (owner_id,entry_ref),
+                FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+            )".($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4':''));
             vp3_lyrics_install($pdo);
             vp3_profile_image_catalog_install_v1($pdo);
             artist_listening_v237_ensure_schema();
