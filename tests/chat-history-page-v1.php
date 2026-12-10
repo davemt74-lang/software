@@ -29,6 +29,11 @@ $pdo->exec('CREATE TABLE agent_chat_read_receipts_v1(owner_user_id INTEGER,agent
 $r=$pdo->prepare("INSERT INTO agent_chat_read_receipts_v1 VALUES(1,0,35,?,'2026-11-30')");for($i=1;$i<200;$i++)$r->execute([$i]);
 $landing=vp3_chat_history_window_v1($pdo,35,[],1,0);check($landing['page']['oldest_unread_message_id']===200);
 check(array_column($landing['rows'],'id')===range(200,214));check($landing['page']['has_more']&&$landing['page']['has_newer']);
+$small=vp3_chat_history_window_v1($pdo,35,['compact_history'=>true],1,0);
+check($small['page']['limit']===3 && array_column($small['rows'],'id')===range(200,202));
+check($small['page']['has_more'] && $small['page']['has_newer'] && $small['page']['oldest_unread_message_id']===200);
+$following=vp3_chat_history_window_v1($pdo,35,['after_message_id'=>202,'through_message_id'=>325,'compact_history'=>true],1,0);
+check($following['page']['limit']===15 && array_column($following['rows'],'id')===range(203,217));
 $next=vp3_chat_history_window_v1($pdo,35,['after_message_id'=>214,'through_message_id'=>325],1,0);check(array_column($next['rows'],'id')===range(215,229));
 $older=vp3_chat_history_window_v1($pdo,35,['before_message_id'=>200],1,0);check(array_column($older['rows'],'id')===range(185,199));
 $explicit=vp3_chat_history_window_v1($pdo,35,['source_message_id'=>10],1,0);check($explicit['page']['oldest_unread_message_id']===0);

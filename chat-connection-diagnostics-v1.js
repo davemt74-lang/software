@@ -19,6 +19,17 @@
     'Top of Mind':['agent-top-of-mind-v1.php'],
     'Image history':['chat-image-studio-v1.php']
   };
+  const cardLabels = {
+    admin:'Admin report', phone:'Phone', youtube:'YouTube', research_canvas:'Research Canvas',
+    media_research:'Media research', music:'Artist performance', gmail:'Gmail access and setup',
+    gmail_priority:'Priority Gmail', gmail_content:'Gmail content', gmail_update:'Gmail inbox update',
+    gmail_first:'First inbox review', email_followup:'Email follow-up', coordination:'Specialist routing',
+    specialist_event:'Specialist event', operator_callback:'Operator callback', advertising:'Advertising',
+    morning_brief:'Morning brief', initiative_reminder:'Initiative reminder', canvas_feedback:'Canvas feedback',
+    top_of_mind:'Top of Mind', gmail_capture:'Gmail capture', reviewed_sources:'Reviewed sources',
+    github_watches:'GitHub watches', coding_canvas:'Coding Canvas', screen_insights:'Screen insights',
+    meeting_action:'Meeting actions', meeting_prep:'Meeting preparation', card_dispatch:'Other card handling'
+  };
   const endpoints=new Set(['chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
     'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
     'phone-workspace-v1.php','gmail-inbox-initial-v1.php',...Object.values(featureRoutes).flat()]);
@@ -85,6 +96,11 @@
         const stage=response.headers?.get('X-VP3-History-Stage');
         if(['rows','cards','encoding','ready'].includes(stage))row.serverStage=stage;
         const timing=response.headers?.get('Server-Timing')||'';
+        const cardTimes = new Map();
+        for (const [,type,ms] of timing.matchAll(/(?:^|,)\s*card_([a-z_]{1,32});dur=(\d{1,8}(?:\.\d{1,3})?)(?=,|$)/g)) {
+          if (Object.hasOwn(cardLabels,type)) cardTimes.set(cardLabels[type],Number(ms));
+        }
+        if (cardTimes.size) row.cardTimes = Object.freeze(Object.fromEntries(cardTimes));
         for(const [,key,value] of timing.matchAll(/(?:^|,)\s*(history_setup|history_rows|history_cards);dur=(\d{1,8}(?:\.\d+)?)(?=,|$)/g)){
           row[key]=Math.round(Number(value));
         }

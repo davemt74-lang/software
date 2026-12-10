@@ -178,7 +178,13 @@ try {
         $rowsReady=hrtime(true);
         header(sprintf('Server-Timing: history_rows;dur=%.1F',($rowsReady-$historyStarted)/1e6),false);
         header('X-VP3-History-Stage: cards');
-        $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input);
+        $timings = new Vp3ChatCardTimings();
+        try {
+            $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input,$timings);
+        } finally {
+            $metrics = $timings->serverTiming();
+            if ($metrics !== '') header('Server-Timing: '.$metrics, false);
+        }
         header(sprintf('Server-Timing: history_cards;dur=%.1F',(hrtime(true)-$rowsReady)/1e6),false);
         header('X-VP3-History-Stage: encoding');
         $json=json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'history_page'=>$window['page']],JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);

@@ -76,6 +76,9 @@ try{
     assert.equal(await page.locator('#chatRecoveryStatus').isVisible(),false);
     assert.equal(await page.locator('[data-chat-turn-notice]').count(),0);
     assert.equal(await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),35);
+    const loads=requests.filter(request=>request.input.action==='load');
+    assert.equal(loads[0].input.compact_history,undefined);
+    if(mode==='timeout-retry')assert.equal(loads.at(-1).input.compact_history,true);
     await library.click();await page.locator('[data-media-research-library]').waitFor({state:'visible'});
     await page.getByText('No earlier artist or topic research is available yet.',{exact:false}).waitFor();
     await page.getByRole('button',{name:'Back to Chat',exact:true}).click();

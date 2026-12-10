@@ -957,6 +957,11 @@
       if(Number.isFinite(request.history_rows)&&!Number.isFinite(request.history_cards))lines.push('History on server: '+request.history_rows+' ms reading rows');
       if(Number.isFinite(request.history_rows)&&Number.isFinite(request.history_cards))
         lines.push('History on server: '+request.history_rows+' ms reading rows · '+request.history_cards+' ms preparing message cards');
+      if (request.cardTimes) {
+        const times = Object.entries(request.cardTimes).sort((a,b)=>b[1]-a[1]);
+        lines.push('Card preparation by type (slowest first)');
+        for (const [label,ms] of times) lines.push('  '+label+' · '+ms+' ms');
+      }
       lines.push('Latest history request: '+[request.reason==='pending'?'Pending':request.reason==='complete'?'Completed':request.reason==='aborted'?'Cancelled':'Failed',request.status?'HTTP '+request.status:'No HTTP response',request.durationMs===null?'':request.durationMs+' ms'].filter(Boolean).join(' · '));
     }
     const phone=connection.phone;

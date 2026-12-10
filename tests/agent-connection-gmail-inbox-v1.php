@@ -967,6 +967,26 @@ try {
          WHERE context_json LIKE '%gmail_inbox_priority_v1%' ORDER BY id DESC LIMIT 2")->fetchAll();
     $prioritySaved=array_reverse($prioritySaved);
     $priorityPublic=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,0,11,$prioritySaved);
+    require_once dirname(__DIR__).'/includes/agent-chat-history-page-v1.php';
+    $timings = new Vp3ChatCardTimings();
+    $timings->start('gmail');
+    $timed = agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,0,11,$prioritySaved,$timings);
+    $metrics = $timings->serverTiming();
+    inbox_check($timed === $priorityPublic && preg_match('/card_gmail_priority;dur=[0-9]+\.[0-9]/',$metrics)
+        && !str_contains($metrics,'@'),'priority-card timings preserve the verified output and contain only aggregate measurements');
+    $liveScope = agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner);
+    $sample = ['items'=>array_fill(0,50,$priorityReview['items'][0])];
+    $version = 'batch:'.str_repeat('a',32);
+    $allViews = agent_connection_gmail_inbox_review_items_v1($pdo,$sample,$liveScope,$version);
+    $lastView = agent_connection_gmail_inbox_review_items_v1($pdo,$sample,$liveScope,$version,onlyIndex:49);
+    inbox_check(count($allViews)===50 && $lastView===[$allViews[49]] && $lastView[0]['item_ref']!==$allViews[0]['item_ref'],
+        'an exact priority item keeps its original signed index and reply state in a full fifty-message batch');
+    $marker = json_decode($prioritySaved[0]['context_json'],true,24,JSON_THROW_ON_ERROR);
+    $originalMarker = $marker;
+    $marker['gmail_inbox_priority_v1']['item_index'] = 49;
+    inbox_check(agent_connection_gmail_inbox_priority_history_v1($pdo,$liveScope,0,11,$marker,(int)$prioritySaved[0]['id'])===null
+        && agent_connection_gmail_inbox_priority_history_v1($pdo,$liveScope,0,12,$originalMarker,(int)$prioritySaved[0]['id'])===null,
+        'a changed item index and a foreign conversation cannot restore a priority card');
     $priorityText=implode("\n",array_column($priorityPublic,'message'));
     inbox_check(count($priorityPublic)===2
         && str_contains($priorityText,'vip@example.test')

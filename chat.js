@@ -228,6 +228,7 @@
   const parkedReplyKey = recoveryKey+':parked-replies';
   const parkedReplies = new Map();
   const selectionKey = `vp3:chat:active:${Number(cfg.userId || 0)}:${Number(cfg.agentId || 0)}`;
+  const slowHistoryKey = selectionKey + ':slow-open';
   const parkedReplyId = (cid,id) => cid+':'+id;
   try {
     const saved=JSON.parse(sessionStorage.getItem(parkedReplyKey)||'[]');
@@ -403,7 +404,7 @@
     leaveChat();
     historyListRequest?.abort();
     parkedReplies.clear();
-    try { sessionStorage.removeItem(recoveryKey);sessionStorage.removeItem(parkedReplyKey);localStorage.removeItem(selectionKey); } catch (_) {}
+    try { sessionStorage.removeItem(slowHistoryKey);sessionStorage.removeItem(recoveryKey);sessionStorage.removeItem(parkedReplyKey);localStorage.removeItem(selectionKey); } catch (_) {}
     conversationId = 0; contextReady=false; input.value = ''; thread.querySelectorAll('.message').forEach(node => node.remove());
     history.replaceChildren(); recoveryStatus('Sign in again to continue.');
   }
@@ -5197,10 +5198,16 @@
     finally{clearTimeout(timeout);historySourceReads.delete(controller);if(button.isConnected){button.disabled=false;button.textContent='Open original post';}}
   }
 
+  function recentlySlowHistory(id) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(slowHistoryKey));
+      return saved?.id === id && saved.until > Date.now();
+    } catch { return false; }
+  }
   function historyPage(data) {
     const page=data?.history_page;
     if(!page)return null;
-    if(page.version!==1||page.limit!==15||typeof page.has_more!=='boolean'
+    if(page.version!==1||![3,15].includes(page.limit)||typeof page.has_more!=='boolean'
       ||!Number.isSafeInteger(page.before_message_id)||page.before_message_id<0
       ||page.has_more&&page.before_message_id<1)throw new Error('Invalid conversation page.');
     return {...page};
@@ -5295,6 +5302,7 @@
       }
     }
     leaveChat({initialRestore}); const revision = chatRevision;
+    const compactHistory = preserveDraft || recentlySlowHistory(Number(id));
     const loadStarted=performance.now();
     window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'request',conversationId:Number(id)});
     restoringConversation++;
@@ -5304,6 +5312,7 @@
     try {
     slowRestoreTimer = window.setTimeout(() => {
       if (revision === chatRevision && historyIsCurrent()) {
+        try { sessionStorage.setItem(slowHistoryKey, JSON.stringify({id:Number(id), until:Date.now()+3600000})); } catch {}
         recoveryStatus('Still opening this conversation. Your draft is kept.');
         window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',conversationId:Number(id),durationMs:Math.round(performance.now()-loadStarted)});
       }
@@ -5315,6 +5324,7 @@
     });
     const load = messageId => readChat({
       action:'load',
+      ...(compactHistory ? {compact_history:true} : {}),
       conversation_id:Number(id),
       ...(messageId ? {source_message_id:messageId} : {})
     }, controller.signal);
