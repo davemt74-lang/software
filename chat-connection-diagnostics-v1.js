@@ -82,8 +82,10 @@
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
       if(row===historyRequest && current()){
+        const stage=response.headers?.get('X-VP3-History-Stage');
+        if(['rows','cards','encoding','ready'].includes(stage))row.serverStage=stage;
         const timing=response.headers?.get('Server-Timing')||'';
-        for(const [,key,value] of timing.matchAll(/(?:^|,)\s*(history_rows|history_cards);dur=(\d{1,8}(?:\.\d+)?)(?=,|$)/g)){
+        for(const [,key,value] of timing.matchAll(/(?:^|,)\s*(history_setup|history_rows|history_cards);dur=(\d{1,8}(?:\.\d+)?)(?=,|$)/g)){
           row[key]=Math.round(Number(value));
         }
       }
@@ -115,7 +117,7 @@
   function historyLoad(value){
     if(!current()||!['loading','ready','failed','cancelled'].includes(value?.state)
       ||!Number.isSafeInteger(value.conversationId)||value.conversationId<1)return;
-    const reason=['server','session','network','timeout','aborted','response','unavailable'].includes(value.reason)?value.reason:null;
+    const reason=['server','session','network','timeout','aborted','response','unavailable','history_empty','history_markup','history_json','history_body_read','history_rejected'].includes(value.reason)?value.reason:null;
     const same=history?.conversationId===value.conversationId&&!(value.state==='loading'&&history.state!=='loading');
     history={state:value.state,conversationId:value.conversationId,reason,
       phase:['request','response','rendering'].includes(value.phase)?value.phase:same?history.phase:'request',
