@@ -279,6 +279,23 @@ function vp3_phone_camera_transition_v1(PDO $pdo,array $row,string $action,array
         $clock=$holder ? 'holder_seen' : 'owner_seen';
         if ((int)$row[$clock] < $now-2) vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_camera_sessions_v1 SET $clock=? WHERE id=?",[$now,$id]);
     }
+    if ($holder && in_array($action,['start','stop'],true) && $row['started_at']!==null) {
+        // Both transitions are durable even if no Chat has focus. A projection failure
+        // leaves the existing poll-based recovery pending and must never undo a stop.
+        require_once __DIR__.'/phone-tracking-chat-v1.php';
+        if (schema_metadata_table_exists($pdo,'vp3_phone_chat_turns_v1')) {
+            $pdo->exec('SAVEPOINT phone_camera_history');
+            try {
+                foreach (vp3_phone_camera_receipts_due_v1($row) as $event) {
+                    vp3_phone_camera_chat_receipt_v1($pdo,(int)$row['owner_user_id'],(int)$row['agent_id'],(int)$row['conversation_id'],$event);
+                }
+            } catch (PDOException $error) {
+                $pdo->exec('ROLLBACK TO SAVEPOINT phone_camera_history');
+                error_log('Phone camera history deferred to Chat activity (SQLSTATE '.(string)$error->getCode().').');
+            }
+            $pdo->exec('RELEASE SAVEPOINT phone_camera_history');
+        }
+    }
     return vp3_phone_camera_view_v1($row,$row['device_name'],$holder);
 }
 
@@ -289,6 +306,16 @@ function vp3_phone_camera_pending_v1(PDO $pdo,int $owner,int $agent,int $cid): b
     return (bool)vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_phone_camera_sessions_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
         AND ((started_at IS NOT NULL AND announced_start=0) OR (state='stopped' AND announced_stop=0)
         OR (state<>'stopped' AND ($expiry))) LIMIT 1",[$owner,$agent,$cid,...vp3_phone_camera_expiry_times_v1(time())])->fetchColumn();
+}
+
+function vp3_phone_camera_receipts_due_v1(array $row): array
+{
+    $events=[];
+    $stopped=$row['state']==='stopped';
+    $data=['session_id'=>$row['id'],'device_id'=>$row['device_id'],'device_name'=>$row['device_name'],'live'=>!$stopped];
+    if ($row['started_at']!==null && !(int)$row['announced_start']) $events[]=$data+['event'=>'started'];
+    if ($stopped && !(int)$row['announced_stop']) $events[]=$data+['event'=>$row['started_at']===null?'cancelled':'stopped'];
+    return $events;
 }
 
 /** Private Chat calls this while holding the account lock and saves its announcements in the same transaction. */
@@ -307,11 +334,7 @@ function vp3_phone_camera_events_v1(PDO $pdo,int $owner,int $agent,int $cid): ar
         [$owner,$agent,$cid])->fetchAll(PDO::FETCH_ASSOC);
     $events=[];
     foreach ($rows as $row) {
-        $data=['session_id'=>$row['id'],'device_id'=>$row['device_id'],'device_name'=>$row['device_name']];
-        if ($row['state']!=='stopped' && $row['started_at']!==null && !(int)$row['announced_start']) $events[]=$data+['event'=>'started'];
-        if ($row['state']==='stopped' && !(int)$row['announced_stop']) {
-            $events[]=$data+['event'=>$row['started_at']===null?'cancelled':'stopped'];
-        }
+        array_push($events,...vp3_phone_camera_receipts_due_v1($row));
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_camera_sessions_v1 SET announced_start=?,announced_stop=? WHERE id=?',
             [(int)($row['started_at']!==null),(int)($row['state']==='stopped'),$row['id']]);
     }

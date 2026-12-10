@@ -477,6 +477,7 @@ jobs:
           node tests/phone-map-camera-v1.mjs
           node tests/phone-recording-holder-v1.mjs
           node tests/phone-recording-chat-owner-v1.mjs
+          node tests/phone-camera-e2e.mjs --receipts
           node tests/phone-camera-e2e.mjs
       - name: Save tracking acceptance screenshots
         if: success()

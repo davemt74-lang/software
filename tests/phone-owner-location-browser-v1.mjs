@@ -54,6 +54,22 @@ try{
     await phoneAPI(handset,'push_register',{device_id:firstId,subscription_revision:0,confirmed:true,key_id:pushConfig.key_id,subscription:{endpoint:'https://web.push.apple.com/Qhttp_fixture_'+firstId,expirationTime:null,keys:{p256dh:pushConfig.public_key,auth:randomBytes(16).toString('base64url')}}});
     pushFixture('dispatch'); // Isolate the trip journey from its approval alert.
   }
+  const tileZooms=[];
+  await handset.route('https://tile.openstreetmap.org/**',async route=>{
+    tileZooms.push(Number(new URL(route.request().url()).pathname.split('/')[1]));
+    await route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+k5PkAAAAASUVORK5CYII=','base64')});
+  });
+  await handset.route('**/assets/phone-map/leaflet.js',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:await response.text()+"\nL.Map.addInitHook(function(){if(this.getContainer().id==='phone-owner-map')window.testTripMap=this;});"});
+  });
+  async function assertStreet(point) {
+    await phone.waitForFunction(([lat,lng])=>{
+      const map=window.testTripMap;
+      return map?.getZoom()===17 && map.getCenter().distanceTo([lat,lng])<5;
+    },[point.latitude,point.longitude]);
+    assert.ok(tileZooms.includes(17),'street tiles requested at neighborhood zoom');
+  }
   const main=await desktop.newPage();let phone=await handset.newPage();
   for(const p of [main,phone])p.on('pageerror',error=>errors.push(error.message));
   await main.goto('/phone-tracking.php');await phone.goto('/phone-location.php');
@@ -109,6 +125,7 @@ try{
   assert.equal(await phone.locator('#phone-owner-map .phone-owner-position,#phone-owner-map .phone-owner-accuracy').count(),2,'map shows owner marker and accuracy circle');
   assert.equal((await phoneAPI(handset,'status')).device.location_state,'off','receiving a location never requests handset GPS');
   const tripPoint=(await phoneAPI(handset,'status')).device.owner_location.point;
+  await assertStreet(tripPoint);
   assert.equal(tripPoint.ends_epoch-tripPoint.shared_epoch,900,'selected duration reaches the server');
   assert.match(await phone.locator('#phone-owner-remaining').textContent(),/1[45]:\d\d left/,'phone shows the server time limit');
   assert.equal(await phone.locator('#phone-owner-distance').textContent(),'—','missing phone location does not imply zero distance');
@@ -200,6 +217,7 @@ try{
   await phone.locator('#phone-owner-distance-label').filter({hasText:'Live distance'}).waitFor();
   assert.equal(await phone.locator('#phone-owner-map .phone-trip-phone-position,#phone-owner-map .phone-trip-phone-accuracy').count(),2,'second consented location has its own pin and accuracy circle');
   assert.equal(await phone.locator('#phone-owner-map .phone-trip-connection').count(),1,'straight-line guide connects the two locations');
+  await assertStreet({latitude:33.45,longitude:-112.07});
   const outsideDistance=await phone.locator('#phone-owner-distance').textContent();
   assert.match(outsideDistance,/\d.*(?:ft|mi)/);
   await phone.locator('#phone-owner-map').scrollIntoViewIfNeeded();
@@ -386,6 +404,9 @@ try{
         await phone.getByRole('tab',{name:'Chat',exact:true}).click();
         await phone.getByRole('tab',{name:'Location',exact:true}).click();
         await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
+        // Measure the route overview after using its control at each viewport.
+        await phone.locator('#phone-owner-follow').click();
+        await phone.getByRole('button',{name:'Following trip',exact:true}).waitFor();
         const geometry=await phone.evaluate(()=>{
           const route=document.getElementById('phone-owner-route');
           const value=document.createRange();
