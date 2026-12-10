@@ -637,7 +637,7 @@ CREATE TABLE IF NOT EXISTS user_media_assets (
 
 CREATE TABLE IF NOT EXISTS music_history_hidden_v1 (
   owner_id INT UNSIGNED NOT NULL,
-  entry_ref VARCHAR(240) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  entry_ref VARBINARY(240) NOT NULL,
   PRIMARY KEY (owner_id,entry_ref),
   FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
