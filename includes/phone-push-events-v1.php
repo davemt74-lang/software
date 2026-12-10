@@ -163,8 +163,29 @@ function vp3_phone_agent_item_caption_v1(PDO $pdo,array $scope,string $ref,strin
     return $caption;
 }
 
+/** A background PWA can identify its active subscription even when the browser omits the pairing cookie. */
+function vp3_phone_push_background_action_v1(PDO $pdo,array $input,int $now):array
+{
+    $ref=$input['event_ref']??null;
+    $proof=vp3_phone_push_decode_v1($input['proof']??null,32);
+    vp3_phone_push_delivery_need_v1(count($input)===2&&is_string($ref)&&preg_match('/^[a-f0-9]{32}$/D',$ref)&&$proof!==null,422);
+    $event=vp3_phone_push_delivery_event_v1($pdo,$ref);
+    vp3_phone_push_delivery_need_v1($event!==null,404);
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$event,$ref,$proof,$now):array{
+        $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$event['owner_user_id'],$event['device_id'],$now);
+        vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_bound_v1($event,$ctx),404);
+        $saved=json_decode(ai_decrypt_secret_with_key($ctx['subscription']['subscription_cipher'],$ctx['key']),true,16,JSON_THROW_ON_ERROR);
+        $sub=vp3_phone_push_parse_v1($saved['subscription']??null,$now);
+        $key=vp3_phone_push_decode_v1($sub['keys']['auth'],16);
+        vp3_phone_push_delivery_need_v1(hash_equals($event['payload_hash'],hash('sha256',json_encode($sub,JSON_THROW_ON_ERROR)))
+            &&$key!==null&&hash_equals(hash_hmac('sha256','vp3-phone-action-preview-v1:'.$ref,$key,true),$proof),404);
+        // Only the current event's action caption may leave this route. The regular holder path supplies excerpts.
+        return vp3_phone_push_activity_preview_v1($pdo,$ctx['device'],['event_ref'=>$ref],$now,'',true);
+    });
+}
+
 /** Verify the current recipient and source again before showing details on a locked phone. */
-function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $now,string $token):array
+function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $now,string $token,bool $actionOnly=false):array
 {
     $ref=$input['event_ref']??null;
     vp3_phone_push_delivery_need_v1(count($input)===1&&is_string($ref)&&preg_match('/^[a-f0-9]{32}$/D',$ref)===1);
@@ -176,11 +197,13 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
         $type=$source['type'];
         $mode=vp3_phone_lock_screen_mode_v1($current);
         if ($mode==='private') return $empty+['preview_result'=>'private'];
+        if ($actionOnly) $mode='action';
         $owner=(int)$current['owner_user_id'];
         $sender=vp3_phone_lock_screen_agent_v1($pdo,$owner);
         if($type==='owner_trip_delay'){
             $empty['trip_delay_minutes']=vp3_phone_trip_delay_source_minutes_v1($pdo,$current,$source,$now);
             if ($empty['trip_delay_minutes']===null) return $empty;
+            if ($actionOnly) return ['activity_preview'=>['title'=>$sender,'body'=>'Running late. Tap to see the trip update.']];
             if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'Running late. Tap to see the trip update.']];
             return $empty+['sender_name'=>$sender];
         }

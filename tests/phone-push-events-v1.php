@@ -41,7 +41,7 @@ foreach([1,1,2] as $i=>$owner){
         'keys'=>['p256dh'=>vp3_phone_push_keypair_v1()['public_key'],'auth'=>vp3_phone_push_b64_v1(random_bytes(16))]];
     vp3_phone_transaction_v1($pdo,static fn()=>vp3_phone_push_holder_v1($pdo,$d,'push_register',['device_id'=>$id,'subscription_revision'=>0,
         'confirmed'=>true,'key_id'=>hash('sha256',$config['public_key']),'subscription'=>$sub],$now));
-    $phones[]=['d'=>$d,'token'=>$token];
+    $phones[]=['d'=>$d,'token'=>$token,'auth'=>$sub['keys']['auth']];
 }
 [$a,$b,$c]=$phones;$id=$a['d']['id'];
 vp3_paired_phone_bind_v1($pdo,$id,1,0,8);vp3_paired_phone_bind_v1($pdo,$b['d']['id'],1,0,8);
@@ -80,6 +80,18 @@ ppe_check($preview($a)===null,'private mode excludes the sender and reply');
 ppe_reject(409,fn()=>$setMode('action','preview'),'a stale settings screen cannot enable previews');
 $setMode('private','preview');
 ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. “Private owner response” Tap to read the message.'],'phone sees the actual reply on the lock screen');
+$background=static function(array $phone,string $ref)use($pdo,$now):array{
+    $proof=vp3_phone_push_b64_v1(hash_hmac('sha256','vp3-phone-action-preview-v1:'.$ref,vp3_phone_push_decode_v1($phone['auth'],16),true));
+    return vp3_phone_push_background_action_v1($pdo,['event_ref'=>$ref,'proof'=>$proof],$now);
+};
+ppe_check($background($a,$event['event_ref'])['activity_preview']===['title'=>'Longfellow','body'=>'Dave replied. Tap to read the message.'],
+    'background subscription proof resolves an action caption without a pairing cookie or private message excerpt');
+ppe_reject(404,fn()=>$background($b,$event['event_ref']),'another subscription cannot preview the event');
+ppe_reject(404,fn()=>vp3_phone_push_background_action_v1($pdo,['event_ref'=>$event['event_ref'],'proof'=>$payloads[0]['receipt_token']],$now),
+    'the display receipt cannot retrieve a caption');
+$setMode('preview','private');
+ppe_check($background($a,$event['event_ref'])['preview_result']==='private','a switch to private immediately hides background captions');
+$setMode('private','preview');
 ppe_check($preview($b)===null&&$preview($c)===null,'another phone and account cannot preview the reply');
 ppe_check((int)vp3_phone_push_delivery_event_v1($pdo,$event['event_ref'])['opened_epoch']===0,'preview does not mark the notification as opened');
 $resolved=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$event['event_ref']]);

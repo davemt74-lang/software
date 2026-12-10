@@ -36,5 +36,6 @@
       };
       const watch=()=>{reg.installing?.addEventListener('statechange',observe);reg.waiting?.addEventListener('statechange',observe);observe();};
       reg.addEventListener?.('updatefound',watch);watch();
+      if(reg.active&&!reg.installing&&typeof reg.update==='function')reg.update().catch(()=>{});
     }).catch(()=>{workerState='unavailable';render();});
 })();
