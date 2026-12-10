@@ -441,6 +441,15 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
                 $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
             }
         }
+        if ($presentCards && count($links)<12 && $day === (new DateTimeImmutable('now',new DateTimeZone($saved['timezone'] ?? 'UTC')))->format('Y-m-d')) {
+            require_once __DIR__.'/specialist-training-dashboard-v1.php';
+            $training=vp3_training_brief_suggestion_v1($pdo,$user,$agent,$conversation);
+            if ($training) {
+                $row['message'].="\n\nSuggested training · ".$training['lesson']."\n".$training['next'].' · '.$training['stage'].' of '.$training['total'].' checkpoints completed';
+                $context['sources'][]=['source'=>'specialist-training','title'=>$training['action'].' · '.$training['lesson'],'url'=>$training['url']];
+                $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
+            }
+        }
         return $row;
     }catch(Throwable $error){
         $row['message']='The sources behind this morning brief have changed or are no longer available.';

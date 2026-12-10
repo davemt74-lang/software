@@ -237,6 +237,8 @@ try{
  for(const file of ['specialist-training.php','specialist-training.js','specialist-training.css','task-workspace-v1.js','task-workspace-v1.css'])
    fs.copyFileSync(file,server.tmp+'/'+file);
  const owner=await browser.newPage({viewport:{width:1280,height:900}}),shopper=await phonePage('a',{width:390,height:844});
+ // This fixture exercises shopping transactions. The specialist HTTP suite covers the real member chrome.
+ for(const partial of ['main-sidebar.php','member-header.php'])fs.writeFileSync(server.tmp+'/includes/'+partial,'<?php');
  const lessonUrl=server.base+'/specialist-training.php?lesson=shared-shopping&agent=7';
  await owner.goto(lessonUrl);
  await owner.getByRole('button',{name:'Start practice trip',exact:true}).click();

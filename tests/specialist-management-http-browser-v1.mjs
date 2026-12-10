@@ -13,7 +13,8 @@ import {fileURLToPath} from 'node:url';
 const source=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'vp3-sm1-http-browser-'));
 const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
-const files=['specialist-training-dashboard.php','specialist-training-planning.php','specialist-training-reminder.php','specialist-training.css','specialist-training-dashboard.css',
+const files=['specialist-training-first-list.php','specialist-training.php','specialist-training-lesson.css',
+  'specialist-training.js','task-workspace-v1.css','task-workspace-v1.js','includes/specialist-training-page.php','specialist-training-dashboard.php','specialist-training-planning.php','specialist-training-reminder.php','specialist-training.css','specialist-training-dashboard.css',
   'chat.css','chat-header-ui.css','site-branding.css','homeserver-vp3.css','agent-policy-v035.css','agent-ui-v034.css',
   'coding-canvas-sidebar-v1.css','profile-commerce-products-shell-v1310.css','member-agent-voice-menu.css','member-page-scroll.css',
   'chat-notifications-drawer-v240.css','homeserver-vp3.js','agent-ui-v034.js','coding-canvas-sidebar-v1.js','member-agent-voice-menu.js',
@@ -41,7 +42,8 @@ function url(string $value):string{return $value;}
 await fs.writeFile(path.join(root,'includes/agent-specialist-management-http-v1.php'),`<?php require_once ${quote(path.join(source,'includes/agent-specialist-management-http-v1.php'))};`);
 await fs.writeFile(path.join(root,'api/chat-settings-v237.php'),`<?php header('Content-Type: application/json'); echo json_encode(['ok'=>true,'chat'=>['presence_mode'=>'online','social_chat_enabled'=>true,'sound_enabled'=>true,'agent_voice_enabled'=>false]]);`);
 await fs.writeFile(path.join(root,'includes/specialist-training-dashboard-v1.php'),`<?php require_once ${quote(path.join(source,'includes/specialist-training-dashboard-v1.php'))};`);
-for (const file of ['specialist-training-calendar-v1.php','agent-specialist-management-v1.php']) {
+for (const file of ['specialist-training-calendar-v1.php','agent-specialist-management-v1.php','specialist-training-curriculum-v1.php',
+  'specialist-training-first-list-v1.php','agent-chat-boundary-v380.php','knowledge-retrieval-v162.php','phone-workspace-v1.php','specialist-training-v1.php']) {
   await fs.writeFile(path.join(root,'includes',file),`<?php require_once ${quote(path.join(source,'includes',file))};`);
 }
 await fs.appendFile(path.join(root,'includes/bootstrap.php'),`require_once ${quote(path.join(source,'tests/fixtures/specialist-training-calendar-v1.php'))};`);
@@ -53,11 +55,26 @@ function user_has_role(string $role,?array $user=null): bool { return ($user['ro
 $GLOBALS['VP3_MEMBER_TRANSCRIPTIONS_V1']=true;
 require ${quote(path.join(source,'includes/main-sidebar.php'))};`);
 await fs.symlink(path.join(source,'includes/member-header.php'),path.join(root,'includes/member-header.php'));
+// Authentication is synthetic. First-list checkpoint and native list writes use the production tables.
+await fs.writeFile(path.join(root,'includes/participant-updates-v1.php'),'<?php // Participant scope is supplied by the fixture bootstrap.');
+await fs.appendFile(path.join(root,'includes/bootstrap.php'),`
+require_once ${quote(path.join(source,'includes/specialist-training-first-list-v1.php'))};
+function user_agent_principal_v236($user,$agent){return ['kind'=>'system','owner_user_id'=>(int)$user['id']];}
+if(!table_exists('specialist_training_first_list_v1')){
+    reminder_schema_v1(db());vp3_task_lists_schema_v1(db());vp3_task_controls_schema_v1(db());vp3_training_first_list_install_v1(db());
+}`);
 // Exercise the production update kernel called by the calendar event editor.
 await fs.writeFile(path.join(root,'calendar-event.php'),`<?php require __DIR__.'/includes/bootstrap.php';
 $id=(int)$_GET['id'];$event=user_calendar_event_v1300(db(),1,$id);
 user_calendar_update_event_v1300(db(),current_user(),$id,['title'=>$event['title'],'date'=>'2035-06-01','start_time'=>'14:30','timezone'=>'America/Phoenix']);
 echo 'Event updated';`);
+await fs.writeFile(path.join(root,'training-brief.php'),`<?php require __DIR__.'/includes/bootstrap.php';
+require_once ${quote(path.join(source,'includes/specialist-training-dashboard-v1.php'))};
+if(!table_exists('chat_conversations')) {
+    db()->exec('CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER,is_shared INTEGER,artist_workspace_id INTEGER)');
+    db()->exec('INSERT INTO chat_conversations VALUES(11,2,NULL,0,NULL),(12,2,NULL,1,NULL)');
+}
+echo json_encode(vp3_training_brief_suggestion_v1(db(),current_user(),0,(int)$_GET['chat']));`);
 await fs.writeFile(path.join(root,'clock.php'),`<?php require __DIR__.'/includes/bootstrap.php';
 if(isset($_GET['due']))db()->exec("UPDATE user_calendar_events SET start_at_utc='2001-01-01 00:00:00' WHERE id IN (SELECT event_id FROM specialist_training_reminders_v1)");
 echo json_encode(['delivered'=>vp3_training_reminder_tick_v1(db()),'notifications'=>db()->query('SELECT target_url FROM notifications')->fetchAll(PDO::FETCH_COLUMN),
@@ -135,6 +152,44 @@ try{
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth && window.scrollY===0));
     await page.setViewportSize({width:1280,height:900});
   });
+  await check('A phone closes My first list and resumes its saved list and checkpoint in a fresh tab',async()=>{
+    const phone=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,extraHTTPHeaders:{'X-Fixture-User':'2'}});
+    const first=await phone.newPage();
+    await first.goto(base+'/specialist-training-dashboard.php');
+    await first.getByRole('link',{name:'Open lesson · My first list',exact:true}).click();
+    await first.getByLabel('List name').fill('Supplies for the event');
+    await first.getByRole('button',{name:'Create a list',exact:true}).click();
+    assert.match(await first.locator('main').innerText(),/1 of 4 checkpoints/);
+    await first.getByRole('button',{name:'Open VP3 navigation'}).click();
+    await first.locator('#chatSidebar [data-vp3-nav-key="specialist_training"]').click();
+    const session=first.locator('#continue-training article').filter({hasText:'My first list'});
+    const target=await session.getByText('Resume lesson').getAttribute('href');
+    assert.match(target,/list=[1-9]/);
+    assert.match(await session.innerText(),/Next step · Add an item/);
+    const briefing=await (await first.request.get(base+'/training-brief.php?chat=11')).json();
+    assert.equal(briefing.url,target);assert.equal(briefing.next,'Add an item');
+    assert.equal(await (await first.request.get(base+'/training-brief.php?chat=12')).json(),null);
+    assert.equal(await (await page.request.get(base+'/training-brief.php?chat=11')).json(),null);
+    assert.equal(await (await first.request.get(base+'/training-brief.php?chat=11',{headers:{'X-Fixture-Participant':'1'}})).json(),null);
+    await first.close();
+    const returned=await phone.newPage();
+    await returned.goto(base+'/specialist-training-dashboard.php');
+    await returned.getByRole('region',{name:'Suggested training'}).getByRole('link',{name:'Continue · My first list'}).click();
+    assert.equal(returned.url(),new URL(target,base).href);
+    await returned.getByRole('heading',{name:'Add an item',exact:true}).waitFor();
+    assert.match(await returned.locator('main').innerText(),/Supplies for the event/);
+    assert.ok(await returned.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await phone.close();
+  });
+  await check('Operator and shared-shopping entry points use the owner shell and hide it for participants',async()=>{
+    for(const target of ['/specialist-training.php','/specialist-training.php?lesson=shared-shopping']){
+      await page.goto(base+target);
+      await page.locator('[data-member-header][data-shell-active="specialist_training"]').waitFor();
+      assert.equal(await page.locator('#chatSidebar a[aria-current="page"]').getAttribute('href'),'/specialist-training-dashboard.php');
+      const denied=await page.request.get(base+target,{headers:{'X-Fixture-Participant':'1'}});
+      assert.equal(denied.status(),403);assert.doesNotMatch(await denied.text(),/id="chatSidebar"/);
+    }
+  });
   await check('Dashboard covers the canonical roster, handles no assigned line and opens the selected private editor',async()=>{
     await page.goto(base+'/specialist-training-dashboard.php');
     const ids=(await api()).state.specialists.map(row=>row.id).sort();
@@ -185,6 +240,7 @@ try{
       return page.url();
     };
     const lesson=await start('2035-06-01T12:00');
+    await page.locator('[data-member-header][data-shell-active="specialist_training"]').waitFor();
     assert.ok(lesson.includes('event=1'));
     await page.getByRole('button',{name:'Open saved event'}).click();
     assert.equal((await clock()).reminders,0);
@@ -196,6 +252,7 @@ try{
     assert.equal(new URL(await block.getByText('Resume lesson').getAttribute('href'),base).href,lesson);
     await block.getByText('Remind me').click();
     const reminder=page.url();
+    await page.locator('[data-member-header][data-shell-active="specialist_training"]').waitFor();
     assert.equal((await page.request.get(reminder,{headers:{'X-Fixture-User':'2'}})).status(),404);
     assert.equal((await page.request.post(reminder,{form:{action:'save',owner:'1'}})).status(),403);
     const schedule=async(time,button)=>{
@@ -230,6 +287,8 @@ try{
     assert.deepEqual(await clock(),{delivered:0,notifications:[],reminders:0,events:2});
     assert.equal((await page.request.get(reminder)).status(),404);
     await page.goto(base+'/specialist-training-dashboard.php');
+    await page.getByRole('region',{name:'Completed training'}).getByText('Reschedule a practice event',{exact:true}).waitFor();
+    assert.doesNotMatch(await page.getByRole('region',{name:'Suggested training'}).innerText(),/Reschedule a practice event/);
     assert.equal(await block.getByText('Resume lesson').count(),1);
     assert.equal(new URL(await block.getByText('Resume lesson').getAttribute('href'),base).href,second);
     await page.setViewportSize({width:1280,height:900});

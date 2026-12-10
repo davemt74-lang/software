@@ -1,0 +1,27 @@
+.training-lesson {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem clamp(1rem, 3vw, 2rem) 3rem;
+  line-height: 1.55;
+  color: #172c35;
+  overflow-wrap: anywhere;
+}
+.training-lesson > section {
+  margin: 1rem 0;
+  padding: clamp(.9rem, 3vw, 1.6rem);
+  background: white;
+  border: 1px solid #c9d7d5;
+  border-radius: .6rem;
+}
+.training-lesson :is(h1, h2, h3) { line-height: 1.2; }
+.training-lesson label { display: block; margin: .75rem 0; }
+.training-lesson :is(input, select, textarea, button) { font: inherit; max-width: 100%; }
+.training-lesson :is(select, input:not([type=checkbox],[type=hidden]), textarea) {
+  display: block; width: 100%; padding: .55rem; border: 1px solid #829793; border-radius: .3rem;
+}
+.training-lesson button { cursor: pointer; min-height: 44px; background: #145f57; color: white; border: 0; border-radius: .35rem; padding: .6rem 1rem; margin: .25rem 0; }
+.training-lesson button:disabled { opacity: .65; cursor: default; }
+.training-lesson a { color: #075b57; }
+.training-lesson audio { max-width: 100%; }
+.training-lesson :focus-visible { outline: 3px solid #ad5700; outline-offset: 3px; }
+.training-lesson [role=alert] { padding: .7rem; border-left: 4px solid #a44a14; }

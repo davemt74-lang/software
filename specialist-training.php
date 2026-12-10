@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/specialist-training-page.php';
 if(($_GET['lesson']??'')==='shared-shopping'){
     header('Cache-Control: private, no-store');
     header('Referrer-Policy: same-origin');
@@ -9,14 +10,11 @@ if(($_GET['lesson']??'')==='shared-shopping'){
     if(!$user||function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null){http_response_code(403);exit('Sign in to your private Tasks & Lists workspace.');}
     $agent=filter_var($_GET['agent']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
     if($agent===false){http_response_code(422);exit('Choose a valid agent.');}
-    ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Tasks &amp; Lists · Specialist Training</title>
-    <link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"><link rel="stylesheet" href="<?=e(url('/task-workspace-v1.css'))?>">
-    </head><body><main><header><div>Tasks &amp; Lists</div><h1>Specialist Training</h1></header>
-    <section id="shopping-practice" data-list="<?=(int)filter_var($_GET['list']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]])?>" data-owner="<?=(int)$user['id']?>" data-agent="<?=$agent?>" data-endpoint="<?=e(url('/api/agent-task-controls-v1.php'))?>" data-csrf="<?=e(csrf_token())?>"></section></main>
+    vp3_training_page_open('Practice a shared shopping trip',true); ?>
+    <section id="shopping-practice" data-list="<?=(int)filter_var($_GET['list']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]])?>" data-owner="<?=(int)$user['id']?>" data-agent="<?=$agent?>" data-endpoint="<?=e(url('/api/agent-task-controls-v1.php'))?>" data-csrf="<?=e(csrf_token())?>"></section>
     <script defer src="<?=e(url('/specialist-training.js').'?v='.filemtime(__DIR__.'/specialist-training.js'))?>"></script>
     <script defer src="<?=e(url('/task-workspace-v1.js').'?v='.filemtime(__DIR__.'/task-workspace-v1.js'))?>"></script>
-    </body></html><?php return;
+    <?php vp3_training_page_close(); return;
 }
 
 require_once __DIR__.'/includes/phone-workspace-v1.php';
@@ -66,10 +64,8 @@ try{
 function training_fields(array $run,string $action): void{
     echo csrf_field(),'<input type="hidden" name="action" value="',e($action),'"><input type="hidden" name="run_id" value="',e($run['run_id']),'"><input type="hidden" name="revision" value="',(int)$run['revision'],'">';
 }
-?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Operator · Specialist Training</title>
-<link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"></head><body><main>
-<nav><a href="<?=e(url('/specialist-training-dashboard.php'))?>">All Specialist Training</a></nav>
-<header><div>Operator</div><h1>Specialist Training</h1></header>
+vp3_training_page_open('Incoming calls');
+?>
 <?php if($user):?><p><a href="<?=e(url('/specialist-training.php').'?lesson=shared-shopping'.($line?'&agent='.(int)$line['agent_id']:''))?>">Tasks &amp; Lists · Practice a shared shopping trip</a></p><?php endif;?>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php endif;?>
 <?php if($ready):?>
@@ -112,4 +108,4 @@ function training_fields(array $run,string $action): void{
 <section><h2>Test report</h2><textarea id="report" readonly aria-label="Masked test report" rows="13"><?=e($report)?></textarea>
 <button id="copy-report" type="button">Copy test report</button> <span id="copy-status" role="status"></span></section>
 <script src="<?=e(url('/specialist-training.js'))?>" defer></script>
-<?php endif;endif;?></main></body></html>
+<?php endif;endif;vp3_training_page_close(); ?>

@@ -54,11 +54,12 @@ function vp3_training_shopping_card_v1(PDO $pdo, int $owner, array &$sessions=[]
     $scope = " FROM specialist_training_shopping_v1 s WHERE s.owner_user_id=? AND
         (s.agent_scope_id=0 OR EXISTS(SELECT 1 FROM user_agents a WHERE a.id=s.agent_scope_id AND a.owner_user_id=s.owner_user_id AND a.is_active=1))";
     $checkpoints = '((claim_event IS NOT NULL) + (approval_message IS NOT NULL) + (pickup_event IS NOT NULL))';
-    $q = $pdo->prepare('SELECT MAX('.$checkpoints.')'.$scope);
+    // Earned credit belongs to the owner even after the practice agent is retired.
+    $q = $pdo->prepare('SELECT MAX('.$checkpoints.') FROM specialist_training_shopping_v1 WHERE owner_user_id=?');
     $q->execute([$owner]); $card['best']=(int)$q->fetchColumn();
-    $q = $pdo->prepare('SELECT s.agent_scope_id,'.$checkpoints.' AS completed'.$scope.' ORDER BY s.list_id DESC LIMIT 1');
+    $q = $pdo->prepare('SELECT s.list_id,s.agent_scope_id,'.$checkpoints.' AS completed'.$scope.' ORDER BY s.list_id DESC LIMIT 1');
     $q->execute([$owner]); $latest=$q->fetch(PDO::FETCH_ASSOC);
-    $card['url']=url('/specialist-training.php').'?'.http_build_query(['lesson'=>'shared-shopping','agent'=>(int)($latest['agent_scope_id'] ?? 0)]);
+    $card['url']=url('/specialist-training.php').'?'.http_build_query(['lesson'=>'shared-shopping','agent'=>(int)($latest['agent_scope_id'] ?? 0),'list'=>$latest['list_id'] ?? null]);
     foreach (vp3_training_rows_v1($pdo,'SELECT s.list_id,s.agent_scope_id,'.$checkpoints.' AS stage'.$scope.' AND pickup_event IS NULL ORDER BY s.list_id DESC',[$owner]) as $attempt) {
         $id=(int)$attempt['list_id'];
         $link=url('/specialist-training.php').'?'.http_build_query(['lesson'=>'shared-shopping','agent'=>$attempt['agent_scope_id'],'list'=>$id]);
@@ -80,8 +81,9 @@ function vp3_training_dashboard_v1(PDO $pdo, array $user, array &$sessions=[]): 
         $tasks['best']=(int)($progress['best_stage'] ?? 0);
         $tasks['action']=!$progress || !(int)$progress['stage'] ? 'Open lesson' : ((int)$progress['stage']===4 ? 'Review lesson' : 'Resume lesson');
         $tasks['url']=url('/specialist-training-first-list.php');
+        if (!empty($progress['list_id'])) $tasks['url'].='?list='.(int)$progress['list_id'];
         if ($progress && (int)$progress['stage']>0 && (int)$progress['stage']<4) {
-            $sessions['first-list'][$progress['list_id']]=['stage'=>$progress['stage'],'url'=>$tasks['url'].'?list='.(int)$progress['list_id'],'detail'=>''];
+            $sessions['first-list'][$progress['list_id']]=['stage'=>$progress['stage'],'url'=>$tasks['url'],'detail'=>''];
         }
     } else $tasks['note']='Run the Cloud database upgrade to enable this lesson.';
     $courses['tasks']['first-list']=$tasks;
@@ -133,7 +135,43 @@ function vp3_training_dashboard_v1(PDO $pdo, array $user, array &$sessions=[]): 
         }
         $cards[$id]=['name'=>$row['display_name'],'label'=>$row['label'],'id'=>$id,'description'=>$row['description'],
             'photo'=>(int)$row['photo_asset_id'],'admin_only'=>$row['admin_only'],'active'=>$row['active'],'available'=>$row['available'],
-            'planned'=>$planned, 'courses'=>$lessons,'edit'=>url('/chat.php').'?edit_specialist='.rawurlencode($id)];
+            'proactive'=>$row['activity_mode']==='proactive','planned'=>$planned, 'courses'=>$lessons,'edit'=>url('/chat.php').'?edit_specialist='.rawurlencode($id)];
     }
     return $cards;
+}
+
+/** Prefer a saved attempt over an unstarted lesson. Never recommend repeating earned credit. */
+function vp3_training_suggestion_v1(array $cards, array $sessions): ?array
+{
+    $first = null;
+    foreach (['tasks','planning','operator'] as $id) {
+        $card = $cards[$id] ?? null;
+        if (!$card || !$card['active'] || !$card['proactive']) continue;
+        foreach ($card['courses'] as $key=>$course) {
+            if (!$course['url'] || $course['best'] >= $course['total']) continue;
+            $attempts = $sessions[$key] ?? [];
+            $session = reset($attempts);
+            $stage = (int)($session['stage'] ?? 0);
+            $suggestion = ['lesson'=>$course['lesson'],'url'=>$session['url'] ?? $course['url'],
+                'action'=>$session?'Continue':'Start','next'=>vp3_training_steps_v1($key)[$stage],
+                'stage'=>$stage,'total'=>$course['total']];
+            if ($session) return $suggestion;
+            $first ??= $suggestion;
+        }
+    }
+    return $first;
+}
+
+/** Re-evaluate the suggestion for today's private briefing so stale attempts disappear on reopen. */
+function vp3_training_brief_suggestion_v1(PDO $pdo,array $user,int $agent,int $conversation): ?array
+{
+    try {
+        require_once __DIR__.'/private-owner-chat-v1.php';
+        vp3_private_owner_chat_scope_v1($pdo,$user,$agent,$conversation,false,true);
+        $sessions=[];
+        $cards=vp3_training_dashboard_v1($pdo,$user,$sessions);
+        return vp3_training_suggestion_v1($cards,$sessions);
+    } catch (Throwable $e) {
+        return null;
+    }
 }
