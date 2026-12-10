@@ -350,7 +350,7 @@
     avatar.setAttribute('aria-hidden', 'true');
     const body = element.querySelector('.message-text');
     body.setAttribute('role', 'status');
-    thread.insertBefore(element, thread.querySelector('.chat-listening-continuation'));
+    thread.insertBefore(element, thread.querySelector(':scope > .chat-listening-continuation'));
     body.textContent = message;
     thread.scrollTop = thread.scrollHeight;
   }
@@ -2542,7 +2542,7 @@
   function addMessage(role, text, sources = [], media = [], playlistTitle = '', stemMedia = [], actions = [], cards = [], systemAppActionCard = null, knowledgeDraft = null, canvasMedia = null, youtubeResults = null, scrollToEnd = true) {
     if (welcome) welcome.hidden = true;
     const el = messageElement(role, text, sources, media, playlistTitle, stemMedia, actions, cards, systemAppActionCard, canvasMedia, youtubeResults);
-    const listening=thread.querySelector('.chat-listening-continuation');
+    const listening=thread.querySelector(':scope > .chat-listening-continuation');
     if(listening)thread.insertBefore(el,listening);else thread.appendChild(el);
     window.VP3KnowledgeActionsR9?.show(knowledgeDraft,el.querySelector('.message-body')||el);
     if(systemAppActionCard && systemAppActionCard.action_id){
@@ -2579,7 +2579,7 @@
     if (welcome) welcome.hidden = true;
     const el = messageElement('assistant', 'Searching Stonefellow data');
     el.classList.add('typing');
-    const listening=thread.querySelector('.chat-listening-continuation');
+    const listening=thread.querySelector(':scope > .chat-listening-continuation');
     if(listening)thread.insertBefore(el,listening);else thread.appendChild(el);
     thread.scrollTop = thread.scrollHeight;
     return el;
@@ -5186,7 +5186,7 @@
   function insertHistoryMessage(element,id) {
     const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>node!==element&&Number(node.dataset.chatMessageId)>Number(id));
     const pending=thread.querySelector('.message:not([data-chat-message-id])');
-    thread.insertBefore(element,next||pending||thread.querySelector('.chat-listening-continuation'));
+    thread.insertBefore(element,next||pending||thread.querySelector(':scope > .chat-listening-continuation'));
   }
   async function openParkedHistorySource(record,button) {
     if(busy||restoringConversation||!contextReady)return;
@@ -5228,7 +5228,7 @@
     historyPager.addEventListener('click',()=>void loadEarlierHistory());thread.prepend(historyPager);
   }
   function renderNewerHistoryPager() {
-    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>Number(node.dataset.chatMessageId)>Number(historyPaging?.after_message_id||0))||thread.querySelector('.message:not([data-chat-message-id])')||thread.querySelector('.chat-listening-continuation');
+    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>Number(node.dataset.chatMessageId)>Number(historyPaging?.after_message_id||0))||thread.querySelector('.message:not([data-chat-message-id])')||thread.querySelector(':scope > .chat-listening-continuation');
     historyNewerPager?.remove();historyNewerPager=null;
     if(!historyPaging?.has_newer)return;
     historyNewerPager=document.createElement('button');historyNewerPager.type='button';historyNewerPager.className='chat-history-earlier';
@@ -7169,7 +7169,7 @@
       previous?.remove();
       const element = messageElement('assistant',text);
       element.dataset.agentVoiceGreeting = text;
-      const listening = thread.querySelector('.chat-listening-continuation');
+      const listening = thread.querySelector(':scope > .chat-listening-continuation');
       thread.insertBefore(element,listening);
       thread.scrollTop = thread.scrollHeight;
       return element;
@@ -8147,7 +8147,8 @@
           ||position<0||(result.operation==='resume'&&position!==action.position_seconds))return false;
         stopMediaQueue();
         const activeReply=currentReply();
-        const host=listeningHost(options.musicChat===true?(activeReply.querySelector('.message-body')||activeReply):null);
+        const inlineReply=options.musicChat===true && activeReply?.matches('[data-chat-message-role="assistant"]');
+        const host=listeningHost(inlineReply?(activeReply.querySelector('.message-body')||activeReply):null);
         const fromOffer=Number.isSafeInteger(action.offer_message_id)&&action.offer_message_id>0;
         renderListeningContinuation(host,{...track,last_position_seconds:position},fromOffer||options.musicChat===true);
         const audio=host?.querySelector('audio');

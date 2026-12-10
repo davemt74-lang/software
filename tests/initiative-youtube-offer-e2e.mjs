@@ -636,7 +636,8 @@ try{
   const coldPick=coldReport.findings.find(item=>item.id===coldRef);
   assert.equal(coldPick?.title,'First Light');
   assert.match(coldPick.summary,/Fixture Artist.*VP3 Music Library/u);
-  assert.equal(coldPick.question,'Want to hear this track?');
+  const offeredQuestion='Want to play “First Light” by Fixture Artist?';
+  assert.equal(coldPick.question,offeredQuestion);
   assert.ok(coldPick.actions.some(action=>action.href==='/fixture-artist'));
   assert.deepEqual((await state()).runs,beforeColdRead.runs,'Opening the report cannot schedule work.');
 
@@ -685,7 +686,7 @@ try{
   assert.equal(coldMessage.role,'assistant');
   assert.deepEqual(JSON.parse(coldMessage.context_json).sources.map(source=>source.source),[coldRef]);
   await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.syncConversation(16));
-  const coldOffer=page.locator('[data-chat-message-role="assistant"]').filter({hasText:'Want to hear this track?'});
+  const coldOffer=page.locator('[data-chat-message-role="assistant"]').filter({hasText:offeredQuestion});
   await coldOffer.waitFor({timeout:45000});
   assert.equal(await coldOffer.count(),1);
   assert.match(await coldOffer.innerText(),/First Light/u);
