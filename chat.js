@@ -1845,6 +1845,7 @@
       profile_speech:raw.profile_speech && typeof raw.profile_speech==='object' ? raw.profile_speech : null,
       profile_attention:raw.profile_attention && typeof raw.profile_attention==='object' ? raw.profile_attention : null,
       initiative_work:raw.initiative_work && typeof raw.initiative_work==='object' ? raw.initiative_work : null,
+      image_concept:raw.source==='agent_initiative' && raw.initiative_output?.type==='initiative_image_concept',
       coordination_primary:raw.source==='agent_initiative' && raw.initiative_output?.type==='initiative_coordination'
         ? Object.keys(raw.initiative_output.evidence_revisions || {})[0] : null,
       stoneward_played:raw.stoneward_played===true,
@@ -3437,6 +3438,29 @@
       });
       post.actions.append(button);post.replyButton=button;
     }
+    if(post.imageConcept && post.state==='open' && !post.unavailable){
+      if(!post.generateButton){
+        const generate=document.createElement('button');generate.type='button';generate.className='chat-agent-action';
+        generate.textContent='Generate image';post.generateButton=generate;post.actions.prepend(generate);
+        generate.addEventListener('click',async event=>{
+          const revision=post.revision;
+          const current=()=>post.revision===revision&&post.state==='open'&&!post.unavailable&&thread.contains(post.element)
+            &&initiativeIdentityMatchesV1()&&post.conversation_id===conversationId;
+          if(!event.isTrusted||!current()||generate.disabled)return;
+          generate.disabled=true;generate.textContent='Queuing image…';
+          try{
+            const state=await window.VP3ImageConceptAction({...initiativePage,cid:post.conversation_id},'generate_concept',
+              {message_id:post.message_id,revision,reply_ref:post.reply_ref});
+            if(current()){
+              generate.textContent=({completed:'Image created',queued:'Image queued',generating:'Creating image…'})[state.status]||'Check Image History';
+              recoveryStatus(state.message);
+            }
+          }catch(error){
+            if(current()){generate.disabled=false;generate.textContent='Generate image';recoveryStatus(error.message);}
+          }
+        });
+      }
+    }else if(post.generateButton){post.generateButton.remove();post.generateButton=null;}
     if(post.quickActions){
       post.quickActions.remove();post.quickActions=null;
     }
@@ -3607,7 +3631,8 @@
       const mediaOffer=namedMediaOffer||(coordinationQuestion&&['casual:media','casual:music','casual:youtube','casual:youtube_history'].includes(primary));
       const post={message_id:messageId,owner_user_id:owner,agent_id:agent,conversation_id:cid,run_id:marker.run_id,
         reply_ref:followthrough.reply_ref,revision:followthrough.revision,state:followthrough.state,element,actions,status,coordination,coordinationQuestion,
-        nativeTrackOffer:coordinationQuestion&&/^media:track:[1-9][0-9]*$/.test(primary||''),mediaOffer,namedMediaOffer,stonewardOffer,stonewardPlayed:stonewardOffer&&context.stoneward_played===true};
+        imageConcept:context.image_concept===true,nativeTrackOffer:coordinationQuestion&&/^media:track:[1-9][0-9]*$/.test(primary||''),
+        mediaOffer,namedMediaOffer,stonewardOffer,stonewardPlayed:stonewardOffer&&context.stoneward_played===true};
       initiativePosts.set(messageId,post);renderInitiativePostV1(post);
       const outcome=initiativeOutcomes.get(messageId);if(outcome)applyInitiativeFollowthroughV1(outcome);
     }

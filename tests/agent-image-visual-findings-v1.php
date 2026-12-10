@@ -27,6 +27,11 @@ canvas_pipeline_check($run!==null&&$run['goal']['sources']===[$ref=>$task['revis
     'the queued job binds the report revision to the correct conversation and Agent');
 canvas_pipeline_check(vp3_initiative_schedule_media_images_v1($pdo,$owner,$policy,$now)==='already_handled',
     'repeated scheduler ticks do not create a second pending concept');
+require_once dirname(__DIR__).'/includes/agent-image-concept-actions.php';
+canvas_pipeline_check(empty(vp3_image_auto_preference($owner,7,11)['enabled']),'new Chats require explicit image approval');
+vp3_image_auto_save($pdo,$owner,7,11,true);
+$pref=vp3_image_auto_preference($owner,7,11);
+canvas_pipeline_check($pref['enabled']===true,'automatic concept generation is opt-in per private Chat');
 // A specialist can ask a question after discovery and before the concept worker finishes.
 $question=['source'=>'agent_initiative','initiative_output'=>['type'=>'initiative_coordination','state'=>'needs_owner',
     'question'=>'Who can confirm the rehearsal?','situation_id'=>hash('sha256','rehearsal decision')],
@@ -50,6 +55,20 @@ canvas_pipeline_check(vp3_initiative_schedule_media_images_v1($pdo,$owner,$polic
     &&count(coordination_fixture_runs('image.prepare',$ref))===1,'a handled topic stays deduplicated after completion');
 $reply=vp3_initiative_image_proposal_plan_v1(['result'=>$receipt,'goal'=>$run['goal'],'message'=>['message'=>$result['draft']]]);
 canvas_pipeline_check(($reply['tool']??'')==='image'&&str_contains($reply['plan']['prompt'],$task['subject']),'an explicit reply can generate the reviewed image prompt');
+coordination_fixture_presence('quiet');
+vp3_initiative_deliver_pending_v1($pdo,$owner,7);
+$delivered=coordination_fixture_receipt($run['id']);
+$message=(int)($delivered['initiative_message_id']??0);
+canvas_pipeline_check($message>0,'the current reviewed concept was posted in Chat');
+$context=json_decode($pdo->query('SELECT context_json FROM chat_messages WHERE id='.$message)->fetchColumn(),true);
+$approval=['message'=>$message]+array_intersect_key($context['initiative_work']['followthrough'],array_flip(['revision','reply_ref']));
+canvas_pipeline_check(vp3_image_auto_scan($pdo,$owner,7,11,$pref),'the first scan queues the newly posted concept');
+$job=vp3_image_concept_queue($pdo,$owner,7,11,$approval);
+canvas_pipeline_check($job['status']==='queued'&&!vp3_image_auto_scan($pdo,$owner,7,11,$pref),'manual approval and repeated scans share the same queued job');
+vp3_image_auto_save($pdo,$owner,7,11,false);
+$requests=0;
+$finished=vp3_image_tick_v1($pdo,$owner,vp3_image_row_v1($pdo,$owner,$job['id']),static function()use(&$requests){$requests++;});
+canvas_pipeline_check($requests===0&&$finished['status']==='failed','turning auto-create off stops the queued concept before dispatch');
 $bad=$result;$bad['output']['origin']='Media';
 canvas_pipeline_check(vp3_initiative_image_tool_result_v1($bad)===null,'a mismatched origin fails receipt validation');
 coordination_fixture_rule($pdo,$owner,'media','image_concept','watch');
@@ -88,6 +107,21 @@ $topRun=coordination_fixture_runs('image.prepare',$top)[0];
 canvas_pipeline_check(vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($topRun['id']),static fn()=>throw new LogicException('Unexpected provider call'))['ok']
     &&coordination_fixture_receipt($topRun['id'])['initiative_tool_result']['output']['origin']==='Top of Mind',
     'the completed concept attributes its inspiration to Top of Mind');
+vp3_initiative_deliver_pending_v1($pdo,$owner,7);
+$message=(int)(coordination_fixture_receipt($topRun['id'])['initiative_message_id']??0);
+canvas_pipeline_check($message>0,'the Top of Mind concept is available for one-click generation');
+$context=json_decode($pdo->query('SELECT context_json FROM chat_messages WHERE id='.$message)->fetchColumn(),true);
+$approval=['message'=>$message]+array_intersect_key($context['initiative_work']['followthrough'],array_flip(['revision','reply_ref']));
+$job=vp3_image_concept_queue($pdo,$owner,7,11,$approval);
+$provider=static function($url,$body)use(&$requests){$requests++;return image_fixture_response_v1($body['size']);};
+$finished=vp3_image_tick_v1($pdo,$owner,vp3_image_row_v1($pdo,$owner,$job['id']),$provider);
+canvas_pipeline_check($requests===1&&$finished['status']==='completed','explicit approval creates one image with auto-create off');
+$again=vp3_image_concept_queue($pdo,$owner,7,11,$approval);
+canvas_pipeline_check($again['id']===$job['id']&&$again['status']==='completed','replaying the approval returns the completed generation');
+$post=$pdo->query('SELECT context_json FROM chat_messages WHERE conversation_id=11 ORDER BY id DESC LIMIT 1')->fetchColumn();
+$post=json_decode($post,true);
+canvas_pipeline_check($post['image_concept_message_id']===$message&&$post['canvas_media']['asset_ids']===[$finished['asset']['id']],
+    'the original private timeline contains the generated asset linked to the reviewed concept');
 canvas_pipeline_check(vp3_visual_finding($pdo,$owner,$policy,$now->modify('+31 minutes'),[$top])===[],'an expired assessment cannot inspire a new concept');
 $pdo->prepare("UPDATE agent_workflow_receipts SET result_json='{}' WHERE run_id=? AND status='completed'")->execute([$id]);
 canvas_pipeline_check(vp3_visual_finding($pdo,$owner,$policy,$now,[$top])===[],'a mismatched completion receipt withdraws the finding');
@@ -95,4 +129,7 @@ canvas_pipeline_check(vp3_participant_creative_inspiration($pdo,$owner,$policy,$
     &&vp3_participant_creative_inspiration($pdo,$owner,$policy)['family']==='tasks','a queued portrait cannot silently substitute another source, and fresh discovery can use the Tasks specialist');
 $pdo->exec("UPDATE agent_memory_items SET is_active=0 WHERE id=601");
 canvas_pipeline_check($onlyTask()===[],'removing the task withdraws its image inspiration');
+$dir=media_studio_ensure_user_root(1);
+foreach(glob($dir.'/generated-*.png') as $file)unlink($file);
+rmdir($dir);rmdir(dirname($dir));
 echo "Visual finding scheduler checks passed.\n";

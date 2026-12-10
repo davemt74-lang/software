@@ -10,7 +10,7 @@ require_once __DIR__.'/agent-activity-scope-v1.php';
  */
 function vp3_phone_agent_source_kinds_v1(): array
 {
-    return ['gmail_draft','gmail_attention','agent_result','image','canvas'];
+    return ['gmail_draft','gmail_attention','agent_result','sponsored_ad','image','canvas'];
 }
 
 function vp3_phone_agent_source_text_v1(mixed $value,int $limit): string
@@ -39,7 +39,7 @@ function vp3_phone_agent_source_id_v1(string $kind,string $id): bool
     return match($kind){
         'gmail_draft'=>preg_match('/\A[a-f0-9]{32}\z/D',$id)===1,
         'gmail_attention'=>preg_match('/\A[a-f0-9]{64}\z/D',$id)===1,
-        'agent_result'=>preg_match('/\A[1-9][0-9]{0,15}\z/D',$id)===1,
+        'agent_result','sponsored_ad'=>preg_match('/\A[1-9][0-9]{0,15}\z/D',$id)===1,
         'image','canvas'=>preg_match('/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/D',$id)===1,
         default=>false,
     };
@@ -174,6 +174,8 @@ function vp3_phone_agent_source_image_v1(PDO $pdo,array $scope,string $id,int $n
     $row=vp3_image_row_v1($pdo,$scope['user'],$id);
     if((int)$row['agent_id']!==$scope['agent_id']||(int)$row['conversation_id']<1)return null;
     $scope=vp3_phone_agent_source_scope_v1($pdo,$scope['user'],$scope['agent_id'],(int)$row['conversation_id']);
+    $config=json_decode($row['config_json'],true);
+    if(isset($config['sample_ppr'])||isset($config['ad_delivery']))return null;
     $view=vp3_image_view_v1($pdo,$scope['user'],$row);
     if(!in_array($view['status'],['completed','file_unavailable'],true))return null;
     $run=vp3_image_run_v1($pdo,$scope['user'],$row);
@@ -250,6 +252,32 @@ function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $
         ['kind'=>'chat_message','message_id'=>(int)$id]);
 }
 
+function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $now):?array
+{
+    $q=$pdo->prepare("SELECT m.conversation_id,m.message,m.context_json,m.created_at FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+        WHERE m.id=? AND c.user_id=? AND COALESCE(c.user_agent_id,0)=? AND m.role='assistant' AND m.user_id IS NULL");
+    $q->execute([(int)$id,(int)$user['id'],$agent]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$row)return null;
+    $meta=json_decode($row['context_json'],true);
+    if(!in_array($meta['source']??'',['try_on_sample_ad','private_campaign_test'],true))return null;
+    $cid=(int)$row['conversation_id'];
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    vp3_private_owner_chat_scope_v1($pdo,$user,$agent,$cid);
+    $scope=vp3_phone_agent_source_scope_v1($pdo,$user,$agent,$cid);
+    $ids=$meta['canvas_media']['asset_ids']??[];
+    if(!is_array($ids)||count($ids)!==1||!is_int($ids[0]??null))return null;
+    require_once __DIR__.'/media-studio-v86.php';
+    $asset=media_studio_asset($ids[0],$user);
+    if(!$asset||$asset['media_type']!=='photo'||!media_studio_asset_payload($asset)['available'])return null;
+    $when=vp3_phone_agent_source_epoch_v1($row['created_at'],$now);
+    $parts=explode("\n",$row['message'],3);$title=$meta['ad_brand']??$parts[0];$product=$meta['ad_product']??($parts[1]??'Sponsored product');
+    $test=($meta['source']==='private_campaign_test'||!str_starts_with((string)($meta['campaign']??''),'ad-'));
+    $item=vp3_phone_agent_source_item_v1($scope,'sponsored_ad',$id,[hash('sha256',$row['context_json']),$row['message'],$ids[0]],
+        $title.' · '.$product,$test?'Test ad from your product activity.':'Sponsored ad from your product activity.',
+        'ready',false,'normal',$when,$when,['kind'=>'chat_message','message_id'=>(int)$id]);
+    return ['item'=>$item,'text'=>$row['message'],'asset_id'=>$ids[0]];
+}
+
 /** Missing/reassigned sources have no card. Authority/storage failures are not successful empty reads. */
 function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,string $kind,string $id,int $now): ?array
 {
@@ -261,6 +289,7 @@ function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,strin
             'gmail_attention'=>vp3_phone_agent_source_gmail_attention_v1($pdo,$scope,$id,$now),
             'image'=>vp3_phone_agent_source_image_v1($pdo,$scope,$id,$now),
             'canvas'=>vp3_phone_agent_source_canvas_v1($pdo,$scope,$id,$now),
+            'sponsored_ad'=>vp3_phone_ad_card_v1($pdo,$user,$agent,$id,$now)['item']??null,
             'agent_result'=>vp3_phone_agent_source_result_v1($pdo,$scope,$id,$now),
         };
         if($item!==null)vp3_phone_agent_source_scope_v1($pdo,$scope['user'],$agent,$item['conversation_id']);
@@ -293,6 +322,11 @@ function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int
             JOIN chat_conversations c ON c.id=a.conversation_id AND c.user_id=a.owner_user_id AND COALESCE(c.user_agent_id,0)=a.agent_id
             WHERE a.owner_user_id=? AND a.agent_id=? AND a.chat_hidden=0 AND a.conversation_id>0
                 AND COALESCE(a.draft_revision,a.active_revision,0)>0 ORDER BY a.updated_at DESC,a.id DESC LIMIT $count",
+        'sponsored_ad'=>"SELECT m.id AS source_id FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+            WHERE c.user_id=? AND COALESCE(c.user_agent_id,0)=? AND m.role='assistant' AND m.user_id IS NULL
+                AND (JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.source')='try_on_sample_ad'
+                  OR JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.source')='private_campaign_test')
+            ORDER BY m.id DESC LIMIT $count",
         'agent_result'=>"SELECT m.id AS source_id FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
             WHERE c.user_id=? AND COALESCE(c.user_agent_id,0)=? AND m.role='assistant' AND m.user_id IS NULL
                 AND JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.source')='agent_initiative'
@@ -345,6 +379,11 @@ function vp3_phone_agent_source_detail_v1(PDO $pdo,array $user,int $agent,string
     if($item===null||!preg_match('/\A[a-f0-9]{64}\z/D',$expectedRevision)
         ||!hash_equals($item['source_revision'],$expectedRevision))throw new RuntimeException('This Agent item changed. Refresh its latest version.',409);
     $detail=['kind'=>$kind,'target'=>$item['target']];
+    if($kind==='sponsored_ad'){
+        $ad=vp3_phone_ad_card_v1($pdo,$user,$agent,$id,$now);
+        if(!$ad||$ad['item']['source_revision']!==$expectedRevision)throw new RuntimeException('Ad changed.',409);
+        $detail['text']=$ad['text'];$detail['asset_id']=$ad['asset_id'];
+    }
     if($kind==='agent_result'){
         $scope=vp3_phone_agent_source_scope_v1($pdo,$user,$agent,$item['conversation_id']);
         $read=vp3_phone_agent_source_result_load_v1($pdo,$scope,$id);

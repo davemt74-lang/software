@@ -75,7 +75,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-media-v1.js?v=1" defer></script>
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
-  <script src="phone-agent-workspace-v1.js?v=5" defer></script>
+  <script src="phone-agent-workspace-v1.js?v=6" defer></script>
   <script src="phone-save-place-v1.js?v=2" defer></script>
   <script src="phone-information-ui-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-information-ui-v1.js'),0,12) ?>" defer></script>
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>

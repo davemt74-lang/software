@@ -104,6 +104,12 @@
     shell.append(toolbar,tabs,feedback,panel);container.replaceChildren(shell);
     let disposed = false,controller = null,timer = 0,tab = 'images',renderedTab = null,state = null,rows = [],brief = '',busy = false;
     const current = () => !disposed && shell.isConnected && identity === key(getScope());
+    const settings=node('details'),heading=node('summary','Image settings');
+    settings.append(heading);toolbar.after(settings);
+    settings.addEventListener('toggle',()=>{
+      if(settings.open&&settings.childElementCount===1&&current())
+        window.VP3ImageConceptControls?.mount(settings,initial,current);
+    });
     const labels = [['images','Images','Image History'],['prompts','Prompts','Prompt History'],['brainstorm','Brainstorming','Brainstorming']];
     const tabButtons = labels.map(([id,label,accessible]) => {
       const control = button(label,() => { tab = id; render(); });

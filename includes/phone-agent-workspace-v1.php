@@ -6,7 +6,7 @@ require_once __DIR__.'/phone-tracking-v1.php';
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/participant-updates-v1.php';
 
-const VP3_PHONE_AGENT_KINDS_V1=['gmail_draft','gmail_attention','agent_result','image','canvas'];
+const VP3_PHONE_AGENT_KINDS_V1=['gmail_draft','gmail_attention','agent_result','sponsored_ad','image','canvas'];
 
 function vp3_phone_agent_workspace_need_v1(bool $ok,int $code=422): void
 { if (!$ok) throw new RuntimeException('Phone Agent workspace access changed.', $code); }
@@ -146,10 +146,10 @@ function vp3_phone_agent_workspace_source_v1(PDO $pdo,array $user,int $agent,str
         &&(!array_key_exists('notification_eligible',$source)||is_bool($source['notification_eligible'])),503);
     vp3_phone_agent_workspace_chat_v1($pdo,(int)$user['id'],$agent,$source['conversation_id']);
     $target=$source['target'];
-    $targets=['gmail_draft'=>'gmail_draft','gmail_attention'=>'gmail_attention','agent_result'=>'chat_message','image'=>'image','canvas'=>'canvas'];
+    $targets=['gmail_draft'=>'gmail_draft','gmail_attention'=>'gmail_attention','agent_result'=>'chat_message','sponsored_ad'=>'chat_message','image'=>'image','canvas'=>'canvas'];
     vp3_phone_agent_workspace_need_v1(($target['kind']??null)===$targets[$kind]
         &&($target['agent_id']??null)===$agent&&($target['conversation_id']??null)===$source['conversation_id'],503);
-    $ids=['gmail_draft'=>'draft_id','gmail_attention'=>'item_ref','agent_result'=>'message_id','image'=>'generation_id','canvas'=>'canvas_id'];
+    $ids=['gmail_draft'=>'draft_id','gmail_attention'=>'item_ref','agent_result'=>'message_id','sponsored_ad'=>'message_id','image'=>'generation_id','canvas'=>'canvas_id'];
     $allowed=['kind','agent_id','conversation_id',$ids[$kind]];
     if ($kind==='canvas') $allowed[]='revision';
     if ($kind==='gmail_attention') $allowed=[...$allowed,'generation','origin','conversation_role'];

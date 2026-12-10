@@ -42,6 +42,17 @@ $tick=static fn($job,$fn)=>vp3_image_tick_v1($pdo,$user,vp3_image_row_v1($pdo,$u
 $out=$tick($job,$transport);expectTry($out['status']==='completed'&&$out['asset']['available'],'generated image saved');
 $tick($job,$transport);$cards=$pdo->query("SELECT context_json FROM chat_messages WHERE role='assistant' AND conversation_id=11")->fetchAll(PDO::FETCH_COLUMN);
 expectTry(count($cards)===1&&json_decode($cards[0],true)['canvas_media']['asset_ids']===[$out['asset']['id']]&&$count===1,'one private Chat image on replay');
+require_once dirname(__DIR__).'/includes/agent-image-concept-actions.php';
+require_once dirname(__DIR__).'/includes/participant-updates-v1.php';
+vp3_participant_updates_schema_v1($pdo);
+$pdo->exec("INSERT INTO agent_participant_settings_v1(owner_user_id,self_participant_id) VALUES(1,3)");
+$refs=vp3_image_concept_portrait_refs($pdo,$user,7,11,'Feature the main user at a concert');
+expectTry(count($refs)===2&&$refs[0]['id']===3&&$refs[1]['id']===$choices[0]['id'],'a main-user portrait includes the matching recent try-on item');
+expectTry(vp3_image_concept_portrait_refs($pdo,$user,7,11,'Illustrate the song “Feature the main user”')===[],'a quoted title does not attach the owner portrait');
+$pixels=vp3_image_concept_reference_images($pdo,$user,['agent_id'=>7,'conversation_id'=>11],['references'=>$refs],false,true);
+expectTry($pixels[0]==='data:image/jpeg;base64,'.base64_encode($jpeg)&&$pixels[1]==='data:image/png;base64,'.$photos[0]['b64_json'],'the image worker resolves the exact two references');
+$pdo->exec('UPDATE agent_participant_settings_v1 SET self_participant_id=0');
+denyTry(fn()=>vp3_image_concept_reference_images($pdo,$user,['agent_id'=>7,'conversation_id'=>11],['references'=>$refs],false,true),'changing the main user withdraws both references');
 $input['request']=bin2hex(random_bytes(16));$job=$run($input);$pdo->exec('UPDATE studio_participants SET local_visual_consent=0');
 expectTry($tick($job,$transport)['status']==='failed'&&$count===1,'revocation before dispatch blocks the provider');
 $pdo->exec('UPDATE studio_participants SET local_visual_consent=1');$input['request']=bin2hex(random_bytes(16));$job=$run($input);
@@ -108,6 +119,9 @@ $photoInput=array_replace($input,['details'=>'','request'=>bin2hex(random_bytes(
 $job=$run($photoInput);$tick($job,$render);
 expectTry($result($job)['match']['description']===$visual['description']&&$requests===1,'one analysis supplies both the preview and the saved placement');
 expectTry($result($job)['match']['campaign']['affiliate_url']===$visual['campaign']['affiliate_url'],'real-photo mode delivers the winning affiliate link');
+$automatic=$result($job)['generation'];
+$automaticResult=$tick($automatic,$render);
+expectTry($automaticResult['status']==='completed','the Agent renders a matched ad from a completed try-on without another owner approval');
 $_SESSION['vp3_try_on_photo_matches']=[];
 expectTry($run($photoInput)['id']===$job['id'],'generation replay retains its frozen match when the session cache expires');
 $unclear=$analyze($choices[0],static fn()=>['ok'=>true,'answer'=>'{"description":"The product is too blurry to identify.","keywords":[]}']);
@@ -140,3 +154,35 @@ $late=$tick($ad,static function()use($call,$back,$render){
 $result($mid);$result($mid);$allCards=$cards();$one=json_decode(end($allCards)['context_json'],true);
 expectTry($late['status']==='failed'&&count($allCards)===$priorCount+1&&$one['canvas_media']['asset_ids']===[$one['creative_asset']],'revocation during rendering publishes only one brand image even after replay');
 expectTry($one['actions'][0]['url']===vp3_sample_ads_catalog()['mesa']['affiliate_url'],'fallback keeps the winning affiliate URL');
+
+$info=$call('try_on_sample_info');
+expectTry($info['recent_photos']!==[]&&vp3_sample_ppr_recent_photos($pdo,$user,8,12)===[],'the Agent test offers only current Chat try-on photos');
+expectTry(vp3_sample_ppr_match(['analysis'=>'complete','advertising_keywords'=>['navy']])['winner']==='northline','one observed sample keyword qualifies');
+expectTry(vp3_sample_ppr_match(['analysis'=>'complete','advertising_keywords'=>['ceramic']])['winner']===null,'an unrelated upload creates no sample ad');
+$observe=static function($details,$fields=[])use($pdo,$user,$principal,$ctx,$choices){
+    return vp3_try_on_action($pdo,$user,$principal,$ctx,['action'=>'try_on_product_interest','product'=>$choices[1],'samples_only'=>true]+$fields,
+        static fn()=>['ok'=>true,'answer'=>json_encode(['description'=>'A fashion product.','keywords'=>[$details]])]);
+};
+$_SESSION['vp3_try_on_photo_matches']=[];
+$object=$observe('ceramic');
+expectTry(!$object['match']['winner']&&!isset($object['generation']),'uploading an unmatched product does not queue an image');
+$pref=$call('try_on_portraits')['likeness'];
+$call('try_on_likeness',['enabled'=>true,'version'=>$pref['version'],'portrait'=>$choices[0]]);
+foreach(['navy'=>['northline',35],'eyewear'=>['sol',50]] as $term=>[$key,$price]){
+    $_SESSION['vp3_try_on_photo_matches']=[];$outfit=$key==='sol';
+    $before=count($cards());$requests=0;
+    $decision=$observe($term,['own_outfit'=>$outfit]);
+    expectTry($decision['match']['winner']===$key,'Agent selects the sample from the uploaded photo');
+    $job=$decision['generation'];
+    $out=$tick($job,static function($url,$body)use(&$requests,$key,$photos,$outfit){
+        $requests++;
+        expectTry($body['images'][0]['image_url']==='data:image/png;base64,'.$photos[$outfit?1:0]['b64_json'],'saved likeness or the selected outfit is reference one');
+        expectTry($body['images'][1]['image_url']==='data:image/jpeg;base64,'.base64_encode(file_get_contents(dirname(__DIR__).'/assets/try-on-samples/'.$key.'.jpg')),'matching campaign product is reference two');
+        return image_fixture_response_v1();
+    });
+    expectTry($out['status']==='completed'&&$requests===1&&$observe($term,['own_outfit'=>$outfit])['generation']['id']===$job['id'],'the Agent renders once for repeated activity');
+    $all=$cards();$card=end($all);$meta=json_decode($card['context_json'],true);
+    expectTry(count($all)===$before+1&&$meta['campaign']===$key&&$meta['simulated_ppr_cents']===$price
+        &&$meta['match_terms']&&$meta['canvas_media']['asset_ids']===[$out['asset']['id']]&&$meta['personalized'],'one sponsored Chat image and simulated PPR receipt');
+}
+denyTry(fn()=>$observe('navy',['campaign'=>'sol']),'the client cannot choose the winning campaign');

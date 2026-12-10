@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 // The shipped Chat/voice clients and reply CSS are real. HTTP persistence,
 // intent/provider output, CAS and source changes are controlled transport
 // fixtures; actual authority/execution tests live at the PHP boundary.
-const files=['chat.js','chat-voice.js','agent-activity-hub-v1.js','voice-lease-v122.js','task-controls-voice-v1.js'];
+const files=['agent-image-concept-controls.js','chat.js','chat-voice.js','agent-activity-hub-v1.js','voice-lease-v122.js','task-controls-voice-v1.js'];
 const sources=Object.fromEntries(await Promise.all(files.map(async name=>[name,await fs.readFile(new URL('../'+name,import.meta.url),'utf8')])));
 const css=await fs.readFile(new URL('../chat.css',import.meta.url),'utf8');
 const preVoice=(await fs.readFile(new URL('../chat.php',import.meta.url),'utf8')).match(/\$voiceBootstrap = '([^']+)';/)[1];
@@ -14,7 +14,7 @@ const origin='https://initiative-followthrough.test';
 const reference=id=>(id===10?'a':id===11?'b':'c').repeat(64);
 function gate(){let arrive,release;return {arrived:new Promise(r=>{arrive=r;}),released:new Promise(r=>{release=r;}),arrive:()=>arrive(),release:()=>release()};}
 
-async function fixture(agent=7,{mobile=false,voice=false,coordination=false,example=false,quick=false}={}){
+async function fixture(agent=7,{mobile=false,voice=false,coordination=false,example=false,quick=false,image=false}={}){
   const context=await browser.newContext({viewport:{width:mobile?390:1280,height:850}}),sends=[],errors=[];
   const posts=new Map([10,11,20].map(id=>[id,{message_id:id,owner_user_id:1,agent_id:agent,
     conversation_id:id===20?43:42,run_id:90+id,reply_ref:reference(id),revision:1,state:'open'}]));
@@ -35,7 +35,7 @@ async function fixture(agent=7,{mobile=false,voice=false,coordination=false,exam
   },{voice});
   const messages=cid=>[
     ...histories.get(cid).map(id=>{const p=posts.get(id);return {id,role:'assistant',message:id===10?(quick?'Would you like me to investigate the launch research?':'I can investigate the launch research.'):id===11?'I can prepare the product follow-up.':'Another Chat has its own proposal.',
-      context_json:JSON.stringify({source:'agent_initiative',...(coordination&&(id===10||id===11)
+      context_json:JSON.stringify({source:'agent_initiative',...(image&&id===10?{initiative_output:{type:'initiative_image_concept'}}:{}),...(coordination&&(id===10||id===11)
         ?{initiative_output:{type:'initiative_coordination',state:id===10?'needs_owner':'watching'}}:{}),initiative_work:{owner_user_id:p.owner_user_id,agent_id:p.agent_id,
         conversation_id:p.conversation_id,run_id:p.run_id,review_actions:[],followthrough:{reply_ref:p.reply_ref,revision:p.revision,state:p.state}}})};}),
     ...(cid===42?[{id:12,role:'assistant',message:'Foreign owner metadata must not have a Reply action.',context_json:JSON.stringify({initiative_work:{owner_user_id:2,agent_id:agent,conversation_id:42,run_id:102,
@@ -52,6 +52,7 @@ async function fixture(agent=7,{mobile=false,voice=false,coordination=false,exam
       <button id="newChatButton">New Chat</button><div id="chatHistory"></div><section id="chatThread" data-view="chat"><div id="chatWelcome" hidden></div></section>
       <div id="chatComposerShell"><form id="chatForm"><textarea id="chatInput"></textarea><button id="sendChatButton">Send</button><button type="button" id="chatVoiceButton">Voice</button></form><div id="chatVoiceStatus"></div></div>
       <script>window.STONEFELLOW_CHAT={userId:1,agentId:${agent},initialConversationId:42,initialView:'chat',endpoint:'/api/chat-v236.php',csrf:'fixture',workingAttentionBinding:'owner-a-session'};</script>
+      ${image?'<script>window.VP3_IMAGE_STUDIO_V1={ownerKey:"1",agentId:7,csrf:"fixture",workingAttentionBinding:"owner-a-session",endpoint:"/api/chat-image-studio-v1.php"};</script><script src="/agent-image-concept-controls.js"></script>':''}
       ${preVoice}<script src="/chat.js"></script><script src="/chat-voice.js"></script>
       ${quick?'<script src="/voice-lease-v122.js"></script><script src="/task-controls-voice-v1.js"></script>':''}
       ${example?'<script>window.VP3_ORB_CONFIG={ownerKey:"1",agentId:7,activityEndpoint:"/api/hub",workingAttentionBinding:"owner-a-session"};</script><script src="/agent-activity-hub-v1.js"></script>':''}`});
@@ -105,6 +106,23 @@ const send=async(page,text)=>{await page.locator('#chatInput').fill(text);await 
 const settled=page=>page.waitForFunction(()=>!window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy());
 
 try{
+  const image=await fixture(7,{image:true});
+  try{
+    const page=await image.open(),post=page.locator('[data-chat-message-id="10"]');
+    await page.route('**/api/chat-image-studio-v1.php',async route=>{
+      const body=route.request().postDataJSON();
+      assert.deepEqual([body.action,body.message_id,body.revision,body.reply_ref,body.conversation_id],
+        ['generate_concept',10,1,reference(10),42]);
+      await route.fulfill({json:{ok:true,state:{status:'queued',message:'Image queued.'}}});
+    });
+    await page.locator('#chatInput').fill('Keep this draft');
+    await post.getByRole('button',{name:'Generate image'}).click();
+    await post.getByRole('button',{name:'Image queued'}).waitFor();
+    assert.equal(await post.locator('[data-initiative-reply]').count(),1);
+    assert.equal(await page.locator('#chatInput').inputValue(),'Keep this draft');assert.equal(image.sends.length,0);
+    assert.equal(await page.locator('[data-chat-message-id="11"]').getByRole('button',{name:'Generate image'}).count(),0);
+    console.log('PASS one-click image approval preserves the draft and Reply on the exact concept');
+  }finally{await image.context.close();}
   for(const mobile of [false,true]){
     const quick=await fixture(7,{voice:true,coordination:true,mobile,quick:true});
     try{

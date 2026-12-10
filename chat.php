@@ -684,6 +684,7 @@ $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-image-com
     . '<script src="'.e(url('/chat-campaign-test.js?v='.substr(hash_file('sha256',__DIR__.'/chat-campaign-test.js'),0,12))).'"></script>'
     . '<link rel="stylesheet" href="'.e(url('/chat-try-on.css?v='.substr(hash_file('sha256',__DIR__.'/chat-try-on.css'),0,12))).'"><script src="'.e(url('/chat-try-on.js?v='.substr(hash_file('sha256',__DIR__.'/chat-try-on.js'),0,12))).'"></script>'
     . '<link rel="stylesheet" href="'.e(url('/chat-image-studio-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-image-studio-v1.css'),0,12))).'">'
+    . '<script src="'.e(url('/agent-image-concept-controls.js?v='.substr(hash_file('sha256',__DIR__.'/agent-image-concept-controls.js'),0,12))).'"></script>'
     . '<script>window.VP3_IMAGE_STUDIO_V1='.json_encode([
         'endpoint'=>url('/api/chat-image-studio-v1.php'),
         'csrf'=>csrf_token(),'ownerKey'=>(string)$user['id'],

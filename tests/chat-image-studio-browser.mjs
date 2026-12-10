@@ -98,7 +98,7 @@ async function boot({cid=11,ensure='ready'}={}) {
     }};
   },{cid,ensure});
   for (const file of ['agent-activity-hub-v1.css','chat-image-studio-v1.css']) await page.addStyleTag({content:await source(file)});
-  for (const file of ['chat-image-studio-v1.js','agent-activity-hub-v1.js']) await page.addScriptTag({content:await source(file)});
+  for (const file of ['agent-image-concept-controls.js','chat-image-studio-v1.js','agent-activity-hub-v1.js']) await page.addScriptTag({content:await source(file)});
   await page.evaluate(() => document.getElementById('launchImageStudio').addEventListener('click',event =>
     window.VP3AgentActivityHub.openSpecialist('image-generator',event.currentTarget,{label:'Image Generator'})));
 }
@@ -121,6 +121,21 @@ try {
     assert.equal(brainRequests(),0);
     assert.equal(calls.some(call => call.path!=='/api/chat-image-studio-v1.php'),false);
     assert.ok(await panel.getByText('Chat 14',{exact:false}).count()>0);
+  });
+  await check('image settings read and save auto-create in the active private Chat',async()=>{
+    let enabled=false;
+    await page.route('**/api/chat-image-studio-v1.php',async route=>{
+      const body=route.request().postDataJSON();
+      if(!['auto_state','auto_set'].includes(body.action))return route.fallback();
+      assert.equal(body.conversation_id,11);assert.equal(body.owner_key,'1');assert.equal(body.agent_id,7);
+      if(body.action==='auto_set')enabled=body.enabled;
+      return route.fulfill({json:{ok:true,state:{enabled}}});
+    });
+    await panel.getByText('Image settings',{exact:true}).click();
+    await panel.getByText('Auto-create is off.',{exact:true}).waitFor();
+    await panel.getByLabel('Auto-create suggested images').check();
+    await panel.getByText('Auto-create is on.',{exact:true}).waitFor();
+    assert.equal(enabled,true);await panel.getByText('Image settings',{exact:true}).click();
   });
   await check('keyboard arrows select the accessible history tabs',async () => {
     const images=panel.getByRole('tab',{name:'Image History'});await images.focus();await images.press('ArrowRight');

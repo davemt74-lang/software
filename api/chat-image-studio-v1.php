@@ -20,7 +20,7 @@ try{
         throw new RuntimeException('Your Agent session changed.',403);
     }
     $action=$input['action']??null;
-    $fields=match($action){'history'=>['before'],'brainstorm'=>['request_id','source_revision','brief'],default=>throw new InvalidArgumentException('Choose an image studio operation.')};
+    $fields=match($action){'auto_state'=>[],'auto_set'=>['enabled'],'generate_concept'=>['message_id','revision','reply_ref'],'history'=>['before'],'brainstorm'=>['request_id','source_revision','brief'],default=>throw new InvalidArgumentException('Choose an image studio operation.')};
     if(array_diff(array_keys($input),['action','owner_key','agent_id','conversation_id','csrf_token',...$fields])
         ||!is_int($input['agent_id']??null)||$input['agent_id']<0||!is_int($input['conversation_id']??null)||$input['conversation_id']<1){
         throw new InvalidArgumentException('Choose the current Agent and saved Chat.');
@@ -28,7 +28,23 @@ try{
     $pdo=db();if(!$pdo)throw new RuntimeException('Image history is unavailable.',503);
     $scope=vp3_agent_activity_scope_v1($pdo,$user,$input['agent_id'],$input['conversation_id']);
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-    if($action==='history'){
+    if(in_array($action,['auto_state','auto_set','generate_concept'],true)){
+        require_once dirname(__DIR__).'/includes/agent-image-concept-actions.php';
+        $agent=$input['agent_id'];$chat=$input['conversation_id'];
+        vp3_private_owner_chat_scope_v1($pdo,$user,$agent,$chat);
+        if($action==='generate_concept'){
+            if(!is_int($input['message_id']??null)||$input['message_id']<1||!is_int($input['revision']??null)||$input['revision']<1
+                ||!is_string($input['reply_ref']??null)||!preg_match('/^[a-f0-9]{64}$/D',$input['reply_ref']))throw new InvalidArgumentException();
+            $row=vp3_image_concept_queue($pdo,$user,$agent,$chat,['message'=>$input['message_id'],'revision'=>$input['revision'],'reply_ref'=>$input['reply_ref']]);
+            $state=['status'=>$row['status'],'message'=>$row['message']];
+        }else{
+            if($action==='auto_set'){
+                if(!is_bool($input['enabled']??null))throw new InvalidArgumentException();
+                vp3_image_auto_save($pdo,$user,$agent,$chat,$input['enabled']);
+            }
+            $state=['enabled'=>!empty(vp3_image_auto_preference($user,$agent,$chat)['enabled'])];
+        }
+    }elseif($action==='history'){
         $before=$input['before']??null;
         if($before!==null&&(!is_int($before)||$before<1))throw new InvalidArgumentException('Choose a valid image history page.');
         $state=vp3_image_studio_state_v1($pdo,$scope,$before);

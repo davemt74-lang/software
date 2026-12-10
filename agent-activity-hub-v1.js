@@ -877,7 +877,10 @@
       const link = key === 'development' ? settingsLink('Agent Development settings',settings.developmentAdmin)
         : settingsLink('Image model settings',settings.imagesAdmin);
       if (link) view.body.append(link);
-      if (key === 'image-generator') view.body.append(node('p','Choose image size, quality, and background for each generation request.'));
+      if (key === 'image-generator' && positive(current.cid)) {
+        window.VP3ImageConceptControls?.mount(view.body,current,
+          ()=>specialistSettings===view && signature(scope())===signature(current) && !accessRejected);
+      }
     }
     if (!view.body.childElementCount) view.body.append(node('p','This specialist has no saved settings for this Chat.'));
   }

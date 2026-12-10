@@ -15,7 +15,17 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
     return vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$binding,$now,$agent):string{
         $live=vp3_initiative_access_v1($pdo,$user,$binding);
         $owner=(int)$live['id'];
-        if(table_exists('vp3_participant_creative_photos_v1')){
+        require_once __DIR__.'/agent-image-concept-actions.php';
+        $pref=vp3_image_auto_preference($live,$agent,$binding['conversation_id']);
+        if(!empty($pref['enabled'])){
+            try{
+                if(vp3_image_auto_scan($pdo,$live,$agent,$binding['conversation_id'],$pref))return 'queued';
+            }catch(PDOException $error){throw $error;}
+            catch(RuntimeException|DomainException $error){
+                if(!in_array($error->getCode(),[403,404,409,503],true))throw $error;
+            }
+        }
+        if(($pref['enabled']??true)&&table_exists('vp3_participant_creative_photos_v1')){
             require_once __DIR__.'/participant-creative-images-v1.php';
             try{
                 if(vp3_participant_creative_schedule($pdo,$live,$binding,$now)==='queued')return 'queued';
