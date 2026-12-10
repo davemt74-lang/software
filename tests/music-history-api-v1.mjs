@@ -291,6 +291,19 @@ try {
   equal(ledgers(), beforeRemovedStart, 'Cleared source receipt blocks a new selected native start.');
   equal(fixture.readDb('SELECT * FROM agent_connection_youtube_usage_v1'), originalUsage, 'No acceptance case imported or searched a live provider.');
   ok(!/Fatal error|PHP Warning|Parse error/.test(fixture.logs), fixture.logs.slice(-15000));
+  sql('CREATE TABLE music_history_hidden_v1(owner_id INTEGER,entry_ref TEXT,PRIMARY KEY(owner_id,entry_ref))');
+  sql('ALTER TABLE tracks ADD COLUMN lyrics TEXT');
+  sql("UPDATE tracks SET lyrics='Moon above the station' WHERE id=71");
+  const entry = {...pageFields(full), entry_ref:fixture.seeded.refs.repeat};
+  equal((await response(history('lyrics',entry))).lyrics,'Moon above the station','Exact catalog track lyrics');
+  const countsBeforeRemove = fixture.readDb('SELECT COUNT(*) AS n FROM track_play_sessions')[0].n;
+  await response(history('remove',entry));
+  await response(history('remove',entry));
+  equal(fixture.readDb('SELECT COUNT(*) AS n FROM track_play_sessions')[0].n,countsBeforeRemove,'Removing a row preserves original listening receipts');
+  const reread=(await response(history('read',pageFields(full)))).music_history_v1;
+  ok(!reread.items.some(row=>row.entry_ref===entry.entry_ref),'Old history cards exclude the removed play');
+  ok(!(await query({source:'vp3'})).items.some(row=>row.entry_ref===entry.entry_ref),'New queries exclude the removed play');
+  await response(history('lyrics',entry),409);
   console.log(`Music history HTTP: ${checks} checks passed (real PHP APIs, canonical receipts, no live provider).`);
 } catch (error) {
   console.error(fixture.logs.slice(-20000));

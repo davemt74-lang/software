@@ -635,6 +635,13 @@ CREATE TABLE IF NOT EXISTS user_media_assets (
   CONSTRAINT fk_user_media_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS music_history_hidden_v1 (
+  owner_id INT UNSIGNED NOT NULL,
+  entry_ref VARCHAR(240) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  PRIMARY KEY (owner_id,entry_ref),
+  FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS vp3_media_lyrics (
         owner_id INT UNSIGNED NOT NULL, asset_id BIGINT UNSIGNED NOT NULL, import_hash CHAR(64) NULL,
         lyrics TEXT NOT NULL, specialist_enabled SMALLINT NOT NULL DEFAULT 1, revision INTEGER NOT NULL DEFAULT 0,

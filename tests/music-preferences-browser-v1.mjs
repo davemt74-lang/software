@@ -60,11 +60,21 @@ async function pageFor(viewport={width:1280,height:900}){
   await page.waitForFunction(()=>window.VP3_MUSIC_PREFERENCES_V1&&window.STONEFELLOW_CHAT_CONTINUITY?.conversationId?.()===43);
   await historyCard(page).locator('.vp3-music-history-items').waitFor();
   await resultCard(page).locator('.vp3-music-items').waitFor();
+  await openActions(historyRow(page,'native'));
   await choice(historyRow(page,'native'),'like').waitFor({state:'visible'});
   await page.waitForFunction(()=>[...document.querySelectorAll('.vp3-music-preferences')].every(box=>box.getAttribute('aria-busy')==='false'));
   return {page,context};
 }
+async function openActions(row){
+  const toggle=row.locator('.vp3-history-menu summary');
+  if(await toggle.count() && !await row.locator('.vp3-history-menu').evaluate(menu=>menu.open)){
+    const open=row.page().locator('.vp3-history-menu[open] summary');
+    if(await open.count())await open.first().click();
+    await toggle.click();
+  }
+}
 async function setChoice(page,row,value){
+  await openActions(row);
   const pending=preferenceResponse(page,'set');
   await choice(row,value).click();
   const response=await pending,data=await response.json();
@@ -102,6 +112,8 @@ async function capture(page,label,container,anchor){
   await page.screenshot({path:path.join(artifacts,label+'.png')});captures.push(label+'.png');
 }
 async function openSaved(page){
+  const open=page.locator('.vp3-history-menu[open] summary');
+  if(await open.count())await open.first().click();
   const pending=preferenceResponse(page,'list');
   await resultCard(page).getByRole('button',{name:'Music preferences',exact:true}).click();
   const response=await pending;equal(response.status(),200,'Saved choices use the actual private list handler');
@@ -142,14 +154,16 @@ try{
   equal(writes(),quietWrites,'Restoring history and song cards writes no preference or skip');
   equal([count('track_play_sessions'),count('vp3_youtube_playback_v1'),count('vp3_youtube_playlist_plays_v1')],quietPlays,'Preferences do not start playback');
   check(await page.locator('[data-music-preferences-open]').count()===1,'Player exposes saved music preferences');
-  check(await choice(historyRow(page,'native'),'clear').isDisabled(),'Neutral state has no preference to clear');
+  check((await choice(historyRow(page,'native'),'clear').count())===0,'Neutral state has no preference to clear');
 
   const liked=await setChoice(page,historyRow(page,'native'),'like');
   equal((await read(fixture.preferences.selections.native)).preference,'like','A history choice is durably saved');
+  await openActions(historyRow(page,'repeat'));
   await page.waitForFunction(ref=>document.querySelector(`[data-history-entry-ref="${ref}"] [data-music-preference="like"]`)?.getAttribute('aria-pressed')==='true',fixture.seeded.refs.repeat);
   check(await choice(historyRow(page,'repeat'),'like').getAttribute('aria-pressed')==='true','Repeated listens show one current song preference');
   await page.waitForFunction(id=>document.querySelector(`[data-music-result-id="${id}"] .vp3-music-item [data-music-preference="like"]`)?.getAttribute('aria-pressed')==='true',fixture.preferences.result.result_id);
   check(await choice(resultCard(page).locator('.vp3-music-item').first(),'like').getAttribute('aria-pressed')==='true','History and MC1 selections share the same current preference');
+  await openActions(historyRow(page,'native'));
   await capture(page,'desktop-history-like',historyRow(page,'native'),choice(historyRow(page,'native'),'like'));
 
   const mutationBodies=[];let lose=true;

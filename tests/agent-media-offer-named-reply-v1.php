@@ -47,4 +47,8 @@ if (!vp3_media_offer_named_reply_v1('play A Vacation Brain','A Vacation Brain'))
 if (vp3_media_offer_named_reply_v1('play A Vacation Brain','Vacation Brain Again')) {
     throw new RuntimeException('Named acceptance must not select a different track.');
 }
+if (!vp3_media_offer_named_reply_v1('Play “Vacation Brain” by Stonefellow.','Vacation Brain','Stonefellow')
+    ||vp3_media_offer_named_reply_v1('Play “Vacation Brain” by Another Artist.','Vacation Brain','Stonefellow')) {
+    throw new RuntimeException('An artist-qualified recommendation must match the offered recording.');
+}
 echo "AGENT_MEDIA_OFFER_NAMED_REPLY_V1=PASS\n";

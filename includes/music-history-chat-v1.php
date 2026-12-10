@@ -129,7 +129,7 @@ function vp3_music_history_chat_reference_v1(array $payload): array
     return array_intersect_key($payload,array_flip(['protocol','version','owner_user_id','agent_id','conversation_id','source_message_id','revision']));
 }
 
-function vp3_music_history_chat_context_v1(PDO $pdo,array $user,int $agent,int $cid,int $messageId,?string $revision=null): array
+function vp3_music_history_chat_context_v1(PDO $pdo,array $user,int $agent,int $cid,int $messageId,?string $revision=null,bool $includeRemoved=false): array
 {
     vp3_music_history_chat_dependencies_v1();$scope=vp3_music_history_scope_v1($pdo,$user,$agent,$cid);
     if($messageId<1)throw new RuntimeException('Choose a saved listening history page.',422);
@@ -143,6 +143,13 @@ function vp3_music_history_chat_context_v1(PDO $pdo,array $user,int $agent,int $
         throw new RuntimeException('This history page is unavailable in this Chat.',404);
     }
     if($revision!==null&&!hash_equals($snapshot['revision'],$revision))throw new RuntimeException('The history page changed. Refresh it before choosing a play.',409);
+    if(!$includeRemoved&&$snapshot['entry_refs']&&vp3_music_history_columns_v1($pdo,'music_history_hidden_v1','owner_id,entry_ref')){
+        $refs=$snapshot['entry_refs'];
+        $marks=implode(',',array_fill(0,count($refs),'?'));
+        $hidden=$pdo->prepare("SELECT entry_ref FROM music_history_hidden_v1 WHERE owner_id=? AND entry_ref IN ($marks)");
+        $hidden->execute([(int)$user['id'],...$refs]);
+        $snapshot['entry_refs']=array_values(array_diff($refs,$hidden->fetchAll(PDO::FETCH_COLUMN)));
+    }
     $snapshot['source_message_id']=$messageId;return $snapshot;
 }
 

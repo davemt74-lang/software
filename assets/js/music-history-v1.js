@@ -266,7 +266,10 @@
       }
       void query(record, fields, {reset:true});
     });
-    record.card.append(form);
+    const section = node('details','vp3-history-filter-panel');
+    section.open = Boolean(filters.query || filters.source !== 'both' || filters.from || filters.to || filters.from_at || filters.until_at);
+    section.append(node('summary','','Filter history'),form);
+    record.card.append(section);
   }
   function render(record) {
     const payload = record.payload;
@@ -288,43 +291,74 @@
     const list = node('ol', 'vp3-music-history-items');
     payload.items.forEach((item, index) => {
       const row = node('li', 'vp3-music-history-item'); row.dataset.historyEntryRef = item.entry_ref;
-      const top = node('div', 'vp3-music-history-item-heading');
-      top.append(node('span', 'vp3-music-history-ordinal', String(index + 1) + '.'));
-      const details = node('div', 'vp3-music-history-details');
-      details.append(node('strong', '', text(item.title)));
-      if (item.artist) details.append(node('span', 'vp3-music-history-artist', text(item.artist)));
-      const meta = node('div', 'vp3-music-history-meta');
-      meta.append(node('span', 'vp3-music-history-source', item.source === 'vp3' ? 'VP3' : item.source === 'youtube' ? 'YouTube' : 'Unavailable source'));
-      if (item.played_at) {
-        const time = node('time', 'vp3-music-history-time', localTime(item.played_at, payload.timezone)); time.dateTime = item.played_at;
-        meta.append(time);
-      }
-      details.append(meta);
-      details.append(node('span', 'vp3-music-history-evidence', item.evidence === 'unavailable' ? 'Listening evidence is no longer available.'
-        : item.evidence === 'measured' && item.listened_seconds !== null
-          ? (item.measurement === 'native_legacy_reported' ? 'Reported listening · ' : 'Measured listening · ') + duration(item.listened_seconds)
-          : 'Started only · no measured listening retained'));
-      if (!item.play_available) details.append(node('span', 'vp3-music-history-unavailable', 'Currently unavailable'));
-      top.append(details); row.append(top);
-      const controls = node('div', 'vp3-music-history-actions');
-      const play = button('Play again', () => void select(record, item, 'play'), 'vp3-music-history-primary');
+      const play = button('▶', () => void select(record, item, 'play'), 'vp3-history-play');
       play.setAttribute('aria-label', 'Play listen ' + (index + 1) + ': ' + text(item.title));
-      const add = button('Add to playlist', () => void select(record, item, 'add_to_playlist'));
-      add.setAttribute('aria-label', 'Add listen ' + (index + 1) + ' to playlist');
-      play.disabled = add.disabled = !item.play_available;
-      controls.append(play);
-      if (item.resume_available && item.resume_seconds !== null && item.resume_seconds > 0) {
-        const resume = button('Resume at ' + duration(item.resume_seconds), () => void select(record, item, 'resume'));
-        resume.setAttribute('aria-label', 'Resume listen ' + (index + 1) + ' at ' + duration(item.resume_seconds));
-        resume.disabled = !item.play_available; controls.append(resume);
+      play.title = 'Play again'; play.disabled = !item.play_available;
+      const title = node('strong', 'vp3-history-track', text(item.title));
+      title.title = text(item.title);
+      const artist = node('span', 'vp3-music-history-artist', text(item.artist));
+      artist.title = text(item.artist);
+      const source = item.source === 'vp3' ? 'VP3' : item.source === 'youtube' ? 'YouTube' : '';
+      const when = item.played_at ? localTime(item.played_at, payload.timezone) : '';
+      const meter = node('span', 'vp3-history-duration', item.listened_seconds === null ? '—' : duration(item.listened_seconds));
+      meter.title = [source, when, item.listened_seconds === null ? 'No measured listening' : item.measurement === 'native_legacy_reported' ? 'Reported listening' : 'Measured listening'].filter(Boolean).join(' · ');
+      const menu = node('details','vp3-history-menu');
+      const toggle = node('summary','','⋯');
+      toggle.setAttribute('aria-label','More actions for ' + text(item.title));
+      const options = node('div','vp3-history-options');
+      options.append(node('small','', [source,when].filter(Boolean).join(' · ')));
+      const choose = operation => { menu.open = false; void select(record,item,operation); };
+      const add = button('Add to playlist', () => choose('add_to_playlist'));
+      add.setAttribute('aria-label','Add listen ' + (index + 1) + ' to playlist');
+      add.disabled = !item.play_available;
+      if (item.resume_available && item.resume_seconds > 0) {
+        const resume = button('Resume at ' + duration(item.resume_seconds), () => choose('resume'));
+        resume.setAttribute('aria-label','Resume listen ' + (index + 1) + ' at ' + duration(item.resume_seconds));
+        options.append(resume);
       }
-      controls.append(add); row.append(controls); list.append(row);
-      if (item.play_available) window.VP3_MUSIC_PREFERENCES_V1?.attachItem(row, {
-        payload, item, selection:{kind:'history', source_message_id:payload.source_message_id,
-          revision:payload.revision, entry_ref:item.entry_ref},
-        current:() => current(record) && record.payload === payload && !record.retired,
-        onUnavailable:() => void read(record)
+      const lyrics = node('p','vp3-history-lyrics');
+      lyrics.setAttribute('role','status'); lyrics.hidden = true;
+      const showLyrics = button('Lyrics', async () => {
+        if (!lyrics.hidden) { lyrics.hidden = true; return; }
+        lyrics.hidden = false; lyrics.textContent = 'Loading lyrics…';
+        try {
+          const data = await api(record,'lyrics',{entry_ref:item.entry_ref});
+          lyrics.textContent = data.lyrics || 'No lyrics are available for this recording.';
+        } catch (error) { lyrics.textContent = error.message; }
       });
+      const remove = button('Remove from history', async () => {
+        if (!current(record,true) || record.retired) return;
+        remove.disabled = true;
+        try {
+          await api(record,'remove',{entry_ref:item.entry_ref});
+          for (const other of records) {
+            if (current(other) && !other.retired && other.payload.items?.some(entry => entry.entry_ref === item.entry_ref)) void read(other);
+          }
+        } catch (error) { remove.disabled = false; status(record,error.message,'error'); }
+      });
+      options.append(add,showLyrics,lyrics);
+      let preferencesMounted = false;
+      menu.addEventListener('toggle', () => {
+        if (!menu.open) { lyrics.hidden = true; return; }
+        const rect = toggle.getBoundingClientRect();
+        const composerTop = document.getElementById('chatComposerShell')?.getBoundingClientRect().top || innerHeight;
+        const bottom = Math.min(innerHeight, composerTop);
+        menu.classList.toggle('opens-up', bottom - rect.bottom < 265 && rect.top > bottom - rect.bottom);
+        list.querySelectorAll('details[open]').forEach(other => { if (other !== menu) other.open = false; });
+        if (preferencesMounted || !item.play_available) return;
+        preferencesMounted = !!window.VP3_MUSIC_PREFERENCES_V1?.attachItem(options, {
+          payload,item,menuOnly:true,selection:{kind:'history',source_message_id:payload.source_message_id,
+            revision:payload.revision,entry_ref:item.entry_ref},
+          current:() => current(record) && record.payload === payload && !record.retired,
+          onUnavailable:() => void read(record)
+        });
+      });
+      menu.addEventListener('keydown',event => {
+        if (event.key === 'Escape') { menu.open = false; toggle.focus(); }
+      });
+      menu.addEventListener('focusout',event => { if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false; });
+      options.append(remove); menu.append(toggle,options);
+      row.append(play,title,artist,meter,menu); list.append(row);
     });
     record.card.append(list);
     if (!payload.items.length) record.card.append(node('p', 'vp3-music-history-summary', 'No retained listening entries match these filters.'));
@@ -340,6 +374,9 @@
     record.status = node('p', 'vp3-music-history-status'); record.status.setAttribute('role', 'status'); record.status.hidden = true;
     record.card.append(record.status);
   }
+  document.addEventListener('pointerdown', event => {
+    for (const menu of document.querySelectorAll('.vp3-history-menu[open]')) if (!menu.contains(event.target)) menu.open = false;
+  });
   async function attach(message, payload, {live = false} = {}) {
     if (!message?.isConnected || !reference(payload)
         || Number(message.dataset.chatMessageId) !== payload.source_message_id) return null;

@@ -38,6 +38,7 @@ try{
     $fields=match($action){
         'query'=>[...$filters,'source_message_id','revision'],
         'read'=>['source_message_id','revision'],
+        'remove','lyrics'=>['source_message_id','revision','entry_ref'],
         'selection'=>['source_message_id','revision','entry_ref','operation','request_id','playlist_id','playlist_revision'],
         default=>throw new RuntimeException('Unknown history action.',422),
     };
@@ -47,6 +48,25 @@ try{
     if($action==='query'){
         $value=vp3_music_history_chat_query_v1($pdo,$user,$agent,$cid,array_intersect_key($input,array_flip($filters)),
             isset($input['source_message_id'])?$integer('source_message_id',1):0,isset($input['revision'])?$string('revision'):null);
+    }elseif($action==='remove'||$action==='lyrics'){
+        $id=$integer('source_message_id',1);$revision=$string('revision');$ref=$string('entry_ref');
+        $snapshot=vp3_music_history_chat_context_v1($pdo,$user,$agent,$cid,$id,$revision,$action==='remove');
+        if(!in_array($ref,$snapshot['entry_refs'],true))throw new RuntimeException('This listen is no longer on this history page.',409);
+        $value=['owner_user_id'=>(int)$user['id'],'agent_id'=>$agent,'conversation_id'=>$cid];
+        if($action==='remove'){
+            if(!vp3_music_history_columns_v1($pdo,'music_history_hidden_v1','owner_id,entry_ref'))throw new RuntimeException('Run Database Upgrade to enable history removal.',409);
+            $already=$pdo->prepare('SELECT 1 FROM music_history_hidden_v1 WHERE owner_id=? AND entry_ref=?');
+            $already->execute([(int)$user['id'],$ref]);
+            if($already->fetchColumn())vp3_music_history_api_reply_v1(200,['ok'=>true]+$value);
+            vp3_music_history_entry_v1($pdo,$user,$agent,$cid,$ref);
+            $sql='INSERT INTO music_history_hidden_v1(owner_id,entry_ref) VALUES(?,?)';
+            $sql.=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' ON DUPLICATE KEY UPDATE entry_ref=VALUES(entry_ref)':' ON CONFLICT DO NOTHING';
+            $pdo->prepare($sql)->execute([(int)$user['id'],$ref]);
+        }else{
+            $entry=vp3_music_history_entry_v1($pdo,$user,$agent,$cid,$ref);
+            $track=$entry['source']==='vp3'&&$entry['metadata_available']?music_media_track((int)$entry['source_id'],$user):null;
+            $value['lyrics']=trim((string)($track['lyrics']??''));
+        }
     }elseif($action==='read'){
         $id=$integer('source_message_id',1);$page=vp3_music_history_chat_read_v1($pdo,$user,$agent,$cid,$id,$string('revision'));
         $value=['assistant_message_id'=>$id,'answer'=>vp3_music_history_chat_answer_v1($page),'music_history_v1'=>$page];

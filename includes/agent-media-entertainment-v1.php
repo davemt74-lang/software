@@ -199,8 +199,8 @@ function vp3_media_native_item_v1(array $track,string $kind,bool $offers): array
     $reason=$resume?'You left '.$display.' at '.$positionLabel.' in the VP3 Media Player.'
         :'I found '.$display.' in the VP3 Music Library.'.($context!==''?' It’s listed under '.$context.'.':'');
     return ['ref'=>$ref,'revision'=>$track['revision'],'specialist'=>'media','kind'=>$kind,
-        'title'=>$title,'summary'=>$reason,'next_step'=>$resume?'Continue from '.$positionLabel.'.':'Play the track in the VP3 Media Player.',
-        'question'=>$resume?'Want to pick up where you left off?':'Want to hear this track?',
+        'title'=>$title,'summary'=>$reason,'next_step'=>$resume?'Continue from '.$positionLabel.'.':'Play '.$display.'.',
+        'question'=>$resume?'Want to pick up where you left off?':'Want to play '.$display.'?',
         'url'=>$track['url']??url('/track.php?id='.$id),'status'=>'ready','priority'=>'low',
         'trigger'=>$offers?($resume?'resume':'catalog_pick'):null,
         'track_id'=>$id,'artist_url'=>$track['artist_url']??null];
@@ -374,13 +374,15 @@ function vp3_media_offer_title_key_v1(string $title): string
     return trim($plain??'');
 }
 
-function vp3_media_offer_named_reply_v1(string $text,string $offeredTitle): bool
+function vp3_media_offer_named_reply_v1(string $text,string $offeredTitle,string $artist=''): bool
 {
     if(mb_strlen($text,'UTF-8')>220)return false;
     if(!preg_match('~\A(?:(?:yes|yeah|yep|sure|ok(?:ay)?)[,\s]+)?(?:please\s+)?(?:play|resume)(?:\s+me)?\s+(.+?)(?:\s+please)?[.!?]*\z~iu',$text,$match))return false;
     $request=vp3_media_offer_title_key_v1($match[1]);
     $expected=vp3_media_offer_title_key_v1($offeredTitle);
     if($request===''||$expected==='')return false;
+    $artistKey=vp3_media_offer_title_key_v1($artist);
+    if($artistKey!==''&&$request===$expected.' by '.$artistKey)return true;
     if(hash_equals($expected,$request))return true;
     // Spoken "play a Vacation Brain" can refer to the title "Vacation Brain".
     $withoutArticle=preg_replace('/\A(?:a|an|the)\s+/u','',$request,1);
@@ -423,7 +425,9 @@ function vp3_media_reply_target_v1(PDO $pdo,array $user,int $agent,int $cid,stri
         $trackId=filter_var($namedTrack[2],FILTER_VALIDATE_INT);
         if($trackId===false||$trackId<1)return null;
         $track=vp3_media_playable_track_v1($pdo,$user,$trackId,$namedTrack[1]==='track');
-        if($track===null||!vp3_media_offer_named_reply_v1($text,(string)$track['title']))return null;
+        if($track===null)return null;
+        $details=vp3_media_track_details_v1($pdo,$track);
+        if(!vp3_media_offer_named_reply_v1($text,$details['title'],$details['artist']))return null;
         $intent='play';
     }
     $mediaType=match(true){

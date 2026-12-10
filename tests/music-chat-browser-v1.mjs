@@ -213,6 +213,7 @@ try {
   const followupCard = resultCard(page, followup);
   equal(followup.music_chat_v1.items.map(item => [item.source,item.source_id]), [[chosen.source,chosen.source_id]], 'Exact follow-up uses stored ordering');
   await nativeStarted(page, followupCard);
+  check(await followupCard.locator('..').locator('#chatListeningContinuation audio').count()===1,'Requested VP3 transport is in its originating Chat reply');
   await waitUntil(() => nativeCount() === 1, 'Native player did not use the existing receipt endpoint');
   const commandsBefore = fixture.requests().filter(row => row.path === '/api/chat.php' && row.action === 'send').length;
   await page.locator('#chatInput').fill('pause'); await page.locator('#sendChatButton').click();
