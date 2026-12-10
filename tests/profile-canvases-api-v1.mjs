@@ -97,6 +97,7 @@ foreach([1,2] as $owner){
     $id='c0000000-0000-4000-8000-'.str_pad((string)$owner,12,'0',STR_PAD_LEFT);
     $agent=$owner===1?11:21;
     $insert->execute([$id,$owner,$agent,$agent,$owner,'Private draft '.$owner,$owner]);
+    $p->prepare('INSERT INTO vp3_coding_canvas_versions_v1(canvas_id,revision,code_item_id,artifact_hash,ever_activated) VALUES(?,1,?,?,1)')->execute([$id,$owner,hash('sha256',$snapshot)]);
     $pub->execute([$id,$owner,'canvas-'.$owner,'Public Canvas '.$owner,$snapshot,hash('sha256',$snapshot)]);
 }
 `, bootstrap]);

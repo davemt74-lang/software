@@ -79,6 +79,7 @@ function member_navigation_active_key(?string $scriptName = null): string
         'workspace-data.php'=>'workspace_data',
         'hosting.php'=>'hosting',
         'apps.php'=>'apps',
+        'specialist-training-dashboard.php'=>'specialist_training',
         'client-updates.php'=>'client_updates',
         'plugins.php'=>'plugins',
         'subscription.php'=>'subscription',
@@ -89,6 +90,7 @@ function member_navigation_active_key(?string $scriptName = null): string
         'commerce.php'=>'commerce',
         'campaigns.php'=>'campaigns',
         'advertising.php'=>'advertising',
+        'ad-partners.php'=>'advertising',
         'rewards.php'=>'rewards',
         'reward-inbox.php'=>'chat',
         'reward-considering.php'=>'chat',
@@ -121,6 +123,7 @@ function member_navigation_section_label(string $key): string
         'team','team_scheduling','team_workspaces'=>'Team',
         'music_workspace','music_library','music_releases','music_player'=>'Music',
         'account','homeserver','hosting','apps','client_updates','plugins','subscription','token_packs','ai_usage'=>'Account',
+        'specialist_training'=>'Build & Host',
         'admin'=>'Administration',
         default=>'Workspace',
     };

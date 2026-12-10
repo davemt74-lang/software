@@ -19,6 +19,10 @@ function vp3_phone_information_install_v1(PDO $pdo,string $options):void
         PRIMARY KEY(owner_user_id,device_id,exchange_id),
         FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_communication_profiles_v1(owner_user_id,device_id) ON DELETE CASCADE
     )".$options);
+    if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1','remind_epoch')){
+        try{$pdo->exec('ALTER TABLE vp3_phone_information_v1 ADD COLUMN remind_epoch BIGINT NULL');}
+        catch(PDOException $error){if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1','remind_epoch'))throw $error;}
+    }
     // Content-free deletion receipts fence delayed retries and preserve send budgets.
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_information_deleted_v1(
         owner_user_id INT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,exchange_id CHAR(32) NOT NULL,
@@ -121,7 +125,7 @@ function vp3_phone_information_view_v1(array $r,array $p,int $now):array
     $state=vp3_phone_information_state_v1($r,$p,$now);
     $hidden=in_array($state,['expired','canceled'],true);
     return ['exchange_id'=>$r['exchange_id'],'version'=>(int)$r['version'],'kind'=>$r['kind'],'state'=>$state,
-        'message'=>$hidden?'':$r['message'],'response'=>$hidden?'':$r['response'],'created_epoch'=>(int)$r['created_epoch'],
+        'remind_epoch'=>$state==='pending'?(int)($r['remind_epoch']??0):0,'message'=>$hidden?'':$r['message'],'response'=>$hidden?'':$r['response'],'created_epoch'=>(int)$r['created_epoch'],
         'updated_epoch'=>(int)$r['updated_epoch'],'expires_epoch'=>(int)$r['expires_epoch']];
 }
 function vp3_phone_information_list_v1(PDO $pdo,array $d,array $p,int $now):array
@@ -169,7 +173,7 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
 {
     $list=$action==='information_list';
     // Never trust an unlisted action even if a direct internal caller bypasses HTTP.
-    $allowed=$holder?['information_list','information_accept','information_decline','information_ack','information_reply','information_attach_file','information_download']:['information_list','information_create','information_cancel','information_create_file','information_download','information_delete'];
+    $allowed=$holder?['information_list','information_accept','information_remind','information_decline','information_ack','information_reply','information_attach_file','information_download']:['information_list','information_create','information_cancel','information_create_file','information_download','information_delete'];
     vp3_phone_information_need_v1(in_array($action,$allowed,true),403);
     if($action==='information_delete')return vp3_phone_information_delete_v1($pdo,$d,$input,$now);
     $p=vp3_phone_information_scope_v1($pdo,$d,$input,$now,$list);
@@ -229,6 +233,21 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
     vp3_phone_information_need_v1((int)$r['profile_revision']===(int)$p['revision']&&(int)$r['expires_epoch']>$now,409);
     $version=$input['version']??null;
     vp3_phone_information_need_v1(is_int($version)&&$version>0);
+    if($action==='information_remind'){
+        $due=$input['remind_epoch']??null;
+        vp3_phone_information_need_v1($holder && $r['state']==='pending' && array_key_exists('remind_epoch',$r),409);
+        vp3_phone_information_need_v1(is_int($due) && $due>$now && $due<(int)$r['expires_epoch']);
+        if((int)$r['remind_epoch']===$due && ($version===(int)$r['version'] || $version+1===(int)$r['version']))
+            return vp3_phone_information_list_v1($pdo,$d,$p,$now);
+        vp3_phone_information_need_v1($version===(int)$r['version'],409);
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET remind_epoch=?,version=version+1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$due,...$scope]);
+        $event=vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'agent_request','id'=>$id,'revision'=>(int)$p['revision'],
+            'wake_revision'=>$version+1,'expires_epoch'=>(int)$r['expires_epoch']],$now);
+        vp3_phone_information_need_v1(($event['state']??null)==='queued',409);
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET available_epoch=? WHERE event_ref=?',[$due,$event['event_ref']]);
+        vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET state='cancelled',last_code='reminder_rescheduled',updated_epoch=? WHERE owner_user_id=? AND device_id=? AND source_type='agent_request' AND source_id=? AND event_ref<>? AND state IN ('queued','retry')",[$now,...$scope,$event['event_ref']]);
+        return vp3_phone_information_list_v1($pdo,$d,$p,$now);
+    }
     $state=$r['state'];$response='';$file=null;
     switch($action){
         case 'information_cancel':

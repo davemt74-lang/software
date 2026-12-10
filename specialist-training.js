@@ -7,7 +7,7 @@ document.getElementById('copy-report')?.addEventListener('click',async()=>{
 
 const practiceHost=document.getElementById('shopping-practice');
 if(practiceHost){
-  window.VP3_ORB_CONFIG={taskControlsEndpoint:practiceHost.dataset.endpoint,csrf:practiceHost.dataset.csrf};
+  window.VP3_ORB_CONFIG ??= {taskControlsEndpoint:practiceHost.dataset.endpoint,csrf:practiceHost.dataset.csrf};
   document.addEventListener('DOMContentLoaded',()=>{
     window.VP3TaskWorkspaceV1.mount({host:practiceHost,scope:{owner:Number(practiceHost.dataset.owner),agent:Number(practiceHost.dataset.agent),cid:0},
       current:()=>practiceHost.isConnected,shoppingTraining:true,practiceListId:Number(practiceHost.dataset.list)});

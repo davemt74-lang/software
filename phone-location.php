@@ -5,7 +5,7 @@ header('Cache-Control: private, no-store, max-age=0');
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header('Permissions-Policy: geolocation=(self), camera=(self), microphone=()');
+header('Permissions-Policy: geolocation=(self), camera=(self), microphone=(self)');
 header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob: https://tile.openstreetmap.org; media-src 'self' blob: mediastream:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
 if (($_GET['shopping']??'')==='offline') { readfile(__DIR__.'/phone-offline-shopping.html'); exit; }
 $shared=[];
@@ -55,6 +55,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <link rel="stylesheet" href="phone-recording-holder-v1.css?v=1">
   <link rel="stylesheet" href="phone-media-drafts-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-drafts-v1.css'), 0, 12) ?>">
   <script src="phone-media-drafts-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-drafts-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-video-scene-capture-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-video-scene-capture-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-chat-video-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-chat-video-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-recording-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-recording-holder-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-camera-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-camera-holder-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-submission-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-submission-v1.js'), 0, 12) ?>" defer></script>
@@ -69,18 +71,19 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-task-lists-v3.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-task-lists-v3.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-review-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-holder-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-editor-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-editor-v1.css'), 0, 12) ?>">
+  <script src="phone-transcript-list.js?v=1" defer></script>
   <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-media-v1.js?v=1" defer></script>
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
-  <script src="phone-agent-workspace-v1.js?v=4" defer></script>
+  <script src="phone-agent-workspace-v1.js?v=5" defer></script>
   <script src="phone-save-place-v1.js?v=2" defer></script>
-  <script src="phone-information-ui-v1.js?v=5" defer></script>
+  <script src="phone-information-ui-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-information-ui-v1.js'),0,12) ?>" defer></script>
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
   <script src="phone-managed-call-ui-v1.js?v=5" defer></script>
   <script src="phone-handoff-v1.js?v=1" defer></script>
   <script src="phone-push-history-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-push-history-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-push-subscriptions-v1.js?v=<?= rawurlencode(substr(hash_file('sha256',__DIR__.'/phone-push-subscriptions-v1.js'),0,12)) ?>" defer></script>
-  <script src="phone-shell-v1.js?v=2" defer></script>
+  <script src="phone-shell-v1.js?v=<?= substr(hash_file('sha256',__DIR__.'/phone-shell-v1.js'),0,12) ?>" defer></script>
   <script src="phone-location-checkins-v1.js?v=1" defer></script>
   <script src="phone-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.js'), 0, 12) ?>" defer></script>
 </head>
@@ -108,6 +111,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <button type="button" role="tab" id="phone-tab-agent" aria-controls="phone-agent" aria-selected="false" tabindex="-1" hidden>Inbox<span id="phone-agent-unread" class="phone-agent-unread" hidden></span></button>
         <button type="button" role="tab" aria-label="Requests" id="phone-tab-requests" aria-controls="phone-requests" aria-selected="false" tabindex="-1">Requests<span id="phone-requests-count" class="phone-agent-unread" hidden></span></button>
         <button type="button" role="tab" id="phone-tab-lists" aria-controls="phone-lists" aria-selected="false" tabindex="-1">Lists</button>
+        <button type="button" role="tab" id="phone-tab-transcriptions" aria-controls="phone-transcriptions" aria-selected="false" tabindex="-1">Transcriptions</button>
         <button type="button" role="tab" id="phone-tab-location" aria-controls="phone-location-page" aria-selected="false" tabindex="-1">Location</button>
         <button type="button" role="tab" id="phone-tab-editor" aria-controls="phone-editor" aria-selected="false" tabindex="-1" hidden>Editor</button>
       </div>
@@ -116,6 +120,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <div id="phone-managed-alert-host"></div>
     </div>
   </header>
+  <dialog id="phone-response-dialog" aria-label="Phone response"><section id="phone-response-receipt" tabindex="-1" hidden></section><form method="dialog"><button type="submit">Close response</button></form></dialog>
   <section id="phone-connection" aria-labelledby="phone-label">
     <div class="phone-card">
       <p class="state" id="phone-badge">Phone Tracking</p>
@@ -159,6 +164,18 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
           <button id="phone-push-test" type="button" class="secondary" hidden>Send test notification</button>
           <p id="phone-push-feedback" role="status"></p>
           <p id="phone-push-test-state" role="status"></p>
+          <label id="phone-lock-screen-control" hidden>Lock-screen text
+            <select id="phone-lock-screen-mode">
+              <option value="action">Action only</option>
+              <option value="preview">Action + preview</option>
+              <option value="private">Private</option>
+            </select>
+          </label>
+          <fieldset id="phone-alert-routes" hidden><legend>Private Agent alerts</legend>
+            <?php foreach (['draft'=>'Email drafts','activity'=>'Other Agent updates'] as $key=>$label): ?>
+              <label><?= $label ?><select data-phone-alert-route="<?= $key ?>"><option value="now">Notify now</option><option value="brief">Daily Briefing</option><option value="chat">Agent Chat only</option></select></label>
+            <?php endforeach ?>
+          </fieldset>
           <details><summary>View notification history</summary><div id="phone-push-history"></div></details>
         </div>
         <p class="phone-install-note">When background delivery is enabled, alerts can notify you about private replies and information requests for this phone. Test status distinguishes push-service acceptance from an alert reported by this installation. Opening an alert checks your current connection and permissions.</p>
@@ -176,7 +193,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   </section>
   <section id="phone-location-page" role="tabpanel" aria-labelledby="phone-tab-location" hidden>
     <div class="phone-owner-map-card">
-      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Following trip</button></div>
+      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Fit trip</button><button id="phone-owner-street-view" type="button" class="secondary" hidden>Street view</button></div>
       <p id="phone-owner-status" role="status" aria-live="polite">Waiting for a shared location.</p>
       <p id="phone-owner-arrival" class="phone-owner-arrival" role="status" aria-live="polite" hidden></p>
       <p id="phone-owner-trip-state" class="phone-trip-badge" role="status" aria-live="polite" hidden></p>
@@ -265,6 +282,11 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
     </details>
   </section>
 
+  <section id="phone-transcriptions" role="tabpanel" aria-labelledby="phone-tab-transcriptions" hidden>
+    <h2>Transcriptions</h2>
+    <p data-status role="status"></p><div data-sessions></div>
+    <button type="button" data-refresh>Refresh transcriptions</button>
+  </section>
   <section id="phone-lists" role="tabpanel" aria-labelledby="phone-tab-lists" hidden>
     <div class="phone-card"><section id="phone-shared-task-lists" class="phone-shared-lists-v3" hidden></section></div>
   </section>
@@ -366,6 +388,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <p id="phone-chat-status" role="status" hidden></p>
       <form id="phone-chat-form">
         <button type="button" id="phone-apps-toggle" aria-label="Phone apps" aria-expanded="false" aria-controls="phone-apps"><span aria-hidden="true">+</span></button>
+        <button type="button" id="clip-attach" aria-label="Attach video" title="Attach video" disabled><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-3v10l-6-3z"/></svg></button>
+        <input id="clip-file" type="file" accept="video/mp4,video/webm,video/quicktime,.mov,.mp4,.webm" hidden>
         <input id="phone-chat-input" type="text" aria-label="Message the account owner" placeholder="Message the owner…" maxlength="1000" enterkeyhint="send" autocomplete="off" required>
         <button type="submit" id="phone-chat-send" aria-label="Send message" disabled><span aria-hidden="true">↑</span></button>
       </form>
@@ -374,6 +398,18 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   </footer>
 </main>
 <?php require __DIR__.'/includes/phone-save-place-view.php'; ?>
+<dialog id="clip-review" aria-labelledby="clip-heading">
+  <h2 id="clip-heading">Review video</h2>
+  <video id="clip-preview" controls playsinline preload="metadata" aria-label="Preview video"></video>
+  <label for="clip-caption">Caption (optional)</label>
+  <textarea id="clip-caption" rows="2" maxlength="500"></textarea>
+  <p role="status" id="clip-status"></p>
+  <div class="phone-record-actions">
+    <a id="clip-save" download>Save to phone</a>
+    <button type="button" id="clip-send">Send to Chat</button>
+    <button type="button" id="clip-discard">Discard</button>
+  </div>
+</dialog>
 <dialog id="phone-share-dialog" aria-labelledby="phone-share-heading">
   <h2 id="phone-share-heading">Send this to my agent</h2>
   <button type="button" id="share-close">Close</button>

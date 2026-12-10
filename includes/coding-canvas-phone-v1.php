@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/coding-canvas-store-v1.php';
 
-function vp3_coding_canvas_phone_source_v1(PDO $pdo,array $user,int $agent,int $conversation,string $canvas,int $revision):array
+function vp3_coding_canvas_phone_source_v1(PDO $pdo,array $user,int $agent,int $conversation,string $canvas,?int $revision):array
 {
     // Saved canvases can be opened from another private Chat or a new Chat.
     // Validate the browsing context independently; the native source reader
@@ -11,7 +11,7 @@ function vp3_coding_canvas_phone_source_v1(PDO $pdo,array $user,int $agent,int $
     vp3_phone_agent_workspace_need_v1($conversation>=0);
     if($conversation>0)vp3_phone_agent_workspace_chat_v1($pdo,(int)$user['id'],$agent,$conversation);
     $source=vp3_phone_agent_workspace_source_v1($pdo,$user,$agent,'canvas',$canvas,time());
-    if($source===null||$source['target']['revision']!==$revision){
+    if($source===null||($revision!==null&&$source['target']['revision']!==$revision)){
         throw new RuntimeException('This Canvas version changed or is no longer available. Reopen the Canvas before sending it to a phone.',409);
     }
     return $source;
@@ -24,11 +24,17 @@ function vp3_coding_canvas_phone_v1(PDO $pdo,array $user,int $agent,int $convers
     try{
         $user=vp3_phone_agent_workspace_owner_v1($pdo,$user);
         if(!vp3_phone_agent_device_grants_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to send a Canvas to a connected phone.',503);
-        $source=vp3_coding_canvas_phone_source_v1($pdo,$user,$agent,$conversation,$canvas,$revision);
+        $source=vp3_coding_canvas_phone_source_v1($pdo,$user,$agent,$conversation,$canvas,$action==='phone_targets'?null:$revision);
         if($action==='phone_targets'){
+            $deliverable=$source['target']['revision'];
+            // A working version may be open while the phone inbox resolves a newer draft.
+            if($deliverable!==$revision){
+                $saved=vp3_phone_sql_v1($pdo,'SELECT revision FROM vp3_coding_canvas_versions_v1 WHERE canvas_id=? AND revision=?',[$canvas,$revision])->fetchColumn();
+                if($saved===false)throw new RuntimeException('Reopen the Canvas to choose a saved version.',409);
+            }
             $rows=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND device_status='approved' AND expires_at>? ORDER BY device_name,id LIMIT 32",[(int)$user['id'],time()])->fetchAll(PDO::FETCH_ASSOC);
             return ['phones'=>array_map(static fn(array $d):array=>['id'=>$d['id'],'name'=>$d['device_name'],'generation'=>(int)$d['generation'],'agent_access'=>vp3_phone_agent_device_owner_view_v1($pdo,$d)],$rows),
-                'canvas_id'=>$canvas,'revision'=>$revision,'agent'=>vp3_phone_agent_workspace_agent_v1($pdo,(int)$user['id'],$agent)];
+                'canvas_id'=>$canvas,'revision'=>$revision,'delivery_revision'=>$deliverable,'agent'=>vp3_phone_agent_workspace_agent_v1($pdo,(int)$user['id'],$agent)];
         }
         vp3_phone_agent_workspace_need_v1($action==='phone_send'&&($input['confirmed']??null)===true);
         $id=vp3_phone_agent_workspace_id_v1($input['device_id']??null);

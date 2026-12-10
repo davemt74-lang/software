@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/advertising-workspace.php';
 require_once __DIR__.'/includes/ad-partnerships.php';
 require_once __DIR__.'/includes/ad-payouts.php';
 require_once __DIR__.'/includes/participant-updates-v1.php';
@@ -34,8 +35,8 @@ $deals=ad_query($db,'SELECT d.id,d.title,d.start_sec,d.seconds,d.status,d.versio
 function ad_rate_inputs(int $render=0,int $affiliate=0):void{?>
 <div class="pair"><label>Artist share of render (%)<input type="number" name="render" min="0" max="100" step=".01" required value="<?=number_format($render/100,2,'.','')?>"></label>
 <label>Artist share of affiliate commission (%)<input type="number" name="affiliate" min="0" max="100" step=".01" required value="<?=number_format($affiliate/100,2,'.','')?>"></label></div><?php }
-?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advertising music partnerships · VP3</title><link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body>
-<header><a href="<?=e(url('/advertising.php'))?>">Advertising Specialist</a><a href="<?=e(url('/feed.php'))?>">My feed</a></header><main><h1>Music partnerships</h1>
+ad_workspace_open('Music partnerships',['Advertising Specialist'=>'/advertising.php','My feed'=>'/feed.php']);
+?>
 <?php if($error):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Saved.</p><?php endif;?>
 <?php if($mine):?><section class="editor"><h2>Offer a partnership</h2>
 <?php if($listed):?><form method="post"><?=csrf_field()?><input type="hidden" name="action" value="offer"><label>Campaign<select name="campaign"><?php foreach($mine as $c):?><option value="<?=e($c['id'])?>" <?=($c['id']===($_GET['campaign']??''))?'selected':''?>><?=e(json_decode($c['brief'],true)['product'])?></option><?php endforeach;?></select></label>
@@ -52,4 +53,4 @@ function ad_rate_inputs(int $render=0,int $affiliate=0):void{?>
 <section class="editor"><h2>Artist rates</h2><?php if($tracks):?><?php foreach($tracks as $t):$rate=ad_row($db,'SELECT * FROM vp3_ad_rates WHERE track=? AND artist=?',[$t['id'],$me]);?><form method="post"><?=csrf_field()?><input type="hidden" name="track" value="<?=(int)$t['id']?>"><h3><?=e($t['title'])?></h3><?php ad_rate_inputs((int)($rate['render_bp']??0),(int)($rate['affiliate_bp']??0));?><button name="action" value="rate">Save listed rates</button> <?php if($rate):?><button name="action" value="unlist">Remove listing</button><?php endif;?></form><?php endforeach;?>
 <?php else:?><p>Publish a public MP3 in your Music Workspace to list it for campaigns.</p><?php endif;?></section>
 <section class="editor"><h2>Artist payouts</h2><p>Cleared balance $<?=number_format(ad_balance($db,$me)/100,2)?></p><form method="post"><?=csrf_field()?><button name="action" value="connect">Set up Stripe Connect</button></form>
-<?php foreach(ad_query($db,'SELECT amount,returned,mode,status,reference FROM vp3_ad_payouts WHERE artist=? ORDER BY created_at DESC',[$me]) as $p):?><p>$<?=number_format($p['amount']/100,2)?> · <?=e($p['mode'].' · '.$p['status'].' · '.$p['reference'])?> · Returned $<?=number_format($p['returned']/100,2)?></p><?php endforeach;?></section></main></body></html>
+<?php foreach(ad_query($db,'SELECT amount,returned,mode,status,reference FROM vp3_ad_payouts WHERE artist=? ORDER BY created_at DESC',[$me]) as $p):?><p>$<?=number_format($p['amount']/100,2)?> · <?=e($p['mode'].' · '.$p['status'].' · '.$p['reference'])?> · Returned $<?=number_format($p['returned']/100,2)?></p><?php endforeach;?></section><?php ad_workspace_close(); ?>

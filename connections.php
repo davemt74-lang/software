@@ -474,7 +474,9 @@ header('Cache-Control: private, no-store');
                                   <?php if ($inboxNextCheckAt): ?>
                                     <p class="connections-muted connections-inbox-time"><?= $inboxStatus === 'overdue' ? 'Check due' : 'Next check' ?> <time datetime="<?= e($inboxNextCheckAt) ?>"><?= e(str_replace('T', ' ', substr($inboxNextCheckAt, 0, 19))) ?> UTC</time></p>
                                   <?php endif; ?>
-                                  <?php if (is_array($inboxSync) && $inboxSync['status'] === 'pending'): ?>
+                                  <?php if (is_array($inboxSync) && ($catchupFailure = agent_connection_gmail_catchup_failure_text_v1($inboxSync)) !== null): ?>
+                                    <p class="connections-notice" role="status"><?= e($catchupFailure) ?> New arrivals use the recurring inbox check.</p>
+                                  <?php elseif (is_array($inboxSync) && $inboxSync['status'] === 'pending'): ?>
                                     <p class="connections-muted" role="status">Reviewing recent Gmail quietly. Checked <?= (int)$inboxSync['checked'] ?> messages so far.</p>
                                   <?php elseif (is_array($inboxSync) && $inboxSync['status'] === 'complete'): ?>
                                     <p class="connections-muted" role="status">Recent Gmail review complete. Checked <?= (int)$inboxSync['checked'] ?> messages in the selected window and classified <?= (int)$inboxSync['reviewed'] ?>.</p>

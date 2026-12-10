@@ -16,7 +16,7 @@ const endpoint='/api/phone-location-v1.php',tracking='/api/phone-tracking-v1.php
 let browser,server,logs='';
 try{
   const [owner,other]=preparePhoneSite(repo,site,sessions,php);
-  const canvas=JSON.parse(execFileSync(php,['-d','session.save_path='+sessions,path.join(repo,'tests/fixtures/phone-agent-paired-http-v1.php'),site],{encoding:'utf8'}));
+  const canvas=JSON.parse(execFileSync(php,['-d','session.save_path='+sessions,path.join(repo,'tests/fixtures/phone-agent-paired-http-v1.php'),site,'with-draft'],{encoding:'utf8'}));
   const port=await localPort(),baseURL='http://127.0.0.1:'+port;
   server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-d','log_errors=1','-d','error_reporting=-1','-S','127.0.0.1:'+port,'-t',site],{stdio:['ignore','ignore','pipe']});
   server.stderr.on('data',b=>{logs+=b;});
@@ -45,16 +45,26 @@ try{
   assert.deepEqual(fromNewChat.phones.map(p=>p.id),[d.id],'a saved Canvas also lists phones when opened from a new unsaved Chat');
   const foreignChat=await post(main.request,'/api/coding-canvas-v1.php',{action:'phone_targets',csrf_token:owner.csrf,agent_id:0,...canvas,conversation_id:10});
   assert.equal(foreignChat.status,403,'a foreign browsing conversation never becomes authority over another owner');
-  const staleVersion=await post(main.request,'/api/coding-canvas-v1.php',{action:'phone_targets',csrf_token:owner.csrf,agent_id:0,...browsed,revision:2});
+  const staleVersion=await post(main.request,'/api/coding-canvas-v1.php',{action:'phone_targets',csrf_token:owner.csrf,agent_id:0,...browsed,revision:3});
   assert.equal(staleVersion.status,409);assert.match(staleVersion.error,/Reopen the Canvas/);
   const editor=await main.newPage();editor.setDefaultTimeout(12000);
-  await editor.goto('/chat.php?agent=system&conversation_id=9&canvas_id='+canvas.canvas_id,{waitUntil:'domcontentloaded'});
+  await editor.goto('/chat.php?agent=system&conversation_id=9&canvas_id='+canvas.canvas_id+'&canvas_revision=1',{waitUntil:'domcontentloaded'});
   try{await editor.locator('#chatCodingCanvasV1 .vp3-coding-canvas-edit-app').click();}catch(error){console.error('EDITOR',JSON.stringify(await editor.evaluate(()=>({url:location.href,title:document.title,text:document.body.innerText.slice(0,1800),cfg:typeof VP3_CODING_CANVAS_V1,chat:typeof STONEFELLOW_CHAT,thread:!!document.getElementById('chatThread')}))));throw error;}
   await editor.locator('#chatCodingCanvasV1').getByRole('button',{name:'Send Canvas to Connected Phone',exact:true}).click();
   const sendDialog=editor.getByRole('dialog',{name:'Send Canvas to Connected Phone',exact:true});
   const phoneSelect=sendDialog.getByRole('combobox',{name:'Connected phone',exact:true});
   await phoneSelect.locator('option').filter({hasText:'No-login iPhone'}).waitFor({state:'attached'});
   assert.equal(await phoneSelect.inputValue(),d.id,'the real editor lists this connected phone from a different Chat');
+  assert.equal(await sendDialog.getByRole('button',{name:'Send Canvas',exact:true}).isEnabled(),false);
+  assert.equal(targets.delivery_revision,2,'the open working version and deliverable draft are identified separately');
+  const reopen=editor.waitForResponse(r=>new URL(r.url()).pathname==='/api/coding-canvas-v1.php'&&r.request().postDataJSON()?.action==='open'&&r.request().postDataJSON()?.revision===2);
+  await sendDialog.getByRole('button',{name:'Review version 2'}).click();
+  await reopen;
+  await sendDialog.waitFor({state:'hidden'});
+  const sendButton=editor.locator('#chatCodingCanvasV1').getByRole('button',{name:'Send Canvas to Connected Phone',exact:true});
+  await sendButton.click();
+  await sendDialog.getByText(/Saved Canvas version 2 ·/).waitFor();
+  assert.equal(await phoneSelect.inputValue(),d.id);
   if(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR){
     mkdirSync(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR,{recursive:true});
     await editor.screenshot({path:path.join(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR,'canvas-phone-dropdown-fixed.png')});
@@ -74,7 +84,7 @@ try{
   assert.equal(detail.item.conversation_id,canvas.conversation_id,'delivery keeps the Canvas original conversation rather than relabeling it as the browsing Chat');
   await card.getByRole('button',{name:'Open canvas'}).click();
   const native=page.frameLocator('.phone-agent-native-frame');await native.getByRole('heading',{name:'Phone checklist'}).waitFor();
-  await native.frameLocator('iframe').getByText('Private saved canvas arrived.',{exact:true}).waitFor();
+  await native.frameLocator('iframe').getByText('Reviewed second version arrived.',{exact:true}).waitFor();
   // The phone cookie is accepted only at the paired endpoint, never as a main-app login.
   const direct=await post(phone.request,'/api/coding-canvas-v1.php',{action:'open',csrf_token:s.csrf_token,agent_id:0,...canvas});assert.equal(direct.status,401);
   const phoneCookies=await phone.cookies();
@@ -94,7 +104,9 @@ try{
   const access=mainPage.getByLabel('Allow AGENT on this phone without signing in',{exact:true});
   assert.equal(await access.isChecked(),false);
   await access.check();
+  const grantSaved=mainPage.waitForResponse(r=>new URL(r.url()).pathname===tracking&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='agent_access');
   await mainPage.getByRole('button',{name:'Save AGENT access',exact:true}).click();
+  ok(await (await grantSaved).json());
   await page.locator('.phone-agent-approval').getByRole('button',{name:'Check for approval'}).click();
   await page.locator('.phone-agent-item').first().waitFor();
   assert.equal((await pairedAction({action:'status',device_id:d.id})).authorization_mode,'paired_device');

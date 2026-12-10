@@ -129,6 +129,7 @@
   document.body.append(dialog);
 
   const launch = button('Initiative workbench', () => open());
+  launch.dataset.initiativeWorkbenchLaunch = '';
   launch.className = 'vp3-workbench-launch';
   const productLaunch = button('Product draft', () => open('product','description'));
   productLaunch.className = 'vp3-workbench-launch';

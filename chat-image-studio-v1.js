@@ -303,16 +303,20 @@
       const request = new AbortController();request.action = action;controller = request;
       feedback.textContent = action === 'brainstorm' ? 'Preparing ideas from your current inspiration…' : state ? 'Refreshing…' : 'Loading image history…';
       render();
-      const timeout = setTimeout(() => request.abort(),action === 'brainstorm' ? 70000 : 12000);
+      const finishRead=action==='history'?window.VP3ChatConnectionDiagnosticsV1?.beginReport?.('image-history',initial):null;
+      let stage='network error',http=null;
+      const timeout = setTimeout(() => request.abort(),action === 'brainstorm' ? 70000 : 30000);
       try {
         const response = await fetch(config.endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:request.signal,
           headers:{'Content-Type':'application/json','X-VP3-Working-Attention':initial.binding},
           body:JSON.stringify({action,owner_key:String(initial.owner),agent_id:initial.agent,conversation_id:initial.cid,csrf_token:config.csrf,...extra})});
+        http=response.status;stage=response.ok?'invalid response':[401,403,419].includes(http)?'access denied':'HTTP error';
         const data = await response.json();
         if (!current() || request.signal.aborted) return false;
         if (!response.ok || data?.ok !== true) {
           const error = new Error(typeof data?.error === 'string' ? data.error : 'Image history could not be refreshed.');error.status = response.status;throw error;
         }
+        stage='wrong scope or format';
         if (!validState(data.state,initial)) { const error = new Error('This image history could not be verified for the current Chat.');error.status = 403;throw error; }
         state = data.state;
         rows = append ? [...new Map([...rows,...state.generations].map(row => [row.id,row])).values()] : state.generations;
@@ -320,6 +324,7 @@
         verified = true;
       } catch (error) {
         if (!current()) return;
+        finishRead?.(error.name==='AbortError'?'timed out':stage,http);
         if ([401,403,404,409,419].includes(error.status)) { state = null;rows = []; }
         feedback.textContent = error.name === 'AbortError'
           ? action === 'brainstorm' ? 'The response is taking longer than expected. Refresh to check the saved result before starting another brainstorm.' : 'Image history took too long to load. Try Refresh.'
@@ -328,12 +333,14 @@
         clearTimeout(timeout);
         if (controller === request) controller = null;
         if (current()) {
-          render();
+          try{render();if(verified)finishRead?.('loaded',http,rows.length);}
+          catch(error){finishRead?.('display error',http);throw error;}
           if (rows.some(row => ['queued','generating'].includes(row.status)) || state?.brainstorm?.state === 'pending') {
             timer = setTimeout(() => void requestHistory(),4000);
           }
         }
       }
+      finishRead?.('cancelled',http);
       return verified;
     }
     const requestHistory = () => request('history');

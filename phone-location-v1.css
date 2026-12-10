@@ -71,8 +71,8 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 .camera-icon::before { content:''; width: 1rem; height: .68rem; border: 1.6px solid currentColor; border-radius: .2rem; }
 .camera-icon::after { content:''; width:.32rem; height:.32rem; position:absolute; border: 1.4px solid currentColor; border-radius:50%; }
 .place-icon::before { content:''; width:.56rem; height:.56rem; border: 2px solid currentColor; border-radius:50% 50% 0 50%; transform: rotate(45deg); }
-#phone-save-place-dialog { width: min(26rem,calc(100vw - 2rem)); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid #c4d5cc; border-radius: 1rem; color: inherit; }
-#phone-save-place-dialog::backdrop { background: rgb(13 34 25 / .45); }
+#phone-response-dialog, #phone-save-place-dialog { width: min(26rem,calc(100vw - 2rem)); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid #c4d5cc; border-radius: 1rem; color: inherit; }
+#phone-response-dialog::backdrop, #phone-save-place-dialog::backdrop { background: rgb(13 34 25 / .45); }
 
 @media (max-height: 430px) {
   #phone-location[data-tab] .phone-brand-line { display: none; }
@@ -208,3 +208,19 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 #phone-companion-shortcuts p {margin:0; flex-basis:100%; overflow-wrap:anywhere}
 #phone-companion-shortcuts button {min-height:44px; max-width:100%; overflow-wrap:anywhere}
 .phone-checkout-group > summary {min-height:44px; padding:.65rem 0; cursor:pointer; font-weight:600}
+
+#clip-attach { flex: 0 0 44px; min-height: 44px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+#clip-review { box-sizing: border-box; width: min(94vw, 32rem); max-height: 92dvh; overflow: auto; }
+#clip-preview { display: block; width: 100%; max-height: 48dvh; background: #111; }
+#clip-caption { width: 100%; box-sizing: border-box; }
+#clip-controls { padding: .5rem 1rem; }
+#clip-controls input { width: auto; }
+#phone-transcriptions { flex:1; min-height:0; overflow:auto; padding:1rem; }
+#phone-transcriptions [data-sessions] a { display:block; padding:.75rem 0; }
+@media (max-width:600px) {
+  #phone-location .phone-tabs { flex-wrap:wrap; }
+  #phone-location .phone-tabs>[role=tab] { flex:1 1 24%; }
+}
+
+#phone-response-dialog { overflow-wrap:anywhere; }
+#phone-response-dialog form { margin-top:1rem; }

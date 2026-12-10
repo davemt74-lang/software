@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-if(PHP_SAPI!=='cli'||$argc!==2)exit(1);
+if(PHP_SAPI!=='cli'||!in_array($argc,[2,3],true))exit(1);
 $root=$argv[1];
 require $root.'/includes/bootstrap.php';
 require_once $root.'/includes/phone-agent-workspace-v1.php';
@@ -13,6 +13,12 @@ $pdo->exec("    CREATE TABLE artist_transcript_folders_v177(id INTEGER PRIMARY K
 vp3_phone_agent_workspace_install_v1($pdo);vp3_coding_canvas_schema_v1($pdo);
 $owner=$pdo->query('SELECT * FROM users WHERE id=1')->fetch(PDO::FETCH_ASSOC);
 $canvas='10000000-0000-4000-8000-000000000001';
-vp3_coding_canvas_save_draft_v1($pdo,$owner,0,8,$canvas,'Phone checklist',[
+$first=vp3_coding_canvas_save_draft_v1($pdo,$owner,0,8,$canvas,'Phone checklist',[
     'html'=>'<h1>Phone checklist</h1><p id="result">Private saved canvas arrived.</p>','css'=>'body{font-family:system-ui}','js'=>''],[]);
+if(($argv[2]??'')==='with-draft'){
+    vp3_coding_canvas_mark_tested_v1($pdo,$owner,0,$canvas,1,$first['state']['revision']);
+    vp3_coding_canvas_activate_v1($pdo,$owner,0,$canvas,1,null);
+    vp3_coding_canvas_save_draft_v1($pdo,$owner,0,8,$canvas,'Phone checklist',[
+        'html'=>'<h1>Phone checklist</h1><p>Reviewed second version arrived.</p>','css'=>'','js'=>''],[],0,null,1);
+}
 echo json_encode(['canvas_id'=>$canvas,'revision'=>1,'conversation_id'=>8],JSON_THROW_ON_ERROR);

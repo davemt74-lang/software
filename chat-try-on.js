@@ -132,7 +132,7 @@
   }
   const trigger=document.createElement('button');trigger.type='button';trigger.textContent='Try this on';trigger.className='vp3-image-upload-button';
   tools.prepend(trigger);
-  const campaigns=document.createElement('a');campaigns.textContent='Advertising Specialist';
+  const campaigns=document.createElement('a');campaigns.textContent='Advertising Specialist';campaigns.className='vp3-chat-advertising';
   campaigns.href=new URL('advertising.php',location.href).href;tools.append(campaigns);
   function act(fn){return async()=>{const s=session;try{await fn(s);}catch(e){if((!s||current(s))&&e.name!=='AbortError')say(e.message);}};}
   trigger.onclick=act(open);el('close').onclick=reset;dialog.addEventListener('close',()=>{if(!dialog.open&&!session?.awaitingShare)reset();});

@@ -8,6 +8,7 @@ let likeness={version:'',portrait:null};let next=50;const calls=[],uploads=[];
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local');
   if(url.pathname==='/try.js'){res.setHeader('Content-Type','text/javascript');return res.end(fs.readFileSync('chat-try-on.js'));}
+  if(['/chat.css','/chat-try-on.css'].includes(url.pathname)){res.setHeader('Content-Type','text/css');return res.end(fs.readFileSync(url.pathname.slice(1)));}
   if(url.pathname==='/photo'){res.setHeader('Content-Type','image/jpeg');return res.end(jpeg);}
   if(req.method==='POST'){
     const chunks=[];for await(const c of req)chunks.push(c);const raw=Buffer.concat(chunks);
@@ -34,7 +35,7 @@ const server=http.createServer(async(req,res)=>{
     }
     res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,...out}));
   }
-  res.end(`<html><meta name="viewport" content="width=device-width,initial-scale=1"><body><div id="chatToolsContent"></div><form id="chatForm"><input id="chatInput"></form>
+  res.end(`<html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/chat-try-on.css"><body><div id="chatToolsContent"></div><form id="chatForm"><input id="chatInput"></form>
   <script>window.STONEFELLOW_CHAT={userId:1,agentId:7};window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>11,isReady:()=>true,syncConversation:()=>{window.synced=true}};
   window.VP3_IMAGE_COMPOSER_V1={ownerKey:'1',agentId:7,csrf:'token',workingAttentionBinding:'bind',endpoint:'/api',uploadEndpoint:'/upload'};
   window.frame=document.createElement('canvas');frame.width=400;frame.height=200;const paint=frame.getContext('2d');paint.fillStyle='red';paint.fillRect(0,0,200,200);paint.fillStyle='blue';paint.fillRect(200,0,200,200);
@@ -48,7 +49,26 @@ try{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:'+server.address().port);
   const d=page.locator('dialog'),get=n=>d.locator('[data-'+n+']'),open=()=>page.getByRole('button',{name:'Try this on',exact:true}).click();
-  await open();await get('file').setInputFiles({name:'product.jpg',mimeType:'image/jpeg',buffer:jpeg});await get('product').waitFor();
+  await open();
+  for(const width of [390,1280]){
+    await page.setViewportSize({width,height:844});
+    const scores=await d.evaluate(dialog=>{
+      function luminance(color){
+        const channels=color.match(/[\d.]+/g).slice(0,3).map(n=>Number(n)/255)
+          .map(n=>n<=0.04045?n/12.92:((n+0.055)/1.055)**2.4);
+        return channels[0]*0.2126+channels[1]*0.7152+channels[2]*0.0722;
+      }
+      return ['h2','h3','label','p','summary','button','select','[data-details]','[data-generate]'].map(selector=>{
+        const el=dialog.querySelector(selector),style=getComputedStyle(el);
+        const bg=style.backgroundColor==='rgba(0, 0, 0, 0)'?getComputedStyle(dialog).backgroundColor:style.backgroundColor;
+        const [low,high]=[luminance(style.color),luminance(bg)].sort((a,b)=>a-b);
+        return [selector,(high+.05)/(low+.05)];
+      });
+    });
+    for(const [selector,ratio] of scores)assert.ok(ratio>=4.5,width+'px '+selector+' contrast '+ratio);
+  }
+  await page.setViewportSize({width:390,height:844});
+  await get('file').setInputFiles({name:'product.jpg',mimeType:'image/jpeg',buffer:jpeg});await get('product').waitFor();
   await get('grants').selectOption('0');await get('portrait').waitFor();await get('remember').check();
   assert.equal(await get('load').innerText(),'Add photo');
   assert.equal(await get('details').inputValue(),'');assert.equal(calls.filter(c=>c.action==='try_on_generate').length,0);

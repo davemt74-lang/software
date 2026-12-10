@@ -51,10 +51,12 @@ function vp3_participant_creative_schedule(PDO $pdo,array $user,array $binding,D
 {
     if(!table_exists('vp3_participant_creative_photos_v1')||!vp3_participant_creative_due($pdo,(int)$user['id'],$now->getTimestamp()))return 'no_opportunity';
     $owner=(int)$user['id'];$agent=vp3_initiative_binding_agent_v1($binding);$cid=(int)$binding['conversation_id'];
+    // Consent revisions are opaque tokens. Compare their exact bytes on installations with mixed table collations.
+    $revision=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'BINARY g.visual_revision':'g.visual_revision';
     $q=$pdo->prepare("SELECT g.participant_id,g.style,g.uses_count,g.revision FROM vp3_participant_creative_photos_v1 g
         JOIN studio_participants p ON p.id=g.participant_id AND p.owner_user_id=g.owner_user_id
         WHERE g.owner_user_id=? AND g.agent_id=? AND g.conversation_id=? AND g.photo_hash<>''
-        AND p.is_active=1 AND p.local_visual_consent=1 AND p.local_visual_consent_revision=g.visual_revision
+        AND p.is_active=1 AND p.local_visual_consent=1 AND p.local_visual_consent_revision=$revision
         ORDER BY g.last_queued_at,g.participant_id");
     $q->execute([$owner,$agent,$cid]);$picks=$q->fetchAll(PDO::FETCH_ASSOC);
     if(!$picks||vp3_visual_chat_waiting_for_owner_v1($pdo,$user,$binding))return 'no_opportunity';

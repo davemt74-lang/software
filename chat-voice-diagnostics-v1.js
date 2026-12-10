@@ -8,6 +8,7 @@
   const agent = Number(page.agentId || 0);
   const binding = String(page.workingAttentionBinding || '');
   const states = {
+    microphone:new Set(['failed']),
     greeting:new Set(['waiting','skipped','queued','speaking','completed','cancelled','failed']),
     announcement:new Set(['queued','waiting','retrying','blocked','starting','speaking','completed','cancelled','failed']),
     reply:new Set(['opening','listening','submitting','received','closed','failed','blocked'])
@@ -73,6 +74,10 @@
     reply_send_failed:'Chat could not confirm the spoken reply.',
     reply_no_followup:'This announcement had no open reply to capture.',
     reply_speech_filtered:'The browser heard speech that the voice controls could not accept.',
+    microphone_allowed:'Microphone permission is granted. Speech recognition could not start.',
+    microphone_page_policy:'The document permissions policy blocks microphone input.',
+    microphone_insecure_page:'The page lacks a secure microphone context.',
+    speech_service_refused:'The browser refused the speech recognition service.',
     microphone_start_failed:'The browser did not open the microphone.',
     microphone_input_unavailable:'The browser could not access a usable microphone.',
     speech_service_unavailable:'The browser speech recognition service could not connect.'
@@ -169,7 +174,7 @@
     if (id) entry.messageId = id;
     recent.push(Object.freeze(entry));
     if (recent.length > 6) recent.shift();
-    if (id && kind !== 'greeting') {
+    if (id && (kind === 'announcement' || kind === 'reply')) {
       const post = byMessage.get(id) || {messageId:id,announcement:[],reply:[]};
       post[kind].push(entry);
       if (post[kind].length > 4) post[kind].shift();
@@ -185,7 +190,7 @@
     const posts = Array.from(byMessage.values(),post => ({
       messageId:post.messageId,announcement:post.announcement.slice(),reply:post.reply.slice()
     }));
-    return {greeting:copy.greeting.at(-1) || null,announcement:copy.announcement.at(-1) || null,
+    return {microphone:copy.microphone.at(-1) || null,greeting:copy.greeting.at(-1) || null,announcement:copy.announcement.at(-1) || null,
       reply:copy.reply.at(-1) || null,timeline:copy,posts};
   }
   window.addEventListener('stonefellow:chat-context-changing',clear);

@@ -644,6 +644,7 @@ function vp3_initiative_coordination_failure_v1(Throwable $error,string $phase):
             1054,1146=>'storage_schema',
             1205,1213=>'storage_contention',
             1062=>'storage_duplicate',
+            1267=>'storage_collation',
             default=>'storage_error',
         };
     }
@@ -2017,12 +2018,13 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 try{
                     return $assess($request);
                 }catch(Vp3InitiativeInvalidAssessmentV1 $error){
-                    if($error->diagnostic!=='invalid_job_sources'||vp3_ai_budget_remaining_v1()<1)throw $error;
+                    if(!in_array($error->diagnostic,['invalid_job','invalid_job_sources'],true)||vp3_ai_budget_remaining_v1()<1)throw $error;
                     $verifySources();
                     // A fresh plan may use only verified input, with no rejected model output.
                     $request['source_repair']=$canvasDiscovery
                         ?'Use exact available refs and only the supplied Canvas tool. Match the job to one verified opportunity, or leave jobs empty.'
                         :'Use exactly one eligible primary reference per job and opportunity, with refs equal to [primary]. Skip entries without an eligible source.';
+                    if($error->diagnostic==='invalid_job')$request['source_repair'].=' Return jobs only in the required schema, with an available tool and a boolean report field. If no valid job fits, return an empty jobs array.';
                     return $assess($request);
                 }
             });
@@ -2323,6 +2325,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $withheld['model_diagnostic']=$e->diagnostic;
             if($e->httpStatus!==null)$withheld['model_http_status']=$e->httpStatus;
         }
+        if($e instanceof Vp3InitiativePublicSearchUnavailableV1&&in_array($e->failure,Vp3InitiativePublicSearchUnavailableV1::CAUSES,true))
+            $withheld['search_failure']=$e->failure;
         if($e instanceof Vp3InitiativeOfficeReportFormatV1)$withheld['office_report_error']=$e->format;
         if($reason==='assessment_unverified'&&$e instanceof Vp3InitiativeInvalidAssessmentV1){
             $withheld['assessment_error']=$e->diagnostic;

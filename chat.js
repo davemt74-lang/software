@@ -228,6 +228,7 @@
   const parkedReplyKey = recoveryKey+':parked-replies';
   const parkedReplies = new Map();
   const selectionKey = `vp3:chat:active:${Number(cfg.userId || 0)}:${Number(cfg.agentId || 0)}`;
+  const slowHistoryKey = selectionKey + ':slow-open';
   const parkedReplyId = (cid,id) => cid+':'+id;
   try {
     const saved=JSON.parse(sessionStorage.getItem(parkedReplyKey)||'[]');
@@ -403,7 +404,7 @@
     leaveChat();
     historyListRequest?.abort();
     parkedReplies.clear();
-    try { sessionStorage.removeItem(recoveryKey);sessionStorage.removeItem(parkedReplyKey);localStorage.removeItem(selectionKey); } catch (_) {}
+    try { sessionStorage.removeItem(slowHistoryKey);sessionStorage.removeItem(recoveryKey);sessionStorage.removeItem(parkedReplyKey);localStorage.removeItem(selectionKey); } catch (_) {}
     conversationId = 0; contextReady=false; input.value = ''; thread.querySelectorAll('.message').forEach(node => node.remove());
     history.replaceChildren(); recoveryStatus('Sign in again to continue.');
   }
@@ -1083,15 +1084,32 @@
     signal?.throwIfAborted();
     if(payload.action==='load'&&!payload.before_message_id&&!payload.after_message_id&&signal===conversationHistoryRead?.signal)window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'response',conversationId:Number(payload.conversation_id),status:response.status});
 
-    const data = await response.json().catch(() => ({
-      ok:false,
-      error:'Invalid server response.'
-    }));
+    let data;
+    if (payload.action === 'load' && response.ok) {
+      const failure = code => Object.assign(new Error('Invalid history response.'), {status:response.status, code});
+      let body;
+      try { body = await response.text(); }
+      catch (error) {
+        signal?.throwIfAborted();
+        throw failure('history_body_read');
+      }
+      signal?.throwIfAborted();
+      if (!body.trim()) throw failure('history_empty');
+      if (body.trimStart().startsWith('<')) throw failure('history_markup');
+      try { data = JSON.parse(body); }
+      catch { throw failure('history_json'); }
+      if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.ok !== 'boolean') {
+        throw failure('invalid_history_response');
+      }
+    } else {
+      data = await response.json().catch(() => ({ok:false, error:'Invalid server response.'}));
+    }
     signal?.throwIfAborted();
 
     if (!response.ok || !data.ok) {
       const error = new Error(data.error || 'Request failed.');
       error.status = response.status;
+      if (payload.action === 'load' && response.ok) error.code = 'history_rejected';
       error.followthroughReason = data.followthrough_reason;
       if (response.status === 401) clearPrivateRecovery();
       throw error;
@@ -2058,6 +2076,9 @@
       return `<button class="chat-agent-action-button" type="button" data-chat-email-search="${action.item_ref}" data-chat-email-conversation="${action.conversation_id}">${escapeHtml(action.label || 'Open email')}</button>`;
     }
     if(action.type==='participant_setup'&&/^[a-f0-9]{32}$/.test(String(action.token||''))&&Number.isInteger(action.conversation_id)&&action.conversation_id>0)return '<button class="chat-agent-action-button" type="button" data-participant-setup-token="'+escapeHtml(action.token)+'" data-participant-setup-conversation="'+action.conversation_id+'">Review participant setup</button>';
+    if (action.type==='phone_chat_video' && Number.isSafeInteger(action.asset_id) && action.asset_id>0) {
+      return `<video data-agent-eyes-region="upload" data-scene-asset="${action.asset_id}" controls playsinline preload="none" aria-label="Video from connected phone" style="max-width:100%;max-height:55vh" src="media-library-file-v86.php?id=${action.asset_id}"></video>`;
+    }
     if (action.type==='phone_live_stream') {
       if (!/^[0-9a-f]{32}$/.test(action.session_id) || !/^[0-9a-f]{32}$/.test(action.device_id)
           || !Number.isSafeInteger(action.agent_id) || action.agent_id<0
@@ -3275,7 +3296,11 @@
   }
 
   function queueProactiveVoice(messageId,context,element,revision) {
-    const notice = ['agent_initiative_morning_brief','agent_initiative_reminder'].includes(context.source);
+    if (context.gmail_content_post_v1) return;
+    const gmail = context.gmail_inbox_review_v1;
+    const priorityEmail = context.source === 'agent_connection_gmail_inbox_update' && gmail?.priority_item === true
+      && gmail.message_id === messageId && gmail.conversation_id === conversationId && gmail.agent_id === initiativePage.agent;
+    const notice = priorityEmail || ['agent_initiative_morning_brief','agent_initiative_reminder'].includes(context.source);
     if ((!notice && !['agent_initiative','agent_coding_canvas'].includes(context.source)) || !initiativeIdentityMatchesV1()) return;
     const voice = window.VP3InitiativeVoice;
     const post = context.source === 'agent_initiative' ? initiativePosts.get(messageId) : null;
@@ -5180,10 +5205,16 @@
     finally{clearTimeout(timeout);historySourceReads.delete(controller);if(button.isConnected){button.disabled=false;button.textContent='Open original post';}}
   }
 
+  function recentlySlowHistory(id) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(slowHistoryKey));
+      return saved?.id === id && saved.until > Date.now();
+    } catch { return false; }
+  }
   function historyPage(data) {
     const page=data?.history_page;
     if(!page)return null;
-    if(page.version!==1||page.limit!==15||typeof page.has_more!=='boolean'
+    if(page.version!==1||![3,15].includes(page.limit)||typeof page.has_more!=='boolean'
       ||!Number.isSafeInteger(page.before_message_id)||page.before_message_id<0
       ||page.has_more&&page.before_message_id<1)throw new Error('Invalid conversation page.');
     return {...page};
@@ -5278,6 +5309,7 @@
       }
     }
     leaveChat({initialRestore}); const revision = chatRevision;
+    const compactHistory = preserveDraft || recentlySlowHistory(Number(id));
     const loadStarted=performance.now();
     window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'request',conversationId:Number(id)});
     restoringConversation++;
@@ -5287,6 +5319,7 @@
     try {
     slowRestoreTimer = window.setTimeout(() => {
       if (revision === chatRevision && historyIsCurrent()) {
+        try { sessionStorage.setItem(slowHistoryKey, JSON.stringify({id:Number(id), until:Date.now()+3600000})); } catch {}
         recoveryStatus('Still opening this conversation. Your draft is kept.');
         window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',conversationId:Number(id),durationMs:Math.round(performance.now()-loadStarted)});
       }
@@ -5298,6 +5331,7 @@
     });
     const load = messageId => readChat({
       action:'load',
+      ...(compactHistory ? {compact_history:true} : {}),
       conversation_id:Number(id),
       ...(messageId ? {source_message_id:messageId} : {})
     }, controller.signal);
@@ -5365,6 +5399,7 @@
         contextReady=false;
         const status=Number(error.status)||null;
         const reason=/timed out/i.test(error.message)?'timeout':error.name==='AbortError'?'aborted':
+          ['history_empty','history_markup','history_json','history_body_read','history_rejected'].includes(error.code)?error.code:
           error.code==='invalid_history_response'?'response':status>=500?'server':
           [401,403,419].includes(status)?'session':error.name==='TypeError'?'network':'unavailable';
         window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'failed',conversationId:Number(id),status,reason,durationMs:Math.round(performance.now()-loadStarted)});
@@ -7325,10 +7360,17 @@
       if (missing(error)) { contextReady=true; conversationId=0; rememberConversation(); restoreDraft(); }
       const status=Number(error.status)||0;
       const sessionChanged=[403,419].includes(status);
-      const reason=error.code==='invalid_history_response'?'The server returned an incomplete conversation response.':
+      const historyMessages={
+        history_empty:'The server returned an empty conversation response.',
+        history_markup:'The server returned a page instead of saved messages.',
+        history_json:'The saved conversation response was unreadable.',
+        history_body_read:'The connection closed while reading saved messages.',
+        history_rejected:'The server reported that it could not load the saved messages.'
+      };
+      const reason=historyMessages[error.code]||(error.code==='invalid_history_response'?'The server returned an incomplete conversation response.':
         sessionChanged?'Your Chat session needs to be refreshed.':status===429?'Chat is busy. Try loading it again shortly.':
         status>=500?'The server could not load this conversation.':error.name==='TypeError'?'Chat could not connect to the server.':
-        /timed out/i.test(error.message)?'Loading this conversation timed out.':'This conversation could not be loaded.';
+        /timed out/i.test(error.message)?'Loading this conversation timed out.':'This conversation could not be loaded.');
       recoveryStatus(reason+' Your saved chats and drafts are kept.'+(status?' (HTTP '+status+')':''));
       if(!missing(error)){
         const button=document.createElement('button');button.type='button';button.dataset.chatHistoryRetry='';

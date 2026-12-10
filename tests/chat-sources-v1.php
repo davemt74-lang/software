@@ -112,6 +112,10 @@ $followupRequest=bin2hex(random_bytes(16));$followup=cs_send($group,'Which warra
 cs_check($dispatches===2&&count($GLOBALS['csLastPrompt']['sources'])===3&&count($GLOBALS['csLastPrompt']['previous_turns_for_this_group'])===2,
     'an explicitly attached followup uses the same frozen sources and its own prior request/answer pair');
 $rows=$pdo->query('SELECT * FROM chat_messages WHERE conversation_id=11 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$encoded=[['role'=>'assistant','context_json'=>'{"chat_so\u0075rces_v1":{"private":"copied"},"chat_github_wa\u0074ches_v1":{"private":"copied"}}']];
+$cleaned=vp3_chat_sources_history_v1($pdo,$owner,7,11,$encoded);
+$cleaned=vp3_chat_github_watches_history_v1($pdo,$owner,7,11,$cleaned);
+cs_check(!str_contains($cleaned[0]['context_json'],'copied'),'escaped card markers still undergo private projection redaction');
 $projected=vp3_chat_sources_history_v1($pdo,$owner,7,11,$rows);
 $last=json_decode(end($projected)['context_json'],true);
 cs_check($last['chat_sources_v1']['id']===$group['id']&&count($last['chat_sources_v1']['sources'])===3&&!isset($last['chat_sources_request_v1']),

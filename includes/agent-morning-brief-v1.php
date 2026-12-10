@@ -341,6 +341,13 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
         }
         require_once __DIR__.'/operator-daily-brief-v1.php';
         $operator=vp3_operator_daily_brief_v1($pdo,$user,$agent,$cid);
+        require_once __DIR__.'/phone-alert-routing-v1.php';
+        $phoneDigest=$prioritySlot?[]:vp3_phone_alert_brief_v1($pdo,$user,$agent,$cid,$now->getTimestamp());
+        if($phoneDigest){
+            $assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
+            $assessment['message'].="\n\nPhone notification summary";
+            foreach($phoneDigest as $label=>$count)$assessment['message'].="\n".$label.': '.$count;
+        }
         $through=(int)($operator['through']??0);
         if($through>0||$advertising!==null)$assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
         if($assessment===null)return false;
@@ -431,6 +438,15 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
             $card=vp3_operator_daily_brief_v1($pdo,$user,$agent,$conversation,(int)$saved['operator_through']);
             if ($card!==null) {
                 $context['operator_brief']=['count'=>$card['count'],'items'=>$card['items']];
+                $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
+            }
+        }
+        if ($presentCards && count($links)<12 && $day === (new DateTimeImmutable('now',new DateTimeZone($saved['timezone'] ?? 'UTC')))->format('Y-m-d')) {
+            require_once __DIR__.'/specialist-training-dashboard-v1.php';
+            $training=vp3_training_brief_suggestion_v1($pdo,$user,$agent,$conversation);
+            if ($training) {
+                $row['message'].="\n\nSuggested training · ".$training['lesson']."\n".$training['next'].' · '.$training['stage'].' of '.$training['total'].' checkpoints completed';
+                $context['sources'][]=['source'=>'specialist-training','title'=>$training['action'].' · '.$training['lesson'],'url'=>$training['url']];
                 $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
             }
         }

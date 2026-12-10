@@ -379,24 +379,30 @@ function agent_connection_gmail_diagnostics_activity_v1(array $view,?string $ana
 
 function agent_connection_gmail_diagnostics_scan_v1(PDO $pdo,array $scope,array $view): array
 {
+    $sync = $view['sync'] ?? agent_connection_gmail_inbox_sync_view_v1($pdo,$scope['policy']);
+    $catchupDetail = agent_connection_gmail_catchup_failure_text_v1($sync ?? []);
     if (($view['state'] ?? '') === 'retrying' || ($view['overdue_reason'] ?? '') === 'retry_due') {
         $reasons = [
             'provider_setup'=>'Gmail configuration changed or is unavailable.',
             'page_expired'=>'Gmail rejected the saved page token. The retry uses the saved history cursor.',
+            'history_expired'=>'The new-mail history cursor expired during catch-up.',
             'storage'=>'The worker could not read scan storage.',
             'provider_throttled'=>'Gmail rate-limited the scan.',
             'provider_access'=>'Gmail denied the scan request.',
+            'provider_unavailable'=>'Gmail returned a server error.',
+            'transport_timeout'=>'The connection to Gmail timed out.',
+            'transport_failure'=>'The server could not complete the connection to Gmail.',
             'provider_read'=>'The worker could not verify a Gmail response.',
             'connection'=>'The worker could not obtain Gmail access.',
             'scan_processing'=>'The worker could not process the inbox scan.',
             'scan_interrupted'=>'The scan did not complete.',
         ];
         $detail = $reasons[$scope['policy']['scan_failure'] ?? ''] ?? 'Its failure reason was not recorded.';
+        if ($catchupDetail !== null) $detail .= ' '.$catchupDetail;
         if (($view['state'] ?? '') === 'retrying') return ['retrying','The last inbox scan failed and has a retry scheduled. '.$detail];
         return ['overdue','The last inbox scan failed and its retry is due. '.$detail,'gmail_scan_retry_due'];
     }
     $scan = $view['scan'] ?? agent_email_matters_scan_status_v1($pdo,$scope);
-    $sync = $view['sync'] ?? agent_connection_gmail_inbox_sync_view_v1($pdo,$scope['policy']);
     return match (true) {
         ($view['state'] ?? '') === 'unavailable' => ['blocked','Inbox scan storage or its schedule is unavailable. Check Database Upgrade and Gmail settings.'],
         ($view['state'] ?? '') === 'restart_required' => ['blocked','Gmail history expired. Restart Inbox Review in Connections.'],
@@ -404,6 +410,7 @@ function agent_connection_gmail_diagnostics_scan_v1(PDO $pdo,array $scope,array 
             'claim_expired' => ['overdue','The inbox worker claim expired. Keep Agent Chat open to resume the scan.','gmail_scan_claim_expired'],
             default => ['overdue','A scheduled inbox scan is due. Keep Agent Chat open to run it.','gmail_scan_due'],
         },
+        $catchupDetail !== null => ['retrying',$catchupDetail.' New arrivals use the recurring inbox check.','gmail_catchup_retry'],
         ($sync['status'] ?? '') === 'pending' => ['working',sprintf('Recent-inbox scan is in progress. %d messages checked.',(int)$sync['checked'])],
         ($sync['status'] ?? '') === 'truncated' => ['blocked',sprintf('Recent-inbox scan reached its limit after %d messages. Review may be incomplete.',(int)$sync['checked'])],
         ($view['state'] ?? '') === 'working' => ['working','An inbox scan has an active worker claim.'],

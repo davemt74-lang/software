@@ -364,6 +364,7 @@ foreach($agentContacts as $agentContact){
         <span class="contacts-person-avatar" aria-hidden="true">C</span>
         <div><small id="federatedContactKicker">Federated Contacts</small><h2 id="federatedContactTitle">New contact</h2><p id="federatedContactMeta">Choose where this contact should be authoritative.</p></div>
       </div>
+    <div id="contact-email-actions" hidden><a class="contacts-button" id="contact-email-follow">Follow up</a> <span id="contact-email-priority"></span></div>
       <button class="contacts-agent-modal-close" type="button" data-federated-contact-close aria-label="Close contact editor">×</button>
     </header>
     <form class="contacts-contact-form" id="federatedContactForm">
@@ -472,13 +473,15 @@ foreach($agentContacts as $agentContact){
     if(!contactModal||contactModal.hidden)return;
     contactModal.hidden=true;contactModal.setAttribute('aria-hidden','true');document.body.classList.remove('contacts-agent-modal-open');editingContact=null;
   }
-  function openContactEditor(canonical='',meetingNote=0){
+  function openContactEditor(canonical='',meetingNote=0,eventScan=0){
     if(!contactModal||!contactForm)return;
     const item=canonical?federated[canonical]:null;
     editingContact=item||null;
     const card=document.getElementById('savedContactCard');
     const meetingHost=document.getElementById('contact-meeting-notes');
     meetingHost.replaceChildren();
+    const emailActions=document.getElementById('contact-email-actions'),priority=document.getElementById('contact-email-priority');
+    emailActions.hidden=true;priority.textContent='';
     let cardVersion=0;
     const older=document.getElementById('olderContactCard');
     const back=document.getElementById('savedContactCardBack');
@@ -499,8 +502,31 @@ foreach($agentContacts as $agentContact){
         back.hidden=card.hidden=older.hidden=true;
         if(data?.image){card.src=data.image;card.hidden=false;back.hidden=!data.back_image;if(data.back_image)back.src=data.back_image;else back.removeAttribute('src');older.hidden=!data.older;older.onclick=()=>loadCard(data.older);}
       };
-      void loadCard();
+      emailActions.hidden=false;
+      document.getElementById('contact-email-follow').href='contact-email-followup.php?contact='+contact+(eventScan?'&scan='+eventScan:'');
+      request('contact_priority_status',{contact_id:contact}).then(data=>{
+        if(editingContact===item)priority.textContent=data.listed?'High-priority email sender':'';
+      }).catch(()=>{});
+      void loadCard(0,eventScan);
       window.VP3MeetingNotes(meetingHost,{contact,request,focus:meetingNote,history:true,showCard:scan=>loadCard(0,scan)});
+      const events=document.createElement('section');
+      const heading=document.createElement('h3');heading.textContent='Event meetings';
+      const entries=document.createElement('ul'),more=document.createElement('button');
+      more.type='button';more.textContent='Earlier event meetings';events.append(heading,entries,more);events.hidden=true;
+      meetingHost.append(events);
+      async function loadEvents(before=0){
+        more.disabled=true;
+        try{
+          const response=await request('event_history',{contact_id:contact,before});
+          for(const row of response.meetings){
+            const li=document.createElement('li'),open=document.createElement('button');open.type='button';
+            open.textContent=row.name+' · '+new Date(Number(row.created_epoch)*1000).toLocaleString();
+            open.onclick=()=>loadCard(0,Number(row.id));li.append(open);entries.append(li);
+          }
+          events.hidden=!entries.childElementCount;more.hidden=!response.before;more.onclick=()=>loadEvents(response.before);
+        }catch(e){if(before)setNotice(e.message,true);}finally{more.disabled=false;}
+      }
+      void loadEvents();
     }
     contactForm.reset();
     const authority=String(item?.authority_source||'vp3_cloud');
@@ -680,10 +706,12 @@ foreach($agentContacts as $agentContact){
   });
   document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if(contactModal&&!contactModal.hidden)closeContactEditor();else if(modal&&!modal.hidden)closeAgentDetail();});
   apply();
-  const sourceContact=new URLSearchParams(location.search).get('edit_cloud');
+  const params=new URLSearchParams(location.search);
+  if(params.get('new_contact')==='1'&&!params.has('edit_cloud'))openContactEditor();
+  const sourceContact=params.get('edit_cloud');
   if(sourceContact&&/^[1-9][0-9]*$/.test(sourceContact)){
     const focused=Object.values(federated).find(item=>item.authority_source==='vp3_cloud'&&item.authority_key==='core_crm:'+sourceContact);
-    if(focused)openContactEditor(focused.canonical_id,Number(new URLSearchParams(location.search).get('meeting_note'))||0);
+    if(focused)openContactEditor(focused.canonical_id,Number(new URLSearchParams(location.search).get('meeting_note'))||0,Number(new URLSearchParams(location.search).get('event_scan'))||0);
   }
 })();
 </script>

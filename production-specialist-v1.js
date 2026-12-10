@@ -384,6 +384,7 @@
     }
     async function briefing(message='',after=''){
       if(writing||!live())return;const t=after?serial:reset();tell('Loading production work…');
+      const finishRead=window.VP3ChatConnectionDiagnosticsV1?.beginReport?.('production',chatScope);
       try{
         const d=await api('specialist_briefing',{...(pid?{production_id:pid}:{}),...(after?{after}:{})},active.signal);
         if(!valid(t))return;body.querySelector('[data-more-boards]')?.remove();
@@ -392,12 +393,15 @@
           const id=initialStory;initialStory='';
           const board=d.boards.find(b=>b.id===pid&&b.role==='owner');
           const story=board?.capture_stories.find(s=>s.id===id||s.native_id===id);
-          if(story){if(initialView==='cut'&&board.can_manage)storyRoughCut(board,story);else void shotPlan(board,story);return;}
+          if(story){finishRead?.('loaded',null,d.boards.length);if(initialView==='cut'&&board.can_manage)storyRoughCut(board,story);else void shotPlan(board,story);return;}
         }
         if(!d.boards.length&&!after)body.append(el('p','No productions are available.'));
         if(d.next){const more=button('More production briefings',()=>briefing('',d.next));more.dataset.moreBoards='';body.append(more);}
-        tell(message);
-      }catch(e){report(e,t);}
+        tell(message);finishRead?.('loaded',null,d.boards.length);
+      }catch(e){
+        if(valid(t))finishRead?.(e.name==='AbortError'?'timed out':[401,403,419].includes(e.status)?'access denied':e.status?'HTTP error':'invalid response',e.status);
+        report(e,t);
+      }finally{finishRead?.('cancelled');}
     }
     function dispose(){if(dead)return;dead=true;reset();root.remove();
       window.removeEventListener('vp3:participant-selection-changed',dispose);window.removeEventListener('stonefellow:chat-context-changing',dispose);window.removeEventListener('pagehide',dispose);}

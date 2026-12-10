@@ -233,6 +233,12 @@ $stored=vp3_phone_agent_workspace_ingest_v1($pdo,2,0,[['source_kind'=>'gmail_dra
 $nativeRefs=[];foreach($stored as $storedRef){$nativeRow=vp3_phone_sql_v1($pdo,'SELECT source_kind FROM vp3_phone_agent_items_v1 WHERE item_ref=?',[$storedRef['item_ref']])->fetch(PDO::FETCH_ASSOC);$nativeRefs[$nativeRow['source_kind']]=$storedRef['item_ref'];}
 $_COOKIE['vp3_phone_device_v1']=$tokenC;
 $nativeQuery=['device_id'=>$c,'scope_revision'=>$otherStatus['scope_revision'],'item_ref'=>$nativeRefs['gmail_draft']];
+require_once dirname(__DIR__).'/includes/phone-push-events-v1.php';
+$draftScope=vp3_phone_agent_workspace_scope_v1($pdo,$other,$tokenC,$c,false,$now);
+$actionCaption=vp3_phone_agent_item_caption_v1($pdo,$draftScope,$nativeRefs['gmail_draft'],'action');
+workspace_assert(str_ends_with($actionCaption[0],' prepared an email draft') && $actionCaption[1]==='Tap to review the suggested reply.','lock screen identifies an enrolled draft while keeping its contents private');
+$detailCaption=vp3_phone_agent_item_caption_v1($pdo,$draftScope,$nativeRefs['gmail_draft'],'preview');
+workspace_assert($detailCaption[0]===$actionCaption[0] && $detailCaption[1]===$actionCaption[1] && $detailCaption[2]!=='','opted-in draft uses its authorized activity preview');
 $emailContext=vp3_phone_agent_native_context_v1($pdo,$other,$nativeQuery,$now);
 $emailInput=['action'=>'review','owner_key'=>'2','csrf_token'=>$_SESSION['csrf_token'],'agent_id'=>0,
     'conversation_id'=>$otherStatus['conversation_id'],'draft_id'=>$nativeDraft];

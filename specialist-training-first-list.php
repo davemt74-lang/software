@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/specialist-training-page.php';
 require_once __DIR__.'/includes/specialist-training-first-list-v1.php';
 require_once __DIR__.'/includes/agent-chat-boundary-v380.php';
 require_once __DIR__.'/includes/knowledge-retrieval-v162.php';
@@ -34,9 +35,10 @@ try {
     http_response_code(in_array($code,[403,404,405,409,422,503],true) ? $code : 503);
     $error = in_array($code,[403,404,405,409,422,503],true) && !$ex instanceof PDOException ? $ex->getMessage() : 'The lesson could not load. Refresh to retry.';
 }
-$steps = ['Create a list','Add an item','Mark the item complete','Reopen the saved list','Lesson completed'];
-?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>My first list · Specialist Training</title><link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"></head><body><main>
-<nav><a href="<?=e(url('/specialist-training-dashboard.php'))?>">Specialist Training</a></nav><header><div>Tasks &amp; Lists</div><h1>My first list</h1></header>
+require_once __DIR__.'/includes/specialist-training-curriculum-v1.php';
+$steps=vp3_training_steps_v1('first-list');
+vp3_training_page_open('My first list');
+?>
 <?php if ($error): ?><p role="alert"><?=e($error)?> <a href="<?=e(url('/specialist-training-first-list.php'))?>">Return to lesson</a></p><?php endif; ?>
 <?php if ($progress): $stage=(int)$progress['stage']; ?>
 <p>Practice on a real list in your main Agent workspace. You can leave after any step and resume here.</p>
@@ -49,4 +51,4 @@ $steps = ['Create a list','Add an item','Mark the item complete','Reopen the sav
 <button name="step" value="<?=e(['create','add','complete','reopen'][$stage])?>"><?=e($steps[$stage])?></button>
 <?php endif; ?>
 <?php if ($stage>0): ?><button name="step" value="restart" formnovalidate>Practice with a new list</button><?php endif; ?></form></section>
-<?php endif; ?></main></body></html>
+<?php endif; vp3_training_page_close(); ?>

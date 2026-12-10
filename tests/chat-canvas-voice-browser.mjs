@@ -202,7 +202,7 @@ try {
   for (const name of ['chat.css','chat-cognitive-presentation-v510.css','chat-agent-teams-a3.css','chat-tools.css','chat-youtube-v1.css']) await page.addStyleTag({content:await source(name)});
   // Real scripts, in production order; the recognition service alone is mocked.
   for (const name of ['chat-youtube-v1.js','chat.js','chat-tools.js','voice-lease-v122.js','agent-context-v131.js','chat-voice.js','chat-agent-teams-a3.js','chat-browser-research-v1.js','project-knowledge-r5.js','project-knowledge-r6.js','project-knowledge-r7.js','knowledge-actions-r8.js']) await page.addScriptTag({content:await source(name)});
-  await page.waitForFunction(() => document.querySelectorAll('#chatToolsContent>details').length === 5);
+  await page.waitForFunction(() => document.querySelectorAll('#chatAdvancedTools>details').length === 4 && document.querySelector('#chatTeamTools .vp3-agent-teams-a3'));
   }
   for(const agentVoiceEnabled of [false,true]){
     await boot(false,{savedVoice:agentVoiceEnabled?'1':'0',agentVoiceEnabled,reload:true});
@@ -221,6 +221,14 @@ try {
     assert.ok((await page.locator('#chatComposerShell').boundingBox()).height < 120, 'Tools must not inflate the composer');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.getByRole('button',{name:'Chat tools',exact:true}).click();
+    const actions = page.getByRole('group', {name:'Quick actions'});
+    assert.equal(await actions.getByRole('link', {name:'My Contact QR code'}).getAttribute('href'), 'my-contact-qr.php');
+    await actions.getByRole('button', {name:'+ New contact / Scan card'}).click();
+    assert.equal(await page.getByRole('link', {name:'Scan a business card'}).getAttribute('href'), 'companion-tools.php?mode=scan');
+    assert.equal(await page.getByRole('link', {name:'Enter contact manually'}).getAttribute('href'), 'contacts.php?new_contact=1');
+    assert.equal(await page.locator('.project-knowledge-r5').isVisible(), false);
+    await page.locator('#chatAdvancedTools > summary').click();
+    assert.equal(await page.locator('.project-knowledge-r5').isVisible(), true);
     await page.getByLabel('Work mode').selectOption('chat');
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#chatToolsButton').getAttribute('aria-expanded'), 'false');

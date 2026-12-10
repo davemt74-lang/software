@@ -16,6 +16,13 @@ The worker also uses FFprobe and PHP proc_open. Use VP3_VIDEO_FFMPEG and
 VP3_VIDEO_FFPROBE in the worker environment for custom absolute binary paths.
 VP3_VIDEO_EXPORT_TIME_LIMIT sets the per-export deadline in seconds.
 
+The same worker processes one queued Agent Eyes phone video report per run.
+Run Database Upgrade to install the scene queue. Each shared phone stream or
+sent video gets a separate report in its original private Agent Chat. The
+worker uses the account's configured vision provider. For uploads it can
+sample the private original with FFmpeg and FFprobe if the phone closes.
+Temporary JPEG samples are removed when processing finishes.
+
 Open an editable rough cut or other saved Video Editor project. Choose
 Export MP4 in the timeline toolbar. The editor saves pending edits first.
 The queued job captures that project revision and renders its timeline,

@@ -68,22 +68,26 @@ function agent_connection_gmail_inbox_report_needs_alert_v1(array $report): bool
     return agent_connection_gmail_inbox_report_alert_count_v1($report) > 0;
 }
 
-/** Only triaged arrivals that did not request an alert enter the silent Chat digest. */
-function agent_connection_gmail_inbox_routine_item_v1(array $item): bool
+/** With content analysis active, the silent digest covers every unwatched arrival. */
+function agent_connection_gmail_inbox_routine_item_v1(array $item,bool $allUnwatched=false): bool
 {
-    return empty($item['priority_matches']) && is_array($item['triage'] ?? null)
+    if (!empty($item['priority_matches'])) return false;
+    return $allUnwatched || (is_array($item['triage'] ?? null)
         && ($item['triage']['alert'] ?? null) === false
-        && in_array($item['triage']['attention'] ?? null,['read_later','informational','review','unknown'],true);
+        && in_array($item['triage']['attention'] ?? null,['read_later','informational','review','unknown'],true));
 }
 
 /** Keep the digest a separate owner-bound projection of the same arrival slice. */
-function agent_connection_gmail_inbox_routine_digest_v1(array $review): ?array
+function agent_connection_gmail_inbox_routine_digest_v1(array $review,bool $allUnwatched=false): ?array
 {
-    if (($review['triage_enabled'] ?? false) !== true) return null;
-    $items = array_values(array_filter($review['items'],agent_connection_gmail_inbox_routine_item_v1(...)));
-    return $items ? ['at'=>$review['at'],'total'=>count($items),'important'=>0,
+    if (!$allUnwatched && ($review['triage_enabled'] ?? false) !== true) return null;
+    $items = array_values(array_filter($review['items'],static fn(array $item):bool => agent_connection_gmail_inbox_routine_item_v1($item,$allUnwatched)));
+    if (!$items) return null;
+    $digest = ['at'=>$review['at'],'total'=>count($items),'important'=>0,
         'replies'=>count(array_filter($items,static fn(array $item): bool => $item['category']==='reply')),
-        'triage_enabled'=>true,'routine_digest'=>true,'items'=>$items] : null;
+        'triage_enabled'=>true,'routine_digest'=>true,'items'=>$items];
+    if ($allUnwatched) $digest['all_unwatched'] = true;
+    return $digest;
 }
 
 /** Shared SQL selection for canonical digest rows, including old databases without a new column. */

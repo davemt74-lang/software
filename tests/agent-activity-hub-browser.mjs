@@ -53,6 +53,10 @@ await page.route('https://activity.test/api/hub**',async route => {
       {id:'canvases',label:'Canvas drafts',items:[{id:'canvas:one',kind:'canvas',title:'Workshop checklist',detail:'Draft',actions:[{kind:'canvas',label:'Review canvas',canvas_id:'canvas-one',revision:2}]}]}
     ]
   };
+  if(!url.searchParams.get('view')){
+    for(const id of ['tasks','recording','canvas_suggestions','suggestions','gmail_inbox','gmail_outcomes'])
+      state.sections.push({id,label:id,items:[]});
+  }
   const collection = url.searchParams.get('collection');
   if(url.searchParams.get('view')==='research')state.sections=state.sections.filter(section=>section.id==='missions');
   if(url.searchParams.get('view')==='curiosity'){

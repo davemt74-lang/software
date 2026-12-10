@@ -12,11 +12,17 @@
   <div class="camera-toolbar">
     <button type="button" id="phone-camera-lens" hidden>Rear camera</button>
     <button type="button" id="phone-camera-local" hidden>Preview</button>
+    <span id="phone-camera-scene-note">Agent Eyes samples shared video for a report in private Agent Chat.</span>
     <button type="button" id="phone-camera-start" hidden>Start Sharing</button>
     <button type="button" id="phone-camera-decline" hidden>Decline</button>
     <button type="button" id="phone-camera-stop" hidden>Stop Sharing</button>
     <button type="button" id="phone-camera-editor" hidden>Open Editor uploads</button>
   </div>
+  <section id="clip-controls" hidden>
+    <label><input id="clip-mic" type="checkbox"> Include microphone audio in recording</label>
+    <button id="clip-record" type="button">Record this stream</button>
+    <p id="clip-camera-status" role="status"></p>
+  </section>
   <section id="phone-recording" aria-labelledby="phone-record-title" hidden>
     <h3 id="phone-record-title">Recording request</h3>
     <p id="phone-record-status" role="status" aria-live="polite"></p>

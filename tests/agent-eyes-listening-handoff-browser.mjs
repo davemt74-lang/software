@@ -13,7 +13,8 @@ const server=http.createServer((req,res)=>{
  window.STONEFELLOW_CHAT_VOICE_BOOT={intro:null};
  window.VP3_AGENT_PREFERENCE_STATE={enabled:true,allowed:true,agent:{id:7,name:'Longfellow'}};
  window.micAcquisitions=0;window.micDelay=${Number(requestUrl.searchParams.get('micDelay')||60)};window.submitted=[];window.nativeRecognizers=[];window.nativeLive=new Set();window.preparingMic=false;window.captureRaces=0;window.nativeOverlaps=0;
- Object.defineProperty(navigator,'permissions',{value:{query:async()=>({state:'granted'})}});
+ window.microphonePermission='granted';
+ Object.defineProperty(navigator,'permissions',{value:{query:async()=>({state:window.microphonePermission})}});
  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{window.micAcquisitions++;window.preparingMic=true;await new Promise(r=>setTimeout(r,window.micDelay));window.preparingMic=false;const track={readyState:'live',stop(){this.readyState='ended';},addEventListener(){}};window.latestTrack=track;return {getTracks:()=>[track],getAudioTracks:()=>[track]};}}});
  window.SpeechRecognition=class {
   constructor(){nativeRecognizers.push(this);this.ending=false;}
@@ -68,10 +69,10 @@ try{
  await page.evaluate(()=>{const r=[...nativeLive][0];r.onerror?.({error:'not-allowed'});r.abort();});
  await page.clock.runFor(2000);
  assert.equal(await page.evaluate(()=>VP3ConversationControls.isEnabled()),false);
- assert.match(await page.locator('#chatVoiceStatus').innerText(),/permission is blocked/);
+ assert.equal(await page.locator('#chatVoiceStatus').innerText(),'Microphone permission is granted. The browser could not start speech recognition.');
  assert.equal(await page.evaluate(()=>nativeLive.size),0);
  assert.deepEqual(errors,[]);
- console.log('PASS genuine microphone permission denial still stops listening');
+ console.log('PASS a speech recognition failure stops listening and reports the existing microphone grant');
  // Keep these pages isolated: each test owns its capture lease and timers.
  const race=await browser.newPage();await race.goto(base+'/?micDelay=1800');await race.clock.install();
  await race.evaluate(()=>{VP3ConversationControls.listen();window.dispatchEvent(new CustomEvent('stonefellow:agent-proactive-speech',{detail:{state:'start',text:'What should I call you?'}}));});
@@ -122,9 +123,9 @@ try{
  await bargeDenied.evaluate(()=>VP3ConversationControls.listen());await bargeDenied.clock.runFor(200);
  await bargeDenied.evaluate(()=>window.dispatchEvent(new CustomEvent('stonefellow:agent-proactive-speech',{detail:{state:'start',text:'Can you hear me?'}})));
  await bargeDenied.clock.runFor(1300);
- await bargeDenied.evaluate(()=>{const r=[...nativeLive][0];r.onerror({error:'not-allowed'});r.finish(false);});await bargeDenied.clock.runFor(3000);
+ await bargeDenied.evaluate(()=>{window.microphonePermission='denied';const r=[...nativeLive][0];r.onerror({error:'not-allowed'});r.finish(false);});await bargeDenied.clock.runFor(3000);
  assert.equal(await bargeDenied.evaluate(()=>VP3ConversationControls.isEnabled()),false);assert.equal(await bargeDenied.evaluate(()=>nativeLive.size),0);
- assert.match(await bargeDenied.locator('#chatVoiceStatus').innerText(),/permission is blocked/);await bargeDenied.close();
+ assert.equal(await bargeDenied.locator('#chatVoiceStatus').innerText(),'Microphone permission is denied for this site.');await bargeDenied.close();
  console.log('PASS microphone denial during barge-in stops without reconnect loops');
  const photo=await browser.newPage();await photo.goto(base+'/?photo=1');await photo.waitForFunction(()=>window.VP3AgentOrb);await photo.clock.install();
  await photo.evaluate(()=>VP3ConversationControls.listen());await photo.clock.runFor(200);

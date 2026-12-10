@@ -248,6 +248,10 @@ function vp3_phone_agent_workspace_item_v1(PDO $pdo,array $scope,string $itemRef
     vp3_phone_agent_workspace_need_v1($source!==null&&$source['conversation_id']===(int)$row['conversation_id'],404);
     $row=vp3_phone_agent_workspace_store_v1($pdo,$owner,$agent,$source,$scope['now']);
     $receipt=vp3_phone_agent_workspace_receipt_v1($pdo,$scope,$row);
+    if (!empty($source['desktop_reviewed_epoch'])) {
+        $receipt['read_epoch']=$receipt['acknowledged_epoch']=$source['desktop_reviewed_epoch'];
+        $receipt['snoozed_until']=null;
+    }
     $item=vp3_phone_agent_workspace_public_v1($row,$source,$receipt);
     vp3_phone_agent_workspace_need_v1($expectedRevision===null||$expectedRevision===$item['revision'],409);
     $result=['item'=>$item,'row'=>$row,'source'=>$source,'receipt'=>$receipt];
@@ -527,11 +531,11 @@ function vp3_phone_agent_workspace_request_v1(PDO $pdo,?array $user,string $toke
 }
 
 /** Restricted background predicate: no session creation and no owner payload returned to holder APIs. */
-function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array $source,int $now): bool
+function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array $source,int $now,bool $opening=false): bool
 {
     if (($source['type']??null)!=='agent_item'||!is_string($source['id']??null)
         ||preg_match('/^[a-f0-9]{32}$/D',$source['id'])!==1||!is_int($source['revision']??null)||$source['revision']<1
-        ||!is_int($source['expires_epoch']??null)||$source['expires_epoch']<=$now||!vp3_phone_agent_workspace_ready_v1($pdo)) return false;
+        ||!is_int($source['expires_epoch']??null)||(!$opening&&$source['expires_epoch']<=$now)||!vp3_phone_agent_workspace_ready_v1($pdo)) return false;
     try {
         $owner=(int)$device['owner_user_id'];$user=vp3_phone_agent_workspace_user_v1($pdo,$owner);
         $live=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND id=?',[$owner,$device['id']])->fetch(PDO::FETCH_ASSOC);
@@ -544,11 +548,16 @@ function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array 
         vp3_phone_agent_workspace_chat_v1($pdo,$owner,$agent['id'],(int)$e['conversation_id']);
         $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',[$owner,$agent['id'],$source['id']])->fetch(PDO::FETCH_ASSOC);
         if (!$row||(int)$row['revision']!==$source['revision']) return false;
+        $category=$row['source_kind']==='gmail_draft'?'draft':'activity';
+        if(!$opening && (vp3_phone_alert_routes_v1($pdo,$live)[$category]??'now')!=='now')return false;
         require_once __DIR__.'/call-images-v1.php';
         if(!vp3_call_image_phone_allowed_v1($pdo,$user,$row['source_kind'],$row['source_id'],$live,$e,$now))return false;
         $native=vp3_phone_agent_workspace_source_v1($pdo,$user,$agent['id'],$row['source_kind'],$row['source_id'],$now);
         if (!$native||!hash_equals($row['source_revision'],$native['source_revision'])||$native['conversation_id']!==(int)$row['conversation_id']
-            ||!in_array($native['state'],['ready','needs_review'],true)||($native['notification_eligible']??true)===false) return false;
+            ||!in_array($native['state'],['ready','needs_review'],true)) return false;
+        if($opening && $row['source_kind']==='gmail_draft' && !empty($native['desktop_reviewed_epoch'])
+            && isset($source['grant_id']) && $source['expires_epoch']>$now-30*86400) return true;
+        if($source['expires_epoch']<=$now || ($native['notification_eligible']??true)===false) return false;
         $receipt=vp3_phone_agent_workspace_receipt_v1($pdo,['enrollment'=>$e],$row);
         return (int)($source['wake_revision']??0)===(int)($receipt['wake_revision']??0)
             &&($receipt['read_epoch']??null)===null&&($receipt['acknowledged_epoch']??null)===null&&(int)($receipt['snoozed_until']??0)<=$now;

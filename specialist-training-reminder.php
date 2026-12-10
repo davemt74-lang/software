@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/specialist-training-page.php';
 require_once __DIR__.'/includes/specialist-training-dashboard-v1.php';
 header('Cache-Control: private, no-store');
 $error=''; $session=null; $reminder=null; $zone='UTC'; $ready=false;
@@ -50,12 +51,12 @@ try {
     $known=!($ex instanceof PDOException) && in_array($status,[403,404,405,409,422,503],true);
     http_response_code($known?$status:503);$error=$known?$ex->getMessage():'The reminder could not load. Refresh to retry.';
 }
-?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Training reminder</title><link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"></head><body><main>
-<nav><a href="<?=e(url('/specialist-training-dashboard.php'))?>">Specialist Training</a></nav><h1>Training reminder</h1>
+vp3_training_page_open('Training reminder');
+?>
 <?php if ($error): ?><p role="alert"><?=e($error)?></p><?php endif; ?>
 <?php if ($ready): ?>
 <?php if ($session): ?><h2><?=e($session['name'])?></h2><p><a href="<?=e($session['url'])?>">Resume lesson</a> · <?=(int)$session['stage']?> of <?=$session['total']?> checkpoints</p><?php else: ?><p>This session is no longer available.</p><?php endif; ?>
 <?php if ($reminder): ?><p><?= $reminder['delivered']?'Reminder delivered':'Reminder scheduled' ?> · <?=e((new DateTimeImmutable($reminder['start_at_utc'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($zone))->format('M j, Y H:i e'))?></p><?php endif; ?>
 <form method="post"><?=csrf_field()?><input type="hidden" name="owner" value="<?=$owner?>"><input type="hidden" name="revision" value="<?=(int)($reminder['event_id']??0)?>">
 <?php if ($session): ?><p>Choose when to add this lesson to your calendar and receive a VP3 notification.</p><?php vp3_training_time_fields_v1($zone); ?><button name="action" value="save"><?= $reminder?'Reschedule reminder':'Save reminder' ?></button><?php endif; ?>
-<?php if ($reminder): ?><button name="action" value="cancel" formnovalidate>Cancel reminder</button><?php endif; ?></form><?php endif; ?></main></body></html>
+<?php if ($reminder): ?><button name="action" value="cancel" formnovalidate>Cancel reminder</button><?php endif; ?></form><?php endif; vp3_training_page_close(); ?>

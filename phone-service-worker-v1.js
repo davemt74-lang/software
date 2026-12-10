@@ -15,38 +15,44 @@ function phonePushPayload(event){
   }catch(_error){return null;}
 }
 async function phonePushActivityPreview(payload){
-  if(!payload)return null;
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3000);
-  try{
-    const response=await fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
+  if(!payload)return {reason:'invalid'};
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+  const read=()=>fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action:'push_preview',event_ref:payload.event_ref})});
-    if(!response.ok)return null;
+  try{
+    let response;
+    try { response=await read(); }
+    catch(error) { if(controller.signal.aborted)throw error; }
+    if(!response||[502,503,504].includes(response.status))response=await read();
+    if(!response.ok)return {reason:[401,403].includes(response.status)?'access':'unavailable'};
     const value=await response.json();
-    if(value?.ok!==true)return null;
+    if(value?.ok!==true)return {reason:'unavailable'};
     const minutes=value.trip_delay_minutes,arrival=value.trip_eta_arrival_epoch,now=Math.floor(Date.now()/1000);
-    if([5,10,15].includes(minutes))return {title:'Running late',body:'Running about '+minutes+' minutes late.'};
+    const sender=typeof value.sender_name==='string'&&value.sender_name.trim()&&Array.from(value.sender_name).length<=40?value.sender_name:null;
+    if([5,10,15].includes(minutes))return {title:sender??'Running late',body:'Running about '+minutes+' minutes late. Tap to view the trip.'};
     if(Number.isSafeInteger(arrival)&&arrival>now&&arrival<=now+7*86400+1){
       const date=new Date(arrival*1000);
       const sameDay=date.toDateString()===new Date().toDateString();
       const format={hour:'numeric',minute:'2-digit',...(sameDay?{}:{weekday:'short',month:'short',day:'numeric'})};
-      return {title:'Arrival time changed',body:'New estimated arrival · '+date.toLocaleString([],format)};
+      return {title:sender??'Arrival time changed',body:'New estimated arrival · '+date.toLocaleString([],format)+'. Tap to view the trip.'};
     }
     const preview=value.activity_preview;
     if(typeof preview?.title==='string'&&preview.title.trim()&&Array.from(preview.title).length<=80
       &&typeof preview.body==='string'&&preview.body.trim()&&Array.from(preview.body).length<=160){
       return {title:preview.title,body:preview.body};
     }
-    return null;
-  }catch(_error){return null;}
+    const reason=['private','no_template','unavailable','access'].includes(value.preview_result)?value.preview_result:'unavailable';
+    return {reason};
+  }catch(_error){return {reason:controller.signal.aborted?'timeout':'network'};}
   finally{clearTimeout(timer);}
 }
-async function phonePushDisplayed(payload){
+async function phonePushDisplayed(payload,result){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
   try{
     // This narrow capability reports only a successful showNotification call.
     // It is never used to read private content, resolve a source or claim a tap.
     await fetch(phoneReceiptURL.href,{method:'POST',credentials:'omit',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
-      headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({event_ref:payload.event_ref,receipt_token:payload.receipt_token,kind:'displayed'})});
+      headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({event_ref:payload.event_ref,receipt_token:payload.receipt_token,kind:'displayed',preview_result:result})});
   }catch(_error){/* A lost receipt does not change the visible notification. */}
   finally{clearTimeout(timer);}
 }
@@ -86,12 +92,13 @@ self.addEventListener('push',event=>{
   const payload=phonePushPayload(event);
   // Every push attempts a visible alert, including invalid or unsupported data.
   // Duplicate delivery uses the same tag instead of silently discarding a push.
-  const options={body:'Open VP3 Phone to check your updates.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
+  const options={body:'Tap to view your update.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
     tag:payload?'vp3-phone-'+payload.event_ref:'vp3-phone-update',renotify:false,silent:false,data:payload?{v:1,event_ref:payload.event_ref}:null};
   event.waitUntil(phonePushActivityPreview(payload).then(preview=>{
-    if(preview)options.body=preview.body;
-    return self.registration.showNotification(preview?.title??'VP3 Phone',options);
-  }).then(()=>payload?phonePushDisplayed(payload):undefined));
+    if(preview.body)options.body=preview.body;
+    return self.registration.showNotification(preview.title??'New update',options)
+      .then(()=>payload?phonePushDisplayed(payload,preview.reason??'activity'):undefined);
+  }));
 });
 self.addEventListener('notificationclick',event=>{
   event.notification.close();const data=event.notification.data;

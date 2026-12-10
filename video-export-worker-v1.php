@@ -55,6 +55,12 @@ try {
     } catch (Throwable) {
         fwrite(STDERR,"Production review delivery will retry on the next worker run.\n");
     }
+    try {
+        require_once __DIR__.'/includes/phone-video-scenes-v1.php';
+        vp3_scene_work_v1($pdo);
+    } catch (Throwable) {
+        fwrite(STDERR,"Phone video analysis will retry on the next worker run.\n");
+    }
     flock($lock,LOCK_UN);
     fclose($lock);
 }

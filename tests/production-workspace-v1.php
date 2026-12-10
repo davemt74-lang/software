@@ -94,6 +94,8 @@ vp3_phone_project_owner_v1($pdo,1,$binding+['expected_revision'=>0,'project_id'=
 $resume=$first;unset($resume['index']);$count=(int)$pdo->query('SELECT COUNT(*) FROM vp3_production_uploads_v1')->fetchColumn();vp3_phone_media_status_v1($pdo,$phone['token'],$resume);
 review_ok((int)$pdo->query('SELECT COUNT(*) FROM vp3_production_uploads_v1')->fetchColumn()===$count,'recovery status read never reserves an assignment upload');
 $result=vp3_phone_media_chunk_v1($pdo,$phone['token'],$first,$png);$replay=vp3_phone_media_chunk_v1($pdo,$phone['token'],$first,$png);
+$submittedTake=vp3_phone_assignment_submission_v1($pdo,['kind'=>'editor','source_ref'=>'submission:'.$first['submission_id'],'owner_user_id'=>1,'device_id'=>$d['id']]);
+review_ok($submittedTake && (int)$submittedTake['message_id']===(int)vp3_phone_sql_v1($pdo,'SELECT receipt_id FROM vp3_phone_media_submissions_v1 WHERE id=?',[$first['submission_id']])->fetchColumn() && $submittedTake['media_type']==='photo','assignment alert resolves its own submitted photo receipt');
 review_ok($result===$replay&&$result['routing']['project_id']===$storyProject['project_id']&&$result['routing']['state']==='project_media'&&$result['routing']['managed'],'assignment stays in original story project despite general route/production changes');
 review_ok(count(vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$storyProject['project_id']))['timeline'])===0,'submitted assignment never edits a timeline automatically');
 $task=vp3_production_task_view_v1($pdo,1,vp3_production_row_v1($pdo,1,'task',$tid));$asset=$task['review']['asset_id'];

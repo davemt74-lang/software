@@ -285,6 +285,7 @@ jobs:
         run: |
           php tests/phone-sqlite-transactions-v1.php
           php tests/notification-read-sync-v1.php
+          php tests/phone-transcriptions.php
           php tests/phone-push-delivery-v1.php
           php tests/phone-notification-audit-v1.php
           php tests/admin-agent-v1.php
@@ -352,7 +353,7 @@ jobs:
 
   phone-mysql:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     services:
       mysql:
         image: mysql:8.0
@@ -440,6 +441,7 @@ jobs:
           VP3_TEST_MYSQL_USER: root
           VP3_TEST_MYSQL_PASS: fixture_password
         run: |
+          php tests/phone-transcriptions.php
           php tests/phone-push-delivery-v1.php
           php tests/phone-notification-audit-v1.php
           php tests/admin-agent-v1.php

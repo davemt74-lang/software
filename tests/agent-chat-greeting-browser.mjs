@@ -6,20 +6,20 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
 const asset = name => readFile(new URL('../' + name,import.meta.url),'utf8');
 const menu = execFileSync(process.env.VP3_PHP_BINARY || 'php',['tests/member-agent-voice-fixture.php','main-chat'],{encoding:'utf8'});
-const scripts = ['chat.js','voice-lease-v122.js','chat-voice.js','chat-notifications-drawer-v240.js','member-agent-voice-menu.js','agent-response-window.js','agent-welcome.js'];
+const scripts = ['chat.js','chat-voice-diagnostics-v1.js','voice-lease-v122.js','chat-voice.js','chat-notifications-drawer-v240.js','member-agent-voice-menu.js','agent-response-window.js','agent-welcome.js'];
 const sources = new Map(await Promise.all(scripts.map(async name => [name,await asset(name)])));
 const origin = 'http://localhost';
 const browser = await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 const errors = [];
 
-async function fixture({enabled=true,autoGreet=true,permission='granted',blockPlayback=false,blockRecognition=false,selectedParticipant=false,legacy=false,saveAutoGreet}={}) {
+async function fixture({enabled=true,autoGreet=true,permission='granted',blockPlayback=false,blockRecognition=false,denyPolicy=false,selectedParticipant=false,legacy=false,saveAutoGreet}={}) {
   const context = await browser.newContext();
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on('pageerror',error => errors.push(error.message));
   await page.route(`${origin}/**`,async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
-    if (path === '/chat.php') return route.fulfill({contentType:'text/html',body:`<!doctype html><meta charset="utf-8"><main class="chat-main">
+    if (path === '/chat.php') return route.fulfill({headers:denyPolicy?{'Permissions-Policy':'microphone=()'}:{},contentType:'text/html',body:`<!doctype html><meta charset="utf-8"><main class="chat-main">
       ${menu}
       <button id="newChatButton">New Chat</button><div id="chatHistory"></div>
       <section id="chatThread"><div id="chatWelcome" hidden></div></section>
@@ -38,7 +38,7 @@ async function fixture({enabled=true,autoGreet=true,permission='granted',blockPl
       Object.defineProperty(navigator,'permissions',{value:{query:async()=>{permissionReads++;if(window.delayPermission)await new Promise(resolve=>window.releasePermission=resolve);if(micPermission==='unknown')throw Error('Unsupported');return {state:micPermission};}}});
       Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{micAcquisitions++;const track={readyState:'live',stop(){this.readyState='ended';},addEventListener(){}};window.track=track;return {getTracks:()=>[track],getAudioTracks:()=>[track]};}}});
       window.SpeechRecognition=class {
-        start(){nativeAttempts++;if(window.playing)throw Error('Capture during playback');if(blockRecognition)throw new DOMException('Click Listen first','NotAllowedError');this.live=true;nativeStarts++;nativeLive++;queueMicrotask(()=>this.onstart?.());}
+        start(){nativeAttempts++;if(window.playing)throw Error('Capture during playback');if(window.recognitionError){queueMicrotask(()=>{this.onerror?.({error:recognitionError});this.onend?.();});return;}if(blockRecognition)throw new DOMException('Click Listen first','NotAllowedError');this.live=true;nativeStarts++;nativeLive++;queueMicrotask(()=>this.onstart?.());}
         stop(){this.abort();}
         abort(){if(!this.live)return;this.live=false;setTimeout(()=>{nativeLive--;this.onend?.();},180);}
       };
@@ -72,6 +72,20 @@ async function fixture({enabled=true,autoGreet=true,permission='granted',blockPl
 
 const greeting = '[data-agent-voice-greeting]';
 try {
+  for (const [permission,error,denyPolicy,code] of [
+    ['granted','service-not-allowed',false,'speech_service_refused'],
+    ['granted','not-allowed',false,'microphone_allowed'],
+    ['denied','not-allowed',false,'microphone_permission_denied'],
+    ['granted','not-allowed',true,'microphone_page_policy']
+  ]) {
+    const {context,page}=await fixture({autoGreet:false,permission,denyPolicy});
+    await page.evaluate(value=>{window.recognitionError=value;},error);
+    await page.locator('#chatVoiceButton').click();
+    await page.waitForFunction(expected=>window.VP3VoiceDiagnostics.snapshot().microphone?.code===expected,code);
+    assert.equal(await page.evaluate(()=>micAcquisitions),0);
+    await context.close();
+  }
+  console.log('PASS manual Listen distinguishes microphone grant, denial, page policy and speech service refusal');
   {
     const {context,page} = await fixture();
     await page.waitForFunction(() => utterances.length===1);

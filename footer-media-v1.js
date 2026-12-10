@@ -160,6 +160,8 @@
     const parent=external();if(parent)return parent.openStream(scope);
     if(!privateContext()||!validStream(scope))return false;
     closeStream();const content=node('div','vp3-footer-stream'),video=node('video'),status=node('p'),controls=node('div','vp3-footer-media-actions');
+    content.dataset.agentEyesRegion='live';content.dataset.sceneSource=scope.session_id;
+    video.dataset.agentEyesRegion='live';video.dataset.sceneSource=scope.session_id;
     video.muted=true;video.autoplay=true;video.playsInline=true;video.setAttribute('aria-label','Private connected phone camera');status.setAttribute('role','status');
     const close=node('button','','Close stream');close.type='button';close.addEventListener('click',()=>closeStream());
     const retry=node('button','','Retry');retry.type='button';retry.hidden=true;retry.addEventListener('click',()=>openStream(scope));controls.append(retry,close);

@@ -33,7 +33,7 @@ function db(): PDO{
 function table_exists($table):bool{$q=db()->prepare('SELECT 1 FROM sqlite_master WHERE type=? AND name=?');$q->execute(['table',$table]);return (bool)$q->fetchColumn();}
 function current_user():array{return ['id'=>(int)($_SERVER['HTTP_X_FIXTURE_OWNER']??1),'is_active'=>1];}
 require_once __DIR__.'/media-studio-v86.php';
-function has_permission($perm,$user):bool{return !empty($user['is_active']);}
+function has_permission($perm,$user):bool{return $perm!=='artist_listening.access'&&!empty($user['is_active']);}
 function require_permission($permission):void{if($permission==='users.manage'&&current_user()['id']!==9){http_response_code(403);exit;}}
 function require_login():void{}
 function subscription_is_internal_admin($user):bool{return $user['id']===9;}
@@ -43,3 +43,11 @@ function ai_generate_chat_response($question,$history,$context,$user,$scope,$con
     if(count($images)!==1||hash('sha256',base64_decode(explode(',',$images[0],2)[1]))!==getenv('ADVERTISING_PHOTO_SHA'))throw new RuntimeException('photo mismatch');
     return ['ok'=>true,'answer'=>'{"description":"An espresso cup on a saucer.","keywords":["cup","espresso","saucer"]}'];
 }
+
+require_once __DIR__.'/member-navigation.php';
+function user_has_role(string $role,?array $user=null):bool{return $role==='admin'&&($user??current_user())['id']===9;}
+function personal_capability_has_v242(string $key,array $user):bool{return false;}
+function user_role_labels(?array $user=null):array{return ['Member'];}
+function notification_recent(?array $user=null,int $limit=6):array{return [];}
+function notification_unread_count(?array $user=null):int{return 0;}
+$GLOBALS['VP3_AGENT_ORB_RENDERED']=true;

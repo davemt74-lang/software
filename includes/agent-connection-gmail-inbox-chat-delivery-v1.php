@@ -154,8 +154,16 @@ function agent_connection_gmail_inbox_update_latest_v1(PDO $pdo,array $scope,?in
     $row = $query->fetch(PDO::FETCH_ASSOC);
     if (!is_array($row)) return null;
     $binding = agent_connection_gmail_inbox_update_binding_v1($scope,$row);
-    return agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$binding['agent_id'],$binding['conversation_id'])
-        && agent_connection_gmail_inbox_chat_marker_exists_v1($pdo,$binding) ? $binding : null;
+    if (!agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$binding['agent_id'],$binding['conversation_id'])) return null;
+    $marker = $pdo->prepare("SELECT context_json FROM chat_messages WHERE id=? AND conversation_id=? AND user_id IS NULL AND role='assistant'");
+    $marker->execute([$binding['message_id'],$binding['conversation_id']]);
+    $context = json_decode((string)$marker->fetchColumn(),true,12);
+    if (!is_array($context)) return null;
+    if (agent_connection_gmail_inbox_chat_marker_matches_v1($context,$binding)) return $binding;
+    $priority = $context['gmail_inbox_priority_v1'] ?? null;
+    if (($priority['run_id'] ?? null) !== $binding['run_id']) return null;
+    $view = agent_connection_gmail_inbox_priority_history_v1($pdo,$scope,$binding['agent_id'],$binding['conversation_id'],$context,$binding['message_id']);
+    return $view === null ? null : array_intersect_key($view,$binding);
 }
 
 function agent_connection_gmail_inbox_update_pending_v1(PDO $pdo,array $scope): array
@@ -256,8 +264,7 @@ function agent_connection_gmail_inbox_update_priority_items_v1(array $scope,arra
 {
     $results = [];
     foreach (array_slice((array)($report['items'] ?? []),0,50) as $index=>$item) {
-        if (!is_array($item) || (($report['triage_enabled'] ?? false) === true
-            && ($item['triage']['alert'] ?? false) !== true)) continue;
+        if (!is_array($item) || empty($item['priority_matches'])) continue;
         $matches = agent_connection_gmail_inbox_priority_matches_v1($item,$scope['policy']['rules']);
         if (!$matches) continue;
         $itemRef = agent_connection_gmail_inbox_item_reference_v1($scope,'batch:'.$row['batch_id'],$index,$item);
@@ -297,10 +304,14 @@ function agent_connection_gmail_inbox_priority_history_v1(PDO $pdo,array $scope,
     if (!is_array($item) || !hash_equals($itemRef,(string)agent_connection_gmail_inbox_item_reference_v1($scope,'batch:'.$batchId,$index,$item))) return null;
     $matches = agent_connection_gmail_inbox_priority_matches_v1($item,$scope['policy']['rules']);
     if (!$matches) return null;
-    $views = agent_connection_gmail_inbox_review_items_v1($pdo,$report,$scope,'batch:'.$batchId);
-    $selected = null;
-    foreach ($views as $view) if (($view['item_ref'] ?? null) === $itemRef) { $selected=$view; break; }
-    if ($selected === null) return null;
+    $views = agent_connection_gmail_inbox_review_items_v1($pdo,$report,$scope,'batch:'.$batchId,onlyIndex:$index);
+    $selected = $views[0] ?? null;
+    if (($selected['item_ref'] ?? null) !== $itemRef) return null;
+    $sealed = $item['preview_enc'] ?? null;
+    if (agent_email_running_report_enabled_v1($scope['policy']) && is_string($sealed) && strlen($sealed)<=1700) {
+        $summary = agent_connection_gmail_inbox_preview_v1(ai_decrypt_secret($sealed));
+        if ($summary !== null) $selected['summary'] = $summary;
+    }
     return ['kind'=>'batch','priority_item'=>true,'run_id'=>$batchId,'report_ref'=>$ref,
         'scope_ref'=>agent_connection_gmail_inbox_update_scope_ref_v1($scope),
         'agent_id'=>$agent,'conversation_id'=>$conversation,'message_id'=>$messageId,
@@ -367,7 +378,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         $normalPost = $digest || ($remaining>0 && !agent_email_running_report_enabled_v1($scope['policy']));
         if (!$normalPost) {
             // The batch is complete even when only its individual priority posts were emitted.
-            $attach->execute([$agentId,$conversationId,0,$row['id'],$scope['owner']]);
+            $attach->execute([$agentId,$conversationId,$priorityPosts ? end($priorityPosts) : 0,$row['id'],$scope['owner']]);
             if ($attach->rowCount() !== 1) throw new RuntimeException('Gmail update changed.',409);
             if (!empty($row['notification_id']) && table_exists('notifications')) {
                 if ($priorityPosts) {
@@ -471,7 +482,7 @@ function agent_connection_gmail_inbox_update_history_v1(PDO $pdo,array $scope,in
     if ($digest) {
         if (!$items && (count($report['items']) !== $report['total']
             || array_filter($report['items'],static fn(mixed $item): bool => !is_array($item)
-                || !agent_connection_gmail_inbox_routine_item_v1($item)
+                || !agent_connection_gmail_inbox_routine_item_v1($item,($report['all_unwatched'] ?? false) === true)
                 || !agent_connection_gmail_inbox_ignored_v1($item,$scope['policy']['rules'])))) return null;
         $report['total'] = count($items);
         $report['important'] = 0;
@@ -599,7 +610,7 @@ function agent_connection_gmail_content_chat_text_v1(PDO $pdo,array $scope,int $
     return $text;
 }
 
-function agent_connection_gmail_inbox_chat_history_v1(PDO $pdo,array $user,int $agentId,int $conversationId,array $messages): array
+function agent_connection_gmail_inbox_chat_history_v1(PDO $pdo,array $user,int $agentId,int $conversationId,array $messages,?Vp3ChatCardTimings $timings=null): array
 {
     $candidates = [];
     $routineText = [];
@@ -641,12 +652,14 @@ function agent_connection_gmail_inbox_chat_history_v1(PDO $pdo,array $user,int $
         foreach ($candidates as $index=>$context) {
             $messageId = (int)($messages[$index]['id'] ?? 0);
             if (is_array($context['gmail_content_chat_v1'] ?? null)) {
+                $timings?->start('gmail_content');
                 if ((int)($messages[$index]['conversation_id'] ?? $conversationId) !== $conversationId) continue;
                 $text = agent_connection_gmail_content_chat_text_v1($pdo,$scope,$agentId,$conversationId,$context['gmail_content_chat_v1']);
                 if ($text !== null) $messages[$index]['message'] = $text;
                 continue;
             }
             if (isset($context['gmail_inbox_priority_v1'])) {
+                $timings?->start('gmail_priority');
                 try {
                     $view = agent_connection_gmail_inbox_priority_history_v1($pdo,$scope,$agentId,$conversationId,$context,$messageId);
                 } catch (Throwable $error) {
@@ -664,6 +677,7 @@ function agent_connection_gmail_inbox_chat_history_v1(PDO $pdo,array $user,int $
                 continue;
             }
             if (isset($context['gmail_inbox_update_v1'])) {
+                $timings?->start('gmail_update');
                 try {
                     $view = agent_connection_gmail_inbox_update_history_v1($pdo,$scope,$agentId,$conversationId,$context,$messageId);
                 } catch (Throwable $error) {
@@ -686,6 +700,7 @@ function agent_connection_gmail_inbox_chat_history_v1(PDO $pdo,array $user,int $
                     $context['gmail_conversation_offer'] = true;
                 }
             } else {
+                $timings?->start('gmail_first');
                 try {
                     if (!$firstReviewChecked) {
                         $firstReviewChecked = true;
@@ -706,6 +721,7 @@ function agent_connection_gmail_inbox_chat_history_v1(PDO $pdo,array $user,int $
             }
             $messages[$index]['context_json'] = json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
         }
+        $timings?->start('gmail');
         $live = agent_connection_gmail_inbox_bound_scope_v1($pdo,$user);
         if ($live['state'] !== 'ready' || !$live['provider_ready'] || $live['generation'] !== $scope['generation']
             || $live['policy']['revision'] !== $scope['policy']['revision']) return $markers;

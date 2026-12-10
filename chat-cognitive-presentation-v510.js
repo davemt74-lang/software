@@ -736,7 +736,7 @@
 
   function initiativeDebugCheckRows(diagnostic, checkLabel, databaseLabel) {
     const rows = [];
-    if (['storage_error','storage_schema','storage_contention','storage_duplicate','invalid_internal_type','invalid_data',
+    if (['storage_error','storage_schema','storage_contention','storage_duplicate','storage_collation','invalid_internal_type','invalid_data',
       'access_changed','state_changed','verification_unavailable','code_error','unconfirmed'].includes(diagnostic?.code)) {
       rows.push([checkLabel,diagnostic.code]);
     }
@@ -816,6 +816,7 @@
     ];
     if (greetingReplies.length) channels.splice(1,0,['Page greeting reply window',greetingReplies.at(-1),greetingReplies]);
     const lines = ['Voice in this browser'];
+    if(snapshot?.microphone)lines.push('Last Listen failure: '+browserVoiceTraceLine(snapshot.microphone,false));
     for (const [label,record,events] of channels) {
       const latest = browserVoiceTraceLine(record);
       const unavailable = snapshot ? 'No attempt recorded.' : 'Browser trace unavailable.';
@@ -925,6 +926,8 @@
     if(!connection)return ['Chat connection: Browser diagnostics are unavailable in this page.'];
     const labels={runtime_missing:'Chat script has not initialized',loading:'Loading the conversation',ready:'Ready',unavailable:'Not connected'};
     const reasons={server:'Server error',session:'Session or access changed',network:'Network error',timeout:'Timed out',
+      history_empty:'Empty response body',history_markup:'Received markup instead of conversation data',
+      history_json:'Invalid or incomplete JSON',history_body_read:'Response body could not be read',history_rejected:'Server reported a history error',
       aborted:'Cancelled',response:'Incomplete response',unavailable:'History unavailable'};
     const lines=['Chat connection: '+(labels[connection.state]||'Unavailable'),
       'Browser network: '+(connection.online?'Online':'Offline'),
@@ -948,8 +951,17 @@
     }
     if(connection.historyRequest){
       const request=connection.historyRequest;
+      const serverStages={rows:'Reading saved messages',cards:'Preparing message cards',encoding:'Encoding history response',ready:'History response prepared'};
+      if(serverStages[request.serverStage])lines.push('Last server history stage: '+serverStages[request.serverStage]);
+      if(Number.isFinite(request.history_setup))lines.push('PHP startup and access checks: '+request.history_setup+' ms');
+      if(Number.isFinite(request.history_rows)&&!Number.isFinite(request.history_cards))lines.push('History on server: '+request.history_rows+' ms reading rows');
       if(Number.isFinite(request.history_rows)&&Number.isFinite(request.history_cards))
         lines.push('History on server: '+request.history_rows+' ms reading rows · '+request.history_cards+' ms preparing message cards');
+      if (request.cardTimes) {
+        const times = Object.entries(request.cardTimes).sort((a,b)=>b[1]-a[1]);
+        lines.push('Card preparation by type (slowest first)');
+        for (const [label,ms] of times) lines.push('  '+label+' · '+ms+' ms');
+      }
       lines.push('Latest history request: '+[request.reason==='pending'?'Pending':request.reason==='complete'?'Completed':request.reason==='aborted'?'Cancelled':'Failed',request.status?'HTTP '+request.status:'No HTTP response',request.durationMs===null?'':request.durationMs+' ms'].filter(Boolean).join(' · '));
     }
     const phone=connection.phone;
@@ -1169,6 +1181,9 @@
       ['Evidence','evidence'],['AI diagnostic','model_diagnostic']]) {
       if (/^[a-z][a-z0-9_-]{0,63}$/.test(failure[key] || '')) rows.push([label,failure[key]]);
     }
+    const searchReasons={missing_extension:'PHP cURL or DOM extension unavailable',timeout:'Search request timed out',transport:'Connection failed',
+      rate_limit:'Provider rate limit',provider_refused:'Provider declined automated search',http_error:'Provider returned an HTTP error',unverified_page:'Search results could not be verified'};
+    if(Object.hasOwn(searchReasons,failure.search_failure))rows.push(['Public search',searchReasons[failure.search_failure]]);
     if (['invalid_json','object_required','unexpected_fields','invalid_disposition','missing_draft','invalid_draft','output_too_large','response_empty'].includes(failure.office_report_error)) {
       rows.push(['Office report rejection',failure.office_report_error]);
     }
@@ -1453,7 +1468,10 @@
     switch (job.state) {
       case 'working': return Number.isFinite(expiry)
         ? expiry > clock.now ? view('working',phase,expiry) : view('stale','Claim expired') : view('stale','Claim unverified');
-      case 'queued': return view('waiting',job.phase === 'presenting' ? 'Delivery queued' : 'Queued');
+      case 'queued':
+        if (Number.isFinite(at) && clock.now-at>=3600000 && !(debugActivityDate(job.next_at)>clock.now))
+          return view('stale','Queued · no new checkpoint for '+Math.floor((clock.now-at)/60000)+' min');
+        return view('waiting',job.phase === 'presenting' ? 'Delivery queued' : 'Queued');
       case 'waiting': return view('waiting',job.phase === 'presenting' ? 'Waiting to post' : 'Waiting for next step');
       case 'completed':
         if (job.destination === 'chat' && message) return view('checked','Posted in Chat');
@@ -1548,6 +1566,12 @@
     if (assignment?.status === 'unavailable' || scan?.coverage === 'unavailable') return view('error','Could not verify');
     if (id === 'gmail' && Array.isArray(snapshot.gmail?.stages) && snapshot.gmail.stages.some(stage =>
       ['blocked','overdue','failed'].includes(stage?.state))) return view('error','Needs attention');
+    if (id === 'gmail' && Array.isArray(snapshot.gmail?.stages)) {
+      const stages = snapshot.gmail.stages;
+      if (stages.some(stage => stage?.state === 'retrying')) return view('waiting','Inbox retry scheduled');
+      if (stages.some(stage => stage?.label === 'Content analysis' && stage.state === 'partial')) return view('checked','Partial inbox analysis');
+      if (stages.some(stage => stage?.label === 'Classification' && stage.state === 'complete')) return view('checked','Inbox classification complete');
+    }
     if (!actionable && scan?.offer_gate === 'awaiting_reply') return view('waiting','Awaiting reply');
     if (scan?.offer_gate === 'handoff_pending') return view('waiting','Awaiting Chat delivery');
     const waitingGate = scan?.handoff_gate || scan?.offer_gate;
@@ -1888,7 +1912,25 @@
       eyesDebugLines(browserEyes,null,browserVoice).join('\n'),
       browserVoice ? browserVoiceDebugLines(browserVoice).join('\n') : ''].filter(Boolean).join('\n\n'),history:''}
       : initiativeDebugReport(current.snapshot?.initiative ?? initiativeHealth(),current.snapshot,current.readStatus,browserVoice,browserEyes,browserCanvas,signals);
-    const roster = debugSpecialists.map(([id,name]) => name + ': ' + (signals.get(id)?.label || 'No activity verified'));
+    const reportReads=new Map((connection?.reports||[]).map(row=>[row.id,row]));
+    const readLabel=row=>row ? [row.state,row.http?'HTTP '+row.http:'',Number.isInteger(row.records)?row.records+' returned rows':'',
+      Number.isFinite(row.ms)?row.ms+' ms':'',initiativeDebugTime(row.at)].filter(Boolean).join(' · ') : 'No panel read recorded in this Chat';
+    const failuresBySpecialist=debugWorkflowFailures(current.snapshot);
+    const roster = debugSpecialists.map(([id,name]) => {
+      const signal=signals.get(id),job=current.snapshot?.engagement?.specialist_jobs?.[id];
+      const read=reportReads.get(id);
+      const parts=[name+': '+(signal?.label||'No activity verified'),'Panel: '+readLabel(read)];
+      if (id==='image-generator'&&reportReads.has('image-history'))parts.push('Image history: '+readLabel(reportReads.get('image-history')));
+      if (id==='tasks'&&reportReads.has('tasks-inventory'))parts.push('Task inventory: '+readLabel(reportReads.get('tasks-inventory')));
+      if(debugDashboardId(job?.run_id))parts.push('Run '+job.run_id);
+      const failures=failuresBySpecialist.filter(failure=>failure.specialist===id);
+      const detail=debugSpecialistStatus(current,id,failures,signal);
+      const rows=(detail.pairs||[]).map(([key,value])=>'  '+key+': '+value);
+      for(const failure of failures)rows.push('  Recorded failure: '+failure.title);
+      if(!rows.length)rows.push('  No worker or source details in this snapshot.');
+      return [parts.join(' · '),...rows].join('\n');
+    });
+    for(const id of ['overview','top-of-mind'])if(reportReads.has(id))roster.push(id+': '+readLabel(reportReads.get(id)));
     const features=(connection?.features||[]).map(({name,latest})=>{
       const evidence=latest ? [latest.endpoint,latest.action,latest.status?'HTTP '+latest.status:latest.reason,
         initiativeDebugTime(latest.at)].filter(Boolean).join(' · ') : 'No recent request observed in this Chat tab';

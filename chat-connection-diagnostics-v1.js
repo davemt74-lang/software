@@ -14,7 +14,21 @@
     'Location and shared trips':['phone-location-v1.php','phone-tracking-v1.php'],
     'Productions and video reviews':['productions-v1.php','production-desk-v1.php','video-rough-cut-v1.php','video-export-v1.php'],
     'GitHub watches and repairs':['agent-github-v1.php','chat-github-watches-v1.php','agent-development-github-v1.php'],
-    'Annotations':['annotation.php','annotations.php']
+    'Annotations':['annotation.php','annotations.php'],
+    'Specialist reports':['agent-activity-hub-v1.php'],
+    'Top of Mind':['agent-top-of-mind-v1.php'],
+    'Image history':['chat-image-studio-v1.php']
+  };
+  const cardLabels = {
+    admin:'Admin report', phone:'Phone', youtube:'YouTube', research_canvas:'Research Canvas',
+    media_research:'Media research', music:'Artist performance', gmail:'Gmail access and setup',
+    gmail_priority:'Priority Gmail', gmail_content:'Gmail content', gmail_update:'Gmail inbox update',
+    gmail_first:'First inbox review', email_followup:'Email follow-up', coordination:'Specialist routing',
+    specialist_event:'Specialist event', operator_callback:'Operator callback', advertising:'Advertising',
+    morning_brief:'Morning brief', initiative_reminder:'Initiative reminder', canvas_feedback:'Canvas feedback',
+    top_of_mind:'Top of Mind', gmail_capture:'Gmail capture', reviewed_sources:'Reviewed sources',
+    github_watches:'GitHub watches', coding_canvas:'Coding Canvas', screen_insights:'Screen insights',
+    meeting_action:'Meeting actions', meeting_prep:'Meeting preparation', card_dispatch:'Other card handling'
   };
   const endpoints=new Set(['chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
     'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
@@ -22,7 +36,25 @@
   const actions=new Set(['load','list','activity','messages_after','new','send','state','history','attention','recent_history',
     'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent','replacement_pending','shopping_recap_read','shopping_recap_decide','replacement_pref_read','replacement_pref_save']);
   const requests=[],assets=[];let history=null,historyRequest=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0,firstChatReady=null;
-  const clear=()=>{requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
+  const reports=new Map();
+  const reportKeys=new Set(['overview','top-of-mind','tasks-inventory','image-history',...Object.keys(window.VP3_COGNITIVE_PRESENTATION_V510?.specialistLabels||{}),
+    'production','tasks','planning','research','brainstorm','curiosity','profile','media','gmail','github','coding','app-suggestions','transcripts','video',
+    'image-generator','annotation','canvas','mission','connected-sites','advertising','marketing','commerce','eyes','location','operator','development','ob1']);
+  const reportStates=new Set(['loaded','partial','unavailable','timed out','access denied','HTTP error','invalid response','wrong scope or format','display error','network error','cancelled']);
+  function beginReport(id,scope){
+    if(!current()||!scope||scope.owner!==owner||scope.agent!==agent||scope.binding!==binding||!reportKeys.has(id))return;
+    const row={id,cid:scope.cid,state:'loading',at:new Date().toISOString(),http:null,ms:null};
+    const start=performance.now();
+    reports.set(id,row);
+    changed();
+    return (state,http,count)=>{
+      if(!current()||reports.get(id)!==row||row.state!=='loading'||!reportStates.has(state))return;
+      row.state=state;row.ms=duration(start);row.http=Number.isInteger(http)&&http>=100&&http<=599?http:null;
+      if(['loaded','partial'].includes(state)&&Number.isSafeInteger(count)&&count>=0)row.records=count;
+      changed();
+    };
+  }
+  const clear=()=>{reports.clear();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner
     &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')===binding
     &&!participant&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -45,20 +77,37 @@
   window.fetch=function(input,init){
     const name=filename(typeof input==='string'||input instanceof URL?String(input):input?.url);
     if(!current()||!endpoints.has(name))return previousFetch.apply(this,arguments);
-    let action='';
-    try{if(typeof init?.body==='string'&&init.body.length<=16384){const value=JSON.parse(init.body)?.action;if(actions.has(value))action=value;}}
-    catch{}
+    let action='', openingHistory=false;
+    try {
+      if(typeof init?.body==='string' && init.body.length<=16384) {
+        const payload=JSON.parse(init.body);
+        if(actions.has(payload?.action))action=payload.action;
+        openingHistory=action==='load' && history?.state==='loading' && payload.conversation_id===history.conversationId
+          && !payload.before_message_id && !payload.after_message_id;
+      }
+    } catch {}
     if(!action)try{const value=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href).searchParams.get('action');if(actions.has(value))action=value;}catch{}
+    if(name==='agent-activity-hub-v1.php'){
+      const view=new URL(input instanceof Request?input.url:String(input),location.href).searchParams.get('view');
+      action=['gmail','media','tasks','annotation','planning','research','curiosity','operator','profile','coding','marketing','transcripts','location'].includes(view)?view:'overview';
+    }
     const start=performance.now(),signal=init?.signal||input?.signal;
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
     if(name==='phone-workspace-v1.php'&&action==='state')phoneWorkspace=row;
-    if(['chat.php','chat-v236.php'].includes(name)&&action==='load')historyRequest=row;
+    if(['chat.php','chat-v236.php'].includes(name)&&openingHistory)historyRequest=row;
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
       if(row===historyRequest && current()){
+        const stage=response.headers?.get('X-VP3-History-Stage');
+        if(['rows','cards','encoding','ready'].includes(stage))row.serverStage=stage;
         const timing=response.headers?.get('Server-Timing')||'';
-        for(const [,key,value] of timing.matchAll(/(?:^|,)\s*(history_rows|history_cards);dur=(\d{1,8}(?:\.\d+)?)(?=,|$)/g)){
+        const cardTimes = new Map();
+        for (const [,type,ms] of timing.matchAll(/(?:^|,)\s*card_([a-z_]{1,32});dur=(\d{1,8}(?:\.\d{1,3})?)(?=,|$)/g)) {
+          if (Object.hasOwn(cardLabels,type)) cardTimes.set(cardLabels[type],Number(ms));
+        }
+        if (cardTimes.size) row.cardTimes = Object.freeze(Object.fromEntries(cardTimes));
+        for(const [,key,value] of timing.matchAll(/(?:^|,)\s*(history_setup|history_rows|history_cards);dur=(\d{1,8}(?:\.\d+)?)(?=,|$)/g)){
           row[key]=Math.round(Number(value));
         }
       }
@@ -90,7 +139,8 @@
   function historyLoad(value){
     if(!current()||!['loading','ready','failed','cancelled'].includes(value?.state)
       ||!Number.isSafeInteger(value.conversationId)||value.conversationId<1)return;
-    const reason=['server','session','network','timeout','aborted','response','unavailable'].includes(value.reason)?value.reason:null;
+    const reason=['server','session','network','timeout','aborted','response','unavailable','history_empty','history_markup','history_json','history_body_read','history_rejected'].includes(value.reason)?value.reason:null;
+    if(value.state==='loading' && value.phase==='request')historyRequest=null;
     const same=history?.conversationId===value.conversationId&&!(value.state==='loading'&&history.state!=='loading');
     history={state:value.state,conversationId:value.conversationId,reason,
       phase:['request','response','rendering'].includes(value.phase)?value.phase:same?history.phase:'request',
@@ -122,11 +172,12 @@
     const shell=window.VP3AgentPhoneShellV1;
     const phone=shell?.ownerId===owner?shell.activityStatus?.()||null:null;
     return {build:'chat-connection-diagnostics-v1',state:!runtime?'runtime_missing':restoring?'loading':ready?'ready':'unavailable',
-      ...(includeFeatures?{navigation:navigationTiming(),features:featureObservations()}:{}),online:navigator.onLine!==false,ready,restoring,conversationId:ready?Number(runtime.conversationId?.()||0):0,
+      ...(includeFeatures?{navigation:navigationTiming(),features:featureObservations(),reports:[...reports.values()].filter(row=>row.cid===Number(runtime?.conversationId?.()||0)).map(row=>({...row}))}:{}),online:navigator.onLine!==false,ready,restoring,conversationId:ready?Number(runtime.conversationId?.()||0):0,
       history:history?{...history}:null,historyRequest:historyRequest?copyRequest(historyRequest):null,phone,phoneWorkspace:phoneWorkspace?copyRequest(phoneWorkspace):null,
       requests:requests.slice(-25).map(copyRequest),assets:assets.map(row=>({...row}))};
   }
   window.addEventListener('stonefellow:chat-context-changing',()=>{
+    reports.clear();
     if(history?.state==='loading'){history={...history,state:'cancelled',reason:'aborted',at:new Date().toISOString()};changed();}
   });
   window.addEventListener('vp3:chat-context-ready',()=>{
@@ -137,5 +188,5 @@
   window.addEventListener('vp3:participant-selection-changed',()=>{clear();changed();});
   window.addEventListener('vp3:participant-task-context',event=>{participant=Math.max(0,Number(event.detail?.participant_id)||0);clear();changed();});
   for(const event of ['stonefellow:session-expired','stonefellow:logout','pagehide'])window.addEventListener(event,()=>{disposed=true;clear();changed();});
-  window.VP3ChatConnectionDiagnosticsV1=Object.freeze({snapshot,historyLoad,historyProgress:()=>current()&&history?{...history}:null});
+  window.VP3ChatConnectionDiagnosticsV1=Object.freeze({snapshot,beginReport,historyLoad,historyProgress:()=>current()&&history?{...history}:null});
 })();

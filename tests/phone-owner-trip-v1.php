@@ -60,9 +60,10 @@ ppd_check(count($sent)===1&&array_keys($sent[0])===['v','event_ref','receipt_tok
 $delayInput=['device_id'=>$id,'trip_ref'=>$t['trip_ref'],'request_id'=>bin2hex(random_bytes(16)),'delay_minutes'=>10];
 $sendDelay=fn(array $input)=>vp3_phone_trip_delay_owner_v1($pdo,1,$input);
 $delayCount=fn()=>(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='owner_trip_delay'")->fetchColumn();
+vp3_phone_device_v1($pdo,$a['token'],'push_lock_screen',['device_id'=>$id,'mode'=>'preview','expected_mode'=>'action']);
 $preview=fn(array $phone,string $ref)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$ref])['trip_delay_minutes'];
 $tripPreview=fn(array $phone)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$sent[0]['event_ref']]);
-ppd_check($tripPreview($a)['activity_preview']['body']==='The account owner is on the way.','trip notification shows the current stage');
+ppd_check($tripPreview($a)['activity_preview']['body']===vp3_phone_account_v1($pdo,1,false).' is on the way. Tap to view the trip.','trip notification shows the current stage');
 ppd_check(!isset($tripPreview($b)['activity_preview'])&&!isset($tripPreview($c)['activity_preview']),'another phone or account cannot preview trip activity');
 foreach([0,7,'10',null] as $invalid)ppd_reject(422,fn()=>$sendDelay(array_replace($delayInput,['delay_minutes'=>$invalid])),'only a supported integer delay is accepted');
 ppd_reject(404,fn()=>vp3_phone_trip_delay_owner_v1($pdo,2,$delayInput),'another owner cannot send a delay to the selected phone');

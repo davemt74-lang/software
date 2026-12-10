@@ -52,13 +52,21 @@
     const roadLegend=get('road-legend'),stats=get('route').parentElement;
     const acknowledgment=get('trip-acknowledgment'),ackButton=get('trip-acknowledge'),ackStatus=get('trip-acknowledgment-status');
     let ack=null;
-    let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null,roadLine=null;
+    let device=null,owner='',ready=false,map=null,viewMode='street',lastPoint='',offset=0,connection=null,roadLine=null;
     const replyButton=get('trip-reply'),replyStatus=get('trip-reply-status');
     const history=window.VP3PhoneTripHistoryV1?.({host:document.getElementById('phone-trip-history'),
       load:async(id,before)=>(await request('trip_history',before?{before}:{})).trip_history});
     const discovery=window.VP3PhoneDriveDiscoveryV1?.({host:document.getElementById('phone-drive-discovery'),
       suggestStop:request?fields=>request('trip_stop_suggest',fields):undefined});
     let routeRequest=null,reply=null;
+    let ownerShare='',phoneShare='',streetSource='owner';
+    let tiles=null,localLayer=null,fallbackWork=null,tilesFailed=false,framing=false;
+    const street=get('street-view');
+    function setViewMode(mode){
+      viewMode=mode;
+      setText(follow,mode==='trip'?'Following trip':'Fit trip');
+      if(street)street.hidden=mode==='street'||follow.disabled;
+    }
     let pickup=null,pickupMarker=null;
     const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null},stop:{marker:null,ring:null}};
     const now=()=>Math.floor(Date.now()/1000)+offset;
@@ -75,25 +83,42 @@
     if(leaflet){
       map=leaflet.map(host,{scrollWheelZoom:false,minZoom:2,maxZoom:19}).setView([22,0],2);
       map.attributionControl.setPrefix(false);
-      const tiles=leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'});
-      tiles.on('tileerror',()=>void fallback(tiles));tiles.addTo(map);
-      map.on('dragstart',()=>{following=false;setText(follow,'Fit trip');});
+      tiles=leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'});
+      tiles.on('tileerror',()=>{tilesFailed=true;void fallback();});
+      tiles.on('tileload',()=>{
+        tilesFailed=false;
+        localLayer?.remove();
+        get('map-note').hidden=true;
+      });
+      map.on('dragstart zoomstart',()=>{if(!framing)setViewMode('manual');});
       map.on('click',event=>{
         if(!pickup?.choosing||get('trip-pickup').hidden||!get('trip-pickup').open||!ready)return;
         pickup.choosing=false;
         draftPickup(event.latlng.lat,event.latlng.lng,0);
       });
     }
-    async function fallback(tiles){
-      if(localMap)return;localMap=true;get('map-note').hidden=false;
-      try{
-        const response=await fetch(new URL('./assets/phone-map/world.json',location.href),{credentials:'same-origin'});if(!response.ok)throw Error('Map unavailable');const data=await response.json();
-        leaflet.geoJSON(data,{interactive:false,pane:'tilePane',style:{color:'#a5bcae',weight:1,fillColor:'#edf0e6',fillOpacity:1}}).addTo(map);
-        leaflet.geoJSON(data.regions,{interactive:false,pane:'tilePane',style:{color:'#a5bcae',weight:1,fillOpacity:0}}).addTo(map);
-        for(const [lat,lng,name] of data.cities||[]){const label=document.createElement('span');label.textContent=name;leaflet.marker([lat,lng],{interactive:false,keyboard:false,icon:leaflet.divIcon({className:'phone-owner-city',html:label,iconSize:[100,18],iconAnchor:[-8,10]})}).addTo(map);}
-        tiles.remove();map.attributionControl.addAttribution('Natural Earth');map.setMaxZoom(16);
-        get('map-note').textContent='Street map tiles are unavailable. Showing the local area map.';lastPoint='';render();
-      }catch{/* Coordinates and directions remain available without imagery. */}
+    async function fallback(){
+      if(!fallbackWork){
+        fallbackWork=(async()=>{
+          const response=await fetch(new URL('./assets/phone-map/world.json',location.href),{credentials:'same-origin'});
+          if(!response.ok)throw Error('Map unavailable');
+          const data=await response.json();
+          // Keep the fallback below street tiles, so later successful requests restore detail.
+          map.createPane('phone-local-basemap').style.zIndex=190;
+          const options={interactive:false,pane:'phone-local-basemap'};
+          const layer=leaflet.layerGroup();
+          leaflet.geoJSON(data,{...options,style:{color:'#a5bcae',weight:1,fillColor:'#edf0e6',fillOpacity:1},attribution:'Natural Earth'}).addTo(layer);
+          leaflet.geoJSON(data.regions,{...options,style:{color:'#a5bcae',weight:1,fillOpacity:0}}).addTo(layer);
+          for(const [lat,lng,name] of data.cities||[]){
+            const label=document.createElement('span');label.textContent=name;
+            leaflet.marker([lat,lng],{...options,keyboard:false,icon:leaflet.divIcon({className:'phone-owner-city',html:label,iconSize:[100,18],iconAnchor:[-8,10]})}).addTo(layer);
+          }
+          return layer;
+        })();
+      }
+      try{localLayer=await fallbackWork;if(tilesFailed&&!map.hasLayer(localLayer))localLayer.addTo(map);}
+      catch{fallbackWork=null;}
+      if(tilesFailed){get('map-note').textContent='Street map tiles are unavailable. Shared coordinates remain available.';get('map-note').hidden=false;}
     }
     function clearPin(pin){pin.marker?.remove();pin.ring?.remove();pin.marker=null;pin.ring=null;}
     function clearMap(){Object.values(pins).forEach(clearPin);connection?.remove();connection=null;roadLine?.remove();roadLine=null;lastPoint='';}
@@ -181,6 +206,11 @@
       delay.hidden=!delayMessage;
       setText(delay,delayMessage);
       follow.disabled=(!p&&!phone)||!map;
+      const ownerKey=p?.share_ref||'',phoneKey=phone?phone.id+':'+(phone.first_fix_at||phone.generation):'';
+      if(ownerKey&&ownerKey!==ownerShare){streetSource='owner';setViewMode('street');}
+      else if(phoneKey&&phoneKey!==phoneShare){streetSource='phone';setViewMode('street');}
+      ownerShare=ownerKey;phoneShare=phoneKey;
+      if(street)street.hidden=viewMode==='street'||follow.disabled;
       setText(get('distance'),formatDistance(view.distance));
       const distanceFresh=view.ownerFresh&&(destination||view.phoneFresh);
       const distanceLabel=destination?(distanceFresh?'Distance to destination':'Last known distance to destination'):
@@ -245,12 +275,24 @@
       }else{connection?.remove();connection=null;}
       const mapPoints=positions.length?[...positions,...routePoints]:phone?[[phone.latitude,phone.longitude]]:[];
       const mapSize=map.getSize();
-      if(following&&mapPoints.length&&mapSize.x&&mapSize.y){
-        const legend=roadLegend.parentElement;
-        const top=Math.min(mapSize.y*.48,stats.offsetTop+stats.offsetHeight+20);
-        const bottom=Math.min(mapSize.y*.32,mapSize.y-legend.offsetTop+20);
-        map.fitBounds(mapPoints,{paddingTopLeft:[24,top],paddingBottomRight:[24,bottom],maxZoom:localMap&&path.length<2?7:16,animate:false});
-      }
+      const visible=mapSize.x&&mapSize.y&&!document.getElementById('phone-location-page').hidden;
+      framing=true;
+      try{
+        if(!p&&!phone&&map.hasLayer(tiles)){
+          tiles.remove();localLayer?.remove();tilesFailed=false;
+          get('map-note').hidden=true;
+          map.setView([22,0],2,{animate:false});
+        }else if(viewMode==='street'&&visible&&(p||phone)){
+          const point=streetSource==='phone'?(phone||p):(p||phone);
+          map.setView([point.latitude,point.longitude],17,{animate:false});
+        }else if(viewMode==='trip'&&mapPoints.length&&visible){
+          const legend=roadLegend.parentElement;
+          const top=Math.min(mapSize.y*.48,stats.offsetTop+stats.offsetHeight+20);
+          const bottom=Math.min(mapSize.y*.32,mapSize.y-legend.offsetTop+20);
+          map.fitBounds(mapPoints,{paddingTopLeft:[24,top],paddingBottomRight:[24,bottom],maxZoom:16,animate:false});
+        }
+      }finally{framing=false;}
+      if(visible&&(p||phone)&&!map.hasLayer(tiles))tiles.addTo(map);
       lastPoint=signature;
     }
     function renderPickup(){
@@ -355,7 +397,8 @@
       routeRequest=attempt;
       void request('trip_eta',{trip_ref:ref}).catch(()=>{}).finally(()=>{attempt.pending=false;});
     }
-    follow.addEventListener('click',()=>{following=true;lastPoint='';setText(follow,'Following trip');render();});
+    follow.addEventListener('click',()=>{setViewMode('trip');lastPoint='';render();});
+    street?.addEventListener('click',()=>{setViewMode('street');lastPoint='';render();});
     ackButton?.addEventListener('click',async event=>{
       if(!event.isTrusted||document.hidden||!ready||!ack||ack.pending||ack.epoch||ackButton.hidden||!request)return;
       const attempt=ack;
@@ -369,7 +412,11 @@
         attempt.error=error.status===409?'This trip ended or changed.':'Couldn’t confirm. Tap Got it to try again.';
       }finally{attempt.pending=false;if(ack===attempt)render();}
     });
+    function retryTiles(){
+      if(tilesFailed && map?.hasLayer(tiles) && !document.hidden && !document.getElementById('phone-location-page').hidden)tiles.redraw();
+    }
+    window.addEventListener('online',retryTiles);
     setInterval(()=>{if(!document.hidden)render();},1000);
-    return {bind(d,name,available){if(device?.id!==d?.id){clearMap();following=true;setText(follow,'Following trip');}device=d;owner=name;ready=available;const server=d?.owner_location?.server_epoch;if(Number.isSafeInteger(server))offset=server-Math.floor(Date.now()/1000);render();},visible(){requestAnimationFrame(()=>{map?.invalidateSize();lastPoint='';render();});}};
+    return {bind(d,name,available){if(device?.id!==d?.id){clearMap();ownerShare=phoneShare='';streetSource='owner';setViewMode('street');}device=d;owner=name;ready=available;const server=d?.owner_location?.server_epoch;if(Number.isSafeInteger(server))offset=server-Math.floor(Date.now()/1000);render();},visible(){requestAnimationFrame(()=>{map?.invalidateSize();lastPoint='';render();retryTiles();});}};
   };
 })();

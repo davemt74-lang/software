@@ -594,3 +594,21 @@ $locationAfterForget=vp3_phone_chat_history_v1($pdo,$user,7,1,$locationRows,[]);
 phone_chat_test($locationReplay['assistant_message_id']===$locationReply['assistant_message_id']
     &&!str_contains($locationReplay['answer'],'Confirmed Coffee')&&!str_contains(json_encode($locationAfterForget),'Confirmed Coffee'),
     'forgetting clears the first answer from both request replay and owner Chat history');
+
+// A private Agent Eyes reply and the original submitted video survive a Chat reload.
+$pdo->exec('CREATE TABLE IF NOT EXISTS user_media_assets(id INTEGER PRIMARY KEY,user_id INTEGER,media_type TEXT)');
+$pdo->exec("INSERT INTO user_media_assets(id,user_id,media_type) VALUES(117,1,'video')");
+$sourceId=bin2hex(random_bytes(16));
+$videoTurn=vp3_phone_chat_store_v1($pdo,1,7,2,'','Studio phone sent a video.','chatvideo',null,null,'117');
+$sceneTurn=vp3_phone_chat_store_v1($pdo,1,7,2,'','Agent Eyes · Studio phone · At 2s a car enters the frame.','phonescene',null,null,$sourceId);
+vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_media_submissions_v1(id,owner_user_id,device_id,generation,agent_id,conversation_id,signature,total_bytes,hashes,asset_id,receipt_id,expires_at) VALUES(?,1,?,1,7,2,?,100,?,117,?,?)',
+    [$sourceId,$inboxId,str_repeat('a',64),'[]',$videoTurn['assistant_message_id'],time()+600]);
+vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_video_scenes_v1(kind,source_id,owner_id,device_id,generation,agent_id,conversation_id,state,next_at,created_at,message_id) VALUES('upload',?,1,?,1,7,2,'done',0,0,?)",
+    [$sourceId,$inboxId,$sceneTurn['assistant_message_id']]);
+$clipMarkers=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id IN (?,?) ORDER BY id',[$videoTurn['assistant_message_id'],$sceneTurn['assistant_message_id']])->fetchAll(PDO::FETCH_ASSOC);
+$clips=vp3_phone_chat_history_v1($pdo,$user,7,2,$clipMarkers,[]);
+foreach([$videoTurn,$sceneTurn] as $i=>$r)
+    phone_chat_test($clips[$i]['message']===$r['answer']&&json_decode($clips[$i]['context_json'],true)['actions']===[['type'=>'phone_chat_video','asset_id'=>117]],'private Chat displays the saved answer and its exact playable source');
+$GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['owner'=>1];
+phone_chat_test(vp3_phone_chat_history_v1($pdo,$user,7,2,$clipMarkers,[])===$clipMarkers,'participant Chat cannot see phone video captions, playback or visual reports');
+unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);

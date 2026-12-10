@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/companion-media-remote.php';
+require_once __DIR__.'/contact-card-events.php';
 require_once __DIR__.'/phone-contact-management-v1.php';
 
 function vp3_card_jpeg(mixed $encoded):string
@@ -17,7 +18,7 @@ function vp3_card_fields(array $in):array
     if($out['email']!==''&&!filter_var($out['email'],FILTER_VALIDATE_EMAIL))throw new RuntimeException('Review the email address.',422);
     return $out;
 }
-function vp3_card_match(PDO $db,int $owner,array $fields):?array
+function vp3_card_match(PDO $db,int $owner,array $fields,int $event=0):?array
 {
     $ids=[];
     $digits=vp3_phone_caller_contacts_digits_v1($fields['phone']);
@@ -35,6 +36,12 @@ function vp3_card_match(PDO $db,int $owner,array $fields):?array
         $q=$db->prepare("SELECT DISTINCT c.id FROM crm_contacts c LEFT JOIN crm_contact_emails e ON e.contact_id=c.id WHERE c.owner_user_id=? AND c.status<>'archived' AND (c.email_normalized=? OR e.email_normalized=?)");
         $email=strtolower($fields['email']);$q->execute([$owner,$email,$email]);array_push($ids,...$q->fetchAll(PDO::FETCH_COLUMN));
     }
+    if(!$ids && $event>0 && $fields['email']==='' && $fields['phone']===''){
+        $q=$db->prepare("SELECT DISTINCT c.id FROM crm_contacts c JOIN vp3_contact_cards s ON c.id=s.contact_id AND c.owner_user_id=s.owner_id
+            JOIN vp3_event_card_scans e ON e.scan_id=s.id WHERE c.owner_user_id=? AND c.status<>'archived' AND e.event_id=? AND LOWER(c.name)=LOWER(?) AND LOWER(COALESCE(c.company,''))=LOWER(?)");
+        $q->execute([$owner,$event,$fields['name'],$fields['company']]);
+        $ids=$q->fetchAll(PDO::FETCH_COLUMN);
+    }
     $ids=array_unique($ids);
     if(count($ids)>1)throw new RuntimeException('Those details match different contacts. Review the phone and email.',409);
     if(!$ids)return null;
@@ -47,14 +54,21 @@ function vp3_card_save(PDO $db,int $owner,array $in):array
     $expected=$in['revision']??'';
     $parts=[$fields,$expected,hash('sha256',$bytes)];
     if($back!==null)$parts[]=hash('sha256',$back);
+    $event=(int)($in['event_id']??0);
+    $note=is_string($in['event_note']??null)?trim($in['event_note']):'';
+    if($event){
+        if(mb_strlen($note)>1000||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$note))throw new RuntimeException('Review the meeting note (up to 1,000 characters).',422);
+        $parts[]=['event'=>$event,'note'=>$note];
+    }
     $hash=hash('sha256',json_encode($parts,JSON_THROW_ON_ERROR));
-    return section12_owner_transaction($db,$owner,function()use($db,$owner,$request,$hash,$expected,$fields,$bytes,$back){
+    return section12_owner_transaction($db,$owner,function()use($db,$owner,$request,$hash,$expected,$fields,$bytes,$back,$event,$note){
         $q=$db->prepare('SELECT id,contact_id,fingerprint FROM vp3_contact_cards WHERE owner_id=? AND request_id=?');$q->execute([$owner,$request]);
         if($receipt=$q->fetch(PDO::FETCH_ASSOC)){
             if(!hash_equals($receipt['fingerprint'],$hash))throw new RuntimeException('Review this scan again.',409);
             return ['contact_id'=>(int)$receipt['contact_id'],'scan_id'=>(int)$receipt['id']];
         }
-        $match=vp3_card_match($db,$owner,$fields);
+        if($event && (int)(vp3_card_event_active($db,$owner)['id']??0)!==$event)throw new RuntimeException('This event has ended. Reopen the scanner before saving.',409);
+        $match=vp3_card_match($db,$owner,$fields,$event);
         if(($match?section12_revision($match):'')!==$expected)throw new RuntimeException('A matching contact changed. Review the match again.',409);
         ['name'=>$name,'company'=>$company,'email'=>$email,'phone'=>$phone]=$fields;
         $now=gmdate('Y-m-d H:i:s');
@@ -69,11 +83,16 @@ function vp3_card_save(PDO $db,int $owner,array $in):array
         $q=$db->prepare('INSERT INTO vp3_contact_cards(owner_id,request_id,contact_id,fingerprint,image,created_epoch) VALUES(?,?,?,?,?,?)');
         $q->bindValue(1,$owner);$q->bindValue(2,$request);$q->bindValue(3,$id);$q->bindValue(4,$hash);$q->bindValue(5,$bytes,PDO::PARAM_LOB);$q->bindValue(6,time());$q->execute();
         $scanId=(int)$db->lastInsertId();
+        $db->prepare('INSERT INTO vp3_card_scan_emails(scan_id,email) VALUES(?,?)')->execute([$scanId,$fields['email']]);
         if($back!==null){
             $insert=$db->prepare('INSERT INTO vp3_contact_card_backs(scan_id,image) VALUES(?,?)');
-            $insert->bindValue(1,(int)$db->lastInsertId(),PDO::PARAM_INT);
+            $insert->bindValue(1,$scanId,PDO::PARAM_INT);
             $insert->bindValue(2,$back,PDO::PARAM_LOB);
             $insert->execute();
+        }
+        if($event){
+            $db->prepare('INSERT INTO vp3_event_card_scans(scan_id,event_id) VALUES(?,?)')->execute([$scanId,$event]);
+            if($note!=='')$db->prepare('INSERT INTO vp3_contact_meeting_notes(owner_id,contact_id,scan_id,request_id,note,search_text,created_epoch) VALUES(?,?,?,?,?,?,?)')->execute([$owner,$id,$scanId,$request,$note,vp3_meeting_words($note),time()]);
         }
         return ['contact_id'=>$id,'scan_id'=>$scanId];
     });

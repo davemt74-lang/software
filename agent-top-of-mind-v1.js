@@ -999,16 +999,18 @@
     if(!sent.endpoint){snapshot=null;render();return;}
     const sentKey=key(sent),mine=++generation,request=new AbortController();controller=request;
     const startedPerformance=window.VP3_MUSIC_PERFORMANCE_V1?.authorityGeneration?.()??0;
-    let timeout=0;
+    const finishRead=window.VP3ChatConnectionDiagnosticsV1?.beginReport?.('top-of-mind',sent);
+    let timeout=0,http=null,stage='network error';
     try{
       const url=new URL(sent.endpoint,location.href);url.searchParams.set('agent_id',String(sent.agent));url.searchParams.set('conversation_id',String(sent.cid));
       if(sent.hasChat)url.searchParams.set('scope','chat');
-      const read=(async()=>{const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{'X-VP3-Working-Attention':sent.binding},signal:request.signal});return {response,data:await response.json()};})();
-      const deadline=new Promise((resolve,reject)=>{timeout=window.setTimeout(()=>{request.abort();reject(new Error('Status deadline expired.'));},8000);});
+      const read=(async()=>{const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{'X-VP3-Working-Attention':sent.binding},signal:request.signal});http=response.status;stage=response.ok?'invalid response':'HTTP error';return {response,data:await response.json()};})();
+      const deadline=new Promise((resolve,reject)=>{timeout=window.setTimeout(()=>{request.abort();reject(new Error('Status deadline expired.'));},30000);});
       const {response,data}=await Promise.race([read,deadline]);
       if(request.signal.aborted)throw new Error('Status deadline expired.');
       if(!visible()||mine!==generation||sentKey!==key(scope())||participantSelected())return;
       if(!response.ok||data?.ok!==true)throw Object.assign(new Error('Work status could not be refreshed.'),{status:response.status});
+      stage='wrong scope or format';
       const next=data.state;
       if(!next||next.contract!=='vp3.top-of-mind.v1'||next.owner_user_id!==sent.owner||next.agent_id!==sent.agent
         ||next.working_attention_binding!==sent.binding||!Number.isSafeInteger(next.conversation_id)||next.conversation_id<0
@@ -1019,16 +1021,18 @@
       if(triageView&&triageView.mailbox!==next.gmail_inbox?.triage?.generation)clearTriage();
       if(next.music_performance_v1&&window.VP3_MUSIC_PERFORMANCE_V1?.workspaceAvailable?.(next.music_performance_v1,startedPerformance)===false)next.music_performance_v1=null;
       performanceGeneration=startedPerformance;
-      snapshot=next;error='';failures=0;
+      stage='display error';snapshot=next;error='';failures=0;
       render();
+      finishRead?.(next.state==='unavailable'?'unavailable':'loaded',http,next.items.length);
     }catch(failure){
       if(mine!==generation||!visible()||sentKey!==key(scope()))return;
+      finishRead?.(request.signal.aborted?'timed out':[401,403,419].includes(http)?'access denied':stage,http);
       error='The latest work status is unavailable.';
       failures++;
       if([401,403,419].includes(failure?.status)){clearTriage();snapshot=null;error='Your Agent session or access changed. Reload to see current work.';closed=true;}
       render();
     }finally{
-      window.clearTimeout(timeout);if(controller===request)controller=null;
+      finishRead?.('cancelled',http);window.clearTimeout(timeout);if(controller===request)controller=null;
       if(mine===generation)schedule();
     }
   }

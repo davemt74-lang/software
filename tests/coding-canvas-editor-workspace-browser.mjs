@@ -32,6 +32,11 @@ await page.route('https://workspace.test/api/coding',route=>{
   const respond=value=>route.fulfill({json:{ok:true,...value}});
   switch(body.action){
     case 'list':return respond({canvases:body.conversation_id===42?[canvas]:[]});
+    case 'publication_status':return respond({
+      publication:{state:'unpublished',version:'fixture',revision:null,slug:null,url:null},
+      eligibility:{can_publish:false,reason:'Activate this version before publishing.'},
+      review:{revision:body.revision,can_preview:true,commands:[]}
+    });
     case 'resume':return respond({job:null});
     case 'open':{
       if(comparisonFault==='error'&&body.revision===1)return route.fulfill({status:503,json:{ok:false,error:'Saved version temporarily unavailable.'}});
@@ -121,6 +126,26 @@ try{
   for(const file of ['coding-canvas-runtime-v1.js','coding-canvas-diff-v1.js','assets/vendor/acorn-8.19.0.js','coding-canvas-source-editor-v1.js','coding-canvas-image-selections-v1.js','coding-canvas-images-v1.js','coding-canvas-image-gallery-v1.js','chat-coding-canvas-v1.js'])await page.addScriptTag({content:await fs.readFile(new URL('../'+file,import.meta.url),'utf8')});
   await page.addStyleTag({content:await fs.readFile(new URL('../coding-canvas-image-gallery-v1.css',import.meta.url),'utf8')});
   await open();
+  await page.route('**/profile-canvases-v1.php',route=>route.fulfill({json:{ok:true,profile_canvas:{listed:false,url:null,version:'fixture'},eligibility:{can_list:false,reason:'Publish first.'}}}));
+  const settings=panel.locator('.vp3-canvas-app-tools > summary');
+  const publicationPanel=panel.locator('.vp3-coding-canvas-publishing > summary');
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:900});
+    await settings.click();
+    await publicationPanel.click();
+    for (const [name,mode] of [['Preview as visitor','visitor'],['Preview with saved records','records']]) {
+      const link=panel.getByRole('link',{name,exact:true});
+      await link.waitFor();
+      const href=new URL(await link.getAttribute('href'),page.url());
+      assert.equal(href.searchParams.get('canvas'),id);
+      assert.equal(href.searchParams.get('revision'),'3');
+      assert.equal(href.searchParams.get('preview'),mode);
+    }
+    await publicationPanel.click();
+    await settings.click();
+  }
+  await page.setViewportSize({width:1440,height:1000});
+
   assert.equal(await tab('Preview').getAttribute('aria-selected'),'true');
   assert.equal(await panel.getByRole('button',{name:'Use this version',exact:true}).isDisabled(),true,'A new draft cannot be used before the native preview test');
   await panel.getByText('Build status & checks',{exact:true}).click();

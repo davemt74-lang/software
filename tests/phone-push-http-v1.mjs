@@ -77,6 +77,13 @@ try {
       assert.deepEqual(opened.target,{tab:'info'});noPrivateProjection(opened);
     }
   });
+  await check('privacy choices persist only for the authenticated installation',async()=>{
+    assert.equal((await phoneCall(a,'status')).result.device.push.lock_screen_mode,'action');
+    assert.equal((await phoneCall(a,'push_lock_screen',{expected_mode:'action',mode:'private'})).result.lock_screen_mode,'private');
+    assert.equal((await phoneCall(a,'status')).result.device.push.lock_screen_mode,'private');
+    assert.equal((await phoneCall(b,'status')).result.device.push.lock_screen_mode,'action');
+    await phoneCall(a,'push_lock_screen',{expected_mode:'private',mode:'action'});
+  });
   const intent={action:'push_test',device_id:a.id,subscription_revision:1,confirmed:true,request_id:randomBytes(16).toString('hex')};
   let event,payload;
   await check('test enrollment requires holder authority exact scope confirmation and revision',async()=>{
@@ -98,6 +105,13 @@ try {
     const dispatched=fixture('dispatch');assert.equal(dispatched.run.attempted,1);assert.equal(dispatched.payloads.length,1);payload=dispatched.payloads[0];
     assert.deepEqual(Object.keys(payload),['v','event_ref','receipt_token']);assert.equal(payload.v,1);assert.equal(payload.event_ref,event.event_ref);assert.match(payload.receipt_token,/^[A-Za-z0-9_-]{43}$/);
     const snapshot=fixture('snapshot',{event_ref:event.event_ref}).event;assert.equal(snapshot.state,'accepted');assert.ok(snapshot.provider_accepted_epoch>0);assert.equal(snapshot.client_observed_epoch,0);assert.equal(snapshot.opened_epoch,0);
+  });
+  await check('a dispatched test previews its sender and action with the holder cookie alone',async()=>{
+    const body={action:'push_preview',event_ref:event.event_ref};
+    const preview=(await ok(holder,body,{cookie:a.cookie})).result.activity_preview;
+    assert.ok(preview.title.trim());assert.equal(preview.body,'Your test notification reached this phone. Tap to view notification settings.');
+    assert.equal((await ok(holder,body,{cookie:b.cookie})).result.activity_preview,undefined);
+    assert.equal((await send(holder,body)).status,401);
   });
   await check('receipt endpoint rejects wrong method origin fetch-site and missing custom header',async()=>{
     const get=await send(receiptPath+'?event_ref='+event.event_ref,undefined,{method:'GET'});assert.equal(get.status,405);assert.equal(get.headers.get('allow'),'POST');

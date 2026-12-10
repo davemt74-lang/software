@@ -51,8 +51,10 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     if($opportunityLane!==null)$states.=" AND $lane=?";
     $oldest=vp3_initiative_db_wall_epoch_sql_v1($pdo,'r.created_at');
     $agedCutoff=time()-120;
+    $longWaitCutoff=time()-3600;
     $priority=$pending?"CASE
         WHEN ".$value('$.followthrough')." IS NOT NULL THEN 0
+        WHEN $lane IN ('brainstorm','curiosity_analysis') AND ($oldest+0)<=$longWaitCutoff THEN 1
         WHEN $lane IN ('brainstorm','curiosity_analysis') THEN CASE WHEN ($oldest+0)<=$agedCutoff THEN 8 ELSE 10 END
         WHEN ($oldest+0)<=$agedCutoff THEN 1
         WHEN r.source_key LIKE 'coordination:%' AND ".$value('$.coordination_route.specialist')."='casual' THEN 9
@@ -403,6 +405,8 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         'retry_at'=>$retry>0?gmdate(DATE_ATOM,$retry):'','evidence'=>$evidence,'is_latest_run'=>$latest]
         +($capability==='initiative.prepare'&&is_string($tool)&&preg_match('/\A[a-z_]+(?:\.[a-z_]+){1,3}\z/D',$tool)?['step'=>$tool]:[])
         +($modelReason!==null?['model_diagnostic'=>$modelCode]:[])
+        +($storedError==='public_search_unavailable'&&$receiptMatches&&in_array($receipt['search_failure']??null,Vp3InitiativePublicSearchUnavailableV1::CAUSES,true)
+            ?['search_failure'=>$receipt['search_failure']]:[])
         +($officeFormat!==null?['office_report_error'=>$officeFormat]:[])
         +($storedError==='assessment_unverified'&&$receiptMatches
             &&in_array($receipt['assessment_error']??null,Vp3InitiativePlanValidationV1::CODES,true)

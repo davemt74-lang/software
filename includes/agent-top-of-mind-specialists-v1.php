@@ -634,7 +634,7 @@ function vp3_operator_specialist_status_v1(PDO $pdo,array $user,array $principal
 }
 
 function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,int $agentId,int $cid,array $policy,array $health,
-    ?array $gmail,int $now,array $items=[],bool $includeEngagements=false,bool $includeTranscriptReports=false,bool $privateChat=false): array
+    ?array $gmail,int $now,array $items=[],bool $includeEngagements=false,bool $includeTranscriptReports=false,bool $privateChat=false,?string $focusedSpecialist=null): array
 {
     require_once __DIR__.'/agent-planning-status-v1.php';
     $out=[vp3_planning_status_read_v1($pdo,$user,$principal,$agentId,$cid,$policy,$health,$now),
@@ -767,8 +767,9 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
             vp3_initiative_health_diagnostic_v1($error,'opportunity_status_read',(int)$user['id'],$agentId,$cid);
         }
     }
-    if($includeEngagements&&$cid>0){
-        foreach(vp3_top_of_mind_open_engagements_v1($pdo,$user,$principal,$agentId,$cid) as $id=>$page){
+    if($focusedSpecialist!==null)$specialists=array_intersect_key($specialists,[$focusedSpecialist=>true]);
+    if($includeEngagements&&$cid>0&&($focusedSpecialist===null||in_array($focusedSpecialist,VP3_TOP_OF_MIND_ENGAGEMENT_SPECIALISTS_V1,true))){
+        foreach(vp3_top_of_mind_open_engagements_v1($pdo,$user,$principal,$agentId,$cid,$focusedSpecialist) as $id=>$page){
             if(!isset($specialists[$id])&&($page['open_engagements']||$page['open_engagements_next_before']!==null)){
                 $specialists[$id]=['id'=>$id,'state'=>'idle','detail'=>'','progress'=>null];
             }

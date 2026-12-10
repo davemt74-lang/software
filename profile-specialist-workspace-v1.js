@@ -2139,6 +2139,7 @@
       rememberInput();abortReads();disposeTab();callPageBusy=false;outcomeBusy.clear();
       const mine=++generation,context=currentScope();threadEntry=null;selectedData=null;
       if (!context) {content.replaceChildren(node('p','This Chat’s Profile access could not be verified.','vp3-profile-empty'));say('');return;}
+      const finishRead=window.VP3ChatConnectionDiagnosticsV1?.beginReport?.('profile',scope());
       say('Loading current Profile activity…');
       content.replaceChildren(node('p','Loading…','vp3-profile-empty'));
       try {
@@ -2149,8 +2150,13 @@
         } else if (selection.tab==='calls') await loadCalls(mine);
         else if (selection.tab==='analytics') await loadAnalytics(mine);
         else await loadReports(mine);
-        if(current(mine))say('');
-      } catch(error) { if(current(mine))statusError(error,mine); }
+        if(current(mine)){say('');finishRead?.('loaded');}
+      } catch(error) {
+        if(current(mine)){
+          finishRead?.(error.name==='AbortError'?'cancelled':[401,403,419].includes(error.status)?'access denied':error.status?'HTTP error':'invalid response',error.status);
+          statusError(error,mine);
+        }
+      } finally {finishRead?.('cancelled');}
     }
     function select(value={}) {
       if (!alive||!currentScope()) return false;

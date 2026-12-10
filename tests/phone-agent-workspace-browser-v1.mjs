@@ -237,7 +237,7 @@ await page.route('https://phone-agent.test/**',async route=>{
     case 'chat_status':return ok({turns:[]});
     case 'push_resolve':return ok({device,owner_name:'Owner',event_ref:input.event_ref,device_id:device.id,subscription_revision:1,state:'accepted',
       created_epoch:Math.floor(Date.now()/1000)-10,expires_epoch:Math.floor(Date.now()/1000)+600,provider_accepted_epoch:Math.floor(Date.now()/1000)-5,
-      client_observed_epoch:0,opened_epoch:Math.floor(Date.now()/1000),target:{tab:'agent',item_ref:id(2)}});
+      client_observed_epoch:0,opened_epoch:Math.floor(Date.now()/1000),target:input.event_ref===id(201)?{tab:'agent',item_refs:[id(13),id(1)]}:{tab:'agent',item_ref:id(2)}});
     default:return route.fulfill({status:400,json:{ok:false}});
   }
 });
@@ -525,6 +525,12 @@ try{
   const leaked=await page.evaluate(()=>[...Object.values(localStorage),...Object.values(sessionStorage)].some(value=>value.includes('Proposal ready')||value.includes('Saved on the phone')||value.includes('review-')));
   assert.equal(leaked,false,'Private work content and approval tokens are not cached in web storage.');
 
+  await page.goto('https://phone-agent.test/phone-location.php?push_event='+id(201));
+  await agent().getByRole('heading',{name:'Email drafts',exact:true}).waitFor();
+  await agent().getByRole('button',{name:'Proposal ready for your review',exact:true}).waitFor();
+  await agent().getByRole('button',{name:'A fresh exact call review',exact:true}).click();
+  await nativeFrame().getByLabel('Message',{exact:true}).waitFor();
+  assert.equal(emailRequests.filter(r=>r.action==='review').at(-1).draft_id,id(102),'group tap opens the chosen draft even when a different draft was listed next');
   await page.setViewportSize({width:390,height:700});await page.goto('https://phone-agent.test/phone-location.php?push_event='+id(200));
   await agent().getByRole('heading',{name:'Your project brief is ready'}).waitFor();assert.equal(await page.locator('#phone-tab-agent').getAttribute('aria-selected'),'true');
   await back().click();await card(id(2)).getByRole('button',{name:'Read result'}).click();await agent().getByRole('button',{name:'Open original Chat'}).click();

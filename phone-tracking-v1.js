@@ -2,6 +2,15 @@
   'use strict';
   const root = document.querySelector('#phone-workspace');
   if (!root) return;
+  const chatPairing = root.dataset.chatPairing === '1';
+  if (chatPairing) {
+    let sameChat = false;
+    try { sameChat = window.parent !== window && window.parent.STONEFELLOW_CHAT?.workingAttentionBinding === root.dataset.binding; } catch {}
+    if (!sameChat) {
+      document.body.textContent = 'Reopen private Agent Chat before connecting a phone.';
+      return;
+    }
+  }
   const byId = id => document.getElementById(id);
   const status = byId('phone-status');
   const pairing = byId('phone-pairing');
@@ -12,11 +21,31 @@
   let handoffSignature='';
   const list = byId('phone-devices');
   const detail = byId('phone-detail');
+  const transcriptSettings=window.VP3PhoneTranscriptSettings?.(byId('phone-transcript-settings'),request,root.dataset);
   const pushOwner=window.VP3PhonePushOwnerV1?.({host:byId('phone-push-owner'),request});
   const noticeRef=new URLSearchParams(location.search).get('notice');
-  if(/^[a-f0-9]{32}$/.test(noticeRef||''))void request('push_notice',{notice_ref:noticeRef}).then(data=>{
-    if(typeof data.target_url==='string'&&/^(?:chat|phone-tracking|video-editor)\.php(?:\?[^#\r\n]*)?$/.test(data.target_url))location.assign(new URL(data.target_url,location.href).href);
-  }).catch(()=>{status.textContent='This phone notification is no longer available.';});
+  const receiptHost=byId('phone-response-receipt');
+  let receiptEpoch=0;
+  function clearReceipt(){
+    receiptEpoch++;
+    if(receiptHost){receiptHost.hidden=true;receiptHost.replaceChildren();}
+  }
+  async function openNotice(){
+    if(!receiptHost||document.hidden||!/^[a-f0-9]{32}$/.test(noticeRef||''))return;
+    const epoch=++receiptEpoch;
+    try{
+      const data=await request('push_notice',{notice_ref:noticeRef});
+      if(epoch!==receiptEpoch||document.hidden)return;
+      const r=data.response_receipt;
+      if(!r){
+        if(typeof data.target_url==='string'&&/^(?:chat|phone-tracking|video-editor)\.php(?:\?[^#\r\n]*)?$/.test(data.target_url))location.assign(new URL(data.target_url,location.href).href);
+        return;
+      }
+      window.VP3ShowPhoneReceipt(receiptHost,r,()=>request('information_download',{device_id:r.device_id,generation:r.generation,
+        profile_id:r.profile_id,profile_revision:r.profile_revision,exchange_id:r.exchange_id,version:r.version}),()=>epoch===receiptEpoch);
+    }catch{if(epoch===receiptEpoch){receiptHost.replaceChildren(element('p','This phone response is no longer available.'));receiptHost.hidden=false;}}
+  }
+  void openNotice();
   const summary = byId('phone-detail-summary');
   const tripControls=byId('phone-owner-trip-controls'),shareDuration=byId('phone-owner-share-duration'),tripRemaining=byId('phone-owner-trip-remaining'),durationChoices=new Map();
   const delayPanel=byId('phone-owner-trip-delay'),delayForm=byId('phone-owner-trip-delay-form'),delayFeedback=byId('phone-owner-trip-delay-feedback');
@@ -934,6 +963,7 @@
       const scheduled=d.owner_location?.trip?.current?.plan?.auto_end_epoch;
       tripRemaining.textContent=!point?'':scheduled?'Sharing ends after arrival at '+timestamp(scheduled)+'.':point.ends_epoch>0?'Current share: '+(point.ends_epoch>seconds()?Math.ceil((point.ends_epoch-seconds())/60)+' min remaining · ends '+timestamp(point.ends_epoch):'sharing time ended.'):'Current share: until stopped.';
     }
+    transcriptSettings?.bind(available ? d?.id : null);
     pushOwner?.bind(d,!writing);
     renderPreferences(d);
     renderCommunication(d);
@@ -1130,6 +1160,10 @@
   }
   window.addEventListener('vp3:phone-workspace-ready',()=>render());
   function render() {
+    if (chatPairing) {
+      renderPending(devices.filter(d => d.status === 'pending'));
+      return;
+    }
     const approved = devices.filter(d => d.status === 'approved');
     if (requestNotice && !status.dataset.failure) {
       const phone = approved.find(d => d.id === requestNotice.id && d.generation === requestNotice.generation);
@@ -1161,6 +1195,10 @@
     byId('phone-qr').replaceChildren();
     byId('phone-join').removeAttribute('href');
     byId('phone-join').hidden = true;
+    byId('phone-copy-invite').hidden = true;
+    const field = byId('phone-copy-invite-field');
+    field.value = '';
+    field.hidden = true;
     byId('phone-install-code').value='';byId('phone-install-code-box').open=false;byId('phone-install-code-box').hidden=true;
     byId('phone-copy-install-status').textContent='';
     byId('phone-expiry').textContent = '';
@@ -1179,6 +1217,7 @@
     }
   }
   function clearView(keepTrips=false) {
+    clearReceipt();
     ownerShare?.clear(keepTrips);
     delayIntent=null;
     tripActionAttempt=null;
@@ -1269,7 +1308,7 @@
         resumeSelection = null;
       }
       render();
-      void archive.refresh();
+      if (!chatPairing) void archive.refresh();
       if(selected())void loadDestinations();
     } catch (error) {
       if (revision === version && !document.hidden) reportFailure(error);
@@ -1293,6 +1332,7 @@
       const join = byId('phone-join');
       join.href = url.href;
       join.hidden = false;
+      byId('phone-copy-invite').hidden = false;
       byId('phone-install-code').value=url.hash.slice('#invite='.length);byId('phone-install-code-box').hidden=false;
       // The local encoder returns rectangles derived from its boolean matrix only.
       try {
@@ -1317,6 +1357,25 @@
   byId('phone-pair-close').addEventListener('click', () => pairing.close());
   pairing.addEventListener('close', () => { eraseInvite(); byId('phone-pair-status').textContent = ''; });
   byId('phone-refresh-invite').addEventListener('click',newInvite);
+  byId('phone-copy-invite').addEventListener('click', async event => {
+    const link = byId('phone-join'), version = inviteVersion;
+    if (!event.isTrusted || link.hidden || !pairing.open || document.hidden || expires <= seconds()) return;
+    try {
+      await navigator.clipboard.writeText(link.href);
+      if (version === inviteVersion) byId('phone-pair-status').textContent = 'Pairing link copied.';
+    } catch {
+      if (version !== inviteVersion) return;
+      const field = byId('phone-copy-invite-field');
+      field.value = link.href;
+      field.hidden = false;
+      field.focus();
+      field.select();
+      byId('phone-pair-status').textContent = 'Select and copy the pairing link.';
+    }
+  });
+  if (chatPairing) pairing.addEventListener('close', () => {
+    if (window.parent !== window) parent.postMessage({type:'vp3:phone-pairing-closed', message:status.textContent}, location.origin);
+  });
   byId('phone-copy-install-code').addEventListener('click',async event=>{
     const field=byId('phone-install-code'),notice=byId('phone-copy-install-status'),version=inviteVersion;
     if(!event.isTrusted||document.hidden||!pairing.open||!byId('phone-install-code-box').open||!expires||expires<=seconds()||!/^[A-Za-z0-9_-]{43}$/.test(field.value))return;
@@ -1515,10 +1574,11 @@
     if (shouldRefresh && !document.hidden) void refresh();
   }
   window.addEventListener('pagehide', event => { resumeSelection = null; resetAndRefresh(false,event.persisted===true); });
-  window.addEventListener('pageshow', event => { if (event.persisted) resetAndRefresh(true,true); });
+  window.addEventListener('pageshow', event => { if (event.persisted) {resetAndRefresh(true,true);void openNotice();} });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && selectedId) resumeSelection = {id:selectedId, follow:followId === selectedId};
     resetAndRefresh(true,true);
+    if(!document.hidden)void openNotice();
   });
   window.addEventListener('offline', () => reportFailure(new Error()));
   window.addEventListener('online',refresh);

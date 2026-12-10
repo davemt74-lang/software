@@ -6,6 +6,7 @@
     const enable=document.getElementById('phone-push-enable'),disable=document.getElementById('phone-push-disable'),feedback=document.getElementById('phone-push-feedback');
     const test=document.getElementById('phone-push-test'),testState=document.getElementById('phone-push-test-state');
     const historyHost=document.getElementById('phone-push-history');
+    const privacy=document.getElementById('phone-lock-screen-mode'),privacyControl=document.getElementById('phone-lock-screen-control');
     const setupLink=document.getElementById('phone-push-server-setup');
     if(!root||!info||!controls||!status||!enable||!disable||!feedback)return null;
     const scope=new URL('./phone-location.php',location.href),script=new URL('./phone-service-worker-v1.js',location.href);
@@ -86,12 +87,16 @@
         const receipt=testResult(result,expected);
         if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','location','chat','requests','agent','owner','editor','reminder'].includes(result.target.tab))throw Error('Notification source unavailable');
         const target={tab:result.target.tab};
-        const fields=target.tab==='reminder'?['tab','reminder_ref']:target.tab==='editor'?(result.target.assignment_ref?['tab','assignment_ref']:['tab','media_review_ref']):target.tab==='owner'?['tab','notice_ref']:target.tab==='chat'?['tab','request_id']:target.tab==='requests'?['tab','exchange_id']:target.tab==='agent'?['tab','item_ref']:['tab'];
+        const fields=target.tab==='reminder'?['tab','reminder_ref']:target.tab==='editor'?(result.target.assignment_ref?['tab','assignment_ref']:['tab','media_review_ref']):target.tab==='owner'?['tab','notice_ref']:target.tab==='chat'?['tab','request_id']:target.tab==='requests'?['tab','exchange_id']:target.tab==='agent'?(result.target.item_refs?['tab','item_refs']:['tab','item_ref']):['tab'];
         if(Object.keys(result.target).some(key=>!fields.includes(key)))throw Error('Invalid notification source');
         if(target.tab==='owner'){if(!reference(result.target.notice_ref))throw Error('Invalid notification source');target.notice_ref=result.target.notice_ref;}
         if(target.tab==='chat'){if(typeof result.target.request_id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(result.target.request_id))throw Error('Invalid notification source');target.request_id=result.target.request_id;}
         if(target.tab==='requests'){if(!reference(result.target.exchange_id))throw Error('Invalid notification source');target.exchange_id=result.target.exchange_id;}
-        if(target.tab==='agent'){if(!reference(result.target.item_ref))throw Error('Invalid notification source');target.item_ref=result.target.item_ref;}
+        if(target.tab==='agent'&&result.target.item_refs){
+          const refs=result.target.item_refs;
+          if(!Array.isArray(refs)||!refs.length||refs.length>12||!refs.every(reference)||new Set(refs).size!==refs.length)throw Error('Invalid draft group');
+          target.item_refs=refs;
+        }else if(target.tab==='agent'){if(!reference(result.target.item_ref))throw Error('Invalid notification source');target.item_ref=result.target.item_ref;}
         if(target.tab==='reminder'){if(!reference(result.target.reminder_ref))throw Error('Invalid notification source');target.reminder_ref=result.target.reminder_ref;}
         if(target.tab==='editor'&&result.target.assignment_ref){if(!reference(result.target.assignment_ref))throw Error('Invalid notification source');target.assignment_ref=result.target.assignment_ref;}
         else if(target.tab==='editor'){if(!reference(result.target.media_review_ref))throw Error('Invalid notification source');target.media_review_ref=result.target.media_review_ref;}
@@ -117,9 +122,32 @@
     function exact(reg){
       return !!reg?.active&&reg.scope===scope.href&&reg.active.scriptURL===script.href&&!!reg.pushManager;
     }
+    const routePanel=document.getElementById('phone-alert-routes');
+    const routeControls=routePanel?Array.from(routePanel.querySelectorAll('select')):[];
+    for(const field of routeControls)field.addEventListener('change',async event=>{
+      const category=field.dataset.phoneAlertRoute,route=field.value,prior=view()?.alert_routes?.[category],v=version,id=d?.id;
+      if(!event.isTrusted||!ready||busy||!prior||route===prior)return;
+      busy=true;render();
+      try{
+        const saved=await request('push_alert_route',{device_id:id,category,route,expected_route:prior});
+        if(version!==v||id!==d?.id)return;
+        if(saved.alert_routes?.[category]!==route)throw Error();
+        view().alert_routes=saved.alert_routes;notice='Alert preference saved.';
+      }catch{if(version===v)notice='Could not confirm the alert preference. Refresh to retry.';}
+      finally{if(version===v){busy=false;render();}}
+    });
     function render(){
       const p=view(),perm=permission(),isApproved=connected();
       controls.hidden=!isApproved;
+      if(routePanel){
+        routePanel.hidden=!p?.alert_routes?.draft;
+        for(const field of routeControls){field.value=p?.alert_routes?.[field.dataset.phoneAlertRoute]||'now';field.disabled=busy||!ready;}
+      }
+      if (privacy && privacyControl) {
+        privacyControl.hidden=!['private','action','preview'].includes(p?.lock_screen_mode);
+        privacy.value=p?.lock_screen_mode || 'action';
+        privacy.disabled=busy || !ready || navigator.onLine===false;
+      }
       enable.hidden=!isApproved||!supported()||!installed()||perm==='denied'||sameLocal(p)||(local&&!localKeyOK);
       enable.disabled=!canEnable();
       enable.textContent=local?'Save notification subscription':perm==='granted'?'Finish enabling notifications':'Enable notifications';
@@ -200,6 +228,20 @@
       d=next;ready=Boolean(available);
       render();void inspect(changed);void resolveNavigation();
     }
+    privacy?.addEventListener('change',async event=>{
+      if(!event.isTrusted||busy||!ready||d?.status!=='approved')return;
+      const mode=privacy.value,prior=view()?.lock_screen_mode,id=d.id,v=version;
+      if(!['action','preview','private'].includes(mode)||mode===prior)return;
+      busy=true;render();
+      try {
+        const saved=await request('push_lock_screen',{device_id:id,expected_mode:prior,mode});
+        if(v!==version||d?.id!==id)return;
+        if(saved.lock_screen_mode!==mode)throw Error();
+        view().lock_screen_mode=mode;notice='Lock-screen preference saved.';
+      } catch (_) {
+        if(v===version)notice='Could not confirm the lock-screen preference. Refresh connection status.';
+      } finally { if(v===version){busy=false;render();} }
+    });
     enable.addEventListener('click',async event=>{
       // Ask permission directly in this tap. Subscription then gets its own
       // trusted tap, preserving Safari activation across the OS prompt.

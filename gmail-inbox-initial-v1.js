@@ -879,7 +879,7 @@
         const previous = updateCards.get(row);
         if (previous?.isConnected) {
           if (previous._vp3GmailProjection === marker
-              && (!routine || previous.dataset.gmailRoutinePreview === String(includePreview))) continue;
+              && ((!routine && marker.priority_item !== true) || previous.dataset.gmailRoutinePreview === String(includePreview))) continue;
           if (openedMessage && previous.contains(openedMessage.panel)) closeMessage();
           if (previous.dataset.gmailRoutineDigest === 'true') routineChanged = true;
           previous.remove();
@@ -908,6 +908,11 @@
           const priority = priorityKeywordSummary(value.items);
           if (priority) panel.append(node('small',priority));
           if (marker.priority_item === true) {
+            panel.dataset.gmailRoutinePreview = String(includePreview);
+            const item = value.items?.[0];
+            if (includePreview && typeof item?.summary === 'string' && item.summary) {
+              panel.append(node('p',item.summary));
+            }
             const page = itemList(value.items,new Set(),marker);
             if (page) panel.append(page.list);
           } else appendItems(panel,'Messages in inbox update',value.items,new Set(),marker);
