@@ -98,6 +98,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
     vp3_phone_owner_location_install_v1($pdo,$options);
     vp3_phone_camera_schema_v1($pdo,$options);
     vp3_phone_media_schema_v1($pdo,$options);
+    vp3_scene_schema_v1($pdo,$options);
     vp3_phone_communication_install_v1($pdo,$options);
     vp3_phone_information_install_v1($pdo,$options);
     vp3_phone_file_install_v1($pdo,$options);

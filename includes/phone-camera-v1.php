@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-transactions-v1.php';
+require_once __DIR__.'/phone-video-scenes-v1.php';
 
 require_once __DIR__.'/phone-camera-map-v1.php';
 require_once __DIR__.'/phone-camera-recording-v1.php';
@@ -120,7 +121,7 @@ function vp3_phone_camera_request_v1(PDO $pdo,int $owner,int $agent,int $cid,str
     $device=vp3_phone_row_v1($pdo,$owner,$deviceId);
     if ($device['device_status']!=='approved' || (int)$device['expires_at']<=$now) throw new RuntimeException('This phone is unavailable.',403);
     $current=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_camera_sessions_v1 WHERE owner_user_id=? AND state<>'stopped'
-        AND (device_id=? OR (agent_id=? AND conversation_id=?))".vp3_phone_lock_v1($pdo),[$owner,$deviceId,$agent,$cid])->fetch(PDO::FETCH_ASSOC);
+        AND device_id=?".vp3_phone_lock_v1($pdo),[$owner,$deviceId])->fetch(PDO::FETCH_ASSOC);
     if ($current) {
         if ($current['device_id']!==$deviceId || (int)$current['agent_id']!==$agent || (int)$current['conversation_id']!==$cid)
             throw new RuntimeException('End the existing camera request first.',409);
@@ -155,7 +156,7 @@ function vp3_phone_camera_owner_v1(PDO $pdo,int $owner,int $agent,int $cid,strin
         }
         $row=vp3_phone_sql_v1($pdo,"SELECT s.*,d.device_name,d.device_status,d.expires_at AS device_expires FROM vp3_phone_camera_sessions_v1 s
             JOIN vp3_phone_devices_v1 d ON d.id=s.device_id AND d.owner_user_id=s.owner_user_id
-            WHERE s.owner_user_id=? AND s.agent_id=? AND s.conversation_id=? AND $where".vp3_phone_lock_v1($pdo),$params)->fetch(PDO::FETCH_ASSOC);
+            WHERE s.owner_user_id=? AND s.agent_id=? AND s.conversation_id=? AND $where ORDER BY s.started_at DESC,s.id LIMIT 1".vp3_phone_lock_v1($pdo),$params)->fetch(PDO::FETCH_ASSOC);
         if (!$row) {
             if ($action==='status') return ['camera'=>null];
             throw new RuntimeException('Camera session unavailable.',404);
@@ -256,6 +257,8 @@ function vp3_phone_camera_transition_v1(PDO $pdo,array $row,string $action,array
         $row['expires_at']=min($now+VP3_PHONE_CAMERA_REQUEST_SECONDS_V1,(int)$row['device_expires']);
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_camera_sessions_v1 SET state='sharing',started_at=?,holder_seen=?,expires_at=? WHERE id=?",
             [$now,$now,$row['expires_at'],$id]);
+        $sceneDevice=vp3_phone_row_v1($pdo,(int)$row['owner_user_id'],$row['device_id']);
+        vp3_scene_queue_v1($pdo,'live',$id,$sceneDevice,(int)$row['agent_id'],(int)$row['conversation_id'],35);
         vp3_phone_owner_activity_notice_v1($pdo,(int)$row['owner_user_id'],$row['device_id'],'stream',$id,'phone-tracking.php?device_id='.$row['device_id'],$now);
     } elseif ($action==='offer' || $action==='answer') {
         if ($row['state']==='requested' || ($action==='answer' && $row['offer_sdp']===null)) throw new RuntimeException('Wait for the phone to share.',409);

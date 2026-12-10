@@ -64,6 +64,8 @@
     panel.setAttribute('aria-label','Private phone live stream');
     panel.innerHTML = '<div class="phone-chat-live-media"><video muted autoplay playsinline disablepictureinpicture aria-label="Private phone camera"></video><p role="status"></p></div><div class="phone-chat-live-recording"></div>';
     const video = panel.querySelector('video');
+    panel.dataset.agentEyesRegion='live'; panel.dataset.sceneSource=scope.session_id;
+    video.dataset.agentEyesRegion='live'; video.dataset.sceneSource=scope.session_id;
     video.muted = true;
     const view = {button,post,panel,scope,csrf:cfg.csrf,binding:cfg.workingAttentionBinding,status:panel.querySelector('[role="status"]')};
     const viewer = crypto.randomUUID().replaceAll('-','');

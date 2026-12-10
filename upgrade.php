@@ -485,6 +485,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_initiative_youtube_playlist_ready_v1($schemaConnection)
         && vp3_profile_call_activity_schema_ready_pa3c($schemaConnection)
         && vp3_phone_schema_ready_v1($schemaConnection)
+        && schema_metadata_index_exists($schemaConnection,'vp3_phone_video_scenes_v1','vp3_scene_due')
         && vp3_phone_trip_guest_ready_v1($schemaConnection)
         && vp3_trip_pickup_ready_v1($schemaConnection)
         && vp3_past_stop_ready_v1($schemaConnection)

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/media-studio-v86.php';
 require_once __DIR__.'/phone-project-routing-v1.php';
+require_once __DIR__.'/phone-video-scenes-v1.php';
 require_once __DIR__.'/phone-media-review-v1.php';
 require_once __DIR__.'/agent-video-rough-cut-v1.php';
 
@@ -95,7 +96,7 @@ function vp3_phone_media_ready_v1(PDO $pdo): bool
 
 function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $chunk): array
 {
-    if (array_diff(array_keys($input),['device_id','generation','submission_id','index','total_bytes','mime_type','title','duration_seconds','editor_revision','route_revision','retake_request_ref','assignment_ref','assignment_revision']))
+    if (array_diff(array_keys($input),['device_id','generation','submission_id','index','total_bytes','mime_type','title','duration_seconds','editor_revision','route_revision','retake_request_ref','assignment_ref','assignment_revision','chat_caption','camera_session']))
         throw new RuntimeException('Invalid media fields.',422);
     $id=vp3_phone_camera_id_v1($input['submission_id']??null);
     $deviceId=vp3_phone_camera_id_v1($input['device_id']??null);
@@ -113,6 +114,13 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
     $type=in_array($mime,['image/jpeg','image/png','image/webp'],true)?'photo':
         (in_array($mime,['video/mp4','video/webm','video/quicktime'],true)?'video':'');
     if (!$type) throw new RuntimeException('Choose a JPEG, PNG, WebP, MP4, MOV or WebM file.',415);
+    $chatVideo=array_key_exists('chat_caption',$input);
+    $caption=$input['chat_caption']??'';
+    $session=array_key_exists('camera_session',$input)?vp3_phone_camera_id_v1($input['camera_session']):null;
+    if (($session && !$chatVideo) || ($chatVideo && ($type!=='video' || $routeResponse || $assignmentRef || $retakeRef
+        || !is_string($caption) || !mb_check_encoding($caption,'UTF-8') || mb_strlen($caption)>500))) {
+        throw new RuntimeException('Invalid Chat video.',422);
+    }
     $limit=min(VP3_PHONE_RECORD_MAX_V1,max(0,media_studio_max_bytes($type)));
     if ($size===false || $size>$limit) throw new RuntimeException('This file exceeds the phone submission limit.',413);
     $parts=intdiv($size+VP3_PHONE_RECORD_CHUNK_V1-1,VP3_PHONE_RECORD_CHUNK_V1);
@@ -125,11 +133,11 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
     $duration=filter_var($input['duration_seconds']??0,FILTER_VALIDATE_FLOAT);
     if ($duration===false || !is_finite($duration) || $duration<0 || $duration>86400) throw new RuntimeException('Invalid media duration.',422);
     if ($type==='photo') $duration=0;
-    $signature=hash('sha256',json_encode([$deviceId,$generation,$editorRevision,$size,$mime,$title,$duration,...($routeResponse?[$routeRevision]:[]),...($retakeRef?[$retakeRef]:[]),...($assignmentRef?['assignment',$assignmentRef,$assignmentVersion]:[])],JSON_THROW_ON_ERROR));
+    $signature=hash('sha256',json_encode([$deviceId,$generation,$editorRevision,$size,$mime,$title,$duration,...($routeResponse?[$routeRevision]:[]),...($retakeRef?[$retakeRef]:[]),...($assignmentRef?['assignment',$assignmentRef,$assignmentVersion]:[]),...($chatVideo?['chat_video',$caption,$session]:[])],JSON_THROW_ON_ERROR));
     $hint=vp3_phone_record_device_hint_v1($pdo,$token);
     $published=null;
     try {
-        return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$deviceId,$generation,$editorRevision,$routeRevision,$routeResponse,$retakeRef,$assignmentRef,$assignmentVersion,$id,$index,$size,$parts,$mime,$type,$title,$duration,$signature,$chunk,&$published):array {
+        return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$deviceId,$generation,$editorRevision,$routeRevision,$routeResponse,$retakeRef,$assignmentRef,$assignmentVersion,$id,$index,$size,$parts,$mime,$type,$title,$duration,$signature,$chunk,$chatVideo,$caption,$session,&$published):array {
             $owner=(int)$hint['owner_user_id'];
             vp3_phone_account_v1($pdo,$owner,true);
             $device=vp3_phone_row_v1($pdo,$owner,$hint['id']);
@@ -145,9 +153,15 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                 || !schema_metadata_table_exists($pdo,'vp3_phone_chat_turns_v1')) throw new RuntimeException('Upgrade required.',503);
             require_once __DIR__.'/paired-phone-agent-v1.php';
             if (!vp3_paired_phone_ready_v1($pdo)) throw new RuntimeException('Upgrade required.',503);
-            $thread=vp3_paired_phone_thread_v1($pdo,$device);
+            if ($session) {
+                $thread=vp3_phone_sql_v1($pdo,'SELECT agent_id,conversation_id FROM vp3_phone_camera_sessions_v1 WHERE id=? AND owner_user_id=? AND device_id=? AND started_at IS NOT NULL',[$session,$owner,$deviceId])->fetch(PDO::FETCH_ASSOC);
+                if (!$thread) throw new RuntimeException('Original camera session unavailable.',403);
+            } else {
+                $thread=vp3_paired_phone_thread_v1($pdo,$device);
+            }
             $agent=(int)$thread['agent_id']; $cid=(int)$thread['conversation_id'];
             if (!vp3_phone_camera_scope_v1($pdo,$owner,$agent,$cid)) throw new RuntimeException('Private phone conversation unavailable.',403);
+            if ($chatVideo) vp3_private_owner_chat_scope_v1($pdo,['id'=>$owner],$agent,$cid,true,true);
             // Expired partial uploads never accumulate indefinitely on shared hosts.
             $expired=vp3_phone_sql_v1($pdo,'SELECT id FROM vp3_phone_media_submissions_v1 WHERE owner_user_id=? AND asset_id IS NULL AND expires_at<=?',[$owner,time()])->fetchAll(PDO::FETCH_COLUMN);
             foreach ($expired as $old) {
@@ -169,7 +183,7 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                     [$id,$owner,$deviceId,$generation,$agent,$cid,$signature,$size,'[]',time()+86400]);
                 if($retake)vp3_phone_media_retake_intent_v1($pdo,$device,$id,$retake);
                 elseif($assignment)vp3_production_upload_intent_v1($pdo,$assignment,$id);
-                else vp3_phone_project_intent_v1($pdo,$device,$id,$routeRevision);
+                elseif(!$chatVideo) vp3_phone_project_intent_v1($pdo,$device,$id,$routeRevision);
                 $row=['owner_user_id'=>$owner,'device_id'=>$deviceId,'agent_id'=>$agent,'conversation_id'=>$cid,'signature'=>$signature,'hashes'=>'[]','asset_id'=>null];
             }
             if ((int)$row['owner_user_id']!==$owner || $row['device_id']!==$deviceId || (int)$row['agent_id']!==$agent
@@ -177,7 +191,7 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                 throw new RuntimeException('Phone submission changed.',409);
             // A staged upload from the preceding release predates destination receipts.
             // Its old contract authorizes library delivery only, never a newly selected project.
-            if(!$routeResponse&&$row['asset_id']===null&&!vp3_phone_sql_v1($pdo,
+            if(!$chatVideo&&!$routeResponse&&$row['asset_id']===null&&!vp3_phone_sql_v1($pdo,
                 'SELECT 1 FROM vp3_phone_project_deliveries_v1 WHERE submission_id=? AND owner_user_id=?',[$id,$owner])->fetchColumn())
                 vp3_phone_project_intent_v1($pdo,$device,$id,0);
             $hashes=json_decode($row['hashes'],true,512,JSON_THROW_ON_ERROR); $next=count($hashes);
@@ -217,18 +231,28 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                     vp3_phone_sql_v1($pdo,"INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'phone_companion',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                         [$owner,$type,$title,$mime,$relative,$size,$duration]);
                     $asset=(int)$pdo->lastInsertId();
-                    $routing=vp3_phone_project_publish_v1($pdo,$device,$id,$asset,$type,$title,(float)$duration);
-                    vp3_phone_sql_v1($pdo,'UPDATE user_media_assets SET metadata_json=? WHERE id=? AND user_id=?',
-                        [json_encode(['phone_project_routing_v1'=>$routing],JSON_THROW_ON_ERROR),$asset,$owner]);
-                    require_once __DIR__.'/agent-video-specialist-v1.php';
-                    $receipt=vp3_video_specialist_receive_v1($pdo,$owner,$agent,$cid,$device['device_name'],$type,$title,$asset,$routing);
-                    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET asset_id=?,receipt_id=? WHERE id=?',[$asset,$receipt['assistant_message_id'],$id]);
-                    vp3_phone_owner_activity_notice_v1($pdo,$owner,$device['id'],'editor','submission:'.$id,vp3_phone_notification_editor_target_v1($pdo,$owner,$id,$asset),time());
+                    if ($chatVideo) {
+                        $label=vp3_phone_chat_label_v1(['name'=>$device['device_name']]);
+                        $answer=$label.' sent a video.'.($caption!==''?"\n".$caption:'');
+                        $receipt=vp3_phone_chat_store_v1($pdo,$owner,$agent,$cid,'',$answer,'chatvideo',null,null,(string)$asset);
+                        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET asset_id=?,receipt_id=? WHERE id=?',[$asset,$receipt['assistant_message_id'],$id]);
+                    } else {
+                        $routing=vp3_phone_project_publish_v1($pdo,$device,$id,$asset,$type,$title,(float)$duration);
+                        vp3_phone_sql_v1($pdo,'UPDATE user_media_assets SET metadata_json=? WHERE id=? AND user_id=?',
+                            [json_encode(['phone_project_routing_v1'=>$routing],JSON_THROW_ON_ERROR),$asset,$owner]);
+                        require_once __DIR__.'/agent-video-specialist-v1.php';
+                        $receipt=vp3_video_specialist_receive_v1($pdo,$owner,$agent,$cid,$device['device_name'],$type,$title,$asset,$routing);
+                        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET asset_id=?,receipt_id=? WHERE id=?',[$asset,$receipt['assistant_message_id'],$id]);
+                        vp3_phone_owner_activity_notice_v1($pdo,$owner,$device['id'],'editor','submission:'.$id,vp3_phone_notification_editor_target_v1($pdo,$owner,$id,$asset),time());
+                    }
                     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_chunks_v1 WHERE submission_id=?',[$id]);
                     if (!rename($part,$root.'/'.$filename)) throw new RuntimeException('Could not save media.',503);
                     $published=$root.'/'.$filename;
-                    vp3_phone_media_retake_complete_v1($pdo,$device,$id,$asset,$retake);
-                    vp3_production_complete_v1($pdo,$device,$id,$asset);
+                    if ($type==='video') vp3_scene_queue_v1($pdo,'upload',$id,$device,$agent,$cid,25);
+                    if (!$chatVideo) {
+                        vp3_phone_media_retake_complete_v1($pdo,$device,$id,$asset,$retake);
+                        vp3_production_complete_v1($pdo,$device,$id,$asset);
+                    }
                 } finally {
                     if (is_resource($out)) fclose($out);
                     if (is_file($part)) unlink($part);
@@ -336,5 +360,18 @@ function vp3_phone_media_announcements_v1(PDO $pdo,int $owner,int $agent,int $ci
     $rows=vp3_phone_sql_v1($pdo,'SELECT t.*,s.id AS submission_id FROM vp3_phone_chat_turns_v1 t JOIN vp3_phone_media_submissions_v1 s ON s.receipt_id=t.assistant_message_id WHERE s.owner_user_id=? AND s.agent_id=? AND s.conversation_id=? AND s.asset_id IS NOT NULL AND s.announced=0 ORDER BY t.assistant_message_id LIMIT 10',[$owner,$agent,$cid])->fetchAll(PDO::FETCH_ASSOC);
     if (!$claim) return $rows;
     require_once __DIR__.'/agent-video-specialist-v1.php';
-    return vp3_top_of_mind_video_updates_v1($pdo,$owner,$agent,$cid,$rows);
+    $updates=[];
+    foreach ($rows as $row) {
+        if ($row['map_link']!=='chatvideo') {
+            array_push($updates,...vp3_top_of_mind_video_updates_v1($pdo,$owner,$agent,$cid,[$row]));
+            continue;
+        }
+        try {
+            vp3_private_owner_chat_scope_v1($pdo,['id'=>$owner],$agent,$cid,false,true);
+            $asset=vp3_phone_chat_video_asset_v1($pdo,$owner,$agent,$cid,(int)$row['assistant_message_id']);
+            if ($asset) $updates[]=vp3_phone_chat_announcement_v1($row)+['actions'=>[['type'=>'phone_chat_video','asset_id'=>$asset]]];
+        } catch (Vp3PrivateOwnerChatExceptionV1) {}
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET announced=1 WHERE id=? AND owner_user_id=?',[$row['submission_id'],$owner]);
+    }
+    return $updates;
 }
