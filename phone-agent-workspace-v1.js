@@ -383,7 +383,10 @@
           if(value.detail.truncated)detailHost.append(make('p','This is a preview of a longer result. Open the original Chat to read the full result.','phone-agent-source-note'));
           if(row.source_kind==='sponsored_ad'){
             const img=make('img');img.alt=row.title;img.style.maxWidth='100%';
-            img.src=new URL('media-library-file-v86.php?id='+value.detail.asset_id,location.href).href;
+            const imageUrl=new URL('api/phone-location-v1.php',location.href);
+            imageUrl.search=new URLSearchParams({workspace_image:'1',device_id:capture.scope.device_id,item_ref:row.item_ref,
+              scope_revision:capture.scope.scope_revision,source_revision:row.source_revision});
+            img.referrerPolicy='no-referrer';img.src=imageUrl.href;
             title.after(img);
           }
           title.focus({preventScroll:true});

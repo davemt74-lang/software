@@ -104,9 +104,9 @@ try{
     $canvas=vp3_coding_canvas_save_draft_v1($pdo,$owner,7,12,$canvasId,'Private canvas',
         ['html'=>'<p>CODE_SENTINEL_PRIVATE_CANVAS</p>','css'=>'p { color: blue; }','js'=>''],['private_note'=>'STATE_SENTINEL']);
     $generation='20000000-0000-4000-8000-000000000001';$imageAt=gmdate('Y-m-d H:i:s',$now-30);
-    $path=media_studio_ensure_user_root(1).'/fixture.png';file_put_contents($path,'fixture-private-image-bytes');
+    $path=media_studio_ensure_user_root(1).'/fixture.png';$photo=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQ6ggFAAHPAQC5E+23AAAAAElFTkSuQmCC',true);file_put_contents($path,$photo);
     $pdo->prepare("INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,metadata_json)
-        VALUES(1,'photo','Image asset','image/png','private/user-media/1/fixture.png',27,0,'generated','{}')")->execute();$asset=(int)$pdo->lastInsertId();
+        VALUES(1,'photo','Image asset','image/png','private/user-media/1/fixture.png',69,0,'generated','{}')")->execute();$asset=(int)$pdo->lastInsertId();
     $pdo->prepare("INSERT INTO agent_workflow_runs(owner_user_id,agent_id,workflow_type,title,goal,origin,source_kind,source_key,dedupe_key,execution_target,capability_key,status)
         VALUES(1,7,'generic','Fixture image','{}','chat','image_generation',?,?,'cloud','images.generate','completed')")->execute([$generation,hash('sha256',$generation)]);$run=(int)$pdo->lastInsertId();
     $imageConfig=['title'=>'Private generated image','prompt'=>'PROMPT_SENTINEL','model'=>'gpt-image-1','size'=>'1024x1024','quality'=>'medium','background'=>'opaque'];
@@ -426,6 +426,11 @@ try{
     $paired=vp3_phone_agent_workspace_request_v1($pdo,null,$token,['action'=>'status','device_id'=>$deviceId],$clock+31);
     pas_check($paired['state']==='ready'&&$paired['authorization_mode']==='paired_device'&&!isset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']),
         'actual native sources are available through approved pairing without manufacturing a main-app session');
+    $adScope=vp3_phone_agent_workspace_scope_v1($pdo,null,$token,$deviceId,false,$clock+31);
+    $adContext=['scope'=>$adScope,'resolved'=>vp3_phone_agent_workspace_item_v1($pdo,$adScope,$adEvents[0]['source_id'])];
+    $adFile=vp3_phone_agent_native_ad_file_v1($pdo,$adContext);
+    pas_check($adFile['bytes']===$photo&&$adFile['mime_type']==='image/png'&&!isset($_SESSION['user_id']),
+        'an approved paired phone opens the actual Chat ad image without a main-app login');
     require __DIR__.'/fixtures/phone-inbox-canvases-v1.php';
 
     // The wrapper's earlier authorization cannot outlive owner-mode revocation at the actual canonical send boundary.
