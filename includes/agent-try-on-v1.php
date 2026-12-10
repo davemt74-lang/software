@@ -77,6 +77,16 @@ function vp3_try_on_job_sources(PDO $db,array $user,array $row,array $config,boo
     vp3_image_reference_cloud_v1($db,$user,(int)$row['agent_id']);
     $refs=$config['references']??[];
     if(!array_is_list($refs)||count($refs)!==2)throw new RuntimeException('image_reference_changed');
+    if(isset($config['sample_ppr'])){
+        require_once __DIR__.'/private-owner-chat-v1.php';
+        vp3_private_owner_chat_scope_v1($db,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$lock);
+        vp3_specialist_runtime_assert_v1($db,$user,'advertising');
+        if(!isset(vp3_sample_ppr_catalog()[$config['sample_ppr']]))throw new DomainException('Sample campaign unavailable.',409);
+        if(isset($config['sample_likeness_version'])){
+            $pref=vp3_ad_likeness($db,(int)$user['id'],$lock);
+            if($pref['version']!==$config['sample_likeness_version']||!vp3_ad_likeness_matches($pref,$refs[0]))throw new DomainException('Likeness permission changed.',409);
+        }
+    }
     if(isset($config['ad_delivery'])){
         $campaign=$config['ad_delivery']['campaign'];
         if(str_starts_with($campaign,'ad-')&&!vp3_ad_live($db,$campaign,false,$lock))
@@ -152,6 +162,37 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
 {
     if(vp3_participant_scope_v1()!==null)throw new DomainException('Open the owner’s private Chat.',403);
     $agent=(int)($principal['agent_id']??0);$chat=(int)$context['conversation_id'];
+    if(in_array($in['action'],['try_on_sample_info','try_on_sample_generate'],true)){
+        require_once __DIR__.'/private-owner-chat-v1.php';
+        vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat);
+        vp3_specialist_runtime_assert_v1($db,$user,'advertising');
+        $id=$in['sample']??null;
+        $ad=is_string($id)?(vp3_sample_ppr_catalog()[$id]??null):null;
+        if(!$ad)throw new InvalidArgumentException('Choose one of the sample PPR ads.');
+        if($in['action']==='try_on_sample_info')return ['sample'=>['brand'=>$ad['brand'],'product'=>$ad['product'],'ppr_cents'=>$ad['bid'],'artwork'=>url('/assets/try-on-samples/'.$id.'.jpg')]];
+        if(($in['confirmed']??false)!==true||!is_string($in['request']??null)||!preg_match('/^[a-f0-9]{32}$/D',$in['request']))
+            throw new InvalidArgumentException('Confirm the sample render for this photo.');
+        $request=hash('sha256',implode('|',['sample-ppr',$agent,$chat,$id,$in['request']]));
+        $job=vp3_image_queue_work_v1($db,$user,$principal,$context,$request,static function(string $model)use($db,$user,$agent,$chat,$id,$ad,$in):array{
+            vp3_image_reference_cloud_v1($db,$user,$agent);
+            $portrait=vp3_try_on_reference($db,$user,$agent,$chat,$in['portrait']??[],true,true);
+            unset($portrait['bytes']);
+            $permission=[];
+            if(isset($in['likeness_version'])){
+                $pref=vp3_ad_likeness($db,(int)$user['id'],true);
+                if($pref['version']!==$in['likeness_version']||!vp3_ad_likeness_matches($pref,$portrait))throw new DomainException('Choose your current saved likeness.',409);
+                $permission=['sample_likeness_version'=>$pref['version']];
+            }
+            $asset=vp3_sample_ads_asset($db,(int)$user['id'],$id,$ad);
+            $product=vp3_image_reference_source_v1($db,$user,$asset,true);
+            $product=vp3_try_on_reference($db,$user,$agent,$chat,['kind'=>'media','id'=>$asset,'revision'=>$product['revision']],false,true);
+            unset($product['bytes']);
+            return ['mode'=>'try_on','sample_ppr'=>$id,'model'=>$model,'title'=>$ad['brand'].' · '.$ad['product'],
+                'size'=>'1024x1024','quality'=>'medium','background'=>'opaque','references'=>[$portrait,$product],
+                'prompt'=>'Create one realistic advertising photo of the person in Reference 1 wearing the exact '.$ad['product'].' from Reference 2. Preserve their likeness and the product colors and details. Use an editorial composition without text.']+$permission;
+        });
+        return ['generation'=>$job];
+    }
     if(str_starts_with($in['action'],'try_on_campaign_')){
         require_once __DIR__.'/try-on-campaign-test.php';
         return vp3_campaign_test_action($db,$user,$principal,$context,$in);

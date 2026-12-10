@@ -4,6 +4,8 @@
   if(!cfg||!tools||window.VP3TryOn)return;
   const requestedCampaign=new URL(location.href).searchParams.get('vp3_campaign_test');
   const campaignKey=/^ad-[a-f0-9]{32}-[1-9][0-9]*$/.test(requestedCampaign||'')?requestedCampaign:null;
+  const sample=new URL(location.href).searchParams.get('vp3_sample_ad');
+  const sampleKey=!campaignKey&&['northline','sol'].includes(sample)?sample:null;
   const dialog=document.createElement('dialog');dialog.className='vp3-try-on';dialog.setAttribute('aria-labelledby','vp3-try-title');
   dialog.innerHTML=`<header><h2 id="vp3-try-title">Try this on</h2><button data-close aria-label="Close try-on">×</button></header>
     <div class="try-pair"><section><h3>Product</h3><img data-product alt="Product to try on" hidden>
@@ -12,7 +14,7 @@
     <section><h3>Your portrait</h3><img data-portrait alt="Portrait for this preview" hidden>
     <label>Agent Eyes participant portrait<select data-grants><option value="">Choose a portrait</option></select></label>
     <p>Participants appear here after they approve a portrait for creative images in this Chat.</p>
-    <button data-load>Add photo</button> <button data-selfie>Take selfie</button><input data-face type="file" accept="image/*" hidden>
+    <button data-sample-likeness hidden>Use my saved ad likeness</button> <button data-load>Add photo</button> <button data-selfie>Take selfie</button><input data-face type="file" accept="image/*" hidden>
     <input data-native-face type="file" accept="image/*" capture="user" hidden>
     <label><input data-remember type="checkbox"> Reuse this portrait in this Chat</label></section></div>
     <section data-camera-box hidden><video autoplay muted playsinline></video><button data-snap>Take photo</button> <button data-stop>Cancel camera</button></section>
@@ -59,7 +61,8 @@
     }
     const chosen=s.portrait?.choice,approved=s.likeness?.portrait;
     const matches=Boolean(approved&&chosen&&approved.kind===chosen.kind&&approved.id===chosen.id&&approved.revision===chosen.revision);
-    el('personal').checked=s.changingLikeness??matches;el('revoke').hidden=!approved||matches;
+    el('personal').checked=s.changingLikeness??matches;el('revoke').hidden=!!sampleKey||!approved||matches;
+    el('sample-likeness').hidden=!sampleKey||!approved;
     el('generate').disabled=(campaignKey&&!s.campaignReady)||!s.product||!s.portrait||s.busy||!!s.frame||!!s.stream;
     for(const button of dialog.querySelectorAll('button:not([data-close]):not([data-generate]),select,input'))button.disabled=s.busy;
     if(campaignKey){el('placement').disabled=true;el('scenario').disabled=true;el('match').hidden=true;}
@@ -108,6 +111,18 @@
     if(session?.awaitingShare&&session.cid===cid){session.awaitingShare=false;dialog.showModal();update(session);return session;}
     reset();const s={cid,controller:new AbortController(),urls:[],cameraVersion:0,productVersion:0,portraitVersion:0,busy:false};
     session=s;dialog.showModal();update(s);
+    if(sampleKey){
+      dialog.querySelector('#vp3-try-title').textContent='Sample PPR ad';
+      el('testing').hidden=true;el('personal-label').hidden=true;el('placement').parentElement.hidden=true;
+      el('details').parentElement.hidden=true;el('upload').parentElement.hidden=true;
+      el('remember').parentElement.hidden=true;el('revoke').hidden=true;el('load').textContent='Upload likeness or try-on image';
+      el('provider-note').textContent='Generate uses one image request with your selected photo for this sample and posts the test ad to this private Chat. Advertiser charge $0.00.';
+      el('generate').textContent='Generate my sample ad';
+      const info=await api(s,'try_on_sample_info',{sample:sampleKey});
+      s.product={preview:info.sample.artwork};el('product').alt=info.sample.product;
+      dialog.querySelector('.try-pair h3').textContent=info.sample.brand+' · '+info.sample.product;
+      say('Simulated PPR $'+(info.sample.ppr_cents/100).toFixed(2));update(s);
+    }
     if(campaignKey){
       el('trial').hidden=false;el('provider-note').hidden=true;el('generate').textContent='Run private test';el('testing').open=true;
       el('scenario').parentElement.hidden=true;el('placement').parentElement.hidden=true;el('details').parentElement.hidden=true;
@@ -122,7 +137,7 @@
       const {portraits,likeness}=await api(s,'try_on_portraits');s.likeness=likeness;update(s);s.grants=portraits.map(p=>({kind:'portrait',id:Number(p.id),revision:p.revision}));
       portraits.forEach((p,i)=>el('grants').add(new Option(p.display_name,String(i))));
       let saved;try{saved=JSON.parse(localStorage.getItem(savedKey(s)));}catch{}
-      if(saved&&s.portraitVersion===initial){
+      if(!sampleKey&&saved&&s.portraitVersion===initial){
         await setPortrait(s,saved);el('remember').checked=true;
         const index=s.grants.findIndex(g=>g.id===saved.id&&g.kind===saved.kind&&g.revision===saved.revision);
         if(index>=0)el('grants').value=String(index);
@@ -297,6 +312,9 @@
       Number(el('fit-x').value)/100,Number(el('fit-y').value)/100,Number(el('fit-size').value)/100);
     check(s);el('output').src=result.canvas.toDataURL('image/jpeg',.88);el('output').hidden=false;return result;
   }
+  el('sample-likeness').onclick=act(async s=>{
+    if(s.likeness?.portrait){await setPortrait(s,s.likeness.portrait);s.portrait.permission=s.likeness.version;}
+  });
   el('approved').onclick=act(s=>setPortrait(s,s.likeness.portrait));
   el('adjust').onclick=act(privateFit);
   for(const n of ['fit-x','fit-y','fit-size'])el(n).onchange=act(async s=>{s.request=null;await privateFit(s);});
@@ -348,20 +366,22 @@
     s.busy=true;update(s);s.request??=crypto.randomUUID().replaceAll('-','');
     try{
       if(campaignKey){await privateTest(s);return;}
-      say('Preparing both references…');const portrait=await upload(s,'portrait'),product=await upload(s,'product');
+      say('Preparing your references…');const portrait=await upload(s,'portrait'),product=sampleKey?null:await upload(s,'product');
       if(el('remember').checked){try{localStorage.setItem(savedKey(s),JSON.stringify(portrait));}catch{}}
-      const test=el('placement').checked?{test_ad:{scenario:el('scenario').value,likeness:el('personal').checked}}:{};
+      const test=!sampleKey&&el('placement').checked?{test_ad:{scenario:el('scenario').value,likeness:el('personal').checked}}:{};
       if(test.test_ad?.scenario==='photo'){
         const preview=await previewMatch(s,product);
         showMatch(preview.match);
       }
-      let {generation}=await api(s,'try_on_generate',{portrait,product,request:s.request,confirmed:true,details:el('details').value.trim(),...test});
+      let {generation}=sampleKey
+        ?await api(s,'try_on_sample_generate',{sample:sampleKey,portrait,request:s.request,confirmed:true,...(s.portrait.permission?{likeness_version:s.portrait.permission}:{})})
+        :await api(s,'try_on_generate',{portrait,product,request:s.request,confirmed:true,details:el('details').value.trim(),...test});
       while(['queued','generating','approved','executing'].includes(generation.status)){
         say('Creating your preview. It will also appear in this Chat.');await new Promise(r=>setTimeout(r,1800));
         generation=(await api(s,'tick',{generation_id:generation.id})).generation;
       }
       if(generation.status!=='completed'||!generation.asset?.available)throw Error(generation.message||'The preview did not complete. Check Image History.');
-      el('output').src=generation.asset.url;el('output').hidden=false;say('Preview saved in this Chat. Choose another product to compare.');
+      el('output').src=generation.asset.url;el('output').hidden=false;say(sampleKey?'Your personalized test ad is in this Chat. Advertiser charge $0.00.':'Preview saved in this Chat. Choose another product to compare.');
       await runtime()?.syncConversation?.(s.cid);
       if(test.test_ad){
         try{
@@ -382,7 +402,7 @@
       }
     }finally{if(current(s)){s.busy=false;update(s);}}
   });
-  if(campaignKey){
+  if(campaignKey||sampleKey){
     let launched=false;
     const start=()=>{if(!launched&&privateChat()){launched=true;void act(open)();}};
     window.addEventListener('vp3:chat-context-ready',start);queueMicrotask(start);

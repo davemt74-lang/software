@@ -12,6 +12,12 @@ function vp3_sample_ads_catalog(): array
     ];
 }
 
+/** Featured demonstrations reuse the product artwork and prices from the test inventory. */
+function vp3_sample_ppr_catalog(): array
+{
+    return array_intersect_key(vp3_sample_ads_catalog(),array_flip(['northline','sol']));
+}
+
 function vp3_sample_ads_match(string $scenario,string $details): array
 {
     $catalog=vp3_sample_ads_catalog();
@@ -123,9 +129,14 @@ function vp3_sample_ads_card_once(PDO $db,array $row,array $match,bool $prepareO
         if($placement['id'])$actions[]=['type'=>'open_url','url'=>url('/ad-offer.php?p='.$placement['id']),'label'=>$placement['requires_checkout']?'Save to Considering':'Save offer to Inbox','offer_id'=>$placement['id']];
     }
     $meta=['actions'=>$actions,'source'=>'try_on_sample_ad','test_ad_parent'=>$parent,'campaign'=>$id,'creative_asset'=>$asset,'personalized'=>$render!==null,'canvas_media'=>['asset_ids'=>[$render??$asset],'generation_ids'=>[]]];
+    $text=vp3_sample_ads_text($id,$render!==null,$campaign);
+    if(!empty($match['sample_ppr'])&&isset(vp3_sample_ppr_catalog()[$id])){
+        $meta['simulated_ppr_cents']=$campaign['bid'];
+        $text.="\nSample PPR $".number_format($campaign['bid']/100,2).' · Advertiser charge $0.00';
+    }
     $now=gmdate('Y-m-d H:i:s');
     $db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")
-        ->execute([$chat,vp3_sample_ads_text($id,$render!==null,$campaign),json_encode($meta,JSON_THROW_ON_ERROR),$now]);
+        ->execute([$chat,$text,json_encode($meta,JSON_THROW_ON_ERROR),$now]);
     $cardId=(int)$db->lastInsertId();
     if(!empty($placement['id']))ad_query($db,'UPDATE vp3_ad_offers SET message_id=? WHERE placement=?',[$cardId,$placement['id']]);
     $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$chat,$owner]);

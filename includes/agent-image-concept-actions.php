@@ -127,7 +127,7 @@ function vp3_image_owner_portrait_refs(PDO $db,array $user,int $agent,int $chat,
     $portrait=vp3_try_on_reference($db,$user,$agent,$chat,$portrait,true);
     unset($portrait['bytes']);
     $q=$db->prepare("SELECT config_json FROM agent_image_generations_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
-        AND asset_id>0 AND JSON_EXTRACT(config_json,'$.mode')='try_on' AND JSON_EXTRACT(config_json,'$.ad_delivery') IS NULL
+        AND asset_id>0 AND JSON_EXTRACT(config_json,'$.mode')='try_on' AND JSON_EXTRACT(config_json,'$.ad_delivery') IS NULL AND JSON_EXTRACT(config_json,'$.sample_ppr') IS NULL
         ORDER BY created_at DESC,generation_id DESC LIMIT 24");
     $q->execute([(int)$user['id'],$agent,$chat]);
     foreach($q->fetchAll(PDO::FETCH_COLUMN) as $json){

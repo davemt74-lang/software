@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/ad-payouts.php';
+require_once dirname(__DIR__).'/includes/try-on-sample-ads-v1.php';
 require_once dirname(__DIR__).'/includes/ad-partnerships.php';
 require_once dirname(__DIR__).'/includes/participant-updates-v1.php';
 require_login();require_permission('users.manage');
@@ -10,7 +11,7 @@ if(!subscription_is_internal_admin($user)||vp3_participant_scope_v1()!==null){ht
 header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
 if(!table_exists('vp3_ad_wallet_entries')){http_response_code(503);exit('Run Database Upgrade to install Advertising oversight.');}
 $actor=(int)$user['id'];$error='';
-$tabs=['campaigns'=>'Campaigns','events'=>'Activity','funds'=>'Brand balances','affiliate'=>'Affiliate orders','deals'=>'Music partnerships','payouts'=>'Payouts'];
+$tabs=['campaigns'=>'Campaigns','samples'=>'Sample PPR ads','events'=>'Activity','funds'=>'Brand balances','affiliate'=>'Affiliate orders','deals'=>'Music partnerships','payouts'=>'Payouts'];
 $tab=(string)($_GET['tab']??'campaigns');if(!isset($tabs[$tab]))$tab='campaigns';
 $campaign=(string)($_GET['campaign']??'');$search=trim((string)($_GET['q']??''));$page=max(1,min(100000,(int)($_GET['page']??1)));$offset=($page-1)*40;
 function ad_admin_url(array $params): string {return url('/admin/advertising.php?'.http_build_query($params));}
@@ -53,7 +54,15 @@ $adminTitle='Advertising';$adminActive='advertising';require __DIR__.'/_header.p
 ?>
 <section class="admin-section-heading"><h2>Advertising</h2><nav class="actions" aria-label="Advertising"><?php foreach($tabs as $key=>$label):?><a class="button" <?=($tab===$key?'aria-current="page"':'')?> href="<?=e(ad_admin_url(['tab'=>$key]))?>"><?=e($label)?></a><?php endforeach;?></nav></section>
 <?php if($error):?><p class="notice error" role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p class="notice" role="status">Saved.</p><?php endif;?>
-<?php if($tab==='campaigns'):
+<?php if($tab==='samples'):?>
+<section aria-label="Sample pay-per-render ads"><p>Choose a sample to render with your likeness or an uploaded try-on image in your private Agent Chat. Test renders use your image allowance. Advertiser charge is $0.00.</p>
+<?php foreach(vp3_sample_ppr_catalog() as $sampleKey=>$sample):?>
+<article class="admin-card"><h3><?=e($sample['brand'].' · '.$sample['product'])?></h3>
+<img width="180" height="180" src="<?=e(url('/assets/try-on-samples/'.$sampleKey.'.jpg'))?>" alt="<?=e($sample['product'])?>">
+<p><?=e(implode(', ',$sample['keywords']))?> · Simulated PPR <?=ad_money($sample['bid'])?></p>
+<a class="button" href="<?=e(url('/chat.php?vp3_sample_ad='.$sampleKey))?>">Try <?=e($sample['product'])?> in Agent Chat</a></article>
+<?php endforeach;?></section>
+<?php elseif($tab==='campaigns'):
 $items=ad_query($db,"SELECT c.id,c.owner_user_id,c.status,c.revision,c.category,c.ppr,c.ppc,c.brief,h.reason,u.display_name FROM vp3_ad_campaigns_v1 c JOIN users u ON u.id=c.owner_user_id LEFT JOIN vp3_ad_holds h ON h.campaign=c.id
  WHERE (?='' OR c.id=?) AND (?='' OR c.brief LIKE ? OR u.display_name LIKE ?) ORDER BY c.updated_at DESC,c.id LIMIT 41 OFFSET $offset",[$campaign,$campaign,$search,'%'.$search.'%','%'.$search.'%'])->fetchAll();
 ?><form class="admin-card" method="get"><label>Find brand, owner, product or keyword <input name="q" value="<?=e($search)?>"></label> <button class="button">Search campaigns</button></form>
@@ -98,6 +107,6 @@ try{$stripeMode=ad_mode();}catch(DomainException){$stripeMode=null;}
 foreach(array_slice($items,0,40) as $artist):$artistId=(int)$artist['id'];$balance=ad_balance($db,$artistId);?><article class="admin-card"><h3><?=e($artist['display_name'])?></h3><p>Earned <?=ad_money((int)$artist['earned'])?> · Available for payout <?=ad_money($balance)?></p>
 <?php if($balance>0):?><form method="post"><?=csrf_field()?><input type="hidden" name="artist" value="<?=$artistId?>"><input type="hidden" name="request" value="<?=ad_id()?>"><label>Amount (USD) <input name="amount" type="number" min=".01" step=".01" max="<?=number_format($balance/100,2,'.','')?>" required></label><label>Method <select name="method"><option value="manual">Record external payment</option><?php if($stripeMode):?><option value="<?=e($stripeMode)?>">Send Stripe Connect transfer (<?=e($stripeMode)?>)</option><?php endif;?></select></label><label>External payment reference <input name="reference" maxlength="150"></label><button class="button" name="action" value="payout">Submit artist payment</button></form><?php endif;?>
 <?php foreach(ad_query($db,'SELECT * FROM vp3_ad_payouts WHERE artist=? ORDER BY created_at DESC',[$artistId]) as $p):?><p><?=e(gmdate('Y-m-d H:i',$p['created_at']).' UTC · '.$p['mode'].' · '.$p['status'].' · '.$p['reference'])?> · <?=ad_money((int)$p['amount'])?> · Reversed <?=ad_money((int)$p['returned'])?></p><?php if($p['mode']!=='manual'):?><form method="post"><?=csrf_field()?><input type="hidden" name="payout" value="<?=e($p['id'])?>"><button class="button" name="action" value="sync">Reconcile Stripe transfer</button> <?php if($p['status']==='reserved'):?><button class="button" name="action" value="release">Release unsent reservation</button><?php endif;?></form><?php endif;endforeach;?></article><?php endforeach;endif;?>
-<?php if(!$items):?><p>No records for this view.</p><?php endif;?>
-<nav class="actions" aria-label="Advertising pages"><?php foreach([$page-1=>'Previous',$page+1=>'Next'] as $n=>$label):if($n<1||($n>$page&&count($items)<=40))continue;?><a href="<?=e(ad_admin_url(['tab'=>$tab,'q'=>$search,'campaign'=>$campaign,'page'=>$n]))?>"><?=e($label)?></a><?php endforeach;?></nav>
-<?php require __DIR__.'/_footer.php';?>
+<?php if($tab!=='samples'&&!$items):?><p>No records for this view.</p><?php endif;?>
+<?php if($tab!=='samples'):?><nav class="actions" aria-label="Advertising pages"><?php foreach([$page-1=>'Previous',$page+1=>'Next'] as $n=>$label):if($n<1||($n>$page&&count($items)<=40))continue;?><a href="<?=e(ad_admin_url(['tab'=>$tab,'q'=>$search,'campaign'=>$campaign,'page'=>$n]))?>"><?=e($label)?></a><?php endforeach;?></nav>
+<?php endif;require __DIR__.'/_footer.php';?>

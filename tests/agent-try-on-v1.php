@@ -151,3 +151,28 @@ $late=$tick($ad,static function()use($call,$back,$render){
 $result($mid);$result($mid);$allCards=$cards();$one=json_decode(end($allCards)['context_json'],true);
 expectTry($late['status']==='failed'&&count($allCards)===$priorCount+1&&$one['canvas_media']['asset_ids']===[$one['creative_asset']],'revocation during rendering publishes only one brand image even after replay');
 expectTry($one['actions'][0]['url']===vp3_sample_ads_catalog()['mesa']['affiliate_url'],'fallback keeps the winning affiliate URL');
+
+$sampleRun=static fn($key,$fields)=>$call('try_on_sample_generate',['sample'=>$key,'confirmed'=>true]+$fields)['generation'];
+foreach(['northline'=>35,'sol'=>50] as $key=>$price){
+    $info=$call('try_on_sample_info',['sample'=>$key])['sample'];
+    expectTry($info['ppr_cents']===$price,'sample price is served by the test catalog');
+    $choice=$choices[1];$fields=['request'=>bin2hex(random_bytes(16)),'portrait'=>$choice];
+    if($key==='northline'){
+        $pref=$call('try_on_portraits')['likeness'];
+        $pref=$call('try_on_likeness',['enabled'=>true,'version'=>$pref['version'],'portrait'=>$choice])['likeness'];
+        $fields['likeness_version']=$pref['version'];
+    }
+    $before=count($cards());$requests=0;
+    $job=$sampleRun($key,$fields);
+    $out=$tick($job,static function($url,$body)use(&$requests,$key,$photos){
+        $requests++;
+        expectTry($body['images'][0]['image_url']==='data:image/png;base64,'.$photos[1]['b64_json'],'exact likeness or uploaded try-on is reference one');
+        expectTry($body['images'][1]['image_url']==='data:image/jpeg;base64,'.base64_encode(file_get_contents(dirname(__DIR__).'/assets/try-on-samples/'.$key.'.jpg')),'exact sample product is reference two');
+        return image_fixture_response_v1();
+    });
+    expectTry($out['status']==='completed'&&$requests===1&&$sampleRun($key,$fields)['id']===$job['id'],'one personalized render per approved sample request');
+    $all=$cards();$card=end($all);$meta=json_decode($card['context_json'],true);
+    expectTry(count($all)===$before+1&&$meta['campaign']===$key&&$meta['simulated_ppr_cents']===$price
+        &&$meta['canvas_media']['asset_ids']===[$out['asset']['id']]&&$meta['personalized']===true,'one personalized sample PPR card reaches the private timeline');
+}
+denyTry(fn()=>$call('try_on_sample_info',['sample'=>'ad-'.str_repeat('a',32).'-1']),'live campaign identifiers cannot be used for a sample PPR');
