@@ -25,7 +25,7 @@ try {
   fs.mkdirSync(path.join(temp, 'includes'));
   // The real shared shell hashes these assets while rendering its cache keys.
   // Keep its physical fixture complete even though unrelated browser APIs are mocked.
-  for (const file of ['media-library.php', 'media-library-v1.css', 'media-library-v1.js', 'includes/main-sidebar.php', 'includes/member-header.php', 'includes/github-admin-updates-v1.php',
+  for (const file of ['media-library.php', 'media-library-v1.css', 'media-library-v1.js', 'media-library-music.js', 'includes/main-sidebar.php', 'includes/member-header.php', 'includes/github-admin-updates-v1.php',
     'coding-canvas-sidebar-v1.css', 'coding-canvas-sidebar-v1.js',
     'member-agent-voice-menu.css', 'member-agent-voice-menu.js',
     'chat-notifications-drawer-v240.css', 'chat-notifications-drawer-v240.js']) {
@@ -34,6 +34,7 @@ try {
   fs.writeFileSync(path.join(temp, 'includes/bootstrap.php'), `<?php
 function current_user(){return ['id'=>1,'display_name'=>'Media owner'];}
 function has_permission($key,$user){return $key==='chat.access';}
+function media_studio_max_bytes($type){return 10485760;}
 function media_studio_schema_ready(){return true;}
 function system_agent_name(){return 'VP3';}
 function e($s){return htmlspecialchars($s, ENT_QUOTES);}
@@ -67,6 +68,12 @@ function member_agent_voice_enabled($u){return false;}
   }), 'base64');
   let assets = [photo];
   let uploaded;
+  const imports = new Map(), pendingMusic = new Map();
+  let lyric = {lyrics:'', revision:0, enabled:true, working:false};
+  let musicId;
+  await page.addInitScript(() => {
+    window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Albums',{create:true});
+  });
   let generation = null;
   let previews = 0;
   let submissions = 0;
@@ -91,6 +98,27 @@ function member_agent_voice_enabled($u){return false;}
       const form = await new Response(request.postDataBuffer(), {headers: {'Content-Type': request.headers()['content-type']}}).formData();
       assert.equal(form.get('csrf_token'), 'media-fixture');
       const action = form.get('action');
+      if (action.startsWith('lyrics_')) {
+        assert.equal(Number(form.get('asset_id')),musicId);
+        if (action !== 'lyrics_read') lyric = {...lyric, revision:lyric.revision+1,
+          lyrics:action === 'lyrics_transcribe' ? 'Dawn on the avenue' : form.get('lyrics'), enabled:form.get('enabled')==='1'};
+        return reply({track:lyric,title:'Night train'});
+      }
+      if (action === 'begin' && form.get('source') === 'watched_music') {
+        const hash=form.get('import_hash');
+        if (imports.has(hash)) return reply({existing_id:imports.get(hash)});
+        const token='music-'+hash;
+        pendingMusic.set(token,{hash,title:form.get('title')});
+        return reply({token,chunk_size:1048576});
+      }
+      const song=pendingMusic.get(form.get('token'));
+      if (song && action === 'chunk') return reply({});
+      if (song && action === 'finish') {
+        const id=100+imports.size;
+        imports.set(song.hash,id);
+        assets.unshift({id,title:song.title,media_type:'audio',source:'watched_music',available:true,url:imageUrl(id)});
+        return reply({asset:assets[0]});
+      }
       if (action === 'begin') {
         assert.equal(form.get('media_type'), 'photo');
         assert.equal(form.get('mime_type'), 'image/png');
@@ -213,6 +241,48 @@ function member_agent_voice_enabled($u){return false;}
   assert.ok(widths.scroll <= widths.client + 1, JSON.stringify(widths));
   assert.deepEqual(errors, []);
   checks.push('mobile sidebar and single-width workspace');
+  await page.goto(base+'/media-library.php');
+  await page.locator('[data-music-folder] summary').click();
+  async function addSong(name,bytes) {
+    await page.evaluate(async ([name,bytes]) => {
+      const directory=await window.showDirectoryPicker();
+      const nested=await directory.getDirectoryHandle('Sessions',{create:true});
+      const entry=await nested.getFileHandle(name,{create:true});
+      const writer=await entry.createWritable();
+      await writer.write(bytes); await writer.close();
+    },[name,bytes]);
+  }
+  await addSong('Night train.mp3','recording one');
+  await page.getByRole('button',{name:'Choose folder'}).click();
+  await page.waitForFunction(()=>document.querySelector('[data-folder-status]').textContent.includes('1 added'));
+  musicId=assets[0].id;
+  await addSong('Renamed.mp3','recording one');
+  await page.getByRole('button',{name:'Scan now'}).click();
+  await page.waitForFunction(()=>document.querySelector('[data-folder-status]').textContent.includes('2 already imported'));
+  await page.locator('[data-folder-auto]').check();
+  await addSong('Another.mp3','recording two');
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('[data-folder-status]').textContent.includes('1 added, 2 already imported'));
+  assert.equal(imports.size,2);
+  await page.goto(base+'/media-library.php?lyrics='+musicId);
+  await page.locator('[data-lyrics-transcribe]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-lyrics-text]').value==='Dawn on the avenue');
+  await page.locator('[data-lyrics-text]').fill('Dawn on the platform');
+  await page.locator('[data-lyrics-enabled]').uncheck();
+  await page.locator('[data-lyrics-save]').click();
+  await page.getByText('Saved.',{exact:true}).waitFor();
+  await page.reload();
+  await page.waitForFunction(()=>!document.querySelector('[data-lyrics-text]').disabled);
+  assert.equal(await page.locator('[data-lyrics-text]').inputValue(),'Dawn on the platform');
+  assert.equal(await page.locator('[data-lyrics-enabled]').isChecked(),false);
+  await page.locator('[data-music-folder] summary').click();
+  await page.getByRole('button',{name:'Disconnect folder'}).click();
+  await page.getByText('Folder disconnected.',{exact:true}).waitFor();
+  await page.reload();
+  await page.waitForFunction(()=>!document.querySelector('[data-folder-pick]').disabled);
+  assert.equal(await page.locator('[data-folder-scan]').isDisabled(),true);
+  assert.deepEqual(errors,[]);
+  checks.push('mapped nested folder, manual and automatic import, renamed duplicate, reload and disconnect; exact song lyric transcription, edit and exclusion');
   for (const check of checks) console.log('PASS ' + check);
   console.log('MEDIA_LIBRARY_WORKSPACE_BROWSER=PASS');
 } finally {

@@ -97,7 +97,7 @@ final class Vp3InitiativeSourceProofUnavailableV1 extends RuntimeException
         'workbench-product'=>'workbench_product','workbench-marketing'=>'workbench_marketing',
         'workbench-screen'=>'workbench_screen','workbench-mission'=>'workbench_mission',
         'open-task'=>'open_tasks','activity-situation'=>'activity_situations','chat-history'=>'chat_history',
-        'canvas-work'=>'canvas_work','canvas-feedback'=>'canvas_feedback','song-history'=>'song_history',
+        'canvas-work'=>'canvas_work','canvas-feedback'=>'canvas_feedback','song-history'=>'song_history','library-lyrics'=>'library_lyrics',
         'mission-evidence'=>'mission_evidence','product-context'=>'product_context',
         'task-list'=>'task_lists','live-context'=>'live_context','eyes-visit'=>'eyes_visit','artist-interest'=>'artist_research','topic-interest'=>'topic_research',
         'native-artist-interest'=>'native_artist_research','task-research'=>'task_research','transcript-research'=>'transcript_research',

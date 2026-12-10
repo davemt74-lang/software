@@ -260,6 +260,12 @@ function vp3_initiative_opportunity_sources_v1(PDO $pdo,array $user,array $princ
                 }catch(Throwable $error){$coverage['ad_campaigns']='unavailable';}
             }
         }
+        require_once __DIR__.'/media-library-lyrics.php';
+        try {
+            $evidence+=vp3_lyrics_evidence($pdo,$live,$principal,$selectedRefs);
+        } catch (PDOException) {
+            $coverage['library_lyrics']='unavailable';
+        }
         $media=vp3_initiative_opportunity_selected_v1($selectedRefs,'youtube-play-analysis','/\Ayoutube-play-analysis:([a-f0-9-]{36})\z/D');
         if($media!==[]){
             require_once __DIR__.'/agent-media-youtube-play-analysis-v1.php';

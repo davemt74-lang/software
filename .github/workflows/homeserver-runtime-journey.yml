@@ -193,6 +193,7 @@ jobs:
           php tests/chat-image-studio-v1.php
           node tests/chat-image-studio-api.mjs
           node tests/chat-image-studio-browser.mjs
+          php tests/media-library-lyrics.php
           node tests/media-library-workspace-api.mjs
           node tests/media-library-workspace-browser.mjs
           php tests/initiative-work-mission-v1.php

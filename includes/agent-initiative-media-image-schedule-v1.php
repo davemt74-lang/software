@@ -31,29 +31,25 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
         $coverage=[];
         $candidates=vp3_initiative_media_image_evidence_v1($pdo,$live,$principal,$cid,$now,null,$coverage);
         if(vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)){
+            require_once __DIR__.'/media-library-lyrics.php';
+            $candidates+=vp3_lyrics_evidence($pdo,$live,$principal,null);
             require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
             if(!vp3_visual_chat_waiting_for_owner_v1($pdo,$live,$binding)){
                 $candidates=vp3_visual_finding($pdo,$live,$binding,$now)+$candidates;
             }
         }
-        if(!$candidates&&vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)
-            &&!vp3_visual_chat_waiting_for_owner_v1($pdo,$live,$binding)){
-            require_once __DIR__.'/agent-opportunity-board.php';
-            foreach(vp3_opportunity_board($pdo,$live,$agent,$cid)['items'] as $card){
-                if(!$card['can_prepare']||$card['priority']==='low'||count($card['contributors'])<2)continue;
-                vp3_opportunity_action($pdo,$live,$agent,$cid,['action'=>'prepare','id'=>$card['id'],'revision'=>$card['revision']]);
-                return 'queued';
-            }
-        }
-        if(!$candidates)return ($coverage['media_images']??null)==='unavailable'?'failed':'no_opportunity';
-
-        return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$live,$binding,$candidates,$now,$owner,$agent,$cid):string{
+        $result=!$candidates?(($coverage['media_images']??null)==='unavailable'?'failed':'no_opportunity'):
+            vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$live,$binding,$candidates,$now,$owner,$agent,$cid):string{
             vp3_initiative_owner_lock_v1($pdo,$live);
             $fresh=vp3_initiative_access_v1($pdo,$live,$binding);
             if(vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,opportunityLane:'media_images'))return 'already_handled';
             $principal=vp3_initiative_principal_v1($pdo,$fresh,$agent);
             $proof=[];
             $current=vp3_initiative_media_image_evidence_v1($pdo,$fresh,$principal,$cid,$now,array_keys($candidates),$proof);
+            if (vp3_initiative_media_image_enabled_v1($pdo,$fresh,$agent)) {
+                require_once __DIR__.'/media-library-lyrics.php';
+                $current+=vp3_lyrics_evidence($pdo,$fresh,$principal,array_keys($candidates));
+            }
             $visualRefs=array_values(array_filter(array_keys($candidates),static fn($ref)=>str_starts_with($ref,'visual-idea:')));
             if($visualRefs&&vp3_initiative_media_image_enabled_v1($pdo,$fresh,$agent))
                 $current+=vp3_visual_finding($pdo,$fresh,$binding,$now,$visualRefs);
@@ -71,5 +67,15 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
             if(($proof['media_images']??null)==='unavailable')return 'failed';
             return $handled?'already_handled':'no_opportunity';
         });
+        if(in_array($result,['no_opportunity','already_handled'],true)&&vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)
+            &&!vp3_visual_chat_waiting_for_owner_v1($pdo,$live,$binding)){
+            require_once __DIR__.'/agent-opportunity-board.php';
+            foreach(vp3_opportunity_board($pdo,$live,$agent,$cid)['items'] as $card){
+                if(!$card['can_prepare']||$card['priority']==='low'||count($card['contributors'])<2)continue;
+                vp3_opportunity_action($pdo,$live,$agent,$cid,['action'=>'prepare','id'=>$card['id'],'revision'=>$card['revision']]);
+                return 'queued';
+            }
+        }
+        return $result;
     });
 }

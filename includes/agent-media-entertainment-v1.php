@@ -263,6 +263,19 @@ function vp3_media_sources_v1(PDO $pdo,array $scope,array $binding,?array $refs,
             $coverage=$refs===null?'limited':'unavailable';
         }
     }
+    if (!$coordination && $wants('lyrics') && table_exists('vp3_media_lyrics')) {
+        require_once __DIR__.'/media-library-lyrics.php';
+        [$live,$principal]=vp3_media_playback_user_v1($pdo,$user,$agent,$scope['conversation_id']);
+        $lyricRefs=$refs===null?null:array_map(static fn($ref)=>str_replace('media:lyrics:','library-lyrics:',$ref),$refs);
+        $lyrics=[];
+        foreach (vp3_lyrics_evidence($pdo,$live,$principal,$lyricRefs) as $source) {
+            $ref=str_replace('library-lyrics:','media:lyrics:',$source['ref']);
+            $lyrics[$ref]=['ref'=>$ref,'kind'=>'library_lyrics','title'=>$source['title'],'summary'=>$source['detail'],
+                'revision'=>$source['revision'],'next_step'=>'Use the lyrics to explore themes or develop artwork.',
+                'question'=>'','actions'=>[],'url'=>$source['url']];
+        }
+        $items=$lyrics+$items;
+    }
     $items+=$youtube['items'];
     if($wants('studio')){
         require_once __DIR__.'/agent-media-production-v1.php';
