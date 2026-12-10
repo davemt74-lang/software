@@ -22,7 +22,7 @@ const server=http.createServer(async(req,res)=>{
       const b=JSON.parse(raw);calls.push(b);
       assert.equal(b.conversation_id,11);assert.equal(b.agent_id,7);
       if(b.action==='try_on_sample_info')out={sample:{brand:'Sol Arcade',product:'Amber lens frames',ppr_cents:50,artwork:'/photo'},recent_photos:[{id:81,label:'Try-on result · Last outfit'}]};
-      if(b.action==='try_on_sample_generate')out={generation:{id:'sample',status:'queued'}};
+      if(b.action==='try_on_product_interest')out=b.samples_only?{match:{reason:'Matched eyewear.'},generation:{id:'sample',status:'queued'}}:{match:{reason:'No sample match.'}};
       if(b.action==='try_on_portraits')out={likeness,portraits:[{id:5,revision:'r',display_name:'David'}]};
       if(b.action==='try_on_likeness'){likeness={version:'v',portrait:b.enabled?b.portrait:null};out={likeness};}
       if(b.action==='try_on_portrait')out={image:data};
@@ -111,25 +111,17 @@ try{
   await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));await d.waitFor({state:'hidden'});
   assert.equal(await get('product').getAttribute('src'),null);assert.deepEqual(errors,[]);
   const start=calls.length;
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?vp3_sample_ad=sol');
-  await d.getByRole('heading',{name:'Sample PPR ad'}).waitFor();
-  await get('sample-likeness').click();
-  await get('generate').click();
-  await get('status').getByText(/personalized test ad is in this Chat/).waitFor();
-  const receipt=calls.slice(start).find(c=>c.action==='try_on_sample_generate');
-  assert.equal(receipt.sample,'sol');assert.equal(receipt.confirmed,true);assert.ok(receipt.likeness_version);
-  assert.equal(calls.slice(start).filter(c=>c.action==='try_on_generate'||c.action==='try_on_ad_result').length,0);
-  await get('face').setInputFiles({name:'my-try-on.jpg',mimeType:'image/jpeg',buffer:jpeg});
-  await page.waitForFunction(()=>document.querySelector('[data-portrait]').src.startsWith('blob:'));
-  await get('generate').click();
-  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('personalized test ad is in this Chat'));
-  const upload=calls.filter(c=>c.action==='try_on_sample_generate').at(-1);
-  assert.equal(upload.portrait.kind,'media');assert.equal(upload.likeness_version,undefined);
-  await get('recent').selectOption('81');
-  await page.waitForFunction(()=>document.querySelector('[data-portrait]').src.endsWith('/photo'));
-  await get('generate').click();
-  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('personalized test ad is in this Chat'));
-  assert.equal(calls.filter(c=>c.action==='try_on_sample_generate').at(-1).portrait.id,81);
-  console.log('PASS sample PPR deep link, saved likeness and uploaded try-on image; one sample request each.');
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?vp3_ppr_test=1');
+  await d.getByRole('heading',{name:'Try products with your Agent'}).waitFor();
+  assert.equal(await get('generate').isVisible(),false);
+  await get('outfit').check();
+  await get('file').setInputFiles({name:'my-outfit.jpg',mimeType:'image/jpeg',buffer:jpeg});
+  await get('status').getByText(/Your test ad is in Chat/).waitFor();
+  const activity=calls.slice(start).find(c=>c.action==='try_on_product_interest');
+  assert.equal(activity.own_outfit,true);assert.equal(activity.sample,undefined);assert.equal(activity.campaign,undefined);
+  await get('outfit').uncheck();await get('recent').selectOption('81');
+  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('Your test ad is in Chat'));
+  assert.equal(calls.filter(c=>c.action==='try_on_product_interest').at(-1).product.id,81);
+  console.log('PASS the Agent responds to outfit upload and recent try-on selection with no ad generation command');
   console.log('Passed upload, approved and reused portraits, two-reference generation, one-time screen crop, camera and extension handoff journeys.');
 }finally{await browser.close();server.close();}

@@ -600,7 +600,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         }
         $pdo->prepare('UPDATE agent_image_generations_v1 SET asset_id=?,error_code=\'\' WHERE generation_id=? AND owner_user_id=?')->execute([$assets[0],$row['generation_id'],(int)$user['id']]);
         if($tryOn){
-            if(isset($config['sample_ppr']))vp3_sample_ads_card($pdo,$row,['winner'=>$config['sample_ppr'],'sample_ppr'=>true],false,$assets[0]);
+            if(isset($config['sample_ppr']))vp3_sample_ads_card($pdo,$row,['winner'=>$config['sample_ppr'],'sample_ppr'=>true,'sample_personal'=>$config['sample_personal'],'hits'=>$config['sample_hits']],false,$assets[0]);
             elseif(isset($config['ad_delivery']))vp3_sample_ads_deliver($pdo,$row,$config['ad_delivery'],$assets[0]);
             else vp3_try_on_deliver($pdo,$row,$assets[0]);
         }

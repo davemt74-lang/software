@@ -122,9 +122,9 @@ try{
   await admin.goto(origin+'/admin/advertising.php');
   await admin.getByRole('link',{name:'Sample PPR ads',exact:true}).click();
   for(const [name,key] of [['Harbor stripe shirt','northline'],['Amber lens frames','sol']]){
-    const link=admin.getByRole('link',{name:'Try '+name+' in Agent Chat'});
-    assert.match(await link.getAttribute('href'),new RegExp('vp3_sample_ad='+key+'$'));
+    await admin.getByRole('heading',{name:new RegExp(name)}).waitFor();
   }
+  assert.match(await admin.getByRole('link',{name:'Test product activity in Agent Chat'}).getAttribute('href'),/vp3_ppr_test=1$/);
   await admin.getByRole('link',{name:'Campaigns',exact:true}).click();
   await admin.getByLabel('Find brand, owner, product or keyword').fill('Studio Cafe');
   await admin.getByRole('button',{name:'Search campaigns'}).click();

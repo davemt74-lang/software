@@ -368,6 +368,35 @@ try{
         'resolving important Gmail work invalidates its queued notification before transport');
     $_SESSION=$session;
 
+    $adInsert=$pdo->prepare("INSERT INTO chat_messages(conversation_id,role,message,context_json,created_at) VALUES(11,'assistant',?,?,?)");
+    $adCards=[];
+    foreach(['northline'=>['Northline Studio','Harbor stripe shirt','Test ad'],'ad-42'=>['Live advertiser','Weekend jacket','Sponsored ad']] as $campaign=>$expected){
+        [$brand,$product]=$expected;
+        $adInsert->execute([$brand."\n".$product,json_encode(['source'=>'try_on_sample_ad','campaign'=>$campaign,
+            'ad_brand'=>$brand,'ad_product'=>$product,'canvas_media'=>['asset_ids'=>[$asset]]]),gmdate('Y-m-d H:i:s',$clock+30)]);
+        $adCards[(int)$pdo->lastInsertId()]=$expected;
+    }
+    vp3_phone_agent_workspace_sweep_v1($pdo,$clock+31,1);
+    vp3_phone_agent_workspace_sweep_v1($pdo,$clock+31,1);
+    $adEvents=$pdo->query("SELECT o.*,i.source_id AS chat_message_id FROM vp3_phone_push_outbox_v1 o
+        JOIN vp3_phone_agent_items_v1 i ON i.item_ref=o.source_id WHERE i.source_kind='sponsored_ad'")->fetchAll();
+    pas_check(count($adEvents)===2,'sample and live Chat placements each queue one phone push across repeated worker sweeps');
+    foreach($adEvents as $event){
+        $mid=(int)$event['chat_message_id'];[$brand,$product,$summary]=$adCards[$mid];
+        $ref=$event['source_id'];$source=vp3_phone_push_delivery_event_source_v1($event);
+        pas_check(vp3_phone_push_source_target_v1($pdo,$device,$source,$clock+31)===['tab'=>'agent','item_ref'=>$ref],
+            'notification tap resolves the exact private Agent inbox card');
+        $adScope=vp3_phone_agent_workspace_scope_v1($pdo,$owner,$token,$deviceId,false,$clock+31);
+        $view=vp3_phone_agent_workspace_item_v1($pdo,$adScope,$ref,null,true);
+        pas_check($view['item']['target']['message_id']===$mid&&$view['detail']['asset_id']===$asset,
+            'the phone displays the existing Chat image and links to its original message');
+        $preview=vp3_phone_agent_item_caption_v1($pdo,$adScope,$ref,'preview');
+        $action=vp3_phone_agent_item_caption_v1($pdo,$adScope,$ref,'action');
+        pas_check(str_contains($preview[0],'sent a sponsored ad')&&str_contains($preview[2],$brand.' · '.$product)
+            &&str_contains($preview[2],$summary)&&!isset($action[2]),'dynamic previews name the brand and product only at the selected detail level');
+        pas_check(vp3_phone_ad_card_v1($pdo,$owner,8,(string)$mid,$clock+31)===null,'another Agent cannot open the private placement');
+    }
+
     // Explicit main-app Canvas delivery creates a separately approved no-login device grant.
     require_once dirname(__DIR__).'/includes/coding-canvas-phone-v1.php';
     session_id('phone-source-main-'.bin2hex(random_bytes(12)));session_start();$_SESSION=$session;

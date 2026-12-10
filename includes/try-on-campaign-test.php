@@ -84,7 +84,7 @@ function vp3_campaign_test_action(PDO $db,array $user,array $principal,array $co
         }
         $actions=[['type'=>'open_url','label'=>'Open private purchase trace','url'=>url('/ad-campaign-test.php?t='.$r['id'])]];
         if($s['won'])$actions[]=['type'=>'open_url','label'=>'Save test to Considering','url'=>url('/ad-campaign-test.php?t='.$r['id'].'#considering')];
-        $meta=['source'=>'private_campaign_test','test'=>$r['id'],'personalized'=>$personal,'actions'=>$actions,'canvas_media'=>['asset_ids'=>[$asset],'generation_ids'=>[]]];
+        $meta=['source'=>'private_campaign_test','ad_brand'=>$winner['brand'],'ad_product'=>$winner['product'],'test'=>$r['id'],'personalized'=>$personal,'actions'=>$actions,'canvas_media'=>['asset_ids'=>[$asset],'generation_ids'=>[]]];
         $now=gmdate('Y-m-d H:i:s');
         ad_query($db,"INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)",
             [$chat,'Sponsored · Private test · '.$winner['brand']."\n".$winner['product'],json_encode($meta,JSON_THROW_ON_ERROR),$now]);

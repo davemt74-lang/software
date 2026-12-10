@@ -76,12 +76,14 @@ function vp3_try_on_job_sources(PDO $db,array $user,array $row,array $config,boo
     $user=vp3_image_authority_v1($db,$user,$row);
     vp3_image_reference_cloud_v1($db,$user,(int)$row['agent_id']);
     $refs=$config['references']??[];
-    if(!array_is_list($refs)||count($refs)!==2)throw new RuntimeException('image_reference_changed');
+    if(!array_is_list($refs)||count($refs)!==((isset($config['sample_ppr'])&&empty($config['sample_personal']))?1:2))throw new RuntimeException('image_reference_changed');
     if(isset($config['sample_ppr'])){
         require_once __DIR__.'/private-owner-chat-v1.php';
         vp3_private_owner_chat_scope_v1($db,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$lock);
         vp3_specialist_runtime_assert_v1($db,$user,'advertising');
         if(!isset(vp3_sample_ppr_catalog()[$config['sample_ppr']]))throw new DomainException('Sample campaign unavailable.',409);
+        $interest=vp3_try_on_reference($db,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$config['sample_interest'],false,$lock);
+        if($interest['sha256']!==$config['sample_interest']['sha256'])throw new DomainException('Original product changed.',409);
         if(isset($config['sample_likeness_version'])){
             $pref=vp3_ad_likeness($db,(int)$user['id'],$lock);
             if($pref['version']!==$config['sample_likeness_version']||!vp3_ad_likeness_matches($pref,$refs[0]))throw new DomainException('Likeness permission changed.',409);
@@ -180,40 +182,64 @@ function vp3_sample_ppr_recent_photos(PDO $db,array $user,int $agent,int $chat):
     return array_values($photos);
 }
 
+function vp3_sample_ppr_interest(PDO $db,array $user,array $principal,array $context,array $photo,array $observation,?array $portrait,?string $permission):array
+{
+    $match=vp3_sample_ppr_match($observation);
+    if(!$match['winner'])return ['match'=>vp3_sample_ads_preview($match)];
+    $agent=(int)$principal['agent_id'];$chat=(int)$context['conversation_id'];
+    $source=vp3_try_on_reference($db,$user,$agent,$chat,$photo,false);
+    $id=$match['winner'];$ad=vp3_sample_ppr_catalog()[$id];
+    $request=hash('sha256',implode('|',['matched-ppr',$agent,$chat,$id,$source['sha256']]));
+    unset($source['bytes']);
+    $job=vp3_image_queue_work_v1($db,$user,$principal,$context,$request,static function(string $model,array $prior=[])use($db,$user,$agent,$chat,$id,$ad,$source,$portrait,$permission,$match):array{
+        require_once __DIR__.'/private-owner-chat-v1.php';
+        vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat,true);
+        vp3_specialist_runtime_assert_v1($db,$user,'advertising');
+        vp3_image_reference_cloud_v1($db,$user,$agent);
+        $current=vp3_try_on_reference($db,$user,$agent,$chat,$source,false,true);
+        if($current['sha256']!==$source['sha256'])throw new DomainException('Product photo changed.',409);
+        if($prior)return array_intersect_key($prior,array_flip(['mode','sample_ppr','sample_interest','sample_hits','sample_personal','sample_likeness_version','model','title','size','quality','background','references','prompt']));
+        $refs=[];$grant=[];
+        if($portrait){
+            if($permission!==null){
+                $pref=vp3_ad_likeness($db,(int)$user['id'],true);
+                if($pref['version']!==$permission||!vp3_ad_likeness_matches($pref,$portrait))throw new DomainException('Saved likeness changed.',409);
+                $grant=['sample_likeness_version'=>$permission];
+            }
+            $person=vp3_try_on_reference($db,$user,$agent,$chat,$portrait,true,true);
+            unset($person['bytes']);$refs[]=$person;
+        }
+        $asset=vp3_sample_ads_asset($db,(int)$user['id'],$id,$ad);
+        $product=vp3_image_reference_source_v1($db,$user,$asset,true);
+        $creative=vp3_try_on_reference($db,$user,$agent,$chat,['kind'=>'media','id'=>$asset,'revision'=>$product['revision']],false,true);
+        unset($creative['bytes']);$refs[]=$creative;
+        return ['mode'=>'try_on','sample_ppr'=>$id,'sample_interest'=>$source,'sample_hits'=>$match['hits'],'sample_personal'=>(bool)$portrait,
+            'model'=>$model,'title'=>$ad['brand'].' · '.$ad['product'],'size'=>'1024x1024','quality'=>'medium','background'=>'opaque','references'=>$refs,
+            'prompt'=>($portrait?'Show the person in Reference 1 wearing the exact product from Reference 2. Preserve their likeness.':'Create a product-only editorial advertising photo of the exact item in Reference 1.').' Product: '.$ad['product'].'. Preserve product color and details. No lettering.']+$grant;
+    });
+    return ['match'=>vp3_sample_ads_preview($match),'generation'=>$job];
+}
+
 function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,array $in,?Closure $analyze=null): array
 {
     if(vp3_participant_scope_v1()!==null)throw new DomainException('Open the owner’s private Chat.',403);
     $agent=(int)($principal['agent_id']??0);$chat=(int)$context['conversation_id'];
-    if(in_array($in['action'],['try_on_sample_info','try_on_sample_generate'],true)){
+    if(in_array($in['action'],['try_on_sample_info','try_on_product_interest'],true)){
         require_once __DIR__.'/private-owner-chat-v1.php';
         vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat);
         vp3_specialist_runtime_assert_v1($db,$user,'advertising');
-        $id=$in['sample']??null;
-        $ad=is_string($id)?(vp3_sample_ppr_catalog()[$id]??null):null;
-        if(!$ad)throw new InvalidArgumentException('Choose one of the sample PPR ads.');
-        if($in['action']==='try_on_sample_info')return ['sample'=>['brand'=>$ad['brand'],'product'=>$ad['product'],'ppr_cents'=>$ad['bid'],'artwork'=>url('/assets/try-on-samples/'.$id.'.jpg')],'recent_photos'=>vp3_sample_ppr_recent_photos($db,$user,$agent,$chat)];
-        if(($in['confirmed']??false)!==true||!is_string($in['request']??null)||!preg_match('/^[a-f0-9]{32}$/D',$in['request']))
-            throw new InvalidArgumentException('Confirm the sample render for this photo.');
-        $request=hash('sha256',implode('|',['sample-ppr',$agent,$chat,$id,$in['request']]));
-        $job=vp3_image_queue_work_v1($db,$user,$principal,$context,$request,static function(string $model)use($db,$user,$agent,$chat,$id,$ad,$in):array{
-            vp3_image_reference_cloud_v1($db,$user,$agent);
-            $portrait=vp3_try_on_reference($db,$user,$agent,$chat,$in['portrait']??[],true,true);
-            unset($portrait['bytes']);
-            $permission=[];
-            if(isset($in['likeness_version'])){
-                $pref=vp3_ad_likeness($db,(int)$user['id'],true);
-                if($pref['version']!==$in['likeness_version']||!vp3_ad_likeness_matches($pref,$portrait))throw new DomainException('Choose your current saved likeness.',409);
-                $permission=['sample_likeness_version'=>$pref['version']];
-            }
-            $asset=vp3_sample_ads_asset($db,(int)$user['id'],$id,$ad);
-            $product=vp3_image_reference_source_v1($db,$user,$asset,true);
-            $product=vp3_try_on_reference($db,$user,$agent,$chat,['kind'=>'media','id'=>$asset,'revision'=>$product['revision']],false,true);
-            unset($product['bytes']);
-            return ['mode'=>'try_on','sample_ppr'=>$id,'model'=>$model,'title'=>$ad['brand'].' · '.$ad['product'],
-                'size'=>'1024x1024','quality'=>'medium','background'=>'opaque','references'=>[$portrait,$product],
-                'prompt'=>'Create one realistic advertising photo of the person in Reference 1 wearing the exact '.$ad['product'].' from Reference 2. Preserve their likeness and the product colors and details. Use an editorial composition without text.']+$permission;
-        });
-        return ['generation'=>$job];
+        if($in['action']==='try_on_sample_info')return ['recent_photos'=>vp3_sample_ppr_recent_photos($db,$user,$agent,$chat)];
+        if(isset($in['sample'])||isset($in['campaign']))throw new InvalidArgumentException('The Agent selects the matching campaign.');
+        $photo=$in['product']??[];
+        $match=vp3_try_on_photo_match($db,$user,$principal,$context,$photo,$analyze);
+        if(empty($in['samples_only'])){
+            $ranked=vp3_ad_rank($db,$match,null,false,(int)$user['id']);
+            if(str_starts_with((string)($ranked['winner']??''),'ad-'))
+                return ['match'=>vp3_sample_ads_preview($ranked)];
+        }
+        $useOutfit=($in['own_outfit']??false)===true;
+        $pref=vp3_ad_likeness($db,(int)$user['id']);
+        return vp3_sample_ppr_interest($db,$user,$principal,$context,$photo,$match,$useOutfit?$photo:$pref['portrait'],$useOutfit?null:$pref['version']);
     }
     if(str_starts_with($in['action'],'try_on_campaign_')){
         require_once __DIR__.'/try-on-campaign-test.php';

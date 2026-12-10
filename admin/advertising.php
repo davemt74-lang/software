@@ -55,13 +55,13 @@ $adminTitle='Advertising';$adminActive='advertising';require __DIR__.'/_header.p
 <section class="admin-section-heading"><h2>Advertising</h2><nav class="actions" aria-label="Advertising"><?php foreach($tabs as $key=>$label):?><a class="button" <?=($tab===$key?'aria-current="page"':'')?> href="<?=e(ad_admin_url(['tab'=>$key]))?>"><?=e($label)?></a><?php endforeach;?></nav></section>
 <?php if($error):?><p class="notice error" role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p class="notice" role="status">Saved.</p><?php endif;?>
 <?php if($tab==='samples'):?>
-<section aria-label="Sample pay-per-render ads"><p>Choose a sample to render with your likeness or an uploaded try-on image in your private Agent Chat. Test renders use your image allowance. Advertiser charge is $0.00.</p>
+<section aria-label="Sample pay-per-render ads"><p>These campaigns are available to your Agent. Upload a product or try-on photo in Chat. One matching keyword qualifies a sample for rendering. Each completed render shows its simulated PPR.</p>
 <?php foreach(vp3_sample_ppr_catalog() as $sampleKey=>$sample):?>
 <article class="admin-card"><h3><?=e($sample['brand'].' · '.$sample['product'])?></h3>
 <img width="180" height="180" src="<?=e(url('/assets/try-on-samples/'.$sampleKey.'.jpg'))?>" alt="<?=e($sample['product'])?>">
 <p><?=e(implode(', ',$sample['keywords']))?> · Simulated PPR <?=ad_money($sample['bid'])?></p>
-<a class="button" href="<?=e(url('/chat.php?vp3_sample_ad='.$sampleKey))?>">Try <?=e($sample['product'])?> in Agent Chat</a></article>
-<?php endforeach;?></section>
+</article>
+<?php endforeach;?><a class="button" href="<?=e(url('/chat.php?vp3_ppr_test=1'))?>">Test product activity in Agent Chat</a></section>
 <?php elseif($tab==='campaigns'):
 $items=ad_query($db,"SELECT c.id,c.owner_user_id,c.status,c.revision,c.category,c.ppr,c.ppc,c.brief,h.reason,u.display_name FROM vp3_ad_campaigns_v1 c JOIN users u ON u.id=c.owner_user_id LEFT JOIN vp3_ad_holds h ON h.campaign=c.id
  WHERE (?='' OR c.id=?) AND (?='' OR c.brief LIKE ? OR u.display_name LIKE ?) ORDER BY c.updated_at DESC,c.id LIMIT 41 OFFSET $offset",[$campaign,$campaign,$search,'%'.$search.'%','%'.$search.'%'])->fetchAll();

@@ -2,8 +2,8 @@
   'use strict';
   const references = /^[a-f0-9]{32}$/, revisions = /^[a-f0-9]{64}$/;
   const filters = ['all','needs_you','for_you','history'];
-  const labels = {gmail_draft:'Email draft',gmail_attention:'Important email',agent_result:'Result',image:'Image',canvas:'Canvas'};
-  const openLabels = {gmail_draft:'Review email',gmail_attention:'Read email',agent_result:'Read result',image:'View image',canvas:'Open canvas'};
+  const labels = {gmail_draft:'Email draft',gmail_attention:'Important email',agent_result:'Result',sponsored_ad:'Sponsored ad',image:'Image',canvas:'Canvas'};
+  const openLabels = {gmail_draft:'Review email',gmail_attention:'Read email',agent_result:'Read result',sponsored_ad:'View ad',image:'View image',canvas:'Open canvas'};
   const states = {ready:'Ready',needs_review:'Needs review',waiting:'Waiting',completed:'Completed',unavailable:'Unavailable'};
   const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const integer = (value,min=0) => Number.isSafeInteger(value) && value >= min;
@@ -20,7 +20,7 @@
   };
   function target(value,kind,agentId){
     check(isObject(value)&&integer(value.agent_id)&&value.agent_id===agentId&&integer(value.conversation_id,1));
-    const expected = {gmail_draft:'gmail_draft',gmail_attention:'gmail_attention',agent_result:'chat_message',image:'image',canvas:'canvas'}[kind];
+    const expected = {gmail_draft:'gmail_draft',gmail_attention:'gmail_attention',agent_result:'chat_message',sponsored_ad:'chat_message',image:'image',canvas:'canvas'}[kind];
     check(value.kind===expected);
     const result={kind:value.kind,agent_id:value.agent_id,conversation_id:value.conversation_id};
     if(kind==='gmail_draft'){check(reference(value.draft_id));result.draft_id=value.draft_id;}
@@ -28,7 +28,7 @@
       check(revision(value.item_ref)&&integer(value.generation,1)&&value.origin==='gmail_mailbox'&&value.conversation_role==='discussion_target');
       Object.assign(result,{item_ref:value.item_ref,generation:value.generation,origin:value.origin,conversation_role:value.conversation_role});
     }
-    if(kind==='agent_result'){check(integer(value.message_id,1));result.message_id=value.message_id;}
+    if(kind==='agent_result'||kind==='sponsored_ad'){check(integer(value.message_id,1));result.message_id=value.message_id;}
     if(kind==='image'){check(uuid(value.generation_id));result.generation_id=value.generation_id;}
     if(kind==='canvas'){check(uuid(value.canvas_id)&&integer(value.revision,1));result.canvas_id=value.canvas_id;result.revision=value.revision;}
     check(Object.keys(value).every(key=>Object.hasOwn(result,key)));
@@ -85,6 +85,7 @@
     scopeResponse(raw,scope);const row=item(raw.item,scope.agent_id);check(isObject(raw.detail)&&raw.detail.kind===row.source_kind);
     let content;
     if(row.source_kind==='agent_result'){check(text(raw.detail.text,24000)&&typeof raw.detail.truncated==='boolean');content={kind:row.source_kind,text:raw.detail.text,truncated:raw.detail.truncated};}
+    else if(row.source_kind==='sponsored_ad'){check(text(raw.detail.text,24000)&&integer(raw.detail.asset_id,1));content={kind:row.source_kind,text:raw.detail.text,asset_id:raw.detail.asset_id};}
     else{const value=target(raw.detail.target,row.source_kind,scope.agent_id);check(JSON.stringify(value)===JSON.stringify(row.target));content={kind:row.source_kind,target:value};}
     return {item:row,detail:content};
   }
@@ -376,10 +377,15 @@
         }
         detailHost.append(top);
         const row=value.item;
-        if(row.source_kind==='agent_result'){
+        if(row.source_kind==='agent_result'||row.source_kind==='sponsored_ad'){
           const title=make('h1',row.title||'Agent result');title.tabIndex=-1;
           detailHost.append(title,metadata(row),make('div',value.detail.text,'phone-agent-body'),detailActions(row));
           if(value.detail.truncated)detailHost.append(make('p','This is a preview of a longer result. Open the original Chat to read the full result.','phone-agent-source-note'));
+          if(row.source_kind==='sponsored_ad'){
+            const img=make('img');img.alt=row.title;img.style.maxWidth='100%';
+            img.src=new URL('media-library-file-v86.php?id='+value.detail.asset_id,location.href).href;
+            title.after(img);
+          }
           title.focus({preventScroll:true});
         }else{
           check(typeof window.VP3PhoneAgentMediaV1?.open==='function','The private viewer is unavailable. Refresh the app to try again.');

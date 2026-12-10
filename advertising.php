@@ -95,7 +95,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 ad_workspace_open('Advertising Specialist',['Music partnerships'=>'/ad-partners.php','VP3 Commerce'=>'/commerce.php','Agent Chat'=>'/chat.php']);
 ?><div class="layout"><nav aria-label="Your campaigns"><a class="new" href="<?=e(url('/advertising.php'))?>">+ New campaign</a>
 <?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>#delivery" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'])?></small><small><?=e($item['blockers']?implode(' · ',array_map(static fn($key)=>AD_DELIVERY_BLOCKERS[$key],$item['blockers'])):'Ready to show')?></small></a><?php endforeach;?><details><summary>Sample PPR ads</summary>
-<?php foreach(vp3_sample_ppr_catalog() as $key=>$sample):?><a href="<?=e(url('/chat.php?vp3_sample_ad='.$key))?>"><?=e($sample['product'])?><small><?=e($sample['brand'])?> · Test in Chat</small></a><?php endforeach;?></details></nav>
+<?php foreach(vp3_sample_ppr_catalog() as $key=>$sample):?><p><?=e($sample['brand'].' · '.$sample['product'])?></p><?php endforeach;?><a href="<?=e(url('/chat.php?vp3_ppr_test=1'))?>">Test product activity in Chat</a></details></nav>
 <div class="editor"><h2><?=$row?'Edit campaign':'New campaign'?></h2>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
 <?php if($delivery):?><section id="delivery" aria-labelledby="delivery-title">
