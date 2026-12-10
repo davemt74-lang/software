@@ -131,6 +131,7 @@ function agent_connection_gmail_catchup_failure_text_v1(array $sync): ?string
     $status = (int)$match[2];
     $detail = match (true) {
         $status === 0 => 'no HTTP response was recorded',
+        $status === 204 => 'HTTP 204, Gmail returned no content',
         $status >= 200 && $status < 300 => "HTTP $status with an unusable response",
         default => "HTTP $status",
     };

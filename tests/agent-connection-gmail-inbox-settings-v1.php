@@ -198,6 +198,22 @@ try {
     inbox_settings_check(agent_connection_gmail_inbox_save_v1($pdo,$user,$catchUpSettings,$http)==='inbox_saved'
         && ($sync = agent_connection_gmail_inbox_sync_row_v1($pdo,$saved()))['mode']==='catchup' && $sync['status']==='pending',
         'explicit catch-up freezes a historical window and a verified live cursor before a worker reads any messages');
+    $pdo->exec("UPDATE agent_connection_gmail_inbox_sync_v1 SET retry_at='2099-01-01 00:00:00',failed_request='list:204'");
+    $catchUpSettings['inbox_revision']=$saved()['revision'];
+    inbox_settings_check(agent_connection_gmail_inbox_save_v1($pdo,$user,$catchUpSettings,$http)==='inbox_catchup_resumed'
+        && agent_connection_gmail_inbox_sync_row_v1($pdo,$saved())===$sync,
+        'saving a paused checkbox clears HTTP 204 backoff and preserves the historical checkpoint');
+    $catchUpSettings['inbox_revision']=$saved()['revision'];
+    inbox_settings_check(agent_connection_gmail_inbox_save_v1($pdo,$user,$catchUpSettings,$http)==='inbox_catchup_pending'
+        && agent_connection_gmail_inbox_sync_row_v1($pdo,$saved())===$sync,
+        'saving again retains the same pending review without restarting');
+    $pdo->exec("UPDATE agent_connection_gmail_inbox_sync_v1 SET retry_at='2099-01-01 00:00:00',failed_request='list:429'");
+    $rateLimited=agent_connection_gmail_inbox_sync_row_v1($pdo,$saved());
+    $catchUpSettings['inbox_revision']=$saved()['revision'];
+    inbox_settings_check(agent_connection_gmail_inbox_save_v1($pdo,$user,$catchUpSettings,$http)==='inbox_catchup_pending'
+        && agent_connection_gmail_inbox_sync_row_v1($pdo,$saved())===$rateLimited,
+        'selecting catch-up keeps provider rate-limit backoff and the same checkpoint');
+    $pdo->exec("UPDATE agent_connection_gmail_inbox_sync_v1 SET retry_at=NULL,failed_request=NULL");
     $activationCursor = $profileCursor;
     $liveCursor = '18446744073709551618';
     $recoveryCursor = '18446744073709551620';

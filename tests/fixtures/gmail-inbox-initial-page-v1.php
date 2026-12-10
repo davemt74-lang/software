@@ -45,6 +45,11 @@ function agent_connection_gmail_inbox_background_status_v1(PDO $pdo, array $user
     return $GLOBALS['fixtureReview']['inbox_background'] ?? null;
 }
 
+function agent_connection_gmail_catchup_failure_text_v1(array $sync): ?string
+{
+    return empty($sync['retry_at']) ? null : 'Catch-up paused while listing the historical inbox page (HTTP 204).';
+}
+
 function agent_connection_gmail_inbox_sync_view_v1(PDO $pdo, array $policy): ?array
 {
     return $GLOBALS['fixtureReview']['inbox_sync'] ?? null;

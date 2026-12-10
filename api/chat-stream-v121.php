@@ -268,7 +268,7 @@ if($idempotencyKey!==''){
                 unset($replay['music_history_query_hash'],$replay['youtube_results'],$replay['media_playback']);$replay['media']=[];
             }
             $musicReference=is_array($replay['music_chat_v1']??null)?$replay['music_chat_v1']:null;
-            if($musicReference!==null||isset($replay['music_query_hash'])){
+            if(empty($replay['media_offer_reply_v1'])&&($musicReference!==null||isset($replay['music_query_hash']))){
                 $replayConversationId=(int)($replay['conversation_id']??0);
                 if($musicReference===null||!empty($input['ephemeral_protocol'])||$participantActor!==null
                     ||($conversationId>0&&$conversationId!==$replayConversationId)

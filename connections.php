@@ -208,6 +208,9 @@ $notices = [
     'youtube_history_saved' => ['success', 'Your VP3 playback history settings were updated.'],
     'inbox_saved' => ['success', 'Inbox review settings saved.'],
     'inbox_sync_continued' => ['success', 'Gmail catch-up will continue from the last saved page.'],
+    'inbox_catchup_resumed' => ['success', 'Recent mail review is scheduled from its saved position.'],
+    'inbox_catchup_pending' => ['success', 'Recent mail review is already scheduled. Your place is saved.'],
+    'inbox_catchup_limited' => ['notice', 'Your recovery window has reached its limit. Review the recovery status above.'],
     'inbox_restarted' => ['success', 'Inbox review restart scheduled.'],
     'inbox_disabled' => ['success', 'Inbox review is off. Your ignore list was saved.'],
     'inbox_invalid' => ['error', 'The request or an ignore list entry was invalid. Check your entries and try again.'],
@@ -568,9 +571,8 @@ header('Cache-Control: private, no-store');
                                       <span><strong>Analyze email content for the running report</strong><small>Requires Email triage. Enabling analysis starts a quiet review of recent inbox mail. Sends excerpts from selected Gmail threads, including your replies, to the configured VP3 Cloud AI model to identify important findings and follow-up questions. Background analysis uses Cloud tokens.</small></span>
                                     </label>
                                     <label class="connections-permission">
-                                      <input type="checkbox" name="catch_up_recent" value="1"<?= is_array($inboxSync)
-                                        && ($inboxSync['status'] === 'pending' || ($inboxSync['status'] === 'truncated' && $inboxSync['mode'] === 'recovery')) ? ' disabled' : '' ?>>
-                                      <span><strong>Catch up quietly on recent mail</strong><small>With classification enabled, review up to 200 inbox messages from the past seven days. Routine mail stays in summaries; newly discovered priority-list matches are announced in private Chat.</small></span>
+                                      <input type="checkbox" name="catch_up_recent" value="1">
+                                      <span><strong>Catch up quietly on recent mail</strong><small>With classification enabled, select this and save Inbox review to check up to 200 messages from the past seven days. An existing review continues from its saved position. Routine mail stays in summaries. New priority-list matches are announced in private Chat.</small></span>
                                     </label>
                                     <fieldset class="connections-permissions" aria-describedby="gmail-inbox-priority-note">
                                       <legend>High-priority email list</legend>

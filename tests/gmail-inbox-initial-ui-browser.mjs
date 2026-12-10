@@ -154,7 +154,7 @@ try {
   const errors = [];
   page.on('pageerror', error => { errors.push(error.message); if (process.env.VP3_TEST_DEBUG) console.error(error.message); });
   const settingsUrl = app => `/connections.php?app=${app}&view=specialist-settings&owner_user_id=1`;
-  const settingsFixture = {youtube_enabled:true,gmail_health:{status:'needs_attention',message:'Check this connection.'}};
+  const settingsFixture = {inbox_sync:{mode:'catchup',status:'pending',checked:4,retry_at:'2099-01-01 00:00:00',failed_request:'list:204'},youtube_enabled:true,gmail_health:{status:'needs_attention',message:'Check this connection.'}};
   const renderConnections = (url, postData) => {
     const embedded = url.searchParams.get('view') === 'specialist-settings';
     const fixture = {...project(true,initialViewToken,true),...(embedded ? settingsFixture : {})};
@@ -191,6 +191,7 @@ try {
       assert.equal(fields.get('connection_id'),'9');
       assert.equal(fields.get('triage_enabled'),'1');
       assert.equal(fields.get('content_analysis'),'1');
+      assert.equal(fields.get('catch_up_recent'),'1');
       return route.fulfill({contentType:'text/html; charset=utf-8',
         body:renderConnections(new URL(settingsUrl('gmail')+'&result=inbox_saved#gmail-inbox-review',origin))});
     }
@@ -390,6 +391,10 @@ try {
   assert.equal(await page.getByRole('button',{name:'Use Google popup',exact:true}).getAttribute('formtarget'),'_blank');
   await page.getByRole('checkbox',{name:/Classify and prioritize inbox mail/}).check();
   await page.getByRole('checkbox',{name:/Analyze email content for the running report/}).check();
+  await page.getByText(/Catch-up paused while listing the historical inbox page/).waitFor();
+  const catchUp=page.getByRole('checkbox',{name:/Catch up quietly on recent mail/});
+  await page.getByText('Catch up quietly on recent mail',{exact:true}).click();
+  assert.ok(await catchUp.isChecked(),'Clicking the paused catch-up label shows a checkmark');
   await page.getByRole('button',{name:'Save Inbox review',exact:true}).click();
   await page.getByText('Inbox review settings saved.',{exact:true}).waitFor();
   assert.equal(await settingsBody.getAttribute('data-vp3-specialist-settings'),'gmail');

@@ -645,7 +645,7 @@
     record.card.dataset.musicPlaylistId = payload.playlist?.id || '';
     record.rows = [];
     const header = node('header', 'vp3-music-heading');
-    header.append(node('h3', '', isSession(payload) ? 'Listening session' : payload.playlist ? text(payload.playlist.title, 200) : payload.items.length === 1 ? 'Song' : 'Songs'));
+    header.append(node('h3', '', isSession(payload) ? 'Listening session' : payload.playlist ? text(payload.playlist.title, 200) : payload.intent==='related_playlist' ? text(payload.query,200) : payload.items.length === 1 ? 'Song' : 'Songs'));
     if (isSession(payload)) header.append(node('span', 'vp3-music-private', 'Private session'));
     if (payload.playlist) header.append(node('span', 'vp3-music-private', 'Private playlist'));
     record.card.append(header);
@@ -654,6 +654,12 @@
       const play = button('Play playlist', () => void playIndex(record, 0, true), 'vp3-music-primary');
       play.disabled = !payload.items.length;
       actions.append(play, button(record.editing ? 'Done editing' : 'Edit playlist', () => { record.editing = !record.editing; render(record); }));
+    }
+    if(payload.intent==='related_playlist'&&!payload.playlist&&payload.items.length){
+      actions.append(button('Play all',()=>void playIndex(record,0,true),'vp3-music-primary'),
+        button('Save playlist',()=>void mutate(record,'playlist_create',{
+          result_id:payload.result_id,title:payload.query,request_key:'save-related:'+payload.result_id
+        })));
     }
     actions.append(button('My playlists', () => void showSaved(record)));
     if (!isSession(payload)) actions.append(button('Refresh', () => void refresh(record)));

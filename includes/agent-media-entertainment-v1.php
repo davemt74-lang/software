@@ -396,6 +396,7 @@ function vp3_media_reply_target_v1(PDO $pdo,array $user,int $agent,int $cid,stri
     $text=trim($text);
     $intent=match(true){
         preg_match('~\A(?:(?:yes|yeah|yep|sure|ok(?:ay)?|go ahead)(?:[ ,]+(?:please|play it|resume it|continue))?|(?:please )?(?:(?:play|watch) (?:it|that(?: one)?)|resume(?: it)?|continue(?: listening)?))[.!?]*\z~iu',$text)===1=>'play',
+        preg_match('~\A(?:please\s+)?(?:more like this|(?:make|build)(?: me)? a playlist from this song)(?: please)?[.!?]*\z~iu',$text)===1=>'related_playlist',
         preg_match('~\A(?:please\s+)?(?:queue (?:a few |some )?(?:related |more )?(?:tracks|songs)|(?:make|build) (?:me )?a (?:short )?(?:queue|playlist))(?: please)?[.!?]*\z~iu',$text)===1=>'queue',
         preg_match('~\A(?:no(?:,? (?:thanks|thank you))?|skip(?: it| this one| that one)?)[.!?]*\z~iu',$text)===1=>'decline',
         preg_match('~\A(?:not (?:right )?now|(?:maybe )?later|another time)[.!?]*\z~iu',$text)===1=>'defer',
@@ -437,6 +438,7 @@ function vp3_media_reply_target_v1(PDO $pdo,array $user,int $agent,int $cid,stri
         default=>null,
     };
     if($mediaType===null)return null; // Analysis questions use the ordinary Initiative reply interpreter.
+    if($intent==='related_playlist'&&!str_starts_with($sourceRef,'media:track:'))return null;
     if($intent==='queue'&&empty($mediaType['stoneward']))return null;
     require_once __DIR__.'/agent-initiative-followthrough-v1.php';
     if($explicit===null){
@@ -494,6 +496,27 @@ function vp3_media_stoneward_offer_playback_v1(
     }
 }
 
+/** Freeze the offered recording and up to four related playable public tracks as a quiet Chat selection. */
+function vp3_media_related_playlist_v1(PDO $pdo,array $user,array $principal,int $cid,int $messageId,int $id,string $revision): ?array
+{
+    require_once __DIR__.'/music-chat-v1.php';
+    vp3_music_chat_dependencies_v1();
+    $agent=(int)$principal['agent_id'];
+    $seed=vp3_media_playable_track_v1($pdo,$user,$id,true);
+    if($seed===null||!vp3_media_public_recording_v1($seed)
+        ||!hash_equals(vp3_media_track_revision_v1((int)$user['id'],$agent,$seed),$revision))return null;
+    $taste=implode(' ',array_intersect_key($seed,array_flip(['genre','mood','energy','keywords'])));
+    $related=vp3_media_native_choices_v1($pdo,$user,$principal,$taste,4,$id,$seed);
+    $items=[];
+    foreach([$seed,...$related] as $track){
+        $items[]=['source'=>'vp3','source_id'=>(string)$track['id'],
+            'native_revision'=>vp3_media_track_revision_v1((int)$user['id'],$agent,$track)];
+    }
+    return vp3_music_chat_result_store_v1($pdo,$user,$agent,$cid,'related-offer:'.$messageId,
+        hash('sha256',$id.':'.$revision),$items,['intent'=>'related_playlist','source'=>'vp3',
+            'requested_count'=>count($items),'query'=>'More like '.(string)$seed['title']]);
+}
+
 /** One accepted owner turn consumes the original offer and returns an exact, fresh Player action. */
 function vp3_media_reply_chat_v1(PDO $pdo,array $user,array $principal,int $cid,string $text,?array $explicit,array $target,
     string $inputMode,?callable $authority,?callable $stonewardTransport=null): array
@@ -516,16 +539,19 @@ function vp3_media_reply_chat_v1(PDO $pdo,array $user,array $principal,int $cid,
             throw new RuntimeException('That media offer changed.',409);
         }
         $intent=$target['intent'];
-        if($intent==='replay')return vp3_media_offer_saved_reply_v1($pdo,$origin,$text,$explicit,$inputMode)+['replayed'=>true];
+        if($intent==='replay')return vp3_media_offer_saved_reply_v1($pdo,$live,$origin,$text,$explicit,$inputMode)+['replayed'=>true];
         if(($origin['state']['state']??null)!=='open')throw new RuntimeException('That media offer changed.',409);
-        $playback=null;$youtube=null;$stoneward=null;
-        if(in_array($intent,['play','queue'],true)){
+        $playback=null;$youtube=null;$stoneward=null;$draft=null;
+        if(in_array($intent,['play','queue','related_playlist'],true)){
             try{
                 $sources=vp3_coordination_result_evidence_v1($pdo,$live,$goal['binding'],$goal,$origin['result']['initiative_tool_result']);
                 vp3_coordination_route_current_v1($pdo,$live,$goal,$sources);
                 $source=$sources[$goal['primary']];
                 $track=$source['track_id']??0;
-                if(str_starts_with($goal['primary'],'media:resume:')){
+                if($intent==='related_playlist'){
+                    $draft=vp3_media_related_playlist_v1($pdo,$live,$principal,$cid,$target['message_id'],$track,
+                        $source['playback_revision']??$source['revision']);
+                }elseif(str_starts_with($goal['primary'],'media:resume:')){
                     $playback=vp3_media_resume_action_v1($pdo,$live,$agent,$cid,$track,$source['playback_revision']??$source['revision'],$target['message_id']);
                 }elseif(str_starts_with($goal['primary'],'media:track:')){
                     $playback=vp3_media_native_pick_action_v1($pdo,$live,$agent,$cid,$track,$source['playback_revision']??$source['revision'],$target['message_id']);
@@ -542,8 +568,10 @@ function vp3_media_reply_chat_v1(PDO $pdo,array $user,array $principal,int $cid,
                 if(!in_array($error->getCode(),[403,409],true))throw $error;
             }
         }
-        $accepted=$playback!==null||$youtube!==null||$stoneward!==null;
+        $accepted=$draft!==null||$playback!==null||$youtube!==null||$stoneward!==null;
         $answer=match(true){
+            $draft!==null=>count($draft['items'])===1?'Only the suggested song matched. You can play or save it.':'Your playlist starts with the suggested song. Play it now or save it for later.',
+            $intent==='related_playlist'=>'That suggested recording is no longer available.',
             isset($stoneward['connected_site_queue_v1'])=>'Here’s a short queue of related tracks from that Stonefellow artist site.',
             $stoneward!==null=>'Here’s the Stonefellow track in the VP3 Media Player.',
             $playback!==null=>'I’ll open that track in the VP3 Media Player.',
@@ -558,7 +586,7 @@ function vp3_media_reply_chat_v1(PDO $pdo,array $user,array $principal,int $cid,
         $userMessage=(int)$pdo->lastInsertId();
         $state=$origin['state'];
         $state['revision']++;
-        $state['state']=match(true){$accepted=>'owner_resolved',in_array($intent,['play','queue'],true)=>'stale',$intent==='defer'=>'deferred',default=>'declined'};
+        $state['state']=match(true){$accepted=>'owner_resolved',in_array($intent,['play','queue','related_playlist'],true)=>'stale',$intent==='defer'=>'deferred',default=>'declined'};
         $state['last_intent']=match($state['state']){'owner_resolved'=>'advance','deferred'=>'defer','declined'=>'decline',default=>'discuss'};
         $state['last_reply_message_id']=$userMessage;
         $state['last_reply_hash']=hash('sha256',$text);
@@ -575,6 +603,7 @@ function vp3_media_reply_chat_v1(PDO $pdo,array $user,array $principal,int $cid,
             $context['connected_site_context_v1']=['provider'=>'stoneward','connectionId'=>$connection,
                 'actions'=>[$intent==='queue'?'listening.track.queue':'listening.track.play']];
         }
+        if($draft!==null)$context['music_chat_v1']=vp3_music_chat_result_reference_v1($draft);
         if($playback!==null)$context['media_offer_decision_v1']=['kind'=>'native','track_id'=>$playback['track_id']];
         if($youtube!==null){
             $context['media_offer_decision_v1']=['kind'=>'youtube','video_id'=>$youtube['selected_video_id']];
@@ -583,6 +612,7 @@ function vp3_media_reply_chat_v1(PDO $pdo,array $user,array $principal,int $cid,
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json)
             VALUES(?,NULL,'assistant',?,?)")->execute([$cid,$answer,json_encode($context,JSON_THROW_ON_ERROR)]);
         $assistant=(int)$pdo->lastInsertId();
+        if($draft!==null)$draft=vp3_music_chat_result_bind_v1($pdo,$live,$agent,$cid,$draft['result_id'],$assistant);
         if($stoneward!==null){
             $stoneward=vp3_stoneward_chat_live_playback_v1($pdo,$live,$principal,$cid,$assistant,$connection,$stoneward,
                 $intent==='play'?$target['message_id']:null);
@@ -601,13 +631,13 @@ function vp3_media_reply_chat_v1(PDO $pdo,array $user,array $principal,int $cid,
             'agent_id'=>$agent,'agent_name'=>(string)($principal['display_name']??'Agent'),'answer'=>$answer,
             'input_mode'=>$inputMode,'sources'=>[],'actions'=>[],'initiative_followthrough'=>$outcome,
             'coordination_reply'=>true,'media_offer_reply_v1'=>true]
-            +($playback!==null?['media_playback'=>$playback]:[])+($youtube!==null?['youtube_results'=>$youtube]:[])
+            +($draft!==null?['music_chat_v1'=>$draft]:[])+($playback!==null?['media_playback'=>$playback]:[])+($youtube!==null?['youtube_results'=>$youtube]:[])
             +($stoneward!==null?['connected_site_provider_v1'=>'stoneward']+$stoneward:[]);
     });
 }
 
 /** An exact retry may recover its saved reply, with no second Player action. */
-function vp3_media_offer_saved_reply_v1(PDO $pdo,array $origin,string $text,?array $explicit,string $inputMode): array
+function vp3_media_offer_saved_reply_v1(PDO $pdo,array $user,array $origin,string $text,?array $explicit,string $inputMode): array
 {
     $outcome=vp3_initiative_followthrough_outcome_v1($origin);
     $state=$origin['state'];$cid=$outcome['conversation_id'];
@@ -622,10 +652,16 @@ function vp3_media_offer_saved_reply_v1(PDO $pdo,array $origin,string $text,?arr
         ||(int)($owner['id']??0)!==$outcome['reply_message_id']||(int)($owner['user_id']??0)!==$outcome['owner_user_id']
         ||($owner['message']??null)!==$text||($context['media_offer_reply_v1']??false)!==true
         ||($context['initiative_followthrough']??null)!==$outcome)throw new RuntimeException('The saved media reply changed.',409);
-    return ['ok'=>true,'conversation_id'=>$cid,'user_message_id'=>$outcome['reply_message_id'],
+    $selection=[];
+    if(isset($context['music_chat_v1']['result_id'])){
+        require_once __DIR__.'/music-chat-v1.php';
+        vp3_music_chat_dependencies_v1();
+        $selection['music_chat_v1']=vp3_music_chat_result_read_v1($pdo,$user,$outcome['agent_id'],$cid,$context['music_chat_v1']['result_id']);
+    }
+    return $selection+['ok'=>true,'conversation_id'=>$cid,'user_message_id'=>$outcome['reply_message_id'],
         'assistant_message_id'=>(int)$assistant['id'],'agent_id'=>$outcome['agent_id'],
         'agent_name'=>(string)($origin['principal']['display_name']??'Agent'),
-        'answer'=>in_array($state['state'],['owner_resolved','completed'],true)?'I saved your playback request.':$assistant['message'],
+        'answer'=>!$selection&&in_array($state['state'],['owner_resolved','completed'],true)?'I saved your playback request.':$assistant['message'],
         'input_mode'=>$inputMode,'sources'=>[],'actions'=>[],'initiative_followthrough'=>$outcome,
         'coordination_reply'=>true,'media_offer_reply_v1'=>true];
 }
@@ -640,5 +676,5 @@ function vp3_media_offer_reply_replay_v1(PDO $pdo,array $user,array $principal,a
     if(($origin['goal']['coordination_route']['specialist']??null)!=='media'||vp3_initiative_followthrough_outcome_v1($origin)!==$outcome){
         throw new RuntimeException('The saved media reply changed.',409);
     }
-    return vp3_media_offer_saved_reply_v1($pdo,$origin,trim($input['message']),vp3_agent_chat_initiative_reply_v2160($input),'voice');
+    return vp3_media_offer_saved_reply_v1($pdo,$user,$origin,trim($input['message']),vp3_agent_chat_initiative_reply_v2160($input),'voice');
 }
