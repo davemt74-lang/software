@@ -154,8 +154,16 @@ function agent_connection_gmail_inbox_update_latest_v1(PDO $pdo,array $scope,?in
     $row = $query->fetch(PDO::FETCH_ASSOC);
     if (!is_array($row)) return null;
     $binding = agent_connection_gmail_inbox_update_binding_v1($scope,$row);
-    return agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$binding['agent_id'],$binding['conversation_id'])
-        && agent_connection_gmail_inbox_chat_marker_exists_v1($pdo,$binding) ? $binding : null;
+    if (!agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$binding['agent_id'],$binding['conversation_id'])) return null;
+    $marker = $pdo->prepare("SELECT context_json FROM chat_messages WHERE id=? AND conversation_id=? AND user_id IS NULL AND role='assistant'");
+    $marker->execute([$binding['message_id'],$binding['conversation_id']]);
+    $context = json_decode((string)$marker->fetchColumn(),true,12);
+    if (!is_array($context)) return null;
+    if (agent_connection_gmail_inbox_chat_marker_matches_v1($context,$binding)) return $binding;
+    $priority = $context['gmail_inbox_priority_v1'] ?? null;
+    if (($priority['run_id'] ?? null) !== $binding['run_id']) return null;
+    $view = agent_connection_gmail_inbox_priority_history_v1($pdo,$scope,$binding['agent_id'],$binding['conversation_id'],$context,$binding['message_id']);
+    return $view === null ? null : array_intersect_key($view,$binding);
 }
 
 function agent_connection_gmail_inbox_update_pending_v1(PDO $pdo,array $scope): array
@@ -256,8 +264,7 @@ function agent_connection_gmail_inbox_update_priority_items_v1(array $scope,arra
 {
     $results = [];
     foreach (array_slice((array)($report['items'] ?? []),0,50) as $index=>$item) {
-        if (!is_array($item) || (($report['triage_enabled'] ?? false) === true
-            && ($item['triage']['alert'] ?? false) !== true)) continue;
+        if (!is_array($item) || empty($item['priority_matches'])) continue;
         $matches = agent_connection_gmail_inbox_priority_matches_v1($item,$scope['policy']['rules']);
         if (!$matches) continue;
         $itemRef = agent_connection_gmail_inbox_item_reference_v1($scope,'batch:'.$row['batch_id'],$index,$item);
@@ -301,6 +308,11 @@ function agent_connection_gmail_inbox_priority_history_v1(PDO $pdo,array $scope,
     $selected = null;
     foreach ($views as $view) if (($view['item_ref'] ?? null) === $itemRef) { $selected=$view; break; }
     if ($selected === null) return null;
+    $sealed = $item['preview_enc'] ?? null;
+    if (agent_email_running_report_enabled_v1($scope['policy']) && is_string($sealed) && strlen($sealed)<=1700) {
+        $summary = agent_connection_gmail_inbox_preview_v1(ai_decrypt_secret($sealed));
+        if ($summary !== null) $selected['summary'] = $summary;
+    }
     return ['kind'=>'batch','priority_item'=>true,'run_id'=>$batchId,'report_ref'=>$ref,
         'scope_ref'=>agent_connection_gmail_inbox_update_scope_ref_v1($scope),
         'agent_id'=>$agent,'conversation_id'=>$conversation,'message_id'=>$messageId,
@@ -367,7 +379,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         $normalPost = $digest || ($remaining>0 && !agent_email_running_report_enabled_v1($scope['policy']));
         if (!$normalPost) {
             // The batch is complete even when only its individual priority posts were emitted.
-            $attach->execute([$agentId,$conversationId,0,$row['id'],$scope['owner']]);
+            $attach->execute([$agentId,$conversationId,$priorityPosts ? end($priorityPosts) : 0,$row['id'],$scope['owner']]);
             if ($attach->rowCount() !== 1) throw new RuntimeException('Gmail update changed.',409);
             if (!empty($row['notification_id']) && table_exists('notifications')) {
                 if ($priorityPosts) {
@@ -471,7 +483,7 @@ function agent_connection_gmail_inbox_update_history_v1(PDO $pdo,array $scope,in
     if ($digest) {
         if (!$items && (count($report['items']) !== $report['total']
             || array_filter($report['items'],static fn(mixed $item): bool => !is_array($item)
-                || !agent_connection_gmail_inbox_routine_item_v1($item)
+                || !agent_connection_gmail_inbox_routine_item_v1($item,($report['all_unwatched'] ?? false) === true)
                 || !agent_connection_gmail_inbox_ignored_v1($item,$scope['policy']['rules'])))) return null;
         $report['total'] = count($items);
         $report['important'] = 0;

@@ -155,7 +155,7 @@ function agent_connection_gmail_inbox_review_items_v1(PDO $pdo,array $report, ar
     }
     foreach (array_slice((array)($report['items'] ?? []),0,50) as $index=>$item) {
         if (!is_array($item) || !is_string($item['from'] ?? null) || !is_string($item['subject'] ?? null)) continue;
-        if ($routineDigest && (!agent_connection_gmail_inbox_routine_item_v1($item)
+        if ($routineDigest && (!agent_connection_gmail_inbox_routine_item_v1($item,($report['all_unwatched'] ?? false) === true)
             || agent_connection_gmail_inbox_ignored_v1($item,$scope['policy']['rules']))) continue;
         $view = ['from'=>$item['from'],'subject'=>$item['subject'],
             'category'=>in_array($item['category']??null,['reply','important'],true)?$item['category']:'new'];
