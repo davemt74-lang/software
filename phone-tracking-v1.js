@@ -24,9 +24,28 @@
   const transcriptSettings=window.VP3PhoneTranscriptSettings?.(byId('phone-transcript-settings'),request,root.dataset);
   const pushOwner=window.VP3PhonePushOwnerV1?.({host:byId('phone-push-owner'),request});
   const noticeRef=new URLSearchParams(location.search).get('notice');
-  if(/^[a-f0-9]{32}$/.test(noticeRef||''))void request('push_notice',{notice_ref:noticeRef}).then(data=>{
-    if(typeof data.target_url==='string'&&/^(?:chat|phone-tracking|video-editor)\.php(?:\?[^#\r\n]*)?$/.test(data.target_url))location.assign(new URL(data.target_url,location.href).href);
-  }).catch(()=>{status.textContent='This phone notification is no longer available.';});
+  const receiptHost=byId('phone-response-receipt');
+  let receiptEpoch=0;
+  function clearReceipt(){
+    receiptEpoch++;
+    if(receiptHost){receiptHost.hidden=true;receiptHost.replaceChildren();}
+  }
+  async function openNotice(){
+    if(!receiptHost||document.hidden||!/^[a-f0-9]{32}$/.test(noticeRef||''))return;
+    const epoch=++receiptEpoch;
+    try{
+      const data=await request('push_notice',{notice_ref:noticeRef});
+      if(epoch!==receiptEpoch||document.hidden)return;
+      const r=data.response_receipt;
+      if(!r){
+        if(typeof data.target_url==='string'&&/^(?:chat|phone-tracking|video-editor)\.php(?:\?[^#\r\n]*)?$/.test(data.target_url))location.assign(new URL(data.target_url,location.href).href);
+        return;
+      }
+      window.VP3ShowPhoneReceipt(receiptHost,r,()=>request('information_download',{device_id:r.device_id,generation:r.generation,
+        profile_id:r.profile_id,profile_revision:r.profile_revision,exchange_id:r.exchange_id,version:r.version}),()=>epoch===receiptEpoch);
+    }catch{if(epoch===receiptEpoch){receiptHost.replaceChildren(element('p','This phone response is no longer available.'));receiptHost.hidden=false;}}
+  }
+  void openNotice();
   const summary = byId('phone-detail-summary');
   const tripControls=byId('phone-owner-trip-controls'),shareDuration=byId('phone-owner-share-duration'),tripRemaining=byId('phone-owner-trip-remaining'),durationChoices=new Map();
   const delayPanel=byId('phone-owner-trip-delay'),delayForm=byId('phone-owner-trip-delay-form'),delayFeedback=byId('phone-owner-trip-delay-feedback');
@@ -1198,6 +1217,7 @@
     }
   }
   function clearView(keepTrips=false) {
+    clearReceipt();
     ownerShare?.clear(keepTrips);
     delayIntent=null;
     tripActionAttempt=null;
@@ -1554,10 +1574,11 @@
     if (shouldRefresh && !document.hidden) void refresh();
   }
   window.addEventListener('pagehide', event => { resumeSelection = null; resetAndRefresh(false,event.persisted===true); });
-  window.addEventListener('pageshow', event => { if (event.persisted) resetAndRefresh(true,true); });
+  window.addEventListener('pageshow', event => { if (event.persisted) {resetAndRefresh(true,true);void openNotice();} });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && selectedId) resumeSelection = {id:selectedId, follow:followId === selectedId};
     resetAndRefresh(true,true);
+    if(!document.hidden)void openNotice();
   });
   window.addEventListener('offline', () => reportFailure(new Error()));
   window.addEventListener('online',refresh);

@@ -16,6 +16,31 @@
       else storage.setItem(prefix + key, JSON.stringify(data));
     } catch { /* Some private browsers disable web storage. In-memory controls still work. */ }
   }
+  const receiptHost=document.getElementById('phone-response-receipt');
+  const receiptDialog=document.getElementById('phone-response-dialog');
+  let activeNotice=null,noticeEpoch=0;
+  const dismissReceipt=()=>{activeNotice=null;hideOwnerResponse();};
+  receiptDialog?.addEventListener('cancel',event=>{event.preventDefault();dismissReceipt();});
+  receiptDialog?.querySelector('form')?.addEventListener('submit',event=>{event.preventDefault();dismissReceipt();});
+  function hideOwnerResponse(){
+    noticeEpoch++;
+    if(receiptDialog?.open)receiptDialog.close();
+    if(receiptHost){receiptHost.hidden=true;receiptHost.replaceChildren();}
+  }
+  async function openOwnerResponse(notice){
+    activeNotice=notice;hideOwnerResponse();
+    const epoch=noticeEpoch,fields={device_id:notice.device_id,event_ref:notice.event_ref};
+    const current=()=>epoch===noticeEpoch&&!document.hidden&&!dead&&available&&device?.id===notice.device_id&&device.status==='approved';
+    try{
+      const data=await request('push_owner_response',fields);
+      if(!current())return;
+      if(data.owner_page){
+        const url=new URL('phone-tracking.php',location.href);url.searchParams.set('notice',notice.target.notice_ref);location.assign(url.href);return;
+      }
+      receiptDialog.showModal();
+      window.VP3ShowPhoneReceipt(receiptHost,data.response_receipt,()=>request('push_owner_response_file',fields),current);
+    }catch{if(current()){receiptHost.textContent='This phone response is no longer available.';receiptHost.hidden=false;if(!receiptDialog.open)receiptDialog.showModal();}}
+  }
   const now = () => Math.floor(Date.now() / 1000);
   const mobileActive = d => ['waiting', 'live', 'stale'].includes(d?.location_state);
   const stoppable = d => mobileActive(d) || d?.location_state === 'requested';
@@ -200,7 +225,7 @@
   })),onUnavailable:()=>chat?.openConnection(),onResolved:async notification=>{
     if(dead||pending||notification.device_id!==device?.id)return;
     const target=notification.target;
-    if(target.tab==='owner'){const targetUrl=new URL('phone-tracking.php',location.href);targetUrl.searchParams.set('notice',target.notice_ref);location.assign(targetUrl.href);return;}
+    if(target.tab==='owner'){await openOwnerResponse(notification);return;}
     if(target.tab==='reminder'){const targetUrl=new URL('task-reminder-open-v2.php',location.href);targetUrl.searchParams.set('event',target.reminder_ref);location.assign(targetUrl.href);return;}
     if(target.tab==='info')chat?.openConnection();
     else if(target.tab==='location'||target.tab==='phone')chat?.openLocation?.();
@@ -393,6 +418,7 @@
     }));
   }
   function render() {
+    if(activeNotice&&(!available||device?.id!==activeNotice.device_id||device.status!=='approved')){activeNotice=null;hideOwnerResponse();}
     void window.VP3OfflineShopping?.state().then(saved=>{if(el('offline-entry'))el('offline-entry').hidden=!saved||(device&&saved.id!==device.id);}).catch(()=>{});
     dialer?.bind(device,dialerAvailable());
     managedCall?.bind(device,dialerAvailable());
@@ -967,6 +993,7 @@
     schedulePoll();
   });
   window.addEventListener('pagehide',() => {
+    hideOwnerResponse();
     dead = true;
     el('pair-code').value='';
     if(claim?.manual){claim=null;write('sessionStorage','claim',null);}
@@ -981,7 +1008,7 @@
     }
   });
   window.addEventListener('pageshow',() => { dead = false; schedulePoll(); });
-  document.addEventListener('visibilitychange',() => { if (document.hidden){exchange?.clear();dialer?.invalidate();managedCall?.invalidate();}else schedulePoll(); });
+  document.addEventListener('visibilitychange',() => { if (document.hidden){hideOwnerResponse();exchange?.clear();dialer?.invalidate();managedCall?.invalidate();}else {schedulePoll();if(activeNotice)void openOwnerResponse(activeNotice);} });
   setInterval(() => {
     if (document.hidden || dead) return;
     if (device || !available) schedulePoll();

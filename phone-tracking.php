@@ -83,6 +83,7 @@ if (!$chatPairing) require __DIR__.'/includes/member-header.php';
     <div><a class="phone-back" href="<?= e($phoneChatUrl) ?>"><span aria-hidden="true">←</span> Back to chat</a><h1>Phone Tracking</h1></div>
   </header>
   <p class="phone-message" id="phone-status" role="status"></p>
+  <section id="phone-response-receipt" class="phone-notification-panel" tabindex="-1" aria-label="Phone response" hidden></section>
   <section class="phone-map-card" aria-label="Location map">
     <button type="button" class="phone-primary" id="phone-connect" aria-haspopup="dialog">+ Connect Phone</button>
     <div id="phone-map" aria-label="Phone location map. Use arrow keys to pan and plus or minus to zoom."></div>

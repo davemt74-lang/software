@@ -573,7 +573,7 @@ function vp3_phone_push_delivery_bound_event_v1(PDO $pdo,array $d,string $eventR
     $e=vp3_phone_push_delivery_event_v1($pdo,$eventRef,true);
     vp3_phone_push_delivery_need_v1($e!==null&&(int)$e['owner_user_id']===(int)$d['owner_user_id']&&$e['device_id']===$d['id']
         &&vp3_phone_push_delivery_bound_v1($e,$ctx)&&isset($d['token_hash'])&&hash_equals($d['token_hash'],$ctx['device']['token_hash'])
-        &&((int)$e['expires_epoch']>$now || ($opening && in_array($e['source_type'],['agent_item','draft_bundle'],true) && (int)$e['expires_epoch']>$now-30*86400))
+        &&((int)$e['expires_epoch']>$now || ($opening && in_array($e['source_type'],['agent_item','draft_bundle','owner_notice'],true) && (int)$e['expires_epoch']>$now-30*86400))
         &&(int)$e['send_started_epoch']>0
         &&in_array($e['state'],['claimed','sending','accepted','uncertain','retry','failed'],true),404);
     return [$e,$ctx['device']];

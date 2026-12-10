@@ -15,6 +15,16 @@ pas_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_agent_alerts_v1')->fe
 $send=static fn(int $at):array=>vp3_phone_push_delivery_run_v1($pdo,3,'vp3_phone_push_source_current_v1',
     static fn():array=>['state'=>'accepted','code'=>'provider_accepted','http_status'=>201,'retry_after'=>0,'dispatched'=>true],$at,null,static fn():int=>$at);
 pas_check($send($clock+22)['attempted']===1,'legacy queued alert still dispatches after migration');
+$readPreview=static fn()=>vp3_phone_transaction_v1($pdo,static fn()=>vp3_phone_push_activity_preview_v1(
+    $pdo,$device,['event_ref'=>$event['event_ref']],$clock+22,$token));
+$preview=$readPreview()['activity_preview'];
+pas_check(str_contains($preview['body'],'prepared an email draft.') && !str_contains($preview['body'],'BODY_SENTINEL'),
+    'a signed-out enrolled phone sees the draft action without private email content');
+vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET lock_screen_mode='preview',lock_screen_binding=token_hash WHERE id=?",[$deviceId]);
+pas_check($readPreview()['activity_preview']===$preview,'an unavailable owner scope falls back to the verified action');
+vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET lock_screen_mode='private' WHERE id=?",[$deviceId]);
+pas_check($readPreview()['preview_result']==='private','private mode suppresses the action and sender');
+vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET lock_screen_mode='action' WHERE id=?",[$deviceId]);
 pas_check(vp3_phone_push_delivery_prune_v1($pdo,$clock+8*86400,100)===0
     &&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_push_outbox_v1')->fetchColumn()===1,
     'provider metadata remains available inside the 30-day notification history window');
