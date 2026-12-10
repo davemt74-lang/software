@@ -166,12 +166,18 @@ function agent_connection_gmail_inbox_update_latest_v1(PDO $pdo,array $scope,?in
     return $view === null ? null : array_intersect_key($view,$binding);
 }
 
+function agent_connection_gmail_inbox_pending_filter_v1(array $scope): string
+{
+    if (!agent_email_running_report_enabled_v1($scope['policy'])) return '';
+    return 'AND ('.agent_connection_gmail_inbox_digest_sql_v1().' OR '.agent_connection_gmail_inbox_priority_sql_v1()
+        ." OR JSON_EXTRACT(CASE WHEN JSON_VALID(report_json) THEN report_json ELSE '{}' END,'$.arrival_list')=true) ";
+}
+
 function agent_connection_gmail_inbox_update_pending_v1(PDO $pdo,array $scope): array
 {
-    $routineOnly = agent_email_running_report_enabled_v1($scope['policy']);
     $query = $pdo->prepare('SELECT * FROM agent_connection_gmail_inbox_batches_v1
         WHERE owner_user_id=? AND connection_id=? AND generation_id=? AND message_id IS NULL '
-        .($routineOnly ? 'AND ('.agent_connection_gmail_inbox_digest_sql_v1().' OR '.agent_connection_gmail_inbox_priority_sql_v1().') ' : '').'ORDER BY id LIMIT 10');
+        .agent_connection_gmail_inbox_pending_filter_v1($scope).'ORDER BY id LIMIT 10');
     $query->execute([$scope['owner'],$scope['policy']['connection_id'],$scope['generation']]);
     return $query->fetchAll(PDO::FETCH_ASSOC);
 }
@@ -187,7 +193,7 @@ function agent_connection_gmail_inbox_update_has_pending_v1(PDO $pdo,array $scop
     }
     $query = $pdo->prepare('SELECT 1 FROM agent_connection_gmail_inbox_batches_v1
         WHERE owner_user_id=? AND connection_id=? AND generation_id=? AND message_id IS NULL '
-        .($routineOnly ? 'AND ('.agent_connection_gmail_inbox_digest_sql_v1().' OR '.agent_connection_gmail_inbox_priority_sql_v1().') ' : '').'LIMIT 1');
+        .agent_connection_gmail_inbox_pending_filter_v1($scope).'LIMIT 1');
     $query->execute([$scope['owner'],$scope['policy']['connection_id'],$scope['generation']]);
     return $query->fetchColumn() !== false;
 }
@@ -371,11 +377,12 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
             }
             $posted++;
         }
-        $remaining = $report === null ? 0 : agent_connection_gmail_inbox_report_alert_count_v1($report)
+        $arrivalList = ($report['arrival_list'] ?? false) === true;
+        $remaining = $report === null ? 0 : ($arrivalList ? $report['total'] : agent_connection_gmail_inbox_report_alert_count_v1($report))
             - count($covered) - count($priorityPosts);
         // Content-analysis handles ordinary actionable mail independently.
         // A priority watch always goes to Chat, without duplicating other triage posts.
-        $normalPost = $digest || ($remaining>0 && !agent_email_running_report_enabled_v1($scope['policy']));
+        $normalPost = $digest || ($remaining>0 && ($arrivalList || !agent_email_running_report_enabled_v1($scope['policy'])));
         if (!$normalPost) {
             // The batch is complete even when only its individual priority posts were emitted.
             $attach->execute([$agentId,$conversationId,$priorityPosts ? end($priorityPosts) : 0,$row['id'],$scope['owner']]);
@@ -442,6 +449,48 @@ function agent_connection_gmail_inbox_update_destination_v1(PDO $pdo,array $scop
         ?? agent_connection_gmail_inbox_update_latest_v1($pdo,$scope,includeRoutine:false);
 }
 
+/** Resolve new arrivals separately from the saved first-review and specialist handoff links. */
+function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $scope): ?array
+{
+    require_once __DIR__.'/schema-metadata.php';
+    if (!schema_metadata_table_exists($pdo,'chat_messages')
+        || !schema_metadata_column_exists($pdo,'chat_conversations','updated_at')) return null;
+
+    $owner = $scope['owner'];
+    $agent = null;
+    if (schema_metadata_column_exists($pdo,'user_agents','is_default')) {
+        require_once __DIR__.'/user-agent-system-v236.php';
+        foreach (user_agents_list_v236($pdo,$owner,true) as $candidate) {
+            if (empty($candidate['is_profile_agent'])) {
+                $agent = $candidate;
+                break;
+            }
+        }
+    }
+    [$condition,$params] = vp3_agent_chat_scope_sql_v380($agent);
+    foreach (['artist_workspace_id','team_workspace_id','is_shared'] as $column) {
+        if (schema_metadata_column_exists($pdo,'chat_conversations',$column)) $condition .= " AND COALESCE(c.$column,0)=0";
+    }
+    // Chat activity identifies the owner's open conversation even if a background post updated another thread.
+    $focused = 0;
+    if (schema_metadata_column_exists($pdo,'agent_activity_state','surface')
+        && schema_metadata_column_exists($pdo,'agent_activity_state','details_json')) {
+        $query = $pdo->prepare("SELECT details_json FROM agent_activity_state WHERE user_id=? AND surface='chat'");
+        $query->execute([$owner]);
+        $activity = json_decode((string)$query->fetchColumn(),true);
+        if (($activity['chat_focused'] ?? false) === true) $focused = (int)($activity['conversation_id'] ?? 0);
+    }
+    $query = $pdo->prepare("SELECT c.id FROM chat_conversations c WHERE c.user_id=? AND $condition
+        ORDER BY CASE WHEN c.id=? THEN 0 ELSE 1 END,c.updated_at DESC,c.id DESC LIMIT 1".agent_commerce_lock_pa2($pdo));
+    $query->execute([$owner,...$params,$focused]);
+    $id = (int)$query->fetchColumn();
+    if (!$id && schema_metadata_column_exists($pdo,'chat_conversations','title')
+        && schema_metadata_column_exists($pdo,'chat_conversations','artist_workspace_id')) {
+        $id = (int)vp3_agent_chat_create_conversation_v380($pdo,$scope['user'],$agent,'Agent Chat')['id'];
+    }
+    return $id ? ['agent_id'=>vp3_agent_chat_agent_id_v380($agent),'conversation_id'=>$id] : null;
+}
+
 function agent_connection_gmail_inbox_update_deliver_v1(PDO $pdo,array $user,int $agentId,int $conversationId): array
 {
     return agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$user,$agentId,$conversationId): array {
@@ -455,7 +504,9 @@ function agent_connection_gmail_inbox_update_deliver_v1(PDO $pdo,array $user,int
             // Upgrade a saved latest batch in place without Gmail or AI calls.
             agent_connection_gmail_inbox_batch_save_v1($pdo,$scope['policy'],(string)($scope['policy']['last_review_json'] ?? ''));
         }
-        $destination = agent_connection_gmail_inbox_update_destination_v1($pdo,$scope);
+        if (!agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) return agent_connection_gmail_inbox_update_state_v1($pdo,$scope);
+        $destination = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)
+            ?? agent_connection_gmail_inbox_update_destination_v1($pdo,$scope);
         $targetAgent = $destination['agent_id'] ?? $agentId;
         $targetChat = $destination['conversation_id'] ?? $conversationId;
         agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$targetAgent,$targetChat);
@@ -490,8 +541,10 @@ function agent_connection_gmail_inbox_update_history_v1(PDO $pdo,array $scope,in
     } else {
         $suppressed = (array)($context['gmail_inbox_update_v1']['suppressed_item_refs'] ?? []);
         $triaged = ($report['triage_enabled'] ?? false) === true;
+        $arrivalList = !empty($report['arrival_list']);
         $items = array_values(array_filter($items,static fn(array $item): bool =>
-            (!$triaged || ($item['triage']['alert'] ?? false) === true)
+            ($arrivalList ? !agent_connection_gmail_inbox_ignored_v1($item,$scope['policy']['rules'])
+                : (!$triaged || ($item['triage']['alert'] ?? false) === true))
             && !in_array($item['item_ref'] ?? null,$suppressed,true)));
         if (!$items) return null;
         $report['total'] = count($items);
@@ -501,7 +554,7 @@ function agent_connection_gmail_inbox_update_history_v1(PDO $pdo,array $scope,in
     return $binding + ['scope_ref'=>agent_connection_gmail_inbox_update_scope_ref_v1($scope),
         'review'=>['state'=>'ready','run_id'=>$id,'total'=>(int)$report['total'],
         'at'=>str_replace(' ','T',$report['at']).'Z','important'=>(int)($report['important'] ?? 0),'replies'=>(int)($report['replies'] ?? 0),
-        'items'=>$items]] + ($digest ? ['routine_digest'=>true] : []);
+        'items'=>$items]] + ($digest ? ['routine_digest'=>true] : []) + (!empty($report['arrival_list']) ? ['arrival_list'=>true] : []);
 }
 
 /** A conversational yes can select only one exact, priority-marked message. */

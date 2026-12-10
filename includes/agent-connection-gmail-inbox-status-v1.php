@@ -352,7 +352,15 @@ function agent_connection_gmail_diagnostics_projection_v1(PDO $pdo,array $scope,
         $steps[] = ['blocked','The saved Gmail content-analysis state could not be read.','content_analysis_read_failed'];
     }
     try {
-        $steps[] = agent_connection_gmail_diagnostics_delivery_v1($pdo,$scope,$agentId,$conversationId);
+        $delivery = agent_connection_gmail_diagnostics_delivery_v1($pdo,$scope,$agentId,$conversationId);
+        if ($conversationId !== null && agent_connection_gmail_inbox_batches_ready_v1($pdo)) {
+            $latest = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
+            $arrival = $latest ? sprintf('Latest inbox post: conversation %d, message %d.',
+                $latest['conversation_id'],$latest['message_id']) : 'No verified inbox post is recorded.';
+            if (agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) $arrival .= ' Inbox updates are waiting to post.';
+            $delivery[1] = $arrival.' '.$delivery[1];
+        }
+        $steps[] = $delivery;
     } catch (JsonException) {
         $steps[] = ['blocked','A saved Gmail delivery record could not be decoded.','gmail_delivery_record_invalid'];
     } catch (Throwable) {
@@ -410,7 +418,8 @@ function agent_connection_gmail_diagnostics_scan_v1(PDO $pdo,array $scope,array 
             'claim_expired' => ['overdue','The inbox worker claim expired. Keep Agent Chat open to resume the scan.','gmail_scan_claim_expired'],
             default => ['overdue','A scheduled inbox scan is due. Keep Agent Chat open to run it.','gmail_scan_due'],
         },
-        $catchupDetail !== null => ['retrying',$catchupDetail.' New arrivals use the recurring inbox check.','gmail_catchup_retry'],
+        $catchupDetail !== null => ['retrying',$catchupDetail.(!empty($view['last_checked_at'])
+            ? ' Last completed recurring check: '.$view['last_checked_at'].'.' : ' No completed recurring check is recorded.'),'gmail_catchup_retry'],
         ($sync['status'] ?? '') === 'pending' => ['working',sprintf('Recent-inbox scan is in progress. %d messages checked.',(int)$sync['checked'])],
         ($sync['status'] ?? '') === 'truncated' => ['blocked',sprintf('Recent-inbox scan reached its limit after %d messages. Review may be incomplete.',(int)$sync['checked'])],
         ($view['state'] ?? '') === 'working' => ['working','An inbox scan has an active worker claim.'],

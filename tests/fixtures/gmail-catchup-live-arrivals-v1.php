@@ -25,7 +25,7 @@ $liveHttp = static function(string $method,string $url) use (&$pageReads,&$histo
     if (str_ends_with($path,'/messages')) {
         inbox_check(($query['pageToken'] ?? '') === 'saved-page-16','retry resumes the exact historical page');
         ++$pageReads;
-        if ($pageReads === 1) return ['status'=>503,'json'=>[]];
+        if ($pageReads === 1) return ['status'=>204,'json'=>null];
         return ['status'=>200,'json'=>['messages'=>[['id'=>'historical-during-retry'],['id'=>$priorityId]]]];
     }
     if (str_ends_with($path,'/history')) {
@@ -50,7 +50,7 @@ $run = static function() use ($due,$liveHttp,$pdo): void {
 $duePage = static fn() => $pdo->exec("UPDATE agent_connection_gmail_inbox_sync_v1 SET retry_at='2000-01-01 00:00:00' WHERE owner_user_id=1");
 $run();
 $paused = agent_connection_gmail_inbox_sync_view_v1($pdo,$priorityPolicy);
-inbox_check($paused['checked'] === 150 && $paused['failed_request'] === 'list:503' && $paused['retry_at'] > gmdate('Y-m-d H:i:s')
+inbox_check($paused['checked'] === 150 && $paused['failed_request'] === 'list:204' && $paused['retry_at'] > gmdate('Y-m-d H:i:s')
     && $reviewRow()['last_status'] === 'checked','a historical list failure preserves progress and a live scan still finishes');
 $duePage();
 $run();

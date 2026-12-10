@@ -567,11 +567,18 @@ header('Cache-Control: private, no-store');
                                       <input type="checkbox" name="content_analysis" value="1"<?= !empty($inboxRules['content_analysis']) ? ' checked' : '' ?><?= !agent_email_running_report_ready_v1($pdo) ? ' disabled' : '' ?>>
                                       <span><strong>Analyze email content for the running report</strong><small>Requires Email triage. Enabling analysis starts a quiet review of recent inbox mail. Sends excerpts from selected Gmail threads, including your replies, to the configured VP3 Cloud AI model to identify important findings and follow-up questions. Background analysis uses Cloud tokens.</small></span>
                                     </label>
-                                    <label class="connections-permission">
-                                      <input type="checkbox" name="catch_up_recent" value="1"<?= is_array($inboxSync)
-                                        && ($inboxSync['status'] === 'pending' || ($inboxSync['status'] === 'truncated' && $inboxSync['mode'] === 'recovery')) ? ' disabled' : '' ?>>
-                                      <span><strong>Catch up quietly on recent mail</strong><small>With classification enabled, review up to 200 inbox messages from the past seven days. Routine mail stays in summaries; newly discovered priority-list matches are announced in private Chat.</small></span>
-                                    </label>
+                                    <?php if (($inboxSync['status'] ?? '') === 'pending'): ?>
+                                      <p class="connections-notice" role="status"><strong>Quiet catch-up is active.</strong>
+                                        <?= !empty($inboxSync['retry_at']) ? 'The saved page will retry automatically.' : 'The worker is reviewing the saved inbox window.' ?>
+                                        <?= (int)$inboxSync['checked'] ?> messages checked.</p>
+                                    <?php elseif (($inboxSync['status'] ?? '') === 'truncated' && $inboxSync['mode'] === 'recovery'): ?>
+                                      <p class="connections-muted">The current recovery window is incomplete. See its status above.</p>
+                                    <?php else: ?>
+                                      <label class="connections-permission">
+                                        <input type="checkbox" name="catch_up_recent" value="1">
+                                        <span><strong>Catch up quietly on recent mail</strong><small>With classification enabled, select this and save to start one review of up to 200 inbox messages from the past seven days. Newly discovered priority-list matches are announced in private Chat.</small></span>
+                                      </label>
+                                    <?php endif; ?>
                                     <fieldset class="connections-permissions" aria-describedby="gmail-inbox-priority-note">
                                       <legend>High-priority email list</legend>
                                       <p class="connections-muted" id="gmail-inbox-priority-note">Matching new emails are always reviewed and announced individually by your Agent in private Chat, even when normal triage calls them routine. Enter up to 20 entries in each field, one per line. Sender addresses and domains match exactly; subject phrases match regardless of case. This does not automatically send replies.</p>

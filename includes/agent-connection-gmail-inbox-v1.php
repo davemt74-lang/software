@@ -500,7 +500,14 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             agent_email_matters_record_scan_v1($pdo,$live,$review,!empty($scan['more']));
         }
         $reviewed = $review['total']>0 || $review['filtered']>0;
-        $digest = !$historical && $review['total']>0 ? agent_connection_gmail_inbox_routine_digest_v1($review,agent_email_running_report_enabled_v1($live)) : null;
+        $digest = null;
+        if (!$historical && $review['total'] > 0) {
+            if (agent_email_running_report_enabled_v1($live)) {
+                $digest = agent_connection_gmail_inbox_routine_digest_v1($review,true);
+            } else {
+                $review['arrival_list'] = true;
+            }
+        }
         if ($digest !== null) {
             foreach ($review['items'] as &$item) {
                 if (empty($item['priority_matches'])) unset($item['preview_enc']);
@@ -554,15 +561,6 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             }
             $notice = agent_connection_gmail_inbox_notify_v1($pdo,$owner,$review,$live);
             agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$reviewJson,$notice,retainArrivals:true);
-            if ($digest !== null || $review['priority_count']>0 || (!agent_email_running_report_enabled_v1($live)
-                && agent_connection_gmail_inbox_report_needs_alert_v1($review))) {
-                require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
-                $scope = agent_connection_gmail_inbox_initial_scope_v1($pdo,$user);
-                if ($scope['state'] === 'ready') {
-                    $target = agent_connection_gmail_inbox_update_destination_v1($pdo,$scope);
-                    if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id']);
-                }
-            }
         }
         if ($historical && $review['priority_count']>0) {
             $priorityItems = $review['items'];
@@ -573,15 +571,19 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             $rawPriority = json_encode($priorityReview,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
             $notice = agent_connection_gmail_inbox_notify_v1($pdo,$owner,$priorityReview,$live);
             agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$rawPriority,$notice);
-            require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
-            $scope = agent_connection_gmail_inbox_initial_scope_v1($pdo,$user);
-            if ($scope['state'] === 'ready') {
-                $target = agent_connection_gmail_inbox_update_destination_v1($pdo,$scope);
-                if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id']);
-            }
         }
         if ($historical && $reviewJson !== null) {
             agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$reviewJson,retainArrivals:true);
+        }
+        if ($status === 'checked' || $review['priority_count'] > 0) {
+            require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
+            $scope = agent_connection_gmail_inbox_bound_scope_v1($pdo,$user);
+            if ($scope['state'] === 'ready' && $scope['provider_ready'] && $scope['generation'] !== null
+                && agent_connection_gmail_inbox_batches_ready_v1($pdo) && agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) {
+                $target = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)
+                    ?? agent_connection_gmail_inbox_update_destination_v1($pdo,$scope);
+                if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id']);
+            }
         }
         return $reviewed || $reviewJson !== null;
     });
