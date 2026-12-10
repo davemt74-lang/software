@@ -241,7 +241,12 @@
     const expanded = new Set([...host?.querySelectorAll('details[open]') || []].map(item => item.dataset.watchId));
     const focused = host?.contains(document.activeElement) ? {watch:document.activeElement.closest('[data-watch-id]')?.dataset.watchId,action:document.activeElement.dataset.githubWatchAction,summary:document.activeElement.tagName === 'SUMMARY'} : null;
     if (!host) { host = node('section',undefined,'vp3-gh-watch-card');host.dataset.githubWatchCard = group.id;(element.querySelector('.message-body') || element).append(host); }
-    host.replaceChildren();host.dataset.projectionVersion = String(group.projection_version);host.dataset.stale = String(entry.stale);
+    // The release panel owns its pending request. Keep that node through an identical watch refresh.
+    const previousRelease = host.querySelector('[data-github-release-group]');
+    const keepRelease = group.available && !entry.stale && previousRelease?.dataset.githubReleaseGroup === group.id
+      && previousRelease.dataset.agentId === String(group.agent_id) && previousRelease.dataset.conversationId === String(group.conversation_id)
+      && host.dataset.projectionRevision === group.projection_revision;
+    host.replaceChildren();host.dataset.projectionRevision = group.projection_revision;host.dataset.projectionVersion = String(group.projection_version);host.dataset.stale = String(entry.stale);
     const title = node('h3','Saved PR watches · ' + group.count + (group.count === 1 ? ' PR' : ' PRs'));host.append(title);
     if (!group.available) host.append(node('p','Private PR details are unavailable with current access. The original watch receipt is retained.','vp3-gh-watch-muted'));
     const health = node('p',entry.stale ? 'Monitoring could not be refreshed. These saved observations may be out of date.' : String(group.health?.message || 'Worker health has not been confirmed.'),'vp3-gh-watch-health');
@@ -352,7 +357,8 @@
     const dependencies=button('Review dependencies and conflicts','dependencies-review',()=>{void openDependencies(group);});dependencies.disabled=entry.stale||!graph?.available||!ready();actions.append(dependencies);
     const sources = button('View reviewed sources','sources',() => { void window.VP3ChatSources?.openSavedGroup?.(group.source_group_id,group.source_revision); });sources.disabled = !ready();actions.append(sources);
     if (workspace) { const link = node('a','Manage watches and calls','vp3-gh-watch-link');link.href = workspace;actions.append(link); }host.append(actions);
-    if(group.available&&!entry.stale){const release=node('section');release.dataset.githubReleaseGroup=group.id;release.dataset.agentId=String(group.agent_id);release.dataset.conversationId=String(group.conversation_id);const open=node('button','Release packages','vp3-gh-watch-button');open.type='button';open.dataset.githubReleaseOpen='';open.setAttribute('aria-expanded','false');release.append(open);host.append(release);}
+    if(keepRelease)host.append(previousRelease);
+    else if(group.available&&!entry.stale){const release=node('section');release.dataset.githubReleaseGroup=group.id;release.dataset.agentId=String(group.agent_id);release.dataset.conversationId=String(group.conversation_id);const open=node('button','Release packages','vp3-gh-watch-button');open.type='button';open.dataset.githubReleaseOpen='';open.setAttribute('aria-expanded','false');release.append(open);host.append(release);}
     if (entry.error) { const error = node('p',entry.error,'vp3-gh-watch-error');error.setAttribute('role','status');host.append(error); }
     if (focused) { const section = focused.watch ? [...host.querySelectorAll('[data-watch-id]')].find(item => item.dataset.watchId === focused.watch) : host;
       const target = focused.summary ? section?.querySelector('summary') : [...section?.querySelectorAll('[data-github-watch-action]') || []].find(item => item.dataset.githubWatchAction === focused.action);
