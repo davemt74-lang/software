@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/phone-transcriptions.php';
 require_once __DIR__.'/phone-transactions-v1.php';
 require_once __DIR__.'/phone-agent-email-calls-schema-v1.php';
 require_once __DIR__.'/extension-device-auth-v2000.php';
@@ -90,6 +91,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
             if (!$duplicate || !schema_metadata_column_exists($pdo,'vp3_phone_devices_v1',$column)) throw $error;
         }
     }
+    vp3_phone_transcript_install($pdo,$options);
     vp3_phone_history_schema_v1($pdo,$options);
     vp3_phone_places_schema_v1($pdo);
     vp3_phone_trip_shortcuts_install_v1($pdo,$options);

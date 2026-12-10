@@ -21,6 +21,7 @@
   let handoffSignature='';
   const list = byId('phone-devices');
   const detail = byId('phone-detail');
+  const transcriptSettings=window.VP3PhoneTranscriptSettings?.(byId('phone-transcript-settings'),request,root.dataset);
   const pushOwner=window.VP3PhonePushOwnerV1?.({host:byId('phone-push-owner'),request});
   const noticeRef=new URLSearchParams(location.search).get('notice');
   if(/^[a-f0-9]{32}$/.test(noticeRef||''))void request('push_notice',{notice_ref:noticeRef}).then(data=>{
@@ -943,6 +944,7 @@
       const scheduled=d.owner_location?.trip?.current?.plan?.auto_end_epoch;
       tripRemaining.textContent=!point?'':scheduled?'Sharing ends after arrival at '+timestamp(scheduled)+'.':point.ends_epoch>0?'Current share: '+(point.ends_epoch>seconds()?Math.ceil((point.ends_epoch-seconds())/60)+' min remaining · ends '+timestamp(point.ends_epoch):'sharing time ended.'):'Current share: until stopped.';
     }
+    transcriptSettings?.bind(available ? d?.id : null);
     pushOwner?.bind(d,!writing);
     renderPreferences(d);
     renderCommunication(d);
