@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/advertising-workspace.php';
 require_once __DIR__.'/includes/agent-try-on-v1.php';
 require_once __DIR__.'/includes/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/includes/ad-topups.php';
@@ -23,11 +24,11 @@ if(!$access['allowed']){
             redirect(url('/advertising.php'));
         }catch(Throwable){http_response_code(409);$enableError='Specialist settings changed. Reopen Advertising Specialist and try again.';}
     }
-    ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advertising Specialist · VP3</title>
-    <link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body><main><a href="<?=e(url('/chat.php'))?>">Agent Chat</a><h1>Advertising Specialist</h1>
+    ad_workspace_open('Advertising Specialist',['Agent Chat'=>'/chat.php']);
+    ?><section class="editor">
     <p>Create product campaigns and test which ads match a shopper’s photo.</p><?php if($enableError):?><p role="alert"><?=e($enableError)?></p><?php endif;?>
     <form method="post"><?=csrf_field()?><input type="hidden" name="action" value="enable"><input type="hidden" name="revision" value="<?=e($access['revision'])?>">
-    <button>Enable Advertising Specialist</button></form></main></body></html><?php exit;
+    <button>Enable Advertising Specialist</button></form></section><?php ad_workspace_close(); exit;
 }
 
 $id=(string)($_GET['id']??$_POST['id']??'');$row=null;$error='';$test=null;
@@ -91,10 +92,8 @@ $budgetForm=$row?'budget-settings':'campaign';
 $budgetValues=$error!==''&&isset($_POST['budget_version'])?$_POST:[];
 $money=static fn(int $cents):string=>'$'.number_format($cents/100,2);
 $v=static fn($k)=>e((string)($form[$k]??''));
-?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advertising Specialist · VP3</title>
-<link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body>
-<header><a href="<?=e(url('/ad-partners.php'))?>">Music partnerships</a><a href="<?=e(url('/commerce.php'))?>">VP3 Commerce</a><a href="<?=e(url('/chat.php'))?>">Agent Chat</a></header>
-<main><h1>Advertising Specialist</h1><div class="layout"><nav aria-label="Your campaigns"><a class="new" href="<?=e(url('/advertising.php'))?>">+ New campaign</a>
+ad_workspace_open('Advertising Specialist',['Music partnerships'=>'/ad-partners.php','VP3 Commerce'=>'/commerce.php','Agent Chat'=>'/chat.php']);
+?><div class="layout"><nav aria-label="Your campaigns"><a class="new" href="<?=e(url('/advertising.php'))?>">+ New campaign</a>
 <?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>#delivery" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'])?></small><small><?=e($item['blockers']?implode(' · ',array_map(static fn($key)=>AD_DELIVERY_BLOCKERS[$key],$item['blockers'])):'Ready to show')?></small></a><?php endforeach;?></nav>
 <div class="editor"><h2><?=$row?'Edit campaign':'New campaign'?></h2>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
@@ -191,4 +190,4 @@ $value=$budgetValues[$field]??($cap===null?'':number_format($cap/100,2,'.',''));
 <?php if($test['analysis']==='complete'):?><strong><?=$test['winner']===vp3_ad_key($row)?'This campaign won.':'This campaign did not win.'?></strong>
 <p><?=e($test['reason'])?></p><?php if(!isset(vp3_ad_observed_terms($test['advertising_keywords'])[$row['category']])):?><p>Required keyword missing · <?=e($row['category'])?></p><?php endif;?>
 <ol><?php foreach($test['eligible'] as $candidate):?><li><?=e($candidate['label']??$candidate['id'])?> · <?=e(implode(', ',$candidate['hits']))?></li><?php endforeach;?></ol><?php endif;?></div><?php endif;?></section><?php endif;?>
-</div></div></main><script src="<?=e(url('/advertising.js'))?>"></script></body></html>
+</div></div><script src="<?=e(url('/advertising.js'))?>"></script><?php ad_workspace_close(); ?>

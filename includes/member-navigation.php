@@ -90,6 +90,7 @@ function member_navigation_active_key(?string $scriptName = null): string
         'commerce.php'=>'commerce',
         'campaigns.php'=>'campaigns',
         'advertising.php'=>'advertising',
+        'ad-partners.php'=>'advertising',
         'rewards.php'=>'rewards',
         'reward-inbox.php'=>'chat',
         'reward-considering.php'=>'chat',

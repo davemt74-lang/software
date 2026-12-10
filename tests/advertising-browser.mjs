@@ -15,6 +15,11 @@ fs.mkdirSync(path.join(root,'includes'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
 fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
 for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','chat-try-on.js','chat-campaign-test.js','chat-initiative-workbench-v1.js','chat-marketing-creative-render-v1.js','ad-campaign-test.php','ad-art-draft.php','ad-art-draft.js','ad-performance.php','ad-delivery.php','ad-history.php','media-library-file-v86.php','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
+// Serve the shared member shell's styles and mobile navigation runtime.
+for(const file of fs.readdirSync('.')){
+  const target=path.join(root,file);
+  if(/\.(css|js)$/.test(file)&&!fs.existsSync(target))fs.symlinkSync(path.resolve(file),target);
+}
 fs.writeFileSync(path.join(root,'tray-test.php'),`<?php
 require __DIR__.'/includes/bootstrap.php';
 $tray=['sent'=>[],'claimed'=>[],'counts'=>['sent'=>0,'claimed'=>0]];
@@ -42,6 +47,24 @@ try{
   browser=await chromium.launch({headless:true,...(process.env.VP3_CHROMIUM?{executablePath:process.env.VP3_CHROMIUM}:{}),args:['--no-sandbox']});
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  for (const width of [1280,390]) {
+    await page.setViewportSize({width,height:844});
+    for(const [route,title] of [['advertising.php','Advertising Specialist'],['ad-partners.php','Music partnerships']]){
+      await page.goto(new URL(route,url).href);
+      const header=page.locator('[data-member-header]');
+      await header.getByText(title,{exact:true}).waitFor();
+      const current=page.locator('#chatSidebar a[aria-current="page"][data-vp3-nav-key="advertising"]');
+      assert.equal(await current.count(),1);
+      if(width===390){
+        await header.getByRole('button',{name:'Open VP3 navigation'}).click();
+        await page.waitForFunction(()=>document.body.classList.contains('chat-nav-open'));
+        await page.locator('#closeChatSidebar').click();
+        await page.waitForFunction(()=>!document.body.classList.contains('chat-nav-open'));
+      }else assert(await current.isVisible());
+      assert(await page.evaluate(()=>{const pane=document.querySelector('.advertising-scroll');return pane.scrollWidth<=pane.clientWidth+1;}));
+    }
+  }
+  console.log('PASS desktop and mobile shared header, active Advertising navigation and drawer on both pages');
   await page.goto(url);
   await page.getByRole('heading',{name:'Advertising balance'}).waitFor();
   assert.match(await page.locator('#funds').innerText(),/\$100\.00/);
