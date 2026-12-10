@@ -392,7 +392,10 @@ function vp3_chat_github_watches_history_v1(PDO $pdo,array $user,int $agent,int 
 {
     $cache=[];
     foreach($rows as &$row){
-        $context=json_decode((string)($row['context_json']??''),true,32);if(!is_array($context))continue;
+        $raw = (string)($row['context_json'] ?? '');
+        // Escaped JSON keys must still go through the normal authorization and redaction path.
+        if (!str_contains($raw, '"chat_github_watch') && !str_contains($raw, '\\u')) continue;
+        $context=json_decode($raw,true,32);if(!is_array($context))continue;
         unset($context['chat_github_watches_v1']);$id=$context['chat_github_watch_group_id']??null;
         if(vp3_chat_github_watch_hex_v1($id)){
             $context=['chat_github_watch_group_id'=>$id,'skip_brain_archive'=>true];

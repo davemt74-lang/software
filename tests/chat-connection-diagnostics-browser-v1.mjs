@@ -37,7 +37,7 @@ try{
      if(body.action==='send')sends.push(body);
      if(body.action==='load'){
       if(stage==='pending'){await new Promise(r=>release=r);return route.fulfill({json:{ok:true,messages:[]}}).catch(()=>{});}
-      if(stage==='failed')return route.fulfill({status:503,json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
+      if(stage==='failed')return route.fulfill({status:503,headers:{'Server-Timing':'card_gmail_priority;dur=2.5, card_PRIVATE_CANARY;dur=9, card_top_of_mind;dur=2014.1'},json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
       return route.fulfill({json:{ok:true,messages:[{id:1,role:'assistant',message:'Recovered history'}]}});
      }
      return route.fulfill({json:{ok:true,conversations:[],updates:[]}});
@@ -124,11 +124,17 @@ try{
    await page.evaluate(()=>fetch('/api/agent-task-controls-v1.php?action=replacement_pending&token=PRIVATE_FEATURE_TOKEN'));
    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-features]').textContent.includes('replacement_pending'));
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
+   if (!missingCore) {
+     const historyId=await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().historyRequest.id);
+     await page.evaluate(()=>fetch('/api/chat.php',{method:'POST',body:JSON.stringify({action:'load',conversation_id:42,before_message_id:15})}));
+     assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().historyRequest.id),historyId,'Paging cannot replace the opening request in Debug');
+   }
    const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.match(copied,/Phone failure: connections.*missing_column/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
    assert.match(copied,/Specialist reports: agent-activity-hub-v1.php · media · HTTP 404/);
    assert.match(copied,/Future specialist:.*Panel: wrong scope or format · HTTP 200/);
    assert.match(copied,/Location:.*Panel: loaded · HTTP 200 · 0 returned rows/);
    assert.match(copied,/Advertising Specialist:.*Panel: timed out/);
+   if (!missingCore) assert.match(copied,/Card preparation by type \(slowest first\)\n  Top of Mind · 2014.1 ms\n  Priority Gmail · 2.5 ms/);
    assert.match(copied,/Navigation to DOM ready: \d+ ms/);
    assert.match(copied,/Shopping, replacements and trip recaps: agent-task-controls-v1.php · replacement_pending/);
    assert.match(copied,/Motion versions: pacing-metrics-v1.*Pinch 1.7.0.*human-3.3.6/);
@@ -165,6 +171,7 @@ try{
     release?.();await panel.getByRole('button',{name:'Close',exact:true}).click();stage='ready';await page.locator('[data-chat-history-retry]').click();
     await page.waitForFunction(()=>STONEFELLOW_CHAT_CONTINUITY_V87.isReady()&&!STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
     await open();assert.match(await connection.innerText(),/Chat connection: Ready/);assert.match(await connection.innerText(),/Latest history load: Loaded.*Conversation 42/);
+    assert.doesNotMatch(await connection.innerText(),/Card preparation by type/,'A retry without timings clears the previous attempt');
     await panel.getByRole('button',{name:'Close',exact:true}).click();stage='pending';
     await page.evaluate(()=>{void STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(43);});
     await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().history.conversationId===43);

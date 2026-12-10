@@ -159,6 +159,10 @@ try {
     }
 
     if ($action === 'load') {
+        $historyStarted=hrtime(true);
+        if(isset($_SERVER['REQUEST_TIME_FLOAT'])){
+            header(sprintf('Server-Timing: history_setup;dur=%.1F',max(0,microtime(true)-(float)$_SERVER['REQUEST_TIME_FLOAT'])*1000),false);
+        }
         $conversationId = (int)($input['conversation_id'] ?? 0);
         $conversation = chat_conversation_owned($pdo, $conversationId, $userId);
         if (!$conversation) {
@@ -168,10 +172,24 @@ try {
         }
         require_once dirname(__DIR__).'/includes/agent-chat-history-page-v1.php';
         $agentId=(int)($conversation['user_agent_id']??0);
+        header('X-VP3-History-Stage: rows');
         $window=vp3_chat_history_window_v1($pdo,$conversationId,$input,$userId,$agentId);
         $rows=vp3_agent_chat_include_source_v380($pdo,$user,$agentId>0?['id'=>$agentId]:null,$conversationId,$window['rows'],$input['source_message_id']??null);
-        $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input);
-        echo json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'history_page'=>$window['page']]);
+        $rowsReady=hrtime(true);
+        header(sprintf('Server-Timing: history_rows;dur=%.1F',($rowsReady-$historyStarted)/1e6),false);
+        header('X-VP3-History-Stage: cards');
+        $timings = new Vp3ChatCardTimings();
+        try {
+            $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input,$timings);
+        } finally {
+            $metrics = $timings->serverTiming();
+            if ($metrics !== '') header('Server-Timing: '.$metrics, false);
+        }
+        header(sprintf('Server-Timing: history_cards;dur=%.1F',(hrtime(true)-$rowsReady)/1e6),false);
+        header('X-VP3-History-Stage: encoding');
+        $json=json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'history_page'=>$window['page']],JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+        header('X-VP3-History-Stage: ready');
+        echo $json;
         exit;
     }
 
@@ -188,7 +206,7 @@ try {
         $stmt=$pdo->prepare('SELECT id,role,message,context_json,created_at FROM chat_messages WHERE conversation_id=? AND (id>?'.$retry.') ORDER BY id ASC LIMIT '.(80+count($pending)));
         $stmt->execute([$conversationId,$afterId,...$pending]);
         $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$scope['agent_id'],$conversationId,$stmt->fetchAll(),$input);
-        echo json_encode(['ok'=>true,'conversation_id'=>$conversationId,'messages'=>$messages],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok'=>true,'conversation_id'=>$conversationId,'messages'=>$messages],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
         exit;
     }
 
