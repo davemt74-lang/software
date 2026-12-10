@@ -926,6 +926,8 @@
     if(!connection)return ['Chat connection: Browser diagnostics are unavailable in this page.'];
     const labels={runtime_missing:'Chat script has not initialized',loading:'Loading the conversation',ready:'Ready',unavailable:'Not connected'};
     const reasons={server:'Server error',session:'Session or access changed',network:'Network error',timeout:'Timed out',
+      history_empty:'Empty response body',history_markup:'Received markup instead of conversation data',
+      history_json:'Invalid or incomplete JSON',history_body_read:'Response body could not be read',history_rejected:'Server reported a history error',
       aborted:'Cancelled',response:'Incomplete response',unavailable:'History unavailable'};
     const lines=['Chat connection: '+(labels[connection.state]||'Unavailable'),
       'Browser network: '+(connection.online?'Online':'Offline'),
@@ -949,6 +951,10 @@
     }
     if(connection.historyRequest){
       const request=connection.historyRequest;
+      const serverStages={rows:'Reading saved messages',cards:'Preparing message cards',encoding:'Encoding history response',ready:'History response prepared'};
+      if(serverStages[request.serverStage])lines.push('Last server history stage: '+serverStages[request.serverStage]);
+      if(Number.isFinite(request.history_setup))lines.push('PHP startup and access checks: '+request.history_setup+' ms');
+      if(Number.isFinite(request.history_rows)&&!Number.isFinite(request.history_cards))lines.push('History on server: '+request.history_rows+' ms reading rows');
       if(Number.isFinite(request.history_rows)&&Number.isFinite(request.history_cards))
         lines.push('History on server: '+request.history_rows+' ms reading rows · '+request.history_cards+' ms preparing message cards');
       lines.push('Latest history request: '+[request.reason==='pending'?'Pending':request.reason==='complete'?'Completed':request.reason==='aborted'?'Cancelled':'Failed',request.status?'HTTP '+request.status:'No HTTP response',request.durationMs===null?'':request.durationMs+' ms'].filter(Boolean).join(' · '));
