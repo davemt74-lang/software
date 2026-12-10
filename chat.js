@@ -1083,15 +1083,32 @@
     signal?.throwIfAborted();
     if(payload.action==='load'&&!payload.before_message_id&&!payload.after_message_id&&signal===conversationHistoryRead?.signal)window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'response',conversationId:Number(payload.conversation_id),status:response.status});
 
-    const data = await response.json().catch(() => ({
-      ok:false,
-      error:'Invalid server response.'
-    }));
+    let data;
+    if (payload.action === 'load' && response.ok) {
+      const failure = code => Object.assign(new Error('Invalid history response.'), {status:response.status, code});
+      let body;
+      try { body = await response.text(); }
+      catch (error) {
+        signal?.throwIfAborted();
+        throw failure('history_body_read');
+      }
+      signal?.throwIfAborted();
+      if (!body.trim()) throw failure('history_empty');
+      if (body.trimStart().startsWith('<')) throw failure('history_markup');
+      try { data = JSON.parse(body); }
+      catch { throw failure('history_json'); }
+      if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.ok !== 'boolean') {
+        throw failure('invalid_history_response');
+      }
+    } else {
+      data = await response.json().catch(() => ({ok:false, error:'Invalid server response.'}));
+    }
     signal?.throwIfAborted();
 
     if (!response.ok || !data.ok) {
       const error = new Error(data.error || 'Request failed.');
       error.status = response.status;
+      if (payload.action === 'load' && response.ok) error.code = 'history_rejected';
       error.followthroughReason = data.followthrough_reason;
       if (response.status === 401) clearPrivateRecovery();
       throw error;
@@ -5365,6 +5382,7 @@
         contextReady=false;
         const status=Number(error.status)||null;
         const reason=/timed out/i.test(error.message)?'timeout':error.name==='AbortError'?'aborted':
+          ['history_empty','history_markup','history_json','history_body_read','history_rejected'].includes(error.code)?error.code:
           error.code==='invalid_history_response'?'response':status>=500?'server':
           [401,403,419].includes(status)?'session':error.name==='TypeError'?'network':'unavailable';
         window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'failed',conversationId:Number(id),status,reason,durationMs:Math.round(performance.now()-loadStarted)});
@@ -7325,10 +7343,17 @@
       if (missing(error)) { contextReady=true; conversationId=0; rememberConversation(); restoreDraft(); }
       const status=Number(error.status)||0;
       const sessionChanged=[403,419].includes(status);
-      const reason=error.code==='invalid_history_response'?'The server returned an incomplete conversation response.':
+      const historyMessages={
+        history_empty:'The server returned an empty conversation response.',
+        history_markup:'The server returned a page instead of saved messages.',
+        history_json:'The saved conversation response was unreadable.',
+        history_body_read:'The connection closed while reading saved messages.',
+        history_rejected:'The server reported that it could not load the saved messages.'
+      };
+      const reason=historyMessages[error.code]||(error.code==='invalid_history_response'?'The server returned an incomplete conversation response.':
         sessionChanged?'Your Chat session needs to be refreshed.':status===429?'Chat is busy. Try loading it again shortly.':
         status>=500?'The server could not load this conversation.':error.name==='TypeError'?'Chat could not connect to the server.':
-        /timed out/i.test(error.message)?'Loading this conversation timed out.':'This conversation could not be loaded.';
+        /timed out/i.test(error.message)?'Loading this conversation timed out.':'This conversation could not be loaded.');
       recoveryStatus(reason+' Your saved chats and drafts are kept.'+(status?' (HTTP '+status+')':''));
       if(!missing(error)){
         const button=document.createElement('button');button.type='button';button.dataset.chatHistoryRetry='';
