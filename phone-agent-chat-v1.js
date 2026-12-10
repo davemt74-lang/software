@@ -13,7 +13,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   const home=get('home'),requests=get('requests');
   const editor=get('editor'),editorTab=get('tab-editor'),cameraEditor=get('camera-editor');
   const locationPanel=get('location-page'),locationTab=get('tab-location');
-  const tabItems = [['home',get('tab-home'),home],['chat',chatTab,chat],['agent',agentTab,agent],['requests',get('tab-requests'),requests],['lists',get('tab-lists'),get('lists')],['location',locationTab,locationPanel],['editor',editorTab,editor],['connection',connectionTab,connection],
+  const tabItems = [['home',get('tab-home'),home],['chat',chatTab,chat],['agent',agentTab,agent],['requests',get('tab-requests'),requests],['lists',get('tab-lists'),get('lists')],['transcriptions',get('tab-transcriptions'),get('transcriptions')],['location',locationTab,locationPanel],['editor',editorTab,editor],['connection',connectionTab,connection],
     ...(!home&&infoTab?.getAttribute('role')==='tab'?[['info',infoTab,info]]:[])].filter(([,tab,panel])=>tab&&panel);
   let selectedTab = 'connection';
   let pushLandingPending = new URL(location.href).searchParams.has('push_event');
@@ -35,7 +35,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   }
   function selectTab(view) {
     if(!tabItems.some(([key])=>key===view)&&view!=='info')view='connection';
-    if(['home','requests','lists','location'].includes(view)&&!deviceId)view='connection';
+    if(['home','requests','lists','transcriptions','location'].includes(view)&&!deviceId)view='connection';
     if(view==='chat'&&!deviceId)view='connection';
     if(view==='agent'&&!deviceId)view='connection';
     if(view==='editor'&&(!deviceId||!editorEnabled))view=deviceId?'chat':'connection';

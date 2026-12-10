@@ -224,12 +224,20 @@ function vp3_initiative_voice_notice_record_v1(PDO $pdo,array $context,int $run,
         &&is_string($brief['local_day']??null)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$brief['local_day'])===1;
     $originalId=vp3_initiative_followthrough_id_v1($reminder['message_id']??null);
     $isReminder=($post['source']??null)==='agent_initiative_reminder'&&$originalId>0&&$originalId<$message;
-    if($run!==$message||!$row||(!$isBrief&&!$isReminder)||!is_string($row['message'])||trim($row['message'])===''
+    $isGmail=($post['source']??null)==='agent_connection_gmail_inbox_update'&&is_array($post['gmail_inbox_priority_v1']??null);
+    if($run!==$message||!$row||(!$isBrief&&!$isReminder&&!$isGmail)||!is_string($row['message'])||trim($row['message'])===''
         ||mb_strlen($row['message'])>vp3_initiative_limits_v1()['max_draft_chars'])
         throw new Vp3InitiativeVoiceRefusalV1('post_unverified','Only a verified proactive Chat post may start a voice turn.');
     if($claim){
         vp3_initiative_voice_fresh_post_v1($pdo,$cid,$message,$row);
-        if(($policy['enabled']??false)!==true||($policy['conversation_id']??null)!==$cid
+        if($isGmail){
+            require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
+            $inbox=agent_connection_gmail_inbox_bound_scope_v1($pdo,$scope['user']);
+            if($inbox['state']!=='ready'||!$inbox['provider_ready']||$inbox['generation']===null
+                ||!agent_connection_gmail_inbox_chat_target_v1($pdo,$inbox,$scope['agent_id'],$cid)
+                ||agent_connection_gmail_inbox_priority_history_v1($pdo,$inbox,$scope['agent_id'],$cid,$post,$message)===null)
+                throw new Vp3InitiativeVoiceRefusalV1('post_changed','The priority email is no longer current.');
+        }elseif(($policy['enabled']??false)!==true||($policy['conversation_id']??null)!==$cid
             ||vp3_initiative_binding_agent_v1($policy)!==$scope['agent_id'])
             throw new Vp3InitiativeVoiceRefusalV1('post_changed','The Chat post is no longer current.');
         if($isBrief){
@@ -275,6 +283,9 @@ function vp3_initiative_voice_live_record_v1(PDO $pdo,array $context,int $run,in
     $reply=null;
     if($claim)vp3_initiative_voice_fresh_post_v1($pdo,$cid,$message,$row);
     if($row['source_kind']==='agent_initiative'&&$row['capability_key']==='initiative.prepare'&&($post['source']??null)==='agent_initiative'){
+        if($claim&&($post['initiative_output']['type']??null)==='initiative_coordination'
+            &&str_starts_with((string)array_key_first((array)($post['initiative_output']['evidence_revisions']??[])),'gmail:'))
+            throw new Vp3InitiativeVoiceRefusalV1('post_unverified','Gmail findings are posted silently.');
         $researchTool=match($post['initiative_output']['type']??null){
             'initiative_artist_research'=>'artist.research',
             'initiative_topic_research'=>'topic.research',

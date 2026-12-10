@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/phone-transcriptions.php';
 require_once __DIR__.'/phone-transactions-v1.php';
 require_once __DIR__.'/phone-agent-email-calls-schema-v1.php';
 require_once __DIR__.'/extension-device-auth-v2000.php';
@@ -90,6 +91,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
             if (!$duplicate || !schema_metadata_column_exists($pdo,'vp3_phone_devices_v1',$column)) throw $error;
         }
     }
+    vp3_phone_transcript_install($pdo,$options);
     vp3_phone_history_schema_v1($pdo,$options);
     vp3_phone_places_schema_v1($pdo);
     vp3_phone_trip_shortcuts_install_v1($pdo,$options);
@@ -543,6 +545,8 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
                 [$input['mode'],$row['token_hash'],$row['id'],$owner]);
             return ['lock_screen_mode'=>$input['mode']];
         }
+        if(in_array($action,['push_owner_response','push_owner_response_file'],true))
+            return vp3_phone_owner_response_holder_v1($pdo,$row,$input,$action,$now,$token);
         if($action==='push_preview')return vp3_phone_push_activity_preview_v1($pdo,$row,$input,$now,$token);
         if($action==='trip_history')return ['trip_history'=>vp3_phone_trip_history_page_v1($pdo,$row,$input,$now)];
         if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];

@@ -154,7 +154,14 @@ function vp3_phone_notification_owner_v1(PDO $pdo,int $owner,string $action,arra
         $n=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_owner_notices_v1 WHERE owner_user_id=? AND notice_ref=?',[$owner,$ref])->fetch(PDO::FETCH_ASSOC);
         if(!$n)throw new RuntimeException('Phone notification unavailable.',404);
         $d=vp3_phone_row_v1($pdo,$owner,$n['device_id']);
-        if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now||!hash_equals($d['token_hash'],$n['credential_hash'])||!vp3_phone_owner_notice_source_v1($pdo,$n))throw new RuntimeException('Phone notification unavailable.',404);
+        if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now||!hash_equals($d['token_hash'],$n['credential_hash'])||!vp3_phone_owner_notice_source_v1($pdo,$n,$now))throw new RuntimeException('Phone notification unavailable.',404);
+        if ($n['kind']==='response' && preg_match('/^[a-f0-9]{32}:/D',$n['source_ref'])) {
+            $receipt=vp3_phone_request_receipt_v1($pdo,$n,$now);
+            if (!$receipt) throw new RuntimeException('Phone response unavailable.',404);
+            return ['response_receipt'=>$receipt+['phone'=>$d['device_name'],'device_id'=>$d['id'],'generation'=>(int)$d['generation']]];
+        }
+        $take=vp3_phone_assignment_submission_v1($pdo,$n);
+        if ($take) return ['target_url'=>'chat.php?agent='.((int)$take['agent_id']?:'system').'&conversation_id='.(int)$take['conversation_id'].'&message_id='.(int)$take['message_id']];
         return ['target_url'=>$n['target_url']];
     }
     if(array_diff(array_keys($input),['device_id','request_id','subscription_revision','config_revision','confirmed']))throw new RuntimeException('Choose supported notification fields.',422);
@@ -225,7 +232,7 @@ function vp3_phone_owner_notice_current_v1(PDO $pdo,array $device,array $source,
         $n=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_owner_notices_v1 WHERE owner_user_id=? AND notice_ref=?',[$owner,$source['id']])->fetch(PDO::FETCH_ASSOC);
         if(!$n||(int)$n['created_epoch']<(int)$e['notifications_since_epoch'])return false;
         $from=vp3_phone_row_v1($pdo,$owner,$n['device_id']);
-        return $from['device_status']==='approved'&&(int)$from['expires_at']>$now&&hash_equals($from['token_hash'],$n['credential_hash'])&&vp3_phone_owner_notice_source_v1($pdo,$n);
+        return $from['device_status']==='approved'&&(int)$from['expires_at']>$now&&hash_equals($from['token_hash'],$n['credential_hash'])&&vp3_phone_owner_notice_source_v1($pdo,$n,$now);
     }catch(RuntimeException|DomainException $error){if($error instanceof PDOException)throw $error;return false;}
 }
 
@@ -276,7 +283,74 @@ function vp3_phone_notification_health_v1(PDO $pdo,int $owner,int $now,?string $
 }
 
 /** Re-read the native receipt identity; notification rows alone grant no source access. */
-function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n):bool
+/** Owner-phone access is tied to the delivered event, the current receiving grant and the original responding phone. */
+function vp3_phone_owner_response_holder_v1(PDO $pdo,array $device,array $input,string $action,int $now,string $token):array
+{
+    $ref=$input['event_ref']??null;
+    vp3_phone_push_delivery_need_v1(count($input)===2 && ($input['device_id']??null)===$device['id']
+        && is_string($ref) && preg_match('/^[a-f0-9]{32}$/D',$ref)===1);
+    [$event,$current]=vp3_phone_push_delivery_bound_event_v1($pdo,$device,$ref,$now,null,true);
+    $source=vp3_phone_push_delivery_event_source_v1($event);
+    vp3_phone_push_delivery_need_v1($source['type']==='owner_notice' && vp3_phone_owner_notice_current_v1($pdo,$current,$source,$now),404);
+    $owner=(int)$device['owner_user_id'];
+    $notice=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_owner_notices_v1 WHERE owner_user_id=? AND notice_ref=?',[$owner,$source['id']])->fetch(PDO::FETCH_ASSOC);
+    $receipt=vp3_phone_request_receipt_v1($pdo,$notice,$now);
+    if (!$receipt && $action==='push_owner_response') return ['owner_page'=>true];
+    vp3_phone_push_delivery_need_v1($receipt!==null,404);
+    try {
+        vp3_phone_agent_workspace_scope_v1($pdo,function_exists('current_user')?current_user():null,$token,$device['id'],true,$now);
+    } catch (RuntimeException $e) {
+        if ($action==='push_owner_response' && !($e instanceof PDOException) && in_array($e->getCode(),[401,403],true)) return ['owner_page'=>true];
+        throw $e;
+    }
+    $from=vp3_phone_row_v1($pdo,$owner,$notice['device_id']);
+    if ($action==='push_owner_response_file') {
+        vp3_phone_push_delivery_need_v1($receipt['attachment']!==null,404);
+        $file=vp3_phone_information_action_v1($pdo,$from,'information_download',['device_id'=>$from['id'],'generation'=>(int)$from['generation'],
+            'profile_id'=>$receipt['profile_id'],'profile_revision'=>$receipt['profile_revision'],'exchange_id'=>$receipt['exchange_id'],'version'=>$receipt['version']],$now,false);
+        return ['information'=>$file];
+    }
+    return ['response_receipt'=>$receipt+['phone'=>$from['device_name']]];
+}
+
+/** Resolve the transition identified by the notice, even if a later response exists. */
+function vp3_phone_request_receipt_v1(PDO $pdo,array $notice,int $now):?array
+{
+    if ($notice['kind']!=='response' || !preg_match('/^([a-f0-9]{32}):([1-9][0-9]*)$/D',$notice['source_ref'],$parts)) return null;
+    $scope=[(int)$notice['owner_user_id'],$notice['device_id'],$parts[1]];
+    $row=vp3_phone_sql_v1($pdo,'SELECT r.* FROM vp3_phone_information_v1 r
+        JOIN vp3_phone_communication_profiles_v1 p ON p.owner_user_id=r.owner_user_id AND p.device_id=r.device_id
+            AND p.profile_id=r.profile_id AND p.revision=r.profile_revision AND p.owner_requests=1 AND p.holder_requests=1
+        WHERE r.owner_user_id=? AND r.device_id=? AND r.exchange_id=? AND r.created_epoch>?',[...$scope,$now-VP3_PHONE_INFO_RETENTION_V1])->fetch(PDO::FETCH_ASSOC);
+    if (!$row) return null;
+    $version=(int)$parts[2];
+    $state=$row['state'];
+    // Only an acceptance can precede a later terminal holder response. Reminders occur while pending.
+    if ((int)$row['version']===$version+1 && in_array($state,['completed','declined'],true)) $state='accepted';
+    elseif ((int)$row['version']!==$version || ($state==='accepted' && (int)$row['expires_epoch']<=$now)) return null;
+    if (!in_array($state,['accepted','completed','acknowledged','declined'],true)) return null;
+    $kind=$row['kind'];
+    $label=match($kind){
+        'photo_request'=>'photo request','file_request'=>'file request','file_share'=>'shared file','question'=>'question',
+        'availability'=>'availability request','task'=>'task request','update'=>'update',default=>null,
+    };
+    if ($label===null) return null;
+    $description=match($state){
+        'accepted','declined','acknowledged'=>$state.' your '.$label,
+        default=>match($kind){'photo_request'=>'submitted a photo','file_request'=>'submitted a file','question'=>'answered your question',
+            'availability'=>'replied with availability','task'=>'completed your task',default=>'sent a reply'},
+    };
+    $meta=$state==='completed' && vp3_phone_file_request_kind_v1($kind)?vp3_phone_file_metadata_v1($pdo,$scope):null;
+    $attachment=$meta?vp3_phone_file_view_v1($row,['revision'=>(int)$row['profile_revision']],$now,$meta):null;
+    if ($kind==='file_request' && $attachment) {
+        $description='submitted '.match($attachment['mime']){'application/pdf'=>'a PDF','text/plain'=>'a text file',default=>'an image file'};
+    }
+    return ['exchange_id'=>$row['exchange_id'],'version'=>$version,'state'=>$state,'kind'=>$kind,'description'=>$description,
+        'request'=>$row['message'],'answer'=>$state==='completed'?$row['response']:'',
+        'attachment'=>$attachment,'profile_id'=>$row['profile_id'],'profile_revision'=>(int)$row['profile_revision']];
+}
+
+function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n,?int $now=null):bool
 {
     $scope=[(int)$n['owner_user_id'],$n['device_id']];$ref=$n['source_ref'];
     if($n['kind']==='response'&&preg_match('/^capture:([a-f0-9]{32})$/D',$ref,$m))
@@ -284,7 +358,7 @@ function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n):bool
     if($n['kind']==='response'&&preg_match('/^chat:([1-9][0-9]*)$/D',$ref,$m))
         return (bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_turns_v1 WHERE owner_user_id=? AND device_id=? AND user_message_id=?',[...$scope,$m[1]])->fetchColumn();
     if($n['kind']==='response'&&preg_match('/^([a-f0-9]{32}):([1-9][0-9]*)$/D',$ref,$m))
-        return (bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=? AND version>=?',[...$scope,$m[1],(int)$m[2]])->fetchColumn();
+        return vp3_phone_request_receipt_v1($pdo,$n,$now??time())!==null;
     if($n['kind']==='stream'&&preg_match('/^[a-f0-9]{32}$/D',$ref))
         return (bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_camera_sessions_v1 WHERE owner_user_id=? AND device_id=? AND id=? AND started_at IS NOT NULL',[...$scope,$ref])->fetchColumn();
     if($n['kind']==='editor'&&preg_match('/^(recording|submission):([a-f0-9]{32})$/D',$ref,$m)){
@@ -292,6 +366,17 @@ function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n):bool
         return schema_metadata_table_exists($pdo,'vp3_phone_media_submissions_v1')&&(bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_media_submissions_v1 WHERE owner_user_id=? AND device_id=? AND id=? AND asset_id IS NOT NULL AND receipt_id IS NOT NULL',[...$scope,$m[2]])->fetchColumn();
     }
     return false;
+}
+
+/** A submitted take has its own immutable Chat message, including after a retake. */
+function vp3_phone_assignment_submission_v1(PDO $pdo,array $notice):?array
+{
+    if ($notice['kind']!=='editor' || !preg_match('/^submission:([a-f0-9]{32})$/D',$notice['source_ref'],$m)
+        || !vp3_production_ready_v1($pdo)) return null;
+    return vp3_phone_sql_v1($pdo,"SELECT t.title,t.media_type,e.agent_id,e.conversation_id,e.message_id FROM vp3_phone_media_submissions_v1 s
+        JOIN vp3_production_events_v1 e ON e.owner_user_id=s.owner_user_id AND e.device_id=s.device_id AND e.message_id=s.receipt_id AND e.label='submitted'
+        JOIN vp3_production_tasks_v1 t ON t.owner_user_id=e.owner_user_id AND t.id=e.task_id
+        WHERE s.id=? AND s.owner_user_id=? AND s.device_id=? AND s.asset_id IS NOT NULL",[$m[1],$notice['owner_user_id'],$notice['device_id']])->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
 function vp3_phone_notification_editor_target_v1(PDO $pdo,int $owner,string $submission,int $asset):string

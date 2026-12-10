@@ -459,6 +459,7 @@ jobs:
           node tests/phone-drive-discovery-browser-v1.mjs
           node tests/phone-owner-location-share-v1.mjs
           node tests/phone-trip-view-v1.mjs
+          node tests/phone-transcriptions-browser.mjs
           node tests/phone-shell-checkins-browser-v1.mjs
           node tests/phone-owner-location-browser-v1.mjs
           node tests/phone-owner-trip-browser-v1.mjs
@@ -476,6 +477,7 @@ jobs:
           node tests/phone-map-camera-v1.mjs
           node tests/phone-recording-holder-v1.mjs
           node tests/phone-recording-chat-owner-v1.mjs
+          node tests/phone-camera-e2e.mjs --receipts
           node tests/phone-camera-e2e.mjs
       - name: Save tracking acceptance screenshots
         if: success()

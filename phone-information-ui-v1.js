@@ -1,5 +1,38 @@
 (() => {
   'use strict';
+  const fileLimit=2097152;
+  window.VP3SavePhoneAttachment=async function(result,m,isCurrent){
+    const f=result?.information?.download;
+    if(!f||f.filename!==m.filename||f.mime!==m.mime||f.bytes!==m.bytes||typeof f.base64!=='string'||f.base64.length>4*Math.ceil(fileLimit/3)||!/^[a-f0-9]{64}$/.test(f.sha256))throw Error('Invalid attachment.');
+    const binary=atob(f.base64),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+    if(bytes.length!==m.bytes||digest!==f.sha256||!isCurrent()||document.hidden)throw Error('Attachment changed.');
+    // Always a download, never embed active or untrusted content in the app.
+    const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
+    const a=document.createElement('a');a.href=url;a.download=m.filename;document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  window.VP3ShowPhoneReceipt=function(receiptHost,r,retrieve,isCurrent){
+    const make=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node;};
+    receiptHost.replaceChildren(make('h2',r.phone+' '+r.description),make('p','Request #'+r.exchange_id.slice(0,8)+' · '+r.request));
+    if(r.answer)receiptHost.append(make('p',r.answer));
+    if(r.attachment){
+      const download=make('button',r.kind==='photo_request'?'Download submitted photo':'Download submitted file');
+      download.type='button';
+      download.addEventListener('click',async()=>{
+        download.disabled=true;
+        try{
+          const result=await retrieve();
+          await window.VP3SavePhoneAttachment(result,r.attachment,isCurrent);
+        }catch{if(isCurrent())download.textContent='Download unavailable. Try again';}
+        finally{if(isCurrent())download.disabled=false;}
+      });
+      receiptHost.append(download);
+    }else if(r.state==='completed'&&['photo_request','file_request'].includes(r.kind)){
+      receiptHost.append(make('p','The submitted attachment is no longer available.'));
+    }
+    receiptHost.hidden=false;receiptHost.focus();
+  };
   // One foreground panel. No local storage, background send, or automatic retry.
   window.VP3PhoneInformationV1=function({holder=false,request,onChanged=()=>{}}){
     const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
@@ -19,7 +52,6 @@
     const extensions={'image/jpeg':'jpg','image/png':'png','application/pdf':'pdf','text/plain':'txt'};
     const accepted='image/jpeg,image/png,application/pdf,text/plain,.jpg,.jpeg,.png,.pdf,.txt';
     const isFileKind=k=>['photo_request','file_request','file_share'].includes(k);
-    const fileLimit=2097152;
     function fileControls(photoOnly=false){
       const box=make('div',undefined,'phone-information-file'),label=make('label','Choose attachment'),input=make('input');
       input.type='file';input.accept=photoOnly?'image/jpeg,image/png,.jpg,.jpeg,.png':accepted;input.setAttribute('aria-label','Choose attachment');label.append(input);
@@ -97,15 +129,7 @@
       try{
         const result=await request('information_download',{...bound(d),exchange_id:item.exchange_id,version:item.version});
         if(!current(v,k)||document.hidden)return;
-        const f=result?.information?.download,m=item.attachment;
-        if(!f||f.filename!==m.filename||f.mime!==m.mime||f.bytes!==m.bytes||typeof f.base64!=='string'||f.base64.length>4*Math.ceil(fileLimit/3)||!/^[a-f0-9]{64}$/.test(f.sha256))throw Error('Invalid attachment.');
-        const binary=atob(f.base64),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
-        const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
-        if(bytes.length!==m.bytes||digest!==f.sha256||!current(v,k)||document.hidden)throw Error('Attachment changed.');
-        // Always a download, never embed active or untrusted content in the app.
-        const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
-        const a=make('a');a.href=url;a.download=m.filename;document.body.append(a);a.click();a.remove();
-        setTimeout(()=>URL.revokeObjectURL(url),1000);
+        await window.VP3SavePhoneAttachment(result,item.attachment,()=>current(v,k));
         setStatus('Download requested. Open only files you trust.');
       }catch{if(current(v,k)){setStatus('File could not be retrieved. Refresh the exchange.');onChanged();}}
       finally{if(current(v,k)){writing=false;nextRead=0;setControls();}}

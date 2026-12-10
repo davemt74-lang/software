@@ -99,6 +99,15 @@ try{
     $events=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_camera_events_v1($pdo,1,0,8));
     $again=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_camera_events_v1($pdo,1,0,8));
     ppd_check(count($events)===1&&$again===[],'existing stream Chat announcement source remains single and claimable');
+    vp3_phone_camera_holder_v1($pdo,$a['token'],'stop',['session_id'=>$session['session_id']]);
+    vp3_phone_camera_holder_v1($pdo,$a['token'],'stop',['session_id'=>$session['session_id']]);
+    $history=vp3_phone_sql_v1($pdo,"SELECT m.message,t.map_link FROM chat_messages m JOIN vp3_phone_chat_turns_v1 t ON t.assistant_message_id=m.id WHERE t.conversation_id=8 ORDER BY m.id",[])->fetchAll(PDO::FETCH_ASSOC);
+    ppd_check(array_column($history,'map_link')===['camera_live',''] && array_unique(array_column($history,'message'))===['Private phone tracking update.'],'holder records two private history turns even without Chat polling');
+    $updates=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_camera_chat_updates_v1($pdo,1,0,8));
+    ppd_check(count($updates)===1&&str_contains($updates[0]['speech'],'sharing ended'),'stop delivery reuses its saved turn');
+    $pending=['id'=>$session['session_id'],'device_id'=>$id,'device_name'=>'Camera','state'=>'stopped','started_at'=>$now,'announced_start'=>0,'announced_stop'=>0];
+    $events=vp3_phone_camera_receipts_due_v1($pending);
+    ppd_check(array_column($events,'event')===['started','stopped']&&!$events[0]['live'],'short streams awaiting recovery retain both transitions without a stale preview');
     // Information responses use their committed version, preserving the original Chat projection.
     $profile=bin2hex(random_bytes(16));$exchange=bin2hex(random_bytes(16));
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_communication_profiles_v1(owner_user_id,device_id,profile_id,revision,owner_requests,holder_requests,updated_epoch) VALUES(?,?,?,1,1,1,?)',[1,$id,$profile,$now]);
@@ -131,6 +140,7 @@ try{
     ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_editor'")->fetchColumn()===1,'closed-editor accepted submission produces one notice; uploading and replay produce none');
     ppd_check(str_contains($pdo->query("SELECT target_url FROM notifications WHERE type='phone_editor'")->fetchColumn(),'video-editor.php?asset=14'),'editor notice targets accepted private asset');
     ppd_check(vp3_phone_notification_history_v1($pdo,$d,$now+31*86400)['items']===[],'history has a defined 30-day projection window');
+    require __DIR__.'/fixtures/phone-request-receipts-v1.php';
     // A partial additive migration must remain visible and reads must not repair it.
     $pdo->exec('DROP TABLE vp3_phone_owner_notices_v1');
     ppd_check(!vp3_phone_notification_ready_v1($pdo),'partial notification upgrade does not report readiness');

@@ -372,12 +372,47 @@ async function ended(editor, phone) {
     window.cameraReads.length>0 && window.cameraReads.every(r=>r.tracks.length>0 && r.tracks.every(t=>t.readyState==='ended'))));
 }
 
-try {
-  const [owner, outsider]=seedSite();
-  const origin=await startSite();
-  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-    args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
-  const desktop=await privateContext(origin,owner);
+async function quickShareHistory(origin,desktop,owner) {
+  const {phone,context,device}=await pair(origin,desktop,owner,'Pocket camera');
+  await phone.locator('#phone-apps-toggle').click();
+  await phone.locator('#phone-app-camera').click();
+  await phone.locator('#phone-camera-local').click();
+  await phone.waitForFunction(()=>document.querySelector('#phone-camera-preview')?.videoWidth>0);
+  const started=phone.waitForResponse(r=>new URL(r.url()).pathname===holderEndpoint && r.request().postDataJSON()?.action==='camera_start');
+  await phone.locator('#phone-camera-start').click();
+  const {camera}=await (await started).json();
+  assert.equal(camera.device_id,device.id);
+  const fields={conversation_id:camera.conversation_id,agent_context:{user_agent_id:camera.agent_id}};
+  const load=async()=>success(await post(desktop,'/api/chat.php',{action:'load',...fields},owner),'owner transcript');
+  const startText='Pocket camera started sharing its camera.';
+  const stopText='Private camera sharing ended for Pocket camera.';
+  const live=(await load()).messages.find(m=>m.message===startText);
+  assert.ok(live,'private history includes start before the first activity poll');
+  assert.match(JSON.stringify(live),/Show live stream/);
+  const stopped=phone.waitForResponse(r=>new URL(r.url()).pathname===holderEndpoint && r.request().postDataJSON()?.action==='camera_stop');
+  await phone.locator('#phone-camera-stop').click();
+  assert.equal((await (await stopped).json()).ok,true);
+  success(await post(context,holderEndpoint,{action:'camera_stop',session_id:camera.session_id}),'retry stop');
+  const history=(await load()).messages.filter(m=>[startText,stopText].includes(m.message));
+  assert.deepEqual(history.map(m=>m.message),[startText,stopText]);
+  assert.doesNotMatch(JSON.stringify(history),/Show live stream/);
+  const poll=async()=>success(await post(desktop,'/api/chat.php',{action:'activity',phone_updates:true,...fields},owner),'owner activity');
+  assert.deepEqual((await poll()).phone_updates.map(m=>m.message_id),[Number(history[1].id)]);
+  assert.deepEqual((await poll()).phone_updates,[]);
+  assert.equal((await load()).messages.filter(m=>[startText,stopText].includes(m.message)).length,2);
+  const schema=fileURLToPath(new URL('./fixtures/phone-camera-chat-shell.sql',import.meta.url));
+  execFileSync(php,['-r',"(new PDO('sqlite:'.$argv[1]))->exec(file_get_contents($argv[2]));",path.join(temp,'data.sqlite'),schema]);
+  const chat=await desktop.newPage();
+  await chat.goto('/chat.php?agent='+(camera.agent_id||'system')+'&conversation_id='+camera.conversation_id);
+  for(const text of [startText,stopText]){
+    const message=chat.locator('#chatThread .message.assistant').filter({hasText:text});
+    await message.waitFor({timeout:20000});assert.equal(await message.count(),1);
+  }
+  assert.equal(await chat.getByRole('button',{name:'Show live stream',exact:true}).count(),0);
+  console.log('PASS companion camera start and stop with Chat closed, live-only action, ordered saved history and duplicate suppression');
+}
+
+async function verifyPreviews(origin,desktop,owner,outsider){
   const foreign=await privateContext(origin,outsider);
   const selected=await pair(origin,desktop,owner,'Studio iPhone');
   const second=await pair(origin,desktop,owner,'Crew Android',true);
@@ -565,6 +600,16 @@ try {
   console.log('PASS per-camera recording: holder approval, local playback and download, replacement take, explicit submission, and byte-identical delivery only to the owner.');
   await verifyMapMarker(origin,desktop,owner,second);
   console.log('PASS phone map camera: only the streaming marker opens a private moving preview, concurrent editor video survives closing and reopening the popup, and revocation clears both viewers.');
+}
+
+try {
+  const [owner, outsider]=seedSite();
+  const origin=await startSite();
+  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
+  const desktop=await privateContext(origin,owner);
+  if(process.argv.includes('--receipts'))await quickShareHistory(origin,desktop,owner);
+  else await verifyPreviews(origin,desktop,owner,outsider);
 } catch (error) {
   for (const [index,page] of (browser?.contexts().flatMap(context=>context.pages())||[]).entries()) {
     try {

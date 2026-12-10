@@ -59,6 +59,7 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-drive-discovery-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-transcript-settings.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
 </head>
 <body class="phone-tracking-page<?= $chatPairing ? ' phone-chat-pairing' : '' ?>">
@@ -82,6 +83,7 @@ if (!$chatPairing) require __DIR__.'/includes/member-header.php';
     <div><a class="phone-back" href="<?= e($phoneChatUrl) ?>"><span aria-hidden="true">←</span> Back to chat</a><h1>Phone Tracking</h1></div>
   </header>
   <p class="phone-message" id="phone-status" role="status"></p>
+  <section id="phone-response-receipt" class="phone-notification-panel" tabindex="-1" aria-label="Phone response" hidden></section>
   <section class="phone-map-card" aria-label="Location map">
     <button type="button" class="phone-primary" id="phone-connect" aria-haspopup="dialog">+ Connect Phone</button>
     <div id="phone-map" aria-label="Phone location map. Use arrow keys to pan and plus or minus to zoom."></div>
@@ -99,6 +101,14 @@ if (!$chatPairing) require __DIR__.'/includes/member-header.php';
       <div id="phone-devices"></div>
       <article id="phone-detail" aria-label="Phone details" hidden>
         <div id="phone-detail-summary"></div>
+        <?php if (!$chatPairing && has_permission('artist_listening.access',$user)): ?>
+        <details id="phone-transcript-settings" class="phone-notification-panel">
+          <summary>Transcriptions</summary>
+          <p>Choose which transcripts this phone can contribute to. Research plugins apply to everyone’s contributions to the selected transcript.</p>
+          <a href="<?= e(url('/artist-listening.php')) ?>">Open transcription library</a>
+          <div data-controls></div><p data-status role="status"></p>
+        </details>
+        <?php endif; ?>
         <section id="phone-owner-trip-controls" class="phone-notification-panel" aria-label="Trip controls" hidden>
           <label for="phone-owner-share-duration">Sharing duration</label>
           <select id="phone-owner-share-duration">

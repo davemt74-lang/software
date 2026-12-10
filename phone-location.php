@@ -71,12 +71,13 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-task-lists-v3.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-task-lists-v3.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-review-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-holder-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-editor-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-editor-v1.css'), 0, 12) ?>">
+  <script src="phone-transcript-list.js?v=1" defer></script>
   <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-media-v1.js?v=1" defer></script>
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
   <script src="phone-agent-workspace-v1.js?v=5" defer></script>
   <script src="phone-save-place-v1.js?v=2" defer></script>
-  <script src="phone-information-ui-v1.js?v=7" defer></script>
+  <script src="phone-information-ui-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-information-ui-v1.js'),0,12) ?>" defer></script>
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
   <script src="phone-managed-call-ui-v1.js?v=5" defer></script>
   <script src="phone-handoff-v1.js?v=1" defer></script>
@@ -110,6 +111,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <button type="button" role="tab" id="phone-tab-agent" aria-controls="phone-agent" aria-selected="false" tabindex="-1" hidden>Inbox<span id="phone-agent-unread" class="phone-agent-unread" hidden></span></button>
         <button type="button" role="tab" aria-label="Requests" id="phone-tab-requests" aria-controls="phone-requests" aria-selected="false" tabindex="-1">Requests<span id="phone-requests-count" class="phone-agent-unread" hidden></span></button>
         <button type="button" role="tab" id="phone-tab-lists" aria-controls="phone-lists" aria-selected="false" tabindex="-1">Lists</button>
+        <button type="button" role="tab" id="phone-tab-transcriptions" aria-controls="phone-transcriptions" aria-selected="false" tabindex="-1">Transcriptions</button>
         <button type="button" role="tab" id="phone-tab-location" aria-controls="phone-location-page" aria-selected="false" tabindex="-1">Location</button>
         <button type="button" role="tab" id="phone-tab-editor" aria-controls="phone-editor" aria-selected="false" tabindex="-1" hidden>Editor</button>
       </div>
@@ -118,6 +120,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <div id="phone-managed-alert-host"></div>
     </div>
   </header>
+  <dialog id="phone-response-dialog" aria-label="Phone response"><section id="phone-response-receipt" tabindex="-1" hidden></section><form method="dialog"><button type="submit">Close response</button></form></dialog>
   <section id="phone-connection" aria-labelledby="phone-label">
     <div class="phone-card">
       <p class="state" id="phone-badge">Phone Tracking</p>
@@ -190,7 +193,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   </section>
   <section id="phone-location-page" role="tabpanel" aria-labelledby="phone-tab-location" hidden>
     <div class="phone-owner-map-card">
-      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Following trip</button></div>
+      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Fit trip</button><button id="phone-owner-street-view" type="button" class="secondary" hidden>Street view</button></div>
       <p id="phone-owner-status" role="status" aria-live="polite">Waiting for a shared location.</p>
       <p id="phone-owner-arrival" class="phone-owner-arrival" role="status" aria-live="polite" hidden></p>
       <p id="phone-owner-trip-state" class="phone-trip-badge" role="status" aria-live="polite" hidden></p>
@@ -279,6 +282,11 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
     </details>
   </section>
 
+  <section id="phone-transcriptions" role="tabpanel" aria-labelledby="phone-tab-transcriptions" hidden>
+    <h2>Transcriptions</h2>
+    <p data-status role="status"></p><div data-sessions></div>
+    <button type="button" data-refresh>Refresh transcriptions</button>
+  </section>
   <section id="phone-lists" role="tabpanel" aria-labelledby="phone-tab-lists" hidden>
     <div class="phone-card"><section id="phone-shared-task-lists" class="phone-shared-lists-v3" hidden></section></div>
   </section>

@@ -60,9 +60,10 @@ try {
     if ($multipart && (int)($_SERVER['CONTENT_LENGTH']??0)>VP3_PHONE_RECORD_CHUNK_V1+16384) throw new RuntimeException('Recording chunk too large.',413);
     $mediaSubmission=($_GET['media_submit']??null)==='1';
     if ($mediaSubmission && !$multipart) throw new RuntimeException('Use a media file upload.',422);
-    $input = $multipart ? ['action'=>$mediaSubmission?'media_submit_chunk':'camera_record_chunk'] : (($_GET['information_file']??null)==='1'?vp3_phone_file_http_json_v1(['information_attach_file']):vp3_phone_http_json_v1(['camera_offer','camera_map_offer','camera_chat_offer','production_question','production_decline'],['video_scene_frame'=>105000,'task_list_reply'=>270336,'task_list_import'=>24576]));
+    $input = $multipart ? ['action'=>$mediaSubmission?'media_submit_chunk':'camera_record_chunk'] : (($_GET['information_file']??null)==='1'?vp3_phone_file_http_json_v1(['information_attach_file']):vp3_phone_http_json_v1(['camera_offer','camera_map_offer','camera_chat_offer','production_question','production_decline'],['video_scene_frame'=>105000,'task_list_reply'=>270336,'task_list_import'=>24576,'transcript_append'=>36000]));
     $action = $input['action'] ?? null;
     unset($input['action']);
+    $transcriptAction=in_array($action,['transcript_list','transcript_begin','transcript_append','transcript_ping','transcript_end'],true);
     $cameraAction = in_array($action, ['camera_status','camera_prepare','camera_start','camera_offer','camera_stop','camera_map_offer','camera_chat_offer'],true);
     $chatAction = in_array($action,['chat_status','chat_send'],true);
     $recordAction=in_array($action,['camera_record_accept','camera_record_review','camera_record_decline'],true);
@@ -71,7 +72,7 @@ try {
     $taskListAction=in_array($action,['task_lists','task_list_finish','task_recipe_preview','task_list_import','task_list_resume','task_list_read','task_list_check','task_list_add','task_list_remove','task_list_reply','task_list_preferences','task_list_remind','task_list_reminder_cancel'],true);
     $reviewAction=in_array($action,['media_review_list','media_review_read','media_review_file'],true);
     $handoffTargetAction=in_array($action,['handoff_claim','handoff_check','handoff_finish'],true);
-    if ($action!=='video_scene_frame' && !$taskListAction && !$productionAction && !$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','trip_eta','trip_history','trip_coming_out','trip_pickup','trip_pickup_withdraw','trip_stop_suggest','pickup_request','pickup_request_withdraw','start','fix','stop','denied','disconnect', 'push_preview','push_lock_screen','push_alert_route',
+    if ($action!=='video_scene_frame' && !$transcriptAction && !$taskListAction && !$productionAction && !$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','trip_eta','trip_history','trip_coming_out','trip_pickup','trip_pickup_withdraw','trip_stop_suggest','pickup_request','pickup_request_withdraw','start','fix','stop','denied','disconnect', 'push_preview','push_owner_response','push_owner_response_file','push_lock_screen','push_alert_route',
         'accept_history','decline_history','stop_history','set_place_permission','location_checkin','location_checkout','checkin_label','checkin_forget',
         'accept_arrival','decline_arrival','stop_arrival','trip_acknowledge','holder_save_place','save_communication_profile','information_list','information_accept','information_remind','information_decline','information_ack','information_reply','information_attach_file','information_download','dialer_preferences','dialer_claim','dialer_handled','dialer_decline','managed_respond','native_dialthrough_issue','managed_recording_withdraw','handoff_offer','handoff_cancel','push_register','push_disable','push_test','push_resolve'], true)) {
         throw new RuntimeException('Unknown action.', 422);
@@ -87,6 +88,8 @@ try {
         $result=vp3_phone_handoff_target_v1($pdo,$token,$action,$input,time());
     } elseif ($multipart) {
         $result=$mediaSubmission ? vp3_phone_media_upload_v1($pdo,$token,$_POST,$_FILES) : vp3_phone_record_upload_v1($pdo,$token,$_POST,$_FILES);
+    } elseif ($transcriptAction) {
+        $result=vp3_phone_transcript_holder($pdo,$token,$action,$input);
     } elseif ($taskListAction) {
         require_once dirname(__DIR__).'/includes/agent-task-controls-v1.php';
         try {
