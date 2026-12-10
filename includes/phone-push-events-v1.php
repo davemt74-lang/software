@@ -8,7 +8,7 @@ declare(strict_types=1);
 function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $now,bool $opening=false):?array
 {
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
-        ||!is_int($source['expires_epoch']??null)||$source['expires_epoch']<=$now)return null;
+        ||!is_int($source['expires_epoch']??null)||($source['expires_epoch']<=$now && !($opening&&($source['type']??null)==='agent_item')))return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
     if($type==='shared_list'){
         require_once __DIR__.'/agent-task-controls-v1.php';
@@ -46,7 +46,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
         require_once __DIR__.'/phone-agent-workspace-v1.php';
         // This opaque navigation target never grants private content access.
         // The owner-only workspace API independently requires the real session.
-        return vp3_phone_agent_workspace_push_current_v1($pdo,$d,$source,$now)
+        return vp3_phone_agent_workspace_push_current_v1($pdo,$d,$source,$now,$opening)
             ?['tab'=>'agent','item_ref'=>$id]:null;
     }
     if($type==='private_chat'){

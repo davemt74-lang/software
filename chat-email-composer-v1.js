@@ -1003,7 +1003,8 @@
     const secondary = node('div','','vp3-email-compose-secondary');secondary.append(state.retry,state.latest,state.checkSend,state.refresh,state.discard);
     actions.append(state.changed,state.save,state.send);editor.append(secondary,actions);
     state.list = node('section','','vp3-email-compose-list');state.list.hidden = true;
-    shell.append(header,state.notice,state.reopen,state.leave,state.conflict,state.followRecordHost,editor,state.list);
+    state.phoneReview = node('div');
+    shell.append(header,state.notice,state.phoneReview,state.reopen,state.leave,state.conflict,state.followRecordHost,editor,state.list);
     return state;
   }
   async function start(options = {}) {
@@ -1096,6 +1097,9 @@
         renderAttachments(state);resizeBody(state.body);
         if (state.imageJob) { state.imageTools.hidden = false;processImage(state,state.imageJob);pollImage(state); }
       } else watchWrite(state);
+      if (!cfg.fixedDraftId) window.VP3DraftPhoneReview?.(state.phoneReview,draft,
+        {endpoint:cfg.endpoint,csrf_token:cfg.csrf,owner_key:owner,...state.scope},
+        () => current(state) && state.draft?.id===draft.id && state.draft.edit_revision===draft.edit_revision);
       return true;
     } catch (error) { failure(state,error);return false; }
     finally { state.busy = false;controls(state); }

@@ -198,6 +198,13 @@ try {
     $activeAgent = vp3_agent_chat_resolve_agent_v380($pdo,$user,$agent);
     $principal = vp3_agent_chat_principal_v380($user,$activeAgent);
     session_write_close();
+    if (($input['action']??null)==='draft_phone_review') {
+        if(defined('VP3_PHONE_AGENT_NATIVE_V1') || array_diff(array_keys($input),['action','owner_key','agent_id','conversation_id','csrf_token','draft_id','edit_revision']))throw new DomainException('Open this draft in private Agent Chat.',403);
+        require_once dirname(__DIR__).'/includes/phone-draft-review-v1.php';
+        $review=vp3_phone_draft_review_v1($pdo,$user,$principal,$conversation,(string)($input['draft_id']??''),(string)($input['edit_revision']??''),time());
+        echo json_encode(['ok'=>true,'notification'=>$review],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+        exit;
+    }
     if (($input['action'] ?? null) === 'compose_source') {
         if (array_diff(array_keys($input),['action','owner_key','agent_id','conversation_id','csrf_token','draft_id','edit_revision'])) {
             throw new DomainException('Choose the original message for this email draft.',422);

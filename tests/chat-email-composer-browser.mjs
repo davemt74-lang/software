@@ -48,6 +48,10 @@ await page.route('https://compose.test/api/chat-email-v1.php',async route => {
   const input = route.request().postDataJSON();requests.push({...input});
   assert.equal(input.owner_key,'1');assert.equal(input.agent_id,7);assert.equal(input.csrf_token,'fixture');
   const ok = result => route.fulfill({json:{ok:true,...result}}).catch(() => {});
+  if(input.action==='draft_phone_review'){
+    assert.equal(drafts.get(input.draft_id)?.edit_revision,input.edit_revision);
+    return ok({notification:{summary:'Reviewed in Agent Chat.',phones:[{name:'Fixture phone',reason:'The push service accepted the alert.'}]}});
+  }
   if (input.action === 'compose_create') {
     assert.match(input.request_id,/^[a-f0-9]{32}$/);
     if (!createdByRequest.has(input.request_id)) createdByRequest.set(input.request_id,makeDraft(input.conversation_id,{to:input.to || '',subject:input.subject || '',body:input.body || ''}));
@@ -129,7 +133,7 @@ async function bootstrap() {
     window.VP3ParticipantContinuity={selectedContext:()=>window.participantSelected ? {participant_id:9} : null};
   });
   for (const file of ['agent-activity-hub-v1.css','chat-email-composer-v1.css']) await page.addStyleTag({content:await fs.readFile(new URL(file,root),'utf8')});
-  for (const file of ['chat-email-composer-v1.js','agent-activity-hub-v1.js']) await page.addScriptTag({content:await fs.readFile(new URL(file,root),'utf8')});
+  for (const file of ['phone-draft-review-v1.js','chat-email-composer-v1.js','agent-activity-hub-v1.js']) await page.addScriptTag({content:await fs.readFile(new URL(file,root),'utf8')});
   await page.evaluate(() => document.getElementById('gmailLauncher').addEventListener('click',event=>window.VP3AgentActivityHub.openSpecialist('gmail',event.currentTarget,{label:'Gmail'})));
 }
 const editor = () => page.locator('.vp3-email-compose').filter({visible:true});
@@ -239,6 +243,8 @@ try {
   await editor().getByRole('button',{name:'Close',exact:true}).click();
 
   assert.equal(await page.evaluate(id=>window.VP3EmailComposerV1.openDraft({draft_id:id,agent_id:7,conversation_id:42}),originalReply.id),true);
+  await page.getByText('Notification details',{exact:true}).click();
+  await page.getByText('Fixture phone · The push service accepted the alert.',{exact:true}).waitFor();
   assert.equal(await editor().getByLabel('To',{exact:true}).getAttribute('readonly'),'');
   assert.equal(await editor().getByLabel('Subject',{exact:true}).getAttribute('readonly'),'');
   await editor().getByLabel('Message',{exact:true}).fill('My reviewed reply preserves its source.');

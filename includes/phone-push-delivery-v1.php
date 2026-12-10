@@ -567,13 +567,14 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
 }
 
 /** Called with a holder transaction. A preview and a tap require the same receipt binding. */
-function vp3_phone_push_delivery_bound_event_v1(PDO $pdo,array $d,string $eventRef,int $now,?string $testKey=null):array
+function vp3_phone_push_delivery_bound_event_v1(PDO $pdo,array $d,string $eventRef,int $now,?string $testKey=null,bool $opening=false):array
 {
     $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$d['owner_user_id'],$d['id'],$now,$testKey);
     $e=vp3_phone_push_delivery_event_v1($pdo,$eventRef,true);
     vp3_phone_push_delivery_need_v1($e!==null&&(int)$e['owner_user_id']===(int)$d['owner_user_id']&&$e['device_id']===$d['id']
         &&vp3_phone_push_delivery_bound_v1($e,$ctx)&&isset($d['token_hash'])&&hash_equals($d['token_hash'],$ctx['device']['token_hash'])
-        &&(int)$e['expires_epoch']>$now&&(int)$e['send_started_epoch']>0
+        &&((int)$e['expires_epoch']>$now || ($opening && $e['source_type']==='agent_item' && (int)$e['expires_epoch']>$now-30*86400))
+        &&(int)$e['send_started_epoch']>0
         &&in_array($e['state'],['claimed','sending','accepted','uncertain','retry','failed'],true),404);
     return [$e,$ctx['device']];
 }
@@ -586,7 +587,7 @@ function vp3_phone_push_delivery_resolve_v1(PDO $pdo,array $d,string $eventRef,i
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
     vp3_phone_push_delivery_need_v1(preg_match('/^[a-f0-9]{32}$/D',$eventRef)===1);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$eventRef,$now,$sourceCurrent,$testKey):array{
-        [$e,$current]=vp3_phone_push_delivery_bound_event_v1($pdo,$d,$eventRef,$now,$testKey);
+        [$e,$current]=vp3_phone_push_delivery_bound_event_v1($pdo,$d,$eventRef,$now,$testKey,true);
         $source=vp3_phone_push_delivery_event_source_v1($e);
         vp3_phone_push_delivery_need_v1($sourceCurrent($pdo,$current,$source,$now)===true,404);
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET opened_epoch=CASE WHEN opened_epoch=0 THEN ? ELSE opened_epoch END,updated_epoch=? WHERE event_ref=?',[$now,$now,$e['event_ref']]);
