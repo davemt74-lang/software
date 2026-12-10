@@ -117,6 +117,18 @@ await page.route('https://activity.test/api/top-of-mind**',route => {
     open_engagements:[{message_id:26,conversation_id:42,title:'Venue',question:'Can I ask about the venue?',
       result_url:'/chat.php?agent=7&conversation_id=42&message_id=26'}]}}});
 });
+let boardMuted = false;
+await page.route('https://activity.test/api/opportunities**',async route => {
+  const request = route.request();
+  if (request.method() === 'POST') {
+    assert.deepEqual(request.postDataJSON(),{agent_id:7,conversation_id:42,action:'alerts',enabled:false,csrf_token:'fixture-token'});
+    boardMuted = true;
+  }
+  assert.equal(request.headers()['x-vp3-working-attention'],'fixture-binding');
+  await route.fulfill({json:{ok:true,state:{alerts:!boardMuted,items:[{id:'a'.repeat(64),revision:'b'.repeat(64),
+    lead:'Agent Images',objective:'Illustrate the rehearsal',rationale:'The saved venue gives the chorus a setting.',
+    priority:'high',sources:[{title:'Rehearsal room',specialist:'Location',url:'/phone-tracking.php'}],can_prepare:true}]}}});
+});
 await page.route('https://activity.test/api/hub**',route => {
   reads++;
   const params = new URL(route.request().url()).searchParams;
@@ -285,7 +297,7 @@ try {
   await page.goto('https://activity.test/');
   await page.evaluate(() => {
     window.STONEFELLOW_CHAT={userId:1,agentId:7,workingAttentionBinding:'fixture-binding'};
-    window.VP3_ORB_CONFIG={ownerKey:'1',activityEndpoint:'/api/hub',topOfMindEndpoint:'/api/top-of-mind',coordinationRulesEndpoint:'/api/coordination-rules',csrf:'fixture-token',
+    window.VP3_ORB_CONFIG={ownerKey:'1',activityEndpoint:'/api/hub',opportunityBoardEndpoint:'/api/opportunities',topOfMindEndpoint:'/api/top-of-mind',coordinationRulesEndpoint:'/api/coordination-rules',csrf:'fixture-token',
       specialistSettings:{connections:'/connections.php',planning:'/scheduling.php'}};
     window.chatReady=true;
     window.STONEFELLOW_CHAT_CONTINUITY={agentId:()=>7,conversationId:()=>42,isReady:()=>window.chatReady,isRestoring:()=>false,
@@ -492,6 +504,10 @@ try {
   await overviewTab.focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await opportunitiesTab.getAttribute('aria-selected'),'true');
+  await opportunities.getByRole('heading',{name:'Illustrate the rehearsal'}).waitFor();
+  assert.equal(await opportunities.getByRole('link',{name:'Location · Rehearsal room'}).getAttribute('href'),'/phone-tracking.php');
+  await opportunities.getByRole('button',{name:'Mute opportunity announcements'}).click();
+  await opportunities.getByRole('button',{name:'Enable opportunity announcements'}).waitFor();
   const opportunityWork=opportunities.getByRole('region',{name:'Agent work',exact:true});
   await opportunities.getByRole('region',{name:'YouTube pick',exact:true}).getByText('Quiet signal',{exact:true}).waitFor();
   const ownerFinding=opportunities.getByRole('region',{name:'Needs attention',exact:true}).locator(`[data-coordination-finding="${coordinationRef}"]`);

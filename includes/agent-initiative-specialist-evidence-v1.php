@@ -121,7 +121,8 @@ function vp3_initiative_source_specialist_v1(array $source): ?string
         'curiosity_finding'=>'curiosity',
         'mission','mission_evidence'=>'mission',
         'transcript','transcript_research'=>'transcripts',
-        'product_context','product_readiness','order','campaign','reward'=>'commerce',
+        'saved_place'=>'location',
+        'product_content','product_context','product_readiness','order','campaign','reward'=>'commerce',
         default=>vp3_initiative_tool_specialist_v1((string)($source['capability_tool']??'')),
     };
 }

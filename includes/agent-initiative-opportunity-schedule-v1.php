@@ -106,6 +106,12 @@ function vp3_initiative_schedule_opportunities_v1(PDO $pdo,array $user,array $po
         $failure=vp3_initiative_opportunity_failure_v1(vp3_initiative_coordination_failure_v1($error,'opportunity_check'));
         vp3_initiative_opportunity_trace_v1($user,$lane,$error);
     }
+    if($lane==='brainstorm'){
+        try{
+            require_once __DIR__.'/agent-opportunity-board.php';
+            vp3_opportunity_announce($pdo,$user,$policy);
+        }catch(Throwable $error){vp3_initiative_opportunity_trace_v1($user,$lane,$error);}
+    }
     try{
         vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$lane,$now,$state,$failure):void{
             vp3_initiative_owner_lock_v1($pdo,$user);

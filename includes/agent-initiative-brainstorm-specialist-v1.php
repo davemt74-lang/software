@@ -213,7 +213,10 @@ function vp3_brainstorm_prepare_v1(array $job,array $evidence,callable $infer): 
         'creative_guidance'=>'With little context, favor immediately useful image, playlist or small functional Canvas possibilities from ready tools. A generic starter is an optional general idea, not an inferred personal preference. Never invent history or ready capabilities.',
         'evidence'=>$rows,'tools'=>$tools,'specialists'=>$snapshot['briefs'],
         'specialist_reports'=>$snapshot['reports'],'creative_feedback'=>$snapshot['feedback'],
-        'quality_guidance'=>'Prefer a small number of useful, distinct ideas supported by the current sources. Connect specialists when their facts complement each other. '
+        'quality_guidance'=>'Prefer a small number of useful, distinct ideas supported by the current sources. For each source ask what it adds to the present opportunity, or whether it reveals a different opportunity. '
+            .'Use only contributors that change the interpretation, intended audience, timing, destination or action. Describe that contribution in the rationale. '
+            .'A repeated account of one event is one observation. Creative analogy is not factual evidence. For music artwork use the exact track lyrics when available; distinguish one track from an album theme. '
+            .'Use past edits and outcomes in their original project context; silence is not a preference. '
             .'Honor exact declined, deferred or owner-closed situations. A prepared continuation is not a completed owner objective. '
             .'Treat failed or unverified preparation as a reason to reassess, not as success or permission to retry automatically. Return no ideas when nothing useful is supported.',
         'budget'=>['max_jobs'=>0,'max_opportunities'=>3,'max_refs'=>5],
@@ -233,7 +236,7 @@ function vp3_brainstorm_prepare_v1(array $job,array $evidence,callable $infer): 
     return vp3_brainstorm_tool_result_v1($result)??throw new InvalidArgumentException('Invalid Brainstorming report.');
 }
 
-function vp3_brainstorm_result_current_v1(PDO $pdo,array $user,array $binding,array $goal,array $result): array
+function vp3_brainstorm_result_current_v1(PDO $pdo,array $user,array $binding,array $goal,array $result,?array &$verifiedEvidence=null): array
 {
     $normalized=vp3_brainstorm_tool_result_v1($result);
     if($normalized===null||($goal['report']??null)!==false)throw new Vp3InitiativeSourcesChangedV1();
@@ -247,11 +250,12 @@ function vp3_brainstorm_result_current_v1(PDO $pdo,array $user,array $binding,ar
     $inputs=array_keys(array_filter($snapshot['briefs'],static fn(array $brief):bool=>$brief['state']==='current_context'));
     if($discarded||$ideas!==$out['ideas']||$inputs!==$out['input_specialists']
         ||array_filter($ideas,static fn(array $idea):bool=>!vp3_creative_feedback_allows_v1($idea,$snapshot['feedback'],$snapshot['evidence'])))throw new Vp3InitiativeSourcesChangedV1();
+    $verifiedEvidence=$snapshot['evidence'];
     return $normalized;
 }
 
 /** Return one receipt-verified, currently authorized creative report to OB1. */
-function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding): ?array
+function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$verifiedEvidence=null): ?array
 {
     if(!function_exists('agent_job_engine_schema_ready_v1900')||!agent_job_engine_schema_ready_v1900($pdo))return null;
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';$binary=$sqlite?'BLOB':'BINARY';
@@ -275,7 +279,7 @@ function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding): ?array
         if(($goal['binding']??null)!==$binding||($saved['effect_state']??null)!=='private_draft_ready'
             ||!is_array($saved['initiative_tool_result']??null)
             ||($saved['initiative_draft']??null)!==($saved['initiative_tool_result']['draft']??null))continue;
-        try{$result=vp3_brainstorm_result_current_v1($pdo,$user,$binding,$goal,$saved['initiative_tool_result']);}
+        try{$result=vp3_brainstorm_result_current_v1($pdo,$user,$binding,$goal,$saved['initiative_tool_result'],$verifiedEvidence);}
         catch(PDOException $error){throw $error;}
         catch(RuntimeException $error){if(!in_array($error->getCode(),[403,404,409,503],true))throw $error;continue;}
         return ['run_id'=>(int)$row['id'],'key'=>hash('sha256',json_encode([$row['id'],$result],JSON_THROW_ON_ERROR)),

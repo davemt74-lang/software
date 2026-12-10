@@ -68,6 +68,22 @@ $creative=array_values(array_filter($reports,static fn(array $report):bool=>$rep
 canvas_pipeline_check(count($creative)===1&&$creative[0]['ideas'][0]['primary']===$ideaRef
     &&$authority['brainstorm']['run_id']===$run,
     'OB1 receives the same receipt-verified ideas with the exact original source references');
+require_once dirname(__DIR__).'/includes/agent-opportunity-board.php';
+$chat=$binding['conversation_id'];
+$board=vp3_opportunity_board($pdo,$owner,7,$chat);
+$idea=array_values(array_filter($board['items'],static fn($item)=>$item['objective']===$creative[0]['ideas'][0]['objective']))[0]??null;
+canvas_pipeline_check($idea!==null&&$idea['sources']&&$idea['contributors'],'Opportunities includes the verified creative result and its contributors');
+canvas_pipeline_check(!isset(vp3_opportunity_public_board($board)['items'][0]['work']),'Public projection keeps the internal queue payload private');
+vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'alerts','enabled'=>false]);
+canvas_pipeline_check(!vp3_opportunity_board($pdo,$owner,7,$chat)['alerts']&&vp3_opportunity_digest($pdo,$owner,7,$chat)===[],
+    'Owner can silence opportunity announcements while keeping the opportunity visible');
+vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'revisit','id'=>$idea['id'],'revision'=>$idea['revision']]);
+canvas_pipeline_check(!in_array($idea['id'],array_column(vp3_opportunity_board($pdo,$owner,7,$chat)['items'],'id'),true),
+    'Wait for a change suppresses the exact current opportunity');
+$conflict=false;
+try{vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'dismiss','id'=>$idea['id'],'revision'=>$idea['revision']]);}
+catch(RuntimeException $error){$conflict=$error->getCode()===409;}
+canvas_pipeline_check($conflict,'A stale review cannot dismiss a different opportunity');
 require_once dirname(__DIR__).'/includes/agent-specialist-invitations-v1.php';
 $invitationReports=vp3_specialist_invitation_reports_v1($pdo,vp3_agent_activity_scope_v1($pdo,$owner,7,(int)$binding['conversation_id']),$binding);
 canvas_pipeline_check(count(array_filter($invitationReports,static fn(array $row):bool=>$row['family']==='brainstorm'

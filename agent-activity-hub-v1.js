@@ -278,6 +278,7 @@
     sections?.replaceChildren();
     specialistsHost?.replaceChildren();
     coordinationHost?.replaceChildren();
+    resetOpportunityBoard();
     if (!specialistMode) orbSurface?.opportunities.replaceChildren();
     renderSummary();
     if (specialistMode && family(selectedSpecialist) === 'tasks') workspaceButton.textContent = 'Open workspace';
@@ -332,6 +333,69 @@
       if (chip.textContent !== labels[index]) chip.textContent = labels[index];
     });
   }
+  let boardRequest = null;
+  function resetOpportunityBoard() {
+    boardRequest?.abort();
+    boardRequest = null;
+    orbSurface?.board?.replaceChildren();
+  }
+  async function loadOpportunities(action = null) {
+    const current = scope();
+    const board = orbSurface?.board;
+    const endpoint = localUrl(cfg.opportunityBoardEndpoint);
+    if (!endpoint || !current?.cid || !board || !visible() || orbSurface.opportunities.hidden) return;
+    boardRequest?.abort();
+    const controller = new AbortController();
+    boardRequest = controller;
+    const url = new URL(endpoint,location.origin);
+    const payload = {agent_id:current.agent,conversation_id:current.cid};
+    const options = {signal:controller.signal,credentials:'same-origin',cache:'no-store',
+      headers:{'X-VP3-Working-Attention':current.binding}};
+    if (action) {
+      options.method = 'POST';
+      options.headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify({...payload,...action,csrf_token:cfg.csrf});
+    } else url.search = new URLSearchParams(payload);
+    const active = () => boardRequest === controller && signature(current) === signature(scope()) && visible();
+    board.setAttribute('aria-busy','true');
+    try {
+      const response = await fetch(url,options);
+      const data = await response.json();
+      if (!active()) return;
+      if (!response.ok || data.ok !== true || !Array.isArray(data.state?.items)) throw new Error(data.error || 'Opportunities are unavailable.');
+      const {alerts,items} = data.state;
+      const toggle = button(alerts ? 'Mute opportunity announcements' : 'Enable opportunity announcements',
+        () => void loadOpportunities({action:'alerts',enabled:!alerts}));
+      board.replaceChildren(node('h3','Specialist opportunities'),toggle);
+      for (const item of items) {
+        const card = node('article','','vp3-agent-activity-card');
+        card.append(node('small',item.priority + ' priority · ' + item.lead),node('h4',item.objective),node('p',item.rationale));
+        for (const source of item.sources) {
+          const href = localUrl(source.url);
+          const label = [source.specialist,source.title].filter(Boolean).join(' · ');
+          const sourceNode = node(href ? 'a' : 'span',label);
+          if (href) sourceNode.href = href;
+          const line = node('p');
+          line.append(sourceNode);
+          card.append(line);
+        }
+        const controls = node('div');
+        const choices = [['snooze','Snooze one day'],['revisit','Wait for a change'],['dismiss','Dismiss']];
+        if (item.can_prepare) choices.unshift(['prepare','Prepare image concept']);
+        for (const [kind,label] of choices) controls.append(button(label,() => void loadOpportunities({action:kind,id:item.id,revision:item.revision})));
+        card.append(controls);
+        board.append(card);
+      }
+      if (!items.length) board.append(node('p','No current specialist opportunities.'));
+    } catch (error) {
+      if (active()) board.replaceChildren(node('p',error.message),button('Refresh opportunities',() => void loadOpportunities()));
+    } finally {
+      if (boardRequest === controller) {
+        board.removeAttribute('aria-busy');
+        boardRequest = null;
+      }
+    }
+  }
   function createActivityTabs(overview,opportunities) {
     const list = node('div','','vp3-agent-activity-tabs');
     list.setAttribute('role','tablist');
@@ -353,6 +417,7 @@
         tab.setAttribute('aria-selected',String(i === index));
         panels[i].hidden = i !== index;
       });
+      if (index === 1) void loadOpportunities();
       if (focus) tabs[index].focus();
     }
     list.addEventListener('keydown',event => {
@@ -387,7 +452,7 @@
     contextLabel = node('p','','vp3-agent-activity-context');
     status = node('p','','vp3-agent-activity-status');
     status.setAttribute('role','status');
-    const refresh = button('Refresh',() => { stop(); void read(); });
+    const refresh = button('Refresh',() => { stop(); void read(); void loadOpportunities(); });
     refresh.className = 'vp3-agent-activity-refresh';
     header.append(heading,refresh,details,button('Close',() => close()));
     const summary = node('section','','vp3-agent-activity-summary');
@@ -420,6 +485,7 @@
     overview.id = 'vp3AgentActivityOverview';
     const opportunities = node('div','','vp3-agent-activity-tabpanel');
     opportunities.id = 'vp3AgentActivityOpportunities';
+    const board = node('section','','vp3-agent-activity-opportunities-group');
     const tabs = createActivityTabs(overview,opportunities);
     overview.append(summary,coordinationHost,sections,specialistsHost,listening,...(rules ? [rules.host] : []),
       ...(checkins ? [checkins] : []));
@@ -431,7 +497,7 @@
     host.hidden = true;
     const presenceObserver = new MutationObserver(renderPresence);
     orbSurface = {host,root,panel,status,verified,contextLabel,summaryBody,coordinationHost,sections,specialistsHost,listening,rules,
-      opportunities,tabs,presence,presenceObserver};
+      board,opportunities,tabs,presence,presenceObserver};
     window.dispatchEvent(new CustomEvent('vp3:agent-activity-listening-slot',{detail:{host:listening}}));
     window.dispatchEvent(new Event('vp3:agent-activity-ready'));
     return true;
@@ -3857,7 +3923,7 @@
       const elsewhere = item.actions.some(action => action?.kind === 'chat' && action.conversation_id !== current.cid);
       return elsewhere ? {...item,detail:'From another saved Chat. ' + (item.detail || '')} : item;
     }) || [];
-    if (ideas.length) {
+    if (ideas.length && !localUrl(cfg.opportunityBoardEndpoint)) {
       const ideasSection = node('section','','vp3-agent-activity-opportunities-group');
       ideasSection.setAttribute('aria-label','Ideas from Initiative');
       ideasSection.append(node('h3','Ideas from Initiative'),renderSource(current,{...suggestions,label:'',items:ideas}));
@@ -3884,6 +3950,7 @@
       media.append(node('h3','YouTube pick'),source);
       findings.push(media);
     }
+    if (localUrl(cfg.opportunityBoardEndpoint)) findings.unshift(orbSurface.board);
     orbSurface.opportunities.replaceChildren(...(findings.length ? findings :
       [node('p','No current opportunities or decisions to review.','vp3-agent-activity-status')]));
     contextLabel.textContent = [snapshot.agent_name,snapshot.current_chat?.title].filter(value => typeof value === 'string' && value.trim()).join(' · ');

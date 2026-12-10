@@ -163,7 +163,8 @@ function vp3_initiative_evidence_v1(PDO $pdo,array $user,DateTimeImmutable $now,
 function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutable $now,bool $includeScreen,array $screenSessions,?array &$coverage,?array $selectedRefs,int $agentId,bool $includeBrainstorm=true): array
 {
     $principal=vp3_initiative_principal_v1($pdo,$user,$agentId);
-    $current=vp3_catch_up_candidates_v1($pdo,$user,'all',$agentId,true,$now,true);
+    $priorities=[];
+    $current=vp3_catch_up_candidates_v1($pdo,$user,'all',$agentId,true,$now,true,0,$priorities);
     $coverage=$current['coverage']+['transcripts'=>'ready','screen_followup'=>$includeScreen?'ready':'forbidden'];
     $selected=$selectedRefs===null?null:array_fill_keys($selectedRefs,true);
     $kinds=[
@@ -180,6 +181,7 @@ function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutabl
         if($selected===null&&$counts[$family]>4)continue;
         $evidence[$ref]=['ref'=>$ref,'kind'=>$kinds[$family],'title'=>$item['title'],'detail'=>$item['reason'],
             'url'=>$item['url'],'revision'=>$current['source_revisions'][$ref]];
+        if(($priorities[$ref]??0)>=90)$evidence[$ref]['priority']='high';
     }
     if($includeScreen&&$agentId===0){
         require_once __DIR__.'/agent-initiative-screen-v1.php';
