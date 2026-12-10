@@ -81,7 +81,9 @@ function vp3_gmail_chat_link_source_v1(PDO $pdo,array $user,int $agentId,int $co
     $source = $context['source'] ?? null;
 
     if ($source === 'agent_connection_gmail_inbox_update' && $itemRef !== null) {
-        $view = agent_connection_gmail_inbox_update_history_v1($pdo,$scope,$agentId,$conversationId,$context,$chatMessageId);
+        $view = isset($context['gmail_inbox_priority_v1'])
+            ? agent_connection_gmail_inbox_priority_history_v1($pdo,$scope,$agentId,$conversationId,$context,$chatMessageId)
+            : agent_connection_gmail_inbox_update_history_v1($pdo,$scope,$agentId,$conversationId,$context,$chatMessageId);
         foreach ($view['review']['items'] ?? [] as $item) {
             if (($item['item_ref'] ?? null) !== $itemRef || agent_connection_gmail_inbox_ignored_v1($item,$scope['policy']['rules'])) continue;
             return ['scope'=>$scope,'item_ref'=>$itemRef,'kind'=>!empty($view['routine_digest']) ? 'digest' : 'inbox_update',

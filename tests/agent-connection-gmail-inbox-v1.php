@@ -382,28 +382,21 @@ try {
     inbox_check(($bySubject['Annual renewal']['due_date']??null)===$dueDate,'the body provides the renewal deadline');
     inbox_check(($bySubject['Re: Delivery schedule']['matter_id']??null)===$matterId,'the exact reply advances the existing delivery matter');
     inbox_check(($scanStatus()['total']??null)===25,'the complete scan counts all 25 eligible messages');
+    inbox_check((int)$pdo->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id=11')->fetchColumn()===3,
+        'an owner with no Gmail Chat anchor receives all three scan slices with the browser closed');
     $deliveryState = agent_connection_gmail_inbox_update_deliver_v1($pdo,$owner,0,11);
     $allPosts = $pdo->query("SELECT * FROM chat_messages WHERE conversation_id=11 AND role='assistant' ORDER BY id")->fetchAll();
     $allProjected = agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,0,11,$allPosts);
-    $isRoutine = static fn(array $post): bool => (json_decode((string)$post['context_json'],true)['gmail_inbox_update_v1']['routine_digest']??false)===true;
-    $posts = array_values(array_filter($allPosts,static fn(array $post): bool => !$isRoutine($post)));
-    $projected = array_values(array_filter($allProjected,static fn(array $post): bool => !$isRoutine($post)));
-    $routinePosts = array_values(array_filter($allProjected,$isRoutine));
-    $routineItems = array_map(static fn(array $post): array => json_decode($post['context_json'],true)['gmail_inbox_review_v1']['review']['items'],$routinePosts);
+    $lists = array_map(static fn(array $post):array => json_decode($post['context_json'],true)['gmail_inbox_review_v1'], $allProjected);
+    $items = array_merge(...array_map(static fn(array $list):array => $list['review']['items'],$lists));
     $postedCount = count($allPosts);
-    $context = json_decode($projected[0]['context_json']??'',true,16);
-    $chatItems = $context['gmail_inbox_review_v1']['review']['items']??[];
-    inbox_check(count($notices())===1 && count($posts)===1 && count($chatItems)===2
-        && in_array($dueDate,array_column(array_column($chatItems,'triage'),'due_date'),true)
+    inbox_check(count($notices())===1 && $postedCount===3 && array_column($lists,'arrival_list')===[true,true,true]
+        && array_map(static fn(array $list):int => $list['review']['total'],$lists)===[10,10,5]
+        && count(array_unique(array_column($items,'item_ref')))===25
+        && in_array($dueDate,array_column(array_column($items,'triage'),'due_date'),true)
         && ($deliveryState['inbox_updates']['pending']??true)===false
         && !str_contains(json_encode([$allProjected,$classified],JSON_THROW_ON_ERROR),'BODY_PRIVATE_SENTINEL'),
-        'the private Chat receives one review with only the two meaningful changes, and no message body is retained');
-    $routineRefs=array_column(array_merge(...$routineItems),'item_ref');
-    inbox_check($postedCount===4&&array_map('count',$routineItems)===[10,10,3]
-        &&count(array_unique($routineRefs))===23
-        &&array_filter(array_merge(...$routineItems),static fn(array $item): bool => ($item['triage']['alert']??null)!==false)===[],
-        'the same scan preserves all 23 routine headers in bounded separate import receipts without promoting them to attention alerts');
-
+        'each scan slice posts one actionable list covering all 25 messages with content analysis off');
     require_once dirname(__DIR__).'/includes/agent-initiative-specialist-reports-v1.php';
     $planningChat=['conversation_id'=>11,'revision'=>str_repeat('a',32)];
     $reportProof=[];
@@ -548,7 +541,7 @@ try {
     inbox_check($savedSend && $projectCanvas()['rows'][2]['stage']==='awaiting_reply',
         'an exact verified send and its registered watch move only the matching Canvas row to waiting');
     $pdo->prepare("UPDATE agent_connection_email_followups_v1 SET status='delivered',reply_message_id='canvas_reply',reply_chat_message_id=?
-        WHERE operation_key=?")->execute([(int)$posts[0]['id'],$operation]);
+        WHERE operation_key=?")->execute([(int)$allPosts[2]['id'],$operation]);
     $watch = ['owner_user_id'=>1]+$receipt;
     $reply = ['thread_id'=>'canvas_approval','message_id'=>'canvas_reply','received_at_ms'=>($sentAt+1)*1000,
         'from'=>'deadline-private@example.test','subject'=>'The latest verified reply','labels'=>['INBOX']];

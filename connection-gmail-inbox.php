@@ -20,7 +20,15 @@ $result = $pdo ? 'inbox_invalid' : 'inbox_unavailable';
 if ($pdo && $user && vp3_connection_settings_post_allowed_v1($user)
     && is_string($_POST['csrf_token'] ?? null) && verify_csrf()) {
     try {
-        $result = agent_connection_gmail_inbox_save_v1($pdo,$user,$_POST);
+        if (($_POST['action'] ?? '') === 'check_now') {
+            require_once __DIR__.'/includes/agent-connection-gmail-inbox-status-v1.php';
+            $ref = $_POST['check_ref'] ?? null;
+            if (is_string($ref) && preg_match('/^[a-f0-9]{64}$/D',$ref)) {
+                $result = agent_connection_gmail_inbox_check_now_v1($pdo,$user,$ref);
+            }
+        } else {
+            $result = agent_connection_gmail_inbox_save_v1($pdo,$user,$_POST);
+        }
     } catch (AgentConnectionExceptionV1 | AgentConnectionGmailExceptionV1 $error) {
         $result = match ($error->getCode()) {
             400,422 => 'inbox_invalid',

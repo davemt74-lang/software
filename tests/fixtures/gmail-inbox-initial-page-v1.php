@@ -39,7 +39,19 @@ function agent_connection_gmail_inbox_policy_v1(PDO $pdo, int $owner): array
         'last_review_json'=>isset($GLOBALS['fixtureReview']['chat_result']['latest'])?'{}':''];
 }
 
-function agent_connection_gmail_inbox_background_status_v1(PDO $pdo, array $user, bool $includeResults = true): ?array
+function agent_connection_gmail_inbox_bound_scope_v1(PDO $pdo,array $user): array
+{
+    return ['state'=>'ready','generation'=>'fixture','provider_ready'=>true,
+        'policy'=>agent_connection_gmail_inbox_policy_v1($pdo,$user['id'])];
+}
+function agent_connection_gmail_inbox_batches_ready_v1(PDO $pdo): bool { return true; }
+function agent_connection_gmail_inbox_manual_ref_v1(array $policy): string { return str_repeat('c',64); }
+function agent_connection_gmail_inbox_latest_post_url_v1(PDO $pdo,array $scope): ?string
+{
+    return $GLOBALS['fixtureReview']['latest_post_url'] ?? null;
+}
+
+function agent_connection_gmail_inbox_background_view_v1(PDO $pdo, array $scope, bool $includeResults = true): ?array
 {
     if ($includeResults) throw new RuntimeException('Connections only needs check status here.');
     return $GLOBALS['fixtureReview']['inbox_background'] ?? null;

@@ -599,7 +599,9 @@
       const answered = item.answered_in_gmail === true;
       if (answered) actions.append(node('small','Already replied in Gmail.'));
       if (!answered || digestTarget) {
-        const controls = replyButtons(`review item ${ref}`,request,digestTarget ? 'Auto response (costs tokens)' : undefined);
+        const controls = marker?.arrival_list === true || marker?.routine_digest === true
+          ? [itemButton('Reply','reply',() => request(`Reply to Gmail review item ${ref}`))]
+          : replyButtons(`review item ${ref}`,request);
         if (answered) for (const control of controls) control.disabled = true;
         actions.append(...controls);
       }
@@ -641,6 +643,7 @@
       for (const item of entries.slice(offset,offset+pageSize)) {
         const row = node('li');
         row.append(node('strong',item.subject.slice(0,500) || '(No subject)'));
+        if (routine) row.append(node('span',item.from.slice(0,500),'connections-muted'));
         if (routine && includePreview) {
           const preview = typeof item.preview === 'string' ? item.preview.trim().slice(0,320) : '';
           if (preview) {
@@ -891,6 +894,7 @@
         panel.append(node('strong',headline));
         const time = resultTime(row.dataset.chatCreatedAt,value.at);
         if (time) panel.append(time);
+        if (marker.priority_item !== true) panel.append(node('p','Here’s what arrived since the last inbox check.'));
         if (!routine
             && [value.important,value.replies].every(count => Number.isSafeInteger(count) && count >= 0 && count <= value.total)) {
           panel.append(node('small',`${value.important} important · ${value.replies} ${value.replies === 1 ? 'reply' : 'replies'}`));
@@ -900,6 +904,12 @@
           panel.dataset.gmailRoutineDigest = 'true';
           panel.dataset.gmailRoutinePreview = String(includePreview);
           const page = itemList(value.items,null,marker,includePreview);
+          if (page) {
+            panel.append(page.list);
+            if (page.more) panel.append(page.more);
+          }
+        } else if (marker.arrival_list === true) {
+          const page = itemList(value.items,null,marker);
           if (page) {
             panel.append(page.list);
             if (page.more) panel.append(page.more);
