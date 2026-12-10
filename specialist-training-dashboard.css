@@ -1,0 +1,41 @@
+.chat-main.training-main {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.training-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.training-dashboard {
+  width: 100%;
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1rem clamp(1rem, 3vw, 2rem) 3rem;
+  color: #172c35;
+  line-height: 1.55;
+}
+/* The shared header displays the title. Keep a page heading for heading navigation. */
+.training-page-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  margin: 0;
+}
+.training-dashboard > section { margin-top: 2rem; }
+.training-dashboard :is(h2, h3) { margin: .35em 0; line-height: 1.2; }
+.training-dashboard a:not(.training-start) { color: #075b57; }
+.training-dashboard :focus-visible { outline: 3px solid #ad5700; outline-offset: 3px; }
+.training-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:.85rem;margin-top:1rem}
+.training-card{display:flex;flex-direction:column;padding:1.1rem;border:1px solid #c9d7d5;border-radius:.6rem;background:white;overflow-wrap:anywhere}
+.training-heading{display:flex;align-items:center;gap:.65rem}.training-heading img{object-fit:cover;border-radius:50%}
+.training-card h4{margin:.9rem 0 0}.training-card p{margin:.7rem 0}
+.training-card progress{width:100%;height:.6rem;accent-color:#145f57}
+.training-links{display:flex;flex-wrap:wrap;align-items:center;gap:.9rem;margin-top:auto;padding-top:1rem}
+.training-start{background:#145f57;color:white;padding:.5rem .85rem;border-radius:.35rem;text-decoration:none}
+
+.training-planned{margin-top:.6rem}.training-planned summary{cursor:pointer;color:#075b57}.training-planned ul{padding-left:1.3rem}
+
+.training-resume-card{padding:1rem;border:1px solid #c9d7d5;border-radius:.6rem;background:white;overflow-wrap:anywhere}
+.training-resume-card p{margin:.5rem 0}
