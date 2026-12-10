@@ -21,7 +21,7 @@ const server=http.createServer(async(req,res)=>{
     }else{
       const b=JSON.parse(raw);calls.push(b);
       assert.equal(b.conversation_id,11);assert.equal(b.agent_id,7);
-      if(b.action==='try_on_sample_info')out={sample:{brand:'Sol Arcade',product:'Amber lens frames',ppr_cents:50,artwork:'/photo'}};
+      if(b.action==='try_on_sample_info')out={sample:{brand:'Sol Arcade',product:'Amber lens frames',ppr_cents:50,artwork:'/photo'},recent_photos:[{id:81,label:'Try-on result · Last outfit'}]};
       if(b.action==='try_on_sample_generate')out={generation:{id:'sample',status:'queued'}};
       if(b.action==='try_on_portraits')out={likeness,portraits:[{id:5,revision:'r',display_name:'David'}]};
       if(b.action==='try_on_likeness'){likeness={version:'v',portrait:b.enabled?b.portrait:null};out={likeness};}
@@ -125,6 +125,11 @@ try{
   await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('personalized test ad is in this Chat'));
   const upload=calls.filter(c=>c.action==='try_on_sample_generate').at(-1);
   assert.equal(upload.portrait.kind,'media');assert.equal(upload.likeness_version,undefined);
+  await get('recent').selectOption('81');
+  await page.waitForFunction(()=>document.querySelector('[data-portrait]').src.endsWith('/photo'));
+  await get('generate').click();
+  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('personalized test ad is in this Chat'));
+  assert.equal(calls.filter(c=>c.action==='try_on_sample_generate').at(-1).portrait.id,81);
   console.log('PASS sample PPR deep link, saved likeness and uploaded try-on image; one sample request each.');
   console.log('Passed upload, approved and reused portraits, two-reference generation, one-time screen crop, camera and extension handoff journeys.');
 }finally{await browser.close();server.close();}

@@ -14,6 +14,7 @@
     <section><h3>Your portrait</h3><img data-portrait alt="Portrait for this preview" hidden>
     <label>Agent Eyes participant portrait<select data-grants><option value="">Choose a portrait</option></select></label>
     <p>Participants appear here after they approve a portrait for creative images in this Chat.</p>
+    <label data-recent-label hidden>Recent Try This On images<select data-recent></select></label>
     <button data-sample-likeness hidden>Use my saved ad likeness</button> <button data-load>Add photo</button> <button data-selfie>Take selfie</button><input data-face type="file" accept="image/*" hidden>
     <input data-native-face type="file" accept="image/*" capture="user" hidden>
     <label><input data-remember type="checkbox"> Reuse this portrait in this Chat</label></section></div>
@@ -95,7 +96,7 @@
     return {choice:{kind:'media',id,revision:r.reference.revision},preview:r.asset.url};
   }
   function showChoice(s,name,value){
-    check(s);if(name==='product'){changeMatch();s.testId=null;s.brandAsset=null;el('marketing').hidden=true;el('retest-note').hidden=true;el('trace').hidden=true;}s[name]=value;s.request=null;el('output').hidden=true;update(s);
+    check(s);if(name==='product'){changeMatch();s.testId=null;s.brandAsset=null;el('marketing').hidden=true;el('retest-note').hidden=true;el('trace').hidden=true;}if(sampleKey&&name==='portrait'&&value?.choice?.id!==Number(el('recent').value))el('recent').value='';s[name]=value;s.request=null;el('output').hidden=true;update(s);
   }
   async function setPortrait(s,choice){
     const token=++s.portraitVersion;
@@ -119,6 +120,10 @@
       el('provider-note').textContent='Generate uses one image request with your selected photo for this sample and posts the test ad to this private Chat. Advertiser charge $0.00.';
       el('generate').textContent='Generate my sample ad';
       const info=await api(s,'try_on_sample_info',{sample:sampleKey});
+      const recent=el('recent');
+      recent.replaceChildren(new Option('Choose a saved image',''));
+      for(const photo of info.recent_photos||[])recent.add(new Option(photo.label,String(photo.id)));
+      el('recent-label').hidden=recent.options.length<2;
       s.product={preview:info.sample.artwork};el('product').alt=info.sample.product;
       dialog.querySelector('.try-pair h3').textContent=info.sample.brand+' · '+info.sample.product;
       say('Simulated PPR $'+(info.sample.ppr_cents/100).toFixed(2));update(s);
@@ -312,6 +317,13 @@
       Number(el('fit-x').value)/100,Number(el('fit-y').value)/100,Number(el('fit-size').value)/100);
     check(s);el('output').src=result.canvas.toDataURL('image/jpeg',.88);el('output').hidden=false;return result;
   }
+  el('recent').onchange=act(async s=>{
+    const id=Number(el('recent').value);
+    if(!id)return;
+    const version=++s.portraitVersion;
+    const value=await getMedia(s,id);
+    if(s.portraitVersion===version){el('grants').value='';showChoice(s,'portrait',value);}
+  });
   el('sample-likeness').onclick=act(async s=>{
     if(s.likeness?.portrait){await setPortrait(s,s.likeness.portrait);s.portrait.permission=s.likeness.version;}
   });

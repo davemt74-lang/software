@@ -154,7 +154,9 @@ expectTry($one['actions'][0]['url']===vp3_sample_ads_catalog()['mesa']['affiliat
 
 $sampleRun=static fn($key,$fields)=>$call('try_on_sample_generate',['sample'=>$key,'confirmed'=>true]+$fields)['generation'];
 foreach(['northline'=>35,'sol'=>50] as $key=>$price){
-    $info=$call('try_on_sample_info',['sample'=>$key])['sample'];
+    $sampleInfo=$call('try_on_sample_info',['sample'=>$key]);$info=$sampleInfo['sample'];
+    expectTry($sampleInfo['recent_photos']!==[]&&vp3_sample_ppr_recent_photos($pdo,$user,8,12)===[],
+        'recent try-on images are offered only in their original private Agent Chat');
     expectTry($info['ppr_cents']===$price,'sample price is served by the test catalog');
     $choice=$choices[1];$fields=['request'=>bin2hex(random_bytes(16)),'portrait'=>$choice];
     if($key==='northline'){

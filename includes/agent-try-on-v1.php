@@ -158,6 +158,28 @@ function vp3_ad_analyze_image(array $user,int $agent,int $chat,string $image,Clo
     return $match;
 }
 
+function vp3_sample_ppr_recent_photos(PDO $db,array $user,int $agent,int $chat):array
+{
+    if(!table_exists('agent_image_generations_v1'))return [];
+    $q=$db->prepare("SELECT asset_id,config_json FROM agent_image_generations_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
+        AND asset_id>0 AND JSON_EXTRACT(config_json,'$.mode')='try_on'
+        AND JSON_EXTRACT(config_json,'$.ad_delivery') IS NULL AND JSON_EXTRACT(config_json,'$.sample_ppr') IS NULL
+        ORDER BY created_at DESC,generation_id DESC LIMIT 8");
+    $q->execute([(int)$user['id'],$agent,$chat]);$photos=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $portrait=json_decode($row['config_json'],true)['references'][0]??null;
+        $ids=[(int)$row['asset_id']=>'Try-on result'];
+        if(($portrait['kind']??null)==='media')$ids[(int)$portrait['id']]='Uploaded try-on photo';
+        foreach($ids as $id=>$label){
+            if(isset($photos[$id]))continue;
+            $asset=media_studio_asset($id,$user);
+            if(!$asset||$asset['media_type']!=='photo'||(int)$asset['file_size']>4194304||!media_studio_asset_payload($asset)['available'])continue;
+            $photos[$id]=['id'=>$id,'label'=>$label.' · '.($asset['title']?:'Photo #'.$id)];
+        }
+    }
+    return array_values($photos);
+}
+
 function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,array $in,?Closure $analyze=null): array
 {
     if(vp3_participant_scope_v1()!==null)throw new DomainException('Open the owner’s private Chat.',403);
@@ -169,7 +191,7 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
         $id=$in['sample']??null;
         $ad=is_string($id)?(vp3_sample_ppr_catalog()[$id]??null):null;
         if(!$ad)throw new InvalidArgumentException('Choose one of the sample PPR ads.');
-        if($in['action']==='try_on_sample_info')return ['sample'=>['brand'=>$ad['brand'],'product'=>$ad['product'],'ppr_cents'=>$ad['bid'],'artwork'=>url('/assets/try-on-samples/'.$id.'.jpg')]];
+        if($in['action']==='try_on_sample_info')return ['sample'=>['brand'=>$ad['brand'],'product'=>$ad['product'],'ppr_cents'=>$ad['bid'],'artwork'=>url('/assets/try-on-samples/'.$id.'.jpg')],'recent_photos'=>vp3_sample_ppr_recent_photos($db,$user,$agent,$chat)];
         if(($in['confirmed']??false)!==true||!is_string($in['request']??null)||!preg_match('/^[a-f0-9]{32}$/D',$in['request']))
             throw new InvalidArgumentException('Confirm the sample render for this photo.');
         $request=hash('sha256',implode('|',['sample-ppr',$agent,$chat,$id,$in['request']]));
