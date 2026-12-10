@@ -21,8 +21,11 @@ try {
 }
 $published=array_filter($cards,static fn(array $card)=>!empty($card['courses']));
 $lessons=[];
-foreach ($published as $card) array_push($lessons,...array_values($card['courses']));
-$complete=count(array_filter($lessons,static fn(array $course)=>$course['best']===$course['total']));
+foreach ($published as $card) {
+    foreach ($card['courses'] as $course) $lessons[]=$course+['specialist'=>$card['name']];
+}
+$completed=array_filter($lessons,static fn(array $course)=>$course['best']===$course['total']);
+$suggestion=vp3_training_suggestion_v1($cards,$sessions);
 ?>
 <!doctype html>
 <html lang="en">
@@ -47,10 +50,16 @@ require __DIR__.'/includes/member-header.php';
 ?>
 <div class="training-scroll"><div class="training-dashboard">
 <h1 id="training-title" class="training-page-heading">Specialist Training</h1>
-<?php if ($cards): ?><p><?=count($cards)?> specialists · <?=$complete?> of <?=count($lessons)?> published lessons completed</p><?php endif; ?>
+<?php if ($cards): ?><p><?=count($cards)?> specialists · <?=count($completed)?> of <?=count($lessons)?> published lessons completed</p><?php endif; ?>
+<?php if ($suggestion): ?><section aria-label="Suggested training"><h2>Suggested training</h2>
+<a href="<?=e($suggestion['url'])?>"><?=e($suggestion['action'].' · '.$suggestion['lesson'])?></a>
+<p><?=e($suggestion['next'])?> · <?=(int)$suggestion['stage']?> of <?=(int)$suggestion['total']?> checkpoints completed</p></section><?php endif; ?>
+<?php if ($completed): ?><section aria-label="Completed training"><h2>Completed training</h2>
+<ul><?php foreach ($completed as $course): ?><li><?=e($course['specialist'])?> · <strong><?=e($course['lesson'])?></strong></li><?php endforeach; ?></ul></section><?php endif; ?>
 <?php if ($sessions): ?><section id="continue-training"><h2>Continue training</h2><div class="training-grid">
 <?php foreach ($sessions as $lesson=>$attempts): foreach ($attempts as $attempt=>$session): ?>
 <article class="training-resume-card"><h3><?=e($session['name'])?></h3><p><?=e($session['specialist'])?> · <?=(int)$session['stage']?> of <?=$session['total']?> checkpoints<?=e($session['detail']?' · '.$session['detail']:'')?></p>
+<p>Next step · <?=e(vp3_training_steps_v1($lesson)[(int)$session['stage']])?></p>
 <a href="<?=e($session['url'])?>">Resume lesson</a>
 <?php if ($remindersReady): ?> · <a href="<?=e(vp3_training_reminder_link_v1($lesson,(string)$attempt))?>"><?=isset($reminders[$lesson][$attempt])?'Manage reminder':'Remind me'?></a><?php endif; ?></article>
 <?php endforeach; endforeach; ?></div></section><?php endif; ?>

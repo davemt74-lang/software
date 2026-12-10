@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/specialist-training-page.php';
 require_once __DIR__.'/includes/agent-specialist-management-v1.php';
 require_once __DIR__.'/includes/specialist-training-calendar-v1.php';
 header('Cache-Control: private, no-store');
@@ -63,10 +64,10 @@ try {
     $error=$known?$ex->getMessage():'The lesson could not load. Refresh to retry.';
 }
 $stage=(int)($run['stage']??0);
-$steps=['Create a practice event','Reopen the saved event','Move the event to a different time','Verify the new time and time zone','Lesson completed'];
-?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Reschedule a practice event · Specialist Training</title><link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"></head><body><main>
-<nav><a href="<?=e(url('/specialist-training-dashboard.php'))?>">Specialist Training</a></nav>
-<header><div>Planning</div><h1>Reschedule a practice event</h1></header>
+require_once __DIR__.'/includes/specialist-training-curriculum-v1.php';
+$steps=vp3_training_steps_v1('reschedule');
+vp3_training_page_open('Reschedule a practice event');
+?>
 <?php if ($error): ?><p role="alert"><?=e($error)?></p><?php endif; ?>
 <?php if ($ready): ?><section><p><?=$stage?> of 4 checkpoints</p><h2><?=e($steps[$stage])?></h2>
 <?php if ($event && $event['status']==='active'):
@@ -80,4 +81,4 @@ $local=user_calendar_event_local_parts_v1300($event,$event['timezone']); ?>
 <input type="hidden" name="request_id" value="<?=bin2hex(random_bytes(16))?>"><?php vp3_training_time_fields_v1($zone); ?>
 <?php elseif ($stage===3): ?><input type="hidden" name="revision" value="<?=e(section12_revision($event))?>"><label><input type="checkbox" name="confirmed" value="yes" required> I verified the displayed date, time and time zone.</label><?php endif; ?>
 <button><?=e(['Create practice event','Open saved event','Check saved change','Finish lesson'][$stage])?></button></form>
-<?php endif; if ($id): ?><p><a href="<?=e(url('/specialist-training-planning.php'))?>">Start a new practice event</a></p><?php endif; ?></section><?php endif; ?></main></body></html>
+<?php endif; if ($id): ?><p><a href="<?=e(url('/specialist-training-planning.php'))?>">Start a new practice event</a></p><?php endif; ?></section><?php endif; vp3_training_page_close(); ?>

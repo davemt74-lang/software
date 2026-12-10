@@ -33,3 +33,13 @@ function vp3_training_curriculum_v1(): array
         'development'=>['result'=>'Review a workflow test result','revision'=>'Compare a proposed workflow revision with its baseline'],
     ];
 }
+
+function vp3_training_steps_v1(string $lesson): array
+{
+    return match ($lesson) {
+        'first-list'=>['Create a list','Add an item','Mark the item complete','Reopen the saved list','Lesson completed'],
+        'reschedule'=>['Create a practice event','Reopen the saved event','Move the event to a different time','Verify the new time and time zone','Lesson completed'],
+        'shared-shopping'=>['Claim the practice item','Approve and remember a replacement','Pick up the remembered replacement','Lesson completed'],
+        'incoming'=>['Receive a call with Agent Voice on','Receive a second call with Agent Voice off','Open the matching voicemail','Review the original callback line','Lesson completed'],
+    };
+}
