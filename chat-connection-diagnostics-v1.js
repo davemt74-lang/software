@@ -77,9 +77,15 @@
   window.fetch=function(input,init){
     const name=filename(typeof input==='string'||input instanceof URL?String(input):input?.url);
     if(!current()||!endpoints.has(name))return previousFetch.apply(this,arguments);
-    let action='';
-    try{if(typeof init?.body==='string'&&init.body.length<=16384){const value=JSON.parse(init.body)?.action;if(actions.has(value))action=value;}}
-    catch{}
+    let action='', openingHistory=false;
+    try {
+      if(typeof init?.body==='string' && init.body.length<=16384) {
+        const payload=JSON.parse(init.body);
+        if(actions.has(payload?.action))action=payload.action;
+        openingHistory=action==='load' && history?.state==='loading' && payload.conversation_id===history.conversationId
+          && !payload.before_message_id && !payload.after_message_id;
+      }
+    } catch {}
     if(!action)try{const value=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href).searchParams.get('action');if(actions.has(value))action=value;}catch{}
     if(name==='agent-activity-hub-v1.php'){
       const view=new URL(input instanceof Request?input.url:String(input),location.href).searchParams.get('view');
@@ -89,7 +95,7 @@
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
     if(name==='phone-workspace-v1.php'&&action==='state')phoneWorkspace=row;
-    if(['chat.php','chat-v236.php'].includes(name)&&action==='load')historyRequest=row;
+    if(['chat.php','chat-v236.php'].includes(name)&&openingHistory)historyRequest=row;
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
       if(row===historyRequest && current()){
@@ -134,6 +140,7 @@
     if(!current()||!['loading','ready','failed','cancelled'].includes(value?.state)
       ||!Number.isSafeInteger(value.conversationId)||value.conversationId<1)return;
     const reason=['server','session','network','timeout','aborted','response','unavailable','history_empty','history_markup','history_json','history_body_read','history_rejected'].includes(value.reason)?value.reason:null;
+    if(value.state==='loading' && value.phase==='request')historyRequest=null;
     const same=history?.conversationId===value.conversationId&&!(value.state==='loading'&&history.state!=='loading');
     history={state:value.state,conversationId:value.conversationId,reason,
       phase:['request','response','rendering'].includes(value.phase)?value.phase:same?history.phase:'request',

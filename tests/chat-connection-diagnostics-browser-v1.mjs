@@ -124,6 +124,11 @@ try{
    await page.evaluate(()=>fetch('/api/agent-task-controls-v1.php?action=replacement_pending&token=PRIVATE_FEATURE_TOKEN'));
    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-features]').textContent.includes('replacement_pending'));
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
+   if (!missingCore) {
+     const historyId=await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().historyRequest.id);
+     await page.evaluate(()=>fetch('/api/chat.php',{method:'POST',body:JSON.stringify({action:'load',conversation_id:42,before_message_id:15})}));
+     assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().historyRequest.id),historyId,'Paging cannot replace the opening request in Debug');
+   }
    const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.match(copied,/Phone failure: connections.*missing_column/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
    assert.match(copied,/Specialist reports: agent-activity-hub-v1.php · media · HTTP 404/);
    assert.match(copied,/Future specialist:.*Panel: wrong scope or format · HTTP 200/);
