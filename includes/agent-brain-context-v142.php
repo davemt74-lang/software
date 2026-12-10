@@ -64,6 +64,8 @@ function agent_brain_v99_context(array $user,string $query,int $limit=12): array
     if(function_exists('agent_memory_v123_reconcile_user'))agent_memory_v123_reconcile_user($user);
     $deep=agent_brain_v99_history_intent($query);$terms=agent_brain_v99_terms($query);$context=[];if(function_exists('player_history_brain_context'))foreach(player_history_brain_context($user,$query,$agentId) as $item)$context[]=$item;if(function_exists('tv_brain_context_v1')&&table_exists('tv_watching_records_v1'))foreach(tv_brain_context_v1($pdo,$user,$query) as $item)$context[]=$item;foreach(agent_brain_v123_system_context($user,$conversationId) as $item)$context[]=$item;
     require_once __DIR__.'/agent-media-preferences-v1.php';
+    require_once __DIR__.'/media-library-lyrics.php';
+    foreach(vp3_lyrics_brain_context($pdo,$user,$agentId,$conversationId,$query) as $item)$context[]=$item;
     foreach(vp3_media_preferences_brain_context_v1($pdo,$user,$agentId,$conversationId,$query) as $item)$context[]=$item;
 
     $archiveCount=agent_brain_v99_scalar('SELECT COUNT(*) FROM agent_chat_archive a WHERE a.user_id=? AND '.$archiveScope,array_merge([$uid],$archiveParams));

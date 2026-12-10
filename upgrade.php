@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__.'/includes/media-library-lyrics.php';
 require_once __DIR__.'/includes/companion-tools-schema.php';
 require_once __DIR__.'/includes/agent-specialist-installer-v1.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
@@ -452,6 +453,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_hardware_store_payment_ready_schema_v1($schemaConnection)
         && vp3_hardware_owned_ready_v1($schemaConnection)
         && vp3_device_ready_v1($schemaConnection)
+        && vp3_lyrics_ready($schemaConnection)
         && vp3_media_collections_ready_v1($schemaConnection)
         && vp3_profile_image_catalog_ready_v1($schemaConnection)
         && vp3_profile_image_edit_ready_v1($schemaConnection)
@@ -644,6 +646,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_hardware_owned_install_v1($pdo);
             vp3_device_install_v1($pdo);
             vp3_media_collections_install_v1($pdo);
+            vp3_lyrics_install($pdo);
             vp3_profile_image_catalog_install_v1($pdo);
             artist_listening_v237_ensure_schema();
             studio_participants_ensure_schema();

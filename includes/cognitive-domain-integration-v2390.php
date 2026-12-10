@@ -34,7 +34,7 @@ function vp3_cognitive_domain_event_types_v2390(): array
             'action_request.created','action_request.approved','action_request.completed',
         ],
         'media_studio'=>[
-            'media.asset_created','recording.completed','transcription.completed','project.updated','export.completed',
+            'media.asset_created','track.updated','recording.completed','transcription.completed','project.updated','export.completed',
         ],
         'analytics_attribution'=>[
             'analytics.signal_detected','referral.attributed','conversion.attributed',
@@ -258,7 +258,7 @@ function vp3_cognitive_domain_row_v2390(PDO $pdo,array $user,array $ref): ?array
         foreach(['relay_token_enc','homeserver_token_enc','pending_claim_token_enc','pending_code','pending_request_id'] as $key)unset($row[$key]);
         return $row;
     }
-    if($type==='media_asset'&&ctype_digit($id)&&function_exists('media_studio_asset'))return media_studio_asset($user,(int)$id);
+    if($type==='media_asset'&&ctype_digit($id)&&function_exists('media_studio_asset'))return media_studio_asset((int)$id,$user);
     if($type==='attribution_event'&&ctype_digit($id)){
         $stmt=$pdo->prepare('SELECT id,referral_id,owner_user_id,agent_contact_id,property_id,event_type,value_amount,occurred_at FROM vp3_agent_referral_events WHERE id=? AND owner_user_id=? LIMIT 1');$stmt->execute([(int)$id,$uid]);return $stmt->fetch()?:null;
     }

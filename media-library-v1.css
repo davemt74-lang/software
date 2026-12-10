@@ -145,3 +145,12 @@
 }
 .vp3-media-generation-card { padding: .8rem; border: 1px solid #dce2ea; border-radius: .7rem; overflow-wrap: anywhere; }
 .vp3-media-generation-card img { display: block; width: 100%; max-height: 16rem; object-fit: contain; margin-bottom: .7rem; background: #edf2f7; }
+
+.vp3-music-tools { margin-block: 1rem; }
+.vp3-music-tools summary { cursor: pointer; font-weight: 600; }
+.vp3-music-tools label { display: block; margin-block: .8rem; }
+.vp3-music-tools [hidden] { display: none; }
+.vp3-music-tools textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; }
+.vp3-music-tools button { margin: .25rem; }
+
+.vp3-music-tools audio { max-width: 100%; }

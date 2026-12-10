@@ -246,4 +246,16 @@ music_preference_specialist_check_v1(count($bounded['items'])===12&&$bounded['co
     &&$bounded['coverage']['context_available_items']>12&&str_contains($bounded['rules'],'bounded selection'),
     'the Main Agent receives an explicitly bounded selection instead of mistaking twelve items for the complete profile');
 
+require_once dirname(__DIR__).'/includes/media-library-lyrics.php';
+$pdo->exec("CREATE TABLE user_media_assets(id INTEGER,user_id INTEGER,title TEXT,media_type TEXT, UNIQUE(user_id,id));
+    INSERT INTO user_media_assets VALUES(901,11,'Station light','audio')");
+vp3_lyrics_install($pdo);
+vp3_lyrics_save($pdo,11,901,0,'Moonlight over the rails',true);
+$lyricReport=static fn()=>vp3_media_sources_v1($pdo,$scope,$binding,['media:lyrics:901'],new DateTimeImmutable())['items'];
+$lyricContext=static fn()=>vp3_lyrics_brain_context($pdo,$user,7,42,'Help me develop artwork for this song');
+music_preference_specialist_check_v1(str_contains($lyricReport()['media:lyrics:901']['summary']??'','Moonlight over the rails'),'Media Specialist reads the private recording');
+music_preference_specialist_check_v1(str_contains($lyricContext()[0]['text']??'','Moonlight over the rails'),'Main Agent receives actual lyrics for song artwork');
+vp3_lyrics_save($pdo,11,901,1,'Moonlight over the rails',false);
+music_preference_specialist_check_v1(!$lyricReport()&&!$lyricContext(),'Withdrawing lyrics clears both live projections');
+
 echo 'MUSIC_PREFERENCES_SPECIALIST_V1=PASS '.$GLOBALS['music_preference_specialist_checks_v1']." checks (actual SQLite service, ranking, specialist sources and Agent context)\n";

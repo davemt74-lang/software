@@ -25,6 +25,7 @@ header('Cache-Control: private, no-store');
 <link rel="stylesheet" href="<?= e(url('/media-library-editor-v1.css?v=1')) ?>">
 <script defer src="<?= e(url('/media-library-editor-v1.js?v=1')) ?>"></script>
 <script defer src="<?= e(url('/media-library-image-v1.js?v=1')) ?>"></script>
+<script defer src="<?= e(url('/media-library-music.js?v=' . substr(hash_file('sha256', __DIR__.'/media-library-music.js'),0,12))) ?>"></script>
 <script defer src="<?= e(url('/media-library-v1.js?v=' . $mediaLibraryScript)) ?>"></script>
 <?php endif; ?>
 </head>
@@ -73,6 +74,27 @@ require __DIR__ . '/includes/member-header.php';
           </form>
           <label class="vp3-media-upload">Upload image <input type="file" accept="image/jpeg,image/png,image/webp" data-media-upload></label>
         </div>
+        <details class="vp3-media-panel vp3-music-tools" data-music-folder data-max-bytes="<?= (int)media_studio_max_bytes('audio') ?>">
+          <summary>Music import &amp; watched folder</summary>
+          <p>Choose a folder on this computer. VP3 copies supported recordings and skips music already imported, even if renamed.</p>
+          <button type="button" data-folder-pick>Choose folder</button>
+          <button type="button" data-folder-scan disabled>Scan now</button>
+          <button type="button" data-folder-forget disabled>Disconnect folder</button>
+          <label><input type="checkbox" data-folder-auto disabled> Scan every minute while Media Library is open</label>
+          <label data-folder-fallback hidden>Scan a folder once <input type="file" webkitdirectory multiple></label>
+          <label>Upload music files <input type="file" multiple accept=".mp3,.wav,.flac,.ogg,.m4a,.webm" data-music-files></label>
+          <p role="status" data-folder-status></p>
+        </details>
+        <section class="vp3-media-panel vp3-music-tools" data-music-lyrics hidden>
+          <h2 data-lyrics-title>Lyrics</h2>
+          <audio controls preload="none" data-lyrics-player hidden></audio>
+          <label>Lyrics <textarea rows="10" data-lyrics-text></textarea></label>
+          <label><input type="checkbox" data-lyrics-enabled> Use these lyrics in Media Specialist analysis, opportunities and image ideas</label>
+          <button type="button" data-lyrics-transcribe>Transcribe recording</button>
+          <button type="button" data-lyrics-save>Save lyrics and settings</button>
+          <button type="button" data-lyrics-close>Close</button>
+          <p role="status" data-lyrics-status></p>
+        </section>
         <details class="vp3-media-collection-manager" data-media-collection-manager hidden>
           <summary>Manage collections</summary>
           <div class="vp3-media-collection-forms">
