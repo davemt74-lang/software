@@ -36,6 +36,7 @@ const rows=[row(1,'gmail_draft','Proposal ready for your review',{summary:'Revie
   ...Array.from({length:8},(_,index)=>row(index+5,'agent_result','Saved result '+(index+5)))];
 rows[4]=row(5,'gmail_attention','An important email needs your attention',{summary:'A current Gmail message from your inbox.',state:'needs_review',needs_action:true,priority:'important',
   target:{kind:'gmail_attention',agent_id:0,conversation_id:42,item_ref:hash(700),generation:2,origin:'gmail_mailbox',conversation_role:'discussion_target'}});
+rows[5]=row(6,'sponsored_ad','Northline Studio · Harbor stripe shirt',{target:{kind:'chat_message',agent_id:0,conversation_id:42,message_id:106}});
 const other=row(50,'agent_result','Research Agent result',{agent_id:7,conversation_id:77,target:{kind:'chat_message',agent_id:7,conversation_id:77,message_id:700}});
 const draft={id:id(101),status:'prepared',from:'owner@example.test',to:'alex@example.test',subject:'Project proposal',body:'Hi Alex,\n\nHere is the proposal we discussed.\n\nThanks!',
   attachments:[],is_reply:false,can_edit:true,can_send:true,review_token:'review-1',watch_review_token:'watch-review-1',edit_revision:hash(1),saved_at:time,watch_requested:false,
@@ -93,6 +94,10 @@ await page.route('https://phone-agent.test/**',async route=>{
   if(pathname==='/media-library-file-v86.php')return route.fulfill({contentType:'image/png',body:png});
   if(pathname==='/chat.php'){navigation.push(url.href);return route.fulfill({contentType:'text/html',body:'<h1>Original private Chat</h1>'});}
   if(pathname!=='/api/phone-location-v1.php')return route.fulfill({status:404});
+  if(url.searchParams.has('workspace_image')&&route.request().method()==='GET'&&url.searchParams.get('item_ref')===rows[5].item_ref){
+    assert.equal(url.searchParams.get('device_id'),device.id);assert.equal(url.searchParams.get('source_revision'),rows[5].source_revision);
+    return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQ6ggFAAHPAQC5E+23AAAAAElFTkSuQmCC','base64')});
+  }
   if(url.searchParams.has('workspace_view')){
     const item=[...rows,other].find(item=>item.item_ref===url.searchParams.get('item_ref'));assert.ok(item);
     assert.equal(url.searchParams.get('device_id'),device.id);assert.equal(url.searchParams.get('scope_revision'),scopeRevision());assert.equal(url.searchParams.get('source_revision'),item.source_revision);
@@ -162,7 +167,7 @@ await page.route('https://phone-agent.test/**',async route=>{
     }
     const item=inventory().find(item=>item.item_ref===input.item_ref);
     if(!item||blockedItem===input.item_ref)return route.fulfill({status:404,json:{ok:false,error:'item_unavailable'}});
-    if(input.action==='detail')return ok({...envelope(),item,detail:item.source_kind==='agent_result'?{kind:'agent_result',text:'A useful result from the Agent.\n\n'+('This saved project update stays in its original private Chat.\n\n').repeat(25),truncated:false}:{kind:item.source_kind,target:item.target}});
+    if(input.action==='detail')return ok({...envelope(),item,detail:item.source_kind==='sponsored_ad'?{kind:'sponsored_ad',asset_id:55,text:'Sample PPR $0.35'}:item.source_kind==='agent_result'?{kind:'agent_result',text:'A useful result from the Agent.\n\n'+('This saved project update stays in its original private Chat.\n\n').repeat(25),truncated:false}:{kind:item.source_kind,target:item.target}});
     if(input.action==='mutate'){
       assert.equal(input.expected_revision,item.revision);assert.ok(['read','ack'].includes(input.operation));item.revision++;item.state_version++;
       item.receipt[input.operation==='read'?'read_at':'acknowledged_at']='2026-11-27T10:05:00Z';return ok({...envelope(),item});
@@ -310,6 +315,10 @@ try{
   assert.ok(connectionGeometry.body<=connectionGeometry.width+1);assert.deepEqual(connectionGeometry.nested,[],'Phone Connection remains the only scrolling settings surface.');
   await page.getByRole('button',{name:'Open Inbox',exact:true}).click();await card(id(1)).waitFor();
   await agent().getByRole('button',{name:'Load more',exact:true}).click();await card(id(12)).waitFor();assert.equal(await agent().locator('article').count(),12);
+  await card(id(6)).getByRole('button',{name:'View ad'}).click();
+  await agent().getByRole('heading',{name:rows[5].title}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('#phone-agent img[alt*="Harbor stripe shirt"]')?.naturalWidth===1);
+  await back().click();
   await agent().getByRole('button',{name:'Needs you',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#phone-agent article').length===2);assert.equal(await agent().locator('article').count(),2);
   await card(id(1)).getByRole('button',{name:'Review email'}).waitFor();
   await agent().getByRole('button',{name:'History',exact:true}).click();await agent().getByText('No completed or acknowledged items in this view yet.').waitFor();

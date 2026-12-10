@@ -14,7 +14,7 @@ function vp3_phone_agent_native_context_v1(PDO $pdo,?array $user,array $query,?i
     $scope=vp3_phone_agent_workspace_scope_v1($pdo,$user,(string)($_COOKIE['vp3_phone_device_v1']??''),$device,false,$now);
     vp3_phone_agent_workspace_need_v1(hash_equals($scope['scope_revision'],$revision),409);
     $resolved=vp3_phone_agent_workspace_item_v1($pdo,$scope,$ref);
-    if (in_array($resolved['item']['source_kind'],['image','canvas','gmail_attention'],true)) {
+    if (in_array($resolved['item']['source_kind'],['image','canvas','gmail_attention','sponsored_ad'],true)) {
         $semantic=$query['source_revision']??null;
         vp3_phone_agent_workspace_need_v1(is_string($semantic)&&preg_match('/^[a-f0-9]{64}$/D',$semantic)===1
             &&hash_equals($resolved['item']['source_revision'],$semantic),409);
@@ -255,7 +255,7 @@ function vp3_phone_agent_native_response_current_v1(PDO $pdo,array $context,stri
     vp3_phone_agent_workspace_scope_current_v1($pdo,$scope);
     $last=vp3_phone_agent_workspace_item_v1($pdo,$scope,$context['resolved']['item']['item_ref']);
     vp3_phone_agent_workspace_need_v1($last['item']['state']!=='unavailable',403);
-    if (in_array($context['resolved']['item']['source_kind'],['image','canvas','gmail_attention'],true)) {
+    if (in_array($context['resolved']['item']['source_kind'],['image','canvas','gmail_attention','sponsored_ad'],true)) {
         vp3_phone_agent_workspace_need_v1(hash_equals($context['resolved']['item']['source_revision'],$last['item']['source_revision']),409);
     }
 }
@@ -309,6 +309,19 @@ function vp3_phone_agent_native_error_v1(Throwable $error): string
         :'This Phone Agent item or its access changed. Return to Agent and reopen it.')],JSON_THROW_ON_ERROR);
 }
 
+/** Serve only the image attached to this current ad and paired inbox item. */
+function vp3_phone_agent_native_ad_file_v1(PDO $pdo,array $context): array
+{
+    $item=$context['resolved']['item'];$scope=$context['scope'];
+    vp3_phone_agent_workspace_need_v1($item['source_kind']==='sponsored_ad',404);
+    $ad=vp3_phone_ad_card_v1($pdo,$scope['user'],$scope['agent']['id'],(string)$item['target']['message_id'],$scope['now']);
+    vp3_phone_agent_workspace_need_v1($ad!==null&&hash_equals($item['source_revision'],$ad['item']['source_revision']),409);
+    require_once __DIR__.'/agent-image-reference-v1.php';
+    $file=vp3_image_reference_source_v1($pdo,$scope['user'],$ad['asset_id']);
+    vp3_phone_agent_native_response_current_v1($pdo,$context,'image');
+    return $file;
+}
+
 /** Does not invent an owner session or widen the path of the holder cookie. */
 function vp3_phone_agent_native_dispatch_v1(string $kind): never
 {
@@ -320,6 +333,14 @@ function vp3_phone_agent_native_dispatch_v1(string $kind): never
         $pdo=db();vp3_phone_agent_workspace_need_v1($pdo instanceof PDO,503);
         $context=vp3_phone_agent_native_context_v1($pdo,current_user(),$_GET);
         if($kind==='image'&&$method==='GET'){
+            if($context['resolved']['item']['source_kind']==='sponsored_ad'){
+                $file=vp3_phone_agent_native_ad_file_v1($pdo,$context);
+                header('Content-Type: '.$file['mime_type']);
+                header('Content-Length: '.strlen($file['bytes']));
+                header('Cache-Control: private, no-store, max-age=0');
+                header('X-Content-Type-Options: nosniff');
+                echo $file['bytes'];exit;
+            }
             require_once __DIR__.'/call-images-v1.php';
             vp3_call_image_native_file_v1($pdo,$context,$_GET);exit;
         }

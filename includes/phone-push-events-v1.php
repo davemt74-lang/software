@@ -140,6 +140,7 @@ function vp3_phone_action_caption_v1(string $kind,string $actor): array
         'task'=>[$actor.' sent a task request','Tap to accept or decline.'],
         'gmail_draft'=>[$actor.' prepared an email draft','Tap to review the suggested reply.'],
         'gmail_attention'=>[$actor.' flagged an email','Tap to review it.'],
+        'sponsored_ad'=>[$actor.' sent a sponsored ad','Tap to view the ad in your Agent inbox.'],
         'agent_result'=>[$actor.' finished work in Agent Chat','Tap to see the result.'],
         'image'=>[$actor.' sent an image','Tap to view the image.'],
         'canvas'=>[$actor.' updated a canvas','Tap to open the canvas.'],

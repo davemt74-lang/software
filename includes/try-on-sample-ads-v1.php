@@ -12,6 +12,29 @@ function vp3_sample_ads_catalog(): array
     ];
 }
 
+/** Featured demonstrations reuse the product artwork and prices from the test inventory. */
+function vp3_sample_ppr_catalog(): array
+{
+    return array_intersect_key(vp3_sample_ads_catalog(),array_flip(['northline','sol']));
+}
+
+function vp3_sample_ppr_match(array $observation):array
+{
+    $terms=($observation['analysis']??'')==='complete'?vp3_ad_observed_terms($observation['advertising_keywords']??[]):[];
+    $aliases=['shirts'=>'shirt','t-shirt'=>'shirt','tee'=>'shirt','stripes'=>'striped','glasses'=>'sunglasses','eyewear'=>'sunglasses','frames'=>'sunglasses','sunglass'=>'sunglasses'];
+    foreach($aliases as $alias=>$term)if(isset($terms[$alias]))$terms[$term]=true;
+    $eligible=[];
+    foreach(vp3_sample_ppr_catalog() as $id=>$ad){
+        $hits=array_values(array_intersect($ad['keywords'],array_keys($terms)));
+        if($hits)$eligible[]=['id'=>$id,'hits'=>$hits,'bid'=>$ad['bid']];
+    }
+    usort($eligible,static fn($a,$b)=>count($b['hits'])<=>count($a['hits'])?:$b['bid']<=>$a['bid']);
+    $best=$eligible[0]??null;
+    unset($observation['campaign'],$observation['creative']);
+    return array_replace($observation,['eligible'=>$eligible,'winner'=>$best['id']??null,'hits'=>$best['hits']??[],
+        'reason'=>$best?'The Agent matched '.implode(', ',$best['hits']).'.':'No sample campaign matched this product.']);
+}
+
 function vp3_sample_ads_match(string $scenario,string $details): array
 {
     $catalog=vp3_sample_ads_catalog();
@@ -122,10 +145,19 @@ function vp3_sample_ads_card_once(PDO $db,array $row,array $match,bool $prepareO
         if($placement['audio'])$actions[]=['type'=>'open_url','url'=>$placement['audio'],'label'=>'Play '. $placement['title']];
         if($placement['id'])$actions[]=['type'=>'open_url','url'=>url('/ad-offer.php?p='.$placement['id']),'label'=>$placement['requires_checkout']?'Save to Considering':'Save offer to Inbox','offer_id'=>$placement['id']];
     }
-    $meta=['actions'=>$actions,'source'=>'try_on_sample_ad','test_ad_parent'=>$parent,'campaign'=>$id,'creative_asset'=>$asset,'personalized'=>$render!==null,'canvas_media'=>['asset_ids'=>[$render??$asset],'generation_ids'=>[]]];
+    $meta=['actions'=>$actions,'source'=>'try_on_sample_ad','ad_brand'=>$campaign['brand'],'ad_product'=>$campaign['product'],'test_ad_parent'=>$parent,'campaign'=>$id,'creative_asset'=>$asset,'personalized'=>$render!==null,'canvas_media'=>['asset_ids'=>[$render??$asset],'generation_ids'=>[]]];
+    $personal=$match['sample_personal']??($render!==null);
+    $meta['personalized']=$personal;
+    $text=vp3_sample_ads_text($id,$personal,$campaign);
+    if(!empty($match['sample_ppr'])&&isset(vp3_sample_ppr_catalog()[$id])){
+        $meta['simulated_ppr_cents']=$campaign['bid'];
+        $meta['match_terms']=$match['hits']??[];
+        $text.=' · Matched '.implode(', ',$meta['match_terms']);
+        $text.="\nSample PPR $".number_format($campaign['bid']/100,2).' · Advertiser charge $0.00';
+    }
     $now=gmdate('Y-m-d H:i:s');
     $db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")
-        ->execute([$chat,vp3_sample_ads_text($id,$render!==null,$campaign),json_encode($meta,JSON_THROW_ON_ERROR),$now]);
+        ->execute([$chat,$text,json_encode($meta,JSON_THROW_ON_ERROR),$now]);
     $cardId=(int)$db->lastInsertId();
     if(!empty($placement['id']))ad_query($db,'UPDATE vp3_ad_offers SET message_id=? WHERE placement=?',[$cardId,$placement['id']]);
     $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$chat,$owner]);
@@ -139,6 +171,15 @@ function vp3_sample_ads_follow(PDO $db,array $user,array $row): array
     if(($parent['mode']??null)!=='try_on'||!$test||empty($row['asset_id'])||isset($parent['ad_delivery']))throw new DomainException('Complete a try-on with sample ads enabled first.',409);
     $user=vp3_image_authority_v1($db,$user,$row);
     $match=$test['match'];$result=['match'=>vp3_sample_ads_preview($match)];
+    if(($match['scenario']??'')==='photo'&&!str_starts_with((string)($match['winner']??''),'ad-')){
+        $agent=(int)$row['agent_id'];$chat=(int)$row['conversation_id'];
+        $principal=['kind'=>$agent?'user_agent':'system','owner_user_id'=>(int)$user['id'],'agent_id'=>$agent];
+        $pref=vp3_ad_likeness($db,(int)$user['id']);
+        $personal=!empty($test['likeness'])&&$pref['version']!==''&&$pref['version']===($test['permission']??null)
+            &&vp3_ad_likeness_matches($pref,$parent['references'][0]);
+        return vp3_sample_ppr_interest($db,$user,$principal,['conversation_id'=>$chat],$parent['references'][1],$match,
+            $personal?$pref['portrait']:null,$personal?$pref['version']:null);
+    }
     if(!$match['winner'])return $result;
     $permission=$test['permission']??'';
     $pref=vp3_ad_likeness($db,(int)$user['id']);

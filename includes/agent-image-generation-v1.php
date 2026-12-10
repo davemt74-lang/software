@@ -259,6 +259,7 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
         'quota_preflight_failed'=>'The AI quota check did not complete. No image request was sent to OpenAI.',
         'specialist_unavailable'=>'The specialist settings changed, so this image assignment stopped. Enable the specialist and start a fresh request to continue.',
         'image_storage_unavailable'=>'The generated image could not be saved in private storage. The request was not automatically retried.',
+        'image_concept_changed'=>'The concept or your automatic image permission changed. The image request stopped.',
         'image_source_changed'=>'The selected screen capture changed or was removed. No edited image was saved.',
         'participant_image_permission_changed'=>'The participant photo, inspiration or Chat permission changed. The creative image stopped.',
         'image_reference_changed'=>'An attached reference image changed or was removed. No new images were saved.',
@@ -385,14 +386,14 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
         $marketing=in_array($config['mode']??null,['marketing_scene','marketing_reference'],true);
         $specialist=vp3_image_specialist_v1($config);
         if($specialist!==null){
-            $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,$specialist,($config['mode']??'')==='participant_creative',$old?($saved['_specialist_management']??null):null,$old!==false);
+            $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,$specialist,(($config['mode']??'')==='participant_creative'||isset($config['concept']['grant'])),$old?($saved['_specialist_management']??null):null,$old!==false);
             if(!$old)$config['_specialist_management']=vp3_specialist_runtime_stamp_v1($specialistState);
             elseif(isset($saved['_specialist_management']))$config['_specialist_management']=$saved['_specialist_management'];
         }
         $icon=($config['mode']??null)==='canvas_icon';
         $canvasApp=($config['mode']??null)==='canvas_app';
         $callImage=($config['mode']??null)==='call_image';
-        $creative=($config['mode']??null)==='participant_creative';if($callImage||$creative||($config['mode']??'')==='try_on')$edit=false;
+        $creative=($config['mode']??null)==='participant_creative';if($callImage||$creative||in_array($config['mode']??'',['try_on','initiative_concept'],true))$edit=false;
         $hash=hash('sha256',json_encode([$cid,$aid,$config],JSON_THROW_ON_ERROR));
         if($old){if(!hash_equals($old['request_hash'],$hash))throw new RuntimeException($turn===null?'This approval already has a different image request.':'This user turn already has a different image request.',409);$pdo->commit();return vp3_image_view_v1($pdo,$user,$old);}
         $conflict=vp3_image_active_conflict_v1($pdo,$user);
@@ -439,7 +440,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $user=vp3_image_authority_v1($pdo,$user,$row);if(!subscription_has_entitlement($user,'main_ai.access'))throw new RuntimeException('subscription_required');
         $config=json_decode($row['config_json'],true,16,JSON_THROW_ON_ERROR);
         $specialist=vp3_image_specialist_v1($config);
-        $specialistRuntime=$specialist!==null?Vp3SpecialistRuntimeV1::begin($pdo,$user,$specialist,($config['mode']??'')==='participant_creative',$config['_specialist_management']??null,true):null;
+        $specialistRuntime=$specialist!==null?Vp3SpecialistRuntimeV1::begin($pdo,$user,$specialist,(($config['mode']??'')==='participant_creative'||isset($config['concept']['grant'])),$config['_specialist_management']??null,true):null;
         $callImage=($config['mode']??null)==='call_image';
         if($callImage){require_once __DIR__.'/call-images-v1.php';vp3_call_image_job_source_v1($pdo,$user,$row,$config);$edit=false;}
         $providerConfig=$config;
@@ -451,7 +452,15 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $callReference=$callImage&&isset($config['reference']);
         $creative=($config['mode']??null)==='participant_creative';
         $tryOn=($config['mode']??null)==='try_on';
-        $multipleReferences=$tryOn||($config['mode']??null)==='chat_references';
+        $concept=($config['mode']??null)==='initiative_concept';
+        if($concept){
+            require_once __DIR__.'/agent-image-concept-actions.php';
+            vp3_image_concept_current($pdo,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$config['concept'],true);
+            $edit=false;
+        }
+        $portraitConcept=($concept||$creative)&&!empty($config['references']);
+        if($portraitConcept)$providerConfig['prompt'].=' Reference 1 is the main user. Preserve their likeness.'.(count($config['references'])===2?' Include the exact product in reference 2 naturally.':'');
+        $multipleReferences=$portraitConcept||$tryOn||($config['mode']??null)==='chat_references';
         $reference=($config['mode']??null)==='chat_reference'||$multipleReferences||$ownerProfileReference||$canvasReference||$callReference||$creative;
         if($reference)$edit=true;
         $icon=($config['mode']??null)==='canvas_icon';
@@ -469,7 +478,10 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $route=vp3_image_route_v1($pdo,$user,$config);$target=$route['target'];$funding=$route['funding'];$policy=$route['policy'];
         if($edit){
             $marketing=in_array($config['mode']??null,['marketing_scene','marketing_reference'],true);
-            if($tryOn){
+            if($portraitConcept){
+                require_once __DIR__.'/agent-image-concept-actions.php';
+                $resolveSource='vp3_image_concept_reference_images';
+            }elseif($tryOn){
                 require_once __DIR__.'/agent-try-on-v1.php';
                 $resolveSource='vp3_try_on_job_sources';
             }elseif($creative){
@@ -525,6 +537,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             if($multipleReferences)$referenceImages=$resolveSource($pdo,$user,$row,$config,true,true);
             else $sourceImage=$resolveSource($pdo,$user,$row,$config,true,true);
         }
+        if($concept)vp3_image_concept_current($pdo,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$config['concept'],true);
         if($icon)vp3_coding_canvas_icon_job_source_v1($pdo,$user,$row,$config);
         if($canvasApp)vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
         if($callImage)vp3_call_image_job_source_v1($pdo,$user,$row,$config);
@@ -552,8 +565,9 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         }
         $pdo->beginTransaction();
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
-        if($marketing||$icon||$canvasApp||$reference||$callImage)vp3_image_lock_owner_v1($pdo,(int)$user['id']);
+        if($concept||$marketing||$icon||$canvasApp||$reference||$callImage)vp3_image_lock_owner_v1($pdo,(int)$user['id']);
         vp3_image_run_v1($pdo,$user,$row,true);$user=vp3_image_authority_v1($pdo,$user,$row);if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim,$edit||$icon||$canvasApp))throw new RuntimeException('execution_cancelled');
+        if($concept)vp3_image_concept_current($pdo,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$config['concept'],true);
         if($icon)vp3_coding_canvas_icon_job_source_v1($pdo,$user,$row,$config);
         if($canvasApp)vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
         if($callImage)vp3_call_image_job_source_v1($pdo,$user,$row,$config);
@@ -569,7 +583,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             if($icon)$meta['canvas_id']=$config['canvas_icon']['id'];
             if($canvasApp)$meta['canvas_id']=$config['canvas_app']['id'];
             if($marketing)$meta['marketing_variant_id']=$config['marketing']['id'];
-            if($tryOn)$meta['reference_asset_ids']=array_values(array_column(array_filter($config['references'],static fn($r)=>$r['kind']==='media'),'id'));
+            if($tryOn||$portraitConcept)$meta['reference_asset_ids']=array_values(array_column(array_filter($config['references'],static fn($r)=>$r['kind']==='media'),'id'));
             elseif($multipleReferences)$meta['reference_asset_ids']=array_column($config['references'],'asset_id');
             elseif($reference&&!$creative)$meta['reference_asset_id']=$config['reference']['asset_id'];
             $relative='private/user-media/'.(int)$user['id'].'/'.basename($createdFiles[$index]);
@@ -586,8 +600,15 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         }
         $pdo->prepare('UPDATE agent_image_generations_v1 SET asset_id=?,error_code=\'\' WHERE generation_id=? AND owner_user_id=?')->execute([$assets[0],$row['generation_id'],(int)$user['id']]);
         if($tryOn){
-            if(isset($config['ad_delivery']))vp3_sample_ads_deliver($pdo,$row,$config['ad_delivery'],$assets[0]);
+            if(isset($config['sample_ppr']))vp3_sample_ads_card($pdo,$row,['winner'=>$config['sample_ppr'],'sample_ppr'=>true,'sample_personal'=>$config['sample_personal'],'hits'=>$config['sample_hits']],false,$assets[0]);
+            elseif(isset($config['ad_delivery']))vp3_sample_ads_deliver($pdo,$row,$config['ad_delivery'],$assets[0]);
             else vp3_try_on_deliver($pdo,$row,$assets[0]);
+        }
+        if($concept){
+            $context=['canvas_media'=>['asset_ids'=>$assets,'generation_ids'=>[]],'image_concept_message_id'=>$config['concept']['message']];
+            $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,UTC_TIMESTAMP())")
+                ->execute([(int)$row['conversation_id'],$config['title'],json_encode($context,JSON_THROW_ON_ERROR)]);
+            $pdo->prepare('UPDATE chat_conversations SET updated_at=UTC_TIMESTAMP() WHERE id=? AND user_id=?')->execute([$row['conversation_id'],$row['owner_user_id']]);
         }
         if($creative)vp3_participant_creative_deliver($pdo,$row,$config,$assets[0]);
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,true,$count===1?'Requested image saved in the private media library.':'Requested images saved in the private media library.',
@@ -622,7 +643,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             'provider_access_denied','provider_rate_limited','provider_request_rejected','provider_outcome_unconfirmed',
             'provider_image_unconfirmed','provider_usage_unconfirmed','image_too_large','image_storage_unavailable',
             'subscription_required','provider_unavailable','provider_route_changed','service_policy_denied','service_budget_exceeded',
-            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','call_image_permission_changed','participant_image_permission_changed','specialist_unavailable','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
+            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','image_concept_changed','call_image_permission_changed','participant_image_permission_changed','specialist_unavailable','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
         ],true)?$e->getMessage():($sent?'provider_outcome_unconfirmed':'quota_preflight_failed');
         if($edit&&$e instanceof DomainException)$code=$e->getCode()===503?'provider_unavailable':($marketing?'marketing_source_changed':($reference?'image_reference_changed':'image_source_changed'));
         $providerRejected=in_array($code,['provider_access_denied','provider_rate_limited','provider_request_rejected'],true);

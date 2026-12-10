@@ -119,9 +119,11 @@ function vp3_chat_reply_tool_execute_v1(PDO $pdo,array $live,array $principal,ar
                 throw new RuntimeException('The confirmed image concept changed.',409);
             }
         }
+        $approval=($plan['image_concept']??false)?['message'=>$outcome['message_id'],
+            'revision'=>$outcome['revision'],'reply_ref'=>$outcome['reply_ref']]:null;
         $result=vp3_capability_image_generate_v1($pdo,$live,$principal,$plan['plan'],[
             'conversation_id'=>$cid,'chat_user_message_id'=>$outcome['reply_message_id'],
-        ],$authority);
+        ],$authority,$approval);
     }
     return ['linked_reply_tool_v1'=>$plan['tool'],'execution'=>chat_execution_v019_base('vp3_tool',
         $plan['tool']==='youtube'?'YouTube search':'Image Generator')]+$result;
