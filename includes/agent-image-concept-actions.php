@@ -1,0 +1,161 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/private-owner-chat-v1.php';
+require_once __DIR__.'/agent-chat-reply-tool-plan-v1.php';
+require_once __DIR__.'/agent-initiative-followthrough-v1.php';
+require_once __DIR__.'/agent-initiative-image-v1.php';
+require_once __DIR__.'/agent-image-generation-v1.php';
+require_once __DIR__.'/agent-image-reference-v1.php';
+
+function vp3_image_auto_preference(array $user,int $agent,int $chat):array
+{
+    return vp3_initiative_in_scope_v1($user,$agent,static function()use($user,$chat):array{
+        $row=agent_brain_v122_memory($user,'initiative_sweep','image-auto:'.$chat);
+        return $row['metadata']??[];
+    });
+}
+
+function vp3_image_auto_save(PDO $db,array $user,int $agent,int $chat,bool $enabled):void
+{
+    vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat);
+    vp3_initiative_in_scope_v1($user,$agent,static function()use($db,$user,$agent,$chat,$enabled):void{
+        vp3_initiative_followthrough_transaction_v1($db,static function()use($db,$user,$agent,$chat,$enabled):void{
+            vp3_image_lock_owner_v1($db,(int)$user['id']);
+            $existing=vp3_image_auto_preference($user,$agent,$chat);
+            if(($existing['enabled']??null)===$enabled)return;
+            $q=$db->prepare('SELECT MAX(id) FROM chat_messages WHERE conversation_id=?');$q->execute([$chat]);
+            $saved=agent_brain_v122_upsert_system_memory($user,'initiative_sweep','image-auto:'.$chat,'Image generation preference.',
+                ['enabled'=>$enabled,'after'=>(int)$q->fetchColumn(),'grant'=>bin2hex(random_bytes(16))]);
+            if(!$saved)throw new RuntimeException('Image preference could not be saved.',503);
+        });
+    });
+}
+
+/** Verify the original Chat receipt and each source before paying for, or publishing, an image. */
+function vp3_image_concept_current(PDO $db,array $user,int $agent,int $chat,array $ref,bool $worker=false):array
+{
+    vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat,$db->inTransaction());
+    vp3_image_reference_cloud_v1($db,$user,$agent);
+    $principal=vp3_initiative_principal_v1($db,$user,$agent);
+    $loaded=vp3_initiative_followthrough_load_v1($db,$user,$principal,$chat,$ref['message'],$db->inTransaction());
+    $s=$loaded['state'];
+    if($s['state']!=='open'||$s['reply_ref']!==$ref['reply_ref']
+        ||($loaded['goal']['tool']??null)!=='image.prepare')throw new RuntimeException('image_concept_changed',409);
+    if($s['revision']!==$ref['revision']){
+        // A typed confirmation can follow a click while the same image job is running.
+        if(!$worker||$s['revision']<$ref['revision'])throw new RuntimeException('image_concept_changed',409);
+        $q=$db->prepare("SELECT context_json FROM chat_messages WHERE conversation_id=? AND id=? AND role='user' AND user_id=?");
+        $q->execute([$chat,$s['last_reply_message_id'],$user['id']]);
+        $reply=json_decode((string)$q->fetchColumn(),true);
+        if(($reply['initiative_reply_tool_v1']??null)!==vp3_initiative_image_proposal_plan_v1($loaded)
+            ||($reply['initiative_reply_anchor_v1']['initiative_reply']['reply_ref']??null)!==$s['reply_ref'])
+            throw new RuntimeException('image_concept_changed',409);
+    }
+    if(isset($ref['grant'])){
+        $pref=vp3_image_auto_preference($user,$agent,$chat);
+        if(empty($pref['enabled'])||$pref['grant']!==$ref['grant']||$ref['message']<=$pref['after'])
+            throw new RuntimeException('image_concept_changed',409);
+    }
+    vp3_initiative_access_v1($db,$user,$loaded['goal']['binding']);
+    vp3_initiative_work_sources_v1($db,$user,$loaded['goal']['binding'],$loaded['goal']);
+    $plan=vp3_initiative_image_proposal_plan_v1($loaded)['plan'];
+    $plan['title']=mb_substr($plan['prompt'],0,190);
+    return $plan;
+}
+
+function vp3_image_concept_key(int $agent,int $chat,int $message):string
+{
+    return hash('sha256',"initiative-image|$agent|$chat|$message");
+}
+
+function vp3_image_concept_queue(PDO $db,array $user,int $agent,int $chat,array $ref):array
+{
+    $principal=vp3_initiative_principal_v1($db,$user,$agent);
+    return vp3_image_queue_work_v1($db,$user,$principal,['conversation_id'=>$chat],vp3_image_concept_key($agent,$chat,$ref['message']),
+        static function(string $model,array $prior=[])use($db,$user,$agent,$chat,$ref):array{
+            $plan=vp3_image_concept_current($db,$user,$agent,$chat,$ref);
+            if($prior)return array_intersect_key($prior,array_flip(['prompt','title','size','quality','background','count','mode','model','concept','references']));
+            $refs=vp3_image_concept_portrait_refs($db,$user,$agent,$chat,$plan['prompt']);
+            return $plan+['mode'=>'initiative_concept','model'=>$model,'concept'=>$ref]+($refs?['references'=>$refs]:[]);
+        });
+}
+
+function vp3_image_auto_scan(PDO $db,array $user,int $agent,int $chat,array $pref):bool
+{
+    if(empty($pref['enabled']))return false;
+    $q=$db->prepare("SELECT id,context_json FROM chat_messages WHERE conversation_id=? AND id>? AND role='assistant'
+        AND JSON_EXTRACT(CASE WHEN JSON_VALID(context_json) THEN context_json ELSE '{}' END,'$.initiative_output.type')='initiative_image_concept'
+        ORDER BY id DESC LIMIT 24");
+    $q->execute([$chat,$pref['after']]);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $post){
+        $id=(int)$post['id'];$context=json_decode($post['context_json'],true);
+        $state=$context['initiative_work']['followthrough']??[];
+        if(($state['state']??null)!=='open')continue;
+        $key=vp3_image_workbench_key_v1((int)$user['id'],vp3_image_concept_key($agent,$chat,$id));
+        $uuid=substr($key,0,8).'-'.substr($key,8,4).'-'.substr($key,12,4).'-'.substr($key,16,4).'-'.substr($key,20,12);
+        if(table_exists('agent_image_generations_v1')){
+            $exists=$db->prepare('SELECT 1 FROM agent_image_generations_v1 WHERE owner_user_id=? AND generation_id=?');
+            $exists->execute([(int)$user['id'],$uuid]);
+            if($exists->fetchColumn())continue;
+        }
+        try{
+            vp3_image_concept_queue($db,$user,$agent,$chat,['message'=>$id,'revision'=>$state['revision'],'reply_ref'=>$state['reply_ref'],'grant'=>$pref['grant']]);
+            return true;
+        }catch(Vp3ImageActiveRequestExceptionV1){return false;}
+        catch(RuntimeException|DomainException $e){if(!in_array($e->getCode(),[403,404,409],true))throw $e;}
+    }
+    return false;
+}
+
+/** Use the explicitly identified owner and their active creative-photo permission. */
+function vp3_image_concept_portrait_refs(PDO $db,array $user,int $agent,int $chat,string $prompt):array
+{
+    if(!preg_match('/^(?:(?:create|draw|paint|make) (?:an? )?(?:editorial |stylized |realistic )?)?(?:portrait of (?:you|me|the (?:main user|owner))|(?:feature|depict|show) the (?:main user|owner))\b/iu',$prompt))return [];
+    return vp3_image_owner_portrait_refs($db,$user,$agent,$chat);
+}
+
+function vp3_image_owner_portrait_refs(PDO $db,array $user,int $agent,int $chat,?int $requiredParticipant=null):array
+{
+    require_once __DIR__.'/agent-try-on-v1.php';
+    require_once __DIR__.'/participant-updates-v1.php';
+    $self=vp3_participant_settings_v1($db,$user)['self_participant_id'];
+    if(!$self||($requiredParticipant!==null&&$self!==$requiredParticipant)||!table_exists('vp3_participant_creative_photos_v1'))return [];
+    $grant=vp3_participant_creative_state($db,$user,$self);
+    if(!$grant['enabled']||$grant['agent_id']!==$agent||$grant['conversation_id']!==$chat)return [];
+    vp3_image_reference_cloud_v1($db,$user,$agent);
+    $portrait=['kind'=>'portrait','id'=>$self,'revision'=>$grant['revision'],'sha256'=>$grant['photo_hash']];
+    $portrait=vp3_try_on_reference($db,$user,$agent,$chat,$portrait,true);
+    unset($portrait['bytes']);
+    $q=$db->prepare("SELECT config_json FROM agent_image_generations_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
+        AND asset_id>0 AND JSON_EXTRACT(config_json,'$.mode')='try_on' AND JSON_EXTRACT(config_json,'$.ad_delivery') IS NULL
+        ORDER BY created_at DESC,generation_id DESC LIMIT 24");
+    $q->execute([(int)$user['id'],$agent,$chat]);
+    foreach($q->fetchAll(PDO::FETCH_COLUMN) as $json){
+        $refs=json_decode($json,true)['references']??[];
+        if(($refs[0]['sha256']??null)!==$portrait['sha256']||($refs[1]['kind']??null)!=='media')continue;
+        try{$current=vp3_try_on_reference($db,$user,$agent,$chat,$refs[1],false);}
+        catch(DomainException|InvalidArgumentException){continue;}
+        if($current['sha256']===$refs[1]['sha256'])return [$portrait,$refs[1]];
+    }
+    return [$portrait];
+}
+
+function vp3_image_concept_reference_images(PDO $db,array $user,array $row,array $config,bool $lock=false,bool $pixels=false):array
+{
+    require_once __DIR__.'/agent-try-on-v1.php';
+    require_once __DIR__.'/participant-updates-v1.php';
+    if(($config['mode']??null)==='participant_creative'){
+        require_once __DIR__.'/participant-creative-images-v1.php';
+        vp3_participant_creative_job_source($db,$user,$row,$config,$lock);
+    }
+    vp3_image_reference_cloud_v1($db,$user,(int)$row['agent_id']);
+    if(vp3_participant_settings_v1($db,$user)['self_participant_id']!==$config['references'][0]['id'])
+        throw new DomainException('Owner portrait changed.',409);
+    $images=[];
+    foreach($config['references'] as $index=>$saved){
+        $ref=vp3_try_on_reference($db,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$saved,$index===0,$lock);
+        if($ref['sha256']!==$saved['sha256'])throw new DomainException('Reference changed.',409);
+        if($pixels)$images[]='data:'.$ref['mime_type'].';base64,'.base64_encode($ref['bytes']);
+    }
+    return $images;
+}

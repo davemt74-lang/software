@@ -123,11 +123,11 @@ function vp3_image_provider_v1(array $config,array $user,?callable $transport=nu
     $key=$apiKey??ai_provider_api_key('openai');if($key==='')throw new RuntimeException('provider_unavailable');
     $count=vp3_image_count_v1($config);
     $profile=($config['mode']??'')==='profile_style_reference';
-    $chatReferences=in_array($config['mode']??'',['chat_references','try_on'],true);
+    $chatReferences=in_array($config['mode']??'',['chat_references','try_on'],true)||(in_array($config['mode']??'',['initiative_concept','participant_creative'],true)&&!empty($config['references']));
     if(!$profile&&!$chatReferences&&$styleImages!==[])throw new RuntimeException('image_reference_changed');
     $canvasReference=($config['mode']??'')==='canvas_app'&&isset($config['reference']);
     $callReference=($config['mode']??'')==='call_image'&&isset($config['reference']);
-    $participantPortrait=($config['mode']??'')==='participant_creative';
+    $participantPortrait=($config['mode']??'')==='participant_creative'&&!$chatReferences;
     if((($config['mode']??'')==='chat_reference'||$canvasReference||$callReference||$participantPortrait)&&$sourceImage===null)throw new RuntimeException('image_reference_changed');
     $body=['model'=>$config['model'],'prompt'=>$config['prompt'],'n'=>$count,'size'=>$config['size'],'quality'=>$config['quality'],'background'=>$config['background'],'output_format'=>'png','moderation'=>'auto','safety_identifier'=>hash('sha256','vp3-image-user:'.(int)$user['id'])];
     $endpoint='https://api.openai.com/v1/images/generations';

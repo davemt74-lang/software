@@ -42,6 +42,17 @@ $tick=static fn($job,$fn)=>vp3_image_tick_v1($pdo,$user,vp3_image_row_v1($pdo,$u
 $out=$tick($job,$transport);expectTry($out['status']==='completed'&&$out['asset']['available'],'generated image saved');
 $tick($job,$transport);$cards=$pdo->query("SELECT context_json FROM chat_messages WHERE role='assistant' AND conversation_id=11")->fetchAll(PDO::FETCH_COLUMN);
 expectTry(count($cards)===1&&json_decode($cards[0],true)['canvas_media']['asset_ids']===[$out['asset']['id']]&&$count===1,'one private Chat image on replay');
+require_once dirname(__DIR__).'/includes/agent-image-concept-actions.php';
+require_once dirname(__DIR__).'/includes/participant-updates-v1.php';
+vp3_participant_updates_schema_v1($pdo);
+$pdo->exec("INSERT INTO agent_participant_settings_v1(owner_user_id,self_participant_id) VALUES(1,3)");
+$refs=vp3_image_concept_portrait_refs($pdo,$user,7,11,'Feature the main user at a concert');
+expectTry(count($refs)===2&&$refs[0]['id']===3&&$refs[1]['id']===$choices[0]['id'],'a main-user portrait includes the matching recent try-on item');
+expectTry(vp3_image_concept_portrait_refs($pdo,$user,7,11,'Illustrate the song “Feature the main user”')===[],'a quoted title does not attach the owner portrait');
+$pixels=vp3_image_concept_reference_images($pdo,$user,['agent_id'=>7,'conversation_id'=>11],['references'=>$refs],false,true);
+expectTry($pixels[0]==='data:image/jpeg;base64,'.base64_encode($jpeg)&&$pixels[1]==='data:image/png;base64,'.$photos[0]['b64_json'],'the image worker resolves the exact two references');
+$pdo->exec('UPDATE agent_participant_settings_v1 SET self_participant_id=0');
+denyTry(fn()=>vp3_image_concept_reference_images($pdo,$user,['agent_id'=>7,'conversation_id'=>11],['references'=>$refs],false,true),'changing the main user withdraws both references');
 $input['request']=bin2hex(random_bytes(16));$job=$run($input);$pdo->exec('UPDATE studio_participants SET local_visual_consent=0');
 expectTry($tick($job,$transport)['status']==='failed'&&$count===1,'revocation before dispatch blocks the provider');
 $pdo->exec('UPDATE studio_participants SET local_visual_consent=1');$input['request']=bin2hex(random_bytes(16));$job=$run($input);

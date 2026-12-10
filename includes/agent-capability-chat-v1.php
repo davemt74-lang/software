@@ -299,7 +299,7 @@ function vp3_capability_diagnosis_request_v1(string $query): bool
 }
 
 /** Submit an already verified new image plan using the canonical Chat queue. */
-function vp3_capability_image_generate_v1(PDO $pdo,array $user,array $principal,array $plan,array $context,?callable $authority=null): array
+function vp3_capability_image_generate_v1(PDO $pdo,array $user,array $principal,array $plan,array $context,?callable $authority=null,?array $conceptApproval=null): array
 {
     $result=['handled'=>true,'actions'=>[],'sources'=>[]];
     try{
@@ -320,7 +320,17 @@ function vp3_capability_image_generate_v1(PDO $pdo,array $user,array $principal,
             };
             return $result+['answer'=>$message,'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue','blocked',$reason)];
         }
-        $job=vp3_image_queue_v1($pdo,$user,$principal,$plan,$context);
+        if($conceptApproval!==null){
+            require_once __DIR__.'/agent-image-concept-actions.php';
+            $job=vp3_image_concept_queue($pdo,$user,$agentId,$context['conversation_id'],$conceptApproval);
+            if(!in_array($job['status'],['queued','generating'],true)){
+                return $result+['answer'=>$job['status']==='completed'?'This image is already in your Chat timeline.':($job['message']?:'Review this request in Image History.'),
+                    'canvas_media'=>['asset_ids'=>[],'generation_ids'=>[$job['id']]],
+                    'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue',$job['status']==='completed'?'completed':'blocked','',$job['job_id'],1)];
+            }
+        }else{
+            $job=vp3_image_queue_v1($pdo,$user,$principal,$plan,$context);
+        }
         return $result+['answer'=>'I’ve queued your request with the Image Generator. It will report back here.',
             'canvas_media'=>['asset_ids'=>[],'generation_ids'=>[$job['id']]],
             'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue','completed','',$job['job_id'],1)];

@@ -80,10 +80,14 @@ function vp3_participant_creative_schedule(PDO $pdo,array $user,array $binding,D
                     if(!$g['enabled']||$g['revision']!==$pick['revision']||!vp3_participant_creative_due($pdo,$owner,$now->getTimestamp())
                         ||vp3_visual_chat_waiting_for_owner_v1($pdo,$user,$binding))
                         throw new DomainException('Creative portrait already handled or permission changed.',409);
+                    require_once __DIR__.'/agent-image-concept-actions.php';
+                    $pref=vp3_image_auto_preference($user,$agent,$binding['conversation_id']);
+                    if(($pref['enabled']??true)!==true)throw new DomainException('Automatic image creation disabled.',409);
+                    $refs=vp3_image_owner_portrait_refs($pdo,$user,$agent,$binding['conversation_id'],$id);
                     $pdo->prepare('UPDATE vp3_participant_creative_photos_v1 SET last_queued_at=?,uses_count=uses_count+1 WHERE owner_user_id=? AND participant_id=?')
                         ->execute([$now->getTimestamp(),$owner,$id]);
                     return $plan+['model'=>$model,'mode'=>'participant_creative','creative'=>['participant_id'=>$id,
-                        'revision'=>$g['revision'],'photo_hash'=>$g['photo_hash'],'policy_revision'=>$binding['revision'],'inspiration'=>$context]];
+                        'auto_grant'=>$pref['grant']??null,'revision'=>$g['revision'],'photo_hash'=>$g['photo_hash'],'policy_revision'=>$binding['revision'],'inspiration'=>$context]]+(count($refs)===2?['references'=>$refs]:[]);
                 });
         }catch(DomainException|Vp3ImageActiveRequestExceptionV1 $e){
             if((int)$e->getCode()===409)return 'already_handled';throw $e;
@@ -101,6 +105,9 @@ function vp3_participant_creative_job_source(PDO $pdo,array $user,array $row,arr
     $denied=static fn()=>new RuntimeException('participant_image_permission_changed',409);
     if(($config['mode']??'')!=='participant_creative'||(int)$row['owner_user_id']!==$owner||$id<1||$cid<1||$row['user_message_id']!==null||vp3_participant_scope_v1()!==null)throw $denied();
     try{
+        require_once __DIR__.'/agent-image-concept-actions.php';
+        $pref=vp3_image_auto_preference($user,$agent,$cid);
+        if(($pref['enabled']??true)!==true||($pref['grant']??null)!==($grant['auto_grant']??null))throw $denied();
         $policy=vp3_initiative_policy_v1($user,$agent);
         if(($policy['revision']??null)!==$grant['policy_revision']||($policy['conversation_id']??null)!==$cid)throw $denied();
         vp3_initiative_access_v1($pdo,$user,$policy);
