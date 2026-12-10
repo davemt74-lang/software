@@ -982,6 +982,7 @@ try {
     agent_connection_gmail_inbox_update_deliver_v1($pdo,$owner,0,11);
     inbox_check($priorityCount()===$afterPriorityPosts,
         'a retry or repeated Chat delivery cannot duplicate per-message priority posts');
+    require __DIR__.'/fixtures/gmail-catchup-live-arrivals-v1.php';
     $priorityScope=agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner);
     $priorityWorkflow=['from'=>'notifications@github.com','cc'=>'ci_activity@noreply.github.com',
         'subject'=>'ACTION PLEASE: CI status'];

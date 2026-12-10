@@ -28,16 +28,25 @@ function agent_connection_gmail_inbox_sync_install_v1(PDO $pdo): void
         reviewed INT UNSIGNED NOT NULL DEFAULT 0,
         max_checked INT UNSIGNED NOT NULL DEFAULT 200,
         max_pages INT UNSIGNED NOT NULL DEFAULT 32,
+        retry_at DATETIME NULL,
+        failed_request VARCHAR(32) NULL,
         FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (connection_id) REFERENCES agent_connections_v1(id) ON DELETE CASCADE
     )".($sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin'));
+    $columns = $sqlite
+        ? array_column($pdo->query('PRAGMA table_info(agent_connection_gmail_inbox_sync_v1)')->fetchAll(PDO::FETCH_ASSOC),'name')
+        : array_column($pdo->query('SHOW COLUMNS FROM agent_connection_gmail_inbox_sync_v1')->fetchAll(PDO::FETCH_ASSOC),'Field');
+    foreach (['retry_at'=>'DATETIME','failed_request'=>'VARCHAR(32)'] as $column=>$type) {
+        if (!in_array($column,$columns,true)) $pdo->exec("ALTER TABLE agent_connection_gmail_inbox_sync_v1 ADD COLUMN $column $type NULL");
+    }
 }
 
-function agent_connection_gmail_inbox_sync_ready_v1(PDO $pdo): bool
+function agent_connection_gmail_inbox_sync_ready_v1(PDO $pdo,bool $requireRetryColumns=false): bool
 {
     try {
-        $pdo->query('SELECT grant_key,mode,status,baseline,since_ms,before_ms,page_token,pages,checked,reviewed,max_checked,max_pages
-            FROM agent_connection_gmail_inbox_sync_v1 WHERE 1=0');
+        $retryColumns = $requireRetryColumns ? ',retry_at,failed_request' : '';
+        $pdo->query("SELECT grant_key,mode,status,baseline,since_ms,before_ms,page_token,pages,checked,reviewed,max_checked,max_pages$retryColumns
+            FROM agent_connection_gmail_inbox_sync_v1 WHERE 1=0");
         return true;
     } catch (PDOException) {
         return false;
@@ -80,6 +89,7 @@ function agent_connection_gmail_inbox_sync_view_v1(PDO $pdo,array $policy): ?arr
     if ($row === null) return null;
     return [
         'mode'=>$row['mode'],'status'=>$row['status'],'checked'=>(int)$row['checked'],'reviewed'=>(int)$row['reviewed'],
+        'retry_at'=>$row['retry_at'] ?? null,'failed_request'=>$row['failed_request'] ?? null,
         'can_continue'=>$row['status'] === 'truncated' && $row['page_token'] !== '',
         'since'=>gmdate('Y-m-d\TH:i:s\Z',intdiv((int)$row['since_ms'],1000)),
         'before'=>gmdate('Y-m-d\TH:i:s\Z',intdiv((int)$row['before_ms'],1000)),
@@ -111,6 +121,20 @@ function agent_connection_gmail_inbox_sync_save_v1(PDO $pdo,array $policy,array 
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$owner,$connection,$grant,$sync['mode'],$sync['status'],$sync['baseline'],
             $sync['since_ms'],$sync['before_ms'],$sync['page_token'],$sync['pages'],$sync['checked'],$sync['reviewed'],
             $sync['max_checked'],$sync['max_pages']]);
+}
+
+/** Only the operation and HTTP status are retained. Mail identifiers and response bodies stay private. */
+function agent_connection_gmail_catchup_failure_text_v1(array $sync): ?string
+{
+    if (empty($sync['retry_at']) || !preg_match('/^(list|metadata):(0|[1-5][0-9]{2})$/D',(string)($sync['failed_request'] ?? ''),$match)) return null;
+    $request = $match[1] === 'list' ? 'listing the historical inbox page' : 'reading historical message headers';
+    $status = (int)$match[2];
+    $detail = match (true) {
+        $status === 0 => 'no HTTP response was recorded',
+        $status >= 200 && $status < 300 => "HTTP $status with an unusable response",
+        default => "HTTP $status",
+    };
+    return "Catch-up paused while $request ($detail). Retry at ".$sync['retry_at'].' UTC. The historical position is saved.';
 }
 
 /** Extend a clipped, authorized interval without replaying its initial pages. */

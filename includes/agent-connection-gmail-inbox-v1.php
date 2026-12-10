@@ -205,7 +205,7 @@ function agent_connection_gmail_inbox_claim_current_v1(PDO $pdo, array $policy, 
 }
 
 function agent_connection_gmail_inbox_scan_v1(
-    PDO $pdo,array $policy,string $claim,string $access,?callable $http,string $mailbox=''
+    PDO $pdo,array $policy,string $claim,string $access,?callable $http,string $mailbox='',?array &$catchupRetry=null
 ): array
 {
     $seen = $pdo->prepare('SELECT 1 FROM agent_connection_gmail_inbox_receipts_v1 WHERE owner_user_id=? AND message_key=?');
@@ -215,7 +215,12 @@ function agent_connection_gmail_inbox_scan_v1(
         return $seen->fetchColumn() !== false;
     };
     $sync = agent_connection_gmail_inbox_sync_row_v1($pdo,$policy);
-    if (($sync['status'] ?? null) === 'pending') {
+    $pendingCatchup = ($sync['status'] ?? '') === 'pending' && $sync['mode'] === 'catchup';
+    // After a mailbox-wide denial, use the first permitted retry to check live history.
+    $retryLiveFirst = !empty($sync['retry_at']) && $policy['last_status'] === 'retrying'
+        && in_array($policy['scan_failure'] ?? '', ['provider_access','provider_throttled'],true);
+    if (($sync['status'] ?? null) === 'pending' && !$retryLiveFirst
+        && (empty($sync['retry_at']) || $sync['retry_at'] <= agent_commerce_time_pa2())) {
         $scope = agent_email_matters_policy_scope_v1($policy);
         $reportLookup = agent_email_running_report_enabled_v1($policy) && agent_email_running_report_ready_v1($pdo)
             ? $pdo->prepare('SELECT received_ms,source_triage_id FROM agent_email_running_report_v1
@@ -234,11 +239,33 @@ function agent_connection_gmail_inbox_scan_v1(
             return (int)$existing['received_ms'] > (int)$triage['received_ms']
                 || ((int)$existing['received_ms'] === (int)$triage['received_ms'] && strcmp($existing['source_triage_id'],$triageId) >= 0);
         };
-        return agent_connection_gmail_inbox_sync_page_v1($policy,$sync,$access,$claimCurrent,$alreadyClassified,$http);
+        if (!$pendingCatchup || !array_key_exists('failed_request',$sync)) {
+            return agent_connection_gmail_inbox_sync_page_v1($policy,$sync,$access,$claimCurrent,$alreadyClassified,$http);
+        }
+        $request = 'list:0';
+        $transport = $http ?? 'agent_connection_gmail_http_v1';
+        $observe = static function ($method,$url,$headers,$body,$form) use ($transport,&$request): array {
+            $operation = str_ends_with((string)parse_url($url,PHP_URL_PATH),'/messages') ? 'list' : 'metadata';
+            $request = $operation.':0';
+            $response = $transport($method,$url,$headers,$body,$form);
+            $request = $operation.':'.(int)($response['status'] ?? 0);
+            return $response;
+        };
+        try {
+            return agent_connection_gmail_inbox_sync_page_v1($policy,$sync,$access,$claimCurrent,$alreadyClassified,$observe);
+        } catch (AgentConnectionGmailExceptionV1 $error) {
+            $catchupRetry = ['failed_request'=>$request,'retry_at'=>gmdate('Y-m-d H:i:s',time()+900)];
+            // Honor mailbox-wide authorization and rate-limit responses on both paths.
+            if (in_array($error->getCode(),[401,403,429],true)) throw $error;
+        }
     }
     $preview = agent_email_running_report_enabled_v1($policy);
     $result = agent_connection_gmail_inbox_scan_checkpoint_v1($policy,$access,$http,$claimCurrent,$alreadySeen,
         static fn(string $id): ?array => agent_connection_gmail_inbox_message_v1($access,$id,(int)$policy['enabled_at_ms'],$http,$preview),10);
+    if ($result['status'] === 'restart_required' && $pendingCatchup) {
+        // Finish the frozen historical interval before opening an expired-history recovery window.
+        return ['status'=>'retrying','failure'=>'history_expired'];
+    }
     if ($result['status'] === 'restart_required' && $mailbox !== ''
         && agent_connection_gmail_inbox_triage_enabled_v1($pdo,$policy)
         && agent_connection_gmail_inbox_sync_ready_v1($pdo)) {
@@ -503,6 +530,12 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             'retrying'=>($scan['failure'] ?? '') === 'page_expired' ? $now : gmdate('Y-m-d H:i:s',time()+900),
             default=>gmdate('Y-m-d H:i:s',time()+(!empty($scan['more'])?0:300)),
         };
+        if (isset($scan['catchup_retry'])) {
+            $retry = $scan['catchup_retry'];
+            $pdo->prepare("UPDATE agent_connection_gmail_inbox_sync_v1 SET retry_at=?,failed_request=?
+                WHERE owner_user_id=? AND connection_id=? AND grant_key=? AND mode='catchup' AND status='pending'")
+                ->execute([$retry['retry_at'],$retry['failed_request'],...agent_connection_gmail_inbox_sync_scope_v1($live)]);
+        }
         // Older installations can continue scanning until Database Upgrade adds scan_failure.
         $failureSet = array_key_exists('scan_failure',$live) ? 'scan_failure=?,' : '';
         $failureValues = $failureSet === '' ? [] : [$status === 'retrying' ? ($scan['failure'] ?? 'scan_interrupted') : null];
@@ -573,6 +606,7 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
     $owner = (int)$policy['owner_user_id'];
     $connectionId = (int)$policy['connection_id'];
     $scan = ['status'=>'retrying'];
+    $catchupRetry = null;
     try {
         $connection = agent_connections_find_v1($pdo,$owner,$connectionId);
         if (agent_connection_gmail_inbox_grant_v1(agent_connection_gmail_inbox_user_v1($pdo,$owner),$connection,$policy)
@@ -581,7 +615,7 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
             && agent_connection_gmail_inbox_claim_current_v1($pdo,$policy,$claim)) {
             $access = agent_connections_access_v1($owner,$connectionId,'read',$http,(string)$policy['authorization_key']);
             if (hash_equals((string)$access['authorization_key'],(string)$policy['authorization_key'])) {
-                $scan = agent_connection_gmail_inbox_scan_v1($pdo,$policy,$claim,$access['access_token'],$http,$connection['account_email']);
+                $scan = agent_connection_gmail_inbox_scan_v1($pdo,$policy,$claim,$access['access_token'],$http,$connection['account_email'],$catchupRetry);
                 if (agent_connection_gmail_inbox_triage_enabled_v1($pdo,$policy)) {
                     require_once __DIR__.'/agent-email-triage-inbox-v1.php';
                     $scan = agent_email_triage_enrich_inbox_v1($pdo,$policy,$scan,$access['access_token'],$http,$claim);
@@ -612,6 +646,7 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
         }
     }
     try {
+        if ($catchupRetry !== null) $scan['catchup_retry'] = $catchupRetry;
         return agent_connection_gmail_inbox_finish_v1($pdo,$policy,$claim,$scan);
     } catch (Throwable $error) {
         if (function_exists('agent_runtime_v125_trace')) {
