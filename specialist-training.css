@@ -8,21 +8,4 @@ button{cursor:pointer;color:white;background:#145f57;border:0;border-radius:.35r
 select,input:not([type=checkbox]),textarea{display:block;width:100%;border:1px solid #829793;border-radius:.3rem;padding:.45rem}
 textarea{font: .9rem/1.5 ui-monospace,monospace;white-space:pre-wrap}a{color:#075b57}audio{max-width:100%}
 :focus-visible{outline:3px solid #ad5700;outline-offset:3px}[role=alert]{padding:.7rem;border-left:4px solid #a44a14}
-
-.training-dashboard{max-width:72rem}
-.training-dashboard nav,main>nav{margin-bottom:1.25rem}
-.training-dashboard header{padding:.75rem 0 1rem}
-.training-dashboard header p{margin:.5rem 0 0}
-.training-dashboard>section{border:0;padding:0;background:transparent;margin:2rem 0}
-.training-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:.85rem;margin-top:1rem}
-.training-card{display:flex;flex-direction:column;padding:1.1rem;border:1px solid #c9d7d5;border-radius:.6rem;background:white;overflow-wrap:anywhere}
-.training-heading{display:flex;align-items:center;gap:.65rem}.training-heading img{object-fit:cover;border-radius:50%}
-.training-card h4{margin:.9rem 0 0}.training-card p{margin:.7rem 0}
-.training-card progress{width:100%;height:.6rem;accent-color:#145f57}
-.training-links{display:flex;flex-wrap:wrap;align-items:center;gap:.9rem;margin-top:auto;padding-top:1rem}
-.training-start{background:#145f57;color:white;padding:.5rem .85rem;border-radius:.35rem;text-decoration:none}
-
-.training-planned{margin-top:.6rem}.training-planned summary{cursor:pointer;color:#075b57}.training-planned ul{padding-left:1.3rem}
-
-.training-resume-card{padding:1rem;border:1px solid #c9d7d5;border-radius:.6rem;background:white;overflow-wrap:anywhere}
-.training-resume-card p{margin:.5rem 0}
+main>nav{margin-bottom:1.25rem}

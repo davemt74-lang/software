@@ -13,7 +13,11 @@ import {fileURLToPath} from 'node:url';
 const source=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'vp3-sm1-http-browser-'));
 const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
-const files=['specialist-training-dashboard.php','specialist-training-planning.php','specialist-training-reminder.php','specialist-training.css','media-library-picker-v1.js','chat-settings-v237.js','chat-settings-v237.css','chat-specialist-management-v1.js',
+const files=['specialist-training-dashboard.php','specialist-training-planning.php','specialist-training-reminder.php','specialist-training.css','specialist-training-dashboard.css',
+  'chat.css','chat-header-ui.css','site-branding.css','homeserver-vp3.css','agent-policy-v035.css','agent-ui-v034.css',
+  'coding-canvas-sidebar-v1.css','profile-commerce-products-shell-v1310.css','member-agent-voice-menu.css','member-page-scroll.css',
+  'chat-notifications-drawer-v240.css','homeserver-vp3.js','agent-ui-v034.js','coding-canvas-sidebar-v1.js','member-agent-voice-menu.js',
+  'vp3-authenticated-runtime-bridge.js','member-shell-v77.js','chat-notifications-drawer-v240.js','media-library-picker-v1.js','chat-settings-v237.js','chat-settings-v237.css','chat-specialist-management-v1.js',
   'chat-specialist-management-v1.css','specialist-usage-v1.js','specialist-usage-v1.css','chat-specialist-rail-v1.js','chat-specialist-rail-v1.css','chat-mobile-specialists-v1.js',
   'api/specialist-management-v1.php','admin/specialists.php'];
 for(const dir of ['api','admin','includes'])await fs.mkdir(path.join(root,dir));
@@ -41,6 +45,14 @@ for (const file of ['specialist-training-calendar-v1.php','agent-specialist-mana
   await fs.writeFile(path.join(root,'includes',file),`<?php require_once ${quote(path.join(source,'includes',file))};`);
 }
 await fs.appendFile(path.join(root,'includes/bootstrap.php'),`require_once ${quote(path.join(source,'tests/fixtures/specialist-training-calendar-v1.php'))};`);
+// Render the shared navigation and header with the same signed-in fixture as the dashboard.
+await fs.writeFile(path.join(root,'includes/main-sidebar.php'),`<?php
+require_once ${quote(path.join(source,'includes/member-navigation.php'))};
+require_once ${quote(path.join(source,'tests/fixtures/github-dashboard-shell-v1.php'))};
+function user_has_role(string $role,?array $user=null): bool { return ($user['role']??'')===$role; }
+$GLOBALS['VP3_MEMBER_TRANSCRIPTIONS_V1']=true;
+require ${quote(path.join(source,'includes/main-sidebar.php'))};`);
+await fs.symlink(path.join(source,'includes/member-header.php'),path.join(root,'includes/member-header.php'));
 // Exercise the production update kernel called by the calendar event editor.
 await fs.writeFile(path.join(root,'calendar-event.php'),`<?php require __DIR__.'/includes/bootstrap.php';
 $id=(int)$_GET['id'];$event=user_calendar_event_v1300(db(),1,$id);
@@ -100,6 +112,29 @@ try{
   const idle=()=>page.waitForFunction(()=>window.VP3SpecialistManagement&&!VP3SpecialistManagement.isBusy());
   const toggle=async(id,value)=>{await page.locator(`[data-specialist-toggle="${id}"]`).setChecked(value);await idle();};
   const back=async()=>{await page.getByRole('button',{name:'All specialists',exact:false}).click();};
+  await check('Training uses the member header and Build & Host navigation on desktop and mobile',async()=>{
+    const response=await page.goto(base+'/specialist-training-dashboard.php');
+    assert.equal(response.status(),200);
+    const sidebar=page.locator('#chatSidebar');
+    const training=sidebar.getByRole('link',{name:/Specialist Training/});
+    await page.locator('[data-member-header][data-shell-section="Build & Host"]').waitFor();
+    assert.equal(await page.getByRole('heading',{name:'Specialist Training',level:1}).count(),1);
+    assert.equal(await training.getAttribute('aria-current'),'page');
+    assert.equal(await training.evaluate(link=>link.previousElementSibling.dataset.vp3NavKey),'apps');
+    assert.equal(await training.locator('xpath=preceding-sibling::div[1]').textContent(),'Build & Host');
+    assert.equal(await sidebar.locator('a[href$="/workspace-data.php"]').count(),0);
+    assert.equal(await sidebar.getByText('Workspace',{exact:true}).count(),1);
+    await page.setViewportSize({width:375,height:720});
+    await page.getByRole('button',{name:'Open VP3 navigation'}).click();
+    await training.click();
+    await page.locator('.training-card').first().waitFor();
+    assert.equal(await page.locator('body').evaluate(body=>body.classList.contains('chat-nav-open')),false);
+    const last=page.locator('.training-card').last();
+    await last.scrollIntoViewIfNeeded();
+    assert.ok(await page.locator('.training-scroll').evaluate(el=>el.scrollTop>0));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth && window.scrollY===0));
+    await page.setViewportSize({width:1280,height:900});
+  });
   await check('Dashboard covers the canonical roster, handles no assigned line and opens the selected private editor',async()=>{
     await page.goto(base+'/specialist-training-dashboard.php');
     const ids=(await api()).state.specialists.map(row=>row.id).sort();
@@ -137,7 +172,8 @@ try{
     await page.getByRole('button',{name:'Save preferences'}).click();await idle();
     assert.equal(item((await api()).state,'research').photo_asset_id,0);
     const denied=await page.request.get(base+'/specialist-training-dashboard.php',{headers:{'X-Fixture-Participant':'1'}});
-    assert.equal(denied.status(),403);assert.ok(!(await denied.text()).includes('Edit specialist'));
+    assert.equal(denied.status(),403);
+    assert.doesNotMatch(await denied.text(),/Edit specialist|data-member-header|id="chatSidebar"/);
   });
   await check('Planning verifies a calendar change and optional reminders resume the exact unfinished attempt',async()=>{
     const clock=async(query='')=>(await page.request.get(base+'/clock.php'+query)).json();

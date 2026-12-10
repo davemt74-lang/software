@@ -23,11 +23,32 @@ $published=array_filter($cards,static fn(array $card)=>!empty($card['courses']))
 $lessons=[];
 foreach ($published as $card) array_push($lessons,...array_values($card['courses']));
 $complete=count(array_filter($lessons,static fn(array $course)=>$course['best']===$course['total']));
-?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Specialist Training</title><link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"></head>
-<body><main class="training-dashboard"><nav><a href="<?=e(url('/home.php'))?>">Home</a> · <a href="<?=e(url('/chat.php'))?>">Agent Chat</a></nav>
-<header><h1>Specialist Training</h1><?php if ($cards): ?><p><?=count($cards)?> specialists · <?=$complete?> of <?=count($lessons)?> published lessons completed</p><?php endif; ?></header>
-<?php if ($error): ?><p role="alert"><?=e($error)?></p><?php endif; ?>
-<?php if ($sessions && !$error): ?><section id="continue-training"><h2>Continue training</h2><div class="training-grid">
+?>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Specialist Training</title>
+<link rel="stylesheet" href="<?=e(url('/chat.css?v=82'))?>">
+<link rel="stylesheet" href="<?=e(url('/specialist-training-dashboard.css?v=1'))?>">
+</head>
+<body>
+<?php if ($error): ?>
+<main class="training-dashboard"><h1>Specialist Training</h1><p role="alert"><?=e($error)?></p></main>
+<?php else: ?>
+<div class="chat-app">
+<?php require __DIR__.'/includes/main-sidebar.php'; ?>
+<div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
+<main class="chat-main training-main" aria-labelledby="training-title">
+<?php
+$memberHeaderTitle = 'Specialist Training';
+require __DIR__.'/includes/member-header.php';
+?>
+<div class="training-scroll"><div class="training-dashboard">
+<h1 id="training-title" class="training-page-heading">Specialist Training</h1>
+<?php if ($cards): ?><p><?=count($cards)?> specialists · <?=$complete?> of <?=count($lessons)?> published lessons completed</p><?php endif; ?>
+<?php if ($sessions): ?><section id="continue-training"><h2>Continue training</h2><div class="training-grid">
 <?php foreach ($sessions as $lesson=>$attempts): foreach ($attempts as $attempt=>$session): ?>
 <article class="training-resume-card"><h3><?=e($session['name'])?></h3><p><?=e($session['specialist'])?> · <?=(int)$session['stage']?> of <?=$session['total']?> checkpoints<?=e($session['detail']?' · '.$session['detail']:'')?></p>
 <a href="<?=e($session['url'])?>">Resume lesson</a>
@@ -49,4 +70,10 @@ $complete=count(array_filter($lessons,static fn(array $course)=>$course['best']=
 <ul><?php foreach ($card['planned'] as $title): ?><li><?=e($title)?></li><?php endforeach; ?></ul></details><?php endif; ?>
 <div class="training-links">
 <a aria-label="<?=e('Edit specialist · '.$card['name'])?>" href="<?=e($card['edit'])?>">Edit specialist</a></div></article>
-<?php endforeach; ?></div></section><?php endforeach; ?></main></body></html>
+<?php endforeach; ?></div></section><?php endforeach; ?>
+</div></div>
+</main>
+</div>
+<?php endif; ?>
+</body>
+</html>

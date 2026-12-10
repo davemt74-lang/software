@@ -2,7 +2,7 @@
 // Only the loopback browser fixture loads this disposable SQLite calendar.
 require_once dirname(__DIR__,2).'/includes/specialist-training-calendar-v1.php';
 require_once dirname(__DIR__,2).'/includes/notifications.php';
-function agent_scheduling_schema_ready_v430(PDO $pdo): bool {return false;}
+function agent_scheduling_schema_ready_v430(?PDO $pdo=null): bool {return false;}
 function column_exists(string $table,string $column): bool {
     return in_array($column,array_column(db()->query('PRAGMA table_info('.$table.')')->fetchAll(),'name'),true);
 }

@@ -9,6 +9,8 @@ if ($mainSidebarActive === '' && function_exists('member_navigation_active_key')
 $mainSidebarUseNewChatButton = !empty($mainSidebarUseNewChatButton);
 $mainSidebarHistoryRows = isset($mainSidebarHistoryRows) && is_array($mainSidebarHistoryRows) ? $mainSidebarHistoryRows : [];
 $mainSidebarMenuLinks = $mainSidebarUser ? member_navigation_menu_links($mainSidebarUser) : [];
+// HomeServer data is accessible outside the sidebar.
+$mainSidebarMenuLinks = array_filter($mainSidebarMenuLinks, static fn(array $link): bool => $link['key'] !== 'workspace_data');
 $mainSidebarScript = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
 $mainSidebarIsChat = $mainSidebarActive === 'chat' || $mainSidebarScript === 'chat.php';
 $mainSidebarCanChat = $mainSidebarUser && has_permission('chat.access', $mainSidebarUser);
@@ -19,8 +21,7 @@ $mainSidebarPrimaryOrder = ['home','chat','profile_agent','messages','contacts',
 $mainSidebarPrimaryKeys = array_fill_keys($mainSidebarPrimaryOrder, true);
 $mainSidebarPrimaryKeys['hosting']=true;
 $mainSidebarPrimaryKeys['apps']=true;
-$mainSidebarPrimaryOrder[]='workspace_data';
-$mainSidebarPrimaryKeys['workspace_data']=true;
+$mainSidebarPrimaryKeys['specialist_training']=true;
 $mainSidebarPrimaryLabels = [
     'home'=>'Home',
     'chat'=>'Agent Chat',
@@ -41,7 +42,7 @@ $mainSidebarPrimaryLabels = [
     'profile_commerce'=>'Products',
     'hosting'=>'Hosting & Subdomains',
     'apps'=>'Apps',
-    'workspace_data'=>'HomeServer data',
+    'specialist_training'=>'Specialist Training',
     'campaigns'=>'Campaigns',
     'advertising'=>'Advertising',
     'rewards'=>'Rewards',
@@ -67,7 +68,7 @@ $mainSidebarPrimaryIcons = [
     'profile_commerce'=>'▦',
     'hosting'=>'⌁',
     'apps'=>'▦',
-    'workspace_data'=>'⇄',
+    'specialist_training'=>'▤',
     'campaigns'=>'◆',
     'advertising'=>'◉',
     'rewards'=>'◇',
@@ -93,7 +94,7 @@ $mainSidebarPrimarySections = [
     'profile_commerce'=>'Plan & Sell',
     'hosting'=>'Build & Host',
     'apps'=>'Build & Host',
-    'workspace_data'=>'Workspace',
+    'specialist_training'=>'Build & Host',
     'campaigns'=>'Plan & Sell',
     'advertising'=>'Plan & Sell',
     'rewards'=>'Plan & Sell',
@@ -163,6 +164,7 @@ foreach ($mainSidebarPrimaryOrder as $key) {
 }
 if (isset($mainSidebarLinkIndex['hosting'])) $mainSidebarPrimaryLinks[] = $mainSidebarLinkIndex['hosting'];
 if (isset($mainSidebarLinkIndex['apps'])) $mainSidebarPrimaryLinks[] = $mainSidebarLinkIndex['apps'];
+if (isset($mainSidebarLinkIndex['specialist_training'])) $mainSidebarPrimaryLinks[] = $mainSidebarLinkIndex['specialist_training'];
 $mainSidebarFooterLinks = array_values(array_filter(
     $mainSidebarMenuLinks,
     static fn(array $link): bool => !isset($mainSidebarPrimaryKeys[(string)($link['key'] ?? '')])
