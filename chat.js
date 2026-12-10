@@ -2076,6 +2076,9 @@
       return `<button class="chat-agent-action-button" type="button" data-chat-email-search="${action.item_ref}" data-chat-email-conversation="${action.conversation_id}">${escapeHtml(action.label || 'Open email')}</button>`;
     }
     if(action.type==='participant_setup'&&/^[a-f0-9]{32}$/.test(String(action.token||''))&&Number.isInteger(action.conversation_id)&&action.conversation_id>0)return '<button class="chat-agent-action-button" type="button" data-participant-setup-token="'+escapeHtml(action.token)+'" data-participant-setup-conversation="'+action.conversation_id+'">Review participant setup</button>';
+    if (action.type==='phone_chat_video' && Number.isSafeInteger(action.asset_id) && action.asset_id>0) {
+      return `<video data-agent-eyes-region="upload" data-scene-asset="${action.asset_id}" controls playsinline preload="none" aria-label="Video from connected phone" style="max-width:100%;max-height:55vh" src="media-library-file-v86.php?id=${action.asset_id}"></video>`;
+    }
     if (action.type==='phone_live_stream') {
       if (!/^[0-9a-f]{32}$/.test(action.session_id) || !/^[0-9a-f]{32}$/.test(action.device_id)
           || !Number.isSafeInteger(action.agent_id) || action.agent_id<0

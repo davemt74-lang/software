@@ -1,6 +1,6 @@
 'use strict';
 
-window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
+window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture,scenes} = {}) {
   const by = key => document.getElementById('phone-media-' + key);
   const panel = by('submit');
   if (!panel) return null;
@@ -42,7 +42,7 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
       :'Destination: private media library and Chat.';
     const photoLimit=Math.floor((device?.editor_access?.photo_max_bytes??25*1024*1024)/1024/1024);
     const videoLimit=Math.floor((device?.editor_access?.video_max_bytes??32*1024*1024)/1024/1024);
-    by('status').textContent = (message || (allowed?`Photos up to ${photoLimit} MB; videos up to ${videoLimit} MB. Nothing is sent until you tap Submit.`:'Reconnect this phone before submitting media.'))+(take&&!take.sent&&drafts?(take.durable?' Saved on this phone for up to 7 days.':take.saving?' Saving a draft on this phone…':' '+(take.storageError||'This draft has not been saved after closing.')):'');
+    by('status').textContent = (message || (allowed?`Photos up to ${photoLimit} MB; videos up to ${videoLimit} MB. Agent Eyes samples submitted videos for a private Chat report.`:'Reconnect this phone before submitting media.'))+(take&&!take.sent&&drafts?(take.durable?' Saved on this phone for up to 7 days.':take.saving?' Saving a draft on this phone…':' '+(take.storageError||'This draft has not been saved after closing.')):'');
   }
   function draftRow(item,blob=item.file,stage='Saved on phone') {
     return {id:item.id,deviceId:item.deviceId,generation:item.generation,editorRevision:item.editorRevision,routeRevision:item.routeRevision,
@@ -64,6 +64,7 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
     }finally{clearTimeout(timer);}
   }
   function received(item,data) {
+    if (!item.sent && item.mime?.startsWith('video/')) void scenes?.uploaded(item.id,item.file);
     item.sent=true;item.routing=data.routing;
     message='Received by the owner’s private media library and Chat.';
     if(item.routing?.state==='timeline_added')message=`Submitted and added to “${item.routing.project_title}”. The saved timeline was updated even if the editor was closed.`;

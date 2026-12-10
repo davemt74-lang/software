@@ -5,7 +5,7 @@ header('Cache-Control: private, no-store, max-age=0');
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header('Permissions-Policy: geolocation=(self), camera=(self), microphone=()');
+header('Permissions-Policy: geolocation=(self), camera=(self), microphone=(self)');
 header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob: https://tile.openstreetmap.org; media-src 'self' blob: mediastream:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
 if (($_GET['shopping']??'')==='offline') { readfile(__DIR__.'/phone-offline-shopping.html'); exit; }
 $shared=[];
@@ -55,6 +55,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <link rel="stylesheet" href="phone-recording-holder-v1.css?v=1">
   <link rel="stylesheet" href="phone-media-drafts-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-drafts-v1.css'), 0, 12) ?>">
   <script src="phone-media-drafts-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-drafts-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-video-scene-capture-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-video-scene-capture-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-chat-video-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-chat-video-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-recording-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-recording-holder-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-camera-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-camera-holder-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-submission-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-submission-v1.js'), 0, 12) ?>" defer></script>
@@ -386,6 +388,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <p id="phone-chat-status" role="status" hidden></p>
       <form id="phone-chat-form">
         <button type="button" id="phone-apps-toggle" aria-label="Phone apps" aria-expanded="false" aria-controls="phone-apps"><span aria-hidden="true">+</span></button>
+        <button type="button" id="clip-attach" aria-label="Attach video" title="Attach video" disabled><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-3v10l-6-3z"/></svg></button>
+        <input id="clip-file" type="file" accept="video/mp4,video/webm,video/quicktime,.mov,.mp4,.webm" hidden>
         <input id="phone-chat-input" type="text" aria-label="Message the account owner" placeholder="Message the owner…" maxlength="1000" enterkeyhint="send" autocomplete="off" required>
         <button type="submit" id="phone-chat-send" aria-label="Send message" disabled><span aria-hidden="true">↑</span></button>
       </form>
@@ -394,6 +398,18 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   </footer>
 </main>
 <?php require __DIR__.'/includes/phone-save-place-view.php'; ?>
+<dialog id="clip-review" aria-labelledby="clip-heading">
+  <h2 id="clip-heading">Review video</h2>
+  <video id="clip-preview" controls playsinline preload="metadata" aria-label="Preview video"></video>
+  <label for="clip-caption">Caption (optional)</label>
+  <textarea id="clip-caption" rows="2" maxlength="500"></textarea>
+  <p role="status" id="clip-status"></p>
+  <div class="phone-record-actions">
+    <a id="clip-save" download>Save to phone</a>
+    <button type="button" id="clip-send">Send to Chat</button>
+    <button type="button" id="clip-discard">Discard</button>
+  </div>
+</dialog>
 <dialog id="phone-share-dialog" aria-labelledby="phone-share-heading">
   <h2 id="phone-share-heading">Send this to my agent</h2>
   <button type="button" id="share-close">Close</button>

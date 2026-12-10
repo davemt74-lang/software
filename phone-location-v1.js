@@ -181,8 +181,10 @@
       return result;
     } finally { clearTimeout(timer); }
   }
-  const camera = window.VP3PhoneCameraHolder?.(request);
-  const mediaSubmission = window.VP3PhoneMediaSubmissionV1?.({beforeCapture:()=>camera?.prepareCapture?.()});
+  const scenes = window.VP3PhoneSceneCapture?.(request);
+  const chatVideo = window.VP3PhoneChatVideo?.(scenes);
+  const camera = window.VP3PhoneCameraHolder?.(request,undefined,chatVideo);
+  const mediaSubmission = window.VP3PhoneMediaSubmissionV1?.({scenes,beforeCapture:()=>camera?.prepareCapture?.()});
   const productionTasks=window.VP3PhoneProductionTasksV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const transcriptions=window.VP3PhoneTranscriptList?.(el('transcriptions'),request);
   const sharedTaskLists=window.VP3PhoneTaskListsV3?.({request});
@@ -431,8 +433,10 @@
     push?.bind(device,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!pending&&!claim&&!actionBusy);
     const queued = Boolean(pending && pending.id === device?.id);
     const paired = connected && pending?.action !== 'disconnect' ? device : null;
+    scenes?.bind(paired);
     camera?.bind(paired?.id || null, owner);
     camera?.draftDevice?.(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
+    chatVideo?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     mediaSubmission?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     savedPlace?.bind(paired, owner, available && !queued && navigator.onLine !== false);
     ownerLocation?.bind(paired,owner,available&&!queued&&navigator.onLine!==false&&!dead);

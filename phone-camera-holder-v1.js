@@ -1,7 +1,7 @@
 'use strict';
 
 // Camera authority belongs to this phone and one request. GPS has its own controls.
-window.VP3PhoneCameraHolder = function (request, inScope = () => true) {
+window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo = null) {
   const element = name => document.getElementById('phone-camera' + name);
   const card = element(''), status = element('-status'), video = element('-preview');
   const start = element('-start'), stop = element('-stop'), decline = element('-decline');
@@ -58,6 +58,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true) {
       mode.dataset.sharing = String(!!run?.granted);
       mode.textContent = run?.granted ? 'Shared privately' : 'Local preview';
     }
+    chatVideo?.sync(current,run?.granted ? run.stream : null);
     recording?.sync(current,run?.granted ? run.stream : null);
     if (status.textContent !== message) status.textContent = message;
     start.hidden = (!current && !expanded) || (!!current && current.state !== 'requested') || !!run;
@@ -142,6 +143,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true) {
     } finally { if (opening === attempt) opening = null; render(); }
   }
   function closeMedia() {
+    chatVideo?.sync(null,null);
     try { recording?.end(); } catch { /* A recorder error must never leave the camera on. */ }
     stopPreview();
     const old = run;
@@ -212,7 +214,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true) {
     return ['connected','completed'].includes(pc?.connectionState || pc?.iceConnectionState);
   }
   function hasOtherConsumer(r) {
-    return recording?.isActive?.() === true || viewerSurfaces.some(surface => r.viewers[surface] && !r.viewers[surface].failed);
+    return (recording?.isActive?.() || chatVideo?.isActive()) === true || viewerSurfaces.some(surface => r.viewers[surface] && !r.viewers[surface].failed);
   }
   function hasConnectedViewer(r) {
     return connected(r.pc) || viewerSurfaces.some(surface => connected(r.viewers[surface]?.pc));
@@ -220,7 +222,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true) {
   function checkViewerTimeout(r) {
     if (!stillCurrent(r) || !r.offered) return;
     const viewing = hasConnectedViewer(r);
-    if (viewing || recording?.isActive?.()) {
+    if (viewing || recording?.isActive?.() || chatVideo?.isActive()) {
       r.message = viewing ? 'Sharing camera video with the owner’s private preview.' : 'Camera sharing is active.';
       clearTimeout(r.connectTimer);
       r.connectTimer = null;
@@ -228,7 +230,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true) {
       r.message = 'Camera ready. Waiting for the owner to open a private preview.';
       r.connectTimer = setTimeout(() => {
         r.connectTimer = null;
-        if (run === r && !hasConnectedViewer(r) && !recording?.isActive?.()) end('No private preview connected. Camera sharing stopped.');
+        if (run === r && !hasConnectedViewer(r) && !recording?.isActive?.() && !chatVideo?.isActive()) end('No private preview connected. Camera sharing stopped.');
       },60000);
     }
   }
@@ -445,7 +447,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true) {
   window.addEventListener('vp3:phone-recording-draft-restored',()=>{if(app){open();void poll();}});
   setInterval(poll,2000);
   return {open,close:leave,prepareCapture() {
-    if (recording?.isActive?.()) { notice='Stop the current recording before capturing new media.';render();return false; }
+    if (recording?.isActive?.() || chatVideo?.isActive()) { notice='Stop the current recording before capturing new media.';render();return false; }
     if (run) end('Live sharing stopped for local capture.');
     else stopPreview();
     return true;

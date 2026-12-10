@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../phone-camera-holder-v1.js',import.meta.url),'utf8');
 const template = readFileSync(new URL('../phone-location.php',import.meta.url),'utf8');
-assert.match(template,/geolocation=\(self\), camera=\(self\), microphone=\(\)/);
+assert.match(template,/geolocation=\(self\), camera=\(self\), microphone=\(self\)/);
 assert.ok(template.indexOf('phone-camera-ice-v1.js') < template.indexOf('phone-camera-holder-v1.js'));
 const drain = () => new Promise(resolve => setImmediate(resolve));
 

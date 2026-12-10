@@ -8,15 +8,17 @@ register_shutdown_function(static function()use($root):void{unlink($root.'/priva
 require_once __DIR__.'/phone-push-delivery-fixture-v1.php';
 $dsn=(string)getenv('VP3_TEST_MYSQL_DSN');
 if($dsn!==''){$dsn=preg_replace('/;dbname=[^;]*/','',$dsn);$server=ppd_connect($dsn);$database='vp3_owner_arrival_'.bin2hex(random_bytes(6));$server->exec('CREATE DATABASE '.$database);register_shutdown_function(static fn()=>$server->exec('DROP DATABASE IF EXISTS '.$database));$dsn.=';dbname='.$database;}
-$GLOBALS['ppd_db']=$pdo=ppd_connect($dsn?:'sqlite::memory:');$base=time();
+$GLOBALS['ppd_db']=$pdo=ppd_connect($dsn?:'sqlite::memory:');
 ppd_schema($pdo);vp3_phone_push_delivery_install_v1($pdo);vp3_phone_owner_location_install_v1($pdo);
 ppd_check(vp3_phone_owner_arrival_ready_v1($pdo),'explicit arrival upgrade is repeatable');
+$base=time();
 vp3_phone_push_configure_v1($pdo,['role'=>'admin'],true,$base,$key);
 vp3_phone_push_delivery_configure_v1($pdo,['role'=>'admin'],['enabled'=>true,'revision'=>1,'subject'=>'ops@example.test'],$base,$key);
 vp3_phone_push_delivery_heartbeat_v1($pdo,$base,['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>'ready']);
 $a=ppd_make($pdo,1,'Arrival receiver');$b=ppd_make($pdo,1,'Other phone');$c=ppd_make($pdo,2,'Other owner');ppd_subscribe($pdo,$a,$base,$key);
 $id=$a['device']['id'];
 // Model the holder's already accepted, accurate sharing session.
+$base=time();
 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET allow_location=1,location_state='live',latitude=33.45,longitude=-112.07,accuracy=8,fix_at=?,started_at=?,first_fix_at=? WHERE id=?",[$base,$base,$base,$id]);
 $d=ppd_row($pdo,$a);
 $start=fn(float $latitude=33.454)=>vp3_phone_owner_location_action_v1($pdo,1,'push_location',['request_id'=>bin2hex(random_bytes(16)),'device_id'=>$id,'generation'=>(int)ppd_row($pdo,$a)['generation'],'latitude'=>$latitude,'longitude'=>-112.07,'accuracy'=>8,'fix_at'=>time()]);
@@ -25,6 +27,9 @@ $count=fn()=>(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_owner_arrival_even
 $queued=fn()=>(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='owner_arrival'")->fetchColumn();
 $near=$start(33.4501);ppd_check($count()===0&&$near['owner_location']['arrival']['state']==='already_nearby','pushing a location while already together is not a new arrival');
 $share=$start()['owner_location']['point']['share_ref'];$pdo->exec('DELETE FROM vp3_phone_push_outbox_v1');
+// Measure each simulated GPS tick from the accepted outside fix. Database setup
+// and pairing can take longer than the first five-second interval on MySQL.
+$base=(int)vp3_phone_owner_location_row_v1($pdo,$d)['fix_at'];
 $read=static function(float $latitude,int $tick,array $phone=[],array $owner=[])use($pdo,$a,$base):void{
     vp3_phone_transaction_v1($pdo,static function()use($pdo,$a,$base,$latitude,$tick,$phone,$owner):array{
         vp3_phone_account_v1($pdo,1,true);$d=vp3_phone_row_v1($pdo,1,$a['device']['id']);$now=$base+$tick;
