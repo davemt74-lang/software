@@ -75,11 +75,17 @@
     }
     const body = element('div');
     body.className = 'vp3-media-card-body';
-    const source = ({openai_image: 'Generated', image_editor: 'Edited copy', promotion_design: 'Marketing design', upload: 'Upload'})[asset.source] || 'Saved media';
+    const source = ({openai_image: 'Generated', image_editor: 'Edited copy', promotion_design: 'Marketing design', watched_music: 'Imported music', upload: 'Upload'})[asset.source] || 'Saved media';
     body.append(element('h3', asset.title), element('small', source));
     if (url) {
       const actions = element('div');
       actions.className = 'vp3-media-actions';
+      if (asset.media_type === 'audio' && music) {
+        const lyrics = element('button', 'Lyrics');
+        lyrics.type = 'button';
+        lyrics.addEventListener('click', () => music.open(asset.id));
+        actions.append(lyrics);
+      }
       if (asset.media_type === 'photo') {
         const edit = element('button', 'Edit image');
         edit.type = 'button';
@@ -272,6 +278,7 @@
     return asset;
   }
 
+  const music = window.VP3MediaMusic?.mount(root, uploadPart, () => loadAssets());
   const editor = window.VP3MediaImageEditor.mount(root.querySelector('[data-media-editor]'), {
     resolveReturnFocus: asset => grid.querySelector(`[data-media-asset="${Number(asset.id)}"] button`) || views[0],
     async saveCopy({blob, title, sourceAssetId}) {

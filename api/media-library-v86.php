@@ -180,6 +180,39 @@ try {
     }
     media_v86_csrf();
 
+    $lyricsAction=in_array($action,['lyrics_read','lyrics_save','lyrics_transcribe'],true);
+    $musicAccess=static function()use($workspaceOwner,$userId):PDO{
+        require_once dirname(__DIR__).'/includes/media-library-lyrics.php';
+        if ($_SERVER['REQUEST_METHOD']!=='POST'||$workspaceOwner!==(string)$userId||defined('VP3_PHONE_AGENT_NATIVE_V1')||vp3_participant_scope_v1()!==null)
+            throw new RuntimeException('Open your private Media Library to manage music.',403);
+        $pdo=db();
+        if(!$pdo||!vp3_lyrics_ready($pdo))throw new RuntimeException('Run Database Upgrade to enable music imports and lyrics.',503);
+        return $pdo;
+    };
+    if ($lyricsAction){
+        $pdo=$musicAccess();
+        $id=media_v86_collection_id($_POST['asset_id']??null,'Choose an audio recording.');
+        $asset=media_studio_asset($id,$user);
+        if(!$asset||$asset['media_type']!=='audio')throw new RuntimeException('Recording unavailable.',404);
+        if($action==='lyrics_read')media_v86_json(true,['title'=>$asset['title'],'playback'=>media_studio_asset_payload($asset)['url'],'track'=>vp3_lyrics_row($pdo,$userId,$id)]);
+        $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
+        if($revision===false||$revision<0)throw new RuntimeException('Reopen this transcript before changing it.',422);
+        if($action==='lyrics_save'){
+            if(!in_array($_POST['enabled']??null,['0','1'],true))throw new RuntimeException('Choose a specialist setting.',422);
+            $track=vp3_lyrics_save($pdo,$userId,$id,$revision,vp3_lyrics_text($_POST['lyrics']??null),$_POST['enabled']==='1');
+        }else{
+            if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+            $track=vp3_lyrics_transcribe($pdo,$user,$asset,$revision);
+        }
+        if ($track['enabled'] && $track['lyrics']!=='' && function_exists('vp3_cognitive_domain_record_v2390')) {
+            $event=$action==='lyrics_transcribe'?'transcription.completed':'track.updated';
+            vp3_cognitive_domain_record_v2390($pdo,$userId,'media_studio',$event,[vp3_cognitive_ref_v2390('media_asset',$id)],
+                ['source'=>'library_lyrics','revision'=>$track['revision']],
+                ['external_event_id'=>'library-lyrics:'.$id.':'.$track['revision']]);
+        }
+        media_v86_json(true,['track'=>$track]);
+    }
+
     if ($collectionAction) {
         $pdo = db();
         if (!$pdo instanceof PDO || !vp3_media_collections_ready_v1($pdo)) {
@@ -220,6 +253,12 @@ try {
             throw new RuntimeException('Unsupported media format.');
         }
 
+        if($source==='watched_music'){
+            $pdo=$musicAccess();
+            $hash=$_POST['import_hash']??null;
+            if($type!=='audio'||!is_string($hash)||!preg_match('/^[a-f0-9]{64}$/D',$hash))throw new RuntimeException('Invalid music import.',422);
+            if($existing=vp3_music_import_existing($pdo,$userId,$hash))media_v86_json(true,['existing_id'=>$existing]);
+        }
         $dir = media_v86_temp_dir($userId);
         foreach (glob($dir . '/*.json') ?: [] as $candidate) {
             if (@filemtime($candidate) && filemtime($candidate) < time() - 86400) {
@@ -236,6 +275,7 @@ try {
             'title'=>mb_substr($title,0,190),
             'source'=>mb_substr($source,0,60),
             'original_name'=>mb_substr($originalName,0,255),
+            'import_hash'=>$hash??null,
             'next_index'=>0,
             'total_chunks'=>0,
             'total_size'=>0,
@@ -364,6 +404,30 @@ try {
             $metadata = ['creative_id'=>$creativeId,'width'=>$image[0],'height'=>$image[1]];
         }
 
+        $watch=($meta['source']??'')==='watched_music';
+        if($watch){
+            $pdo=$musicAccess();$hash=hash_file('sha256',$part);
+            if(!is_string($meta['import_hash']??null)||!hash_equals($meta['import_hash'],$hash))throw new RuntimeException('File changed during import. Scan again.',409);
+            $sniff=(new finfo(FILEINFO_MIME_TYPE))->file($part);
+            // MP4/WebM container signatures can describe audio-only recordings.
+            $actualMime=match($sniff){
+                'audio/mpeg','audio/mp3'=>'audio/mpeg',
+                'audio/flac','audio/x-flac'=>'audio/flac',
+                'audio/x-wav','audio/wav','audio/vnd.wave'=>'audio/wav',
+                'audio/mp4','video/mp4','audio/x-m4a'=>'audio/mp4',
+                'application/ogg','audio/ogg'=>'audio/ogg',
+                'audio/webm','video/webm'=>'audio/webm',
+                default=>null,
+            };
+            if ($actualMime===null) throw new RuntimeException('File is not a supported audio recording.',422);
+            $meta['mime_type']=$actualMime;
+            $pdo->beginTransaction();
+            $lock=$pdo->prepare('SELECT id FROM users WHERE id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+            $lock->execute([$userId]);$lock->closeCursor();
+            if($existing=vp3_music_import_existing($pdo,$userId,$hash)){
+                $pdo->commit();unlink($part);unlink(media_v86_meta_path($userId,$token));media_v86_json(true,['existing_id'=>$existing]);
+            }
+        }
         $extension = media_studio_extension_for_mime((string)$meta['mime_type']);
         if ($extension === 'bin') {
             throw new RuntimeException('Unsupported media format.');
@@ -390,6 +454,10 @@ try {
             $metadata + ['original_name'=>(string)($meta['original_name'] ?? '')]
         );
 
+        if($watch){
+            $pdo->prepare("INSERT INTO vp3_media_lyrics(owner_id,asset_id,import_hash,lyrics) VALUES(?,?,?,'')")->execute([$userId,$assetId,$hash]);
+            $pdo->commit();
+        }
         @unlink(media_v86_meta_path($userId,$token));
         $row = media_studio_asset($assetId,$user);
 
@@ -437,12 +505,15 @@ try {
 
     throw new RuntimeException('Unknown media-library action.');
 } catch (Throwable $e) {
-    if (($collectionAction ?? false) || ($action ?? '') === 'browse') {
+    if(!empty($watch)&&isset($pdo)&&$pdo->inTransaction()){
+        $pdo->rollBack();if(isset($final)&&is_file($final))@unlink($final);
+    }
+    if (($lyricsAction??false)||($watch??false)||($source??'')==='watched_music'||($collectionAction ?? false) || ($action ?? '') === 'browse') {
         if ($e instanceof PDOException || !($e instanceof RuntimeException || $e instanceof DomainException || $e instanceof InvalidArgumentException)) {
             media_v86_json(false, ['error'=>'The Media Library could not complete this request. Try again.'], 503);
         }
         $status = (int)$e->getCode();
-        media_v86_json(false, ['error'=>$e->getMessage()], in_array($status,[400,403,404,409,422,503],true) ? $status : 400);
+        media_v86_json(false, ['error'=>$e->getMessage()], in_array($status,[400,403,404,409,422,502,503],true) ? $status : 400);
     }
     media_v86_json(false, ['error'=>$e->getMessage()], 400);
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,7 +40,7 @@ const edited = png(3, 2, [37, 97, 179, 100]);
 
 fs.mkdirSync(path.join(root, 'api'));
 fs.mkdirSync(path.join(root, 'includes'));
-for (const file of ['api/media-library-v86.php', 'includes/media-studio-v86.php', 'includes/media-collections-v1.php', 'includes/agent-image-provider-v1.php', 'media-library-file-v86.php', 'media-library.php', 'media-library-v1.css', 'media-library-v1.js']) {
+for (const file of ['api/media-library-v86.php', 'includes/media-studio-v86.php', 'includes/media-library-lyrics.php', 'media-library-music.js', 'includes/media-collections-v1.php', 'includes/agent-image-provider-v1.php', 'media-library-file-v86.php', 'media-library.php', 'media-library-v1.css', 'media-library-v1.js']) {
   fs.copyFileSync(file, path.join(root, file));
 }
 for (const file of ['main-sidebar.php', 'member-header.php']) {
@@ -68,6 +69,7 @@ function current_user(): ?array {
 function has_permission($permission, $user): bool {
     return $permission==='chat.access' && !isset($_SERVER['HTTP_X_FIXTURE_DENIED']);
 }
+function vp3_participant_scope_v1(): ?array { return null; }
 function csrf_token(): string { return 'fixture'; }
 function url($path): string { return $path; }
 function redirect($path): never { header('Location: '.$path, true, 302); exit; }
@@ -251,6 +253,30 @@ $q->execute([str_repeat('c',32),1,'published']);`, bootstrap]);
   assert.equal(design.data.asset.source, 'promotion_design');
   assert.deepEqual(await ownedBytes(design.data.asset), edited);
   assert.equal((await fetch(base + design.data.asset.url, {headers:foreign})).status, 404);
+  execFileSync(php, ['-r', `require $argv[1]; require STONEFELLOW_ROOT.'/includes/media-library-lyrics.php';
+    db()->exec('CREATE TABLE users(id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1),(2); CREATE UNIQUE INDEX asset_owner ON user_media_assets(user_id,id)');
+    vp3_lyrics_install(db());`, bootstrap]);
+  const wav = Buffer.alloc(48);
+  wav.write('RIFF'); wav.writeUInt32LE(40,4); wav.write('WAVEfmt ',8);
+  wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
+  wav.writeUInt32LE(8000,24); wav.writeUInt32LE(16000,28); wav.writeUInt16LE(2,32); wav.writeUInt16LE(16,34);
+  wav.write('data',36); wav.writeUInt32LE(4,40);
+  const recording = {media_type:'audio', mime_type:'audio/wav', title:'First song', source:'watched_music',
+    import_hash:createHash('sha256').update(wav).digest('hex')};
+  const {data:session} = await post('begin',recording);
+  assert.ok(session.token, JSON.stringify(session));
+  assert.ok((await post('chunk',{token:session.token,index:0,total_chunks:1,chunk:new Blob([wav])})).data.ok);
+  const imported = (await post('finish',{token:session.token})).data;
+  assert.ok(imported.asset?.id, JSON.stringify(imported));
+  const asset_id = imported.asset.id;
+  assert.equal((await post('begin',{...recording,title:'Renamed song'})).data.existing_id,asset_id);
+  assert.ok((await post('begin',recording,'fixture',foreign)).data.token);
+  assert.equal((await post('lyrics_read',{asset_id},'fixture',foreign)).response.status,404);
+  assert.equal((await post('lyrics_read',{asset_id})).data.track.revision,0);
+  const edit = {asset_id,revision:0,lyrics:'A new morning',enabled:1};
+  assert.equal((await post('lyrics_save',edit)).data.track.lyrics,edit.lyrics);
+  assert.equal((await post('lyrics_save',edit)).response.status,409);
+  console.log('PASS watched audio upload, renamed duplicate, owner isolation, lyric read and conflicting edit');
   console.log('MEDIA_LIBRARY_WORKSPACE_API=PASS (page authorization, owner scope, literal filters, paging, private bytes, edited-copy lineage, upload validation)');
 } catch (error) {
   console.error(logs.slice(-3000));
