@@ -17,9 +17,14 @@
     } catch { /* Some private browsers disable web storage. In-memory controls still work. */ }
   }
   const receiptHost=document.getElementById('phone-response-receipt');
+  const receiptDialog=document.getElementById('phone-response-dialog');
   let activeNotice=null,noticeEpoch=0;
+  const dismissReceipt=()=>{activeNotice=null;hideOwnerResponse();};
+  receiptDialog?.addEventListener('cancel',event=>{event.preventDefault();dismissReceipt();});
+  receiptDialog?.querySelector('form')?.addEventListener('submit',event=>{event.preventDefault();dismissReceipt();});
   function hideOwnerResponse(){
     noticeEpoch++;
+    if(receiptDialog?.open)receiptDialog.close();
     if(receiptHost){receiptHost.hidden=true;receiptHost.replaceChildren();}
   }
   async function openOwnerResponse(notice){
@@ -32,8 +37,9 @@
       if(data.owner_page){
         const url=new URL('phone-tracking.php',location.href);url.searchParams.set('notice',notice.target.notice_ref);location.assign(url.href);return;
       }
+      receiptDialog.showModal();
       window.VP3ShowPhoneReceipt(receiptHost,data.response_receipt,()=>request('push_owner_response_file',fields),current);
-    }catch{if(current()){receiptHost.textContent='This phone response is no longer available.';receiptHost.hidden=false;}}
+    }catch{if(current()){receiptHost.textContent='This phone response is no longer available.';receiptHost.hidden=false;if(!receiptDialog.open)receiptDialog.showModal();}}
   }
   const now = () => Math.floor(Date.now() / 1000);
   const mobileActive = d => ['waiting', 'live', 'stale'].includes(d?.location_state);

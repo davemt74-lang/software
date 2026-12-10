@@ -160,6 +160,8 @@ function vp3_phone_notification_owner_v1(PDO $pdo,int $owner,string $action,arra
             if (!$receipt) throw new RuntimeException('Phone response unavailable.',404);
             return ['response_receipt'=>$receipt+['phone'=>$d['device_name'],'device_id'=>$d['id'],'generation'=>(int)$d['generation']]];
         }
+        $take=vp3_phone_assignment_submission_v1($pdo,$n);
+        if ($take) return ['target_url'=>'chat.php?agent='.((int)$take['agent_id']?:'system').'&conversation_id='.(int)$take['conversation_id'].'&message_id='.(int)$take['message_id']];
         return ['target_url'=>$n['target_url']];
     }
     if(array_diff(array_keys($input),['device_id','request_id','subscription_revision','config_revision','confirmed']))throw new RuntimeException('Choose supported notification fields.',422);
@@ -364,6 +366,17 @@ function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n,?int $now=null):bool
         return schema_metadata_table_exists($pdo,'vp3_phone_media_submissions_v1')&&(bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_media_submissions_v1 WHERE owner_user_id=? AND device_id=? AND id=? AND asset_id IS NOT NULL AND receipt_id IS NOT NULL',[...$scope,$m[2]])->fetchColumn();
     }
     return false;
+}
+
+/** A submitted take has its own immutable Chat message, including after a retake. */
+function vp3_phone_assignment_submission_v1(PDO $pdo,array $notice):?array
+{
+    if ($notice['kind']!=='editor' || !preg_match('/^submission:([a-f0-9]{32})$/D',$notice['source_ref'],$m)
+        || !vp3_production_ready_v1($pdo)) return null;
+    return vp3_phone_sql_v1($pdo,"SELECT t.title,t.media_type,e.agent_id,e.conversation_id,e.message_id FROM vp3_phone_media_submissions_v1 s
+        JOIN vp3_production_events_v1 e ON e.owner_user_id=s.owner_user_id AND e.device_id=s.device_id AND e.message_id=s.receipt_id AND e.label='submitted'
+        JOIN vp3_production_tasks_v1 t ON t.owner_user_id=e.owner_user_id AND t.id=e.task_id
+        WHERE s.id=? AND s.owner_user_id=? AND s.device_id=? AND s.asset_id IS NOT NULL",[$m[1],$notice['owner_user_id'],$notice['device_id']])->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
 function vp3_phone_notification_editor_target_v1(PDO $pdo,int $owner,string $submission,int $asset):string

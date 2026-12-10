@@ -240,7 +240,8 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 'stream'=>[$phoneName.' started streaming','Tap to open the stream update.'],
                 default=>null,
             };
-            if ($mode==='preview' && $notice['kind']==='response') {
+            $take=vp3_phone_assignment_submission_v1($pdo,$notice);
+            if ($mode==='preview' && ($notice['kind']==='response' || $take)) {
                 try {
                     vp3_phone_agent_workspace_scope_v1($pdo,function_exists('current_user')?current_user():null,$token,$current['id'],true,$now);
                 } catch (RuntimeException $error) {
@@ -248,7 +249,11 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                     $mode='action';
                 }
             }
-            if ($notice['kind']==='response' && preg_match('/^[a-f0-9]{32}:/D',$notice['source_ref'])) {
+            if ($take) {
+                $media=$take['media_type']==='photo'?'a photo':'a video';
+                $task=$mode==='preview'?'“'.vp3_phone_push_caption_v1($take['title'],50).'”':'your production assignment';
+                $caption=[$phoneName.' submitted '.$media.' for '.$task,'Tap to view the submitted take.'];
+            } elseif ($notice['kind']==='response' && preg_match('/^[a-f0-9]{32}:/D',$notice['source_ref'])) {
                 $receipt=vp3_phone_request_receipt_v1($pdo,$notice,$now);
                 if (!$receipt) return $empty+['preview_result'=>'unavailable'];
                 $action=$phoneName.' '.$receipt['description'];

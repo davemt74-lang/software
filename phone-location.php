@@ -118,7 +118,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <div id="phone-managed-alert-host"></div>
     </div>
   </header>
-  <section id="phone-response-receipt" class="phone-notification-panel" tabindex="-1" aria-label="Phone response" hidden></section>
+  <dialog id="phone-response-dialog" aria-label="Phone response"><section id="phone-response-receipt" tabindex="-1" hidden></section><form method="dialog"><button type="submit">Close response</button></form></dialog>
   <section id="phone-connection" aria-labelledby="phone-label">
     <div class="phone-card">
       <p class="state" id="phone-badge">Phone Tracking</p>
