@@ -164,7 +164,7 @@
       else adapter.openAgentSettings?.();
     }
     async function greet(manual=false){
-      if(disposed||busy||!preference?.agent||!preference.enabled||document.hidden||recentlyGreeted())return;
+      if(window.VP3_ORB_CONFIG?.specialistPage||disposed||busy||!preference?.agent||!preference.enabled||document.hidden||recentlyGreeted())return;
       if(adapter.busy?.())return;
       if(!manual&&permission?.state!=='granted')return;
       const token=generation;busy=true;attempted=true;
@@ -196,7 +196,7 @@
     function refresh(){
       if(!preference||disposed)return;
       if(!preference.agent){show('Choose your default agent to finish setup.','Choose agent',setup);return;}
-      if(!preference.enabled||!preference.allowed){notice.hidden=true;return;}
+      if(window.VP3_ORB_CONFIG?.specialistPage||!preference.enabled||!preference.allowed){notice.hidden=true;return;}
       if(recentlyGreeted()){notice.hidden=true;return;}
       if(permission?.state!=='granted'){show('Your agent is ready. Enable microphone access for your greeting.','Enable microphone',allowMicrophone);return;}
       if(!attempted)void greet();

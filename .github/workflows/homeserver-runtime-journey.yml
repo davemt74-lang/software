@@ -1023,6 +1023,7 @@ jobs:
       - name: Canonical member-page presence, receipts, voice and Research inventory
         run: |
           php tests/agent-page-engagement-v1.php
+          php tests/agent-page-engagement-specialist-v1.php
           php tests/agent-activity-hub-v1.php
       - name: Authenticated production controllers on native MySQL
         env:
