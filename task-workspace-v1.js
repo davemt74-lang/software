@@ -133,12 +133,17 @@
     async function load(more = false,keepStatus = false) {
       if (!live()) return; endVoice(); view = 'inventory'; record = null; controller?.abort(); controller = new AbortController(); const token = ++generation;
       toolbar(); if (!keepStatus) notice('Loading saved items…');
+      const finishRead=window.VP3ChatConnectionDiagnosticsV1?.beginReport?.('tasks-inventory',scope);
       try {
         if(!more)selected.clear();
         const data = await request(scope,{action:'list',collection,filter,search,list_id:list?.id || 0,cursor:more ? cursor || '' : '',day_view:dayView,timezone:zone()},controller.signal);
         if (!live() || token !== generation) return;
         items = more ? [...new Map([...items,...data.items].map(item => [item.kind+':'+item.id,item])).values()] : data.items; cursor = data.next_cursor; inventory(); if (!keepStatus) notice('');
-      } catch (error) { if (live() && token === generation && error.name !== 'AbortError') { if ([401,403,419].includes(error.status)) body.replaceChildren(); notice(error.message); } }
+        finishRead?.('loaded',null,data.items.length);
+      } catch (error) {
+        finishRead?.(error.name==='AbortError'?'cancelled':[401,403,419].includes(error.status)?'access denied':error.status?'HTTP error':error instanceof SyntaxError?'invalid response':'network error',error.status);
+        if (live() && token === generation && error.name !== 'AbortError') { if ([401,403,419].includes(error.status)) body.replaceChildren(); notice(error.message); } }
+      finally {finishRead?.('cancelled');}
     }
     function updateSelection(){
       const host=body.querySelector('[data-task-selection]');if(!host)return;host.replaceChildren(el('span',selected.size+' selected'));

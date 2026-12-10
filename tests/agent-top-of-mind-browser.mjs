@@ -470,7 +470,7 @@ try{
       return original(url,feed?{...options,signal:undefined}:options);
     };
     window.setTimeout=(callback,delay,...args)=>{
-      if(delay===8000)window.fixtureFeedDeadlineSequences.push(window.fixtureFeedReadSequence);
+      if(delay===30000)window.fixtureFeedDeadlineSequences.push(window.fixtureFeedReadSequence);
       return originalTimeout.call(window,callback,delay,...args);
     };
   });
@@ -502,7 +502,7 @@ try{
   finally{clearTimeout(heldArrivalTimeout);}
   await timeoutPage.waitForFunction(sequence=>window.fixtureFeedDeadlineSequences.includes(sequence),heldSequence);
   assert.equal(await currentHost.evaluate(element=>element.isConnected),true,'the held read must belong to the current, settled Brain host');
-  await timeoutPage.clock.fastForward(8100);
+  await timeoutPage.clock.fastForward(30100);
   await deadlineFeed.getByText('The latest work status is unavailable.',{exact:false}).waitFor();
   assert.equal(intercepted,1,'a replacement read must not satisfy this deadline proof');
   assert.equal(await currentHost.evaluate(element=>element.isConnected),true,'the current host must report its own deadline');

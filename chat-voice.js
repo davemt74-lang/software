@@ -619,6 +619,37 @@
     if(!speechRetryQuiet)releaseProcessedMic('speech-reconnect');
     log('SR_RECONNECT_WAIT',{reason,attempt,delayMs:delay,offline:speechOffline,quiet:speechRetryQuiet});return delay;
   }
+  function stopForMicrophoneError(kind,persist){
+    const automatic=greetingResponseWindow;
+    const policy=document.permissionsPolicy||document.featurePolicy;
+    const blocked=policy?.allowsFeature?.('microphone')===false;
+    let reason='microphone_start_failed';
+    if(window.isSecureContext===false)reason='microphone_insecure_page';
+    else if(blocked)reason='microphone_page_policy';
+    else if(kind==='service-not-allowed')reason='speech_service_refused';
+    else if(kind==='audio-capture')reason='microphone_input_unavailable';
+    const messages={
+      microphone_insecure_page:'Open Agent Chat over HTTPS to use Listen.',
+      microphone_page_policy:'This page blocks microphone access. Open Agent Chat directly to use Listen.',
+      speech_service_refused:'The browser refused the speech recognition service.',
+      microphone_input_unavailable:'No usable microphone input is available.',
+      microphone_start_failed:'The browser could not start speech recognition.',
+      microphone_permission_denied:'Microphone permission is denied for this site.',
+      microphone_allowed:'Microphone permission is granted. The browser could not start speech recognition.'
+    };
+    disableVoice({persist,replyFailure:reason});
+    const attempt=micGeneration;
+    const show=code=>{
+      setAgentState('error',messages[code]+(automatic?' Select Listen to retry.':''));
+      window.VP3VoiceDiagnostics?.record?.('microphone','failed',code);
+    };
+    show(reason);
+    if(reason==='microphone_start_failed')navigator.permissions?.query?.({name:'microphone'}).then(result=>{
+      if(attempt!==micGeneration||voiceOn||button.dataset.agentState!=='error')return;
+      if(result.state==='denied')show('microphone_permission_denied');
+      if(result.state==='granted')show('microphone_allowed');
+    }).catch(()=>{});
+  }
   function recoverRecognition(message,reason){
     if(greetingResponseWindow&&!responseWindowUntil){
       disableVoice({persist:false,replyFailure:reason==='error:network'?'speech_service_unavailable':'microphone_start_failed'});
@@ -673,13 +704,10 @@
         if(voiceOn&&!processing&&!speaking)recoverRecognition('The browser speech connection was interrupted.','browser-interruption');return;
       }
       clearStartWatchdog();awaitNativeEnd(current);recognitionStarting=false;recognitionListening=false;proof.errors+=1;proof.lastError=kind;log('SR_ERROR',{error:kind,message:String(event?.message||'')});
-      if(kind==='not-allowed'||kind==='service-not-allowed'){
-        const automatic=greetingResponseWindow;
-        disableVoice({persist:!automatic,replyFailure:'microphone_permission_denied'});
-        setAgentState('error',automatic?'Select Listen to allow microphone access.':'Microphone permission is blocked.');
+      if(['not-allowed','service-not-allowed','audio-capture'].includes(kind)){
+        stopForMicrophoneError(kind,!greetingResponseWindow && kind!=='audio-capture');
         return;
       }
-      if(kind==='audio-capture'){disableVoice({persist:false,replyFailure:'microphone_input_unavailable'});setAgentState('error','No usable microphone input is available.');return;}
       recognition=null;
       if(speaking&&bargeArmPending){bargeArmPending=false;clearBargeArmTimer();setTimeout(()=>startBarge(),0);return;}
       if(voiceOn&&!processing&&!speaking&&!bargeCapturing){
@@ -732,7 +760,7 @@
         if(voiceOn&&!processing&&!speaking)recoverRecognition('Speech recognition did not start. Check this site’s microphone permission.','start-watchdog');
       },startTimeoutMs);
       startRecognizer(current,'listen');return true;
-    }catch(error){clearStartWatchdog();recognitionStarting=false;proof.errors+=1;proof.lastError=String(error?.message||error||'start failed');log('SR_START_THROW',{name:String(error?.name||'Error'),message:proof.lastError});recognition=null;if(voiceOn)recoverRecognition(proof.lastError,'start-throw');return false;}};
+    }catch(error){clearStartWatchdog();recognitionStarting=false;proof.errors+=1;proof.lastError=String(error?.message||error||'start failed');log('SR_START_THROW',{name:String(error?.name||'Error'),message:proof.lastError});recognition=null;if(error?.name==='NotAllowedError')stopForMicrophoneError('not-allowed',!greetingResponseWindow);else if(voiceOn)recoverRecognition(proof.lastError,'start-throw');return false;}};
     // Native capture starts first; its onstart can prepare the optional monitor.
     return afterPendingMic(current,'listen',launch);
   }
@@ -757,7 +785,7 @@
   function recoverBarge(kind){
     if(!voiceOn||!speaking)return;
     if(kind==='not-allowed'||kind==='service-not-allowed'||kind==='audio-capture'){
-      disableVoice({persist:false});setAgentState('error',kind==='audio-capture'?'No usable microphone input is available.':'Microphone permission is blocked.');return;
+      stopForMicrophoneError(kind,false);return;
     }
     if(kind!=='no-speech')bargeFailures++;
     if(kind==='aborted'||kind==='network'){const delay=deferSpeechReconnect(bargeFailures,`barge:${kind}`);clearBargeRestart();bargeRestartTimer=setTimeout(()=>{bargeRestartTimer=0;startBarge();},delay);return;}
@@ -795,7 +823,7 @@
     let current;try{current=createBargeRecognition();}catch(error){recoverBarge('constructor');return false;}bargeRecognition=current;bargeStarting=true;
     const launch=()=>{
       proof.bargeStartCalls+=1;log('BARGE_SR_START_CALL',{call:proof.bargeStartCalls});
-      try{bargeStartTimer=setTimeout(()=>{if(bargeRecognition!==current||!bargeStarting)return;stopBarge('start-timeout');recoverBarge('start-timeout');},5000);startRecognizer(current,'barge');return true;}catch(error){clearBargeStart();if(bargeRecognition===current)bargeRecognition=null;bargeStarting=false;proof.bargeErrors+=1;log('BARGE_SR_START_THROW',{name:String(error?.name||'Error'),message:String(error?.message||error||''),count:proof.bargeErrors});recoverBarge('start-throw');return false;}
+      try{bargeStartTimer=setTimeout(()=>{if(bargeRecognition!==current||!bargeStarting)return;stopBarge('start-timeout');recoverBarge('start-timeout');},5000);startRecognizer(current,'barge');return true;}catch(error){clearBargeStart();if(bargeRecognition===current)bargeRecognition=null;bargeStarting=false;proof.bargeErrors+=1;log('BARGE_SR_START_THROW',{name:String(error?.name||'Error'),message:String(error?.message||error||''),count:proof.bargeErrors});recoverBarge(error?.name==='NotAllowedError'?'not-allowed':'start-throw');return false;}
     };
     return afterPendingMic(current,'barge',launch);
   }
@@ -1100,7 +1128,7 @@
       traceReply(replyFailure?'failed':'closed',replyFailure||'reply_cancelled');
     releaseProactivePost(proactiveTurn);enrollmentPcmOnly=false;clearTimeout(responseWindowTimer);clearTimeout(responseCleanupTimer);responseWindowOwned=false;greetingResponseWindow=false;responseWindowClosing=false;responseWindowUntil=0;resetSpeechRecovery();window.dispatchEvent(new CustomEvent('vp3:reply-window',{detail:{active:false}}));voiceOn=false;if(persist)writeMode();else syncButton();resetPendingFinal();bargeArmPending=false;clearBargeArmTimer();clearRestart();clearStartWatchdog();clearBargeRestart();stopRecognition('off',true);releaseProcessedMic('voice-off');releaseCapture();recognition=null;recognitionStarting=false;recognitionListening=false;stopBarge('off');bargeCapturing=false;bargeLastText='';activeSpeechEpoch=++speechEpoch;currentSpokenText='';lastSpokenText='';lastSpeechEndedAt=0;try{premium?.stop?.();}catch(error){}try{window.speechSynthesis?.cancel();}catch(error){}cancelActiveRequest();processing=false;speaking=false;queuedTranscript='';setAgentState('idle');
   }
-  async function toggleVoice(){if(voiceOn){disableVoice({persist:true});return;}if(!(await ensureAgentVoiceMaster()))return;let takeover=false;if(!claimCapture()){if(!window.confirm('Another tab is using voice capture. Switch capture to this tab?'))return;takeover=true;}enableVoice({takeover});}
+  async function toggleVoice(){if(voiceOn){disableVoice({persist:true});return;}if(!agentVoiceMaster&&!(await ensureAgentVoiceMaster()))return;let takeover=false;if(!claimCapture()){if(!window.confirm('Another tab is using voice capture. Switch capture to this tab?'))return;takeover=true;}enableVoice({takeover});}
 
   function renderDebug(){if(!new URLSearchParams(location.search).has('voice_debug'))return;let panel=document.getElementById('stonefellowVoiceDebug');if(!panel){panel=document.createElement('aside');panel.id='stonefellowVoiceDebug';panel.style.cssText='position:fixed;right:12px;bottom:12px;width:min(460px,calc(100vw - 24px));max-height:52vh;overflow:auto;z-index:99999;background:#111;color:#ddd;border:1px solid #444;border-radius:10px;padding:10px;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;box-shadow:0 10px 35px rgba(0,0,0,.35)';document.body.appendChild(panel);}const premiumProof=window.STONEFELLOW_PREMIUM_VOICE_V122||{};const latest=events.slice(-34).map(item=>`${item.at.slice(11,19)} ${item.type} ${JSON.stringify(item.detail)}`).join('\n');panel.textContent=`Stonefellow Voice Debug ${BUILD}\n\nvoice=${voiceOn?'ON':'OFF'} listening=${recognitionListening?'yes':'no'} processing=${processing?'yes':'no'} speaking=${speaking?'yes':'no'}\npause window=${TURN_END_PAUSE_MS}ms extensions=${proof.pauseExtensions} pending=${pendingFinalTranscript||'-'}\nnormal starts=${proof.starts} finals=${proof.finals} submits=${proof.submits}\nbarge starts=${proof.bargeStarts} results=${proof.bargeResults} captures=${proof.bargeSubmits} errors=${proof.bargeErrors}\nbarge candidates=${proof.bargeCandidates} fastCuts=${proof.bargeFastCuts} timeouts=${proof.bargeCaptureTimeouts}\necho rejects=${proof.echoRejects} bargeEcho=${proof.bargeEchoRejects} postSpeechEcho=${proof.postSpeechEchoRejects} commandOverrides=${proof.echoCommandOverrides}\nelevenLabs ready=${proof.premiumReady?'yes':'no'} credential=${premiumProof.credentialState||'unknown'} unlocked=${premiumProof.audioUnlocked?'yes':'no'} unlocks=${premiumProof.unlockSuccesses||0}/${premiumProof.unlockAttempts||0} playback=${premiumProof.lastPlaybackError||'ok'}\ninterruptions=${proof.interruptions} stopControls=${proof.stopControls} api=${proof.apiSuccess}/${proof.apiTurns} apiErrors=${proof.apiErrors}\nlast transcript=${proof.lastTranscript||'-'}\nlast barge=${proof.lastBargeTranscript||'-'}\nlast error=${proof.lastError||'-'}\n\n${latest}`;}
 

@@ -734,18 +734,20 @@
       const timeout = window.setTimeout(() => requestController.abort(), 10000);
       const current = () => active && controller === requestController && key === bindingKey(getScope());
       refresh.disabled = true;
+      const finishRead=window.VP3ChatConnectionDiagnosticsV1?.beginReport?.('connected-sites',scope);
       if (!lastData) feedback.textContent = 'Loading connected-site reports…';
       try {
         const data = await request(null, {scope, signal:requestController.signal});
         if (!current()) return;
         if ((data.available !== true && !Object.values(data.providers ?? {}).includes(true)) || !Array.isArray(data.connections)) {
           clear();
+          finishRead?.('unavailable');
           feedback.textContent = 'Run VP3 Database Upgrade to manage connected sites.';
           return;
         }
         const change = JSON.stringify([data.connections, data.connectedSitesReportState]);
         feedback.textContent = data.connections.length ? '' : 'Connect a site to get started.';
-        if (change === lastData) return;
+        if (change === lastData) {finishRead?.('loaded',null,data.connections.length);return;}
         lastData = change;
         connections = data.connections;
         reportState = data.connectedSitesReportState || 'unchecked';
@@ -753,13 +755,14 @@
           connections.length > 1 ? `${siteName(site)} · ${new URL(site.origin).hostname}` : siteName(site), site.id)));
         if (connections.some(site => site.id === selectedConnection)) picker.value = selectedConnection;
         label.hidden = !connections.length;
-        render();
-      } catch {
+        render();finishRead?.('loaded',null,data.connections.length);
+      } catch (error) {
         if (!current()) return;
+        finishRead?.(requestController.signal.aborted?'timed out':[401,403,419].includes(error?.status)?'access denied':error?.status?'HTTP error':'invalid response',error?.status);
         clear();
         feedback.textContent = 'Connected-site reports could not be loaded.';
       } finally {
-        window.clearTimeout(timeout);
+        finishRead?.('cancelled');window.clearTimeout(timeout);
         if (controller === requestController) {
           controller = null;
           refresh.disabled = false;

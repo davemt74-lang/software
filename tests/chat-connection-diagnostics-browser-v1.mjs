@@ -110,11 +110,25 @@ try{
     await page.setViewportSize({width:1280,height:720});
    }
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
+   await page.evaluate(()=>{
+     const diag=window.VP3ChatConnectionDiagnosticsV1,chat=window.STONEFELLOW_CHAT;
+     const scope={owner:1,agent:0,cid:window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()||0,binding:chat.workingAttentionBinding};
+     const superseded=diag.beginReport('future',scope);
+     diag.beginReport('future',scope)('wrong scope or format',200);
+     superseded('loaded',200,7);
+     diag.beginReport('location',scope)('loaded',200,0);
+     diag.beginReport('advertising',scope)('timed out');
+     if(diag.beginReport('PRIVATE_UNKNOWN_KEY',scope))throw Error('unexpected specialist key');
+   });
+   await page.evaluate(()=>fetch('/api/agent-activity-hub-v1.php?view=media&token=PRIVATE_FEATURE_TOKEN'));
    await page.evaluate(()=>fetch('/api/agent-task-controls-v1.php?action=replacement_pending&token=PRIVATE_FEATURE_TOKEN'));
    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-features]').textContent.includes('replacement_pending'));
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
    const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.match(copied,/Phone failure: connections.*missing_column/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
-   assert.match(copied,/Future specialist:/);
+   assert.match(copied,/Specialist reports: agent-activity-hub-v1.php · media · HTTP 404/);
+   assert.match(copied,/Future specialist:.*Panel: wrong scope or format · HTTP 200/);
+   assert.match(copied,/Location:.*Panel: loaded · HTTP 200 · 0 returned rows/);
+   assert.match(copied,/Advertising Specialist:.*Panel: timed out/);
    assert.match(copied,/Navigation to DOM ready: \d+ ms/);
    assert.match(copied,/Shopping, replacements and trip recaps: agent-task-controls-v1.php · replacement_pending/);
    assert.match(copied,/Motion versions: pacing-metrics-v1.*Pinch 1.7.0.*human-3.3.6/);
