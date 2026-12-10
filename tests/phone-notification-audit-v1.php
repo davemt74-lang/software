@@ -131,6 +131,7 @@ try{
     ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_editor'")->fetchColumn()===1,'closed-editor accepted submission produces one notice; uploading and replay produce none');
     ppd_check(str_contains($pdo->query("SELECT target_url FROM notifications WHERE type='phone_editor'")->fetchColumn(),'video-editor.php?asset=14'),'editor notice targets accepted private asset');
     ppd_check(vp3_phone_notification_history_v1($pdo,$d,$now+31*86400)['items']===[],'history has a defined 30-day projection window');
+    require __DIR__.'/fixtures/phone-request-receipts-v1.php';
     // A partial additive migration must remain visible and reads must not repair it.
     $pdo->exec('DROP TABLE vp3_phone_owner_notices_v1');
     ppd_check(!vp3_phone_notification_ready_v1($pdo),'partial notification upgrade does not report readiness');
