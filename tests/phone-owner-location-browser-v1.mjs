@@ -404,6 +404,9 @@ try{
         await phone.getByRole('tab',{name:'Chat',exact:true}).click();
         await phone.getByRole('tab',{name:'Location',exact:true}).click();
         await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
+        // Measure the route overview after using its control at each viewport.
+        await phone.locator('#phone-owner-follow').click();
+        await phone.getByRole('button',{name:'Following trip',exact:true}).waitFor();
         const geometry=await phone.evaluate(()=>{
           const route=document.getElementById('phone-owner-route');
           const value=document.createRange();
