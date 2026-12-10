@@ -204,7 +204,17 @@ function artist_listening_v172_segments(PDO $pdo, int $sessionId): array
          FROM artist_transcript_segments_v172 WHERE session_id=? ORDER BY segment_index ASC,id ASC'
     );
     $stmt->execute([$sessionId]);
-    return meeting_speaker_segments_section9($pdo,$sessionId,$stmt->fetchAll() ?: []);
+    $segments=$stmt->fetchAll() ?: [];
+    $hasPhone=false;
+    foreach($segments as &$segment){
+        if(preg_match('/^mic:([a-f0-9]{32})[a-f0-9]{28}$/D',(string)$segment['client_segment_key'],$match)){
+            $segment['phone_source_id']=$match[1];
+            $hasPhone=true;
+        }
+    }
+    unset($segment);
+    if($hasPhone)usort($segments,static fn($a,$b)=>[(int)$a['started_ms'],(int)$a['id']] <=> [(int)$b['started_ms'],(int)$b['id']]);
+    return meeting_speaker_segments_section9($pdo,$sessionId,$segments);
 }
 
 function artist_listening_v197_metadata(array $session): array

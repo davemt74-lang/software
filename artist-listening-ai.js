@@ -840,6 +840,7 @@
     persistWorkflow();
   }
 
+  let phoneResultsOpened=false;
   async function loadStatus(sessionId = currentSessionId()) {
     sessionId = Math.max(0, Number(sessionId || 0));
     state.sessionId = sessionId;
@@ -865,6 +866,15 @@
       const data = await request('status', {session_id:sessionId}, 'GET');
       if (currentSessionId() !== sessionId) return;
       applyServerView(data);
+      if(!phoneResultsOpened && location.hash.startsWith('#phone-results=') && Number(new URLSearchParams(location.search).get('session'))===sessionId){
+        phoneResultsOpened=true;
+        const requested=location.hash.slice('#phone-results='.length).split(',').filter(id=>appById(id));
+        if(requested.length){
+          state.selectedApps=[...new Set(requested)];
+          state.activeApp=state.selectedApps[0];
+          setOpen(true);
+        }
+      }
       state.liveWords = Math.max(state.liveWords, Number(state.report?.word_count || 0));
       state.lastReportedWords = Number(state.report?.word_count || 0);
       proof.lastError = '';

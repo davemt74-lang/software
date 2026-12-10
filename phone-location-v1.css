@@ -208,3 +208,10 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 #phone-companion-shortcuts p {margin:0; flex-basis:100%; overflow-wrap:anywhere}
 #phone-companion-shortcuts button {min-height:44px; max-width:100%; overflow-wrap:anywhere}
 .phone-checkout-group > summary {min-height:44px; padding:.65rem 0; cursor:pointer; font-weight:600}
+
+#phone-transcriptions { flex:1; min-height:0; overflow:auto; padding:1rem; }
+#phone-transcriptions [data-sessions] a { display:block; padding:.75rem 0; }
+@media (max-width:600px) {
+  #phone-location .phone-tabs { flex-wrap:wrap; }
+  #phone-location .phone-tabs>[role=tab] { flex:1 1 24%; }
+}

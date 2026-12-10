@@ -159,6 +159,7 @@
   const camera = window.VP3PhoneCameraHolder?.(request);
   const mediaSubmission = window.VP3PhoneMediaSubmissionV1?.({beforeCapture:()=>camera?.prepareCapture?.()});
   const productionTasks=window.VP3PhoneProductionTasksV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
+  const transcriptions=window.VP3PhoneTranscriptList?.(el('transcriptions'),request);
   const sharedTaskLists=window.VP3PhoneTaskListsV3?.({request});
   const mediaReviews=window.VP3PhoneMediaReviewsHolderV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
@@ -169,6 +170,7 @@
     savePlace: () => savedPlace?.open(),
     leaveAgent: () => agentWorkspace?.leave() ?? true,
     onTabChange: view => {
+      transcriptions?.visible(view==='transcriptions');
       agentWorkspace?.setVisible(view === 'agent');
       queueMicrotask(()=>shortcuts?.wake());
       if(view==='lists')void sharedTaskLists?.open();
@@ -408,6 +410,7 @@
     mediaSubmission?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     savedPlace?.bind(paired, owner, available && !queued && navigator.onLine !== false);
     ownerLocation?.bind(paired,owner,available&&!queued&&navigator.onLine!==false&&!dead);
+    transcriptions?.bind(available ? paired?.id : null);
     chat?.bind(paired?.id || null, available && navigator.onLine !== false, paired?.name, owner);
     shareIntake?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});

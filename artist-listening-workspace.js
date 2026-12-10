@@ -580,7 +580,8 @@
 
   function speakerOptions(selected) {
     const label = String(selected || 'Speaker 1');
-    return [1,2,3,4].map(index => `<option value="Speaker ${index}"${label === `Speaker ${index}` ? ' selected' : ''}>Speaker ${index}</option>`).join('');
+    const custom=/^Speaker [1-4]$/.test(label)?'':`<option selected value="${escapeHtml(label)}">${escapeHtml(label)}</option>`;
+    return custom+[1,2,3,4].map(index => `<option value="Speaker ${index}"${label === `Speaker ${index}` ? ' selected' : ''}>Speaker ${index}</option>`).join('');
   }
 
   function upsertTurn(segment, active) {
@@ -604,7 +605,8 @@
     if (document.activeElement !== text && text.value !== String(segment.transcript_text || segment.text || '')) text.value = String(segment.transcript_text || segment.text || '');
     select.disabled = active || !Number(segment.id || 0);
     text.readOnly = active || !Number(segment.id || 0);
-    inference.textContent = segment.speaker_inferred === false ? 'Corrected label' : 'Inferred speaker';
+    inference.textContent = segment.phone_source_id ? 'Phone microphone · '+segment.phone_source_id.slice(0,6)
+      : segment.speaker_inferred === false ? 'Corrected label' : 'Inferred speaker';
   }
 
   function renderTurnDocument(session, interim = '', incremental = false) {
