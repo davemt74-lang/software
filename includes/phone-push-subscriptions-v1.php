@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-alert-routing-v1.php';
 
 require_once __DIR__.'/phone-transactions-v1.php';
 
@@ -169,6 +170,7 @@ function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?st
         'registered_epoch'=>$registered?(int)$s['updated_epoch']:0];
     if ($holder && $d['device_status']==='approved' && array_key_exists('lock_screen_binding',$d)) {
         $out['lock_screen_mode']=vp3_phone_lock_screen_mode_v1($d);
+        $out['alert_routes']=vp3_phone_alert_routes_v1($pdo,$d);
     }
     if($holder&&$valid){
         $out['key_id']=$keyId;$out['application_server_key']=$c['public_key'];

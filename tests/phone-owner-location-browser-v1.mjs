@@ -73,6 +73,12 @@ try{
     await phone.getByText('Lock-screen preference saved.',{exact:true}).waitFor();
     await phone.reload();await openSettings();
     assert.equal(await mode.inputValue(),'private');
+    const route=phone.locator('[data-phone-alert-route="draft"]');
+    await route.focus();await route.press('ArrowDown');
+    await phone.getByText('Alert preference saved.',{exact:true}).waitFor();
+    await phone.reload();await openSettings();
+    assert.equal(await route.inputValue(),'brief');
+    assert.equal(await phone.locator('[data-phone-alert-route="activity"]').inputValue(),'now');
     await mode.focus();await mode.press('ArrowUp');
     await phone.getByText('Lock-screen preference saved.',{exact:true}).waitFor();
   }

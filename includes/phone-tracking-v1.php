@@ -532,6 +532,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             vp3_phone_push_revoke_v1($pdo,$row,$now);
             return [];
         }
+        if ($action==='push_alert_route')return vp3_phone_alert_route_save_v1($pdo,$row,$input,$now);
         if ($action==='push_lock_screen') {
             vp3_phone_push_delivery_need_v1($row['device_status']==='approved' && ($input['device_id']??null)===$row['id'],403);
             vp3_phone_push_delivery_need_v1(array_key_exists('lock_screen_binding',$row),503);
@@ -569,7 +570,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             } elseif ($action === 'save_communication_profile') {
                 vp3_phone_communication_require_v1(is_string($input['device_id']??null)&&hash_equals($row['id'],$input['device_id']),403);
                 vp3_phone_communication_save_v1($pdo,$row,$input,$now,true);
-            } elseif (in_array($action,['information_list','information_accept','information_decline','information_ack','information_reply','information_attach_file','information_download'],true)) {
+            } elseif (in_array($action,['information_list','information_accept','information_remind','information_decline','information_ack','information_reply','information_attach_file','information_download'],true)) {
                 $receipt=['information'=>vp3_phone_information_action_v1($pdo,$row,$action,$input,$now,true)];
             } elseif (in_array($action,['dialer_preferences','dialer_claim','dialer_handled','dialer_decline'],true)) {
                 $receipt=vp3_phone_dialer_action_v1($pdo,$row,$action,$input,$now,true);

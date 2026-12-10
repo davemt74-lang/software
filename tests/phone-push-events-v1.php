@@ -116,7 +116,13 @@ ppe_check($photoPreview['activity_preview']===['title'=>'Nova requested a photo'
 ppe_check(vp3_phone_action_caption_v1('gmail_draft','Nova')===['Nova prepared an email draft','Tap to review the suggested reply.'],'draft action uses the verified workspace agent');
 $opened=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$requestEvent['event_ref']]);
 ppe_check($opened['target']===['tab'=>'requests','exchange_id'=>$exchange],'request notification resolves exact exchange');
-vp3_phone_device_v1($pdo,$a['token'],'information_accept',['device_id'=>$id,'generation'=>1,'profile_id'=>$profile,'profile_revision'=>1,'exchange_id'=>$exchange,'version'=>1]);
+$reminder=['device_id'=>$id,'generation'=>1,'profile_id'=>$profile,'profile_revision'=>1,'exchange_id'=>$exchange,'version'=>1,'remind_epoch'=>time()+1800];
+vp3_phone_device_v1($pdo,$a['token'],'information_remind',$reminder);
+vp3_phone_device_v1($pdo,$a['token'],'information_remind',$reminder);
+$wake=$pdo->query("SELECT * FROM vp3_phone_push_outbox_v1 WHERE source_type='agent_request' AND source_wake_revision>0")->fetchAll();
+ppe_check(count($wake)===1 && (int)$wake[0]['available_epoch']===$reminder['remind_epoch'],'photo reminder schedules once at the requested time');
+vp3_phone_device_v1($pdo,$a['token'],'information_accept',['device_id'=>$id,'generation'=>1,'profile_id'=>$profile,'profile_revision'=>1,'exchange_id'=>$exchange,'version'=>2]);
+ppe_check(!vp3_phone_push_source_current_v1($pdo,$a['d'],vp3_phone_push_delivery_event_source_v1($wake[0]),$reminder['remind_epoch']),'accepted photo request no longer qualifies for its scheduled wake');
 $reopened=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$requestEvent['event_ref']]);
 ppe_check($reopened['target']===$opened['target'] && !vp3_phone_push_source_current_v1($pdo,$a['d'],vp3_phone_push_delivery_event_source_v1($requestEvent),$now),'handled request opens its current record without issuing another alert');
 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_communication_profiles_v1 SET holder_requests=0,revision=2 WHERE device_id=?',[$id]);

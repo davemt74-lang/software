@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/phone-agent-workspace-sources-v1.php';
 require_once __DIR__.'/phone-push-events-v1.php';
+require_once __DIR__.'/phone-draft-bundles-v1.php';
 
 /** A worker verifies a saved explicit owner enrollment without opening or manufacturing a session. */
 function vp3_phone_agent_workspace_worker_scope_v1(PDO $pdo,array $expected,int $now,bool $lock=false): array
@@ -59,7 +60,7 @@ function vp3_phone_agent_workspace_worker_enrollment_v1(PDO $pdo,array $expected
     foreach($discovery['items'] as $candidate)$candidates[$candidate['source_kind'].':'.$candidate['source_id']]=$candidate;
     $queue=vp3_phone_transaction_v1($pdo,static function()use($pdo,$expected,$now,$owner,$agent,$stored,$candidates):array{
         $current=vp3_phone_agent_workspace_worker_scope_v1($pdo,$expected,$now,true);
-        $since=(int)$current['enrollment']['notifications_since_epoch'];$queued=0;
+        $since=(int)$current['enrollment']['notifications_since_epoch'];$queued=0;$drafts=[];
         foreach($stored as $reference){
             $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',
                 [$owner,$agent,$reference['item_ref']])->fetch(PDO::FETCH_ASSOC);
@@ -76,8 +77,11 @@ function vp3_phone_agent_workspace_worker_enrollment_v1(PDO $pdo,array $expected
             $event=vp3_phone_push_event_enqueue_v1($pdo,$current['device'],['type'=>'agent_item','id'=>$row['item_ref'],
                 'revision'=>(int)$row['revision'],'expires_epoch'=>min($now+3600,(int)$current['device']['expires_at'])]
                 +($wake>0?['wake_revision'=>$wake]:[]),$now);
+            if($row['source_kind']==='gmail_draft' && !$wake && ($event['state']??null)==='queued' && !empty($event['event_ref']))
+                $drafts[]=['event_ref'=>$event['event_ref'],'item_ref'=>$row['item_ref'],'revision'=>(int)$row['revision']];
             if(is_array($event)&&in_array($event['state']??null,['queued','retry','sending','accepted'],true))$queued++;
         }
+        $queued-=vp3_phone_draft_bundle_queue_v1($pdo,$current['device'],$current['enrollment'],$drafts,$now);
         return ['eligible_events'=>$queued];
     });
     return ['indexed'=>count($stored),'eligible_events'=>$queue['eligible_events'],'coverage'=>$discovery['coverage'],'has_more'=>$discovery['has_more']];

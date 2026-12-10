@@ -142,6 +142,16 @@
         if(holder&&i.state==='pending'){
           actions.append(['update','file_share'].includes(i.kind)?button(i.kind==='file_share'?'Acknowledge file':'Acknowledge update','information_ack',i):button('Accept request','information_accept',i),button('Decline','information_decline',i));
         }
+        if(holder&&i.state==='pending'&&device?.push?.state==='registered'){
+          if(i.remind_epoch>Date.now()/1000)actions.append(make('p','Reminder set for '+new Date(i.remind_epoch*1000).toLocaleString()));
+          const tomorrow=()=>{const morning=new Date();morning.setDate(morning.getDate()+1);morning.setHours(9,0,0,0);return Math.floor(+morning/1000);};
+          for(const [label,time] of [['In 30 minutes',()=>Math.floor(Date.now()/1000)+1800],['Tomorrow at 9 AM',tomorrow]]){
+            if(time()>=i.expires_epoch)continue;
+            const later=make('button','Remind me · '+label);later.type='button';
+            later.addEventListener('click',event=>{if(event.isTrusted)void mutate('information_remind',{exchange_id:i.exchange_id,version:i.version,remind_epoch:time()});});
+            actions.append(later);
+          }
+        }
         if(holder&&i.state==='accepted'&&['photo_request','file_request'].includes(i.kind)){
           const upload=make('form'),picker=fileControls(i.kind==='photo_request'),submit=make('button','Share selected file');submit.type='submit';
           upload.append(picker.box,submit);

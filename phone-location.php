@@ -72,9 +72,9 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-media-v1.js?v=1" defer></script>
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
-  <script src="phone-agent-workspace-v1.js?v=4" defer></script>
+  <script src="phone-agent-workspace-v1.js?v=5" defer></script>
   <script src="phone-save-place-v1.js?v=2" defer></script>
-  <script src="phone-information-ui-v1.js?v=6" defer></script>
+  <script src="phone-information-ui-v1.js?v=7" defer></script>
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
   <script src="phone-managed-call-ui-v1.js?v=5" defer></script>
   <script src="phone-handoff-v1.js?v=1" defer></script>
@@ -166,6 +166,11 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
               <option value="private">Private</option>
             </select>
           </label>
+          <fieldset id="phone-alert-routes" hidden><legend>Private Agent alerts</legend>
+            <?php foreach (['draft'=>'Email drafts','activity'=>'Other Agent updates'] as $key=>$label): ?>
+              <label><?= $label ?><select data-phone-alert-route="<?= $key ?>"><option value="now">Notify now</option><option value="brief">Daily Briefing</option><option value="chat">Agent Chat only</option></select></label>
+            <?php endforeach ?>
+          </fieldset>
           <details><summary>View notification history</summary><div id="phone-push-history"></div></details>
         </div>
         <p class="phone-install-note">When background delivery is enabled, alerts can notify you about private replies and information requests for this phone. Test status distinguishes push-service acceptance from an alert reported by this installation. Opening an alert checks your current connection and permissions.</p>

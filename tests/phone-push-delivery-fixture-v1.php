@@ -29,6 +29,7 @@ function ppd_schema(PDO $pdo):void
     vp3_phone_schema_v1($pdo);
     // Explicitly reproduce the pre-delivery upgrade, including when the parent
     // Phone installer has already integrated the additive delivery migration.
+    $pdo->exec('DROP TABLE IF EXISTS vp3_phone_draft_bundle_items_v1');
     $pdo->exec('DROP TABLE IF EXISTS vp3_phone_push_outbox_v1');
     $pdo->exec('DROP TABLE IF EXISTS vp3_phone_push_delivery_config_v1');
     $pdo->exec("CREATE TABLE push_fixture_sources(owner_user_id INT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,
