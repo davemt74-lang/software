@@ -188,7 +188,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   </section>
   <section id="phone-location-page" role="tabpanel" aria-labelledby="phone-tab-location" hidden>
     <div class="phone-owner-map-card">
-      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Following trip</button></div>
+      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Fit trip</button><button id="phone-owner-street-view" type="button" class="secondary" hidden>Street view</button></div>
       <p id="phone-owner-status" role="status" aria-live="polite">Waiting for a shared location.</p>
       <p id="phone-owner-arrival" class="phone-owner-arrival" role="status" aria-live="polite" hidden></p>
       <p id="phone-owner-trip-state" class="phone-trip-badge" role="status" aria-live="polite" hidden></p>

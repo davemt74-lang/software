@@ -128,11 +128,13 @@ function vp3_phone_camera_chat_turn_v1(PDO $pdo,int $uid,int $aid,int $cid,array
     return [$answer,'camera','device_id'=>$camera['session_id'],'announce'=>$action==='camera_request'];
 }
 
-/** Persist holder transitions to the originating private conversation in the same transaction as their receipts. */
-function vp3_phone_camera_chat_updates_v1(PDO $pdo,int $uid,int $aid,int $cid): array
+/** The transition and subsequent foreground delivery share one private history record. */
+function vp3_phone_camera_chat_receipt_v1(PDO $pdo,int $uid,int $aid,int $cid,array $event): array
 {
-    $updates=[];
-    foreach (vp3_phone_camera_events_v1($pdo,$uid,$aid,$cid) as $event) {
+    $key=hash('sha256','camera-receipt:'.$event['session_id'].':'.$event['event']);
+    $saved=vp3_phone_sql_v1($pdo,'SELECT assistant_message_id,owner_user_id,agent_id,conversation_id,answer FROM vp3_phone_chat_turns_v1
+        WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND request_hash=?',[$uid,$aid,$cid,$key])->fetch(PDO::FETCH_ASSOC);
+    if (!$saved) {
         $label=vp3_phone_chat_label_v1(['name'=>$event['device_name']]);
         $started=$event['event']==='started';
         $answer=match ($event['event']) {
@@ -140,9 +142,20 @@ function vp3_phone_camera_chat_updates_v1(PDO $pdo,int $uid,int $aid,int $cid): 
             'cancelled'=>'The camera request for '.$label.' closed before sharing started.',
             default=>'Private camera sharing ended for '.$label.'.'
         };
-        $row=vp3_phone_chat_store_v1($pdo,$uid,$aid,$cid,'',$answer,$started?'camera_live':'',null,null,$started?$event['session_id']:null);
-        $update=vp3_phone_chat_announcement_v1($row);
-        if ($started) $update['actions']=vp3_phone_chat_actions_v1('camera_live',$aid,$cid,$event['session_id'],$event['device_id']);
+        $saved=vp3_phone_chat_store_v1($pdo,$uid,$aid,$cid,'',$answer,$started?'camera_live':'',$key,null,$started?$event['session_id']:null);
+    }
+    foreach (['assistant_message_id','owner_user_id','agent_id','conversation_id'] as $field) $saved[$field]=(int)$saved[$field];
+    return vp3_phone_chat_announcement_v1($saved);
+}
+
+function vp3_phone_camera_chat_updates_v1(PDO $pdo,int $uid,int $aid,int $cid): array
+{
+    $updates=[];
+    foreach (vp3_phone_camera_events_v1($pdo,$uid,$aid,$cid) as $event) {
+        $update=vp3_phone_camera_chat_receipt_v1($pdo,$uid,$aid,$cid,$event);
+        if ($event['event']==='started' && $event['live']) {
+            $update['actions']=vp3_phone_chat_actions_v1('camera_live',$aid,$cid,$event['session_id'],$event['device_id']);
+        }
         $updates[]=$update;
     }
     return $updates;
