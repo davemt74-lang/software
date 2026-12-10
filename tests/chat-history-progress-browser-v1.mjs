@@ -13,12 +13,11 @@ const shell=await fs.readFile(new URL('../chat-legacy-v108.php',import.meta.url)
 const startup=shell.match(/<div id="chatStartupProgress"[\s\S]*?<\/script>/)?.[0];
 assert.ok(startup,'Use the initial counter from the real page template');
 const html=base.replace('<div id="chatWelcome">',startup+'<div id="chatWelcome">').replace('</style>','#chatThread{height:650px;max-height:calc(100vh - 180px);overflow-y:auto;flex:none}</style>').replace('</body>', '<aside class="vp3-orb-root"><button type="button" class="vp3-orb-ball" aria-label="Open Agent Chat"><span class="vp3-public-orb"></span></button><span class="vp3-orb-state"><span data-orb-voice-state>Ready</span></span></aside><script>window.VP3_CHAT_MESSAGE_UNREAD_V1={endpoint:"/api/agent-chat-read-v1.php"};window.VP3_ORB_CONFIG={ownerKey:"1",workingAttentionBinding:"owner-session"};</script><link rel="stylesheet" href="/agent-orb.css"><script src="/chat-loading-progress-v1.js"></script><link rel="stylesheet" href="/chat-message-unread-v1.css"><script src="/chat-message-unread-v1.js"></script></body>');
-// Render the production Connections link with a known verified delivery binding.
-const connections=await fs.readFile(new URL('../connections.php',import.meta.url),'utf8');
-const linkTemplate=connections.match(/<a [^\n]*>Open latest inbox post<\/a>/)?.[0];
-assert.ok(linkTemplate,'Connections renders its latest Gmail delivery link');
-const inboxLink=execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',
-  'function e($value){return htmlspecialchars($value,ENT_QUOTES);} $latestInboxUrl="/chat.php?agent=system&conversation_id=35&message_id=18"; $appLinkTarget=""; ?>'+linkTemplate],{encoding:'utf8'});
+// Open the real Connections page, rendered against an isolated inbox delivery.
+const connectionsFixture=new URL('./fixtures/gmail-inbox-initial-page-v1.php',import.meta.url);
+const inboxPage=execFileSync(process.env.VP3_PHP_BINARY||'php',[connectionsFixture.pathname,'app=gmail',JSON.stringify({
+ state:'idle',inbox_background:{state:'checked'},latest_post_url:'/chat.php?agent=system&conversation_id=35&message_id=18',
+})],{encoding:'utf8'});
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 const artifacts=path.resolve(process.env.VP3_CHAT_PROGRESS_ARTIFACTS||'test-results/chat-history-progress');await fs.mkdir(artifacts,{recursive:true});
 let cases=0;
@@ -29,7 +28,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   await context.route(origin+'/**',async route=>{
    const name=new URL(route.request().url()).pathname.slice(1);
-   if(name==='connections.php')return route.fulfill({contentType:'text/html',body:inboxLink});
+   if(name==='connections.php')return route.fulfill({contentType:'text/html',body:inboxPage});
    if(name==='chat.php')return route.fulfill({contentType:'text/html',body:html});
    if(!name)return route.fulfill({contentType:'text/html',body:html});
    if(sources[name])return route.fulfill({contentType:name.endsWith('.css')?'text/css':'text/javascript',body:sources[name]});
@@ -126,6 +125,7 @@ try{
    await page.evaluate(()=>VP3ChatLoadingProgressV1.refresh());assert.equal(await progress.isVisible(),false,'Changing actor clears prior progress');
    assert.deepEqual(errors,[]);assert.equal(requests.some(r=>r.action==='send'),false,'Waiting, paging and progress never submit a model turn');
    await page.goto(origin+'/connections.php');
+   assert.equal(await page.getByRole('button',{name:'Check Gmail now',exact:true}).isEnabled(),true);
    await page.getByRole('link',{name:'Open latest inbox post',exact:true}).click();
    const exactPost=page.locator('#chatThread [data-chat-conversation-id="35"][data-chat-message-id="18"]');
    await exactPost.waitFor();
