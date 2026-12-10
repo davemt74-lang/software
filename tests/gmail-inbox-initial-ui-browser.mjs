@@ -90,7 +90,7 @@ let pendingUpdate = null;
 let updateDeliveryConflict = false;
 const batchPosts = [];
 const batchScope = '9'.repeat(64);
-const inboxUpdates = () => ({scope_ref:batchScope,pending:Boolean(pendingUpdate),latest:batchPosts.at(-1) || null});
+const inboxUpdates = () => ({scope_ref:batchScope,preview_enabled:true,pending:Boolean(pendingUpdate),latest:batchPosts.at(-1) || null});
 let newConversations = 0;
 let matchResult = {matches:legacyMatches,unique_match:false};
 const requests = [];
@@ -985,6 +985,7 @@ try {
   pendingUpdate = batchPost(100,'First saved batch · Past due','7'.repeat(64));
   pendingUpdate.review.items[0].priority_signals = ['past due'];
   pendingUpdate.priority_item = true;
+  pendingUpdate.review.items[0].summary = 'The dispatch date has moved to Friday.';
   pendingUpdate.review.items[0].priority_matches = ['Sender address: same@example.test'];
   const beforeUpdates = {deliver:count('deliver_updates'),advance:count('advance')};
   await page.goto(origin+'/chat.php');
@@ -1000,6 +1001,7 @@ try {
   await cards.first().getByText('High-priority Gmail message',{exact:true}).waitFor();
   await cards.first().locator('time[datetime="2026-11-10T15:20:00.000Z"]').getByText(/^Posted /).waitFor();
   await cards.first().getByText('First saved batch · Past due',{exact:true}).waitFor();
+  await cards.first().getByText('The dispatch date has moved to Friday.',{exact:true}).waitFor();
   assert.equal(await cards.first().getByText('1 message with priority keywords in the subject.',{exact:true}).isVisible(),true);
   assert.equal(await cards.first().getByText('Priority keywords in subject · past due',{exact:true}).isVisible(),true);
   assert.equal(await cards.first().getByText('High priority · Sender address: same@example.test',{exact:true}).isVisible(),true);

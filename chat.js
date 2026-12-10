@@ -3293,7 +3293,11 @@
   }
 
   function queueProactiveVoice(messageId,context,element,revision) {
-    const notice = ['agent_initiative_morning_brief','agent_initiative_reminder'].includes(context.source);
+    if (context.gmail_content_post_v1) return;
+    const gmail = context.gmail_inbox_review_v1;
+    const priorityEmail = context.source === 'agent_connection_gmail_inbox_update' && gmail?.priority_item === true
+      && gmail.message_id === messageId && gmail.conversation_id === conversationId && gmail.agent_id === initiativePage.agent;
+    const notice = priorityEmail || ['agent_initiative_morning_brief','agent_initiative_reminder'].includes(context.source);
     if ((!notice && !['agent_initiative','agent_coding_canvas'].includes(context.source)) || !initiativeIdentityMatchesV1()) return;
     const voice = window.VP3InitiativeVoice;
     const post = context.source === 'agent_initiative' ? initiativePosts.get(messageId) : null;
