@@ -153,7 +153,9 @@ function vp3_phone_camera_chat_updates_v1(PDO $pdo,int $uid,int $aid,int $cid): 
     $updates=[];
     foreach (vp3_phone_camera_events_v1($pdo,$uid,$aid,$cid) as $event) {
         $update=vp3_phone_camera_chat_receipt_v1($pdo,$uid,$aid,$cid,$event);
-        if ($event['event']==='started' && $event['live']) {
+        // Preserve both history receipts, but only announce a start that is still current.
+        if ($event['event']==='started' && !$event['live']) continue;
+        if ($event['event']==='started') {
             $update['actions']=vp3_phone_chat_actions_v1('camera_live',$aid,$cid,$event['session_id'],$event['device_id']);
         }
         $updates[]=$update;

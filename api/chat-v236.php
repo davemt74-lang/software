@@ -63,18 +63,32 @@ if($action==='activity'){
 if($action==='new'){$workspaceId=artist_workspace_v181_scope_id($user);$conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$activeAgent,'New chat',$workspaceId);echo json_encode(['ok'=>true,'conversation_id'=>(int)$conversation['id']]);exit;}
 if($action==='load'){
     $historyStarted=hrtime(true);
+    if(isset($_SERVER['REQUEST_TIME_FLOAT'])){
+        header(sprintf('Server-Timing: history_setup;dur=%.1F',max(0,microtime(true)-(float)$_SERVER['REQUEST_TIME_FLOAT'])*1000),false);
+    }
     $conversationId=(int)($input['conversation_id']??0);
     $conversation=chat_v236_conversation($pdo,$conversationId,$userId,$activeAgent);
     if(!$conversation){http_response_code(404);echo json_encode(['ok'=>false,'code'=>'conversation_not_found','error'=>'Conversation not found for this agent.']);exit;}
     require_once dirname(__DIR__).'/includes/agent-chat-history-page-v1.php';
     $agentId=(int)$principal['agent_id'];
+    header('X-VP3-History-Stage: rows');
     $window=vp3_chat_history_window_v1($pdo,$conversationId,$input,$userId,$agentId);
     $rows=vp3_agent_chat_include_source_v380($pdo,$user,$activeAgent,$conversationId,$window['rows'],$input['source_message_id']??null);
     $rowsReady=hrtime(true);
-    $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input);
-    header(sprintf('Server-Timing: history_rows;dur=%.1F, history_cards;dur=%.1F',
-        ($rowsReady-$historyStarted)/1e6,(hrtime(true)-$rowsReady)/1e6),false);
-    echo json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'history_page'=>$window['page'],'agent_name'=>(string)$principal['display_name']]);
+    header(sprintf('Server-Timing: history_rows;dur=%.1F',($rowsReady-$historyStarted)/1e6),false);
+    header('X-VP3-History-Stage: cards');
+    $timings = new Vp3ChatCardTimings();
+    try {
+        $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input,$timings);
+    } finally {
+        $metrics = $timings->serverTiming();
+        if ($metrics !== '') header('Server-Timing: '.$metrics, false);
+    }
+    header(sprintf('Server-Timing: history_cards;dur=%.1F',(hrtime(true)-$rowsReady)/1e6),false);
+    header('X-VP3-History-Stage: encoding');
+    $json=json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'history_page'=>$window['page'],'agent_name'=>(string)$principal['display_name']],JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+    header('X-VP3-History-Stage: ready');
+    echo $json;
     exit;
 }
 if($action==='messages_after'){
@@ -95,7 +109,7 @@ if($action==='messages_after'){
     $stmt->execute([$conversationId,$afterId,...$pending]);
     $agentId=(int)$principal['agent_id'];
     $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$stmt->fetchAll(),$input);
-    echo json_encode(['ok'=>true,'conversation_id'=>$conversationId,'messages'=>$messages],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+    echo json_encode(['ok'=>true,'conversation_id'=>$conversationId,'messages'=>$messages],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
     exit;
 }
 if($action==='delete'){$conversationId=(int)($input['conversation_id']??0);if(!chat_v236_conversation($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');homeserver_agent_v018_forget($userId,$conversationId);$pdo->prepare('DELETE FROM chat_conversations WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);echo json_encode(['ok'=>true]);exit;}

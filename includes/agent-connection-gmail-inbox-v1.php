@@ -436,7 +436,7 @@ function agent_connection_gmail_inbox_review_v1(PDO $pdo,array $policy,array $me
             if ($classified !== null) {
                 $item['triage'] = array_intersect_key($classified,array_flip(['id','attention','reason','due_date','due_at','alert']));
                 if ($historical && !empty($message['priority_matches'])) $item['triage']['alert'] = true;
-                if ($analyze && agent_connection_gmail_inbox_routine_item_v1($item)
+                if ($analyze
                     && ($preview = agent_connection_gmail_inbox_preview_v1($message['preview'] ?? null)) !== null) {
                     $item['preview_enc'] = ai_encrypt_secret($preview);
                 }
@@ -500,9 +500,11 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             agent_email_matters_record_scan_v1($pdo,$live,$review,!empty($scan['more']));
         }
         $reviewed = $review['total']>0 || $review['filtered']>0;
-        $digest = !$historical && $review['total']>0 ? agent_connection_gmail_inbox_routine_digest_v1($review) : null;
+        $digest = !$historical && $review['total']>0 ? agent_connection_gmail_inbox_routine_digest_v1($review,agent_email_running_report_enabled_v1($live)) : null;
         if ($digest !== null) {
-            foreach ($review['items'] as &$item) unset($item['preview_enc']);
+            foreach ($review['items'] as &$item) {
+                if (empty($item['priority_matches'])) unset($item['preview_enc']);
+            }
             unset($item);
         }
         $reviewJson = $reviewed && !$historical ? json_encode($review,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE) : null;

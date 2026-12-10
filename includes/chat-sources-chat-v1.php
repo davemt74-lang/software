@@ -37,7 +37,11 @@ function vp3_chat_sources_answer_v1(PDO $pdo,array $scope,int $userMessage,strin
 function vp3_chat_sources_history_v1(PDO $pdo,array $user,int $agent,int $chat,array $rows,bool $model=false): array
 {
     $seen=[];$scope=null;
-    foreach($rows as &$row){$context=json_decode((string)($row['context_json']??''),true,32);if(!is_array($context))continue;
+    foreach($rows as &$row){
+        $raw = (string)($row['context_json'] ?? '');
+        // Escaped JSON keys must still go through the normal authorization and redaction path.
+        if (!str_contains($raw, '"chat_sources_') && !str_contains($raw, '\\u')) continue;
+        $context=json_decode($raw,true,32);if(!is_array($context))continue;
         $id=$context['chat_sources_group_id']??null;
         $requestId=$context['chat_sources_request_id']??$context['chat_sources_request_v1']['request_id']??null;
         // Never accept a copied/public projection as authorization.

@@ -30,30 +30,35 @@ function vp3_coordination_chat_origin_current_v1(PDO $pdo,array $origin,?array $
 }
 
 /** Apply the same live access check to saved Chat display and model history. */
-function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $rows,bool $displayCallbackQuotes=false): array
+function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $rows,bool $displayCallbackQuotes=false,?Vp3ChatCardTimings $timings=null): array
 {
     $principal=null;
     $origins=[];
     $reminders=[];
     foreach($rows as &$row){
+        $timings?->start('coordination');
         if(($row['role']??null)!=='assistant')continue;
         $context=json_decode((string)($row['context_json']??''),true,32);
         if(($context['source']??null)==='specialist_event_v1'){
+            $timings?->start('specialist_event');
             require_once __DIR__.'/specialist-events-v1.php';
             $row['message']=vp3_specialist_event_history_v1($pdo,$user,$agent,$conversation,$row,$context);
             continue;
         }
         if(($context['source']??null)==='operator_callback_reminder'){
+            $timings?->start('operator_callback');
             require_once __DIR__.'/operator-callback-reminders-v1.php';
             $row=vp3_callback_reminder_history_v1($pdo,$user,$agent,$conversation,$row,$context,null,$displayCallbackQuotes);
             continue;
         }
         if(($context['source']??null)==='advertising_recovery'){
+            $timings?->start('advertising');
             require_once __DIR__.'/ad-budget-alerts.php';
             $row=ad_recovery_history($pdo,$user,$agent,$conversation,$row,$context);
             continue;
         }
         if(($context['source']??null)==='advertising_budget_notice'){
+            $timings?->start('advertising');
             require_once __DIR__.'/ad-budget-alerts.php';
             if(!ad_budget_history_allowed($pdo,$user,$agent,$conversation,[$context['ad_budget_card']['campaign']??null])){
                 $row['message']='Campaign budget unavailable.';$row['context_json']='{}';
@@ -61,11 +66,13 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
             continue;
         }
         if(($context['source']??null)==='agent_initiative_morning_brief'){
+            $timings?->start('morning_brief');
             require_once __DIR__.'/agent-morning-brief-v1.php';
             $row=vp3_morning_brief_history_v1($pdo,$user,$agent,$conversation,$row,$context);
             continue;
         }
         if(($context['source']??null)==='agent_initiative_reminder'){
+            $timings?->start('initiative_reminder');
             // The linked exact question owns the source permission, including on model-history reads.
             $id=$context['initiative_reminder']['message_id']??0;
             if(!is_int($id)||$id<1)$id=0;
@@ -87,6 +94,7 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
         if(($context['source']??null)==='agent_initiative'&&($output['type']??null)==='initiative_canvas'
             &&($output['status']??null)==='proposal_ready'&&is_string($output['source_ref']??null)
             &&str_starts_with($output['source_ref'],'canvas-feedback:')){
+            $timings?->start('canvas_feedback');
             try{
                 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
                 $principal??=vp3_initiative_principal_v1($pdo,$user,$agent);
@@ -105,6 +113,7 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
             &&($context['initiative_coordination_source_changed_v1']??null)!==true;
         if(!$report&&!$reply)continue;
 
+        $timings?->start('top_of_mind');
         $outcome=$reply?($context['initiative_followthrough']??[]):[];
         $id=(int)($report?($row['id']??0):($outcome['message_id']??0));
         if(!array_key_exists($id,$origins)){

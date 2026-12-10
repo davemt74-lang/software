@@ -97,7 +97,8 @@ $asset=$pdo->query('SELECT * FROM user_media_assets')->fetch(PDO::FETCH_ASSOC);$
 check_record((int)$asset['user_id']===1 && $asset['mime_type']==='video/webm' && file_get_contents($path)===$clip
     && !$pdo->query('SELECT COUNT(*) FROM vp3_phone_record_chunks_v1')->fetchColumn(),'Original bytes, private user ownership, staging cleanup');
 $raw=$pdo->query('SELECT message,context_json FROM chat_messages')->fetchAll(PDO::FETCH_ASSOC);
-check_record($raw===[['message'=>'Private phone tracking update.','context_json'=>'{"source":"private_phone_tracking"}']],'No clip or title in shared message storage');
+$privateMarker=['message'=>'Private phone tracking update.','context_json'=>'{"source":"private_phone_tracking"}'];
+check_record($raw===[$privateMarker,$privateMarker],'Camera start and recording each store only a private marker, without clip or title');
 check_record(vp3_phone_record_pending_v1($pdo,1,0,8) && !vp3_phone_record_pending_v1($pdo,2,0,9),'Announcement scoping');
 $updates=vp3_phone_record_announcements_v1($pdo,1,0,8);
 check_record(count($updates)===1 && $updates[0]['actions'][0]['url']===$receipt['file_url'] && !vp3_phone_record_pending_v1($pdo,1,0,8),'One owner announcement including authenticated link');
@@ -125,7 +126,7 @@ $pdo->exec("UPDATE vp3_phone_devices_v1 SET device_status='revoked' WHERE id=".$
 reject_record(fn()=>$holder('review',$ids+$take),403);
 $pdo->exec('DELETE FROM vp3_phone_camera_sessions_v1');
 check_record(count(vp3_phone_media_review_owner_v1($pdo,1,'media_review_get',$reviewContext,static fn()=>true)['review']['versions'])===2,'Session cleanup preserves receipt-backed review history and both takes');
-$saved=$pdo->query('SELECT * FROM vp3_phone_chat_turns_v1')->fetch(PDO::FETCH_ASSOC);
+$saved=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_chat_turns_v1 WHERE assistant_message_id=?',[$source['receipt_id']])->fetch(PDO::FETCH_ASSOC);
 check_record($saved['map_link']==='camera_clip' && vp3_phone_chat_actions_v1($saved['map_link'],0,8,$saved['map_device_id'])[0]['url']===$receipt['file_url']
     && is_file($path),'Owner keeps the private clip and durable Chat action after grant and session cleanup');
 echo "PASS phone camera recording scope, consent, retry, chunk cleanup, format validation, private asset and durable receipt.\n";

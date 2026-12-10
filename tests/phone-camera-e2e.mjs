@@ -397,7 +397,7 @@ async function quickShareHistory(origin,desktop,owner) {
   assert.deepEqual(history.map(m=>m.message),[startText,stopText]);
   assert.doesNotMatch(JSON.stringify(history),/Show live stream/);
   const poll=async()=>success(await post(desktop,'/api/chat.php',{action:'activity',phone_updates:true,...fields},owner),'owner activity');
-  assert.deepEqual((await poll()).phone_updates.map(m=>m.message_id),history.map(m=>Number(m.id)));
+  assert.deepEqual((await poll()).phone_updates.map(m=>m.message_id),[Number(history[1].id)]);
   assert.deepEqual((await poll()).phone_updates,[]);
   assert.equal((await load()).messages.filter(m=>[startText,stopText].includes(m.message)).length,2);
   const schema=fileURLToPath(new URL('./fixtures/phone-camera-chat-shell.sql',import.meta.url));
