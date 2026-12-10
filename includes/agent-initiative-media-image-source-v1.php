@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-initiative-recording-lyrics.php';
+
 require_once __DIR__.'/agent-media-youtube-play-analysis-v1.php';
 require_once __DIR__.'/agent-initiative-image-v1.php';
 require_once __DIR__.'/agent-coordination-rules-v1.php';
@@ -115,6 +117,8 @@ function vp3_initiative_media_image_native_v1(PDO $pdo,array $user,int $agentId,
         $metadata=['artist'=>vp3_initiative_media_image_text_v1($details['artist'],80),
             'album'=>vp3_initiative_media_image_text_v1($details['album'],80),
             'genre'=>vp3_initiative_media_image_text_v1($details['genre'],50),'music'=>true];
+        $lyrics=vp3_initiative_recording_lyrics($track,$owner);
+        if($lyrics!=='')$metadata['lyric_excerpt']=$lyrics;
         $rows[$ref]=vp3_initiative_media_image_source_v1($ref,'music:'.$details['track_id'],$title,$metadata,$played,
             $details['url'],[$owner,$agentId,vp3_media_track_revision_v1($owner,$agentId,$track)]);
         if($pins===null&&count($rows)>=4)break;

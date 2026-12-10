@@ -8,6 +8,7 @@ require_once __DIR__.'/agent-capability-chat-v1.php';
 require_once __DIR__.'/agent-memory-scope-v410.php';
 require_once __DIR__.'/coding-canvas-store-v1.php';
 require_once __DIR__.'/player-v76.php';
+require_once __DIR__.'/agent-initiative-recording-lyrics.php';
 
 const VP3_INITIATIVE_OPPORTUNITY_SOURCES_V1='initiative-opportunity-sources-v1';
 
@@ -173,11 +174,8 @@ function vp3_initiative_opportunity_songs_v1(PDO $pdo,array $user,array $princip
                 'preference','preference_revision','play_count','measured_plays','measured_seconds','deliberate_skips','reason']));
         }
         // Lyrics belong to the exact accessible recording; a same-title track is not interchangeable.
-        $lyricExcerpt='';
-        if(!empty($track['owner_user_id'])&&(int)$track['owner_user_id']===(int)$user['id']){
-            $lyricExcerpt=vp3_initiative_opportunity_text_v1($track['lyrics']??'',600);
-            if($lyricExcerpt!=='')$state['lyric_excerpt']=$lyricExcerpt;
-        }
+        $lyricExcerpt=vp3_initiative_recording_lyrics($track,(int)$user['id']);
+        if($lyricExcerpt!=='')$state['lyric_excerpt']=$lyricExcerpt;
         $position=(int)$state['position_seconds'];
         $evidence[$ref]=['ref'=>$ref,'kind'=>'song_history','title'=>$state['title'],
             'album'=>$state['album'],'lyric_excerpt'=>$lyricExcerpt,

@@ -69,6 +69,25 @@ canvas_pipeline_check(count($creative)===1&&$creative[0]['ideas'][0]['primary']=
     &&$authority['brainstorm']['run_id']===$run,
     'OB1 receives the same receipt-verified ideas with the exact original source references');
 require_once dirname(__DIR__).'/includes/agent-opportunity-board.php';
+$track=['owner_user_id'=>1,'lyrics'=>"Midnight waves\non the shore"];
+$lyrics=vp3_initiative_recording_lyrics($track,1);
+canvas_pipeline_check($lyrics==='Midnight waves on the shore'&&vp3_initiative_recording_lyrics($track,2)==='',
+    'The recording adapter supplies bounded lyrics only for the owner of that exact track');
+$play='media-image:music:45';$place='saved-place:'.str_repeat('a',32);
+$music=['ref'=>$play,'kind'=>'media_image_play','title'=>'Evergreen','revision'=>str_repeat('b',64),'specialist'=>'media',
+    'visual_context'=>['music'=>true,'album'=>'Rehearsal','lyric_excerpt'=>$lyrics]];
+$location=['ref'=>$place,'kind'=>'saved_place','title'=>'The stage','specialist'=>'location','revision'=>str_repeat('c',64)];
+canvas_pipeline_check(str_contains(vp3_initiative_media_image_prompt_v1($music),'turquoise water'),
+    'A scheduled concept uses the verified lyric motif even when the title suggests a different scene');
+$concept=vp3_initiative_image_prepare_v1(['primary'=>$play,'refs'=>[$play,$place],'focus'=>'Design cover artwork'],
+    [$play=>$music,$place=>$location],static function(string $json)use($lyrics):string{
+        $input=json_decode($json,true,flags:JSON_THROW_ON_ERROR);
+        canvas_pipeline_check($input['evidence'][0]['lyric_excerpt']===$lyrics&&$input['evidence'][0]['album']==='Rehearsal'
+            &&$input['evidence'][1]['title']==='The stage','The concept worker receives the exact lyrics, album and selected place together');
+        return json_encode(['draft'=>'A square cover illustration with indigo water surrounding a solitary amber stage.']);
+    });
+canvas_pipeline_check(count($concept['output']['source_revisions'])===2&&$concept['output']['media']['service']==='music',
+    'The written concept binds both contributors and retains its verified playback identity');
 $chat=$binding['conversation_id'];
 $board=vp3_opportunity_board($pdo,$owner,7,$chat);
 $idea=array_values(array_filter($board['items'],static fn($item)=>$item['objective']===$creative[0]['ideas'][0]['objective']))[0]??null;

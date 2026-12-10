@@ -86,6 +86,7 @@ function vp3_initiative_media_image_prompt_v1(array $source): string
 {
     $context=$source['visual_context'];
     $text=implode(' ',[$source['title'],$context['album']??'',$context['genre']??'',$context['description']??'']);
+    if(!empty($context['lyric_excerpt']))$text=$context['lyric_excerpt'];
     $scene=match(true){
         preg_match('/\b(?:coast|ocean|sea|beach|waves?|surf)\b/iu',$text)===1=>
             'Rolling turquoise water at blue hour, a warm light on the far shore and a long repeating wave pattern in the foreground.',
@@ -122,12 +123,12 @@ function vp3_initiative_image_prepare_v1(array $job,array $evidence,?callable $i
         if(!isset(VP3_VISUAL_ORIGINS[$evidence[$primary]['origin']]))throw new RuntimeException('The image inspiration changed.',409);
         $source=$evidence[$primary];$origin=VP3_VISUAL_ORIGINS[$source['origin']];
         if(count($refs)===1){
-        $prompt='Create an original editorial illustration inspired by “'.$source['subject'].'”. '
-            .($source['scene']===null?'':'Set it in '.$source['scene'].'. ')
-            .'Use a clear focal point and a text-free composition.';
-        $result=['draft'=>vp3_initiative_image_concept_draft_v1($prompt,null,$origin),'output'=>['type'=>'initiative_image_concept',
-            'status'=>'concept_ready','primary'=>$primary,'source_revisions'=>[$primary=>$source['revision']],'prompt'=>$prompt,'origin'=>$origin]];
-        return vp3_initiative_image_tool_result_v1($result)??throw new RuntimeException('The image inspiration could not be verified.',409);
+            $prompt='Create an original editorial illustration inspired by “'.$source['subject'].'”. '
+                .($source['scene']===null?'':'Set it in '.$source['scene'].'. ')
+                .'Use a clear focal point and a text-free composition.';
+            $result=['draft'=>vp3_initiative_image_concept_draft_v1($prompt,null,$origin),'output'=>['type'=>'initiative_image_concept',
+                'status'=>'concept_ready','primary'=>$primary,'source_revisions'=>[$primary=>$source['revision']],'prompt'=>$prompt,'origin'=>$origin]];
+            return vp3_initiative_image_tool_result_v1($result)??throw new RuntimeException('The image inspiration could not be verified.',409);
         }
     }
     if(($evidence[$primary]['kind']??null)==='media_image_play'){
@@ -135,10 +136,10 @@ function vp3_initiative_image_prepare_v1(array $job,array $evidence,?callable $i
         $media=['service'=>str_starts_with($primary,'media-image:youtube:')?'youtube':'music','title'=>$source['title'],
             'format'=>!empty($source['visual_context']['music'])?'square':'landscape'];
         if(count($refs)===1){
-        $prompt=vp3_initiative_media_image_prompt_v1($source);
-        $result=['draft'=>vp3_initiative_image_concept_draft_v1($prompt,$media),'output'=>['type'=>'initiative_image_concept',
-            'status'=>'concept_ready','primary'=>$primary,'source_revisions'=>[$primary=>$source['revision']],'prompt'=>$prompt,'media'=>$media]];
-        return vp3_initiative_image_tool_result_v1($result)??throw new RuntimeException('The listening image concept could not be verified.',409);
+            $prompt=vp3_initiative_media_image_prompt_v1($source);
+            $result=['draft'=>vp3_initiative_image_concept_draft_v1($prompt,$media),'output'=>['type'=>'initiative_image_concept',
+                'status'=>'concept_ready','primary'=>$primary,'source_revisions'=>[$primary=>$source['revision']],'prompt'=>$prompt,'media'=>$media]];
+            return vp3_initiative_image_tool_result_v1($result)??throw new RuntimeException('The listening image concept could not be verified.',409);
         }
     }
     if($infer===null)throw new RuntimeException('Image concept preparation is unavailable.',503);
@@ -147,8 +148,10 @@ function vp3_initiative_image_prepare_v1(array $job,array $evidence,?callable $i
         $source=$evidence[$ref];$revisions[$ref]=$source['revision'];
         $description=['ref'=>$ref,'kind'=>$source['kind'],'title'=>mb_substr((string)$source['title'],0,170),
             'detail'=>mb_substr((string)($source['detail']??''),0,500)];
-        if(!empty($source['lyric_excerpt']))$description['lyric_excerpt']=$source['lyric_excerpt'];
-        if(!empty($source['album']))$description['album']=$source['album'];
+        $lyrics=$source['lyric_excerpt']??$source['visual_context']['lyric_excerpt']??'';
+        if($lyrics!=='')$description['lyric_excerpt']=$lyrics;
+        $album=$source['album']??$source['visual_context']['album']??'';
+        if($album!=='')$description['album']=$album;
         if($source['kind']==='specialist_result')$description['artifact']=$source['artifact'];
         if($source['kind']==='task_list'){
             $preview=array_slice($source['items_preview']??[],0,3);
