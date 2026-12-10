@@ -1,0 +1,51 @@
+.chat-main.advertising-main {
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+}
+.advertising-scroll { min-height: 0; overflow: auto; }
+.advertising-workspace {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1rem clamp(1rem, 3vw, 2rem) 3rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+/* The shared header displays the title visually. */
+.advertising-workspace > h1 {
+  position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%);
+}
+.advertising-links { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem 1.25rem; margin-bottom: 1rem; }
+.advertising-workspace a { color: #075b57; }
+.advertising-workspace .layout { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr); gap: 1rem; align-items: start; }
+.advertising-workspace :is(.editor, nav[aria-label="Your campaigns"]) {
+  min-width: 0; padding: clamp(1rem, 2vw, 1.5rem); background: #fff; border: 1px solid var(--line); border-radius: .75rem;
+}
+.advertising-workspace .editor + .editor { margin-top: 1rem; }
+.advertising-workspace .layout nav a { display: block; padding: .6rem .2rem; border-bottom: 1px solid var(--line); text-decoration: none; }
+.advertising-workspace .layout nav :is(.new, [aria-current]) { font-weight: 700; }
+.advertising-workspace h2 { margin-top: 0; }
+.advertising-workspace small { display: block; color: #52616c; }
+.advertising-workspace fieldset { min-width: 0; margin: 0 0 1.25rem; padding: 0 0 1.25rem; border: 0; border-bottom: 1px solid var(--line); }
+.advertising-workspace legend { font-size: 1.1rem; font-weight: 700; }
+.advertising-workspace label { display: grid; gap: .3rem; margin: .75rem 0; min-width: 0; }
+.advertising-workspace :is(input, select, textarea, button) {
+  box-sizing: border-box; max-width: 100%; min-width: 0; border: 1px solid #99a6ae; border-radius: .4rem;
+  padding: .6rem; font: inherit; color: inherit; background: #fff;
+}
+.advertising-workspace textarea { min-height: 5rem; }
+.advertising-workspace button { cursor: pointer; color: #fff; background: #145f57; border-color: #145f57; }
+.advertising-workspace :is(.pair, .save) { display: flex; align-items: end; flex-wrap: wrap; gap: 1rem; }
+.advertising-workspace .pair label { flex: 1 1 10rem; }
+.advertising-workspace .save label { margin: 0; }
+.advertising-workspace :is(img, audio) { max-width: 100%; }
+.advertising-workspace #current-image { display: block; max-height: 15rem; margin: .8rem 0; }
+.advertising-workspace .test { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+.advertising-workspace #delivery { padding: 1rem; margin-block: 1rem; border: 1px solid var(--line); border-radius: .6rem; }
+.advertising-workspace #delivery li + li { margin-top: .8rem; }
+.advertising-workspace [role="alert"] { color: #972f26; }
+.advertising-workspace [hidden] { display: none !important; }
+@media (max-width: 960px) {
+  .advertising-workspace .layout { grid-template-columns: minmax(0, 1fr); }
+}
