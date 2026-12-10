@@ -11,7 +11,7 @@ const VP3_INITIATIVE_OPPORTUNITY_STATES_V1=['checking','queued','already_handled
 function vp3_initiative_opportunity_failure_v1(mixed $value): ?array
 {
     if(!is_array($value)||!in_array($value['phase']??null,['opportunity_check','source_check'],true)
-        ||!in_array($value['code']??null,['storage_error','storage_schema','storage_contention','storage_duplicate',
+        ||!in_array($value['code']??null,['storage_error','storage_schema','storage_contention','storage_duplicate','storage_collation',
             'invalid_internal_type','invalid_data','access_changed','state_changed','verification_unavailable','code_error','unconfirmed'],true))return null;
     $failure=['phase'=>$value['phase'],'code'=>$value['code']];
     $sqlState=$value['sqlstate']??null;

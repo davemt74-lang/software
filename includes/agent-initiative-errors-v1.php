@@ -27,7 +27,8 @@ final class Vp3InitiativeTransientInferenceV1 extends Vp3InitiativeModelDiagnost
 /** The public search transport produced no verifiable search response. */
 final class Vp3InitiativePublicSearchUnavailableV1 extends RuntimeException
 {
-    public function __construct()
+    public const CAUSES=['missing_extension','timeout','transport','rate_limit','provider_refused','http_error','unverified_page'];
+    public function __construct(public readonly string $failure='unverified_page')
     {
         parent::__construct('Public search is temporarily unavailable.',503);
     }

@@ -693,7 +693,7 @@ function vp3_initiative_tool_execute_v1(PDO $pdo,array $user,array $binding,arra
                 throw new InvalidArgumentException('Public research could not be verified.');
             }
             if($research['status']==='failed'){
-                throw new Vp3InitiativePublicSearchUnavailableV1();
+                throw new Vp3InitiativePublicSearchUnavailableV1($research['search_failure']??'unverified_page');
             }
             $result=['draft'=>$research['answer'],'sources'=>$research['sources'],
                 'tool_receipt'=>vp3_tool_receipt_v1($tool,$plan===null?'prepare':'search',$research['status'],'',0,count($research['sources'])),
