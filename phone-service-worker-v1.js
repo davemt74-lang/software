@@ -16,20 +16,25 @@ function phonePushPayload(event){
 }
 async function phonePushActivityPreview(payload){
   if(!payload)return {reason:'invalid'};
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3000);
-  try{
-    const response=await fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+  const read=()=>fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action:'push_preview',event_ref:payload.event_ref})});
+  try{
+    let response;
+    try { response=await read(); }
+    catch(error) { if(controller.signal.aborted)throw error; }
+    if(!response||[502,503,504].includes(response.status))response=await read();
     if(!response.ok)return {reason:[401,403].includes(response.status)?'access':'unavailable'};
     const value=await response.json();
     if(value?.ok!==true)return {reason:'unavailable'};
     const minutes=value.trip_delay_minutes,arrival=value.trip_eta_arrival_epoch,now=Math.floor(Date.now()/1000);
-    if([5,10,15].includes(minutes))return {title:'Running late',body:'Running about '+minutes+' minutes late.'};
+    const sender=typeof value.sender_name==='string'&&value.sender_name.trim()&&Array.from(value.sender_name).length<=40?value.sender_name:null;
+    if([5,10,15].includes(minutes))return {title:sender??'Running late',body:'Running about '+minutes+' minutes late. Tap to view the trip.'};
     if(Number.isSafeInteger(arrival)&&arrival>now&&arrival<=now+7*86400+1){
       const date=new Date(arrival*1000);
       const sameDay=date.toDateString()===new Date().toDateString();
       const format={hour:'numeric',minute:'2-digit',...(sameDay?{}:{weekday:'short',month:'short',day:'numeric'})};
-      return {title:'Arrival time changed',body:'New estimated arrival · '+date.toLocaleString([],format)};
+      return {title:sender??'Arrival time changed',body:'New estimated arrival · '+date.toLocaleString([],format)+'. Tap to view the trip.'};
     }
     const preview=value.activity_preview;
     if(typeof preview?.title==='string'&&preview.title.trim()&&Array.from(preview.title).length<=80

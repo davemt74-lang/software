@@ -106,6 +106,13 @@ try {
     assert.deepEqual(Object.keys(payload),['v','event_ref','receipt_token']);assert.equal(payload.v,1);assert.equal(payload.event_ref,event.event_ref);assert.match(payload.receipt_token,/^[A-Za-z0-9_-]{43}$/);
     const snapshot=fixture('snapshot',{event_ref:event.event_ref}).event;assert.equal(snapshot.state,'accepted');assert.ok(snapshot.provider_accepted_epoch>0);assert.equal(snapshot.client_observed_epoch,0);assert.equal(snapshot.opened_epoch,0);
   });
+  await check('a dispatched test previews its sender and action with the holder cookie alone',async()=>{
+    const body={action:'push_preview',event_ref:event.event_ref};
+    const preview=(await ok(holder,body,{cookie:a.cookie})).result.activity_preview;
+    assert.ok(preview.title.trim());assert.equal(preview.body,'Your test notification reached this phone. Tap to view notification settings.');
+    assert.equal((await ok(holder,body,{cookie:b.cookie})).result.activity_preview,undefined);
+    assert.equal((await send(holder,body)).status,401);
+  });
   await check('receipt endpoint rejects wrong method origin fetch-site and missing custom header',async()=>{
     const get=await send(receiptPath+'?event_ref='+event.event_ref,undefined,{method:'GET'});assert.equal(get.status,405);assert.equal(get.headers.get('allow'),'POST');
     for(const headers of [{'X-VP3-Phone':null},{'X-VP3-Phone':'0'},{Origin:'https://sibling.example.test'},{Origin:'null'},{'Sec-Fetch-Site':'cross-site'},{'Sec-Fetch-Site':'same-site'}])assert.equal((await send(receiptPath,display(payload),{headers})).status,403);

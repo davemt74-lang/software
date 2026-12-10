@@ -45,9 +45,17 @@ await test('authenticated preview gives a fixed preset title and preserves the e
  assert.equal(url,'https://phone.test/vp3/api/phone-location-v1.php');assert.equal(request.credentials,'same-origin');
  assert.equal(request.redirect,'error');assert.equal(request.headers['X-VP3-Phone'],'1');
  assert.deepEqual(JSON.parse(request.body),{action:'push_preview',event_ref:reference});
- assert.equal(b.shown[0].title,'Running late');assert.equal(b.shown[0].body,'Running about 10 minutes late.');
+ assert.equal(b.shown[0].title,'Running late');assert.equal(b.shown[0].body,'Running about 10 minutes late. Tap to view the trip.');
  assert.deepEqual(b.shown[0].data,{v:1,event_ref:reference});assert.doesNotMatch(JSON.stringify(b.shown),/Private name|\/admin/);
  await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
+});
+await test('a temporary preview failure recovers before the single alert is displayed',async()=>{
+ const caption={title:'Longfellow',body:'Dave has requested a photo. Click here to submit.'};
+ let attempts=0;
+ const b=setup({preview:()=>++attempts===1?{ok:false,status:503}:{ok:true,json:async()=>({ok:true,activity_preview:caption})}});
+ await b.push(payload).promise;
+ assert.equal(b.previews.length,2);assert.equal(b.shown.length,1);assert.equal(b.shown[0].body,caption.body);
+ assert.equal(b.shown[0].title,caption.title);assert.equal(b.timers.size,0);
 });
 await test('a current agent activity shows its title and summary with a fixed tap target',async()=>{
  const caption={title:'Image ready · Album cover',body:'3 generated images are ready.'};
@@ -57,9 +65,9 @@ await test('a current agent activity shows its title and summary with a fixed ta
 });
 await test('a current ETA appears in the authenticated preview without changing push data or navigation',async()=>{
  const arrival=Math.floor(Date.now()/1000)+600;
- const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_eta_arrival_epoch:arrival,name:'Private name',url:'/admin'})})});
+ const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_eta_arrival_epoch:arrival,sender_name:'Nova',name:'Private name',url:'/admin'})})});
  await b.push(payload).promise;
- assert.equal(b.shown[0].title,'Arrival time changed');
+ assert.equal(b.shown[0].title,'Nova');
  assert.match(b.shown[0].body,/^New estimated arrival · \S/);
  assert.deepEqual(b.shown[0].data,{v:1,event_ref:reference});
  assert.doesNotMatch(JSON.stringify(b.shown),/Private name|\/admin/);
@@ -71,7 +79,7 @@ await test('a current ETA appears in the authenticated preview without changing 
 });
 await test('preview timeout, unapproved details and missing sessions preserve a generic tappable alert',async()=>{
  const hung=setup({preview:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
- const pending=hung.push(payload);await flush();hung.expire(3000);await pending.promise;
+ const pending=hung.push(payload);await flush();hung.expire(8000);await pending.promise;
  assert.equal(JSON.parse(hung.requests[0].request.body).preview_result,'timeout');assert.equal(hung.shown[0].title,'New update');assert.deepEqual(hung.shown[0].data,{v:1,event_ref:reference});
  for(const preview of [()=>({ok:false,status:401}),()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:60})})]){
   const b=setup({preview});await b.push(payload).promise;assert.equal(b.shown[0].title,'New update');assert.equal(b.requests.length,1);
