@@ -1,0 +1,56 @@
+name: Cloud Feed and Song acceptance
+on:
+  push:
+    branches: ['cloud-verify/feed-song-9a89bbbdc6']
+permissions:
+  contents: read
+jobs:
+  cloud:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9a89bbbdc635ed93677398544e5107a3322ff7c1
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          bash tools/install-ci-chromium.sh
+      - name: Main Feed across agents and default entry
+        run: node tests/main-feed-agent-navigation.mjs
+      - name: New Gmail in open Chat and duplicate replay
+        run: |
+          node tests/gmail-scheduled-open-chat.mjs &
+          scheduled=$!
+          node tests/gmail-scheduled-open-chat.mjs --push &
+          push=$!
+          wait "$scheduled" && wait "$push"
+      - name: Named recordings and playback permissions
+        run: |
+          php tests/music-chat-named-catalog-v1.php
+          php tests/music-chat-intent-v1.php
+          node tests/music-chat-controller-v1.mjs
+          node tests/music-chat-runtime-v1.mjs
+      - name: Song card and actual browser playback
+        run: node tests/music-chat-browser-v1.mjs
