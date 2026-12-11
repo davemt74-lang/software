@@ -13,15 +13,20 @@ c(vp3_agent_phone_shell_context_v1($pdo,$user,0,true)===$system,'repeated enable
 $named=vp3_agent_phone_shell_context_v1($pdo,$user,7,true);
 c($named['conversation_id']!==$system['conversation_id']&&$named['agent_id']===7,'named Agents have separate durable Phone contexts');
 denies(fn()=>vp3_agent_phone_shell_context_v1($pdo,$user,8,true),403,'another owner Agent cannot be a Phone context');
+c((int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$before,'phone setup reuses existing chats without inserting any');
+$pdo->exec("INSERT INTO chat_conversations(user_id,user_agent_id,title) VALUES(2,8,'Owner-created chat')");
 $other=$pdo->query('SELECT * FROM users WHERE id=2')->fetch();$foreign=vp3_agent_phone_shell_context_v1($pdo,$other,8,true);
 c($foreign['conversation_id']!==$named['conversation_id'],'owners never share a Phone conversation');
 $pdo->prepare('UPDATE phone_browser_contexts_v1 SET conversation_id=? WHERE owner_user_id=1 AND agent_id=7')->execute([$foreign['conversation_id']]);
 c(vp3_agent_phone_shell_context_v1($pdo,$user,7)['conversation_id']===0,'a stale/foreign saved reference is not exposed');
 $repaired=vp3_agent_phone_shell_context_v1($pdo,$user,7,true);
-c($repaired['conversation_id']!==$foreign['conversation_id']&&$repaired['conversation_id']!==$named['conversation_id'],'explicit enable safely replaces an invalid context without adopting another owner history');
+c($repaired['conversation_id']!==$foreign['conversation_id']&&$repaired['conversation_id']===$named['conversation_id'],'explicit enable safely replaces an invalid context without adopting another owner history');
 $pdo->prepare('DELETE FROM chat_conversations WHERE id=?')->execute([$repaired['conversation_id']]);
 c(vp3_agent_phone_shell_context_v1($pdo,$user,7)['conversation_id']===0,'deleted context is not resurrected by page reads');
-c(vp3_agent_phone_shell_context_v1($pdo,$user,7,true)['conversation_id']>0,'an explicit new enable can recreate a deleted Phone conversation');
+try{
+    vp3_agent_phone_shell_context_v1($pdo,$user,7,true);
+    throw new LogicException('Phone setup recreated a deleted chat');
+}catch(RuntimeException $error){c($error->getCode()===409,'only the owner can create the replacement chat');}
 $pdo->exec('UPDATE users SET is_active=0 WHERE id=1');
 denies(fn()=>vp3_agent_phone_shell_context_v1($pdo,$user,0,true),403,'revoked account permission blocks a cached enable choice');
 $pdo->exec('UPDATE users SET is_active=1 WHERE id=1');

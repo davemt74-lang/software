@@ -32,6 +32,10 @@ $pdo->exec("CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY AUTOINCREMENT
 $pdo->exec("CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id INTEGER,user_id INTEGER,role TEXT,message TEXT,context_json TEXT)");
 $pdo->exec("INSERT INTO users VALUES (1,'Owner',1),(2,'Another owner',1)");
 $pdo->exec("INSERT INTO user_agents VALUES (7,1,'Studio',1),(8,1,'Producer',1),(9,2,'Other',1)");
+$pdo->exec("ALTER TABLE user_agents ADD COLUMN agent_role TEXT DEFAULT 'personal';
+    ALTER TABLE user_agents ADD COLUMN is_profile_agent INT DEFAULT 0;
+    ALTER TABLE user_agents ADD COLUMN is_default INT DEFAULT 0;
+    UPDATE user_agents SET is_default=1 WHERE id=7");
 $pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id) VALUES (1,1,7),(2,1,7),(3,1,8),(4,2,9)");
 // Start with an actual Phase 2 turn: old private replies have a map link without a selected phone.
 $pdo->exec("CREATE TABLE vp3_phone_chat_turns_v1 (
@@ -476,19 +480,19 @@ phone_chat_reject(fn()=>vp3_phone_chat_map_command_v1($pdo,$user,'approve',array
     'chat_origin'=>['agent_id'=>7,'conversation_id'=>4]])),403,'map approval rejects another owner’s private conversation');
 $approved=vp3_phone_chat_map_command_v1($pdo,$user,'approve',$mapApproval)['device'];
 $mapLinks=vp3_paired_phone_owner_links_v1($pdo,1,[$approved]);
-phone_chat_test($mapLinks[0]['agent_chat']===['agent_id'=>7,'conversation_id'=>2]
-    && empty(vp3_paired_phone_owner_links_v1($pdo,2,[$approved])[0]['agent_chat']),'Open phone chat links only the approved device and its exact owner thread');
+phone_chat_test($mapLinks[0]['agent_chat']===['agent_id'=>7,'conversation_id'=>1]
+    && empty(vp3_paired_phone_owner_links_v1($pdo,2,[$approved])[0]['agent_chat']),'Open phone chat links the approved device to the owner Main Feed');
 $inboxInput=['device_id'=>$inboxId,'request_id'=>'a91619e0-e124-47a3-9669-431186a94953','message'=>'Is the studio open?'];
 $holding=vp3_paired_phone_chat_v1($pdo,$inbox['token'],'chat_send',$inboxInput);
-$promptSeen=$activity(2);
+$promptSeen=$activity(1);
 phone_chat_test($holding['turns'][0]['state']==='awaiting_owner' && count($promptSeen)===1
     && $promptSeen[0]['speech']==="From Stage phone\nIs the studio open?" && $activity(1)===[] && $activity(2)===[],
     'the phone prompt reaches its owner once and waits for the human reply');
-$replyInput=['agent_id'=>7,'conversation_id'=>2,'device_id'=>$inboxId,'request_id'=>$inboxInput['request_id'],'message'=>'The studio opens at noon.'];
+$replyInput=['agent_id'=>7,'conversation_id'=>1,'device_id'=>$inboxId,'request_id'=>$inboxInput['request_id'],'message'=>'The studio opens at noon.'];
 $reply=static fn($changes=[])=>vp3_paired_phone_owner_reply_v1($pdo,$user,$principal,array_replace($replyInput,$changes));
 $fields=$promptSeen[0]['actions'][0]??[];
 $raw=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id=?',[$promptSeen[0]['message_id']])->fetchAll(PDO::FETCH_ASSOC);
-$before=vp3_phone_chat_history_v1($pdo,$user,7,2,$raw,[]);
+$before=vp3_phone_chat_history_v1($pdo,$user,7,1,$raw,[]);
 phone_chat_test($fields===json_decode($before[0]['context_json'],true)['actions'][0] && $fields['message_id']===$promptSeen[0]['message_id']
     && $fields['request_id']===$inboxInput['request_id'] && $fields['device_id']===$inboxId && $fields['type']==='phone_owner_reply',
     'live phone prompt and restored history expose the same bound Reply button');
@@ -499,26 +503,26 @@ $GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['owner'=>1];
 phone_chat_reject($reply,403,'participant scope cannot reply to the phone');
 unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
 phone_chat_reject(fn()=>$reply(['agent_id'=>0]),403,'another agent cannot reply');
-phone_chat_reject(fn()=>$reply(['conversation_id'=>1]),404,'another conversation cannot reply');
+phone_chat_reject(fn()=>$reply(['conversation_id'=>2]),404,'another conversation cannot reply');
 $sent=$reply();
 phone_chat_test($reply()===$sent,'replaying a manual reply yields its original marker');
 phone_chat_reject(fn()=>$reply(['message'=>'Another answer']),409,'simultaneous different replies cannot replace the first answer');
-$replySeen=$activity(2);
+$replySeen=$activity(1);
 phone_chat_test(count($replySeen)===1 && $replySeen[0]['phone_owner_reply'] && $replySeen[0]['phone_reply_to']===$fields['message_id']
-    && $replySeen[0]['speech']==="From Owner to Stage phone\nThe studio opens at noon." && $activity(2)===[],
+    && $replySeen[0]['speech']==="From Owner to Stage phone\nThe studio opens at noon." && $activity(1)===[],
     'the reply arrives in the originating private Chat once and is labeled as the owner');
 $holderTurns=static fn()=>vp3_paired_phone_chat_v1($pdo,$inbox['token'],'chat_status',['device_id'=>$inboxId])['turns'];
 phone_chat_test($holderTurns()[0]['reply']===$replyInput['message'] && $holderTurns()[0]['reply_author']==='owner','the holder receives the exact reply as an owner message');
 $rawTurns=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id IN (?,?) ORDER BY id',
     [$fields['message_id'],$sent['reply_message_id']])->fetchAll(PDO::FETCH_ASSOC);
-$hydratedTurns=vp3_phone_chat_history_v1($pdo,$user,7,2,$rawTurns,[]);
+$hydratedTurns=vp3_phone_chat_history_v1($pdo,$user,7,1,$rawTurns,[]);
 phone_chat_test(array_column($hydratedTurns,'message')===[$inboxInput['message'],$replySeen[0]['speech']]
     && json_decode($hydratedTurns[0]['context_json'],true)['phone_sender']==='Stage phone'
     && empty(json_decode($hydratedTurns[0]['context_json'],true)['actions'])
     && json_decode($hydratedTurns[1]['context_json'],true)['phone_owner_reply']===true && $hydratedTurns[1]['role']==='user'
     && !str_contains(json_encode($rawTurns),'studio open'),'private history restores the owner attribution and removes the answered action');
 $GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['owner'=>1];
-phone_chat_test(vp3_phone_chat_history_v1($pdo,$user,7,2,$rawTurns,[])===$rawTurns,'participant views cannot read the owner’s paired phone transcript');
+phone_chat_test(vp3_phone_chat_history_v1($pdo,$user,7,1,$rawTurns,[])===$rawTurns,'participant views cannot read the owner’s paired phone transcript');
 unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
 
 // A phone can return to an old turn when its account owner answers it from Chat history.
@@ -526,7 +530,7 @@ $archivedRequest='a91619e0-e124-47a3-9669-000000000000';
 $inboxSend=static fn(string $rid)=>vp3_paired_phone_chat_v1($pdo,$inbox['token'],'chat_send',
     ['device_id'=>$inboxId,'request_id'=>$rid,'message'=>'Checking in']);
 $inboxSend($archivedRequest);
-$legacyMarker=vp3_paired_phone_marker_v1($pdo,1,2,'assistant');
+$legacyMarker=vp3_paired_phone_marker_v1($pdo,1,1,'assistant');
 vp3_phone_sql_v1($pdo,"UPDATE vp3_paired_phone_turns_v1 SET assistant_message_id=?,reply='Saved agent answer',state='replied'
     WHERE device_id=? AND request_id=?",[$legacyMarker,$inboxId,$archivedRequest]);
 for ($i=1;$i<=31;$i++) {

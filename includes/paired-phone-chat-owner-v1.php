@@ -142,10 +142,11 @@ function vp3_paired_phone_owner_links_v1(PDO $pdo,int $uid,array $devices): arra
         JOIN chat_conversations c ON c.user_id=t.owner_user_id AND c.id=t.conversation_id AND COALESCE(c.user_agent_id,0)=t.agent_id
         WHERE t.owner_user_id=? AND t.device_id IN ($slots)",[$uid,...$ids])->fetchAll(PDO::FETCH_ASSOC);
     $byDevice=array_column($rows,null,'device_id');
+    $feed=vp3_main_feed_v1($pdo,$uid);
     foreach ($devices as &$device) {
         $thread=$byDevice[$device['id']] ?? null;
         if ($device['status']==='approved' && $thread) {
-            $device['agent_chat']=['agent_id'=>(int)$thread['agent_id'],'conversation_id'=>(int)$thread['conversation_id']];
+            $device['agent_chat']=$feed??['agent_id'=>(int)$thread['agent_id'],'conversation_id'=>(int)$thread['conversation_id']];
         }
     }
     return $devices;
