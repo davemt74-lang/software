@@ -465,22 +465,30 @@ function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $sco
             }
         }
     }
-    $private = '';
-    foreach (['artist_workspace_id','team_workspace_id','is_shared'] as $column) {
-        if (schema_metadata_column_exists($pdo,'chat_conversations',$column)) $private .= " AND COALESCE(c.$column,0)=0";
+    $ownerOnly = '';
+    foreach (['team_workspace_id','is_shared'] as $column) {
+        if (schema_metadata_column_exists($pdo,'chat_conversations',$column)) $ownerOnly .= " AND COALESCE(c.$column,0)=0";
     }
-    $findPrivate = static function(int $conversation) use ($pdo,$owner,$agents,$private): ?array {
+    $private = $ownerOnly;
+    if (schema_metadata_column_exists($pdo,'chat_conversations','artist_workspace_id')) $private .= ' AND COALESCE(c.artist_workspace_id,0)=0';
+    $findPrivate = static function(int $conversation,string $filter) use ($pdo,$owner): ?array {
         $query = $pdo->prepare("SELECT c.user_agent_id FROM chat_conversations c WHERE c.user_id=? AND c.id=?"
-            .$private.agent_commerce_lock_pa2($pdo));
+            .$filter.agent_commerce_lock_pa2($pdo));
         $query->execute([$owner,$conversation]);
         $row = $query->fetch(PDO::FETCH_ASSOC);
-        if (!$row || ($row['user_agent_id'] !== null && !isset($agents[(int)$row['user_agent_id']]))) return null;
+        if (!$row) return null;
+        if ($row['user_agent_id'] !== null) {
+            $agent = user_agent_get_v236($pdo,$owner,(int)$row['user_agent_id']);
+            if (!$agent || empty($agent['is_active']) || !empty($agent['is_profile_agent'])
+                || in_array($agent['agent_role'] ?? '', ['profile','platform_admin'],true)) return null;
+        }
         return ['agent_id'=>(int)$row['user_agent_id'],'conversation_id'=>$conversation];
     };
+    // The owner may already have explicitly delivered the first review in a personal artist workspace.
     $binding = agent_connection_gmail_inbox_chat_delivery_current_v1($pdo,$scope['user']);
-    if ($binding && ($target = $findPrivate($binding['conversation_id']))) return $target;
+    if ($binding && ($target = $findPrivate($binding['conversation_id'],$ownerOnly))) return $target;
     $binding = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
-    if ($binding && ($target = $findPrivate($binding['conversation_id']))) return $target;
+    if ($binding && ($target = $findPrivate($binding['conversation_id'],$private))) return $target;
     if (schema_metadata_column_exists($pdo,'agent_activity_state','surface')
         && schema_metadata_column_exists($pdo,'agent_activity_state','details_json')) {
         $query = $pdo->prepare("SELECT details_json FROM agent_activity_state WHERE user_id=? AND surface='chat'");
@@ -490,7 +498,7 @@ function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $sco
         $focused = (int)($activity['conversation_id'] ?? 0);
         if (($activity['chat_focused'] ?? false) === true && ($activity['visible'] ?? false) === true
             && $age >= -5000 && $age <= 90000 && $focused > 0) {
-            $target = $findPrivate($focused);
+            $target = $findPrivate($focused,$private);
             if ($target) return $target;
         }
     }
