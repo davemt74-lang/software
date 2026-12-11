@@ -146,14 +146,16 @@ self.addEventListener('message',event=>{
 });
 self.addEventListener('push',event=>{
   const payload=phonePushPayload(event);
-  // Every push attempts a visible alert, including invalid or unsupported data.
   // Duplicate delivery uses the same tag instead of silently discarding a push.
   const options={body:'Tap to view your update.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
     tag:payload?'vp3-phone-'+payload.event_ref:'vp3-phone-update',renotify:false,silent:false,data:payload?{v:1,event_ref:payload.event_ref}:null};
-  event.waitUntil(phonePushActivityPreview(payload).then(preview=>phonePushBackgroundAction(payload,preview)).then(preview=>{
-    const display=preview.useDispatch && payload?.display ? payload.display : preview;
+  event.waitUntil(phonePushActivityPreview(payload).then(preview=>phonePushBackgroundAction(payload,preview)).then(async preview=>{
+    if(await caches.has('vp3-phone-notifications-off:'+phoneAppURL.pathname))return;
+    if(payload?.display && !preview.body && !preview.useDispatch && !['private','no_template'].includes(preview.reason))return;
+    const bundled=payload?.display && (preview.useDispatch || preview.reason==='no_template');
+    const display=bundled?payload.display:preview;
     if(display.body)options.body=display.body;
-    return self.registration.showNotification(display.title??'New update',options)
+    return self.registration.showNotification((bundled?preview.title:null)??display.title??'New update',options)
       .then(()=>payload?phonePushDisplayed(payload,display===payload?.display?'dispatch_action':preview.reason??'activity'):undefined);
   }));
 });

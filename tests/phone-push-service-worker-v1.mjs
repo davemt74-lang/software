@@ -6,7 +6,7 @@ const source=fs.readFileSync(new URL('../phone-service-worker-v1.js',import.meta
 const reference='a'.repeat(32),token=Buffer.alloc(32,17).toString('base64url');
 const payload={v:1,event_ref:reference,receipt_token:token};
 const defer=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
-const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+const flush=async()=>{for(let i=0;i<24;i++)await Promise.resolve();};
 function setup(options={}){
  const base=options.base||'https://phone.test/vp3/',script=new URL('phone-service-worker-v1.js',base),app=new URL('phone-location.php',base);
  const handlers=new Map(),shown=[],requests=[],previews=[],opened=[],timers=new Map(),facts={skip:0,claim:0,matches:0};
@@ -23,7 +23,7 @@ function setup(options={}){
     requests.push({url,request});return options.fetch?options.fetch(url,request):{ok:true,status:200};
   },
   setTimeout:(fn,ms)=>{const id=Symbol('timeout');timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)};
- sandbox.caches={delete:async key=>assert.equal(key,'vp3-shopping-v1:'+app.pathname),open:async name=>{assert.equal(name,'vp3-shopping-v2:'+app.pathname);return {addAll:async urls=>assert.deepEqual(Array.from(urls),['html','js','css'].map(ext=>new URL('phone-offline-shopping.'+ext,app).href))};}};
+ sandbox.caches={has:async key=>Boolean(options.muted)&&key==='vp3-phone-notifications-off:'+app.pathname,delete:async key=>assert.equal(key,'vp3-shopping-v1:'+app.pathname),open:async name=>{assert.equal(name,'vp3-shopping-v2:'+app.pathname);return {addAll:async urls=>assert.deepEqual(Array.from(urls),['html','js','css'].map(ext=>new URL('phone-offline-shopping.'+ext,app).href))};}};
  for(const key of ['indexedDB','navigator','localStorage','sessionStorage'])Object.defineProperty(sandbox,key,{get(){throw Error('Forbidden background state or sensors: '+key);}});
  vm.runInNewContext(source,sandbox);
  const fire=(name,fields={})=>{const waits=[],event={...fields,waitUntil:promise=>waits.push(Promise.resolve(promise))};handlers.get(name)(event);return {event,promise:Promise.all(waits)};};
@@ -123,12 +123,19 @@ await test('the configured agent and action survive failed live previews with Ch
 await test('live rename wins and private or withdrawn previews suppress the dispatch caption',async()=>{
  const display={title:'Old name',body:'Prepared an email draft.'};
  for(const [value,title] of [[{activity_preview:{title:'New name',body:'Draft ready.'}},'New name'],
-   [{preview_result:'private'},'New update'],[{preview_result:'unavailable'},'New update'],
+   [{preview_result:'private'},'New update'],[{preview_result:'unavailable'},null],
    [{sender_name:'New name',preview_result:'no_template'},'New name']]){
    const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,...value})})});
-   await b.push({...payload,display}).promise;assert.equal(b.shown[0].title,title);
-   assert.notEqual(b.shown[0].body,display.body);
+   await b.push({...payload,display}).promise;
+   if(title===null){assert.equal(b.shown.length,0);continue;}
+   assert.equal(b.shown[0].title,title);
+   if(value.preview_result==='no_template')assert.equal(b.shown[0].body,display.body);
+   else assert.notEqual(b.shown[0].body,display.body);
  }
+});
+await test('Off suppresses an in-flight alert even with a valid agent caption',async()=>{
+ const b=setup({muted:true,preview:()=>({ok:true,json:async()=>({ok:true,activity_preview:{title:'Juniper',body:'A draft is ready.'}})})});
+ await b.push(payload).promise;assert.equal(b.shown.length,0);assert.equal(b.requests.length,0);
 });
 await test('a temporary receipt failure retries without displaying another notification',async()=>{
  let attempts=0;const b=setup({fetch:()=>({ok:++attempts===2,status:attempts===2?200:503})});

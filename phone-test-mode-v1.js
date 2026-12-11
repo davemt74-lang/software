@@ -81,7 +81,7 @@
     request.addEventListener('change',()=>{draft.request=request.checked;});image.addEventListener('change',()=>{draft.image=image.checked;});
     request.disabled=image.disabled=!state.devices.length;
     const alertHint=make('p');function updateAlertHint(){const selected=state.devices.find(d=>d.id===device.value);
-      alertHint.textContent=selected?.inbox_notifications_enabled?'Image alerts are enabled for this companion.':'For an image notification, enable “Notify this phone about new Agent items” on the companion Agent tab. Request alerts are separate.';}
+      alertHint.textContent=selected?.inbox_notifications_enabled?'Image alerts are enabled for this companion.':'For an image notification, turn on Notifications on the companion Agent tab. Request alerts are separate.';}
     device.addEventListener('change',updateAlertHint);updateAlertHint();form.append(alertHint);
     form.append(make('p','Test image: a blue orb over the Phoenix desert at sunset. The Image Specialist saves one private image and sends it to Inbox. No recording or microphone capture.'));
     const consent=field(form,'This is my number. I approve one TEST MODE call and the selected steps; carrier and AI usage may be charged.','checkbox');

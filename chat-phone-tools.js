@@ -108,13 +108,11 @@
       field.append(input,document.createTextNode(label));settings.append(field);
       input.addEventListener('change',()=>void change(input.checked));
     }
-    preference('Notify this phone about new Agent items',access?.notification_eligible && access.notifications_enabled,
-      !access?.notification_eligible, enabled => save('agent_notifications',{enabled,generation:device.generation,expected_revision:access.revision}));
     if (!access?.notification_eligible) settings.append(el('p','Approve Agent access for this phone to receive private Agent updates.'));
     const alerts = trip?.route_sharing?.eta_alerts;
     if (alerts?.enabled || alerts?.can_enable) preference('Notify this phone about ETA changes on this trip', alerts.enabled, false,
       enabled => save('owner_trip_eta_alerts_set',{trip_ref:trip.trip_ref,route_revision:trip.route_sharing.revision,enabled}));
-    settings.append(el('p','The phone holder controls background delivery, shared-list opt-ins and arrival alerts. On that phone, use Account → Notifications to allow or turn off background alerts.'));
+    settings.append(el('p','Use Account → Notifications on the paired phone to turn push alerts on or off.'));
     const holderLink = el('a','Open notification settings on this device');
     holderLink.href = 'phone-location.php?notification_settings=1';
     holderLink.target = '_blank';

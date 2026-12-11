@@ -453,9 +453,7 @@
       if(!owner.owner_eligible||owner.state==='unavailable'){enrollmentContent.append(make('p','Private Agent access is unavailable for this connection. Your existing phone features are still available.'),button('Check again',()=>refreshStatus(true),'secondary'));return;}
       if(owner.authorization_mode==='paired_device'){
         enrollmentContent.append(make('p','Inbox access was approved from the main app. No phone login is required.'),button('Open Inbox',()=>shell.openAgent(),'secondary'));
-        const label=make('label'),toggle=make('input');toggle.type='checkbox';toggle.checked=owner.preferences.notifications_enabled;
-        label.append(toggle,make('span','Notify this phone about new Agent items.'));toggle.addEventListener('change',e=>{if(e.isTrusted)void changeEnrollment('preferences',{notifications_enabled:toggle.checked});});
-        enrollmentContent.append(label,button('Remove Agent access',()=>changeEnrollment('revoke',{}),'text-button'));return;
+        enrollmentContent.append(button('Remove Agent access',()=>changeEnrollment('revoke',{}),'text-button'));return;
       }
       const select=make('select');select.setAttribute('aria-label','Main Agent for this phone');
       for(const candidate of owner.agents){const option=make('option',candidate.name);option.value=String(candidate.id);select.append(option);}
@@ -464,10 +462,7 @@
         enrollmentContent.append(make('p','Your private Agent results and email decisions are available in Inbox.'));
         const actions=make('div','','phone-agent-enrollment-actions');actions.append(button('Use selected Agent',()=>changeEnrollment('select_agent',{agent_id:Number(select.value)}),'secondary'),
           button('Open Inbox',()=>shell.openAgent(),'secondary'));enrollmentContent.append(actions);
-        const label=make('label'),toggle=make('input');toggle.type='checkbox';toggle.checked=owner.preferences.notifications_enabled;
-        label.append(toggle,make('span','Notify this phone about new Agent items. Phone notification permission is managed in Phone.'));
-        toggle.addEventListener('change',event=>{if(event.isTrusted)void changeEnrollment('preferences',{notifications_enabled:toggle.checked});});enrollmentContent.append(label,
-          button('Remove Agent access',()=>changeEnrollment('revoke',{}),'text-button'));
+        enrollmentContent.append(button('Remove Agent access',()=>changeEnrollment('revoke',{}),'text-button'));
         mountCallSettings();
       }else{
         const label=make('label'),confirm=make('input');confirm.type='checkbox';label.append(confirm,make('span','This is my phone. Allow it to show my private Agent results and email reviews while I am signed in.'));

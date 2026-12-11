@@ -3,18 +3,18 @@
   window.VP3PhonePushSubscriptionsV1=({request,onResolved=()=>{},onUnavailable=()=>{}})=>{
     const root=document.getElementById('phone-location'),info=document.getElementById('phone-connection')||document.getElementById('phone-info');
     const controls=document.getElementById('phone-push-controls'),status=document.getElementById('phone-guide-notification-state');
-    const enable=document.getElementById('phone-push-enable'),disable=document.getElementById('phone-push-disable'),feedback=document.getElementById('phone-push-feedback');
+    const toggle=document.getElementById('phone-notification-switch'),value=document.getElementById('phone-notification-value');
+    const feedback=document.getElementById('phone-push-feedback');
     const test=document.getElementById('phone-push-test'),testState=document.getElementById('phone-push-test-state');
     const historyHost=document.getElementById('phone-push-history');
-    const privacy=document.getElementById('phone-lock-screen-mode'),privacyControl=document.getElementById('phone-lock-screen-control');
     const setupLink=document.getElementById('phone-push-server-setup');
-    if(!root||!info||!controls||!status||!enable||!disable||!feedback)return null;
+    if(!root||!info||!controls||!status||!toggle||!value||!feedback)return null;
     const scope=new URL('./phone-location.php',location.href),script=new URL('./phone-service-worker-v1.js',location.href);
     const installed=()=>navigator.standalone===true||window.matchMedia('(display-mode: standalone)').matches;
     const supported=()=>window.isSecureContext&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&!!crypto.subtle;
     const permission=()=>supported()?Notification.permission:'unsupported';
     let d=null,ready=false,version=0,busy=false,inspecting=false,checkedAt=0,registration=null,local=null,localHash='',localKeyOK=false,observed=false,notice='';
-    let autoAttempt='',autoAt=0;
+    let autoAttempt='',autoAt=0,nextAdoption=0,pendingChoice=null;
     let testRequest=null,testReceipt=null,testNotice='',pendingEvent=null,resolving=false;
     const reference=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
     const epoch=value=>Number.isSafeInteger(value)&&value>=0;
@@ -25,8 +25,6 @@
     const hasKey=p=>p&&typeof p.application_server_key==='string'&&/^[A-Za-z0-9_-]{87}$/.test(p.application_server_key)&&/^[a-f0-9]{64}$/.test(p.key_id||'');
     const registered=p=>p?.state==='registered';
     const sameLocal=p=>!!local&&localKeyOK&&registered(p)&&localHash===p.endpoint_hash;
-    const canEnable=()=>view()?.upgrade_required!==true&&usable()&&supported()&&installed()&&(permission()==='default'
-      ||permission()==='granted'&&registration&&observed&&hasKey(view())&&view().enrollment_enabled===true&&(!local||localKeyOK)&&!sameLocal(view()));
     const binding=()=>({device_id:d?.id,subscription_revision:view()?.revision,key_id:view()?.key_id});
     const current=expected=>connected()&&d.id===expected.device_id&&view()?.revision===expected.subscription_revision&&view()?.key_id===expected.key_id;
     const canTest=()=>d?.status==='approved'&&usable()&&supported()&&installed()&&registration&&observed&&exact(registration)&&sameLocal(view())&&permission()==='granted'&&view()?.delivery?.enabled===true&&view()?.delivery?.ready===true;
@@ -122,37 +120,12 @@
     function exact(reg){
       return !!reg?.active&&reg.scope===scope.href&&reg.active.scriptURL===script.href&&!!reg.pushManager;
     }
-    const routePanel=document.getElementById('phone-alert-routes');
-    const routeControls=routePanel?Array.from(routePanel.querySelectorAll('select')):[];
-    for(const field of routeControls)field.addEventListener('change',async event=>{
-      const category=field.dataset.phoneAlertRoute,route=field.value,prior=view()?.alert_routes?.[category],v=version,id=d?.id;
-      if(!event.isTrusted||!ready||busy||!prior||route===prior)return;
-      busy=true;render();
-      try{
-        const saved=await request('push_alert_route',{device_id:id,category,route,expected_route:prior});
-        if(version!==v||id!==d?.id)return;
-        if(saved.alert_routes?.[category]!==route)throw Error();
-        view().alert_routes=saved.alert_routes;notice='Alert preference saved.';
-      }catch{if(version===v)notice='Could not confirm the alert preference. Refresh to retry.';}
-      finally{if(version===v){busy=false;render();}}
-    });
     function render(){
       const p=view(),perm=permission(),isApproved=connected();
       controls.hidden=!isApproved;
-      if(routePanel){
-        routePanel.hidden=!p?.alert_routes?.draft;
-        for(const field of routeControls){field.value=p?.alert_routes?.[field.dataset.phoneAlertRoute]||'now';field.disabled=busy||!ready;}
-      }
-      if (privacy && privacyControl) {
-        privacyControl.hidden=!['private','action','preview'].includes(p?.lock_screen_mode);
-        privacy.value=p?.lock_screen_mode || 'preview';
-        privacy.disabled=busy || !ready || navigator.onLine===false;
-      }
-      enable.hidden=!isApproved||!supported()||!installed()||perm==='denied'||sameLocal(p)||(local&&!localKeyOK);
-      enable.disabled=!canEnable();
-      enable.textContent=local?'Save notification subscription':perm==='granted'?'Finish enabling notifications':'Enable notifications';
-      disable.hidden=!isApproved||!p||p.default_enabled!==true&&!['registered','unavailable'].includes(p.state);
-      disable.disabled=!usable()||disable.hidden;
+      toggle.checked=pendingChoice??(p?.default_enabled!==false);
+      value.textContent=toggle.checked?'On':'Off';
+      toggle.disabled=!usable()||!p||p.upgrade_required===true;
       if(test){test.hidden=d?.status!=='approved'||!supported()||!installed()||!registered(p);test.disabled=test.hidden||!canTest();}
       if(setupLink)setupLink.hidden=!isApproved||p?.enrollment_enabled===true&&p?.delivery?.ready===true;
       let label='Background notifications are not enabled yet.';
@@ -170,7 +143,7 @@
         else if(!registration||!observed)label='Checking notification setup…';
         else if(local)label='Browser subscription exists. Save it for this connection.';
         else if(perm==='granted')label='Permission allowed · preparing notifications…';
-        else label='Notifications are off.';
+        else label='Allow notifications for VP3 Phone on this device.';
       }
       window.VP3PhonePushHistoryV1?.(historyHost,p?.delivery?.history);
       if(status.textContent!==label)status.textContent=label;
@@ -211,7 +184,7 @@
         if(v!==version||d?.id!==id)return;
         if(result.push?.state!=='registered'||result.push.endpoint_hash!==hash)throw Error('Subscription not confirmed');
         d={...d,push:result.push};local=sub;localHash=hash;localKeyOK=true;observed=true;notice='';
-      }catch(_error){if(v===version)notice='Automatic notification setup could not be confirmed. Open Connection and tap Enable notifications to retry.';}
+      }catch(_error){if(v===version)notice='Automatic notification setup could not be confirmed. Open Notifications to check the connection.';}
       finally{if(v===version){busy=false;render();}}
     }
     function connectGesture(event){
@@ -220,57 +193,51 @@
       try{void Notification.requestPermission().then(()=>{render();void inspect(true);}).catch(()=>{});}catch(_error){}
     }
     function reset(){
-      version++;autoAttempt='';autoAt=0;registration=null;local=null;localHash='';localKeyOK=false;observed=false;checkedAt=0;notice='';testRequest=testReceipt=null;testNotice='';resolving=busy=inspecting=false;
+      version++;autoAttempt='';autoAt=0;nextAdoption=0;pendingChoice=null;registration=null;local=null;localHash='';localKeyOK=false;observed=false;checkedAt=0;notice='';testRequest=testReceipt=null;testNotice='';resolving=busy=inspecting=false;
     }
     function bind(next,available){
       const changed=(next?.id||null)!==(d?.id||null)||next?.status!==d?.status||next?.push?.key_id!==d?.push?.key_id;
       if(changed){if(d?.id)pendingEvent=null;reset();}
       else if(next?.push?.revision!==d?.push?.revision){testRequest=testReceipt=null;testNotice='';}
       d=next;ready=Boolean(available);
-      render();void inspect(changed);void resolveNavigation();
+      render();
+      if(ready&&connected()&&view()?.single_switch===false&&!busy&&!document.hidden && Date.now()>=nextAdoption){
+        nextAdoption=Date.now()+10000;
+        void saveSwitch();
+      }else void inspect(changed);
+      void resolveNavigation();
     }
-    privacy?.addEventListener('change',async event=>{
-      if(!event.isTrusted||busy||!ready||d?.status!=='approved')return;
-      const mode=privacy.value,prior=view()?.lock_screen_mode,id=d.id,v=version;
-      if(!['action','preview','private'].includes(mode)||mode===prior)return;
-      busy=true;render();
-      try {
-        const saved=await request('push_lock_screen',{device_id:id,expected_mode:prior,mode});
-        if(v!==version||d?.id!==id)return;
-        if(saved.lock_screen_mode!==mode)throw Error();
-        view().lock_screen_mode=mode;notice='Lock-screen preference saved.';
-      } catch (_) {
-        if(v===version)notice='Could not confirm the lock-screen preference. Refresh connection status.';
-      } finally { if(v===version){busy=false;render();} }
-    });
-    enable.addEventListener('click',async event=>{
-      // Ask permission directly in this tap. Subscription then gets its own
-      // trusted tap, preserving Safari activation across the OS prompt.
-      if(!event.isTrusted||!canEnable())return;
-      const p=view(),id=d.id,v=version,reg=registration;
-      busy=true;notice='';render();
+    async function saveSwitch(enabled){
+      const p=view(),id=d.id,v=version,sub=sameLocal(p)?local:null;
+      const fields={device_id:id,subscription_revision:p.revision};
+      if(typeof enabled==='boolean')Object.assign(fields,{enabled,expected_enabled:p.default_enabled!==false});
+      pendingChoice=enabled??null;busy=true;notice='';render();
       try{
-        if(permission()==='default'){
-          const answer=await Notification.requestPermission();
-          if(v===version&&d?.id===id)notice=answer==='granted'?'Permission allowed. Preparing notifications…':answer==='denied'?'Notifications are blocked in device settings.':'Permission was not granted. You can try again.';
-          return;
-        }
-        const pending=local?Promise.resolve(local):reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(p.application_server_key)});
-        const sub=await pending;
-        if(v!==version||d?.id!==id||document.hidden||info.hidden||!ready||view()?.revision!==p.revision||view()?.key_id!==p.key_id)return;
-        if(!keyMatches(sub,p)||permission()!=='granted')throw Error('Notification permission not confirmed');
-        const encoded=sub.toJSON();
-        if(!encoded||typeof encoded.endpoint!=='string'||!encoded.keys)throw Error('Invalid subscription');
-        const subscription={endpoint:encoded.endpoint,expirationTime:encoded.expirationTime??null,keys:{p256dh:encoded.keys.p256dh,auth:encoded.keys.auth}};
-        const hash=await fingerprint(subscription.endpoint);
-        if(v!==version||d?.id!==id||document.hidden||info.hidden||!ready||view()?.revision!==p.revision||view()?.key_id!==p.key_id)return;
-        const result=await request('push_register',{device_id:id,subscription_revision:p.revision,confirmed:true,key_id:p.key_id,subscription});
+        const result=await request('push_switch',fields);
         if(v!==version||d?.id!==id)return;
-        if(result.push?.state!=='registered'||result.push.endpoint_hash!==hash)throw Error('Subscription not confirmed');
-        d={...d,push:result.push};local=sub;localHash=hash;localKeyOK=true;observed=true;
-        notice=result.push?.delivery?.ready===true?'Subscription saved. Send a test notification to check this installation.':'Subscription saved. Background delivery is not active yet.';
-      }catch(_error){if(v===version)notice=permission()==='denied'?'Allow notifications in device settings if you change your mind.':'Subscription was not confirmed. Review your connection and try again.';}
-      finally{if(v===version){busy=false;render();void inspect(true);}}
+        if(result.push?.single_switch!==true || (typeof enabled==='boolean' && result.push.default_enabled!==enabled))throw Error();
+        d={...d,push:result.push};
+        try{
+          const marker='vp3-phone-notifications-off:'+scope.pathname;
+          if(result.push.default_enabled)await window.caches?.delete(marker);
+          else await window.caches?.open(marker);
+        }catch{/* Server preference is already saved. Continue revoking the local subscription. */}
+        if(enabled===false&&sub){try{await sub.unsubscribe();}catch{}}
+        if(enabled===true){autoAttempt='';autoAt=0;}
+      }catch{
+        if(v===version)notice='Could not confirm notification settings. Refresh to check.';
+      }finally{
+        if(v===version){pendingChoice=null;busy=false;render();void inspect(true);}
+      }
+    }
+    toggle.addEventListener('change',event=>{
+      if(!event.isTrusted||!usable()||toggle.disabled){render();return;}
+      const enabled=toggle.checked;
+      if(enabled && installed() && supported() && permission()==='default'){
+        // iOS requires the native permission prompt to begin in this tap.
+        void Notification.requestPermission().then(()=>{render();void inspect(true);}).catch(()=>{});
+      }
+      return saveSwitch(enabled);
     });
     test?.addEventListener('click',async event=>{
       if(!event.isTrusted||!canTest())return;
@@ -288,26 +255,11 @@
       }catch(_error){if(v===version&&current(expected))testNotice='The test request could not be confirmed. Try again to check the same test.';}
       finally{if(v===version){busy=false;render();}}
     });
-    disable.addEventListener('click',async event=>{
-      if(!event.isTrusted||!usable()||disable.hidden||disable.disabled)return;
-      const id=d.id,p=view(),v=version,sub=sameLocal(p)?local:null;
-      busy=true;notice='';render();
-      try{
-        const result=await request('push_disable',{device_id:id,subscription_revision:p.revision,confirmed:true});
-        if(v!==version||d?.id!==id)return;
-        if(result.push?.state!=='off')throw Error('Disable not confirmed');
-        d={...d,push:result.push};
-        // Disable VP3 authorization first. Only remove the exact local sub
-        // known to belong to this connection, never another pairing's sub.
-        if(sub){
-          try{await sub.unsubscribe();}catch(_error){}
-        }
-        notice='VP3 notification subscription turned off.';
-      }catch(_error){if(v===version)notice='Could not confirm turn-off. You can also disable alerts in device settings.';}
-      finally{if(v===version){busy=false;render();void inspect(true);}}
-    });
     new MutationObserver(()=>{if(!info.hidden){render();void inspect(true);}}).observe(info,{attributes:true,attributeFilter:['hidden']});
     window.addEventListener('vp3:phone-pwa-worker-state',()=>{render();void inspect(true);});
+    document.addEventListener('click',event=>{
+      if(event.isTrusted&&view()?.default_enabled===true&&event.target?.closest?.('[data-phone-open="notifications"]'))connectGesture(event);
+    },true);
     navigator.serviceWorker?.addEventListener?.('controllerchange',()=>{render();void inspect(true);});
     window.addEventListener('pageshow',()=>{render();void inspect(true);void resolveNavigation();});
     window.addEventListener('pagehide',()=>{pendingEvent=null;reset();ready=false;render();});

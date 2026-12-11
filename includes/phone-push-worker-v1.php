@@ -41,11 +41,16 @@ function vp3_phone_push_worker_fence_v1(PDO $pdo,array $subscription,array $vapi
         // beyond the source event's remaining lifetime.
         $wire=$payload;
         unset($wire['named_alerts']);
-        if (!empty($payload['named_alerts']) && vp3_phone_lock_screen_mode_v1($ctx['device'])!=='private') {
+        if (vp3_phone_uses_notification_switch_v1($ctx['device'])
+            || (!empty($payload['named_alerts']) && vp3_phone_lock_screen_mode_v1($ctx['device'])!=='private')) {
             // Resolve action-only text under the final recipient and source checks.
             // Detailed excerpts still require a live preview at display time.
             $preview=vp3_phone_push_activity_preview_v1($pdo,$ctx['device'],['event_ref'=>$event['event_ref']],$now,'',true);
-            $wire['display']=$preview['activity_preview']??['title'=>vp3_phone_lock_screen_agent_v1($pdo,(int)$event['owner_user_id'])];
+            $wire['display']=$preview['activity_preview']??null;
+            if (empty($wire['display']['title']) || empty($wire['display']['body'])) {
+                // Keep an incomplete caption out of transport. Recheck this source on retry.
+                throw new RuntimeException('Notification caption unavailable.');
+            }
         }
         return ['options'=>array_replace($options,['ttl'=>min($options['ttl'],(int)$event['expires_epoch']-$now)]),
             'payload'=>json_encode($wire,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)];

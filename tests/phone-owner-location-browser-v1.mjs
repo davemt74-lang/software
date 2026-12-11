@@ -80,23 +80,16 @@ try{
       await phone.waitForFunction(()=>document.querySelector('#phone-menu-label')?.textContent==='Location receiver');
       await phone.locator('#phone-user-menu > summary').click();
       await phone.locator('[data-phone-open="notifications"]').click();
-      await phone.locator('#phone-lock-screen-mode').waitFor({state:'visible'});
+      await phone.locator('#phone-notification-switch').waitFor({state:'visible'});
     };
-    const mode=phone.locator('#phone-lock-screen-mode');
-    await openSettings();
-    assert.equal(await mode.inputValue(),'preview');
-    await mode.focus();await mode.press('End');
-    await phone.getByText('Lock-screen preference saved.',{exact:true}).waitFor();
-    await phone.reload();await openSettings();
-    assert.equal(await mode.inputValue(),'private');
-    const route=phone.locator('[data-phone-alert-route="draft"]');
-    await route.focus();await route.press('ArrowDown');
-    await phone.getByText('Alert preference saved.',{exact:true}).waitFor();
-    await phone.reload();await openSettings();
-    assert.equal(await route.inputValue(),'brief');
-    assert.equal(await phone.locator('[data-phone-alert-route="activity"]').inputValue(),'now');
-    await mode.focus();await mode.press('Home');
-    await phone.getByText('Lock-screen preference saved.',{exact:true}).waitFor();
+    const toggle=phone.getByRole('switch',{name:'Notifications',exact:true});
+    await openSettings();assert.equal(await toggle.isChecked(),true);
+    await toggle.uncheck();await phone.getByText('Notifications are Off for this connection.',{exact:true}).waitFor();
+    await phone.reload();await openSettings();assert.equal(await toggle.isChecked(),false);
+    await toggle.check();await phone.waitForFunction(()=>!document.getElementById('phone-notification-switch').disabled);
+    // This browser uses an injected push provider. Restore its subscription after turning delivery back on.
+    const state=await phoneAPI(handset,'status');
+    await phoneAPI(handset,'push_register',{device_id:firstId,subscription_revision:state.device.push.revision,confirmed:true,key_id:pushConfig.key_id,subscription:{endpoint:'https://web.push.apple.com/Qhttp_fixture_'+firstId,expirationTime:null,keys:{p256dh:pushConfig.public_key,auth:randomBytes(16).toString('base64url')}}});
   }
   await main.locator('[data-focus="'+firstId+'"]').click();
   await main.locator('#phone-owner-share-duration').selectOption('15');

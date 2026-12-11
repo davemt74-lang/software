@@ -12,11 +12,11 @@ class Events{
  constructor(){this.handlers={};}addEventListener(name,fn){(this.handlers[name]??=[]).push(fn);}emit(name,event={}){return Promise.all((this.handlers[name]||[]).map(fn=>fn(event)));}
 }
 class Element extends Events{constructor(id){super();this.id=id;this.hidden=false;this.disabled=false;this.textContent='';}}
-function fixture(){return {id:'d'.repeat(32),status:'approved',generation:8,push:{state:'registered',revision:4,enrollment_enabled:true,delivery_ready:true,key_id:keyId,application_server_key:publicKey,endpoint_hash:endpointHash,delivery:{enabled:true,ready:true,worker:{state:'observed',last_observed_epoch:Math.floor(Date.now()/1000),transport_ready:true},last_test:null}}};}
+function fixture(){return {id:'d'.repeat(32),status:'approved',generation:8,push:{default_enabled:true,single_switch:true,state:'registered',revision:4,enrollment_enabled:true,delivery_ready:true,key_id:keyId,application_server_key:publicKey,endpoint_hash:endpointHash,delivery:{enabled:true,ready:true,worker:{state:'observed',last_observed_epoch:Math.floor(Date.now()/1000),transport_ready:true},last_test:null}}};}
 function receipt(device,overrides={}){const now=Math.floor(Date.now()/1000);return {event_ref:eventRef,device_id:device.id,subscription_revision:device.push.revision,state:'queued',attempts:0,created_epoch:now-5,expires_epoch:now+300,provider_accepted_epoch:0,client_observed_epoch:0,opened_epoch:0,retry_at:0,last_code:'',...overrides};}
 function setup(options={}){
  const location=new URL(options.url||'https://phone.test/vp3/phone-location.php'),window=new Events(),document=new Events(),elements=new Map(),calls=[],resolved=[],unavailable=[],historyCalls=[],observers=[];
- for(const id of ['phone-location','phone-info','phone-lock-screen-mode','phone-lock-screen-control','phone-push-controls','phone-guide-notification-state','phone-push-enable','phone-push-disable','phone-push-feedback','phone-push-test','phone-push-test-state'])elements.set(id,new Element(id));
+ for(const id of ['phone-location','phone-info','phone-lock-screen-mode','phone-lock-screen-control','phone-push-controls','phone-guide-notification-state','phone-notification-switch','phone-notification-value','phone-push-feedback','phone-push-test','phone-push-test-state'])elements.set(id,new Element(id));
  if(options.noTestElements){elements.delete('phone-push-test');elements.delete('phone-push-test-state');}
  document.getElementById=id=>elements.get(id)||null;document.hidden=Boolean(options.hidden);elements.get('phone-info').hidden=Boolean(options.infoHidden);
  const facts={subscriptions:0,unsubscribed:0,permissionPrompts:0,inspections:0,gesture:false,order:[]};let permission=options.permission||'granted',device=fixture(),handler=options.request||null,registrationError=false,controller;
@@ -33,6 +33,11 @@ function setup(options={}){
  const request=async(action,body)=>{
   calls.push({action,...structuredClone(body)});facts.order.push(action);
   if(handler)return handler(action,body,{device,bind,receipt:overrides=>receipt(device,overrides)});
+  if(action==='push_switch'){
+   const next=structuredClone(device);next.push.single_switch=true;next.push.default_enabled=body.enabled??next.push.default_enabled;
+   if(body.enabled===false){next.push.state='off';next.push.revision++;delete next.push.endpoint_hash;}
+   bind(next);return {push:structuredClone(next.push),device:next};
+  }
   if(action==='push_register'){const next=structuredClone(device);next.push={...next.push,state:'registered',revision:next.push.revision+1,endpoint_hash:endpointHash};bind(next);return {push:structuredClone(device.push),device:structuredClone(device)};}
   if(action==='push_disable'){const next=structuredClone(device);next.push={...next.push,state:'off',revision:next.push.revision+1};delete next.push.endpoint_hash;bind(next);return {push:structuredClone(device.push),device:structuredClone(device)};}
   if(action==='push_test')return receipt(device);
@@ -45,8 +50,9 @@ function setup(options={}){
   atob:value=>Buffer.from(value,'base64').toString('binary'),MutationObserver:class{constructor(fn){observers.push(fn);}observe(){}},console};
  for(const name of ['localStorage','sessionStorage','indexedDB'])Object.defineProperty(sandbox,name,{get(){throw Error('Private push state must not be persisted in '+name);}});
  vm.runInNewContext(source,sandbox);controller=window.VP3PhonePushSubscriptionsV1({request,onResolved:value=>resolved.push(structuredClone(value)),onUnavailable:()=>unavailable.push(elements.get('phone-push-test-state')?.textContent)});
+ const toggle=(enabled,trusted=true)=>{facts.gesture=trusted;const input=elements.get('phone-notification-switch');input.checked=enabled;const pending=input.emit('change',{isTrusted:trusted});facts.gesture=false;return pending;};
  const click=(id,trusted=true)=>{facts.gesture=trusted;const pending=elements.get(id).emit('click',{isTrusted:trusted});facts.gesture=false;return pending;};
- return {window,document,elements,calls,resolved,unavailable,historyCalls,facts,location,registration,controller,bind,click,get device(){return device;},advanceClock:milliseconds=>{clockOffset+=milliseconds;},setHandler:fn=>handler=fn,setRegistrationError:value=>registrationError=value,setPermission:value=>permission=value,setOnline:value=>navigator.onLine=value,setInfoHidden:value=>{elements.get('phone-info').hidden=value;observers.forEach(fn=>fn());},wake:()=>window.emit('pageshow'),dispose:()=>window.emit('pagehide')};
+ return {window,document,elements,calls,resolved,unavailable,historyCalls,facts,location,registration,controller,bind,click,toggle,get device(){return device;},advanceClock:milliseconds=>{clockOffset+=milliseconds;},setHandler:fn=>handler=fn,setRegistrationError:value=>registrationError=value,setPermission:value=>permission=value,setOnline:value=>navigator.onLine=value,setInfoHidden:value=>{elements.get('phone-info').hidden=value;observers.forEach(fn=>fn());},wake:()=>window.emit('pageshow'),dispose:()=>window.emit('pagehide')};
 }
 let checks=0;async function test(name,fn){await fn();checks++;console.log('PASS '+name);}
 await test('actual PHP delivery projections preserve current blockers alongside historical tests',async()=>{
@@ -62,12 +68,10 @@ await test('actual PHP delivery projections preserve current blockers alongside 
  }
 });
 async function ready(options={}){const b=setup(options);b.bind(options.device||fixture(),options.available!==false);await flush();return b;}
-await test('per-phone lock-screen control saves the selected privacy level',async()=>{
- const device=fixture();device.push.lock_screen_mode='action';
- const b=await ready({device,request:async(action,body)=>{assert.equal(action,'push_lock_screen');return {lock_screen_mode:body.mode};}});
- const control=b.elements.get('phone-lock-screen-mode');assert.equal(control.value,'action');
- control.value='private';await control.emit('change',{isTrusted:true});
- assert.equal(control.value,'private');assert.equal(b.calls.at(-1).expected_mode,'action');
+await test('the only notification preference starts On and persists Off',async()=>{
+ const b=await ready();const toggle=b.elements.get('phone-notification-switch');
+ assert.equal(toggle.checked,true);await b.toggle(false);assert.equal(toggle.checked,false);
+ assert.equal(b.device.push.default_enabled,false);await b.wake();assert.equal(toggle.checked,false);
 });
 await test('opening Info only inspects a subscription and never requests permission or sends a test',async()=>{
  const b=await ready();assert.equal(b.facts.subscriptions,0);assert.equal(b.facts.permissionPrompts,0);assert.equal(b.calls.length,0);assert.equal(b.elements.get('phone-push-test').disabled,false);assert.match(b.elements.get('phone-push-test-state').textContent,/saved subscription does not confirm delivery/);await b.dispose();
@@ -78,7 +82,7 @@ await test('test notification requires the trusted gesture and exact local subsc
 await test('permission install ownership and worker gates block test calls even through direct stale events',async()=>{
  const scenarios=[{permission:'denied'},{permission:'default'},{installed:false},{unsupported:true},{secure:false},{online:false},{hidden:true},{infoHidden:true},{available:false},{wrongKey:true},{wrongScope:true},{wrongScript:true},{local:false}];
  for(const options of scenarios){const b=await ready(options);assert.equal(b.elements.get('phone-push-test').disabled,true,JSON.stringify(options));await b.click('phone-push-test');assert.equal(b.calls.length,0);assert.equal(b.facts.subscriptions,0);await b.dispose();}
- for(const change of [d=>d.status='pending',d=>d.push.state='off',d=>d.push.delivery.ready=false,d=>d.push.delivery.enabled=false]){const d=fixture();change(d);const b=await ready({device:d});assert.equal(b.elements.get('phone-push-test').disabled,true);await b.click('phone-push-test');assert.equal(b.calls.length,0);await b.dispose();}
+ for(const change of [d=>d.status='pending',d=>{d.push.state='off';d.push.default_enabled=false;},d=>d.push.delivery.ready=false,d=>d.push.delivery.enabled=false]){const d=fixture();change(d);const b=await ready({device:d});assert.equal(b.elements.get('phone-push-test').disabled,true);await b.click('phone-push-test');assert.equal(b.calls.length,0);await b.dispose();}
 });
 await test('a lost or changed registration invalidates previously observed test readiness',async()=>{
  for(const change of ['script','lookup']){const b=await ready();assert.equal(b.elements.get('phone-push-test').disabled,false);if(change==='script'){b.registration.active.scriptURL='https://phone.test/vp3/other-worker.js';await b.click('phone-push-test');assert.equal(b.calls.length,0,'Direct stale event cannot use a changed active script');}else b.setRegistrationError(true);await b.wake();await flush();assert.equal(b.elements.get('phone-push-test').disabled,true);await b.click('phone-push-test');assert.equal(b.calls.length,0);await b.dispose();}
@@ -121,16 +125,24 @@ await test('device revision and page changes fence late test callbacks',async()=
 await test('GPS-only generation changes do not change push consent or reject a matching receipt',async()=>{
  const gate=defer(),b=await ready({request:()=>gate.promise}),original=structuredClone(b.device),pending=b.click('phone-push-test');await flush();const changed=structuredClone(b.device);changed.generation+=10;b.bind(changed);gate.resolve(receipt(original));await pending;assert.match(b.elements.get('phone-push-test-state').textContent,/queued/);await b.dispose();
 });
-await test('registration still begins in the trusted gesture and preserves pre-delivery wording',async()=>{
- const d=fixture();d.push.state='off';d.push.revision=0;delete d.push.endpoint_hash;delete d.push.delivery;d.push.delivery_ready=false;
- const b=await ready({device:d,local:false,permission:'default',noTestElements:true});assert.equal(b.elements.get('phone-push-enable').disabled,false);await b.click('phone-push-enable',false);assert.equal(b.facts.subscriptions,0);await b.click('phone-push-enable');await flush();assert.equal(b.facts.permissionPrompts,1);assert.equal(b.facts.subscriptions,0);assert.equal(b.calls.length,0);await b.click('phone-push-enable');await flush();assert.equal(b.facts.subscriptions,1);assert.equal(b.calls[0].action,'push_register');assert.equal(b.calls[0].subscription_revision,0);assert.match(b.elements.get('phone-push-feedback').textContent,/Background delivery is not active yet/);assert.match(b.elements.get('phone-guide-notification-state').textContent,/Notifications allowed · subscription saved/);await b.dispose();
+await test('one tap turns a saved Off back On and asks for OS permission in the gesture',async()=>{
+ const d=fixture();d.push.state='off';d.push.default_enabled=false;delete d.push.endpoint_hash;
+ const b=await ready({device:d,automatic:true,local:false,permission:'default'});
+ await b.toggle(true,false);assert.equal(b.calls.length,0);
+ await b.toggle(true);await flush();assert.equal(b.facts.permissionPrompts,1);
+ assert.deepEqual(b.calls.map(c=>c.action),['push_switch','push_register']);
+ assert.equal(b.device.push.default_enabled,true);await b.dispose();
 });
-await test('disable removes server authority before unsubscribing only the exact local subscription',async()=>{
- const b=await ready();await b.click('phone-push-disable');await flush();assert.deepEqual(b.facts.order,['push_disable','unsubscribe']);assert.equal(b.facts.unsubscribed,1);assert.equal(b.device.push.state,'off');assert.equal(b.elements.get('phone-push-test').disabled,true);await b.dispose();
- const foreign=await ready({wrongKey:true});await foreign.click('phone-push-disable');await flush();assert.equal(foreign.facts.unsubscribed,0);await foreign.dispose();
+await test('Off removes server authority before unsubscribing only the matching installation',async()=>{
+ const b=await ready();await b.toggle(false);await flush();assert.deepEqual(b.facts.order,['push_switch','unsubscribe']);
+ assert.equal(b.elements.get('phone-push-test').disabled,true);
+ const foreign=await ready({wrongKey:true});await foreign.toggle(false);assert.equal(foreign.facts.unsubscribed,0);
 });
-await test('late subscription completion cannot register into another pairing',async()=>{
- const gate=defer(),d=fixture();d.push.state='off';d.push.revision=0;delete d.push.endpoint_hash;const b=await ready({device:d,local:false,permission:'granted',subscribeGate:gate}),pending=b.click('phone-push-enable');await flush();const changed=structuredClone(d);changed.id='e'.repeat(32);b.bind(changed);gate.resolve();await pending;await flush();assert.equal(b.calls.length,0);assert.equal(b.facts.subscriptions,1);await b.dispose();
+await test('late switch replies cannot overwrite a new pairing',async()=>{
+ const gate=defer(),b=await ready({request:()=>gate.promise}),pending=b.toggle(false);
+ const next=structuredClone(b.device);next.id='e'.repeat(32);b.bind(next);
+ gate.resolve({push:{single_switch:true,default_enabled:false}});await pending;
+ assert.equal(b.elements.get('phone-notification-switch').checked,true);await b.dispose();
 });
 await test('opaque tap reference is removed from the URL and waits for authenticated foreground device binding',async()=>{
  const b=setup({url:'https://phone.test/vp3/phone-location.php?keep=1&push_event='+eventRef+'#review',infoHidden:true});assert.equal(b.location.search,'?keep=1');assert.equal(b.location.hash,'#review');assert.equal(b.historyCalls.length,1);assert.equal(b.calls.length,0);b.bind(fixture(),false);await flush();assert.equal(b.calls.length,0);b.bind(fixture(),true);await flush();assert.equal(b.calls.length,1);assert.deepEqual(b.calls[0],{action:'push_resolve',device_id:'d'.repeat(32),event_ref:eventRef});assert.equal(b.resolved.length,1);assert.deepEqual(b.resolved[0].target,{tab:'info'});assert.equal(b.facts.subscriptions,0);await b.dispose();
@@ -151,20 +163,10 @@ await test('a tap response from an old pairing or subscription cannot open a pan
 await test('HTTP auth errors and raw upstream failures produce no private source or technical disclosure',async()=>{
  const b=setup({url:'https://phone.test/vp3/phone-location.php?push_event='+eventRef,infoHidden:true,request:()=>Promise.reject(Object.assign(Error('SQLSTATE secret provider URL'),{status:403}))});b.bind(fixture());await flush();assert.equal(b.resolved.length,0);assert.match(b.elements.get('phone-push-test-state').textContent,/no longer available/);assert.equal(b.unavailable.length,1);assert.equal([...b.elements.values()].some(element=>element.textContent.includes('SQLSTATE')),false);await b.dispose();
 });
-await test('server enrollment is not required to show the direct OS permission prompt',async()=>{
+await test('a phone can turn Off before it has OS permission or a registered subscription',async()=>{
  const d=fixture();d.push.state='off';d.push.enrollment_enabled=false;delete d.push.endpoint_hash;
  const b=await ready({device:d,local:false,permission:'default'});
- assert.equal(b.facts.permissionPrompts,0);assert.equal(b.elements.get('phone-push-enable').disabled,false);
- await b.click('phone-push-enable',false);assert.equal(b.facts.permissionPrompts,0);
- await b.click('phone-push-enable');assert.equal(b.facts.permissionPrompts,1);assert.equal(b.calls.length,0);assert.equal(b.facts.subscriptions,0);
- assert.equal(b.elements.get('phone-push-enable').disabled,true,'server enrollment is still required before subscribing');await b.dispose();
-});
-await test('worker activation can repair a previously unavailable registration without reloading',async()=>{
- const d=fixture();d.push.state='off';delete d.push.endpoint_hash;
- const b=await ready({device:d,local:false,wrongScript:true,permission:'granted'});
- assert.equal(b.elements.get('phone-push-enable').disabled,true);
- b.registration.active.scriptURL='https://phone.test/vp3/phone-service-worker-v1.js';await b.window.emit('vp3:phone-pwa-worker-state');await flush();
- assert.equal(b.elements.get('phone-push-enable').disabled,false);assert.equal(b.facts.permissionPrompts,0);assert.equal(b.facts.subscriptions,0);await b.dispose();
+ await b.toggle(false);assert.equal(b.facts.permissionPrompts,0);assert.equal(b.device.push.default_enabled,false);
 });
 await test('Connect requests OS permission synchronously from one trusted tap and polling never prompts',async()=>{
  const b=setup({permission:'default',automatic:true,local:false,infoHidden:true});
