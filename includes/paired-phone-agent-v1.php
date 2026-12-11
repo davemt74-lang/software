@@ -45,12 +45,23 @@ function vp3_paired_phone_schema_v1(PDO $pdo,string $options): void
         FOREIGN KEY (assistant_message_id) REFERENCES chat_messages(id) ON DELETE CASCADE,
         FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE
     )".$options);
+    foreach(['origin_agent_id'=>'INT UNSIGNED','origin_conversation_id'=>'BIGINT UNSIGNED'] as $column=>$type){
+        if(!schema_metadata_column_exists($pdo,'vp3_paired_phone_turns_v1',$column))
+            $pdo->exec("ALTER TABLE vp3_paired_phone_turns_v1 ADD COLUMN $column $type NULL");
+    }
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_paired_phone_owner_replies_v1 (
         phone_message_id BIGINT UNSIGNED PRIMARY KEY, owner_message_id BIGINT UNSIGNED NOT NULL UNIQUE,
         message TEXT NOT NULL, announced SMALLINT NOT NULL DEFAULT 0,
         FOREIGN KEY (phone_message_id) REFERENCES vp3_paired_phone_turns_v1(user_message_id) ON DELETE CASCADE,
         FOREIGN KEY (owner_message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
     )".$options);
+}
+
+function vp3_paired_phone_origin_sql_v1(PDO $pdo): string
+{
+    if(schema_metadata_column_exists($pdo,'vp3_paired_phone_turns_v1','origin_conversation_id'))
+        return ' AND b.agent_id=COALESCE(t.origin_agent_id,t.agent_id) AND b.conversation_id=COALESCE(t.origin_conversation_id,t.conversation_id) ';
+    return ' AND b.agent_id=t.agent_id AND b.conversation_id=t.conversation_id ';
 }
 
 function vp3_paired_phone_ready_v1(PDO $pdo): bool
@@ -110,7 +121,7 @@ function vp3_paired_phone_turns_v1(PDO $pdo,string $id,?string $focusRequest=nul
 {
     $select="SELECT t.request_id,t.message,t.reply,t.state,t.lease_until,o.message AS owner_reply
         FROM vp3_paired_phone_turns_v1 t LEFT JOIN vp3_paired_phone_owner_replies_v1 o ON o.phone_message_id=t.user_message_id
-        JOIN vp3_paired_phone_threads_v1 b ON b.device_id=t.device_id AND b.owner_user_id=t.owner_user_id
+        JOIN vp3_paired_phone_threads_v1 b ON b.device_id=t.device_id AND b.owner_user_id=t.owner_user_id ".vp3_paired_phone_origin_sql_v1($pdo)."
             JOIN chat_conversations tc ON tc.id=t.conversation_id AND tc.user_id=t.owner_user_id AND COALESCE(tc.user_agent_id,0)=t.agent_id WHERE t.device_id=?";
     $rows=vp3_phone_sql_v1($pdo,$select.' ORDER BY COALESCE(o.owner_message_id,t.assistant_message_id,t.user_message_id) DESC LIMIT 30',[$id])->fetchAll(PDO::FETCH_ASSOC);
     // A notification can refer to a reply that has moved beyond the recent
@@ -170,7 +181,7 @@ function vp3_paired_phone_chat_v1(PDO $pdo,string $token,string $action,array $i
         if (!hash_equals($device['token_hash'],$hash) || $device['device_status']!=='approved' || (int)$device['expires_at']<=time())
             throw new RuntimeException('Phone unavailable.',403);
         if (!$send && !vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_threads_v1 WHERE device_id=?',[$id])->fetchColumn()) return ['turns'=>[]];
-        vp3_paired_phone_thread_v1($pdo,$device);
+        $thread=vp3_paired_phone_thread_v1($pdo,$device);
         if (!$send) return vp3_paired_phone_turns_v1($pdo,$id,$focus);
         $existing=vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_turns_v1 WHERE device_id=? AND request_id=?',[$id,$rid])->fetchColumn();
         if ($existing!==false) {
@@ -183,10 +194,15 @@ function vp3_paired_phone_chat_v1(PDO $pdo,string $token,string $action,array $i
         $feed=vp3_main_feed_v1($pdo,$owner);
         if(!$feed)throw new RuntimeException('The account owner must create Main Feed with + in Chats.',409);
         $cid=$feed['conversation_id'];
+        $withOrigin=schema_metadata_column_exists($pdo,'vp3_paired_phone_turns_v1','origin_conversation_id');
+        if(!$withOrigin && $thread!==$feed)throw new RuntimeException('Run Database Upgrade to route phone messages to Main Feed.',503);
+        $originColumns=$withOrigin?',origin_agent_id,origin_conversation_id':'';
+        $originSlots=$withOrigin?',?,?':'';
+        $originValues=$withOrigin?[$thread['agent_id'],$thread['conversation_id']]:[];
         $marker=vp3_paired_phone_marker_v1($pdo,$owner,$cid,'user');
         vp3_phone_sql_v1($pdo,"INSERT INTO vp3_paired_phone_turns_v1 (device_id,owner_user_id,agent_id,conversation_id,request_id,message,
-            user_message_id,state,lease_until,attempted_at) VALUES (?,?,?,?,?,?,?,'waiting',0,?)",
-            [$id,$owner,$feed['agent_id'],$cid,$rid,$message,$marker,$now]);
+            user_message_id,state,lease_until,attempted_at$originColumns) VALUES (?,?,?,?,?,?,?,'waiting',0,?$originSlots)",
+            [$id,$owner,$feed['agent_id'],$cid,$rid,$message,$marker,$now,...$originValues]);
         vp3_phone_owner_activity_notice_v1($pdo,$owner,$id,'response','chat:'.$marker,'chat.php?agent='.($feed['agent_id']?:'system').'&conversation_id='.$cid.'&message_id='.$marker,$now);
         return vp3_paired_phone_turns_v1($pdo,$id);
     });

@@ -451,7 +451,19 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
         foreach(['voicemail_id','transcript_session_id','recording_refs','report','status','browser_route','question_preparation'] as $key)if(array_key_exists($key,$extra))$context['phone_v1'][$key]=$extra[$key];
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")->execute([$cid,$text,json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),gmdate('Y-m-d H:i:s')]);$mid=(int)$pdo->lastInsertId();
         $pdo->prepare('INSERT INTO phone_browser_deliveries_v1(owner_user_id,event_key,chat_message_id,conversation_id,chat_agent_id) VALUES (?,?,?,?,?)')->execute([$owner,$eventKey,$mid,$cid,$aid]);
-        $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$cid,$owner]);return ['message_id'=>$mid,'conversation_id'=>$cid,'chat_agent_id'=>$aid];
+        $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$cid,$owner]);
+        // An explicitly scoped call report keeps its private source. Main Feed links to that saved report.
+        $feed=$strictChat?vp3_main_feed_v1($pdo,$owner):null;
+        if($feed && $feed['conversation_id']!==$cid){
+            $url='/chat.php?agent='.($aid?:'system').'&conversation_id='.$cid.'&message_id='.$mid;
+            $label=match($kind){'voicemail'=>'Open voicemail','scheduled_outcome'=>'Open call outcome',default=>'Open call'};
+            $link=['source'=>'phone_feed_reference','actions'=>[['type'=>'open_url','label'=>$label,'url'=>$url]]];
+            $feedId=$feed['conversation_id'];
+            $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")
+                ->execute([$feedId,$kind==='voicemail'?'Voicemail update.':'Call update.',json_encode($link,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
+            $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$feedId,$owner]);
+        }
+        return ['message_id'=>$mid,'conversation_id'=>$cid,'chat_agent_id'=>$aid];
     });
 }
 /** Announce an accepted legacy route even when there is no browser Device or recording. */

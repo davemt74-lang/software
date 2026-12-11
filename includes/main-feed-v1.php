@@ -42,7 +42,8 @@ function vp3_saved_main_feed_v1(PDO $pdo,int $owner): ?array
     }
     if(schema_metadata_column_exists($pdo,'user_agents','agent_role'))
         $sql.=" AND (c.user_agent_id IS NULL OR EXISTS (SELECT 1 FROM user_agents a WHERE a.id=c.user_agent_id
-            AND a.owner_user_id=c.user_id AND a.is_active=1 AND a.is_profile_agent=0 AND a.agent_role NOT IN ('profile','platform_admin')))";
+            AND a.owner_user_id=c.user_id AND a.is_active=1 AND a.agent_role NOT IN ('profile','platform_admin')"
+            .(schema_metadata_column_exists($pdo,'user_agents','is_profile_agent')?' AND a.is_profile_agent=0':'')."))";
     $q=$pdo->prepare($sql);$q->execute([$owner]);$row=$q->fetch(PDO::FETCH_ASSOC);
     return $row?['agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['id']]:null;
 }
@@ -57,8 +58,8 @@ function vp3_main_feed_v1(PDO $pdo,int $owner): ?array
     }
     $agent=0;
     if(schema_metadata_column_exists($pdo,'user_agents','agent_role')){
-        $q=$pdo->prepare("SELECT id FROM user_agents WHERE owner_user_id=? AND is_active=1 AND is_profile_agent=0
-            AND agent_role NOT IN ('platform_admin','profile') ORDER BY is_default DESC,display_name,id LIMIT 1");
+        $q=$pdo->prepare("SELECT id FROM user_agents WHERE owner_user_id=? AND is_active=1
+            AND agent_role NOT IN ('platform_admin','profile') ".(schema_metadata_column_exists($pdo,'user_agents','is_profile_agent')?' AND is_profile_agent=0':'')." ORDER BY is_default DESC,display_name,id LIMIT 1");
         $q->execute([$owner]);
         $agent=(int)$q->fetchColumn();
     }
