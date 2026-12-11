@@ -129,13 +129,13 @@ try{
  vp3_phone_workspace_delivery_v1($pdo,$call+['conversation_id'=>12,'chat_agent_id'=>7],'call','call:legacy-201','Incoming fixture caller.');
  $receipt=vm_receipt($call,201);$id=vp3_phone_recording_job_id_v1($receipt['recording']['id']);$job=vp3_phone_recording_row_v1($pdo,$id);$policy=json_decode($job['policy_json'],true);
  c($receipt['queued']&&$policy['purpose']==='voicemail'&&$policy['transcribe']&&!$policy['analyze']&&$counts===['fetch'=>0,'speech'=>0],'signed voicemail callback snapshots consent without paid work');
- c((int)$job['conversation_id']===12,'voicemail announcement keeps original incoming Agent conversation');
+ c((int)$job['conversation_id']===11,'voicemail announcement reaches Main Feed while the phone is registered in Chat 12');
  $messages=(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();vm_receipt($call,201);c((int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$messages,'duplicate callback does not duplicate announcement');
  $result=vp3_phone_recording_worker_once_v1($pdo,$adapters);if(!$result['ok'])throw new RuntimeException(json_encode($result));$job=vp3_phone_recording_row_v1($pdo,$id);
  c($counts===['fetch'=>1,'speech'=>1]&&(int)$job['session_id']>0&&(int)$job['analysis_dispatched']===0,'existing worker transcribes voicemail without call analysis');
  $message=$pdo->query('SELECT * FROM chat_messages WHERE id='.(int)$job['report_message_id'])->fetch();$marker=json_decode($message['context_json'],true)['phone_v1'];
- c((int)$message['conversation_id']===12&&$marker['call_id']==='legacy-201'&&$marker['voicemail_id']==='job-'.$id&&str_contains($message['message'],'+16025550999')&&str_contains($message['message'],'Please return my call tomorrow.'),'Chat report preserves original caller call Agent and canonical transcript');
- $returnScope=['conversation_id'=>12,'agent_id'=>7];
+ c((int)$message['conversation_id']===11&&$marker['call_id']==='legacy-201'&&$marker['voicemail_id']==='job-'.$id&&str_contains($message['message'],'+16025550999')&&str_contains($message['message'],'Please return my call tomorrow.'),'Chat report preserves original caller call Agent and canonical transcript');
+ $returnScope=['conversation_id'=>11,'agent_id'=>0];
  $returnState=api('GET',$returnScope)['state'];$toReturn=array_column($returnState['calls_to_return'],null,'public_id')['legacy-201'];
  $findVm=static fn(array $state)=>array_column($state['voicemails'],null,'id')['job-'.$id];
  $visible=$findVm($returnState);
@@ -152,14 +152,14 @@ try{
  bad(fn()=>vp3_phone_recording_audio_any_v1($pdo,user(),'job-'.$id),'private playback rechecks participant scope');
  unset($GLOBALS['fixture_participant_scope']);
  $timeline=$returnState['delivery_timelines']['legacy-201'];
- c($timeline['chat']['conversation_id']===12&&$timeline['chat']['agent_id']===7&&$timeline['chat']['message_id']>0&&$timeline['chat']['posted_at']!==''&&$timeline['voice']==='unconfirmed'&&$timeline['voicemail_id']==='job-'.$id,'legacy delivery links the exact owner Chat and saved voicemail without inventing playback');
+ c($timeline['chat']['conversation_id']===11&&$timeline['chat']['agent_id']===0&&$timeline['chat']['message_id']>0&&$timeline['chat']['posted_at']!==''&&$timeline['voice']==='unconfirmed'&&$timeline['voicemail_id']==='job-'.$id,'legacy delivery links the exact owner Chat and saved voicemail without inventing playback');
  c(!isset($idle['delivery_timelines']),'idle polling skips call timelines');
  $GLOBALS['fixture_participant_scope']=['participant_id'=>99,'owner_user_id'=>1];
  c(api('GET',$returnScope)['state']['delivery_timelines']===[],'participant never receives owner delivery receipts');
  unset($GLOBALS['fixture_participant_scope']);
  $prep=api('GET',$returnScope+['action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']])['preparation'];
  c($prep['quote']==='Please return my call tomorrow.'&&$prep['voicemail_id']==='job-'.$id,'callback preparation reads the signed voicemail transcript and original audio');
- bad(fn()=>api('GET',['conversation_id'=>11,'agent_id'=>0,'action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']]),'another owner Chat cannot open this caller preparation');
+ bad(fn()=>api('GET',['conversation_id'=>12,'agent_id'=>7,'action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']]),'another owner Chat cannot open this caller preparation');
  $media=vp3_phone_recording_audio_any_v1($pdo,user(),'job-'.$id);c(is_file($media['path']),'voicemail keeps private canonical playback');
  bad(fn()=>vp3_phone_voicemail_post_v1($pdo,$foreignScope,'job-'.$id),'foreign owner cannot post voicemail');bad(fn()=>vp3_phone_voicemail_delete_v1($pdo,array_replace($scope,['agent_id'=>9]),'job-'.$id),'another scoped Agent cannot delete voicemail');
  $saved=vp3_phone_voicemail_save_settings_v1($pdo,$scope,['number_id'=>1,'expected_revision'=>4,'rings'=>4,'transcribe'=>false,'announce'=>false])['voicemail_settings'];
@@ -197,7 +197,7 @@ try{
  $fetching['fetch']=static function(...$args)use($adapters,$pdo,$scope,$fetchId):string{$bytes=$adapters['fetch'](...$args);vp3_phone_voicemail_delete_v1($pdo,$scope,'job-'.$fetchId);return $bytes;};$before=$counts;
  $result=vp3_phone_recording_worker_once_v1($pdo,$fetching);$fetchJob=vp3_phone_recording_row_v1($pdo,$fetchId);
  c(!$result['ok']&&$fetchJob['state']==='deleted'&&!is_file(vp3_phone_recording_source_path_v1($fetchJob))&&$counts['speech']===$before['speech'],'delete during provider download fences local source creation and paid dispatch');
- $agentScope=array_replace($scope,['conversation_id'=>12,'agent_id'=>7]);$deleted=vp3_phone_voicemail_delete_v1($pdo,$agentScope,'job-'.$id);
+ $agentScope=array_replace($scope,$returnScope);$deleted=vp3_phone_voicemail_delete_v1($pdo,$agentScope,'job-'.$id);
  c($deleted['deleted']&&count($deleted['redacted_chat_message_ids'])===2&&!is_file($media['path']),'owner deletion removes retained audio and returns current Agent Chat redactions');
  c((int)$pdo->query('SELECT COUNT(*) FROM artist_transcript_segments_v172 WHERE session_id='.(int)$job['session_id'])->fetchColumn()===0,'deletion clears canonical transcript text');
  foreach($deleted['redacted_chat_message_ids'] as $mid){$row=$pdo->query('SELECT * FROM chat_messages WHERE id='.$mid)->fetch();c($row['message']==='Voice message deleted.'&&!str_contains($row['context_json'],'recording_refs')&&!str_contains($row['context_json'],'Please return'),'deleted posts keep no saved media or transcript context');}

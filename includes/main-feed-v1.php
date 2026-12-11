@@ -50,6 +50,7 @@ function vp3_saved_main_feed_v1(PDO $pdo,int $owner): ?array
 
 function vp3_main_feed_v1(PDO $pdo,int $owner): ?array
 {
+    if(!schema_metadata_table_exists($pdo,'chat_conversations'))return null;
     $installed=schema_metadata_table_exists($pdo,'agent_main_feeds_v1');
     if($installed){
         $has=$pdo->prepare('SELECT conversation_id FROM agent_main_feeds_v1 WHERE owner_user_id=?');

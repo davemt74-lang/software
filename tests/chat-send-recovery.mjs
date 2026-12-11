@@ -313,14 +313,14 @@ for(const viewKind of ['queue','sent']){
  const f=fixture();f.ctx.conversationId=0;f.ctx.input.value=viewKind==='sent'?'Show my sent emails':'Show my email drafts';let creates=0,handled=0;
  f.ctx.initializingConversationPa3=null;f.ctx.window.clearTimeout=()=>{};
  vm.runInContext(chatFunction('ensureConversationPa3'),f.ctx);
- f.reply(async payload=>{assert.equal(payload.action,'new');creates++;return {ok:true,conversation_id:73};});
+ f.reply(async payload=>{assert.equal(payload.action,'first_chat');creates++;return {ok:true,conversation_id:73};});
  f.ctx.window.VP3EmailComposerV1={matchInstruction:()=>({kind:viewKind}),handleChatInstruction:async(text,scope)=>{
   handled++;assert.equal(scope.conversation_id,73);assert.equal(f.ctx.busy,true);checks+=2;
   return {handled:true,ok:true,message:'Opened the Gmail view.'};
  }};
  const pending=f.ctx.submit(f.ctx.input.value);
  await f.ctx.submit(f.ctx.input.value);await pending;
- assert.equal(creates,1);assert.equal(handled,1);assert.equal(f.calls,1,'Only the private Chat creation reaches the Chat API');
+ assert.equal(creates,1);assert.equal(handled,1);assert.equal(f.calls,1,'Only the lookup of the existing private Chat reaches the API');
  assert.equal(f.ctx.conversationId,73);assert.equal(f.ctx.input.value,'');assert.equal(f.ctx.busy,false);
  assert.equal(f.ctx.emailInstructionTurn,null);checks+=7;
 }

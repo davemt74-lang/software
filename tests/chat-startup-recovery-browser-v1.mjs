@@ -27,6 +27,7 @@ try{
      return route.fulfill({contentType:'text/javascript',body:sources[url.pathname.slice(1)]});
     }
     const input=route.request().postDataJSON();requests.push(input);
+    if(input.action==='new')return route.fulfill({json:{ok:true,conversation_id:73}});
     if(input.action==='load'){
      loads++;
      if(!working){
@@ -59,6 +60,7 @@ try{
     return continuity?.isReady()&&!continuity.isRestoring();
    });
    assert.equal(await page.locator('[data-chat-message-id="1"]').textContent().then(t=>t.includes('Recovered saved conversation')),true);
+   assert.ok(requests.every(r=>!['send','new'].includes(r.action)),'Recovery never sends or creates a Chat');
    if(failure===419){
     assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('vp3:chat:drafts:1:0'))[0].text),'Keep my unsent draft','A refreshed session preserves the disconnected draft in New Chat');
     await page.locator('#newChatButton').click();
@@ -66,7 +68,8 @@ try{
    assert.equal(await page.locator('#chatInput').inputValue(),'Keep my unsent draft');
    assert.equal(await page.locator('#chatVoiceStatus').innerText(),'','A recovered Chat clears the stale connection warning');
    assert.equal(loads,2,'Recovery loads the original conversation once without retrying a model run');
-   assert.ok(requests.every(r=>!['send','new'].includes(r.action)));assert.deepEqual(errors,[]);
+   assert.equal(requests.filter(r=>r.action==='send').length,0);
+   assert.equal(requests.filter(r=>r.action==='new').length,failure===419?1:0,'Only an explicit New Chat click creates a conversation');assert.deepEqual(errors,[]);
    checks++;console.log('ok - saved Chat and voice recover after '+failure);
   }finally{release?.();await context.close();}
  }

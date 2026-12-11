@@ -6,11 +6,11 @@ $autoStart=$checks;$autoCalls=0;
 $grantInput=['site'=>'https://example.test','request_id'=>str_repeat('1',32),'daily_limit'=>2,'interval_seconds'=>120];
 $beforeChats=(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn();
 $g=browser_page_auto_enable_v1($pdo,$owner,$session,$agent,0,$grantInput,$live);$cid=$g['conversation_id'];
-cc_check($g['enabled']&&$g['remaining']===2&&$cid>0,'Explicit site consent binds one canonical Agent Chat and a bounded daily allowance');
+cc_check($g['enabled']&&$g['remaining']===2&&$cid===$chat,'Explicit site consent binds one canonical Agent Chat and a bounded daily allowance');
 $again=browser_page_auto_enable_v1($pdo,$owner,$session,$agent,0,$grantInput,$live);$adopted=browser_page_auto_enable_v1($pdo,$owner,$session,$agent,$cid,$grantInput,$live);
-cc_check($again['generation']===$g['generation']&&$adopted['conversation_id']===$cid&&(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$beforeChats+1,'Lost enable replies and adoption retries create exactly one Chat and grant generation');
+cc_check($again['generation']===$g['generation']&&$adopted['conversation_id']===$cid&&(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$beforeChats,'Lost enable replies and adoption retries reuse the existing Chat and grant generation');
 foreach([['daily_limit'=>0],['daily_limit'=>21],['interval_seconds'=>1],['site'=>'https://other.test/path'],['site'=>'https://person:secret@example.test']] as $bad)cc_reject(fn()=>browser_page_auto_enable_v1($pdo,$owner,$session,$agent,$cid,array_replace($grantInput,$bad),$live),'Invalid consent, bounds or origin cannot enable paid reading');
-cc_reject(fn()=>browser_page_auto_enable_v1($pdo,$owner,$session,$agent,14,$grantInput,$live),'An enable retry cannot rebind an approved request to a different Chat');
+cc_reject(fn()=>browser_page_auto_enable_v1($pdo,$owner,$session,$agent,15,$grantInput,$live),'An enable retry cannot rebind an approved request to a different Chat');
 $autoInput=['grant_id'=>$g['id'],'generation'=>$g['generation'],'request_id'=>str_repeat('2',32),'source'=>$readingInput['source']];$autoInput['source']['text']=$readingText;$autoInput['source']['page']['truncated']=false;
 $autoPrepare=fn(array $i)=>browser_page_auto_prepare_v1($pdo,$owner,$session,$agent,$cid,$i,$live);
 $autoModel=static function($prompt,$service,$control,$images)use(&$autoCalls,$readingAnswer):array{

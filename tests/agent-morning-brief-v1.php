@@ -334,6 +334,7 @@ if (!$mysql) {
     if (!function_exists('subscription_entitlement_limit')) {
         function subscription_entitlement_limit(...$args): int {return 1;}
     }
+    $pdo->exec("ALTER TABLE user_agents ADD COLUMN agent_role TEXT DEFAULT 'personal'; ALTER TABLE user_agents ADD COLUMN is_default INTEGER DEFAULT 0; UPDATE user_agents SET is_default=1 WHERE id=8");
     $pdo->exec("CREATE TABLE phone_cloud_numbers_v100(id INTEGER PRIMARY KEY,provider TEXT,phone_e164 TEXT,owner_user_id INTEGER,agent_id INTEGER,status TEXT,voice_enabled INTEGER);
         INSERT INTO phone_cloud_numbers_v100 VALUES(99,'twilio','+16025550101',1,8,'ready',1);
         CREATE TABLE phone_sms_assignment_migrations_v111(id INTEGER);INSERT INTO phone_sms_assignment_migrations_v111 VALUES(1);

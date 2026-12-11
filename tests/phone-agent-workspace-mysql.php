@@ -216,8 +216,12 @@ $login(2,'other-password');$pdo->exec('DELETE FROM chat_conversations WHERE id=2
 $chatCount=(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn();
 $otherStatus=vp3_phone_agent_workspace_request_v1($pdo,$other,$tokenC,['action'=>'status','device_id'=>$c],$now);
 workspace_assert((int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$chatCount,'status does not create a private Chat');
+$enrollInput=['action'=>'enroll','device_id'=>$c,'confirmed'=>true,'expected_revision'=>0,'csrf_token'=>$otherStatus['csrf_token']];
+workspace_reject(409,fn()=>vp3_phone_agent_workspace_request_v1($pdo,$other,$tokenC,$enrollInput,$now),'enrollment cannot create a sidebar Chat');
+workspace_assert((int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$chatCount,'empty workspace remains unchanged');
+$pdo->exec("INSERT INTO chat_conversations(user_id,title) VALUES(2,'Owner created Chat')");
 $otherStatus=vp3_phone_agent_workspace_request_v1($pdo,$other,$tokenC,['action'=>'enroll','device_id'=>$c,'confirmed'=>true,'expected_revision'=>0,'csrf_token'=>$otherStatus['csrf_token']],$now);
-workspace_assert($otherStatus['state']==='ready'&&$otherStatus['conversation_id']>201&&(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$chatCount+1,'only explicit owner enrollment creates a missing canonical private Main Chat');
+workspace_assert($otherStatus['state']==='ready'&&$otherStatus['conversation_id']>201&&(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$chatCount+1,'enrollment uses the Chat created by the owner');
 workspace_reject(404,fn()=>vp3_phone_agent_workspace_request_v1($pdo,$other,$tokenC,['action'=>'detail','device_id'=>$c,'item_ref'=>$ref]+$bound($otherStatus),$now),'another authenticated enrolled owner cannot replay a canonical item reference');
 
 // Actual enrolled native host contexts; no native provider/dispatch action is executed by these delegation checks.
