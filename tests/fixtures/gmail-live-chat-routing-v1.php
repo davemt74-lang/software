@@ -158,6 +158,13 @@ $pdo->exec("UPDATE chat_conversations SET is_shared=0 WHERE id=12");
 $focus(12);
 inbox_check(agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)===['agent_id'=>70,'conversation_id'=>56],
     'the saved Main Feed remains the destination after changing the default agent or focused Chat');
+try {
+    vp3_main_feed_guard_v1($pdo,1,56);
+    throw new LogicException('Main Feed accepted deletion');
+} catch (RuntimeException $error) {
+    inbox_check($error->getCode()===409,'Main Feed is protected after changing default agents');
+}
+vp3_main_feed_guard_v1($pdo,1,58);
 $focus(56);
 $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET last_status='checked' WHERE owner_user_id=1");
 $scheduledHttp = static function(string $method,string $url) use($history,$priorityArrived): array {

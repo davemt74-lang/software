@@ -75,6 +75,11 @@ function vp3_main_feed_v1(PDO $pdo,int $owner): ?array
 
 function vp3_main_feed_guard_v1(PDO $pdo,int $owner,int $conversation): void
 {
-    if($conversation>0&&$conversation===(vp3_main_feed_v1($pdo,$owner)['conversation_id']??0))
+    $feedId=vp3_main_feed_v1($pdo,$owner)['conversation_id']??0;
+    if(!$feedId && schema_metadata_table_exists($pdo,'agent_main_feeds_v1')){
+        $q=$pdo->prepare('SELECT conversation_id FROM agent_main_feeds_v1 WHERE owner_user_id=?');
+        $q->execute([$owner]);$feedId=(int)$q->fetchColumn();
+    }
+    if($conversation>0&&$conversation===$feedId)
         throw new RuntimeException('Main Feed is permanent.',409);
 }
