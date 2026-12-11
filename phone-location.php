@@ -166,8 +166,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
           <p id="phone-push-test-state" role="status"></p>
           <label id="phone-lock-screen-control" hidden>Lock-screen text
             <select id="phone-lock-screen-mode">
-              <option value="action">Action only</option>
               <option value="preview">Action + preview</option>
+              <option value="action">Action only</option>
               <option value="private">Private</option>
             </select>
           </label>

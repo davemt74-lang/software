@@ -68,7 +68,7 @@ ppd_check($wire['display']['title']==='Juniper' && str_contains($wire['display']
     && !isset($wire['named_alerts']),'the outgoing alert carries the configured agent and the actual action');
 $pdo->exec("UPDATE user_agents SET display_name='Sol' WHERE owner_user_id=1");
 ppd_check($wireCaption()['display']['title']==='Sol','a rename before dispatch updates the title');
-vp3_phone_device_v1($pdo,$second['token'],'push_lock_screen',['device_id'=>$second['device']['id'],'expected_mode'=>'action','mode'=>'private']);
+vp3_phone_device_v1($pdo,$second['token'],'push_lock_screen',['device_id'=>$second['device']['id'],'expected_mode'=>'preview','mode'=>'private']);
 ppd_check(!isset($wireCaption()['display']),'private mode suppresses the bundled sender and caption before transport');
 $result2=$dispatch($send2);
 ppd_check($result2['state']==='accepted'&&count($wires)===2&&$wires[1]['headers']['Authorization'][0]===$authorization,'separate queue events reuse the identical protected VAPID token');

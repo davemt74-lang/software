@@ -66,7 +66,7 @@ function vp3_phone_push_delivery_install_v1(PDO $pdo,string $options=''):void
         catch(PDOException $e){if(!in_array((int)($e->errorInfo[1]??0),[1,1060],true)||!schema_metadata_column_exists($pdo,'vp3_phone_push_outbox_v1','source_grant_id'))throw $e;}
     }
     foreach ([
-        ['vp3_phone_devices_v1','lock_screen_mode',"VARCHAR(10) NOT NULL DEFAULT 'action'"],
+        ['vp3_phone_devices_v1','lock_screen_mode',"VARCHAR(10) NOT NULL DEFAULT 'preview'"],
         ['vp3_phone_devices_v1','lock_screen_binding','CHAR(64) NULL'],
         ['vp3_phone_push_outbox_v1','preview_result','VARCHAR(24) NULL'],
     ] as [$table,$column,$definition]) {

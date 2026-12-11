@@ -116,7 +116,7 @@ function vp3_phone_push_caption_v1(string $text,int $limit):string
 function vp3_phone_lock_screen_mode_v1(array $d): string
 {
     return ($d['lock_screen_binding']??null)===($d['token_hash']??'') && in_array($d['lock_screen_mode']??null,['action','preview','private'],true)
-        ? $d['lock_screen_mode'] : 'action';
+        ? $d['lock_screen_mode'] : 'preview';
 }
 
 function vp3_phone_lock_screen_agent_v1(PDO $pdo,int $owner): string

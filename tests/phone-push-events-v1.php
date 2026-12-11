@@ -71,7 +71,11 @@ $pdo->exec("CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGE
 $pdo->exec("INSERT INTO user_agents VALUES(1,2,'Other agent',1,1,'personal'),(2,1,'Longfellow',1,1,'personal')");
 $preview=fn(array $phone)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$event['event_ref']])['activity_preview']??null;
 $setMode=fn(string $from,string $to)=>vp3_phone_device_v1($pdo,$a['token'],'push_lock_screen',['device_id'=>$id,'expected_mode'=>$from,'mode'=>$to]);
-ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. Tap to read the message.'],'default excludes reply text');
+ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. “Private owner response” Tap to read the message.'],'a phone without a saved preference previews the actual reply');
+vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET lock_screen_mode='action',lock_screen_binding=NULL WHERE id=?",[$id]);
+ppe_check(vp3_phone_lock_screen_mode_v1(vp3_phone_row_v1($pdo,1,$id))==='preview','legacy unselected action rows use the new default');
+$setMode('preview','action');
+ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. Tap to read the message.'],'an explicitly saved action-only choice excludes reply text');
 vp3_phone_push_delivery_receipt_v1($pdo,['event_ref'=>$event['event_ref'],'receipt_token'=>$payloads[0]['receipt_token'],'kind'=>'displayed','preview_result'=>'timeout'],$now);
 $diagnosis=vp3_phone_notification_history_v1($pdo,$a['d'],$now,true)['items'][0];
 ppe_check($diagnosis['preview_result']==='timeout' && !str_contains(json_encode($diagnosis),'Private owner response'),'history records the display reason without message text');

@@ -145,7 +145,7 @@
       }
       if (privacy && privacyControl) {
         privacyControl.hidden=!['private','action','preview'].includes(p?.lock_screen_mode);
-        privacy.value=p?.lock_screen_mode || 'action';
+        privacy.value=p?.lock_screen_mode || 'preview';
         privacy.disabled=busy || !ready || navigator.onLine===false;
       }
       enable.hidden=!isApproved||!supported()||!installed()||perm==='denied'||sameLocal(p)||(local&&!localKeyOK);

@@ -78,11 +78,12 @@ try {
     }
   });
   await check('privacy choices persist only for the authenticated installation',async()=>{
-    assert.equal((await phoneCall(a,'status')).result.device.push.lock_screen_mode,'action');
-    assert.equal((await phoneCall(a,'push_lock_screen',{expected_mode:'action',mode:'private'})).result.lock_screen_mode,'private');
+    assert.equal((await phoneCall(a,'status')).result.device.push.lock_screen_mode,'preview');
+    assert.equal((await phoneCall(a,'push_lock_screen',{expected_mode:'preview',mode:'private'})).result.lock_screen_mode,'private');
     assert.equal((await phoneCall(a,'status')).result.device.push.lock_screen_mode,'private');
-    assert.equal((await phoneCall(b,'status')).result.device.push.lock_screen_mode,'action');
+    assert.equal((await phoneCall(b,'status')).result.device.push.lock_screen_mode,'preview');
     await phoneCall(a,'push_lock_screen',{expected_mode:'private',mode:'action'});
+    assert.equal((await phoneCall(a,'status')).result.device.push.lock_screen_mode,'action');
   });
   const intent={action:'push_test',device_id:a.id,subscription_revision:1,confirmed:true,request_id:randomBytes(16).toString('hex')};
   let event,payload;
