@@ -317,6 +317,9 @@ $agentChatBootstrap = '<script data-user-agent-chat-v236>(function(){"use strict
     . ';cfg.marketingFollowthroughDestination=' . json_encode($marketingFollowthroughDestination,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)
     . ';cfg.agentId=' . (int)($activeUserAgent['id'] ?? 0)
     . ';cfg.autoGreetEnabled=' . (chat_settings_agent_auto_greet_enabled_v237($pdoForAgent, $user) ? 'true' : 'false')
+    . ';cfg.mainFeedDestination=' . json_encode($agentFeatureReady && $profileWebmcpReturn === null
+        && vp3_participant_scope_v1() === null && !in_array($activeUserAgent['agent_role'] ?? '', ['platform_admin','profile'], true)
+        ? ($feed ?? null) : null)
     . ';cfg.mainFeedConversationId=' . (int)$mainFeedConversationId
     . ';cfg.initialConversationId=' . (int)$agentInitialConversationId . ';window.STONEFELLOW_AGENT_IDENTITY_V236={'
     . 'displayName:' . json_encode($agentDisplayName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)

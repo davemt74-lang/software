@@ -297,6 +297,30 @@ function vp3_music_chat_native_items_v1(PDO $pdo,array $user,array $principal,bo
     return $items;
 }
 
+// An explicit title can refer to an older catalog entry outside the discovery list.
+function vp3_music_chat_named_items_v1(PDO $pdo,array $user,array $principal,array $plan): array
+{
+    $titles=array_values(array_unique(array_filter([$plan['public_title']??'', $plan['query']??''], 'strlen')));
+    if(!$titles)return [];
+    $params=implode(',',array_fill(0,count($titles),'LOWER(?)'));
+    $ids=[];
+    $queries=['tracks'=>'id', 'artist_catalog_tracks_v181'=>'CASE WHEN source_track_id>0 THEN source_track_id ELSE 1000000000+id END'];
+    foreach($queries as $table=>$identity){
+        if(!table_exists($table))continue;
+        $q=$pdo->prepare("SELECT $identity FROM $table WHERE is_published=1 AND LOWER(TRIM(title)) IN ($params) ORDER BY id");
+        $q->execute($titles);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $id)$ids[(int)$id]=true;
+    }
+    $scope=['user'=>$user,'owner_user_id'=>(int)$user['id'],'agent_id'=>(int)$principal['agent_id']];
+    $items=[];
+    $keys=array_map('vp3_music_chat_words_v1',$titles);
+    foreach(array_keys($ids) as $id){
+        $item=vp3_music_chat_native_item_v1($pdo,$scope,(string)$id);
+        if($item && in_array(vp3_music_chat_words_v1($item['title']),$keys,true))$items[]=$item;
+    }
+    return $items;
+}
+
 /** One real provider search and one exact current-status request, subject to existing consent/quota. */
 function vp3_music_chat_youtube_items_v1(PDO $pdo,array $user,array $principal,int $cid,array $plan,?callable $authority=null,?callable $http=null): array
 {
@@ -503,7 +527,10 @@ function vp3_music_chat_execute_v1(PDO $pdo,array $user,array $principal,int $ci
         $plan['requested_count']=max(1,count($items));$plan['query']=$selectedPlaylist['title'];
     }else{
         if($plan['source']!=='youtube'){
-            $items=vp3_music_chat_native_items_v1($pdo,$live,$current,!empty($plan['public_only']));
+            if($plan['intent']==='play' && $plan['requested_count']===1 && (!empty($plan['exact']) || !empty($plan['public_title']))){
+                $items=vp3_music_chat_named_items_v1($pdo,$live,$current,$plan);
+            }
+            if(!$items)$items=vp3_music_chat_native_items_v1($pdo,$live,$current,!empty($plan['public_only']));
             $literal=vp3_music_chat_words_v1($plan['public_title']??'');
             if($literal!==''){
                 $named=array_filter($items,static fn($item)=>vp3_music_chat_words_v1($item['title'])===$literal);

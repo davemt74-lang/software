@@ -644,31 +644,35 @@
     record.card.dataset.musicResultId = payload.result_id || '';
     record.card.dataset.musicPlaylistId = payload.playlist?.id || '';
     record.rows = [];
-    const header = node('header', 'vp3-music-heading');
-    header.append(node('h3', '', isSession(payload) ? 'Listening session' : payload.playlist ? text(payload.playlist.title, 200) : payload.intent==='related_playlist' ? text(payload.query,200) : payload.items.length === 1 ? 'Song' : 'Songs'));
-    if (isSession(payload)) header.append(node('span', 'vp3-music-private', 'Private session'));
-    if (payload.playlist) header.append(node('span', 'vp3-music-private', 'Private playlist'));
-    record.card.append(header);
-    const actions = node('div', 'vp3-music-actions');
-    if (payload.playlist) {
-      const play = button('Play playlist', () => void playIndex(record, 0, true), 'vp3-music-primary');
-      play.disabled = !payload.items.length;
-      actions.append(play, button(record.editing ? 'Done editing' : 'Edit playlist', () => { record.editing = !record.editing; render(record); }));
+    const singleSong = !isSession(payload) && !payload.playlist && payload.intent !== 'related_playlist'
+      && (payload.items.length === 1 || (!payload.items.length && payload.requested_count === 1));
+    if (!singleSong) {
+      const header = node('header', 'vp3-music-heading');
+      header.append(node('h3', '', isSession(payload) ? 'Listening session' : payload.playlist ? text(payload.playlist.title, 200) : payload.intent==='related_playlist' ? text(payload.query,200) : 'Songs'));
+      if (isSession(payload)) header.append(node('span', 'vp3-music-private', 'Private session'));
+      if (payload.playlist) header.append(node('span', 'vp3-music-private', 'Private playlist'));
+      record.card.append(header);
+      const actions = node('div', 'vp3-music-actions');
+      if (payload.playlist) {
+        const play = button('Play playlist', () => void playIndex(record, 0, true), 'vp3-music-primary');
+        play.disabled = !payload.items.length;
+        actions.append(play, button(record.editing ? 'Done editing' : 'Edit playlist', () => { record.editing = !record.editing; render(record); }));
+      }
+      if(payload.intent==='related_playlist'&&!payload.playlist&&payload.items.length){
+        actions.append(button('Play all',()=>void playIndex(record,0,true),'vp3-music-primary'),
+          button('Save playlist',()=>void mutate(record,'playlist_create',{
+            result_id:payload.result_id,title:payload.query,request_key:'save-related:'+payload.result_id
+          })));
+      }
+      actions.append(button('My playlists', () => void showSaved(record)));
+      if (!isSession(payload)) actions.append(button('Refresh', () => void refresh(record)));
+      if (window.VP3_MUSIC_SESSION_V1 && !isSession(payload)) actions.append(button('Listening session', () => window.VP3_MUSIC_SESSION_V1.openSaved(record.card, payload)));
+      if (window.VP3_MUSIC_HISTORY_V1) actions.append(button('Listening history', () => {
+        if (!window.STONEFELLOW_CHAT_CONTINUITY?.requestMusicHistory?.()) status(record, 'Finish the current Chat turn before opening listening history.');
+      }));
+      if (window.VP3_MUSIC_PREFERENCES_V1) actions.append(button('Music preferences', () => window.VP3_MUSIC_PREFERENCES_V1.openSaved(record.card, payload)));
+      record.card.append(actions);
     }
-    if(payload.intent==='related_playlist'&&!payload.playlist&&payload.items.length){
-      actions.append(button('Play all',()=>void playIndex(record,0,true),'vp3-music-primary'),
-        button('Save playlist',()=>void mutate(record,'playlist_create',{
-          result_id:payload.result_id,title:payload.query,request_key:'save-related:'+payload.result_id
-        })));
-    }
-    actions.append(button('My playlists', () => void showSaved(record)));
-    if (!isSession(payload)) actions.append(button('Refresh', () => void refresh(record)));
-    if (window.VP3_MUSIC_SESSION_V1 && !isSession(payload)) actions.append(button('Listening session', () => window.VP3_MUSIC_SESSION_V1.openSaved(record.card, payload)));
-    if (window.VP3_MUSIC_HISTORY_V1) actions.append(button('Listening history', () => {
-      if (!window.STONEFELLOW_CHAT_CONTINUITY?.requestMusicHistory?.()) status(record, 'Finish the current Chat turn before opening listening history.');
-    }));
-    if (window.VP3_MUSIC_PREFERENCES_V1) actions.append(button('Music preferences', () => window.VP3_MUSIC_PREFERENCES_V1.openSaved(record.card, payload)));
-    record.card.append(actions);
     if (payload.playlist && record.editing) {
       const form = node('form', 'vp3-music-title-form');
       const label = node('label', '', 'Playlist name');

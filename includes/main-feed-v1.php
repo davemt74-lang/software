@@ -57,14 +57,19 @@ function vp3_main_feed_v1(PDO $pdo,int $owner): ?array
         $has->execute([$owner]);
         if($has->fetchColumn()!==false)return vp3_saved_main_feed_v1($pdo,$owner);
     }
-    $agent=0;
+    $agents=[];
     if(schema_metadata_column_exists($pdo,'user_agents','agent_role')){
         $q=$pdo->prepare("SELECT id FROM user_agents WHERE owner_user_id=? AND is_active=1
-            AND agent_role NOT IN ('platform_admin','profile') ".(schema_metadata_column_exists($pdo,'user_agents','is_profile_agent')?' AND is_profile_agent=0':'')." ORDER BY is_default DESC,display_name,id LIMIT 1");
+            AND agent_role NOT IN ('platform_admin','profile') ".(schema_metadata_column_exists($pdo,'user_agents','is_profile_agent')?' AND is_profile_agent=0':'')." ORDER BY is_default DESC,display_name,id");
         $q->execute([$owner]);
-        $agent=(int)$q->fetchColumn();
+        $agents=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
     }
-    $row=vp3_first_chat_v1($pdo,$owner,$agent);
+    // An account can add a default agent after its first private system chat.
+    $agents[]=0;
+    foreach($agents as $agent){
+        $row=vp3_first_chat_v1($pdo,$owner,$agent);
+        if($row)break;
+    }
     if($row&&$installed){
         $sql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
             ?'INSERT INTO agent_main_feeds_v1(owner_user_id,conversation_id) VALUES(?,?) ON DUPLICATE KEY UPDATE owner_user_id=owner_user_id'
