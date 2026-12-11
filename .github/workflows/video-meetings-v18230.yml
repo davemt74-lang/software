@@ -7,6 +7,16 @@ concurrency:
 
 on:
   pull_request:
+    paths:
+      - '**/video-meeting*'
+      - '**/meeting*'
+      - '.github/workflows/video-meetings-v18230.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
 
@@ -126,7 +136,7 @@ jobs:
           PY_SCOPE
   meeting-browser:
     needs: meeting-reliability-scope
-    if: needs.meeting-reliability-scope.outputs.changed == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.meeting-reliability-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -142,7 +152,7 @@ jobs:
         run: node tests/meetings-section6.mjs
   meeting-presence:
     needs: meeting-reliability-scope
-    if: needs.meeting-reliability-scope.outputs.changed == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.meeting-reliability-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     services:

@@ -7,6 +7,22 @@ concurrency:
 
 on:
   pull_request:
+    paths:
+      - '**/profile-commerce*'
+      - '**/commerce*'
+      - '**/checkout*'
+      - '**/refund*'
+      - '**/digital-delivery*'
+      - '**/secure-file*'
+      - '**/agent-commerce*'
+      - '**/profile-checkout*'
+      - '.github/workflows/profile-commerce-secure-file-v1130.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
 

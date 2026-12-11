@@ -1,6 +1,15 @@
 name: Stem Editor Recovery
 on:
   pull_request:
+    paths:
+      - '**/stem*'
+      - '.github/workflows/stem-editor-recovery.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
 permissions:

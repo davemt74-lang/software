@@ -13,6 +13,7 @@ const activeExpected=[
   "browser-companion-transaction-control-v2280.yml",
   "browser-local-screenshots.yml",
   "client-release-intelligence-v100.yml",
+  "chat-unread.yml",
   "cloud-hosting-v100.yml",
   "cognitive-loop-release-v2360.yml",
   "gmail-composer-v1.yml",
@@ -213,6 +214,21 @@ for(const command of ['php tests/hardware-builds-v1.php','node tests/hardware-bu
 }
 assert.match(hardware,/if-no-files-found:\s*error/,'Hardware browser evidence must remain required');
 assert.doesNotMatch(hardware,/continue-on-error:\s*true/,'Hardware failures remain blocking');
+
+const policy=JSON.parse(fs.readFileSync(path.join(root,'VP3_RELEASE_POLICY.json'),'utf8'));
+const acceptance=active.filter(file=>'.github/workflows/'+file!==policy.packager_workflow);
+assert.deepEqual([...policy.required_workflows].sort(),acceptance.map(file=>'.github/workflows/'+file).sort(),
+  'release approval must require every acceptance suite on the merged revision');
+for(const file of active){
+  const source=fs.readFileSync(path.join(workflowDir,file),'utf8');
+  const push=source.match(/^  push:[^\n]*\n((?:    [^\n]*(?:\n|$))*)/m)?.[1] || '';
+  assert.match(push,/\bmain\b/,file+' must verify the main release');
+  assert.doesNotMatch(push,/^    paths(?:-ignore)?:/m,file+' must run for every release');
+}
+const badges=fs.readFileSync(path.join(workflowDir,'chat-unread.yml'),'utf8');
+for(const test of ['agent-chat-read-api','chat-message-unread-browser','phone-workspace-v1-browser']){
+  assert.ok(badges.includes('node tests/'+test+'.mjs'),'Badge edits must exercise '+test);
+}
 
 for(const name of archived){
   assert.ok(!active.includes(name),`historical workflow ${name} must not be both active and archived`);

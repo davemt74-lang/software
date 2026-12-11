@@ -11,6 +11,139 @@ on:
       - main
       - section-1-runtime-journey-**
   pull_request:
+    paths:
+      - '**/homeserver*'
+      - '**/transfer*'
+      - '**/connection*'
+      - '**/chat-history*'
+      - '**/agent-chat*'
+      - '**/agent-eyes*'
+      - '**/agent-orb*'
+      - '**/chat-voice*'
+      - '**/initiative*'
+      - '**/task*'
+      - '**/participant*'
+      - '**/companion*'
+      - '**/cognitive*'
+      - '**/phone-test*'
+      - '**/planning*'
+      - '**/transcription*'
+      - '**/chat-image*'
+      - '**/knowledge*'
+      - '**/activity-center*'
+      - '**/activity-situations*'
+      - '**/agent-activity*'
+      - '**/agent-anthropic*'
+      - '**/agent-artist*'
+      - '**/agent-brain*'
+      - '**/agent-capability*'
+      - '**/agent-connection*'
+      - '**/agent-coordination*'
+      - '**/agent-core*'
+      - '**/agent-creative*'
+      - '**/agent-curiosity*'
+      - '**/agent-development*'
+      - '**/agent-ears*'
+      - '**/agent-email*'
+      - '**/agent-image*'
+      - '**/agent-inference*'
+      - '**/agent-initiative*'
+      - '**/agent-live*'
+      - '**/agent-media*'
+      - '**/agent-meeting*'
+      - '**/agent-missions*'
+      - '**/agent-morning*'
+      - '**/agent-ob1*'
+      - '**/agent-page*'
+      - '**/agent-photo*'
+      - '**/agent-presence*'
+      - '**/agent-reminders*'
+      - '**/agent-screen*'
+      - '**/agent-task*'
+      - '**/agent-token*'
+      - '**/agent-top*'
+      - '**/agent-try*'
+      - '**/agent-voice*'
+      - '**/agent-work*'
+      - '**/agent_context*'
+      - '**/ai-direct*'
+      - '**/ai-legacy*'
+      - '**/ai-service*'
+      - '**/ai-usage*'
+      - '**/canvas-release*'
+      - '**/canvas-three*'
+      - '**/card-qr*'
+      - '**/chat-agent*'
+      - '**/chat-auto*'
+      - '**/chat-browser*'
+      - '**/chat-canvas*'
+      - '**/chat-catch*'
+      - '**/chat-clean*'
+      - '**/chat-coding*'
+      - '**/chat-connection*'
+      - '**/chat-email*'
+      - '**/chat-execution*'
+      - '**/chat-handoff*'
+      - '**/chat-initiative*'
+      - '**/chat-listening*'
+      - '**/chat-live*'
+      - '**/chat-marketing*'
+      - '**/chat-media*'
+      - '**/chat-message*'
+      - '**/chat-participant*'
+      - '**/chat-phone*'
+      - '**/chat-research*'
+      - '**/chat-runtime*'
+      - '**/chat-sidebar*'
+      - '**/chat-speech*'
+      - '**/chat-startup*'
+      - '**/chat-youtube*'
+      - '**/cloud-mission*'
+      - '**/coding-canvas*'
+      - '**/coding-sidebar*'
+      - '**/contact-meeting*'
+      - '**/footer-media*'
+      - '**/gmail-inbox*'
+      - '**/image-generation*'
+      - '**/media-library*'
+      - '**/media-research*'
+      - '**/meeting-agenda*'
+      - '**/meeting-chat*'
+      - '**/music-file*'
+      - '**/music-project*'
+      - '**/personal-capabilities*'
+      - '**/phone-browser*'
+      - '**/player-history*'
+      - '**/profile-commerce*'
+      - '**/profile-product*'
+      - '**/profile-promotion*'
+      - '**/screen-insights*'
+      - '**/speaker_attribution*'
+      - '**/subscription-token*'
+      - '**/tracky-v270*'
+      - '**/trained-voice*'
+      - '**/transcript-brain*'
+      - '**/transcript-tools*'
+      - '**/tv-watching*'
+      - 'chat.php'
+      - 'chat.js'
+      - 'chat-legacy-v108.php'
+      - 'api/chat.php'
+      - 'api/chat-v236.php'
+      - 'api/chat-stream-v121.php'
+      - 'includes/main-feed-v1.php'
+      - 'tools/install-ci-chromium.sh'
+      - '.github/workflows/homeserver-runtime-journey.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
+      - '!chat-sidebar-unread-v1.css'
+      - '!chat-sidebar-unread-v1.js'
+      - '!chat-message-unread-v1.css'
+      - '!chat-message-unread-v1.js'
 
 permissions:
   contents: read
@@ -66,7 +199,7 @@ jobs:
           PY_SCOPE
   card-qr-import:
     needs: transfer-scope
-    if: needs.transfer-scope.outputs.qr == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.transfer-scope.outputs.qr == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -98,7 +231,7 @@ jobs:
           QR_BROWSER: ${{ matrix.browser }}
   transfer-browser:
     needs: transfer-scope
-    if: needs.transfer-scope.outputs.changed == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.transfer-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -490,7 +623,7 @@ jobs:
         run: node tests/agent-missions-cloud-a4-browser.mjs
   transfer-mysql:
     needs: transfer-scope
-    if: needs.transfer-scope.outputs.changed == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.transfer-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
     # Native Canvas and Curiosity lifecycle fixtures exceed the former 12-minute limit.
     timeout-minutes: 30
@@ -676,7 +809,7 @@ jobs:
           php tests/agent-chat-source-v380.php
   connection-mysql:
     needs: transfer-scope
-    if: needs.transfer-scope.outputs.connection == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.transfer-scope.outputs.connection == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     services:
@@ -913,7 +1046,7 @@ jobs:
         run: php tests/homeserver-runtime-journey-v030.php
   image-chat:
     needs: transfer-scope
-    if: needs.transfer-scope.outputs.changed == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.transfer-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     defaults:
@@ -988,7 +1121,7 @@ jobs:
 
   chat-history-native:
     needs: transfer-scope
-    if: needs.transfer-scope.outputs.changed == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.transfer-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -1038,7 +1171,7 @@ jobs:
           node tests/chat-phone-http-v1.mjs
   chat-history-progress-browser:
     needs: transfer-scope
-    if: needs.transfer-scope.outputs.changed == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.transfer-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

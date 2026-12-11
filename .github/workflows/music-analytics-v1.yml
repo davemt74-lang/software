@@ -3,6 +3,9 @@ name: Artist Music Analytics
 on:
   pull_request:
     paths:
+      - 'includes/schema-metadata.php'
+      - 'includes/permissions*.php'
+      - 'upgrade.php'
       - 'music-workspace.php'
       - 'includes/music-*.php'
       - 'api/music-*.php'
@@ -22,24 +25,6 @@ on:
       - '.github/workflows/music-analytics-v1.yml'
   push:
     branches: [main]
-    paths:
-      - 'music-workspace.php'
-      - 'includes/music-*.php'
-      - 'api/music-*.php'
-      - 'includes/music-workspace-*.php'
-      - 'includes/artist-music-v185.php'
-      - 'includes/bootstrap.php'
-      - 'includes/permissions.php'
-      - 'admin/listening.php'
-      - 'admin/index.php'
-      - 'admin/_music-summary-v1.php'
-      - 'includes/admin-music-summary-v1.php'
-      - 'tests/admin-music-summary-v1.php'
-      - 'assets/css/music-*.css'
-      - 'assets/js/music-*.js'
-      - 'tests/music-*'
-      - 'tests/fixtures/music-*'
-      - '.github/workflows/music-analytics-v1.yml'
   workflow_dispatch:
 
 permissions:

@@ -13,6 +13,14 @@ on:
       - main
       - recovery/**
   pull_request:
+    paths-ignore:
+      - 'chat-sidebar-unread-v1.css'
+      - 'chat-sidebar-unread-v1.js'
+      - 'chat-message-unread-v1.css'
+      - 'chat-message-unread-v1.js'
+      - '**/music-analytics-*'
+      - '**/media-research-*'
+      - '**/stem-editor-*'
   workflow_dispatch:
   schedule:
     - cron: '17 9 * * *'

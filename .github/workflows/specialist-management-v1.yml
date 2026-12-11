@@ -2,6 +2,37 @@ name: Specialist Management, Usage and Pricing
 
 on:
   pull_request:
+    paths:
+      - '**/specialist*'
+      - '**/agent-specialist*'
+      - '**/ai-usage*'
+      - '**/ai-service*'
+      - '**/pricing*'
+      - '**/subscription*'
+      - '**/affiliate*'
+      - '**/advertising*'
+      - '**/agent-brain*'
+      - '**/annotation-gmail*'
+      - '**/annotation-http*'
+      - '**/annotation-pricing*'
+      - '**/annotation-specialist*'
+      - '**/annotation-workspace*'
+      - '**/profile-notifications*'
+      - 'chat.php'
+      - 'chat.js'
+      - 'chat-legacy-v108.php'
+      - 'api/chat.php'
+      - 'api/chat-v236.php'
+      - 'api/chat-stream-v121.php'
+      - 'includes/main-feed-v1.php'
+      - 'tools/install-ci-chromium.sh'
+      - '.github/workflows/specialist-management-v1.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
   workflow_dispatch:

@@ -3,6 +3,8 @@ name: Cognitive Runtime Release v26.10
 on:
   pull_request:
     paths:
+      - 'includes/schema-metadata.php'
+      - 'includes/permissions*.php'
       - 'docs/VP3_COGNITIVE_LOOP_RELEASE_V2360.md'
       - 'includes/cognitive-release-v2360.php'
       - 'includes/bootstrap.php'
@@ -243,6 +245,7 @@ on:
       - '.github/workflows/cognitive-loop-release-v2360.yml'
   push:
     branches:
+      - main
       - 'cognitive-entity-graph-v2610'
 
 jobs:

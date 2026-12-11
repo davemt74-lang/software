@@ -3,6 +3,8 @@ name: Music Catalog and Listening
 on:
   pull_request:
     paths:
+      - 'includes/schema-metadata.php'
+      - 'includes/permissions*.php'
       - '**/music*.php'
       - '.htaccess'
       - '**/artist-music*.php'
@@ -41,43 +43,6 @@ on:
       - '.github/workflows/music-song-metadata-v1.yml'
   push:
     branches: [main]
-    paths:
-      - '**/music*.php'
-      - '.htaccess'
-      - '**/artist-music*.php'
-      - '**/artist-media*.php'
-      - 'includes/artist-workspace-v181.php'
-      - 'api/playback.php'
-      - 'api/player-library-v76.php'
-      - 'api/chat-create-v76.php'
-      - 'includes/player-v76.php'
-      - 'chat.php'
-      - 'chat-legacy-v108.php'
-      - 'chat.js'
-      - 'chat.css'
-      - 'assets/css/music-*.css'
-      - 'assets/js/music-*.js'
-      - 'setup.php'
-      - 'upgrade.php'
-      - 'schema.sql'
-      - 'includes/bootstrap.php'
-      - 'includes/functions.php'
-      - 'includes/permissions.php'
-      - 'includes/stem-import-media.php'
-      - 'api/stem-direct-v79.php'
-      - 'admin/stem-browser-zip-v79.js'
-      - 'admin/stem-import-review-v79.js'
-      - 'music-import-progress-v1.js'
-      - 'music-import-progress-v1.css'
-      - 'includes/stem-mp3-metadata-v1.php'
-      - 'stem-media-v34.php'
-      - 'tests/music-*'
-      - 'tests/fixtures/music-catalog-review-*'
-      - 'tests/fixtures/music-intake-authority-*'
-      - 'docs/music-listening/SONG-INTAKE-RECOVERY.md'
-      - 'docs/MUSIC-INTAKE-DEPLOY.txt'
-      - 'tests/player-history-api.mjs'
-      - '.github/workflows/music-song-metadata-v1.yml'
   workflow_dispatch:
 
 permissions:

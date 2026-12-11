@@ -7,6 +7,8 @@ concurrency:
 on:
   pull_request:
     paths:
+      - 'includes/schema-metadata.php'
+      - 'includes/permissions*.php'
       - 'includes/client-release-intelligence-v100.php'
       - 'includes/chrome-extension-releases.php'
       - 'includes/homeserver-vp3.php'
@@ -53,6 +55,8 @@ on:
       - 'browser-companion/sidepanel.js'
       - 'tests/client-release-intelligence-v100.mjs'
       - '.github/workflows/client-release-intelligence-v100.yml'
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
