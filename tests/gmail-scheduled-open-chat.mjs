@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 const shell = await readFile(new URL('./chat-history-slow-browser-v1.mjs',import.meta.url),'utf8');
 const base = shell.match(/const html=`([\s\S]*?)`;/)[1];
 const origin = 'https://scheduled-gmail.test';
-const html = base.replace('agentId:0,initialConversationId:35','agentId:70,initialConversationId:56')
+const html = base.replace('agentId:0,initialConversationId:35','agentId:70,mainFeedConversationId:56,initialConversationId:56')
   .replace('</body>',`<script>window.VP3_GMAIL_INBOX_INITIAL_V1={endpoint:'/api/gmail-inbox-initial-v1.php',
     connectionsUrl:'/connections.php',csrf:'fixture',ownerKey:'1',agentId:70};</script>
     <script src="/gmail-inbox-initial-v1.js" defer></script></body>`);
@@ -14,7 +14,10 @@ const push = process.argv.includes('--push');
 const subject = push ? 'New delivery' : 'Scheduled arrival for the open Chat';
 const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage(push ? {viewport:{width:390,height:844},hasTouch:true} : {});
+  await page.addInitScript(id => {
+    localStorage.setItem('vp3:chat:active:1:70',JSON.stringify({id,at:Date.now()}));
+  },push ? 13 : 0);
   let result, documentLoads=0, statusReads=0, postReads=0, timedOut=false;
   await page.route(origin+'/**',async route=>{
     const url=new URL(route.request().url());
@@ -40,6 +43,7 @@ try {
       return route.fulfill({json:{ok:true,review:{state:'needs_start',limit:50,inbox_background:{state:'checked',last_checked_at:'2026-12-11T13:00:00Z'},
         inbox_updates:result?.updates ?? {scope_ref:'e'.repeat(64),pending:false,latest:null}}}});
     }
+    assert.ok(!['new','send'].includes(input.action),'opening Main Feed must not create a Chat or send a message');
     const messages=[];
     if (input.action==='load') {
       assert.equal(Number(input.conversation_id),56);
@@ -54,8 +58,8 @@ try {
     }
     return route.fulfill({json:{ok:true,conversation_id:56,conversations:[],updates:[],messages,latest_message_id:result?.message.id??1}});
   });
-  await page.goto(origin+'/chat.php?conversation_id=56');
-  await page.getByText('Already open',{exact:true}).waitFor();
+  await page.goto(origin+'/chat.php');
+  await page.getByText('Already open',{exact:true}).waitFor({timeout:7000});
   await page.waitForResponse(response=>response.url().includes('gmail-inbox-initial')&&response.request().method()==='POST');
   assert.equal(await page.locator('[data-gmail-inbox-update]').count(),0);
   // Run the recurring worker with native test storage only after Chat is already showing history.

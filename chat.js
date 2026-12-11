@@ -304,6 +304,9 @@
   function initialConversation() {
     const requested=Number(new URLSearchParams(location.search).get('conversation_id')||0);
     if(requested>0 && requested===Number(cfg.initialConversationId))return {id:requested,remembered:false};
+    // The regular Agent Chat entry opens the owner's server-selected Main Feed.
+    const feed = Number(cfg.mainFeedConversationId);
+    if (feed > 0 && feed === Number(cfg.initialConversationId)) return {id:feed,remembered:false};
     try {
       const saved = JSON.parse(localStorage.getItem(selectionKey));
       if (Number.isSafeInteger(saved?.id) && saved.id >= 0 && Number.isFinite(saved.at) &&
