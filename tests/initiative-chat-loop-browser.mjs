@@ -242,7 +242,7 @@ async function fixture(agentId,{enabled=false,paused=false,twoTabs=false,initial
     hold(){holdTick=gate();return holdTick;},get realWork(){return realWork;}};
 }
 
-try{
+async function testBriefingCards(){
   const budgets=await fixture(17,{paused:true});
   try{
     const id='a'.repeat(32);
@@ -327,6 +327,9 @@ try{
     }
     console.log('PASS yesterday’s per-campaign advertising outcomes and delivery-history links in desktop and phone-width Daily Briefing');
   }finally{await adBrief.context.close();}
+}
+
+async function testOperatorCallbacks(){
   const calls=await fixture(17,{paused:true});
   try{
     const card={count:1,items:[{caller:'Maria',line:'+16025550101',attempts:3,message_id:2,through:5,number_id:1,voicemail_message_id:3}]};
@@ -342,6 +345,29 @@ try{
     assert.equal(new URL(await panel.getByRole('link',{name:'Open voicemail'}).getAttribute('href')).searchParams.get('message_id'),'3');
     const desktop=await calls.open();
     const second=desktop.locator('[data-operator-brief]');
+    for(const [tab,width] of [[desktop,1280],[page,320],[page,390]]){
+      await tab.setViewportSize({width,height:844});
+      await tab.addStyleTag({content:await fs.readFile(new URL('../chat.css',import.meta.url),'utf8')});
+      const brief=tab.locator('[data-operator-brief]');
+      await brief.getByRole('heading',{name:'Operator · Calls to return'}).waitFor();
+      const geometry=await brief.evaluate(card=>{
+        const buttons=[...card.querySelectorAll('.brief-callback-actions > button')];
+        const boxes=buttons.map(button=>button.getBoundingClientRect());
+        return {
+          fit:card.scrollWidth<=card.clientWidth+1 && card.getBoundingClientRect().right<=innerWidth,
+          touch:boxes.every(box=>box.height>=44 && box.width>=44),
+          spaced:boxes.every((box,i)=>boxes.slice(i+1).every(other=>other.left>=box.right+4 || other.top>=box.bottom+4)),
+          primary:getComputedStyle(buttons[0]).backgroundColor!==getComputedStyle(buttons[1]).backgroundColor
+        };
+      });
+      assert.deepEqual(geometry,{fit:true,touch:true,spaced:true,primary:true});
+    }
+    const schedule=panel.getByRole('button',{name:'Schedule callback'});
+    await schedule.click();
+    assert.equal(await schedule.getAttribute('aria-expanded'),'true');
+    await panel.getByRole('button',{name:'Cancel'}).click();
+    assert.equal(await schedule.getAttribute('aria-expanded'),'false');
+    assert(await schedule.evaluate(node=>node===document.activeElement));
     let reviewed=false;
     await calls.context.route(origin+'/api/phone-workspace-v1.php',async route=>{
       const request=route.request(),body=request.postDataJSON();
@@ -421,6 +447,9 @@ try{
     }
     console.log('PASS one Operator due card reschedules on phone and clears its private details and controls on both screens');
   }finally{await reminders.context.close();}
+}
+
+async function testInitiativeLoop(){
   const github=await fixture(17,{paused:true});
   try{
     const page=await github.open();
@@ -1304,4 +1333,11 @@ try{
     assert.equal(await page.locator('#chatAgentBriefPopover').isHidden(),true);
     console.log('PASS accepted activity starts the core loop despite Brief/status projection failure and rejects mismatched owner, Agent, conversation and session events');
   }finally{await unavailable.context.close();}
+}
+
+try{
+  const callbacksOnly=process.argv.includes('--operator-callbacks');
+  if(!callbacksOnly)await testBriefingCards();
+  await testOperatorCallbacks();
+  if(!callbacksOnly)await testInitiativeLoop();
 }finally{await browser.close();}
