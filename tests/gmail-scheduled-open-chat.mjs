@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+
+const shell = await readFile(new URL('./chat-history-slow-browser-v1.mjs',import.meta.url),'utf8');
+const base = shell.match(/const html=`([\s\S]*?)`;/)[1];
+const origin = 'https://scheduled-gmail.test';
+const html = base.replace('agentId:0,initialConversationId:35','agentId:70,initialConversationId:56')
+  .replace('</body>',`<script>window.VP3_GMAIL_INBOX_INITIAL_V1={endpoint:'/api/gmail-inbox-initial-v1.php',
+    connectionsUrl:'/connections.php',csrf:'fixture',ownerKey:'1',agentId:70};</script>
+    <script src="/gmail-inbox-initial-v1.js" defer></script></body>`);
+const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
+try {
+  const page = await browser.newPage();
+  let result, documentLoads=0, statusReads=0, postReads=0, timedOut=false;
+  await page.route(origin+'/**',async route=>{
+    const url=new URL(route.request().url());
+    if (url.pathname==='/chat.php') {
+      documentLoads++;
+      return route.fulfill({contentType:'text/html',body:html});
+    }
+    const name=url.pathname.slice(1);
+    if (name.endsWith('.js') || name.endsWith('.css')) {
+      const body=await readFile(new URL('../'+name,import.meta.url),'utf8');
+      return route.fulfill({contentType:name.endsWith('.js')?'text/javascript':'text/css',body});
+    }
+    const request=route.request();
+    const input=request.postData()?request.postDataJSON():Object.fromEntries(url.searchParams);
+    if (name==='api/gmail-inbox-initial-v1.php') {
+      assert.equal(input.action,'status');
+      statusReads++;
+      if (result && !timedOut) {
+        // Leave a status read unanswered until the production eight-second deadline.
+        timedOut=true;
+        return;
+      }
+      return route.fulfill({json:{ok:true,review:{state:'needs_start',limit:50,inbox_background:{state:'checked'},
+        inbox_updates:result?.updates ?? {scope_ref:'e'.repeat(64),pending:false,latest:null}}}});
+    }
+    const messages=[];
+    if (input.action==='load') {
+      assert.equal(Number(input.conversation_id),56);
+      messages.push({id:1,role:'assistant',message:'Already open'});
+    }
+    if (input.action==='messages_after' && result) {
+      assert.equal(Number(input.conversation_id),56);
+      if (Number(input.after_id)<Number(result.message.id) || input.pending_message_ids?.includes(Number(result.message.id))) {
+        messages.push(result.message);
+        postReads++;
+      }
+    }
+    return route.fulfill({json:{ok:true,conversation_id:56,conversations:[],updates:[],messages,latest_message_id:result?.message.id??1}});
+  });
+  await page.goto(origin+'/chat.php?conversation_id=56');
+  await page.getByText('Already open',{exact:true}).waitFor();
+  await page.waitForResponse(response=>response.url().includes('gmail-inbox-initial')&&response.request().method()==='POST');
+  assert.equal(await page.locator('[data-gmail-inbox-update]').count(),0);
+  // Run the recurring worker with native test storage only after Chat is already showing history.
+  const out=execFileSync('php',['tests/agent-connection-gmail-inbox-v1.php','--emit-scheduled-chat'],{encoding:'utf8'});
+  result=JSON.parse(out.match(/^SCHEDULED_CHAT=(.+)$/m)[1]);
+  const card=page.locator('[data-chat-conversation-id="56"][data-chat-message-id="'+result.message.id+'"] [data-gmail-inbox-update]');
+  await card.getByText('Scheduled arrival for the open Chat',{exact:true}).waitFor({timeout:45000});
+  assert.equal(await card.getByRole('button',{name:'Open',exact:true}).count(),1);
+  assert.equal(await card.getByRole('button',{name:'Reply',exact:true}).count(),1);
+  await page.waitForResponse(response=>response.url().includes('gmail-inbox-initial')&&response.request().method()==='POST',{timeout:45000});
+  assert.equal(await card.count(),1);
+  assert.equal(documentLoads,1);
+  assert.ok(timedOut && statusReads>=3 && postReads>=1);
+  console.log('PASS scheduled scan and replay while Chat 56 stays open: one durable post, one visible card, Open and Reply, no clicks or refresh');
+} finally { await browser.close(); }
