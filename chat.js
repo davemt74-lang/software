@@ -2136,6 +2136,7 @@
       &&Number(window.STONEFELLOW_CHAT?.userId)===binding.owner_id&&Number(window.STONEFELLOW_CHAT?.agentId||0)===binding.agent_id
       &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.();
     const controls=document.createElement('div'),status=document.createElement('span');
+    controls.className='brief-callback-actions';
     status.setAttribute('role','status');
     function button(label,fn){
       const control=document.createElement('button');control.type='button';control.textContent=label;
@@ -2161,29 +2162,35 @@
         if(active())await syncConversationMessagesV101(binding.conversation_id,undefined,[],[Number(element.dataset.chatMessageId)])?.catch(()=>{});
       }
     }
-    button('Call back',e=>void submit('review',{},e.currentTarget));
+    button('Call back',e=>void submit('review',{},e.currentTarget)).className='brief-callback-primary';
     if(Number.isSafeInteger(group.scheduled_event_id)&&group.scheduled_event_id>0){
       const link=document.createElement('a'),time=new Date(group.scheduled_at);
       link.href=new URL('calendar-event.php?id='+group.scheduled_event_id,location.href).href;
-      link.textContent='Scheduled for '+time.toLocaleString();controls.append(link);
+      link.textContent='Scheduled for '+time.toLocaleString();item.append(link);
     }
     if(!group.scheduled_event_id||reminder){
-      button(reminder?'Reschedule':'Schedule callback',()=>{
-        if(controls.querySelector('form'))return;
+      const schedule=button(reminder?'Reschedule':'Schedule callback',()=>{
+        const existing=controls.querySelector('form');
+        if(existing){existing.querySelector('input').focus();return;}
         const form=document.createElement('form'),when=document.createElement('input'),label=document.createElement('label');
         const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
         label.textContent='Callback time ('+zone+') ';when.type='datetime-local';when.required=true;label.append(when);
         const save=document.createElement('button'),cancel=document.createElement('button');
         save.type='submit';save.textContent='Save callback';cancel.type='button';cancel.textContent='Cancel';
-        cancel.addEventListener('click',()=>form.remove());form.append(label,save,cancel);
+        save.className='brief-callback-primary';
+        cancel.addEventListener('click',()=>{
+          form.remove();schedule.setAttribute('aria-expanded','false');schedule.focus();
+        });
+        form.append(label,save,cancel);
         form.addEventListener('submit',event=>{
           event.preventDefault();const [date,time]=when.value.split('T');void submit(reminder?'reschedule':'schedule',{date,time,timezone:zone,
             ...(reminder?{event_id:group.scheduled_event_id,scheduled_at:group.scheduled_at}:{})});
         });
-        controls.append(form);when.focus();
+        controls.append(form);schedule.setAttribute('aria-expanded','true');when.focus();
       });
+      schedule.setAttribute('aria-expanded','false');
     }
-    button('No callback needed',()=>void submit('dismiss'));
+    button('No callback needed',()=>void submit('dismiss')).className='brief-callback-dismiss';
     item.append(controls,status);
   }
 
@@ -2236,28 +2243,31 @@
     panel.className='vp3-chat-app-result-card';
     panel._operatorState=signature;
     panel._operatorCheckedAt=Date.now();
-    const heading=document.createElement('strong'),summary=document.createElement('p');
+    const header=document.createElement('header'),heading=document.createElement('h3'),summary=document.createElement('p');
     heading.textContent=card.reminder==='due'?'Callback due':card.reminder==='scheduled'?'Callback rescheduled':'Operator · Calls to return';
     summary.textContent=card.count===0?'All calls in this briefing have cleared.':
       card.count+(card.count===1?' callback outstanding.':' callbacks outstanding.');
-    panel.append(heading);if(!card.reminder)panel.append(summary);
+    header.append(heading);if(!card.reminder)header.append(summary);panel.append(header);
     for(const group of card.items){
-      const item=document.createElement('div');
-      item.append(document.createTextNode(group.caller+' · line '+group.line+' · '+group.attempts+(group.attempts===1?' missed call':' missed calls')));
-      item.append(document.createElement('br'));
+      const item=document.createElement('div'),caller=document.createElement('strong'),meta=document.createElement('p');
+      item.className='brief-callback-item';
+      caller.textContent=group.caller;
+      meta.textContent=group.attempts+(group.attempts===1?' missed call':' missed calls')+' · Line '+group.line;
+      item.append(caller,meta);
       if(card.reminder&&group.voicemail_message_id>0&&typeof group.voicemail_quote==='string'&&group.voicemail_quote){
         const request=document.createElement('p');
         request.textContent=group.caller+' said, “'+group.voicemail_quote+'”';
         item.append(request);
       }
+      const sources=document.createElement('div');sources.className='brief-callback-sources';
       for(const [id,label] of [[group.message_id,'Open original call'],[group.voicemail_message_id,'Open voicemail']]){
         if(!Number.isSafeInteger(id)||id<1)continue;
         const link=document.createElement('a'),href=new URL('chat.php',location.href);
         href.search=new URLSearchParams({agent:cfg.agentId||'system',conversation_id:conversationId,message_id:id});
         link.href=href.href;link.textContent=label;
-        if(item.querySelector('a'))item.append(' · ');
-        item.append(link);
+        sources.append(link);
       }
+      if(sources.childElementCount)item.append(sources);
       bindBriefCallbackActions(item,group,element,Boolean(card.reminder));
       panel.append(item);
     }
