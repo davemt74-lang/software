@@ -1782,6 +1782,15 @@
       ['Transcriptions routing',debugDashboardLabel('scan_disposition',match?.reason)],
       ...(marketing?.pairs || [])
     ].filter(([,value]) => value && value !== '—');
+    if (id === 'gmail' && snapshot.gmail?.monitor) {
+      const m = snapshot.gmail.monitor;
+      for (const [label,value] of [['Inbox status',m.state],['Google watch',m.push_state],['Last scan trigger',m.last_trigger],
+        ['Last scan attempt',initiativeDebugTime(m.last_attempt_at)],['Last Google signal',initiativeDebugTime(m.last_push_at)],
+        ['Last successful inbox scan',initiativeDebugTime(m.last_checked_at)],['Next backup scan',initiativeDebugTime(m.next_check_at)],
+        ['Last scan failure',m.scan_failure]]) {
+        if (value && value !== '—') pairs.push([label,value]);
+      }
+    }
     const stages = id === 'gmail' && Array.isArray(snapshot.gmail?.stages) ? snapshot.gmail.stages.slice(0,5) : [];
     for (const stage of stages) {
       if (typeof stage?.label === 'string' && typeof stage?.detail === 'string') pairs.push([stage.label.slice(0,80),stage.detail.slice(0,320)]);

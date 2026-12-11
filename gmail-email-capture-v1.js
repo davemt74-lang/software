@@ -88,13 +88,13 @@
     }
     return bounded(parts.join('\n'),6000);
   }
-  function mount({root,toolbar,content,body,frame,message,source,isCurrent=()=>true}) {
+  function mount({root,toolbar,notices,content,body,frame,message,source,isCurrent=()=>true}) {
     const captured=scope();
     if (!captured||!root||!body||typeof source!=='string'||source.length>6000||!/^[a-f0-9]+$/.test(source)) return null;
     let endpoint;try {endpoint=new URL(window.VP3_CHAT_EMAIL_V1.captureEndpoint,location.href);if(endpoint.origin!==location.origin||endpoint.username||endpoint.password) return null;}catch{return null;}
     const life=new AbortController(),key=signature(captured),doc=body.ownerDocument,sourceDialog=root.closest('dialog');
     let disposed=false,drag=null,region=null,selection='',photo='',anchor=null,generation=0,busy=false,stream=null,analysis=null,analysisRequest=null,poll=0,currentActions=[],historyCursor=null;
-    let pendingNative=null,skipClickUntil=0,highlightCursor=null,highlightLoad=0,historyView=0,annotationAttempt=null,snapRun=0,snapActive=0;
+    let pendingNative=null,skipClickUntil=0,historyView=0,annotationAttempt=null,snapRun=0,snapActive=0;
     let ownerNote='',activeForm=null,automaticWork=null,chatCapture=null,replyPreparation=null;
     const pendingSearchWindows=new Set();
     const ownBlank=popup=>{try{return !!popup&&!popup.closed&&popup.location.href==='about:blank';}catch{return false;}};
@@ -104,9 +104,8 @@
     const button=(label,fn)=>{const el=node('button',label);el.type='button';el.addEventListener('click',event=>{if(event.isTrusted&&current())void fn(event);});return el;};
     const status=node('span','','vp3-email-capture-status');status.setAttribute('role','status');
     const actions=button('Email actions',()=>{if(!useNativeSelection(pendingNative)&&!region&&!selection)useWholeText();pendingNative=null;openPreview();});
-    const recent=button('Recent analyses',()=>{openPreview();void loadHistory();});
-    const annotations=button('Saved annotations',()=>{openPreview();void loadHighlights(null,true);});
-    toolbar.append(actions,annotations,recent,status);
+    toolbar.append(actions);
+    (notices || toolbar).append(status);
     actions.addEventListener('pointerdown',()=>{pendingNative=readNativeSelection();},{signal:life.signal});
     content.classList.add('vp3-email-capture-host');
     const highlights=node('div','','vp3-email-saved-highlights'),box=node('div','','vp3-email-capture-box');
@@ -351,7 +350,7 @@
       group('Suggested actions',suggested,true);
       group(suggested.length?'Other actions':'Email actions',registry.filter(x=>!ids.has(x.id)),false);
     }
-    function refreshControls(){renderActions(controls);selected.disabled=busy;actions.disabled=busy;recent.disabled=busy;annotations.disabled=busy;for(const b of history.querySelectorAll('button'))b.disabled=busy;}
+    function refreshControls(){renderActions(controls);selected.disabled=busy;actions.disabled=busy;for(const b of history.querySelectorAll('button'))b.disabled=busy;}
     function openPreview() {
       if(!current())return;menu.hidden=true;selected.value=selection;image.hidden=!photo;if(photo)image.src=photo;
       refreshControls();if(!dialog.open){lastFocus=document.activeElement;dialog.showModal();}
@@ -419,29 +418,19 @@
       if(value.anchor||value.kind==='annotation')savedHighlights.set(value.id,value);
       paintHighlights();
     }
-    async function loadHighlights(cursor=null,show=false) {
-      if(!current())return;const attempt=++highlightLoad,s=snapshot(),viewIntent=show?++historyView:historyView;
-      if(show){history.hidden=false;if(cursor===null){savedHighlights.clear();history.replaceChildren(node('h3','Saved annotations'),node('p','Loading saved annotations…'));}}
+    async function loadHighlights() {
+      if(!current())return;
       try{
-        const data=await request('highlights',cursor?{cursor}:{});
-        if(!current()||attempt!==highlightLoad)return;
-        const page=data.highlights;if(!page||!Array.isArray(page.items)||page.items.length>50)throw Error('Saved annotations could not be verified.');
+        const data=await request('highlights',{});
+        if(!current())return;
+        const page=data.highlights;
+        if(!page||!Array.isArray(page.items)||page.items.length>50)return;
         for(const item of page.items){
-          if(!item||!/^[a-f0-9]{32}$/.test(item.id)||!['ready','saved'].includes(item.state))throw Error('Saved annotations could not be verified.');
+          if(!item||!/^[a-f0-9]{32}$/.test(item.id)||!['ready','saved'].includes(item.state))continue;
           savedHighlights.set(item.id,item);
         }
-        highlightCursor=typeof page.next_cursor==='string'?page.next_cursor:null;paintHighlights();
-        if(!show||!matches(s)||viewIntent!==historyView)return;
-        history.replaceChildren(node('h3','Saved annotations'));
-        if(!savedHighlights.size)history.append(node('p','No saved annotations for this email in this Chat yet.'));
-        for(const item of savedHighlights.values()){
-          const row=node('article','','vp3-email-capture-history-item'),manual=item.kind==='annotation';
-          row.append(node('strong',manual?'Your annotation':'Analyzed selection'),node('p',bounded(item.note||item.selected_text||'Saved email area',500)),button(manual?'Reopen annotation':'Reopen analysis',()=>restoreAnalysis(item.id)));
-          history.append(row);
-        }
-        if(highlightCursor)history.append(button('More annotations',()=>loadHighlights(highlightCursor,true)));
-        say('Saved annotations loaded. Choose one to reopen.');
-      }catch(error){if(current()&&show&&matches(s)&&viewIntent===historyView){history.replaceChildren(node('h3','Saved annotations'),node('p',error.message));say(error.message);}}
+        paintHighlights();
+      }catch{/* Highlight overlays are optional when the read is unavailable. */}
     }
     function showAnnotationForm() {
       if(busy)return;activeForm=null;historyView++;history.hidden=true;formHost.replaceChildren();const form=node('form'),label=node('label','Annotation note (optional)'),note=node('textarea'),info=node('p');
@@ -896,7 +885,7 @@
       if(disposed)return;disposed=true;life.abort();clearTimeout(poll);for(const popup of pendingSearchWindows)closeSearchBlank(popup);pendingSearchWindows.clear();for(const track of stream?.getTracks()||[])track.stop();stream=null;
       resize?.disconnect();cancelDrag();surfaceStyle.remove();body.classList.remove('vp3-email-capture-surface');body.removeAttribute('data-vp3-capturing');content.removeAttribute('data-vp3-capturing-photo');
       image.removeAttribute('src');selected.value='';output.replaceChildren();completed.replaceChildren();history.replaceChildren();formHost.replaceChildren();
-      for(const el of [actions,annotations,recent,status,highlights,box,menu,dialog])el.remove();selection=photo='';anchor=null;savedHighlights.clear();analysis=analysisRequest=null;currentActions=[];historyCursor=null;views.delete(entry);
+      for(const el of [actions,status,highlights,box,menu,dialog])el.remove();selection=photo='';anchor=null;savedHighlights.clear();analysis=analysisRequest=null;currentActions=[];historyCursor=null;views.delete(entry);
     }
     sourceDialog?.addEventListener('close',destroy,{signal:life.signal});
     const entry={root,destroy,current,openSaved:value=>{

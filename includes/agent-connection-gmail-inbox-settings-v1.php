@@ -69,6 +69,7 @@ function agent_connection_gmail_inbox_storage_ready_v1(PDO $pdo): bool
     require_once __DIR__.'/agent-connection-gmail-inbox-v1.php';
     require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
     return agent_connection_gmail_inbox_ready_v1($pdo) && agent_connection_gmail_inbox_receipts_ready_v1($pdo)
+        && vp3_gmail_push_storage_ready_v1($pdo)
         && agent_connection_gmail_inbox_batches_ready_v1($pdo)
         && agent_connection_gmail_inbox_initial_capacity_ready_v1($pdo);
 }

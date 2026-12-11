@@ -25,6 +25,18 @@ function vp3_gmail_push_install_v1(PDO $pdo): void
     )'.(agent_commerce_sqlite_pa2($pdo) ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'));
 }
 
+function vp3_gmail_push_storage_ready_v1(PDO $pdo): bool
+{
+    try {
+        $pdo->query('SELECT owner_user_id,watch_key,renew_at,expires_at,last_signal_at,watch_error FROM vp3_gmail_watches_v1 WHERE 1=0');
+        $pdo->query('SELECT phone_arrival_agent_id FROM agent_connection_gmail_inbox_receipts_v1 WHERE 1=0');
+        $pdo->query('SELECT scan_failure,last_scan_attempt_at,last_scan_trigger FROM agent_connection_gmail_inbox_v1 WHERE 1=0');
+        return true;
+    } catch (PDOException) {
+        return false;
+    }
+}
+
 function vp3_gmail_watch_key_v1(array $policy,array $config): string
 {
     return agent_connection_gmail_inbox_key_v1($policy,'watch:'.$config['topic']);

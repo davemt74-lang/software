@@ -142,7 +142,7 @@
     } catch (error) { if (e.current()) status.textContent = error.message; } })();
     return e;
   }
-  function mountReader(parent, message) {
+  function mountReader(parent, message, panelHost = null) {
     const token = message?.capture_source;
     if (!parent || readers.has(parent) || typeof token !== 'string' || !/^[a-f0-9]{2,6000}$/.test(token)) return false;
     readers.add(parent); const root = el('section', undefined, 'production-email production-email-reader'); parent.append(root);
@@ -153,7 +153,13 @@
       busy = true; open.disabled = true;
       try { await productions(); loaded = true; } catch (error) { if (e.current()) status.textContent = error.message; }
       finally { busy = false; if (e.current()) open.disabled = !!e.blocked; }
-    }); root.append(open, panel);
+    }); root.append(open);
+    (panelHost || root).append(panel);
+    if (panelHost) {
+      panel.className = 'production-email';
+      const destroy = e.destroy;
+      e.destroy = () => { panel.remove(); destroy(); };
+    }
     panel.append(el('p', 'Choose a production you own. Only this selected incoming email will be linked.', 'production-email-help'));
     const production = field(panel, 'Production'); options(production, [], 'Choose a production');
     const more = button('More productions', () => productions(true)); more.hidden = true; panel.append(more);

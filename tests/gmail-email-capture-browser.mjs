@@ -157,6 +157,10 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
   await boot();
   return {page,errors,requests,highlightReads,records,saves,receipts,analysisFixture,pendingAnalyses,saveFixture,pendingSaves,reload:async()=>{await page.reload();await boot(false);}};
 }
+async function openReaderHistory(page){
+  if(!await page.locator('.vp3-email-capture-dialog').isVisible())await page.getByRole('button',{name:'Email actions',exact:true}).click();
+  await page.getByRole('button',{name:'Saved analyses',exact:true}).click();
+}
 async function dragRegion(page,selector='#date',{plain=false,reverse=false,screenshots=null}={}){
   const target=plain?page.locator(selector):page.frameLocator('iframe').locator(selector);
   await target.scrollIntoViewIfNeeded();const box=await target.boundingBox();assert.ok(box);
@@ -280,14 +284,14 @@ try{
     assert.equal(await ap.evaluate(()=>window.annotationExecuted),undefined);assert.equal(await ap.getByLabel('Chat draft').inputValue(),'');
   });
   await check('reloading restores the saved email highlight and note without another analysis',async()=>{
-    await annotations.reload();await waitForSavedHighlights(ap);await ap.getByRole('button',{name:'Saved annotations',exact:true}).click();await ap.getByRole('button',{name:'Reopen annotation',exact:true}).click();await ap.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();
+    await annotations.reload();await waitForSavedHighlights(ap);await openReaderHistory(ap);await ap.getByRole('button',{name:'Reopen annotation',exact:true}).click();await ap.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();
     assert.equal(await ap.getByLabel('Selected email text',{exact:true}).inputValue(),'Example Camera X2');assert.match(await ap.locator('.vp3-email-capture-dialog').innerText(),/Check this product later/);assert.equal(await ap.evaluate(()=>window.annotationExecuted),undefined);assert.equal(annotations.records.size,1);assert.equal(annotations.requests.filter(r=>r.action==='analyze').length,0);
     await ap.getByRole('button',{name:'Back to email',exact:true}).click();assert.equal(await ap.locator('.vp3-email-capture-box:not([hidden])').count(),1);await waitForSavedHighlights(ap);
   });
   await check('saved text highlights survive display changes and remain visible on a phone',async()=>{
     await ap.getByRole('button',{name:'Plain text',exact:true}).click();await waitForSavedHighlights(ap);await ap.getByRole('button',{name:'Formatted',exact:true}).click();await waitForSavedHighlights(ap);
     await ap.setViewportSize({width:390,height:844});await waitForSavedHighlights(ap);assert.ok(await ap.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await ap.getByRole('button',{name:'Saved annotations',exact:true}).click();const bounds=await ap.locator('.vp3-email-capture-dialog').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=391);await ap.getByRole('button',{name:'Reopen annotation',exact:true}).click();await ap.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();assert.match(await ap.locator('.vp3-email-capture-dialog').innerText(),/Check this product later/);
+    await openReaderHistory(ap);const bounds=await ap.locator('.vp3-email-capture-dialog').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=391);await ap.getByRole('button',{name:'Reopen annotation',exact:true}).click();await ap.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();assert.match(await ap.locator('.vp3-email-capture-dialog').innerText(),/Check this product later/);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await ap.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-saved-note-phone.png',fullPage:true});
     await ap.getByRole('button',{name:'Back to email',exact:true}).click();assert.equal(annotations.requests.filter(r=>r.action==='analyze').length,0);
   });
@@ -306,14 +310,26 @@ try{
   });
   assert.deepEqual(delayedHighlights.errors,[]);await dhp.close();
   const historyRace=await setup(),hrp=historyRace.page;
-  await check('an older Saved annotations response cannot replace the newer Recent analyses view',async()=>{
-    await hrp.evaluate(()=>window.deferHighlights=true);await hrp.getByRole('button',{name:'Saved annotations',exact:true}).click();await hrp.waitForFunction(()=>window.highlightsWaiting);
+  await check('a background highlight read cannot replace the selected history view',async()=>{
+    await hrp.evaluate(()=>window.deferHighlights=true);await hrp.getByRole('button',{name:'Plain text',exact:true}).click();await hrp.waitForFunction(()=>window.highlightsWaiting);
+    await hrp.getByRole('button',{name:'Email actions',exact:true}).click();
     await hrp.getByRole('button',{name:'Saved analyses',exact:true}).click();await hrp.getByText('Saved analyses loaded. Choose one to reopen.',{exact:true}).last().waitFor();
     const response=hrp.waitForResponse(r=>r.request().method()==='POST'&&r.request().postDataJSON().action==='highlights');await hrp.evaluate(()=>window.releaseHighlights=true);await (await response).finished();await hrp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await hrp.locator('.vp3-email-capture-history').getByRole('heading',{name:'Recent analyses',exact:true}).count(),1);assert.equal(await hrp.locator('.vp3-email-capture-history').getByRole('heading',{name:'Saved annotations',exact:true}).count(),0);assert.equal(historyRace.requests.filter(r=>r.action!=='history').length,0);
   });
   assert.deepEqual(historyRace.errors,[]);await hrp.close();
   const {page,errors,requests,highlightReads,saves}=await setup();
+  await check('the reader shows one button row on desktop and phone without duplicate history controls',async()=>{
+    for(const width of [1100,390,320]){
+      await page.setViewportSize({width,height:900});
+      const bar=page.getByRole('group',{name:'Email display'});
+      assert.doesNotMatch(await bar.innerText(),/Saved annotations|Recent analyses/);
+      const centers=await bar.locator('button:visible').evaluateAll(items=>items.map(el=>{const r=el.getBoundingClientRect();return Math.round(r.y+r.height/2);}));
+      assert.ok(centers.length>=3 && Math.max(...centers)-Math.min(...centers)<=1);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.setViewportSize({width:1100,height:900});
+  });
   await check('opening email restores highlights with one read and does not request inference or external navigation',async()=>{assert.equal(await page.evaluate(()=>pickers.length+popups.length),0);assert.equal(requests.length,0);assert.equal(highlightReads.length,1);assert.equal(await page.getByRole('button',{name:'Capture area',exact:true}).count(),0);});
   await check('a trusted drag selects only visible text in the email region',async()=>{
     await annotationAllowed(page,false);
@@ -439,13 +455,13 @@ try{
   await check('saved text analysis survives a full page reload without another model request',async()=>{
     await hp.getByRole('button',{name:'Email actions',exact:true}).click();await hp.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();await hp.getByText('Analysis ready. Review the details before saving an action.',{exact:true}).last().waitFor();
     const original=await hp.getByLabel('Selected email text',{exact:true}).inputValue();assert.equal(history.requests.filter(r=>r.action==='analyze').length,1);
-    await history.reload();await hp.getByRole('button',{name:'Recent analyses',exact:true}).click();await hp.getByRole('button',{name:'Reopen analysis',exact:true}).click();
+    await history.reload();await openReaderHistory(hp);await hp.getByRole('button',{name:'Reopen analysis',exact:true}).click();
     await hp.getByText('Saved analysis reopened.',{exact:true}).last().waitFor();assert.equal(await hp.getByLabel('Selected email text',{exact:true}).inputValue(),original);assert.equal(history.requests.filter(r=>r.action==='analyze').length,1);assert.match(await hp.locator('.vp3-email-capture-result').innerText(),/Camera launch/);
   });
   await check('restored analysis links a real saved calendar action and recovers it after reload',async()=>{
     await hp.getByRole('button',{name:'Add to calendar',exact:true}).click();await hp.getByRole('button',{name:'Save calendar event',exact:true}).click();await hp.getByText('Calendar event saved.',{exact:true}).waitFor();
     assert.equal(history.requests.at(-1).capture_id,[...history.records.keys()][0]);assert.match(await hp.getByRole('link',{name:'Open calendar event',exact:true}).getAttribute('href'),/calendar-event\.php\?id=1$/);
-    await history.reload();await hp.getByRole('button',{name:'Recent analyses',exact:true}).click();await hp.getByRole('button',{name:'Reopen analysis',exact:true}).click();await hp.getByRole('link',{name:'Open calendar event',exact:true}).waitFor();assert.equal(history.saves.size,1);assert.equal(history.requests.filter(r=>r.action==='analyze').length,1);
+    await history.reload();await openReaderHistory(hp);await hp.getByRole('button',{name:'Reopen analysis',exact:true}).click();await hp.getByRole('link',{name:'Open calendar event',exact:true}).waitFor();assert.equal(history.saves.size,1);assert.equal(history.requests.filter(r=>r.action==='analyze').length,1);
   });
   await check('task handoff reviews notes, preserves the Chat draft and retries one exact save',async()=>{
     await hp.evaluate(()=>document.getElementById('chatInput').value='Keep my typed draft');await hp.getByRole('button',{name:'Save as task',exact:true}).click();assert.equal(history.saves.size,1);
@@ -461,7 +477,7 @@ try{
   await check('saved analyses paginate without another inference or duplicate history rows',async()=>{
     await hp.getByRole('button',{name:'Close',exact:true}).click();const template=[...history.records.values()][0];
     for(let i=1;i<13;i++){const id=i.toString(16).padStart(32,'0');history.records.set(id,{...template,id,actions:[]});}
-    await hp.getByRole('button',{name:'Recent analyses',exact:true}).click();await hp.getByRole('button',{name:'More analyses',exact:true}).click();await hp.waitForFunction(()=>document.querySelectorAll('.vp3-email-capture-history-item').length===13);assert.equal(await hp.getByRole('button',{name:'Reopen analysis',exact:true}).count(),13);assert.equal(history.requests.filter(r=>r.action==='analyze').length,1);
+    await openReaderHistory(hp);await hp.getByRole('button',{name:'More analyses',exact:true}).click();await hp.waitForFunction(()=>document.querySelectorAll('.vp3-email-capture-history-item').length===13);assert.equal(await hp.getByRole('button',{name:'Reopen analysis',exact:true}).count(),13);assert.equal(history.requests.filter(r=>r.action==='analyze').length,1);
   });
   await check('history and saved actions fit a phone-sized viewport',async()=>{
     await hp.setViewportSize({width:390,height:844});await hp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));assert.ok(await hp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const box=await hp.locator('.vp3-email-capture-dialog').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=391);
@@ -470,24 +486,24 @@ try{
   assert.deepEqual(history.errors,[]);await hp.close();
   const stopped=await setup(),stoppedId='d'.repeat(32);stopped.records.set(stoppedId,{id:stoppedId,state:'failed',reason:'invalid_response',mode:'text',selected_text:'Saved excerpt',created_at:new Date().toISOString(),received_response_retained:true,received_text:'<script>received response</script>',result:null,actions:[]});
   await check('failed received output is recoverable from history as plain text',async()=>{
-    await stopped.page.getByRole('button',{name:'Recent analyses',exact:true}).click();await stopped.page.getByRole('button',{name:'Reopen analysis',exact:true}).click();await stopped.page.getByText('Received analysis',{exact:true}).click();assert.equal(await stopped.page.locator('.vp3-email-capture-result pre').innerText(),'<script>received response</script>');assert.equal(await stopped.page.locator('.vp3-email-capture-result script').count(),0);assert.equal(stopped.requests.filter(r=>r.action==='analyze').length,0);
+    await openReaderHistory(stopped.page);await stopped.page.getByRole('button',{name:'Reopen analysis',exact:true}).click();await stopped.page.getByText('Received analysis',{exact:true}).click();assert.equal(await stopped.page.locator('.vp3-email-capture-result pre').innerText(),'<script>received response</script>');assert.equal(await stopped.page.locator('.vp3-email-capture-result script').count(),0);assert.equal(stopped.requests.filter(r=>r.action==='analyze').length,0);
   });
   assert.deepEqual(stopped.errors,[]);await stopped.page.close();
   const pending=await setup(),pendingId='e'.repeat(32);pending.records.set(pendingId,{id:pendingId,state:'dispatched',reason:null,mode:'text',selected_text:'Pending saved excerpt',created_at:new Date().toISOString(),received_response_retained:false,received_text:'',result:analysis,actions:[],finishOnPoll:true,gets:0});
   await check('reopening an in-flight attempt polls its saved identity and leaves controls usable',async()=>{
-    await pending.page.getByRole('button',{name:'Recent analyses',exact:true}).click();await pending.page.getByRole('button',{name:'Reopen analysis',exact:true}).click();await pending.page.getByText('Analysis ready. Review the details before saving an action.',{exact:true}).last().waitFor();assert.equal(pending.requests.filter(r=>r.action==='analyze').length,0);assert.equal(pending.requests.filter(r=>r.action==='get').length,2);
+    await openReaderHistory(pending.page);await pending.page.getByRole('button',{name:'Reopen analysis',exact:true}).click();await pending.page.getByText('Analysis ready. Review the details before saving an action.',{exact:true}).last().waitFor();assert.equal(pending.requests.filter(r=>r.action==='analyze').length,0);assert.equal(pending.requests.filter(r=>r.action==='get').length,2);
     await pending.page.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();await pending.page.waitForFunction(()=>!document.querySelector('[data-email-capture-action="text"]').disabled);assert.equal(pending.requests.filter(r=>r.action==='analyze').length,1);
   });
   assert.deepEqual(pending.errors,[]);await pending.page.close();
   const photoHistory=await setup();
   await check('saved photo analysis reopens without retaining screenshot pixels or restarting sharing',async()=>{
     await dragRegion(photoHistory.page);await photoHistory.page.getByRole('menuitem',{name:'Snap photo',exact:true}).click();await photoHistory.page.getByAltText('Captured email area').waitFor();await photoHistory.page.getByRole('button',{name:'Analyze photo (uses AI)',exact:true}).click();await photoHistory.page.getByText('Analysis ready. Review the details before saving an action.',{exact:true}).last().waitFor();
-    await photoHistory.reload();await photoHistory.page.getByRole('button',{name:'Recent analyses',exact:true}).click();await photoHistory.page.getByRole('button',{name:'Reopen analysis',exact:true}).click();await photoHistory.page.getByText('Saved analysis reopened.',{exact:true}).last().waitFor();assert.equal(await photoHistory.page.getByAltText('Captured email area').getAttribute('src'),null);assert.equal(await photoHistory.page.getByRole('button',{name:'Analyze photo (uses AI)',exact:true}).isDisabled(),true);assert.equal(await photoHistory.page.evaluate(()=>pickers.length),0);assert.equal(photoHistory.requests.filter(r=>r.action==='analyze').length,1);
+    await photoHistory.reload();await openReaderHistory(photoHistory.page);await photoHistory.page.getByRole('button',{name:'Reopen analysis',exact:true}).click();await photoHistory.page.getByText('Saved analysis reopened.',{exact:true}).last().waitFor();assert.equal(await photoHistory.page.getByAltText('Captured email area').getAttribute('src'),null);assert.equal(await photoHistory.page.getByRole('button',{name:'Analyze photo (uses AI)',exact:true}).isDisabled(),true);assert.equal(await photoHistory.page.evaluate(()=>pickers.length),0);assert.equal(photoHistory.requests.filter(r=>r.action==='analyze').length,1);
   });
   assert.deepEqual(photoHistory.errors,[]);await photoHistory.page.close();
   const lateHistory=await setup();
   await check('late history delivery cannot restore private results after a Chat change',async()=>{
-    await lateHistory.page.evaluate(()=>window.deferHistory=true);await lateHistory.page.getByRole('button',{name:'Recent analyses',exact:true}).click();await lateHistory.page.waitForFunction(()=>window.historyWaiting);
+    await lateHistory.page.evaluate(()=>window.deferHistory=true);await openReaderHistory(lateHistory.page);await lateHistory.page.waitForFunction(()=>window.historyWaiting);
     await lateHistory.page.evaluate(()=>{dispatchEvent(new Event('stonefellow:chat-context-changing'));window.releaseHistory=true;});await lateHistory.page.waitForTimeout(50);assert.equal(await lateHistory.page.locator('.vp3-email-capture-dialog,.vp3-email-capture-history').count(),0);assert.equal(lateHistory.requests.filter(r=>r.action==='analyze').length,0);
   });
   assert.deepEqual(lateHistory.errors,[]);await lateHistory.page.close();
@@ -607,7 +623,7 @@ try{
     await np.getByRole('button',{name:'Save annotation',exact:true}).click();assert.equal(await np.getByLabel('Annotation note (optional)',{exact:true}).inputValue(),ownerNote);await np.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Save annotation',exact:true}).click();await np.getByText('Annotation saved.',{exact:true}).last().waitFor();
   });
   await check('a reopened owner note fills calendar and reminder notes with Annotation disabled',async()=>{
-    await noteHandoff.reload();await annotationAllowed(np,false);await np.getByRole('button',{name:'Saved annotations',exact:true}).click();await np.getByRole('button',{name:'Reopen annotation',exact:true}).click();await np.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();
+    await noteHandoff.reload();await annotationAllowed(np,false);await openReaderHistory(np);await np.getByRole('button',{name:'Reopen annotation',exact:true}).click();await np.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();
     for(const action of ['Add to calendar','Set reminder']){await np.getByRole('button',{name:action,exact:true}).click();assert.ok((await np.getByLabel('Notes (optional)',{exact:true}).inputValue()).includes(ownerNote));}
     assert.equal(noteHandoff.requests.filter(r=>r.action==='analyze').length,0);assert.equal(noteHandoff.saves.size,0);
   });
@@ -722,7 +738,7 @@ try{
     const canonical=enriched.requests.find(r=>r.action==='task').capture_id;assert.ok(canonical);await en.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();await en.waitForFunction(()=>document.querySelector('.vp3-email-capture-notice')?.textContent.startsWith('Analysis ready'));
     const reading=enriched.requests.find(r=>r.action==='analyze').request_id;assert.notEqual(reading,canonical);await en.getByRole('button',{name:'Ask Agent in Chat',exact:true}).click();await en.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await en.waitForFunction(()=>stagedCaptures.length===1);
     const prepared=enriched.requests.filter(r=>r.action==='prepare_chat').at(-1),staged=await en.evaluate(()=>stagedCaptures[0]);assert.equal(prepared.capture_id,canonical);assert.equal(prepared.reading_id,reading);assert.equal(staged.card.capture_id,canonical);assert.equal(staged.card.extracted_text,analysis.extracted_text);
-    await enriched.reload();await en.getByRole('button',{name:'Saved annotations',exact:true}).click();await en.getByRole('button',{name:'Reopen annotation',exact:true}).click();await en.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();await en.getByRole('button',{name:'Add to calendar',exact:true}).click();
+    await enriched.reload();await openReaderHistory(en);await en.getByRole('button',{name:'Reopen annotation',exact:true}).click();await en.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();await en.getByRole('button',{name:'Add to calendar',exact:true}).click();
     await en.waitForFunction(()=>document.querySelector('input[name="date"]')?.value==='2026-12-12');assert.equal(enriched.requests.filter(r=>r.action==='analyze').length,1);
   });
   assert.deepEqual(enriched.errors,[]);await en.close();

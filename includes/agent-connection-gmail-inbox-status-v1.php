@@ -430,6 +430,8 @@ function agent_connection_gmail_diagnostics_projection_v1(PDO $pdo,array $scope,
         $steps[] = ['blocked','The Gmail delivery state for this Agent Chat could not be verified.','gmail_delivery_read_failed'];
     }
     $packet=agent_connection_gmail_diagnostics_packet_v1($steps);
+    $packet['monitor']=array_intersect_key($view,array_flip(['state','push_state','last_attempt_at','last_trigger',
+        'last_push_at','last_checked_at','next_check_at','scan_failure']));
     $activity=agent_connection_gmail_diagnostics_activity_v1($view,$analysisLease,new DateTimeImmutable('now',new DateTimeZone('UTC')));
     if($activity!==null)$packet['activity']=$activity;
     return $packet;
