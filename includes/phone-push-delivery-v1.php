@@ -442,7 +442,7 @@ function vp3_phone_push_delivery_prepare_v1(PDO $pdo,array $claim,int $now,calla
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET state='sending',attempts=attempts+1,send_started_epoch=?,lease_expires_epoch=?,updated_epoch=? WHERE event_ref=?",[$now,$now+VP3_PHONE_PUSH_DELIVERY_LEASE_V1,$now,$e['event_ref']]);
         return ['claim'=>array_replace($e,['state'=>'sending','attempts'=>(int)$e['attempts']+1,'send_started_epoch'=>$now]),
             'subscription'=>$subscription,'vapid'=>$vapid,
-            'payload'=>json_encode(['v'=>1,'event_ref'=>$e['event_ref'],'receipt_token'=>$token],JSON_THROW_ON_ERROR),
+            'payload'=>json_encode(['v'=>1,'event_ref'=>$e['event_ref'],'receipt_token'=>$token]+(!empty($saved['named_alerts'])?['named_alerts'=>true]:[]),JSON_THROW_ON_ERROR),
             'options'=>['ttl'=>min(3600,(int)$e['expires_epoch']-$now),'topic'=>$e['event_ref'],'urgency'=>'normal']];
     })?:null;
 }
@@ -536,7 +536,7 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
 {
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
     vp3_phone_push_delivery_need_v1(!array_diff(array_keys($input),['event_ref','receipt_token','kind','preview_result'])
-        && (!array_key_exists('preview_result',$input)||in_array($input['preview_result'],['activity','background_action','private','timeout','unavailable','access','no_template','network','invalid'],true))
+        && (!array_key_exists('preview_result',$input)||in_array($input['preview_result'],['activity','background_action','dispatch_action','private','timeout','unavailable','access','no_template','network','invalid'],true))
         &&is_string($input['event_ref']??null)&&preg_match('/^[a-f0-9]{32}$/D',$input['event_ref'])===1
         &&vp3_phone_push_decode_v1($input['receipt_token']??null,32)!==null&&($input['kind']??null)==='displayed');
     $hint=vp3_phone_push_delivery_event_v1($pdo,$input['event_ref']);

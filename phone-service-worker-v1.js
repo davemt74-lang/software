@@ -8,10 +8,14 @@ const phoneReceiptToken=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{42}[AEIM
 const phonePushScope=()=>self.registration.scope===phoneAppURL.href&&phoneAppURL.origin===self.location.origin;
 function phonePushPayload(event){
   try{
-    const raw=event.data?.text();if(typeof raw!=='string'||raw.length>1024||!phonePushScope())return null;
+    const raw=event.data?.text();if(typeof raw!=='string'||raw.length>2048||!phonePushScope())return null;
     const value=JSON.parse(raw);
-    if(!value||Array.isArray(value)||value.v!==1||Object.keys(value).some(key=>!['v','event_ref','receipt_token'].includes(key))||!phonePushRef(value.event_ref)||!phoneReceiptToken(value.receipt_token))return null;
-    return {v:1,event_ref:value.event_ref,receipt_token:value.receipt_token};
+    if(!value||Array.isArray(value)||value.v!==1||Object.keys(value).some(key=>!['v','event_ref','receipt_token','display'].includes(key))||!phonePushRef(value.event_ref)||!phoneReceiptToken(value.receipt_token))return null;
+    const display=value.display;
+    if(display!==undefined && (!display || typeof display.title!=='string' || !display.title.trim()
+      || Array.from(display.title).length>40 || Object.keys(display).some(key=>!['title','body'].includes(key))
+      || (display.body!==undefined && (typeof display.body!=='string'||Array.from(display.body).length>160))))return null;
+    return {v:1,event_ref:value.event_ref,receipt_token:value.receipt_token,display};
   }catch(_error){return null;}
 }
 async function phonePushActivityPreview(payload){
@@ -24,7 +28,7 @@ async function phonePushActivityPreview(payload){
     try { response=await read(); }
     catch(error) { if(controller.signal.aborted)throw error; }
     if(!response||[502,503,504].includes(response.status))response=await read();
-    if(!response.ok)return {reason:[401,403].includes(response.status)?'access':'unavailable'};
+    if(!response.ok)return {reason:[401,403].includes(response.status)?'access':'unavailable',useDispatch:response.status>=500};
     const value=await response.json();
     if(value?.ok!==true)return {reason:'unavailable'};
     const minutes=value.trip_delay_minutes,arrival=value.trip_eta_arrival_epoch,now=Math.floor(Date.now()/1000);
@@ -42,17 +46,18 @@ async function phonePushActivityPreview(payload){
       return {title:preview.title,body:preview.body};
     }
     const reason=['private','no_template','unavailable','access'].includes(value.preview_result)?value.preview_result:'unavailable';
-    return {reason};
-  }catch(_error){return {reason:controller.signal.aborted?'timeout':'network'};}
+    return {reason,title:sender};
+  }catch(_error){return {reason:controller.signal.aborted?'timeout':'network',useDispatch:true};}
   finally{clearTimeout(timer);}
 }
 // The push subscription stays available to an installed PWA when a background fetch lacks its holder cookie.
 async function phonePushBackgroundAction(payload,primary){
-  if(!payload||primary.title||!['access','network','timeout','unavailable'].includes(primary.reason)
+  if(!payload||primary.body||!['access','network','timeout','unavailable'].includes(primary.reason)
     ||!self.registration.pushManager||!self.crypto?.subtle)return primary;
   const controller=new AbortController();
   let timer;
-  const timedOut=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(primary);},3500);});
+  const offline={...primary,useDispatch:primary.useDispatch||primary.reason==='access'};
+  const timedOut=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(offline);},3500);});
   const read=async()=>{
     const subscription=await self.registration.pushManager.getSubscription(),auth=subscription?.getKey('auth');
     if(!auth||controller.signal.aborted)return primary;
@@ -63,15 +68,17 @@ async function phonePushBackgroundAction(payload,primary){
     const response=await fetch(url.href,{method:'POST',credentials:'omit',mode:'same-origin',redirect:'error',cache:'no-store',
       referrerPolicy:'no-referrer',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
       body:JSON.stringify({event_ref:payload.event_ref,proof})});
-    if(!response.ok)return primary;
+    if(!response.ok)return {...primary,useDispatch:response.status>=500};
     const value=await response.json(),caption=value.activity_preview;
     if(value.ok===true&&value.preview_result==='private')return {reason:'private'};
     if(value.ok===true&&typeof caption?.title==='string'&&caption.title.trim()&&Array.from(caption.title).length<=80
       &&typeof caption.body==='string'&&caption.body.trim()&&Array.from(caption.body).length<=160)
       return {title:caption.title,body:caption.body,reason:'background_action'};
-    return primary;
+    const sender=value.sender_name;
+    return value.ok===true && typeof sender==='string' && sender.trim() && Array.from(sender).length<=40
+      ? {...primary,title:sender,useDispatch:false} : {...primary,useDispatch:false};
   };
-  try{return await Promise.race([read(),timedOut]);}catch{return primary;}finally{clearTimeout(timer);}
+  try{return await Promise.race([read(),timedOut]);}catch{return offline;}finally{clearTimeout(timer);}
 }
 async function phonePushDisplayed(payload,result){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
@@ -118,6 +125,25 @@ self.addEventListener('fetch',event=>{
 });
 self.addEventListener('install',event=>{event.waitUntil(caches.open(shellCache).then(cache=>cache.addAll(shoppingAssets)).catch(()=>{}).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',event=>{event.waitUntil(caches.delete('vp3-shopping-v1:'+phoneAppURL.pathname).then(()=>self.clients.claim()));});
+let namedBinding='',namedPending=null;
+self.addEventListener('message',event=>{
+  if(event.data?.type!=='vp3-named-alerts'||!Number.isSafeInteger(event.data.revision)||!phonePushScope()||!phonePushWindow(event.source))return;
+  if(namedPending){event.waitUntil(namedPending);return;}
+  const announce=async()=>{
+    const sub=await self.registration.pushManager.getSubscription();
+    if(!sub)return;
+    const binding=sub.endpoint+'#'+event.data.revision;
+    if(binding===namedBinding)return;
+    const digest=await self.crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
+    const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const response=await fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',
+      signal:AbortSignal.timeout(5000),redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
+      body:JSON.stringify({action:'push_named_alerts',endpoint_hash:hash})});
+    if(response.ok && (await response.json()).named_alerts===true)namedBinding=binding;
+  };
+  namedPending=announce().catch(()=>{}).finally(()=>{namedPending=null;});
+  event.waitUntil(namedPending);
+});
 self.addEventListener('push',event=>{
   const payload=phonePushPayload(event);
   // Every push attempts a visible alert, including invalid or unsupported data.
@@ -125,9 +151,10 @@ self.addEventListener('push',event=>{
   const options={body:'Tap to view your update.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
     tag:payload?'vp3-phone-'+payload.event_ref:'vp3-phone-update',renotify:false,silent:false,data:payload?{v:1,event_ref:payload.event_ref}:null};
   event.waitUntil(phonePushActivityPreview(payload).then(preview=>phonePushBackgroundAction(payload,preview)).then(preview=>{
-    if(preview.body)options.body=preview.body;
-    return self.registration.showNotification(preview.title??'New update',options)
-      .then(()=>payload?phonePushDisplayed(payload,preview.reason??'activity'):undefined);
+    const display=preview.useDispatch && payload?.display ? payload.display : preview;
+    if(display.body)options.body=display.body;
+    return self.registration.showNotification(display.title??'New update',options)
+      .then(()=>payload?phonePushDisplayed(payload,display===payload?.display?'dispatch_action':preview.reason??'activity'):undefined);
   }));
 });
 self.addEventListener('notificationclick',event=>{

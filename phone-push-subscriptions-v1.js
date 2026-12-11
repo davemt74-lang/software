@@ -190,6 +190,7 @@
         if(v!==version||view()?.key_id!==p?.key_id)return;
         registration=reg;local=sub;localHash=hash;localKeyOK=!!sub&&hasKey(p)&&keyMatches(sub,p);observed=true;
         await reconcile();
+        if(v===version && sameLocal(view()))reg.active.postMessage?.({type:'vp3-named-alerts',revision:view().revision});
       }catch(_error){if(v===version){registration=null;observed=false;}}
       finally{if(v===version){inspecting=false;render();}}
     }

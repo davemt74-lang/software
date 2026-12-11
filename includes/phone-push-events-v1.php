@@ -202,6 +202,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
         if ($actionOnly) $mode='action';
         $owner=(int)$current['owner_user_id'];
         $sender=vp3_phone_lock_screen_agent_v1($pdo,$owner);
+        $empty['sender_name']=$sender;
         if($type==='owner_trip_delay'){
             $empty['trip_delay_minutes']=vp3_phone_trip_delay_source_minutes_v1($pdo,$current,$source,$now);
             if ($empty['trip_delay_minutes']===null) return $empty;

@@ -183,6 +183,28 @@ function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?st
     }
     return $out;
 }
+/** Record support only on this installation's currently paired subscription. */
+function vp3_phone_push_named_alerts_v1(PDO $pdo,array $device,array $input,int $now): array
+{
+    $s=vp3_phone_push_row_v1($pdo,$device,true);
+    vp3_phone_push_need_v1(count($input)===1 && is_string($input['endpoint_hash']??null)
+        && $device['device_status']==='approved' && $s && $s['state']==='registered'
+        && $s['credential_hash']===$device['token_hash'] && $s['endpoint_hash']===$input['endpoint_hash']
+        && ($s['expires_epoch']===null || (int)$s['expires_epoch']>$now),403);
+    $key=vp3_phone_push_master_v1();
+    $saved=json_decode(ai_decrypt_secret_with_key($s['subscription_cipher'],$key),true,16,JSON_THROW_ON_ERROR);
+    vp3_phone_push_need_v1(($saved['device_id']??null)===$device['id']
+        && (int)($saved['owner_user_id']??0)===(int)$device['owner_user_id']
+        && ($saved['revision']??null)===(int)$s['revision'] && ($saved['credential_hash']??null)===$device['token_hash'],409);
+    if (empty($saved['named_alerts'])) {
+        $saved['named_alerts']=true;
+        $cipher=ai_encrypt_secret_with_key(json_encode($saved,JSON_THROW_ON_ERROR),$key);
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_subscriptions_v1 SET subscription_cipher=? WHERE owner_user_id=? AND device_id=? AND revision=?',
+            [$cipher,$device['owner_user_id'],$device['id'],$s['revision']]);
+    }
+    return ['named_alerts'=>true];
+}
+
 /** Under the owner/device transaction. Revision advances independently of GPS. */
 function vp3_phone_push_revoke_v1(PDO $pdo,array $d,int $now):void
 {
