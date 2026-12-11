@@ -77,7 +77,7 @@ function browser_page_prepare_v1(PDO $pdo,array $user,array $session,?array $age
             return browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
         }
         $rate=$pdo->prepare('SELECT COUNT(*) FROM browser_page_captures_v1 WHERE owner_user_id=? AND created_epoch>=?');$rate->execute([(int)$user['id'],time()-60]);if((int)$rate->fetchColumn()>=30)throw new DomainException('Many page selections were prepared recently. Try again in a minute.',429);
-        $cid=$chat;if(!$cid)$cid=(int)vp3_agent_chat_create_conversation_v380($pdo,$user,$agent,$source['title']?:'Page selection')['id'];
+        $cid=$chat;if(!$cid)$cid=(int)vp3_agent_chat_existing_conversation_v1($pdo,$user,$agent)['id'];
         $pdo->prepare("INSERT INTO browser_page_captures_v1(id,owner_user_id,device_id,agent_id,conversation_id,request_key,input_hash,state,source_enc,created_epoch,updated_epoch) VALUES(?,?,?,?,?,?,?,'prepared',?,?,?)")
             ->execute([$id,(int)$user['id'],(string)$session['device_id'],vp3_agent_chat_agent_id_v380($agent),$cid,$key,$hash,ai_encrypt_secret(json_encode($source,JSON_THROW_ON_ERROR)),time(),time()]);
         browser_page_scope_v1($pdo,$user,$session,$agent,$cid,$current);return browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);

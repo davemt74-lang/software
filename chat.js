@@ -3937,7 +3937,7 @@
   }
 
   let initializingConversationPa3=null;
-  async function ensureConversationPa3() {
+  async function ensureConversationPa3(userRequested=false) {
     if(conversationId>0)return conversationId;
     if(initializingConversationPa3)return initializingConversationPa3;
     const canInitialize=()=>thread.dataset.view==='chat'||window.VP3CanvasComposerV1?.canInitializeConversation?.()===true;
@@ -3946,9 +3946,10 @@
     const controller=new AbortController();let timer=0;
     initializingConversationPa3=(async()=>{
       const deadline=new Promise((_,reject)=>{timer=window.setTimeout(()=>{controller.abort();reject(new Error('Chat initialization timed out. Your draft is kept.'));},10000);});
-      const data=await Promise.race([api({action:'new'},controller.signal),deadline]);
+      const data=await Promise.race([api({action:userRequested===true?'new':'first_chat'},controller.signal),deadline]);
       const id=Number(data.conversation_id);
       if(revision!==chatRevision || conversationId!==0 || busy || !canInitialize())return 0;
+      if(!id && userRequested!==true)return 0;
       if(!Number.isSafeInteger(id)||id<1)throw new Error('Chat could not be initialized.');
       const draft=composerDraftValue();
       conversationId=id;window.VP3CanvasComposerV1?.conversationCreated?.(0,id);keepDraft(draft,id);keepDraft('',0);rememberConversation();
@@ -5123,7 +5124,7 @@
           (Number(c.id) === Number(conversationId) ? ' active' : '');
         button.dataset.conversationId = c.id;
         button.innerHTML =
-          `<span>${escapeHtml(c.title)}</span><small>${escapeHtml(String(c.updated_at || '').slice(5,10))}</small>`;
+          `<span>${escapeHtml(Number(c.is_main_feed)===1?'Main Feed':c.title)}</span><small>${escapeHtml(String(c.updated_at || '').slice(5,10))}</small>`;
 
         const deleteButton = document.createElement('button');
         deleteButton.type = 'button';
@@ -5133,7 +5134,10 @@
         deleteButton.title = 'Delete chat';
         deleteButton.textContent = '×';
 
-        row.append(button, deleteButton);
+        if (Number(c.is_main_feed) === 1) {
+          row.dataset.mainFeed = '';
+          row.append(button);
+        } else row.append(button, deleteButton);
         history.appendChild(row);
       });
     } catch (_) {
@@ -5690,7 +5694,10 @@
 
   newButton.addEventListener(
     'click',
-    beginNewChat
+    () => {
+      beginNewChat();
+      void ensureConversationPa3(true).catch(error=>alert(error.message));
+    }
   );
 
   function cancelYoutubeLocalTurn() {

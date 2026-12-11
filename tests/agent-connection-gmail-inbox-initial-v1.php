@@ -484,6 +484,10 @@ try {
     first_review_check($fullView['total'] === 50 && count($fullView['items']) === 50
         && agent_connection_gmail_inbox_item_v1($pdo,$users[1],$lastSelector)['message_id'] === 'full_50',
         'the fiftieth saved row exposes an exact selector and remains actionable without another Gmail search');
+    $pdo->exec("ALTER TABLE user_agents ADD agent_role VARCHAR(24) DEFAULT 'personal', ADD is_default INT DEFAULT 0,
+        ADD is_profile_agent INT DEFAULT 0, ADD display_name VARCHAR(32) DEFAULT 'Agent';
+        UPDATE user_agents SET is_default=1 WHERE id=17;
+        UPDATE chat_conversations SET artist_workspace_id=NULL WHERE id=170");
     $fullDelivery = agent_connection_gmail_inbox_chat_deliver_v1($pdo,$users[1],17,170,$fullRun);
     $backlog = agent_connection_gmail_inbox_update_deliver_v1($contender,$users[1],18,180);
     $replayedBacklog = agent_connection_gmail_inbox_update_deliver_v1($pdo,$users[1],17,170);
@@ -614,9 +618,9 @@ try {
     first_review_check($checkCalls === ['history','overdue_update'] && $unexpectedCalls === 0
         && $simultaneousSweep === ['processed'=>0,'reviewed'=>0] && $afterOverdue['inbox_background']['state'] === 'checked'
         && !isset($afterOverdue['inbox_background']['check_ref']) && !$afterOverdue['inbox_updates']['pending']
-        && $afterOverdue['inbox_updates']['latest']['conversation_id'] === 171
-        && (int)$pdo->query('SELECT COUNT(*) FROM agent_connection_gmail_inbox_batches_v1 WHERE conversation_id=171')->fetchColumn() === 1,
-        'an open Chat scan uses the original cursor and shared lease, posting once in Chat 171 despite the earlier binding to 170');
+        && $afterOverdue['inbox_updates']['latest']['conversation_id'] === 170
+        && (int)$pdo->query('SELECT COUNT(*) FROM agent_connection_gmail_inbox_batches_v1 WHERE conversation_id=171')->fetchColumn() === 0,
+        'an open Chat scan uses the original cursor and shared lease, posting only in Main Feed 170 while the user views Chat 171');
     $pdo->exec('RENAME TABLE agent_connection_gmail_inbox_initial_v1 TO fixture_legacy_first_review');
     try {
         $writeStatus->execute(['checked',$lastChecked,$dueAt,null]);

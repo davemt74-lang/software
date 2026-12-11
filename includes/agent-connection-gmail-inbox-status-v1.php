@@ -124,7 +124,6 @@ function agent_connection_gmail_inbox_check_overdue_v1(PDO $pdo, array $user, st
         || !agent_connection_gmail_inbox_batches_ready_v1($pdo)) return;
 
     $policy['_scan_trigger']='open_chat';
-    $policy['_delivery_chat']=$chatTarget;
     $checked = agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http);
     if ($checked !== null && agent_email_running_report_enabled_v1($policy)) {
         agent_email_running_report_sweep_v1($pdo,$http,$model,(int)$scope['owner'],$policy['revision']);

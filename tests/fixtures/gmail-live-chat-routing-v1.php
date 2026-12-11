@@ -65,17 +65,17 @@ $pdo->prepare("INSERT INTO agent_activity_state (user_id,surface,details_json) V
 $pdo->exec("UPDATE chat_conversations SET updated_at='2092-01-01' WHERE id=11");
 $next = $mailMeta('new-main-chat','news@other.test','New in the main Chat');
 $more = $mailMeta('second-in-scan','other@other.test','Second in the same scan');
-$group = $commitArrivals(['new-main-chat'=>$next,'second-in-scan'=>$more],12);
+$group = $commitArrivals(['new-main-chat'=>$next,'second-in-scan'=>$more],11);
 $list = json_decode($group[0]['context_json'] ?? '{}',true)['gmail_inbox_review_v1'] ?? [];
 inbox_check(count($group)===1 && array_column($list['review']['items'] ?? [],'subject')===[$next['subject'],$more['subject']]
     && agent_connection_gmail_inbox_item_v1($pdo,$owner,$list['review']['items'][1]['item_ref'])['message_id']===$more['message_id'],
-    'the scheduled worker groups both messages in the newly focused private Chat');
+    'the scheduled worker groups both messages in Main Feed while a different Chat is focused');
 
 require_once dirname(__DIR__,2).'/includes/agent-connection-gmail-link-source-v1.php';
 $priorityRef = $byType['priority'][1]['review']['items'][0]['item_ref'];
 $prioritySource = vp3_gmail_chat_link_source_v1($pdo,$owner,0,11,(int)$byType['priority'][0]['id'],$priorityRef);
 $ordinaryRef = $list['review']['items'][1]['item_ref'];
-$listSource = vp3_gmail_chat_link_source_v1($pdo,$owner,0,12,(int)$group[0]['id'],$ordinaryRef);
+$listSource = vp3_gmail_chat_link_source_v1($pdo,$owner,0,11,(int)$group[0]['id'],$ordinaryRef);
 inbox_check($prioritySource['item_ref']===$priorityRef && $listSource['item_ref']===$ordinaryRef,
     'the exact priority post and second list entry resolve the original email for the inline reader');
 
@@ -89,6 +89,7 @@ $pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,updated_at) 
 // If the established conversation becomes shared, bootstrap a new private destination.
 $pdo->exec("UPDATE chat_conversations SET is_shared=1 WHERE id IN (11,12)");
 $pdo->exec("UPDATE agent_activity_state SET details_json='{}' WHERE user_id=1");
+vp3_main_feed_install_v1($pdo);
 $named = $mailMeta('default-private-agent','news@other.test','New mail for the personal agent');
 $commitArrivals(['default-private-agent'=>$named],56);
 $latestNamed = agent_connection_gmail_inbox_update_latest_v1($pdo,agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner));
@@ -155,8 +156,8 @@ foreach ([[13,0],[21,0],[57,0],[56,120000]] as [$ineligible,$age]) {
 }
 $pdo->exec("UPDATE chat_conversations SET is_shared=0 WHERE id=12");
 $focus(12);
-inbox_check(agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)===['agent_id'=>0,'conversation_id'=>12],
-    'a fresh focused private Chat receives the next arrival even with an older delivery binding');
+inbox_check(agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)===['agent_id'=>70,'conversation_id'=>56],
+    'the saved Main Feed remains the destination after changing the default agent or focused Chat');
 $focus(56);
 $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET last_status='checked' WHERE owner_user_id=1");
 $scheduledHttp = static function(string $method,string $url) use($history,$priorityArrived): array {
@@ -172,7 +173,7 @@ $due();
 agent_connection_gmail_inbox_sweep_v1($pdo,1,$scheduledHttp);
 $latest=agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
 inbox_check($latest['agent_id']===70 && $latest['conversation_id']===56 && $countMessages()===$beforeScheduled+1,
-    'the scheduled worker creates exactly one post in the open non-default private Chat 56');
+    'the scheduled worker creates exactly one post in Main Feed 56');
 $readPost=$pdo->prepare('SELECT * FROM chat_messages WHERE id=? AND conversation_id=56');
 $readPost->execute([$latest['message_id']]);
 $projected=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,70,56,$readPost->fetchAll());

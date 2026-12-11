@@ -322,7 +322,13 @@
     for(const child of previous)child.remove();
   }
   function render(){
-    window.dispatchEvent(new CustomEvent('vp3:phone-attention-changed',{detail:attention()}));
+    const callAttention=attention();
+    for(const button of document.querySelectorAll('.vp3-phone-sidebar-button')){
+      const ringing=callAttention?.incoming===true;
+      button.classList.toggle('is-ringing',ringing);
+      button.setAttribute('aria-label',ringing?'Incoming call — open Phone':'Open Phone');
+    }
+    window.dispatchEvent(new CustomEvent('vp3:phone-attention-changed',{detail:callAttention}));
     const focused=document.activeElement,barFocused=callbar.contains(focused),focusKey=layer.contains(focused)||barFocused?focused?.dataset?.phoneFocusKey:'',selection=focusKey&&'selectionStart' in focused?[focused.selectionStart,focused.selectionEnd]:null,scroll=body.scrollTop;
     updateNotice();
     renderConnections();renderContacts();renderCalls();renderVoicemails();renderCards();selectTab(activeTab);renderCallBar();

@@ -23,7 +23,7 @@ function vp3_replacement_chat_v1(PDO $pdo,array $u,int $agent,int $preferred): i
     $q->closeCursor();
     if(!$cid){
         require_once __DIR__.'/agent-chat-boundary-v380.php';
-        $cid=(int)vp3_agent_chat_create_conversation_v380($pdo,$u,vp3_private_owner_agent_v1($pdo,$u,$agent,true),'Shared list requests')['id'];
+        $cid=(int)vp3_agent_chat_existing_conversation_v1($pdo,$u,vp3_private_owner_agent_v1($pdo,$u,$agent,true))['id'];
     }
     vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$cid,currentRead:true,excludeArtistWorkspace:true);
     return $cid;

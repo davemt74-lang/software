@@ -59,6 +59,10 @@ if (!$pdo || !table_exists('chat_conversations')) {
 }
 
 $userId = (int)$user['id'];
+require_once dirname(__DIR__).'/includes/main-feed-v1.php';
+if((vp3_main_feed_v1($pdo,$userId)['conversation_id']??0)===$conversationId){
+    http_response_code(409);echo json_encode(['ok'=>false,'error'=>'Main Feed has a fixed name.']);exit;
+}
 $stmt = $pdo->prepare('UPDATE chat_conversations SET title=? WHERE id=? AND user_id=?');
 $stmt->execute([$title, $conversationId, $userId]);
 

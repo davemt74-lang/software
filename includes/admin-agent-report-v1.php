@@ -270,7 +270,7 @@ function vp3_admin_report_send_inner_v1(PDO $pdo,array $user,array $principal,ar
             $auth=vp3_admin_report_authority_v1($pdo,$user,$principal,$cid,$authority);
             $row=$request!==''?vp3_admin_report_existing_v1($pdo,$user,$principal,$request,$requestedCid,$queryHash):null;
             if($row===null){
-                if($cid===0)$cid=(int)vp3_agent_chat_create_conversation_v380($pdo,$auth['user'],$auth['agent'],'Admin dashboard report')['id'];
+                if($cid===0)$cid=(int)vp3_agent_chat_existing_conversation_v1($pdo,$auth['user'],$auth['agent'])['id'];
                 $q=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES (?,?,'user',?,?)");$q->execute([$cid,(int)$user['id'],$query,'{"skip_brain_archive":true}']);$userMid=(int)$pdo->lastInsertId();
                 $saved=['protocol'=>VP3_ADMIN_REPORT_V1,'owner_id'=>(int)$user['id'],'agent_id'=>(int)$principal['agent_id'],'conversation_id'=>$cid,'user_message_id'=>$userMid,'requested_conversation_id'=>$requestedCid,
                     'request_digest'=>$request,'query_hash'=>$queryHash,'view'=>$plan['view'],'options'=>$o,'parts'=>$parts,'clarification'=>$clarification,'causal_question'=>(bool)preg_match('/\bwhy\b/iu',$query)];

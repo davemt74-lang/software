@@ -150,7 +150,7 @@ function vp3_task_controls_link_schedule_v1(PDO $pdo,array $u,array $p,array $re
     $old=$record['reminder']??null;$plan=['operation'=>$old?'update':'create','schedule'=>array_intersect_key($schedule,array_flip(['title','timezone','start_local','recurrence','delivery']))];
     if($cid<1&&in_array($schedule['delivery'],['chat','both'],true)){
         $q=$pdo->prepare('SELECT id FROM chat_conversations WHERE user_id=? AND '.($agent?'user_agent_id=?':'user_agent_id IS NULL').' ORDER BY id DESC LIMIT 1');$q->execute($agent?[$owner,$agent]:[$owner]);$cid=(int)$q->fetchColumn();
-        if(!$cid&&function_exists('vp3_agent_chat_create_conversation_v380')){$a=$agent?vp3_agent_chat_resolve_agent_v380($pdo,$u,$agent):null;$cid=(int)vp3_agent_chat_create_conversation_v380($pdo,$u,$a,'Tasks and reminders')['id'];}
+        if(!$cid&&function_exists('vp3_agent_chat_existing_conversation_v1')){$a=$agent?vp3_agent_chat_resolve_agent_v380($pdo,$u,$agent):null;$cid=(int)vp3_agent_chat_existing_conversation_v1($pdo,$u,$a)['id'];}
         if(!$cid)throw new RuntimeException('Open a private Chat before scheduling Chat delivery.',409);
     }
     if($old)$plan['id']=(int)$old['id'];

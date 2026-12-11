@@ -315,7 +315,7 @@ function vp3_phone_agent_workspace_primary_chat_v1(PDO $pdo,array $user,int $age
     $row=vp3_phone_sql_v1($pdo,'SELECT id FROM chat_conversations WHERE user_id=? AND '.($agent>0?'user_agent_id=?':'user_agent_id IS NULL')
         .' ORDER BY id DESC LIMIT 1',$agent>0?[(int)$user['id'],$agent]:[(int)$user['id']])->fetch(PDO::FETCH_ASSOC);
     if ($row) return (int)$row['id'];
-    $chat=vp3_agent_chat_create_conversation_v380($pdo,$user,$agent>0?['id'=>$agent]:null,'Phone Agent');
+    $chat=vp3_agent_chat_existing_conversation_v1($pdo,$user,$agent>0?['id'=>$agent]:null);
     return (int)$chat['id'];
 }
 

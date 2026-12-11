@@ -124,6 +124,7 @@ try {
     VP3OperatorOwnerPhoneV1::install($pdo);
     vp3_profile_phone_install_v1($pdo);
     vp3_chat_read_ensure_schema_v1($pdo);
+    vp3_main_feed_install_v1($pdo);
     agent_connections_install_v1($pdo);
     vp3_dev_install_v1($pdo);
     agent_connection_health_install_v1($pdo);

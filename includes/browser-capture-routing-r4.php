@@ -137,7 +137,7 @@ function capture_r4_send(PDO $pdo,array $session,array $user,?array $agent,array
         if((int)$row['chat_message_id']>0){$result=capture_r4_result($pdo,$row,$user,$agent,true);if($recheck)$recheck();$pdo->commit();return $result;}
         vp3_browser_share_enforce_rate_v2010($pdo,$device);
         $conversation=$p['conversation_id']>0?vp3_agent_chat_conversation_v380($pdo,$p['conversation_id'],$owner,$agent,true)
-            :vp3_agent_chat_create_conversation_v380($pdo,$user,$agent,$c['source_title']?:'Browser annotations',artist_workspace_v181_scope_id($user));
+            :vp3_agent_chat_existing_conversation_v1($pdo,$user,$agent,artist_workspace_v181_scope_id($user));
         if(!$conversation)throw new RuntimeException('Conversation access changed.',403);
         if($p['folder_id']>0&&!personal_knowledge_folder($pdo,$user,$p['folder_id']))throw new RuntimeException('Folder access changed.',403);
         $publicId=vp3_extension_uuid_v2000();

@@ -478,12 +478,14 @@ if ($pdo) {
         }
     }
 
+    require_once __DIR__.'/includes/main-feed-v1.php';
+    $mainFeedId=vp3_main_feed_v1($pdo,(int)$user['id'])['conversation_id']??0;
     $adminHistoryScope=$adminAgentSurface?' AND c.user_agent_id=?':(user_agent_system_schema_ready_v236($pdo)?" AND NOT EXISTS (SELECT 1 FROM user_agents admin_a WHERE admin_a.id=c.user_agent_id AND admin_a.agent_role='platform_admin')":'');
     $stmt = $pdo->prepare(
-        'SELECT c.id,c.title,c.updated_at,COALESCE((SELECT cm.id FROM chat_messages cm WHERE cm.conversation_id=c.id ORDER BY cm.id DESC LIMIT 1),0) AS latest_message_id
+        'SELECT c.id,(c.id='.(int)$mainFeedId.') AS is_main_feed,c.title,c.updated_at,COALESCE((SELECT cm.id FROM chat_messages cm WHERE cm.conversation_id=c.id ORDER BY cm.id DESC LIMIT 1),0) AS latest_message_id
          FROM chat_conversations c
          WHERE c.user_id=?'.$adminHistoryScope.'
-         ORDER BY latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 40'
+         ORDER BY is_main_feed DESC,latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 40'
     );
     $stmt->execute($adminAgentSurface?[(int)$user['id'],(int)$adminSurfaceAgent['id']]:[(int)$user['id']]);
     $recent = $stmt->fetchAll();
@@ -699,12 +701,12 @@ foreach ($chatPosts as $post) {
         <div class="chat-history-label">Chats</div>
         <nav class="chat-history" id="chatHistory">
           <?php foreach ($recent as $conversation): ?>
-            <div class="chat-history-row" data-conversation-row="<?= (int)$conversation['id'] ?>">
+            <div class="chat-history-row" data-conversation-row="<?= (int)$conversation['id'] ?>"<?= !empty($conversation['is_main_feed'])?' data-main-feed':'' ?>>
               <button class="chat-history-item" type="button" data-conversation-id="<?= (int)$conversation['id'] ?>">
-                <span><?= e($conversation['title']) ?></span>
+                <span><?= !empty($conversation['is_main_feed'])?'Main Feed':e($conversation['title']) ?></span>
                 <small><?= e(date('M j', strtotime((string)$conversation['updated_at']))) ?></small>
               </button>
-              <button class="chat-history-delete" type="button" data-delete-conversation="<?= (int)$conversation['id'] ?>" aria-label="Delete <?= e($conversation['title']) ?>" title="Delete chat">×</button>
+              <?php if(empty($conversation['is_main_feed'])): ?><button class="chat-history-delete"  type="button" data-delete-conversation="<?= (int)$conversation['id'] ?>" aria-label="Delete <?= e($conversation['title']) ?>" title="Delete chat">×</button><?php endif; ?>
             </div>
           <?php endforeach; ?>
         </nav>

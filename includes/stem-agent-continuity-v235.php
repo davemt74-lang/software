@@ -21,9 +21,7 @@ function stem_agent_v131_conversation(PDO $pdo,int $userId,int $requested,bool $
     $s=$pdo->prepare("SELECT c.id FROM chat_conversations c WHERE c.user_id=? AND {$scope} ORDER BY c.updated_at DESC,c.id DESC LIMIT 1");
     $s->execute([$userId,...$params]);$found=(int)($s->fetchColumn()?:0);
     if($found>0||!$create)return $found;
-    $s=$pdo->prepare('INSERT INTO chat_conversations (user_id,user_agent_id,title,created_at,updated_at) VALUES (?,?,?,NOW(),NOW())');
-    $s->execute([$userId,$agent?(int)$agent['id']:null,mb_strimwidth($title,0,190,'…')]);
-    return (int)$pdo->lastInsertId();
+    return 0;
 }
 
 /** A client result may reconcile only the exact proposal issued to this session. */

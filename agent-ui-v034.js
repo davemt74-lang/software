@@ -64,7 +64,7 @@
     const chatButton = row.querySelector('.chat-history-item');
     const deleteButton = row.querySelector('[data-delete-conversation]');
     const conversationId = Number(chatButton?.dataset.conversationId || row.dataset.conversationRow || 0);
-    if (!conversationId || !chatButton) return;
+    if (!conversationId || !chatButton || row.hasAttribute('data-main-feed')) return;
 
     if (!row.querySelector('[data-rename-conversation]')) {
       const rename = document.createElement('button');

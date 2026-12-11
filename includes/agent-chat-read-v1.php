@@ -143,18 +143,26 @@ function vp3_chat_read_sidebar_v1(PDO $pdo,array $user,array $conversationIds): 
     if(!has_permission('account.access',$live)||!has_permission('chat.access',$live))throw new RuntimeException('forbidden',403);
     $out=[];
     if($ids){
-        $slots=implode(',',array_fill(0,count($ids),'?'));$eligible=vp3_chat_read_eligible_sql_v1($pdo);
-        $stmt=$pdo->prepare("SELECT c.id,COALESCE(c.user_agent_id,0) AS agent_id,
-            SUM(CASE WHEN m.id IS NOT NULL AND r.message_id IS NULL THEN 1 ELSE 0 END) AS unread_count
+        $slots=implode(',',array_fill(0,count($ids),'?'));
+        $count='0';
+        if(schema_metadata_table_exists($pdo,'vp3_paired_phone_owner_replies_v1')){
+            $count="(SELECT COUNT(*) FROM vp3_paired_phone_turns_v1 t
+                JOIN vp3_phone_devices_v1 d ON d.id=t.device_id AND d.owner_user_id=t.owner_user_id
+                LEFT JOIN vp3_paired_phone_owner_replies_v1 o ON o.phone_message_id=t.user_message_id
+                WHERE t.owner_user_id=c.user_id AND t.conversation_id=c.id AND t.agent_id=COALESCE(c.user_agent_id,0)
+                AND d.device_status='approved' AND d.expires_at>".time()." AND o.phone_message_id IS NULL)";
+        }
+        $stmt=$pdo->prepare("SELECT c.id,COALESCE(c.user_agent_id,0) AS agent_id,$count AS phone_count,
+            (SELECT COUNT(*) FROM chat_messages m
+             WHERE m.conversation_id=c.id AND m.role='assistant' AND TRIM(m.message)<>''
+             AND NOT EXISTS(SELECT 1 FROM agent_chat_read_receipts_v1 r WHERE r.owner_user_id=c.user_id
+                AND r.agent_id=COALESCE(c.user_agent_id,0) AND r.conversation_id=c.id AND r.message_id=m.id)) AS agent_count
             FROM chat_conversations c
-            LEFT JOIN chat_messages m ON m.conversation_id=c.id AND ($eligible)
-            LEFT JOIN agent_chat_read_receipts_v1 r ON r.owner_user_id=c.user_id AND r.agent_id=COALESCE(c.user_agent_id,0)
-                AND r.conversation_id=c.id AND r.message_id=m.id
             WHERE c.user_id=? AND c.id IN ($slots) AND (COALESCE(c.user_agent_id,0)=0 OR EXISTS
                 (SELECT 1 FROM user_agents a WHERE a.id=c.user_agent_id AND a.owner_user_id=c.user_id AND a.is_active=1))
             GROUP BY c.id,c.user_agent_id");
         $stmt->execute([(int)$live['id'],...$ids]);
-        foreach($stmt->fetchAll(PDO::FETCH_ASSOC) as $row)$out[]=['conversation_id'=>(int)$row['id'],'agent_id'=>(int)$row['agent_id'],'unread_count'=>(int)$row['unread_count']];
+        foreach($stmt->fetchAll(PDO::FETCH_ASSOC) as $row)$out[]=['conversation_id'=>(int)$row['id'],'agent_id'=>(int)$row['agent_id'],'phone_count'=>(int)$row['phone_count'],'agent_count'=>(int)$row['agent_count']];
     }
     return ['owner_user_id'=>(int)$live['id'],'conversations'=>$out];
 }
