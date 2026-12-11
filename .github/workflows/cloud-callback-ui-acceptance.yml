@@ -1,0 +1,31 @@
+name: Cloud Operator callback controls
+on:
+  push:
+    branches: ['cloud-verify/callbacks-19f2b0641d']
+permissions:
+  contents: read
+jobs:
+  callbacks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 19f2b0641d10788adafb3e66a16373d536ec8e3b
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring, dom
+          coverage: none
+      - name: Callback grouping and schedule checks
+        run: php tests/operator-call-returns-v1.php
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          bash tools/install-ci-chromium.sh
+      - name: Desktop and phone callback controls
+        run: node tests/initiative-chat-loop-browser.mjs --operator-callbacks
