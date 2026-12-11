@@ -10,7 +10,7 @@ $commitArrivals=static function(array $messages,int $chat=11) use ($pdo,$reviewR
     $pdo->prepare('UPDATE agent_connection_gmail_inbox_v1 SET claim_key=?,next_check_at=? WHERE owner_user_id=1')
         ->execute([$claim,gmdate('Y-m-d H:i:s',time()+90)]);
     $before=(int)$pdo->query('SELECT MAX(id) FROM chat_messages')->fetchColumn();
-    agent_connection_gmail_inbox_finish_v1($pdo,$reviewRow(),$claim,['status'=>'checked','messages'=>$messages]);
+    agent_connection_gmail_inbox_finish_v1($pdo,$reviewRow()+['_scan_trigger'=>'scheduled'],$claim,['status'=>'checked','messages'=>$messages]);
     inbox_check($reviewRow()['claim_key']===null && $reviewRow()['last_status']==='checked','the worker commits a live arrival scan');
     $q=$pdo->prepare("SELECT * FROM chat_messages WHERE conversation_id=? AND id>? ORDER BY id");
     $q->execute([$chat,$before]);
@@ -31,6 +31,8 @@ inbox_check(count($byType)===2 && ($byType['ordinary'][1]['routine_digest']??fal
     && array_column($byType['ordinary'][1]['review']['items'],'subject')===[$ordinary['subject']]
     && ($byType['priority'][1]['review']['items'][0]['summary']??null)===$watched['preview'],
     'an important untagged request posts silently and the watched email gets its own exact summary');
+inbox_check($monitor()['scheduled_scan']['summary']==='1 routine · 1 priority · 2 Chat posts · Routine update posted',
+    'mixed mail counts one quiet post and one priority post from the same scan');
 inbox_check($commitArrivals($messages)===[],'replaying the live scan creates no additional Chat post');
 $priorityOnly=$mailMeta('priority-only-marker','vip@example.test','Second dispatch');
 $posts=$commitArrivals(['priority-only-marker'=>$priorityOnly]);
@@ -177,6 +179,16 @@ $projected=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,70,56,$readP
 $marker=json_decode($projected[0]['context_json'],true)['gmail_inbox_review_v1'];
 inbox_check(array_column($marker['review']['items'],'subject')===['Scheduled arrival for the open Chat'],
     'the stored Chat 56 update opens the scheduled email');
+$workerResult = $monitor()['scheduled_scan'];
+inbox_check($workerResult['summary']==='1 routine · 0 priority · 1 Chat post' && $workerResult['trigger']==='scheduled',
+    'a worker result identifies the exact posted routine batch');
+$due();
+$overdue = agent_connection_gmail_inbox_overdue_ref_v1($reviewRow(),agent_connection_gmail_inbox_sync_row_v1($pdo,$reviewRow()));
+agent_connection_gmail_inbox_check_overdue_v1($pdo,$owner,$overdue,static fn():array=>$history([],"902"));
+$afterOpen = $monitor();
+inbox_check($afterOpen['scan_result']['trigger']==='open_chat' && $afterOpen['scan_result']['summary']==='0 routine · 0 priority · No new Chat post'
+    && $afterOpen['scheduled_scan']===$workerResult && $afterOpen['latest_arrivals']['total']===1,
+    'an empty open-Chat fallback preserves the previous scheduled result and last nonempty arrival separately');
 $due();
 agent_connection_gmail_inbox_sweep_v1($pdo,1,$scheduledHttp);
 inbox_check($countMessages()===$beforeScheduled+1 && agent_connection_gmail_inbox_update_latest_v1($pdo,$scope)===$latest,
@@ -237,6 +249,8 @@ $before=$countMessages();
 inbox_check($reviewRow()['next_check_at']>gmdate('Y-m-d H:i:s') && vp3_gmail_push_receive_v1($pdo,$envelope,$pushSettings,$pushHttp)===204
     && $watchCalls===1 && $pushReads===['904'] && $countMessages()===$before+1 && $reviewRow()['history_id']==='905',
     'Google wakes the closed-Chat worker before the timer and reads from the last committed cursor');
+inbox_check($monitor()['scan_result']['trigger']==='google_push' && $monitor()['scheduled_scan']['summary']==='0 routine · 0 priority · No new Chat post',
+    'a Google-triggered scan cannot impersonate the timer');
 inbox_check(vp3_gmail_push_receive_v1($pdo,$envelope,$pushSettings,$pushHttp)===204 && $pushReads===['904'],
     'Google redelivery is acknowledged without another provider scan');
 $due();

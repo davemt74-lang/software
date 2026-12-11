@@ -35,6 +35,8 @@ function agent_connection_gmail_inbox_install_v1(PDO $pdo): void
         scan_failure VARCHAR(32) NULL,
         last_scan_attempt_at DATETIME NULL,
         last_scan_trigger VARCHAR(12) NULL,
+        scan_result_json TEXT NULL,
+        scheduled_scan_result_json TEXT NULL,
         FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (connection_id) REFERENCES agent_connections_v1(id) ON DELETE CASCADE".($sqlite ? ')' : ",
         INDEX idx_gmail_inbox_review_due_v1 (enabled,next_check_at)
@@ -43,7 +45,8 @@ function agent_connection_gmail_inbox_install_v1(PDO $pdo): void
     $columns = $sqlite
         ? array_column($pdo->query('PRAGMA table_info(agent_connection_gmail_inbox_v1)')->fetchAll(PDO::FETCH_ASSOC),'name')
         : array_column($pdo->query('SHOW COLUMNS FROM agent_connection_gmail_inbox_v1')->fetchAll(PDO::FETCH_ASSOC),'Field');
-    foreach (['scan_failure'=>'VARCHAR(32)','last_scan_attempt_at'=>'DATETIME','last_scan_trigger'=>'VARCHAR(12)'] as $name=>$type) {
+    foreach (['scan_failure'=>'VARCHAR(32)','last_scan_attempt_at'=>'DATETIME','last_scan_trigger'=>'VARCHAR(12)',
+        'scan_result_json'=>'TEXT','scheduled_scan_result_json'=>'TEXT'] as $name=>$type) {
         if (!in_array($name,$columns,true)) $pdo->exec("ALTER TABLE agent_connection_gmail_inbox_v1 ADD COLUMN $name $type NULL");
     }
     vp3_gmail_push_install_v1($pdo);

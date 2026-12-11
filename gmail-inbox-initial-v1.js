@@ -1423,7 +1423,7 @@
         if (!m || !inScope() || chatTarget() !== conversationId || !itemRef(updateAccess?.scope_ref)) return null;
         return {state:m.state,push_state:m.push_state,last_trigger:m.last_trigger,last_attempt_at:m.last_attempt_at,
           last_push_at:m.last_push_at,last_checked_at:m.last_checked_at,next_check_at:m.next_check_at,
-          scan_failure:m.scan_failure,observed_at:monitorReadAt};
+          scheduled_scan:m.scheduled_scan,scan_result:m.scan_result,scan_failure:m.scan_failure,observed_at:monitorReadAt};
       },
       renderMessageBody:(panel,text,links,bodyClass,display,subject,documents,captureSource,sender) => renderOpenedEmail(panel,text,links,null,bodyClass,display,subject,documents,captureSource,sender)});
   }

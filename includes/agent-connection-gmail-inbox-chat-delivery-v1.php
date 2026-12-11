@@ -327,7 +327,7 @@ function agent_connection_gmail_inbox_priority_history_v1(PDO $pdo,array $scope,
 }
 
 /** Run inside the same private Inbox transaction that owns these unposted batches. */
-function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $agentId,int $conversationId): int
+function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $agentId,int $conversationId,?array &$delivered=null): int
 {
     if (!agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$agentId,$conversationId,true)) return 0;
     $posted = 0;
@@ -392,6 +392,9 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         // Content-analysis handles ordinary actionable mail independently.
         // A priority watch always goes to Chat, without duplicating other triage posts.
         $normalPost = $digest || ($remaining>0 && ($arrivalList || !agent_email_running_report_enabled_v1($scope['policy'])));
+        if ($delivered !== null) {
+            $delivered[$row['batch_id']] = ['routine'=>$normalPost,'posts'=>count($priorityPosts)+(int)$normalPost];
+        }
         if (!$normalPost) {
             // The batch is complete even when only its individual priority posts were emitted.
             $attach->execute([$agentId,$conversationId,$priorityPosts ? end($priorityPosts) : 0,$row['id'],$scope['owner']]);

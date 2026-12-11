@@ -1750,6 +1750,9 @@
     if (id === 'gmail') {
       const m = snapshot?.gmail?.monitor || window.VP3GmailInboxInitialV1?.scanDiagnostics?.(conversationId);
       if (m) {
+        for (const [label,result] of [['Scheduled Gmail worker',m.scheduled_scan],['Latest Gmail scan',m.scan_result]]) {
+          if (result?.summary) mailboxPairs.push([label,initiativeDebugTime(result.at)+' · '+result.summary]);
+        }
         for (const [label,value] of [['Inbox status',m.state],['Google watch',m.push_state],['Last scan trigger',m.last_trigger],
           ['Last scan attempt',initiativeDebugTime(m.last_attempt_at)],['Last Google signal',initiativeDebugTime(m.last_push_at)],
           ['Last successful inbox scan',initiativeDebugTime(m.last_checked_at)],['Next backup scan',initiativeDebugTime(m.next_check_at)],
