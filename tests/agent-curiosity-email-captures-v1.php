@@ -293,8 +293,9 @@ cc_check($reopenedManual['capture']['note']===$manualInput['note']&&$reopenedMan
 // The native MySQL capture tests retain independent row-lock and receipt-fence coverage.
 reminder_schema_v1($pdo);
 $reviewedNotes='Bring the selected workshop comparison.';
+$futureReminderTime=(new DateTimeImmutable('tomorrow 10:00',new DateTimeZone('America/Phoenix')))->format('Y-m-d\TH:i');
 foreach (['calendar'=>['user_calendar_events',['title'=>'Review selected workshop','timezone'=>'America/Phoenix','date'=>'2026-12-12','start_time'=>'10:00']],
-    'reminder'=>['agent_reminders_v1',['title'=>'Review selected workshop','timezone'=>'America/Phoenix','start_local'=>'2026-12-12T10:00']]] as $kind=>[$table,$fields]) {
+    'reminder'=>['agent_reminders_v1',['title'=>'Review selected workshop','timezone'=>'America/Phoenix','start_local'=>$futureReminderTime]]] as $kind=>[$table,$fields]) {
     $saveAction=static fn(array $reviewed,?Closure $guard=null):array=>gmail_email_capture_save_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,$kind,
         ['text'=>$captureMail['body'],'fields'=>$reviewed,'capture_id'=>$savedManual['id']],$guard??$manualGuard,$manualTransport);
     $legacyAction=$saveAction($fields);$blankAction=$saveAction($fields+['notes'=>" \n "]);
