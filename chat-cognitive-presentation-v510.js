@@ -1746,7 +1746,19 @@
     const {snapshot,conversationId} = current;
     if (conversationId === 0) return {status:current.connectionState&&current.connectionState!=='ready'?'Waiting for Chat':'Save this Chat',tone:'muted',summary:''};
     if(id==='operator')return {status:signal?.label||'Phone status unavailable',tone:debugJobTone[signal?.state]||'muted',summary:'Incoming routing and voicemail',pairs:signal?.details||[],groups:[]};
-    if (!snapshot) return {status:current.request ? 'Checking…' : 'Status unavailable',tone:'muted',summary:''};
+    const mailboxPairs = [];
+    if (id === 'gmail') {
+      const m = snapshot?.gmail?.monitor || window.VP3GmailInboxInitialV1?.scanDiagnostics?.(conversationId);
+      if (m) {
+        for (const [label,value] of [['Inbox status',m.state],['Google watch',m.push_state],['Last scan trigger',m.last_trigger],
+          ['Last scan attempt',initiativeDebugTime(m.last_attempt_at)],['Last Google signal',initiativeDebugTime(m.last_push_at)],
+          ['Last successful inbox scan',initiativeDebugTime(m.last_checked_at)],['Next backup scan',initiativeDebugTime(m.next_check_at)],
+          ['Last scan failure',m.scan_failure],['Mailbox status observed',initiativeDebugTime(m.observed_at || snapshot?.observed_at)]]) {
+          if (value && value !== '—') mailboxPairs.push([label,value]);
+        }
+      }
+    }
+    if (!snapshot) return {status:current.request ? 'Checking…' : 'Status unavailable',tone:'muted',summary:'',pairs:mailboxPairs};
     const engagement = snapshot.engagement || {};
     const marketing = id === 'marketing' ? marketingDebugDetails(snapshot.marketing) : null;
     const scan = engagement.specialist_scan?.specialists?.[id];
@@ -1766,6 +1778,7 @@
       || (Object.hasOwn(debugReviewNotes,reviewGate) ? debugReviewNotes[reviewGate] : '');
     const matches = Number.isSafeInteger(scan?.chat_matches) && scan.chat_matches >= 0 ? String(scan.chat_matches) : '';
     const pairs = [
+      ...mailboxPairs,
       ...(signal?.details || []),
       ['Source coverage',debugCoverage[scan?.coverage]],['Source findings',findings],
       ['Last source scan',scan && initiativeDebugTime(engagement.specialist_scan?.at)],

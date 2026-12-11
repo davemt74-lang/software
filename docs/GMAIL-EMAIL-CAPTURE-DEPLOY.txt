@@ -74,7 +74,6 @@ an area or opening a form; its reviewed final action remains explicit.
 
 Actions
 - Save annotation: save the selected passage or area with an optional owner note.
-- Saved annotations: reopen saved notes and highlights for this email and Chat.
 - Analyze text: analyze the selected excerpt through the selected Agent's native
   foreground Conversation service. Only that excerpt and source headers are sent.
 - Snap photo: explicitly choose this VP3 tab in the browser picker. Native Region
@@ -95,7 +94,7 @@ Actions
   Chat. It stages the request in the original composer and waits for Send. A
   different typed Chat draft is preserved. No source token or raw image is added.
 - Search Amazon: review the phrase and explicitly open an Amazon search.
-- Recent analyses: reopen saved results for this exact email, Agent and Chat,
+- In Email actions, choose Saved analyses to reopen annotations or saved results for this exact email, Agent and Chat,
   including after a page reload. Listing, reopening and resuming status checks
   do not dispatch another model request. History is paged in groups of ten.
   Failed attempts retain their received-response inspector. Reopening a photo

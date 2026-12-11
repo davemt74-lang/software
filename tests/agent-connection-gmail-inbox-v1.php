@@ -61,6 +61,10 @@ try {
         source_type VARCHAR(80) NOT NULL, source_id BIGINT UNSIGNED NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         is_read TINYINT NOT NULL DEFAULT 0, read_at DATETIME NULL)");
     agent_connections_install_v1($pdo);
+    $pdo->exec('ALTER TABLE agent_connection_gmail_inbox_receipts_v1 DROP COLUMN phone_arrival_agent_id');
+    inbox_check(!vp3_gmail_push_storage_ready_v1($pdo),'an older inbox receipt schema requires the database upgrade');
+    agent_connection_gmail_inbox_receipts_install_v1($pdo);
+    inbox_check(vp3_gmail_push_storage_ready_v1($pdo),'existing inbox receipts can be upgraded for push delivery');
     $owner = ['id'=>1,'is_active'=>1];
     $mailbox = 'owner@example.test';
     $token = ['external_account_id'=>'owner-fixture','account_email'=>$mailbox,'access_token'=>'fixture-inbox-access',
@@ -466,8 +470,9 @@ try {
         'recovery completes with both earlier and missed-window messages saved once');
     inbox_check(count($historicalItems)===2 && in_array('Earlier offer',array_column($historicalItems,'subject'),true),
         'the earlier message remains in the quiet catch-up group');
+    $postedCount++;
     inbox_check(count($notices())===1 && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$postedCount,
-        'recovery stays quiet in both notifications and Chat');
+        'missed live mail receives a quiet Chat digest while earlier historical mail stays in catch-up');
     inbox_check($scanStatus()===array_replace($beforeRecovery,['in_progress'=>false]),
         'recovery preserves the last verified live scan while discarding incomplete page counts');
     $recoveredArrival = $arrivalsView();

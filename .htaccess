@@ -1,5 +1,8 @@
 <IfModule mod_rewrite.c>
 RewriteEngine On
+# Preserve the Google-signed bearer token on Apache CGI/FastCGI installations.
+RewriteCond %{HTTP:Authorization} ^Bearer\x20 [NC]
+RewriteRule ^api/gmail-push-v1\.php$ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 RewriteRule ^private(?:/|$) - [F,L,NC]
 
 # Public Canvas routes expose only the published revision for the named app.

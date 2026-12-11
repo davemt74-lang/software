@@ -207,3 +207,50 @@ foreach ([['903',12],['904',0]] as [$event,$focusedChat]) {
         'replaying scheduled event '.$event.' preserves its exact message');
     $latest = $binding;
 }
+
+$due();
+agent_connection_gmail_inbox_sweep_v1($pdo,1,static fn():array=>$history([],'904'));
+// The webhook and timer contend for the same checkpoint. A watch receipt is ahead of that checkpoint.
+$pushSettings=['topic'=>'projects/vp3-test/topics/vp3-gmail','subscription'=>'projects/vp3-test/subscriptions/gmail-inbox',
+    'service_account'=>'push@vp3-test.iam.gserviceaccount.com','audience'=>'https://vp3.example.test/api/gmail-push-v1.php'];
+foreach ($pushSettings as $k=>$v) putenv('VP3_GMAIL_PUSH_'.strtoupper($k).'='.$v);
+inbox_check(vp3_gmail_push_config_v1()==$pushSettings,'Gmail watch configuration is accepted');
+require __DIR__.'/gmail-push-auth-v1.php';
+$watchCalls=0;
+$pushReads=[];
+$pushHttp=static function(string $method,string $url,array $headers,?array $body) use (&$watchCalls,&$pushReads,$history,$priorityArrived,$pushSettings): array {
+    $path=parse_url($url,PHP_URL_PATH);
+    if ($path && str_ends_with($path,'/watch') && $body===['topicName'=>$pushSettings['topic'],'labelIds'=>['INBOX'],'labelFilterBehavior'=>'INCLUDE']) {
+        $watchCalls++;
+        return ['status'=>200,'json'=>['historyId'=>'9999','expiration'=>(string)((time()+604800)*1000)]];
+    }
+    if (str_ends_with($path,'/history')) {
+        parse_str(parse_url($url,PHP_URL_QUERY),$params); $pushReads[]=$params['startHistoryId'];
+        return $history($params['startHistoryId']==='904' ? [inbox_event('905',['push-mail'])] : [],'905');
+    }
+    if (str_ends_with($path,'/messages/push-mail')) return ['status'=>200,'json'=>inbox_message('push-mail',(int)$priorityArrived,'arrival@example.test','New delivery')];
+    return ['status'=>404,'json'=>[]];
+};
+$envelope=['subscription'=>$pushSettings['subscription'],'message'=>['data'=>base64_encode(json_encode(['emailAddress'=>$mailbox,'historyId'=>905]))]];
+$before=$countMessages();
+inbox_check($reviewRow()['next_check_at']>gmdate('Y-m-d H:i:s') && vp3_gmail_push_receive_v1($pdo,$envelope,$pushSettings,$pushHttp)===204
+    && $watchCalls===1 && $pushReads===['904'] && $countMessages()===$before+1 && $reviewRow()['history_id']==='905',
+    'Google wakes the closed-Chat worker before the timer and reads from the last committed cursor');
+inbox_check(vp3_gmail_push_receive_v1($pdo,$envelope,$pushSettings,$pushHttp)===204 && $pushReads===['904'],
+    'Google redelivery is acknowledged without another provider scan');
+$due();
+agent_connection_gmail_inbox_sweep_v1($pdo,1,$pushHttp);
+inbox_check($countMessages()===$before+1 && $pushReads===['904','905'] && $watchCalls===1,
+    'the backup scan adds no duplicate and watch registration is reused');
+$actual=agent_connection_gmail_inbox_latest_arrivals_v1($pdo,$matterScope());
+inbox_check(($actual['items'][0]['received_at']??null)===gmdate('Y-m-d\TH:i:s\Z',intdiv((int)$priorityArrived,1000)),
+    'the latest mail retains its provider receipt time after an empty backup scan');
+$watch=vp3_gmail_watch_row_v1($pdo,$reviewRow(),$pushSettings);
+inbox_check((int)$watch['last_signal_at']>0 && (int)$watch['expires_at']>time(),'specialist watch health uses an observed signal and provider expiration');
+if (in_array('--emit-push-chat',$argv,true)) {
+    $latest=agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
+    $readPost->execute([$latest['message_id']]);
+    $projected=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,70,56,$readPost->fetchAll());
+    echo 'SCHEDULED_CHAT='.json_encode(['message'=>$projected[0],'updates'=>agent_connection_gmail_inbox_update_state_v1($pdo,$scope)['inbox_updates']],JSON_THROW_ON_ERROR)."\n";
+}
+foreach ($pushSettings as $k=>$v) putenv('VP3_GMAIL_PUSH_'.strtoupper($k));

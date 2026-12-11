@@ -10,6 +10,8 @@ const html = base.replace('agentId:0,initialConversationId:35','agentId:70,initi
   .replace('</body>',`<script>window.VP3_GMAIL_INBOX_INITIAL_V1={endpoint:'/api/gmail-inbox-initial-v1.php',
     connectionsUrl:'/connections.php',csrf:'fixture',ownerKey:'1',agentId:70};</script>
     <script src="/gmail-inbox-initial-v1.js" defer></script></body>`);
+const push = process.argv.includes('--push');
+const subject = push ? 'New delivery' : 'Scheduled arrival for the open Chat';
 const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 try {
   const page = await browser.newPage();
@@ -35,7 +37,7 @@ try {
         timedOut=true;
         return;
       }
-      return route.fulfill({json:{ok:true,review:{state:'needs_start',limit:50,inbox_background:{state:'checked'},
+      return route.fulfill({json:{ok:true,review:{state:'needs_start',limit:50,inbox_background:{state:'checked',last_checked_at:'2026-12-11T13:00:00Z'},
         inbox_updates:result?.updates ?? {scope_ref:'e'.repeat(64),pending:false,latest:null}}}});
     }
     const messages=[];
@@ -57,15 +59,18 @@ try {
   await page.waitForResponse(response=>response.url().includes('gmail-inbox-initial')&&response.request().method()==='POST');
   assert.equal(await page.locator('[data-gmail-inbox-update]').count(),0);
   // Run the recurring worker with native test storage only after Chat is already showing history.
-  const out=execFileSync('php',['tests/agent-connection-gmail-inbox-v1.php','--emit-scheduled-chat'],{encoding:'utf8'});
+  const out=execFileSync('php',['tests/agent-connection-gmail-inbox-v1.php',push ? '--emit-push-chat' : '--emit-scheduled-chat'],{encoding:'utf8'});
   result=JSON.parse(out.match(/^SCHEDULED_CHAT=(.+)$/m)[1]);
   const card=page.locator('[data-chat-conversation-id="56"][data-chat-message-id="'+result.message.id+'"] [data-gmail-inbox-update]');
-  await card.getByText('Scheduled arrival for the open Chat',{exact:true}).waitFor({timeout:45000});
+  await card.getByText(subject,{exact:true}).waitFor({timeout:45000});
   assert.equal(await card.getByRole('button',{name:'Open',exact:true}).count(),1);
   assert.equal(await card.getByRole('button',{name:'Reply',exact:true}).count(),1);
   await page.waitForResponse(response=>response.url().includes('gmail-inbox-initial')&&response.request().method()==='POST',{timeout:45000});
   assert.equal(await card.count(),1);
   assert.equal(documentLoads,1);
+  const monitor=await page.evaluate(()=>[window.VP3GmailInboxInitialV1.scanDiagnostics(56),window.VP3GmailInboxInitialV1.scanDiagnostics(57)]);
+  assert.equal(monitor[0]?.last_checked_at,'2026-12-11T13:00:00Z');
+  assert.equal(monitor[1],null);
   assert.ok(timedOut && statusReads>=3 && postReads>=1);
-  console.log('PASS scheduled scan and replay while Chat 56 stays open: one durable post, one visible card, Open and Reply, no clicks or refresh');
+  console.log('PASS '+(push?'Google push':'scheduled scan')+' and replay while Chat 56 stays open: one durable post, one visible card, Open and Reply, no clicks or refresh');
 } finally { await browser.close(); }

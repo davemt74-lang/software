@@ -141,6 +141,12 @@ return [
             'client_id' => '',     // VP3_GMAIL_CLIENT_ID
             'client_secret' => '', // VP3_GMAIL_CLIENT_SECRET
             'redirect_uri' => '',   // VP3_GMAIL_REDIRECT_URI · https://vp3.example.com/connection-oauth.php
+            'push' => [ // Same values for the web server and the Cloud agent worker.
+                'topic' => '', // projects/PROJECT/topics/vp3-gmail
+                'subscription' => '', // projects/PROJECT/subscriptions/vp3-gmail
+                'audience' => '', // Exact public HTTPS URL of api/gmail-push-v1.php
+                'service_account' => '', // OIDC identity on the authenticated push subscription
+            ],
         ],
         'youtube' => [
             'api_key' => '', // VP3_YOUTUBE_API_KEY · restrict to YouTube Data API v3

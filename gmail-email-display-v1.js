@@ -107,10 +107,12 @@
     });
     imageButton.title = 'Loads images from the sender’s servers for this email.';
     htmlButton.disabled = !display.html;
-    toolbar.append(htmlButton, textButton, imageButton, status);
-    root.append(toolbar, content);
+    const notices = node('div', undefined, 'vp3-gmail-email-notices');
+    notices.append(status);
+    toolbar.append(htmlButton, textButton, imageButton);
+    root.append(toolbar, notices, content);
     parent.append(root);
-    window.VP3ProductionEmailV1?.mountReader(toolbar, message);
+    window.VP3ProductionEmailV1?.mountReader(toolbar, message, notices);
     const entry = {root, refreshCapture: () => {
       if (!disposed && root.getClientRects().length && captureFactory && !capture?.accessRevoked && !capture?.current?.()) {capture?.destroy();capture=captureFactory();}
     }, destroy: () => { disposed = true; captureFactory=null;capture?.destroy(); observer?.disconnect(); frame?.remove(); root.remove(); mounted.delete(entry); }};
@@ -133,7 +135,7 @@
         capture?.destroy();
         const installedDoc=body.ownerDocument;
         captureFactory = () => {
-          const entry=window.VP3GmailEmailCaptureV1?.mount({root,toolbar,content,body,frame,message,
+          const entry=window.VP3GmailEmailCaptureV1?.mount({root,toolbar,notices,content,body,frame,message,
             source:options.captureSource ?? message.capture_source,isCurrent:() => !disposed && body.isConnected
               &&(!frame||frame.contentDocument===installedDoc)&&(options.isCurrent?.() ?? true)});
           if(entry)options.onCaptureMount?.(entry);

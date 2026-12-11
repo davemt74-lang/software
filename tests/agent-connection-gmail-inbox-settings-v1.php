@@ -146,7 +146,7 @@ try {
     $base['inbox_revision'] = $saved()['revision'];
     $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET pending_event_id='18446744073709551616',pending_offset=2,
         pending_fingerprint='prior',history_page_token='page',claim_key='worker',last_review_json='{}' WHERE owner_user_id=1");
-    $pdo->exec("INSERT INTO agent_connection_gmail_inbox_receipts_v1 VALUES (1,'first'),(2,'second');
+    $pdo->exec("INSERT INTO agent_connection_gmail_inbox_receipts_v1 (owner_user_id,message_key) VALUES (1,'first'),(2,'second');
         INSERT INTO notifications VALUES (1,'agent_connection_gmail_inbox','agent_email_inbox_review'),
             (2,'agent_connection_gmail_inbox','agent_email_inbox_review'),(1,'watch','agent_email_sender_watch');");
     inbox_settings_check(agent_connection_gmail_inbox_save_v1($pdo,$user,$base+['enabled'=>'1','ignore_senders'=>'new@example.com'],$http) === 'inbox_saved'
@@ -274,7 +274,7 @@ try {
     };
     $syncView = static fn(): ?array => agent_connection_gmail_inbox_sync_view_v1($pdo,$saved());
     $noticeCount = (int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn();
-    $pdo->prepare('INSERT INTO agent_connection_gmail_inbox_receipts_v1 VALUES (1,?)')
+    $pdo->prepare('INSERT INTO agent_connection_gmail_inbox_receipts_v1 (owner_user_id,message_key) VALUES (1,?)')
         ->execute([agent_connection_gmail_inbox_key_v1($saved(),'message:historical_priority')]);
     inbox_settings_check($step()===true && $syncView()['status']==='pending' && $syncView()['reviewed']===1
         && $saved()['history_id']===$activationCursor && $saved()['last_checked_at']===null && $saved()['last_review_json']===null,
