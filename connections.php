@@ -169,7 +169,11 @@ if ($inboxGrantChanged) {
 $inboxCanEnable = $inboxReady && $providerReady && agent_connection_gmail_inbox_authority_v1($user, $connection);
 $inboxEnabled = !empty($inboxPolicy['enabled']);
 $inboxActive = $inboxCanEnable && $inboxEnabled;
-$inboxMonitor = $inboxActive ? agent_connection_gmail_inbox_background_status_v1($pdo, $user, includeResults: false) : null;
+$inboxScope = $inboxActive ? agent_connection_gmail_inbox_bound_scope_v1($pdo,$user) : null;
+$inboxMonitor = ($inboxScope['state'] ?? '') === 'ready'
+    ? agent_connection_gmail_inbox_background_view_v1($pdo,$inboxScope,includeResults:false) : null;
+$latestInboxUrl = !empty($inboxScope['generation']) && $inboxScope['provider_ready'] && agent_connection_gmail_inbox_batches_ready_v1($pdo)
+    ? agent_connection_gmail_inbox_latest_post_url_v1($pdo,$inboxScope) : null;
 $inboxSync = $inboxActive ? agent_connection_gmail_inbox_sync_view_v1($pdo, $inboxPolicy) : null;
 $inboxStatus = $inboxMonitor['state'] ?? ($inboxActive ? ($inboxPolicy['last_status'] ?? '') : '');
 $inboxCheckedAt = $inboxActive ? ($inboxPolicy['last_checked_at'] ?? '') : '';
@@ -206,6 +210,15 @@ $notices = [
     'test_limited' => ['info', 'Gmail was checked recently. Wait a moment and try again.'],
     'youtube_picks_saved' => ['success', 'Your YouTube music preferences were saved.'],
     'youtube_history_saved' => ['success', 'Your VP3 playback history settings were updated.'],
+    'inbox_check_changed' => ['info', 'The inbox check has already advanced or is unavailable. See its current status below.'],
+    'inbox_check_working' => ['info', 'A Gmail check is already running.'],
+    'inbox_check_retry' => ['info', 'Gmail is waiting for its scheduled retry.'],
+    'inbox_check_incomplete' => ['error', 'The check could not finish. See the inbox status below.'],
+    'inbox_check_recovery' => ['info', 'Gmail advanced the saved inbox recovery.'],
+    'inbox_check_pending' => ['info', 'Inbox updates are waiting to post to Agent Chat.'],
+    'inbox_check_delivered' => ['success', 'A waiting inbox update was posted to Agent Chat.'],
+    'inbox_check_found' => ['info', 'New mail was found. No new Chat post has been verified.'],
+    'inbox_check_empty' => ['info', 'No new matching inbox mail was found in this check.'],
     'inbox_saved' => ['success', 'Inbox review settings saved.'],
     'inbox_sync_continued' => ['success', 'Gmail catch-up will continue from the last saved page.'],
     'inbox_catchup_resumed' => ['success', 'Recent mail review is scheduled from its saved position.'],
@@ -233,6 +246,9 @@ $notices = [
 ];
 $result = $_GET['result'] ?? '';
 $notice = is_string($result) ? ($notices[$result] ?? null) : null;
+if (is_string($result) && preg_match('/^inbox_check_posted_([1-9][0-9]{0,2})$/D',$result,$matches)) {
+    $notice = ['success', $matches[1].' new '.($matches[1] === '1' ? 'email' : 'emails').' found. An inbox update was posted to Agent Chat.'];
+}
 $inboxNotice = $connected && is_string($result) && str_starts_with($result, 'inbox_') ? $notice : null;
 $autosendNotice = $connected && is_string($result) && str_starts_with($result, 'autosend_') ? $notice : null;
 $noticeProvider = is_string($result) && str_starts_with($result, 'youtube_') ? 'youtube' : 'gmail';
@@ -469,6 +485,17 @@ header('Cache-Control: private, no-store');
                                   <?php elseif (!$embedded && $inboxStatus === 'checked' && !is_array($inboxReview)): ?>
                                     <p class="connections-muted">No new inbox messages found yet.</p>
                                   <?php endif; ?>
+                                  <?php if ($inboxMonitor && $inboxStatus !== 'unavailable'): ?>
+                                    <form method="post" action="<?= e(url('/connection-gmail-inbox.php')) ?>">
+                                      <?= csrf_field() ?>
+                                      <?= $settingsField ?>
+                                      <input type="hidden" name="check_ref" value="<?= e(agent_connection_gmail_inbox_manual_ref_v1($inboxScope['policy'])) ?>">
+                                      <button class="connections-button connections-secondary" type="submit" name="action" value="check_now"<?= in_array($inboxStatus,['working','restart_required'],true) ? ' disabled' : '' ?>>Check Gmail now</button>
+                                    </form>
+                                  <?php endif; ?>
+                                  <?php if ($latestInboxUrl !== null): ?>
+                                    <a class="connections-button connections-secondary" href="<?= e($latestInboxUrl) ?>"<?= $appLinkTarget ?>>Open latest inbox post</a>
+                                  <?php endif; ?>
                                   <?php if ($inboxCheckedAt): ?>
                                     <p class="connections-muted connections-inbox-time">Last checked <time datetime="<?= e(str_replace(' ', 'T', $inboxCheckedAt) . 'Z') ?>"><?= e($inboxCheckedAt) ?> UTC</time></p>
                                   <?php elseif ($inboxActive): ?>
@@ -570,6 +597,13 @@ header('Cache-Control: private, no-store');
                                       <input type="checkbox" name="content_analysis" value="1"<?= !empty($inboxRules['content_analysis']) ? ' checked' : '' ?><?= !agent_email_running_report_ready_v1($pdo) ? ' disabled' : '' ?>>
                                       <span><strong>Analyze email content for the running report</strong><small>Requires Email triage. Enabling analysis starts a quiet review of recent inbox mail. Sends excerpts from selected Gmail threads, including your replies, to the configured VP3 Cloud AI model to identify important findings and follow-up questions. Background analysis uses Cloud tokens.</small></span>
                                     </label>
+                                    <?php if (($inboxSync['status'] ?? '') === 'pending'): ?>
+                                      <p class="connections-notice" role="status"><strong>Quiet catch-up is active.</strong>
+                                        <?= !empty($inboxSync['retry_at']) ? 'The saved page will retry automatically.' : 'The worker is reviewing the saved inbox window.' ?>
+                                        <?= (int)$inboxSync['checked'] ?> messages checked.</p>
+                                    <?php elseif (($inboxSync['status'] ?? '') === 'truncated' && $inboxSync['mode'] === 'recovery'): ?>
+                                      <p class="connections-muted">The current recovery window is incomplete. See its status above.</p>
+                                    <?php endif; ?>
                                     <label class="connections-permission">
                                       <input type="checkbox" name="catch_up_recent" value="1">
                                       <span><strong>Catch up quietly on recent mail</strong><small>With classification enabled, select this and save Inbox review to check up to 200 messages from the past seven days. An existing review continues from its saved position. Routine mail stays in summaries. New priority-list matches are announced in private Chat.</small></span>

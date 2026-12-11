@@ -536,7 +536,7 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
 {
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
     vp3_phone_push_delivery_need_v1(!array_diff(array_keys($input),['event_ref','receipt_token','kind','preview_result'])
-        && (!array_key_exists('preview_result',$input)||in_array($input['preview_result'],['activity','private','timeout','unavailable','access','no_template','network','invalid'],true))
+        && (!array_key_exists('preview_result',$input)||in_array($input['preview_result'],['activity','background_action','private','timeout','unavailable','access','no_template','network','invalid'],true))
         &&is_string($input['event_ref']??null)&&preg_match('/^[a-f0-9]{32}$/D',$input['event_ref'])===1
         &&vp3_phone_push_decode_v1($input['receipt_token']??null,32)!==null&&($input['kind']??null)==='displayed');
     $hint=vp3_phone_push_delivery_event_v1($pdo,$input['event_ref']);

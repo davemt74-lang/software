@@ -46,13 +46,43 @@ async function phonePushActivityPreview(payload){
   }catch(_error){return {reason:controller.signal.aborted?'timeout':'network'};}
   finally{clearTimeout(timer);}
 }
+// The push subscription stays available to an installed PWA when a background fetch lacks its holder cookie.
+async function phonePushBackgroundAction(payload,primary){
+  if(!payload||primary.title||!['access','network','timeout','unavailable'].includes(primary.reason)
+    ||!self.registration.pushManager||!self.crypto?.subtle)return primary;
+  const controller=new AbortController();
+  let timer;
+  const timedOut=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(primary);},3500);});
+  const read=async()=>{
+    const subscription=await self.registration.pushManager.getSubscription(),auth=subscription?.getKey('auth');
+    if(!auth||controller.signal.aborted)return primary;
+    const key=await self.crypto.subtle.importKey('raw',auth,{name:'HMAC',hash:'SHA-256'},false,['sign']);
+    const signature=await self.crypto.subtle.sign('HMAC',key,new TextEncoder().encode('vp3-phone-action-preview-v1:'+payload.event_ref));
+    const proof=btoa(String.fromCharCode(...new Uint8Array(signature))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+    const url=new URL('./api/phone-push-action-preview-v1.php',self.location.href);
+    const response=await fetch(url.href,{method:'POST',credentials:'omit',mode:'same-origin',redirect:'error',cache:'no-store',
+      referrerPolicy:'no-referrer',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
+      body:JSON.stringify({event_ref:payload.event_ref,proof})});
+    if(!response.ok)return primary;
+    const value=await response.json(),caption=value.activity_preview;
+    if(value.ok===true&&value.preview_result==='private')return {reason:'private'};
+    if(value.ok===true&&typeof caption?.title==='string'&&caption.title.trim()&&Array.from(caption.title).length<=80
+      &&typeof caption.body==='string'&&caption.body.trim()&&Array.from(caption.body).length<=160)
+      return {title:caption.title,body:caption.body,reason:'background_action'};
+    return primary;
+  };
+  try{return await Promise.race([read(),timedOut]);}catch{return primary;}finally{clearTimeout(timer);}
+}
 async function phonePushDisplayed(payload,result){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
   try{
     // This narrow capability reports only a successful showNotification call.
     // It is never used to read private content, resolve a source or claim a tap.
-    await fetch(phoneReceiptURL.href,{method:'POST',credentials:'omit',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
+    const send=()=>fetch(phoneReceiptURL.href,{method:'POST',keepalive:true,credentials:'omit',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({event_ref:payload.event_ref,receipt_token:payload.receipt_token,kind:'displayed',preview_result:result})});
+    let response;
+    try{response=await send();}catch(error){if(controller.signal.aborted)throw error;}
+    if(!response||[502,503,504].includes(response.status))await send();
   }catch(_error){/* A lost receipt does not change the visible notification. */}
   finally{clearTimeout(timer);}
 }
@@ -86,7 +116,7 @@ self.addEventListener('fetch',event=>{
     event.respondWith(fetch(req).catch(async()=>(await (await caches.open(shellCache)).match(shoppingAssets[0]))||Response.error()));
   }
 });
-self.addEventListener('install',event=>{event.waitUntil(caches.open(shellCache).then(cache=>cache.addAll(shoppingAssets)).then(()=>self.skipWaiting()));});
+self.addEventListener('install',event=>{event.waitUntil(caches.open(shellCache).then(cache=>cache.addAll(shoppingAssets)).catch(()=>{}).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',event=>{event.waitUntil(caches.delete('vp3-shopping-v1:'+phoneAppURL.pathname).then(()=>self.clients.claim()));});
 self.addEventListener('push',event=>{
   const payload=phonePushPayload(event);
@@ -94,7 +124,7 @@ self.addEventListener('push',event=>{
   // Duplicate delivery uses the same tag instead of silently discarding a push.
   const options={body:'Tap to view your update.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
     tag:payload?'vp3-phone-'+payload.event_ref:'vp3-phone-update',renotify:false,silent:false,data:payload?{v:1,event_ref:payload.event_ref}:null};
-  event.waitUntil(phonePushActivityPreview(payload).then(preview=>{
+  event.waitUntil(phonePushActivityPreview(payload).then(preview=>phonePushBackgroundAction(payload,preview)).then(preview=>{
     if(preview.body)options.body=preview.body;
     return self.registration.showNotification(preview.title??'New update',options)
       .then(()=>payload?phonePushDisplayed(payload,preview.reason??'activity'):undefined);

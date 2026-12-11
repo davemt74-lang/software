@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createHmac,webcrypto} from 'node:crypto';
 import vm from 'node:vm';
 const source=fs.readFileSync(new URL('../phone-service-worker-v1.js',import.meta.url),'utf8');
 const reference='a'.repeat(32),token=Buffer.alloc(32,17).toString('base64url');
@@ -12,11 +13,13 @@ function setup(options={}){
  const self={location:script,registration:{scope:options.scope||app.href,showNotification:(title,data)=>{shown.push({title,...structuredClone(data)});return options.show?options.show(title,data):Promise.resolve();}},
   clients:{claim:async()=>{facts.claim++;},matchAll:async value=>{facts.matches++;assert.deepEqual(JSON.parse(JSON.stringify(value)),{type:'window',includeUncontrolled:true});return options.clients||[];},openWindow:async url=>{opened.push(url);return null;}},
   skipWaiting:async()=>{facts.skip++;},addEventListener:(name,fn)=>handlers.set(name,fn)};
- const sandbox={self,URL,JSON,Object,Array,Number,String,RegExp,Promise,AbortController,
+ if(options.auth){self.crypto=webcrypto;self.registration.pushManager={getSubscription:async()=>({getKey:name=>name==='auth'?options.auth:null})};}
+ const sandbox={self,TextEncoder,btoa,URL,JSON,Object,Array,Number,String,RegExp,Promise,AbortController,
   fetch:async(url,request)=>{
     if(new URL(url).pathname.endsWith('/phone-location-v1.php')){
       previews.push({url,request});return options.preview?options.preview(url,request):{ok:true,json:async()=>({ok:true,trip_delay_minutes:null})};
     }
+    if(new URL(url).pathname.endsWith('/phone-push-action-preview-v1.php'))return options.background(url,request);
     requests.push({url,request});return options.fetch?options.fetch(url,request):{ok:true,status:200};
   },
   setTimeout:(fn,ms)=>{const id=Symbol('timeout');timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)};
@@ -88,14 +91,29 @@ await test('preview timeout, unapproved details and missing sessions preserve a 
 await test('display receipt is a bounded credential-free POST to the fixed deployment-local endpoint',async()=>{
  const b=setup();await b.push(payload).promise;assert.equal(b.requests.length,1);const {url,request}=b.requests[0];assert.equal(url,'https://phone.test/vp3/api/phone-push-receipt-v1.php');assert.equal(request.method,'POST');assert.equal(request.credentials,'omit');assert.equal(request.mode,'same-origin');assert.equal(request.cache,'no-store');assert.equal(request.redirect,'error');assert.equal(request.referrerPolicy,'no-referrer');assert.equal(request.headers['X-VP3-Phone'],'1');assert.equal(request.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,receipt_token:token,kind:'displayed',preview_result:'unavailable'});assert.equal(b.timers.size,0);
 });
+await test('installed phone gets an action-specific alert when its background fetch lacks a pairing cookie',async()=>{
+ const auth=Buffer.alloc(16,7);
+ const b=setup({auth,preview:()=>({ok:false,status:401}),background:(_url,request)=>{
+   assert.equal(request.credentials,'omit');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,
+     proof:createHmac('sha256',auth).update('vp3-phone-action-preview-v1:'+reference).digest('base64url')});
+   return {ok:true,json:async()=>({ok:true,activity_preview:{title:'My Agent',body:'My Agent prepared an email draft. Tap to review.'}})};
+ }});
+ await b.push(payload).promise;assert.equal(b.shown[0].title,'My Agent');assert.match(b.shown[0].body,/email draft/);
+ assert.equal(JSON.parse(b.requests[0].request.body).preview_result,'background_action');
+});
+await test('a temporary receipt failure retries without displaying another notification',async()=>{
+ let attempts=0;const b=setup({fetch:()=>({ok:++attempts===2,status:attempts===2?200:503})});
+ await b.push(payload).promise;assert.equal(b.shown.length,1);assert.equal(attempts,2);
+ assert.ok(b.requests.every(e=>e.request.keepalive===true));
+});
 await test('no displayed receipt is sent before notification rendering succeeds',async()=>{
  const gate=defer(),b=setup({show:()=>gate.promise}),pending=b.push(payload);await flush();assert.equal(b.shown.length,1);assert.equal(b.requests.length,0);gate.resolve();await pending.promise;assert.equal(b.requests.length,1);
 });
 await test('a rejected showNotification cannot invent a displayed receipt',async()=>{
  const b=setup({show:()=>Promise.reject(Error('OS denied display'))});await assert.rejects(b.push(payload).promise,/OS denied display/);assert.equal(b.shown.length,1);assert.equal(b.requests.length,0);
 });
-await test('receipt transport failures do not suppress the visible notification or create retries',async()=>{
- for(const response of [()=>Promise.reject(Error('offline')),()=>({ok:false,status:503})]){const b=setup({fetch:response});await b.push(payload).promise;assert.equal(b.shown.length,1);assert.equal(b.requests.length,1);assert.equal(b.timers.size,0);}
+await test('receipt transport failures allow one bounded retry and leave the visible notification intact',async()=>{
+ for(const response of [()=>Promise.reject(Error('offline')),()=>({ok:false,status:503})]){const b=setup({fetch:response});await b.push(payload).promise;assert.equal(b.shown.length,1);assert.equal(b.requests.length,2);assert.equal(b.timers.size,0);}
 });
 await test('a hung receipt request aborts after its bounded lifetime',async()=>{
  const b=setup({fetch:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError')),{once:true}))}),pending=b.push(payload);await flush();assert.equal(b.shown.length,1);assert.equal(b.timers.size,1);b.expire();await pending.promise;assert.equal(b.requests[0].request.signal.aborted,true);assert.equal(b.requests.length,1);

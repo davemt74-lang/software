@@ -25,6 +25,50 @@ function agent_connection_gmail_inbox_overdue_ref_v1(array $policy,?array $sync=
     return agent_connection_gmail_inbox_key_v1($policy,'overdue-check-v1:'.$policy['revision'].':'.$policy['next_check_at'].':'.$policy['claim_key'].$checkpoint);
 }
 
+/** Bind the form to the exact live checkpoint, including a completed empty scan. */
+function agent_connection_gmail_inbox_manual_ref_v1(array $policy): string
+{
+    return agent_connection_gmail_inbox_key_v1($policy,'connections-check:'.json_encode([
+        $policy['revision'],$policy['history_id'],$policy['history_page_token'],$policy['pending_offset'],
+        $policy['claim_key'],$policy['next_check_at'],$policy['last_checked_at'],
+    ],JSON_THROW_ON_ERROR));
+}
+
+function agent_connection_gmail_inbox_latest_post_url_v1(PDO $pdo,array $scope): ?string
+{
+    $latest = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
+    return $latest ? url('/chat.php?agent='.($latest['agent_id'] ?: 'system').'&conversation_id='.$latest['conversation_id']
+        .'&message_id='.$latest['message_id']) : null;
+}
+
+function agent_connection_gmail_inbox_check_now_v1(PDO $pdo,array $user,string $ref,?callable $http=null): string
+{
+    $scope = agent_connection_gmail_inbox_bound_scope_v1($pdo,$user);
+    if ($scope['state'] !== 'ready' || !$scope['provider_ready'] || !$scope['generation']
+        || !agent_connection_gmail_inbox_receipts_ready_v1($pdo) || !agent_connection_gmail_inbox_batches_ready_v1($pdo)) {
+        return 'inbox_unavailable';
+    }
+    $policy = $scope['policy'];
+    if (!hash_equals(agent_connection_gmail_inbox_manual_ref_v1($policy),$ref)) return 'inbox_check_changed';
+    if (!$policy['next_check_at']) return 'inbox_unavailable';
+    $now = agent_commerce_time_pa2();
+    if ($policy['next_check_at'] > $now) {
+        if (!empty($policy['claim_key'])) return 'inbox_check_working';
+        if ($policy['last_status'] === 'retrying') return 'inbox_check_retry';
+    }
+    $outcome = null;
+    $before = agent_connection_gmail_inbox_latest_post_url_v1($pdo,$scope);
+    $ran = agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http,false,true,$outcome);
+    if ($ran === null) return 'inbox_check_changed';
+    if (($outcome['status'] ?? '') !== 'checked') return 'inbox_check_incomplete';
+    if ($outcome['historical']) return 'inbox_check_recovery';
+    if (agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) return 'inbox_check_pending';
+    if (agent_connection_gmail_inbox_latest_post_url_v1($pdo,$scope) !== $before) {
+        return $outcome['total'] > 0 ? 'inbox_check_posted_'.$outcome['total'] : 'inbox_check_delivered';
+    }
+    return $outcome['total'] > 0 ? 'inbox_check_found' : 'inbox_check_empty';
+}
+
 /** Offer one due thread or one initial catch-up for a previously opted-in account. */
 function agent_connection_gmail_inbox_content_work_v1(PDO $pdo,array $scope,DateTimeImmutable $now): ?array
 {
@@ -352,7 +396,15 @@ function agent_connection_gmail_diagnostics_projection_v1(PDO $pdo,array $scope,
         $steps[] = ['blocked','The saved Gmail content-analysis state could not be read.','content_analysis_read_failed'];
     }
     try {
-        $steps[] = agent_connection_gmail_diagnostics_delivery_v1($pdo,$scope,$agentId,$conversationId);
+        $delivery = agent_connection_gmail_diagnostics_delivery_v1($pdo,$scope,$agentId,$conversationId);
+        if ($conversationId !== null && agent_connection_gmail_inbox_batches_ready_v1($pdo)) {
+            $latest = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
+            $arrival = $latest ? sprintf('Latest inbox post: conversation %d, message %d.',
+                $latest['conversation_id'],$latest['message_id']) : 'No verified inbox post is recorded.';
+            if (agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) $arrival .= ' Inbox updates are waiting to post.';
+            $delivery[1] = $arrival.' '.$delivery[1];
+        }
+        $steps[] = $delivery;
     } catch (JsonException) {
         $steps[] = ['blocked','A saved Gmail delivery record could not be decoded.','gmail_delivery_record_invalid'];
     } catch (Throwable) {
@@ -410,7 +462,8 @@ function agent_connection_gmail_diagnostics_scan_v1(PDO $pdo,array $scope,array 
             'claim_expired' => ['overdue','The inbox worker claim expired. Keep Agent Chat open to resume the scan.','gmail_scan_claim_expired'],
             default => ['overdue','A scheduled inbox scan is due. Keep Agent Chat open to run it.','gmail_scan_due'],
         },
-        $catchupDetail !== null => ['retrying',$catchupDetail.' New arrivals use the recurring inbox check.','gmail_catchup_retry'],
+        $catchupDetail !== null => ['retrying',$catchupDetail.(!empty($view['last_checked_at'])
+            ? ' Last completed recurring check: '.$view['last_checked_at'].'.' : ' No completed recurring check is recorded.'),'gmail_catchup_retry'],
         ($sync['status'] ?? '') === 'pending' => ['working',sprintf('Recent-inbox scan is in progress. %d messages checked.',(int)$sync['checked'])],
         ($sync['status'] ?? '') === 'truncated' => ['blocked',sprintf('Recent-inbox scan reached its limit after %d messages. Review may be incomplete.',(int)$sync['checked'])],
         ($view['state'] ?? '') === 'working' => ['working','An inbox scan has an active worker claim.'],

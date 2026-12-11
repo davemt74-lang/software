@@ -110,7 +110,7 @@ function agent_connection_gmail_inbox_batch_save_v1(PDO $pdo,array $policy,strin
     $report = agent_connection_gmail_inbox_batch_report_v1($raw);
     if ($report === null) return;
     $digest = ($report['routine_digest'] ?? false) === true;
-    $quiet = !$digest && !agent_connection_gmail_inbox_report_needs_alert_v1($report);
+    $quiet = !$digest && empty($report['arrival_list']) && !agent_connection_gmail_inbox_report_needs_alert_v1($report);
     if ($quiet && !$retainArrivals) return;
     if ($digest) $notificationId = null;
     $generation = agent_connection_gmail_inbox_notice_generation_v1($policy);

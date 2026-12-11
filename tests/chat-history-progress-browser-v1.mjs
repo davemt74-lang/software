@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const files=['chat.js','chat.css','agent-orb.css','chat-loading-progress-v1.js','chat-connection-diagnostics-v1.js','chat-message-unread-v1.js','chat-message-unread-v1.css'];
@@ -12,6 +13,11 @@ const shell=await fs.readFile(new URL('../chat-legacy-v108.php',import.meta.url)
 const startup=shell.match(/<div id="chatStartupProgress"[\s\S]*?<\/script>/)?.[0];
 assert.ok(startup,'Use the initial counter from the real page template');
 const html=base.replace('<div id="chatWelcome">',startup+'<div id="chatWelcome">').replace('</style>','#chatThread{height:650px;max-height:calc(100vh - 180px);overflow-y:auto;flex:none}</style>').replace('</body>', '<aside class="vp3-orb-root"><button type="button" class="vp3-orb-ball" aria-label="Open Agent Chat"><span class="vp3-public-orb"></span></button><span class="vp3-orb-state"><span data-orb-voice-state>Ready</span></span></aside><script>window.VP3_CHAT_MESSAGE_UNREAD_V1={endpoint:"/api/agent-chat-read-v1.php"};window.VP3_ORB_CONFIG={ownerKey:"1",workingAttentionBinding:"owner-session"};</script><link rel="stylesheet" href="/agent-orb.css"><script src="/chat-loading-progress-v1.js"></script><link rel="stylesheet" href="/chat-message-unread-v1.css"><script src="/chat-message-unread-v1.js"></script></body>');
+// Open the real Connections page, rendered against an isolated inbox delivery.
+const connectionsFixture=new URL('./fixtures/gmail-inbox-initial-page-v1.php',import.meta.url);
+const inboxPage=execFileSync(process.env.VP3_PHP_BINARY||'php',[connectionsFixture.pathname,'app=gmail',JSON.stringify({
+ state:'idle',inbox_background:{state:'checked'},latest_post_url:'/chat.php?agent=system&conversation_id=35&message_id=18',
+})],{encoding:'utf8'});
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 const artifacts=path.resolve(process.env.VP3_CHAT_PROGRESS_ARTIFACTS||'test-results/chat-history-progress');await fs.mkdir(artifacts,{recursive:true});
 let cases=0;
@@ -22,6 +28,8 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   await context.route(origin+'/**',async route=>{
    const name=new URL(route.request().url()).pathname.slice(1);
+   if(name==='connections.php')return route.fulfill({contentType:'text/html',body:inboxPage});
+   if(name==='chat.php')return route.fulfill({contentType:'text/html',body:html});
    if(!name)return route.fulfill({contentType:'text/html',body:html});
    if(sources[name])return route.fulfill({contentType:name.endsWith('.css')?'text/css':'text/javascript',body:sources[name]});
    if(name.endsWith('.js')||name.endsWith('.css'))return route.fulfill({body:'',contentType:name.endsWith('.js')?'text/javascript':'text/css'});
@@ -38,6 +46,9 @@ try{
     if(initialPause&&!input.before_message_id&&input.conversation_id===35)await new Promise(resolve=>initialRelease=resolve);
     if(input.before_message_id&&pauseOlder)await new Promise(resolve=>olderRelease=resolve);
     if(olderError&&input.before_message_id)return route.fulfill({status:503,json:{ok:false,error:'Unavailable'}}).catch(()=>{});
+    if(input.source_message_id===18 && input.conversation_id===35){
+     return route.fulfill({json:{ok:true,conversation:{id:35},messages:[{id:18,role:'assistant',message:'Gmail inbox update for this scan'}]}});
+    }
     const forward=input.after_message_id||(!input.before_message_id&&input.conversation_id===37?32:0);
     const end=input.conversation_id===36?1001:forward?Math.min(125,forward+15):Math.min(125,(input.before_message_id||126)-1),start=input.conversation_id===36?1001:forward?forward+1:Math.max(1,end-14);
     const messages=Array.from({length:end-start+1},(_,i)=>({id:start+i,role:'assistant',message:'Saved message '+(start+i)}));
@@ -113,6 +124,14 @@ try{
    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:9}})));
    await page.evaluate(()=>VP3ChatLoadingProgressV1.refresh());assert.equal(await progress.isVisible(),false,'Changing actor clears prior progress');
    assert.deepEqual(errors,[]);assert.equal(requests.some(r=>r.action==='send'),false,'Waiting, paging and progress never submit a model turn');
+   await page.goto(origin+'/connections.php');
+   assert.equal(await page.getByRole('button',{name:'Check Gmail now',exact:true}).isEnabled(),true);
+   await page.getByRole('link',{name:'Open latest inbox post',exact:true}).click();
+   const exactPost=page.locator('#chatThread [data-chat-conversation-id="35"][data-chat-message-id="18"]');
+   await exactPost.waitFor();
+   assert.equal(await exactPost.innerText().then(t=>t.includes('Gmail inbox update for this scan')),true);
+   assert.equal(requests.some(r=>r.action==='load'&&r.conversation_id===35&&r.source_message_id===18),true);
+   console.log('PASS Connections opens the exact older inbox update in Agent Chat at '+width+'px');
    cases++;console.log('PASS history pages, retained HTTP status, drafts, live DOM, retry, truthful orb progress and actor fencing at '+width+'px');
   }catch(error){console.error(JSON.stringify({width,rows:await page.locator('#chatThread .message').count(),pager:await page.locator('[data-chat-history-newer]').allTextContents(),requests:requests.slice(-8)}));throw error;}finally{initialRelease?.();olderRelease?.();await context.close();}
  }
