@@ -154,7 +154,7 @@ function csg_schema(PDO $pdo):void
         retired_at DATETIME NULL,engine_key VARCHAR(40) DEFAULT 'stonefellow',instructions TEXT,voice_enabled INTEGER DEFAULT 1,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
     csg_ddl($pdo,"CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INT UNSIGNED,user_agent_id BIGINT UNSIGNED NULL,
-        title VARCHAR(190) DEFAULT '',team_workspace_id INTEGER NULL,is_shared INTEGER DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
+        title VARCHAR(190) DEFAULT '',artist_workspace_id INTEGER NULL,team_workspace_id INTEGER NULL,is_shared INTEGER DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
     csg_ddl($pdo,'CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id BIGINT UNSIGNED,user_id INT UNSIGNED NULL,role VARCHAR(20),message TEXT,context_json TEXT,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
     csg_ddl($pdo,'CREATE TABLE user_data_policies(owner_user_id INT,resource_type VARCHAR(40),resource_id VARCHAR(100),audience_scope VARCHAR(30),owner_agents_allowed SMALLINT,profile_agent_allowed SMALLINT,stonefellow_shared SMALLINT)');
     csg_ddl($pdo,'CREATE TABLE user_agent_data_rules(agent_id BIGINT,resource_type VARCHAR(40),resource_id VARCHAR(100),access_mode VARCHAR(20))');

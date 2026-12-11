@@ -5696,7 +5696,12 @@
     'click',
     () => {
       beginNewChat();
-      void ensureConversationPa3(true).catch(error=>alert(error.message));
+      const revision = chatRevision;
+      void ensureConversationPa3(true).catch(() => {
+        if (revision === chatRevision && !conversationId && thread.dataset.view === 'chat') {
+          showChatTurnNotice('Could not create the chat. Your draft is kept. Use + to try again.');
+        }
+      });
     }
   );
 
