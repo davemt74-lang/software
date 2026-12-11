@@ -41,7 +41,8 @@ function vp3_phone_push_worker_fence_v1(PDO $pdo,array $subscription,array $vapi
         // beyond the source event's remaining lifetime.
         $wire=$payload;
         unset($wire['named_alerts']);
-        if (!empty($payload['named_alerts']) && vp3_phone_lock_screen_mode_v1($ctx['device'])!=='private') {
+        if (vp3_phone_uses_notification_switch_v1($ctx['device'])
+            || (!empty($payload['named_alerts']) && vp3_phone_lock_screen_mode_v1($ctx['device'])!=='private')) {
             // Resolve action-only text under the final recipient and source checks.
             // Detailed excerpts still require a live preview at display time.
             $preview=vp3_phone_push_activity_preview_v1($pdo,$ctx['device'],['event_ref'=>$event['event_ref']],$now,'',true);

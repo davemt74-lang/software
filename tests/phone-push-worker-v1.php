@@ -75,6 +75,11 @@ $adopt=vp3_phone_device_v1($pdo,$second['token'],'push_switch',$switchData);
 ppd_check($adopt['push']['default_enabled'] && $adopt['device']['push']['single_switch']
     &&$wireCaption()['display']['title']==='Sol' && str_contains($wireCaption()['display']['body'],'test notification'),
     'a default-On phone replaces the legacy private caption with its agent and action');
+$beforeHandshake=$prepared;
+unset($beforeHandshake['named_alerts']);
+$firstAlert=vp3_phone_push_worker_fence_v1($pdo,$send2['subscription'],$send2['vapid'],$beforeHandshake,$send2['options'],$now);
+ppd_check(json_decode($firstAlert['payload'],true,8,JSON_THROW_ON_ERROR)['display']===$wireCaption()['display'],
+    'a newly updated phone receives a named first alert before its worker handshake finishes');
 $result2=$dispatch($send2);
 ppd_check($result2['state']==='accepted'&&count($wires)===2&&$wires[1]['headers']['Authorization'][0]===$authorization,'separate queue events reuse the identical protected VAPID token');
 vp3_phone_push_delivery_finish_v1($pdo,$send2['claim'],$result2,time());
