@@ -449,12 +449,11 @@ function agent_connection_gmail_inbox_update_destination_v1(PDO $pdo,array $scop
         ?? agent_connection_gmail_inbox_update_latest_v1($pdo,$scope,includeRoutine:false);
 }
 
-/** Resolve new arrivals separately from the saved first-review and specialist handoff links. */
+/** Keep new arrivals in the established private inbox Chat, even when another tab is active. */
 function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $scope): ?array
 {
     require_once __DIR__.'/schema-metadata.php';
-    if (!schema_metadata_table_exists($pdo,'chat_messages')
-        || !schema_metadata_column_exists($pdo,'chat_conversations','updated_at')) return null;
+    if (!schema_metadata_table_exists($pdo,'chat_messages')) return null;
 
     $owner = $scope['owner'];
     $agents = [];
@@ -470,6 +469,18 @@ function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $sco
     foreach (['artist_workspace_id','team_workspace_id','is_shared'] as $column) {
         if (schema_metadata_column_exists($pdo,'chat_conversations',$column)) $private .= " AND COALESCE(c.$column,0)=0";
     }
+    $findPrivate = static function(int $conversation) use ($pdo,$owner,$agents,$private): ?array {
+        $query = $pdo->prepare("SELECT c.user_agent_id FROM chat_conversations c WHERE c.user_id=? AND c.id=?"
+            .$private.agent_commerce_lock_pa2($pdo));
+        $query->execute([$owner,$conversation]);
+        $row = $query->fetch(PDO::FETCH_ASSOC);
+        if (!$row || ($row['user_agent_id'] !== null && !isset($agents[(int)$row['user_agent_id']]))) return null;
+        return ['agent_id'=>(int)$row['user_agent_id'],'conversation_id'=>$conversation];
+    };
+    $binding = agent_connection_gmail_inbox_chat_delivery_current_v1($pdo,$scope['user']);
+    if ($binding && ($target = $findPrivate($binding['conversation_id']))) return $target;
+    $binding = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
+    if ($binding && ($target = $findPrivate($binding['conversation_id']))) return $target;
     if (schema_metadata_column_exists($pdo,'agent_activity_state','surface')
         && schema_metadata_column_exists($pdo,'agent_activity_state','details_json')) {
         $query = $pdo->prepare("SELECT details_json FROM agent_activity_state WHERE user_id=? AND surface='chat'");
@@ -479,16 +490,11 @@ function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $sco
         $focused = (int)($activity['conversation_id'] ?? 0);
         if (($activity['chat_focused'] ?? false) === true && ($activity['visible'] ?? false) === true
             && $age >= -5000 && $age <= 90000 && $focused > 0) {
-            // Resolve the open conversation's principal before applying the offline default.
-            $query = $pdo->prepare("SELECT c.user_agent_id FROM chat_conversations c WHERE c.user_id=? AND c.id=?"
-                .$private.agent_commerce_lock_pa2($pdo));
-            $query->execute([$owner,$focused]);
-            $row = $query->fetch(PDO::FETCH_ASSOC);
-            if ($row && ($row['user_agent_id'] === null || isset($agents[(int)$row['user_agent_id']]))) {
-                return ['agent_id'=>(int)$row['user_agent_id'],'conversation_id'=>$focused];
-            }
+            $target = $findPrivate($focused);
+            if ($target) return $target;
         }
     }
+    if (!schema_metadata_column_exists($pdo,'chat_conversations','updated_at')) return null;
     $agent = $agents ? reset($agents) : null;
     [$condition,$params] = vp3_agent_chat_scope_sql_v380($agent);
     $query = $pdo->prepare("SELECT c.id FROM chat_conversations c WHERE c.user_id=? AND $condition".$private
@@ -516,8 +522,7 @@ function agent_connection_gmail_inbox_update_deliver_v1(PDO $pdo,array $user,int
             agent_connection_gmail_inbox_batch_save_v1($pdo,$scope['policy'],(string)($scope['policy']['last_review_json'] ?? ''));
         }
         if (!agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) return agent_connection_gmail_inbox_update_state_v1($pdo,$scope);
-        $destination = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)
-            ?? agent_connection_gmail_inbox_update_destination_v1($pdo,$scope);
+        $destination = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope);
         $targetAgent = $destination['agent_id'] ?? $agentId;
         $targetChat = $destination['conversation_id'] ?? $conversationId;
         agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$targetAgent,$targetChat);

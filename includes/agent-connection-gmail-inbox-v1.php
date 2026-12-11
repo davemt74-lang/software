@@ -580,8 +580,7 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             $scope = agent_connection_gmail_inbox_bound_scope_v1($pdo,$user);
             if ($scope['state'] === 'ready' && $scope['provider_ready'] && $scope['generation'] !== null
                 && agent_connection_gmail_inbox_batches_ready_v1($pdo) && agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) {
-                $target = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)
-                    ?? agent_connection_gmail_inbox_update_destination_v1($pdo,$scope);
+                $target = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope);
                 if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id']);
             }
         }
