@@ -119,11 +119,12 @@ function agent_connection_gmail_inbox_check_overdue_v1(PDO $pdo, array $user, st
         }
         return;
     }
-    if (!agent_connection_gmail_inbox_due_overdue_v1(agent_connection_gmail_inbox_status_time_v1($policy['next_check_at']),
-            !empty($policy['claim_key']),$now,($sync['status']??null)==='pending'&&$policy['last_status']!=='retrying')
-        || !agent_connection_gmail_inbox_receipts_ready_v1($pdo) || !agent_connection_gmail_inbox_batches_ready_v1($pdo)) return;
+    $due = agent_connection_gmail_inbox_status_time_v1($policy['next_check_at']);
+    if ($due === null || $due > $now || !agent_connection_gmail_inbox_receipts_ready_v1($pdo)
+        || !agent_connection_gmail_inbox_batches_ready_v1($pdo)) return;
 
     $policy['_scan_trigger']='open_chat';
+    $policy['_delivery_chat']=$chatTarget;
     $checked = agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http);
     if ($checked !== null && agent_email_running_report_enabled_v1($policy)) {
         agent_email_running_report_sweep_v1($pdo,$http,$model,(int)$scope['owner'],$policy['revision']);
@@ -289,7 +290,7 @@ function agent_connection_gmail_inbox_background_view_v1(
         }
     }
     if ($includeCheckRef) {
-        if ($state === 'overdue') $view['check_ref'] = agent_connection_gmail_inbox_overdue_ref_v1($policy,$syncRow);
+        if ($ready && $due !== null && $due <= $now) $view['check_ref'] = agent_connection_gmail_inbox_overdue_ref_v1($policy,$syncRow);
         $reportCheck = agent_connection_gmail_inbox_content_work_v1($pdo,$scope,$now);
         if ($reportCheck !== null) $view['content_check_ref'] = $reportCheck['ref'];
     }

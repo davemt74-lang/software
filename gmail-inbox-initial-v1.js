@@ -798,10 +798,9 @@
 
   function overdueCheckRef(conversationId) {
     const monitor = review?.inbox_background;
-    if (conversationId === null || typeof binding !== 'string' || binding === '' || pending || review?.state === 'working'
-        || !monitor || continuity()?.isBusy?.()) return null;
-    const ref = monitor?.state === 'overdue' && itemRef(monitor.check_ref) ? monitor.check_ref
-      : conversationId > 0 && itemRef(monitor?.content_check_ref) ? monitor.content_check_ref : null;
+    if (conversationId === null || typeof binding !== 'string' || binding === '' || pending || !monitor) return null;
+    const ref = itemRef(monitor.check_ref) ? monitor.check_ref
+      : conversationId > 0 && review?.state !== 'working' && !continuity()?.isBusy?.() && itemRef(monitor.content_check_ref) ? monitor.content_check_ref : null;
     if (ref === null) return null;
     // The worker owns the lease. Slow repeated attempts on the same reference
     // so a temporarily stalled check can recover without repeated requests.
@@ -1131,7 +1130,8 @@
       // A status snapshot may also be unavailable during a mailbox change.
       const retryCurrentChat = target > 0 && review?.state === 'unavailable';
       if (thread && (retryCurrentChat || review?.inbox_background || ['needs_start','ready','failed'].includes(review?.state))) {
-        schedule('status',inboxWorking(review) ? 2000 : 15000);
+        const dueIn = timestamp(review?.inbox_background?.next_check_at) - Date.now();
+        schedule('status',inboxWorking(review) ? 2000 : dueIn > 0 ? Math.min(15000,Math.ceil(dueIn)) : 15000);
       }
       return;
     }
@@ -1221,7 +1221,9 @@
       if (!ref) { nextCheck(); return; }
       lastCheckAttempt = {ref,at:Date.now(),count:lastCheckAttempt?.ref === ref ? lastCheckAttempt.count+1 : 1};
       Object.assign(payload,{check_ref:ref,working_attention_binding:binding,include_chat_result:true});
-      if (target > 0) Object.assign(payload,{agent_id:agent,conversation_id:target});
+      if (target > 0 && (document.hasFocus() || ref === review?.inbox_background?.content_check_ref)) {
+        Object.assign(payload,{agent_id:agent,conversation_id:target});
+      }
     }
     if (action === 'start') {
       if (!host || !startToken || !canStart(review) || !daysAllowed.includes(days)) return;

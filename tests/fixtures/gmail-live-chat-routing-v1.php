@@ -63,17 +63,17 @@ $pdo->prepare("INSERT INTO agent_activity_state (user_id,surface,details_json) V
 $pdo->exec("UPDATE chat_conversations SET updated_at='2092-01-01' WHERE id=11");
 $next = $mailMeta('new-main-chat','news@other.test','New in the main Chat');
 $more = $mailMeta('second-in-scan','other@other.test','Second in the same scan');
-$group = $commitArrivals(['new-main-chat'=>$next,'second-in-scan'=>$more],11);
+$group = $commitArrivals(['new-main-chat'=>$next,'second-in-scan'=>$more],12);
 $list = json_decode($group[0]['context_json'] ?? '{}',true)['gmail_inbox_review_v1'] ?? [];
 inbox_check(count($group)===1 && array_column($list['review']['items'] ?? [],'subject')===[$next['subject'],$more['subject']]
     && agent_connection_gmail_inbox_item_v1($pdo,$owner,$list['review']['items'][1]['item_ref'])['message_id']===$more['message_id'],
-    'the worker keeps both new messages in the established private Chat while another conversation is focused');
+    'the scheduled worker groups both messages in the newly focused private Chat');
 
 require_once dirname(__DIR__,2).'/includes/agent-connection-gmail-link-source-v1.php';
 $priorityRef = $byType['priority'][1]['review']['items'][0]['item_ref'];
 $prioritySource = vp3_gmail_chat_link_source_v1($pdo,$owner,0,11,(int)$byType['priority'][0]['id'],$priorityRef);
 $ordinaryRef = $list['review']['items'][1]['item_ref'];
-$listSource = vp3_gmail_chat_link_source_v1($pdo,$owner,0,11,(int)$group[0]['id'],$ordinaryRef);
+$listSource = vp3_gmail_chat_link_source_v1($pdo,$owner,0,12,(int)$group[0]['id'],$ordinaryRef);
 inbox_check($prioritySource['item_ref']===$priorityRef && $listSource['item_ref']===$ordinaryRef,
     'the exact priority post and second list entry resolve the original email for the inline reader');
 
@@ -85,7 +85,7 @@ $pdo->exec("INSERT INTO user_agents (id,owner_user_id,display_name,agent_role,is
 $pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,updated_at) VALUES
     (56,1,70,'2020-01-01'),(57,1,71,'2099-01-01')");
 // If the established conversation becomes shared, bootstrap a new private destination.
-$pdo->exec("UPDATE chat_conversations SET is_shared=1 WHERE id=11");
+$pdo->exec("UPDATE chat_conversations SET is_shared=1 WHERE id IN (11,12)");
 $pdo->exec("UPDATE agent_activity_state SET details_json='{}' WHERE user_id=1");
 $named = $mailMeta('default-private-agent','news@other.test','New mail for the personal agent');
 $commitArrivals(['default-private-agent'=>$named],56);
@@ -151,9 +151,10 @@ foreach ([[13,0],[21,0],[57,0],[56,120000]] as [$ineligible,$age]) {
     inbox_check(agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)['conversation_id']===56,
         'shared, foreign, profile and stale activity cannot redirect inbox delivery: '.$ineligible);
 }
+$pdo->exec("UPDATE chat_conversations SET is_shared=0 WHERE id=12");
 $focus(12);
-inbox_check(agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)===['agent_id'=>70,'conversation_id'=>56],
-    'opening an unrelated private system Chat cannot move the established inbox');
+inbox_check(agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)===['agent_id'=>0,'conversation_id'=>12],
+    'a fresh focused private Chat receives the next arrival even with an older delivery binding');
 $focus(56);
 $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET last_status='checked' WHERE owner_user_id=1");
 $scheduledHttp = static function(string $method,string $url) use($history,$priorityArrived): array {
@@ -184,7 +185,7 @@ if (in_array('--emit-scheduled-chat', $argv, true)) {
     echo 'SCHEDULED_CHAT='.json_encode(['message'=>$projected[0],'updates'=>agent_connection_gmail_inbox_update_state_v1($pdo,$scope)['inbox_updates']],JSON_THROW_ON_ERROR)."\n";
 }
 
-foreach ([['903',12],['904',0]] as [$event,$focusedChat]) {
+foreach ([['903',13],['904',0]] as [$event,$focusedChat]) {
     $focus($focusedChat);
     $mailId = 'later-mail-'.$event;
     $nextHttp = static function(string $method,string $url) use($history,$priorityArrived,$event,$mailId): array {
@@ -200,7 +201,7 @@ foreach ([['903',12],['904',0]] as [$event,$focusedChat]) {
     agent_connection_gmail_inbox_sweep_v1($pdo,1,$nextHttp);
     $binding = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
     inbox_check($binding['conversation_id']===56 && $binding['message_id']>$latest['message_id'] && $countMessages()===$before+1,
-        'new scheduled mail stays in Chat 56 '.($focusedChat ? 'while an unrelated private Chat is focused' : 'with no focused Chat'));
+        'new scheduled mail stays in Chat 56 '.($focusedChat ? 'while a shared Chat is focused' : 'with no focused Chat'));
     $due();
     agent_connection_gmail_inbox_sweep_v1($pdo,1,$nextHttp);
     inbox_check($countMessages()===$before+1 && agent_connection_gmail_inbox_update_latest_v1($pdo,$scope)===$binding,

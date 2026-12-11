@@ -462,8 +462,8 @@ function agent_connection_gmail_inbox_update_destination_v1(PDO $pdo,array $scop
         ?? agent_connection_gmail_inbox_update_latest_v1($pdo,$scope,includeRoutine:false);
 }
 
-/** Keep new arrivals in the established private inbox Chat, even when another tab is active. */
-function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $scope): ?array
+/** Select one private destination when committing new mail. Existing posts retain their original binding. */
+function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $scope,?array $openChat=null): ?array
 {
     require_once __DIR__.'/schema-metadata.php';
     if (!schema_metadata_table_exists($pdo,'chat_messages')) return null;
@@ -497,11 +497,10 @@ function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $sco
         }
         return ['agent_id'=>(int)$row['user_agent_id'],'conversation_id'=>$conversation];
     };
-    // The owner may already have explicitly delivered the first review in a personal artist workspace.
-    $binding = agent_connection_gmail_inbox_chat_delivery_current_v1($pdo,$scope['user']);
-    if ($binding && ($target = $findPrivate($binding['conversation_id'],$ownerOnly))) return $target;
-    $binding = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
-    if ($binding && ($target = $findPrivate($binding['conversation_id'],$private))) return $target;
+    if ($openChat !== null) {
+        $target = $findPrivate((int)$openChat['conversation_id'],$private);
+        if ($target && $target['agent_id'] === $openChat['agent_id']) return $target;
+    }
     if (schema_metadata_column_exists($pdo,'agent_activity_state','surface')
         && schema_metadata_column_exists($pdo,'agent_activity_state','details_json')) {
         $query = $pdo->prepare("SELECT details_json FROM agent_activity_state WHERE user_id=? AND surface='chat'");
@@ -515,6 +514,11 @@ function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $sco
             if ($target) return $target;
         }
     }
+    $binding = agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
+    if ($binding && ($target = $findPrivate($binding['conversation_id'],$private))) return $target;
+    // A previously approved first review can also belong to a personal artist workspace.
+    $binding = agent_connection_gmail_inbox_chat_delivery_current_v1($pdo,$scope['user']);
+    if ($binding && ($target = $findPrivate($binding['conversation_id'],$ownerOnly))) return $target;
     if (!schema_metadata_column_exists($pdo,'chat_conversations','updated_at')) return null;
     $agent = $agents ? reset($agents) : null;
     [$condition,$params] = vp3_agent_chat_scope_sql_v380($agent);
@@ -544,9 +548,7 @@ function agent_connection_gmail_inbox_update_deliver_v1(PDO $pdo,array $user,int
         }
         if (!agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) return agent_connection_gmail_inbox_update_state_v1($pdo,$scope);
         $destination = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope);
-        $targetAgent = $destination['agent_id'] ?? $agentId;
-        $targetChat = $destination['conversation_id'] ?? $conversationId;
-        agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$targetAgent,$targetChat);
+        if ($destination) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$destination['agent_id'],$destination['conversation_id']);
         return agent_connection_gmail_inbox_update_state_v1($pdo,$scope);
     });
 }

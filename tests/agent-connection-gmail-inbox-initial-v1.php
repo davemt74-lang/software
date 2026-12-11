@@ -539,8 +539,8 @@ try {
     $chatView = static fn(int $owner=1): array => agent_connection_gmail_inbox_initial_view_v1($pdo,$users[$owner],includeChatResult:true);
     $lastChecked = agent_connection_gmail_inbox_policy_v1($pdo,1)['last_checked_at'];
     $writeStatus->execute(['checked',$lastChecked,gmdate('Y-m-d H:i:s',time()-30),null]);
-    first_review_check($chatView()['inbox_background']['state'] === 'checked' && !isset($chatView()['inbox_background']['check_ref']),
-        'the private Chat gives the normal worker its scheduled grace period');
+    first_review_check($chatView()['inbox_background']['state'] === 'checked' && isset($chatView()['inbox_background']['check_ref']),
+        'the open Chat may claim the scan at its due time during the worker health grace period');
     $dueAt = gmdate('Y-m-d H:i:s',time()-180);
     $writeStatus->execute(['checked',$lastChecked,$dueAt,null]);
     $beforeOverdue = agent_connection_gmail_inbox_policy_v1($pdo,1);
@@ -608,15 +608,15 @@ try {
         return ['status'=>200,'json'=>first_review_message('overdue_update',(int)floor(microtime(true)*1000),
             'update@example.test','Private overdue update')];
     };
-    agent_connection_gmail_inbox_check_overdue_v1($pdo,$users[1],$checkRef,$checkProvider);
+    agent_connection_gmail_inbox_check_overdue_v1($pdo,$users[1],$checkRef,$checkProvider,['agent_id'=>17,'conversation_id'=>171]);
     agent_connection_gmail_inbox_check_overdue_v1($contender,$users[1],$checkRef,$unexpectedCheck);
     $afterOverdue = $chatView();
     first_review_check($checkCalls === ['history','overdue_update'] && $unexpectedCalls === 0
         && $simultaneousSweep === ['processed'=>0,'reviewed'=>0] && $afterOverdue['inbox_background']['state'] === 'checked'
         && !isset($afterOverdue['inbox_background']['check_ref']) && !$afterOverdue['inbox_updates']['pending']
-        && $afterOverdue['inbox_updates']['latest']['conversation_id'] === 170
-        && (int)$pdo->query('SELECT COUNT(*) FROM agent_connection_gmail_inbox_batches_v1 WHERE conversation_id=170')->fetchColumn() === 4,
-        'one overdue slice uses the original cursor, shares its lease with the worker and posts the new batch once');
+        && $afterOverdue['inbox_updates']['latest']['conversation_id'] === 171
+        && (int)$pdo->query('SELECT COUNT(*) FROM agent_connection_gmail_inbox_batches_v1 WHERE conversation_id=171')->fetchColumn() === 1,
+        'an open Chat scan uses the original cursor and shared lease, posting once in Chat 171 despite the earlier binding to 170');
     $pdo->exec('RENAME TABLE agent_connection_gmail_inbox_initial_v1 TO fixture_legacy_first_review');
     try {
         $writeStatus->execute(['checked',$lastChecked,$dueAt,null]);
