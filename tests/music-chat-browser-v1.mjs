@@ -362,6 +362,8 @@ try {
 
   const addSource = await fixture.seed({items:[{source:'vp3',source_id:'42'}]});
   const addCard = await attach(page, addSource, true);
+  equal(await addCard.locator('header, .vp3-music-actions').count(), 0, 'Single Song starts with the recording and has no top toolbar');
+  equal(await addCard.getByRole('button', {name:'Play First Light',exact:true}).count(), 1, 'The recording retains its playback control');
   await addCard.getByRole('button', {name:'Add to playlist', exact:true}).click();
   const savedRow = addCard.locator('.vp3-music-saved-row').filter({hasText:'Night Walk'});
   await savedRow.getByRole('button', {name:'Add', exact:true}).click();
@@ -519,6 +521,12 @@ try {
   equal(await phoneDraft.locator('[data-music-item-id]').evaluateAll(rows=>rows.map(row=>row.dataset.musicItemId)),suggestedIds,'iPhone preserves the exact recording order');
   equal([nativeCount(),youtubeCount()],quietReceipts,'Saving and reopening on iPhone never starts playback');
   await phoneSession.context.close();
+  fixture.run(`db()->exec("UPDATE tracks SET title='Earth Girl',visibility='members' WHERE id=42");`);
+  const earth = await send(page, 'play earth girl');
+  const earthCard = resultCard(page, earth);
+  equal(earth.music_chat_v1.items.map(item => item.source_id), ['42'], 'Typed playback resolves the authorized recording by name');
+  await nativeStarted(page, earthCard);
+  equal(await earthCard.locator('.vp3-music-details strong').innerText(), 'Earth Girl', 'The playing recording has its actual title');
   await desktop.context.close(); await mobile.context.close();
   equal(errors, [], 'No unhandled browser errors');
   await fs.writeFile(path.join(artifactDir, 'acceptance.json'), JSON.stringify({engine:engineName,checks,

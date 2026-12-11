@@ -317,6 +317,14 @@ $pdo->exec('UPDATE tracks SET is_published=1 WHERE id=41');
 music_chat_fixture_message_v1($pdo);
 music_intent_equal(vp3_music_chat_execute_v1($pdo,$user,$principal,42,999,'Play the second one',['music_request_id'=>'after-unrelated-answer'],null,$provider),null,'Deictic followup cannot bind to an older selection after an unrelated answer');
 
+$pdo->exec("UPDATE tracks SET title='Earth Girl',visibility='members' WHERE id=42");
+$earth=$bind($execute('play earth girl'));
+music_intent_equal(array_column($earth['music_chat_v1']['items'],'source_id'),['42'],'A named request resolves the same authorized member recording as listening history');
+music_intent_assert(isset($earth['music_chat_v1']['autoplay']),'An exact named recording has a playback action');
+$hidden=$bind($execute('play PRIVATE FOREIGN TITLE'));
+music_intent_equal($hidden['music_chat_v1']['items'],[],'Looking up an exact title does not reveal inaccessible recordings');
+$pdo->exec("UPDATE tracks SET title='First Light',visibility='public' WHERE id=42");
+
 $exact=$bind($execute('Play "Native Midnight" by Fixture Artist from VP3'));
 music_intent_equal($exact['music_chat_v1']['items'][0]['source_id'],'41','Exact title and artist resolve canonical current track ID');
 music_intent_assert(isset($exact['music_chat_v1']['autoplay']),'Exact authorized recording can play');

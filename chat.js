@@ -5115,7 +5115,12 @@
       if (controller.signal.aborted || historyListRequest !== controller) return;
       history.innerHTML = '';
 
-      data.conversations.forEach(c => {
+      const conversations = data.conversations.slice();
+      const feed = cfg.mainFeedDestination;
+      if (feed && !conversations.some(c => Number(c.id) === feed.conversation_id)) {
+        conversations.unshift({id:feed.conversation_id, title:'Main Feed', is_main_feed:1});
+      }
+      conversations.forEach(c => {
         const row = document.createElement('div');
         row.className = 'chat-history-row';
         row.dataset.conversationRow = c.id;
@@ -5690,6 +5695,14 @@
 
     const button = event.target.closest('.chat-history-item');
     if (button) {
+      const feed = cfg.mainFeedDestination;
+      if (feed && Number(button.dataset.conversationId) === feed.conversation_id && Number(cfg.agentId) !== feed.agent_id) {
+        const destination = new URL(window.STONEFELLOW_AGENT_IDENTITY_V236.chatBaseUrl, location.href);
+        destination.searchParams.set('agent', feed.agent_id || 'system');
+        destination.searchParams.set('conversation_id', feed.conversation_id);
+        window.location.assign(destination);
+        return;
+      }
       loadConversation(button.dataset.conversationId)
         .catch(error => alert(error.message));
     }
