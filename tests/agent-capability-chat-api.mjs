@@ -202,7 +202,9 @@ try{
   check((await state()).reminders===before.reminders,'voice setup does not invoke reminder writes');
  }
  let response=await post('chat-v236.php','Can you create reminders?',{}, {'X-Fixture-Model-Fail':'1'});check(response.data?.answer.includes('No action was taken')&&(await state()).reminders===0,'failed discovery inference cannot fall through to an unintended mutation');
- response=await post('chat-v236.php','Remind me to stretch in two minutes');check(response.data?.ok===true&&response.data.answer.includes('Saved reminder #')&&(await state()).reminders===1,'actual action request reaches production reminder executor once: '+response.body);
+ // Other scenarios deliberately reassign fixture Chat 1. Retain a separate Chat for later reminder proof and replay.
+ const reminderChat=await post('chat-v236.php','',{action:'new'});
+ response=await post('chat-v236.php','Remind me to stretch in two minutes',{conversation_id:reminderChat.data.conversation_id});check(response.data?.ok===true&&response.data.answer.includes('Saved reminder #')&&(await state()).reminders===1,'actual action request reaches production reminder executor once: '+response.body);
  const savedConversation=response.data.conversation_id;check(response.data.tool_receipt?.status==='completed'&&response.data.tool_receipt.changes_applied,'typed endpoint exposes only the real successful mutation receipt');
  const savedReminder=response.data.tool_receipt.record_id;
  response=await post('chat-v236.php','Did that work?',{conversation_id:savedConversation});check(response.data?.answer.includes('the requested change completed')&&response.data.tool_receipt?.capability==='reminders.manage','typed follow-up diagnoses the saved executor receipt');
@@ -1138,10 +1140,13 @@ try{
   &&changedGelatoRetry.data?.type==='error'&&!changedGelatoRetry.body.includes('987.65'),
   'Gelato voice retries bind the exact question and retain only the private-result receipt');
  const gelatoHistory=await post('chat-v236.php?agent=7','',{...named,action:'load',conversation_id:gelatoConversation});
- const gelatoStored=gelatoHistory.data?.messages?.filter(message=>message.role==='assistant');
+ const gelatoReplies=new Set([gelatoTyped.data.assistant_message_id,gelatoVoice.data.assistant_message_id].map(Number));
+ const gelatoStored=gelatoHistory.data?.messages?.filter(message=>message.role==='assistant'&&gelatoReplies.has(Number(message.id)));
  check(gelatoStored?.length===2&&gelatoStored.every(message=>message.message==='A private connected-site result was displayed for this turn.')
   &&!gelatoHistory.body.includes('987.65')&&!gelatoHistory.body.includes('#F-17'),
   'private Gelato data is displayed live and kept out of persisted Chat history');
+ const unpairedOwner=await post('chat-v236.php','',{action:'new'},{'X-Fixture-User':'2'});
+ check(unpairedOwner.data?.conversation_id>0,'The unpaired owner opened a private conversation');
  const gelatoUnpaired=await post('chat.php','/ask gelato '+gelatoQuestion,{}, {...gelatoHeaders,'X-Fixture-User':'2'});
  const gelatoBare=await post('chat-v236.php?agent=7','/ask gelato',named,gelatoHeaders);
  check(gelatoUnpaired.data?.answer.includes('not paired with this VP3 account')
