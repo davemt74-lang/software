@@ -373,7 +373,7 @@ function chatHooks(){
 }
 {
  const f=chatHooks(),a=f.ctx.ensure(),b=f.ctx.ensure();f.ctx.input.value='Edited while initializing';f.resolve({conversation_id:77});await Promise.all([a,b]);
- check(f.calls.length===1&&f.calls[0].action==='new'&&f.ctx.conversationId===77&&f.drafts.get(77)==='Edited while initializing'&&f.drafts.get(0)==='','canonical blank initialization is single-flight and preserves the latest private draft');
+ check(f.calls.length===1&&f.calls[0].action==='first_chat'&&f.ctx.conversationId===77&&f.drafts.get(77)==='Edited while initializing'&&f.drafts.get(0)==='','existing Chat lookup is single-flight and preserves the latest private draft');
  const g=chatHooks(),pending=g.ctx.ensure();g.ctx.chatRevision++;g.ctx.conversationId=55;g.ctx.input.value='Different selected draft';g.resolve({conversation_id:77});await pending;
  check(g.ctx.conversationId===55&&g.ctx.input.value==='Different selected draft'&&g.drafts.size===0,'late blank initialization never opens or overwrites another selected conversation');
  const stalled=chatHooks(),wait=stalled.ctx.ensure().catch(error=>error);[...stalled.timers.values()][0]();const error=await wait;

@@ -186,6 +186,10 @@ const observationState=async(domain,headers={},reset=false)=>{const r=await fetc
 function check(ok,why){assert.ok(ok,why);checks++;console.log('PASS '+why.split(': {')[0]);}
 try{
  for(let i=0;i<60;i++){try{await fetch(base+'/state.php');break;}catch{await new Promise(r=>setTimeout(r,50));}}
+ for(const endpoint of ['chat-v236.php','chat-v236.php?agent=7']){
+  const creation=await post(endpoint,'',{action:'new'});
+  check(creation.data?.conversation_id>0,'Owner created the fixture conversation through '+endpoint);
+ }
  for(const endpoint of ['chat-v236.php','chat-stream-v121.php','chat.php']){
   const {data,body}=await post(endpoint,'Can you create reminders?',{input_mode:'voice'});
   check(data?.ok===true&&data.answer.includes('Personal reminders: ready'),endpoint+' uses production discovery before legacy reminder routing: '+body);
@@ -765,7 +769,11 @@ try{
   response=await post(endpoint,'Show VRSS posts',context,{...route(planFor('posts')),'X-Fixture-Vrss-Mode':'revoke'});
   check(response.data?.tool_receipt?.status==='blocked'&&!response.data.answer.includes('Fixture Desert News'),endpoint+' owner deactivation during the read discards remote content');
   response=await post(endpoint,'Show VRSS posts',context,route(planFor('posts')));
-  const swapCid=response.data.conversation_id;
+  // The simulated reassignment must affect only this disposable conversation.
+  const agentId=response.data.agent_id||0;
+  const swapChat=await post('chat-v236.php?agent='+(agentId||'system'),'',{action:'new',agent_context:{user_agent_id:agentId}});
+  const swapCid=swapChat.data.conversation_id;
+  check(swapCid>0&&swapCid!==response.data.conversation_id,'Owner opened a separate Chat for the reassignment');
   response=await post(endpoint,'Show VRSS posts',{...context,conversation_id:swapCid},{...route(planFor('posts')),'X-Fixture-Vrss-Mode':'swap','X-Fixture-Vrss-Conversation':String(swapCid)});
   check(response.data?.tool_receipt?.status==='blocked'&&!response.data.answer.includes('Fixture Desert News'),endpoint+' changed conversation Agent discards remote content');
   for(const [command,action,mode,label] of [['refresh my feed','vrss.refresh_all','success','Queued'],['like VRSS '+postUrl,'vrss.social.like','success','Pending'],['refresh my feed','vrss.refresh_all','missing_projection','']]){

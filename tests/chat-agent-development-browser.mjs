@@ -94,7 +94,7 @@ await page.route('**/api/**',async route => {
   }
   if (payload.action === 'new') {
     newChats++;
-    return route.fulfill({json:{ok:true,conversation_id:55}});
+    return route.fulfill({json:{ok:true,conversation_id:53+newChats}});
   }
   return route.fulfill({json:{ok:true,conversations:[],messages:[],updates:[]}});
 });
@@ -143,7 +143,7 @@ try {
   await page.locator('#newChatButton').click();
   await send('/develop fix the navigation');
   await waitForText(notice,'Choose an automation level in Admin → Agent Development first.');
-  assert.equal(newChats,0);
+  assert.equal(newChats,1,'Only the explicit New Chat click created a conversation');
   assert.equal(await input.inputValue(),'/develop fix the navigation');
   assert.equal(created().length,0);
   await open(42);
@@ -304,7 +304,7 @@ try {
   await page.locator('#newChatButton').click();
   await send('/develop stage an update from a new Chat');
   await waitForText(receipt,'Development revision saved.');
-  assert.equal(newChats,1);
+  assert.equal(newChats,2,'The two explicit New Chat clicks each created one conversation');
   assert.equal(created().length,4);
   assert.equal(created().at(-1).conversation_id,55);
   assert.equal(await input.inputValue(),'');

@@ -33,6 +33,11 @@ async function post(endpoint,message,extra={},headers={}){
 async function state(action='',headers={}){const r=await fetch(base+'/s11-state.php'+(action?'?action='+action:''),{headers:{...(cookie?{Cookie:cookie}:{}),...headers}});retainCookie(r);const body=await r.text();try{return JSON.parse(body);}catch{throw Error(body+'\n'+logs.slice(-3000));}}
 try{
  for(let i=0;i<60;i++){try{await state();break;}catch{await new Promise(r=>setTimeout(r,50));}}
+ const ownerChat=await post('chat-v236.php?agent=7','',{action:'new'});
+ const secondChat=await post('chat-v236.php?agent=7','',{action:'new'});
+ const otherAgentChat=await post('chat-v236.php?agent=8','',{action:'new',agent_context:{user_agent_id:8}});
+ check(secondChat.data?.conversation_id>ownerChat.data?.conversation_id&&otherAgentChat.data?.conversation_id>0,'Owner created distinct conversations for the cross-chat and cross-Agent checks');
+ check(ownerChat.data?.conversation_id>0,'Owner created a private Agent Chat before requesting a release or Profile report');
  for(const [index,endpoint] of (process.env.VP3_S11_PROFILE_ONLY?[]:endpoints).entries()){
   await state('reset_releases');
   const initial=await state('',releaseHeaders);
@@ -138,10 +143,10 @@ try{
   check(r.data.tool_receipt?.capability!=='profile.webmcp.return.read',endpoint+' unrelated generic continuation cannot revive an earlier Profile action');
   r=await post(endpoint,'What happened on my Profile?',{conversation_id:cid},routed(continuePlan,profileHeaders));
   check(r.data.tool_receipt?.capability==='profile.webmcp.return.read'&&r.data.tool_receipt.profile_webmcp_outcome?.state==='recorded',endpoint+' explicit legacy return query uses fresh canonical proof: '+r.body);
-  r=await post(endpoint,'Check the returned Profile action status',{},routed(returnPlan,profileHeaders));
+  r=await post(endpoint,'Check the returned Profile action status',{conversation_id:secondChat.data.conversation_id},routed(returnPlan,profileHeaders));
   check(r.data.tool_receipt?.status==='blocked'&&!r.data.tool_receipt?.profile_webmcp_outcome,endpoint+' another conversation cannot borrow the old Profile result');
-  r=await post(endpoint,'Check the returned Profile action status',{agent_context:{user_agent_id:8}},routed(returnPlan,profileHeaders));
-  check(r.data.tool_receipt?.status==='blocked'&&!r.data.tool_receipt?.profile_webmcp_outcome,endpoint+' another Agent cannot borrow the old Profile result');
+  r=await post(endpoint.replace('?agent=7','?agent=8'),'Check the returned Profile action status',{conversation_id:otherAgentChat.data.conversation_id,agent_context:{user_agent_id:8}},routed(returnPlan,profileHeaders));
+  check(r.data.tool_receipt?.status==='blocked'&&!r.data.tool_receipt?.profile_webmcp_outcome,endpoint+' another Agent cannot borrow the old Profile result: '+r.body);
   await state('damage_profile_receipt',profileHeaders);
   r=await post(endpoint,'Check the returned Profile action status',{conversation_id:cid},routed(returnPlan,profileHeaders));
   check(r.data.tool_receipt?.status==='failed'&&r.data.tool_receipt.reason==='outcome_unverified'&&!r.body.includes('SECRET'),endpoint+' current damaged ledger invalidates the prior recorded claim');

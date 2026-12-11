@@ -91,7 +91,7 @@ let updateDeliveryConflict = false;
 const batchPosts = [];
 const batchScope = '9'.repeat(64);
 const inboxUpdates = () => ({scope_ref:batchScope,preview_enabled:true,pending:Boolean(pendingUpdate),latest:batchPosts.at(-1) || null});
-let newConversations = 0;
+let newConversations = 0, firstChatLookups = 0;
 let matchResult = {matches:legacyMatches,unique_match:false};
 const requests = [];
 const turns = [];
@@ -212,6 +212,7 @@ try {
           answer:`Fixture Chat result ${turns.length}.`,actions}});
       }
       if (body.action === 'new') newConversations++;
+      if (body.action === 'first_chat') firstChatLookups++;
       const conversation = body.conversation_id || 42;
       const messages = body.action === 'load' ? [{id:1,role:'assistant',message:'Existing conversation'}] : [];
       if (delivered?.conversation_id === conversation && ['load','messages_after'].includes(body.action)
@@ -946,13 +947,13 @@ try {
   console.log('PASS real Chat boot observes a separately started review and restores live state after reload');
 
   delivered = null;
-  const beforeWelcome = {new:newConversations,deliver:count('deliver'),advance:count('advance')};
+  const beforeWelcome = {lookup:firstChatLookups,new:newConversations,deliver:count('deliver'),advance:count('advance')};
   await page.evaluate(() => localStorage.clear());
   await page.goto(origin+'/chat.php?empty_chat=1');
   await savedTurn.getByText(privateSummary,{exact:true}).waitFor();
-  assert.deepEqual({new:newConversations,deliver:count('deliver'),advance:count('advance')},
-    {new:beforeWelcome.new+1,deliver:beforeWelcome.deliver+1,advance:beforeWelcome.advance},
-    'A ready review uses the normal welcome Chat creation and never rescans the mailbox.');
+  assert.deepEqual({lookup:firstChatLookups,new:newConversations,deliver:count('deliver'),advance:count('advance')},
+    {lookup:beforeWelcome.lookup+1,new:beforeWelcome.new,deliver:beforeWelcome.deliver+1,advance:beforeWelcome.advance},
+    'A ready review looks up the existing Chat without creating another or rescanning the mailbox.');
   assert.equal(await completion.count(),1);
 
   // Older Chat assets preserve the stored message identity but omit the Gmail projection.
