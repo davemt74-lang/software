@@ -51,7 +51,26 @@ $origin='https://web.push.apple.com';
 ppd_check(vp3_phone_push_transport_vapid_claims_v1($send['vapid'],$origin,$authorization,time())!==null,'wire Authorization passes actual ES256 signature and audience validation');
 $cache=$pdo->query('SELECT * FROM vp3_phone_push_vapid_cache_v1')->fetch(PDO::FETCH_ASSOC);
 ppd_check(!str_contains(json_encode($cache),$authorization)&&!str_contains(json_encode($cache),$send['vapid']['private_key']),'cache persists no plaintext Authorization or signing key');
-$second=$make('Second worker phone');$send2=$prepare($second);$result2=$dispatch($send2);
+$second=$make('Second worker phone');
+$pdo->exec("CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGER,display_name TEXT,is_active INTEGER,is_default INTEGER,agent_role TEXT)");
+$pdo->exec("INSERT INTO user_agents VALUES(1,2,'Other agent',1,1,'personal'),(2,1,'Juniper',1,1,'personal')");
+$subRow=vp3_phone_push_row_v1($pdo,ppd_row($pdo,$second));
+$confirmed=vp3_phone_device_v1($pdo,$second['token'],'push_named_alerts',['endpoint_hash'=>$subRow['endpoint_hash']]);
+ppd_check($confirmed===['named_alerts'=>true],'the paired installation negotiates named pushes for its own subscription');
+$send2=$prepare($second);
+$prepared=json_decode($send2['payload'],true,8,JSON_THROW_ON_ERROR);
+$wireCaption=static function()use($pdo,$send2,$prepared,$now):array{
+    $fenced=vp3_phone_push_worker_fence_v1($pdo,$send2['subscription'],$send2['vapid'],$prepared,$send2['options'],$now);
+    return json_decode($fenced['payload'],true,8,JSON_THROW_ON_ERROR);
+};
+$wire=$wireCaption();
+ppd_check($wire['display']['title']==='Juniper' && str_contains($wire['display']['body'],'test notification')
+    && !isset($wire['named_alerts']),'the outgoing alert carries the configured agent and the actual action');
+$pdo->exec("UPDATE user_agents SET display_name='Sol' WHERE owner_user_id=1");
+ppd_check($wireCaption()['display']['title']==='Sol','a rename before dispatch updates the title');
+vp3_phone_device_v1($pdo,$second['token'],'push_lock_screen',['device_id'=>$second['device']['id'],'expected_mode'=>'preview','mode'=>'private']);
+ppd_check(!isset($wireCaption()['display']),'private mode suppresses the bundled sender and caption before transport');
+$result2=$dispatch($send2);
 ppd_check($result2['state']==='accepted'&&count($wires)===2&&$wires[1]['headers']['Authorization'][0]===$authorization,'separate queue events reuse the identical protected VAPID token');
 vp3_phone_push_delivery_finish_v1($pdo,$send2['claim'],$result2,time());
 

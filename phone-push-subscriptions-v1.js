@@ -145,7 +145,7 @@
       }
       if (privacy && privacyControl) {
         privacyControl.hidden=!['private','action','preview'].includes(p?.lock_screen_mode);
-        privacy.value=p?.lock_screen_mode || 'action';
+        privacy.value=p?.lock_screen_mode || 'preview';
         privacy.disabled=busy || !ready || navigator.onLine===false;
       }
       enable.hidden=!isApproved||!supported()||!installed()||perm==='denied'||sameLocal(p)||(local&&!localKeyOK);
@@ -190,6 +190,7 @@
         if(v!==version||view()?.key_id!==p?.key_id)return;
         registration=reg;local=sub;localHash=hash;localKeyOK=!!sub&&hasKey(p)&&keyMatches(sub,p);observed=true;
         await reconcile();
+        if(v===version && sameLocal(view()))reg.active.postMessage?.({type:'vp3-named-alerts',revision:view().revision});
       }catch(_error){if(v===version){registration=null;observed=false;}}
       finally{if(v===version){inspecting=false;render();}}
     }

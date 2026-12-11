@@ -38,6 +38,7 @@ ppd_reject(404,fn()=>$holderRead('push_owner_response_file',$results[0][0]),'an 
 ppd_reject(404,fn()=>vp3_phone_device_v1($pdo,$phone['token'],'push_owner_response',['device_id'=>$phoneRow['id'],'event_ref'=>$results[0][1]['event_ref']]),'other paired phone cannot retrieve this receipt');
 $setMode=fn($from,$to)=>vp3_phone_device_v1($pdo,$receiver['token'],'push_lock_screen',['device_id'=>$rd['id'],'expected_mode'=>$from,'mode'=>$to]);
 $getPreview=fn($n)=>vp3_phone_device_v1($pdo,$receiver['token'],'push_preview',['event_ref'=>$n['event_ref']]);
+$setMode('preview','action');
 $brief=$getPreview($results[0][1])['activity_preview']['body'];
 ppd_check(str_contains($brief,'Sam submitted a text file') && str_contains($brief,substr($sharedRef,0,8)) && !str_contains($brief,'Fridge'),'action-only identifies submission and request without exposing its contents');
 $setMode('action','preview');

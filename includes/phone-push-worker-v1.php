@@ -39,7 +39,16 @@ function vp3_phone_push_worker_fence_v1(PDO $pdo,array $subscription,array $vapi
         }
         // Time spent waiting for the cache must not extend a provider's TTL
         // beyond the source event's remaining lifetime.
-        return array_replace($options,['ttl'=>min($options['ttl'],(int)$event['expires_epoch']-$now)]);
+        $wire=$payload;
+        unset($wire['named_alerts']);
+        if (!empty($payload['named_alerts']) && vp3_phone_lock_screen_mode_v1($ctx['device'])!=='private') {
+            // Resolve action-only text under the final recipient and source checks.
+            // Detailed excerpts still require a live preview at display time.
+            $preview=vp3_phone_push_activity_preview_v1($pdo,$ctx['device'],['event_ref'=>$event['event_ref']],$now,'',true);
+            $wire['display']=$preview['activity_preview']??['title'=>vp3_phone_lock_screen_agent_v1($pdo,(int)$event['owner_user_id'])];
+        }
+        return ['options'=>array_replace($options,['ttl'=>min($options['ttl'],(int)$event['expires_epoch']-$now)]),
+            'payload'=>json_encode($wire,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)];
     })?:null;
 }
 
@@ -55,7 +64,8 @@ function vp3_phone_push_worker_send_v1(PDO $pdo,#[\SensitiveParameter] array $su
     try{
         $subscription=vp3_phone_push_parse_v1($subscription,time());
         $data=json_decode($payload,true,8,JSON_THROW_ON_ERROR);
-        if(!is_array($data)||array_diff(array_keys($data),['v','event_ref','receipt_token'])||($data['v']??null)!==1
+        if(!is_array($data)||array_diff(array_keys($data),['v','event_ref','receipt_token','named_alerts'])
+            ||(array_key_exists('named_alerts',$data)&&$data['named_alerts']!==true)||($data['v']??null)!==1
             ||!is_string($data['event_ref']??null)||preg_match('/^[a-f0-9]{32}$/D',$data['event_ref'])!==1
             ||vp3_phone_push_decode_v1($data['receipt_token']??null,32)===null
             ||!is_int($vapid['config_revision']??null)||$vapid['config_revision']<1
@@ -77,6 +87,6 @@ function vp3_phone_push_worker_send_v1(PDO $pdo,#[\SensitiveParameter] array $su
     unset($vapid['config_revision']);
     $vapid['authorization']=$header['authorization'];
     if(vp3_phone_transaction_active_v1($pdo))throw new LogicException('Phone push transport cannot hold source locks.');
-    return $exchange===null?vp3_phone_push_transport_send_v1($subscription,$vapid,$payload,$fenced)
-        :vp3_phone_push_transport_attempt_v1($subscription,$vapid,$payload,$fenced,$exchange);
+    return $exchange===null?vp3_phone_push_transport_send_v1($subscription,$vapid,$fenced['payload'],$fenced['options'])
+        :vp3_phone_push_transport_attempt_v1($subscription,$vapid,$fenced['payload'],$fenced['options'],$exchange);
 }

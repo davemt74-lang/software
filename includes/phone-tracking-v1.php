@@ -547,6 +547,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
         }
         if(in_array($action,['push_owner_response','push_owner_response_file'],true))
             return vp3_phone_owner_response_holder_v1($pdo,$row,$input,$action,$now,$token);
+        if($action==='push_named_alerts')return vp3_phone_push_named_alerts_v1($pdo,$row,$input,$now);
         if($action==='push_preview')return vp3_phone_push_activity_preview_v1($pdo,$row,$input,$now,$token);
         if($action==='trip_history')return ['trip_history'=>vp3_phone_trip_history_page_v1($pdo,$row,$input,$now)];
         if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];

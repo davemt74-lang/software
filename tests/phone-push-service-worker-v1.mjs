@@ -13,8 +13,8 @@ function setup(options={}){
  const self={location:script,registration:{scope:options.scope||app.href,showNotification:(title,data)=>{shown.push({title,...structuredClone(data)});return options.show?options.show(title,data):Promise.resolve();}},
   clients:{claim:async()=>{facts.claim++;},matchAll:async value=>{facts.matches++;assert.deepEqual(JSON.parse(JSON.stringify(value)),{type:'window',includeUncontrolled:true});return options.clients||[];},openWindow:async url=>{opened.push(url);return null;}},
   skipWaiting:async()=>{facts.skip++;},addEventListener:(name,fn)=>handlers.set(name,fn)};
- if(options.auth){self.crypto=webcrypto;self.registration.pushManager={getSubscription:async()=>({getKey:name=>name==='auth'?options.auth:null})};}
- const sandbox={self,TextEncoder,btoa,URL,JSON,Object,Array,Number,String,RegExp,Promise,AbortController,
+ if(options.auth){self.crypto=webcrypto;self.registration.pushManager={getSubscription:async()=>({endpoint:'https://push.test/sub-one',getKey:name=>name==='auth'?options.auth:null})};}
+ const sandbox={self,TextEncoder,btoa,URL,JSON,Object,Array,Number,String,RegExp,Promise,AbortController,AbortSignal,
   fetch:async(url,request)=>{
     if(new URL(url).pathname.endsWith('/phone-location-v1.php')){
       previews.push({url,request});return options.preview?options.preview(url,request):{ok:true,json:async()=>({ok:true,trip_delay_minutes:null})};
@@ -33,7 +33,7 @@ function setup(options={}){
 }
 let checks=0;async function test(name,fn){await fn();checks++;console.log('PASS '+name);}
 await test('installation lifecycle keeps the exact existing scope and caches only the three public shopping shell assets',async()=>{
- const b=setup();await b.fire('install').promise;await b.fire('activate').promise;assert.equal(b.facts.skip,1);assert.equal(b.facts.claim,1);assert.deepEqual([...b.handlers.keys()],['fetch','install','activate','push','notificationclick']);assert.equal(b.requests.length,0);
+ const b=setup();await b.fire('install').promise;await b.fire('activate').promise;assert.equal(b.facts.skip,1);assert.equal(b.facts.claim,1);assert.deepEqual([...b.handlers.keys()],['fetch','install','activate','message','push','notificationclick']);assert.equal(b.requests.length,0);
  for(const [url,method] of [['/api/phone-location-v1.php','GET'],['/vp3/phone-location.php?receive=1','POST'],['/vp3/phone-location.php?push_event=a','GET'],['/vp3/phone-location.php/extra','GET']]){
    b.fire('fetch',{request:{url:new URL(url,b.app).href,method,mode:'navigate'},respondWith(){assert.fail('private request intercepted');}});
  }
@@ -100,6 +100,35 @@ await test('installed phone gets an action-specific alert when its background fe
  }});
  await b.push(payload).promise;assert.equal(b.shown[0].title,'My Agent');assert.match(b.shown[0].body,/email draft/);
  assert.equal(JSON.parse(b.requests[0].request.body).preview_result,'background_action');
+});
+await test('only the paired app page advertises this worker for the active push subscription',async()=>{
+ const b=setup({auth:Buffer.alloc(16,7),preview:()=>({ok:true,json:async()=>({named_alerts:true})})});
+ const data={type:'vp3-named-alerts',revision:1};
+ await b.fire('message',{data,source:{url:'https://other.test/phone-location.php'}}).promise;
+ assert.equal(b.previews.length,0);
+ for(let i=0;i<2;i++)await b.fire('message',{data,source:{url:b.app.href}}).promise;
+ assert.equal(b.previews.length,1);
+ const {request}=b.previews[0],body=JSON.parse(request.body);
+ assert.equal(request.credentials,'same-origin');assert.equal(body.action,'push_named_alerts');
+ assert.match(body.endpoint_hash,/^[a-f0-9]{64}$/);assert.equal(request.body.includes('push.test'),false);
+});
+await test('the configured agent and action survive failed live previews with Chat closed',async()=>{
+ const display={title:'Juniper',body:'Juniper prepared an email draft. Tap to review.'};
+ const b=setup({auth:Buffer.alloc(16,4),preview:()=>({ok:false,status:401}),background:()=>{throw Error('offline');}});
+ await b.push({...payload,display}).promise;
+ assert.equal(b.shown[0].title,display.title);assert.equal(b.shown[0].body,display.body);
+ assert.equal(JSON.parse(b.requests[0].request.body).preview_result,'dispatch_action');
+ await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
+});
+await test('live rename wins and private or withdrawn previews suppress the dispatch caption',async()=>{
+ const display={title:'Old name',body:'Prepared an email draft.'};
+ for(const [value,title] of [[{activity_preview:{title:'New name',body:'Draft ready.'}},'New name'],
+   [{preview_result:'private'},'New update'],[{preview_result:'unavailable'},'New update'],
+   [{sender_name:'New name',preview_result:'no_template'},'New name']]){
+   const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,...value})})});
+   await b.push({...payload,display}).promise;assert.equal(b.shown[0].title,title);
+   assert.notEqual(b.shown[0].body,display.body);
+ }
 });
 await test('a temporary receipt failure retries without displaying another notification',async()=>{
  let attempts=0;const b=setup({fetch:()=>({ok:++attempts===2,status:attempts===2?200:503})});

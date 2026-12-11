@@ -84,7 +84,7 @@ try{
     };
     const mode=phone.locator('#phone-lock-screen-mode');
     await openSettings();
-    assert.equal(await mode.inputValue(),'action');
+    assert.equal(await mode.inputValue(),'preview');
     await mode.focus();await mode.press('End');
     await phone.getByText('Lock-screen preference saved.',{exact:true}).waitFor();
     await phone.reload();await openSettings();
@@ -95,7 +95,7 @@ try{
     await phone.reload();await openSettings();
     assert.equal(await route.inputValue(),'brief');
     assert.equal(await phone.locator('[data-phone-alert-route="activity"]').inputValue(),'now');
-    await mode.focus();await mode.press('ArrowUp');
+    await mode.focus();await mode.press('Home');
     await phone.getByText('Lock-screen preference saved.',{exact:true}).waitFor();
   }
   await main.locator('[data-focus="'+firstId+'"]').click();
