@@ -93,7 +93,8 @@ gc_check($GLOBALS['gcCalls']===1,'calendar save and replay require no model infe
 gc_reject(static fn()=>$save(array_replace($fields,['date'=>'2026-02-30'])),'invalid calendar dates cannot be saved');
 gc_reject(static fn()=>$save($fields+['auto_send'=>true]),'email instructions cannot introduce action fields');
 reminder_schema_v1($pdo);
-$reminder=['title'=>'Review camera launch','timezone'=>'America/Phoenix','start_local'=>'2026-12-11T10:00'];
+$futureReminderTime=(new DateTimeImmutable('tomorrow 10:00',new DateTimeZone('America/Phoenix')))->format('Y-m-d\TH:i');
+$reminder=['title'=>'Review camera launch','timezone'=>'America/Phoenix','start_local'=>$futureReminderTime];
 $rinput=['text'=>$GLOBALS['gcText'],'fields'=>$reminder];
 $r=gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',$rinput,gc_current(),'gc_http');
 $r2=gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',$rinput,gc_current(),'gc_http');
