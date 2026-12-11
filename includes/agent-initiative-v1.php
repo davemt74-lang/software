@@ -1555,6 +1555,13 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
             $coordination=($goal['tool']??null)==='coordination.review';
             if(!is_array($result))$result=[];
             $original=$result;
+            if(($goal['opportunity_lane']??null)==='media_images'&&($goal['tool']??null)==='image.prepare'
+                &&empty($result['initiative_tool_result']['output']['purpose'])){
+                $result['initiative_delivery']='withheld';
+                $result['initiative_delivery_reason']='result_unavailable';
+                vp3_initiative_delivery_result_v1($pdo,$owner,$row,$result);
+                continue;
+            }
             if(is_array($goal)&&vp3_initiative_proactive_specialist_v1($goal)){
                 $result['initiative_delivery']='withheld';
                 $result['initiative_delivery_reason']='specialist_report';
@@ -1890,7 +1897,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         };
         $transientContext=(bool)array_filter($evidence,static fn(array $row):bool=>in_array($row['kind']??null,['live_context','eyes_visit'],true)
             ||(($row['kind']??null)==='curiosity_context'&&!empty($row['curiosity_context']['live_screen'])));
-        $verifyBeforeInference=in_array($payload['tool']??null,['brainstorm.explore','curiosity.analyze'],true)||$coordination||$officeReview||$transientContext||$activityOmitted>0||(bool)array_filter($evidence,
+        $verifyBeforeInference=in_array($payload['tool']??null,['brainstorm.explore','curiosity.analyze','image.prepare'],true)||$coordination||$officeReview||$transientContext||$activityOmitted>0||(bool)array_filter($evidence,
             static fn(array $row):bool=>in_array($row['kind']??'',['transcript_research','curiosity_finding','specialist_finding','specialist_result'],true));
         $verifySources=static function()use($pdo,&$live,$binding,$sources,$payload,$checkLease):void{
             $currentUser=vp3_initiative_access_v1($pdo,$live,$binding);
@@ -1964,6 +1971,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             require_once $toolFile;
             $tools=vp3_initiative_tools_catalog_v1($pdo,$live,$binding,$evidence)+$tools;
         }
+        $imageSkipped=false;
         if($canvasDiscovery){
             $tools=array_intersect_key($tools,['canvas.prepare'=>true]);
             if(empty($tools['canvas.prepare']['ready']))throw new RuntimeException('Canvas preparation is unavailable.',503);
@@ -2072,6 +2080,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }else{
                 $job=['tool'=>$tool,'primary'=>$payload['primary']??array_key_first($sources),'refs'=>array_keys($sources),
                     'focus'=>$payload['focus'],'report'=>$payload['report']];
+                if($tool==='image.prepare'&&($payload['opportunity_lane']??null)==='media_images')$job['assess_visual_opportunity']=true;
                 if($officeReview&&($claim['action']['error_class']??null)==='model_unavailable'
                     &&in_array($claim['action']['result']['model_diagnostic']??null,['response_empty','response_too_large','invalid_response'],true)){
                     $job['office_format_retry']=true;
@@ -2098,7 +2107,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             $failurePhase='validation';
             $draft=is_string($toolResult['draft']??null)?trim($toolResult['draft']):'';
-            if($draft===''||mb_strlen($draft)>$limits['max_draft_chars']||preg_match('/https?:\/\/|\bwww\.|[<>]|[\x00-\x08\x0b-\x1f\x7f]/i',$draft)){
+            $imageSkipped=($job['assess_visual_opportunity']??false)&&$toolResult===['image_opportunity'=>'skip'];
+            if(!$imageSkipped&&($draft===''||mb_strlen($draft)>$limits['max_draft_chars']||preg_match('/https?:\/\/|\bwww\.|[<>]|[\x00-\x08\x0b-\x1f\x7f]/i',$draft))){
                 throw new InvalidArgumentException('Invalid private draft.');
             }
         }
@@ -2112,13 +2122,13 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             // The transaction repeats exact source checks without provider/network work.
             vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload);
         }
-        if(!$planning&&$allowDelivery&&!empty($payload['report'])&&!vp3_initiative_proactive_specialist_v1($payload)
+        if(!$planning&&!$imageSkipped&&$allowDelivery&&!empty($payload['report'])&&!vp3_initiative_proactive_specialist_v1($payload)
             &&!in_array($toolResult['output']['office_disposition']??null,['ignore','note'],true)
             &&($toolResult['output']['public_topic_unavailable']??false)!==true
             &&vp3_initiative_can_report_v1($pdo,$live,(int)$binding['conversation_id'])){
             $stage('Presenting the verified result.');
         }
-        $commit=static function()use($pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$specialistRuntime,&$failurePhase):array{
+        $commit=static function()use($imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$specialistRuntime,&$failurePhase):array{
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
@@ -2130,6 +2140,11 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         if($reportOnly!==null)vp3_initiative_specialist_report_only_v1($pdo,$live,$binding,$reportOnly);
         elseif($finding!==null)vp3_initiative_specialist_reports_current_v1($pdo,$live,$binding,$specialistAuthority);
         $failurePhase='commit';
+        if($imageSkipped){
+            return agent_worker_cloud_result_v1910($pdo,$live,$claim,true,'No useful image for this moment.',
+                ['effect_state'=>'idle','initiative_delivery'=>'private','initiative_message_id'=>0]
+                +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[]));
+        }
         if($planning){
             if($activityOmitted>0){
                 $active=agent_worker_cloud_active_row_v1910($pdo,$live,$claim,true);

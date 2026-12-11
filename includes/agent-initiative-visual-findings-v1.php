@@ -52,10 +52,11 @@ function vp3_visual_finding(PDO $pdo,array $user,array $binding,DateTimeImmutabl
         if(strlen($ref)>190||($refs!==null&&!in_array($ref,$refs,true)))return;
         $subject=trim(mb_substr(preg_replace('/\s+/u',' ',trim($title))??'',0,150));
         if(!vp3_initiative_image_prompt_valid_v1($subject))return;
+        $detail=trim(mb_substr(preg_replace('/\s+/u',' ',trim($description))??'',0,480));
         $scene=vp3_participant_creative_theme($subject.' '.$description);
         $out[$ref]=[
             'ref'=>$ref,'kind'=>'visual_finding','origin'=>$family,'title'=>VP3_VISUAL_ORIGINS[$family].' visual idea',
-            'subject'=>$subject,'scene'=>$scene,'detail'=>$subject,'rank'=>$rank,'url'=>$url,
+            'subject'=>$subject,'scene'=>$scene,'detail'=>vp3_initiative_image_prompt_valid_v1($detail)?$detail:$subject,'rank'=>$rank,'url'=>$url,
             'revision'=>hash('sha256',json_encode([$ref,$revision,$subject,$scene],JSON_THROW_ON_ERROR)),
         ];
     };
