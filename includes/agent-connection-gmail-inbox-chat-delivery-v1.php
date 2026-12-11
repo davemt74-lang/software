@@ -457,32 +457,43 @@ function agent_connection_gmail_inbox_arrival_destination_v1(PDO $pdo,array $sco
         || !schema_metadata_column_exists($pdo,'chat_conversations','updated_at')) return null;
 
     $owner = $scope['owner'];
-    $agent = null;
+    $agents = [];
     if (schema_metadata_column_exists($pdo,'user_agents','is_default')) {
         require_once __DIR__.'/user-agent-system-v236.php';
         foreach (user_agents_list_v236($pdo,$owner,true) as $candidate) {
-            if (empty($candidate['is_profile_agent'])) {
-                $agent = $candidate;
-                break;
+            if (empty($candidate['is_profile_agent']) && $candidate['agent_role'] !== 'profile') {
+                $agents[(int)$candidate['id']] = $candidate;
             }
         }
     }
-    [$condition,$params] = vp3_agent_chat_scope_sql_v380($agent);
+    $private = '';
     foreach (['artist_workspace_id','team_workspace_id','is_shared'] as $column) {
-        if (schema_metadata_column_exists($pdo,'chat_conversations',$column)) $condition .= " AND COALESCE(c.$column,0)=0";
+        if (schema_metadata_column_exists($pdo,'chat_conversations',$column)) $private .= " AND COALESCE(c.$column,0)=0";
     }
-    // Chat activity identifies the owner's open conversation even if a background post updated another thread.
-    $focused = 0;
     if (schema_metadata_column_exists($pdo,'agent_activity_state','surface')
         && schema_metadata_column_exists($pdo,'agent_activity_state','details_json')) {
         $query = $pdo->prepare("SELECT details_json FROM agent_activity_state WHERE user_id=? AND surface='chat'");
         $query->execute([$owner]);
         $activity = json_decode((string)$query->fetchColumn(),true);
-        if (($activity['chat_focused'] ?? false) === true) $focused = (int)($activity['conversation_id'] ?? 0);
+        $age = (int)floor(microtime(true)*1000) - (int)($activity['activity_observed_at'] ?? 0);
+        $focused = (int)($activity['conversation_id'] ?? 0);
+        if (($activity['chat_focused'] ?? false) === true && ($activity['visible'] ?? false) === true
+            && $age >= -5000 && $age <= 90000 && $focused > 0) {
+            // Resolve the open conversation's principal before applying the offline default.
+            $query = $pdo->prepare("SELECT c.user_agent_id FROM chat_conversations c WHERE c.user_id=? AND c.id=?"
+                .$private.agent_commerce_lock_pa2($pdo));
+            $query->execute([$owner,$focused]);
+            $row = $query->fetch(PDO::FETCH_ASSOC);
+            if ($row && ($row['user_agent_id'] === null || isset($agents[(int)$row['user_agent_id']]))) {
+                return ['agent_id'=>(int)$row['user_agent_id'],'conversation_id'=>$focused];
+            }
+        }
     }
-    $query = $pdo->prepare("SELECT c.id FROM chat_conversations c WHERE c.user_id=? AND $condition
-        ORDER BY CASE WHEN c.id=? THEN 0 ELSE 1 END,c.updated_at DESC,c.id DESC LIMIT 1".agent_commerce_lock_pa2($pdo));
-    $query->execute([$owner,...$params,$focused]);
+    $agent = $agents ? reset($agents) : null;
+    [$condition,$params] = vp3_agent_chat_scope_sql_v380($agent);
+    $query = $pdo->prepare("SELECT c.id FROM chat_conversations c WHERE c.user_id=? AND $condition".$private
+        ." ORDER BY c.updated_at DESC,c.id DESC LIMIT 1".agent_commerce_lock_pa2($pdo));
+    $query->execute([$owner,...$params]);
     $id = (int)$query->fetchColumn();
     if (!$id && schema_metadata_column_exists($pdo,'chat_conversations','title')
         && schema_metadata_column_exists($pdo,'chat_conversations','artist_workspace_id')) {

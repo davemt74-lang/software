@@ -59,7 +59,7 @@ $pdo->exec("UPDATE chat_conversations SET updated_at='2090-01-01' WHERE id IN (1
 $pdo->exec("UPDATE chat_conversations SET is_shared=1 WHERE id=13");
 $pdo->exec("CREATE TABLE IF NOT EXISTS agent_activity_state (user_id INT PRIMARY KEY,surface VARCHAR(20),details_json TEXT)");
 $pdo->prepare("INSERT INTO agent_activity_state (user_id,surface,details_json) VALUES (1,'chat',?)")
-    ->execute([json_encode(['chat_focused'=>true,'conversation_id'=>12])]);
+    ->execute([json_encode(['chat_focused'=>true,'visible'=>true,'activity_observed_at'=>(int)(microtime(true)*1000),'conversation_id'=>12])]);
 $pdo->exec("UPDATE chat_conversations SET updated_at='2092-01-01' WHERE id=11");
 $next = $mailMeta('new-main-chat','news@other.test','New in the main Chat');
 $more = $mailMeta('second-in-scan','other@other.test','Second in the same scan');
@@ -84,6 +84,8 @@ $pdo->exec("INSERT INTO user_agents (id,owner_user_id,display_name,agent_role,is
     VALUES (70,1,'Personal','personal',1,0,1),(71,1,'Public','profile',0,1,1)");
 $pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,updated_at) VALUES
     (56,1,70,'2020-01-01'),(57,1,71,'2099-01-01')");
+// With no focused private Chat, use the default agent.
+$pdo->exec("UPDATE agent_activity_state SET details_json='{}' WHERE user_id=1");
 $named = $mailMeta('default-private-agent','news@other.test','New mail for the personal agent');
 $commitArrivals(['default-private-agent'=>$named],56);
 $latestNamed = agent_connection_gmail_inbox_update_latest_v1($pdo,agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner));
@@ -133,3 +135,50 @@ inbox_check(agent_connection_gmail_inbox_check_now_v1($pdo,$owner,agent_connecti
 $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET last_status='retrying' WHERE owner_user_id=1");
 inbox_check(agent_connection_gmail_inbox_check_now_v1($pdo,$owner,agent_connection_gmail_inbox_manual_ref_v1($reviewRow()),$manualHttp)
     ==='inbox_check_retry' && $manualReads===1,'a manual request respects the active provider retry window');
+
+$pdo->exec("INSERT INTO user_agents (id,owner_user_id,display_name,agent_role,is_default,is_profile_agent,is_active)
+    VALUES (72,1,'Other default','personal',1,0,1)");
+$pdo->exec("UPDATE user_agents SET is_default=0 WHERE id=70");
+$pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,updated_at) VALUES (58,1,72,'2099-01-01')");
+$focus = static function(int $conversation,int $ageMs=0) use($pdo): void {
+    $pdo->prepare("UPDATE agent_activity_state SET details_json=? WHERE user_id=1")->execute([json_encode([
+        'chat_focused'=>true,'visible'=>true,'activity_observed_at'=>(int)(microtime(true)*1000)-$ageMs,
+        'conversation_id'=>$conversation],JSON_THROW_ON_ERROR)]);
+};
+foreach ([[13,0],[21,0],[57,0],[56,120000]] as [$ineligible,$age]) {
+    $focus($ineligible,$age);
+    inbox_check(agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)['conversation_id']===58,
+        'shared, foreign, profile and stale activity cannot redirect inbox delivery: '.$ineligible);
+}
+$focus(12);
+inbox_check(agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope)===['agent_id'=>0,'conversation_id'=>12],
+    'the focused private system Chat is eligible alongside a named default');
+$focus(56);
+$pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET last_status='checked' WHERE owner_user_id=1");
+$scheduledHttp = static function(string $method,string $url) use($history,$priorityArrived): array {
+    $path = (string)parse_url($url,PHP_URL_PATH);
+    if (str_ends_with($path,'/history')) return $history([inbox_event('902',['scheduled-arrival'])],'902');
+    if (str_ends_with($path,'/messages/scheduled-arrival')) {
+        return ['status'=>200,'json'=>inbox_message('scheduled-arrival',(int)$priorityArrived,'news@other.test','Scheduled arrival for the open Chat')];
+    }
+    return ['status'=>404,'json'=>[]];
+};
+$beforeScheduled=$countMessages();
+$due();
+agent_connection_gmail_inbox_sweep_v1($pdo,1,$scheduledHttp);
+$latest=agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
+inbox_check($latest['agent_id']===70 && $latest['conversation_id']===56 && $countMessages()===$beforeScheduled+1,
+    'the scheduled worker creates exactly one post in the open non-default private Chat 56');
+$readPost=$pdo->prepare('SELECT * FROM chat_messages WHERE id=? AND conversation_id=56');
+$readPost->execute([$latest['message_id']]);
+$projected=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,70,56,$readPost->fetchAll());
+$marker=json_decode($projected[0]['context_json'],true)['gmail_inbox_review_v1'];
+inbox_check(array_column($marker['review']['items'],'subject')===['Scheduled arrival for the open Chat'],
+    'the stored Chat 56 update opens the scheduled email');
+$due();
+agent_connection_gmail_inbox_sweep_v1($pdo,1,$scheduledHttp);
+inbox_check($countMessages()===$beforeScheduled+1 && agent_connection_gmail_inbox_update_latest_v1($pdo,$scope)===$latest,
+    'the next scheduled pass with the same provider event keeps the exact post without a duplicate');
+if (in_array('--emit-scheduled-chat', $argv, true)) {
+    echo 'SCHEDULED_CHAT='.json_encode(['message'=>$projected[0],'updates'=>agent_connection_gmail_inbox_update_state_v1($pdo,$scope)['inbox_updates']],JSON_THROW_ON_ERROR)."\n";
+}
