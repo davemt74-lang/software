@@ -340,6 +340,14 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
     $connection = $bound === null ? null : agent_connections_find_v1($pdo,$scope['owner'],$bound[1]);
     if ($connection !== null && (empty(agent_connections_permissions_v1($connection)['followups'])
         || !hash_equals($scope['policy']['authorization_key'],$connection['authorization_key']))) $connection = null;
+    // A triage card for the same message stays available, but only one source should ring this Agent's phone.
+    $markArrival = agent_commerce_recovery_column_pa2($pdo,'agent_connection_gmail_inbox_receipts_v1','phone_arrival_agent_id')
+        ? $pdo->prepare('UPDATE agent_connection_gmail_inbox_receipts_v1 SET phone_arrival_agent_id=? WHERE owner_user_id=? AND message_key=?') : null;
+    $trackPhone = static function(array $item) use ($markArrival,$scope,$agentId): void {
+        if (!$markArrival || empty($item['triage']['alert']) || empty($item['message_id_enc'])) return;
+        $id=agent_connection_gmail_id_v1(ai_decrypt_secret($item['message_id_enc']));
+        if ($id!=='') $markArrival->execute([$agentId,$scope['owner'],agent_connection_gmail_inbox_key_v1($scope['policy'],'message:'.$id)]);
+    };
     foreach (agent_connection_gmail_inbox_update_pending_v1($pdo,$scope) as $row) {
         $binding = agent_connection_gmail_inbox_update_binding_v1($scope,$row);
         $report = agent_connection_gmail_inbox_batch_report_v1($row['report_json']);
@@ -356,7 +364,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         foreach ($priorityRows as $index=>$item) {
             if (isset($covered[$item['provider_id']])) continue;
             $ref = agent_connection_gmail_inbox_priority_chat_ref_v1($scope,$row['batch_id'],$item['item_ref'],$agentId,$conversationId);
-            $context = ['source'=>'agent_connection_gmail_inbox_update','skip_brain_archive'=>true,
+            $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>true,'skip_brain_archive'=>true,
                 'tool_receipt'=>vp3_tool_receipt_v1('email.read','review_status','read_complete'),
                 'gmail_inbox_priority_v1'=>['run_id'=>$row['batch_id'],'item_index'=>$index,
                     'item_ref'=>$item['item_ref'],'report_ref'=>$ref]];
@@ -364,6 +372,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
             $messageId = (int)$pdo->lastInsertId();
             if ($messageId<1) throw new RuntimeException('Priority Gmail Chat post could not be verified.',503);
             $priorityPosts[$index] = $messageId;
+            $trackPhone($report['items'][$index]);
             if ($bound !== null && isset($alerts[$item['provider_id']]) && agent_email_matters_ready_v1($pdo)) {
                 require_once __DIR__.'/agent-email-triage-v1.php';
                 if (agent_email_triage_ready_v1($pdo)) {
@@ -402,7 +411,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
             }
             continue;
         }
-        $context = ['source'=>'agent_connection_gmail_inbox_update','skip_brain_archive'=>true,
+        $context = ['source'=>'agent_connection_gmail_inbox_update','phone_arrival_v1'=>true,'skip_brain_archive'=>true,
             'tool_receipt'=>vp3_tool_receipt_v1('email.read','review_status','read_complete'),
             'gmail_inbox_update_v1'=>array_intersect_key($binding,array_flip(['run_id','report_ref']))];
         $suppressed = array_column(array_intersect_key($alerts,$covered),'item_ref');
@@ -415,6 +424,10 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         if ($message < 1) throw new RuntimeException('Gmail update post could not be verified.',503);
         $attach->execute([$agentId,$conversationId,$message,$row['id'],$scope['owner']]);
         if ($attach->rowCount() !== 1) throw new RuntimeException('Gmail update changed.',409);
+        foreach ($report['items'] as $index=>$item) {
+            $ref=agent_connection_gmail_inbox_item_reference_v1($scope,'batch:'.$row['batch_id'],$index,$item);
+            if (!in_array($ref,$suppressed,true)) $trackPhone($item);
+        }
         if ($alerts && agent_email_matters_ready_v1($pdo)) {
             require_once __DIR__.'/agent-email-triage-v1.php';
             if (agent_email_triage_ready_v1($pdo)) foreach (array_diff_key($alerts,$covered) as $providerId=>$item) {

@@ -1661,6 +1661,15 @@
     appendSpecialistItem(details,gmailMonitorCopy(item),actions,key);
     return details;
   }
+  function gmailLabeledTime(label,value) {
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms)) return null;
+    const date = new Date(ms);
+    const display = date.toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+    const time = node('time',label+' '+display);
+    time.dateTime = date.toISOString();
+    return time;
+  }
   function gmailArrivals(current,monitor) {
     const arrived = monitor?.latest_arrivals;
     const observed = Date.parse(arrived?.at);
@@ -1679,10 +1688,7 @@
       filtered ? filtered + ' filtered by your rules' : '',
     ].filter(Boolean);
     section.append(node('p',details.join(' · ')));
-    const age = node('time',new Date(observed).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}));
-    age.dateTime = new Date(observed).toISOString();
-    age.title = 'When this group of messages was reviewed';
-    section.append(age);
+    section.append(gmailLabeledTime('Reviewed',arrived.at));
 
     const messages = node('ul');
     for (const item of (Array.isArray(arrived.items) ? arrived.items : []).slice(0,workspace ? 12 : 3)) {
@@ -1691,6 +1697,8 @@
       const row = node('li');
       row.append(node('strong',subject));
       if (typeof item.from === 'string' && item.from.trim()) row.append(node('small',item.from.trim().slice(0,190)));
+      const received = gmailLabeledTime('Received',item.received_at);
+      if (received) row.append(received);
       const open = window.VP3GmailInboxInitialV1?.openArrivedItem;
       if (Number.isSafeInteger(current.cid) && current.cid >= 0 && typeof open === 'function'
         && /^[a-f0-9]{64}$/.test(item.item_ref || '')) {
@@ -1719,6 +1727,22 @@
       appendSpecialistWorkTracking(section,'gmail',work,presentation);
       const result = specialistResult(work,current);
       if (result) section.append(button(result.label,event => void act(result,current,event)));
+    }
+    if (monitor) {
+      const health = node('div','','vp3-agent-activity-detail');
+      const pushLabels = {active:'Google inbox watch active',unconfigured:'Google inbox push is unconfigured',
+        waiting:'Waiting for Gmail watch registration',renewal_failed:'Gmail watch renewal failed',expired:'Gmail watch expired',
+        upgrade_required:'Gmail watch requires Database Upgrade'};
+      if (pushLabels[monitor.push_state]) health.append(node('p',pushLabels[monitor.push_state]));
+      const triggers={google_push:'Google push',scheduled:'scheduled worker',open_chat:'open Chat',user:'manual check'};
+      if (monitor.scan_failure) health.append(node('p','Last scan failed ('+String(monitor.scan_failure).replaceAll('_',' ')+')'));
+      for (const [label,value] of [['Last scan attempt ('+(triggers[monitor.last_trigger] || 'worker')+')',monitor.last_attempt_at],
+        ['Last Google signal',monitor.last_push_at],['Last successful inbox scan',monitor.last_checked_at],
+        [monitor.state==='overdue'?'Scan overdue since':'Next scheduled scan',monitor.next_check_at]]) {
+        const time = gmailLabeledTime(label,value);
+        if (time) { const line = node('p'); line.append(time); health.append(line); }
+      }
+      section.append(health);
     }
     const arrivals = gmailArrivals(current,monitor);
     if (arrivals) section.append(arrivals);

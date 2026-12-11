@@ -7,6 +7,8 @@ require_once __DIR__.'/agent-connection-gmail-inbox-batches-v1.php';
 require_once __DIR__.'/agent-email-running-report-v1.php';
 require_once __DIR__.'/agent-connection-gmail-inbox-sync-v1.php';
 
+require_once __DIR__.'/agent-connection-gmail-push-v1.php';
+
 function agent_connection_gmail_inbox_install_v1(PDO $pdo): void
 {
     if ($pdo->inTransaction()) throw new LogicException('Inbox Review storage cannot be installed inside a transaction.');
@@ -31,18 +33,20 @@ function agent_connection_gmail_inbox_install_v1(PDO $pdo): void
         last_status VARCHAR(24) NOT NULL DEFAULT 'disabled',
         last_review_json TEXT NULL,
         scan_failure VARCHAR(32) NULL,
+        last_scan_attempt_at DATETIME NULL,
+        last_scan_trigger VARCHAR(12) NULL,
         FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (connection_id) REFERENCES agent_connections_v1(id) ON DELETE CASCADE".($sqlite ? ')' : ",
         INDEX idx_gmail_inbox_review_due_v1 (enabled,next_check_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"));
     if ($sqlite) $pdo->exec('CREATE INDEX IF NOT EXISTS idx_gmail_inbox_review_due_v1 ON agent_connection_gmail_inbox_v1 (enabled,next_check_at)');
-    if ($sqlite) {
-        $columns = $pdo->query('PRAGMA table_info(agent_connection_gmail_inbox_v1)')->fetchAll(PDO::FETCH_ASSOC);
-        $hasFailure = in_array('scan_failure',array_column($columns,'name'),true);
-    } else {
-        $hasFailure = (bool)$pdo->query("SHOW COLUMNS FROM agent_connection_gmail_inbox_v1 WHERE Field='scan_failure'")->fetch();
+    $columns = $sqlite
+        ? array_column($pdo->query('PRAGMA table_info(agent_connection_gmail_inbox_v1)')->fetchAll(PDO::FETCH_ASSOC),'name')
+        : array_column($pdo->query('SHOW COLUMNS FROM agent_connection_gmail_inbox_v1')->fetchAll(PDO::FETCH_ASSOC),'Field');
+    foreach (['scan_failure'=>'VARCHAR(32)','last_scan_attempt_at'=>'DATETIME','last_scan_trigger'=>'VARCHAR(12)'] as $name=>$type) {
+        if (!in_array($name,$columns,true)) $pdo->exec("ALTER TABLE agent_connection_gmail_inbox_v1 ADD COLUMN $name $type NULL");
     }
-    if (!$hasFailure) $pdo->exec('ALTER TABLE agent_connection_gmail_inbox_v1 ADD COLUMN scan_failure VARCHAR(32) NULL');
+    vp3_gmail_push_install_v1($pdo);
     agent_connection_gmail_inbox_batches_install_v1($pdo);
     agent_email_running_report_install_v1($pdo);
     agent_connection_gmail_inbox_sync_install_v1($pdo);

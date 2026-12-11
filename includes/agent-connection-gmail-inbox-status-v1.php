@@ -123,6 +123,7 @@ function agent_connection_gmail_inbox_check_overdue_v1(PDO $pdo, array $user, st
             !empty($policy['claim_key']),$now,($sync['status']??null)==='pending'&&$policy['last_status']!=='retrying')
         || !agent_connection_gmail_inbox_receipts_ready_v1($pdo) || !agent_connection_gmail_inbox_batches_ready_v1($pdo)) return;
 
+    $policy['_scan_trigger']='open_chat';
     $checked = agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http);
     if ($checked !== null && agent_email_running_report_enabled_v1($policy)) {
         agent_email_running_report_sweep_v1($pdo,$http,$model,(int)$scope['owner'],$policy['revision']);
@@ -197,6 +198,8 @@ function agent_connection_gmail_inbox_latest_arrivals_v1(PDO $pdo,array $scope):
             'from'=>agent_email_matters_metadata_v1($item['from'],254),
             'category'=>in_array($item['category'] ?? null,['important','reply'],true) ? $item['category'] : 'new',
             'item_ref'=>$ref];
+        $received = agent_email_matters_received_ms_v1($item['received_at_ms'] ?? null);
+        if ($received) $items[array_key_last($items)]['received_at'] = gmdate('Y-m-d\TH:i:s\Z',intdiv($received,1000));
     }
     $total = $report['total'];
     return ['at'=>$at->format('Y-m-d\TH:i:s\Z'),'total'=>$total,
@@ -243,6 +246,22 @@ function agent_connection_gmail_inbox_background_view_v1(
         'pending'=>$includeResults && $canReadBatches && agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope),
         'latest'=>$latest === null ? null : array_intersect_key($latest,array_flip(['agent_id','conversation_id','message_id'])),
     ];
+    $attempt = agent_connection_gmail_inbox_status_time_v1($policy['last_scan_attempt_at'] ?? null);
+    if ($attempt && $attempt->getTimestamp()*1000+999 >= (int)$policy['enabled_at_ms']) {
+        $view['last_attempt_at']=$attempt->format('Y-m-d\TH:i:s\Z');
+        $view['last_trigger']=$policy['last_scan_trigger'];
+        if ($policy['last_status']==='retrying') $view['scan_failure']=$policy['scan_failure'] ?? null;
+    }
+    $pushConfig = vp3_gmail_push_config_v1();
+    $view['push_state'] = 'unconfigured';
+    if ($pushConfig) {
+        try {
+            $watch = vp3_gmail_watch_row_v1($pdo,$policy,$pushConfig);
+            $view['push_state'] = !$watch ? 'waiting' : (!empty($watch['watch_error']) ? 'renewal_failed'
+                : ((int)$watch['expires_at'] > $now->getTimestamp() ? 'active' : 'expired'));
+            if (!empty($watch['last_signal_at'])) $view['last_push_at'] = gmdate('Y-m-d\TH:i:s\Z',(int)$watch['last_signal_at']);
+        } catch (PDOException) { $view['push_state'] = 'upgrade_required'; }
+    }
     if ($state === 'overdue') {
         $view['overdue_reason'] = $claimed ? 'claim_expired' : ($policy['last_status'] === 'retrying' ? 'retry_due' : 'schedule_due');
     }

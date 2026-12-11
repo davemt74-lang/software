@@ -397,6 +397,31 @@ try{
         pas_check(vp3_phone_ad_card_v1($pdo,$owner,8,(string)$mid,$clock+31)===null,'another Agent cannot open the private placement');
     }
 
+    $arrival = ['message_id'=>'phone_arrival','from'=>'delivery@example.test','subject'=>'Delivery confirmed',
+        'category'=>'new','important'=>false,'reply'=>false];
+    agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$mailbox,$arrival,$clock):void {
+        $report=['at'=>gmdate('Y-m-d H:i:s',$clock+30),'total'=>1,'arrival_list'=>true,
+            'items'=>[agent_connection_gmail_inbox_saved_item_v1($arrival)]];
+        agent_connection_gmail_inbox_batch_save_v1($pdo,$policy,json_encode($report,JSON_THROW_ON_ERROR));
+        agent_connection_gmail_inbox_update_post_v1($pdo,$mailbox,7,11);
+    });
+    $postId=(int)$pdo->query("SELECT MAX(id) FROM chat_messages WHERE context_json LIKE '%phone_arrival_v1%'")->fetchColumn();
+    pas_check($postId>0,'the live inbox creates an identifiable Chat post for the phone');
+    $pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',$clock+30),$postId]);
+    vp3_phone_agent_workspace_sweep_v1($pdo,$clock+32,1);
+    vp3_phone_agent_workspace_sweep_v1($pdo,$clock+33,1);
+    $arrivals=$pdo->query("SELECT o.* FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_agent_items_v1 i
+        ON i.item_ref=o.source_id WHERE i.source_kind='gmail_arrival'")->fetchAll();
+    pas_check(count($arrivals)===1,'repeat phone sweeps enqueue one existing push event for routine Gmail');
+    $ref=$arrivals[0]['source_id'];
+    $phoneScope=vp3_phone_agent_workspace_scope_v1($pdo,$owner,$token,$deviceId,false,$clock+33);
+    $opened=vp3_phone_agent_workspace_item_v1($pdo,$phoneScope,$ref,null,true);
+    $caption=vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'preview');
+    pas_check($opened['item']['target']['message_id']===$postId && str_contains($caption[2],'Delivery confirmed')
+        && str_contains($caption[2],'delivery@example.test') && str_contains($caption[0],'Gmail inbox update')
+        && !isset(vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'action')[2]),
+        'arrival preview names the exact sender and subject while action-only mode hides them');
+
     // Explicit main-app Canvas delivery creates a separately approved no-login device grant.
     require_once dirname(__DIR__).'/includes/coding-canvas-phone-v1.php';
     session_id('phone-source-main-'.bin2hex(random_bytes(12)));session_start();$_SESSION=$session;

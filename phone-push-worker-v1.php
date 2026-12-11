@@ -33,8 +33,16 @@ try{
         // Three requests per tick, at most eight seconds each after DNS. A
         // second cron cannot overlap this process; durable leases also protect
         // multiple hosts and recover a crash without repeating an unknown send.
+        // Pick up newly posted Agent items even when the general Cloud runner is delayed.
+        try {
+            require_once __DIR__.'/includes/phone-agent-workspace-worker-v1.php';
+            $ingestion=vp3_phone_agent_workspace_sweep_v1($pdo,time(),3);
+        } catch (Throwable $error) {
+            $ingestion=['state'=>'unavailable'];
+        }
         $send=static fn(array $subscription,array $vapid,string $payload,array $options):array=>vp3_phone_push_worker_send_v1($pdo,$subscription,$vapid,$payload,$options);
         $result=vp3_phone_push_delivery_run_v1($pdo,3,'vp3_phone_push_source_current_v1',$send,time());
+        $result['agent_items']=$ingestion;
         $result['reconciled']=$reconciled;
         $result['pruned']=vp3_phone_push_delivery_prune_v1($pdo,time(),100);
         vp3_phone_trip_eta_alert_prune_v1($pdo,time());

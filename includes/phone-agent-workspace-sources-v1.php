@@ -10,7 +10,7 @@ require_once __DIR__.'/agent-activity-scope-v1.php';
  */
 function vp3_phone_agent_source_kinds_v1(): array
 {
-    return ['gmail_draft','gmail_attention','agent_result','sponsored_ad','image','canvas'];
+    return ['gmail_draft','gmail_attention','gmail_arrival','agent_result','sponsored_ad','image','canvas'];
 }
 
 function vp3_phone_agent_source_text_v1(mixed $value,int $limit): string
@@ -39,7 +39,7 @@ function vp3_phone_agent_source_id_v1(string $kind,string $id): bool
     return match($kind){
         'gmail_draft'=>preg_match('/\A[a-f0-9]{32}\z/D',$id)===1,
         'gmail_attention'=>preg_match('/\A[a-f0-9]{64}\z/D',$id)===1,
-        'agent_result','sponsored_ad'=>preg_match('/\A[1-9][0-9]{0,15}\z/D',$id)===1,
+        'gmail_arrival','agent_result','sponsored_ad'=>preg_match('/\A[1-9][0-9]{0,15}\z/D',$id)===1,
         'image','canvas'=>preg_match('/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/D',$id)===1,
         default=>false,
     };
@@ -152,6 +152,11 @@ function vp3_phone_agent_source_gmail_attention_v1(PDO $pdo,array $scope,string 
     $observed=vp3_phone_agent_source_epoch_v1($row['observed_at'],0);
     if($received<1||$received>$now||$observed<1||$observed>$now)return null;
     $eligible=!$view['historical']&&$view['alert'];
+    if ($eligible && agent_commerce_recovery_column_pa2($pdo,'agent_connection_gmail_inbox_receipts_v1','phone_arrival_agent_id')) {
+        $posted=$pdo->prepare('SELECT 1 FROM agent_connection_gmail_inbox_receipts_v1 WHERE owner_user_id=? AND message_key=? AND phone_arrival_agent_id=?');
+        $posted->execute([$policy['owner_user_id'],agent_connection_gmail_inbox_key_v1($policy,'message:'.$source['message_id']),$scope['agent_id']]);
+        if ($posted->fetchColumn()) $eligible=false;
+    }
     $summary=($view['from']!==''?'From '.$view['from'].'. ':'').$view['reason'];
     if($view['due_date']!==null)$summary.=' Saved deadline: '.$view['due_date'].'.';
     $fresh=agent_connection_gmail_inbox_bound_scope_v1($pdo,$scope['user']);
@@ -252,6 +257,37 @@ function vp3_phone_agent_source_result_v1(PDO $pdo,array $scope,string $id,int $
         ['kind'=>'chat_message','message_id'=>(int)$id]);
 }
 
+function vp3_phone_gmail_arrival_v1(PDO $pdo,array $scope,string $id,int $now): ?array
+{
+    require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
+    $q=$pdo->prepare("SELECT m.context_json,m.created_at,m.conversation_id FROM chat_messages m
+        JOIN chat_conversations c ON c.id=m.conversation_id WHERE m.id=? AND m.role='assistant' AND m.user_id IS NULL
+        AND c.user_id=? AND COALESCE(c.user_agent_id,0)=?");
+    $agent=$scope['agent_id'];
+    $q->execute([(int)$id,$scope['user']['id'],$agent]);
+    $row=$q->fetch(PDO::FETCH_ASSOC);
+    if (!$row) return null;
+    $context=json_decode((string)$row['context_json'],true);
+    if (($context['source']??null)!=='agent_connection_gmail_inbox_update'||($context['phone_arrival_v1']??null)!==true) return null;
+    $chat=(int)$row['conversation_id'];
+    $scope=vp3_phone_agent_source_scope_v1($pdo,$scope['user'],$agent,$chat);
+    $mailbox=agent_connection_gmail_inbox_bound_scope_v1($pdo,$scope['user']);
+    if (($mailbox['state']??null)!=='ready'||empty($mailbox['provider_ready'])||empty($mailbox['generation'])) return null;
+    $priority=isset($context['gmail_inbox_priority_v1']);
+    $view=$priority ? agent_connection_gmail_inbox_priority_history_v1($pdo,$mailbox,$agent,$chat,$context,(int)$id)
+        : agent_connection_gmail_inbox_update_history_v1($pdo,$mailbox,$agent,$chat,$context,(int)$id);
+    $items=$view['review']['items']??[];
+    if (!$items) return null;
+    $when=vp3_phone_agent_source_epoch_v1($row['created_at'],0);
+    if ($when<1||$when>$now) return null;
+    $title=count($items)===1 ? ($items[0]['subject']?:'New email') : count($items).' new Gmail messages';
+    $lines=[];
+    foreach ($items as $item) $lines[]=$item['from'].' · '.($item['subject']?:'(No subject)');
+    $summary=count($items)===1 ? 'From '.$items[0]['from'] : implode("\n",$lines);
+    return vp3_phone_agent_source_item_v1($scope,'gmail_arrival',$id,[$mailbox['generation'],$view['report_ref'],$lines],
+        $title,$summary,'ready',false,$priority?'important':'normal',$when,$when,['kind'=>'chat_message','message_id'=>(int)$id]);
+}
+
 function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $now):?array
 {
     $q=$pdo->prepare("SELECT m.conversation_id,m.message,m.context_json,m.created_at FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
@@ -290,6 +326,7 @@ function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,strin
             'image'=>vp3_phone_agent_source_image_v1($pdo,$scope,$id,$now),
             'canvas'=>vp3_phone_agent_source_canvas_v1($pdo,$scope,$id,$now),
             'sponsored_ad'=>vp3_phone_ad_card_v1($pdo,$user,$agent,$id,$now)['item']??null,
+            'gmail_arrival'=>vp3_phone_gmail_arrival_v1($pdo,$scope,$id,$now),
             'agent_result'=>vp3_phone_agent_source_result_v1($pdo,$scope,$id,$now),
         };
         if($item!==null)vp3_phone_agent_source_scope_v1($pdo,$scope['user'],$agent,$item['conversation_id']);
@@ -326,6 +363,10 @@ function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int
             WHERE c.user_id=? AND COALESCE(c.user_agent_id,0)=? AND m.role='assistant' AND m.user_id IS NULL
                 AND (JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.source')='try_on_sample_ad'
                   OR JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.source')='private_campaign_test')
+            ORDER BY m.id DESC LIMIT $count",
+        'gmail_arrival'=>"SELECT m.id AS source_id FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+            WHERE c.user_id=? AND COALESCE(c.user_agent_id,0)=? AND m.role='assistant' AND m.user_id IS NULL
+                AND JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.phone_arrival_v1')=true
             ORDER BY m.id DESC LIMIT $count",
         'agent_result'=>"SELECT m.id AS source_id FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
             WHERE c.user_id=? AND COALESCE(c.user_agent_id,0)=? AND m.role='assistant' AND m.user_id IS NULL
@@ -383,6 +424,10 @@ function vp3_phone_agent_source_detail_v1(PDO $pdo,array $user,int $agent,string
         $ad=vp3_phone_ad_card_v1($pdo,$user,$agent,$id,$now);
         if(!$ad||$ad['item']['source_revision']!==$expectedRevision)throw new RuntimeException('Ad changed.',409);
         $detail['text']=$ad['text'];$detail['asset_id']=$ad['asset_id'];
+    }
+    if($kind==='gmail_arrival'){
+        $detail['text']=$item['summary'];
+        $detail['truncated']=false;
     }
     if($kind==='agent_result'){
         $scope=vp3_phone_agent_source_scope_v1($pdo,$user,$agent,$item['conversation_id']);

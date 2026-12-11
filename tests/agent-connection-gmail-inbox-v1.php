@@ -466,8 +466,9 @@ try {
         'recovery completes with both earlier and missed-window messages saved once');
     inbox_check(count($historicalItems)===2 && in_array('Earlier offer',array_column($historicalItems,'subject'),true),
         'the earlier message remains in the quiet catch-up group');
+    $postedCount++;
     inbox_check(count($notices())===1 && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$postedCount,
-        'recovery stays quiet in both notifications and Chat');
+        'missed live mail receives a quiet Chat digest while earlier historical mail stays in catch-up');
     inbox_check($scanStatus()===array_replace($beforeRecovery,['in_progress'=>false]),
         'recovery preserves the last verified live scan while discarding incomplete page counts');
     $recoveredArrival = $arrivalsView();
