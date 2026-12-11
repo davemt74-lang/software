@@ -162,6 +162,7 @@ $requestedAgentId = (!$explicitSystemAgent && ctype_digit($requestedAgentRaw))
 $systemAgentName = 'STONEFELLOW';
 $agentDisplayName = 'STONEFELLOW';
 $agentInitialConversationId = 0;
+$mainFeedConversationId = 0;
 $agentOnboarding = false;
 $canonicalProfileUrl = '';
 $pdoForAgent = db();
@@ -235,7 +236,12 @@ try {
         $agentInitialConversationId = (int)$stmt->fetchColumn();
 
         $feed=vp3_main_feed_v1($pdoForAgent,(int)$user['id']);
-        if($feed && $feed['agent_id']===(int)($activeUserAgent['id']??0))$agentInitialConversationId=$feed['conversation_id'];
+        if ($feed && $feed['agent_id'] === (int)($activeUserAgent['id'] ?? 0)) {
+            $agentInitialConversationId = $feed['conversation_id'];
+            if ($profileWebmcpReturn === null) {
+                $mainFeedConversationId = $agentInitialConversationId;
+            }
+        }
         $requestedConversationId=max(0,(int)($_GET['conversation_id']??0));
         if($requestedConversationId>0){
             if($activeUserAgent){
@@ -278,6 +284,7 @@ $chatApiEndpoint = $agentFeatureReady
     ? url('/api/chat-v236.php') . ($activeUserAgent ? '?agent=' . (int)$activeUserAgent['id'] : '')
     : url('/api/chat.php');
 if (!$agentFeatureReady) {
+    $mainFeedConversationId = 0;
     $agentInitialConversationId = (int)$chatInitialConversationId;
 }
 $workingAttentionBinding = vp3_catch_up_page_binding_v1($user);
@@ -310,6 +317,7 @@ $agentChatBootstrap = '<script data-user-agent-chat-v236>(function(){"use strict
     . ';cfg.marketingFollowthroughDestination=' . json_encode($marketingFollowthroughDestination,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)
     . ';cfg.agentId=' . (int)($activeUserAgent['id'] ?? 0)
     . ';cfg.autoGreetEnabled=' . (chat_settings_agent_auto_greet_enabled_v237($pdoForAgent, $user) ? 'true' : 'false')
+    . ';cfg.mainFeedConversationId=' . (int)$mainFeedConversationId
     . ';cfg.initialConversationId=' . (int)$agentInitialConversationId . ';window.STONEFELLOW_AGENT_IDENTITY_V236={'
     . 'displayName:' . json_encode($agentDisplayName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
     . ',systemName:' . json_encode($systemAgentName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
