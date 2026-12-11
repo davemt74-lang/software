@@ -57,14 +57,15 @@ function chat_conversation_owned(PDO $pdo, int $conversationId, int $userId): ?a
 
 try {
     if ($action === 'list') {
+        $mainId=vp3_main_feed_v1($pdo,$userId)['conversation_id']??0;
         $adminExclusion=user_agent_system_schema_ready_v236($pdo)?" AND NOT EXISTS (SELECT 1 FROM user_agents admin_a WHERE admin_a.id=c.user_agent_id AND admin_a.agent_role='platform_admin')":'';
         $stmt = $pdo->prepare(
-            'SELECT c.id,c.title,c.created_at,c.updated_at,COALESCE(MAX(m.id),0) AS latest_message_id
+            'SELECT c.id,(c.id='.(int)$mainId.') AS is_main_feed,c.title,c.created_at,c.updated_at,COALESCE(MAX(m.id),0) AS latest_message_id
              FROM chat_conversations c
              LEFT JOIN chat_messages m ON m.conversation_id=c.id
              WHERE c.user_id=?'.$adminExclusion.'
              GROUP BY c.id
-             ORDER BY latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 50'
+             ORDER BY is_main_feed DESC,latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 50'
         );
         $stmt->execute([$userId]);
         echo json_encode(['ok'=>true,'conversations'=>$stmt->fetchAll()]);
@@ -150,7 +151,11 @@ try {
         exit;
     }
 
-    if ($action === 'new') {
+    if($action==='first_chat'){
+    $row=vp3_first_chat_v1($pdo,$userId,(int)($activeAgent['id']??0),(int)artist_workspace_v181_scope_id($user));
+    echo json_encode(['ok'=>true,'conversation_id'=>(int)($row['id']??0)]);exit;
+}
+if ($action === 'new') {
         $workspaceId = artist_workspace_v181_scope_id($user);
         $stmt = $pdo->prepare('INSERT INTO chat_conversations (user_id,artist_workspace_id,title) VALUES (?,?,?)');
         $stmt->execute([$userId, $workspaceId ?: null, 'New chat']);
@@ -213,6 +218,7 @@ try {
     if ($action === 'delete') {
         $conversationId = (int)($input['conversation_id'] ?? 0);
         if (!chat_conversation_owned($pdo, $conversationId, $userId)) throw new RuntimeException('Conversation not found.');
+        vp3_main_feed_guard_v1($pdo,$userId,$conversationId);
         $pdo->prepare('DELETE FROM chat_conversations WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);
         echo json_encode(['ok'=>true]);
         exit;

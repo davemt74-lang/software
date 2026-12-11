@@ -186,6 +186,10 @@ const observationState=async(domain,headers={},reset=false)=>{const r=await fetc
 function check(ok,why){assert.ok(ok,why);checks++;console.log('PASS '+why.split(': {')[0]);}
 try{
  for(let i=0;i<60;i++){try{await fetch(base+'/state.php');break;}catch{await new Promise(r=>setTimeout(r,50));}}
+ for(const endpoint of ['chat-v236.php','chat-v236.php?agent=7']){
+  const creation=await post(endpoint,'',{action:'new'});
+  check(creation.data?.conversation_id>0,'Owner created the fixture conversation through '+endpoint);
+ }
  for(const endpoint of ['chat-v236.php','chat-stream-v121.php','chat.php']){
   const {data,body}=await post(endpoint,'Can you create reminders?',{input_mode:'voice'});
   check(data?.ok===true&&data.answer.includes('Personal reminders: ready'),endpoint+' uses production discovery before legacy reminder routing: '+body);
@@ -198,7 +202,9 @@ try{
   check((await state()).reminders===before.reminders,'voice setup does not invoke reminder writes');
  }
  let response=await post('chat-v236.php','Can you create reminders?',{}, {'X-Fixture-Model-Fail':'1'});check(response.data?.answer.includes('No action was taken')&&(await state()).reminders===0,'failed discovery inference cannot fall through to an unintended mutation');
- response=await post('chat-v236.php','Remind me to stretch in two minutes');check(response.data?.ok===true&&response.data.answer.includes('Saved reminder #')&&(await state()).reminders===1,'actual action request reaches production reminder executor once: '+response.body);
+ // Other scenarios deliberately reassign fixture Chat 1. Retain a separate Chat for later reminder proof and replay.
+ const reminderChat=await post('chat-v236.php','',{action:'new'});
+ response=await post('chat-v236.php','Remind me to stretch in two minutes',{conversation_id:reminderChat.data.conversation_id});check(response.data?.ok===true&&response.data.answer.includes('Saved reminder #')&&(await state()).reminders===1,'actual action request reaches production reminder executor once: '+response.body);
  const savedConversation=response.data.conversation_id;check(response.data.tool_receipt?.status==='completed'&&response.data.tool_receipt.changes_applied,'typed endpoint exposes only the real successful mutation receipt');
  const savedReminder=response.data.tool_receipt.record_id;
  response=await post('chat-v236.php','Did that work?',{conversation_id:savedConversation});check(response.data?.answer.includes('the requested change completed')&&response.data.tool_receipt?.capability==='reminders.manage','typed follow-up diagnoses the saved executor receipt');
@@ -765,7 +771,11 @@ try{
   response=await post(endpoint,'Show VRSS posts',context,{...route(planFor('posts')),'X-Fixture-Vrss-Mode':'revoke'});
   check(response.data?.tool_receipt?.status==='blocked'&&!response.data.answer.includes('Fixture Desert News'),endpoint+' owner deactivation during the read discards remote content');
   response=await post(endpoint,'Show VRSS posts',context,route(planFor('posts')));
-  const swapCid=response.data.conversation_id;
+  // The simulated reassignment must affect only this disposable conversation.
+  const agentId=response.data.agent_id||0;
+  const swapChat=await post('chat-v236.php?agent='+(agentId||'system'),'',{action:'new',agent_context:{user_agent_id:agentId}});
+  const swapCid=swapChat.data.conversation_id;
+  check(swapCid>0&&swapCid!==response.data.conversation_id,'Owner opened a separate Chat for the reassignment');
   response=await post(endpoint,'Show VRSS posts',{...context,conversation_id:swapCid},{...route(planFor('posts')),'X-Fixture-Vrss-Mode':'swap','X-Fixture-Vrss-Conversation':String(swapCid)});
   check(response.data?.tool_receipt?.status==='blocked'&&!response.data.answer.includes('Fixture Desert News'),endpoint+' changed conversation Agent discards remote content');
   for(const [command,action,mode,label] of [['refresh my feed','vrss.refresh_all','success','Queued'],['like VRSS '+postUrl,'vrss.social.like','success','Pending'],['refresh my feed','vrss.refresh_all','missing_projection','']]){
@@ -1130,10 +1140,13 @@ try{
   &&changedGelatoRetry.data?.type==='error'&&!changedGelatoRetry.body.includes('987.65'),
   'Gelato voice retries bind the exact question and retain only the private-result receipt');
  const gelatoHistory=await post('chat-v236.php?agent=7','',{...named,action:'load',conversation_id:gelatoConversation});
- const gelatoStored=gelatoHistory.data?.messages?.filter(message=>message.role==='assistant');
+ const gelatoReplies=new Set([gelatoTyped.data.assistant_message_id,gelatoVoice.data.assistant_message_id].map(Number));
+ const gelatoStored=gelatoHistory.data?.messages?.filter(message=>message.role==='assistant'&&gelatoReplies.has(Number(message.id)));
  check(gelatoStored?.length===2&&gelatoStored.every(message=>message.message==='A private connected-site result was displayed for this turn.')
   &&!gelatoHistory.body.includes('987.65')&&!gelatoHistory.body.includes('#F-17'),
   'private Gelato data is displayed live and kept out of persisted Chat history');
+ const unpairedOwner=await post('chat-v236.php','',{action:'new'},{'X-Fixture-User':'2'});
+ check(unpairedOwner.data?.conversation_id>0,'The unpaired owner opened a private conversation');
  const gelatoUnpaired=await post('chat.php','/ask gelato '+gelatoQuestion,{}, {...gelatoHeaders,'X-Fixture-User':'2'});
  const gelatoBare=await post('chat-v236.php?agent=7','/ask gelato',named,gelatoHeaders);
  check(gelatoUnpaired.data?.answer.includes('not paired with this VP3 account')

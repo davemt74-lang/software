@@ -30,10 +30,7 @@ function agent_chat_v101_update_conversation(PDO $pdo, int $userId, ?array $user
 {
     $conversationId=agent_chat_v101_latest_conversation_id($pdo,$userId);
     if ($conversationId > 0) return $conversationId;
-    $workspaceId=artist_workspace_v181_scope_id($user);
-    $stmt=$pdo->prepare('INSERT INTO chat_conversations (user_id,artist_workspace_id,title,created_at,updated_at) VALUES (?,?,?,NOW(),NOW())');
-    $stmt->execute([$userId,$workspaceId?:null,'Production updates']);
-    return (int)$pdo->lastInsertId();
+    return 0;
 }
 
 function agent_chat_v101_append_ecosystem_message(array $recipient, string $message, array $context=[]): int
@@ -41,6 +38,7 @@ function agent_chat_v101_append_ecosystem_message(array $recipient, string $mess
     $pdo=db();$userId=(int)($recipient['id']??0);
     if (!$pdo || $userId < 1 || !table_exists('chat_messages')) return 0;
     $conversationId=agent_chat_v101_update_conversation($pdo,$userId,$recipient);
+    if(!$conversationId)return 0;
     $contextJson=json_encode($context,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
     $stmt=$pdo->prepare('INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,?,?,?,NOW())');
     $stmt->execute([$conversationId,'assistant',$message,is_string($contextJson)?$contextJson:'{}']);

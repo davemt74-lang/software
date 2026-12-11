@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/main-feed-v1.php';
 
 /**
  * VP3 v3.80 canonical Agent Chat principal/conversation boundary.
@@ -67,6 +68,13 @@ function vp3_agent_chat_include_source_v380(PDO $pdo, array $user, ?array $agent
     if (!$message) throw new RuntimeException('This saved source is unavailable.', 404);
     array_unshift($messages, $message);
     return $messages;
+}
+
+function vp3_agent_chat_existing_conversation_v1(PDO $pdo,array $user,?array $agent,int $workspaceId=0): array
+{
+    $existing=vp3_first_chat_v1($pdo,(int)$user['id'],vp3_agent_chat_agent_id_v380($agent),$workspaceId);
+    if(!$existing)throw new RuntimeException('Use + in Chats to create a conversation.',409);
+    return $existing;
 }
 
 function vp3_agent_chat_create_conversation_v380(PDO $pdo,array $user,?array $agent,string $title,int $workspaceId=0): array

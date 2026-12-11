@@ -732,7 +732,7 @@ try{
   const firstContext=await browser.newContext({viewport:{width:390,height:844}}),first=await firstContext.newPage();
   await observePage(first,'first-chat-recovery');
   await first.goto(f.base+'/chat.php?first_chat=1');await ready(first);
-  equal(await first.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),0,'First-ever Chat starts with literal zero');
+  equal(await first.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),0,'Unaddressed Chat starts with literal zero');
   const firstCounts={chats:await count('chat_conversations'),messages:await count('chat_messages'),models:await count('fixture_model_calls')};
   const sends=[];let lostTurn;
   await first.route('**/api/chat-v236.php?agent=7',async route=>{const body=route.request().postDataJSON();
@@ -740,13 +740,13 @@ try{
   await send(first,query);await first.waitForFunction(()=>!window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy());
   ok(lostTurn?.ok,'The first Chat response committed before transport acknowledgement was lost');
   await first.waitForLoadState('networkidle');await first.reload();await ready(first);
-  equal(await first.evaluate(()=>window.STONEFELLOW_CHAT.initialConversationId),lostTurn.conversation_id,'Reloaded server selects the newly allocated positive Chat');
+  equal(await first.evaluate(()=>window.STONEFELLOW_CHAT.initialConversationId),lostTurn.conversation_id,'Reloaded server selects the same existing private Chat');
   equal(await first.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),0,'Saved uncertain turn retains original zero despite server default');
   equal(await first.locator('#chatInput').inputValue(),query,'The uncertain draft survives reload');
   await first.locator('#sendChatButton').click();await cardReady(first);
   equal(sends.length,2,'Reload retries the original turn once');equal(sends[0].music_performance_request_id,sends[1].music_performance_request_id,'Reload preserves the performance request UUID');
   equal(sends.map(x=>x.conversation_id),[0,0],'Both transports retain original Chat zero');
-  equal(await count('chat_conversations'),firstCounts.chats+1);equal(await count('chat_messages'),firstCounts.messages+2);equal(await count('fixture_model_calls'),firstCounts.models+1);
+  equal(await count('chat_conversations'),firstCounts.chats);equal(await count('chat_messages'),firstCounts.messages+2);equal(await count('fixture_model_calls'),firstCounts.models+1);
   await capture(first,'chat-zero-recovered-phone390.png');await flushNative(first);await firstContext.close();
 
   // The selected source names must remain visible even when the actual dated

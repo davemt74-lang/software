@@ -869,7 +869,7 @@ function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,arra
         &&is_string($input['message']??null)&&vp3_meeting_chat_request_v1($pdo,$user,vp3_agent_chat_agent_id_v380($activeAgent),(int)($input['conversation_id']??0),$input['message'],(string)($input['idempotency_key']??''))){
         vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input);
         if((int)($input['conversation_id']??0)<1){
-            $conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$activeAgent,vp3_agent_chat_public_prompt_v2160($input['message']),artist_workspace_v181_scope_id($user));
+            $conversation=vp3_agent_chat_existing_conversation_v1($pdo,$user,$activeAgent,artist_workspace_v181_scope_id($user));
             $input['conversation_id']=(int)$conversation['id'];
         }
         return vp3_meeting_chat_send_v1($pdo,$user,$activeAgent,$principal,$input,$currentAuthority);
@@ -1099,7 +1099,7 @@ $activeAgentId=vp3_agent_chat_agent_id_v380($activeAgent);
 $archiveRecall=!$ephemeralProtocol&&$initiativeReply===null&&!isset($input['working_context_ref'])&&!array_key_exists('gmail_capture_v1',$input)&&!array_key_exists('chat_sources_v1',$input)&&vp3_chat_archive_requested_v1($query);
 $musicPerformanceRequestedConversationId=$conversationId;
 $musicPerformanceRequest=!$ephemeralProtocol&&vp3_music_performance_request_v1($query);
-if($conversationId<1){$workspaceId=artist_workspace_v181_scope_id($user);$conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$activeAgent,vp3_agent_chat_public_prompt_v2160($query),$workspaceId);$conversationId=(int)$conversation['id'];}elseif(!vp3_agent_chat_runtime_conversation_v2160($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');
+if($conversationId<1){$workspaceId=artist_workspace_v181_scope_id($user);$conversation=vp3_agent_chat_existing_conversation_v1($pdo,$user,$activeAgent,$workspaceId);$conversationId=(int)$conversation['id'];}elseif(!vp3_agent_chat_runtime_conversation_v2160($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');
 $participantActor=vp3_participant_chat_actor_v1($pdo,$user,$input);
 if($musicPerformanceRequest&&$participantActor!==null)throw new RuntimeException('Use your private Agent Chat to review workspace performance.',403);
 $imageReferenceContext=vp3_chat_image_reference_context_v1($pdo,$user,$principal,$input,

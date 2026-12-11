@@ -47,7 +47,7 @@ function vp3_phone_main_chat_v1(PDO $pdo,int $owner,string $title):int
     $cid=(int)vp3_phone_sql_v1($pdo,$sql.' ORDER BY updated_at DESC,id DESC LIMIT 1',[$owner])->fetchColumn();
     if(!$cid){
         require_once __DIR__.'/agent-chat-boundary-v380.php';
-        $cid=(int)vp3_agent_chat_create_conversation_v380($pdo,['id'=>$owner],null,$title)['id'];
+        $cid=(int)vp3_agent_chat_existing_conversation_v1($pdo,['id'=>$owner],null)['id'];
     }
     vp3_trip_pickup_private_chat_v1($pdo,$owner,$cid,true);
     return $cid;

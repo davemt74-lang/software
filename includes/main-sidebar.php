@@ -250,6 +250,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
       <section class="chat-sidebar-history-section" aria-label="Recent chats">
         <div class="chat-history-heading">
           <div class="chat-history-label">Chats</div>
+          <?php if($mainSidebarIsChat && !empty($phoneButton))echo str_replace('vp3-phone-header-button','vp3-phone-sidebar-button',$phoneButton); ?>
           <?php if ($mainSidebarCanChat): ?>
             <?php if ($mainSidebarUseNewChatButton): ?>
               <button class="chat-history-new" id="newChatButton" type="button" data-chat-view-target="chat" aria-label="New chat" title="New chat">+</button>
@@ -259,14 +260,14 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
           <?php endif; ?>
         </div>
         <nav class="chat-history" id="chatHistory">
-          <?php foreach ($mainSidebarHistoryRows as $conversation): $conversationId=(int)($conversation['id'] ?? 0); $conversationTitle=(string)($conversation['title'] ?? 'Untitled chat'); ?>
-            <div class="chat-history-row" data-conversation-row="<?= $conversationId ?>">
+          <?php foreach ($mainSidebarHistoryRows as $conversation): $conversationId=(int)($conversation['id'] ?? 0); $isMainFeed=!empty($conversation['is_main_feed']); $conversationTitle=$isMainFeed?'Main Feed':(string)($conversation['title'] ?? 'Untitled chat'); ?>
+            <div class="chat-history-row" data-conversation-row="<?= $conversationId ?>"<?= $isMainFeed?' data-main-feed':'' ?>>
               <button class="chat-history-item" type="button" data-conversation-id="<?= $conversationId ?>">
                 <span><?= e($conversationTitle) ?></span>
                 <small><?= !empty($conversation['updated_at']) ? e(date('M j', strtotime((string)$conversation['updated_at']))) : '' ?></small>
               </button>
-              <button class="chat-history-rename" type="button" data-rename-conversation="<?= $conversationId ?>" aria-label="Rename <?= e($conversationTitle) ?>" title="Rename chat">⋯</button>
-              <button class="chat-history-delete" type="button" data-delete-conversation="<?= $conversationId ?>" aria-label="Delete <?= e($conversationTitle) ?>" title="Delete chat">×</button>
+              <?php if(!$isMainFeed): ?><button class="chat-history-rename" type="button" data-rename-conversation="<?= $conversationId ?>" aria-label="Rename <?= e($conversationTitle) ?>" title="Rename chat">⋯</button>
+              <button class="chat-history-delete" type="button" data-delete-conversation="<?= $conversationId ?>" aria-label="Delete <?= e($conversationTitle) ?>" title="Delete chat">×</button><?php endif; ?>
             </div>
           <?php endforeach; ?>
         </nav>

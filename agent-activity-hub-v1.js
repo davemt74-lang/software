@@ -1688,7 +1688,7 @@
       filtered ? filtered + ' filtered by your rules' : '',
     ].filter(Boolean);
     section.append(node('p',details.join(' · ')));
-    section.append(gmailLabeledTime('Reviewed',arrived.at));
+    section.append(gmailLabeledTime('This batch was reviewed',arrived.at));
 
     const messages = node('ul');
     for (const item of (Array.isArray(arrived.items) ? arrived.items : []).slice(0,workspace ? 12 : 3)) {
@@ -1735,8 +1735,22 @@
         upgrade_required:'Gmail watch requires Database Upgrade'};
       if (pushLabels[monitor.push_state]) health.append(node('p',pushLabels[monitor.push_state]));
       const triggers={google_push:'Google push',scheduled:'scheduled worker',open_chat:'open Chat',user:'manual check'};
-      if (monitor.scan_failure) health.append(node('p','Last scan failed ('+String(monitor.scan_failure).replaceAll('_',' ')+')'));
-      for (const [label,value] of [['Last scan attempt ('+(triggers[monitor.last_trigger] || 'worker')+')',monitor.last_attempt_at],
+      const appendScan = (label,scan) => {
+        const time = gmailLabeledTime(label,scan?.at);
+        if (!time || !scan?.summary) return;
+        const line = node('p');
+        line.append(time,' · '+scan.summary);
+        health.append(line);
+      };
+      if (monitor.scheduled_scan) appendScan('Last scheduled worker scan',monitor.scheduled_scan);
+      else health.append(node('p',Object.hasOwn(monitor,'scheduled_scan')
+        ? 'No scheduled worker scan recorded yet.' : 'Scheduled scan results require Database Upgrade.'));
+      if (monitor.scan_result && monitor.scan_result.trigger !== 'scheduled') {
+        const labels = {google_push:'Last Google-triggered scan',open_chat:'Last open Chat scan',user:'Last manual scan'};
+        appendScan(labels[monitor.scan_result.trigger] || 'Last inbox scan',monitor.scan_result);
+      }
+      if (monitor.scan_failure && !monitor.scan_result) health.append(node('p','Last scan failed ('+String(monitor.scan_failure).replaceAll('_',' ')+')'));
+      for (const [label,value] of [['Last scan attempt ('+(triggers[monitor.last_trigger] || 'worker')+')',monitor.scan_result ? null : monitor.last_attempt_at],
         ['Last Google signal',monitor.last_push_at],['Last successful inbox scan',monitor.last_checked_at],
         [monitor.state==='overdue'?'Scan overdue since':'Next scheduled scan',monitor.next_check_at]]) {
         const time = gmailLabeledTime(label,value);

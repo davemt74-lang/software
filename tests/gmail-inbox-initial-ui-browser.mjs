@@ -91,7 +91,7 @@ let updateDeliveryConflict = false;
 const batchPosts = [];
 const batchScope = '9'.repeat(64);
 const inboxUpdates = () => ({scope_ref:batchScope,preview_enabled:true,pending:Boolean(pendingUpdate),latest:batchPosts.at(-1) || null});
-let newConversations = 0;
+let newConversations = 0, firstChatLookups = 0;
 let matchResult = {matches:legacyMatches,unique_match:false};
 const requests = [];
 const turns = [];
@@ -212,6 +212,7 @@ try {
           answer:`Fixture Chat result ${turns.length}.`,actions}});
       }
       if (body.action === 'new') newConversations++;
+      if (body.action === 'first_chat') firstChatLookups++;
       const conversation = body.conversation_id || 42;
       const messages = body.action === 'load' ? [{id:1,role:'assistant',message:'Existing conversation'}] : [];
       if (delivered?.conversation_id === conversation && ['load','messages_after'].includes(body.action)
@@ -342,7 +343,7 @@ try {
     }
     if (body.action === 'check_overdue') {
       assert.equal(surface,'/chat.php');
-      const expectedRef = inboxBackground?.state === 'overdue' ? inboxBackground.check_ref : inboxBackground?.content_check_ref;
+      const expectedRef = inboxBackground?.check_ref || inboxBackground?.content_check_ref;
       assert.ok(expectedRef);
       assert.deepEqual(body,{action:'check_overdue',owner_key:'1',csrf_token:'fixture',
         check_ref:expectedRef,working_attention_binding:'review-fixture',include_chat_result:true,
@@ -946,13 +947,13 @@ try {
   console.log('PASS real Chat boot observes a separately started review and restores live state after reload');
 
   delivered = null;
-  const beforeWelcome = {new:newConversations,deliver:count('deliver'),advance:count('advance')};
+  const beforeWelcome = {lookup:firstChatLookups,new:newConversations,deliver:count('deliver'),advance:count('advance')};
   await page.evaluate(() => localStorage.clear());
   await page.goto(origin+'/chat.php?empty_chat=1');
   await savedTurn.getByText(privateSummary,{exact:true}).waitFor();
-  assert.deepEqual({new:newConversations,deliver:count('deliver'),advance:count('advance')},
-    {new:beforeWelcome.new+1,deliver:beforeWelcome.deliver+1,advance:beforeWelcome.advance},
-    'A ready review uses the normal welcome Chat creation and never rescans the mailbox.');
+  assert.deepEqual({lookup:firstChatLookups,new:newConversations,deliver:count('deliver'),advance:count('advance')},
+    {lookup:beforeWelcome.lookup+1,new:beforeWelcome.new,deliver:beforeWelcome.deliver+1,advance:beforeWelcome.advance},
+    'A ready review looks up the existing Chat without creating another or rescanning the mailbox.');
   assert.equal(await completion.count(),1);
 
   // Older Chat assets preserve the stored message identity but omit the Gmail projection.
@@ -1049,7 +1050,7 @@ try {
   await page.locator('[data-chat-message-id="101"][data-chat-conversation-id="42"]').waitFor();
   showMonitor = false;
 
-  const priorChecks = count('check_overdue');
+  let priorChecks = count('check_overdue');
   const priorStarts = count('start');
   const priorAdvances = count('advance');
   const firstOverdueRef = 'a'.repeat(64);
@@ -1059,7 +1060,7 @@ try {
     return response;
   };
   const backgroundTimes = {last_checked_at:'2026-11-10T15:00:00Z',next_check_at:new Date(Date.now()-180000).toISOString()};
-  inboxBackground = {state:'checked',...backgroundTimes,check_ref:firstOverdueRef};
+  inboxBackground = {state:'checked',...backgroundTimes};
   await refreshInbox('status');
   await page.waitForTimeout(150);
   assert.equal(count('check_overdue'),priorChecks,'A current inbox check is read only.');
@@ -1079,16 +1080,22 @@ try {
     window.fixtureOriginalBusy = live.isBusy;
     live.isBusy = () => true;
   });
-  await refreshInbox('status');
-  await page.waitForTimeout(150);
-  assert.equal(count('check_overdue'),priorChecks,'An active Chat request leaves overdue work alone.');
+  inboxBackground = {state:'checked',...backgroundTimes,check_ref:'7'.repeat(64)};
+  checkOverdue = () => {
+    delete inboxBackground.check_ref;
+    return {json:{ok:true,review:project(false,undefined,true)}};
+  };
+  await refreshInbox('check_overdue');
+  assert.equal(count('check_overdue'),priorChecks+1,'A due mailbox scan runs while Chat is busy before worker grace expires.');
+  priorChecks++;
 
   review = inProgress('working');
+  inboxBackground = {state:'checked',...backgroundTimes,content_check_ref:'6'.repeat(64)};
   await page.evaluate(() => { window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy = window.fixtureOriginalBusy; });
   await refreshInbox('status');
   await tile.waitFor();
-  assert.equal(count('check_overdue'),priorChecks,'The first review owns Gmail work while its slice is active.');
-
+  assert.equal(count('check_overdue'),priorChecks,'The first review retains priority over optional content analysis.');
+  inboxBackground = {state:'overdue',...backgroundTimes,check_ref:firstOverdueRef};
   review = completed();
   checkOverdue = () => ({status:503,json:{ok:false}});
   assert.equal((await refreshInbox('check_overdue')).status(),503);

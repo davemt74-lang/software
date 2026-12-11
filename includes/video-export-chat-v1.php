@@ -30,7 +30,7 @@ function vp3_video_export_chat_attach_v1(PDO $pdo, array $user, string $export, 
         $latest->execute([(int)$user['id']]);
         $conversation = (int)$latest->fetchColumn();
         if (!$conversation) {
-            $chat = vp3_agent_chat_create_conversation_v380($pdo,$user,null,'Video exports');
+            $chat = vp3_agent_chat_existing_conversation_v1($pdo,$user,null);
             $conversation = (int)$chat['id'];
         }
     }

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once dirname(__DIR__).'/includes/agent-connection-gmail-inbox-v1.php';
+require_once dirname(__DIR__).'/includes/agent-connection-gmail-inbox-status-v1.php';
 
 function db(): PDO { return $GLOBALS['pdo']; }
 function setting(string $key, mixed $fallback=''): mixed { return $fallback; }
@@ -122,6 +122,7 @@ try {
     $sweep = static fn(): array => agent_connection_gmail_inbox_sweep_v1(db(),5,$http);
     $history = static fn(array $events,string $last,string $next=''): array => ['status'=>200,'json'=>['history'=>$events,'historyId'=>$last,'nextPageToken'=>$next]];
     $matterScope = static fn(): array => agent_connection_gmail_inbox_bound_scope_v1(db(),$owner);
+    $monitor = static fn(): array => agent_connection_gmail_inbox_background_status_v1($pdo,$owner,0);
     $scanStatus = static fn(): ?array => agent_email_matters_scan_status_v1(db(),$matterScope());
 
     inbox_check($sweep() === ['processed'=>0,'reviewed'=>0] && !$historyQueries && !$profileCalls,
@@ -158,6 +159,8 @@ try {
     inbox_check($sweep() === ['processed'=>1,'reviewed'=>1] && count($metadataIds) === 10 && $reviewRow()['history_id'] === $baseline
         && $reviewRow()['pending_event_id'] === $first && (int)$reviewRow()['pending_offset'] === 10,
         'one pass bounds metadata work and commits a partial event without advancing its cursor');
+    inbox_check(str_contains($monitor()['scheduled_scan']['summary'],'No new Chat post · Routine update awaiting delivery at scan end · More pages to check'),
+        'a partial scan with no private destination distinguishes queued mail from a posted update');
     $initialReview = $review();
     inbox_check($initialReview['total'] === 3 && $initialReview['important'] === 1 && $initialReview['replies'] === 1 && $initialReview['filtered'] === 4
         && array_column($initialReview['items'],'category') === ['new','reply','new'] && count($notices()) === 1,
@@ -216,7 +219,13 @@ try {
     inbox_check($completedScan['total'] === 5 && $completedScan['important'] === 1 && $completedScan['replies'] === 1
         && is_string($completedScan['at']) && !$completedScan['in_progress'],
         'the completed scan reports deduplicated totals across all verified provider pages');
-    require_once dirname(__DIR__).'/includes/agent-connection-gmail-inbox-status-v1.php';
+    $beforeUpgradeCursor = $reviewRow()['history_id'];
+    $pdo->exec('ALTER TABLE agent_connection_gmail_inbox_v1 DROP COLUMN scan_result_json, DROP COLUMN scheduled_scan_result_json');
+    inbox_check(!array_key_exists('scheduled_scan',$monitor()),'pre-upgrade inbox status remains readable');
+    agent_connection_gmail_inbox_install_v1($pdo);
+    agent_connection_gmail_inbox_install_v1($pdo);
+    inbox_check(array_key_exists('scheduled_scan',$monitor()) && $monitor()['scheduled_scan']===null && $reviewRow()['history_id']===$beforeUpgradeCursor,
+        'repeated upgrades preserve the saved cursor and leave unobserved worker results unknown');
     $arrivalsView = static fn(): array => agent_connection_gmail_inbox_background_status_v1($pdo,$owner,0)['latest_arrivals'] ?? [];
     $lastArrival = $arrivalsView();
     inbox_check($lastArrival['total']===1 && $lastArrival['items'][0]['subject']==='Exact sender lookalike stays'
@@ -233,6 +242,8 @@ try {
     inbox_check($sweep() === ['processed'=>1,'reviewed'=>0] && $reviewRow()['history_id'] === $latest && $reviewRow()['last_status'] === 'retrying'
         && $reviewRow()['claim_key'] === null && $review()['filtered'] === 1,
         'provider throttling preserves the durable cursor and latest review while scheduling retry');
+    inbox_check($monitor()['scheduled_scan']['summary']==='Scan failed · provider throttled',
+        'a failed scheduled attempt reports the cause without reporting an empty inbox');
     $retryStep = agent_connection_gmail_diagnostics_scan_v1($pdo,['policy'=>$reviewRow()],['state'=>'retrying']);
     inbox_check($reviewRow()['scan_failure'] === 'provider_throttled' && str_contains($retryStep[1],'rate-limited'),
         'the saved retry distinguishes provider throttling without exposing provider text');
@@ -284,11 +295,15 @@ try {
     $before = count($metadataIds);
     inbox_check($sweep() === ['processed'=>1,'reviewed'=>0] && count($metadataIds) === $before && $reviewRow()['history_id'] === $raceId,
         'an expired lease cannot fetch metadata or advance the checkpoint');
+    inbox_check($monitor()['scheduled_scan']['summary']==='Scan ended without a recorded result',
+        'an expired worker lease never appears as a successful or running scan');
     $pdo->exec("CREATE TRIGGER fixture_inbox_notice_failure BEFORE INSERT ON notifications FOR EACH ROW
         BEGIN IF NEW.type='agent_email_inbox_review' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rejection'; END IF; END");
     $historyResponses[] = $leaseHistory;
     inbox_check($sweep() === ['processed'=>1,'reviewed'=>0] && $reviewRow()['history_id'] === $raceId && $receipts() === 2 && !$notices(),
         'notification failure rolls back receipts, cursor, and review together');
+    inbox_check($monitor()['scheduled_scan']['summary']==='Scan failed · could not save the scan result',
+        'a rolled-back scan cannot claim it posted a message or found zero arrivals');
     $pdo->exec('DROP TRIGGER fixture_inbox_notice_failure');
     $historyResponses[] = $leaseHistory;
     $due();
@@ -475,6 +490,8 @@ try {
         'missed live mail receives a quiet Chat digest while earlier historical mail stays in catch-up');
     inbox_check($scanStatus()===array_replace($beforeRecovery,['in_progress'=>false]),
         'recovery preserves the last verified live scan while discarding incomplete page counts');
+    inbox_check(str_starts_with($monitor()['scheduled_scan']['summary'],'Missed-mail recovery · 1 routine · 0 priority · 1 Chat post'),
+        'scheduled recovery counts the recovered live arrival and excludes older historical imports');
     $recoveredArrival = $arrivalsView();
     inbox_check($recoveredArrival['total']===1 && array_column($recoveredArrival['items'],'subject')===['Offer received during the missed window']
         && agent_connection_gmail_inbox_item_v1($pdo,$owner,$recoveredArrival['items'][0]['item_ref'])['message_id']==='recovered_offer',

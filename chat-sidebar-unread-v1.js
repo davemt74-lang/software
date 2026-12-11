@@ -14,12 +14,20 @@
   function paint(){
     if(!current()){clear();return;}
     for(const button of buttons()){
-      const count=counts.get(Number(button.dataset.conversationId))||0;let badge=button.querySelector('[data-chat-unread-count]');
-      if(!count){badge?.remove();continue;}
-      if(!badge){badge=document.createElement('span');badge.dataset.chatUnreadCount='';button.append(badge);}
-      const value=count>99?'99+':String(count),label=count+' unread '+(count===1?'message':'messages');
-      if(badge.textContent!==value)badge.textContent=value;
-      badge.dataset.chatUnreadCount=String(count);badge.setAttribute('aria-label',label);badge.title=label;
+      const values=counts.get(Number(button.dataset.conversationId));
+      let group=button.querySelector('[data-chat-unread-count]');
+      if(!values || !(values.phone_count || values.agent_count)){group?.remove();continue;}
+      if(!group){group=document.createElement('span');group.dataset.chatUnreadCount='';button.append(group);}
+      for(const [key,caption,description] of [['phone_count','Phone','unanswered phone messages'],['agent_count','Agent','unread agent responses']]){
+        let badge=group.querySelector('[data-count-kind="'+key+'"]');
+        const count=values[key];
+        if(!count){badge?.remove();continue;}
+        if(!badge){badge=document.createElement('span');badge.dataset.countKind=key;group.append(badge);}
+        const label=caption+' '+(count>99?'99+':count);
+        if(badge.textContent!==label)badge.textContent=label;
+        badge.title=count+' '+description;
+        badge.setAttribute('aria-label',badge.title);
+      }
     }
   }
   async function refresh(){
@@ -38,8 +46,8 @@
         ||!current()||generation!==token||ids().join(',')!==key)return;
       const next=new Map();
       for(const row of data.conversations){
-        if(!requested.includes(row.conversation_id)||next.has(row.conversation_id)||!Number.isSafeInteger(row.agent_id)||row.agent_id<0||!Number.isSafeInteger(row.unread_count)||row.unread_count<0)return;
-        next.set(row.conversation_id,row.unread_count);
+        if(!requested.includes(row.conversation_id)||next.has(row.conversation_id)||!Number.isSafeInteger(row.agent_id)||row.agent_id<0||![row.phone_count,row.agent_count].every(n=>Number.isSafeInteger(n)&&n>=0))return;
+        next.set(row.conversation_id,row);
       }
       counts.clear();for(const [id,count]of next)counts.set(id,count);paint();
     }catch{/* Keep the last confirmed count until the next read; never mark messages read here. */}
@@ -52,6 +60,7 @@
   function dispose(){stopped=true;generation++;request?.abort();clearTimeout(timer);clearInterval(poll);observer.disconnect();clear();}
   window.addEventListener('vp3:personal-phone-activity',event=>{if(event.detail?.owner_id===owner)schedule();});
   window.addEventListener('vp3:chat-messages-read',event=>{if(event.detail?.owner_id===owner)schedule();});
+  window.addEventListener('vp3:phone-reply-sent',schedule);
   window.addEventListener('storage',event=>{if(event.key?.startsWith('vp3:chat-read:v1:'+owner+':'))schedule();});
   for(const name of ['focus','online','vp3:chat-history-updated','vp3:participant-selection-changed'])window.addEventListener(name,schedule);
   window.addEventListener('pagehide',()=>{suspended=true;generation++;request?.abort();clearTimeout(timer);});

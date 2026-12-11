@@ -35,6 +35,10 @@ check_phone_turn($status()===['turns'=>[]],'Idle poll does not create new thread
 reject_phone_turn(fn()=>vp3_paired_phone_chat_v1($db,$phones[2][1],'chat_status',['device_id'=>$phones[2][0]]),403);
 reject_phone_turn(fn()=>vp3_paired_phone_chat_v1($db,$phones[1][1],'chat_status',['device_id'=>$id]),403);
 reject_phone_turn(fn()=>vp3_paired_phone_chat_v1($db,$token,'chat_send',$params+['agent_id'=>0]),422);
+reject_phone_turn(fn()=>vp3_paired_phone_chat_v1($db,$token,'chat_send',$params),409);
+check_phone_turn((int)$db->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===0,'A device cannot create a new chat');
+$db->exec("INSERT INTO chat_conversations(id,user_id,title) VALUES (10,1,'Original'),(20,1,'Other chat')");
+vp3_paired_phone_bind_v1($db,$id,1,0,20);
 $turns=vp3_paired_phone_chat_v1($db,$token,'chat_send',$params);
 check_phone_turn($turns['turns']===[['request_id'=>$rid,'message'=>'A phone prompt','reply'=>null,'state'=>'awaiting_owner']],'Message reaches the owner');
 check_phone_turn(vp3_paired_phone_chat_v1($db,$token,'chat_send',$params)===$turns,'Lost response reuses the same message');
@@ -42,6 +46,7 @@ $changed=$params;$changed['message']='Different input';
 reject_phone_turn(fn()=>vp3_paired_phone_chat_v1($db,$token,'chat_send',$changed),409);
 $markers=$db->query('SELECT message FROM chat_messages')->fetchAll(PDO::FETCH_COLUMN);
 check_phone_turn($markers===['Private paired phone message.'],'Private message protected in generic Chat indexes');
+check_phone_turn((int)$db->query('SELECT conversation_id FROM chat_messages')->fetchColumn()===10,'A phone paired from another chat reaches Main Feed');
 $cid=(int)$db->query('SELECT conversation_id FROM vp3_paired_phone_threads_v1 LIMIT 1')->fetchColumn();
 vp3_paired_phone_bind_v1($db,$phones[1][0],1,0,$cid);
 check_phone_turn(vp3_paired_phone_chat_v1($db,$phones[1][1],'chat_status',['device_id'=>$phones[1][0]])===['turns'=>[]],'Another phone in the same conversation cannot see its messages');

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/main-feed-v1.php';
 
 require_once __DIR__.'/phone-transactions-v1.php';
 require_once __DIR__.'/phone-call-returns-v1.php';
@@ -417,9 +418,16 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
             }
             return ['message_id'=>(int)$old['chat_message_id'],'conversation_id'=>(int)$old['conversation_id'],'chat_agent_id'=>(int)$old['chat_agent_id']];
         }
-        $cid=(int)($call['conversation_id']??0);$aid=(int)($call['chat_agent_id']??0);$q=$pdo->prepare('SELECT id FROM chat_conversations WHERE id=? AND user_id=? AND COALESCE(user_agent_id,0)=?');$q->bindValue(1,$cid,PDO::PARAM_INT);$q->bindValue(2,$owner,PDO::PARAM_INT);$q->bindValue(3,$aid,PDO::PARAM_INT);$q->execute();
-        if(!$q->fetchColumn()){if($strictChat)vp3_phone_workspace_error_v1($scopeError,409,'The original call conversation is unavailable.');$aid=0;$q=$pdo->prepare('SELECT id FROM chat_conversations WHERE user_id=? AND user_agent_id IS NULL ORDER BY updated_at DESC,id DESC LIMIT 1');$q->execute([$owner]);$cid=(int)$q->fetchColumn();
-            if(!$cid){$pdo->prepare("INSERT INTO chat_conversations(user_id,user_agent_id,title,created_at,updated_at) VALUES (?,NULL,'Phone',?,?)")->execute([$owner,gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s')]);$cid=(int)$pdo->lastInsertId();}}
+        if($strictChat){
+            $cid=(int)($call['conversation_id']??0);$aid=(int)($call['chat_agent_id']??0);
+            $q=$pdo->prepare('SELECT id FROM chat_conversations WHERE id=? AND user_id=? AND COALESCE(user_agent_id,0)=?');
+            $q->bindValue(1,$cid,PDO::PARAM_INT);$q->bindValue(2,$owner,PDO::PARAM_INT);$q->bindValue(3,$aid,PDO::PARAM_INT);$q->execute();
+            if(!$q->fetchColumn())vp3_phone_workspace_error_v1($scopeError,409,'The original call conversation is unavailable.');
+        }else{
+            $feed=vp3_main_feed_v1($pdo,$owner);
+            if(!$feed)vp3_phone_workspace_error_v1('main_feed_required',409,'Use + in Chats to create Main Feed.');
+            $cid=$feed['conversation_id'];$aid=$feed['agent_id'];
+        }
         $context=['phone_v1'=>['kind'=>$kind,'call_id'=>(string)$call['public_id']]];
         if($kind==='scheduled_outcome'&&(int)($call['contact_id']??0)>0){
             $context['phone_v1']['contact_id']=(int)$call['contact_id'];
@@ -443,7 +451,19 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
         foreach(['voicemail_id','transcript_session_id','recording_refs','report','status','browser_route','question_preparation'] as $key)if(array_key_exists($key,$extra))$context['phone_v1'][$key]=$extra[$key];
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")->execute([$cid,$text,json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),gmdate('Y-m-d H:i:s')]);$mid=(int)$pdo->lastInsertId();
         $pdo->prepare('INSERT INTO phone_browser_deliveries_v1(owner_user_id,event_key,chat_message_id,conversation_id,chat_agent_id) VALUES (?,?,?,?,?)')->execute([$owner,$eventKey,$mid,$cid,$aid]);
-        $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$cid,$owner]);return ['message_id'=>$mid,'conversation_id'=>$cid,'chat_agent_id'=>$aid];
+        $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$cid,$owner]);
+        // An explicitly scoped call report keeps its private source. Main Feed links to that saved report.
+        $feed=$strictChat?vp3_main_feed_v1($pdo,$owner):null;
+        if($feed && $feed['conversation_id']!==$cid){
+            $url='/chat.php?agent='.($aid?:'system').'&conversation_id='.$cid.'&message_id='.$mid;
+            $label=match($kind){'voicemail'=>'Open voicemail','scheduled_outcome'=>'Open call outcome',default=>'Open call'};
+            $link=['source'=>'phone_feed_reference','actions'=>[['type'=>'open_url','label'=>$label,'url'=>$url]]];
+            $feedId=$feed['conversation_id'];
+            $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")
+                ->execute([$feedId,$kind==='voicemail'?'Voicemail update.':'Call update.',json_encode($link,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
+            $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$feedId,$owner]);
+        }
+        return ['message_id'=>$mid,'conversation_id'=>$cid,'chat_agent_id'=>$aid];
     });
 }
 /** Announce an accepted legacy route even when there is no browser Device or recording. */

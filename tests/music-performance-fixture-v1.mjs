@@ -98,7 +98,11 @@ echo json_encode(['ok'=>true,'complete'=>true,'agent_namespace'=>'agent:7','noti
 `);
     writeFileSync(join(f.root,'_fixture-performance-page.php'),`<?php
 require __DIR__.'/includes/bootstrap.php';
-$cid=isset($_GET['first_chat'])?(int)db()->query('SELECT COALESCE(MAX(id),0) FROM chat_conversations WHERE user_id=1 AND user_agent_id=7 AND id>15')->fetchColumn():(int)($_GET['conversation_id']??14);
+$cid=(int)($_GET['conversation_id']??14);
+if(isset($_GET['first_chat'])){
+    $cid=isset($_COOKIE['fixture_reopen_first'])?(int)db()->query('SELECT MIN(id) FROM chat_conversations WHERE user_id=1 AND user_agent_id=7 AND COALESCE(artist_workspace_id,0)=0')->fetchColumn():0;
+    setcookie('fixture_reopen_first','1');
+}
 $agent=(int)($_GET['agent_id']??7);$owner=(int)current_user()['id'];
 $binding=vp3_catch_up_page_binding_v1(current_user());
 $chat=['userId'=>$owner,'agentId'=>$agent,'endpoint'=>'/api/chat-v236.php?agent='.$agent,'csrf'=>csrf_token(),

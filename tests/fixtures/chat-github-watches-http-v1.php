@@ -29,6 +29,7 @@ $config=['base_path'=>'','base_url'=>'http://127.0.0.1','uploads'=>[]];
 function user_roles_for_user(?array $user=null,bool $currentRead=false):array
 { $user??=current_user();if($currentRead&&$user)$user=csg_user((int)$user['id'],true);return $user?[(string)$user['role']]:[]; }
 function user_roles():array { return ['member'=>'Member','admin'=>'Administrator']; }
+function artist_workspace_v181_scope_id(?array $user=null):int { return 0; }
 function permissions_schema_ready():bool { return false; }
 
 function csg_http_fixture_state():array

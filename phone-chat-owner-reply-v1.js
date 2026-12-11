@@ -101,6 +101,7 @@
           if (data.ok !== true || !Number.isSafeInteger(data.reply_message_id) || data.reply_message_id < 1) throw new Error('Missing reply');
           retire(button,'Reply sent to '+name+'.');
         }
+        window.VP3ChatSidebarUnreadV1?.refresh();
         // The saved reply appears as an owner message in this same private thread.
         if (matches(post,action)) void window.STONEFELLOW_CHAT_CONTINUITY?.syncConversation(action.conversation_id)?.catch(() => {});
       } catch {

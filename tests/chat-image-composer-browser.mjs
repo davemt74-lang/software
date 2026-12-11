@@ -119,6 +119,7 @@ $action=$input['action']??'';$cid=(int)($input['conversation_id']??11);
 $result=['ok'=>true,'conversations'=>[['id'=>11,'title'=>'Image project'],['id'=>14,'title'=>'Other project']],'items'=>[],'updates'=>[]];
 try {
     if($action==='task.route')$result=['ok'=>true,'route'=>'chat'];
+    if($action==='first_chat')$result=['ok'=>true,'conversation_id'=>(int)db()->query('SELECT MIN(id) FROM chat_conversations WHERE user_id=1 AND user_agent_id=7')->fetchColumn()];
     if($action==='new'){
         $cid=(int)db()->query('SELECT MAX(id)+1 FROM chat_conversations')->fetchColumn();
         db()->prepare('INSERT INTO chat_conversations VALUES(?,1,7)')->execute([$cid]);
@@ -316,7 +317,7 @@ try {
         return route.continue();
       }
       if(['/api/chat-v236.php','/api/chat-stream-v121.php'].includes(pathname)){
-        if(payload.action==='new'&&newChatGate){
+        if(payload.action==='first_chat'&&newChatGate){
           const gate=newChatGate,response=await route.fetch();gate.entered.resolve();await gate.release.promise;
           await route.fulfill({response}).catch(()=>{});gate.completed.resolve();return;
         }
@@ -801,10 +802,10 @@ try {
       await page.waitForFunction(()=>!document.querySelector('.vp3-image-reference:not([hidden])'));
       assert.equal(await selected.count(),0);assert.equal(await page.evaluate(()=>sessionStorage.getItem('vp3:image-base:1:7:11')),null);
     });
-    await check('a new Chat is created once before its first base upload and preserves its draft',async()=>{
-      await boot({cid:0,clear:true});await input.fill('My first image direction');const before=calls.filter(call=>call.action==='new').length;
+    await check('the existing Chat is resolved once before its first base upload and preserves its draft',async()=>{
+      await boot({cid:0,clear:true});await input.fill('My first image direction');const before=calls.filter(call=>call.action==='first_chat').length;
       const asset=await upload('First Chat base.png');const cid=await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId());
-      assert.ok(cid>0);assert.equal(calls.filter(call=>call.action==='new').length,before+1);
+      assert.equal(cid,11);assert.equal(calls.filter(call=>call.action==='first_chat').length,before+1);
       assert.equal(references().at(-1).conversation_id,cid);assert.equal(references().at(-1).asset_id,asset);
       assert.equal(await input.inputValue(),'My first image direction');await page.getByRole('button',{name:'Remove base image',exact:true}).click();
     });
@@ -1074,14 +1075,14 @@ try {
     });
     await check('double command submission initializes one Chat and preserves text typed before initialization finishes',async()=>{
       await boot({cid:0,clear:true});const before=await control(),beforeSends=sends().length;
-      const beforeNew=calls.filter(call=>call.action==='new').length;
+      const beforeNew=calls.filter(call=>call.action==='first_chat').length;
       await page.evaluate(()=>{window.commandCalls=[];window.VP3MediaCommands={open:(kind,bound)=>{
         window.commandCalls.push({kind,cid:bound.conversationId,current:bound.isCurrent()});return true;
       }};});
       assert.equal(await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.mediaCommandContext()),null);
       newChatGate=createGate();const gate=newChatGate;
       await input.fill('/images');await input.press('Enter');await reached(gate);
-      await input.press('Enter');assert.equal(calls.filter(call=>call.action==='new').length,beforeNew+1);
+      await input.press('Enter');assert.equal(calls.filter(call=>call.action==='first_chat').length,beforeNew+1);
       await input.fill('New words typed while the Chat is being created');
       gate.release.resolve();newChatGate=null;await gate.completed.promise;
       await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()>0&&window.STONEFELLOW_CHAT_CONTINUITY_V87.isReady());
@@ -1092,7 +1093,7 @@ try {
       await input.fill('/images');await input.press('Enter');
       await page.waitForFunction(()=>window.commandCalls.length===1);
       assert.deepEqual(await page.evaluate(()=>window.commandCalls),[{kind:'images',cid,current:true}]);
-      assert.equal(await input.inputValue(),'');assert.equal(calls.filter(call=>call.action==='new').length,beforeNew+1);
+      assert.equal(await input.inputValue(),'');assert.equal(calls.filter(call=>call.action==='first_chat').length,beforeNew+1);
       assert.equal(sends().length,beforeSends);
       const after=await control();assert.equal(after.assets.length,before.assets.length);assert.equal(after.jobs.length,before.jobs.length);
     });

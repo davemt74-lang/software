@@ -109,13 +109,9 @@ try {
             throw new RuntimeException('Conversation not found.');
         }
     } else {
-        $title = $userMessage !== ''
-            ? mb_strimwidth($userMessage, 0, 70, '…')
-            : 'Recording results';
-        $workspaceId = artist_workspace_v181_scope_id($user);
-        $stmt = $pdo->prepare('INSERT INTO chat_conversations (user_id,artist_workspace_id,title) VALUES (?,?,?)');
-        $stmt->execute([$userId, $workspaceId ?: null, $title]);
-        $conversationId = (int)$pdo->lastInsertId();
+        require_once dirname(__DIR__).'/includes/main-feed-v1.php';
+        $conversationId=vp3_main_feed_v1($pdo,$userId)['conversation_id']??0;
+        if(!$conversationId)throw new RuntimeException('Use + in Chats to create Main Feed.');
     }
 
     $userMessageId = 0;

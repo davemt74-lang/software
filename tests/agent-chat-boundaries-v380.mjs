@@ -41,7 +41,8 @@ assert.match(streamApi, /vp3_agent_chat_scope_sql_v380/);
 assert.match(streamApi, /vp3_agent_chat_conversation_v380/);
 assert.match(streamApi, /vp3_agent_chat_stream_scope_v380/);
 assert.match(streamApi, /vp3_agent_chat_principal_v380/);
-assert.match(streamApi, /vp3_agent_chat_create_conversation_v380/);
+assert.match(streamApi, /vp3_agent_chat_existing_conversation_v1/);
+assert.doesNotMatch(streamApi, /vp3_agent_chat_create_conversation_v380/);
 assert.match(streamApi, /\$rawAgentContext\['user_agent_id'\]=\$agentScopeId/);
 assert.doesNotMatch(streamApi, /UPDATE\s+chat_conversations\s+SET\s+user_agent_id/i);
 

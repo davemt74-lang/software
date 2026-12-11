@@ -205,7 +205,12 @@ try {
                 $requestedAgentId = 0;
             }
         } elseif (!$explicitSystemAgent && $requestedAgentRaw === '') {
-            $ownedAgents = user_agents_list_v236($pdoForAgent, (int)$user['id'], true);
+            $feed=vp3_main_feed_v1($pdoForAgent,(int)$user['id']);
+            if($feed){
+                $requestedAgentId=$feed['agent_id'];
+                $activeUserAgent=$requestedAgentId?user_agent_get_v236($pdoForAgent,(int)$user['id'],$requestedAgentId):null;
+            }
+            $ownedAgents = $feed?[]:user_agents_list_v236($pdoForAgent, (int)$user['id'], true);
             if ($ownedAgents) {
                 $preferred = null;
                 foreach ($ownedAgents as $ownedAgent) {
@@ -229,6 +234,8 @@ try {
         }
         $agentInitialConversationId = (int)$stmt->fetchColumn();
 
+        $feed=vp3_main_feed_v1($pdoForAgent,(int)$user['id']);
+        if($feed && $feed['agent_id']===(int)($activeUserAgent['id']??0))$agentInitialConversationId=$feed['conversation_id'];
         $requestedConversationId=max(0,(int)($_GET['conversation_id']??0));
         if($requestedConversationId>0){
             if($activeUserAgent){

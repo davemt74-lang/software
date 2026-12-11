@@ -100,14 +100,18 @@ try{
 
   // A raw voice transport key owns one immutable original requested CID.
   const voiceBody={message:query,idempotency_key:'private-authority-original-zero',conversation_id:0};
-  const voiced=done(await f.voice(voiceBody));ok(voiced.conversation_id>15,'Raw voice starts one positive canonical Chat.');
+  const chatsBeforeVoice=await count('chat_conversations');
+  const voiced=done(await f.voice(voiceBody));
+  const [firstPrivate]=await f.rows('SELECT MIN(id) AS id FROM chat_conversations WHERE user_id=1 AND user_agent_id=7 AND COALESCE(artist_workspace_id,0)=0');
+  equal(voiced.conversation_id,Number(firstPrivate.id),'Raw voice reuses the first private Chat.');
+  equal(await count('chat_conversations'),chatsBeforeVoice,'Raw voice leaves the number of Chats unchanged.');
   equal(voiced.agent_id,7,'The canonical voice Agent context preserves the named Agent for original CID zero.');
   const voiceCounts=await counts();f.resetTrace();
   const retry=done(await f.voice(voiceBody));
   equal([retry.conversation_id,retry.user_message_id,retry.assistant_message_id],[voiced.conversation_id,voiced.user_message_id,voiced.assistant_message_id],'An exact original-zero retry reuses all saved identities.');
   equal(retry.music_performance_review_v1,voiced.music_performance_review_v1,'An exact retry retains only the original live proof.');
   voiceDenied(await f.voice({...voiceBody,conversation_id:voiced.conversation_id}),'Raw voice zero changed to its positive Chat');
-  voiceDenied(await f.voice({...voiceBody,conversation_id:14}),'Raw voice zero changed to another private Chat');
+  voiceDenied(await f.voice({...voiceBody,conversation_id:15}),'Raw voice zero changed to another private Chat');
   equal(await counts(),voiceCounts,'Changed original voice CID neither allocates a Chat nor classifies or aggregates.');
   noAggregate('Raw voice replay and conflict do not aggregate.');
 

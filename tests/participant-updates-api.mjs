@@ -30,6 +30,8 @@ try{
  for(let i=0;i<60;i++){try{await fetch(base+'/state.php',{headers});break;}catch{await new Promise(r=>setTimeout(r,50));}}
  let r=await post('participant-updates-v1.php',{action:'settings'});check(r.status===409,'new schema is installed only by upgrade');
  await fetch(base+'/setup.php',{headers});
+ const ownerChat=await post('chat-v236.php?agent=7',{action:'new'});
+ check(ownerChat.data?.conversation_id>0,'Owner created a Chat before any participant turn');
  r=await post('participant-updates-v1.php',{action:'settings'});check(r.status===200&&!r.data.settings.enabled&&r.data.profiles.length===2,'real settings endpoint returns owned profiles and opt-in defaults');
  let revision=r.data.settings.revision;
  const configure={action:'configure',enabled:true,offer_updates:true,self_participant_id:701,participant_id:702,grants:[{kind:'task_list',id:601,access:'edit'}]};

@@ -165,7 +165,8 @@ function vp3_phone_browser_action_v1(PDO $pdo,array $scope,array $input): array
         $pdo->prepare("INSERT INTO phone_browser_calls_v1(public_id,owner_user_id,agent_id,phone_number_id,phone_e164,peer_e164,direction,intent_hash,intent_expires_epoch,conversation_id,chat_agent_id,state,recording_enabled,created_epoch,updated_epoch,owner_phone_revision,paired_device_id,paired_profile_id,paired_profile_revision,paired_phone_revision) VALUES (?,?,?,?,?,?,'outbound',?,?,?,?, 'prepared',?,?,?,?,?,?,?,?)")
             ->execute([$public,$scope['owner_user_id'],(int)$n['agent_id'],$id,(string)$n['phone_e164'],$to,hash('sha256',$intent),$now+90,$scope['conversation_id'],$scope['agent_id'],$record?1:0,$now,$now,$testRevision,$paired['device_id']??null,$paired['profile_id']??null,$paired['revision']??0,$paired['phone_revision']??0]);
         $q=$pdo->prepare('SELECT * FROM phone_browser_calls_v1 WHERE public_id=?');$q->execute([$public]);$call=$q->fetch(PDO::FETCH_ASSOC);
-        $delivery=vp3_phone_workspace_delivery_v1($pdo,$call,'call','call:'.$public,$ownerTest?'Personal phone test call.':($connected?'Outgoing connected phone call.':'Outgoing phone call.'));$pdo->prepare('UPDATE phone_browser_calls_v1 SET chat_message_id=? WHERE id=?')->execute([$delivery['message_id'],$call['id']]);
+        $delivery=vp3_main_feed_v1($pdo,(int)$call['owner_user_id'])?vp3_phone_workspace_delivery_v1($pdo,$call,'call','call:'.$public,$ownerTest?'Personal phone test call.':($connected?'Outgoing connected phone call.':'Outgoing phone call.')):null;
+        if($delivery)$pdo->prepare('UPDATE phone_browser_calls_v1 SET chat_message_id=? WHERE id=?')->execute([$delivery['message_id'],$call['id']]);
         return ['call'=>vp3_phone_workspace_call_projection_v1($call),'connect_params'=>['call_intent'=>$intent]];
     });
 }
@@ -237,7 +238,10 @@ function vp3_phone_browser_incoming_v1(PDO $pdo,array $route,string $sid,?string
             $pdo->prepare("INSERT INTO phone_browser_calls_v1(public_id,owner_user_id,agent_id,phone_number_id,phone_e164,peer_e164,direction,voice_call_id,provider_call_sid,conversation_id,chat_agent_id,state,recording_enabled,created_epoch,updated_epoch) VALUES (?,?,?,?,?,?,'inbound',?,?,?,?,'ringing',?,?,?)")
                 ->execute([$public,$call['owner_user_id'],$call['agent_id'],$call['phone_number_id'],$call['phone_e164'],(string)$route['caller_e164'],$legacy?:null,$sid,$presence['conversation_id']??null,(int)($presence['chat_agent_id']??0),(int)$policy['recording_enabled'],$now,$now]);
             $q=$pdo->prepare('SELECT * FROM phone_browser_calls_v1 WHERE public_id=?');$q->execute([$public]);$call=$q->fetch(PDO::FETCH_ASSOC);
-            $delivery=vp3_phone_workspace_delivery_v1($pdo,$call,'call','call:'.$public,'Incoming phone call.');$pdo->prepare('UPDATE phone_browser_calls_v1 SET conversation_id=?,chat_agent_id=?,chat_message_id=? WHERE id=?')->execute([$delivery['conversation_id'],$delivery['chat_agent_id'],$delivery['message_id'],$call['id']]);
+            if(vp3_main_feed_v1($pdo,(int)$call['owner_user_id'])){
+                $delivery=vp3_phone_workspace_delivery_v1($pdo,$call,'call','call:'.$public,'Incoming phone call.');
+                $pdo->prepare('UPDATE phone_browser_calls_v1 SET chat_message_id=? WHERE id=?')->execute([$delivery['message_id'],$call['id']]);
+            }
         }
         if((int)$call['owner_user_id']!==(int)$route['owner_user_id']||!vp3_phone_browser_live_call_v1($pdo,$call)||!in_array($call['state'],['ringing'],true))return vp3_phone_browser_hangup_v1();
         $status=vp3_phone_browser_xml_v1(vp3_phone_browser_callback_v1('status',['call'=>$call['public_id']]));

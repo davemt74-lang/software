@@ -659,7 +659,7 @@ function vp3_phone_chat_send_v1(PDO $pdo,array $user,?array $agent,array $princi
             return vp3_phone_chat_result_v1($saved,$mode,$pdo);
         }
         if (!$cid) {
-            $conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$agent,in_array($plan['action'],['meetingnote','cardevent'],true)?'Contact meeting notes':'Phone tracking',artist_workspace_v181_scope_id($user));
+            $conversation=vp3_agent_chat_existing_conversation_v1($pdo,$user,$agent,artist_workspace_v181_scope_id($user));
             $cid=(int)$conversation['id'];
         }
         vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid,$authority);

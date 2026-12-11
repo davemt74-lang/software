@@ -71,7 +71,7 @@ function browser_page_auto_enable_v1(PDO $pdo,array $user,array $session,?array 
             return browser_page_auto_public_v1($old);
         }
         if(!$old){$n=$pdo->prepare('SELECT COUNT(*) FROM browser_page_auto_grants_v1 WHERE owner_user_id=? AND device_id=?');$n->execute([(int)$user['id'],(string)$session['device_id']]);if((int)$n->fetchColumn()>=100)throw new DomainException('This browser already has many enabled websites.',429);}
-        $cid=$chat?:((int)vp3_agent_chat_create_conversation_v380($pdo,$user,$agent,'Page suggestions')['id']);
+        $cid=$chat?:((int)vp3_agent_chat_existing_conversation_v1($pdo,$user,$agent)['id']);
         $generation=bin2hex(random_bytes(16));$now=time();
         if($old)$pdo->prepare('UPDATE browser_page_auto_grants_v1 SET agent_id=?,conversation_id=?,generation=?,request_key=?,request_hash=?,enabled=1,daily_limit=?,interval_seconds=?,updated_epoch=? WHERE id=?')->execute([vp3_agent_chat_agent_id_v380($agent),$cid,$generation,$request,$requestHash,$limit,$interval,$now,$id]);
         else $pdo->prepare('INSERT INTO browser_page_auto_grants_v1(id,owner_user_id,device_id,agent_id,conversation_id,site,generation,request_key,request_hash,enabled,daily_limit,interval_seconds,day_key,created_epoch,updated_epoch) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)')->execute([$id,(int)$user['id'],(string)$session['device_id'],vp3_agent_chat_agent_id_v380($agent),$cid,$site,$generation,$request,$requestHash,$limit,$interval,gmdate('Y-m-d'),$now,$now]);

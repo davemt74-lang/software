@@ -17,7 +17,8 @@ try {
   mkdirSync(join(temp,'api'));
   mkdirSync(join(temp,'includes'));
   copyFileSync(new URL('../api/cognitive-presentation-v510.php',import.meta.url),join(temp,'api','cognitive-presentation-v510.php'));
-  copyFileSync(new URL('../includes/agent-chat-boundary-v380.php',import.meta.url),join(temp,'includes','agent-chat-boundary-v380.php'));
+  for(const file of ['agent-chat-boundary-v380.php','main-feed-v1.php','schema-metadata.php'])
+    copyFileSync(new URL('../includes/'+file,import.meta.url),join(temp,'includes',file));
   writeFileSync(join(temp,'includes','agent-connection-gmail-github-notice-v1.php'),`<?php
 function agent_connection_gmail_github_actions_voice_offer_v1($pdo,$user){return null;}`);
   writeFileSync(join(temp,'includes','agent-token-balance-notice-v1.php'),`<?php

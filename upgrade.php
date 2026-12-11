@@ -666,6 +666,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             studio_voice_profile_ensure_schema();
             user_agent_system_ensure_schema_v236();
             vp3_chat_read_ensure_schema_v1($pdo);
+            vp3_main_feed_install_v1($pdo);
             agent_connections_install_v1($pdo);
             vp3_dev_install_v1($pdo);
             agent_connection_health_install_v1($pdo);

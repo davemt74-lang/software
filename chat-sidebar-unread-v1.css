@@ -1,3 +1,41 @@
-.chat-history-item > [data-chat-unread-count]{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:999px;background:#176c59;color:#fff;font-size:11px;font-weight:700;line-height:1;white-space:nowrap}
-.chat-history-item:has(> [data-chat-unread-count]){gap:6px}.chat-history-item:has(> [data-chat-unread-count]) > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(max-width:820px){.chat-history-item > [data-chat-unread-count]{min-width:22px;height:22px;font-size:12px}}
+.chat-history-item:has(> [data-chat-unread-count]) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 6px;
+}
+.chat-history-item:has(> [data-chat-unread-count]) > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-history-item > [data-chat-unread-count] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: end;
+  width: max-content;
+  gap: 3px;
+  overflow: visible;
+}
+.chat-history-item [data-count-kind] {
+  padding: 2px 5px;
+  border-radius: 10px;
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.chat-history-item [data-count-kind="phone_count"] { background: #176c59; }
+.chat-history-item [data-count-kind="agent_count"] { background: #284366; }
+.chat-history-row[data-main-feed] { grid-template-columns: minmax(0, 1fr); }
+.chat-history-heading .vp3-phone-sidebar-button { margin-inline-start: auto; width: 28px; height: 28px; }
+.vp3-phone-sidebar-button.is-ringing { color: #b42318; background-color: #fff1ef; }
+@media (prefers-reduced-motion: no-preference) {
+  .vp3-phone-sidebar-button.is-ringing svg { animation: vp3-sidebar-ring 1.25s ease-in-out infinite; }
+}
+@keyframes vp3-sidebar-ring {
+  0%, 40%, 100% { transform: rotate(0); }
+  8%, 24% { transform: rotate(-14deg); }
+  16%, 32% { transform: rotate(14deg); }
+}

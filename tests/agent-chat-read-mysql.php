@@ -87,17 +87,20 @@ try{
     $pdo->exec('DELETE FROM chat_messages WHERE id=3');
     mysql_read_check((int)$pdo->query('SELECT COUNT(*) FROM agent_chat_read_receipts_v1 WHERE message_id=3')->fetchColumn()===0,
         'deleting a persisted message removes its read receipt through the production foreign key');
-    $pdo->exec("CREATE TABLE vp3_paired_phone_turns_v1(user_message_id BIGINT UNSIGNED PRIMARY KEY,conversation_id BIGINT UNSIGNED);
+    $pdo->exec("CREATE TABLE vp3_paired_phone_turns_v1(user_message_id BIGINT UNSIGNED PRIMARY KEY,conversation_id BIGINT UNSIGNED, owner_user_id INT DEFAULT 1, agent_id INT DEFAULT 0,device_id INT DEFAULT 1,assistant_message_id INT NULL);
+        CREATE TABLE vp3_paired_phone_owner_replies_v1(phone_message_id INT PRIMARY KEY);
+        CREATE TABLE vp3_phone_devices_v1(id INT PRIMARY KEY,owner_user_id INT,device_status VARCHAR(12),expires_at BIGINT);
+        INSERT INTO vp3_phone_devices_v1 VALUES(1,1,'approved',4102444800);
         INSERT INTO chat_messages(id,conversation_id,role,message) VALUES(6,42,'user','Incoming phone'),(7,42,'user','Owner reply');
-        INSERT INTO vp3_paired_phone_turns_v1 VALUES(6,42)");
+        INSERT INTO vp3_paired_phone_turns_v1(user_message_id,conversation_id) VALUES(6,42)");
     mysql_read_check(vp3_chat_read_state_v1($pdo,['id'=>1,'is_active'=>1],0,42,[6])['unread_message_ids']===[6],
         'native MySQL recognizes canonical incoming phone posts without treating owner turns as new');
     $counts=vp3_chat_read_sidebar_v1($pdo,['id'=>1,'is_active'=>1],[42,43]);
-    mysql_read_check($counts['conversations']===[['conversation_id'=>42,'agent_id'=>0,'unread_count'=>3]],
+    mysql_read_check($counts['conversations']===[['conversation_id'=>42,'agent_id'=>0,'phone_count'=>1,'agent_count'=>2]],
         'native MySQL sidebar groups exact sparse unread posts and excludes foreign conversation metadata');
     vp3_chat_read_acknowledge_v1($pdo,['id'=>1,'is_active'=>1],0,42,[6]);
-    mysql_read_check(vp3_chat_read_sidebar_v1($pdo,['id'=>1,'is_active'=>1],[42])['conversations'][0]['unread_count']===2,
-        'the native phone receipt clears exactly one sidebar count');
+    mysql_read_check(vp3_chat_read_sidebar_v1($pdo,['id'=>1,'is_active'=>1],[42])['conversations'][0]['phone_count']===1,
+        'reading the message leaves the phone count pending until a reply');
     echo 'AGENT_CHAT_READ_MYSQL=PASS ('.$GLOBALS['readChecks'].' cases)'.PHP_EOL;
 }finally{
     if($pdo->inTransaction())$pdo->rollBack();

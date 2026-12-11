@@ -29,7 +29,13 @@ assert.match(workspace, /chat_conversations ADD COLUMN artist_workspace_id/);
 assert.match(workspace, /playlists ADD COLUMN artist_workspace_id/);
 assert.match(workspace, /UPDATE chat_conversations SET artist_workspace_id=\?/);
 assert.match(workspace, /UPDATE playlists SET artist_workspace_id=\?/);
-for (const source of [chat, stream, continuity]) assert.match(source, /artist_workspace_v181_scope_id/);
+for (const source of [chat, stream]) assert.match(source, /artist_workspace_v181_scope_id/);
+// Continuity reuses an existing conversation. Only the explicit Chat action creates one.
+assert.match(continuity, /agent_chat_v101_latest_conversation_id\(\$pdo,\$userId\)/);
+assert.match(continuity, /WHERE c\.id=\? AND c\.user_id=\?/);
+assert.match(continuity, /WHERE c\.user_id=\? AND EXISTS/);
+assert.doesNotMatch(continuity, /INSERT\s+INTO\s+chat_conversations/i);
+assert.match(chat, /INSERT INTO chat_conversations \(user_id,artist_workspace_id,title\)/);
 assert.match(favorites, /FROM track_favorites[\s\S]{0,80}WHERE user_id=\? AND track_id=\?/);
 assert.match(create, /owner_user_id,\s*artist_workspace_id/);
 assert.match(create, /artist_workspace_v181_scope_id\(\$user\)/);

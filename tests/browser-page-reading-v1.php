@@ -3,8 +3,8 @@ declare(strict_types=1);
 require __DIR__.'/browser-page-capture-v1.php';
 $start=$checks;
 $adopted=browser_page_prepare_v1($pdo,$owner,$session,$agent,array_replace($new,['conversation_id'=>(int)$fresh['conversation_id']]),$live);
-cc_check($adopted['id']===$fresh['id'],'A first-account capture reopens its exact receipt after adopting the newly created native Chat');
-cc_reject(fn()=>browser_page_prepare_v1($pdo,$owner,$session,$agent,array_replace($new,['conversation_id'=>14]),$live),'A receipt created in a new Chat cannot be moved to another existing Chat');
+cc_check($adopted['id']===$fresh['id'],'An unaddressed capture reopens its exact receipt in the existing private Chat');
+cc_reject(fn()=>browser_page_prepare_v1($pdo,$owner,$session,$agent,array_replace($new,['conversation_id'=>15]),$live),'A receipt bound to the first Chat cannot be moved to another existing Chat');
 cc_reject(fn()=>browser_page_prepare_v1($pdo,$owner,$session,$agent,array_replace_recursive($new,['conversation_id'=>(int)$fresh['conversation_id'],'source'=>['text'=>'Changed source']]),$live),'Canonical Chat adoption cannot replay a changed source');
 $readingText='Camera workshop December 12, 2027 at 10:00. Bring an Example Camera.';
 $readingAnswer=['coverage'=>'readable','summary'=>'A camera workshop with equipment to prepare.',

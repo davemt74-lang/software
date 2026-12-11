@@ -119,7 +119,9 @@ try{
   await get('status').getByText(/Your test ad is in Chat/).waitFor();
   const activity=calls.slice(start).find(c=>c.action==='try_on_product_interest');
   assert.equal(activity.own_outfit,true);assert.equal(activity.sample,undefined);assert.equal(activity.campaign,undefined);
-  await get('outfit').uncheck();await get('recent').selectOption('81');
+  await get('outfit').uncheck();
+  const selectedInterest=page.waitForResponse(res=>{const req=res.request();return req.method()==='POST'&&req.url().endsWith('/api')&&req.postDataJSON()?.action==='try_on_product_interest'&&req.postDataJSON()?.product?.id===81;});
+  await get('recent').selectOption('81');await selectedInterest;
   await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('Your test ad is in Chat'));
   assert.equal(calls.filter(c=>c.action==='try_on_product_interest').at(-1).product.id,81);
   console.log('PASS the Agent responds to outfit upload and recent try-on selection with no ad generation command');

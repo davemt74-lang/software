@@ -78,8 +78,7 @@ try{
 
     if($conversationId<1||!video_agent_v90_owned($conversationId,$userId))$conversationId=video_agent_v131_latest($pdo,$userId);
     if($conversationId<1){
-        $title='Video Editor · '.mb_strimwidth($message,0,55,'…');
-        $stmt=$pdo->prepare('INSERT INTO chat_conversations (user_id,title) VALUES (?,?)');$stmt->execute([$userId,$title]);$conversationId=(int)$pdo->lastInsertId();
+        throw new RuntimeException('Use + in Chats to create a conversation.');
     }
 
     $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];

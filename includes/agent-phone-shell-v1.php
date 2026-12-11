@@ -30,7 +30,7 @@ function vp3_agent_phone_shell_context_v1(PDO $pdo,array $user,int $aid,bool $cr
         $agent=$aid>0?vp3_agent_chat_resolve_agent_v380($pdo,$scope['user'],$aid):null;
         if($cid>0&&!vp3_agent_chat_conversation_v380($pdo,$cid,$scope['owner_user_id'],$agent))$cid=0;
         if(!$cid&&$create){
-            $conversation=vp3_agent_chat_create_conversation_v380($pdo,$scope['user'],$agent,'Phone');$cid=(int)$conversation['id'];
+            $conversation=vp3_agent_chat_existing_conversation_v1($pdo,$scope['user'],$agent);$cid=(int)$conversation['id'];
             $pdo->prepare('DELETE FROM phone_browser_contexts_v1 WHERE owner_user_id=? AND agent_id=?')->execute([$scope['owner_user_id'],$aid]);
             $pdo->prepare('INSERT INTO phone_browser_contexts_v1(owner_user_id,agent_id,conversation_id) VALUES(?,?,?)')->execute([$scope['owner_user_id'],$aid,$cid]);
         }
@@ -69,6 +69,8 @@ function vp3_agent_phone_shell_activity_v1(PDO $pdo,array $user): array
             WHERE t.owner_user_id=? AND d.device_status='approved' AND d.expires_at>?
             AND (t.agent_id=0 OR EXISTS(SELECT 1 FROM user_agents a WHERE a.id=t.agent_id AND a.owner_user_id=t.owner_user_id AND a.is_active=1))
             ORDER BY t.conversation_id LIMIT 100",[$uid,time()])->fetchAll(PDO::FETCH_ASSOC);
+        $feed=vp3_main_feed_v1($pdo,$uid);
+        if($feed && !in_array($feed['conversation_id'],array_map('intval',array_column($threads,'conversation_id')),true))$threads[]=$feed;
         // Explicit TEST MODE requests follow their originating Chat, even when
         // the companion's ordinary paired thread is a different conversation.
         try{$tests=$pdo->prepare('SELECT config_json FROM vp3_phone_test_runs_v1 WHERE owner_user_id=? AND created_epoch>? ORDER BY created_epoch DESC LIMIT 100');$tests->execute([$uid,time()-VP3_PHONE_INFO_RETENTION_V1]);

@@ -497,10 +497,10 @@ function chat_notifications_v240_conversation(PDO $pdo, array $user, ?array $age
         if ($check->fetchColumn()) return $conversationId;
     }
 
-    $workspaceId = artist_workspace_v181_scope_id($user);
-    $create = $pdo->prepare('INSERT INTO chat_conversations (user_id,user_agent_id,artist_workspace_id,title) VALUES (?,?,?,?)');
-    $create->execute([$userId, $agent ? (int)$agent['id'] : null, $workspaceId ?: null, 'Attention required']);
-    return (int)$pdo->lastInsertId();
+    require_once dirname(__DIR__).'/includes/main-feed-v1.php';
+    $chat=vp3_first_chat_v1($pdo,$userId,(int)($agent['id']??0),(int)artist_workspace_v181_scope_id($user));
+    if(!$chat)throw new DomainException('Create a chat with + first.');
+    return (int)$chat['id'];
 }
 
 function chat_notifications_v240_contextual_decision(PDO $pdo, int $userId, array $notification): ?array

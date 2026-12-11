@@ -61,7 +61,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
         $q=vp3_phone_sql_v1($pdo,'SELECT t.request_id,t.agent_id,t.conversation_id FROM vp3_paired_phone_owner_replies_v1 o
             JOIN vp3_paired_phone_turns_v1 t ON t.user_message_id=o.phone_message_id
             JOIN vp3_paired_phone_threads_v1 b ON b.owner_user_id=t.owner_user_id AND b.device_id=t.device_id
-                AND b.agent_id=t.agent_id AND b.conversation_id=t.conversation_id
+                '.vp3_paired_phone_origin_sql_v1($pdo).' JOIN chat_conversations tc ON tc.id=t.conversation_id AND tc.user_id=t.owner_user_id AND COALESCE(tc.user_agent_id,0)=t.agent_id
             JOIN chat_messages m ON m.id=o.owner_message_id AND m.user_id=t.owner_user_id AND m.conversation_id=t.conversation_id
             WHERE o.owner_message_id=? AND t.owner_user_id=? AND t.device_id=?',[$id,(int)$d['owner_user_id'],$d['id']]);
         $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
