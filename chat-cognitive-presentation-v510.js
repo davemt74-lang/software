@@ -1753,6 +1753,7 @@
         for (const [label,value] of [['Inbox status',m.state],['Google watch',m.push_state],['Last scan trigger',m.last_trigger],
           ['Last scan attempt',initiativeDebugTime(m.last_attempt_at)],['Last Google signal',initiativeDebugTime(m.last_push_at)],
           ['Last successful inbox scan',initiativeDebugTime(m.last_checked_at)],['Next backup scan',initiativeDebugTime(m.next_check_at)],
+          ['Last scheduled worker scan',initiativeDebugTime(m.scheduled_scan?.at)],['Scheduled worker result',m.scheduled_scan?.summary],
           ['Last scan failure',m.scan_failure],['Mailbox status observed',initiativeDebugTime(m.observed_at || snapshot?.observed_at)]]) {
           if (value && value !== '—') mailboxPairs.push([label,value]);
         }

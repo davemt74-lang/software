@@ -155,6 +155,7 @@ await page.route('https://activity.test/api/hub**',route => {
     {id:'gmail_inbox',label:'Gmail',items:[{id:'gmail:inbox-monitor',title:'Gmail inbox monitoring',monitor:{state:'checked',analysis_state:analysisState,last_checked_at:new Date().toISOString(),scan:{at:new Date().toISOString(),from:'2026-01-01T00:00:00Z',total:0,important:0,replies:0},
       ...(specialistClaim.startsWith('gmail') ? {analysis_work:{state:'working',
         lease_until:specialistClaim==='gmail' ? lease : '2000-01-01T00:00:00Z'}} : {}),
+      scheduled_scan:{at:'2026-10-02T15:36:00Z',state:'checked',routine:0,posted:0,summary:'Inbox scan · 0 routine arrivals · No routine Chat post needed'},
       latest_arrivals:{at:'2026-10-02T12:00:00Z',total:6,important:2,replies:1,filtered:1,
         items:[{subject:'New delivery <img src=x>',from:'Warehouse <ops@example.test>',item_ref:emailRef}]},
       matters:{items:[{subject:'Workshop quote <img src=x>',stage:'followup_due'}]},
@@ -581,6 +582,8 @@ try {
   assert.equal(await workspace.getByRole('link',{name:'Open Gmail settings'}).isVisible(),true);
   assert.equal(await workspace.getByRole('button',{name:'Analyze recent inbox'}).count(),0);
   assert.equal(await workspace.getByText(/Last check|Next check/).count(),0,'The report does not use the legacy scan timeline as a fallback');
+  const workerLine=workspace.getByText(/Scheduled worker.*0 routine arrivals.*No routine Chat post needed/).last();
+  assert.equal(await workerLine.locator('time').getAttribute('datetime'),'2026-10-02T15:36:00.000Z');
   const arrivals=workspace.getByRole('region',{name:'Latest inbox arrivals'});
   await arrivals.getByText('6 new messages · 2 marked important · 1 reply · 1 filtered by your rules',{exact:true}).waitFor();
   assert.equal(await arrivals.getByText('New delivery <img src=x>',{exact:true}).isVisible(),true,

@@ -1680,7 +1680,7 @@
 
     const section = node('section','','vp3-email-report vp3-email-arrivals');
     section.setAttribute('aria-label','Latest inbox arrivals');
-    section.append(node('h4','Latest inbox arrivals'));
+    section.append(node('h4','Most recent batch with arrivals'));
     const details = [
       total ? total + (total === 1 ? ' new message' : ' new messages') : '',
       count(arrived.important) ? arrived.important + ' marked important' : '',
@@ -1735,10 +1735,16 @@
         upgrade_required:'Gmail watch requires Database Upgrade'};
       if (pushLabels[monitor.push_state]) health.append(node('p',pushLabels[monitor.push_state]));
       const triggers={google_push:'Google push',scheduled:'scheduled worker',open_chat:'open Chat',user:'manual check'};
+      if (monitor.scheduled_scan?.summary) {
+        const line = node('p');
+        line.append(gmailLabeledTime('Scheduled worker',monitor.scheduled_scan.at) || node('strong','Scheduled worker'));
+        line.append(' · '+monitor.scheduled_scan.summary);
+        health.append(line);
+      }
       if (monitor.scan_failure) health.append(node('p','Last scan failed ('+String(monitor.scan_failure).replaceAll('_',' ')+')'));
       for (const [label,value] of [['Last scan attempt ('+(triggers[monitor.last_trigger] || 'worker')+')',monitor.last_attempt_at],
         ['Last Google signal',monitor.last_push_at],['Last successful inbox scan',monitor.last_checked_at],
-        [monitor.state==='overdue'?'Scan overdue since':'Next scheduled scan',monitor.next_check_at]]) {
+        [monitor.state==='overdue'?'Scan overdue since':'Next scan due',monitor.next_check_at]]) {
         const time = gmailLabeledTime(label,value);
         if (time) { const line = node('p'); line.append(time); health.append(line); }
       }

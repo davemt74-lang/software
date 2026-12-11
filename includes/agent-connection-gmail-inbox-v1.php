@@ -537,6 +537,8 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             unset($item);
         }
         $reviewJson = $reviewed && !$historical ? json_encode($review,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE) : null;
+        $routineReport = !empty($review['arrival_list']) ? $reviewJson : null;
+        $routineCount = $historical ? 0 : $review['total'] - $review['priority_count'];
         $recovered = $review['recovered'] ?? [];
         if ($recovered) {
             // These fresh receipts fall inside the missed live interval. Older
@@ -544,7 +546,9 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             $items = array_column($recovered,'item');
             $recoveredDigest = agent_connection_gmail_inbox_routine_digest_v1(['at'=>$now,'items'=>$items],true);
             if ($recoveredDigest) {
-                agent_connection_gmail_inbox_batch_save_v1($pdo,$live,json_encode($recoveredDigest,JSON_THROW_ON_ERROR));
+                $routineCount = $recoveredDigest['total'];
+                $routineReport = json_encode($recoveredDigest,JSON_THROW_ON_ERROR);
+                agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$routineReport);
             }
             $latestMs = max(array_column($recovered,'received'));
             $prior = agent_connection_gmail_inbox_batch_report_v1((string)($live['last_review_json'] ?? ''));
@@ -585,7 +589,8 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
                 $reviewJson,$owner]);
         if (!$historical && $review['total']>0) {
             if ($digest !== null) {
-                agent_connection_gmail_inbox_batch_save_v1($pdo,$live,json_encode($digest,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
+                $routineReport = json_encode($digest,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+                agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$routineReport);
             }
             $notice = agent_connection_gmail_inbox_notify_v1($pdo,$owner,$review,$live);
             agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$reviewJson,$notice,retainArrivals:true);
@@ -603,14 +608,30 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
         if ($historical && $reviewJson !== null) {
             agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$reviewJson,retainArrivals:true);
         }
+        $scheduled = $policy['_scheduled_scan'] ?? null;
+        $routinePostedByBatch = $scheduled === null ? null : [];
         if ($status === 'checked' || $review['priority_count'] > 0 || !empty($recoveredDigest)) {
             require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
             $scope = agent_connection_gmail_inbox_bound_scope_v1($pdo,$user);
             if ($scope['state'] === 'ready' && $scope['provider_ready'] && $scope['generation'] !== null
                 && agent_connection_gmail_inbox_batches_ready_v1($pdo) && agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) {
                 $target = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope);
-                if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id']);
+                if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id'],$routinePostedByBatch);
             }
+        }
+        if ($scheduled !== null) {
+            $scheduled['state'] = $status;
+            if ($status === 'checked' || $historical) {
+                $scheduled['mode'] = $historical ? ($recovering ? 'recovery' : 'catchup') : 'arrivals';
+                $scheduled['more'] = $historical ? ($scan['sync']['status'] ?? '') === 'pending' : !empty($scan['more']);
+                $scheduled['routine'] = $routineCount;
+                $batchId = $routineReport === null ? null : agent_connection_gmail_inbox_batch_id_v1($live,$routineReport);
+                $scheduled['posted'] = $routineCount === 0 ? 0 : ($routinePostedByBatch[$batchId] ?? null);
+            } elseif ($status === 'retrying') {
+                $scheduled['failure'] = $scan['failure'] ?? 'scan_interrupted';
+            }
+            $pdo->prepare('UPDATE agent_connection_gmail_inbox_v1 SET scheduled_scan_json=? WHERE owner_user_id=?')
+                ->execute([json_encode($scheduled,JSON_THROW_ON_ERROR),$owner]);
         }
         $outcome = ['status'=>$status,'historical'=>$historical,'total'=>$review['total']];
         return $reviewed || $reviewJson !== null;
@@ -633,10 +654,16 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
     $recordAttempt = array_key_exists('last_scan_trigger',$policy);
     $attemptSet = $recordAttempt ? 'last_scan_attempt_at=?,last_scan_trigger=?,' : '';
     $trigger = $policy['_scan_trigger'] ?? ($background ? 'scheduled' : 'user');
+    $attemptValues = $recordAttempt ? [$now,$trigger] : [];
+    if ($trigger === 'scheduled' && array_key_exists('scheduled_scan_json',$policy)) {
+        $policy['_scheduled_scan'] = ['at'=>$now,'generation'=>agent_connection_gmail_inbox_notice_generation_v1($policy),'state'=>'working'];
+        $attemptSet .= 'scheduled_scan_json=?,';
+        $attemptValues[] = json_encode($policy['_scheduled_scan'],JSON_THROW_ON_ERROR);
+    }
     $reserve = $pdo->prepare("UPDATE agent_connection_gmail_inbox_v1 SET {$attemptSet}claim_key=?,next_check_at=?
         WHERE owner_user_id=? AND connection_id=? AND authorization_key=? AND revision=? AND enabled=1
           AND next_check_at=? AND COALESCE(claim_key,'')=?".($early ? '' : ' AND next_check_at<=?'));
-    $reserve->execute([...($recordAttempt ? [$now,$trigger] : []),$claim,gmdate('Y-m-d H:i:s',time()+180),$policy['owner_user_id'],$policy['connection_id'],
+    $reserve->execute([...$attemptValues,$claim,gmdate('Y-m-d H:i:s',time()+180),$policy['owner_user_id'],$policy['connection_id'],
         $policy['authorization_key'],$policy['revision'],$policy['next_check_at'],(string)$policy['claim_key'],...($early ? [] : [$now])]);
     if ($reserve->rowCount() !== 1) return null;
 

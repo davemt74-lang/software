@@ -208,6 +208,49 @@ function agent_connection_gmail_inbox_latest_arrivals_v1(PDO $pdo,array $scope):
         'filtered'=>max(0,min(50,(int)($report['filtered'] ?? 0))),'items'=>$items];
 }
 
+/** Describe only the scheduled worker's own attempt and delivery transaction. */
+function agent_connection_gmail_inbox_scheduled_result_v1(array $policy,?int $generation,bool $workerActive): array
+{
+    if (!array_key_exists('scheduled_scan_json',$policy)) {
+        return ['state'=>'upgrade_required','summary'=>'Run Database Upgrade to record scheduled scans.'];
+    }
+    $scan = json_decode((string)$policy['scheduled_scan_json'],true);
+    $at = agent_connection_gmail_inbox_status_time_v1($scan['at'] ?? null);
+    if (!$at || $generation === null || ($scan['generation'] ?? null) !== $generation) {
+        return ['state'=>'unrecorded','summary'=>'No scheduled worker scan recorded yet.'];
+    }
+    $result = ['at'=>$at->format('Y-m-d\TH:i:s\Z'),'state'=>$scan['state']];
+    if (isset($scan['mode'])) {
+        $count = $scan['routine'];
+        $posted = $scan['posted'];
+        $result += ['routine'=>$count,'posted'=>$posted];
+        $summary = match ($scan['mode']) {
+            'catchup'=>'Historical catch-up only',
+            'recovery'=>'Mailbox history recovery',
+            default=>'Inbox scan',
+        };
+        $summary .= ' · '.$count.' routine '.($count === 1 ? 'arrival' : 'arrivals');
+        $summary .= match (true) {
+            $count === 0=>' · No routine Chat post needed',
+            $posted === null=>' · Waiting to post to Chat at scan completion',
+            $posted === 0=>' · No new routine Chat post',
+            $posted < $count=>' · '.$posted.' of '.$count.' included in a new Chat post',
+            default=>' · Posted to Chat',
+        };
+        if ($scan['more']) $summary .= ' · More pages pending';
+        if ($scan['state'] === 'restart_required') $summary .= ' · Restart Inbox Review';
+    } elseif ($scan['state'] === 'working') {
+        $active = $workerActive && ($policy['last_scan_trigger'] ?? null) === 'scheduled';
+        $result['state'] = $active ? 'working' : 'interrupted';
+        $summary = $active ? 'Scan in progress' : 'Scan ended without a recorded result';
+    } elseif ($scan['state'] === 'retrying') {
+        $summary = 'Scan failed · '.str_replace('_',' ',$scan['failure']).' · Retry scheduled';
+    } else {
+        $summary = 'Restart Inbox Review in Gmail settings.';
+    }
+    return $result + ['summary'=>$summary];
+}
+
 function agent_connection_gmail_inbox_background_view_v1(
     PDO $pdo, array $scope, ?int $agentId=null, ?DateTimeImmutable $now=null, bool $includeResults=true,
     bool $includeCheckRef=false, bool $includeAnalysisWork=true
@@ -240,6 +283,7 @@ function agent_connection_gmail_inbox_background_view_v1(
 
     $view = [
         'state'=>$state,
+        'scheduled_scan'=>agent_connection_gmail_inbox_scheduled_result_v1($policy,$scope['generation'],$working),
         'last_checked_at'=>$lastChecked?->format('Y-m-d\TH:i:s\Z'),
         'next_check_at'=>$claimed ? null : $due?->format('Y-m-d\TH:i:s\Z'),
         'lease_until'=>$ready && $working ? $due->format('Y-m-d\TH:i:s\Z') : null,
@@ -431,7 +475,7 @@ function agent_connection_gmail_diagnostics_projection_v1(PDO $pdo,array $scope,
     }
     $packet=agent_connection_gmail_diagnostics_packet_v1($steps);
     $packet['monitor']=array_intersect_key($view,array_flip(['state','push_state','last_attempt_at','last_trigger',
-        'last_push_at','last_checked_at','next_check_at','scan_failure']));
+        'last_push_at','last_checked_at','next_check_at','scan_failure','scheduled_scan']));
     $activity=agent_connection_gmail_diagnostics_activity_v1($view,$analysisLease,new DateTimeImmutable('now',new DateTimeZone('UTC')));
     if($activity!==null)$packet['activity']=$activity;
     return $packet;

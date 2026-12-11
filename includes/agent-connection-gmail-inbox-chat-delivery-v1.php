@@ -327,7 +327,7 @@ function agent_connection_gmail_inbox_priority_history_v1(PDO $pdo,array $scope,
 }
 
 /** Run inside the same private Inbox transaction that owns these unposted batches. */
-function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $agentId,int $conversationId): int
+function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $agentId,int $conversationId,?array &$routinePostedByBatch=null): int
 {
     if (!agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$agentId,$conversationId,true)) return 0;
     $posted = 0;
@@ -392,6 +392,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         // Content-analysis handles ordinary actionable mail independently.
         // A priority watch always goes to Chat, without duplicating other triage posts.
         $normalPost = $digest || ($remaining>0 && ($arrivalList || !agent_email_running_report_enabled_v1($scope['policy'])));
+        if ($routinePostedByBatch !== null) $routinePostedByBatch[$row['batch_id']] = 0;
         if (!$normalPost) {
             // The batch is complete even when only its individual priority posts were emitted.
             $attach->execute([$agentId,$conversationId,$priorityPosts ? end($priorityPosts) : 0,$row['id'],$scope['owner']]);
@@ -426,7 +427,9 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
         if ($attach->rowCount() !== 1) throw new RuntimeException('Gmail update changed.',409);
         foreach ($report['items'] as $index=>$item) {
             $ref=agent_connection_gmail_inbox_item_reference_v1($scope,'batch:'.$row['batch_id'],$index,$item);
-            if (!in_array($ref,$suppressed,true)) $trackPhone($item);
+            if (in_array($ref,$suppressed,true)) continue;
+            $trackPhone($item);
+            if ($routinePostedByBatch !== null && empty($item['priority_matches'])) $routinePostedByBatch[$row['batch_id']]++;
         }
         if ($alerts && agent_email_matters_ready_v1($pdo)) {
             require_once __DIR__.'/agent-email-triage-v1.php';

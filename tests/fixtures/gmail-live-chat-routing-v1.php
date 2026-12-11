@@ -158,18 +158,34 @@ $focus(56);
 $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET last_status='checked' WHERE owner_user_id=1");
 $scheduledHttp = static function(string $method,string $url) use($history,$priorityArrived): array {
     $path = (string)parse_url($url,PHP_URL_PATH);
-    if (str_ends_with($path,'/history')) return $history([inbox_event('902',['scheduled-arrival'])],'902');
+    if (str_ends_with($path,'/history')) {
+        parse_str(parse_url($url,PHP_URL_QUERY),$params);
+        return $history($params['startHistoryId']==='902' ? [] : [inbox_event('902',['scheduled-arrival'])],'902');
+    }
     if (str_ends_with($path,'/messages/scheduled-arrival')) {
         return ['status'=>200,'json'=>inbox_message('scheduled-arrival',(int)$priorityArrived,'news@other.test','Scheduled arrival for the open Chat')];
     }
     return ['status'=>404,'json'=>[]];
 };
+// Exercise live arrivals after the historical import has finished.
+agent_connection_gmail_inbox_sync_clear_v1($pdo,1);
 $beforeScheduled=$countMessages();
 $due();
 agent_connection_gmail_inbox_sweep_v1($pdo,1,$scheduledHttp);
 $latest=agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
 inbox_check($latest['agent_id']===70 && $latest['conversation_id']===56 && $countMessages()===$beforeScheduled+1,
     'the scheduled worker creates exactly one post in the open non-default private Chat 56');
+$postedResult = $workerResult();
+inbox_check($postedResult['routine']===1 && $postedResult['posted']===1 && str_contains($postedResult['summary'],'Posted to Chat'),
+    'scheduled scan confirms the routine message attached to its own Chat post');
+$due();
+$view = agent_connection_gmail_inbox_background_view_v1($pdo,$matterScope(),70,includeCheckRef:true);
+agent_connection_gmail_inbox_check_overdue_v1($pdo,$owner,$view['check_ref'],$scheduledHttp);
+inbox_check($reviewRow()['last_scan_trigger']==='open_chat' && $workerResult()===$postedResult,
+    'a later empty open-Chat scan preserves the scheduled worker time, count and posting result');
+inbox_check(agent_connection_gmail_inbox_check_now_v1($pdo,$owner,agent_connection_gmail_inbox_manual_ref_v1($reviewRow()),$scheduledHttp)==='inbox_check_empty'
+    && $reviewRow()['last_scan_trigger']==='user' && $workerResult()===$postedResult,
+    'checking manually preserves the same scheduled receipt');
 $readPost=$pdo->prepare('SELECT * FROM chat_messages WHERE id=? AND conversation_id=56');
 $readPost->execute([$latest['message_id']]);
 $projected=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,70,56,$readPost->fetchAll());
@@ -180,8 +196,11 @@ $due();
 agent_connection_gmail_inbox_sweep_v1($pdo,1,$scheduledHttp);
 inbox_check($countMessages()===$beforeScheduled+1 && agent_connection_gmail_inbox_update_latest_v1($pdo,$scope)===$latest,
     'the next scheduled pass with the same provider event keeps the exact post without a duplicate');
+$emptyWorker = $workerResult();
+inbox_check($emptyWorker['routine']===0 && $emptyWorker['posted']===0 && $arrivalsView()['total']===1,
+    'an empty worker scan and its retained prior arrival can be read independently');
 if (in_array('--emit-scheduled-chat', $argv, true)) {
-    echo 'SCHEDULED_CHAT='.json_encode(['message'=>$projected[0],'updates'=>agent_connection_gmail_inbox_update_state_v1($pdo,$scope)['inbox_updates']],JSON_THROW_ON_ERROR)."\n";
+    echo 'SCHEDULED_CHAT='.json_encode(['scheduled_scan'=>$workerResult(),'message'=>$projected[0],'updates'=>agent_connection_gmail_inbox_update_state_v1($pdo,$scope)['inbox_updates']],JSON_THROW_ON_ERROR)."\n";
 }
 
 foreach ([['903',12],['904',0]] as [$event,$focusedChat]) {
@@ -233,9 +252,12 @@ $pushHttp=static function(string $method,string $url,array $headers,?array $body
 };
 $envelope=['subscription'=>$pushSettings['subscription'],'message'=>['data'=>base64_encode(json_encode(['emailAddress'=>$mailbox,'historyId'=>905]))]];
 $before=$countMessages();
+$beforePushResult=$workerResult();
 inbox_check($reviewRow()['next_check_at']>gmdate('Y-m-d H:i:s') && vp3_gmail_push_receive_v1($pdo,$envelope,$pushSettings,$pushHttp)===204
     && $watchCalls===1 && $pushReads===['904'] && $countMessages()===$before+1 && $reviewRow()['history_id']==='905',
     'Google wakes the closed-Chat worker before the timer and reads from the last committed cursor');
+inbox_check($reviewRow()['last_scan_trigger']==='google_push' && $workerResult()===$beforePushResult,
+    'a Google push cannot replace scheduled scan evidence');
 inbox_check(vp3_gmail_push_receive_v1($pdo,$envelope,$pushSettings,$pushHttp)===204 && $pushReads===['904'],
     'Google redelivery is acknowledged without another provider scan');
 $due();
@@ -251,6 +273,6 @@ if (in_array('--emit-push-chat',$argv,true)) {
     $latest=agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
     $readPost->execute([$latest['message_id']]);
     $projected=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,70,56,$readPost->fetchAll());
-    echo 'SCHEDULED_CHAT='.json_encode(['message'=>$projected[0],'updates'=>agent_connection_gmail_inbox_update_state_v1($pdo,$scope)['inbox_updates']],JSON_THROW_ON_ERROR)."\n";
+    echo 'SCHEDULED_CHAT='.json_encode(['scheduled_scan'=>$workerResult(),'message'=>$projected[0],'updates'=>agent_connection_gmail_inbox_update_state_v1($pdo,$scope)['inbox_updates']],JSON_THROW_ON_ERROR)."\n";
 }
 foreach ($pushSettings as $k=>$v) putenv('VP3_GMAIL_PUSH_'.strtoupper($k));
