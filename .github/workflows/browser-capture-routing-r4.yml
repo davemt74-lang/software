@@ -39,8 +39,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: capture-r4-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: capture-r4-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   acceptance:
     runs-on: ubuntu-latest

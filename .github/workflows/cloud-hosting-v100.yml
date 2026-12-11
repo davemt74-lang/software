@@ -141,7 +141,7 @@ on:
   push:
     branches: [main]
 concurrency:
-  group: cloud-hosting-v100-${{ github.event.pull_request.number || github.ref }}
+  group: cloud-hosting-v100-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: true
 
 permissions:

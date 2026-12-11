@@ -22,8 +22,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: browser-local-screenshots-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: browser-local-screenshots-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   screenshots:
     runs-on: ubuntu-24.04

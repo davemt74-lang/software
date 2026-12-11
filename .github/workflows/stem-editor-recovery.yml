@@ -15,8 +15,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: stem-recovery-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: stem-recovery-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   recovery:
     runs-on: ubuntu-latest

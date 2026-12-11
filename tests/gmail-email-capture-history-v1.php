@@ -92,7 +92,7 @@ gh_check($same['id']===$event['id']&&count(gh_get($ids[1])['actions'])===1&&coun
 $pdo->prepare("UPDATE user_calendar_events SET status='cancelled',title='Reviewed event title' WHERE id=?")->execute([$event['id']]);
 $updated=gh_get($old)['actions'][0];
 gh_check($updated['status']==='cancelled'&&$updated['title']==='Reviewed event title','saved action cards read current canonical state instead of a copied receipt title');
-$reminderFields=['title'=>'Saved analysis reminder','timezone'=>'America/Phoenix','start_local'=>'2026-12-11T10:00','notes'=>'Take the annotated product comparison.'];
+$reminderFields=['title'=>'Saved analysis reminder','timezone'=>'America/Phoenix','start_local'=>$futureReminderTime,'notes'=>'Take the annotated product comparison.'];
 $reminder=gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',
     ['text'=>$GLOBALS['gcText'],'fields'=>$reminderFields,'capture_id'=>$old],gc_current(),'gc_http');
 gh_check($reminder['id']>0&&$reminder['action']['record_id']===$reminder['id']&&str_contains($reminder['action']['detail'],'America/Phoenix'),
