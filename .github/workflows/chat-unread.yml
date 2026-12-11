@@ -1,0 +1,44 @@
+name: Chat unread badges
+on:
+  pull_request:
+    paths:
+      - 'chat-sidebar-unread-v1.css'
+      - 'chat-sidebar-unread-v1.js'
+      - 'chat-message-unread-v1.css'
+      - 'chat-message-unread-v1.js'
+      - 'tests/agent-chat-read-api.mjs'
+      - 'tests/chat-message-unread-browser.mjs'
+      - 'tests/phone-workspace-v1-browser.mjs'
+      - 'api/agent-chat-read-v1.php'
+      - 'includes/agent-chat-read-v1.php'
+      - 'includes/main-feed-v1.php'
+      - 'tools/install-ci-chromium.sh'
+      - '.github/workflows/chat-unread.yml'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: chat-unread-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  badges:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Read receipts, sidebar badges and incoming calls
+        run: |
+          node tests/agent-chat-read-api.mjs
+          node tests/chat-message-unread-browser.mjs
+          node tests/phone-workspace-v1-browser.mjs

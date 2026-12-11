@@ -1,12 +1,29 @@
 name: Webhook + Event Infrastructure v19.2
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 
 on:
   pull_request:
+    paths:
+      - '**/event*'
+      - '**/webhook*'
+      - '**/notification*'
+      - '**/automation*'
+      - '**/agent-event*'
+      - '**/agent-job*'
+      - '**/agent-worker*'
+      - '**/chat-notifications*'
+      - '**/profile-notifications*'
+      - '.github/workflows/agent-event-infrastructure-v1920.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
 

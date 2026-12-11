@@ -1,12 +1,63 @@
 name: Section 14 Authority and Security
 on:
   pull_request:
+    paths:
+      - '**/auth*'
+      - '**/permission*'
+      - '**/profile*'
+      - '**/operator*'
+      - '**/canvas*'
+      - '**/coding-canvas*'
+      - '**/agent-chat-boundary*'
+      - '**/phone-call*'
+      - '**/initiative*'
+      - '**/marketing*'
+      - '**/commerce*'
+      - '**/human*'
+      - '**/agent-activity*'
+      - '**/agent-image*'
+      - '**/agent-message*'
+      - '**/agent-messaging*'
+      - '**/agent-morning*'
+      - '**/agent-operator*'
+      - '**/agent-permissions*'
+      - '**/agent-profile*'
+      - '**/agent-tool*'
+      - '**/agent-unified*'
+      - '**/ai-credential*'
+      - '**/call-image*'
+      - '**/call-visual*'
+      - '**/campaigns-merchant*'
+      - '**/homeserver-v235*'
+      - '**/messages-account*'
+      - '**/messages-recovery*'
+      - '**/music-import*'
+      - '**/music-project*'
+      - '**/phone-canvas*'
+      - '**/product-marketing*'
+      - '**/public-canvas*'
+      - '**/upgrade-database*'
+      - 'chat.php'
+      - 'chat.js'
+      - 'chat-legacy-v108.php'
+      - 'api/chat.php'
+      - 'api/chat-v236.php'
+      - 'api/chat-stream-v121.php'
+      - 'includes/main-feed-v1.php'
+      - 'tools/install-ci-chromium.sh'
+      - '.github/workflows/authority-section14.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: section14-authority-${{ github.event.pull_request.number || github.ref }}
+  group: section14-authority-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   authority:

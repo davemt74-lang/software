@@ -1,12 +1,33 @@
 name: Public Funnel + Onboarding Continuity
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 
 on:
   pull_request:
+    paths:
+      - '**/public-funnel*'
+      - '**/public-profile*'
+      - '**/public-entry*'
+      - '**/onboarding*'
+      - '**/profile-discovery*'
+      - '**/tracky*'
+      - '**/agent-onboarding*'
+      - '**/agent-visual*'
+      - '**/chat-onboarding*'
+      - '**/profile-webmcp*'
+      - '**/public-homepage*'
+      - '**/public-mega*'
+      - '**/vp3-public*'
+      - '.github/workflows/public-funnel-onboarding-continuity.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
 
@@ -43,7 +64,7 @@ jobs:
 
   ordered-status-mysql:
     needs: visual_scope
-    if: needs.visual_scope.outputs.needed == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.visual_scope.outputs.needed == 'true'
     runs-on: ubuntu-latest
     services:
       mysql:

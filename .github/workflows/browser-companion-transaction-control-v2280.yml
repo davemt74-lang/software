@@ -1,11 +1,27 @@
 name: Browser Companion Transaction Trust, Control & Production Hardening v22.80
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 on:
   pull_request:
+    paths:
+      - '**/browser-companion*'
+      - '**/extension*'
+      - '**/browser-transaction*'
+      - '**/browser-control*'
+      - '**/browser-cognitive*'
+      - '**/chat-browser*'
+      - '**/chat-research*'
+      - 'browser-companion/**'
+      - '.github/workflows/browser-companion-transaction-control-v2280.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches:
       - main

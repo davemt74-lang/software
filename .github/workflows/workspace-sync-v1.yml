@@ -2,6 +2,10 @@ name: Workspace Data Sync
 on:
   pull_request:
     paths:
+      - 'includes/bootstrap.php'
+      - 'includes/schema-metadata.php'
+      - 'includes/permissions*.php'
+      - 'upgrade.php'
       - 'includes/homeserver-workspace-sync-v1.php'
       - 'includes/vrss-v2b.php'
       - 'includes/notifications.php'
@@ -19,26 +23,10 @@ on:
       - '.github/workflows/workspace-sync-v1.yml'
   push:
     branches: [main]
-    paths:
-      - 'includes/homeserver-workspace-sync-v1.php'
-      - 'includes/vrss-v2b.php'
-      - 'includes/notifications.php'
-      - 'includes/workspace-native-actions-v1.php'
-      - 'includes/homeserver-contacts-v241.php'
-      - 'knowledge.php'
-      - 'tests/workspace_native_actions.php'
-      - 'api/homeserver-workspace-sync-v1.php'
-      - 'api/workspace-data-v1.php'
-      - 'workspace-data*'
-      - 'includes/main-sidebar.php'
-      - 'includes/member-navigation.php'
-      - 'tests/workspace_sync_v1.php'
-      - 'tests/workspace_sync_server.php'
-      - '.github/workflows/workspace-sync-v1.yml'
 permissions:
   contents: read
 concurrency:
-  group: workspace-sync-${{ github.event.pull_request.number || github.ref }}
+  group: workspace-sync-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: true
 jobs:
   sqlite:

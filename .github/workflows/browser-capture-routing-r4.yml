@@ -1,13 +1,46 @@
 name: Knowledge Draft Revisions R11
 on:
   pull_request:
+    paths:
+      - '**/browser-capture*'
+      - '**/browser-extension*'
+      - '**/knowledge-draft*'
+      - '**/chat-browser*'
+      - '**/project-capture*'
+      - '**/social-capture*'
+      - '**/browser-auto*'
+      - '**/browser-orb*'
+      - '**/browser-page*'
+      - '**/chat-action*'
+      - '**/gmail-email*'
+      - '**/knowledge-actions*'
+      - '**/knowledge-documents*'
+      - '**/knowledge-revisions*'
+      - '**/project-knowledge*'
+      - '**/social-feed*'
+      - 'browser-companion/**'
+      - 'chat.php'
+      - 'chat.js'
+      - 'chat-legacy-v108.php'
+      - 'api/chat.php'
+      - 'api/chat-v236.php'
+      - 'api/chat-stream-v121.php'
+      - 'includes/main-feed-v1.php'
+      - 'tools/install-ci-chromium.sh'
+      - '.github/workflows/browser-capture-routing-r4.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: capture-r4-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: capture-r4-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   acceptance:
     runs-on: ubuntu-latest

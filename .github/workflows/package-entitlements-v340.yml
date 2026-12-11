@@ -1,12 +1,70 @@
 name: Package Entitlements v3.40
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 
 on:
   pull_request:
+    paths:
+      - '**/package*'
+      - '**/entitlement*'
+      - '**/phone*'
+      - '**/operator*'
+      - '**/agent-phone*'
+      - '**/video-editor*'
+      - '**/campaign*'
+      - '**/budget*'
+      - '**/billing*'
+      - '**/notification*'
+      - '**/stripe*'
+      - '**/coding-canvas*'
+      - '**/production*'
+      - '**/calendar*'
+      - '**/admin-agent*'
+      - '**/admin-dashboard*'
+      - '**/admin-standard*'
+      - '**/agent-connection*'
+      - '**/agent-development*'
+      - '**/agent-github*'
+      - '**/agent-specialist*'
+      - '**/agent-top*'
+      - '**/agent-video*'
+      - '**/ai-direct*'
+      - '**/canvas-phone*'
+      - '**/chat-connection*'
+      - '**/chat-github*'
+      - '**/chat-history*'
+      - '**/chat-phone*'
+      - '**/chat-soundcheck*'
+      - '**/chat-sources*'
+      - '**/chat-startup*'
+      - '**/chat-voice*'
+      - '**/github-admin*'
+      - '**/github-cron*'
+      - '**/github-webhook*'
+      - '**/member-transcriptions*'
+      - '**/system-apps*'
+      - '**/tracky-navigation*'
+      - '**/upgrade-database*'
+      - '**/video-export*'
+      - '**/video-rough*'
+      - 'chat.php'
+      - 'chat.js'
+      - 'chat-legacy-v108.php'
+      - 'api/chat.php'
+      - 'api/chat-v236.php'
+      - 'api/chat-stream-v121.php'
+      - 'includes/main-feed-v1.php'
+      - 'tools/install-ci-chromium.sh'
+      - '.github/workflows/package-entitlements-v340.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches:
       - main

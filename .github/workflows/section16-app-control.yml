@@ -1,6 +1,28 @@
 name: Section 16 Apps and Agent Control
 on:
   pull_request:
+    paths:
+      - '**/apps*'
+      - '**/app-control*'
+      - '**/motion*'
+      - '**/pinch*'
+      - '**/agent-eyes*'
+      - '**/agent-orb*'
+      - '**/system-app*'
+      - '**/agent-gesture*'
+      - '**/agent-live*'
+      - '**/agent-motion*'
+      - '**/chat-connection*'
+      - '**/ci-workflow*'
+      - '**/upgrade-database*'
+      - 'tools/install-ci-chromium.sh'
+      - '.github/workflows/section16-app-control.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
   push:
     branches: [main]
   workflow_dispatch:

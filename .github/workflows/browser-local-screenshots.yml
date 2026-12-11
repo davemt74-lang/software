@@ -1,15 +1,29 @@
 name: Browser Companion Local Screenshots
 on:
   pull_request:
-    paths: [browser-companion/**, tests/browser-companion-local-screenshots.mjs, tests/browser-orb-browser-v1.mjs, tests/chat-media-http.mjs, tests/stem-controls-browser.mjs, admin/stem-controls.css, admin/stems.php, chat.js, media.php, includes/music-media.php, .github/workflows/browser-local-screenshots.yml]
+    paths:
+      - 'browser-companion/**'
+      - 'tests/browser-companion-local-screenshots.mjs'
+      - 'tests/browser-orb-browser-v1.mjs'
+      - 'tests/chat-media-http.mjs'
+      - 'tests/stem-controls-browser.mjs'
+      - 'admin/stem-controls.css'
+      - 'admin/stems.php'
+      - 'chat.js'
+      - 'media.php'
+      - 'includes/music-media.php'
+      - '.github/workflows/browser-local-screenshots.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/schema-metadata.php'
+      - 'includes/permissions*.php'
+      - 'upgrade.php'
   push:
     branches: [main]
-    paths: [browser-companion/**, tests/browser-companion-local-screenshots.mjs, tests/browser-orb-browser-v1.mjs, tests/chat-media-http.mjs, tests/stem-controls-browser.mjs, admin/stem-controls.css, admin/stems.php, chat.js, media.php, includes/music-media.php, .github/workflows/browser-local-screenshots.yml]
 permissions:
   contents: read
 concurrency:
-  group: browser-local-screenshots-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: browser-local-screenshots-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   screenshots:
     runs-on: ubuntu-24.04

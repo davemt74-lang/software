@@ -1,12 +1,14 @@
 name: Client Release Operations v1.80
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 on:
   pull_request:
     paths:
+      - 'includes/schema-metadata.php'
+      - 'includes/permissions*.php'
       - 'includes/client-release-intelligence-v100.php'
       - 'includes/chrome-extension-releases.php'
       - 'includes/homeserver-vp3.php'
@@ -53,6 +55,8 @@ on:
       - 'browser-companion/sidepanel.js'
       - 'tests/client-release-intelligence-v100.mjs'
       - '.github/workflows/client-release-intelligence-v100.yml'
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

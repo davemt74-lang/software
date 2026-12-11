@@ -1,7 +1,7 @@
 name: Team Workspaces v3.50
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 
@@ -13,6 +13,21 @@ on:
       - campaigns-rewards-v100
       - campaigns-rewards-v110-reward-tray
   pull_request:
+    paths:
+      - '**/team*'
+      - '**/workspace*'
+      - '**/voucher*'
+      - '**/campaigns*'
+      - '**/rewards*'
+      - '**/transcription*'
+      - '**/upgrade-mysql8*'
+      - '.github/workflows/team-workspaces-v350.yml'
+      - 'includes/bootstrap.php'
+      - 'includes/permissions*.php'
+      - 'includes/schema-metadata.php'
+      - 'upgrade.php'
+      - 'setup.php'
+      - '.htaccess'
 
 permissions:
   contents: read

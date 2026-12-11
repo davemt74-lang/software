@@ -1,10 +1,9 @@
 name: Recovery Baseline
 
-# Recovery is the final merge gate: once an exact-head run starts, let it finish
-# so GitHub records a definitive pass/fail instead of a late cancellation.
+# A superseded PR revision can release its runner for the newest change.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 
 on:
@@ -13,6 +12,14 @@ on:
       - main
       - recovery/**
   pull_request:
+    paths-ignore:
+      - 'chat-sidebar-unread-v1.css'
+      - 'chat-sidebar-unread-v1.js'
+      - 'chat-message-unread-v1.css'
+      - 'chat-message-unread-v1.js'
+      - '**/music-analytics-*'
+      - '**/media-research-*'
+      - '**/stem-editor-*'
   workflow_dispatch:
   schedule:
     - cron: '17 9 * * *'

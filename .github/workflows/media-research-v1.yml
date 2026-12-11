@@ -3,6 +3,9 @@ name: Media Research and Follow-through
 on:
   pull_request:
     paths:
+      - 'includes/bootstrap.php'
+      - 'includes/schema-metadata.php'
+      - 'includes/permissions*.php'
       - 'includes/agent-media-research*.php'
       - 'api/media-research*.php'
       - 'chat-media-research-v1.*'
@@ -28,37 +31,13 @@ on:
       - '.github/workflows/media-research-v1.yml'
   push:
     branches: [main]
-    paths:
-      - 'includes/agent-media-research*.php'
-      - 'api/media-research*.php'
-      - 'chat-media-research-v1.*'
-      - 'includes/agent-artist-research-v1.php'
-      - 'includes/agent-initiative-tools-v1.php'
-      - 'includes/agent-initiative-native-music-v1.php'
-      - 'includes/agent-initiative-research*.php'
-      - 'includes/agent-media-entertainment*.php'
-      - 'includes/agent-reminders-v1.php'
-      - 'includes/agent-catch-up-v1.php'
-      - 'includes/agent-initiative-office-records-v1.php'
-      - 'includes/agent-chat-runtime-v2160.php'
-      - 'api/chat-stream-v121.php'
-      - 'chat.php'
-      - 'chat.js'
-      - 'chat-research-specialist-v1.js'
-      - 'chat-specialist-rail-v1.js'
-      - 'team-chat-v109.css'
-      - 'setup.php'
-      - 'upgrade.php'
-      - 'tests/media-research*'
-      - 'tests/fixtures/media-research*'
-      - '.github/workflows/media-research-v1.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
