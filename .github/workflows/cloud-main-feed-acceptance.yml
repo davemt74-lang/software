@@ -1,0 +1,54 @@
+name: Cloud Main Feed acceptance
+on:
+  push:
+    branches: ['cloud-verify/main-feed-c024adc30']
+permissions:
+  contents: read
+jobs:
+  cloud:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: gmail-fixture
+          MYSQL_DATABASE: gmail_fixture
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -pgmail-fixture" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=gmail_fixture;charset=utf8mb4
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: gmail-fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c024adc309cba7dc893f271f16e9671c01a75ed8
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare Cloud browser tests
+        run: |
+          test "$(git rev-parse HEAD)" = "c024adc309cba7dc893f271f16e9671c01a75ed8"
+          php -l chat.php
+          node --check chat.js
+          npm install --no-save --ignore-scripts playwright@1.51.1
+          bash tools/install-ci-chromium.sh
+      - name: Main Feed and live Gmail, desktop and mobile
+        run: |
+          node tests/gmail-scheduled-open-chat.mjs &
+          desktop=$!
+          node tests/gmail-scheduled-open-chat.mjs --push &
+          mobile=$!
+          wait "$desktop"
+          wait "$mobile"
+      - name: Chat routing and proactive posts
+        run: |
+          node tests/chat-runtime-continuity-browser.mjs
+          node tests/chat-initiative-browser.mjs
