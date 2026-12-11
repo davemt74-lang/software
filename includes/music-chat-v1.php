@@ -47,6 +47,7 @@ function vp3_music_chat_parse_v1(string $request): ?array
     if($text===''||preg_match('/\A(?:do not|don[\x{2019}\x27]t|never|how|why|what|when|which|who|explain|tell me)\b/iu',$text))return null;
     if(preg_match('/\b(?:watch history|listening history|listen(?:ed|ing) history|played (?:earlier|yesterday)|resume (?:my |the )?last|continue (?:my |the )?last)\b/iu',$text)
         ||preg_match('~\A(?:/dj\b|/music\s+resume\b|(?:start|stop|turn (?:on|off))\s+(?:the\s+)?DJ\b)~iu',$text))return null;
+    if(preg_match('/\A(?:make|build)(?: me)? a playlist from this song\z/iu',$text))return null;
     $numeric='(?:[0-9]{1,4}|twenty[ -](?:one|two|three|four|five)|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|a couple|a few)';
     $countPattern='/\b('.$numeric.')(?:[ -]+(?:[\p{L}]+[ -]+){0,4})?(?:songs?|tracks?)\b/iu';
     // Explicit video searches retain the existing YouTube route. Otherwise a

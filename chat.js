@@ -3412,7 +3412,7 @@
   function renderInitiativePostV1(post) {
     const labels={discussed:'Discussed',queued:'Private work queued',deferred:'Deferred',declined:'Declined',
       owner_resolved:'Marked resolved by you',completed:'Private work completed',stale:'Follow-through needs review'};
-    if(post.mediaOffer)Object.assign(labels,{declined:'Skipped',owner_resolved:post.namedMediaOffer?'Play requested':'Response recorded',
+    if(post.mediaOffer)Object.assign(labels,{declined:'Skipped',owner_resolved:post.namedMediaOffer&&!post.nativeTrackOffer?'Play requested':'Response recorded',
       completed:'Play requested'});
     if(post.stonewardOffer)Object.assign(labels,{owner_resolved:'Ready to play',completed:'Ready to play'});
     if(post.stonewardPlayed)Object.assign(labels,{owner_resolved:'Played',completed:'Played'});
@@ -3464,7 +3464,7 @@
     if(post.quickActions){
       post.quickActions.remove();post.quickActions=null;
     }
-    if(post.replyButton&&window.VP3TaskDictationV1){
+    if(post.replyButton&&(window.VP3TaskDictationV1||post.nativeTrackOffer)){
       const quick=document.createElement('span');quick.className='vp3-task-chat-actions';
       const respond=text=>{
         if(busy||input.value.trim()){recoveryStatus('Your draft is kept. Send or clear it before using a quick reply.');return;}
@@ -3473,10 +3473,13 @@
       };
       const add=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',event=>{if(event.isTrusted&&!post.unavailable&&initiativeReplyStates.has(post.state))fn();});quick.append(b);};
       const text=String(post.element.querySelector('.message-text')?.textContent||'');
-      if(post.coordinationQuestion&&/(?:^|[.!]\s|\n)\s*(?:would|do|did|does|can|could|should|shall|will|are|is|have|has)\b[^?]*\?\s*$/i.test(text)){
+      if(post.nativeTrackOffer&&post.state==='open'){
+        add('Play song',()=>respond('Play it'));
+        add('Make a playlist from this song',()=>respond('More like this'));
+      }else if(post.coordinationQuestion&&/(?:^|[.!]\s|\n)\s*(?:would|do|did|does|can|could|should|shall|will|are|is|have|has)\b[^?]*\?\s*$/i.test(text)){
         for(const [label,answer] of [['Yes','Yes'],['No thanks','No thanks'],['Later','Let’s revisit this later']])add(label,()=>respond(answer));
       }
-      post.replyButton.textContent=(window.SpeechRecognition||window.webkitSpeechRecognition)?'🎤 Reply':'Reply';
+      post.replyButton.textContent=window.VP3TaskDictationV1&&(window.SpeechRecognition||window.webkitSpeechRecognition)?'🎤 Reply':'Reply';
       post.replyButton.title='Reply to this post. Press Enter to type.';
       post.actions.insertBefore(quick,post.replyButton);post.quickActions=quick;
       post.element.querySelector('[data-task-voice-reply]')?.remove();
@@ -3628,7 +3631,8 @@
       const mediaOffer=namedMediaOffer||(coordinationQuestion&&['casual:media','casual:music','casual:youtube','casual:youtube_history'].includes(primary));
       const post={message_id:messageId,owner_user_id:owner,agent_id:agent,conversation_id:cid,run_id:marker.run_id,
         reply_ref:followthrough.reply_ref,revision:followthrough.revision,state:followthrough.state,element,actions,status,coordination,coordinationQuestion,
-        imageConcept:context.image_concept===true,mediaOffer,namedMediaOffer,stonewardOffer,stonewardPlayed:stonewardOffer&&context.stoneward_played===true};
+        imageConcept:context.image_concept===true,nativeTrackOffer:coordinationQuestion&&/^media:track:[1-9][0-9]*$/.test(primary||''),
+        mediaOffer,namedMediaOffer,stonewardOffer,stonewardPlayed:stonewardOffer&&context.stoneward_played===true};
       initiativePosts.set(messageId,post);renderInitiativePostV1(post);
       const outcome=initiativeOutcomes.get(messageId);if(outcome)applyInitiativeFollowthroughV1(outcome);
     }

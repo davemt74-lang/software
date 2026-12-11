@@ -112,7 +112,7 @@ function vp3_media_public_recording_v1(array $track): bool
 }
 
 /** Rank playable public catalog tracks using the owner's permitted listening evidence. */
-function vp3_media_native_choices_v1(PDO $pdo,array $live,array $principal,string $taste,int $limit,int $excludeTrackId=0): array
+function vp3_media_native_choices_v1(PDO $pdo,array $live,array $principal,string $taste,int $limit,int $excludeTrackId=0,?array $relatedSeed=null): array
 {
     $map=array_filter(player_visible_track_map($live),'vp3_media_public_recording_v1');
     unset($map[$excludeTrackId]);
@@ -129,7 +129,7 @@ function vp3_media_native_choices_v1(PDO $pdo,array $live,array $principal,strin
     $terms=track_query_terms(mb_substr($taste,0,120));
     $moods=track_detect_moods($taste);
     $relevance=[];
-    if($terms||$moods){
+    if($terms||$moods||$relatedSeed!==null){
         $ranked=[];
         foreach($ordered as $track){
             $text=mb_strtolower(implode(' ',array_intersect_key($track,array_flip(['title','album','genre','mood','energy','keywords']))));
@@ -137,6 +137,13 @@ function vp3_media_native_choices_v1(PDO $pdo,array $live,array $principal,strin
             $score=count(array_intersect($terms,$words));
             foreach($moods as $mood){
                 if(array_intersect([$mood,...track_mood_aliases()[$mood]],$words))$score+=4;
+            }
+            if($relatedSeed!==null){
+                $workspace=(int)($relatedSeed['catalog_workspace_id']??$relatedSeed['workspace_id']??0);
+                if($workspace>0&&$workspace===(int)($track['catalog_workspace_id']??$track['workspace_id']??0))++$score;
+                $album=trim((string)($relatedSeed['album']??''));
+                if($album!==''&&strcasecmp($album,trim((string)($track['album']??'')))===0)++$score;
+                if($score===0)continue;
             }
             $relevance[(string)$track['id']]=$score;
             $ranked[]=['track'=>$track,'score'=>$score];

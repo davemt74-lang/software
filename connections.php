@@ -221,6 +221,9 @@ $notices = [
     'inbox_check_empty' => ['info', 'No new matching inbox mail was found in this check.'],
     'inbox_saved' => ['success', 'Inbox review settings saved.'],
     'inbox_sync_continued' => ['success', 'Gmail catch-up will continue from the last saved page.'],
+    'inbox_catchup_resumed' => ['success', 'Recent mail review is scheduled from its saved position.'],
+    'inbox_catchup_pending' => ['success', 'Recent mail review is already scheduled. Your place is saved.'],
+    'inbox_catchup_limited' => ['notice', 'Your recovery window has reached its limit. Review the recovery status above.'],
     'inbox_restarted' => ['success', 'Inbox review restart scheduled.'],
     'inbox_disabled' => ['success', 'Inbox review is off. Your ignore list was saved.'],
     'inbox_invalid' => ['error', 'The request or an ignore list entry was invalid. Check your entries and try again.'],
@@ -600,12 +603,11 @@ header('Cache-Control: private, no-store');
                                         <?= (int)$inboxSync['checked'] ?> messages checked.</p>
                                     <?php elseif (($inboxSync['status'] ?? '') === 'truncated' && $inboxSync['mode'] === 'recovery'): ?>
                                       <p class="connections-muted">The current recovery window is incomplete. See its status above.</p>
-                                    <?php else: ?>
-                                      <label class="connections-permission">
-                                        <input type="checkbox" name="catch_up_recent" value="1">
-                                        <span><strong>Catch up quietly on recent mail</strong><small>With classification enabled, select this and save to start one review of up to 200 inbox messages from the past seven days. Newly discovered priority-list matches are announced in private Chat.</small></span>
-                                      </label>
                                     <?php endif; ?>
+                                    <label class="connections-permission">
+                                      <input type="checkbox" name="catch_up_recent" value="1">
+                                      <span><strong>Catch up quietly on recent mail</strong><small>With classification enabled, select this and save Inbox review to check up to 200 messages from the past seven days. An existing review continues from its saved position. Routine mail stays in summaries. New priority-list matches are announced in private Chat.</small></span>
+                                    </label>
                                     <fieldset class="connections-permissions" aria-describedby="gmail-inbox-priority-note">
                                       <legend>High-priority email list</legend>
                                       <p class="connections-muted" id="gmail-inbox-priority-note">Matching new emails are always reviewed and announced individually by your Agent in private Chat, even when normal triage calls them routine. Enter up to 20 entries in each field, one per line. Sender addresses and domains match exactly; subject phrases match regardless of case. This does not automatically send replies.</p>

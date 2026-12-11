@@ -391,10 +391,26 @@ function agent_connection_gmail_inbox_save_v1(PDO $pdo, array $user, array $inpu
             $priorSync = $catchUp || $firstContentAnalysis ? agent_connection_gmail_inbox_sync_row_v1($pdo,$policy) : null;
             $busySync = ($priorSync['status'] ?? null) === 'pending'
                 || (($priorSync['mode'] ?? null) === 'recovery' && $priorSync['status'] === 'truncated');
+            $resumed = false;
+            $notice = 'inbox_saved';
             if ($catchUp && $busySync) {
-                throw new AgentConnectionExceptionV1('Finish the current Gmail catch-up before starting another.',409);
+                $notice = 'inbox_catchup_pending';
+                if ($priorSync['status'] === 'truncated') {
+                    if ($priorSync['page_token'] !== '') {
+                        agent_connection_gmail_inbox_sync_continue_v1($pdo,$policy);
+                        $resumed = true;
+                    } else {
+                        $notice = 'inbox_catchup_limited';
+                    }
+                } elseif (!empty($priorSync['retry_at']) && in_array($priorSync['failed_request'],['list:204','metadata:204'],true)) {
+                    $pdo->prepare('UPDATE agent_connection_gmail_inbox_sync_v1 SET retry_at=NULL,failed_request=NULL
+                        WHERE owner_user_id=? AND connection_id=? AND grant_key=?')
+                        ->execute(agent_connection_gmail_inbox_sync_scope_v1($policy));
+                    $resumed = true;
+                }
+                if ($resumed) $notice = 'inbox_catchup_resumed';
             }
-            $startCatchUp = $catchUp || ($firstContentAnalysis && !$busySync && $policy['last_status'] !== 'restart_required');
+            $startCatchUp = !$busySync && ($catchUp || ($firstContentAnalysis && $policy['last_status'] !== 'restart_required'));
             if (!hash_equals((string)$policy['rules_json'],$rulesJson)) {
                 require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
                 agent_connection_gmail_inbox_initial_purge_v1($pdo,$ownerId);
@@ -408,7 +424,7 @@ function agent_connection_gmail_inbox_save_v1(PDO $pdo, array $user, array $inpu
             }
             $recover = $triage && ($policy['rules']['triage_enabled'] ?? false) !== true
                 && $policy['last_status'] === 'restart_required';
-            $schedule = $startCatchUp || $recover
+            $schedule = $startCatchUp || $resumed || $recover
                 || ($policy['claim_key'] !== null && $policy['next_check_at'] !== null);
             $nextCheck = $schedule ? $now : $policy['next_check_at'];
             $pdo->prepare('UPDATE agent_connection_gmail_inbox_v1 SET rules_json=?,revision=?,claim_key=NULL,next_check_at=?,last_status=? WHERE owner_user_id=?')
@@ -417,7 +433,7 @@ function agent_connection_gmail_inbox_save_v1(PDO $pdo, array $user, array $inpu
                 $sync = agent_connection_gmail_inbox_sync_start_v1($policy,'catchup',(string)$policy['history_id'],(int)floor(microtime(true)*1000)+1);
                 agent_connection_gmail_inbox_sync_save_v1($pdo,$policy,$sync);
             }
-            return 'inbox_saved';
+            return $notice;
         }
 
         $values = [$connectionId,$connection['authorization_key'],(int)$enabled,$rulesJson,$newRevision,

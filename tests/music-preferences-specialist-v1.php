@@ -61,6 +61,15 @@ $choose=static fn(string $taste=''):array=>vp3_media_native_choices_v1($pdo,$use
 $ids=static fn(array $tracks):array=>array_map('intval',array_column($tracks,'id'));
 $source=static fn(int $track):array=>vp3_media_sources_v1($pdo,$scope,$binding,['media:track:'.$track],new DateTimeImmutable(),true)['items'];
 
+$offered=vp3_media_playable_track_v1($pdo,$user,42,true);
+$offerRevision=vp3_media_track_revision_v1(11,7,$offered);
+music_preference_specialist_check_v1(vp3_media_related_playlist_v1($pdo,$user,$principal,42,10001,42,str_repeat('0',64))===null,
+    'stale recording revision cannot generate a replacement draft');
+$draft=vp3_media_related_playlist_v1($pdo,$user,$principal,42,10001,42,$offerRevision);
+$draftIds=array_column($draft['items'],'source_id');
+music_preference_specialist_check_v1($draftIds[0]==='42'&&count($draftIds)<=5&&count(array_unique($draftIds))===count($draftIds)
+    &&!in_array('43',$draftIds,true)&&!in_array('44',$draftIds,true)&&!isset($draft['autoplay'])&&!isset($draft['playlist']),
+    'quiet related draft starts with the offered identity, excludes private/unpublished tracks and never duplicates the seed');
 $baseline=$choose();
 music_preference_specialist_check_v1($ids($baseline)[0]===71,'real measured history ranks ahead of starts and neutral catalog order');
 music_preference_specialist_check_v1(!in_array(43,$ids($baseline),true)&&!in_array(44,$ids($baseline),true),'private foreign and unpublished songs never enter playable suggestions');

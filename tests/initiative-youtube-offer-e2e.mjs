@@ -798,6 +798,38 @@ try{
   assert.equal(coordinationRuns(laterState,coldRef).length,1);
   console.log('PASS a new owner turn unlocks another ranked VP3 track through shared Chat delivery without replaying the first track');
 
+  await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.syncConversation(16));
+  const relatedOffer=page.locator('[data-chat-message-id="'+laterReceipt.initiative_message_id+'"]');
+  const makeRelated=relatedOffer.getByRole('button',{name:'Make a playlist from this song',exact:true});
+  await makeRelated.waitFor();
+  const beforeDraft=(await state()).plays.length;
+  let draft;
+  if(process.env.VP3_RELATED_VOICE==='1'){
+    const voiceBody={message:'More like this',conversation_id:16,agent_context:{user_agent_id:7},csrf_token:'fixture',
+      idempotency_key:'related-voice-test-16',input_mode:'voice'};
+    const requestVoice=async()=>{
+      const response=await page.request.post(base+'/api/chat-stream-v121.php',{headers:{'X-VP3-Working-Attention':binding},data:voiceBody});
+      const body=await response.text();assert.ok(response.ok(),body);
+      const events=body.trim().split('\n').map(line=>JSON.parse(line));
+      const done=events.find(event=>event.type==='done')?.data;assert.ok(done?.ok,body);
+      return done;
+    };
+    draft=(await requestVoice()).music_chat_v1;
+    assert.equal((await requestVoice()).music_chat_v1.result_id,draft.result_id,'Voice retry reopens the same draft');
+  }else{
+    const [response]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/chat-v236.php'&&r.request().postDataJSON()?.action==='send'),makeRelated.click()]);
+    const body=await response.json();assert.ok(body.ok,JSON.stringify(body));draft=body.music_chat_v1;
+    await page.getByRole('button',{name:'Save playlist',exact:true}).waitFor();
+  }
+  assert.equal(draft.intent,'related_playlist');
+  assert.equal(draft.items[0].source_id,'41');
+  assert.ok(draft.items.length>=2&&draft.items.length<=5,JSON.stringify(draft.items));
+  assert.equal(new Set(draft.items.map(item=>item.source_id)).size,draft.items.length);
+  assert.ok(draft.items.every(item=>item.source==='vp3'&&item.available));
+  assert.equal(draft.autoplay,undefined);assert.equal(draft.playlist,undefined);
+  assert.equal((await state()).plays.length,beforeDraft);
+  console.log('PASS related VP3 playlist from the exact proactive offer, quiet ordered draft');
+
   await page.goto('about:blank');
   const fixturePost=async(path)=>{
     const response=await page.request.post(base+path);

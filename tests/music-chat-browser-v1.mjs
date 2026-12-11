@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {chromium, webkit} from 'playwright';
+import {chromium, webkit, devices} from 'playwright';
 import {startMusicChatFixture} from './music-chat-fixture-v1.mjs';
 
 // Real PHP/SQLite service, media, production Chat UI and both existing player
@@ -63,8 +63,8 @@ function mockedYouTubeIframeApi() {
   }};
 }
 
-async function pageFor(viewport = {width:1280, height:900}) {
-  const context = await browser.newContext({viewport, hasTouch:viewport.width < 600, extraHTTPHeaders:{'X-User':'11'}});
+async function pageFor(viewport = {width:1280, height:900}, device = {}) {
+  const context = await browser.newContext({viewport, hasTouch:viewport.width < 600, ...device, extraHTTPHeaders:{'X-User':'11'}});
   await context.addInitScript(mockedYouTubeIframeApi);
   await context.addInitScript(() => {
     const audioIds = new WeakMap(); let nextAudioId = 0;
@@ -500,6 +500,25 @@ try {
   await phoneCard.getByRole('button', {name:'My playlists', exact:true}).click();
   await phoneCard.getByRole('heading', {name:'Your private playlists'}).waitFor();
   equal(await phoneCard.locator('.vp3-music-saved-row').filter({hasText:'Phone playlist'}).count(), 0, 'Deleted list is absent from saved picker');
+  const suggestedIds=['42','45','41'];
+  const draft=await fixture.seed({intent:'related_playlist',source:'vp3',query:'More like First Light',
+    items:suggestedIds.map(id=>({source:'vp3',source_id:id}))});
+  const draftCard=await attach(page,draft);
+  const quietReceipts=[nativeCount(),youtubeCount()];
+  await draftCard.getByRole('button',{name:'Play all',exact:true}).waitFor();
+  await draftCard.getByRole('button',{name:'Save playlist',exact:true}).click();
+  await draftCard.getByText('Playlist saved.',{exact:true}).waitFor();
+  const savedId=await draftCard.getAttribute('data-music-playlist-id');
+  check(/^[a-f0-9]{32}$/.test(savedId),'Saved on desktop with an actual private playlist ID');
+  const phoneSession=await pageFor(devices['iPhone 11'].viewport,devices['iPhone 11']);
+  const phoneDraft=phoneSession.page.locator('[data-chat-message-id="'+draft.assistant_message_id+'"] .vp3-music-chat').first();
+  await phoneDraft.getByRole('button',{name:'My playlists',exact:true}).click();
+  await phoneDraft.locator('.vp3-music-saved-row').filter({hasText:'More like First Light'}).getByRole('button',{name:'Open',exact:true}).click();
+  await phoneDraft.getByText('Saved playlist opened.',{exact:true}).waitFor();
+  equal(await phoneDraft.getAttribute('data-music-playlist-id'),savedId,'iPhone opens the playlist saved on desktop');
+  equal(await phoneDraft.locator('[data-music-item-id]').evaluateAll(rows=>rows.map(row=>row.dataset.musicItemId)),suggestedIds,'iPhone preserves the exact recording order');
+  equal([nativeCount(),youtubeCount()],quietReceipts,'Saving and reopening on iPhone never starts playback');
+  await phoneSession.context.close();
   await desktop.context.close(); await mobile.context.close();
   equal(errors, [], 'No unhandled browser errors');
   await fs.writeFile(path.join(artifactDir, 'acceptance.json'), JSON.stringify({engine:engineName,checks,
