@@ -146,7 +146,7 @@ function vp3_phone_agent_workspace_source_v1(PDO $pdo,array $user,int $agent,str
         &&(!array_key_exists('notification_eligible',$source)||is_bool($source['notification_eligible'])),503);
     vp3_phone_agent_workspace_chat_v1($pdo,(int)$user['id'],$agent,$source['conversation_id']);
     $target=$source['target'];
-    $targets=['gmail_draft'=>'gmail_draft','gmail_attention'=>'gmail_attention','gmail_arrival','gmail_arrival'=>'chat_message','agent_result'=>'chat_message','sponsored_ad'=>'chat_message','image'=>'image','canvas'=>'canvas'];
+    $targets=['gmail_draft'=>'gmail_draft','gmail_attention'=>'gmail_attention','gmail_arrival'=>'chat_message','agent_result'=>'chat_message','sponsored_ad'=>'chat_message','image'=>'image','canvas'=>'canvas'];
     vp3_phone_agent_workspace_need_v1(($target['kind']??null)===$targets[$kind]
         &&($target['agent_id']??null)===$agent&&($target['conversation_id']??null)===$source['conversation_id'],503);
     $ids=['gmail_draft'=>'draft_id','gmail_attention'=>'item_ref','gmail_arrival'=>'message_id','agent_result'=>'message_id','sponsored_ad'=>'message_id','image'=>'generation_id','canvas'=>'canvas_id'];
