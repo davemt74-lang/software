@@ -39,8 +39,8 @@ function homeserver_https_v1300_remote_operation(int $owner,string $operation,ar
     return ['reply'=>'A reply from HomeServer.'];
 }
 $pdo->exec("ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;
-    CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGER,is_active INTEGER,display_name TEXT);
-    INSERT INTO user_agents VALUES(7,1,1,'Studio assistant')");
+    CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGER,is_active INTEGER,display_name TEXT,agent_role TEXT,is_default INTEGER);
+    INSERT INTO user_agents VALUES(7,1,1,'Studio assistant','personal',1)");
 $history=[
     ['role'=>'assistant','content'=>'Earlier reply for this phone.'],
     ['role'=>'user','content'=>'How do I find Camera?'],

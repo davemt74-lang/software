@@ -16,7 +16,7 @@ $pageStart=$checks;$browserGrant=true;$agent=null;$chat=14;
 $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
 if(!column_exists('chat_conversations','artist_workspace_id'))$pdo->exec('ALTER TABLE chat_conversations ADD COLUMN artist_workspace_id INT NULL');
 if($mysql)$pdo->exec('ALTER TABLE chat_conversations MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT');
-$pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,title) VALUES(14,1,NULL,'System browser Chat')");
+$pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,title) VALUES(14,1,NULL,'System browser Chat'),(15,1,NULL,'Other system Chat')");
 $auto=$mysql?'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY':'INTEGER PRIMARY KEY AUTOINCREMENT';
 $pdo->exec("CREATE TABLE user_calendar_events(id $auto,owner_user_id INT,created_by_user_id INT,created_by_agent_id INT,title VARCHAR(190),description TEXT,location VARCHAR(500),start_at_utc DATETIME,end_at_utc DATETIME,timezone VARCHAR(80),all_day INT,source VARCHAR(32),source_reference VARCHAR(190),status VARCHAR(24),cancelled_at DATETIME,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
 vp3_task_lists_schema_v1($pdo);
@@ -45,7 +45,7 @@ cc_reject(fn()=>browser_page_row_v1($pdo,['id'=>2,'is_active'=>1],array_replace(
 cc_reject(fn()=>browser_page_row_v1($pdo,$owner,$session,['id'=>7,'is_active'=>1],$id,$live),'Another Agent cannot inspect the receipt');
 $beforeChats=(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn();$new=array_replace($input,['conversation_id'=>0,'request_id'=>str_repeat('c',32)]);
 $fresh=browser_page_prepare_v1($pdo,$owner,$session,$agent,$new,$live);$again=browser_page_prepare_v1($pdo,$owner,$session,$agent,$new,$live);
-cc_check($fresh['conversation_id']>0&&$fresh['conversation_id']===$again['conversation_id']&&(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$beforeChats+1,'An empty account uses one canonical new Chat, including on a lost-reply retry');
+cc_check($fresh['conversation_id']===$chat&&$fresh['conversation_id']===$again['conversation_id']&&(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$beforeChats,'An unaddressed capture and its retry use the first private Chat without opening another');
 $calls=0;$model=static function($prompt,$service,$control,$images)use(&$calls,$captureResult):array{
     ++$calls;cc_check($service['service']==='conversation'&&$service['background']===false&&$service['stage']===BROWSER_PAGE_CAPTURE_V1,'Page analysis uses the foreground Conversation service');
     cc_check(!str_contains($prompt,'SOURCE_TOKEN')&&str_contains($prompt,'example.test')&&$control['browser_page_capture']===true,'Only the selected area and source domain enter the model, without the private page URL');

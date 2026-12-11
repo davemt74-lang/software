@@ -56,12 +56,12 @@ try{
 
   const zeroKey=randomUUID(),beforeZero={chats:await count('chat_conversations'),messages:await count('chat_messages')};
   const zero=accepted(await f.chat(query,{conversation_id:0,music_performance_request_id:zeroKey}));
-  ok(zero.conversation_id>0&&zero.conversation_id!==14,'A new owner Chat receives a positive canonical identity.');
-  equal(await count('chat_conversations'),beforeZero.chats+1);equal(await count('chat_messages'),beforeZero.messages+2);
+  equal(zero.conversation_id,Number((await f.rows('SELECT MIN(id) AS id FROM chat_conversations WHERE user_id=1 AND user_agent_id=7 AND COALESCE(artist_workspace_id,0)=0'))[0].id),'An unaddressed request reuses the first private Chat.');
+  equal(await count('chat_conversations'),beforeZero.chats);equal(await count('chat_messages'),beforeZero.messages+2);
   const zeroModels=await count('fixture_model_calls');
   const zeroRetry=accepted(await f.chat(query,{conversation_id:0,music_performance_request_id:zeroKey}));
   equal([zeroRetry.conversation_id,zeroRetry.user_message_id,zeroRetry.assistant_message_id],[zero.conversation_id,zero.user_message_id,zero.assistant_message_id]);
-  equal(await count('chat_conversations'),beforeZero.chats+1);equal(await count('chat_messages'),beforeZero.messages+2);
+  equal(await count('chat_conversations'),beforeZero.chats);equal(await count('chat_messages'),beforeZero.messages+2);
   equal(await count('fixture_model_calls'),zeroModels,'CID zero replay happens before classification or Chat allocation.');
   equal((await f.chat(query,{conversation_id:zero.conversation_id,music_performance_request_id:zeroKey})).data.ok,false,'Retry preserves the originally requested zero, not a replacement positive Chat.');
 

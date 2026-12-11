@@ -18,8 +18,8 @@ function callback_fixture(string $direction,string $state,int $chat=11,int $line
 }
 function returns():array{global $pdo,$scope,$lines;return vp3_phone_returns_v1($pdo,$scope,$lines);}
 $first=callback_fixture('inbound','no_answer');$second=callback_fixture('inbound','busy');
-callback_fixture('outbound','no_answer');callback_fixture('outbound','completed',12,1,34);callback_fixture('outbound','completed',11,3,12);
-$groups=returns();c(count($groups)===1&&$groups[0]['public_id']===$second&&$groups[0]['attempts']===2,'only a confirmed return on the same line and private Chat resolves the group');
+callback_fixture('outbound','no_answer');callback_fixture('outbound','completed',11,3,12);
+$groups=returns();c(count($groups)===1&&$groups[0]['public_id']===$second&&$groups[0]['attempts']===2,'unanswered calls and a return on a different phone line leave the Main Feed group outstanding');
 require_once dirname(__DIR__).'/includes/operator-daily-brief-v1.php';
 $reader=$pdo;
 $secondDevice=new PDO($dsn,$mysql?(getenv('VP3_PHONE_MYSQL_USER')?:'root'):null,$mysql?(getenv('VP3_PHONE_MYSQL_PASSWORD')?:''):null,
@@ -55,7 +55,7 @@ c(!isset(returns()[0]['scheduled_event_id']),'cancellation restores the outstand
 $GLOBALS['participant_scope']=['participant_id'=>99];c(returns()===[],'participant cannot read the owner return list');unset($GLOBALS['participant_scope']);
 callback_fixture('outbound','completed',11,1,0);c(count(returns())===1,'zero-duration completion has no answer evidence');
 $pdo=$secondDevice;
-callback_fixture('outbound','completed',11,1,27);
+callback_fixture('outbound','completed',12,1,27); // Returning from another Chat resolves the same Main Feed group.
 $pdo=$reader;
 $cleared=vp3_operator_daily_brief_v1($reader,user(),0,11,$cutoff);
 c($cleared['count']===0 && $cleared['items']===[],'device A rereads zero outstanding after device B commits an answered return');

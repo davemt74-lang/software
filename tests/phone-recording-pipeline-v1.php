@@ -40,6 +40,7 @@ $pdo->exec('CREATE TABLE artist_transcript_segments_v172(id '.$fixtureId.',sessi
 $pdo->exec('CREATE TABLE artist_transcript_master_analysis_v237(session_id INTEGER PRIMARY KEY,source_hash TEXT,analysis_json TEXT)');
 $pdo->exec('INSERT INTO users(id,is_active) VALUES(1,1),(2,1)');$pdo->exec('INSERT INTO user_agents VALUES(7,1,1),(8,2,1)');
 $pdo->exec("INSERT INTO phone_cloud_numbers_v100 VALUES(1,1,7,'twilio',1)");
+$pdo->exec("INSERT INTO chat_conversations(user_id,title) VALUES(1,'First private Chat')");
 $owner=['id'=>1,'is_active'=>1];$other=['id'=>2,'is_active'=>1];
 vp3_phone_recording_ensure_schema_v1($pdo);check(vp3_phone_recording_schema_ready_v1($pdo),'new schema checks use supplied PDO');
 $newCall=static function(int $id)use($pdo):array{
