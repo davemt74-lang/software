@@ -63,7 +63,7 @@ function vp3_phone_agent_device_grant_v1(PDO $pdo,array $user,array $d,array $in
         &&is_bool($input['notifications_enabled']??null));
     $agent=$input['agent_id'];vp3_phone_agent_workspace_agent_v1($pdo,(int)$user['id'],$agent);
     $cid=vp3_phone_agent_workspace_primary_chat_v1($pdo,$user,$agent);$grant=bin2hex(random_bytes(16));
-    $fp=hash('sha256',(int)$user['id'].':'.(string)$user['password_hash']);$notify=(int)$input['notifications_enabled'];
+    $fp=hash('sha256',(int)$user['id'].':'.(string)$user['password_hash']);$notify=vp3_phone_uses_notification_switch_v1($d)?(int)vp3_phone_notification_preference_v1($pdo,$d)['enabled']:(int)$input['notifications_enabled'];
     if($e)vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET grant_id=?,credential_hash=?,owner_fingerprint=?,enabled=1,revision=revision+1,selected_agent_id=?,conversation_id=?,notifications_enabled=?,notifications_since_epoch=?,updated_epoch=? WHERE owner_user_id=? AND device_id=?',[$grant,$d['token_hash'],$fp,$agent,$cid,$notify,$notify?$now:0,$now,(int)$user['id'],$d['id']]);
     else vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_agent_enrollments_v1(owner_user_id,device_id,grant_id,credential_hash,owner_fingerprint,enabled,selected_agent_id,conversation_id,notifications_enabled,notifications_since_epoch,created_epoch,updated_epoch) VALUES(?,?,?,?,?,1,?,?,?,?,?,?)',[(int)$user['id'],$d['id'],$grant,$d['token_hash'],$fp,$agent,$cid,$notify,$notify?$now:0,$now,$now]);
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_agent_device_grants_v1 WHERE owner_user_id=? AND device_id=?',[(int)$user['id'],$d['id']]);
@@ -93,6 +93,7 @@ function vp3_phone_owner_agent_notifications_v1(PDO $pdo,array $user,array $inpu
         vp3_phone_agent_workspace_need_v1($access['notification_eligible'],403);
         vp3_phone_agent_workspace_need_v1($access['revision']===($input['expected_revision']??null),409);
         vp3_phone_agent_workspace_need_v1(is_bool($input['enabled']??null));
+        vp3_phone_agent_workspace_need_v1(!vp3_phone_uses_notification_switch_v1($device),409);
         if($access['notifications_enabled']!==$input['enabled']){
             $update=vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET notifications_enabled=?,notifications_since_epoch=?,revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND device_id=? AND revision=?',
                 [(int)$input['enabled'],$input['enabled']?$now:0,$now,$owner,$device['id'],$access['revision']]);

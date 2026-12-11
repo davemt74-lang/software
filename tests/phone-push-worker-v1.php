@@ -70,9 +70,23 @@ $pdo->exec("UPDATE user_agents SET display_name='Sol' WHERE owner_user_id=1");
 ppd_check($wireCaption()['display']['title']==='Sol','a rename before dispatch updates the title');
 vp3_phone_device_v1($pdo,$second['token'],'push_lock_screen',['device_id'=>$second['device']['id'],'expected_mode'=>'preview','mode'=>'private']);
 ppd_check(!isset($wireCaption()['display']),'private mode suppresses the bundled sender and caption before transport');
+$switchData=['device_id'=>$second['device']['id'],'subscription_revision'=>(int)$subRow['revision']];
+$adopt=vp3_phone_device_v1($pdo,$second['token'],'push_switch',$switchData);
+ppd_check($adopt['push']['default_enabled'] && $adopt['device']['push']['single_switch']
+    &&$wireCaption()['display']['title']==='Sol' && str_contains($wireCaption()['display']['body'],'test notification'),
+    'a default-On phone replaces the legacy private caption with its agent and action');
 $result2=$dispatch($send2);
 ppd_check($result2['state']==='accepted'&&count($wires)===2&&$wires[1]['headers']['Authorization'][0]===$authorization,'separate queue events reuse the identical protected VAPID token');
 vp3_phone_push_delivery_finish_v1($pdo,$send2['claim'],$result2,time());
+
+$muted=$make('Mute during dispatch');
+$alreadyPrepared=$prepare($muted);
+$off=vp3_phone_device_v1($pdo,$muted['token'],'push_switch',['device_id'=>$muted['device']['id'],'subscription_revision'=>1]+['enabled'=>false,'expected_enabled'=>true]);
+ppd_check(!$off['push']['default_enabled'] && $off['push']['state']==='off' && !$dispatch($alreadyPrepared)['dispatched'],
+    'Off revokes the subscription and prevents an already prepared alert from leaving');
+$on=vp3_phone_device_v1($pdo,$muted['token'],'push_switch',['device_id'=>$muted['device']['id'],
+    'subscription_revision'=>$off['push']['revision'],'enabled'=>true,'expected_enabled'=>false]);
+ppd_check($on['push']['default_enabled'] && $on['push']['state']==='off','On saves the choice while the browser prepares a fresh subscription');
 
 $loopPhone=$make('Worker loop phone','loop.push.apple.com');
 vp3_phone_push_delivery_enqueue_v1($pdo,ppd_row($pdo,$loopPhone),['type'=>'test','id'=>bin2hex(random_bytes(16)),

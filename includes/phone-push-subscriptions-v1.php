@@ -168,6 +168,7 @@ function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?st
     $out=['upgrade_required'=>!empty($preference['upgrade_required']),'default_enabled'=>(bool)$preference['enabled'],'pending_approval'=>$d['device_status']==='pending','revision'=>(int)($s['revision']??0),'state'=>$registered?'registered':(($s&&$s['state']==='registered')?'unavailable':'off'),
         'enrollment_enabled'=>$valid&&(int)$c['enrollment_enabled']===1,'delivery_ready'=>false,
         'registered_epoch'=>$registered?(int)$s['updated_epoch']:0];
+    if ($holder) $out['single_switch']=vp3_phone_uses_notification_switch_v1($d);
     if ($holder && $d['device_status']==='approved' && array_key_exists('lock_screen_binding',$d)) {
         $out['lock_screen_mode']=vp3_phone_lock_screen_mode_v1($d);
         $out['alert_routes']=vp3_phone_alert_routes_v1($pdo,$d);
@@ -183,6 +184,49 @@ function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?st
     }
     return $out;
 }
+/** The holder's current pairing has adopted the single notification switch. */
+function vp3_phone_uses_notification_switch_v1(array $device):bool
+{
+    return ($device['lock_screen_mode']??null)==='switch' && ($device['lock_screen_binding']??null)===$device['token_hash'];
+}
+
+/** Synchronize only an existing Inbox grant. This setting never grants access to a source. */
+function vp3_phone_sync_inbox_notifications_v1(PDO $pdo,array $device,bool $enabled,int $now):void
+{
+    if (!schema_metadata_table_exists($pdo,'vp3_phone_agent_enrollments_v1')) return;
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET notifications_enabled=?,notifications_since_epoch=?,revision=revision+1,updated_epoch=?
+        WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND enabled=1 AND notifications_enabled<>?',
+        [(int)$enabled,$enabled?$now:0,$now,$device['owner_user_id'],$device['id'],$device['token_hash'],(int)$enabled]);
+}
+
+/** Called under the same holder and device locks as enrollment and dispatch. */
+function vp3_phone_notification_switch_v1(PDO $pdo,array &$device,array $input,int $now):array
+{
+    vp3_phone_push_need_v1(vp3_phone_notification_ready_v1($pdo) && array_key_exists('lock_screen_binding',$device),503);
+    vp3_phone_push_need_v1(($input['device_id']??null)===$device['id'],403);
+    vp3_phone_push_need_v1(!array_diff(array_keys($input),['device_id','subscription_revision','enabled','expected_enabled'])
+        && (array_key_exists('enabled',$input)===array_key_exists('expected_enabled',$input)));
+    $sub=vp3_phone_push_row_v1($pdo,$device,true);
+    vp3_phone_push_need_v1(($input['subscription_revision']??null)===(int)($sub['revision']??0),409);
+    $enabled=(bool)vp3_phone_notification_preference_v1($pdo,$device,true)['enabled'];
+    if (array_key_exists('enabled',$input)) {
+        vp3_phone_push_need_v1(is_bool($input['enabled']));
+        vp3_phone_push_need_v1($input['expected_enabled']===$enabled,409);
+        $enabled=$input['enabled'];
+        if ($enabled) vp3_phone_notification_choice_v1($pdo,$device,true);
+        else vp3_phone_push_holder_v1($pdo,$device,'push_disable',['device_id'=>$device['id'],
+            'subscription_revision'=>$input['subscription_revision'],'confirmed'=>true],$now);
+    }
+    if (!vp3_phone_uses_notification_switch_v1($device)) {
+        vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET lock_screen_mode='switch',lock_screen_binding=token_hash WHERE owner_user_id=? AND id=?",[$device['owner_user_id'],$device['id']]);
+        $device['lock_screen_mode']='switch';$device['lock_screen_binding']=$device['token_hash'];
+        if(schema_metadata_table_exists($pdo,'vp3_phone_alert_routes_v1'))
+            vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_alert_routes_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=?',[$device['owner_user_id'],$device['id'],$device['token_hash']]);
+    }
+    vp3_phone_sync_inbox_notifications_v1($pdo,$device,$enabled,$now);
+    return ['push'=>vp3_phone_push_view_v1($pdo,$device,$now)];
+}
+
 /** Record support only on this installation's currently paired subscription. */
 function vp3_phone_push_named_alerts_v1(PDO $pdo,array $device,array $input,int $now): array
 {

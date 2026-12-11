@@ -32,7 +32,7 @@ try {
   d=ok(await tracking('approve',{device_id:d.id,generation:d.generation,role:'owner',allow_location:false,request_id:randomUUID()})).device;
   const request=(action,fields={})=>post(desktop,'/api/companion-tools-v1.php',{...fields,action,owner:1,csrf:owner.csrf});
   assert.equal((await paired({action:'remote_read',device_id:d.id},'?companion_remote=1')).ok,false);
-  ok(await tracking('agent_access',{device_id:d.id,generation:d.generation,expected_revision:0,enabled:true,confirmed:true,agent_id:0,notifications_enabled:false}));
+  d=ok(await tracking('agent_access',{device_id:d.id,generation:d.generation,expected_revision:0,enabled:true,confirmed:true,agent_id:0,notifications_enabled:false})).device;
   const host=await desktop.newPage(),remote=await phone.newPage();
   host.setDefaultTimeout(10000);remote.setDefaultTimeout(10000);
   const wav=Buffer.alloc(44+120*8000,128);
@@ -78,22 +78,14 @@ try {
   await notifications.locator('summary').first().click();
   const choosePhone=notifications.getByRole('combobox',{name:'Phone for notifications'});
   await choosePhone.selectOption(claim.device.id);
-  assert.equal(await notifications.getByLabel('Notify this phone about new Agent items').isDisabled(),true);
+  await notifications.getByText('Approve Agent access for this phone to receive private Agent updates.').waitFor();
   await choosePhone.selectOption(d.id);
-  assert.ok(await host.evaluate(()=>document.querySelector('#chatToolsContent').scrollWidth<=document.querySelector('#chatToolsContent').clientWidth+1));
-  const newItems=notifications.getByLabel('Notify this phone about new Agent items');
-  await newItems.check();
-  await notifications.getByText('Settings saved for Test iPhone.',{exact:true}).waitFor();
-  await notifications.getByRole('button',{name:'Reload phones'}).click();
-  await notifications.getByRole('button',{name:'Refresh notification status'}).waitFor();
-  await host.waitForFunction(()=>document.querySelector('.vp3-chat-phone-notifications input[type=checkbox]')?.checked===true);
-  const stalePreference=await tracking('agent_notifications',{device_id:d.id,generation:d.generation,expected_revision:1,enabled:false});
-  assert.equal(stalePreference.code,409);
-  await newItems.uncheck();
-  await host.waitForFunction(()=>document.querySelector('.vp3-chat-phone-notifications input[type=checkbox]')?.checked===false);
+  assert.equal(await notifications.getByLabel('Notify this phone about new Agent items').count(),0);
+  const settingsLink=notifications.getByRole('link',{name:'Open notification settings on this device'});
+  assert.match(await settingsLink.getAttribute('href'),/phone-location.php\?notification_settings=1$/);
   await notifications.locator('summary').first().click();
   await host.setViewportSize(desktopViewport);
-  console.log('PASS Chat pairing QR, copy link, live owner approval, per-phone notification updates and reload');
+  console.log('PASS Chat pairing QR, copy link, live owner approval, link to unified phone notification settings');
   const openTool=async(link)=>{
     const popup=host.waitForEvent('popup');
     await link.click();
@@ -138,7 +130,7 @@ try {
   await host.getByRole('button',{name:'Chat tools',exact:true}).click();
   await actions.getByRole('button',{name:'Turn off phone remote',exact:true}).click();
   await remote.getByText(/open Chat tools/).waitFor();
-  ok(await tracking('agent_access',{device_id:d.id,generation:d.generation,expected_revision:3,enabled:false}));
+  ok(await tracking('agent_access',{device_id:d.id,generation:d.generation,expected_revision:d.agent_access.revision,enabled:false}));
   await remote.getByText('Open the remote from an approved phone with private Agent access.').waitFor();
   console.log('PASS paired remote, desktop and phone playback state, rewind, next, revocation');
   const scan=await desktop.newPage();await scan.setViewportSize({width:390,height:844});await scan.goto('/companion-tools.php?mode=scan');

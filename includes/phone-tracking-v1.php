@@ -535,6 +535,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             vp3_phone_push_revoke_v1($pdo,$row,$now);
             return [];
         }
+        if (in_array($action,['push_lock_screen','push_alert_route'],true) && vp3_phone_uses_notification_switch_v1($row))throw new RuntimeException('Use the Notifications switch on your phone.',409);
         if ($action==='push_alert_route')return vp3_phone_alert_route_save_v1($pdo,$row,$input,$now);
         if ($action==='push_lock_screen') {
             vp3_phone_push_delivery_need_v1($row['device_status']==='approved' && ($input['device_id']??null)===$row['id'],403);
@@ -559,6 +560,8 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             $generation=(int)$row['generation'];
             if (in_array($action,['location_checkin','location_checkout','checkin_label','checkin_forget'],true)) {
                 vp3_phone_checkin_action_v1($pdo,$row,$action,$input,$now);
+            } elseif ($action==='push_switch'){
+                $receipt=vp3_phone_notification_switch_v1($pdo,$row,$input,$now);
             } elseif (in_array($action,['push_register','push_disable'],true)) {
                 $receipt=vp3_phone_push_holder_v1($pdo,$row,$action,$input,$now);
             } elseif (in_array($action,['push_test','push_resolve'],true)) {

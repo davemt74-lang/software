@@ -36,6 +36,10 @@ try {
     const q = route.request().postDataJSON();
     switch (q.action) {
       case 'status': return route.fulfill({json:{ok:true,device,owner_name:'Studio'}});
+      case 'push_switch':
+        pushActions.push(q.action);device.push.default_enabled=q.enabled;device.push.single_switch=true;
+        if(!q.enabled){device.push.state='off';device.push.revision++;delete device.push.endpoint_hash;}
+        return route.fulfill({json:{ok:true,device,owner_name:'Studio',push:device.push}});
       case 'push_register':
         assert.equal(q.device_id,device.id);assert.equal(q.confirmed,true);assert.equal(q.key_id,keyId);assert.equal(q.subscription_revision,0);assert.deepEqual(q.subscription,pushSub);
         pushActions.push(q.action);device.push={...device.push,state:'registered',revision:1,endpoint_hash:endpointHash};
@@ -124,26 +128,24 @@ try {
     Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{getRegistration:async()=>registration}});
     window.phonePushFixture={get calls(){return calls;},get unsubscribed(){return unsubscribed;}};
   },{publicKey,pushSub});
-  device.push={state:'off',revision:0,enrollment_enabled:true,delivery_ready:false,key_id:keyId,application_server_key:publicKey};
+  device.push={state:'off',revision:0,default_enabled:false,single_switch:true,enrollment_enabled:true,delivery_ready:false,key_id:keyId,application_server_key:publicKey};
   await wake();
-  await connection.click();const enable=page.locator('#phone-push-enable');await enable.waitFor();
-  await page.waitForFunction(()=>!document.getElementById('phone-push-enable').disabled);
-  assert.equal(await page.evaluate(()=>window.phonePushFixture.calls),0,'opening Info never subscribes');
-  await enable.click();assert.equal(await page.evaluate(()=>window.phonePushFixture.calls),0);await enable.click();
+  await connection.click();const toggle=page.getByRole('switch',{name:'Notifications',exact:true});await toggle.waitFor();
+  assert.equal(await toggle.isChecked(),false);await toggle.check();
   await page.getByText('Notifications allowed · subscription saved.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.phonePushFixture.calls),1);
-  assert.deepEqual(pushActions,['push_register']);
-  assert.ok((await page.locator('#phone-push-feedback').textContent()).includes('Background delivery is not active yet.'));
+  assert.deepEqual(pushActions,['push_switch','push_register']);
+  assert.ok(await toggle.isChecked());
   assert.equal(await page.locator('#phone-push-test').isDisabled(),true,'subscription enrollment alone does not enable delivery testing');
   device.push.delivery_ready=true;
   device.push.delivery={state:'ready',enabled:true,ready:true,worker:{state:'observed',last_observed_epoch:Math.floor(Date.now()/1000),transport_ready:true},last_test:null};
   await wake();
   const testPush=page.getByRole('button',{name:'Send test notification',exact:true});await testPush.waitFor();
   await page.waitForFunction(()=>!document.getElementById('phone-push-test').disabled);
-  assert.deepEqual(pushActions,['push_register'],'ready status never sends automatically');
+  assert.deepEqual(pushActions,['push_switch','push_register'],'ready status never sends automatically');
   await testPush.click();
   await page.getByText('Last test: Test notification queued. Check this device for an alert.',{exact:true}).waitFor();
-  assert.deepEqual(pushActions,['push_register','push_test']);
+  assert.deepEqual(pushActions,['push_switch','push_register','push_test']);
   device.push.delivery.last_test=pushReceipt(pushRefs.test,{state:'accepted',provider_accepted_epoch:Math.floor(Date.now()/1000)});
   await wake();
   await page.getByText('Last test: The push service accepted the test. Display on this device is not confirmed.',{exact:true}).waitFor();
@@ -151,9 +153,9 @@ try {
   await wake();
   await page.getByText('Last test: This installation reported showing the test notification.',{exact:true}).waitFor();
   assert.equal(resolutions.length,0,'display status never opens a private source');
-  await page.locator('#phone-push-disable').click();
-  await page.getByText('VP3 notification subscription turned off.',{exact:true}).waitFor();
-  assert.deepEqual(pushActions,['push_register','push_test','push_disable']);
+  await toggle.uncheck();
+  await page.getByText('Notifications are Off for this connection.',{exact:true}).waitFor();
+  assert.deepEqual(pushActions,['push_switch','push_register','push_test','push_switch']);
   assert.equal(await page.evaluate(()=>window.phonePushFixture.unsubscribed),1);
   assert.equal(await page.evaluate(()=>Object.values(localStorage).some(s=>s.includes('Qsynthetic-notification-fixture'))||Object.values(sessionStorage).some(s=>s.includes('Qsynthetic-notification-fixture'))),false);
   assert.equal(await connection.getAttribute('aria-expanded'),'true');

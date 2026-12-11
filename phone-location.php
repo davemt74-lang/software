@@ -75,7 +75,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-media-v1.js?v=1" defer></script>
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
-  <script src="phone-agent-workspace-v1.js?v=7" defer></script>
+  <script src="phone-agent-workspace-v1.js?v=8" defer></script>
   <script src="phone-save-place-v1.js?v=2" defer></script>
   <script src="phone-information-ui-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-information-ui-v1.js'),0,12) ?>" defer></script>
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
@@ -156,29 +156,14 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <section id="phone-notifications" class="phone-guide-section" aria-labelledby="phone-guide-notifications-title">
         <h2 id="phone-guide-notifications-title">Notifications</h2>
         <p class="phone-guide-status" id="phone-guide-notification-state">Background notifications are not enabled yet.</p>
-        <p>Install VP3 Phone on your Home Screen, then allow notifications. On iPhone or iPad, iOS or iPadOS 16.4 or later is required. Use Settings &gt; Notifications &gt; VP3 Phone to manage alerts.</p>
         <p><a id="phone-push-server-setup" href="admin/phone.php#phone-push" hidden>Open server notification setup</a></p>
         <div id="phone-push-controls" hidden>
-          <button id="phone-push-enable" type="button" hidden>Enable notifications</button>
-          <button id="phone-push-disable" type="button" class="secondary" hidden>Turn off notifications</button>
+          <label class="phone-profile-check"><input type="checkbox" role="switch" id="phone-notification-switch" aria-label="Notifications" checked disabled> Notifications <strong id="phone-notification-value">On</strong></label>
           <button id="phone-push-test" type="button" class="secondary" hidden>Send test notification</button>
           <p id="phone-push-feedback" role="status"></p>
           <p id="phone-push-test-state" role="status"></p>
-          <label id="phone-lock-screen-control" hidden>Lock-screen text
-            <select id="phone-lock-screen-mode">
-              <option value="preview">Action + preview</option>
-              <option value="action">Action only</option>
-              <option value="private">Private</option>
-            </select>
-          </label>
-          <fieldset id="phone-alert-routes" hidden><legend>Private Agent alerts</legend>
-            <?php foreach (['draft'=>'Email drafts','activity'=>'Other Agent updates'] as $key=>$label): ?>
-              <label><?= $label ?><select data-phone-alert-route="<?= $key ?>"><option value="now">Notify now</option><option value="brief">Daily Briefing</option><option value="chat">Agent Chat only</option></select></label>
-            <?php endforeach ?>
-          </fieldset>
           <details><summary>View notification history</summary><div id="phone-push-history"></div></details>
         </div>
-        <p class="phone-install-note">When background delivery is enabled, alerts can notify you about private replies and information requests for this phone. Test status distinguishes push-service acceptance from an alert reported by this installation. Opening an alert checks your current connection and permissions.</p>
       </section>
       <div id="phone-media-drafts" hidden></div>
       <div id="phone-record-drafts" hidden></div>

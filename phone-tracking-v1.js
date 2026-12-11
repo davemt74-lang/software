@@ -861,12 +861,10 @@
       const allowLabel=element('label',undefined,'phone-profile-check');allowLabel.append(allow,element('span','Allow AGENT on this phone without signing in'));
       const agentChoice=element('select');agentChoice.setAttribute('aria-label','Agent for this phone');
       for(const a of workspaceAgents){const option=element('option',a.name);option.value=String(a.id);agentChoice.append(option);}agentChoice.value=String(access?.agent_id??0);agentChoice.disabled=writing;
-      const notify=element('input');notify.type='checkbox';notify.checked=access?.notifications_enabled===true;notify.disabled=writing;
-      const notifyLabel=element('label',undefined,'phone-profile-check');notifyLabel.append(notify,element('span','Notify this phone about new AGENT items'));
       const grant=element('button','Save AGENT access','phone-primary');grant.type='submit';grant.disabled=writing||access?.ready!==true;
-      agentForm.append(element('h4','AGENT access'),allowLabel,element('p','This allows private email review and confirmed sends, canvases, images and Agent results for the selected Agent. You can revoke this phone here.'),agentChoice,notifyLabel,grant);
+      agentForm.append(element('h4','AGENT access'),allowLabel,element('p','This allows private email review and confirmed sends, canvases, images and Agent results for the selected Agent. You can revoke this phone here.'),agentChoice,grant);
       if(access?.ready!==true)agentForm.append(element('p','Run Database Upgrade to enable approval from the main app.'));
-      agentForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&selected()?.id===d.id&&!writing&&access?.ready)void mutate('agent_access',d,{expected_revision:access.revision,enabled:allow.checked,confirmed:allow.checked,agent_id:Number(agentChoice.value),notifications_enabled:notify.checked});});
+      agentForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&selected()?.id===d.id&&!writing&&access?.ready)void mutate('agent_access',d,{expected_revision:access.revision,enabled:allow.checked,confirmed:allow.checked,agent_id:Number(agentChoice.value),notifications_enabled:d.push?.default_enabled!==false});});
       host.append(agentForm);
 
       const editor=d.editor_access,editorForm=element('form',undefined,'phone-profile-form');

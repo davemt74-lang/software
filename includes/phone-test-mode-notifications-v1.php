@@ -9,7 +9,7 @@ function vp3_phone_test_image_notification_v1(PDO $pdo,array $row,array $device,
     $c=json_decode($row['config_json'],true,32,JSON_THROW_ON_ERROR);
     $e=vp3_phone_agent_workspace_enrollment_v1($pdo,(int)$row['owner_user_id'],$device['id']);
     if(!$e||!(int)$e['notifications_enabled'])return ['image_notification'=>'off',
-        'image_notification_reason'=>'On the companion Agent tab, enable “Notify this phone about new Agent items.”'];
+        'image_notification_reason'=>'Approve Inbox access and turn on Notifications on the paired phone.'];
     if(!vp3_phone_push_delivery_ready_v1($pdo))return ['image_notification'=>'unavailable','image_notification_reason'=>'Run Database Upgrade for phone notifications.'];
     try{
         $event=vp3_phone_push_event_enqueue_v1($pdo,$device,['type'=>'agent_item','id'=>$item['item_ref'],'revision'=>(int)$item['revision'],

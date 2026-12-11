@@ -492,6 +492,7 @@ function vp3_phone_agent_workspace_request_v1(PDO $pdo,?array $user,string $toke
                 [$grant,$device['token_hash'],$_SESSION['auth_password_fingerprint'],$agent,$cid,$now,$owner,$id]);
             else vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_agent_enrollments_v1(owner_user_id,device_id,grant_id,credential_hash,owner_fingerprint,enabled,selected_agent_id,conversation_id,created_epoch,updated_epoch) VALUES(?,?,?,?,?,1,?,?,?,?)',
                 [$owner,$id,$grant,$device['token_hash'],$_SESSION['auth_password_fingerprint'],$agent,$cid,$now,$now]);
+            if(vp3_phone_uses_notification_switch_v1($device))vp3_phone_sync_inbox_notifications_v1($pdo,$device,(bool)vp3_phone_notification_preference_v1($pdo,$device)['enabled'],$now);
             return vp3_phone_agent_workspace_status_v1($pdo,$live,$token,$id,$now);
         }
         $scope=vp3_phone_agent_workspace_scope_v1($pdo,$live,$token,$id,true,$now);
@@ -505,6 +506,7 @@ function vp3_phone_agent_workspace_request_v1(PDO $pdo,?array $user,string $toke
                 $cid=vp3_phone_agent_workspace_primary_chat_v1($pdo,$live,$agent);
                 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET selected_agent_id=?,conversation_id=?,notifications_since_epoch=?,revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND device_id=?',[$agent,$cid,!empty($e['notifications_enabled'])?$now:0,$now,$owner,$id]);
             } elseif ($action==='preferences') {
+                vp3_phone_agent_workspace_need_v1(!vp3_phone_uses_notification_switch_v1($device),409);
                 vp3_phone_agent_workspace_need_v1(is_bool($input['notifications_enabled']??null));
                 $since=$input['notifications_enabled']?(!empty($e['notifications_enabled'])?(int)$e['notifications_since_epoch']:$now):0;
                 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET notifications_enabled=?,notifications_since_epoch=?,revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND device_id=?',[(int)$input['notifications_enabled'],$since,$now,$owner,$id]);
