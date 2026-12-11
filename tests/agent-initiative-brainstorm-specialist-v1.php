@@ -84,8 +84,16 @@ $play='media-image:music:45';$place='saved-place:'.str_repeat('a',32);
 $music=['ref'=>$play,'kind'=>'media_image_play','title'=>'Evergreen','revision'=>str_repeat('b',64),'specialist'=>'media',
     'visual_context'=>['music'=>true,'album'=>'Rehearsal','lyric_excerpt'=>$lyrics]];
 $location=['ref'=>$place,'kind'=>'saved_place','title'=>'The stage','specialist'=>'location','revision'=>str_repeat('c',64)];
-canvas_pipeline_check(str_contains(vp3_initiative_media_image_prompt_v1($music),'turquoise water'),
-    'A scheduled concept uses the verified lyric motif even when the title suggests a different scene');
+$cover=vp3_initiative_image_prepare_v1(['primary'=>$play,'refs'=>[$play],'focus'=>'Consider artwork','assess_visual_opportunity'=>true],
+    [$play=>$music],static function(string $json)use($lyrics):string{
+        $input=json_decode($json,true,flags:JSON_THROW_ON_ERROR);
+        canvas_pipeline_check($input['response_kind']==='proactive_image_concept'&&$input['evidence'][0]['lyric_excerpt']===$lyrics,
+            'A single recording goes through creative review with the exact lyrics');
+        return json_encode(['purpose'=>'Translate the midnight shore lyric into a cover for this recording.',
+            'draft'=>'A moonlit tideline etched into a sleeve of dark blue glass.']);
+    });
+canvas_pipeline_check($cover['output']['prompt']==='A moonlit tideline etched into a sleeve of dark blue glass.',
+    'The model chooses the cover composition');
 $concept=vp3_initiative_image_prepare_v1(['primary'=>$play,'refs'=>[$play,$place],'focus'=>'Design cover artwork'],
     [$play=>$music,$place=>$location],static function(string $json)use($lyrics):string{
         $input=json_decode($json,true,flags:JSON_THROW_ON_ERROR);

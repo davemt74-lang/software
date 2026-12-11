@@ -23,9 +23,14 @@ function vp3_opportunity_card(array $idea,array $evidence,int $run): ?array
         $identity=$source['canonical_ref']??$ref;
         if(isset($sources[$identity]))continue;
         $family=vp3_initiative_source_specialist_v1($source);
-        $label=$catalog[$family]['label']??null;
+        $title=$source['title'];
+        if(($source['kind']??null)==='visual_finding'){
+            $family=$source['origin'];
+            $label=VP3_VISUAL_ORIGINS[$family];
+            $title=$source['subject'];
+        }else $label=$catalog[$family]['label']??null;
         if($label!==null)$contributors[$family]=$label;
-        $sources[$identity]=['title'=>$source['title'],'url'=>$source['url']??'','specialist'=>$label];
+        $sources[$identity]=['title'=>$title,'url'=>$source['url']??'','specialist'=>$label];
     }
     // Match the source order used by the native preparation queue.
     $revisions=array_intersect_key(array_column($evidence,'revision','ref'),$revisions);
@@ -58,6 +63,42 @@ function vp3_opportunity_save_control(array $user,array $binding,string $key,arr
         ['policy'=>$binding['revision']]+$values)<1)throw new RuntimeException('Opportunity review could not be saved.',503);
 }
 
+/** Include prepared visual ideas with a verified purpose and still-current source evidence. */
+function vp3_opportunity_image_reports(PDO $pdo,array $user,int $agent,array $binding):array
+{
+    $runs=vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],$agent,$binding,opportunityLane:'media_images');
+    $runs=array_column(array_filter($runs,static fn($run)=>$run['status']==='completed'),'goal','id');
+    if(!$runs)return [];
+    $ids=implode(',',array_fill(0,count($runs),'?'));
+    $read=$pdo->prepare("SELECT a.run_id,a.result_json,(SELECT CASE WHEN p.status='completed' THEN p.result_json END FROM agent_workflow_receipts p
+        WHERE p.run_id=a.run_id AND p.action_id=a.id AND p.owner_user_id=a.owner_user_id AND p.attempt_no=a.attempt_count
+        AND p.executor='cloud' ORDER BY p.id DESC LIMIT 1) AS receipt
+        FROM agent_workflow_actions a WHERE a.owner_user_id=? AND a.run_id IN ($ids) AND a.sequence_no=1
+        AND a.capability_key='initiative.prepare' AND a.action_key='initiative.prepare' AND a.execution_target='cloud'
+        AND a.status='completed' ORDER BY a.run_id DESC");
+    $read->execute([(int)$user['id'],...array_keys($runs)]);
+    $groups=[];
+    foreach($read->fetchAll(PDO::FETCH_ASSOC) as $row){
+        if(!is_string($row['receipt'])||$row['receipt']!==$row['result_json'])continue;
+        $saved=json_decode($row['receipt'],true);
+        $work=$saved['initiative_tool_result']??[];$out=$work['output']??[];
+        if(empty($out['purpose'])||($saved['effect_state']??null)!=='private_draft_ready'
+            ||!in_array($saved['initiative_delivery']??null,['pending','delivered'],true)
+            ||($saved['initiative_draft']??null)!==($work['draft']??null))continue;
+        $id=(int)$row['run_id'];$goal=json_decode($runs[$id],true);
+        try{
+            vp3_initiative_image_result_current_v1($goal,$work);
+            $sources=vp3_initiative_work_sources_v1($pdo,$user,$binding,$goal);
+        }catch(PDOException $error){throw $error;}
+        catch(RuntimeException $error){if(!in_array($error->getCode(),[403,404,409,503],true))throw $error;continue;}
+        $idea=['tool'=>'image.prepare','primary'=>$out['primary'],'refs'=>array_keys($out['source_revisions']),
+            'objective'=>$out['prompt'],'rationale'=>$out['purpose'],'status'=>'concept_ready'];
+        $groups[]=[[$idea],$sources,$id];
+        if(count($groups)>=5)break;
+    }
+    return $groups;
+}
+
 /** Project only receipt-verified ideas whose evidence still belongs to this private Chat. */
 function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
 {
@@ -71,7 +112,8 @@ function vp3_opportunity_board(PDO $pdo,array $user,int $agent,int $chat):array
         $evidence=[];
         $creative=vp3_specialist_runtime_access_v1($pdo,$live,'brainstorm',true)['allowed']?vp3_brainstorm_report_v1($pdo,$live,$binding,$evidence):null;
         $groups=[[$general['rows']??[],$general['evidence']??[],$general['run_id']??0],
-            [$creative['report']['ideas']??[],$evidence,$creative['run_id']??0]];
+            [$creative['report']['ideas']??[],$evidence,$creative['run_id']??0],
+            ...vp3_opportunity_image_reports($pdo,$live,$agent,$binding)];
         $cards=[];
         $feedback=empty($general['rows'])?[]:vp3_creative_feedback_v1($pdo,$live,$binding,$general['evidence']);
         foreach($groups as [$ideas,$sources,$run]){

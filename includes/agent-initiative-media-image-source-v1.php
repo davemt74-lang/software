@@ -83,6 +83,9 @@ function vp3_initiative_media_image_youtube_v1(PDO $pdo,array $user,int $agentId
             'description'=>vp3_initiative_media_image_text_v1($context['description'],260),'music'=>($context['music']??false)===true];
         $rows[$ref]=vp3_initiative_media_image_source_v1($ref,'youtube:'.$play['video_id'],$title,$metadata,(int)$play['played_at'],
             vp3_agent_activity_youtube_origin_v1($play,'Review video')['href'],[$scope['owner_id'],$agentId,$capture]);
+        // The exact source ref already binds the original search message and play.
+        // Keep its saved revision usable by previously reviewed Chat cards.
+        $rows[$ref]['visual_context']['query']=vp3_initiative_media_image_text_v1($play['results']['query']??'',160);
         if($pins===null&&count($rows)>=4)break;
     }
     return $rows;
