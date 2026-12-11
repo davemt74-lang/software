@@ -36,6 +36,7 @@
   const canStart = value => value?.state === 'needs_start' || value?.state === 'failed';
   const valid = value => value && states.has(value.state)
     && (!(active(value) || value.state === 'ready') || typeof value.run_id === 'string' && /^[a-f0-9]{32}$/.test(value.run_id));
+  let monitorReadAt = null;
   let review = host && valid(cfg.initialReview) ? cfg.initialReview : null;
   // Undefined means no status response yet. Null means the response could not authorize updates.
   let updateAccess;
@@ -1173,6 +1174,7 @@
         }
       } else acceptUpdateAccess(state === 'disabled' ? null : inbox_updates);
     }
+    monitorReadAt = inbox_background ? new Date().toISOString() : null;
     review = host ? value : {state,run_id,stage,scanned,updated_at,next_attempt_at,has_report,total,chat_result,inbox_working_until,inbox_updates,inbox_background};
     pageError = '';
   }
@@ -1414,6 +1416,13 @@
     }
     for (const row of thread.querySelectorAll('[data-gmail-content-post="true"]')) renderGmailPostLinks(row);
     window.VP3GmailInboxInitialV1 = Object.freeze({openTriageItem,openArrivedItem,openReportedItem,
+      scanDiagnostics:conversationId => {
+        const m = review?.inbox_background;
+        if (!m || !inScope() || chatTarget() !== conversationId || !itemRef(updateAccess?.scope_ref)) return null;
+        return {state:m.state,push_state:m.push_state,last_trigger:m.last_trigger,last_attempt_at:m.last_attempt_at,
+          last_push_at:m.last_push_at,last_checked_at:m.last_checked_at,next_check_at:m.next_check_at,
+          scan_failure:m.scan_failure,observed_at:monitorReadAt};
+      },
       renderMessageBody:(panel,text,links,bodyClass,display,subject,documents,captureSource,sender) => renderOpenedEmail(panel,text,links,null,bodyClass,display,subject,documents,captureSource,sender)});
   }
   listenForReviewChanges();

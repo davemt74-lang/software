@@ -18,3 +18,14 @@ foreach (['aud'=>'other','iss'=>'other','email'=>'other@example.test','email_ver
         'reject a signed delivery with invalid '.$keyName);
 }
 inbox_check(!vp3_gmail_push_auth_v1($token($claims).'x',$pushSettings,$now,$loadKeys),'reject a changed token signature');
+
+// The HTTP entry point shares the bootstrap's global configuration with the Gmail client.
+$entryCheck = <<<'PHP'
+ob_start();
+$_SERVER['REQUEST_METHOD']='POST';
+require $argv[1];
+ob_end_clean();
+if (http_response_code()!==403 || !isset($config['db']) || vp3_gmail_push_config_v1()===null) exit(1);
+PHP;
+exec(escapeshellarg(PHP_BINARY).' -r '.escapeshellarg($entryCheck).' '.escapeshellarg(dirname(__DIR__,2).'/api/gmail-push-v1.php'),$entryOutput,$entryStatus);
+inbox_check($entryStatus===0,'the real webhook rejects unsigned requests and preserves server database and Gmail settings');

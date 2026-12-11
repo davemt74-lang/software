@@ -37,7 +37,7 @@ try {
         timedOut=true;
         return;
       }
-      return route.fulfill({json:{ok:true,review:{state:'needs_start',limit:50,inbox_background:{state:'checked'},
+      return route.fulfill({json:{ok:true,review:{state:'needs_start',limit:50,inbox_background:{state:'checked',last_checked_at:'2026-12-11T13:00:00Z'},
         inbox_updates:result?.updates ?? {scope_ref:'e'.repeat(64),pending:false,latest:null}}}});
     }
     const messages=[];
@@ -68,6 +68,9 @@ try {
   await page.waitForResponse(response=>response.url().includes('gmail-inbox-initial')&&response.request().method()==='POST',{timeout:45000});
   assert.equal(await card.count(),1);
   assert.equal(documentLoads,1);
+  const monitor=await page.evaluate(()=>[window.VP3GmailInboxInitialV1.scanDiagnostics(56),window.VP3GmailInboxInitialV1.scanDiagnostics(57)]);
+  assert.equal(monitor[0]?.last_checked_at,'2026-12-11T13:00:00Z');
+  assert.equal(monitor[1],null);
   assert.ok(timedOut && statusReads>=3 && postReads>=1);
   console.log('PASS '+(push?'Google push':'scheduled scan')+' and replay while Chat 56 stays open: one durable post, one visible card, Open and Reply, no clicks or refresh');
 } finally { await browser.close(); }
