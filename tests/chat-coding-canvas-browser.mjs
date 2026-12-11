@@ -40,7 +40,8 @@ let revision = 1;
 let jobNumber = 0;
 let deferFirstTick = true;
 let testState = '';
-let conversation = 42;
+const systemChatId = 43;
+const chatActions = [];
 let expectedAgent = 7;
 let activeTick;
 let listGate;
@@ -69,7 +70,13 @@ await page.route('https://external.test/**',route => {
 await page.route('https://canvas.test/api/**',async route => {
   const body = route.request().postDataJSON() || {};
   if (!route.request().url().endsWith('/coding')) {
-    if (body.action === 'new') return route.fulfill({json:{ok:true,conversation_id:++conversation}});
+    chatActions.push(body.action);
+    if (body.action === 'first_chat') {
+      return route.fulfill({json:{ok:true,conversation_id:expectedAgent === 0 ? systemChatId : 42}});
+    }
+    if (body.action === 'new') {
+      return route.fulfill({status:409,json:{ok:false,message:'Only the explicit New Chat action creates a conversation.'}});
+    }
     return route.fulfill({json:{ok:true,conversation_id:body.conversation_id,conversations:[],updates:[],messages:[]}});
   }
 
@@ -453,7 +460,9 @@ try {
   await panel.getByRole('button',{name:'Build new'}).click();
   await status.getByText('Working on the canvas · fixture-coder',{exact:true}).waitFor();
   const bound = await page.evaluate(() => window.STONEFELLOW_CHAT_CONTINUITY.conversationId());
-  assert.equal(bound,conversation);
+  assert.equal(bound,systemChatId,'The canvas binds to the existing system-agent chat');
+  assert.ok(chatActions.includes('first_chat'));
+  assert.ok(!chatActions.includes('new'),'Starting a canvas cannot create a chat');
   assert.equal(records('build').at(-1).conversation_id,bound);
   await loadChat(bound);
   await launch.click();
