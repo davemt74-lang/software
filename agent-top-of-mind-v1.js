@@ -856,7 +856,8 @@
     if(current.hasChat&&current.cid>0&&snapshot.state==='ready'&&snapshot.discovery&&window.VP3Discovery){
       const focus=snapshot.discovery.focus;
       result+='<section class="agent-top-of-mind-context vp3-decision-focus"><strong>'+(focus?'Current focus · '+esc(focus):'Focus &amp; Curiosity')+'</strong>'
-        +'<button type="button" data-vp3-discover>'+(snapshot.discovery.ready&&window.VP3Discovery.ready?.()?'Try a new idea':(focus?'Manage focus':'Set a focus'))+'</button></section>';
+        +'<button type="button" data-vp3-discover>'+(snapshot.discovery.ready&&window.VP3Discovery.ready?.()?'Try a new idea':(focus?'Manage focus':'Set a focus'))+'</button>'
+        +(window.VP3Education?'<button type="button" data-vp3-education>Education</button>':'')+'</section>';
     }
     const counts=[];
     if(current.hasChat&&current.cid>0&&Array.isArray(snapshot.catchup?.items)){
@@ -1382,6 +1383,10 @@
       return;
     }
     const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87;
+    if(event.target.closest('[data-vp3-education]')){
+      if(actionScope()&&window.VP3Education){window.STONEFELLOW_NOTIFICATION_CENTER?.close?.();window.VP3Education.open();}
+      return;
+    }
     if(event.target.closest('[data-vp3-discover]')){
       if(actionScope()&&window.VP3Discovery){window.STONEFELLOW_NOTIFICATION_CENTER?.close?.();void window.VP3Discovery.open();}
       return;

@@ -14,3 +14,13 @@
 .vp3-education select{width:100%;font-size:16px}
 .vp3-education .vp3-d-knowledge{text-align:center;justify-content:center}
 .vp3-education>div>.vp3-d-hint{padding:10px 20px}
+.vp3-education label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:15px 0;font-size:14px;font-weight:650}
+.vp3-education input[type=text],.vp3-education select{min-width:0;width:100%;box-sizing:border-box;padding:10px;border:1px solid #cad6df;border-radius:10px;font:16px/1.4 system-ui;color:#17273a;background:white}
+.vp3-education .edu-intro>.vp3-d-primary{margin:4px 0 14px}
+.vp3-education .edu-status{padding:12px 18px}
+.vp3-education .edu-status summary{cursor:pointer}
+.edu-material{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;justify-items:start;overflow-wrap:anywhere;padding:14px;background:#edf5f4;border-radius:12px;margin:10px 0}
+.edu-material small{color:#145a4d;font-weight:650}
+.edu-material a{color:#16498b;text-decoration:underline;padding:8px 0}
+.edu-material>div{width:100%}
+.vp3-education button{max-width:100%;white-space:normal;overflow-wrap:anywhere}

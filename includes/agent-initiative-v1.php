@@ -1910,7 +1910,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $preparationHistory=[];
         $creativeFeedback=[];$direction=[];
         if($planning){
-            $direction=vp3_discovery_context_v1(vp3_discovery_read_v1($pdo,$live,$binding),time());
+            $direction=vp3_education_direction_v1($pdo,$live,$binding,vp3_discovery_read_v1($pdo,$live,$binding));
             require_once __DIR__.'/agent-initiative-creative-feedback-v1.php';
             $creativeFeedback=vp3_creative_feedback_v1($pdo,$live,$binding,$evidence);
         }
@@ -1924,7 +1924,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 try{
                     $verifySources();
                     if($planning&&(vp3_creative_feedback_v1($pdo,$live,$binding,$evidence)!==$creativeFeedback
-                ||vp3_discovery_context_v1(vp3_discovery_read_v1($pdo,$live,$binding),time())!==$direction)){
+                ||vp3_education_direction_v1($pdo,$live,$binding,vp3_discovery_read_v1($pdo,$live,$binding))!==$direction)){
                         throw new Vp3InitiativeSourcesChangedV1();
                     }
                     if($preparationHistory&&vp3_initiative_preparation_history_v1($pdo,$live,$binding,$evidence)!==$preparationHistory){
@@ -2141,7 +2141,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $evidence=$reportOnly===null
             ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload):[];
         if($planning&&(vp3_creative_feedback_v1($pdo,$live,$binding,$evidence)!==$creativeFeedback
-                ||vp3_discovery_context_v1(vp3_discovery_read_v1($pdo,$live,$binding),time())!==$direction)){
+                ||vp3_education_direction_v1($pdo,$live,$binding,vp3_discovery_read_v1($pdo,$live,$binding))!==$direction)){
             throw new Vp3InitiativeSourcesChangedV1();
         }
         if($reportOnly!==null)vp3_initiative_specialist_report_only_v1($pdo,$live,$binding,$reportOnly);

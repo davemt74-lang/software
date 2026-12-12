@@ -108,7 +108,7 @@ function vp3_discovery_public_v1(array $row,int $now): array
     $trial=empty($body['paused'])&&($body['trial']['expires']??0)>$now?$body['trial']:null;
     if($trial){
         $trial['from']=array_values(array_unique(array_column($trial['basis'],'from')));
-        unset($trial['basis']);
+        unset($trial['basis'],$trial['education']);
     }
     return ['revision'=>$row['revision'],'paused'=>!empty($body['paused']),
         'focus'=>$focus&&(!$focus['until']||$focus['until']>$now)?$focus:null,
@@ -120,7 +120,7 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
 {
     if($cid<1||$aid<0||vp3_participant_scope_v1()!==null||!has_permission('chat.access',$user))throw new RuntimeException('Private Chat required.',403);
     return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$aid,$cid,$input):array{
-        $write=!in_array($input['action']??null,['read','education_home','education_open'],true);
+        $write=!in_array($input['action']??null,['read','education_home','education_open','education_sources','education_create'],true);
         $work=static function()use($pdo,$user,$aid,$cid,$input,$write):array{
             if($write)vp3_initiative_owner_lock_v1($pdo,$user);
             $binding=vp3_initiative_policy_v1($user,$aid);
@@ -138,6 +138,11 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             $now=time();
             if(isset($row['body']['trial'])&&!vp3_learning_current_v1($pdo,$live,$aid,$row['body']['trial'])){
                 unset($row['body']['trial']);
+            }
+            if(!$write&&!empty($row['body']['trial']['education']['key'])){
+                require_once __DIR__.'/agent-education-build-v1.php';
+                $material=vp3_education_material_v1($pdo,$live,$binding,$row['body']['trial']);
+                if($material)$row['body']['trial']['material']=$material;
             }
             if($write){
                 if(($input['scope']??null)!==$scope||($input['revision']??null)!==$row['revision']){
