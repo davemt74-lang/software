@@ -11,9 +11,12 @@ try{
   check(await writes()===0&&Number(f.scalar('SELECT COUNT(*) FROM agent_github_retries_v1'))===0,'review performs no external write and creates no action receipt');
   const review=response.data.review,payload={watch_id:watchId,run_id:102,review_epoch:review.review_epoch,review_revision:review.review_revision};
   const simultaneous=await Promise.all([f.call('retry_approve',payload),f.call('retry_approve',payload),f.call('retry_approve',payload)]);
+  if(simultaneous.some(item=>item.status!==200))console.error('Concurrent approval statuses',simultaneous.map(item=>[item.status,item.data?.error]));
   check(simultaneous.every(item=>item.status===200)&&new Set(simultaneous.map(item=>item.data.retry.id)).size===1,'concurrent approvals recover one durable receipt');
   check(await writes()===1&&Number(f.scalar('SELECT COUNT(*) FROM agent_github_retries_v1'))===1,'concurrent HTTP workers dispatch exactly one retry');
   const id=simultaneous[0].data.retry.id;
+  const replay=await f.call('retry_approve',payload);
+  check(replay.status===200&&replay.data.retry.id===id&&await writes()===1,'a lost acknowledgement recovers the original action without another dispatch');
   response=await f.call('retry_status',{retry_id:id});check(response.data.retry.state==='submitted'&&await writes()===1,'read-only status does not redispatch the original request');
   response=await f.call('retry_approve',{...payload,conversation_id:12});check(response.status===404||response.status===403,'another Chat cannot appropriate or resend the retry');
   response=await f.call('retry_approve',{...payload,csrf_token:'wrong'});check(response.status===419&&await writes()===1,'invalid CSRF cannot authorize a writer');
