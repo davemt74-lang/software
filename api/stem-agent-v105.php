@@ -269,35 +269,47 @@ try{
     $measurements=$rawState['source_analysis']??[];
     unset($rawState['source_analysis']);
     $advice=preg_match('/\b(suggest|recommend|advice|preferences?)\b/i',$message);
-    $controls=[];$showPreferences=false;
-    $preferences=$advice&&$canReview()?stem_review_suggestions($pdo,$userId,$trackId,$agentId,$conversationId,$media,$controls):[];
+    $explain=preg_match('/^(?:what (?:have you|did you) (?:learn|learned)(?: about (?:my |this |the )?(?:mix|song|track|stems?))?|(?:show|explain|review) (?:my )?(?:mix learning|learned (?:mix )?preferences|trim suggestions?))[?!. ]*$/i',$message);
+    $previewRequest=preg_match('/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i',$message);
+    $controls=[];$showPreferences=false;$learning=[];
+    $reviewAllowed=($advice||$explain||$previewRequest||isset($input['preview_id']))&&$canReview();
+    $preferences=$reviewAllowed?stem_review_suggestions($pdo,$userId,$trackId,$agentId,$conversationId,$media,$controls,$learning):[];
     $direct=$advice?null:stem_agent_v105_direct($message,$studioStems);
     $source=null;
     if(isset($input['preview_id'])){
-        $source=stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,false);
+        $source=stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,false,$learning);
         $direct=['commands'=>[['type'=>'v159_track_state','action'=>'trim','stem_ids'=>[$source['stem_id']],'value'=>$input['preview_value']]],'answer'=>'Apply the chosen preview trim.'];
     }elseif($media['stale']){
         $direct=['commands'=>[],'answer'=>'Project audio changed. Reload Studio before editing the new sources.'];
-    }elseif(preg_match('/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i',$message)){
-        $direct=stem_preview_plan($studioStems,$media,is_array($measurements)?$measurements:[],$rawState,$message);
+    }elseif($previewRequest){
+        $direct=stem_preview_plan($studioStems,$media,is_array($measurements)?$measurements:[],$rawState,$message,$learning);
     }elseif(preg_match('/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i',$message)){
         $direct=['commands'=>[],'answer'=>stem_analysis_report($studioStems,$media,is_array($measurements)?$measurements:[],$message)];
-    }elseif(preg_match('/^(?:show |review |what are )?(?:my )?(?:saved |approved )?mix preferences[?!. ]*$/i',$message)){
+    }elseif($explain||preg_match('/^(?:show |review |what are )?(?:my )?(?:saved |approved )?mix preferences[?!. ]*$/i',$message)){
         $showPreferences=true;
         $names=array_column($studioStems,'stem_name','id');
         $labels=[];
         foreach($preferences as $item){
             $value=$item['control']==='trim'?$item['value'].' dB':round($item['value']*100,2).'%';
-            $labels[]=($names[$item['stem_id']]??'Track').' · '.$item['control'].' '.$value;
+            $line=($names[$item['stem_id']]??'Track').' · '.$item['control'].' '.$value;
+            if($item['control']==='trim'&&isset($learning[$item['stem_id']])){
+                $model=$learning[$item['stem_id']];
+                $line.='. '.$model['summary'];
+                if($model['pause'])$line.=' Using the default until a new preference is approved.';
+            }
+            $labels[]=$line;
         }
-        $direct=['commands'=>[],'answer'=>!$media['complete']?'Load all current audio to review mix preferences.':($labels?implode("\n",$labels):'No approved mix preferences for this song and conversation.')];
+        $answer=$labels?implode("\n",$labels):'No approved mix preferences for this song and conversation.';
+        if(!$reviewAllowed)$answer='Music production memory is disabled.';
+        elseif(!$media['complete'])$answer='Load all current audio to review mix preferences.';
+        $direct=['commands'=>[],'answer'=>$answer];
     }elseif(preg_match('/^(?:are (?:all )?(?:my |the )?(?:stems|tracks) (?:ready|loaded)|(?:stem|audio|loading) status|what is still loading)[?!. ]*$/i',$message)){
         $direct=['commands'=>[],'answer'=>sprintf('Studio reports %d of %d sources ready, %d loading, %d unavailable and %d unconfirmed.',$media['ready'],$media['expected'],$media['loading'],$media['failed'],$media['unknown'])];
     }elseif(!$media['complete'] && preg_match('/\b(?:mix|master|balance|evaluate|review|normalize) (?:the |my |this |all )*(?:whole |entire )?(?:mix|song|project|stems|tracks)\b/i',$message)){
         $direct=['commands'=>[],'answer'=>'Only '.$media['ready'].' of '.$media['expected'].' sources are confirmed ready. Finish loading or retry missing audio before a full mix review.'];
     }
     if($direct){$commands=$direct['commands'];$answer=(string)$direct['answer'];$model='deterministic-v105';$provider='local';$complexity='routine';}
-    else{$fallback=$advice?[]:stem_agent_v105_fallback($message,$studioStems);$rawState['_recent_conversation']=$recentHistory;$rawState['agent_context']=$agentContext;$plan=agent_v91_plan_stem($message,$rawState,$track,$user,$fallback,$preferences);$commands=is_array($plan['commands']??null)?$plan['commands']:[];$answer=(string)($plan['answer']??'');$model=(string)($plan['model']??'');$provider=(string)($plan['provider']??($model==='deterministic'?'local':ai_active_provider()));$complexity=(string)($plan['complexity']??'routine');}
+    else{$fallback=$advice?[]:stem_agent_v105_fallback($message,$studioStems);$rawState['_recent_conversation']=$recentHistory;$rawState['agent_context']=$agentContext;$plan=agent_v91_plan_stem($message,$rawState,$track,$user,$fallback,array_slice($preferences,0,12));$commands=is_array($plan['commands']??null)?$plan['commands']:[];$answer=(string)($plan['answer']??'');$model=(string)($plan['model']??'');$provider=(string)($plan['provider']??($model==='deterministic'?'local':ai_active_provider()));$complexity=(string)($plan['complexity']??'routine');}
 
     if($advice&&!$source)$commands=[];
     if($commands && stem_media_evidence(stem_agent_v105_stems($trackId),[])['revision']!==$media['revision']){

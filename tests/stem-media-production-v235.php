@@ -110,5 +110,23 @@ try{
     $current=$readPreferences();
     check(in_array($choice,['accepted','corrected'],true)?$current[0]['value']===$decision['value']:$current===[],'preference updated for '.$choice);
  }
+ $proposal['commands'][0]['action']='trim';
+ $proposal['commands'][0]['value']=-2;
+ $proposal['candidate']=stem_review_candidate($proposal,[['path'=>'stems.6.trim','before'=>0,'after'=>-2]]);
+ $proposal['feedback']=['choice'=>'accepted','value'=>-2];
+ $proposal['feedback_version']=1;
+ $pdo->prepare("UPDATE agent_studio_history SET command_json=? WHERE id=4")->execute([json_encode($proposal)]);
+ $readLearning=static function($uid,$song,$agent,$conversation,$media)use($pdo){
+    $controls=[];$learning=[];
+    stem_review_suggestions($pdo,$uid,$song,$agent,$conversation,$media,$controls,$learning);
+    return $learning;
+ };
+ check($readLearning(1,1,7,101,$audio)[6]['target']===-2.0,'saved trim isolated by stem');
+ foreach([[1,1,8,101],[1,2,7,101],[2,1,7,101],[1,1,7,102]] as $scopeArgs){
+    check($readLearning(...[...$scopeArgs,$audio])===[],'out of scope learning unavailable');
+ }
+ foreach([['revision'=>'new'],['complete'=>false]] as $bad){
+    check($readLearning(1,1,7,101,array_replace($audio,$bad))===[],'stale or incomplete audio disables learning');
+ }
  echo "STEM_MEDIA_PRODUCTION_V235=PASS {$checks} authority, evidence, source and conversation checks\n";
 }finally{if(is_file($temp.'/uploads/stems/tone.mp3'))unlink($temp.'/uploads/stems/tone.mp3');rmdir($temp.'/uploads/stems');rmdir($temp.'/uploads');rmdir($temp);}

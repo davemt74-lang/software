@@ -135,33 +135,91 @@ function stem_review_save(PDO $pdo,int $uid,int $trackId,int $agentId,int $conve
     }
     $record['feedback_version']=($record['feedback_version']??0)+1;
     $record['feedback']=$review;
+    if(!isset($review['value']))$record['feedback_reset']=true;
     $u=$pdo->prepare('UPDATE agent_studio_history SET command_json=? WHERE id=? AND user_id=? AND command_json=?');
     $u->execute([json_encode($record,JSON_THROW_ON_ERROR),$id,$uid,$original]);
     if($u->rowCount()!==1)throw new RuntimeException('Feedback changed. Reload Studio.');
     return ['feedback'=>$review,'version'=>$record['feedback_version']];
 }
 
-function stem_review_suggestions(PDO $pdo,int $uid,int $trackId,int $agentId,int $conversationId,array $media,?array &$controls=null): array
+// Rebuild from reviewed, verified edits so revoking consent needs no background job.
+// Never score the first saved edit against itself. Only later previews with a
+// still-approved recommendation source can contribute to the comparison.
+function stem_trim_learning(array $samples): array
+{
+    $target=$samples[0]['value'];
+    $corrections=0;$matches=0;$better=0;$worse=0;$ties=0;$delta=0;
+    $versions=array_column($samples,'version','id');
+    $evaluating=true;
+    foreach($samples as $sample){
+        $value=$sample['value'];
+        $preview=$sample['preview'];
+        if(abs($value-$target)<=.5){
+            $matches++;
+            if($sample['corrected']||($preview&&abs($value-$preview['value'])>.001))$corrections++;
+        }
+        // A new approved default or direct edit starts a fresh comparison period.
+        if(!isset($preview['learned_from'],$preview['baseline']))$evaluating=false;
+        if(!$evaluating)continue;
+        $prior=$preview['learned_from'];
+        if($prior['id']>=$sample['id']||($versions[$prior['id']]??null)!==$prior['version'])continue;
+        $improvement=abs($value-$preview['baseline'])-abs($value-$preview['value']);
+        $delta+=$improvement;
+        if(abs($improvement)<.001)$ties++;
+        elseif($improvement>0)$better++;
+        else $worse++;
+    }
+    $count=$better+$worse+$ties;
+    $summary=$matches.' saved '.($matches===1?'choice':'choices').' within 0.5 dB of '.$target.' dB';
+    if($corrections>=2)$summary.=", including $corrections similar corrections";
+    $summary.='.';
+    if($count){
+        $gain=round(abs($delta)/$count,2);
+        $times=static fn(int $n)=>$n.($n===1?' time':' times');
+        $summary.=' Compared with the default, personalized trim was closer to your saved choice '.$times($better).', farther '.$times($worse).' and tied '.$times($ties).'.';
+        $summary.=$gain==0?' Average errors were equal.':" Average error was $gain dB ".($delta>0?'lower.':'higher.');
+    }else $summary.=' No later approved comparison yet.';
+    return ['target'=>$target,'summary'=>$summary,'id'=>$samples[0]['id'],'version'=>$samples[0]['version'],
+        'revision'=>hash('sha256',json_encode($versions,JSON_THROW_ON_ERROR)),
+        'pause'=>$worse>=2&&$delta<-.001];
+}
+
+function stem_review_suggestions(PDO $pdo,int $uid,int $trackId,int $agentId,int $conversationId,array $media,?array &$controls=null,?array &$learning=null): array
 {
     if(empty($media['complete']))return [];
     $q=$pdo->prepare("SELECT h.command_json,h.id FROM agent_studio_history h JOIN agent_studio_sessions s ON s.id=h.session_id
         WHERE h.user_id=? AND s.user_id=? AND s.track_id=? AND h.role='assistant' AND h.status='success'
         AND h.command_json LIKE '%\"feedback\"%' ORDER BY h.id DESC LIMIT 200");
     $q->execute([$uid,$uid,$trackId]);
-    $seen=[];$suggestions=[];
+    $seen=[];$suggestions=[];$samples=[];$closed=[];
     while($row=$q->fetch(PDO::FETCH_ASSOC)){
         $record=json_decode($row['command_json'],true);
         if(($record['agent_id']??-1)!==$agentId||($record['conversation_id']??0)!==$conversationId
             ||($record['media']['revision']??'')!==$media['revision']||empty($record['candidate']))continue;
         $candidate=$record['candidate'];$feedback=$record['feedback']??[];
         $key=$candidate['stem_id'].'.'.$candidate['control'];
+        $approved=in_array($feedback['choice']??'',['accepted','corrected'],true);
+        if($learning!==null&&$candidate['control']==='trim'&&!isset($closed[$key])){
+            if(!$approved||!empty($record['feedback_reset']))$closed[$key]=true;
+            if($approved&&is_numeric($feedback['value']??null)&&abs((float)$feedback['value'])<=12
+                &&!empty($record['event_id'])&&($record['outcome']??'')==='success'){
+                $samples[$candidate['stem_id']][]=[
+                    'id'=>(int)$row['id'],'version'=>(int)$record['feedback_version'],
+                    'value'=>(float)$feedback['value'],'corrected'=>$feedback['choice']==='corrected',
+                    'preview'=>isset($record['decision'])?($record['preview_source']??null):null,
+                ];
+            }elseif($approved)$closed[$key]=true;
+        }
         if(isset($seen[$key]))continue;
         $seen[$key]=true;
-        if(!in_array($feedback['choice']??'',['accepted','corrected'],true))continue;
+        if(!$approved)continue;
         if($controls!==null)$controls[]=['history_id'=>(int)$row['id'],'candidate'=>$candidate,
             'feedback'=>$feedback,'version'=>$record['feedback_version']??0];
         $suggestions[]=['stem_id'=>$candidate['stem_id'],'control'=>$candidate['control'],'value'=>$feedback['value']];
-        if(count($suggestions)>=12)break;
+        if(count($suggestions)>=12&&$learning===null)break;
+    }
+    if($learning!==null){
+        foreach($samples as $id=>$group)$learning[$id]=stem_trim_learning($group);
     }
     return $suggestions;
 }
@@ -219,7 +277,7 @@ function stem_analysis_report(array $sources,array $media,array $input,string $m
 }
 
 // Offer one conservative input trim reduction. Source peaks cannot predict the master.
-function stem_preview_plan(array $sources,array $media,array $measurements,array $state,string $message): array
+function stem_preview_plan(array $sources,array $media,array $measurements,array $state,string $message,array $learning=[]): array
 {
     $answer=static fn($text,$preview=null)=>['commands'=>[],'answer'=>$text,'preview'=>$preview];
     if(empty($media['complete'])||!empty($state['recording']))return $answer('Finish recording and load all current audio before previewing a mix change.');
@@ -227,7 +285,7 @@ function stem_preview_plan(array $sources,array $media,array $measurements,array
     stem_analysis_report($sources,$media,$measurements,$message,$valid);
     $tracks=array_column((array)($state['stems']??[]),null,'id');
     $solo=(bool)array_filter($tracks,static fn($row)=>!empty($row['solo']));
-    $best=null;
+    $best=null;$matched=false;
     foreach($valid as $id=>$m){
         $row=$tracks[$id]??[];
         $trim=$row['trim']??null;
@@ -237,15 +295,39 @@ function stem_preview_plan(array $sources,array $media,array $measurements,array
         if($level<=-3||($best&&$level<=$best['level']))continue;
         $value=max(-12,$trim-6,floor((-3-$m['peak'])*10)/10);
         if($value>=$trim)continue;
-        $best=$m+['stem_id'=>$id,'previous'=>(float)$trim,'value'=>$value,'level'=>round($level,2)];
+        $plan=$m+['stem_id'=>$id,'previous'=>(float)$trim,'value'=>$value,'level'=>round($level,2)];
+        $memory=$learning[$id]??null;
+        if($memory){
+            $target=$memory['target'];
+            $plan['learning_revision']=$memory['revision'];
+            if($memory['pause']){
+                $plan['reason']='I used the default because personalized trim was farther from your saved choices on average.';
+            }elseif($m['peak']+$target> -1){
+                $plan['reason']='I used the default because the saved trim would leave less than 1 dB of headroom.';
+            }elseif($target>=$trim){
+                // Do not keep suggesting a reduction the owner already declined.
+                $matched=true;
+                continue;
+            }else{
+                $plan['baseline']=$value;
+                $plan['value']=max(-12,$trim-6,$target);
+                $plan['learned_from']=['id'=>$memory['id'],'version'=>$memory['version']];
+                $plan['reason']="Your saved trim is $target dB. The default would be $value dB.";
+                if($plan['value']!=$target)$plan['reason'].=' This step is limited to 6 dB.';
+            }
+            $plan['reason'].=' '.$memory['summary'];
+        }
+        $best=$plan;
     }
+    if(!$best&&$matched)return $answer('The eligible trim already matches or is below your saved setting. No adjustment suggested.');
     if(!$best)return $answer('No eligible measured track needs a trim reduction. Check Analyze for unavailable sources, mute and solo settings.');
     $text="{$best['name']} has a source peak of {$best['peak']} dBFS. With current trim the estimated peak is {$best['level']} dBFS. Try {$best['value']} dB trim instead of {$best['previous']} dB to leave more headroom. This cannot repair clipping in the recording.";
+    if(isset($best['reason']))$text.=' '.$best['reason'];
     return $answer($text,$best);
 }
 
 // A completed recommendation may be rejected or used once to request a verified edit.
-function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conversation,array $input,array $media,bool $reject): array
+function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conversation,array $input,array $media,bool $reject,array $learning=[]): array
 {
     $id=(int)($input['preview_id']??0);
     $q=$pdo->prepare("SELECT command_json FROM agent_studio_history WHERE id=? AND user_id=? AND session_id=? AND role='assistant' AND status='success'");
@@ -256,6 +338,8 @@ function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conver
     if(!$plan||isset($record['decision'])||$record['agent_id']!==$agent||$record['conversation_id']!==$conversation
         ||$record['media']['revision']!==$media['revision']||!$media['complete'])throw new RuntimeException('Preview expired. Request a new suggestion.');
     if(!$reject){
+        if(($plan['learning_revision']??null)!==($learning[$plan['stem_id']]['revision']??null))
+            throw new RuntimeException('Saved preferences changed. Request a new suggestion.');
         $value=$input['preview_value']??null;
         $state=$input['state']??[];
         $track=array_column((array)($state['stems']??[]),null,'id')[$plan['stem_id']]??[];
