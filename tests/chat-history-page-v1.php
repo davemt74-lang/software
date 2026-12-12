@@ -17,6 +17,16 @@ do{
 }while($page['has_more']);
 check(count($seen)===325&&$pages===22);
 $first=vp3_chat_history_window_v1($pdo,35,[]);check(array_column($first['rows'],'id')===range(311,325));
+$brief=json_encode(['source'=>'agent_initiative_morning_brief']);
+$mark=$pdo->prepare('UPDATE chat_messages SET context_json=? WHERE id=?');
+$mark->execute([$brief,318]);
+$quick=vp3_chat_history_window_v1($pdo,35,['start_main_feed'=>true]);
+check(array_column($quick['rows'],'id')===range(319,325)&&$quick['page']['resume_history']==='older');
+$back=vp3_chat_history_window_v1($pdo,35,['before_message_id'=>$quick['page']['before_message_id']]);
+check(array_column($back['rows'],'id')===range(304,318));
+check(count(vp3_chat_history_window_v1($pdo,35,['start_main_feed'=>true,'source_message_id'=>318])['rows'])===15);
+$mark->execute(['{}',318]);$mark->execute([$brief,324]);
+check(count(vp3_chat_history_window_v1($pdo,35,['start_main_feed'=>true])['rows'])===15);
 foreach([-1,1.5,true,[],9007199254740992,'35 OR 1=1'] as $invalid){
  try{vp3_chat_history_window_v1($pdo,35,['before_message_id'=>$invalid]);throw new LogicException('Accepted invalid cursor');}
  catch(RuntimeException $e){check($e->getCode()===422);}
@@ -29,6 +39,12 @@ $pdo->exec('CREATE TABLE agent_chat_read_receipts_v1(owner_user_id INTEGER,agent
 $r=$pdo->prepare("INSERT INTO agent_chat_read_receipts_v1 VALUES(1,0,35,?,'2026-11-30')");for($i=1;$i<200;$i++)$r->execute([$i]);
 $landing=vp3_chat_history_window_v1($pdo,35,[],1,0);check($landing['page']['oldest_unread_message_id']===200);
 check(array_column($landing['rows'],'id')===range(200,214));check($landing['page']['has_more']&&$landing['page']['has_newer']);
+$mark->execute([$brief,208]);
+$quick=vp3_chat_history_window_v1($pdo,35,['start_main_feed'=>true],1,0);
+check(array_column($quick['rows'],'id')===range(200,207)&&$quick['page']['resume_history']==='newer');
+check($quick['page']['oldest_unread_message_id']===200&&$quick['page']['latest_message_id']===325);
+$back=vp3_chat_history_window_v1($pdo,35,['after_message_id'=>207,'through_message_id'=>325],1,0);
+check(array_column($back['rows'],'id')===range(208,222));
 $small=vp3_chat_history_window_v1($pdo,35,['compact_history'=>true],1,0);
 check($small['page']['limit']===3 && array_column($small['rows'],'id')===range(200,202));
 check($small['page']['has_more'] && $small['page']['has_newer'] && $small['page']['oldest_unread_message_id']===200);
