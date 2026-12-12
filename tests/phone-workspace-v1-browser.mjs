@@ -80,6 +80,7 @@ const server=http.createServer((req,res)=>{
    else if(input.action==='chunk'){
     assert.equal(input.token,token);assert.equal(Buffer.from(input.pcm,'base64').length,128000);
     result={call_id:outgoingId,seq:input.seq,speaker:'remote_audio',text:state.operator_live.fixtureConversation?'Agent, which day works?':'Fixture caller <script>words</script> I will send $50 tomorrow.'};
+    if(state.operator_live.fixtureCoach)result.text=input.seq===1?'I can deliver next week.':'Have a great day.';
     if(state.operator_live.controls_available)result.audio_seconds_remaining=120*(state.operator_live.fixtureMode==='both'?2:1)-input.seq*(state.operator_live.fixtureMode==='both'?8:4);
     if(state.operator_live.fixtureMode==='both'){assert.equal(Buffer.from(input.local_pcm,'base64').length,128000);result.local_text='Fixture owner words';}
     else assert.equal(input.local_pcm,undefined);
@@ -87,8 +88,15 @@ const server=http.createServer((req,res)=>{
    }
    else if(input.action==='suggest'){
     assert.equal(input.token,token);assert.equal(state.operator_live.fixtureAssist,true);
+    if(input.coach){
+      assert.deepEqual(input.coach,{token:'bound',goal:'delivery',method:'trial-v1'});
+      assert.equal(input.receipts[0].speaker,'remote_audio');
+      const seq=input.receipts.at(-1).seq;
+      result={call_id:outgoingId,based_on_seq:seq,prior_call_count:1,speech_enabled:false,suggestion:'What day can we expect delivery?',coaching:{seq,goal:'delivery',proof:'f'.repeat(64)}};
+    }else{
     assert.ok(input.receipts.some(r=>r.speaker==='remote_audio')&&input.receipts.some(r=>r.speaker==='local_audio'));
     result={call_id:outgoingId,based_on_seq:input.receipts.at(-1).seq,suggestion:'Ask which detail matters most.',prior_call_count:2,speech_enabled:false,speech_proof:'d'.repeat(64)};
+    }
    }
    else if(input.action==='voice_prepare'){
     assert.equal(input.token,token);assert.equal(input.proof,'d'.repeat(64));
@@ -197,6 +205,9 @@ const server=http.createServer((req,res)=>{
    if(values.action==='operator_review'){
      const contact=state.contacts[0],review={summary:'',notes:'',next_step:'',outcome:'unreviewed',revision:0};
      result={contact,contact_id:contact.id,peer:contact.phone_e164,binding:'a'.repeat(64),preference:{style:'warm',guidance:'Morning',revision:1},history:[{summary:'Review the quote',created_epoch:1751100000}],tasks:[],review};
+     if(values.mode==='coach')Object.assign(result,{call_id:outgoingId,token:'bound',
+       goals:[{key:'delivery',text:'Confirm delivery date'},{key:'price',text:'Confirm price'}],
+       methods:[{version:'trial-v1',title:'Approved trial',goal:'delivery',approach:'Ask for a specific day.'}]});
      if(values.mode==='improvement'){
        const t=learning.improvement,decision=values.decision;
        assert.equal(values.token,t.token);
@@ -1480,6 +1491,91 @@ try{
   for(const row of actualState.voicemails){if(row.transcript)assert.ok((await page.locator('#chatThread').innerText()).includes(row.transcript));}
   assert.equal(await page.locator('.vp3-phone-voicemail a[href^="javascript:"],.vp3-phone-voicemail audio[src^="javascript:"]').count(),0);
   await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-real-projection.png')});
+ });
+ await check('desktop coaching is private, manual and reversible without captions or extra model access',async()=>{
+  await fresh();captionCalls=[];await enable();await call();
+  const peer='+16025550555',contact={id:18,name:'Alex',phone_e164:peer,revision:'c'.repeat(64)};
+  Object.assign(state,{training_private:true,review_available:true,contacts:[contact],calls:[{public_id:outgoingId,peer_e164:peer,number_id:1,agent_id:2,conversation_id:10,state:'answered',direction:'outbound'}]});
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  const drawer=page.locator('.vp3-phone-panel'),coach=drawer.locator('.vp3-call-coach');
+  const press=(where,name)=>where.getByRole('button',{name,exact:true}).click({timeout:5000});
+  await press(drawer,'Open live call canvas');await press(drawer,'Start private coaching');
+  await coach.getByText('0 of 2 achieved').waitFor({timeout:4000});
+  assert.equal(await coach.getByRole('button',{name:'Suggest for this objective'}).count(),0);
+  await coach.getByLabel('Progress for Confirm delivery date').selectOption('achieved');
+  await coach.getByText('1 of 2 achieved').waitFor({timeout:3000});
+  await press(drawer,'1 open');
+  await press(coach,'Refresh objectives');
+  await coach.getByText('1 of 2 achieved').waitFor({timeout:3000});
+  assert.equal(await coach.getByLabel('Progress for Confirm delivery date').inputValue(),'achieved');
+  await press(coach,'Stop coaching');
+  assert.equal(await coach.count(),0);
+  await press(drawer,'Start private coaching');
+  await coach.getByText('0 of 2 achieved').waitFor({timeout:4000});
+  state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  assert.equal(await coach.count(),0);
+  assert.equal(captionCalls.length,0);
+  assert.equal(apiCalls.filter(a=>a.mode==='learn').length,0);
+  await page.evaluate(()=>phoneFixture.calls.at(-1).emit('disconnect'));
+ });
+ await check('private coaching at 320px follows caller topics and keeps suggested words out of speech and saved grades',async()=>{
+  await fresh('',{viewport:{width:320,height:740}});captionCalls=[];await enable();await call();await page.waitForFunction(()=>phoneFixture.calls.at(-1)?.status()==='open');
+  await page.evaluate(()=>{
+    const ctx=new AudioContext({sampleRate:48000}),remote=ctx.createMediaStreamDestination();
+    const a=ctx.createOscillator(),gain=ctx.createGain();gain.gain.value=.05;a.connect(gain);gain.connect(remote);a.start();
+    phoneFixture.calls.at(-1).getRemoteStream=()=>remote.stream;phoneFixture.coachAudio=ctx;void ctx.resume();
+  });
+  const peer='+16025550555',contact={id:18,name:'Alex',phone_e164:peer,revision:'c'.repeat(64)};
+  Object.assign(state,{training_private:true,review_available:true,contacts:[contact],calls:[{public_id:outgoingId,peer_e164:peer,number_id:1,agent_id:2,conversation_id:10,state:'answered',direction:'outbound'}],
+    operator_live:{available:true,assist_available:true,eligible:true,call_id:outgoingId,state:'off',reason:'',fixtureCoach:true}});
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  const drawer=page.locator('.vp3-phone-panel'),live=drawer.locator('.vp3-call-canvas'),post=drawer.locator('.vp3-post-call');
+  const coach=live.locator('.vp3-call-coach'),captions=live.locator('.vp3-phone-live-caption');
+  const press=(where,name)=>where.getByRole('button',{name,exact:true}).click({timeout:6000});
+  await press(drawer,'Open live call canvas');await press(live,'Start private coaching');
+  await coach.getByText('0 of 2 achieved').waitFor({timeout:5000});
+  assert.equal(captionCalls.length,0);
+  await coach.getByLabel('Progress for Confirm price').selectOption('achieved');
+  await coach.getByText('1 of 2 achieved').waitFor({timeout:2500});
+  assert.match(await coach.innerText(),/Ask for a specific day/);
+  await press(captions,'Live transcription');
+  await captions.getByLabel(/Everyone agrees that recent captions/).check();
+  await captions.getByLabel('Everyone on this call has agreed to live Cloud AI transcription.',{exact:true}).check();
+  await press(captions,'Start live captions');
+  await coach.getByText('Possible topic match').waitFor({timeout:19000});
+  assert.equal(captionCalls.filter(row=>row.action==='suggest').length,0);
+  await press(coach,'Suggest for this objective');
+  await coach.getByText('What day can we expect delivery?').waitFor({timeout:8000});
+  assert.equal(await coach.locator('img').count(),0);assert.equal(await live.getByText('Exact synthetic voice script').count(),0);
+  await press(coach,'Improve suggestion');
+  const edit=coach.getByLabel('Improve the wording');
+  await edit.fill('Please confirm Friday delivery.');
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  await coach.getByText(/Before you wrap up · 1 open/).waitFor({timeout:16000});
+  assert.equal(await edit.inputValue(),'Please confirm Friday delivery.');
+  await press(drawer,'Wrap up · 1 open');
+  assert.equal(await edit.inputValue(),'Please confirm Friday delivery.');
+  assert.ok(await drawer.locator('.vp3-call-tools').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  assert.ok(await coach.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await press(coach,'Use revised suggestion');
+  await coach.getByText('Please confirm Friday delivery.').waitFor({timeout:3000});
+  await coach.getByLabel('Progress for Confirm delivery date').selectOption('partial');
+  assert.equal(captionCalls.filter(row=>row.action==='suggest').length,1);
+  assert.equal(captionCalls.filter(row=>row.action.startsWith('voice_')).length,0);
+  await press(drawer.locator('.vp3-call-tools'),'Hang up');
+  await post.getByRole('button',{name:'Check call result'}).waitFor({timeout:5000});
+  state.calls[0].state='completed';await press(post,'Check call result');
+  await post.getByLabel('Result 1',{exact:true}).waitFor({timeout:3500});
+  assert.equal(await post.getByLabel('Result 1',{exact:true}).inputValue(),'partial');
+  assert.equal(await post.getByLabel('Result 2',{exact:true}).inputValue(),'achieved');
+  assert.equal(apiCalls.filter(a=>a.mode==='learn').length,0);
+  await post.getByLabel(/Suggestion 1 · segment/).selectOption('helped');
+  await press(post,'Save call feedback');
+  await post.getByText(/Feedback saved/).waitFor({timeout:4000});
+  const grade=apiCalls.find(a=>a.mode==='learn');
+  assert.equal(grade.coaching[0].rating,'helped');
+  assert.doesNotMatch(JSON.stringify(grade),/Please confirm Friday|What day can we|I can deliver/);
+  await page.evaluate(()=>phoneFixture.coachAudio.close());
  });
  assert.deepEqual(errors,[]);succeeded=true;console.log('PHONE_WORKSPACE_BROWSER=PASS ('+checks+' cases)');
 }finally{if(!succeeded&&page&&!page.isClosed()){await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-failure.png'),fullPage:true,timeout:5000}).catch(()=>{});}await browser.close();await new Promise(resolve=>server.close(resolve));}

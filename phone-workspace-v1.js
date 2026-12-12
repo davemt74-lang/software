@@ -548,6 +548,16 @@
         const item=node('div','vp3-learning-entry');
         item.append(node('strong',null,label),node('p','vp3-review-copy',value));box.append(item);
       });
+      const stats=data.coaching;
+      if(stats&&(stats.used||stats.dismissed)){
+        const outcomes=node('div','vp3-learning-entry');
+        outcomes.append(node('strong',null,'Private coaching results'),
+          node('p',null,stats.used+' used · '+stats.dismissed+' dismissed'),
+          node('p',null,stats.rated?stats.helped+' of '+stats.rated+' rated helpful':'No helpfulness ratings yet'),
+          node('p',null,stats.assessed?stats.achieved+' of '+stats.assessed+' assessed objectives achieved':'No assessed objectives yet'),
+          node('p','vp3-phone-meta','Only suggestions you reviewed count. Two suggestions for one objective on the same call share one outcome.'));
+        box.append(outcomes);
+      }
       if(data.open.length>3){
         const more=node('details');more.append(node('summary',null,'More open objectives ('+(data.open.length-3)+')'));
         for(const goal of data.open.slice(3))more.append(node('p','vp3-review-copy',goal.text));box.append(more);
@@ -619,7 +629,11 @@
         rows.append(row);add.hidden=fields.length>=12;if(focus)field.focus();
       }
       for(const goal of lesson.goals)addGoal(goal.text,goal.status);
-      if(!lesson.saved)for(const text of info().suggestions||[])addGoal(text);
+      const carried=!lesson.revision?draft.coaching:null;
+      if(carried){
+        for(const g of carried.goals)addGoal(g.text,g.status);
+        box.prepend(node('p','vp3-phone-meta','Draft from live coaching. Check your marks and confirm any suggestions you used. Nothing is saved until you save feedback.'));
+      }else if(!lesson.saved)for(const text of info().suggestions||[])addGoal(text);
       if(!fields.length)addGoal();
       box.append(add);
       if(info().open.length){
@@ -660,6 +674,17 @@
         });
       };
       refreshTrial();
+      const grades=[];
+      for(const receipt of carried?.receipts||lesson.coaching||[]){
+        const label=carried?carried.goals.find(g=>g.key===receipt.goal)?.text:receipt.label;
+        if(!label)continue;
+        const row=node('div','vp3-learning-entry');
+        row.append(node('strong',null,label));
+        const grade=reviewField(row,'Suggestion '+(grades.length+1)+' · segment '+receipt.seq,receipt.rating,'select',0,
+          [['','Leave out'],['used','Used · no rating'],['helped','Used · helpful'],['unhelpful','Used · not helpful'],['dismissed','Dismissed']]);
+        box.append(row);grades.push({receipt,grade,label});
+      }
+      if(grades.length)box.append(node('p','vp3-phone-meta','These ratings are separate from trial and strategy use. Confirm those separately if applicable.'));
       const worked=reviewField(box,'What worked',lesson.worked,'textarea',500);
       const change=reviewField(box,'What to try next',lesson.change,'textarea',500);
       const used=reviewField(box,'Strategy used on this call','','select');
@@ -686,17 +711,28 @@
           if(!field.value.trim()){message.textContent='Add the objective you assessed.';field.focus();return;}
           goals.push({text:field.value.trim(),status:result.value});
         }
-        message.textContent='';return {revision:lesson.revision,goals,worked:worked.value,change:change.value,used:used.value,
+        const coaching=[];
+        const normal=t=>t.trim().toLowerCase().replace(/[?？\s]+$/gu,'').replace(/\s+/gu,' ');
+        for(const {receipt,grade,label} of grades){
+          if(!grade.value)continue;
+          if(!goals.some(g=>normal(g.text)===normal(label))){
+            message.textContent='Keep the original objective for this rating or choose Leave out.';grade.focus();return;
+          }
+          coaching.push({seq:receipt.seq,goal:receipt.goal,proof:receipt.proof,rating:grade.value});
+        }
+        message.textContent='';return {revision:lesson.revision,goals,...(grades.length?{coaching}:{}),worked:worked.value,change:change.value,used:used.value,
           ...(trialCheck?{improvement_used:trialCheck.checked?shownVersion:''}:{})};
       },({learning})=>{
+        draft.coaching=null;
         Object.assign(lesson,learning.lesson);update(learning);forget.hidden=false;
+        if(grades.some(g=>!g.grade.value))editor();
         return 'Feedback saved. Your next briefing is updated.';
       },true);
       box.append(jump);
       const forget=reviewMutation(draft,box,'Forget call feedback','forget',()=>{
         if(window.confirm('Erase feedback for this call? Your review and saved strategies stay separate.'))return {revision:lesson.revision};
       },({learning})=>{
-        update(learning);editor();feedbackArea.querySelector('input')?.focus();
+        draft.coaching=null;update(learning);editor();feedbackArea.querySelector('input')?.focus();
         const status=reviewFeedback(feedbackArea);status.textContent='Feedback erased for this call.';return '';
       });
       forget.hidden=!lesson.saved;
@@ -761,7 +797,7 @@
       }
     }
   }
-  async function openReview(call,contact=null,notes=''){
+  async function openReview(call,contact=null,notes='',coaching=null){
     if(!reviewAllowed()||active||pending.size||call&&!reviewCall(call))return;
     const line=Number(call?.number_id||selectedNumber()?.id);
     const target=call?{call_id:call.public_id}:{contact_id:Number(contact.id),number_id:line};
@@ -773,6 +809,7 @@
     try{
       const data=await api('operator_review',{...target,mode:call?'load':'brief'},'POST',draft.g);
       if(!postCallCurrent(draft)||data.peer!==draft.peer||!data.binding||!data.review||!data.preference||!call&&data.contact_id!==draft.contact)throw phoneError('Call details changed. Reopen Phone.');
+      draft.coaching=coaching?.binding===data.binding?coaching:null;
       draft.data=data;loading.remove();
       if(data.contact?.name)toolbar.lastChild.textContent=data.contact.name+' · '+draft.peer;
       const grid=node('div','vp3-review-grid'),left=node('div','vp3-call-side'),right=node('div','vp3-call-side');
@@ -794,7 +831,7 @@
     }catch(error){
       if(!postCallCurrent(draft))return;
       loading.textContent=error.phonePublicMessage||'Call details are still syncing.';
-      reviewPanel.append(button('Retry review',()=>{if(postCallCurrent(draft))void openReview(call,contact,draft.notes);}));
+      reviewPanel.append(button('Retry review',()=>{if(postCallCurrent(draft))void openReview(call,contact,draft.notes,coaching);}));
       if(draft.notes)reviewPanel.append(node('p','vp3-review-copy',draft.notes));
     }
   }
@@ -815,7 +852,8 @@
   }
   function hideCanvas(){
     if(!canvasEntry)return;
-    canvasEntry.brief=null;
+    canvasEntry.brief=null;clearCoachSpeech(canvasEntry);
+    if(canvasEntry.coaching?.loading)canvasEntry.coaching=null;
     canvasEntry=null;clearInterval(canvasClock);canvasClock=0;
     canvasTools.replaceChildren();canvas.replaceChildren();canvas.hidden=canvasTools.hidden=true;
     panel.classList.remove('is-live-canvas');title.textContent='Phone';tabs.hidden=false;
@@ -954,6 +992,211 @@
     box.prepend(node('p','vp3-phone-meta','For your review only. Nothing here is spoken or sent to the caller.'));
     panel.append(box);
   }
+  // The checklist is local to this call. Captions can point out a topic, never grade it or start a model request.
+  function coachContact(entry){
+    const call=reviewAllowed()&&briefScope(entry);
+    return call&&reviewCall(call)?Number(callerContact(call)?.id)||0:0;
+  }
+  function coachingCurrent(entry,c){
+    return Boolean(c&&entry.coaching===c&&coachContact(entry)===c.id);
+  }
+  const coachTopics=[
+    [/\b(deliver(?:y|ed|ing)?|shipping|shipment|arriv(?:e|al|ing))\b/i,'Which day should we expect it, and who can confirm that?'],
+    [/\b(pric(?:e|ing)|costs?|quot(?:e|ed)|fees?|total)\b/i,'What is the total, including any additional fees?'],
+    [/\b(pay(?:ment|ing)?|invoice|deposit|balance)\b/i,'When is payment due, and what terms apply?'],
+    [/\b(attend(?:ee|ees|ance|ing)?|guest[s]?|participants?|joining)\b/i,'Who will be there? Could we confirm the names?'],
+    [/\b(dates?|times?|schedule|appointment|when|day)\b/i,'Which date and time should we put down?']
+  ];
+  function cueCoach(entry,session,caption,seq){
+    const c=entry.coaching;
+    if(!coachingCurrent(entry,c)||!c.plan||!session.assist||!caption.trim()||
+      (session.participation&&session.participation.snapshot.phase!=='closed'))return;
+    const open=c.plan.goals.filter(g=>g.status!=='achieved');
+    if(!open.length)return;
+    if(/\b(goodbye|bye|have a (?:great|good|nice) day|before (?:we|you) (?:go|hang up)|that.s (?:everything|all)|talk (?:to you )?(?:soon|later))\b/i.test(caption)){
+      if(!c.wrapped){c.wrapped=true;c.cue={wrap:true};}
+      return;
+    }
+    if(c.cue?.wrap)return;
+    if(c.cue&&seq-c.cue.seq>=4)c.cue=null;
+    for(const goal of open){
+      if(c.seen.has(goal.key))continue;
+      const topic=coachTopics.find(([re])=>re.test(goal.text)&&re.test(caption));
+      const words=goal.text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu)||[];
+      const matches=words.filter(w=>!['what','which','will','with','have','please','confirm','could','would','this','that','need','about'].includes(w)&&caption.toLowerCase().includes(w));
+      if(!topic&&!matches.length)continue;
+      c.seen.add(goal.key);
+      const approved=c.plan.methods.find(m=>m.goal===goal.key);
+      c.cue={key:goal.key,seq,tip:approved?.approach||topic?.[1]||'Can we confirm this detail before moving on?'};
+      break;
+    }
+  }
+  function clearCoachSpeech(entry){
+    const c=entry.coaching;
+    if(c){c.cue=null;c.reply=null;c.pending=null;c.needsPaint=true;c.notice='';c.wording='';}
+  }
+  async function openCoach(entry){
+    const id=coachContact(entry);if(!id)return;
+    const prev=entry.coaching;
+    const c={id,loading:true,receipts:[],seen:new Set(),box:node('section','vp3-call-sheet vp3-call-coach')};
+    c.box.setAttribute('aria-label','Private call coaching');entry.coaching=c;render();
+    try{
+      const plan=await api('operator_review',{mode:'coach',call_id:entry.info.public_id},'POST',entry.generation);
+      if(!coachingCurrent(entry,c))return;
+      if(plan.call_id!==entry.info.public_id||Number(plan.contact_id)!==id||!plan.binding||!plan.token||
+        !Array.isArray(plan.goals)||!Array.isArray(plan.methods)||plan.goals.length>12)throw phoneError('Call details changed.');
+      const prior=prev?.plan?.binding===plan.binding?prev:null;
+      for(const g of plan.goals)g.status=prior?.plan.goals.find(x=>x.key===g.key)?.status||'unknown';
+      c.receipts=prior?.receipts.filter(r=>plan.goals.some(g=>g.key===r.goal))||[];
+      c.plan=plan;c.focus=plan.goals.find(g=>g.status!=='achieved')?.key||plan.goals[0]?.key;
+    }catch{c.failed=true;}
+    finally{if(coachingCurrent(entry,c)){c.loading=false;c.needsPaint=true;render();}}
+  }
+  function coachHandoff(entry){
+    const c=entry.coaching;
+    if(!c?.plan?.goals.length||!reviewAllowed()||entry!==canvasEntry)return null;
+    return {binding:c.plan.binding,goals:c.plan.goals.map(({text,status,key})=>({text,status,key})),receipts:c.receipts};
+  }
+  function liveCoach(entry,summary,identity){
+    const id=coachContact(entry),c=entry.coaching;
+    if(!id||c&&id!==c.id)entry.coaching=null;
+    if(!id)return null;
+    if(!entry.coaching){
+      const start=button('Start private coaching',event=>{if(event.isTrusted&&coachContact(entry))void openCoach(entry);});
+      start.dataset.phoneFocusKey='live-coach';summary.append(start);return null;
+    }
+    const box=c.box;
+    // Keep a compact, private reminder reachable while the owner is reading captions or editing notes.
+    const shortcut=button('',event=>{
+      if(!event.isTrusted||!coachingCurrent(entry,c))return;
+      const target=c.prompt?.childElementCount?c.prompt:box;
+      target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'center'});
+    },'vp3-coach-jump');
+    shortcut.dataset.phoneFocusKey='coach-jump';shortcut.hidden=true;identity.insertBefore(shortcut,identity.lastChild);c.shortcut=shortcut;
+    const action=(label,handler,primary=false)=>button(label,event=>{
+      if(event.isTrusted&&coachingCurrent(entry,c))handler(event);
+    },'vp3-phone-button'+(primary?' vp3-phone-primary':''));
+    // Keep the edit field mounted during polling, even when a caption or cooldown changes.
+    const paint=()=>{
+      const plan=c.plan;
+      box.replaceChildren();
+      const header=node('div','vp3-coach-head');
+      header.append(node('h3',null,'Private coaching'),action('Stop coaching',()=>{entry.coaching=null;render();}));
+      box.append(header);
+      if(c.loading){box.append(node('p','vp3-phone-meta','Checking the call agenda…'));return;}
+      if(!plan?.goals.length){
+        box.append(node('p','vp3-phone-meta',c.failed?'Could not verify the call and contact.':'No open objectives. Save questions in this contact’s agenda before the next call.'),action('Refresh objectives',()=>void openCoach(entry)));
+        return;
+      }
+      const open=plan.goals.filter(g=>g.status!=='achieved'),done=plan.goals.length-open.length;
+      const goal=plan.goals.find(g=>g.key===c.focus);
+      const count=node('strong','vp3-learning-total',done+' of '+plan.goals.length+' achieved');
+      const progress=node('progress');progress.max=plan.goals.length;progress.value=done;progress.setAttribute('aria-label','Objectives achieved');
+      box.append(count,progress);
+      c.prompt=node('div','vp3-coach-cue');c.prompt.setAttribute('role','status');box.append(c.prompt);
+      const list=node('div','vp3-coach-list');
+      for(const g of plan.goals){
+        const row=node('div','vp3-coach-goal');row.dataset.result=g.status;
+        const focus=action(g.text,()=>{if(!c.pending){c.focus=g.key;c.method=null;paint();}});
+        focus.setAttribute('aria-pressed',String(g===goal));focus.disabled=!!c.pending;
+        row.append(focus);
+        const select=node('select');select.setAttribute('aria-label','Progress for '+g.text);
+        for(const [value,label] of goalResults)select.add(new Option(value==='unknown'?'Open':label,value));
+        select.value=g.status;
+        select.addEventListener('change',()=>{
+          if(!coachingCurrent(entry,c))return;
+          g.status=select.value;
+          if(g.status==='achieved'&&c.cue?.key===g.key)c.cue=null;
+          if(g===goal&&g.status==='achieved'&&!c.pending&&!c.reply){c.focus=plan.goals.find(x=>x.status!=='achieved')?.key||g.key;c.method=null;}
+          paint();listFocus(g);
+        });
+        row.append(select);list.append(row);
+      }
+      const listFocus=g=>box.querySelectorAll('.vp3-coach-goal select')[plan.goals.indexOf(g)]?.focus({preventScroll:true});
+      box.append(list,node('p','vp3-phone-meta','Select an objective to focus. Only you mark results. Review them after hangup before saving.'));
+      const methods=plan.methods.filter(m=>!m.goal||m.goal===goal.key);
+      const recommended=methods.find(m=>m.goal)||methods.find(m=>m.recommended);
+      const pick=methods.find(m=>m.version===(c.method??recommended?.version));
+      if(methods.length){
+        const field=reviewField(box,'Approach',pick?.version||'','select',0,[['','Objective only'],...methods.map(m=>[m.version,m.title+(m.recommended?' · Recommended':'')])]);
+        field.disabled=!!c.pending;
+        field.addEventListener('change',()=>{if(coachingCurrent(entry,c)){c.method=field.value;paint();}});
+      }
+      if(pick){
+        box.append(node('p','vp3-review-copy',pick.approach));
+        if(pick.recommended)box.append(node('p','vp3-phone-meta','All objectives achieved on '+pick.wins+' of '+pick.rated+' assessed calls using this strategy.'));
+      }
+      c.hint=node('p','vp3-phone-meta');box.append(c.hint);
+      c.ask=action('Suggest for this objective',event=>{
+        if(!c.pending&&!c.reply&&entry.captionSession)void requestPrivateSuggestion(entry,entry.captionSession,event,{c,goal,pick});
+      },true);
+      box.append(c.ask);
+      const notice=reviewFeedback(box);notice.textContent=c.notice||'';
+      if(c.reply){
+        const r=c.reply,card=node('div','vp3-phone-suggestion vp3-coach-reply');
+        card.append(node('strong',null,'Private suggestion · '+r.goal.text),node('p',null,r.text),
+          node('p','vp3-phone-meta','Based on caller captions through segment '+r.seq+(r.method?' and '+r.method:'')+'. Only you see this.'));
+        if(r.editing){
+          const edit=reviewField(card,'Improve the wording',r.edit,'textarea',500);
+          edit.addEventListener('input',()=>{r.edit=edit.value;});
+        }
+        const decide=rating=>{
+          if(!coachingCurrent(entry,c)||c.reply!==r)return;
+          if(rating==='used'&&r.editing&&!r.edit.trim()){card.querySelector('textarea')?.focus();return;}
+          c.wording=rating==='used'?(r.editing?r.edit.trim():r.text):'';
+          c.receipts.push({...r.receipt,rating});
+          c.notice=rating==='used'?'Marked for review. Confirm use after hangup.':'Dismissed. Review after hangup.';
+          c.reply=null;paint();
+        };
+        const controls=node('div','vp3-phone-actions');
+        controls.append(action(r.editing?'Use revised suggestion':'Use suggestion',()=>decide('used'),true),
+          action(r.editing?'Cancel edit':'Improve suggestion',()=>{r.editing=!r.editing;paint();box.querySelector('textarea')?.focus();}),
+          action('Dismiss',()=>decide('dismissed')));
+        card.append(controls);box.append(card);
+      }
+      if(c.wording){
+        const chosen=node('div','vp3-phone-suggestion');
+        chosen.append(node('strong',null,'For you to say · private'),node('p',null,c.wording),action('Clear wording',()=>{c.wording='';paint();}));
+        box.append(chosen);
+      }
+      const refresh=action('Refresh objectives',()=>void openCoach(entry));refresh.disabled=!!c.pending;box.append(refresh);
+      c.drawn='';update();
+    };
+    const update=()=>{
+      if(!c.plan?.goals.length)return;
+      const s=entry.captionSession;
+      const enabled=s?.phase==='listening'&&s.assist&&(!s.participation||s.participation.snapshot.phase==='closed');
+      const open=c.plan.goals.filter(g=>g.status!=='achieved'),goal=c.plan.goals.find(g=>g.key===c.focus);
+      const cue=enabled&&c.cue,match=cue&&open.find(g=>g.key===cue.key);
+      c.shortcut.hidden=false;
+      const alert=open.length&&(match||cue?.wrap);
+      c.shortcut.textContent=alert?(cue.wrap?'Wrap up · '+open.length+' open':'Topic match'):open.length?open.length+' open':'All done';
+      c.shortcut.dataset.alert=alert?'yes':'no';
+      if(c.drawn!==cue){
+        c.prompt.replaceChildren();c.drawn=cue;
+        if(open.length&&(match||cue?.wrap)){
+          c.prompt.append(node('strong',null,match?'Possible topic match':'Before you wrap up · '+open.length+' open'),
+            node('p',null,match?match.text:open.map(g=>g.text).join(' · ')));
+          if(match)c.prompt.append(node('p',null,cue.tip));
+          if(match&&match!==goal)c.prompt.append(action('Focus here',()=>{if(!c.pending){c.focus=match.key;c.method=null;paint();}}));
+          c.prompt.append(action('Dismiss reminder',()=>{c.cue=null;update();}));
+        }
+      }
+      const wait=enabled&&(!s.receipts.some(r=>r.speaker==='remote_audio')||(s.receipts.at(-1)?.seq||0)<=s.lastSuggestionSeq);
+      const exhausted=enabled&&s.suggestionAttempts>=2;
+      c.ask.hidden=!enabled||!!c.reply||goal.status==='achieved'||exhausted&&!c.pending;
+      c.ask.disabled=!enabled||wait||s.busy||exhausted||Date.now()<s.nextSuggestionAt||!!s.voiceTurn;
+      c.ask.textContent=c.pending?'Preparing suggestion…':'Suggest for this objective';
+      c.hint.textContent=!enabled?'For private AI suggestions, enable captions and response suggestions with everyone’s agreement. Automatic Agent participation must be off.':
+        c.pending?'Checking the latest captions and selected approach…':c.reply?'Nothing is spoken or shared. Edits stay here until the call or captions end.':
+        exhausted?'Both suggestion requests are used. You can still track objectives.':
+        goal.status==='achieved'?'Choose an open objective for another suggestion.':
+        wait?'Waiting for new caller captions.':Date.now()<s.nextSuggestionAt?'A short wait is required between suggestions.':
+        'Send the focused objective, selected approach and recent captions to your configured AI for one private suggestion. '+(2-s.suggestionAttempts)+' of 2 requests left.';
+    };
+    if(c.needsPaint||!box.childElementCount){c.needsPaint=false;paint();}else update();
+    return box;
+  }
   function renderIncomingCanvas(entry,info){
     const id=info.public_id,contact=callerContact(info);
     const waiting=entry.phase==='ringing'&&pending.get(id)===entry;
@@ -1066,6 +1309,7 @@
       node('span',null,session?.phase==='listening'?'Captions on':session?'Starting captions':'Captions off'),
       node('span',null,present?'Agent · '+displayState(participation.snapshot.phase):session?.voiceTurn?'Agent voice turn':'Human control'));
     main.append(status);
+    const coach=liveCoach(entry,status,identity);
     renderRemoteCaptions(main,entry,true);
     if(!main.querySelector('.vp3-phone-live-caption')){
       main.append(node('p','vp3-phone-meta','Live captions are unavailable for this call. You can still use the call controls and private notes.'));
@@ -1081,12 +1325,21 @@
     renderCallCompanion(secondary,info,generation);
     if(!entry.notesPanel||!canvas.contains(entry.notesPanel)){
       const notes=canvasNotes(entry);
+      if(coach)status.after(coach);
       canvas.replaceChildren(main,secondary);
       secondary.insertBefore(notes,details.nextSibling);
     }else{
       // Keep the editor mounted during caption updates and polling (including mobile IME).
       const side=entry.notesPanel.parentNode;
-      canvas.firstChild.replaceWith(main);
+      if(coach&&coach.parentNode===canvas.firstChild){
+        const host=canvas.firstChild;
+        for(const child of [...host.children])if(child!==coach)child.remove();
+        while(main.firstChild!==status)coach.before(main.firstChild);
+        coach.before(status);host.append(...main.childNodes);
+      }else{
+        if(coach)status.after(coach);
+        canvas.firstChild.replaceWith(main);
+      }
       for(const item of [...side.children])if(item!==entry.notesPanel)item.remove();
       side.insertBefore(details,entry.notesPanel);side.append(...secondary.childNodes);
     }
@@ -2666,6 +2919,7 @@
     if(!entry)return;const session=entry.captionSession;
     entry.captionPrompt=false;entry.captionConsent=false;entry.captionBoth=false;entry.captionAssist=false;
     if(!session)return;
+    clearCoachSpeech(entry);
     session.participation?.stop(reason);
     entry.session?.voiceMixer?.stop();
     if(session.voiceTurn){clearTimeout(session.voiceTurn.timer);clearInterval(session.voiceTurn.poll);session.voiceTurn.pcm?.fill(0);session.voiceTurn.pcm=null;session.voiceTurn=null;}
@@ -2736,26 +2990,45 @@
     session.receipts=session.receipts.filter(r=>r.seq>=Math.max(1,seq-7)).slice(-8);
     while(session.receipts.reduce((sum,r)=>sum+Array.from(r.text).length,0)>5000)session.receipts.shift();
   }
-  async function requestPrivateSuggestion(entry,session,event){
+  async function requestPrivateSuggestion(entry,session,event,focus=null){
     if(!event.isTrusted||!captionCurrent(entry,session)||session.phase!=='listening'||!session.assist||session.busy||
       (session.participation&&session.participation.snapshot.phase!=='closed')||
       session.suggestionAttempts>=2||Date.now()<session.nextSuggestionAt||!session.receipts.some(r=>r.speaker==='remote_audio'))return;
     if(!captionTracksCurrent(entry,session)){stopRemoteCaptions(entry,'Call audio changed. Live captions stopped.');render();return;}
     const last=session.receipts.at(-1)?.seq||0;if(last<=session.lastSuggestionSeq)return;
     const receipts=session.receipts.map(r=>({...r}));
+    if(focus&&(!coachingCurrent(entry,focus.c)||focus.c.reply||session.voiceTurn||focus.goal.status==='achieved'))return;
+    const coach=focus?{token:focus.c.plan.token,goal:focus.goal.key,method:focus.pick?.version||''}:null;
+    if(focus){focus.c.pending=focus;focus.c.notice='';focus.c.wording='';focus.c.needsPaint=true;}
     session.busy=true;session.suggestionPending=true;session.suggestion=null;session.suggestionError='';
     session.suggestionAttempts++;session.lastSuggestionSeq=last;session.nextSuggestionAt=Date.now()+20000;render();
     try{
-      const result=await liveCaptionRequest(entry,session,'suggest',{token:session.token,receipts});
+      const result=await liveCaptionRequest(entry,session,'suggest',{token:session.token,receipts,...(coach?{coach}:{})});
       if(!captionCurrent(entry,session))return;
       if(!captionTracksCurrent(entry,session)){stopRemoteCaptions(entry,'Call audio changed. Live captions stopped.');render();return;}
       if(result.call_id!==entry.info.public_id||result.based_on_seq!==last||result.speech_enabled!==false||
         typeof result.suggestion!=='string'||!result.suggestion.trim()||result.suggestion.length>1000||
         !Number.isInteger(result.prior_call_count)||result.prior_call_count<0||result.prior_call_count>3)
         throw new Error('The response suggestion could not be verified.');
+      if(focus){
+        const c=focus.c,r=result.coaching;
+        if(!coachingCurrent(entry,c)||c.pending!==focus)return;
+        if(r?.goal!==coach.goal||r.seq!==last||!/^[a-f0-9]{64}$/.test(r.proof)||result.speech_proof)
+          throw new Error('Could not verify private coaching.');
+        c.reply={text:result.suggestion,seq:last,edit:result.suggestion,receipt:r,goal:focus.goal,method:focus.pick?.title};
+        return;
+      }
+      if(result.coaching)throw new Error('Unexpected coaching response.');
       session.suggestion={text:result.suggestion,prior:result.prior_call_count,seq:last,proof:typeof result.speech_proof==='string'?result.speech_proof:''};session.voiceReview=false;session.voiceConsent=false;
-    }catch(error){if(captionCurrent(entry,session))session.suggestionError=error.message||'Private suggestion unavailable.';}
-    finally{if(captionCurrent(entry,session)){session.busy=false;session.suggestionPending=false;render();}}
+    }catch(error){
+      if(captionCurrent(entry,session)){
+        if(focus){if(focus.c.pending===focus)focus.c.notice=error.message||'Refresh objectives before trying again.';}
+        else session.suggestionError=error.message||'Private suggestion unavailable.';
+      }
+    }finally{
+      if(focus&&focus.c.pending===focus){focus.c.pending=null;focus.c.needsPaint=true;}
+      if(captionCurrent(entry,session)){session.busy=false;session.suggestionPending=false;render();}
+    }
   }
   async function sendRemoteCaption(entry,session,buffer){
     if(!captionCurrent(entry,session)||session.phase!=='listening')return;
@@ -2787,6 +3060,7 @@
       if(session.mode==='both')addCaptionLine(session,'local_audio',result.local_text,seq,elapsed);
       else if('local_text' in result)throw new Error('Unexpected local caption.');
       readCaptionReceipts(session,result,seq);
+      cueCoach(entry,session,result.text,seq);
       render();
     }catch(error){if(captionCurrent(entry,session)){stopRemoteCaptions(entry,error.message||'Live captions stopped.');render();}}
     finally{session.busy=false;if(captionCurrent(entry,session)){render();session.participation?.observe(session.receipts);}}
@@ -3607,6 +3881,7 @@
   }
   function releaseEntry(entry){if(!entry)return;
     if(entry===canvasEntry)hideCanvas();
+    entry.coaching=null;
     if(entry.notesPanel){entry.notesPanel.querySelector('textarea').value='';entry.notesPanel.replaceChildren();entry.notesPanel=null;}
     stopRemoteCaptions(entry,'Call ended.');if(entry.prepared&&entry.phase!=='active')cancelPrepared(entry);stopCall(entry.call,entry.incoming&&entry.phase==='ringing');entry.ticket?.release();entry.ticket=null;}
   function stopDevice(message='Browser calls are off.'){
@@ -3713,8 +3988,9 @@
       ||{...entry.info,number_id:entry.session.numberId,agent_id:entry.info.agent_id||context.agent_id});
     const reviewable=reviewCall(call)&&call.peer_e164===entry.info.peer_e164&&Number(call.number_id)===entry.session.numberId;
     const notes=reviewable&&entry.notesPanel?.querySelector('input[type=checkbox]')?.checked?entry.notesPanel.querySelector('textarea').value:'';
+    const coaching=reviewable?coachHandoff(entry):null;
     active=null;localStates.set(entry.info.public_id,'ended');releaseEntry(entry);callBusy=false;say(message);render();signalCallState();
-    if(reviewable)void openReview(call,null,notes);
+    if(reviewable)void openReview(call,null,notes,coaching);
     void refresh();
   }
   function clearAudio(){for(const audio of [...audioNodes]){audio.pause();audio.removeAttribute('src');audio.load();if(!audio.isConnected)audioNodes.delete(audio);}}

@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__.'/phone-browser-workspace-v1.php';
 function ai_master_key(bool $create=false):?string{return str_repeat('k',32);}
 
-function objective_fixture(?array $reuse=null,bool $agenda=true,bool $ambiguous=false):array
+function objective_fixture(?array $reuse=null,bool $agenda=true,bool $ambiguous=false,bool $live=false):array
 {
     $pdo=db();$n=($GLOBALS['objective_fixture_number']??0)+1;$GLOBALS['objective_fixture_number']=$n;$now=time();
     $pdo->exec("UPDATE users SET is_active=1,plan=1,denied=0 WHERE id=1");
@@ -30,7 +30,8 @@ function objective_fixture(?array $reuse=null,bool $agenda=true,bool $ambiguous=
     $voice=form($parent,['From'=>'client:'.vp3_phone_browser_identity_v1(1,0),'call_intent'=>$intent]);
     $xml=vp3_phone_browser_voice_v1($pdo,$voice,signature('voice',$voice));
     c(str_contains($xml,'<Dial')&&readcall($public)['provider_call_sid']===$parent,'real signed outbound acceptance binds the intended call');
-    foreach(['in-progress','completed'] as $state){$f=form($child,['ParentCallSid'=>$parent,'CallStatus'=>$state,'CallDuration'=>'20']);c(vp3_phone_browser_status_v1($pdo,$f,signature('status',$f,$public),$public)['accepted'],'signed destination lifecycle remains intact');}
+    foreach(($live?['in-progress']:['in-progress','completed']) as $state){$f=form($child,['ParentCallSid'=>$parent,'CallStatus'=>$state,'CallDuration'=>'20']);c(vp3_phone_browser_status_v1($pdo,$f,signature('status',$f,$public),$public)['accepted'],'signed destination lifecycle remains intact');}
+    if($live)return compact('public','id','parent','child','contact','peer');
     $call=readcall($public);$hash=hash('sha256','objective-transcript:'.$public);$session=9000+$n;
     $policy=['enabled'=>true,'retain_audio'=>true,'transcribe'=>true,'analyze'=>true,'modules'=>['qa'],'revision'=>1,'model_route'=>'account_cloud'];
     $pdo->prepare("INSERT INTO phone_recording_jobs_v1(public_id,owner_user_id,agent_id,phone_number_id,origin_kind,call_id,call_public_id,provider_call_sid,provider_account_sid,provider_recording_sid,phone_e164,peer_e164,duration_seconds,state,stage,policy_json,session_id,transcript_hash,analysis_hash,conversation_id,created_epoch,updated_epoch)

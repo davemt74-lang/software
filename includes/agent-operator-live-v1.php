@@ -265,7 +265,7 @@ function vp3_operator_live_request_v1(PDO $pdo,?array $user,string $method,array
     if(!is_string($public)||!in_array($action,['start','chunk','stop','suggest','voice_prepare','voice_claim','voice_finish','participation_start','participation_decide','participation_stop','participation_pause','participation_resume','images_status','images_save','image_notice'],true))
         vp3_phone_workspace_error_v1('operator_live_request',422,'Choose a supported live caption action.');
     $fields=['action','csrf_token','agent_id','conversation_id','call_id'];
-    $extra=match($action){'images_status','image_notice'=>['token','participation_token'],'images_save'=>['token','participation_token','enabled','send_to_phone','reference_enabled','visual_suggestions','apps_enabled','app_phone_enabled','expected_revision'],'start'=>['consent_attested','capture_mode','suggestions_attested','session_seconds'],'chunk'=>['token','seq','pcm','local_pcm'],'stop'=>['token'],'suggest'=>['token','receipts'],'voice_prepare'=>['token','source_seq','suggestion','proof','voice_consent_attested'],
+    $extra=match($action){'images_status','image_notice'=>['token','participation_token'],'images_save'=>['token','participation_token','enabled','send_to_phone','reference_enabled','visual_suggestions','apps_enabled','app_phone_enabled','expected_revision'],'start'=>['consent_attested','capture_mode','suggestions_attested','session_seconds'],'chunk'=>['token','seq','pcm','local_pcm'],'stop'=>['token'],'suggest'=>['token','receipts','coach'],'voice_prepare'=>['token','source_seq','suggestion','proof','voice_consent_attested'],
         'voice_claim','voice_finish'=>['token','source_seq','turn_token','participation_token'],
         'participation_start'=>['token','consent_attested','mode','max_decisions','max_responses'],
         'participation_decide'=>['token','participation_token','receipts','previous'],
@@ -311,7 +311,7 @@ function vp3_operator_live_request_v1(PDO $pdo,?array $user,string $method,array
         }
         return vp3_operator_participation_decide_v1($pdo,$scope,$public,$token,$participationToken,$input['receipts']??null,$input['previous']??[],$now,$suggestionModel,$clock===null?null:static fn():int=>$clock);
     }
-    if($action==='suggest')return vp3_operator_live_suggest_v1($pdo,$scope,$public,$token,$input['receipts']??null,$now,$suggestionModel,$clock===null?null:static fn():int=>$clock);
+    if($action==='suggest')return vp3_operator_live_suggest_v1($pdo,$scope,$public,$token,$input['receipts']??null,$now,$suggestionModel,$clock===null?null:static fn():int=>$clock,$input['coach']??null);
     if(in_array($action,['voice_prepare','voice_claim','voice_finish'],true)){
         $seq=$input['source_seq']??null;
         if(!is_int($seq)||$seq>intdiv(VP3_OPERATOR_LIVE_HOUR_SECONDS_V1,4)||($seq<1&&($participationToken===null||!in_array($seq,[-1,-2],true))))vp3_phone_workspace_error_v1('operator_voice_request',422,'Choose a current reviewed suggestion.');

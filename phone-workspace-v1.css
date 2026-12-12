@@ -248,3 +248,24 @@
 .vp3-trial-use{display:grid;gap:8px;padding:12px;border-radius:10px;background:#edf6f4;overflow-wrap:anywhere}
 .vp3-post-call .vp3-trial-use input[type=checkbox]{width:20px;height:20px;flex:0 0 20px;padding:0;accent-color:#166a5c}
 .vp3-trial-use label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+/* Private coaching stays in the call's existing scroll area. */
+.vp3-call-coach{border-color:#a2cfc5;gap:10px}
+.vp3-coach-head,.vp3-coach-goal{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.vp3-call-coach progress{width:100%;height:7px;accent-color:#176c61}
+.vp3-coach-list{display:grid;gap:6px;min-width:0}
+.vp3-coach-goal{padding:6px;border-left:3px solid #bac9d9;background:#f6f8fb;border-radius:7px}
+.vp3-coach-goal[data-result=achieved]{background:#edf8f3;border-color:#24836a}
+.vp3-coach-goal[data-result=partial]{border-color:#c5861e}
+.vp3-coach-goal[data-result=missed]{border-color:#ad4d43}
+.vp3-coach-goal button{flex:1 1 150px;text-align:left;line-height:1.35}
+.vp3-coach-goal button[aria-pressed=true]{background:#d8f5ee;color:#133d38;border-color:#277869}
+.vp3-call-coach select{box-sizing:border-box;min-width:0;max-width:100%;min-height:44px;border:1px solid #abbccc;border-radius:8px;background:#fff;padding:6px;color:#142337;font:inherit;font-size:16px}
+.vp3-coach-goal select{flex:1 1 120px}
+.vp3-coach-cue{display:grid;gap:7px;background:#fff5df;color:#583e10;border-radius:10px;padding:12px;overflow-wrap:anywhere}
+.vp3-coach-cue:empty,.vp3-call-coach [hidden],.vp3-call-coach [role=status]:empty{display:none!important}
+.vp3-call-coach .vp3-phone-field{min-width:0}
+.vp3-coach-reply{background:#f2fcf8;border-color:#80bbab;gap:10px}
+.vp3-coach-reply>strong{font-size:14px;color:#14574f}
+.vp3-coach-jump{flex:none;max-width:49%;border:1px solid #67958f;background:#204c53;color:#fff;border-radius:9px;min-height:36px;padding:4px 8px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.vp3-coach-jump[data-alert=yes]{color:#503100;background:#ffdfa1;border-color:#f5c262}
+.vp3-call-coach textarea,.vp3-call-coach .vp3-phone-field{font-size:16px}
