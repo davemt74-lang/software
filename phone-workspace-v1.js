@@ -577,7 +577,7 @@
     const number=selectedNumber();if(!number)return;const g=generation,key=String(number.id);let draft=policyDrafts.get(key);
     if(!draft||!draft.dirty){draft={values:normalizePolicy(state.post_call_policy),dirty:false};policyDrafts.set(key,draft);}
     const form=node('form','vp3-phone-policy');form.append(node('h3',null,'After calls'),node('p','vp3-phone-empty','Recording plays a spoken disclosure. Choose what to save and include in your Chat reports.'));
-    const worker=state.processing_worker||{};form.append(node('p','vp3-phone-worker-status',worker.state==='observed'&&worker.observation_scope==='server'?'Server worker observed'+(displayTime(worker.last_observed_at)?' '+displayTime(worker.last_observed_at):'')+'.':'Automatic processing is waiting for the server worker.'));
+    form.append(node('p','vp3-phone-worker-status',recordingWorkerStatus(state.processing_worker)));
     const fields={enabled:'Enable Cloud transcription and analysis for recorded calls',retain_audio:'Keep call recordings',transcribe:'Create transcripts',analyze:'Create a call report'};
     for(const [name,labelText] of Object.entries(fields)){
       const label=node('label','vp3-phone-check'),input=node('input');input.type='checkbox';input.dataset.phoneFocusKey='policy-'+name;input.checked=draft.values[name];input.addEventListener('change',()=>{if(current(g)){draft.values[name]=input.checked;draft.dirty=true;}});label.append(input,node('span',null,labelText));form.append(label);
@@ -1090,6 +1090,12 @@
       date:raw?.date||soon.date,time:raw?.time||soon.time,timezone,
       recurrence:raw?.recurrence||'none',duration_minutes:raw?.duration_minutes||10,objectives:raw?.objectives||(raw?'':'Check in and ask how things are going.'),feedback:''};
   }
+  function recordingWorkerStatus(worker){
+    if(!worker||worker.observation_scope!=='server'||!['observed','stale'].includes(worker.state))return 'No check-in recorded. Automatic processing is waiting for the server worker.';
+    const result={idle:'Idle',processing:'Processing',completed:'Last run completed',failed:'Last run reported an error'}[worker.outcome];
+    return ['Recording worker',worker.state==='stale'&&'Last run is overdue',result||'Outcome unknown',
+      worker.last_observed_at&&displayTime(worker.last_observed_at)].filter(Boolean).join(' · ');
+  }
   function scheduleWorkerStatus(worker){
     if(!worker)return 'Cloud worker status unavailable';
     if(worker.state!=='stale'&&worker.state!=='observed')return 'No run observed';
@@ -1432,12 +1438,12 @@
     returnActions(card,voicemail,null,renderGeneration,false);return card;
   }
   function appendRecording(card,voicemail,renderGeneration,isCall=false){
-    const audioUrl=safeUrl(voicemail.audio_url);if(audioUrl){const audio=node('audio');audioNodes.add(audio);audio.controls=true;audio.preload='none';audio.src=audioUrl;audio.dataset.phoneRecordingKey=voicemailKey(voicemail.id);audio.setAttribute('aria-label',isCall?'Play call recording':'Play voicemail');audio.addEventListener('play',()=>{if(!current(renderGeneration)){audio.pause();return;}if(!voicemail.read)void api('mark_voicemail_read',{voicemail_id:voicemailKey(voicemail.id)},'POST',renderGeneration).catch(()=>{});});card.append(audio);}
+    const audioUrl=voicemail.error_code==='recording_unavailable'?'':safeUrl(voicemail.audio_url);if(audioUrl){const audio=node('audio');audioNodes.add(audio);audio.controls=true;audio.preload='none';audio.src=audioUrl;audio.dataset.phoneRecordingKey=voicemailKey(voicemail.id);audio.setAttribute('aria-label',isCall?'Play call recording':'Play voicemail');audio.addEventListener('play',()=>{if(!current(renderGeneration)){audio.pause();return;}if(!voicemail.read)void api('mark_voicemail_read',{voicemail_id:voicemailKey(voicemail.id)},'POST',renderGeneration).catch(()=>{});});card.append(audio);}
     if(voicemail.transcript){
       card.append(node('strong',null,'Transcript'),node('p','vp3-phone-transcript',voicemail.transcript));
     }else if(voicemail.transcription_requested===true){
-      const worker=state?.processing_worker?.state;
-      if(voicemail.state==='queued')card.append(node('p','vp3-phone-meta',worker==='stale'||worker==='never_seen'?'Transcription queued. Waiting for the recording worker.':'Transcription queued.'));
+      const worker=state?.processing_worker;
+      if(voicemail.state==='queued')card.append(node('p','vp3-phone-meta',worker?.state!=='observed'||worker?.outcome==='failed'?'Transcription queued. '+recordingWorkerStatus(worker):'Transcription queued.'));
       if(voicemail.state==='transcribing')card.append(node('p','vp3-phone-meta','Transcribing voicemail…'));
     }
     const transcriptUrl=safeUrl(voicemail.transcript_url);if(transcriptUrl){const transcript=node('a','vp3-phone-report','Open transcript');transcript.href=transcriptUrl;card.append(transcript);}
@@ -1478,7 +1484,7 @@
       input.addEventListener('change',()=>{if(current(g)&&voicemailDraft===draft){draft[key]=input.checked;draft.dirty=true;}});row.append(input,node('span',null,caption));form.append(row);
     }
     form.append(node('p','vp3-phone-empty','Transcription uses your existing Cloud speech service and may use credits. New voicemail and available transcripts are posted in Chat when enabled.'));
-    const worker=state.processing_worker||{};form.append(node('p','vp3-phone-worker-status',worker.state==='observed'&&worker.observation_scope==='server'?'Server worker observed'+(displayTime(worker.last_observed_at)?' '+displayTime(worker.last_observed_at):'')+'.':'Automatic processing is waiting for the server worker.'));
+    form.append(node('p','vp3-phone-worker-status',recordingWorkerStatus(state.processing_worker)));
     const save=node('button','vp3-phone-button','Save voicemail settings');save.type='submit';save.disabled=voicemailBusy||Boolean(stateError);form.append(save);
     form.addEventListener('submit',async event=>{event.preventDefault();if(!current(g)||stateError||voicemailBusy||voicemailDraft!==draft||Number(state?.selected_number_id)!==draft.number_id)return;draft.dirty=true;voicemailBusy=true;render();try{const result=await api('save_voicemail_settings',{number_id:draft.number_id,expected_revision:draft.revision,rings:draft.rings,transcribe:draft.transcribe,announce:draft.announce},'POST',g);if(!current(g)||voicemailDraft!==draft||Number(state?.selected_number_id)!==draft.number_id)return;state.voicemail_settings=voicemailSettingsResult(result.voicemail_settings,draft.number_id,draft.revision);voicemailDraft=null;say('Voicemail settings saved.');await refresh();}catch(error){if(current(g))say(error.phonePublicMessage||'The voicemail settings could not be confirmed. Refresh before trying again.');}finally{if(current(g)){voicemailBusy=false;render();}}});section.append(form);
     const greeting=node('div','vp3-phone-greeting');greeting.append(node('h4',null,'Personal greeting'));
@@ -1556,8 +1562,8 @@
     };
     if(pendingAction?.confirm){actions.append(node('p','vp3-phone-empty','Delete this voice message, its saved transcript and its Phone posts in Chat?'),button('Delete voicemail permanently',()=>void invoke('delete_voicemail')),button('Keep voicemail',()=>{voicemailActions.delete(id);render();}));}
     else{
-      if(voicemail.can_transcribe){const transcribe=button('Transcribe voicemail',()=>void invoke('transcribe_voicemail'));transcribe.disabled=Boolean(pendingAction?.busy||stateError);actions.append(transcribe);}
-      if(voicemail.can_post){const post=button('Post voicemail to Chat',()=>void invoke('post_voicemail'));post.disabled=Boolean(pendingAction?.busy||stateError);actions.append(post);}
+      if(voicemail.can_transcribe&&voicemail.error_code!=='recording_unavailable'){const transcribe=button('Transcribe voicemail',()=>void invoke('transcribe_voicemail'));transcribe.disabled=Boolean(pendingAction?.busy||stateError);actions.append(transcribe);}
+      if(voicemail.can_post&&voicemail.error_code!=='recording_unavailable'){const post=button('Post voicemail to Chat',()=>void invoke('post_voicemail'));post.disabled=Boolean(pendingAction?.busy||stateError);actions.append(post);}
       if(voicemail.can_delete){const remove=button('Delete voicemail',()=>{if(current(g)&&!stateError){voicemailActions.set(id,{confirm:true});render();}});remove.disabled=Boolean(pendingAction?.busy||stateError);actions.append(remove);}
     }
     if(pendingAction?.busy)actions.append(node('p','vp3-phone-empty','Updating voicemail…'));card.append(actions);
@@ -2815,7 +2821,7 @@
 
     const pairs=[['Browser',deviceSession?.phase==='registered'?'Registered in this tab':'Unregistered in this tab'],
       ['Voicemail timeout',state.voicemail_settings?.ring_seconds?state.voicemail_settings.ring_seconds+' seconds':'Unavailable'],
-      ['Recording worker',displayState(state.processing_worker?.state||'unknown')]];
+      ['Recording worker',recordingWorkerStatus(state.processing_worker).replace(/^Recording worker · /,'')]];
     const why={prepared:'Call prepared for dispatch',owner_permission:'Owner permission is off',recipient_permission:'Earlier recipient-permission check blocked the call',recipient_opted_out:'A recorded do-not-call request blocks this number',
       no_reason:'No current reason to call',questions_reviewed:'All saved questions already have reviewed answers',question_preparation_changed:'Question evidence or memory permission changed',brainstorm_unavailable:'Private reason review unavailable',already_planned:'Agenda already used',contact_changed:'Contact number changed',route_or_recording_changed:'Line or recording settings changed',
       calling_window:'Outside allowed calling hours',call_frequency:'Call frequency limit reached',phone_busy:'Phone already in use',calendar_conflict:'Calendar is busy',

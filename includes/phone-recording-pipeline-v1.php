@@ -236,7 +236,7 @@ function vp3_phone_recording_announce_v1(PDO $pdo,array $job,array $call): void
     $call=vp3_phone_recording_call_v1($pdo,$job);$call['public_id']=$job['call_public_id'];
     $delivery=vp3_phone_workspace_delivery_v1($pdo,$call,'voicemail','phone-recording:'.$job['public_id'],
         $job['state']==='failed'?'The phone recording was unavailable.':(vp3_phone_voicemail_job_v1($job)?vp3_phone_voicemail_text_v1($pdo,$job,$call):'A saved voice message is available.'),
-        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>$job['state'],'voicemail_offer'=>vp3_phone_voicemail_job_v1($job)]);
+        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>$job['state'],'voicemail_offer'=>vp3_phone_voicemail_job_v1($job)&&$job['state']!=='failed']);
     if(vp3_phone_voicemail_job_v1($job)&&$job['state']!=='failed'&&!empty($delivery['message_id'])){
         require_once __DIR__.'/specialist-events-v1.php';
         if(schema_metadata_table_exists($pdo,'vp3_specialist_events_v1')){
@@ -259,7 +259,7 @@ function vp3_phone_recording_public_v1(array $job,bool $transcripts=true): array
 {
     $session=$transcripts?(int)$job['session_id']:0;$key=(string)$job['recording_key'];
     $voicemail=vp3_phone_voicemail_job_v1($job);if($job['state']==='deleted')return ['id'=>'job-'.(int)$job['id'],'call_id'=>$job['call_public_id'],'kind'=>'voicemail','state'=>'deleted','audio_url'=>'','transcript_url'=>'','report_url'=>'','recording_refs'=>[],'transcript'=>''];
-    return ['id'=>'job-'.(int)$job['id'],'kind'=>$voicemail?'voicemail':'call_recording','can_delete'=>$voicemail,'can_post'=>$voicemail,'can_transcribe'=>$transcripts&&$voicemail&&!(int)$job['speech_dispatched']&&!(int)$job['analysis_dispatched']&&!in_array($job['state'],['transcribing','analyzing'],true)&&$job['error_code']!=='recording_unavailable','public_id'=>$job['public_id'],'call_id'=>$job['call_public_id'],'state'=>$job['state'],'stage'=>$job['stage'],
+    return ['id'=>'job-'.(int)$job['id'],'kind'=>$voicemail?'voicemail':'call_recording','can_delete'=>$voicemail,'can_post'=>$voicemail&&$job['error_code']!=='recording_unavailable','can_transcribe'=>$transcripts&&$voicemail&&!(int)$job['speech_dispatched']&&!(int)$job['analysis_dispatched']&&!in_array($job['state'],['transcribing','analyzing'],true)&&$job['error_code']!=='recording_unavailable','public_id'=>$job['public_id'],'call_id'=>$job['call_public_id'],'state'=>$job['state'],'stage'=>$job['stage'],
         'transcription_requested'=>$voicemail&&!empty(vp3_phone_recording_decode_v1($job['policy_json']??'{}')['transcribe']),
         'duration_seconds'=>(int)$job['duration_seconds'],'transcript_session_id'=>$session,'recording_refs'=>$session>0&&$key!==''?[['session_id'=>$session,'key'=>$key]]:[],
         'audio_url'=>$job['error_code']==='recording_unavailable'?'':url('/api/phone-recording-audio-v1.php?id=job-'.(int)$job['id']),'transcript_url'=>$session>0?url('/artist-listening.php?session='.$session):'',
@@ -485,15 +485,14 @@ function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $a
         }
     }
     if(vp3_phone_recording_has_call_images_v1($pdo,$job,$call))$text.="\n\nCall images\nOpen an image in this original Chat → Call image summary to review its versions, phone display receipts and saved follow-ups.";
-    if($view['transcript_url']!=='')$text.="\n\nTranscript: ".url('/artist-listening.php?session='.(int)$job['session_id']);
+    if($view['transcript_url']!==''&&($transcribed||!vp3_phone_voicemail_job_v1($job)))$text.="\n\nTranscript: ".url('/artist-listening.php?session='.(int)$job['session_id']);
     if($job['origin_kind']==='browser'&&($call['transport_kind']??'')!=='managed_callback'&&!vp3_phone_voicemail_job_v1($job)&&$transcribed&&!empty(vp3_phone_recording_decode_v1($job['policy_json'])['analyze']))
         $text.="\n\nFor a task or reminder from this call, ask “show call follow-ups” in this Chat. You can review the exact proposal before saving.";
-    $event='phone-recording-report:'.$job['public_id'];
-    // A newly requested transcript gets one new report even when an earlier
-    // audio-only report exists. Replayed completion uses the same source hash.
-    if(vp3_phone_voicemail_job_v1($job)&&$transcribed)$event.=':'.$job['transcript_hash'];
+    // Automatic voicemail updates use the arrival key even if the worker wins
+    // the race with the webhook. Explicit user posts and ordinary reports stay separate.
+    $event=(vp3_phone_voicemail_job_v1($job)?'phone-recording:':'phone-recording-report:').$job['public_id'];
     return vp3_phone_workspace_delivery_v1($pdo,$call,'voicemail',$event,$text,
-        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>'ready','voicemail_offer'=>vp3_phone_voicemail_job_v1($job),'recording_refs'=>$view['recording_refs'],'transcript_session_id'=>$view['transcript_session_id'],'report'=>['text'=>$text,'review_state'=>'unreviewed','source_hash'=>$transcripts?$job['transcript_hash']:'']]);
+        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>'ready','voicemail_offer'=>vp3_phone_voicemail_job_v1($job),'recording_refs'=>$view['recording_refs'],'transcript_session_id'=>$view['transcript_session_id'],'report'=>['text'=>$text,'review_state'=>'unreviewed','source_hash'=>$transcripts&&($transcribed||!vp3_phone_voicemail_job_v1($job))?$job['transcript_hash']:'']]);
 }
 /** One bounded job; adapters are server-injected test transports, never request input. */
 function vp3_phone_recording_worker_once_v1(PDO $pdo,array $adapters=[]): array
@@ -550,7 +549,7 @@ function vp3_phone_recording_worker_once_v1(PDO $pdo,array $adapters=[]): array
             $authority=vp3_phone_recording_lock_authority_v1($pdo,$job,!empty($policy['enabled']));
             $specialist?->assertCurrent();
             if($transcribed)vp3_phone_recording_assert_source_v1($pdo,$job);
-            $job=vp3_phone_recording_checkpoint_v1($pdo,$job,['stage'=>'report']);$delivery=vp3_phone_voicemail_job_v1($job)&&!$transcribed?['message_id'=>0,'conversation_id'=>(int)$job['conversation_id'],'suppressed'=>true]:vp3_phone_recording_deliver_v1($pdo,$job,$authority['call'],$analysis,$transcribed);
+            $job=vp3_phone_recording_checkpoint_v1($pdo,$job,['stage'=>'report']);$delivery=vp3_phone_recording_deliver_v1($pdo,$job,$authority['call'],$analysis,$transcribed);
             if((int)($delivery['message_id']??0)<1&&empty($delivery['suppressed']))throw new RuntimeException('Phone Chat report was not saved.');
             $job=vp3_phone_recording_checkpoint_v1($pdo,$job,['state'=>'ready','stage'=>'ready','report_message_id'=>(int)$delivery['message_id'],'conversation_id'=>(int)$delivery['conversation_id']]);
             $pdo->prepare("UPDATE phone_recording_jobs_v1 SET lease_token='',lease_until=0 WHERE id=? AND lease_token=?")->execute([(int)$job['id'],$job['lease_token']]);$pdo->commit();
@@ -598,6 +597,35 @@ function vp3_phone_worker_health_v1(bool $scheduler,?int $clock=null): array
     $health=['state'=>$now-$data['observed_epoch']<=($scheduler?180:1200)?'observed':'stale','observation_scope'=>'server','last_observed_at'=>gmdate(DATE_ATOM,$data['observed_epoch']),'outcome'=>$data['outcome']];
     if($scheduler)$health['mode']=in_array($data['mode']??null,['prepare','dispatch'],true)?$data['mode']:'unknown';
     return $health;
+}
+/** Server-wide operational status only. Never infer a specific call outcome from a heartbeat. */
+function vp3_phone_worker_summary_v1(array $health,bool $scheduler): array
+{
+    $mode=$scheduler?match($health['mode']??''){
+        'prepare'=>'Preparation only. This run could not dial.',
+        'dispatch'=>'Dispatch mode',
+        default=>'Mode unknown',
+    }:'';
+    $state=$health['state']??'never_seen';
+    $outcome=$health['outcome']??'';
+    $title=match(true){
+        $state==='never_seen'=>'No check-in recorded',
+        $state==='stale'=>'Check-in overdue',
+        $outcome==='failed'=>'Last run failed',
+        $outcome==='processing'=>'Processing',
+        $scheduler&&($health['mode']??'')!=='dispatch'=>'Dispatch unconfirmed',
+        $outcome==='idle'=>'Idle',
+        default=>'Last run completed',
+    };
+    $ok=$state==='observed'&&in_array($outcome,['processing','idle','completed'],true)
+        &&(!$scheduler||($health['mode']??'')==='dispatch');
+    $advice=match(true){
+        $state==='never_seen'||$state==='stale'=>'Check the once-per-minute cron entry and PHP CLI path.',
+        $outcome==='failed'=>$scheduler?'Review cron output for failed phases or an uncertain call before retrying.':'Review cron output and the affected recording before retrying.',
+        !$ok=>'Verify the command and calling permissions before enabling dispatch.',
+        default=>'',
+    };
+    return ['ok'=>$ok,'title'=>$title,'mode'=>$mode,'advice'=>$advice];
 }
 function vp3_phone_worker_observe_v1(bool $scheduler,string $outcome,?string $mode=null): void
 {

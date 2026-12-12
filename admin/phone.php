@@ -245,6 +245,7 @@ $setupPlan=vp3_phone_setup_plan_v170([
 $workerHealth=vp3_phone_worker_health_state_v171($pdo,time());
 $phoneBrowserState=vp3_phone_browser_config_state_v1();
 $phoneRecordingWorker=vp3_phone_recording_worker_health_v1();
+$phoneScheduleWorker=vp3_phone_worker_health_v1(true);
 $managedPilot=vp3_managed_pilot_admin_status_v1(time());
 $phonePush=vp3_phone_push_admin_status_v1($pdo);
 $phonePushDelivery=vp3_phone_push_delivery_status_v1($pdo,time());
@@ -303,6 +304,30 @@ $adminTitle='Phone & Messaging';$adminActive='phone';require __DIR__.'/_header.p
         </li>
       <?php endforeach; ?>
     </ol>
+  </section>
+  <section class="phone-card" id="operator-workers" aria-labelledby="operator-workers-heading">
+    <h2 id="operator-workers-heading">Operator and voicemail workers</h2>
+    <p>These server checks show the last run across all accounts. See Phone → Contacts → Scheduled call history for individual outcomes.</p>
+    <div class="phone-grid">
+    <?php foreach([['Scheduled calls',$phoneScheduleWorker,true],['Recording and transcription',$phoneRecordingWorker,false]] as [$label,$health,$scheduler]):
+        $summary=vp3_phone_worker_summary_v1($health,$scheduler); ?>
+      <div class="phone-alert <?= $summary['ok']?'phone-ok':'' ?>">
+        <strong><?= e($label) ?> · <?= e($summary['title']) ?></strong>
+        <?php if($health['last_observed_at']!==''): ?>
+          <p>Last check-in <?= e(gmdate('M j, Y H:i:s',strtotime($health['last_observed_at']))) ?> UTC · <?= e($health['outcome']) ?></p>
+          <?php if($scheduler): ?><p><?= e($summary['mode']) ?></p><?php endif; ?>
+        <?php endif; ?>
+        <?php if($summary['advice']!==''): ?><p><?= e($summary['advice']) ?></p><?php endif; ?>
+      </div>
+    <?php endforeach; ?>
+    </div>
+    <details><summary>Review cron commands</summary>
+      <p>Use one entry per worker, every minute. Replace /path/to/php82 with your PHP CLI path. Check existing entries first.</p>
+      <p><strong>Dispatch can place real calls</strong> for authorized schedules and outreach. Without --dispatch the worker only prepares calls. A recent dispatch run cannot confirm a carrier connection.</p>
+      <p><code style="overflow-wrap:anywhere">/path/to/php82 <?= e(escapeshellarg(STONEFELLOW_ROOT.'/phone-operator-schedule-worker.php')) ?> --dispatch</code></p>
+      <p>Recording processing handles one queued recording per run. Check each recording for the transcription result.</p>
+      <p><code style="overflow-wrap:anywhere">/path/to/php82 <?= e(escapeshellarg(STONEFELLOW_ROOT.'/phone-recording-worker-v1.php')) ?></code></p>
+    </details>
   </section>
   <section class="phone-card" id="worker-health" aria-labelledby="worker-health-title">
     <h2 id="worker-health-title">PH3I-B · HomeServer voice worker health</h2>
@@ -427,10 +452,7 @@ $adminTitle='Phone & Messaging';$adminActive='phone';require __DIR__.'/_header.p
     <p>Set the TwiML App Voice request URL to the following address with POST. Keep each number's existing incoming Voice callback.</p>
     <p><code><?= e((string)($phoneBrowserState['callback_urls']['voice']??'')) ?></code></p>
     <p>Then enable browser calling for the assigned number in Number inventory. Recording is a separate per-number choice; post-call transcription and analysis are controlled by the member's saved preferences.</p>
-    <p>Automatic recording processing: <strong><?= ($phoneRecordingWorker['state']??'never_seen')==='observed'?'Server worker observed':'Server worker not recently observed' ?></strong>. Calling and voicemail storage do not require this worker.</p>
-    <p>For automatic transcripts and reports, add a once-per-minute cron command using the hosting account's PHP CLI and this installation's full path:</p>
-    <p><code>php /full/path/to/vp3/phone-recording-worker-v1.php</code></p>
-    <p>The worker processes one recording per run and skips overlapping runs. A server observation shows that the worker ran; it does not verify Twilio or speech-provider availability.</p>
+    <p><a href="#operator-workers">Check scheduled calling and recording workers</a></p>
   </section>
   <section class="phone-card" id="phone-packages">
     <h2>Monthly packages and admin overrides</h2>

@@ -319,6 +319,20 @@ const voicemailResponse=({body,state})=>{
 };
 const openVoicemail=async b=>{b.state.voicemail_settings=voicemailSettings();b.state.voicemails=[{id:'job-4',kind:'voicemail',call_id:'legacy-4',peer_e164:'+16025550222',audio_url:'/audio',transcript:'Saved private voicemail',can_transcribe:true,can_post:true,can_delete:true}];await flush();await b.window.VP3PhoneWorkspaceV1.refresh();b.toggle.click();await flush();b.findButton('Voicemail').click();return b.document.getElementById('vp3PhoneSection-voicemail');};
 const recordGreeting=async b=>{b.findButton('Record greeting').emit('click',{isTrusted:true});await flush();for(let i=0;i<10;i++)b.facts.worklets.at(-1).port.onmessage({data:new ArrayBuffer(3200)});b.findButton('Stop recording greeting').click();await flush();};
+await test('failed receipt cannot play or post and a failed worker stays visible in voicemail and diagnostics',async()=>{
+ const b=setup({requestResponder:voicemailResponse}),section=await openVoicemail(b);
+ b.state.processing_worker={observation_scope:'server',state:'observed',outcome:'failed'};
+ Object.assign(b.state.voicemails[0],{state:'failed',error_code:'recording_unavailable',transcript:''});
+ await b.window.VP3PhoneWorkspaceV1.refresh();
+ assert.match(section.textContent,/Last run reported an error/);
+ assert.match(JSON.stringify(b.window.VP3PhoneWorkspaceV1.operatorDiagnostics(10,2)),/Last run reported an error/);
+ assert.doesNotMatch(section.textContent,/Transcribe voicemail|Post voicemail to Chat/);
+ assert.equal(section.querySelector('.vp3-phone-voicemail').querySelector('audio'),null);
+ assert.ok(b.findButton('Delete voicemail'));
+ b.state.processing_worker.state='stale';await b.window.VP3PhoneWorkspaceV1.refresh();
+ assert.match(section.textContent,/Last run is overdue/);
+ b.window.VP3PhoneWorkspaceV1.dispose();
+});
 await test('voicemail settings keep unsaved edits through polling and save one scoped revision',async()=>{
  const b=setup({requestResponder:voicemailResponse});const section=await openVoicemail(b);assert.match(section.textContent,/Approximate rings before voicemail/);assert.match(section.textContent,/4 rings · about 24 seconds/);assert.match(section.textContent,/waiting for the server worker/);
  const rings=b.field('voicemail-rings');rings.value='7';rings.emit('change');b.field('voicemail-transcribe').checked=true;b.field('voicemail-transcribe').emit('change');await b.window.VP3PhoneWorkspaceV1.refresh();assert.equal(b.field('voicemail-rings').value,'7');assert.equal(b.field('voicemail-transcribe').checked,true);

@@ -140,6 +140,19 @@ try{
     vp3_phone_worker_observe_v1(true,'failed','unsupported');
     check(vp3_phone_worker_health_v1(true)['mode']==='unknown','unrecognized modes are withheld');
     check(!isset(vp3_phone_worker_health_v1(false)['mode']),'recording worker projection is unchanged');
+    foreach([
+        ['never_seen','','',false,'No check-in recorded'],
+        ['observed','completed','prepare',false,'Dispatch unconfirmed'],
+        ['observed','completed','unknown',false,'Dispatch unconfirmed'],
+        ['observed','failed','dispatch',false,'Last run failed'],
+        ['observed','completed','dispatch',true,'Last run completed'],
+        ['stale','completed','dispatch',false,'Check-in overdue'],
+        ['observed','idle',null,true,'Idle'],
+        ['observed','failed',null,false,'Last run failed'],
+    ] as [$state,$outcome,$mode,$ok,$title]){
+        $summary=vp3_phone_worker_summary_v1(compact('state','outcome','mode'),$mode!==null);
+        check($summary['ok']===$ok&&$summary['title']===$title&&($ok===($summary['advice']==='')),'admin worker diagnosis '.$state.' '.$outcome.' '.$mode);
+    }
     check(!glob($directory.'/private/phone-recordings-v1/*/*/source.mp3'),'worker temporary audio is removed on every success or failure');
     echo 'PHONE_RECORDING_PIPELINE_V1=PASS ('.$checks.' checks)'.PHP_EOL;
 }finally{
