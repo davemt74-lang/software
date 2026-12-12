@@ -872,7 +872,10 @@ $browserContextRuntime = '<link rel="stylesheet" data-browser-context-v2130 href
     . '<script data-browser-context-v2130 src="' . e(url('/chat-browser-context-v2130.js?v=' . $browserContextBuild)) . '"></script>';
 
 $topOfMindBuild=substr(hash('sha256',hash_file('sha256',__DIR__.'/agent-top-of-mind-v1.js').hash_file('sha256',__DIR__.'/agent-top-of-mind-v1.css')),0,12);
+$discoveryBuild=substr(hash('sha256',hash_file('sha256',__DIR__.'/agent-discovery-v1.js').hash_file('sha256',__DIR__.'/agent-discovery-v1.css')),0,12);
 $notificationDrawerRuntime = '<link rel="stylesheet" href="' . e(url('/agent-top-of-mind-v1.css?v='.$topOfMindBuild)) . '">'
+    . '<link rel="stylesheet" href="' . e(url('/agent-discovery-v1.css?v='.$discoveryBuild)) . '">'
+    . '<script src="' . e(url('/agent-discovery-v1.js?v='.$discoveryBuild)) . '" defer></script>'
     . '<script src="' . e(url('/agent-top-of-mind-v1.js?v='.$topOfMindBuild)) . '" defer></script>'
     . '<link rel="stylesheet" data-chat-notification-drawer href="' . e(url('/chat-notifications-drawer-v240.css?v=' . $notificationDrawerAssetBuild)) . '">'
     . '<link rel="stylesheet" data-profile-attention-pa4b href="' . e(url('/profile-attention-pa4b.css?v=' . substr(hash_file('sha256',__DIR__.'/profile-attention-pa4b.css'),0,12))) . '">'
@@ -886,6 +889,7 @@ $notificationDrawerRuntime = '<link rel="stylesheet" href="' . e(url('/agent-top
     . json_encode([
         'endpoint'=>url('/api/chat-notifications-brain-v240.php'),
         'topOfMindEndpoint'=>url('/api/agent-top-of-mind-v1.php'),
+        'discoveryEndpoint'=>url('/api/agent-discovery-v1.php'),
         'csrf'=>csrf_token(),
         'build'=>$notificationDrawerBuild,
         'agentVoiceEnabled'=>member_agent_voice_enabled($user),

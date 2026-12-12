@@ -360,6 +360,19 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
             }
             $out['specialists']=vp3_top_of_mind_specialists_v1($pdo,$live,$principal,$agentId,$cid,$policy,$health,$out['gmail_inbox']??null,
                 $now,$out['items'],includeEngagements:true,includeTranscriptReports:true,privateChat:$exactChat);
+            $focus='';
+            if($exactChat&&$out['state']==='ready'&&function_exists('knowledge_retrieval_v162_owner_session')
+                &&knowledge_retrieval_v162_owner_session($live,$principal)){
+                require_once __DIR__.'/agent-discovery-v1.php';
+                $discovery=vp3_discovery_read_v1($pdo,$live,$policy);
+                if($discovery!==null){
+                    $focus=vp3_discovery_context_v1($discovery,$now)['focus']??'';
+                    $out['discovery']=['focus'=>$focus,'ready'=>!empty($discovery['body']['trial'])&&($discovery['body']['trial']['expires']??0)>$now];
+                }
+                try{$out['catchup']=vp3_decision_catchup_v1($pdo,(int)$live['id'],$agentId,$cid);}
+                catch(PDOException){$out['catchup']=[];}
+            }
+            $out['decisions']=vp3_decision_rank_v1($out['specialists'],$focus,$now);
             $out['coordination']=vp3_top_of_mind_coordination_v1($health,$out['specialists'],$now,$out['items']);
             if(isset($out['coordination_finding'])){
                 if(in_array($out['coordination']['phase'],['idle','checked'],true)&&$out['coordination_finding']['completed_at']>$now-120)

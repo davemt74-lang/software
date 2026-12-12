@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
+require_once __DIR__.'/agent-decision-priority-v1.php';
 
 function vp3_top_of_mind_tool_specialist_v1(array $goal): string
 {
@@ -330,6 +331,7 @@ function vp3_top_of_mind_open_engagements_v1(PDO $pdo,array $user,array $princip
             $engagement=vp3_top_of_mind_open_engagement_v1($pdo,$user,$principal,$cid,$id,$family,$casual);
             if($engagement!==null){
                 $page['open_engagements'][]=['question'=>$engagement['question'],'title'=>$engagement['title'],
+                    'decision'=>vp3_decision_evidence_v1($engagement['loaded'],$engagement['question']),
                     'message_id'=>$id,'conversation_id'=>$cid,'result_url'=>vp3_top_of_mind_media_href_v1($agentId,$cid,$id)];
                 $seen[$family]=$id;
             }

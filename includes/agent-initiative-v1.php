@@ -6,6 +6,7 @@ require_once __DIR__.'/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
 require_once __DIR__.'/participant-updates-v1.php';
 require_once __DIR__.'/agent-tool-json-v1.php';
+require_once __DIR__.'/agent-discovery-v1.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
 require_once __DIR__.'/agent-initiative-scope-v1.php';
 require_once __DIR__.'/agent-initiative-errors-v1.php';
@@ -1907,8 +1908,9 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $checkLease();
         };
         $preparationHistory=[];
-        $creativeFeedback=[];
+        $creativeFeedback=[];$direction=[];
         if($planning){
+            $direction=vp3_discovery_context_v1(vp3_discovery_read_v1($pdo,$live,$binding),time());
             require_once __DIR__.'/agent-initiative-creative-feedback-v1.php';
             $creativeFeedback=vp3_creative_feedback_v1($pdo,$live,$binding,$evidence);
         }
@@ -1918,10 +1920,11 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }
         $beforeInference=$planning||$verifyBeforeInference||$specialistReports||$preparationHistory
             ?static function()use($verifySources,$specialistReports,$pdo,&$live,$binding,$specialistAuthority,$reportOnly,$checkLease,
-                $preparationHistory,$evidence,$planning,$creativeFeedback,&$sourcePreflightPassed,&$sourcePreflightBlocked):void{
+                $preparationHistory,$evidence,$planning,$creativeFeedback,$direction,&$sourcePreflightPassed,&$sourcePreflightBlocked):void{
                 try{
                     $verifySources();
-                    if($planning&&vp3_creative_feedback_v1($pdo,$live,$binding,$evidence)!==$creativeFeedback){
+                    if($planning&&(vp3_creative_feedback_v1($pdo,$live,$binding,$evidence)!==$creativeFeedback
+                ||vp3_discovery_context_v1(vp3_discovery_read_v1($pdo,$live,$binding),time())!==$direction)){
                         throw new Vp3InitiativeSourcesChangedV1();
                     }
                     if($preparationHistory&&vp3_initiative_preparation_history_v1($pdo,$live,$binding,$evidence)!==$preparationHistory){
@@ -1995,6 +1998,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 'creative_feedback'=>$creativeFeedback,
                 'canvas_feedback'=>vp3_initiative_canvas_feedback_v1($pdo,$live,$agentId,$evidence),
                 'owner_context'=>vp3_initiative_owner_context_v1($pdo,$live,$binding)];
+            $request+=vp3_discovery_hint_v1($direction);
             $request['specialists']=vp3_initiative_specialist_plan_context_v1($pdo,$live,$binding,$tools,$evidence,
                 is_array($payload['idle_specialist_reviews']??null)?$payload['idle_specialist_reviews']:[]);
             if(!empty($payload['idle_specialist_reviews']))$request['idle_work_review']='Review each due specialist’s current sources, existing assignments and operating outline. '
@@ -2130,13 +2134,14 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             &&vp3_initiative_can_report_v1($pdo,$live,(int)$binding['conversation_id'])){
             $stage('Presenting the verified result.');
         }
-        $commit=static function()use($imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$specialistRuntime,&$failurePhase):array{
+        $commit=static function()use($imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
         $evidence=$reportOnly===null
             ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload):[];
-        if($planning&&vp3_creative_feedback_v1($pdo,$live,$binding,$evidence)!==$creativeFeedback){
+        if($planning&&(vp3_creative_feedback_v1($pdo,$live,$binding,$evidence)!==$creativeFeedback
+                ||vp3_discovery_context_v1(vp3_discovery_read_v1($pdo,$live,$binding),time())!==$direction)){
             throw new Vp3InitiativeSourcesChangedV1();
         }
         if($reportOnly!==null)vp3_initiative_specialist_report_only_v1($pdo,$live,$binding,$reportOnly);
@@ -2218,6 +2223,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             vp3_initiative_result_current_v1($pdo,$live,$binding,$payload,$toolResult,$evidence);
             if(($payload['tool']??null)==='curiosity.analyze'){
                 vp3_curiosity_analysis_threads_commit_v1($pdo,$live,$binding,$toolResult,(int)$run['id']);
+                vp3_discovery_publish_v1($pdo,$live,$binding,$toolResult,(int)$run['id'],time());
             }
             if(!vp3_agent_chat_conversation_v380($pdo,$cid,$uid,$agentId>0?['id'=>$agentId]:null,true))throw new RuntimeException('Initiative conversation changed.',403);
             if($officeTask!==null)vp3_initiative_office_agent_task_parent_v1($pdo,$live,$payload);

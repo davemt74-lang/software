@@ -1,0 +1,136 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/agent-discovery-v1.php';
+require_once __DIR__.'/agent-initiative-v1.php';
+require_once __DIR__.'/agent-initiative-followthrough-v1.php';
+require_once __DIR__.'/knowledge-retrieval-v162.php';
+
+function vp3_discovery_require_v1(bool $ok): void
+{
+    if(!$ok)throw new InvalidArgumentException('Use the choices shown in the current activity.',422);
+}
+
+function vp3_discovery_change_v1(array $body,array $input,int $now): array
+{
+    $action=$input['action']??null;
+    if($action==='focus'){
+        $topic=vp3_discovery_text_v1($input['topic']??null,90);
+        $seconds=$input['seconds']??null;
+        vp3_discovery_require_v1($topic!==null&&in_array($seconds,[0,3600,86400,604800],true));
+        $body['focus']=['topic'=>$topic,'until'=>$seconds?$now+$seconds:0];
+    }elseif($action==='goal'){
+        $goal=vp3_discovery_text_v1($input['topic']??null,120);
+        vp3_discovery_require_v1($goal!==null);
+        $body['goal']=$goal;
+        unset($body['trial']);
+    }elseif($action==='clear_goal'){
+        unset($body['goal'],$body['trial']);
+    }elseif($action==='clear_focus'){
+        unset($body['focus']);
+    }elseif($action==='pause'||$action==='resume'){
+        $body['paused']=$action==='pause';
+        if($body['paused'])unset($body['trial']);
+    }elseif($action==='answer'||$action==='skip'){
+        $t=$body['trial']??null;
+        if(!$t||!empty($body['paused'])||$t['expires']<=$now||$t['id']!==($input['id']??null)){
+            throw new RuntimeException('This activity changed.',409);
+        }
+        if($action==='answer'){
+            $trial=$t['activity'];
+            $index=$input['choice']??null;
+            $answer=$input['answer']??null;
+            vp3_discovery_require_v1(in_array($answer,['more','different','pass'],true));
+            vp3_discovery_require_v1($index===null||(is_int($index)&&isset($trial['choices'][$index])));
+            $memory=['id'=>$t['id'],'title'=>$trial['title'],'kind'=>$trial['kind'],'topic'=>$trial['topic'],'answer'=>$answer,'at'=>$now];
+            if($answer!=='pass'){
+                if($index!==null)$memory['choice']=$trial['choices'][$index]['label'];
+                $weights=$input['weights']??[];
+                if($trial['kind']==='lab'){
+                    vp3_discovery_require_v1(is_array($weights)&&array_is_list($weights)&&count($weights)===count($trial['axes']));
+                    foreach($weights as $idx=>$value){
+                        vp3_discovery_require_v1(is_int($value)&&$value>=0&&$value<=10);
+                        $memory['priorities'][]=['label'=>$trial['axes'][$idx],'weight'=>$value];
+                    }
+                }else vp3_discovery_require_v1($weights===[]);
+            }
+            $body['responses']=array_slice([$memory,...($body['responses']??[])],0,12);
+        }
+        unset($body['trial']);
+    }elseif(in_array($action,['forget','revise'],true)){
+        $found=false;
+        foreach($body['responses']??[] as $i=>$item){
+            if($item['id']!==($input['id']??null))continue;
+            $found=true;
+            if($action==='forget')unset($body['responses'][$i]);
+            else{
+                vp3_discovery_require_v1(in_array($input['answer']??null,['more','different','pass'],true));
+                $item['answer']=$input['answer'];$item['at']=$now;
+                if($item['answer']==='pass')unset($item['choice'],$item['priorities']);
+                unset($body['responses'][$i]);array_unshift($body['responses'],$item);
+            }
+            break;
+        }
+        if(!$found)throw new RuntimeException('This response changed.',409);
+        $body['responses']=array_values($body['responses']);
+        // Retire any pending suggestion that may have depended on this response.
+        unset($body['trial']);
+    }elseif($action==='clear_feedback'){
+        unset($body['responses'],$body['trial'],$body['offered']);
+    }else throw new InvalidArgumentException('Unknown action.',422);
+    return $body;
+}
+
+function vp3_discovery_public_v1(array $row,int $now): array
+{
+    $body=$row['body'];$focus=$body['focus']??null;
+    $trial=empty($body['paused'])&&($body['trial']['expires']??0)>$now?$body['trial']:null;
+    if($trial){
+        $trial['from']=array_values(array_unique(array_column($trial['basis'],'from')));
+        unset($trial['basis']);
+    }
+    return ['revision'=>$row['revision'],'paused'=>!empty($body['paused']),
+        'focus'=>$focus&&(!$focus['until']||$focus['until']>$now)?$focus:null,
+        'trial'=>$trial,
+        'goal'=>$body['goal']??null,'responses'=>$body['responses']??[],'next_at'=>$body['next_at']??0];
+}
+
+function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array $input): array
+{
+    if($cid<1||$aid<0||vp3_participant_scope_v1()!==null||!has_permission('chat.access',$user))throw new RuntimeException('Private Chat required.',403);
+    return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$aid,$cid,$input):array{
+        $write=($input['action']??null)!=='read';
+        $work=static function()use($pdo,$user,$aid,$cid,$input,$write):array{
+            if($write)vp3_initiative_owner_lock_v1($pdo,$user);
+            $binding=vp3_initiative_policy_v1($user,$aid);
+            if(($binding['conversation_id']??null)!==$cid||empty($binding['enabled']))throw new RuntimeException('This Agent is linked to a different Chat.',409);
+            $principal=vp3_initiative_principal_v1($pdo,$user,$aid);
+            if(!knowledge_retrieval_v162_owner_session($user,$principal))throw new RuntimeException('This Chat is private.',403);
+            $live=vp3_initiative_access_v1($pdo,$user,$binding);
+            if(!has_permission('chat.access',$live))throw new RuntimeException('Agent access changed.',403);
+            $row=vp3_discovery_read_v1($pdo,$live,$binding,$write);
+            if(!$row)throw new RuntimeException('Run Database Upgrade for discovery.',503);
+            $scope=hash('sha256',json_encode([$binding['revision'],$user['id'],$aid,$cid],JSON_THROW_ON_ERROR));
+            $now=time();
+            if(($row['body']['trial']['expires']??0)>$now&&in_array($input['action']??'',['read','answer'],true)){
+                $basis=$row['body']['trial']['basis'];$coverage=[];
+                $verified=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),
+                    false,[],$coverage,array_keys($basis),$aid,false);
+                foreach($basis as $ref=>$link){
+                    if(($verified[$ref]['revision']??null)!==$link['revision']){
+                        unset($row['body']['trial']);
+                        break;
+                    }
+                }
+            }
+            if($write){
+                if(($input['scope']??null)!==$scope||($input['revision']??null)!==$row['revision']){
+                    throw new RuntimeException('Another device updated this activity.',409);
+                }
+                $row['body']=vp3_discovery_change_v1($row['body'],$input,$now);
+                $row['revision']=vp3_discovery_store_v1($pdo,$live,$binding,$row['revision'],$row['body']);
+            }
+            return vp3_discovery_public_v1($row,$now)+['scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
+        };
+        return $write?vp3_initiative_followthrough_transaction_v1($pdo,$work):$work();
+    });
+}

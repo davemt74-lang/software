@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__.'/includes/media-library-lyrics.php';
+require_once __DIR__.'/includes/agent-discovery-schema-v1.php';
 require_once __DIR__.'/includes/companion-tools-schema.php';
 require_once __DIR__.'/includes/agent-specialist-installer-v1.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
@@ -402,6 +403,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_phone_sms_assignment_schema_ready_v111($schemaConnection)
         && vp3_phone_workspace_schema_ready_v1($schemaConnection)
         && vp3_phone_browser_settings_ready_v1($schemaConnection)
+        && vp3_discovery_ready_v1($schemaConnection)
         && vp3_phone_caller_names_ready_v1($schemaConnection)
         && vp3_phone_return_links_ready_v1($schemaConnection)
         && table_exists('phone_callback_dismissals_v1')
@@ -691,6 +693,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_phone_stream_ensure_v150($pdo);
             vp3_phone_worker_health_ensure_v171($pdo);
             vp3_phone_workspace_ensure_schema_v1($pdo);
+            vp3_discovery_install_v1($pdo);
             require_once __DIR__.'/includes/specialist-training-first-list-v1.php';
             vp3_training_first_list_install_v1($pdo);
             require_once __DIR__.'/includes/specialist-training-calendar-v1.php';

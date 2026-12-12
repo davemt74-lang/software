@@ -1,0 +1,21 @@
+<?php
+declare(strict_types=1);
+
+function vp3_discovery_ready_v1(PDO $pdo): bool
+{
+    try{
+        $pdo->query('SELECT owner_user_id,agent_id,conversation_id,policy_revision,revision,body_json FROM agent_discovery_v1 WHERE 1=0');
+        return true;
+    }catch(PDOException){return false;}
+}
+
+function vp3_discovery_install_v1(PDO $pdo): void
+{
+    if($pdo->inTransaction())throw new RuntimeException('Install discovery settings outside a transaction.');
+    $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci':'';
+    $pdo->exec('CREATE TABLE IF NOT EXISTS agent_discovery_v1 (
+        owner_user_id BIGINT NOT NULL, agent_id BIGINT NOT NULL, conversation_id BIGINT NOT NULL,
+        policy_revision VARCHAR(32) NOT NULL, revision BIGINT NOT NULL, body_json TEXT NOT NULL,
+        PRIMARY KEY(owner_user_id,agent_id,conversation_id)
+    )'.$suffix);
+}

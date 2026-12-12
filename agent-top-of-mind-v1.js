@@ -838,6 +838,49 @@
     }
     return items.length?'<section class="agent-top-of-mind-context agent-top-of-mind-video" aria-label="Production video reviews"><strong>Video Specialist · Reviews awaiting you</strong><ul>'+items.join('')+'</ul></section>':'';
   }
+  function decisionSummary(current,specialists){
+    const questions=new Map();
+    for(const row of specialists.values()){
+      for(const [id,link] of verifiedQuestions(current,row))questions.set(id,link);
+    }
+    const decisions=Array.isArray(snapshot.decisions)?snapshot.decisions:[],
+      ranked=decisions.filter(x=>questions.has(x?.id)&&Array.isArray(x.specialists)).map(item=>{
+        const names=item.specialists.filter(id=>Object.hasOwn(specialistNames,id)).map(id=>specialistNames[id]);
+        const meta=[item.why,...names].filter(Boolean).join(' · ');
+        return questions.get(item.id).replace('<li>','<li><small>'+esc(meta)+'</small>');
+      });
+    const rows=ranked.length?ranked:[...questions.values()];
+    const more=rows.length>5?'<details data-vp3-decision-more'+(host.querySelector('[data-vp3-decision-more][open]')?' open':'')+'><summary>Show '+(rows.length-5)+' more</summary><ul>'+rows.slice(5).join('')+'</ul></details>':'';
+    let result=rows.length?'<section class="agent-top-of-mind-context vp3-decisions"><strong>What needs me?</strong>'
+      +'<ul aria-label="Questions awaiting your reply">'+rows.slice(0,5).join('')+'</ul>'+more+'</section>':'';
+    if(current.hasChat&&current.cid>0&&snapshot.state==='ready'&&snapshot.discovery&&window.VP3Discovery){
+      const focus=snapshot.discovery.focus;
+      result+='<section class="agent-top-of-mind-context vp3-decision-focus"><strong>'+(focus?'Current focus · '+esc(focus):'Focus &amp; Curiosity')+'</strong>'
+        +'<button type="button" data-vp3-discover>'+(snapshot.discovery.ready?'Try a new idea':(focus?'Manage focus':'Set a focus'))+'</button></section>';
+    }
+    const counts=[];
+    if(current.hasChat&&current.cid>0&&Array.isArray(snapshot.catchup?.items)){
+      for(const item of snapshot.catchup.items){
+        if(!Number.isSafeInteger(item?.first)||item.first<1||!Number.isSafeInteger(item?.count)||item.count<1||!['Gmail','Phone','Agent','Briefing','Operator'].includes(item.name))continue;
+        const url=new URL(current.endpoint,location.href);
+        url.pathname=url.pathname.replace(/\/api\/[^/]+$/,'/chat.php');
+        url.search=new URLSearchParams({agent:current.agent||'system',conversation_id:current.cid,message_id:item.first});
+        counts.push(sourceLink(current,{chat_url:url.pathname+url.search,message_id:item.first,conversation_id:current.cid},item.name+' · '+item.count));
+      }
+    }
+    if(counts.length)result+='<section class="agent-top-of-mind-context vp3-decision-recap"><strong>Unread since your last visit</strong>'
+      +'<small>'+(snapshot.catchup.more?'Latest 50 unread posts':'Open the first unread post in each group')+'</small><div>'+counts.join(' ')+'</div></section>';
+    return result;
+  }
+  function specialistBucket(row){
+    const s=row?.state;
+    if(['failed','interrupted','unverified','blocked'].includes(s))return 'Needs review';
+    if(['waiting_owner','ready','waiting_reply','ready_to_report','presenting'].includes(s))return 'Ready for you';
+    if(['working','thinking','reviewing','coordinating','queued','scheduled'].includes(s))return 'Working on';
+    if(['waiting_retry','waiting_agent','waiting_specialist','waiting'].includes(s))return 'Waiting';
+    if(['completed','assessed','checked'].includes(s))return 'Recently handled';
+    return 'Specialists';
+  }
   function render(){
     if(!host?.isConnected)return;
     const current=scope();
@@ -879,12 +922,7 @@
           report.searchParams.set('conversation_id',String(snapshot.conversation_id));
           markup+=`<p><a href="${esc(report.pathname+report.search)}">Catch me up · Specialist engagement report</a></p>`;
         }
-        const questions=new Map();
-        for(const row of specialists.values()){
-          for(const [id,link] of verifiedQuestions(current,row))questions.set(id,link);
-        }
-        if(questions.size)markup+=`<section class="agent-top-of-mind-context"><strong>What needs me?</strong>
-          <ul aria-label="Questions awaiting your reply">${[...questions.values()].slice(0,5).join('')}</ul></section>`;
+        markup+=decisionSummary(current,specialists);
         markup+=renderVideoSubmissions(current,snapshot.video_submissions);
         markup+=renderVideoExports(current,snapshot.video_exports);
         markup+=renderProductionReviews(current,snapshot.production_video_reviews);
@@ -908,8 +946,15 @@
         const calendar=renderCalendar(snapshot.calendar?.[0],openAgenda);
         const research=renderYoutube(current,null,snapshot.artist_research,snapshot.topic_research)
           +'<section class="agent-top-of-mind-context"><strong>Research Missions</strong><p>Open assignments stay here. The Agent brings a useful opportunity, decision or due reminder to Chat.</p><button type="button" data-top-of-mind-research-missions>Review open Missions</button></section>';
-        for(const id of Object.keys(specialistNames)){
+        const order=['Needs review','Ready for you','Working on','Waiting','Recently handled','Specialists'];
+        const rank=id=>order.indexOf(specialistBucket(specialists.get(id)));
+        let lastSection='';
+        for(const id of Object.keys(specialistNames).sort((a,b)=>rank(a)-rank(b))){
           let row=specialists.get(id);
+          if(row&&lastSection!==specialistBucket(row)){
+            lastSection=specialistBucket(row);
+            markup+='<h3 class="vp3-specialist-group">'+lastSection+'</h3>';
+          }
           if(!row){
             if(id==='gmail')markup+=renderGmail(current,snapshot.gmail_inbox,openGmailDetails);
             if(id==='planning')markup+=calendar;
@@ -1337,6 +1382,10 @@
       return;
     }
     const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87;
+    if(event.target.closest('[data-vp3-discover]')){
+      if(actionScope()&&window.VP3Discovery){window.STONEFELLOW_NOTIFICATION_CENTER?.close?.();void window.VP3Discovery.open();}
+      return;
+    }
     const source=event.target.closest('[data-top-of-mind-source]');
     if(source&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){
       const id=Number(source.dataset.topOfMindSource);
@@ -1366,6 +1415,7 @@
     }
   });
   new MutationObserver(()=>{if(visible())render();}).observe(document.body,{attributes:true,attributeFilter:['data-stonefellow-agent-state']});
+  window.addEventListener('vp3:discovery-updated',()=>{if(visible()){stop();void refresh();}});
   window.VP3TopOfMindFeedV1=Object.freeze({mount,renderVideoSubmissions,specialistHeading,specialistCycleMarkup,specialistTasksMarkup,startTaskClocks,emailReport,emailHandoffs,openEmailReportItem,openExactGmailMessage,youtubePlaylistEntries,youtubePlaylistEmptyText,handoffLabel,transcriptReportRows,specialistNames:Object.freeze(specialistNames),
     specialistLabels:Object.freeze(specialistLabels),coordinationLabels:Object.freeze(coordinationLabels)});
   const existing=document.querySelector('#chatNotificationDrawer [data-agent-top-of-mind]');

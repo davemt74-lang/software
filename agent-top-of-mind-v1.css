@@ -109,3 +109,12 @@
 .agent-top-of-mind [data-work-state=working]>.agent-top-of-mind-track[data-indeterminate]{
   width:100%;height:4px;border-radius:99px;background:#c7dbea;
 }
+
+.vp3-specialist-group{font-size:12px;font-weight:700;letter-spacing:.055em;text-transform:uppercase;margin:18px 0 8px;padding:0 3px;color:inherit}
+.vp3-decisions ul{padding:0;list-style:none}
+.vp3-decisions li{padding:10px 0;border-top:1px solid #8395a733;overflow-wrap:anywhere}
+.vp3-decisions li small{font-weight:600}
+.vp3-decisions li p{margin:4px 0}
+.vp3-decisions summary{cursor:pointer;font-weight:600}
+.vp3-decisions a,.vp3-decision-recap a{display:inline-flex;align-items:center;min-height:36px;padding:5px 10px;border:1px solid #9eb0bf75;border-radius:8px;font-weight:600;max-width:100%}
+.vp3-decision-focus{justify-content:space-between;overflow-wrap:anywhere}
