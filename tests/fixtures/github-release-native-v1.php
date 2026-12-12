@@ -25,7 +25,7 @@ function r10_get(string $path):array
     $d=r10_build();$mode=$GLOBALS['r10Mode'];$base='/repos/fixture/private-repo';$runs=$GLOBALS['r10Runs'];
     if($path===$base)return ['id'=>7,'full_name'=>'fixture/private-repo','default_branch'=>'main'];
     if($path===$base.'/branches/main')return ['name'=>'main','commit'=>['sha'=>$mode==='branch_changed'&&count(array_filter($GLOBALS['r10Reads'],static fn($p)=>$p===$base.'/branches/main'))>1?str_repeat('b',40):$d['commit']]];
-    if($path===$base.'/commits/'.$d['commit'])return ['sha'=>$d['commit'],'commit'=>['tree'=>['sha'=>$d['tree_sha']]]];
+    if($path===$base.'/commits/'.$d['commit'])return ['sha'=>$d['commit'],'commit'=>['tree'=>['sha'=>$d['tree_sha']]],'files'=>[['filename'=>'chat.php']]];
     if($path===$base.'/contents/VP3_RELEASE_POLICY.json?ref='.$d['commit'])return ['path'=>'VP3_RELEASE_POLICY.json','type'=>'file','encoding'=>'base64','sha'=>$d['source_files']['VP3_RELEASE_POLICY.json'],'content'=>base64_encode($d['policy_content'])];
     if($path===$base.'/git/trees/'.$d['tree_sha'].'?recursive=1')return array_replace($d['tree'],['truncated'=>$mode==='truncated_tree']);
     if(preg_match('~/pulls/(17|18|19)$~',$path,$m)){$pr=csg_pr((int)$m[1]);$pr['state']='closed';$pr['merged']=$mode!=='unmerged';$pr['merge_commit_sha']=$d['commit'];if($mode==='pr_changed')$pr['head']['sha']=str_repeat('f',40);return $pr;}

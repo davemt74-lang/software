@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const php=read('api/agent-missions-cloud-v1.php'),js=read('chat-agent-teams-a3.js'),css=read('chat-agent-teams-a3.css');
-const workflow=read('.github/workflows/homeserver-runtime-journey.yml');
+const workflow=read('.github/workflows/cloud-workspace.yml');
 for(const a of ['evaluate','decisions','approve','reject'])assert.match(php,new RegExp("'"+a+"'"),"Cloud must allowlist A4 operation "+a);
 assert.match(php,/confirmed'\]\?\?null\)!==true/,'Cloud must require explicit confirmation before accepting review decisions');
 assert.match(php,/hash_equals\(csrf_token\(\)/,'A4 must retain existing login CSRF check');

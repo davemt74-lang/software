@@ -141,7 +141,7 @@
     toggleVoice:()=>$('chatVoiceButton')?.click(),
     responseWindow:()=>window.VP3AgentOrb?.listenForResponse?.(),
     cancelResponseWindow:()=>window.VP3AgentOrb?.cancelResponseWindow?.(),
-    stop:()=>{window.VP3AgentScreenShare?.stop();voiceEpoch++;preparing=false;audible=false;window.VP3ConversationControls?.stop();window.STONEFELLOW_NOTIFICATION_CENTER?.cancelSpeech();if(recording())window.StonefellowMediaStudio?.close?.();},
+    stop:()=>{window.VP3AgentScreenShare?.stop();voiceEpoch++;preparing=false;audible=false;window.VP3ConversationControls?.stop();window.STONEFELLOW_NOTIFICATION_CENTER?.cancelSpeech?.();if(recording())window.StonefellowMediaStudio?.close?.();},
     greet:async(text,isCurrent=()=>true)=>{
       const epoch=++voiceEpoch;preparing=true;
       try{await voiceReady;if(epoch!==voiceEpoch||!isCurrent())return false;return await window.STONEFELLOW_NOTIFICATION_CENTER?.announceWhen(text,()=>epoch===voiceEpoch&&isCurrent());}
