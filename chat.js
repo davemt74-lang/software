@@ -3626,7 +3626,7 @@
     if(post.quickActions){
       post.quickActions.remove();post.quickActions=null;
     }
-    if(post.replyButton&&(window.VP3TaskDictationV1||post.nativeTrackOffer)){
+    if(post.replyButton&&(window.VP3TaskDictationV1||post.nativeTrackOffer||post.coordinationQuestion)){
       const quick=document.createElement('span');quick.className='vp3-task-chat-actions';
       const respond=text=>{
         if(busy||input.value.trim()){recoveryStatus('Your draft is kept. Send or clear it before using a quick reply.');return;}
@@ -3643,6 +3643,29 @@
       }
       post.replyButton.textContent=window.VP3TaskDictationV1&&(window.SpeechRecognition||window.webkitSpeechRecognition)?'🎤 Reply':'Reply';
       post.replyButton.title='Reply to this post. Press Enter to type.';
+      if(post.coordinationQuestion&&!post.nativeTrackOffer&&post.state==='open'){
+        const options=document.createElement('details');options.className='vp3-chat-follow-options';
+        const summary=document.createElement('summary');summary.textContent='More';options.append(summary);
+        for(const [label,draft] of [['Continue this','Continue this with the next useful step.'],
+          ['Why this?','What changed and why did you bring this to me?'],
+          ['Keep me updated','Keep me updated when something important changes on this.'],
+          ['Handle this','Prepare the next step for my review. Do not send or publish anything.'],
+          ['Already handled','I already handled this. Close this discussion.']]){
+          const option=document.createElement('button');option.type='button';option.textContent=label;
+          option.title='Review in the composer before sending';
+          option.addEventListener('click',event=>{
+            if(!event.isTrusted||post.unavailable||post.state!=='open'||!post.element.isConnected||busy||input.disabled||
+              input.value.trim()||initiativeReplyTarget||historyParticipant||window.VP3ParticipantContinuity?.selectedContext?.()||
+              window.VP3ChatSources?.hasSelection?.()){recoveryStatus('Finish your current draft before choosing another reply.');return;}
+            chooseInitiativeReplyV1(post,false,false);
+            if(initiativeReplyTarget?.message_id!==post.message_id)return;
+            options.open=false;input.value=draft;composerDraftOrigin={kind:'typed_draft',text:draft};
+            input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+          });
+          options.append(option);
+        }
+        quick.append(options);
+      }
       post.actions.insertBefore(quick,post.replyButton);post.quickActions=quick;
       post.element.querySelector('[data-task-voice-reply]')?.remove();
     }

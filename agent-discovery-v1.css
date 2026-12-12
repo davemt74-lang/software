@@ -1,0 +1,43 @@
+.vp3-d-bar{pointer-events:auto;width:fit-content;max-width:min(94%,700px);margin:0 auto 7px}
+.vp3-d-bar[hidden]{display:none}
+.vp3-d-bar button{display:block;max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;font:600 12px/1.5 system-ui;color:#33465a;background:#fff;border:1px solid #cfdae4;border-radius:20px;padding:6px 16px;box-shadow:0 2px 8px #1326350b;cursor:pointer}
+.vp3-d-bar .has-idea{background:#e6f6ef;color:#105749;border-color:#9acbbd}
+.vp3-d-bar .has-idea:before{content:"✦";margin-right:7px}
+.vp3-discovery{box-sizing:border-box;width:min(590px,96vw);max-height:90dvh;border:1px solid #d5dee5;margin:auto;padding:0;background:#fff;color:#17273a;border-radius:18px;overflow:auto;overscroll-behavior:contain;font:15px/1.5 system-ui,sans-serif;box-shadow:0 24px 90px #0c1b3236;overflow-wrap:anywhere;color-scheme:light}
+.vp3-discovery *{box-sizing:border-box;min-width:0}
+.vp3-discovery::backdrop{background:#17273a70}
+.vp3-discovery>header{display:flex;position:sticky;top:0;align-items:center;justify-content:space-between;gap:16px;background:#fcfdfd;border-bottom:1px solid #e2e8ed;padding:12px 22px;z-index:1}
+.vp3-discovery h2,.vp3-discovery h3,.vp3-discovery h4{margin:0;font-weight:700;line-height:1.32;color:#152941}
+.vp3-discovery h2{font-size:18px}
+.vp3-discovery h3{font-size:17px}
+.vp3-discovery h4{font-size:15px;margin:15px 0 10px}
+.vp3-discovery .vp3-d-activity h3{font-size:25px;letter-spacing:-.03em;margin-top:6px}
+.vp3-discovery .vp3-d-activity small{font-size:12px;color:#136853;font-weight:650;letter-spacing:.02em}
+.vp3-discovery section{padding:21px 24px;border-bottom:1px solid #e4e9ed}
+.vp3-discovery p{margin:6px 0 12px}
+.vp3-discovery .vp3-d-hint{font-size:13px;color:#4a5e70}
+.vp3-discovery .vp3-d-lesson{background:#f1f6f5;color:#15473c;border-left:3px solid #378d77;padding:13px 15px;border-radius:0 10px 10px 0;margin:16px 0}
+.vp3-d-lesson p:last-child,.vp3-d-answer p:last-child{margin-bottom:0}
+.vp3-discovery canvas{display:block;max-width:100%;border-radius:12px;margin:16px 0}
+.vp3-discovery article{margin-top:12px;padding:15px 0 0;border-top:1px solid #e1e8ee}
+.vp3-discovery summary,.vp3-chat-follow-options summary{font-size:13px;font-weight:650;cursor:pointer;color:#175a76;min-height:34px;padding:6px 0}
+.vp3-discovery details{margin:10px 0}
+.vp3-discovery :is(input:not([type=range]),select,button),.vp3-decision-focus button,.vp3-decision-recap a{border:1px solid #c7d3de;background:#fff;color:#1c354a;font:600 14px/1.35 system-ui,sans-serif;cursor:pointer;border-radius:9px;min-height:42px;padding:9px 12px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.vp3-discovery input:not([type=range]){width:100%;font-weight:400;font-size:16px;cursor:text}
+.vp3-discovery button:hover,.vp3-d-bar button:hover,.vp3-decision-focus button:hover{border-color:#197660;background:#eef7f4;color:#115441}
+.vp3-discovery .vp3-d-primary{background:#153850;color:white;border-color:#153850}
+.vp3-discovery :focus-visible,.vp3-d-bar button:focus-visible,.vp3-chat-follow-options :focus-visible{outline:3px solid #1a80bb;outline-offset:2px}
+.vp3-d-actions,.vp3-decision-recap div,.vp3-decision-focus{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.vp3-d-actions>*{flex:1 1 auto}
+.vp3-discovery .vp3-d-slider{display:grid;grid-template-columns:minmax(85px,1fr) minmax(78px,1.6fr) 2ch;align-items:center;gap:8px;min-height:42px;cursor:pointer;font-size:14px}
+.vp3-d-slider input{margin:0;width:100%;height:36px;accent-color:#136853;padding:0}
+.vp3-d-slider output{font-variant-numeric:tabular-nums;text-align:right}
+.vp3-d-choices{display:grid;gap:8px}
+.vp3-d-choices button{display:flex;text-align:left;align-items:center;justify-content:space-between;gap:8px;background:linear-gradient(to right,#e4f4ef var(--fit,0),#fff var(--fit,0))}
+.vp3-d-choices button[aria-pressed=true]{border:2px solid #136853;padding:8px 11px;color:#0c503e}
+.vp3-d-answer:not(:empty){margin:12px 0;padding:14px;background:#f0f5fa;border-radius:10px}
+.vp3-discovery .vp3-d-status{margin:0;background:#eaf6f1;color:#19493d;padding:10px 24px}
+.vp3-d-status:empty{display:none}
+.vp3-chat-follow-options{font-size:13px;padding:0 6px;max-width:100%}
+.vp3-chat-follow-options button{margin:3px 5px 3px 0;white-space:normal;max-width:100%;min-height:36px}
+@media(max-width:420px){.vp3-discovery section,.vp3-discovery>header{padding:14px}.vp3-discovery .vp3-d-activity h3{font-size:21px}.vp3-discovery :is(button,select){min-height:44px}.vp3-d-actions{gap:6px}}

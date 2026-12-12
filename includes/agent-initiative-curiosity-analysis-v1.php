@@ -44,8 +44,10 @@ function vp3_curiosity_analysis_snapshot_v1(PDO $pdo,array $user,array $binding)
     return ['revision'=>vp3_initiative_brainstorm_semantic_v1(['binding'=>$binding,
         'sources'=>array_column($base['evidence'],'revision','ref'),
         'reports'=>vp3_initiative_brainstorm_report_keys_v1($base['reports']),'email_activity'=>$activity,'email_candidates'=>$mail,'screens'=>$screens,'live_screen'=>$liveScreen,
-        'attachment_reviews'=>$documents,...($captures?['email_captures'=>$captures]:[]),'owner_answers'=>$answers,'email_replies'=>$replies,'location_checkins'=>$locations,'feedback'=>$base['feedback']]),
-        'ready'=>(bool)($meaningful||$mail||$activity||$screens||$liveScreen||$documents||$captures||$locations),
+        'attachment_reviews'=>$documents,...($captures?['email_captures'=>$captures]:[]),'owner_answers'=>$answers,'email_replies'=>$replies,'location_checkins'=>$locations,'feedback'=>$base['feedback'],
+        ...($base['direction']?['direction'=>$base['direction']]:[])]),
+        'direction'=>$base['direction'],'discovery_ready'=>$base['discovery_ready'],
+        'ready'=>(bool)($meaningful||array_filter($base['evidence'],static fn($s)=>($s['kind']??'')==='chat_history')||isset($base['direction']['focus'])||isset($base['direction']['learning_goal'])||$mail||$activity||$screens||$liveScreen||$documents||$captures||$locations),
         'evidence'=>$base['evidence'],'briefs'=>$base['briefs'],'reports'=>$base['reports'],
         'email_activity'=>$activity,'email_candidates'=>$mail,'screen_findings'=>$screens,'live_screen'=>$liveScreen,
         'attachment_reviews'=>$documents,'email_captures'=>$captures,'owner_answers'=>$answers,'email_replies'=>$replies,
@@ -75,6 +77,21 @@ function vp3_curiosity_analysis_catalog_v1(array $evidence): array
 function vp3_curiosity_analysis_tool_result_v1(array $value): ?array
 {
     $out=$value['output']??null;
+    if(is_array($out)&&array_key_exists('lesson',$out)){
+        if(!is_array($out['lesson'])||vp3_discovery_lesson_v1($out['lesson'])!==$out['lesson'])return null;
+        $basis=$out['lesson_sources']??null;
+        if(!is_array($basis)||!$basis||count($basis)>4)return null;
+        foreach($basis as $ref=>$source){
+            if(!is_string($ref)||!is_array($source)||!is_string($source['from']??null)||!is_string($source['revision']??null)
+                ||array_diff_key($source,['from'=>1,'revision'=>1,'report'=>1]))return null;
+        }
+        unset($out['lesson'],$out['lesson_sources']);
+    }
+    if(is_array($out)&&array_key_exists('discovery',$out)){
+        if(!isset($value['output']['lesson']))return null;
+        if(!is_array($out['discovery'])||vp3_discovery_trial_v1($out['discovery'])!==$out['discovery'])return null;
+        unset($out['discovery']);
+    }
     if(array_keys($value)!==['draft','output']||!is_array($out)
         ||!in_array(array_keys($out),[['type','status','context_ref','context_revision','input_specialists','email_actions','preferences_confirmed'],
             ['type','status','context_ref','context_revision','input_specialists','email_actions','preferences_confirmed','questions'],
@@ -160,11 +177,17 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
         'email_samples'=>$mail,'budget'=>['max_jobs'=>0,'max_emails'=>3,'max_watched_replies'=>2]];
     $input['attachment_reviews']=array_map(static fn(array $row):array=>array_diff_key($row,array_flip(['document_key','revision','href'])),array_values($snapshot['attachment_reviews']));
     $input['email_captures']=array_map(static fn(array $row):array=>array_diff_key($row,array_flip(['url','revision'])),array_values($snapshot['email_captures']));
+    $input+=vp3_discovery_hint_v1($snapshot['direction']??[]);
+    $input['curiosity_questions']=vp3_discovery_questions_v1();
+    $input['learning_sources']=array_map(static fn($s)=>['from'=>$s['from'],'recent_report'=>!empty($s['report'])],vp3_discovery_sources_v1($snapshot));
+    $input['learning_evidence_rules']='Infer the learning goal from the owner’s actual questions, repeated attempts and requested explanations in the permitted chat_history evidence, and from specialist activity, open work and verified reports. Look at both. Prioritize a direct question or correction over inferred interests. A specialist performing a task is not proof of a learning goal. Combine references only when they illuminate the same topic. Do not treat assistant output, routine obligations, opens, or passive activity as confirmed interest. You need no setup or stated goal. For a lesson also return lesson_sources, an array of 1 to 4 exact references from learning_sources that support it, including Chat and specialist activity when both contribute. If uncertain, phrase the goal as a question. Never quote private messages.';
+    $input['teaching_brief']='Consider all four questions independently. When appropriate return lesson, an owner-readable object with those exact four keys and respective character limits 160, 300, 160 and 220. Use concise conclusions only. Never include private data, addresses, links or hidden reasoning. Omit it if nothing useful is supported. A discovery must include a lesson in the same result.';
+    if(!empty($snapshot['discovery_ready']))$input['discovery_design']=vp3_discovery_guidance_v1();
     $input['owner_answers']=$snapshot['owner_answers'];
     $input['watched_email_replies']=array_map(static fn(array $row):array=>array_diff_key($row,['content_digest'=>true]),array_values($replyReads));
     $authorize();
     $answer=$infer(json_encode($input,JSON_THROW_ON_ERROR),'vp3.initiative-draft.v1');
-    $response=vp3_tool_json_object_v1($answer,['draft','questions','email_outcomes'],16000);$draft=$response['draft']??null;
+    $response=vp3_tool_json_object_v1($answer,['draft','questions','email_outcomes','lesson','lesson_sources','discovery'],16000);$draft=$response['draft']??null;
     $questions=vp3_curiosity_analysis_questions_v1($response['questions']??[],$snapshot['attachment_reviews']);
     if($questions===null)throw new InvalidArgumentException('Invalid Curiosity source question.');
     $outcomes=vp3_curiosity_gmail_outcomes_shape_v1($response['email_outcomes']??[]);
@@ -188,6 +211,17 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
         'context_ref'=>$job['primary'],'context_revision'=>$source['revision'],'input_specialists'=>$snapshot['input_specialists'],
         'email_actions'=>vp3_curiosity_analysis_email_counts_v1($snapshot['email_activity']),'preferences_confirmed'=>false,'questions'=>$questions]];
     if($outcomes)$result['output']['email_outcomes']=$outcomes;
+    // A rejected optional idea must never interrupt attachment or mailbox analysis.
+    $lesson=vp3_discovery_lesson_v1($response['lesson']??null);
+    $basis=vp3_discovery_basis_v1($response['lesson_sources']??null,$snapshot);
+    if(!$basis)$lesson=null;
+    if($lesson){
+        $result['output']['lesson']=$lesson;
+        $result['output']['lesson_sources']=$basis;
+    }
+    if($lesson&&isset($input['discovery_design'])&&($trial=vp3_discovery_trial_v1($response['discovery']??null))!==null){
+        $result['output']['discovery']=$trial;
+    }
     return vp3_curiosity_analysis_tool_result_v1($result)??throw new InvalidArgumentException('Invalid Curiosity analysis.');
 }
 
@@ -200,6 +234,9 @@ function vp3_curiosity_analysis_result_current_v1(PDO $pdo,array $user,array $bi
     if(!hash_equals($snapshot['revision'],$out['context_revision'])||$snapshot['input_specialists']!==$out['input_specialists']
         ||vp3_curiosity_analysis_email_counts_v1($snapshot['email_activity'])!==$out['email_actions'])throw new Vp3InitiativeSourcesChangedV1();
     if(vp3_curiosity_analysis_questions_v1($out['questions']??[],$snapshot['attachment_reviews'])===null)throw new Vp3InitiativeSourcesChangedV1();
+    if(isset($out['lesson_sources'])&&vp3_discovery_basis_v1(array_keys($out['lesson_sources']),$snapshot)!==$out['lesson_sources']){
+        throw new Vp3InitiativeSourcesChangedV1();
+    }
     foreach($out['email_outcomes']??[] as $outcome){
         if(($snapshot['email_replies'][$outcome['source_ref']]['revision']??null)!==$outcome['source_revision'])throw new Vp3InitiativeSourcesChangedV1();
     }
@@ -232,6 +269,7 @@ function vp3_curiosity_analysis_report_v1(PDO $pdo,array $user,array $binding): 
         return ['run_id'=>(int)$row['id'],'key'=>hash('sha256',json_encode([$row['id'],$result],JSON_THROW_ON_ERROR)),
             'report'=>['specialist'=>'curiosity','state'=>'ready','outcome'=>'analysis_ready','preferences_confirmed'=>false,
                 'summary'=>$result['draft'],'email_actions'=>$result['output']['email_actions']]
+                +(isset($result['output']['lesson'])?['lesson'=>$result['output']['lesson']]:[])
                 +(isset($result['output']['email_outcomes'])?['email_outcomes'=>$result['output']['email_outcomes']]:[])];
     }
     return null;

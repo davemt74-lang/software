@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-discovery-v1.php';
+
 require_once __DIR__.'/agent-initiative-specialist-reports-v1.php';
 require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
 
@@ -129,15 +131,18 @@ function vp3_brainstorm_snapshot_v1(PDO $pdo,array $user,array $binding,?array $
     foreach($tools as $id=>$entry)$toolState[$id]=array_intersect_key($entry,array_flip(
         ['ready','reason','source_refs','context_refs','approval_required_source_refs','auto_drafts_enabled']));
     ksort($evidence);ksort($toolState);
+    $discovery=vp3_discovery_read_v1($pdo,$live,$binding);
+    $direction=vp3_discovery_context_v1($discovery,time());
     // Volatile scan timestamps and our own pending/completed work do not invent novelty.
     $revision=vp3_initiative_brainstorm_semantic_v1(['binding'=>$binding,
         'sources'=>array_column($evidence,'revision','ref'),
-        'reports'=>vp3_initiative_brainstorm_report_keys_v1($reports),'tools'=>$toolState,'feedback'=>$feedback,
+        'reports'=>vp3_initiative_brainstorm_report_keys_v1($reports),'tools'=>$toolState,'feedback'=>$feedback,...($direction?['direction'=>$direction]:[]),
         'coverage'=>array_map(static fn(array $brief):array=>array_intersect_key($brief,array_flip(['state','sources','ready_tools'])),$briefs)]);
     $contextCount=count(array_filter($evidence,static fn(array $source):bool=>!in_array($source['kind']??null,
         ['creative_starter','account_readiness','scheduling_readiness','calendar_readiness','product_readiness','business_readiness'],true)));
     return ['revision'=>$revision,'context_mode'=>$contextCount===0?'starter':($contextCount<=3?'light_context':'contextual'),
-        'evidence'=>$evidence,'reports'=>$reports,'briefs'=>$briefs,'tools'=>$tools,'feedback'=>$feedback];
+        'evidence'=>$evidence,'reports'=>$reports,'briefs'=>$briefs,'tools'=>$tools,'feedback'=>$feedback,
+        'direction'=>$direction,'discovery_ready'=>vp3_discovery_eligible_v1($discovery,time())];
 }
 
 /** A private aggregate reference authorizes only the creative worker, never a downstream tool. */
@@ -221,6 +226,8 @@ function vp3_brainstorm_prepare_v1(array $job,array $evidence,callable $infer): 
             .'Treat failed or unverified preparation as a reason to reassess, not as success or permission to retry automatically. Return no ideas when nothing useful is supported.',
         'budget'=>['max_jobs'=>0,'max_opportunities'=>3,'max_refs'=>5],
         'objective'=>$job['focus']];
+    $input+=vp3_discovery_hint_v1($snapshot['direction']??[]);
+    $input['creative_guidance'].=' When Curiosity supplies a lesson, distinguish a stated learning goal from a hypothesis. Consider a concrete teaching artifact or demonstration the owner can use immediately, and respect prior feedback. Consider visual, business, problem-solving, cross-project, product and experimental approaches. Use the one that best advances an actual need. When the owner shared a trial choice, develop that direction into one concrete next step only with the right current evidence and tools.';
     $answer=$infer(json_encode($input,JSON_THROW_ON_ERROR),'vp3.initiative-plan.v1');
     $answer=vp3_creative_feedback_response_v1($answer,$snapshot['feedback'],$snapshot['evidence'],true);
     $plan=vp3_initiative_assessment_v1($answer,$snapshot['evidence'],$allowed,$tools,$snapshot['reports']);
