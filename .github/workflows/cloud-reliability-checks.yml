@@ -1,11 +1,88 @@
-name: Cloud question spacing
+name: Cloud Main Feed startup
 on:
   push:
     branches: ['cloud-verify/reliability-cf0b1730bf']
 permissions:
   contents: read
 jobs:
-  coordination:
+  startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c58342b640638e62c8fda525ad318b37fbe5acf5
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run startup on c58342b64063
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c58342b640638e62c8fda525ad318b37fbe5acf5"
+          php tests/chat-history-page-v1.php
+          node tests/chat-history-progress-browser-v1.mjs
+          node tests/chat-startup-recovery-browser-v1.mjs
+  navigation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c58342b640638e62c8fda525ad318b37fbe5acf5
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run navigation on c58342b64063
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c58342b640638e62c8fda525ad318b37fbe5acf5"
+          node tests/main-feed-agent-navigation.mjs
+          node tests/main-feed-canonical-ui-contract.mjs
+          node tests/chat-history-slow-browser-v1.mjs
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c58342b640638e62c8fda525ad318b37fbe5acf5
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run benchmark on c58342b64063
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c58342b640638e62c8fda525ad318b37fbe5acf5"
+          git show 537220d326fe237d9e5b96321e3417e779b1d4ff:chat.js > "$RUNNER_TEMP/previous-chat.js"
+          VP3_CHAT_BASELINE="$RUNNER_TEMP/previous-chat.js" node tests/main-feed-startup-benchmark.mjs
+  arrival:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
@@ -25,52 +102,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a8e17da5b2e3a8e9879b6a1afd3a8383d6f782c6
+          ref: c58342b640638e62c8fda525ad318b37fbe5acf5
           persist-credentials: false
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run coordination on a8e17da5b2e3
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "a8e17da5b2e3a8e9879b6a1afd3a8383d6f782c6"
-          # mysql
-          php tests/agent-coordination-routing-pipeline-v1.php
-          php tests/agent-coordination-pipeline-v1.php
-          php tests/agent-coordination-scheduling-v1.php
-          php tests/agent-initiative-engagement-memory-v1.php
-          php tests/agent-initiative-delivery-mysql.php
-  recovery:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: a8e17da5b2e3a8e9879b6a1afd3a8383d6f782c6
-          persist-credentials: false
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run recovery on a8e17da5b2e3
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "a8e17da5b2e3a8e9879b6a1afd3a8383d6f782c6"
-          php tests/agent-initiative-worker-v1.php
-          php tests/agent-initiative-tools-pipeline-v1.php
-          php tests/agent-coordination-routing-pipeline-v1.php
-          php tests/agent-reminders-v1.php
-  diagnostics:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: a8e17da5b2e3a8e9879b6a1afd3a8383d6f782c6
-          persist-credentials: false
+          fetch-depth: 2
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -81,9 +115,9 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run diagnostics on a8e17da5b2e3
+      - name: Run arrival on c58342b64063
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "a8e17da5b2e3a8e9879b6a1afd3a8383d6f782c6"
-          node tests/initiative-chat-loop-browser.mjs
-          node tests/initiative-closed-chat-browser.mjs
+          test "$(git rev-parse HEAD)" = "c58342b640638e62c8fda525ad318b37fbe5acf5"
+          node tests/gmail-scheduled-open-chat.mjs --closed
+          node tests/gmail-scheduled-open-chat.mjs
