@@ -14,7 +14,7 @@ if(!$track){http_response_code(403);echo json_encode(['ok'=>false,'error'=>'This
 if(!table_exists('agent_studio_sessions')||!table_exists('agent_studio_history')){http_response_code(503);echo json_encode(['ok'=>false,'error'=>'Run the v84 database upgrade first.']);exit;}
 
 function stem_agent_v105_json(bool $ok,array $extra=[],int $status=200): never{http_response_code($status);echo json_encode(['ok'=>$ok]+$extra,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);exit;}
-function stem_agent_v105_stems(int $trackId): array{$s=db()?->prepare('SELECT id,stem_name,stem_role FROM track_stems WHERE track_id=? AND is_active=1 ORDER BY sort_order,id');$s?->execute([$trackId]);return $s?$s->fetchAll():[];}
+function stem_agent_v105_stems(int $trackId): array{$s=db()?->prepare('SELECT id,stem_name,stem_role,file_path,updated_at FROM track_stems WHERE track_id=? AND is_active=1 ORDER BY sort_order,id');$s?->execute([$trackId]);return $s?$s->fetchAll():[];}
 function stem_agent_v105_target(string $text,array $stems): array{$q=mb_strtolower($text);$best=null;$score=0;foreach($stems as $stem){$s=0;$name=mb_strtolower((string)$stem['stem_name']);$role=mb_strtolower((string)$stem['stem_role']);if($name!==''&&str_contains($q,$name))$s+=30;if($role!==''&&str_contains($q,$role))$s+=15;foreach(preg_split('/[^\pL\pN]+/u',$name.' '.$role)?:[] as $term){if(mb_strlen($term)>=3&&str_contains($q,$term))$s+=3;}if($s>$score){$score=$s;$best=$stem;}}return $best?:[];}
 function stem_agent_v105_seconds(string $raw,int $fallback=10): int{
     $raw=mb_strtolower(trim($raw));
@@ -231,13 +231,27 @@ try{
     stem_agent_v131_append_chat($pdo,$user,$conversationId,'user',$message,$inputMode,['editor'=>'stem','track_id'=>$trackId,'session_id'=>$sessionId,'agent_context'=>$agentContext]);
 
     $studioStems=stem_agent_v105_stems($trackId);
+    $rawState=is_array($input['state']??null)?$input['state']:[];
+    $media=stem_media_evidence($studioStems,(array)($rawState['media_health']??[]));
+    $rawState['_studio_media']=$media;
     $direct=stem_agent_v105_direct($message,$studioStems);
+    if($media['stale']){
+        $direct=['commands'=>[],'answer'=>'Project audio changed. Reload Studio before editing the new sources.'];
+    }elseif(preg_match('/^(?:are (?:all )?(?:my |the )?(?:stems|tracks) (?:ready|loaded)|(?:stem|audio|loading) status|what is still loading)[?!. ]*$/i',$message)){
+        $direct=['commands'=>[],'answer'=>sprintf('Studio reports %d of %d sources ready, %d loading, %d unavailable and %d unconfirmed.',$media['ready'],$media['expected'],$media['loading'],$media['failed'],$media['unknown'])];
+    }elseif(!$media['complete'] && preg_match('/\b(?:mix|master|balance|evaluate|review|normalize) (?:the |my |this |all )*(?:whole |entire )?(?:mix|song|project|stems|tracks)\b/i',$message)){
+        $direct=['commands'=>[],'answer'=>'Only '.$media['ready'].' of '.$media['expected'].' sources are confirmed ready. Finish loading or retry missing audio before a full mix review.'];
+    }
     if($direct){$commands=$direct['commands'];$answer=(string)$direct['answer'];$model='deterministic-v105';$provider='local';$complexity='routine';}
-    else{$fallback=stem_agent_v105_fallback($message,$studioStems);$rawState=is_array($input['state']??null)?$input['state']:[];$rawState['_recent_conversation']=$recentHistory;$rawState['agent_context']=$agentContext;$plan=agent_v91_plan_stem($message,$rawState,$track,$user,$fallback);$commands=is_array($plan['commands']??null)?$plan['commands']:[];$answer=(string)($plan['answer']??'');$model=(string)($plan['model']??'');$provider=(string)($plan['provider']??($model==='deterministic'?'local':ai_active_provider()));$complexity=(string)($plan['complexity']??'routine');}
+    else{$fallback=stem_agent_v105_fallback($message,$studioStems);$rawState['_recent_conversation']=$recentHistory;$rawState['agent_context']=$agentContext;$plan=agent_v91_plan_stem($message,$rawState,$track,$user,$fallback);$commands=is_array($plan['commands']??null)?$plan['commands']:[];$answer=(string)($plan['answer']??'');$model=(string)($plan['model']??'');$provider=(string)($plan['provider']??($model==='deterministic'?'local':ai_active_provider()));$complexity=(string)($plan['complexity']??'routine');}
 
+    if($commands && stem_media_evidence(stem_agent_v105_stems($trackId),[])['revision']!==$media['revision']){
+        $commands=[];$answer='Project audio changed while I was planning. Reload Studio and try again.';
+        $media['stale']=true;$media['complete']=false;
+    }
     $s=$pdo->prepare("INSERT INTO agent_studio_history (session_id,user_id,role,message_text,command_json,status,created_at) VALUES (?,?,'assistant',?,?,'pending',NOW())");$s->execute([$sessionId,$userId,$answer,json_encode(['commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);$historyId=(int)$pdo->lastInsertId();
     $assistantMessageId=stem_agent_v131_append_chat($pdo,$user,$conversationId,'assistant',$answer,$inputMode,['editor'=>'stem','track_id'=>$trackId,'session_id'=>$sessionId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity,'agent_context'=>$agentContext]);
-    $proposal=['input_mode'=>$inputMode,'conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity];
+    $proposal=['media'=>$media,'input_mode'=>$inputMode,'conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity];
     $pdo->prepare('UPDATE agent_studio_history SET command_json=? WHERE id=? AND session_id=?')->execute([json_encode($proposal,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),$historyId,$sessionId]);
     agent_tool_log($user,'stem_studio.v105.agent_plan',$message,'queued',['track_id'=>$trackId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity,'agent_context'=>$agentContext],$conversationId);
     $pdo->prepare('UPDATE agent_studio_sessions SET last_activity_at=NOW() WHERE id=?')->execute([$sessionId]);

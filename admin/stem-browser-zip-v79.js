@@ -369,6 +369,48 @@
   let uploadId = '';
   let safeChunkBytes = 0;
   let committed = false;
+  let finalizing = false;
+  const receiptKey='vp3:stem-finish:'+String(cfg.ownerUserId||0)+':'+cfg.trackId+':stem-browser-zip';
+  function rememberFinish(value){
+    try{
+      if(value)window.sessionStorage.setItem(receiptKey,value);
+      else window.sessionStorage.removeItem(receiptKey);
+    }catch(_){}
+  }
+  async function confirmFinish(count){
+    finalizing=true;
+    cancel.hidden=true;
+    rememberFinish(uploadId);
+    const valid=data=>data?.phase==='complete'&&Number(data.stem_count)===count;
+    try{
+      const result=await request(base('save_finish'));
+      if(valid(result))return result;
+    }catch(error){
+      if(error.rejected){
+        finalizing=false;rememberFinish('');
+        throw error;
+      }
+    }
+    setStatus('Checking whether the project was saved…');
+    try{
+      const receipt=await request(base('receipt'));
+      if(valid(receipt))return receipt;
+    }catch(_){}
+    throw new Error('Could not confirm activation. Reload to check the saved project before uploading again.');
+  }
+  async function checkPreviousFinish(){
+    try{uploadId=window.sessionStorage.getItem(receiptKey)||'';}catch(_){return;}
+    if(!/^[a-f0-9]{32}$/.test(uploadId))return;
+    button.disabled=true;
+    try{
+      const receipt=await request(base('receipt'));
+      if(receipt.phase==='complete'){
+        setStatus('Previous import saved · '+receipt.stem_count+' stems. Open Studio to review.');
+        rememberFinish('');
+      }else setStatus('Previous import unconfirmed. Review Studio before starting another upload.',true);
+    }catch(_){setStatus('Could not verify the previous import. Check Studio before retrying.',true);}
+    finally{uploadId='';button.disabled=false;}
+  }
   let activeItem = '';
 
   function randomId() {
@@ -432,10 +474,12 @@
     }
 
     if (!response.ok || !data?.ok) {
-      throw new Error(
+      const failure=new Error(
         `[${BUILD}] ${data?.error || 'Upload failed.'}` +
         (data?.request_id ? ` [${data.request_id}]` : '')
       );
+      failure.rejected=data?.ok===false && response.status>=400 && response.status<500;
+      throw failure;
     }
 
     return data;
@@ -794,7 +838,7 @@
   }
 
   async function abortUpload() {
-    if (!uploadId || committed) return;
+    if (!uploadId || committed || finalizing) return;
     try {
       // Cancellation aborts the primary signal. Cleanup MUST use its own request.
       await fetch(cfg.endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',body:base('abort')});
@@ -873,7 +917,7 @@
 
     controller = new AbortController();
     uploadId = randomId();
-    committed = false;
+    committed = false;finalizing=false;
     activeItem = '';
     musicUI?.begin({name:cfg.track?.title||file.name,files:[],onCancel:()=>cancel.click(),onRetry:()=>button.click()});
 
@@ -1034,9 +1078,9 @@
     }
 
     setProgress(99.4, 'Activating parsed stem library…');
-    const done = await request(base('save_finish'));
+    const done = await confirmFinish(chosen.audio.length);
     if(done.phase!=='complete'||Number(done.stem_count)!==chosen.audio.length)throw new Error('The server did not confirm completing all imported stems.');
-    committed=true;
+    committed=true;finalizing=false;rememberFinish('');
     musicUI?.file('rpp','complete',100);
     musicUI?.finish({stemCount:chosen.audio.length,url:cfg.successUrl||done.studio_url});
 
@@ -1081,6 +1125,11 @@
     try {
       await run(file);
     } catch (error) {
+      if(committed){
+        setStatus('Import saved. Metadata corrections could not be confirmed. Open Studio to review.',true);
+        cancel.hidden=true;
+        return;
+      }
       if (error.name === 'AbortError') {
         setStatus('Upload cancelled.', true);
         musicUI?.cancelled();
@@ -1097,7 +1146,9 @@
     }
   });
 
+  void checkPreviousFinish();
   cancel.addEventListener('click', async () => {
+    if(finalizing||committed)return;
     controller?.abort();
     musicUI?.cancelled();
     await abortUpload();

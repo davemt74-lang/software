@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {recoveryFixture} from './stem-recovery-fixture-v235.mjs';
-const f=await recoveryFixture();
+const f=await recoveryFixture(true);
 try{
  for(const stem of f.stems){
   const response=await fetch(f.base+'/stem-media-v34.php?id='+stem.id,{headers:{'X-User':'11',Cookie:f.formData.cookie}});

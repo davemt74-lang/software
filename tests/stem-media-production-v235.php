@@ -35,6 +35,14 @@ CREATE TABLE track_stems(id INTEGER PRIMARY KEY,track_id INTEGER,project_id INTE
 INSERT INTO track_stems VALUES(6,1,10,'Bass','Bass','/uploads/stems/tone.mp3',0,1,0),(7,2,20,'Secret','Vocal','/uploads/stems/tone.mp3',1.2,1,0);");
 try{
  $fixtures=json_decode(file_get_contents(__DIR__.'/fixtures/stem-mp3-metadata-v1.json'),true);file_put_contents($temp.'/uploads/stems/tone.mp3',base64_decode($fixtures['fixtures'][0]['base64']));
+ $source=['id'=>6,'file_path'=>'fixture','updated_at'=>'now'];
+ $obs=['id'=>6,'state'=>'ready','version'=>hash('sha256','fixture:now')];
+ $health=['loader'=>['stems'=>[$obs]]];
+ check(stem_media_evidence([$source],[])['unknown']===1,'no reported failure does not imply ready');
+ check(stem_media_evidence([$source],$health)['complete'],'matching ready source');
+ check(!stem_media_evidence([$source],$health+['failures'=>[['id'=>6]]])['complete'],'missing overrides ready');
+ check(stem_media_evidence([array_replace($source,['updated_at'=>'later'])],$health)['stale'],'replaced media invalidates a plan');
+ check(!stem_media_evidence([],[])['complete'],'empty project has no audible evidence');
  $scope=['user'=>['id'=>1,'is_active'=>1],'agent_id'=>7,'conversation_id'=>101];
  check(stem_agent_authorized_track_v235($pdo,1,$scope['user'])!==null&&stem_agent_authorized_track_v235($pdo,2,$scope['user'])===null,'private draft access follows exact production authority, without a publication requirement');
  $read=fn($refs=null)=>vp3_media_production_sources_v1($pdo,$scope,$refs);

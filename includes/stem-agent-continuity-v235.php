@@ -38,3 +38,35 @@ function stem_agent_result_binding_v235(PDO $pdo,int $userId,int $sessionId,int 
     }
     return $binding;
 }
+
+// Evidence from a browser can describe readiness, never what the mix sounds like.
+function stem_media_evidence(array $sources,array $health): array
+{
+    $versions=[];
+    foreach($sources as $row){
+        $versions[(int)$row['id']]=hash('sha256',(string)$row['file_path'].':'.(string)($row['updated_at']??''));
+    }
+    ksort($versions);
+    $states=array_fill_keys(array_keys($versions),'unknown');
+    $stale=false;
+    $observed=$health['loader']['stems']??[];
+    foreach(is_array($observed)?$observed:[] as $item){
+        if(!is_array($item))continue;
+        $id=(int)($item['id']??0);
+        if(!isset($versions[$id])||($item['version']??'')!==$versions[$id]){
+            $stale=true;
+            continue;
+        }
+        if(in_array($item['state']??null,['ready','loading','failed'],true))$states[$id]=$item['state'];
+    }
+    foreach(is_array($health['failures']??null)?$health['failures']:[] as $failure){
+        $id=(int)($failure['id']??0);
+        if(isset($states[$id]))$states[$id]='failed';
+    }
+    $counts=array_count_values($states);
+    $ready=$counts['ready']??0;
+    return ['revision'=>hash('sha256',json_encode($versions,JSON_THROW_ON_ERROR)),
+        'expected'=>count($states),'ready'=>$ready,'failed'=>$counts['failed']??0,
+        'loading'=>$counts['loading']??0,'unknown'=>$counts['unknown']??0,
+        'complete'=>!$stale && $ready>0 && $ready===count($states),'stale'=>$stale,'states'=>$states];
+}

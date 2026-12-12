@@ -766,6 +766,7 @@ require __DIR__ . '/_header.php';
 <script>
 window.STONEFELLOW_DIRECT_STEM_UPLOAD = <?= json_encode([
   'endpoint'=>url('/api/stem-direct-v79.php'),
+  'ownerUserId'=>(int)(current_user()['id']??0),
   'trackId'=>(int)$editing['id'],
   'csrf'=>csrf_token(),
   'chunkBytes'=>stem_chunk_bytes(),
@@ -783,6 +784,7 @@ window.STONEFELLOW_DIRECT_STEM_UPLOAD = <?= json_encode([
 ], JSON_UNESCAPED_SLASHES) ?>;
 window.STONEFELLOW_BROWSER_ZIP = <?= json_encode([
   'endpoint'=>url('/api/stem-direct-v79.php'),
+  'ownerUserId'=>(int)(current_user()['id']??0),
   'trackId'=>(int)$editing['id'],
   'csrf'=>csrf_token(),
   'chunkBytes'=>stem_chunk_bytes(),
@@ -800,8 +802,8 @@ window.STONEFELLOW_BROWSER_ZIP = <?= json_encode([
 ], JSON_UNESCAPED_SLASHES) ?>;
 </script>
 <script src="<?= e(url('/admin/stem-import-review-v79.js')) ?>"></script>
-<script src="<?= e(url('/admin/direct-stem-upload-v79.js')) ?>"></script>
-<script src="<?= e(url('/admin/stem-browser-zip-v79.js')) ?>"></script>
+<script src="<?= e(url('/admin/direct-stem-upload-v79.js?v='.filemtime(__DIR__.'/direct-stem-upload-v79.js'))) ?>"></script>
+<script src="<?= e(url('/admin/stem-browser-zip-v79.js?v='.filemtime(__DIR__.'/stem-browser-zip-v79.js'))) ?>"></script>
 <?php endif; ?>
 
 <?php require __DIR__ . '/_footer.php'; ?>
