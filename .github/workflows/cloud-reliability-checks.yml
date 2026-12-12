@@ -1,17 +1,39 @@
-name: Cloud canvas-github-target
+name: Cloud education-order
 on:
   push:
     branches: ['cloud-verify/foundation-8b220800fc4a']
 permissions:
   contents: read
 jobs:
-  target:
+  education:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ec4466c770234f4d66dd3d83f18013ad93b13faf
+          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - name: Run education on 6259866e91ca
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
+          php tests/agent-education-order-v1.php
+          php tests/agent-education-workshops-v1.php
+          php tests/agent-curiosity-analysis-v1.php
+          php tests/cloud-release-scope-v1.php
+  experience:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -24,69 +46,13 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run target on ec4466c77023
+      - name: Run experience on 6259866e91ca
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "ec4466c770234f4d66dd3d83f18013ad93b13faf"
-          node tests/coding-canvas-github-selection-v1.mjs
-          node tests/coding-canvas-github-http-v1.mjs
-          node tests/coding-canvas-editor-workspace-browser.mjs
-          node tests/chat-coding-canvas-browser.mjs
-  repository:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ec4466c770234f4d66dd3d83f18013ad93b13faf
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run repository on ec4466c77023
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "ec4466c770234f4d66dd3d83f18013ad93b13faf"
-          php tests/coding-canvas-github-v1.php
-          php tests/agent-connection-github-v1.php
-          php tests/agent-github-watches-v1.php
-          php tests/github-repair-evidence-v1.php
-          php tests/github-repair-native-v1.php
-          php tests/github-repair-tracking-v1.php
-          php tests/github-retry-native-v1.php
-          python3 tests/agent-development-github-publisher-v1.py
-          python3 tests/agent-development-runner-v1.py
-  repairs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ec4466c770234f4d66dd3d83f18013ad93b13faf
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.51.1
-      - run: bash tools/install-ci-chromium.sh
-      - name: Run repairs on ec4466c77023
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "ec4466c770234f4d66dd3d83f18013ad93b13faf"
-          node tests/github-repair-http-v1.mjs
-          for attempt in 1 2 3; do node tests/github-retry-http-v1.mjs; done
-          node tests/agent-github-watches-http-v1.mjs
-          node tests/github-repair-browser-v1.mjs
-          node tests/github-retry-browser-v1.mjs
+          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
+          node tests/agent-education-order-browser-v1.mjs
+          node tests/agent-education-browser-v1.mjs
+          node tests/agent-education-sources-browser-v1.mjs
   mysql:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -107,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ec4466c770234f4d66dd3d83f18013ad93b13faf
+          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -115,14 +81,16 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run mysql on ec4466c77023
+      - name: Run mysql on 6259866e91ca
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "ec4466c770234f4d66dd3d83f18013ad93b13faf"
+          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
+          php -r '$db=new PDO(getenv("VP3_TEST_MYSQL_DSN"),"root","fixture");$db->exec("CREATE DATABASE section7");'
+          export VP3_SECTION7_MYSQL_DSN="$VP3_TEST_MYSQL_DSN;dbname=section7;charset=utf8mb4"
+          php tests/agent-education-order-v1.php
+          php tests/coding-canvas-safe-restore-v1.php
           unset VP3_SECTION7_MYSQL_DSN
           php tests/coding-canvas-github-v1.php
-          php tests/agent-connection-github-v1.php
-          php tests/agent-github-watches-race-v1.php
   mainfeed:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -143,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ec4466c770234f4d66dd3d83f18013ad93b13faf
+          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -156,9 +124,37 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run mainfeed on ec4466c77023
+      - name: Run mainfeed on 6259866e91ca
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "ec4466c770234f4d66dd3d83f18013ad93b13faf"
+          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
           node tests/main-feed-agent-navigation.mjs
           node tests/gmail-scheduled-open-chat.mjs --closed
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run workspace on 6259866e91ca
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
+          node tests/ci-workflow-consolidation.mjs
+          node tests/coding-canvas-editor-workspace-browser.mjs
+          node tests/coding-canvas-github-http-v1.mjs
+          node tests/coding-canvas-workflow-runtime-browser.mjs
+          node tests/github-retry-http-v1.mjs
