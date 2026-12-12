@@ -40,6 +40,11 @@ const actualIntegrity='sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/
 assert.equal('sha384-'+createHash('sha384').update(actualSdk).digest('base64'),actualIntegrity,'The actual shipped SDK bytes match their pinned integrity');
 const emptyOwnerPhone=()=>({phone_e164:'',phone_revision:0,revision:0,updates_requested:false,hello_requested:false,last_test:null,execution_enabled:false});
 let ownerPhone=emptyOwnerPhone();
+const lessonFixture=()=>({available:true,eligible:true,suggestions:['Which day?'],lesson:{revision:0,saved:false,goals:[],worked:'',change:'',used:''},
+  totals:{achieved:2,partial:1,missed:0,unknown:1},calls:3,open:[{text:'Confirm the date',status:'partial',created_epoch:1751100000}],
+  latest:{change:'Ask about the truck <img src=x>',worked:'Give two dates',created_epoch:1751100000},
+  strategies:[{title:'Ask early',approach:'Ask before noon',strategy_id:'method',revision:1,version:'method:1',uses:3,rated:2,wins:2}],suggested_version:'method:1'});
+let learning;
 let contactDetail=null,contactSchedules=[],contactHistory=[],briefGate=null,briefAgenda=null;
 let state=fixture(),authorized=true,apiCalls=[],apiMethods=[],stateFailure=null,tokenGate=null,tokenStarted=false,contactGate=null,contactStarted=false,scriptLoads=0,captionCalls=[],captionStartGate=null;
 const wav=Buffer.alloc(44+16000*2*4);wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
@@ -190,6 +195,13 @@ const server=http.createServer((req,res)=>{
    if(values.action==='operator_review'){
      const contact=state.contacts[0],review={summary:'',notes:'',next_step:'',outcome:'unreviewed',revision:0};
      result={contact,contact_id:contact.id,peer:contact.phone_e164,binding:'a'.repeat(64),preference:{style:'warm',guidance:'Morning',revision:1},history:[{summary:'Review the quote',created_epoch:1751100000}],tasks:[],review};
+     if(values.mode==='learn'){
+       learning.lesson={...values,saved:true,revision:values.revision+1};learning.latest.change=values.change;
+     }
+     if(values.mode==='forget'){learning.lesson={...lessonFixture().lesson,revision:values.revision+1};learning.latest.change='';learning.suggestions=[];}
+     if(values.mode==='strategy')learning.strategies.push({title:values.title,approach:values.approach,strategy_id:'new',version:'new:1',revision:1,uses:0,rated:0,wins:0});
+     if(values.mode==='remove_strategy')learning.strategies=learning.strategies.filter(s=>s.strategy_id!==values.strategy_id);
+     result.learning=values.mode==='load'&&state.calls[0]?.state==='answered'?{...learning,eligible:false}:learning;
      if(values.mode==='save')result={review:{...review,...values,revision:1}};
      if(values.mode==='task')result={receipt:{kind:'task',id:72,repeat:false}};
    }
@@ -290,7 +302,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
 let checks=0;const errors=[];let page,succeeded=false;
 async function fresh(suffix='',options={}){
- state=fixture();ownerPhone=emptyOwnerPhone();contactDetail=null;contactSchedules=[];contactHistory=[];authorized=true;tokenGate=null;tokenStarted=false;contactGate=null;contactStarted=false;apiCalls=[];apiMethods=[];stateFailure=options.stateFailure||null;
+ state=fixture();learning=lessonFixture();ownerPhone=emptyOwnerPhone();contactDetail=null;contactSchedules=[];contactHistory=[];authorized=true;tokenGate=null;tokenStarted=false;contactGate=null;contactStarted=false;apiCalls=[];apiMethods=[];stateFailure=options.stateFailure||null;
  if(options.browserCalling)state.browser_calling={owner_user_id:1,available:true,enabled:true,revision:0};
  if(page)await page.close();page=await browser.newPage({viewport:options.viewport||{width:1360,height:900}});page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.fixtureCaptureRequests=0;const capture=navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);if(capture)navigator.mediaDevices.getUserMedia=(...args)=>{window.fixtureCaptureRequests++;return capture(...args);};});
@@ -648,6 +660,9 @@ try{
   await post.getByLabel('Call summary').fill('Unsent draft');
   state.calls[0].state='completed';state.calls[0].saved_report='Recorded follow-up <img src=x>';
   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  await post.getByRole('button',{name:'Check call result'}).click();
+  const goal=post.getByLabel('Objective 1',{exact:true});await goal.waitFor({timeout:3000});assert.equal(await goal.inputValue(),'Which day?');
+  assert.equal(await post.getByLabel('Result 1',{exact:true}).inputValue(),'unknown');
   assert.equal(await post.getByLabel('Call summary').inputValue(),'Unsent draft');
   assert.equal(await post.locator('img').count(),0);
   assert.equal(await post.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
@@ -657,10 +672,40 @@ try{
   await post.getByRole('button',{name:'Create task'}).click();
   await post.getByText(/#72/).waitFor({timeout:3000});
   assert.equal(apiCalls.find(a=>a.mode==='task').notes,undefined);
+  if(keep){
+   await post.getByLabel('Result 1',{exact:true}).selectOption('partial');
+   await post.getByLabel('Carry forward an open objective').selectOption('0');
+   await post.getByLabel('What worked').fill('Two dates');await post.getByLabel('What to try next').fill('Get names first');
+   await post.getByLabel('Strategy used on this call').selectOption('method:1');
+   assert.equal(apiCalls.some(a=>a.mode==='learn'),false);
+   await post.getByRole('button',{name:'Save call feedback'}).click();
+   await post.getByText(/Feedback saved/).waitFor({timeout:3000});
+   const sent=apiCalls.find(a=>a.mode==='learn');
+   assert.deepEqual(sent.goals,[{text:'Which day?',status:'partial'},{text:'Confirm the date',status:'unknown'}]);
+   assert.equal(sent.used,'method:1');assert.doesNotMatch(JSON.stringify(sent),/Private quote|Unsent draft/);
+   await post.getByLabel('Result 1',{exact:true}).selectOption('achieved');
+   await post.getByRole('button',{name:'Save call feedback'}).click();
+   await post.getByRole('button',{name:'Save call feedback'}).waitFor();
+   await post.getByText(/Feedback saved/).waitFor({timeout:3000});
+   assert.deepEqual(apiCalls.filter(a=>a.mode==='learn').map(a=>[a.revision,a.goals[0].status]),[[0,'partial'],[1,'achieved']]);
+   await post.getByRole('button',{name:'Draft strategy from feedback'}).click();
+   assert.equal(await post.getByLabel('Approach',{exact:true}).inputValue(),'Two dates\nGet names first');
+   assert.equal(apiCalls.some(a=>a.mode==='strategy'),false);
+   await post.getByLabel('Strategy name').fill('Dates first');await post.getByRole('button',{name:'Save strategy'}).click();
+   await post.getByText(/Strategy saved/).waitFor({timeout:3000});
+   page.once('dialog',d=>d.accept());await post.getByRole('button',{name:'Delete strategy'}).click();
+   await post.getByText(/Strategy deleted/).waitFor({timeout:3000});
+   page.once('dialog',d=>d.accept());await post.getByRole('button',{name:'Forget call feedback'}).click();
+   await post.getByText(/Feedback erased/).waitFor({timeout:3000});
+   assert.equal(apiCalls.find(a=>a.mode==='forget').revision,2);
+   assert.equal(await notes.inputValue(),'Private quote');assert.equal(await post.getByLabel('What worked').inputValue(),'');
+  }
   await post.getByRole('button',{name:'Back to Phone'}).click();
   await drawer.getByRole('tab',{name:'Contacts'}).click();
   await drawer.getByRole('button',{name:'Prepare call'}).first().click();
   await post.getByText('Review the quote').waitFor({timeout:3000});
+  assert.match(await post.innerText(),/2 achieved · 1 partial · 0 missed · 1 not assessed/);
+  assert.match(await post.innerText(),/Consider Ask early/);assert.equal(await post.locator('img').count(),0);
   assert.equal((await post.innerText()).includes('Private quote'),false);
   assert.equal(apiCalls.filter(a=>a.action==='prepare_call').length,1);
   state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await post.innerText(),'');
@@ -702,7 +747,7 @@ try{
   briefAgenda={topics:'Delivery window',questions:'Which entrance?'};
   contactSchedules=[{event_id:90,revision:'d'.repeat(64),recurrence:'none',date:'2026-12-16',time:'11:20',duration_minutes:5,editable:true,timezone:'America/Phoenix',objectives:'Confirm counts',next_label:'Wed 11:20',url:'/calendar-event.php?id=90',execution_enabled:false}];
   const wrong=(row,overrides)=>overrides.map((patch,i)=>({...row,id:'job-'+(81+i),public_id:String(i+1).repeat(32),saved_report:'Unrelated report',transcript:'Unrelated voicemail',...patch}));
-  Object.assign(state,{training_private:true,contact_details_ready:true,contacts:[contactDetail],
+  Object.assign(state,{training_private:true,review_available:true,contact_details_ready:true,contacts:[contactDetail],
    calls:[{...scope,public_id:outgoingId,number_id:1,created_at:'2026-12-12T00:00:00Z',state:'answered',direction:'outbound'},
     ...wrong(prior,[{number_id:2},{conversation_id:11},{agent_id:3},{peer_e164:'+16025550666'},{owner_test:true},{connected_phone:true}]),prior],
    voicemails:[...wrong(vm,[{phone_number_id:2},{conversation_id:11},{agent_id:3},{error_code:'recording_unavailable'}]),vm],
@@ -716,7 +761,8 @@ try{
   const text=await brief.innerText();
   for(const phrase of ['Pickup confirmed <img src=x>','Meet at the front desk.','2 missed calls','Delivery window','Which entrance?','Wed 11:20'])assert.ok(text.includes(phrase),phrase);
   assert.doesNotMatch(text,/Unrelated|Do not include/);assert.equal(await brief.locator('img,script').count(),0);
-  assert.equal(apiCalls.slice(before).filter(c=>!['phone_contact_detail','state'].includes(c.action)).length,0);
+  assert.match(text,/Ask about the truck/);assert.match(text,/Consider Ask early/);
+  assert.deepEqual(apiCalls.slice(before).filter(c=>!['phone_contact_detail','state'].includes(c.action)).map(c=>[c.action,c.mode]),[['operator_review','brief']]);
   assert.ok(await panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1));await panel.screenshot({path:path.join(root,'tests/artifacts/operator-brief.png')});
   await brief.getByRole('button',{name:'View original voicemail'}).click();
   assert.ok(await page.locator('[data-delivery-voicemail="job-77"]').evaluate(el=>el===document.activeElement));
@@ -976,7 +1022,7 @@ try{
  });
  await check('contact editor and daily call reminders fit desktop and phone widths and preserve private details',async()=>{
   for(const viewport of [{width:1360,height:900},{width:390,height:844},{width:320,height:740}]){
-   await fresh('',{viewport});state.contact_details_ready=true;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+   await fresh('',{viewport});state.contact_details_ready=true;state.training_private=state.review_available=true;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
    await page.getByRole('tab',{name:'Contacts',exact:true}).click();await page.getByRole('button',{name:'+ Contact',exact:true}).click();
    const editor=page.getByRole('form',{name:'Add phone contact',exact:true});
    await editor.getByLabel('Name',{exact:true}).fill('Ada <img src=x>');await editor.getByLabel('Phone number',{exact:true}).fill('+16025550812');
@@ -996,6 +1042,21 @@ try{
    await schedule.getByLabel('First call date',{exact:true}).fill('2026-12-03');await schedule.getByLabel('Call time',{exact:true}).fill('17:15');await schedule.getByLabel('Time zone',{exact:true}).fill('UTC');
    await schedule.getByLabel('Success means',{exact:true}).fill('Get a quote');
    await schedule.getByLabel('Discussion limits',{exact:true}).fill('Do not book');
+   if(viewport.width===320){
+    await schedule.getByRole('button',{name:'Review contact preferences'}).click();
+    const select=schedule.getByLabel('Open objectives and strategies');
+    await select.waitFor({timeout:4000});await select.selectOption('1');
+    const draft=schedule.getByLabel('Call notes and objectives',{exact:true}),apply=schedule.getByRole('button',{name:'Add selection to call plan'});
+    assert.doesNotMatch(await draft.inputValue(),/Ask before noon/);
+    const saved=learning.strategies;learning.strategies=[];
+    await apply.click();await schedule.getByText(/suggestion changed/).waitFor({timeout:3000});
+    assert.doesNotMatch(await draft.inputValue(),/Ask before noon/);
+    learning.strategies=saved;await apply.click();
+    await page.waitForFunction(()=>document.querySelector('[data-phone-focus-key="contact-schedule-objectives"]')?.value.includes('Ask before noon'));
+    await select.selectOption('1');await apply.click();await schedule.getByText(/Already in your call plan/).waitFor({timeout:3000});
+    assert.equal((await draft.inputValue()).split('Ask before noon').length,2);
+    assert.equal(apiCalls.some(a=>['save_phone_contact_schedule','prepare_call','assign_scheduled_operator'].includes(a.action)),false);
+   }
    await schedule.getByLabel('Repeat',{exact:true}).selectOption('daily');await schedule.getByLabel('Call notes and objectives',{exact:true}).fill('Review progress\nAgree the next step.');
    await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await schedule.getByLabel('Repeat',{exact:true}).inputValue(),'daily');
    assert.match(await page.locator('.vp3-phone-panel').innerText(),/Choose when Operator should call/);assert.equal(apiCalls.some(call=>call.action==='save_phone_contact_schedule'),false);

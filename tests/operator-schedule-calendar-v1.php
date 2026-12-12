@@ -4,6 +4,7 @@ require __DIR__.'/operator-schedule-history-v1.php';
 
 // Restore the series to active after the history fixture and reassign its current objectives.
 $pdo->prepare("UPDATE user_calendar_events SET status='active' WHERE id=?")->execute([$eventId]);
+$pdo->prepare('UPDATE user_calendar_events SET description=? WHERE id=?')->execute(["Discussion limits — Information only.\nSuccess means — Confirm a delivery day\nCheck options",$eventId]);
 $current=$read();
 $choice=array_replace($choice,['expected_revision'=>$current['revision'],'assignment_revision'=>$current['assignment_revision']]);
 action('assign_scheduled_operator',$choice);
@@ -323,6 +324,13 @@ foreach(['discuss','end','expired'] as $decision){
             $answer('status',['CallStatus'=>'completed']);
             $public=$pdo->query("SELECT public_id FROM phone_browser_calls_v1 WHERE transport_kind='operator_scheduled' AND state='completed' ORDER BY id DESC LIMIT 1")->fetchColumn();
             $review=action('operator_review',['mode'=>'load','call_id'=>$public]);
+            c($review['learning']['eligible']&&$review['learning']['suggestions']===['Confirm a delivery day'],'signed scheduled receipt loads only the original success criterion');
+            $learned=action('operator_review',['mode'=>'learn','call_id'=>$public,'binding'=>$review['binding'],'revision'=>0,
+                'goals'=>[['text'=>'Confirm a delivery day','status'=>'partial']]]);
+            c($learned['learning']['calls']===1&&$learned['learning']['totals']['partial']===1,'completed scheduled call adds one confirmed result');
+            $pdo->prepare("UPDATE user_calendar_events SET description='Success means — New objective' WHERE id=?")->execute([$eventId]);
+            $pdo->prepare('DELETE FROM phone_call_learning_v1 WHERE binding_key=?')->execute([$review['binding']]);
+            c(!action('operator_review',['mode'=>'load','call_id'=>$public])['learning']['suggestions'],'later calendar edits never overwrite the original objective');
             c($review['scheduled_reason']==='owner_review_required'&&$review['contact_id']===(int)$id,'the completed scheduled call opens the exact pending decision in Recent calls');
         }
     }finally{$pdo->rollBack();}

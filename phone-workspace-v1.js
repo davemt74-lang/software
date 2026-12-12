@@ -424,6 +424,171 @@
       }),node('p','vp3-phone-meta','Opens an unsent request in Agent Chat. Save any edits before leaving.'));
     }
   }
+  const goalResults=[['unknown','Not assessed'],['achieved','Achieved'],['partial','Partly achieved'],['missed','Missed']];
+  function learningTotal(data){
+    const t=data.totals;
+    return [t.achieved+' achieved',t.partial+' partial',t.missed+' missed',t.unknown+' not assessed'].join(' · ');
+  }
+  function learningEvidence(s){
+    return s.uses?s.uses+' uses · All objectives achieved on '+s.wins+' of '+s.rated+' fully assessed calls':'No reported uses yet';
+  }
+  function suggestedStrategy(data){
+    return data?.strategies?.find(item=>item.version===data.suggested_version);
+  }
+  function learningPriorities(data,add){
+    if(!data?.calls)return;
+    const date=epoch=>new Date(Number(epoch)*1000).toLocaleDateString();
+    for(const goal of data.open.slice(0,3))add('Revisit · '+displayState(goal.status)+' · '+date(goal.created_epoch),goal.text);
+    if(data.latest.change)add('Try next time',data.latest.change);
+    if(data.latest.worked)add('What worked last time',data.latest.worked);
+    const pick=suggestedStrategy(data);
+    if(pick)add('Consider '+pick.title,pick.approach+'\n'+learningEvidence(pick));
+  }
+  function reviewLearning(draft,left,right){
+    const info=()=>draft.data.learning;
+    if(!info())return;
+    if(!info().available){
+      left.append(node('p','vp3-phone-meta','Call learning needs one saved contact with a unique matching number.'));
+      return;
+    }
+    const feedbackArea=node('div','vp3-learning-stack'),insights=node('div','vp3-learning-stack');
+    left.append(feedbackArea,insights);
+    let refreshUsed=()=>{},refreshStrategies=()=>{};
+    function showInsights(){
+      const data=info();insights.replaceChildren();
+      if(!data.calls)return;
+      const box=reviewHeading(insights,'Next call with '+(draft.data.contact?.name||draft.peer));
+      box.append(node('p','vp3-phone-meta','Based on '+data.calls+' reviewed '+(data.calls===1?'call':'calls')+' · Latest 30 with feedback'),
+        node('strong','vp3-learning-total',learningTotal(data)));
+      learningPriorities(data,(label,value)=>{
+        const item=node('div','vp3-learning-entry');
+        item.append(node('strong',null,label),node('p','vp3-review-copy',value));box.append(item);
+      });
+      if(data.open.length>3){
+        const more=node('details');more.append(node('summary',null,'More open objectives ('+(data.open.length-3)+')'));
+        for(const goal of data.open.slice(3))more.append(node('p','vp3-review-copy',goal.text));box.append(more);
+      }
+      box.append(node('p','vp3-phone-meta','The latest assessed result for each matching objective determines what stays open. Suggestions are private until you add them to a plan.'));
+    }
+    function update(learning){
+      draft.data.learning=learning;showInsights();refreshUsed();refreshStrategies();
+    }
+    const library=reviewHeading(right,'Call strategies');
+    library.append(node('p','vp3-phone-meta','For this contact, line and Chat. Saving a strategy never assigns a call. Editing it starts a new results history.'));
+    const selector=reviewField(library,'Saved strategy','','select'),evidence=node('p','vp3-phone-meta');library.append(evidence);
+    const title=reviewField(library,'Strategy name','','text',80),approach=reviewField(library,'Approach','','textarea',500);
+    title.placeholder='Two options';approach.placeholder='Offer two dates and confirm the best one.';
+    let editing=null;
+    function selectStrategy(item){
+      editing=item||null;selector.value=item?.strategy_id||'';title.value=item?.title||'';approach.value=item?.approach||'';
+      remove.hidden=!item;evidence.textContent=item?learningEvidence(item):'';
+    }
+    selector.addEventListener('change',()=>selectStrategy(info().strategies.find(x=>x.strategy_id===selector.value)));
+    const strategyKey=()=>({strategy_id:editing?.strategy_id||'',revision:editing?.revision||0});
+    reviewMutation(draft,library,'Save strategy','strategy',()=>({...strategyKey(),title:title.value,approach:approach.value}),({learning})=>{
+      update(learning);selectStrategy(learning.strategies.find(s=>s.title===title.value.trim()));return 'Strategy saved for this contact.';
+    });
+    const remove=reviewMutation(draft,library,'Delete strategy','remove_strategy',()=>{
+      if(editing&&window.confirm('Delete this strategy? Copies already added to call plans stay in those plans.'))return strategyKey();
+    },({learning})=>{update(learning);selectStrategy(null);return 'Strategy deleted.';});
+    refreshStrategies=()=>{
+      selector.replaceChildren(new Option('New strategy',''));
+      for(const item of info().strategies)selector.add(new Option(item.title,item.strategy_id));
+      selector.value=editing?.strategy_id||'';
+      if(editing){
+        const current=info().strategies.find(s=>s.version===editing.version);
+        evidence.textContent=current?learningEvidence(current):'Strategy changed on another device. Reopen this review.';
+      }
+    };
+    refreshStrategies();selectStrategy(null);showInsights();
+    if(!draft.call)return;
+    function editor(){
+      feedbackArea.replaceChildren();
+      const box=reviewHeading(feedbackArea,'Call objectives and feedback');
+      if(!info().eligible){
+        const message=reviewFeedback(box);
+        message.textContent='Feedback is available once the carrier confirms a completed call.';
+        const retry=button('Check call result',async event=>{
+          if(!event.isTrusted||!postCallCurrent(draft)||draft.busy)return;
+          draft.busy=true;retry.disabled=true;
+          try{
+            const fresh=await api('operator_review',{...draft.target,mode:'load'},'POST',draft.g);
+            if(!postCallCurrent(draft))return;
+            if(fresh.binding!==draft.data.binding||!fresh.learning?.available)message.textContent='Contact changed. Reopen this call.';
+            else if(fresh.learning.eligible){update(fresh.learning);editor();}
+            else message.textContent='No completed call yet. You can still save a review.';
+          }catch{message.textContent='Could not verify the completed call. Try again.';}
+          finally{draft.busy=false;retry.disabled=false;}
+        });box.append(retry);return;
+      }
+      const lesson=info().lesson,rows=node('div','vp3-learning-stack'),fields=[];
+      box.append(node('p','vp3-phone-meta','Confirm results yourself. Only saved feedback informs future briefings. Your private notes stay separate.'),rows);
+      const add=button('Add objective',()=>addGoal('', 'unknown',true));
+      let counter=0;
+      function addGoal(text='',status='unknown',focus=false){
+        if(fields.length>=12)return;
+        const row=node('div','vp3-learning-entry'),index=++counter;
+        const field=reviewField(row,'Objective '+index,text,'text',700);
+        const result=reviewField(row,'Result '+index,status,'select',0,goalResults);
+        const entry={field,result};fields.push(entry);
+        row.append(button('Remove objective '+index,()=>{row.remove();fields.splice(fields.indexOf(entry),1);add.hidden=false;}));
+        rows.append(row);add.hidden=fields.length>=12;if(focus)field.focus();
+      }
+      for(const goal of lesson.goals)addGoal(goal.text,goal.status);
+      if(!lesson.saved)for(const text of info().suggestions||[])addGoal(text);
+      if(!fields.length)addGoal();
+      box.append(add);
+      if(info().open.length){
+        const picker=reviewField(box,'Carry forward an open objective','','select',0,[['','Choose an objective'],...info().open.map((x,i)=>[String(i),x.text])]);
+        picker.addEventListener('change',()=>{
+          if(!picker.value)return;
+          const text=picker.selectedOptions[0].textContent;picker.value='';
+          const existing=fields.find(r=>r.field.value.trim()===text)||fields.find(r=>!r.field.value.trim());
+          if(existing){existing.field.value=text;existing.result.focus();}else if(fields.length<12)addGoal(text,'unknown',true);
+          else message.textContent='Remove an objective to make room.';
+        });
+      }
+      const worked=reviewField(box,'What worked',lesson.worked,'textarea',500);
+      const change=reviewField(box,'What to try next',lesson.change,'textarea',500);
+      const used=reviewField(box,'Strategy used on this call','','select');
+      refreshUsed=()=>{
+        const value=used.options.length?used.value:lesson.used;
+        used.replaceChildren(new Option('None reported',''));
+        for(const s of info().strategies)used.add(new Option(s.title,s.version));
+        if(value&&!info().strategies.some(s=>s.version===value)&&value===lesson.used)used.add(new Option('Previous version',value));
+        used.value=value;if(used.selectedIndex<0)used.value='';
+      };
+      refreshUsed();
+      box.append(button('Draft strategy from feedback',()=>{
+        const text=[worked.value.trim(),change.value.trim()].filter(Boolean).join('\n');
+        if(!text){message.textContent='Add what worked or what to try next first.';worked.focus();return;}
+        if(text.length>500){message.textContent='Shorten the combined feedback to 500 characters first.';return;}
+        if((title.value||approach.value)&&!window.confirm('Replace the current strategy draft?'))return;
+        selectStrategy(null);approach.value=text;title.focus();
+      }));
+      const message=reviewFeedback(box);
+      reviewMutation(draft,box,'Save call feedback','learn',()=>{
+        const goals=[];
+        for(const {field,result} of fields){
+          if(!field.value.trim()&&result.value==='unknown')continue;
+          if(!field.value.trim()){message.textContent='Add the objective you assessed.';field.focus();return;}
+          goals.push({text:field.value.trim(),status:result.value});
+        }
+        message.textContent='';return {revision:lesson.revision,goals,worked:worked.value,change:change.value,used:used.value};
+      },({learning})=>{
+        Object.assign(lesson,learning.lesson);update(learning);forget.hidden=false;
+        return 'Feedback saved. Your next briefing is updated.';
+      },true);
+      const forget=reviewMutation(draft,box,'Forget call feedback','forget',()=>{
+        if(window.confirm('Erase feedback for this call? Your review and saved strategies stay separate.'))return {revision:lesson.revision};
+      },({learning})=>{
+        update(learning);editor();feedbackArea.querySelector('input')?.focus();
+        const status=reviewFeedback(feedbackArea);status.textContent='Feedback erased for this call.';return '';
+      });
+      forget.hidden=!lesson.saved;
+    }
+    editor();
+  }
   function reviewCoaching(draft,host){
     const box=reviewHeading(host,'How should Operator help next time?'),pref=draft.data.preference;
     const style=reviewField(box,'Speaking style',pref.style,'select',0,[['default','Default'],['concise','Concise'],['warm','Warm'],['formal','Formal']]);
@@ -500,13 +665,14 @@
       grid.append(left,right);reviewPanel.append(grid);
       if(call){reviewEditor(draft,left);reviewFollowUp(draft,right);}
       else toolbar.append(button('Open dialer',()=>{if(!postCallCurrent(draft))return;clearReview();dialDraft=draft.peer;recordThisCall=false;selectTab('connections');render();}));
+      reviewLearning(draft,left,right);
       if(data.contact_id){
         for(const schedule of [false,true])toolbar.append(button(schedule?'Schedule a callback':'Edit contact',async event=>{
           if(!event.isTrusted||!postCallCurrent(draft))return;
           const goal=draft.next?.value.trim()||'';clearReview();await openPhoneContact(data.contact_id);
           const editor=phoneContactDraft;
           if(!current(draft.g)||editor?.id!==data.contact_id||editor.model?.phone!==draft.peer||editor.dirty||Number(selectedNumber()?.id)!==draft.line)return;
-          if(schedule&&editor.schedules?.available){editor.schedule={...newContactSchedule(),operator_call:false,objectives:goal,preference:data.preference,preferenceLine:draft.line};render();}
+          if(schedule&&editor.schedules?.available){editor.schedule={...newContactSchedule(),operator_call:false,objectives:goal,preference:data.preference,preferenceLine:draft.line,learning:data.learning,learningBinding:data.binding};render();}
         }));
         reviewBriefing(draft,left);reviewCoaching(draft,right);
       }
@@ -611,7 +777,7 @@
         if(entry.brief!==brief||extra.peer!==briefScope(entry)?.peer_e164)return;
         const pref=extra.preference;
         brief.preferred=[pref?.style!=='default'&&pref?.style,pref?.guidance].filter(Boolean).join(' · ');
-        brief.tasks=extra.tasks;brief.followUp=extra.history?.[0]?.next_step;
+        brief.learning=extra.learning;brief.tasks=extra.tasks;brief.followUp=extra.history?.[0]?.next_step;
       }
       brief.reminders=book.available?book.items.filter(item=>item.next_label).slice(0,3).map(item=>[item.next_label,item.objectives,item.operator_assignment]):[];
     }catch{brief.failed=true;}
@@ -660,6 +826,7 @@
     }
     if(brief.loading)box.append(node('p','vp3-phone-meta','Checking the saved contact agenda and calendar…'));
     if(brief.failed)box.append(node('p','vp3-phone-meta','Could not verify this contact. Reopen the briefing to retry.'));
+    learningPriorities(brief.learning,add);
     if(brief.preferred)add('Approved preferences',brief.preferred);
     for(const task of brief.tasks||[])add('Open task',task);
     if(brief.followUp)add('Previous next step',brief.followUp);
@@ -1751,6 +1918,47 @@
     }
     host.append(section);
   }
+  function learningPlan(box,draft,schedule,g,line,currentPlan){
+    const data=schedule.learning;
+    if(schedule.preferenceLine!==line||!data?.available)return;
+    const choices=[];
+    for(const item of data.open)choices.push({name:'Revisit · '+item.text,value:item.text});
+    for(const item of data.strategies)choices.push({name:'Strategy · '+item.title,value:item.approach,method:item});
+    if(!choices.length)return;
+    const pick=suggestedStrategy(data);
+    if(pick)box.append(node('strong',null,'Consider '+pick.title),node('p','vp3-phone-meta',learningEvidence(pick)));
+    const field=reviewField(box,'Open objectives and strategies','','select',0,[['','Choose an item to preview'],...choices.map((item,i)=>[String(i),item.name])]);
+    const preview=node('p','vp3-review-copy'),note=reviewFeedback(box);
+    box.append(preview,node('p','vp3-phone-meta','Review the editable instructions before saving. Put priorities first. Operator may shorten long plans when speaking.'));
+    const apply=button('Add selection to call plan',async event=>{
+      const valid=()=>currentPlan()&&reviewAllowed()&&line===Number(selectedNumber()?.id)&&field.isConnected;
+      const choice=choices[field.value];
+      if(!event.isTrusted||!valid()||!choice)return;
+      apply.disabled=field.disabled=true;
+      try{
+        const result=await api('operator_review',{mode:'brief',contact_id:draft.id,number_id:line},'POST',g);
+        if(!valid())return;
+        const fresh=result.learning;
+        const present=fresh?.available&&(choice.method?fresh.strategies.some(item=>item.version===choice.method.version&&item.approach===choice.value):fresh.open.some(item=>item.text===choice.value));
+        if(!present||result.peer!==draft.model.phone||result.binding!==schedule.learningBinding){
+          note.textContent='This suggestion changed. Review contact preferences again.';return;
+        }
+        const value=choice.value;
+        if(('\n'+schedule.objectives+'\n').includes('\n'+value+'\n')){note.textContent='Already in your call plan.';return;}
+        const objectives=[schedule.objectives,value].filter(Boolean).join('\n');
+        if(plannedObjectives({...schedule,objectives}).length>2000){note.textContent='Shorten the plan to fit 2,000 characters.';return;}
+        schedule.objectives=objectives;render();
+        panel.querySelector('[data-phone-focus-key="contact-schedule-objectives"]')?.focus();
+      }catch{note.textContent='Could not verify this suggestion. Try again.';}
+      finally{apply.disabled=field.disabled=false;}
+    });
+    apply.hidden=true;box.append(apply);
+    field.addEventListener('change',()=>{
+      const choice=choices[field.value];
+      note.textContent=choice?.method?learningEvidence(choice.method):'';
+      preview.textContent=choice?.value||'';apply.hidden=!choice;
+    });
+  }
   function renderCallPlan(form,draft,schedule,g){
     if(!schedule.operator_call)return;
     const currentPlan=()=>current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving&&!stateError;
@@ -1771,11 +1979,12 @@
         try{
           const data=await api('operator_review',{mode:'brief',contact_id:draft.id,number_id:line},'POST',g);
           if(!currentPlan()||!reviewAllowed()||line!==Number(selectedNumber()?.id)||data.peer!==draft.model.phone)return;
-          schedule.preference=data.preference;schedule.preferenceLine=line;render();
+          schedule.preference=data.preference;schedule.preferenceLine=line;schedule.learning=data.learning;schedule.learningBinding=data.binding;render();
         }catch{feedback.textContent='Could not verify preferences. Try again.';}
         finally{check.disabled=false;}
       });
-      check.disabled=draft.saving;box.append(check);
+      check.disabled=draft.saving;box.append(check,node('p','vp3-phone-meta','Includes saved strategies and open objectives for this contact and line.'));
+      learningPlan(box,draft,schedule,g,line,currentPlan);
       const pref=schedule.preference;
       if(pref&&schedule.preferenceLine===line){
         const approved=[pref.style!=='default'&&'Style — '+pref.style,pref.guidance].filter(Boolean).join('\n');

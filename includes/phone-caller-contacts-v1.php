@@ -34,7 +34,7 @@ function vp3_phone_caller_contacts_sql_digits_v1(string $column): string
  * Primary and alternate phone channels share the same contact identity.
  * @return array<string,array{id:int,name:string,phone_e164:string}>
  */
-function vp3_phone_caller_contacts_lookup_v1(PDO $pdo,int $owner,array $phones): array
+function vp3_phone_caller_contacts_lookup_v1(PDO $pdo,int $owner,array $phones,bool $uniqueOnly=false): array
 {
     if($owner<1)return [];$targets=[];$keys=[];
     foreach($phones as $phone){if(!is_string($phone)||!preg_match('/^\+[1-9][0-9]{7,14}$/D',$phone))continue;$targets[$phone]=true;if(count($targets)>=100)break;}
@@ -49,7 +49,7 @@ function vp3_phone_caller_contacts_lookup_v1(PDO $pdo,int $owner,array $phones):
     if($channels){$where.=' OR '.vp3_phone_caller_contacts_sql_digits_v1('p.phone_normalized')." IN ($marks)";$args=[...$args,...$values];}
     try{$q=$pdo->prepare("SELECT c.id,c.name,c.phone$select FROM crm_contacts c$join WHERE c.owner_user_id=? AND c.status<>'archived' AND ($where) ORDER BY c.id");$q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);}
     catch(PDOException){return [];}
-    $out=[];
+    $out=[];$ambiguous=[];
     foreach($rows as $row){
         foreach([(string)$row['phone'],(string)$row['channel_phone']] as $raw){
             $digits=vp3_phone_caller_contacts_digits_v1($raw);if($digits==='')continue;$canonical=vp3_phone_caller_contacts_e164_v1($raw);$matches=[];
@@ -57,10 +57,11 @@ function vp3_phone_caller_contacts_lookup_v1(PDO $pdo,int $owner,array $phones):
                 if(($canonical!==''&&$canonical===$phone)||($canonical===''&&($digits===$targetDigits||(strlen($targetDigits)===11&&$targetDigits[0]==='1'&&$digits===substr($targetDigits,1)))))$matches[]=$phone;
             }
             if(count($matches)!==1)continue;$phone=$matches[0];
+            if($uniqueOnly&&isset($out[$phone])&&$out[$phone]['id']!==(int)$row['id'])$ambiguous[$phone]=true;
             if(!isset($out[$phone]))$out[$phone]=['id'=>(int)$row['id'],'name'=>(string)$row['name'],'phone_e164'=>$phone];
         }
     }
-    return $out;
+    return $uniqueOnly?array_diff_key($out,$ambiguous):$out;
 }
 /** The call reference supplies phone ownership; a browser may supply only the name. */
 function vp3_phone_caller_contact_save_v1(PDO $pdo,array $scope,array $input): array
