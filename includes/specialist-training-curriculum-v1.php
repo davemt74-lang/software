@@ -11,6 +11,7 @@ function vp3_training_curriculum_v1(): array
         'research'=>['source'=>'Trace a finding to its source','comparison'=>'Compare two sources that disagree'],
         'production'=>['shot-list'=>'Save and reopen a story shot list','task-review'=>'Assign and review a production task'],
         'brainstorm'=>['constraint'=>'Revise an idea after a new constraint','selection'=>'Compare ideas and choose one to test'],
+        'education'=>['learning-practice'=>'Reopen a private exercise and compare results','learning-check'=>'Check your understanding with a new example'],
         'curiosity'=>['question'=>'Answer or defer an Agent question','follow-up'=>'Review a follow-up to an earlier answer'],
         'profile'=>['visitor-preview'=>'Preview what a visitor can see','knowledge'=>'Choose knowledge for a public answer'],
         'media'=>['queue'=>'Reorder a queue and resume playback','playlist'=>'Save a playlist and find it again'],
@@ -37,6 +38,8 @@ function vp3_training_curriculum_v1(): array
 function vp3_training_steps_v1(string $lesson): array
 {
     return match ($lesson) {
+        'learning-practice'=>['Open an exercise and save a practice attempt','Practice saved'],
+        'learning-check'=>['Check a prediction against a worked example','Check completed'],
         'first-list'=>['Create a list','Add an item','Mark the item complete','Reopen the saved list','Lesson completed'],
         'reschedule'=>['Create a practice event','Reopen the saved event','Move the event to a different time','Verify the new time and time zone','Lesson completed'],
         'shared-shopping'=>['Claim the practice item','Approve and remember a replacement','Pick up the remembered replacement','Lesson completed'],

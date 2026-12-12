@@ -873,9 +873,12 @@ $browserContextRuntime = '<link rel="stylesheet" data-browser-context-v2130 href
 
 $topOfMindBuild=substr(hash('sha256',hash_file('sha256',__DIR__.'/agent-top-of-mind-v1.js').hash_file('sha256',__DIR__.'/agent-top-of-mind-v1.css')),0,12);
 $discoveryBuild=substr(hash('sha256',hash_file('sha256',__DIR__.'/agent-discovery-v1.js').hash_file('sha256',__DIR__.'/agent-discovery-v1.css')),0,12);
+$educationBuild=substr(hash('sha256',hash_file('sha256',__DIR__.'/agent-education-v1.js').hash_file('sha256',__DIR__.'/agent-education-v1.css')),0,12);
 $notificationDrawerRuntime = '<link rel="stylesheet" href="' . e(url('/agent-top-of-mind-v1.css?v='.$topOfMindBuild)) . '">'
     . '<link rel="stylesheet" href="' . e(url('/agent-discovery-v1.css?v='.$discoveryBuild)) . '">'
     . '<script src="' . e(url('/agent-discovery-v1.js?v='.$discoveryBuild)) . '" defer></script>'
+    . '<link rel="stylesheet" href="' . e(url('/agent-education-v1.css?v='.$educationBuild)) . '">'
+    . '<script src="' . e(url('/agent-education-v1.js?v='.$educationBuild)) . '" defer></script>'
     . '<script src="' . e(url('/agent-top-of-mind-v1.js?v='.$topOfMindBuild)) . '" defer></script>'
     . '<link rel="stylesheet" data-chat-notification-drawer href="' . e(url('/chat-notifications-drawer-v240.css?v=' . $notificationDrawerAssetBuild)) . '">'
     . '<link rel="stylesheet" data-profile-attention-pa4b href="' . e(url('/profile-attention-pa4b.css?v=' . substr(hash_file('sha256',__DIR__.'/profile-attention-pa4b.css'),0,12))) . '">'

@@ -264,7 +264,7 @@
 
     const actions = document.createElement('div');
     actions.className = 'personal-knowledge-detail-actions';
-    [sourceLink, fileLink, editLink].filter(Boolean).forEach(link => {
+    [row.querySelector('[data-education-replay]'), sourceLink, fileLink, editLink].filter(Boolean).forEach(link => {
       const copy = link.cloneNode(true);
       copy.classList.add('personal-knowledge-detail-action');
       actions.appendChild(copy);

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/agent-discovery-v1.php';
 require_once __DIR__.'/agent-learning-knowledge-v1.php';
+require_once __DIR__.'/agent-education-v1.php';
 require_once __DIR__.'/agent-initiative-v1.php';
 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 require_once __DIR__.'/knowledge-retrieval-v162.php';
@@ -119,7 +120,7 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
 {
     if($cid<1||$aid<0||vp3_participant_scope_v1()!==null||!has_permission('chat.access',$user))throw new RuntimeException('Private Chat required.',403);
     return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$aid,$cid,$input):array{
-        $write=($input['action']??null)!=='read';
+        $write=!in_array($input['action']??null,['read','education_home','education_open'],true);
         $work=static function()use($pdo,$user,$aid,$cid,$input,$write):array{
             if($write)vp3_initiative_owner_lock_v1($pdo,$user);
             $binding=vp3_initiative_policy_v1($user,$aid);
@@ -131,6 +132,9 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             $row=vp3_discovery_read_v1($pdo,$live,$binding,$write);
             if(!$row)throw new RuntimeException('Run Database Upgrade for discovery.',503);
             $scope=hash('sha256',json_encode([$binding['revision'],$user['id'],$aid,$cid],JSON_THROW_ON_ERROR));
+            if(is_string($input['action']??null)&&str_starts_with($input['action'],'education_')){
+                return vp3_education_controls_v1($pdo,$live,$binding,$row,$input,$scope,$write);
+            }
             $now=time();
             if(isset($row['body']['trial'])&&!vp3_learning_current_v1($pdo,$live,$aid,$row['body']['trial'])){
                 unset($row['body']['trial']);

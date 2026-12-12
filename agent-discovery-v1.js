@@ -246,7 +246,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     }
     return canvas;
   }
-  function trialCard(trial){
+  function trialCard(trial,practice=null){
     const a=trial.activity,section=node('section','','vp3-d-activity');
     const formats={snippet:'Live calculation',lab:'Interactive comparison',visual:'Visual study',story:'What if'};
     section.append(node('small',formats[a.kind]+' · '+a.topic),node('h3',a.title),node('p',a.why));
@@ -260,7 +260,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
       hint('Based on '+trial.from.map(id=>names[id]||id).join(' + ')),
       node('b','What you might want to learn'),node('p',lesson.learning_goal),
       node('b','What I’m curious about'),node('p',lesson.learn_about_owner));
-    section.append(why);
+    if(!practice)section.append(why);
     const calculation=a.kind==='snippet'?snippet(section,a):null;
     const weights=[],buttons=[];
     const cards=node('div','','vp3-d-choices'),out=node('div','','vp3-d-answer');
@@ -296,6 +296,16 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
       buttons.push(b);cards.append(b);
     });
     if(a.kind==='lab')calculate();
+    if(practice){
+      section.append(cards,out);
+      const info=hint('Choose an option and save your practice attempt.');info.setAttribute('role','status');
+      section.append(info,button('Save practice',()=>{
+        if(choice===null){info.textContent='Pick an option first.';return;}
+        if(calculation?.box.dataset.valid==='false'){info.textContent='Try a value with a defined result.';return;}
+        practice({choice,weights,...(calculation?{values:calculation.values}:{})});
+      },'vp3-d-primary'));
+      return section;
+    }
     section.append(cards,out,hint('Try it privately. '+(state.filing?'Sharing saves this exercise in Knowledge › Learning exercises. ':'Knowledge saving is unavailable. Sharing saves your reaction with this agent only. ')+
       'More and Different include your selection'+(a.kind==='lab'||calculation?', inputs and result':'')+'. Pass saves just your reaction.'));
     const send=answer=>{
@@ -417,6 +427,6 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     share.disabled=true;select.addEventListener('change',()=>{share.disabled=!select.value;status.textContent='';});
     box.append(summary,hint('Share only the image title and your choice. The prompt and image stay here.'+(state.filing?' A private note is saved in Knowledge.':' Knowledge saving is unavailable.')),select,share,status);caption.append(box);
   }
-  window.VP3Discovery=Object.freeze({open,imageControls,ready:()=>!!state?.trial&&state.cid===current()});
+  window.VP3Discovery=Object.freeze({open,imageControls,practiceCard:(lesson,save)=>trialCard({activity:lesson.activity,lesson,from:lesson.from},save),ready:()=>!!state?.trial&&state.cid===current()});
   if(current())void sync();
 })();
