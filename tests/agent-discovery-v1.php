@@ -194,6 +194,13 @@ foreach([$program,$extended] as $i=>$exercise){
 [$parents2,$children2]=vp3_learning_tree_v1($pdo,1);
 canvas_pipeline_check(count($children2)===1&&count($children2[$root])===3&&count(array_unique($children2[$root]))===3,
     'Different snippets with the same title get separate child folders and reuse the parent');
+canvas_pipeline_check(shared_folders_v161_get($pdo,$owner,(int)$result['folder_id'])['folder_name']===$program['title'].' (2)',
+    'Two same-title snippets use readable numbering without changing the original folder');
+$GLOBALS['initiativeScreenAccess']=false;
+$limited=$read();
+canvas_pipeline_check(!$limited['filing']&&!isset($limited['responses'][0]['knowledge_url'])&&!isset($limited['responses'][0]['archive']),
+    'A lost Knowledge permission removes private folder links and note identifiers');
+$GLOBALS['initiativeScreenAccess']=true;
 $write($afterShare,['action'=>'clear_feedback']);
 canvas_pipeline_check($noteRow()['content_text']==='Owner edited','Clear feedback removes unedited result notes only');
 if(in_array('--emit-learning-chat',$argv,true))echo 'LEARNING_CHAT='.json_encode($emit,JSON_THROW_ON_ERROR)."\n";

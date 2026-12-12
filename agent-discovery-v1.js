@@ -32,7 +32,7 @@
   const content=node('div','','vp3-d-content'),notice=node('p','','vp3-d-status');
   notice.setAttribute('role','status');panel.append(header,notice,content);document.body.append(panel);
   let state=null,serial=0,inflight=null,busy=false,timer=0;
-let activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
+let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
   const postSelector='[data-vp3-discovery-post][data-chat-message-role="assistant"]';
   function resetPosts(){
     thread.querySelectorAll('.vp3-d-inline').forEach(host=>host.remove());
@@ -40,7 +40,7 @@ let activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
     clearTimeout(refreshPost);clearTimeout(expiresTimer);
   }
   function activeCard(t){
-    const key=state.scope+'|'+t.id+'|'+t.message_id+'|'+t.created;
+    const key=state.scope+'|'+t.id+'|'+t.message_id+'|'+t.created+'|'+state.filing;
     if(!mini||miniKey!==key){mini=trialCard(t);miniKey=key;}
     return mini;
   }
@@ -63,7 +63,7 @@ let activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
     if(!t){mini=null;miniKey='';}
     clearTimeout(expiresTimer);
     if(t?.expires){
-      const left=t.expires*1000-Date.now();
+      const left=t.expires*1000-(Date.now()+clockOffset);
       expiresTimer=setTimeout(()=>{if(state?.trial===t){clear();void sync();}},Math.min(86401000,Math.max(1000,left)));
     }
     for(const post of thread.querySelectorAll(postSelector)){
@@ -72,7 +72,7 @@ let activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
       if(!Number.isSafeInteger(mid)||mid<1)continue;
       const active=mid===t?.message_id;
       const saved=state.responses.find(r=>r.message_id===mid);
-      const key=state.scope+'|'+(active?t.id+'|'+t.presentation:saved?JSON.stringify(saved):'closed');
+      const key=state.scope+'|'+(active?t.id+'|'+t.presentation+'|'+state.filing:saved?JSON.stringify(saved):'closed');
       let host=post.querySelector('.vp3-d-inline');
       if(host?.dataset.viewKey===key)continue;
       if(!host){
@@ -196,6 +196,8 @@ let activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
       const s=data.state;
       if(s?.cid!==cid||s.owner!==owner||s.agent!==agent||!Number.isSafeInteger(s.revision)||!Array.isArray(s.responses)
         ||typeof s.scope!=='string')throw Error('Refresh this Chat to check the current activity.');
+      const serverTime=Date.parse(response.headers.get('Date'));
+      if(Number.isFinite(serverTime))clockOffset=serverTime-Date.now();
       state=s;updateBar();
       if(change)saving('');
       fillPosts();
@@ -294,7 +296,7 @@ let activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
       buttons.push(b);cards.append(b);
     });
     if(a.kind==='lab')calculate();
-    section.append(cards,out,hint('Try it privately. '+(state.filing?'Sharing saves this exercise in Knowledge › Learning exercises. ':'Sharing saves a reaction with this agent. ')+
+    section.append(cards,out,hint('Try it privately. '+(state.filing?'Sharing saves this exercise in Knowledge › Learning exercises. ':'Knowledge saving is unavailable. Sharing saves your reaction with this agent only. ')+
       'More and Different include your selection'+(a.kind==='lab'||calculation?', inputs and result':'')+'. Pass saves just your reaction.'));
     const send=answer=>{
       if(answer!=='pass'&&calculation?.box.dataset.valid==='false'){
@@ -413,7 +415,7 @@ let activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
       select.disabled=false;share.disabled=!valid();
     });
     share.disabled=true;select.addEventListener('change',()=>{share.disabled=!select.value;status.textContent='';});
-    box.append(summary,hint('Share only the image title and your choice. The prompt and image stay here.'+(state.filing?' A private note is saved in Knowledge.':'')),select,share,status);caption.append(box);
+    box.append(summary,hint('Share only the image title and your choice. The prompt and image stay here.'+(state.filing?' A private note is saved in Knowledge.':' Knowledge saving is unavailable.')),select,share,status);caption.append(box);
   }
   window.VP3Discovery=Object.freeze({open,imageControls,ready:()=>!!state?.trial&&state.cid===current()});
   if(current())void sync();

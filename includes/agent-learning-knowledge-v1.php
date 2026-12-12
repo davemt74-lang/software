@@ -46,9 +46,14 @@ function vp3_learning_folder_v1(PDO $pdo,array $user,int $aid,int $cid,array $it
     }
     $folder=$old?shared_folders_v161_get($pdo,$user,(int)$old['folder_id']):null;
     if(!$folder||(int)$folder['id']===$parent){
-        $name=mb_substr($item['title'],0,80);
+        $base=shared_folders_v161_clean_name(mb_substr($item['title'],0,80));
+        $name=$base;$number=1;
         $find->execute([$uid,$name]);
-        if($find->fetchColumn())$name=mb_substr($name,0,64).' · '.substr(hash('sha256',json_encode($params)),0,10);
+        while($find->fetchColumn()){
+            $suffix=' ('.(++$number).')';
+            $name=rtrim(mb_substr($base,0,80-mb_strlen($suffix))).$suffix;
+            $find->execute([$uid,$name]);
+        }
         $folder=shared_folders_v161_create($pdo,$user,$name);
     }
     $id=(int)$folder['id'];
