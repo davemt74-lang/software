@@ -102,7 +102,10 @@ try{
     $principal=vp3_agent_chat_principal_v380($user,null);
     vp3_initiative_chat_v1($pdo,$user,$principal,['conversation_id'=>42],'on',null);
 
-    $seed=static function(string $draft,bool $legacy=false)use($pdo,$user): array{
+    require_once dirname(__DIR__).'/includes/agent-initiative-runtime-v1.php';
+    require_once dirname(__DIR__).'/includes/agent-initiative-engagement-status-v1.php';
+    $ageChecked=false;
+    $seed=static function(string $draft,bool $legacy=false)use($pdo,$user,&$ageChecked): array{
         $policy=vp3_initiative_policy_v1($user);
         $evidence=vp3_initiative_evidence_v1($pdo,$user,new DateTimeImmutable('now',new DateTimeZone('UTC')));
         $ref='calendar:event:42';
@@ -111,6 +114,25 @@ try{
         vp3_initiative_enqueue_v1($pdo,$user,'initiative.prepare',$goal,hash('sha256',random_bytes(16)));
         // The enqueue helper ends with an event insert, whose id is independent.
         $run=(int)$pdo->query('SELECT MAX(id) FROM agent_workflow_runs WHERE owner_user_id=1')->fetchColumn();
+        if(!$ageChecked){
+            $zone=$pdo->query('SELECT @@session.time_zone')->fetchColumn();
+            try{
+                foreach(['+00:00','-06:00'] as $offset){
+                    $pdo->exec("SET SESSION time_zone='$offset'");
+                    foreach([37,24540] as $age){
+                        $pdo->exec("UPDATE agent_workflow_runs SET updated_at=NOW()-INTERVAL $age SECOND WHERE id=$run");
+                        $row=vp3_initiative_runtime_runs_v1($pdo,1,0,$policy,pending:true)[0];
+                        $view=vp3_initiative_engagement_preparation_v1($pdo,1,$row,$verified);
+                        delivery_check($verified && $view['run_id']===$run && abs(time()-strtotime($view['at'])-$age)<3,
+                            "Queue checkpoint age $age seconds is accurate with SQL offset $offset");
+                    }
+                }
+            }finally{
+                $pdo->exec('SET SESSION time_zone='.$pdo->quote($zone));
+                $pdo->exec("UPDATE agent_workflow_runs SET updated_at=NOW() WHERE id=$run");
+            }
+            $ageChecked=true;
+        }
         $claim=agent_job_claim_run_v1900($pdo,$user,$run,'cloud',agent_worker_cloud_worker_id_v1910(1));
         if(!$claim)throw new RuntimeException('The delivery fixture could not claim its canonical preparation.');
         $action=(int)$claim['action']['id'];

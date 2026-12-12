@@ -12,8 +12,38 @@ const html = base.replace('agentId:0,initialConversationId:35','agentId:70,mainF
     <script src="/gmail-inbox-initial-v1.js" defer></script></body>`);
 const push = process.argv.includes('--push');
 const subject = push ? 'New delivery' : 'Scheduled arrival for the open Chat';
+// No browser exists when the scheduler and reminder worker commit these rows.
+const closed = process.argv.includes('--closed') ? JSON.parse(
+  execFileSync('php',['tests/agent-connection-gmail-inbox-v1.php','--emit-closed-chat'],{encoding:'utf8'})
+    .match(/^CLOSED_CHAT=(.+)$/m)[1]) : null;
 const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 try {
+  if (closed) {
+    const desktop=await browser.newContext({timezoneId:'America/Phoenix'});
+    const phone=await browser.newContext({timezoneId:'America/Phoenix',viewport:{width:390,height:844},hasTouch:true});
+    for (const device of [desktop,desktop,phone]) {
+      const tab=await device.newPage();
+      tab.setDefaultTimeout(9000);
+      await tab.route(origin+'/**',async route=>{
+        const request=route.request();
+        const url=new URL(request.url());
+        if(url.pathname==='/chat.php')return route.fulfill({contentType:'text/html',body:html});
+        if(/\.(js|css)$/.test(url.pathname))return route.fulfill({contentType:url.pathname.endsWith('.js')?'text/javascript':'text/css',
+          body:await readFile(new URL('..'+url.pathname,import.meta.url))});
+        const input=request.postData()?request.postDataJSON():Object.fromEntries(url.searchParams);
+        assert.ok(!['send','new'].includes(input.action));
+        if(input.action==='load')assert.equal(Number(input.conversation_id),56);
+        return route.fulfill({json:{ok:true,conversation_id:56,conversations:[],updates:[],messages:input.action==='load'?closed:[],
+          latest_message_id:Number(closed[1].id)}});
+      });
+      await tab.goto(origin+'/chat.php');
+      await tab.getByText(subject,{exact:true}).waitFor();
+      await tab.getByText(/Check the greenhouse/).first().waitFor();
+      for(const item of closed)assert.equal(await tab.locator('[data-chat-conversation-id="56"][data-chat-message-id="'+item.id+'"]').count(),1);
+      assert.equal(await tab.locator('[data-gmail-inbox-update]').count(),1);
+    }
+    console.log('PASS Cloud saved Gmail and reminder IDs '+closed.map(x=>x.id).join(', ')+' before Chat opened. Both rendered once in two tabs and phone.');
+  } else {
   const page = await browser.newPage(push ? {viewport:{width:390,height:844},hasTouch:true} : {});
   await page.addInitScript(id => {
     localStorage.setItem('vp3:chat:active:1:70',JSON.stringify({id,at:Date.now()}));
@@ -77,4 +107,5 @@ try {
   assert.equal(monitor[1],null);
   assert.ok(timedOut && statusReads>=3 && postReads>=1);
   console.log('PASS '+(push?'Google push':'scheduled scan')+' and replay while Chat 56 stays open: one durable post, one visible card, Open and Reply, no clicks or refresh');
+  }
 } finally { await browser.close(); }

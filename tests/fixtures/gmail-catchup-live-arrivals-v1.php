@@ -25,7 +25,8 @@ $liveHttp = static function(string $method,string $url) use (&$pageReads,&$histo
     if (str_ends_with($path,'/messages')) {
         inbox_check(($query['pageToken'] ?? '') === 'saved-page-16','retry resumes the exact historical page');
         ++$pageReads;
-        if ($pageReads === 1) return ['status'=>204,'json'=>null];
+        inbox_check(isset($query['fields']) === ($pageReads !== 2),'only a no-content list retry requests the standard page');
+        if ($pageReads === 1) return ['status'=>204,'bytes'=>0,'json'=>[]];
         return ['status'=>200,'json'=>['messages'=>[['id'=>'historical-during-retry'],['id'=>$priorityId]]]];
     }
     if (str_ends_with($path,'/history')) {
