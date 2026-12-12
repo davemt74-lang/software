@@ -361,3 +361,110 @@ $choose($retest,'stop');
 c($briefTrial()['state']==='idle','stop avoids immediately repeating the same suggestion');
 c($assess($another(true),'achieved')['state']==='idle','a later successful result suppresses the obsolete suggestion');
 echo 'OPERATOR_IMPROVEMENT=PASS ('.($checks-$trialBefore).' additional checks)'.PHP_EOL;
+
+// Exercise the actual browser carrier callbacks, live consent and model guard before grading any coaching.
+$coachBefore=$checks;
+$coachee=objective_fixture();
+$coachBase=['number_id'=>1,'contact_id'=>$coachee['contact']];
+$coachBase['binding']=action('operator_review',['mode'=>'brief']+$coachBase)['binding'];
+$oldCoach=objective_fixture($coachee);
+foreach([$coachee,$oldCoach] as $cFixture){
+    $change=$learnWrite(['mode'=>'learn','call_id'=>$cFixture['public'],'revision'=>0,'goals'=>[$goal('Who will attend?','missed')],
+        'worked'=>'Do not send this private note','change'=>'Confirm each attendee.']+$coachBase)['improvement'];
+}
+$activeCoach=$learnWrite(['mode'=>'improvement','decision'=>'start','token'=>$change['token'],'instruction'=>'Ask for each name.']+$coachBase)['improvement'];
+$pdo->exec("UPDATE phone_operator_live_sessions_v1 SET state='closed',reserved_seconds=0");
+vp3_phone_recording_save_policy_v1($pdo,user(),7,['enabled'=>true,'retain_audio'=>true,'transcribe'=>true,'analyze'=>false]);
+$liveCoach=objective_fixture($coachee,true,false,true);
+$publicCoach=$liveCoach['public'];
+$coachRead=['mode'=>'coach','call_id'=>$publicCoach];
+$getPlan=static fn()=>action('operator_review',$coachRead);
+$plan6=$getPlan();
+c(array_column($plan6['goals'],'text')===['Who will attend?','Which day works?'],'current agenda, unresolved feedback and approved trial merge by objective');
+c($plan6['methods'][0]['approach']==='Ask for each name.'&&!str_contains(json_encode($plan6),'Do not send'),'approved words without private feedback');
+bad(fn()=>action('operator_review',$coachRead,2),'no other owner');
+bad(fn()=>action('operator_review',['conversation_id'=>12,'agent_id'=>7]+$coachRead),'no foreign Chat');
+bad(fn()=>action('operator_review',['call_id'=>$coachee['public']]+$coachRead),'no completed call coaching');
+bad(fn()=>action('operator_review',['csrf_token'=>'']+$coachRead),'coaching requires CSRF');
+$now6=time();$inputs6=[];$onModel6=null;
+$suggest6=static function(array $user,array $evidence,callable $guard)use(&$inputs6,&$onModel6):string{
+    $guard();c(!vp3_phone_transaction_active_v1(db()),'coaching model runs outside the owner lock');
+    $inputs6[]=$evidence;if($onModel6)$onModel6();
+    return 'Could you confirm the names?';
+};
+$token6='';
+$request6=static function(string $action,array $input=[],int $offset=0)use($now6,$pdo,$publicCoach,$suggest6,&$token6){
+    $base=['csrf_token'=>'csrf-fixture','agent_id'=>0,'conversation_id'=>11,'call_id'=>$publicCoach,'action'=>$action];
+    if($action!=='start')$base['token']=$token6;
+    return vp3_operator_live_request_v1($pdo,user(),'POST',$input+$base,'csrf-fixture',static fn()=>'We have a guest list.',$now6+$offset,$suggest6);
+};
+$token6=$request6('start',['consent_attested'=>true,'suggestions_attested'=>true,'capture_mode'=>'remote'])['token'];
+$chunk6=static fn($seq,$at)=>$request6('chunk',['seq'=>$seq,'pcm'=>base64_encode(str_repeat("\0",128000))],$at)['receipts'];
+$r6=$chunk6(1,4);
+$choose6=['token'=>$plan6['token'],'goal'=>$plan6['goals'][0]['key'],'method'=>$activeCoach['version']];
+$ask6=static fn($selection)=>$request6('suggest',['receipts'=>$r6,'coach'=>$selection],5);
+foreach([['method'=>'bad'],['token'=>'old'],['goal'=>$plan6['goals'][1]['key']],['instruction'=>'Injected']] as $fault)
+    bad(fn()=>$ask6($fault+$choose6),'reject stale, unbound or client-supplied content');
+c(!$inputs6,'unapproved coaching never dispatches a model request');
+$reply6=$ask6($choose6);
+c($inputs6[0]['private_coaching']===['objective'=>'Who will attend?','approach'=>'Ask for each name.'],'only the selected goal and current trial reach private model');
+c(!str_contains(json_encode($inputs6),'Do not send')&&!str_contains(json_encode($inputs6),'Which day'),'private notes and other agenda items stay local');
+c(isset($reply6['coaching']['proof'])&&!isset($reply6['speech_proof'])&&!$reply6['speech_enabled'],'private coaching cannot grant speech');
+bad(fn()=>$ask6($choose6),'no replay of the same caption');
+$more6=$chunk6(2,27);
+$onModel6=static fn()=>$learnWrite(['mode'=>'improvement','decision'=>'stop','token'=>$activeCoach['token']]+$coachBase);
+denies(fn()=>$request6('suggest',['coach'=>$choose6,'receipts'=>$more6],29),409,'removing trial during provider wait suppresses the result');
+$assist6=vp3_operator_live_assist_row_v1($pdo,$liveCoach['id']);
+c(count($inputs6)===2&&!(int)$assist6['suggestion_pending']&&(int)$assist6['suggestion_attempts']===2,'late reply revoked and billed attempt remains spent');
+c(!$getPlan()['methods'],'removed approach no longer present');
+$finish6=static function(array $f)use($pdo){
+    $status=form($f['child'],['ParentCallSid'=>$f['parent'],'CallStatus'=>'completed','CallDuration'=>'38']);
+    c(vp3_phone_browser_status_v1($pdo,$status,signature('status',$status,$f['public']),$f['public'])['accepted'],'signed completed call');
+};
+$rating6=$reply6['coaching']+['rating'=>'helped'];
+$grade6=['mode'=>'learn','revision'=>0,'call_id'=>$publicCoach,'goals'=>[$goal('Who will attend?','achieved')],'coaching'=>[$rating6]]+$coachBase;
+bad(fn()=>$learnWrite($grade6),'live calls cannot record grades');
+$finish6($liveCoach);
+bad($getPlan,'a closed call cannot reopen private coaching');
+bad(fn()=>$learnWrite(['revision'=>1,'call_id'=>$coachee['public']]+$grade6),'receipt cannot be moved to an earlier call');
+foreach([['proof'=>'fake'],['goal'=>str_repeat('0',64)],['seq'=>2],['rating'=>'invalid']] as $fault)
+    bad(fn()=>$learnWrite(['coaching'=>[$fault+$rating6]]+$grade6),'invalid proof, objective, sequence or rating rolls back');
+bad(fn()=>$learnWrite(['coaching'=>[$rating6,$rating6]]+$grade6),'no duplicated receipt');
+bad(fn()=>$learnWrite(['goals'=>[$goal('Another goal','achieved')]]+$grade6),'cannot assign a grade to another objective');
+c(!$learnRead(['call_id'=>$publicCoach])['lesson']['saved'],'invalid receipts leave no partial grade');
+$graded6=$learnWrite($grade6);
+c($graded6['coaching']===['used'=>1,'helped'=>1,'rated'=>1,'dismissed'=>0,'assessed'=>1,'achieved'=>1],'only a verified and explicitly graded suggestion contributes');
+$stored6=$pdo->query('SELECT lesson FROM phone_call_learning_v1 WHERE call_id='.(int)$liveCoach['id'])->fetchColumn();
+foreach(['We have a guest list','Could you confirm','Ask for each name',$rating6['proof']] as $private)
+    c(!str_contains($stored6,$private),'no live speech, suggestion or secret in persisted grades');
+$correct6=$learnWrite(['revision'=>1,'goals'=>[$goal('WHO will attend','missed')],'coaching'=>[['rating'=>'unhelpful']+$rating6]]+$grade6);
+c(!$correct6['coaching']['helped']&&!$correct6['coaching']['achieved']&&$correct6['coaching']['used']===1,'corrections replace ratings');
+$skip6=$learnWrite(['revision'=>2,'coaching'=>[['rating'=>'dismissed']+$rating6]]+$grade6);
+c(!$skip6['coaching']['used']&&!$skip6['coaching']['assessed']&&$skip6['coaching']['dismissed']===1,'dismissed prompts earn no success');
+$unrated6=$learnWrite(['revision'=>3,'coaching'=>[['rating'=>'used']+$rating6],'goals'=>[$goal('Who will attend?','unknown')]]+$grade6);
+c(!$unrated6['coaching']['assessed']&&!$unrated6['coaching']['rated']&&$unrated6['coaching']['used']===1,'unassessed uses are separate');
+$forget6=$learnWrite(['revision'=>4,'mode'=>'forget']+$grade6);
+c(!array_sum($forget6['coaching']),'forget clears the coaching contribution');
+$coachStrategy=$learnWrite(['mode'=>'strategy','strategy_id'=>'','revision'=>0,'title'=>'Two dates','approach'=>'Offer two dates.']+$coachBase)['strategies'][0];
+$strategyCall=objective_fixture($coachee,true,false,true);
+$scope6=vp3_phone_workspace_scope_v1($pdo,user(),['conversation_id'=>11,'agent_id'=>0]);
+$stPlanRead=['mode'=>'coach','call_id'=>$strategyCall['public']];
+$strategyPlan=action('operator_review',$stPlanRead);
+$stSelected=['token'=>$strategyPlan['token'],'method'=>$coachStrategy['version'],'goal'=>$strategyPlan['goals'][0]['key']];
+$stCall=readcall($strategyCall['public']);
+$resolve6=static fn($selection)=>vp3_phone_workspace_atomic_v1($pdo,static fn()=>vp3_call_coach_context_v1($pdo,$scope6,$stCall,$selection))['context'];
+c($resolve6($stSelected)===['objective'=>'Which day works?','approach'=>'Offer two dates.'],'selecting a saved method shares only its current approach');
+c($resolve6(['method'=>'']+$stSelected)===['objective'=>'Which day works?'],'objective-only mode omits strategies');
+bad(fn()=>$resolve6($choose6),'private token from another call rejected');
+$learnWrite(['mode'=>'strategy','strategy_id'=>$coachStrategy['strategy_id'],'revision'=>1,'title'=>'Two dates','approach'=>'Agree on two dates.']+$coachBase);
+bad(fn()=>$resolve6($stSelected),'stale method blocked after another tab edited it');
+$pair=$graded6['lesson']['coaching'][0];
+c($pair['label']==='Who will attend?','rating stays linked to an objective on reopening');
+$double=vp3_call_coach_stats_v1([['lesson'=>['coaching'=>[$pair,['seq'=>2]+$pair],'goals'=>$grade6['goals']]]]);
+c($double['used']===2&&$double['helped']===2&&$double['assessed']===1&&$double['achieved']===1,'two suggestions on one goal yield only one recorded outcome');
+$past6=static fn($c)=>vp3_operator_live_history_context_v1($pdo,$c,time()+3);
+c(count($past6($stCall))===3,'prior call metadata capped at three');
+foreach(['phone_number_id'=>2,'phone_e164'=>'+16025550888','conversation_id'=>6194,'chat_agent_id'=>7] as $key=>$changed)
+    c(!$past6([$key=>$changed]+$stCall),'prior metadata excluded when '.$key.' changes');
+$finish6($strategyCall);
+echo 'OPERATOR_COACH=PASS ('.($checks-$coachBefore).' additional checks)'.PHP_EOL;

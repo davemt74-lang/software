@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/phone-call-improvement-v1.php';
+require_once __DIR__.'/phone-call-coach-v1.php';
 
 /** These tables contain only explicitly saved, private feedback. Never copy recordings, reports or private notes. */
 function vp3_call_learning_install_v1(PDO $pdo):void
@@ -174,7 +175,7 @@ function vp3_call_learning_summary_v1(array $rows,array $strategies):array
         if($s['wins']<2||2*$s['wins']<=$s['rated'])continue;
         if(!$pick||$s['wins']*($pick['rated']+2)>$pick['wins']*($s['rated']+2))$pick=$s;
     }
-    return ['calls'=>$calls,'totals'=>$totals,'latest'=>$latest,'open'=>$open,'suggested_version'=>$pick['version']??'',
+    return ['coaching'=>vp3_call_coach_stats_v1($rows),'calls'=>$calls,'totals'=>$totals,'latest'=>$latest,'open'=>$open,'suggested_version'=>$pick['version']??'',
         'strategies'=>array_values($strategies)];
 }
 
@@ -208,12 +209,22 @@ function vp3_call_learning_v1(PDO $pdo,array $scope,string $binding,int $contact
         $lesson=$text===''?$empty:json_decode($text,true,16,JSON_THROW_ON_ERROR);
         if(in_array($mode,['learn','forget'],true)){
             $revision=vp3_call_review_version_v1($input,['revision'=>$revision]);
-            $lesson=$mode==='forget'?$empty:vp3_call_learning_validate_v1($input,$strategies,$lesson);
+            $saved=$lesson;
+            $lesson=$mode==='forget'?$empty:vp3_call_learning_validate_v1($input,$strategies,$saved);
+            if($mode==='learn'){
+                $grades=vp3_call_coach_grades_v1($pdo,$input,$saved,$lesson['goals'],$call,$binding);
+                if($grades)$lesson['coaching']=$grades;
+            }
             // Retain only a revision fence on forget. A stale tab cannot recreate erased feedback.
             $text=$mode==='forget'?'':json_encode($lesson,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
             $sql=$row?'UPDATE phone_call_learning_v1 SET lesson=?,revision=?,source_key=? WHERE binding_key=? AND call_id=? AND owner_user_id=?':
                 'INSERT INTO phone_call_learning_v1(lesson,revision,source_key,binding_key,call_id,owner_user_id) VALUES(?,?,?,?,?,?)';
             $pdo->prepare($sql)->execute([$text,$revision,$source,...$key]);
+        }
+        // Resolve the label for a returning reviewer without storing another copy of the objective.
+        foreach($lesson['coaching']??[] as $i=>$grade){
+            foreach($lesson['goals'] as $g)if(vp3_operator_trial_key_v1($g['text'])===$grade['goal'])
+                $lesson['coaching'][$i]['label']=$g['text'];
         }
         $result['lesson']=$lesson+['revision'=>$revision,'saved'=>$text!==''];
         if(!$revision)$result['suggestions']=vp3_call_learning_goals_v1($pdo,$call,$contact,$line,$receipt);

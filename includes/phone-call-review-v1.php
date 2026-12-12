@@ -178,7 +178,7 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
     vp3_phone_voicemail_require_private_v1();
     if(!$scope['conversation_id']||!vp3_call_review_ready_v1($pdo))vp3_call_review_unavailable_v1();
     $mode=$input['mode']??'';
-    if(!in_array($mode,['brief','load','save','preference','learn','forget','strategy','remove_strategy','improvement','task','reminder','appointment'],true))vp3_call_review_unavailable_v1();
+    if(!in_array($mode,['brief','load','coach','save','preference','learn','forget','strategy','remove_strategy','improvement','task','reminder','appointment'],true))vp3_call_review_unavailable_v1();
     return vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$input,$scope,$mode){
         $owner=$scope['owner_user_id'];$lock=vp3_phone_workspace_lock_v1($pdo);
         $q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.$lock);$q->execute([$owner]);
@@ -214,6 +214,7 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
         if(($line['status']??'')!=='ready'||!preg_match('/^\+[1-9][0-9]{7,14}$/D',$peer)||($call&&((int)$call['agent_id']!==(int)$line['agent_id']||$call['phone_e164']!==$line['phone_e164'])))vp3_call_review_unavailable_v1();
         $key=vp3_call_review_binding_v1($scope,$line,$peer,0);
         $binding=vp3_call_review_binding_v1($scope,$line,$peer,$contactId);
+        if($mode==='coach')return vp3_call_coach_plan_v1($pdo,$scope,$call,$line,$binding,$contactId);
         if($mode!=='load'&&$mode!=='brief'&&($input['binding']??null)!==$binding)vp3_call_review_unavailable_v1();
         $review=vp3_call_review_read_v1($pdo,$id,$owner,$key);
         $pref=vp3_call_review_preference_v1($pdo,$owner,$binding);
@@ -241,6 +242,7 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
         if(in_array($mode,['task','reminder','appointment'],true))
             return ['receipt'=>vp3_call_review_action_v1($pdo,$scope,$call,$input,$mode,$binding)];
         $learning=vp3_call_learning_v1($pdo,$scope,$binding,$contactId,$peer,$line,$call,$receipt??null,$mode,$input);
+        if($mode==='coach')return vp3_call_coach_plan_v1($pdo,$scope,$call,$line,$binding,$contactId);
         if($mode!=='load'&&$mode!=='brief')return ['learning'=>$learning];
         $data=['learning'=>$learning,'scheduled_reason'=>$scheduledReason??'','review'=>$review,'binding'=>$binding,'contact_id'=>$contactId,'peer'=>$peer,'preference'=>$pref];
         if($contactId){
