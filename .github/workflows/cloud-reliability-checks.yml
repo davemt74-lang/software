@@ -1,21 +1,182 @@
-name: Cloud baseline test fixtures
+name: Cloud feed delivery
 on:
   push:
     branches: ['cloud-verify/reliability-cf0b1730bf']
 permissions:
   contents: read
 jobs:
-  tests:
+  worker:
     runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: fixture
+      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_SECTION7_MYSQL_PASSWORD: fixture
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cf0b1730bf1f09290dccaec65cf3d5ce838dbc29
+          ref: f38566c5f86c770b97da530ff2d09d1706c2e923
           persist-credentials: false
-      - name: Prepare matching Cloud tests and worker fixtures
-        run: git archive -o cloud-tests.tar HEAD tests tools/install-ci-chromium.sh AGENTS.md .github/workflows
-      - uses: actions/upload-artifact@v4
+      - uses: shivammathur/setup-php@v2
         with:
-          name: cloud-test-fixtures
-          path: cloud-tests.tar
-          retention-days: 1
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - name: Run worker on f38566c5f86c
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f38566c5f86c770b97da530ff2d09d1706c2e923"
+          php tests/agent-worker-health-v1.php
+          php tests/agent-initiative-runtime-v1.php
+          php tests/agent-live-context-worker-v1.php
+          php tests/agent-initiative-worker-v1.php
+          php tests/agent-initiative-delivery-mysql.php
+          php tests/agent-reminders-v1.php
+          php tests/agent-reminders-mysql.php
+          php tests/agent-connection-gmail-inbox-v1.php
+          php tests/agent-connection-gmail-inbox-settings-v1.php
+  closed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: fixture
+      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_SECTION7_MYSQL_PASSWORD: fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f38566c5f86c770b97da530ff2d09d1706c2e923
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run closed on f38566c5f86c
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f38566c5f86c770b97da530ff2d09d1706c2e923"
+          node tests/gmail-scheduled-open-chat.mjs --closed
+          node tests/initiative-closed-chat-browser.mjs
+  scheduled:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: fixture
+      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_SECTION7_MYSQL_PASSWORD: fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f38566c5f86c770b97da530ff2d09d1706c2e923
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run scheduled on f38566c5f86c
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f38566c5f86c770b97da530ff2d09d1706c2e923"
+          node tests/gmail-scheduled-open-chat.mjs
+  push:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: fixture
+      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_SECTION7_MYSQL_PASSWORD: fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f38566c5f86c770b97da530ff2d09d1706c2e923
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run push on f38566c5f86c
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f38566c5f86c770b97da530ff2d09d1706c2e923"
+          node tests/gmail-scheduled-open-chat.mjs --push
+  diagnostics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f38566c5f86c770b97da530ff2d09d1706c2e923
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run diagnostics on f38566c5f86c
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f38566c5f86c770b97da530ff2d09d1706c2e923"
+          node tests/initiative-chat-loop-browser.mjs
