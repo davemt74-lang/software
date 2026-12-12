@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -24,10 +24,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run scope on c2f9173c7a1f
+      - name: Run scope on 0fee101254e6
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
           node tests/ci-workflow-consolidation.mjs
           node tests/agent-missions-cloud-a4.mjs
           php tests/cloud-release-scope-v1.php
@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -49,10 +49,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run release on c2f9173c7a1f
+      - name: Run release on 0fee101254e6
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
           php tests/github-release-native-v1.php
           php tests/github-release-coordination-native-v1.php
           php tests/github-release-compatibility-v1.php
@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -76,10 +76,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run delivery on c2f9173c7a1f
+      - name: Run delivery on 0fee101254e6
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
           node tests/github-release-http-v1.mjs
           node tests/github-release-coordination-http-v1.mjs
   mysql:
@@ -102,7 +102,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -110,10 +110,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run mysql on c2f9173c7a1f
+      - name: Run mysql on 0fee101254e6
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
           php tests/github-release-proof-v1.php
           php tests/github-release-native-v1.php
           php tests/github-release-coordination-native-v1.php
@@ -123,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -136,10 +136,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run canvas on c2f9173c7a1f
+      - name: Run canvas on 0fee101254e6
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
           node tests/chat-coding-canvas-browser.mjs
           node tests/canvas-three-views-browser-v2.mjs
   mainfeed:
@@ -162,7 +162,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -175,9 +175,9 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run mainfeed on c2f9173c7a1f
+      - name: Run mainfeed on 0fee101254e6
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
           node tests/main-feed-agent-navigation.mjs
           node tests/gmail-scheduled-open-chat.mjs --closed
