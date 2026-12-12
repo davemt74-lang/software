@@ -534,6 +534,7 @@
       route_unavailable:'Held because the required execution route is unavailable',
       observe_only:'Observed on a source-check pass',next_scan:'No assignment selected for this finding on this pass',
       transcript_history:'Kept in Transcriptions because the saved analysis is older',
+      question_spacing:'Another question is open. Rechecking within five minutes',
       transcript_pacing:'Waiting after a recent Transcriptions post'
     },
     post_source: {initiative:'Top of Mind',gmail:'Gmail',coding:'Coding'},
@@ -561,6 +562,7 @@
       delivery_held:'Waiting to retry delivery',
       public_topic_unavailable:'The topic could not be turned into a public research query',
       transcript_history:'Kept in Transcriptions because the saved analysis is older',
+      question_spacing:'Another question is open. Rechecking within five minutes',
       transcript_pacing:'Waiting after a recent Transcriptions post'
     }
   };
