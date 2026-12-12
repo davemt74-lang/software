@@ -40,7 +40,7 @@ const actualIntegrity='sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/
 assert.equal('sha384-'+createHash('sha384').update(actualSdk).digest('base64'),actualIntegrity,'The actual shipped SDK bytes match their pinned integrity');
 const emptyOwnerPhone=()=>({phone_e164:'',phone_revision:0,revision:0,updates_requested:false,hello_requested:false,last_test:null,execution_enabled:false});
 let ownerPhone=emptyOwnerPhone();
-let contactDetail=null,contactSchedules=[],contactHistory=[];
+let contactDetail=null,contactSchedules=[],contactHistory=[],briefGate=null,briefAgenda=null;
 let state=fixture(),authorized=true,apiCalls=[],apiMethods=[],stateFailure=null,tokenGate=null,tokenStarted=false,contactGate=null,contactStarted=false,scriptLoads=0,captionCalls=[],captionStartGate=null;
 const wav=Buffer.alloc(44+16000*2*4);wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
 const server=http.createServer((req,res)=>{
@@ -188,6 +188,11 @@ const server=http.createServer((req,res)=>{
    if(values.action==='token'){tokenStarted=true;if(tokenGate)await tokenGate;result={token:'fixture-token-'+String(apiCalls.length).padStart(20,'0'),identity:'fixture-number-1',expires_at:Math.floor(Date.now()/1000)+3600};}
    if(values.action==='prepare_call')result={call:{id:9,public_id:outgoingId,peer_e164:values.to_number,conversation_id:Number(values.conversation_id),agent_id:Number(values.agent_id),state:'preparing'},connect_params:{call_intent:'c'.repeat(64)}};
    if(values.action==='bind_call')result={call:{id:8,public_id:values.call_id,peer_e164:'+16025550444',conversation_id:Number(values.conversation_id),agent_id:Number(values.agent_id),state:'ringing'}};
+   if(values.action==='route_incoming'){
+    assert.equal(req.method,'POST');assert.equal(values.call_id,incomingId);
+    assert.equal(values.conversation_id,10);assert.equal(values.agent_id,2);assert.equal(values.csrf_token,'fixture-csrf');
+    result={call_id:incomingId,destination:values.destination};
+   }
    if(values.action==='favorite'){state.contacts[0].favorite=values.favorite;state.favorites=values.favorite?[state.contacts[0]]:[];}
    if(values.action==='save_recording_policy'){state.post_call_policy={enabled:values.enabled,retain_audio:values.retain_audio,transcribe:values.transcribe,analyze:values.analyze,model_route:'account_cloud',modules:values.modules};result={policy:state.post_call_policy};}
    if(['operator_admission_preview','save_operator_consent'].includes(values.action)){
@@ -240,7 +245,8 @@ const server=http.createServer((req,res)=>{
    }
    if(values.action==='phone_contact_detail'){
     assert.equal(req.method,'GET');assert.equal(Number(values.contact_id),contactDetail.id);
-    result={contact:structuredClone(contactDetail),editable:true,schedules:{available:true,items:structuredClone(contactSchedules),history:structuredClone(contactHistory),execution_enabled:false}};
+    result={contact:structuredClone(contactDetail),editable:true,agenda:briefAgenda,schedules:{available:true,items:structuredClone(contactSchedules),history:structuredClone(contactHistory),execution_enabled:false}};
+    if(briefGate){briefGate.seen=true;await briefGate.promise;}
    }
    if(values.action==='save_phone_contact'){
     contactDetail={id:values.contact_id||18,name:values.name,phone_e164:values.phone,relationship:values.relationship,notes:values.notes,revision:'b'.repeat(64)};
@@ -606,6 +612,126 @@ try{
    assert.equal((await page.locator('.vp3-phone-notice').innerText()).includes('Contact saved.'),false,'A stale response cannot announce a save in the new context');
   }finally{release?.();contactGate=null;}
  });
+
+
+ for(const choice of ['agent','voicemail','answer','cancel'])await check('incoming review before '+choice+' owns no microphone and addresses only this ringing call',async()=>{
+  await fresh('',{viewport:{width:320,height:740}});await enable();await closeDrawer();
+  const peer='+16025550444';
+  state.calls=[historyCall(incomingId,{peer_e164:peer,conversation_id:10,state:'ringing',incoming_routing_available:true})];
+  state.training_private=true;
+  state.calls_to_return=[{public_id:'8'.repeat(32),number_id:8,peer_e164:peer,attempts:99,anchor:1},{public_id:'7'.repeat(32),number_id:1,peer_e164:peer,attempts:2,anchor:5}];
+  await page.evaluate(async()=>{await VP3PhoneWorkspaceV1.refresh();phoneFixture.ringing=phoneFixture.incoming();});
+  await page.locator('.vp3-phone-callbar').getByRole('button',{name:'Review caller'}).click({timeout:3500});
+  const drawer=page.locator('.vp3-phone-panel'),live=drawer.locator('.vp3-call-canvas'),tools=drawer.locator('.vp3-call-tools');
+  assert.match(await live.innerText(),/2 missed calls/);assert.doesNotMatch(await live.innerText(),/99 missed calls/);
+  assert.equal(await page.evaluate(()=>phoneFixture.claims),0);assert.equal(apiCalls.some(c=>['bind_call','route_incoming'].includes(c.action)),false);
+  assert.ok(await tools.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  if(choice==='answer'){
+   await tools.getByRole('button',{name:'Answer',exact:true}).click();
+   await live.getByLabel('Private call notes').waitFor({timeout:3500});
+   assert.equal(await page.evaluate(()=>phoneFixture.claims),1);
+   await tools.getByRole('button',{name:'Hang up'}).click();
+  }else if(choice==='cancel'){
+   await page.evaluate(()=>phoneFixture.ringing.emit('cancel'));
+  }else{
+   await drawer.screenshot({path:path.join(root,'tests/artifacts/operator-incoming.png')});
+   await tools.getByRole('button',{name:choice==='agent'?'Send to Agent':'Send to voicemail',exact:true}).click();
+  }
+  await live.waitFor({state:'hidden',timeout:3500});
+  assert.equal(await page.evaluate(()=>phoneFixture.claims===phoneFixture.releases),true);
+  assert.equal(await page.evaluate(()=>phoneFixture.claims),choice==='answer'?1:0);
+  assert.deepEqual(apiCalls.filter(c=>c.action==='route_incoming').map(c=>c.destination),['answer','cancel'].includes(choice)?[]:[choice]);
+ });
+ await check('private briefing uses only verified line and Chat evidence, Calendar and agenda, even across late reads',async()=>{
+  await fresh('',{viewport:{width:320,height:740}});await enable();await call();
+  const peer='+16025550555',scope={peer_e164:peer,agent_id:2,conversation_id:10};
+  const prior={...scope,public_id:'d'.repeat(32),number_id:1,created_at:'2026-12-11T00:00:00Z',direction:'inbound',state:'completed',saved_report:'Pickup confirmed <img src=x>'};
+  const vm={...scope,kind:'voicemail',id:'job-77',call_id:prior.public_id,phone_number_id:1,created_at:prior.created_at,transcript:'Meet at the front desk.',state:'ready'};
+  contactDetail={id:18,name:'Alex',phone_e164:peer,relationship:'Supplier',notes:'Do not include private notes',revision:'b'.repeat(64)};
+  briefAgenda={topics:'Delivery window',questions:'Which entrance?'};
+  contactSchedules=[{event_id:90,revision:'d'.repeat(64),recurrence:'none',date:'2026-12-16',time:'11:20',duration_minutes:5,editable:true,timezone:'America/Phoenix',objectives:'Confirm counts',next_label:'Wed 11:20',url:'/calendar-event.php?id=90',execution_enabled:false}];
+  const wrong=(row,overrides)=>overrides.map((patch,i)=>({...row,id:'job-'+(81+i),public_id:String(i+1).repeat(32),saved_report:'Unrelated report',transcript:'Unrelated voicemail',...patch}));
+  Object.assign(state,{training_private:true,contact_details_ready:true,contacts:[contactDetail],
+   calls:[{...scope,public_id:outgoingId,number_id:1,created_at:'2026-12-12T00:00:00Z',state:'answered',direction:'outbound'},
+    ...wrong(prior,[{number_id:2},{conversation_id:11},{agent_id:3},{peer_e164:'+16025550666'},{owner_test:true},{connected_phone:true}]),prior],
+   voicemails:[...wrong(vm,[{phone_number_id:2},{conversation_id:11},{agent_id:3},{error_code:'recording_unavailable'}]),vm],
+   calls_to_return:[{...scope,public_id:prior.public_id,number_id:1,attempts:2,anchor:50,scheduled_at:'2026-12-16T17:00:00Z'}]});
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  const panel=page.locator('.vp3-phone-panel'),live=panel.locator('.vp3-call-canvas');
+  const open=panel.getByRole('button',{name:'Open live call canvas',exact:true}),show=live.getByRole('button',{name:'Show private briefing'});
+  await open.click();assert.equal(apiCalls.filter(c=>c.action==='phone_contact_detail').length,0);
+  const before=apiCalls.length;await show.click();
+  const brief=live.getByLabel('Private call briefing');await brief.getByText('Confirm counts',{exact:true}).waitFor({timeout:4000});
+  const text=await brief.innerText();
+  for(const phrase of ['Pickup confirmed <img src=x>','Meet at the front desk.','2 missed calls','Delivery window','Which entrance?','Wed 11:20'])assert.ok(text.includes(phrase),phrase);
+  assert.doesNotMatch(text,/Unrelated|Do not include/);assert.equal(await brief.locator('img,script').count(),0);
+  assert.equal(apiCalls.slice(before).filter(c=>!['phone_contact_detail','state'].includes(c.action)).length,0);
+  assert.ok(await panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1));await panel.screenshot({path:path.join(root,'tests/artifacts/operator-brief.png')});
+  await brief.getByRole('button',{name:'View original voicemail'}).click();
+  assert.ok(await page.locator('[data-delivery-voicemail="job-77"]').evaluate(el=>el===document.activeElement));
+  await open.click();state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await show.count(),0);
+  state.training_private=true;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  contactDetail.phone_e164='+16025550888';await show.click();await brief.getByText(/Could not verify/).waitFor({timeout:4000});
+  assert.doesNotMatch(await brief.innerText(),/Delivery window|Confirm counts/);await live.getByRole('button',{name:'Hide private briefing'}).click();
+  contactDetail.phone_e164=peer;
+  let release;briefGate={seen:false,promise:new Promise(resolve=>release=resolve)};
+  try{
+   await show.click();for(let i=0;!briefGate.seen;i++){if(i>100)throw Error('Brief read never started');await page.waitForTimeout(10);}
+   const response=page.waitForResponse(r=>r.url().includes('phone_contact_detail'));
+   await panel.locator('.vp3-call-tools').getByRole('button',{name:'Hang up'}).click();release();await response;
+   assert.equal(await brief.count(),0);assert.equal(await live.innerText(),'');
+  }finally{release();briefGate=null;briefAgenda=null;}
+ });
+ await check('live call canvas uses the same line and media, guards private drafts and clears notes on hangup',async()=>{
+  await fresh();await enable();await call();
+  await page.evaluate(()=>{
+   window.canvasDrafts=[];window.testScope={owner:1,agent:2,conversation:10};
+   window.STONEFELLOW_CHAT_CONTINUITY={phoneCameraScope:()=>testScope,stageSpecialistPrompt:(message,cid)=>{canvasDrafts.push({message,cid});return true;}};
+   phoneFixture.calls.at(-1).sendDigits=digit=>phoneFixture.digit=digit;
+  });
+  state.operator_live={available:true,eligible:true,call_id:outgoingId,state:'off',reason:''};captionCalls=[];
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  const panel=page.locator('.vp3-phone-panel'),open=panel.getByRole('button',{name:'Open live call canvas',exact:true});
+  const live=panel.locator('.vp3-call-canvas'),tools=panel.locator('.vp3-call-tools');
+  const media=()=>page.evaluate(()=>[phoneFixture.connects.length,phoneFixture.claims,phoneFixture.devices.length,fixtureCaptureRequests]);
+  const before=await media();
+  await open.click();await live.waitFor();assert.equal(captionCalls.length,0);
+  const field=live.getByLabel('Private call notes');
+  await field.fill('Confirm the revised pickup time.');
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  assert.equal(await field.inputValue(),'Confirm the revised pickup time.');
+  assert.ok(await field.evaluate(el=>el===document.activeElement));
+  await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});
+  for(const width of [1280,390,320]){
+   await page.setViewportSize({width,height:812});
+   assert.ok(await panel.evaluate(p=>[p,...p.querySelectorAll('.vp3-phone-body,.vp3-call-tools,.vp3-call-canvas,.vp3-call-sheet')].every(n=>n.scrollWidth<=n.clientWidth+1)));
+   await panel.screenshot({path:path.join(root,'tests/artifacts/operator-canvas-'+width+'.png')});
+  }
+  await tools.getByRole('button',{name:'Mute',exact:true}).click();
+  assert.equal(await page.evaluate(()=>phoneFixture.calls.at(-1).isMuted()),true);
+  await tools.getByRole('button',{name:'Unmute'}).click();
+  await tools.getByRole('button',{name:'Keypad'}).click();
+  await live.getByRole('button',{name:'Send tone 5'}).click();
+  assert.equal(await page.evaluate(()=>phoneFixture.digit),'5');
+  await page.keyboard.press('Escape');assert.equal(await live.isVisible(),false);
+  await open.click();assert.equal(await field.inputValue(),'Confirm the revised pickup time.');
+  await page.evaluate(()=>testScope.conversation=11);
+  await live.getByRole('button',{name:'Draft in Agent Chat'}).click();
+  assert.equal(await page.evaluate(()=>canvasDrafts.length),0);
+  await page.evaluate(()=>testScope.conversation=10);
+  await live.getByRole('button',{name:'Draft in Agent Chat'}).click();
+  assert.equal(await page.evaluate(()=>canvasDrafts.length),1);
+  assert.equal(await page.evaluate(()=>canvasDrafts[0].cid),10);
+  await page.locator('.vp3-phone-callbar').getByRole('button',{name:'Live call',exact:true}).click();
+  assert.deepEqual(await media(),before);assert.deepEqual(captionCalls,[]);
+  await tools.getByRole('button',{name:'Hang up'}).click();
+  assert.equal(await live.isVisible(),false);assert.equal(await field.count(),0);
+  assert.equal(await page.evaluate(()=>phoneFixture.claims===phoneFixture.releases),true);
+  await page.setViewportSize({width:1360,height:900});await call();await open.click();
+  assert.equal(await field.inputValue(),'');
+  await field.fill('Do not keep after revocation');authorized=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  assert.equal(await field.count(),0);assert.equal(await tools.isVisible(),false);
+ });
  await fresh();await enable();
  await check('live caller captions require explicit consent, use the existing remote stream and stop without ending the human call',async()=>{
   captionCalls=[];await call();await page.waitForFunction(()=>phoneFixture.calls.at(-1)?.status()==='open');
@@ -629,10 +755,21 @@ try{
   const firstChunk=captionCalls.find(row=>row.action==='chunk');assert.equal(firstChunk.bytes,128000);assert.equal(firstChunk.seq,1);
   assert.equal(captionCalls[0].consent_attested,true);
   assert.equal(await caption.locator('script').count(),0,'Caption content is inert text');
+  await drawer.getByRole('button',{name:'Open live call canvas'}).click();
+  const canvas=drawer.locator('.vp3-call-canvas');
+  await canvas.getByText('Fixture caller <script>words</script>',{exact:true}).first().waitFor();
+  assert.equal(await canvas.locator('script').count(),0);
+  assert.match(await canvas.locator('.vp3-phone-caption-turn time').first().innerText(),/^\d+:\d\d$/);
+  assert.match(await drawer.locator('.vp3-call-time-left').innerText(),/\d+:\d\d left/);
+  assert.equal(captionCalls.filter(c=>c.action==='start').length,1);
+  await drawer.getByRole('button',{name:'Back to Phone'}).click();
   const chatCard=await canonicalCall('liveCaptionCard',outgoingId);
   assert.equal(await chatCard.getByText('Fixture caller <script>words</script>',{exact:true}).count(),1);
   const claims=await page.evaluate(()=>phoneFixture.claims);
-  await caption.getByRole('button',{name:'Stop live captions',exact:true}).click();
+  await drawer.getByRole('button',{name:'Open live call canvas'}).click();
+  await drawer.getByRole('button',{name:'Stop captions and Agent assistance'}).click();
+  assert.equal(await canvas.locator('.vp3-phone-caption-turn').count(),0);
+  await drawer.getByRole('button',{name:'Back to Phone'}).click();
   await caption.getByText('Live captions stopped.',{exact:true}).waitFor();
   assert.equal(await drawer.getByRole('button',{name:'Hang up',exact:true}).count(),1);
   assert.equal(await page.evaluate(()=>phoneFixture.calls.at(-1).status()),'open');
@@ -1090,7 +1227,14 @@ try{
   await caption.getByRole('button',{name:'Resume Agent',exact:true}).click();
   await caption.getByText('Agent resumed. Ask a new question as Agent or VP3.',{exact:true}).waitFor();
   assert.equal(captionCalls.filter(row=>row.action==='voice_prepare').length,usedWhilePaused,'Resume cannot replay an earlier caption');
-  await caption.getByRole('button',{name:'Remove Agent from conversation',exact:true}).click();
+  if(speaker==='owner'){
+   await drawer.getByRole('button',{name:'Open live call canvas',exact:true}).click();
+   const liveTools=drawer.locator('.vp3-call-tools');
+   assert.ok(await liveTools.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+   await liveTools.getByRole('button',{name:'Take over',exact:true}).click();
+   await drawer.locator('.vp3-call-canvas').getByText('Agent removed. The human call and captions continue.',{exact:true}).waitFor();
+   await drawer.getByRole('button',{name:'Back to Phone'}).click();
+  }else await caption.getByRole('button',{name:'Remove Agent from conversation',exact:true}).click();
   await caption.getByText('Agent removed. The human call and captions continue.',{exact:true}).waitFor();
   const paid=captionCalls.filter(row=>row.action==='voice_prepare').length;await page.waitForTimeout(300);
   assert.equal(captionCalls.filter(row=>row.action==='voice_prepare').length,paid);
