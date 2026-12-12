@@ -85,6 +85,7 @@ function vp3_operator_conversation_turn_v1(PDO $pdo,int $owner,string $sid,int $
         $q->execute([$sid]);$latest=$q->fetch(PDO::FETCH_ASSOC);$last=$latest?(int)$latest['step_number']:0;
         if($step>$last+1||$step<$last)return ['kind'=>'hangup'];
         if($step===$last){
+            if($latest['state']==='owner_wait'&&hash_equals((string)$latest['speech_hash'],$hash))return ['kind'=>'decision'];
             if(!hash_equals((string)$latest['speech_hash'],$hash)||$latest['state']!=='ready')return ['kind'=>'hangup'];
             return ['kind'=>'ready','reply'=>(string)$latest['response_text']];
         }
@@ -107,6 +108,11 @@ function vp3_operator_conversation_turn_v1(PDO $pdo,int $owner,string $sid,int $
         $pdo->prepare("UPDATE phone_operator_occurrences_v1 SET reason='conversation_active' WHERE owner_user_id=? AND event_id=? AND start_epoch=? AND state='submitted'")->execute($key);
         $ownerEmail=isset($context['current']['owner_email_request_id']);
         $ownerGitHub=isset($context['current']['owner_github_request_id']);
+        if(!$ownerEmail&&!$ownerGitHub&&(int)$row['contact_id']>0&&vp3_operator_decision_required_v1($speech)){
+            $pdo->prepare("UPDATE phone_voice_turns_v140 SET state='owner_wait' WHERE owner_user_id=? AND call_sid=? AND step_number=?")->execute([$owner,$sid,$step]);
+            vp3_operator_decision_open_v1($pdo,$context,$sid,$step,$clock());
+            return ['kind'=>'decision'];
+        }
         if($ownerEmail)vp3_operator_owner_email_sync_v1($pdo,$key[0],(int)$key[1],(int)$key[2],$clock());
         if($ownerGitHub)vp3_operator_owner_github_sync_v1($pdo,$key[0],(int)$key[1],(int)$key[2],$clock());
         $memory=$ownerEmail||$ownerGitHub?[]:vp3_operator_conversation_memory_v1($pdo,$context,$clock());
@@ -118,6 +124,7 @@ function vp3_operator_conversation_turn_v1(PDO $pdo,int $owner,string $sid,int $
             'question_fingerprint'=>(string)($context['current']['question_preparation']['fingerprint']??''),
             'memory_token'=>$memory&&$history?$memory['token']:'','current'=>$context['current']];
     });
+    if($prepared['kind']==='decision')return vp3_operator_decision_pause_v1($step,true);
     if($prepared['kind']==='hangup')return $hangup;
     if($prepared['kind']==='end')return vp3_phone_voice_end_v140(match($prepared['reason']){
         'conversation_silent'=>'I did not hear a response. Goodbye.',
@@ -132,7 +139,8 @@ function vp3_operator_conversation_turn_v1(PDO $pdo,int $owner,string $sid,int $
             elseif(isset($prepared['current']['owner_email_request_id']))
                 $result=vp3_operator_owner_email_reply_v1($pdo,$prepared['current'],$sid,$step,$prepared['speech'],$clock());
             else $result=$generator?$generator($prepared['speech'],$prepared['history'],$prepared['current']):
-                vp3_phone_voice_ai_v140($pdo,$owner,$prepared['current']['agent_id'],$prepared['speech'],$prepared['history'],$prepared['current']['objectives']);
+                vp3_phone_voice_ai_v140($pdo,$owner,$prepared['current']['agent_id'],$prepared['speech'],$prepared['history'],
+                    "Gather information only. Never agree to terms, spend money, place orders or confirm bookings. Ask for owner review if needed.\n".$prepared['current']['objectives']);
         }
         catch(Throwable){$result=['ok'=>false];}
         $reply=mb_strimwidth(trim((string)($result['answer']??'')),0,650,'…');

@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__.'/phone-browser-workspace-v1.php';
 
 // The inherited fixture is an isolated SQLite database or an explicitly disposable CI database.
-function part_fixture(?int $seconds=null,?int $createdAt=null):array
+function part_fixture(?int $seconds=null,?int $createdAt=null,string $capture='both'):array
 {
     $pdo=db();$now=$createdAt??time();
     $pdo->exec("UPDATE users SET is_active=1,plan=1,denied=0 WHERE id=1");
@@ -32,7 +32,7 @@ function part_fixture(?int $seconds=null,?int $createdAt=null):array
         $GLOBALS['partSpeechCalls']++;return str_repeat("\0",64000);
     };
     $ctx=['public'=>$public,'id'=>$id,'now'=>$now];
-    $grant=part_request($ctx,['action'=>'start','consent_attested'=>true,'capture_mode'=>'both','suggestions_attested'=>true]+($seconds===null?[]:['session_seconds'=>$seconds]),0);
+    $grant=part_request($ctx,['action'=>'start','consent_attested'=>true,'capture_mode'=>$capture,'suggestions_attested'=>true]+($seconds===null?[]:['session_seconds'=>$seconds]),0);
     $ctx['token']=$grant['token'];return $ctx;
 }
 function part_request(array $ctx,array $input,int $offset=4,int $owner=1):array
@@ -248,6 +248,17 @@ $left=part_request($ctx,['action'=>'chunk','seq'=>1,'pcm'=>$audio,'local_pcm'=>$
 c($left['audio_seconds_remaining']===0,'earlier call processing reduces the visible balance despite remaining session time');
 denies(fn()=>part_captions($ctx,2,8),409,'the hourly processing cap cannot be bypassed with a longer selected session');
 c($GLOBALS['partSttIndex']===2,'exhausted processing allowance prevents another pair of provider requests');
+
+foreach([180,240] as $duration){
+    $ctx=part_fixture($duration,null,'remote');
+    $row=vp3_operator_live_row_v1($pdo,$ctx['id']);
+    c((int)$row['audio_limit_seconds']===$duration&&(int)$row['expires_epoch']===$ctx['now']+$duration,'longer caller-only grants preserve wall and spend limits');
+    denies(fn()=>part_request($ctx,['action'=>'start','session_seconds'=>$duration,'consent_attested'=>true,'capture_mode'=>'both'],0),422,'dual capture cannot exceed 120 seconds');
+}
+for($seq=1;$seq<=59;$seq++)$chunk=part_request($ctx,['action'=>'chunk','seq'=>$seq,'pcm'=>$audio],$seq*4);
+c($GLOBALS['partSttIndex']===59&&$chunk['audio_seconds_remaining']===4,'caller-only capture continues after two minutes within the existing hourly balance');
+denies(fn()=>part_request($ctx,['action'=>'chunk','seq'=>60,'pcm'=>$audio],240),409,'four minute deadline remains exclusive');
+c($GLOBALS['partSttIndex']===59,'expired grant never reaches the speech provider');
 
 $ctx=part_fixture();part_grant($ctx);part_request($ctx,['action'=>'participation_stop'],2);
 foreach(['decision_limit','response_limit','control_revision','resume_seq'] as $column)$pdo->exec('ALTER TABLE phone_operator_participation_v1 DROP COLUMN '.$column);

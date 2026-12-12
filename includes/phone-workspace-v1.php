@@ -4,6 +4,8 @@ require_once __DIR__.'/main-feed-v1.php';
 
 require_once __DIR__.'/phone-transactions-v1.php';
 require_once __DIR__.'/phone-call-returns-v1.php';
+require_once __DIR__.'/phone-call-review-v1.php';
+require_once __DIR__.'/agent-operator-decision-v1.php';
 
 /** Owner phone workspace. A subscription alone never grants an assigned number. */
 require_once __DIR__.'/phone-cloud-v100.php';
@@ -91,6 +93,8 @@ function vp3_phone_workspace_ensure_schema_v1(PDO $pdo): void
     vp3_agent_phone_shell_install_v1($pdo);
     require_once __DIR__.'/phone-test-mode-v1.php';
     vp3_phone_test_install_v1($pdo);
+    vp3_call_review_install_v1($pdo);
+    vp3_operator_decision_install_v1($pdo);
     foreach(['idx_phone_browser_owner_recent_v1'=>'owner_user_id,id','idx_phone_browser_owner_state_v1'=>'owner_user_id,state','idx_phone_browser_owner_created_v1'=>'owner_user_id,created_epoch','idx_phone_browser_connected_profile_v1'=>'owner_user_id,paired_profile_id,created_epoch'] as $name=>$columns){
         if($sqlite)$pdo->exec('CREATE INDEX IF NOT EXISTS '.$name.' ON phone_browser_calls_v1('.$columns.')');
         else{$q=$pdo->prepare('SHOW INDEX FROM phone_browser_calls_v1 WHERE Key_name=?');$q->execute([$name]);if(!$q->fetch())$pdo->exec('CREATE INDEX '.$name.' ON phone_browser_calls_v1('.$columns.')');}
@@ -359,7 +363,7 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
             $trace[]=['call_id'=>$phone['call_id'],'message_id'=>(int)$delivery['chat_message_id'],'browser_route'=>$phone['browser_route']??''];
         }
     }
-    return $connection+['training_private'=>vp3_phone_voicemail_owner_private_v1(),'delivery_timelines'=>$timelines,'calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
+    return $connection+['pending_decisions'=>vp3_operator_decision_pending_v1($pdo,$scope,time()),'review_available'=>vp3_phone_voicemail_owner_private_v1()&&vp3_call_review_ready_v1($pdo),'training_private'=>vp3_phone_voicemail_owner_private_v1(),'delivery_timelines'=>$timelines,'calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
         'favorites'=>array_values(array_filter($contacts,static fn($c)=>$c['favorite'])),'calls'=>$calls,'voicemails'=>$voicemails,
         'companion_cards'=>vp3_phone_companion_cards_v1($pdo,$scope,$calls),'operator_trace'=>$trace,'operator_live'=>$liveCaption,'voicemail_settings'=>$selected>0?vp3_phone_voicemail_settings_v1($pdo,$scope,$selected):['available'=>false],
         'operator_admission_available'=>$scope['conversation_id']>0&&vp3_operator_admission_schema_ready_v1($pdo)&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),
@@ -514,6 +518,8 @@ function vp3_phone_workspace_legacy_incoming_v1(PDO $pdo,array $route,string $si
 function vp3_phone_workspace_action_v1(PDO $pdo,array $user,array $input): array
 {
     $scope=vp3_phone_workspace_scope_v1($pdo,$user,$input);$action=(string)($input['action']??'');
+    if($action==='operator_decision')return vp3_operator_decision_choose_v1($pdo,$scope,$input);
+    if($action==='operator_review')return vp3_call_review_request_v1($pdo,$scope,$input);
     if(in_array($action,['operator_signal_claim','operator_signal_ack'],true)){
         require_once __DIR__.'/agent-operator-phone-signals-v1.php';return vp3_operator_phone_signal_action_v1($pdo,$scope,$input);
     }

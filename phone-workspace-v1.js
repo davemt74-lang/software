@@ -58,6 +58,8 @@
     const tab=button(label,()=>selectTab(key));tab.id='vp3PhoneTab-'+key;tab.setAttribute('role','tab');tab.setAttribute('aria-controls','vp3PhoneSection-'+key);tabButtons[key]=tab;tabs.append(tab);
   }
   const body=node('div','vp3-phone-body'),sections={};
+  const decisionCard=node('section','vp3-call-sheet vp3-phone-decision');
+  decisionCard.hidden=true;body.append(decisionCard);
   for(const key of Object.keys(tabNames)){
     const section=node('section','vp3-phone-section');section.id='vp3PhoneSection-'+key;section.setAttribute('role','tabpanel');section.setAttribute('aria-labelledby','vp3PhoneTab-'+key);section.tabIndex=0;sections[key]=section;body.append(section);
   }
@@ -139,6 +141,7 @@
   function scopeBody(extra={}){return {...extra,conversation_id:context.conversation_id,agent_id:context.agent_id};}
   function phoneError(message,status=0){const error=new Error(message);error.phonePublicMessage=message;error.status=status;return error;}
   function requestErrorMessage(action,data,status){
+    if(action==='operator_review'&&/^phone_(review|contact)_/.test(data?.error)&&typeof data.message==='string')return data.message.slice(0,300);
     if(data?.error==='phone_upgrade_required')return 'Phone needs the Cloud database upgrade. Ask an administrator to run upgrade.php, then retry.';
     if(['save_voicemail_settings','use_default_voicemail_greeting','transcribe_voicemail','delete_voicemail','post_voicemail'].includes(action)){
       if(data?.error==='phone_voicemail_upgrade_required')return 'Voicemail needs the Cloud database upgrade. Ask an administrator to run upgrade.php.';
@@ -301,6 +304,220 @@
   header.append(canvasLink,closeButton);
   panel.append(canvasTools,body);body.append(canvas);
   let canvasEntry=null,canvasClock=0;
+  // Keep the editor mounted across Phone polling. No browser storage or automatic writes.
+  const reviewPanel=node('section','vp3-post-call');reviewPanel.hidden=true;body.append(reviewPanel);
+  let review=null;
+  function renderDecision(){
+    const item=state?.pending_decisions?.[0],g=generation;
+    const valid=()=>current(g)&&reviewAllowed()&&state?.pending_decisions?.[0]?.public_id===item?.public_id
+      &&publicId(item?.public_id)&&Number(item.expires_epoch)*1000>Date.now();
+    if(!valid()){decisionCard.hidden=true;decisionCard.replaceChildren();delete decisionCard.dataset.decision;return;}
+    if(decisionCard.dataset.decision===item.public_id)return;
+    decisionCard.dataset.decision=item.public_id;decisionCard.hidden=false;
+    const deadline=new Date(Number(item.expires_epoch)*1000).toLocaleTimeString();
+    decisionCard.replaceChildren(node('h3',null,'Operator paused · '+item.name),node('p',null,'Caller audio · '+text(item.speech_text).slice(0,600)),
+      node('p','vp3-phone-meta','Choose by '+deadline+'. Continuing allows questions only. No payment, booking or agreement is authorized.'));
+    const feedback=reviewFeedback(decisionCard);
+    for(const [choice,caption] of [['discuss','Continue gathering information'],['end','End this call']]){
+      decisionCard.append(button(caption,async event=>{
+        if(!event.isTrusted||!valid()){feedback.textContent='This decision is no longer available.';return;}
+        const controls=[...decisionCard.querySelectorAll('button')];for(const control of controls)control.disabled=true;
+        try{
+          const result=await api('operator_decision',{decision_id:item.public_id,choice},'POST',g);
+          if(!current(g)||result.decision!==choice)return;
+          feedback.textContent='Decision recorded.';say(choice==='end'?'Operator will end the call.':'Operator may ask for information only.');
+          void refresh();
+        }catch{feedback.textContent='This request may have expired. Checking the call…';void refresh();for(const control of controls)control.disabled=false;}
+      }));
+    }
+    decisionCard.setAttribute('role','alert');body.scrollTop=0;
+  }
+  function reviewAllowed(){
+    return current(generation)&&state?.review_available===true&&state.training_private===true&&opened&&context.ready
+      &&positive(context.conversation_id)&&!deferredContext&&!stateError&&!remoteView()&&!viewScopeUnavailable
+      &&!window.VP3ParticipantContinuity?.selectedContext?.();
+  }
+  function reviewCall(call){
+    return reviewAllowed()&&call&&publicId(call.public_id)&&!call.owner_test&&!call.connected_phone
+      &&(!call.transport_kind||call.transport_kind==='browser')&&Number(call.conversation_id)===context.conversation_id
+      &&/^\+[1-9]\d{7,14}$/.test(call.peer_e164)&&state.numbers.some(line=>Number(line.id)===Number(call.number_id))
+      &&(!context.agent_id||Number(call.agent_id)===context.agent_id);
+  }
+  function postCallCurrent(draft){
+    return review===draft&&current(draft.g)&&reviewAllowed()&&!active&&!pending.size
+      &&(draft.call?reviewCall(draft.call):Number(selectedNumber()?.id)===draft.line&&state.contacts.some(c=>Number(c.id)===draft.contact&&c.phone_e164===draft.peer));
+  }
+  function clearReview(){
+    if(!review)return;
+    review=null;reviewPanel.replaceChildren();reviewPanel.hidden=true;
+    panel.classList.remove('is-live-canvas');title.textContent='Phone';tabs.hidden=false;selectTab(activeTab);body.scrollTop=0;
+  }
+  function displayReview(){
+    if(!review)return;
+    if(!postCallCurrent(review)){clearReview();return;}
+    for(const section of Object.values(sections))section.hidden=true;
+    panel.classList.add('is-live-canvas');title.textContent=review.call?'Post-Call Canvas':'Before the call';
+    tabs.hidden=canvasLink.hidden=true;reviewPanel.hidden=false;
+    const report=review.call&&state.calls.find(c=>c.public_id===review.call.public_id)?.saved_report;
+    if(review.report&&typeof report==='string'&&report.trim()){
+      review.report.textContent=report.slice(0,3000);review.reportButton.hidden=false;
+    }
+  }
+  function reviewField(host,name,value='',type='textarea',max=190,choices=[]){
+    const label=node('label','vp3-phone-field',name);
+    const field=node(type==='textarea'||type==='select'?type:'input');
+    if(type==='select')for(const [key,caption] of choices)field.add(new Option(caption,key));
+    else if(type==='textarea')field.rows=max>=2000?5:3;else field.type=type;
+    field.setAttribute('aria-label',name);field.autocomplete='off';field.value=value;
+    if(type!=='select')field.maxLength=max;
+    label.append(field);host.append(label);return field;
+  }
+  function reviewHeading(host,label){
+    const box=node('section','vp3-call-sheet');box.append(node('h3',null,label));host.append(box);return box;
+  }
+  function reviewFeedback(host){
+    const message=node('p','vp3-phone-meta');message.setAttribute('role','status');host.append(message);return message;
+  }
+  function reviewMutation(draft,host,label,mode,values,done,primary=false){
+    const control=button(label,async event=>{
+      if(!event.isTrusted||!postCallCurrent(draft)||draft.busy)return;
+      const input=values();if(!input)return;
+      const fields=[...host.querySelectorAll('input,select,textarea,button')].filter(el=>!el.disabled);
+      draft.busy=true;feedback.textContent='Saving…';for(const field of fields)field.disabled=true;
+      try{
+        const result=await api('operator_review',{...draft.target,mode,binding:draft.data.binding,...input},'POST',draft.g);
+        if(postCallCurrent(draft))feedback.textContent=done(result);
+      }catch(error){if(postCallCurrent(draft))feedback.textContent=error.phonePublicMessage||'Could not confirm this action. Retry to check it.';}
+      finally{draft.busy=false;for(const field of fields)field.disabled=false;}
+    },'vp3-phone-button'+(primary?' vp3-phone-primary':''));
+    host.append(control);const feedback=reviewFeedback(host);return control;
+  }
+  function stagePrivatePrompt(prompt,feedback){
+    const chat=window.STONEFELLOW_CHAT_CONTINUITY,scope=chat?.phoneCameraScope?.();
+    if(windowOwner||!scope||Number(scope.owner)!==Number(config.owner_id)||Number(scope.agent)!==context.agent_id
+      ||Number(scope.conversation)!==context.conversation_id||chat.stageSpecialistPrompt?.(prompt,context.conversation_id)!==true){
+      feedback.textContent='Open the original private Chat with an empty draft and try again.';return false;
+    }
+    close();document.getElementById('chatInput')?.focus();return true;
+  }
+  function reviewBriefing(draft,host){
+    const data=draft.data,box=reviewHeading(host,'Talking points');
+    const add=(label,value)=>{if(value){const p=node('p','vp3-review-copy',value);box.append(node('strong',null,label),p);}};
+    const prior=state.calls.filter(c=>reviewCall(c)&&Number(c.number_id)===draft.line&&c.peer_e164===draft.peer&&c.public_id!==draft.call?.public_id).slice(0,3);
+    for(const item of prior)add(displayTime(item.created_at),[displayState(item.direction),displayState(item.state),item.saved_report?.slice(0,600)].filter(Boolean).join(' · '));
+    for(const item of data.history||[]){
+      add('Reviewed · '+new Date(Number(item.created_epoch)*1000).toLocaleDateString(),item.summary);
+      add('Check progress on',item.next_step);
+    }
+    for(const task of data.tasks||[])add('Open task',task);
+    for(const event of data.appointments||[])add('Calendar · '+displayTime(event.start_at_utc.replace(' ','T')+'Z'),event.title);
+    for(const header of data.mail||[])add('Gmail · '+new Date(Number(header.received_ms)).toLocaleDateString(),header.subject||'No subject');
+    if(!data.agenda?.number_id||Number(data.agenda.number_id)===draft.line){
+      add('Bring up',data.agenda?.topics);add('Questions to ask',data.agenda?.questions);
+    }
+    for(const item of data.schedules?.items?.slice(0,3)||[])if(item.next_label)add('Scheduled · '+item.next_label,item.objectives||'Call');
+    if(box.childElementCount===1)add('Start here','Confirm the purpose of the call, who will follow up and when.');
+    if(data.contact?.email&&!windowOwner){
+      const feedback=reviewFeedback(box);
+      box.append(button('Prepare Gmail lookup',event=>{
+        if(event.isTrusted&&postCallCurrent(draft))stagePrivatePrompt('Find recent mail from the exact address '+JSON.stringify(data.contact.email)+' in my connected Gmail. Summarize open questions privately. Do not send anything.',feedback);
+      }),node('p','vp3-phone-meta','Opens an unsent request in Agent Chat. Save any edits before leaving.'));
+    }
+  }
+  function reviewCoaching(draft,host){
+    const box=reviewHeading(host,'How should Operator help next time?'),pref=draft.data.preference;
+    const style=reviewField(box,'Speaking style',pref.style,'select',0,[['default','Default'],['concise','Concise'],['warm','Warm'],['formal','Formal']]);
+    const guidance=reviewField(box,'Recurring instructions',pref.guidance,'textarea',600);
+    guidance.placeholder='Ask for delivery dates. Prefer morning calls.';
+    box.append(node('p','vp3-phone-meta','For this contact, line and Chat. Review these suggestions before applying them to a scheduled call. Calling permissions and hours stay separate.'));
+    const commit=({preference})=>{
+      Object.assign(pref,preference);style.value=pref.style;guidance.value=pref.guidance;
+      return !pref.guidance&&pref.style==='default'?'Preferences cleared.':'Saved for this contact.';
+    };
+    reviewMutation(draft,box,'Remember preferences','preference',()=>({revision:pref.revision,style:style.value,guidance:guidance.value}),commit);
+    reviewMutation(draft,box,'Forget preferences','preference',()=>({revision:pref.revision,style:'default',guidance:''}),commit);
+  }
+  function reviewEditor(draft,host){
+    const data=draft.data.review,box=reviewHeading(host,'What happened?');
+    const reason=draft.data.scheduled_reason;
+    if(reason)box.append(node('strong',null,reason==='owner_review_required'?'Owner decision still needed':displayState(reason)));
+    draft.report=node('p','vp3-review-copy','A saved Operator report will appear here when available.');
+    draft.reportButton=button('Use report as summary',()=>{if(postCallCurrent(draft)&&!summary.value.trim())summary.value=draft.report.textContent;sync();});
+    draft.reportButton.hidden=true;box.append(draft.report,draft.reportButton);
+    const summary=reviewField(box,'Call summary',data.summary,'textarea',3000);
+    const sync=()=>{draft.reportButton.disabled=Boolean(summary.value.trim());};summary.addEventListener('input',sync);sync();
+    const outcome=reviewField(box,'Outcome',data.outcome,'select',0,[['unreviewed','Choose an outcome'],['resolved','Resolved'],['follow_up','Needs follow-up'],['unanswered','No answer']]);
+    const next=reviewField(box,'Commitments and open questions',data.next_step,'textarea',1000);
+    const notes=reviewField(box,'Private notes',[data.notes,draft.notes].filter(Boolean).join('\n'),'textarea',4000);
+    draft.notes='';draft.next=next;
+    box.append(node('p','vp3-phone-meta','Private notes stay out of briefings and drafts. Closing this view discards unsaved edits. Clear fields and save to remove saved text.'));
+    reviewMutation(draft,box,'Save review','save',()=>({revision:data.revision,summary:summary.value,notes:notes.value,outcome:outcome.value,next_step:next.value}),result=>{
+      Object.assign(data,result.review);return 'Review saved. Reopen it in Recent calls.';
+    },true);
+    box.append(button('Discard edits',()=>{summary.value=data.summary;notes.value=data.notes;outcome.value=data.outcome;next.value=data.next_step;sync();}));
+  }
+  function reviewFollowUp(draft,host){
+    const box=reviewHeading(host,'Follow up'),schedule=newContactSchedule();
+    const title=reviewField(box,'Follow-up title','','text',190);
+    box.append(button('Use first commitment',()=>{title.value=draft.next.value.trim().split('\n')[0].slice(0,190);title.focus();}));
+    const when=reviewField(box,'When · '+schedule.timezone,'','datetime-local');
+    const length=reviewField(box,'Appointment length','30','select',0,[15,30,45,60,90,120].map(m=>[String(m),m+' minutes']));
+    const feedback=reviewFeedback(box);
+    for(const [mode,name] of [['task','Create task'],['reminder','Set Chat reminder'],['appointment','Add to Calendar']]){
+      reviewMutation(draft,box,name,mode,()=>{
+        if(!title.value.trim()){feedback.textContent='Add a title first.';title.focus();return;}
+        if(mode!=='task'&&!when.value){feedback.textContent='Choose a date and time.';when.focus();return;}
+        feedback.textContent='';return {title:title.value.trim(),start_local:when.value,timezone:schedule.timezone,duration:Number(length.value)};
+      },({receipt})=>(receipt.repeat?'Already saved':'Saved')+' · '+displayState(receipt.kind)+' #'+receipt.id);
+    }
+    if(!windowOwner){
+      box.append(node('p','vp3-phone-meta','Save your review before leaving. Agent Chat opens an unsent draft using only the title and contact.'));
+      for(const [label,instruction] of [['Draft email','Draft a follow-up email'],['Draft message','Draft a short follow-up message'],['Research question','Research this question with sources']]){
+        box.append(button(label,event=>{
+          if(!event.isTrusted||!postCallCurrent(draft))return;
+          if(!title.value.trim()){feedback.textContent='Enter a title or question first.';title.focus();return;}
+          const to=label==='Research question'?'':' for '+JSON.stringify(draft.data.contact?.name||draft.peer);
+          stagePrivatePrompt(instruction+to+'. Do not send anything. Topic is '+JSON.stringify(title.value.trim()),feedback);
+        }));
+      }
+    }
+  }
+  async function openReview(call,contact=null,notes=''){
+    if(!reviewAllowed()||active||pending.size||call&&!reviewCall(call))return;
+    const line=Number(call?.number_id||selectedNumber()?.id);
+    const target=call?{call_id:call.public_id}:{contact_id:Number(contact.id),number_id:line};
+    const draft={call,contact:target.contact_id,peer:call?.peer_e164||contact.phone_e164,g:generation,line,target,notes};
+    clearReview();review=draft;displayReview();body.scrollTop=0;panel.focus({preventScroll:true});
+    if(!postCallCurrent(draft))return;
+    const toolbar=node('div','vp3-phone-actions'),back=button('Back to Phone',()=>{clearReview();render();panel.focus();});
+    toolbar.append(back,node('strong',null,draft.peer));const loading=node('p','vp3-phone-meta','Opening private call details…');reviewPanel.append(toolbar,loading);
+    try{
+      const data=await api('operator_review',{...target,mode:call?'load':'brief'},'POST',draft.g);
+      if(!postCallCurrent(draft)||data.peer!==draft.peer||!data.binding||!data.review||!data.preference||!call&&data.contact_id!==draft.contact)throw phoneError('Call details changed. Reopen Phone.');
+      draft.data=data;loading.remove();
+      if(data.contact?.name)toolbar.lastChild.textContent=data.contact.name+' · '+draft.peer;
+      const grid=node('div','vp3-review-grid'),left=node('div','vp3-call-side'),right=node('div','vp3-call-side');
+      grid.append(left,right);reviewPanel.append(grid);
+      if(call){reviewEditor(draft,left);reviewFollowUp(draft,right);}
+      else toolbar.append(button('Open dialer',()=>{if(!postCallCurrent(draft))return;clearReview();dialDraft=draft.peer;recordThisCall=false;selectTab('connections');render();}));
+      if(data.contact_id){
+        for(const schedule of [false,true])toolbar.append(button(schedule?'Schedule a callback':'Edit contact',async event=>{
+          if(!event.isTrusted||!postCallCurrent(draft))return;
+          const goal=draft.next?.value.trim()||'';clearReview();await openPhoneContact(data.contact_id);
+          const editor=phoneContactDraft;
+          if(!current(draft.g)||editor?.id!==data.contact_id||editor.model?.phone!==draft.peer||editor.dirty||Number(selectedNumber()?.id)!==draft.line)return;
+          if(schedule&&editor.schedules?.available){editor.schedule={...newContactSchedule(),operator_call:false,objectives:goal,preference:data.preference,preferenceLine:draft.line};render();}
+        }));
+        reviewBriefing(draft,left);reviewCoaching(draft,right);
+      }
+      displayReview();
+    }catch(error){
+      if(!postCallCurrent(draft))return;
+      loading.textContent=error.phonePublicMessage||'Call details are still syncing.';
+      reviewPanel.append(button('Retry review',()=>{if(postCallCurrent(draft))void openReview(call,contact,draft.notes);}));
+      if(draft.notes)reviewPanel.append(node('p','vp3-review-copy',draft.notes));
+    }
+  }
   function canvasOwner(entry){
     return Boolean(entry&&entry.call&&current(entry.generation)
       &&!remoteView()&&context.ready&&sessionCurrent(entry.session)&&!viewScopeUnavailable
@@ -355,6 +572,19 @@
     field.addEventListener('input',sync);sync();
     const actions=node('div','vp3-phone-actions');actions.append(copy,stage);
     box.append(node('h3',null,'Private notes'),field,actions,node('p','vp3-phone-meta',stage.hidden?'Copy before hanging up. Notes clear when the call ends.':'Copy or draft before hanging up. Notes clear when the call ends. Drafts wait for you to send.'),feedback);
+    if(reviewAllowed()&&!entry.info.connected_phone&&!entry.info.owner_test){
+      const keep=node('label','vp3-phone-check'),check=node('input');check.type='checkbox';
+      keep.append(check,node('span',null,'Keep these notes for review after hangup'));
+      actions.nextElementSibling.replaceWith(keep,node('p','vp3-phone-meta','Unchecked notes clear on hangup. Only Save review stores them.'));
+    }
+    if(!stage.hidden){
+      const question=reviewField(box,'Ask my Agent privately','','text',500);
+      question.placeholder='What should I verify before agreeing?';
+      box.append(button('Draft a private question',event=>{
+        if(!event.isTrusted||entry!==canvasEntry||!liveChat(entry)||!question.value.trim())return;
+        stagePrivatePrompt('Help me privately during this call. Check facts and cite sources where possible. Do not speak to the caller or take action. My question is '+JSON.stringify(question.value.trim()),feedback);
+      }),node('p','vp3-phone-meta','Opens a draft for you to send. Only your question is included.'));
+    }
     entry.notesPanel=box;return box;
   }
   // Use the active call's bound line and private conversation. A display
@@ -376,6 +606,13 @@
       if(!contact||contact.id!==brief.id||contact.phone!==briefScope(entry)?.peer_e164||!book)throw phoneError('Contact changed.');
       const agenda=response.agenda;
       brief.topics=['topics','questions'].map(key=>typeof agenda?.[key]==='string'?agenda[key].trim().slice(0,700):'').filter(Boolean);
+      if(reviewAllowed()){
+        const extra=await api('operator_review',{mode:'brief',number_id:entry.session.numberId,contact_id:brief.id},'POST',entry.generation);
+        if(entry.brief!==brief||extra.peer!==briefScope(entry)?.peer_e164)return;
+        const pref=extra.preference;
+        brief.preferred=[pref?.style!=='default'&&pref?.style,pref?.guidance].filter(Boolean).join(' · ');
+        brief.tasks=extra.tasks;brief.followUp=extra.history?.[0]?.next_step;
+      }
       brief.reminders=book.available?book.items.filter(item=>item.next_label).slice(0,3).map(item=>[item.next_label,item.objectives,item.operator_assignment]):[];
     }catch{brief.failed=true;}
     finally{if(entry.brief===brief){brief.loading=false;render();}}
@@ -423,6 +660,9 @@
     }
     if(brief.loading)box.append(node('p','vp3-phone-meta','Checking the saved contact agenda and calendar…'));
     if(brief.failed)box.append(node('p','vp3-phone-meta','Could not verify this contact. Reopen the briefing to retry.'));
+    if(brief.preferred)add('Approved preferences',brief.preferred);
+    for(const task of brief.tasks||[])add('Open task',task);
+    if(brief.followUp)add('Previous next step',brief.followUp);
     if(brief.topics?.length)add('Saved contact agenda',brief.topics.join('\n'));
     for(const [when,objective,assignment] of brief.reminders||[]){
       const kind=({assigned:'Operator call',off:'Calendar reminder',review:'Review assignment'})[assignment]||'Calendar';
@@ -572,7 +812,7 @@
   }
 
   function open(source=document.activeElement){
-    hideCanvas();
+    clearReview();hideCanvas();
     if(disposed||!authorized)return;
     opener=source;opened=true;layer.hidden=false;document.body.classList.add('vp3-phone-open');
     document.querySelectorAll('[data-phone-workspace-toggle]').forEach(item=>item.setAttribute('aria-expanded','true'));renderCallBar();
@@ -580,12 +820,12 @@
   }
   function close(){
     if(windowOwner&&!disposed&&authorized)return;
-    hideCanvas();
+    clearReview();hideCanvas();
     clearGreeting();
     clearManagedReview();
     if(connectedDraft)connectedDraft.confirmed=false;
     clearPlaceDialer();
-    opened=false;layer.hidden=true;document.body.classList.remove('vp3-phone-open');
+    opened=false;renderDecision();layer.hidden=true;document.body.classList.remove('vp3-phone-open');
     document.querySelectorAll('[data-phone-workspace-toggle]').forEach(item=>item.setAttribute('aria-expanded','false'));
     renderCallBar();
     if(opener?.isConnected)opener.focus({preventScroll:true});
@@ -612,7 +852,7 @@
     window.dispatchEvent(new CustomEvent('vp3:phone-attention-changed',{detail:callAttention}));
     const focused=document.activeElement,barFocused=callbar.contains(focused),focusKey=layer.contains(focused)||barFocused?focused?.dataset?.phoneFocusKey:'',selection=focusKey&&'selectionStart' in focused?[focused.selectionStart,focused.selectionEnd]:null,scroll=body.scrollTop;
     updateNotice();
-    renderConnections();renderContacts();renderCalls();renderVoicemails();renderCards();selectTab(activeTab);renderCallBar();renderCanvas();
+    renderConnections();renderContacts();renderCalls();renderVoicemails();renderCards();selectTab(activeTab);renderCallBar();renderCanvas();displayReview();renderDecision();
     for(const audio of [...audioNodes])if(!audio.isConnected){try{audio.pause();audio.removeAttribute('src');audio.load();}catch(_){}audioNodes.delete(audio);}
     if(opened&&focusKey){const replacement=[...layer.querySelectorAll('[data-phone-focus-key]')].find(item=>item.dataset.phoneFocusKey===focusKey&&!item.closest('[hidden]'));if(replacement&&!replacement.disabled&&replacement!==document.activeElement){replacement.focus({preventScroll:true});if(selection)try{replacement.setSelectionRange(...selection);}catch(_){}}}
     body.scrollTop=scroll;
@@ -1140,6 +1380,8 @@
     if(contact.relationship)details.append(node('span',null,contact.relationship));
     const edit=button('Edit',()=>{if(current(renderGeneration))void openPhoneContact(Number(contact.id));});edit.setAttribute('aria-label','Edit contact '+(contact.name||contact.phone_e164));edit.disabled=Boolean(autoCallDraft||calendarDraft||stateError);
     const call=button('Call',()=>{if(current(renderGeneration))void placeCall(contact.phone_e164);});call.disabled=!canCall()||Boolean(active||callBusy||setupPending||pending.size);row.append(details,favorite,edit,call);
+    if(reviewAllowed()&&selectedNumber()&&!active&&!pending.size&&!edit.disabled)
+      row.append(button('Prepare call',event=>{if(event.isTrusted&&current(renderGeneration))void openReview(null,contact);}));
     const policy=autoCallPolicy(contact);if(!policy)return row;
     const wrap=node('div','vp3-phone-contact-with-policy'),key=autoCallKey(policy);wrap.append(row);
     const openEditor=button('Agent Auto Call · '+({off:'Off',saved:'Permission saved',blocked:'Blocked',needs_review:'Review required'}[policy.state]),event=>{
@@ -1509,6 +1751,52 @@
     }
     host.append(section);
   }
+  function renderCallPlan(form,draft,schedule,g){
+    if(!schedule.operator_call)return;
+    const currentPlan=()=>current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving&&!stateError;
+    const box=node('section','vp3-call-sheet'),fields=[['success','Success means'],['limits','Discussion limits']];
+    box.append(node('h3',null,'Call plan'));
+    for(const [key,name] of fields){
+      const input=reviewField(box,name,schedule[key]||'','text',240);
+      input.placeholder=key==='success'?'Get a delivery date and a quote':'Ask about options under $200. No purchase.';
+      input.disabled=draft.saving;input.dataset.phoneFocusKey='plan-'+key;
+      input.addEventListener('input',()=>{if(currentPlan())schedule[key]=input.value;});
+    }
+    box.append(node('p','vp3-phone-meta','Operator gathers information. A detected request for approval pauses the call for up to 40 seconds. Open Phone in this Chat to continue discussion or end it. No answer or busy line? Review the result before scheduling a retry.'));
+    if(reviewAllowed()){
+      const feedback=reviewFeedback(box),line=Number(selectedNumber()?.id);
+      const check=button('Review contact preferences',async event=>{
+        if(!event.isTrusted||!currentPlan()||!reviewAllowed()||!line)return;
+        check.disabled=true;
+        try{
+          const data=await api('operator_review',{mode:'brief',contact_id:draft.id,number_id:line},'POST',g);
+          if(!currentPlan()||!reviewAllowed()||line!==Number(selectedNumber()?.id)||data.peer!==draft.model.phone)return;
+          schedule.preference=data.preference;schedule.preferenceLine=line;render();
+        }catch{feedback.textContent='Could not verify preferences. Try again.';}
+        finally{check.disabled=false;}
+      });
+      check.disabled=draft.saving;box.append(check);
+      const pref=schedule.preference;
+      if(pref&&schedule.preferenceLine===line){
+        const approved=[pref.style!=='default'&&'Style — '+pref.style,pref.guidance].filter(Boolean).join('\n');
+        if(!approved)feedback.textContent='No saved guidance for this contact and line.';
+        else{
+          box.append(node('p','vp3-review-copy',approved));
+          const apply=button('Add to editable objectives',event=>{
+            if(!event.isTrusted||!currentPlan()||!reviewAllowed()||line!==Number(selectedNumber()?.id))return;
+            if(!schedule.objectives.includes(approved))schedule.objectives=[schedule.objectives,approved].filter(Boolean).join('\n');
+            render();
+          });
+          apply.disabled=draft.saving||schedule.objectives.includes(approved);box.append(apply);
+        }
+      }
+    }
+    form.append(box);
+  }
+  function plannedObjectives(schedule){
+    return [schedule.operator_call&&schedule.limits?.trim()&&'Discussion limits — '+schedule.limits.trim(),
+      schedule.operator_call&&schedule.success?.trim()&&'Success means — '+schedule.success.trim(),schedule.objectives].filter(Boolean).join('\n');
+  }
   function renderContactScheduleForm(host,draft,g){
     const schedule=draft.schedule,form=node('form','vp3-phone-schedule-form');form.setAttribute('aria-label','Scheduled call');
     renderCallbackPreparation(form,schedule.preparation);
@@ -1545,6 +1833,7 @@
     const repeatLabel=node('label','vp3-phone-field','Repeat'),repeat=node('select');repeat.setAttribute('aria-label','Repeat');repeat.dataset.phoneFocusKey='contact-schedule-recurrence';
     for(const [value,title] of [['none','One time'],['daily','Every day'],['weekly','Every week']]){const option=node('option',null,title);option.value=value;repeat.append(option);}repeat.value=schedule.recurrence;repeat.disabled=draft.saving||Boolean(schedule.recovery||schedule.returnAnchor);
     repeat.addEventListener('change',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving){schedule.recurrence=repeat.value;queuePreview();}});repeatLabel.append(repeat);form.append(repeatLabel);
+    renderCallPlan(form,draft,schedule,g);
     const notesLabel=node('label','vp3-phone-field','Call notes and objectives'),notes=node('textarea');notes.rows=4;notes.maxLength=2000;notes.value=schedule.objectives;notes.disabled=draft.saving;notes.dataset.phoneFocusKey='contact-schedule-objectives';notes.addEventListener('input',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving)schedule.objectives=notes.value;});notesLabel.append(notes);form.append(notesLabel);
     form.append(node('p','vp3-phone-empty','Repeats keep the same local time and objectives. Calendar conflicts are checked for the next 90 days. Saving schedules future work; it does not place a call now.'));
     const preview=node('div','vp3-phone-schedule-preview');preview.setAttribute('aria-live','polite');preview.setAttribute('aria-label','Upcoming call times');form.append(preview);
@@ -1580,7 +1869,8 @@
     form.addEventListener('submit',async event=>{event.preventDefault();if(!current(g)||phoneContactDraft!==draft||draft.schedule!==schedule||draft.saving||draft.dirty||stateError||!positive(state?.selected_number_id)||schedule.preview?.key!==previewKey())return;
       draft.saving=true;schedule.feedback='';render();
       try{const payload={contact_id:draft.id,contact_revision:draft.model.revision,number_id:Number(state.selected_number_id),
-          event_id:schedule.event_id,expected_revision:schedule.expected_revision,mutation_id:schedule.mutation_id,date:schedule.date,time:schedule.time,timezone:schedule.timezone,recurrence:schedule.recurrence,duration_minutes:schedule.duration_minutes,objectives:schedule.objectives,operator_call:schedule.operator_call,assignment_revision:schedule.assignment_revision,confirmed:true};
+          event_id:schedule.event_id,expected_revision:schedule.expected_revision,mutation_id:schedule.mutation_id,date:schedule.date,time:schedule.time,timezone:schedule.timezone,recurrence:schedule.recurrence,duration_minutes:schedule.duration_minutes,objectives:plannedObjectives(schedule),operator_call:schedule.operator_call,assignment_revision:schedule.assignment_revision,confirmed:true};
+        if(payload.objectives.length>2000)throw phoneError('Shorten the call plan and objectives to 2,000 characters in total.');
         if(schedule.callbackLine&&Number(state.selected_number_id)!==schedule.callbackLine)throw phoneError('Select the original phone line to schedule this callback.');
         if(schedule.returnAnchor)payload.return_anchor=schedule.returnAnchor;
         if(schedule.recovery){for(const key of ['event_id','expected_revision','mutation_id','recurrence','operator_call','assignment_revision'])delete payload[key];Object.assign(payload,{source_event_id:schedule.recovery.event_id,source_start_epoch:schedule.recovery.start_epoch,source_revision:schedule.recovery.revision});}
@@ -1726,6 +2016,8 @@
         details.append(node('span',null,[displayState(localStates.get(call.public_id)||call.state),displayTime(call.created_at)].filter(Boolean).join(' · ')));
         row.append(details);returnActions(row,call,null,renderGeneration,false);
       }
+      if(!active&&!pending.size&&reviewCall(call)&&(['completed','ended','no_answer','no-answer','busy','canceled','failed'].includes(call.state)||localStates.get(call.public_id)==='ended'))
+        row.append(button('Review call',event=>{if(event.isTrusted&&current(renderGeneration))void openReview(call);}));
       const timeline=incomingDeliveryDetails(call,expanded);
       if(timeline){row.classList.add('vp3-phone-delivery-group');row.append(timeline);}
       contents.push(row);
@@ -2081,10 +2373,29 @@
     }
     return true;
   }
+  function highlightCaption(block,line,entry,session){
+    const hints=[];
+    if(/\b(?:i|we)\s*(?:will|['’]ll|can|promise|agree|plan to)\b|\b(?:committed to|follow up|send you)\b/i.test(line.text))hints.push('Confirm who will follow up');
+    if(/\b(?:today|tonight|tomorrow|next week|(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may\s+\d+|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b\d{1,2}[/:.-]\d{1,2}\b|\b\d{1,2}\s?[ap]m\b/i.test(line.text))hints.push('Verify the date and time');
+    if(/[$€£]\s?\d|\b\d[\d,.]*\s*(?:dollars?|euros?|pounds?|usd|percent)\b|\d%/i.test(line.text))hints.push('Confirm the amount');
+    if(/\?/.test(line.text))hints.push('Check the answer before replying');
+    if(!hints.length)return;
+    const feedback=node('p','vp3-phone-meta',hints.join(' · '));
+    const add=button('Add to private notes',event=>{
+      if(!event.isTrusted||canvasEntry!==entry||!captionCurrent(entry,session))return;
+      const field=entry.notesPanel?.querySelector('textarea');if(!field)return;
+      const item=(line.side==='local_audio'?'My audio':'Caller audio')+' · '+callDuration(line.elapsed)+' — '+line.text;
+      if(field.value.includes(item)){feedback.textContent='Already in notes.';return;}
+      const next=[field.value,item].filter(Boolean).join('\n');
+      if(next.length>field.maxLength){feedback.textContent='Make room in private notes first.';return;}
+      field.value=next;field.dispatchEvent(new Event('input'));feedback.textContent='Added to private notes. Verify wording before saving.';
+    });
+    block.append(feedback,add);
+  }
   function addCaptionLine(session,side,value,seq,elapsed){
     if(typeof value!=='string'||value.length>2400)throw new Error('The live caption result could not be verified.');
     if(value.trim())session.captions.push({side,text:text(value),seq,elapsed});
-    // Capture is bounded by the server's session grant, at most 30 segments.
+    // Capture is bounded by the server's session grant, at most 60 segments.
   }
   function readCaptionReceipts(session,result,seq){
     if(!session.assist)return;
@@ -2385,6 +2696,7 @@
           const label=node('strong',null,line.side==='local_audio'?'Your audio':'Caller audio');
           if(inCanvas)label.append(node('time',null,callDuration(line.elapsed)));
           block.append(label,node('p',null,line.text));
+          if(inCanvas)highlightCaption(block,line,entry,session);
           list.append(block);
         }
         panel.append(list);
@@ -2419,14 +2731,14 @@
         if(view.assist_available===true){
           const bothLabel=node('label','vp3-phone-check'),both=node('input');both.type='checkbox';both.checked=entry.captionBoth===true;
           both.dataset.phoneFocusKey='both-caption-'+entry.info.public_id;
-          both.addEventListener('change',event=>{if(event.isTrusted&&active===entry){entry.captionBoth=both.checked;render();}});
+          both.addEventListener('change',event=>{if(event.isTrusted&&active===entry){entry.captionBoth=both.checked;if(both.checked&&entry.captionSeconds>120){entry.captionSeconds=120;entry.captionConsent=false;}render();}});
           bothLabel.append(both,node('span',null,view.controls_available===true?'Include both audio sides (everyone agrees).':'Include both audio sides (everyone agrees; up to 60 seconds).'));panel.append(bothLabel);
           const assistLabel=node('label','vp3-phone-check'),assist=node('input');assist.type='checkbox';assist.checked=entry.captionAssist===true;
           assist.dataset.phoneFocusKey='assist-caption-'+entry.info.public_id;
           assist.addEventListener('change',event=>{if(event.isTrusted&&active===entry){entry.captionAssist=assist.checked;render();}});
           assistLabel.append(assist,node('span',null,'Everyone agrees that recent captions may be sent to my configured AI model for private response suggestions (up to two paid requests).'));panel.append(assistLabel);
         }
-        if(view.controls_available===true)operatorLimitField(panel,'Caption session limit',[[30,'30 seconds'],[60,'60 seconds'],[120,'120 seconds']],entry.captionSeconds??(entry.captionBoth?60:120),value=>{
+        if(view.controls_available===true)operatorLimitField(panel,'Caption session limit',[[30,'30 seconds'],[60,'60 seconds'],[120,'120 seconds'],...(entry.captionBoth?[]:[[180,'3 minutes · caller only'],[240,'4 minutes · caller only']])],entry.captionSeconds??(entry.captionBoth?60:120),value=>{
           if(active===entry){entry.captionSeconds=value;entry.captionConsent=false;render();}
         },'operator-session-limit');
         if(view.controls_available===true)panel.append(node('p','vp3-phone-meta','Hourly caption allowance: 240 seconds of audio in total. Both audio sides each use allowance. Earlier call processing reduces what remains.'));
@@ -2999,7 +3311,7 @@
         render();
       }
     });
-    for(const event of ['disconnect','cancel','reject','error'])call.on(event,()=>{if(active===entry){localStates.set(entry.info.public_id,event==='error'?'failed':'ended');active=null;releaseEntry(entry);callBusy=false;say(event==='error'?'The call ended with a connection problem.':'Call ended.');render();signalCallState();void refresh();}else if(!sessionCurrent(entry.session))stopCall(call);});
+    for(const event of ['disconnect','cancel','reject','error'])call.on(event,()=>{if(active===entry){if(event==='disconnect'&&entry.phase==='active'){endActive('Call ended.');return;}localStates.set(entry.info.public_id,event==='error'?'failed':'ended');active=null;releaseEntry(entry);callBusy=false;say(event==='error'?'The call ended with a connection problem.':'Call ended.');render();signalCallState();void refresh();}else if(!sessionCurrent(entry.session))stopCall(call);});
     if(call.status?.()==='open')accepted();
   }
   async function placeCall(rawNumber,options={}){
@@ -3069,7 +3381,16 @@
     }finally{if(current(g)){callBusy=false;render();}}
   }
   function declineCall(id){const entry=pending.get(id);if(!entry)return;pending.delete(id);releaseEntry(entry);localStates.set(id,'declined');say('Call declined.');render();void refresh();}
-  function endActive(message){const entry=active;if(!entry)return;active=null;localStates.set(entry.info.public_id,'ended');releaseEntry(entry);callBusy=false;say(message);render();signalCallState();void refresh();}
+  function endActive(message){
+    const entry=active;if(!entry)return;
+    const call=entry===canvasEntry&&canvasAvailable(entry)&&reviewAllowed()&&(state.calls.find(item=>item.public_id===entry.info.public_id)
+      ||{...entry.info,number_id:entry.session.numberId,agent_id:entry.info.agent_id||context.agent_id});
+    const reviewable=reviewCall(call)&&call.peer_e164===entry.info.peer_e164&&Number(call.number_id)===entry.session.numberId;
+    const notes=reviewable&&entry.notesPanel?.querySelector('input[type=checkbox]')?.checked?entry.notesPanel.querySelector('textarea').value:'';
+    active=null;localStates.set(entry.info.public_id,'ended');releaseEntry(entry);callBusy=false;say(message);render();signalCallState();
+    if(reviewable)void openReview(call,null,notes);
+    void refresh();
+  }
   function clearAudio(){for(const audio of [...audioNodes]){audio.pause();audio.removeAttribute('src');audio.load();if(!audio.isConnected)audioNodes.delete(audio);}}
 
   function revoke(global=false){
@@ -3099,7 +3420,7 @@
       event.preventDefault();active.captionSession.participation.stop();render();return;
     }
     if(event.key==='Escape'&&active?.captionSession?.voiceTurn){event.preventDefault();takeOverVoice(active);return;}
-    if(!opened)return;if(event.key==='Escape'){event.preventDefault();if(canvasEntry){hideCanvas();render();canvasLink.focus();}else close();return;}
+    if(!opened)return;if(event.key==='Escape'){event.preventDefault();if(review){clearReview();render();panel.focus();}else if(canvasEntry){hideCanvas();render();canvasLink.focus();}else close();return;}
     if(event.key!=='Tab')return;const focusable=[...panel.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],audio[controls],[tabindex="0"]')].filter(item=>!item.closest('[hidden]'));
     if(!focusable.length){event.preventDefault();panel.focus();return;}const first=focusable[0],last=focusable[focusable.length-1];if(event.shiftKey&&(document.activeElement===first||document.activeElement===panel)){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
   });
