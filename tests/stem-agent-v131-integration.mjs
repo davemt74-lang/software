@@ -48,3 +48,4 @@ for(const [suite,marker] of [
 }
 
 console.log('STEM_AGENT_V131_INTEGRATION=PASS');
+await import('./stem-receipts.mjs');

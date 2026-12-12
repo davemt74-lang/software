@@ -21,6 +21,48 @@
   let uploadId = '';
   let safeChunkBytes = 0;
   let committed = false;
+  let finalizing = false;
+  const receiptKey='vp3:stem-finish:'+String(cfg.ownerUserId||0)+':'+cfg.trackId+':direct-stem-upload';
+  function rememberFinish(value){
+    try{
+      if(value)window.sessionStorage.setItem(receiptKey,value);
+      else window.sessionStorage.removeItem(receiptKey);
+    }catch(_){}
+  }
+  async function confirmFinish(count){
+    finalizing=true;
+    cancel.hidden=true;
+    rememberFinish(uploadId);
+    const valid=data=>data?.phase==='complete'&&Number(data.stem_count)===count;
+    try{
+      const result=await request(base('save_finish'));
+      if(valid(result))return result;
+    }catch(error){
+      if(error.rejected){
+        finalizing=false;rememberFinish('');
+        throw error;
+      }
+    }
+    setStatus('Checking whether the project was saved…');
+    try{
+      const receipt=await request(base('receipt'));
+      if(valid(receipt))return receipt;
+    }catch(_){}
+    throw new Error('Could not confirm activation. Reload to check the saved project before uploading again.');
+  }
+  async function checkPreviousFinish(){
+    try{uploadId=window.sessionStorage.getItem(receiptKey)||'';}catch(_){return;}
+    if(!/^[a-f0-9]{32}$/.test(uploadId))return;
+    button.disabled=true;
+    try{
+      const receipt=await request(base('receipt'));
+      if(receipt.phase==='complete'){
+        setStatus('Previous import saved · '+receipt.stem_count+' stems. Open Studio to review.');
+        rememberFinish('');
+      }else setStatus('Previous import unconfirmed. Review Studio before starting another upload.',true);
+    }catch(_){setStatus('Could not verify the previous import. Check Studio before retrying.',true);}
+    finally{uploadId='';button.disabled=false;}
+  }
   let activeItem = '';
 
 
@@ -75,10 +117,12 @@
     }
 
     if (!response.ok || !data?.ok) {
-      throw new Error(
+      const failure=new Error(
         (data?.error || 'Direct stem upload failed.') +
         (data?.request_id ? ` [${data.request_id}]` : '')
       );
+      failure.rejected=data?.ok===false && response.status>=400 && response.status<500;
+      throw failure;
     }
 
     return data;
@@ -116,7 +160,7 @@
   }
 
   async function abort() {
-    if (!uploadId || committed) return;
+    if (!uploadId || committed || finalizing) return;
     try {
       // The active AbortController is normally aborted here. Cleanup needs
       // its own independent HTTP request to roll back staged data.
@@ -187,7 +231,7 @@
 
     controller = new AbortController();
     uploadId = id();
-    committed = false;
+    committed = false;finalizing=false;
     activeItem = '';
     musicUI?.begin({name:cfg.track?.title||rpp?.name||'REAPER project',files:[
       ...(rpp?[{key:'rpp',name:rpp.name,kind:'project'}]:[]),
@@ -326,9 +370,9 @@
     }
 
     setProgress(99.4, 'Activating parsed production files…');
-    const complete = await request(base('save_finish'));
+    const complete = await confirmFinish(files.length);
     if(complete.phase!=='complete'||Number(complete.stem_count)!==files.length)throw new Error('The server did not confirm completing your REAPER import.');
-    committed=true;
+    committed=true;finalizing=false;rememberFinish('');
     musicUI?.file('rpp','complete',100);
     musicUI?.finish({stemCount:files.length,url:cfg.successUrl||complete.studio_url});
 
@@ -367,6 +411,11 @@
     try {
       await run();
     } catch (error) {
+      if(committed){
+        setStatus('Import saved. Metadata corrections could not be confirmed. Open Studio to review.',true);
+        cancel.hidden=true;
+        return;
+      }
       if (error.name === 'AbortError') {
         setStatus('Upload cancelled.', true);
         musicUI?.cancelled();
@@ -384,7 +433,9 @@
     }
   });
 
+  void checkPreviousFinish();
   cancel.addEventListener('click', async () => {
+    if(finalizing||committed)return;
     const current = uploadId;
     controller?.abort();
     musicUI?.cancelled();

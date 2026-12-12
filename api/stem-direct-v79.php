@@ -604,6 +604,23 @@ try {
     } else direct_stem_clean_sessions();
     $dir = direct_stem_session_dir($userId, $uploadId);
 
+    // Legacy admin clients can lose the final response after activation.
+    // Keep only a scoped receipt alongside staging for the same 24h lease.
+    $receiptDir=$dir.'-receipt';
+    $receiptFile=$receiptDir.'/complete.json';
+    if(!isset($_POST['recovery_protocol']) && is_file($receiptFile)){
+        $receipt=json_decode((string)file_get_contents($receiptFile),true);
+        if(($receipt['track_id']??null)!==$trackId || ($receipt['user_id']??null)!==$userId){
+            throw new RuntimeException('Import receipt unavailable.');
+        }
+        if(in_array($action,['receipt','save_finish','abort'],true)){
+            direct_stem_json(['ok'=>true,'phase'=>'complete','stem_count'=>$receipt['stem_count'],
+                'studio_url'=>url('/admin/stems.php?track='.$trackId),'replayed'=>true]);
+        }
+        if(!in_array($action,['metadata_update','probe'],true))throw new RuntimeException('This import is complete.');
+    }
+    if($action==='receipt')direct_stem_json(['ok'=>true,'phase'=>'unconfirmed']);
+
     if ($action === 'probe') {
         direct_stem_json([
             'ok'=>true,
@@ -1831,6 +1848,11 @@ try {
                !is_file($savedRpp) || !is_readable($savedRpp) || filesize($savedRpp)<1)
                 throw new RuntimeException('REAPER project file is missing; import was not activated.');
         }
+        if(!isset($_POST['recovery_protocol'])){
+            if(!is_dir($receiptDir) && !mkdir($receiptDir,0700,true) && !is_dir($receiptDir))throw new RuntimeException('Unable to prepare import receipt.');
+            $receipt=json_encode(['track_id'=>$trackId,'user_id'=>$userId,'stem_count'=>$total],JSON_THROW_ON_ERROR);
+            if(file_put_contents($receiptFile.'.pending',$receipt,LOCK_EX)!==strlen($receipt))throw new RuntimeException('Unable to prepare import receipt.');
+        }
         $finishOwnsTransaction = !$pdo->inTransaction();
         if ($finishOwnsTransaction) $pdo->beginTransaction();
 
@@ -1948,6 +1970,9 @@ try {
         }
 
         $recoveredImport = music_stem_recovery_context_v1() !== null;
+        if(!$recoveredImport && !rename($receiptFile.'.pending',$receiptFile)){
+            error_log('Stem activation completed without a replay receipt.');
+        }
         music_stem_recovery_defer_v1(static function () use ($pdo, $save, $track, $dir, $user, $trackId, $projectId, $total, $recoveredImport): void {
             // Recovery cleanup is persisted and retried by its terminal ledger.
             // This existing activity notification remains best-effort once.
@@ -1998,6 +2023,12 @@ try {
         $save = $state['save'] ?? null;
 
         if (is_array($save)) {
+            // A client retry must never remove media that became active.
+            $live=$pdo->prepare('SELECT file_path FROM track_stems WHERE track_id=? AND is_active=1');
+            $live->execute([$trackId]);
+            if(array_intersect($save['new_paths']??[],$live->fetchAll(PDO::FETCH_COLUMN))){
+                throw new RuntimeException('Import already active. Reload Studio.');
+            }
             try {
                 if (!empty($save['pending_row']['id'])) {
                     $pdo->prepare(

@@ -154,10 +154,14 @@
     host.StonefellowStemMediaV235=Object.freeze({build:BUILD,prepare,retry:id=>prepare(id,true),
       getBlob:url=>[...sources.values()].includes(String(url))?pool.getBlob(url):Promise.resolve(null),
       fetchAudio:(url,init)=>[...sources.values()].includes(String(url))?pool.response(url,init):host.fetch(url,init),
-      snapshot:()=>({trackId:Number(cfg.trackId),...pool.stats(),stems:[...observations.values()]})});
+      snapshot:()=>({trackId:Number(cfg.trackId),...pool.stats(),stems:[...observations.values()].map(item=>{
+        const audio=doc.querySelector(`audio.stem-audio[data-stem-audio="${item.id}"]`);
+        const state=item.state==='ready'&&(!audio||audio.error||audio.readyState<3)?'loading':item.state;
+        return {...item,state,version:String(rows.get(item.id)?.mediaVersion||'')};
+      })})});
     host.addEventListener('stonefellow:stem-media-offline',event=>{
       const id=Number(event.detail?.stemId),row=rows.get(id);if(!row)return;
-      observations.set(id,{id,name:String(row.name||`Track ${id}`),state:'failed',reason:event.detail.reason||'network_error'});
+      observations.set(id,{id,name:String(row.name||`Track ${id}`),state:'failed',status:Number(event.detail.status||0),reason:event.detail.reason||'network_error'});
     });
     expected.forEach(row=>{void prepare(row.id);});
     host.addEventListener('pagehide',()=>{

@@ -5,7 +5,7 @@ import {webcrypto} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {fixture} from './music-file-repair-fixture.mjs';
-export async function recoveryFixture(){
+export async function recoveryFixture(loseResponse=false){
 
 const f=await fixture();
 let success=false;
@@ -40,6 +40,7 @@ sys.stdout.buffer.write(b.getvalue())`],{input:JSON.stringify({rpp,mp3:mp3.toStr
     const raw=await response.clone().text();let data;try{data=JSON.parse(raw)}catch{}
     calls.push({action,status:response.status,ok:data?.ok,error:data?.error});
 
+    if(loseResponse&&action==='save_finish'&&response.ok)throw new Error('Lost activation response');
     return response;
   };
   vm.runInNewContext(fs.readFileSync('admin/stem-import-review-v79.js','utf8'),ctx);
@@ -47,6 +48,9 @@ sys.stdout.buffer.write(b.getvalue())`],{input:JSON.stringify({rpp,mp3:mp3.toStr
   vm.runInNewContext(fs.readFileSync('admin/stem-browser-zip-v79.js','utf8'),ctx);
   await nodes.get('stemUploadButton').listeners.click();
   assert.ok(calls.some(x=>x.action==='save_finish'&&x.ok),JSON.stringify(calls.filter(x=>!x.ok)));
+  if(loseResponse)assert.ok(calls.some(x=>x.action==='receipt'&&x.ok),'lost response reconciled');
+  assert.equal(calls.filter(x=>x.action==='save_finish').length,1);
+  assert.ok(!calls.some(x=>x.action==='abort'));
   const snapshot=f.snapshot(),stems=snapshot.stems.filter(x=>x.is_active);
   assert.equal(stems.length,19);
   stems.forEach(row=>{assert.ok(row.duration_seconds>1&&row.duration_seconds<1.5);assert.equal(row.channels,1);assert.equal(row.sample_rate,48000);assert.deepEqual(fs.readFileSync(path.join(f.root,row.file_path.replace(/^\//,''))),mp3);});

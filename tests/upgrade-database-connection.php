@@ -232,6 +232,7 @@ require_once dirname(__DIR__).'/includes/coding-canvas-recovery-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-response-schema-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-images-schema-v1.php';
 $fixture->exec('CREATE TABLE agent_workflow_runs(id INTEGER PRIMARY KEY,goal TEXT)');
+require_once dirname(__DIR__).'/includes/coding-canvas-recovery-v1.php';
 $canvasDdl=file_get_contents(dirname(__DIR__).'/includes/coding-canvas-store-v1.php');
 $canvasStart=strpos($canvasDdl,'function '.'vp3_coding_canvas_schema_v1(');
 $canvasEnd=strpos($canvasDdl,'function '.'vp3_coding_canvas_authority_v1(',$canvasStart);
