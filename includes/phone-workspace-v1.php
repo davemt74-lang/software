@@ -399,6 +399,31 @@ function vp3_phone_workspace_github_scope_v1(PDO $pdo,array $call,bool $lock=fal
 }
 
 /** Insert one ordinary owner Chat delivery; credentials/media URLs never enter its context. */
+/** Update only the exact original automatic card under the delivery owner lock.
+ * Keep the message ID, read position, voice claim/ack and creation time intact.
+ * A removed or reassigned Chat cannot redirect a private transcript. */
+function vp3_phone_vm_finish_card_v1(PDO $pdo,array $receipt,array $call,string $text,array $extra): void
+{
+    $q=$pdo->prepare("SELECT m.context_json FROM chat_messages m
+        JOIN chat_conversations c ON c.id=m.conversation_id
+        WHERE m.id=? AND m.conversation_id=? AND m.role='assistant'
+        AND c.user_id=? AND COALESCE(c.user_agent_id,0)=?".vp3_phone_workspace_lock_v1($pdo));
+    foreach([$receipt['chat_message_id'],$receipt['conversation_id'],$call['owner_user_id'],$receipt['chat_agent_id']] as $i=>$value)$q->bindValue($i+1,(int)$value,PDO::PARAM_INT);
+    $q->execute();
+    $context=vp3_phone_recording_decode_v1($q->fetchColumn());
+    $phone=$context['phone_v1']??[];
+    if(($phone['kind']??null)!=='voicemail'||($phone['call_id']??null)!==$call['public_id']
+        ||($phone['voicemail_id']??null)!==$extra['voicemail_id']
+        ||($phone['operator_signal']['kind']??null)!=='voicemail'){
+        vp3_phone_workspace_error_v1('phone_conversation_changed',409,'The original voicemail card is unavailable.');
+    }
+    if(($phone['status']??'')==='ready'&&($phone['report']['source_hash']??'')!=='')return;
+    foreach(['transcript_session_id','recording_refs','report','status'] as $key)$phone[$key]=$extra[$key];
+    $phone['voicemail_offer']=true;
+    $context['phone_v1']=$phone;
+    $pdo->prepare("UPDATE chat_messages SET message=?,context_json=? WHERE id=? AND conversation_id=? AND role='assistant'")
+        ->execute([$text,json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),$receipt['chat_message_id'],$receipt['conversation_id']]);
+}
 function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,string $eventKey,string $text,array $extra=[]): array
 {
     if(!in_array($kind,['call','voicemail','scheduled_outcome'],true)||!preg_match('/^[a-zA-Z0-9:_.-]{1,145}$/D',$eventKey))throw new InvalidArgumentException('Invalid phone delivery.');
@@ -415,6 +440,10 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
             if($strictChat&&((int)$old['conversation_id']!==(int)($call['conversation_id']??0)
                 ||(int)$old['chat_agent_id']!==(int)($call['chat_agent_id']??0))){
                 vp3_phone_workspace_error_v1($scopeError,409,'The original call conversation changed.');
+            }
+            if($kind==='voicemail'&&str_starts_with($eventKey,'phone-recording:')&&isset($extra['report'])
+                &&($extra['status']??null)==='ready'&&($extra['voicemail_offer']??false)===true){
+                vp3_phone_vm_finish_card_v1($pdo,$old,$call,$text,$extra);
             }
             return ['message_id'=>(int)$old['chat_message_id'],'conversation_id'=>(int)$old['conversation_id'],'chat_agent_id'=>(int)$old['chat_agent_id']];
         }
@@ -444,10 +473,7 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
                 if(in_array($saved,[0,'0',1,'1'],true))$context['phone_v1']['operator_signal']['voice_enabled_at_arrival']=(bool)$saved;
             }catch(PDOException){/* Older installs can still deliver the incoming call. */}
         }
-        if(($extra['voicemail_offer']??false)===true){
-            $context['phone_v1']['voicemail_offer']=true;
-            $text.="\n\nOperator: A new voicemail is available. Reply YES to read its saved transcript or hear the original recording.";
-        }
+        if($newVoicemail&&($extra['status']??null)==='ready')$context['phone_v1']['voicemail_offer']=true;
         foreach(['voicemail_id','transcript_session_id','recording_refs','report','status','browser_route','question_preparation'] as $key)if(array_key_exists($key,$extra))$context['phone_v1'][$key]=$extra[$key];
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")->execute([$cid,$text,json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),gmdate('Y-m-d H:i:s')]);$mid=(int)$pdo->lastInsertId();
         $pdo->prepare('INSERT INTO phone_browser_deliveries_v1(owner_user_id,event_key,chat_message_id,conversation_id,chat_agent_id) VALUES (?,?,?,?,?)')->execute([$owner,$eventKey,$mid,$cid,$aid]);

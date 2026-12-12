@@ -125,7 +125,8 @@ function vp3_operator_phone_reply_plan_v1(PDO $pdo,array $user,array $principal,
     $phone=vp3_phone_recording_decode_v1($last['context_json'])['phone_v1']??[];
     if((($phone['operator_signal']['version']??null)!==1||($phone['operator_signal']['kind']??null)!=='voicemail')&&($phone['voicemail_offer']??false)!==true)return null;
     $scope=vp3_phone_workspace_scope_v1($pdo,$user,['agent_id'=>$aid,'conversation_id'=>$cid]);vp3_phone_voicemail_require_private_v1();
-    vp3_operator_phone_signal_source_v1($pdo,$scope,$phone,'voicemail');
+    $source=vp3_operator_phone_signal_source_v1($pdo,$scope,$phone,'voicemail');
+    if(!$source['playable']&&$source['transcript']==='')return null;
     return ['action'=>'operator_read_voicemail','source_message_id'=>(int)$last['id']];
 }
 
@@ -139,6 +140,7 @@ function vp3_operator_phone_read_turn_v1(PDO $pdo,array $user,int $aid,int $cid,
     $q=$pdo->prepare('SELECT id FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1');$q->execute([$cid]);
     if((int)$q->fetchColumn()!==(int)$plan['source_message_id'])throw new RuntimeException('A newer message changed the voicemail reply. Open its card again.',409);
     $source=vp3_operator_phone_signal_source_v1($pdo,$scope,$phone,'voicemail');
+    if(!$source['playable']&&$source['transcript']==='')throw new RuntimeException('Voicemail playback is unavailable.',409);
     return ['The requested voicemail readout is available.','voicemail','operator_voicemail'=>[
         'voicemail_id'=>$phone['voicemail_id'],'call_id'=>$phone['call_id'],'source_message_id'=>$plan['source_message_id'],'recording_sid'=>$source['message']['sid']]];
 }

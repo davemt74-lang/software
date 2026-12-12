@@ -242,6 +242,7 @@ function vp3_phone_voicemail_post_v1(PDO $pdo,array $scope,string $opaque): arra
         $q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.vp3_phone_workspace_lock_v1($pdo));$q->execute([$scope['owner_user_id']]);if(!$q->fetchColumn())vp3_phone_workspace_error_v1();
         $message=vp3_phone_voicemail_message_v1($pdo,$scope,$opaque);if(vp3_phone_voicemail_deleted_v1($pdo,$message['sid']))throw new RuntimeException('Voice message was deleted.',404);
         $call=$message['call'];$call['conversation_id']=$scope['conversation_id'];$call['chat_agent_id']=$scope['agent_id'];$job=$message['job'];
+        if(($job['error_code']??'')==='recording_unavailable')throw new RuntimeException('The provider did not produce a voice message.',409);
         $id=$job?'job-'.(int)$job['id']:'legacy-'.(int)$message['legacy']['id'];$text=vp3_phone_voicemail_text_v1($pdo,$job,$call);$hash=$job&&$job['transcript_hash']!==''?substr($job['transcript_hash'],0,16):'audio';
         $result=vp3_phone_workspace_delivery_v1($pdo,$call,'voicemail','voicemail-post:'.$message['sid'].':'.$scope['conversation_id'].':'.$hash,$text,['voicemail_id'=>$id,'status'=>'ready']);return ['posted'=>true]+$result;
     });

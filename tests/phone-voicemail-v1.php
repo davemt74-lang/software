@@ -72,8 +72,8 @@ function vm_call(int $id): array{
  $sid='CA'.str_pad(dechex($id),32,'0',STR_PAD_LEFT);$q=db()->prepare("INSERT INTO phone_voice_calls_v130(id,provider,provider_call_sid,owner_user_id,phone_number_id,agent_id,caller_e164,called_e164,state,created_at) VALUES (?,'twilio',?,1,1,7,'+16025550999','+16025550101','voicemail_offered',?)");$q->execute([$id,$sid,gmdate('Y-m-d H:i:s')]);
  $q=db()->prepare('SELECT * FROM phone_voice_calls_v130 WHERE id=?');$q->execute([$id]);$call=$q->fetch();$call['source_kind']='legacy';$call['public_id']='legacy-'.$id;$call['voicemail_message']=true;return $call;
 }
-function vm_receipt(array $call,int $id): array{
- $form=['AccountSid'=>setting('phone_twilio_account_sid'),'CallSid'=>$call['provider_call_sid'],'RecordingSid'=>'RE'.str_pad(dechex($id),32,'0',STR_PAD_LEFT),'RecordingStatus'=>'completed','RecordingDuration'=>'3'];
+function vm_receipt(array $call,int $id,string $status='completed'): array{
+ $form=['AccountSid'=>setting('phone_twilio_account_sid'),'CallSid'=>$call['provider_call_sid'],'RecordingSid'=>'RE'.str_pad(dechex($id),32,'0',STR_PAD_LEFT),'RecordingStatus'=>$status,'RecordingDuration'=>'3'];
  $url=vp3_phone_voice_sibling_url_v130(vp3_phone_voice_callback_url_v130(),'phone-voice-recording-v130.php');$signature=vp3_phone_sms_twilio_signature_v110($url,$form,'carrier-auth-token-fixture');
  vp3_phone_voice_recording_event_v130(db(),$form,$signature,$url,'carrier-auth-token-fixture',setting('phone_twilio_account_sid'));return vp3_phone_recording_receive_v1(db(),$call,$form);
 }
@@ -125,16 +125,31 @@ try{
  c(str_contains(vp3_phone_browser_dial_attrs_v1(['public_id'=>str_repeat('d',32)],false),'timeout="20"'),'outbound and managed dialing keep existing default timeout');
  $pdo->exec("UPDATE phone_browser_calls_v1 SET state='completed'");
  $saved=vp3_phone_voicemail_save_settings_v1($pdo,$scope,['number_id'=>1,'expected_revision'=>3,'rings'=>6,'transcribe'=>true,'announce'=>true])['voicemail_settings'];
+ foreach(['failed','absent'] as $index=>$status){
+    $lostCall=vm_call(980+$index);$lost=vm_receipt($lostCall,980+$index,$status)['recording'];
+    $failedCard=$pdo->query('SELECT * FROM chat_messages ORDER BY id DESC LIMIT 1')->fetch();
+    $ctx=json_decode($failedCard['context_json'],true)['phone_v1'];
+    c(!isset($ctx['voicemail_offer'])&&!isset($ctx['operator_signal'])&&!str_contains($failedCard['message'],'Reply YES')
+        &&str_contains($failedCard['message'],'unavailable')&&$ctx['status']==='failed','unavailable recording is never advertised');
+    c(!$lost['can_transcribe']&&!$lost['can_post']&&$lost['audio_url']===''&&!$lost['retry_available'],'unavailable recording has no playback, post or retry');
+    bad(fn()=>vp3_phone_voicemail_post_v1($pdo,$scope,$lost['id']),'unavailable message cannot be posted');
+ }
  $call=vm_call(201);vp3_phone_voicemail_twiml_v1($pdo,$call,$call['provider_call_sid'],'First Agent',vp3_phone_voice_callback_url_v130());
  vp3_phone_workspace_delivery_v1($pdo,$call+['conversation_id'=>12,'chat_agent_id'=>7],'call','call:legacy-201','Incoming fixture caller.');
  $receipt=vm_receipt($call,201);$id=vp3_phone_recording_job_id_v1($receipt['recording']['id']);$job=vp3_phone_recording_row_v1($pdo,$id);$policy=json_decode($job['policy_json'],true);
  c($receipt['queued']&&$policy['purpose']==='voicemail'&&$policy['transcribe']&&!$policy['analyze']&&$counts===['fetch'=>0,'speech'=>0],'signed voicemail callback snapshots consent without paid work');
  c((int)$job['conversation_id']===11,'voicemail announcement reaches Main Feed while the phone is registered in Chat 12');
  $messages=(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();vm_receipt($call,201);c((int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$messages,'duplicate callback does not duplicate announcement');
+ require_once dirname(__DIR__).'/includes/agent-operator-phone-signals-v1.php';
+ c(vp3_operator_phone_reply_plan_v1($pdo,user(),['agent_id'=>0],['message'=>'YES','conversation_id'=>11])===null,'pending voicemail cannot consume YES');
+ $arrival=$pdo->query('SELECT * FROM chat_messages ORDER BY id DESC LIMIT 1')->fetch();
+ c(!str_contains($arrival['message'],'Reply YES')&&!isset(json_decode($arrival['context_json'],true)['phone_v1']['voicemail_offer']),'queued recording makes no premature playback promise');
  $result=vp3_phone_recording_worker_once_v1($pdo,$adapters);if(!$result['ok'])throw new RuntimeException(json_encode($result));$job=vp3_phone_recording_row_v1($pdo,$id);
  c($counts===['fetch'=>1,'speech'=>1]&&(int)$job['session_id']>0&&(int)$job['analysis_dispatched']===0,'existing worker transcribes voicemail without call analysis');
  $message=$pdo->query('SELECT * FROM chat_messages WHERE id='.(int)$job['report_message_id'])->fetch();$marker=json_decode($message['context_json'],true)['phone_v1'];
  c((int)$message['conversation_id']===11&&$marker['call_id']==='legacy-201'&&$marker['voicemail_id']==='job-'.$id&&str_contains($message['message'],'+16025550999')&&str_contains($message['message'],'Please return my call tomorrow.'),'Chat report preserves original caller call Agent and canonical transcript');
+ c((int)$arrival['id']===(int)$message['id']&&$message['created_at']===$arrival['created_at']&&$messages===(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()
+    &&$marker['status']==='ready'&&$marker['voicemail_offer']&&$marker['operator_signal']['kind']==='voicemail'&&!str_contains($message['message'],'Reply YES'),'transcription upgrades one exact card without another prompt');
  $returnScope=['conversation_id'=>11,'agent_id'=>0];
  $returnState=api('GET',$returnScope)['state'];$toReturn=array_column($returnState['calls_to_return'],null,'public_id')['legacy-201'];
  $findVm=static fn(array $state)=>array_column($state['voicemails'],null,'id')['job-'.$id];
@@ -184,8 +199,8 @@ try{
  c(vp3_phone_recording_worker_once_v1($pdo,$adapters)['ok'],'audio-only session upgrades through normal transcription worker');$updated=vp3_phone_recording_row_v1($pdo,$oldId);
  c((int)$updated['session_id']===$oldSession&&hash_file('sha256',$oldMedia['path'])===$oldAudioHash&&(int)$pdo->query('SELECT COUNT(*) FROM artist_transcript_segments_v172 WHERE session_id='.$oldSession)->fetchColumn()===1,'manual transcript reuses exact owned audio-only session without replacing its retained audio');
  $newMessage=(string)$pdo->query('SELECT message FROM chat_messages WHERE id='.(int)$updated['report_message_id'])->fetchColumn();
- c((int)$updated['report_message_id']!==$oldReport['message_id']&&str_contains($newMessage,'Please return my call tomorrow.')&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$beforeMessages+1,'new transcript receives one updated Chat report after historical audio-only report');
- $repeat=vp3_phone_recording_deliver_v1($pdo,$updated,vp3_phone_recording_call_v1($pdo,$updated),[],true);c($repeat['message_id']===(int)$updated['report_message_id']&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$beforeMessages+1,'transcript report replay uses stable source-hash deduplication');
+ c((int)$updated['report_message_id']===$oldReport['message_id']&&str_contains($newMessage,'Please return my call tomorrow.')&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$beforeMessages,'new transcript updates the existing audio-only Chat report');
+ $repeat=vp3_phone_recording_deliver_v1($pdo,$updated,vp3_phone_recording_call_v1($pdo,$updated),[],true);c($repeat['message_id']===(int)$updated['report_message_id']&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$beforeMessages,'transcript report replay keeps one card');
  $saved=vp3_phone_voicemail_save_settings_v1($pdo,$scope,['number_id'=>1,'expected_revision'=>6,'rings'=>4,'transcribe'=>true,'announce'=>true])['voicemail_settings'];
  $lateCall=vm_call(204);vp3_phone_voicemail_twiml_v1($pdo,$lateCall,$lateCall['provider_call_sid'],'First Agent',vp3_phone_voice_callback_url_v130());$late=vm_receipt($lateCall,204);$lateId=vp3_phone_recording_job_id_v1($late['recording']['id']);
  $mutating=$adapters;$mutating['speech']=static function(...$args)use($adapters,$pdo,$scope,$lateId):array{$result=$adapters['speech'](...$args);vp3_phone_voicemail_delete_v1($pdo,$scope,'job-'.$lateId);return $result;};
@@ -198,7 +213,7 @@ try{
  $result=vp3_phone_recording_worker_once_v1($pdo,$fetching);$fetchJob=vp3_phone_recording_row_v1($pdo,$fetchId);
  c(!$result['ok']&&$fetchJob['state']==='deleted'&&!is_file(vp3_phone_recording_source_path_v1($fetchJob))&&$counts['speech']===$before['speech'],'delete during provider download fences local source creation and paid dispatch');
  $agentScope=array_replace($scope,$returnScope);$deleted=vp3_phone_voicemail_delete_v1($pdo,$agentScope,'job-'.$id);
- c($deleted['deleted']&&count($deleted['redacted_chat_message_ids'])===2&&!is_file($media['path']),'owner deletion removes retained audio and returns current Agent Chat redactions');
+ c($deleted['deleted']&&count($deleted['redacted_chat_message_ids'])===1&&!is_file($media['path']),'owner deletion removes retained audio and returns current Agent Chat redactions');
  c((int)$pdo->query('SELECT COUNT(*) FROM artist_transcript_segments_v172 WHERE session_id='.(int)$job['session_id'])->fetchColumn()===0,'deletion clears canonical transcript text');
  foreach($deleted['redacted_chat_message_ids'] as $mid){$row=$pdo->query('SELECT * FROM chat_messages WHERE id='.$mid)->fetch();c($row['message']==='Voice message deleted.'&&!str_contains($row['context_json'],'recording_refs')&&!str_contains($row['context_json'],'Please return'),'deleted posts keep no saved media or transcript context');}
  bad(fn()=>vp3_phone_recording_audio_any_v1($pdo,user(),'job-'.$id),'deleted job media route refuses replay');bad(fn()=>vp3_phone_voicemail_transcribe_v1($pdo,$scope,'job-'.$id),'deleted message cannot be transcribed');bad(fn()=>vp3_phone_voicemail_post_v1($pdo,$scope,'job-'.$id),'deleted message cannot be posted');
@@ -211,7 +226,11 @@ try{
  $purge=static function($endpoint,$deleted):int{c($endpoint==='https://api.twilio.com/2010-04-01/Accounts/'.setting('phone_twilio_account_sid').'/Recordings/'.$deleted['provider_recording_sid'].'.json','provider deletion uses immutable account and recording path');return 204;};
  for($attempt=0;$attempt<5;$attempt++)vp3_phone_voicemail_purge_once_v1($pdo,$purge);
  c(!is_file($source)&&!is_file($media['path'])&&$pdo->query("SELECT purge_state FROM phone_voicemail_deletions_v1 WHERE provider_recording_sid='".$job['provider_recording_sid']."'")->fetchColumn()==='complete','existing worker retries local crash residue before completing provider cleanup');
- $oldDeleted=vp3_phone_voicemail_delete_v1($pdo,$scope,'job-'.$oldId);c(count($oldDeleted['redacted_chat_message_ids'])===3,'deletion covers initial historical and versioned transcript reports');
+ // A deployment may still have two old report keys. Keep redacting those as well.
+ foreach(['phone-recording-report:'.$updated['public_id'],'phone-recording-report:'.$updated['public_id'].':'.$updated['transcript_hash']] as $historical){
+    vp3_phone_workspace_delivery_v1($pdo,vp3_phone_recording_call_v1($pdo,$updated),'voicemail',$historical,'Historical transcript',['voicemail_id'=>'job-'.$oldId]);
+ }
+ $oldDeleted=vp3_phone_voicemail_delete_v1($pdo,$scope,'job-'.$oldId);c(count($oldDeleted['redacted_chat_message_ids'])===3,'deletion covers the combined voicemail card and both historical report formats');
  $failedPurge=vp3_phone_voicemail_purge_once_v1($pdo,static fn()=>503);c(!$failedPurge['ok'],'unconfirmed provider delete remains pending');$pdo->exec("UPDATE phone_voicemail_deletions_v1 SET next_attempt_epoch=0 WHERE purge_state='pending'");c(vp3_phone_voicemail_purge_once_v1($pdo,static fn()=>404)['ok'],'provider already absent response completes idempotent cleanup');
  // The conditional UPDATE must notice a worker claiming the job after the read.
  $raceCall=vm_call(206);$race=vm_receipt($raceCall,206);$raceId=vp3_phone_recording_job_id_v1($race['recording']['id']);
@@ -232,7 +251,6 @@ try{
  $pdo->exec($mysql?'RENAME TABLE fixture_vm_deletions TO phone_voicemail_deletions_v1':'ALTER TABLE fixture_vm_deletions RENAME TO phone_voicemail_deletions_v1');
 
  // High-priority Operator signals are native Phone receipts, independent of specialist inference.
- require_once dirname(__DIR__).'/includes/agent-operator-phone-signals-v1.php';
  $pdo->exec('DELETE FROM phone_browser_deliveries_v1');
  $pdo->exec("UPDATE phone_recording_jobs_v1 SET state='failed' WHERE state IN ('queued','transcribing','analyzing')");
  $vmSettings=vp3_phone_voicemail_raw_v1($pdo,1,7,1);$vmSettings['transcribe']=0;$vmSettings['announce']=1;vp3_phone_voicemail_write_v1($pdo,$vmSettings);

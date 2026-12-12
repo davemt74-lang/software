@@ -88,3 +88,14 @@ cmp dispatch-health.json "$heartbeat"
 if worker --dispatch; then exit 1; else test "$?" = 1; fi
 "$php_bin" -r '$h=json_decode(file_get_contents("private/phone-recordings-v1/schedule-worker-health.json"),true);exit(($h["mode"]==="dispatch"&&$h["outcome"]==="failed")?0:1);'
 echo 'PASS real scheduled worker CLI preparation, preview, dispatch, repeat and failure observations'
+
+# Missing recording schema must supersede a previously successful worker observation.
+cp "$root/phone-recording-worker-v1.php" .
+printf '{"source":"phone_recording_cli","observed_epoch":1,"outcome":"idle"}' > private/phone-recordings-v1/worker-health.json
+"$php_bin" -r '(new PDO("sqlite:schedule.sqlite"))->exec("DROP TABLE IF EXISTS phone_recording_jobs_v1");'
+if "$php_bin" -d session.save_path="$fixture" -d disable_functions=curl_init,fsockopen,stream_socket_client phone-recording-worker-v1.php; then exit 1; fi
+"$php_bin" -r '
+    $health=json_decode(file_get_contents("private/phone-recordings-v1/worker-health.json"),true,512,JSON_THROW_ON_ERROR);
+    if($health["outcome"]!=="failed"||$health["observed_epoch"]<=1||$health["source"]!=="phone_recording_cli")exit(1);
+'
+echo "PASS recording startup failure replaces old health"
