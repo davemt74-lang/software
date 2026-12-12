@@ -141,6 +141,7 @@ try{
  await page.getByText(/Preference removed/).waitFor({timeout:5000});
  assert.deepEqual(actions,[['accepted',0,19],['forgotten',1,19]]);
  await page.unroute('**/studio-test.php');
+ assert.equal(await page.evaluate(()=>window.VP3StemAnalysis.snapshot().length),19,'playback and seek preserve measurements for unchanged sources');
  const sampleId=f.stems[0].id;
  let declined=false,shared=0;
  await page.route('**/studio-test.php',route=>{

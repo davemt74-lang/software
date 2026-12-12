@@ -211,6 +211,9 @@
   }
   for(const event of ['stonefellow:stem-media-online','stonefellow:stem-media-offline']){
     window.addEventListener(event,e=>{
+      // Health reports canplay again after every seek. Only a loader refresh
+      // or an offline event invalidates an existing source measurement.
+      if(event==='stonefellow:stem-media-online'&&e.detail?.build===window.StonefellowStemMediaHealthV235?.build&&e.detail?.build)return;
       const id=Number(e.detail?.stemId);
       generations.set(id,(generations.get(id)||0)+1);
       results.delete(id);issues.delete(id);render();
