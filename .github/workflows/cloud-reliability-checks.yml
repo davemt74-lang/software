@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 313eed28d8b112f516632eb330b0031ada80624a
+          ref: 29c173853897d9bb94baa136626b2a030606f77b
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -24,10 +24,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run replay on 313eed28d8b1
+      - name: Run replay on 29c173853897
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "313eed28d8b112f516632eb330b0031ada80624a"
+          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
           node tests/agent-education-browser-v1.mjs
           node tests/agent-learning-posts-browser-v1.mjs
   education:
@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 313eed28d8b112f516632eb330b0031ada80624a
+          ref: 29c173853897d9bb94baa136626b2a030606f77b
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -44,10 +44,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run education on 313eed28d8b1
+      - name: Run education on 29c173853897
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "313eed28d8b112f516632eb330b0031ada80624a"
+          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
           php tests/agent-education-v1.php
           php tests/agent-curiosity-analysis-v1.php
   management:
@@ -56,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 313eed28d8b112f516632eb330b0031ada80624a
+          ref: 29c173853897d9bb94baa136626b2a030606f77b
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -69,10 +69,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run management on 313eed28d8b1
+      - name: Run management on 29c173853897
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "313eed28d8b112f516632eb330b0031ada80624a"
+          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
           php tests/agent-specialist-management-v1.php
           node tests/specialist-management-http-v1.mjs
           node tests/specialist-management-browser-v1.mjs
@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 313eed28d8b112f516632eb330b0031ada80624a
+          ref: 29c173853897d9bb94baa136626b2a030606f77b
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -90,10 +90,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run knowledge on 313eed28d8b1
+      - name: Run knowledge on 29c173853897
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "313eed28d8b112f516632eb330b0031ada80624a"
+          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
           php tests/knowledge-library-v161-contract.php
           php tests/knowledge-library-v161-security-contract.php
           node tests/knowledge-library-v161-browser-contract.mjs
@@ -105,7 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 313eed28d8b112f516632eb330b0031ada80624a
+          ref: 29c173853897d9bb94baa136626b2a030606f77b
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -118,10 +118,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run interactive on 313eed28d8b1
+      - name: Run interactive on 29c173853897
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "313eed28d8b112f516632eb330b0031ada80624a"
+          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
           node tests/agent-discovery-browser-v1.mjs
           node tests/agent-top-of-mind-followthrough-v1.mjs
   mysql:
@@ -144,7 +144,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 313eed28d8b112f516632eb330b0031ada80624a
+          ref: 29c173853897d9bb94baa136626b2a030606f77b
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -152,9 +152,9 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run mysql on 313eed28d8b1
+      - name: Run mysql on 29c173853897
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "313eed28d8b112f516632eb330b0031ada80624a"
+          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
           php tests/agent-education-v1.php
           php tests/agent-specialist-management-mysql-v1.php
