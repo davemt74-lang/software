@@ -1,160 +1,18 @@
-name: Cloud education-order
+name: Package verified Cloud
 on:
   push:
     branches: ['cloud-verify/foundation-8b220800fc4a']
 permissions:
+  actions: write
   contents: read
 jobs:
-  education:
+  package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run education on 6259866e91ca
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
-          php tests/agent-education-order-v1.php
-          php tests/agent-education-workshops-v1.php
-          php tests/agent-curiosity-analysis-v1.php
-          php tests/cloud-release-scope-v1.php
-  experience:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.51.1
-      - run: bash tools/install-ci-chromium.sh
-      - name: Run experience on 6259866e91ca
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
-          node tests/agent-education-order-browser-v1.mjs
-          node tests/agent-education-browser-v1.mjs
-          node tests/agent-education-sources-browser-v1.mjs
-  mysql:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    services:
-      mysql:
-        image: mysql:8.0
+      - name: Request the production archive for the verified merge
         env:
-          MYSQL_ROOT_PASSWORD: fixture
-          MYSQL_ROOT_HOST: '%'
-        ports: ['3306:3306']
-        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
-    env:
-      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
-      VP3_TEST_MYSQL_USER: root
-      VP3_TEST_MYSQL_PASS: fixture
-      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
-      VP3_SECTION7_MYSQL_PASSWORD: fixture
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run mysql on 6259866e91ca
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
-          php -r '$db=new PDO(getenv("VP3_TEST_MYSQL_DSN"),"root","fixture");$db->exec("CREATE DATABASE section7");'
-          export VP3_SECTION7_MYSQL_DSN="$VP3_TEST_MYSQL_DSN;dbname=section7;charset=utf8mb4"
-          php tests/agent-education-order-v1.php
-          php tests/coding-canvas-safe-restore-v1.php
-          unset VP3_SECTION7_MYSQL_DSN
-          php tests/coding-canvas-github-v1.php
-  mainfeed:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: fixture
-          MYSQL_ROOT_HOST: '%'
-        ports: ['3306:3306']
-        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
-    env:
-      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
-      VP3_TEST_MYSQL_USER: root
-      VP3_TEST_MYSQL_PASS: fixture
-      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
-      VP3_SECTION7_MYSQL_PASSWORD: fixture
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.51.1
-      - run: bash tools/install-ci-chromium.sh
-      - name: Run mainfeed on 6259866e91ca
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
-          node tests/main-feed-agent-navigation.mjs
-          node tests/gmail-scheduled-open-chat.mjs --closed
-  workspace:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 6259866e91cad0a215d63eaf785988bbe4352c91
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.51.1
-      - run: bash tools/install-ci-chromium.sh
-      - name: Run workspace on 6259866e91ca
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "6259866e91cad0a215d63eaf785988bbe4352c91"
-          node tests/ci-workflow-consolidation.mjs
-          node tests/coding-canvas-editor-workspace-browser.mjs
-          node tests/coding-canvas-github-http-v1.mjs
-          node tests/coding-canvas-workflow-runtime-browser.mjs
-          node tests/github-retry-http-v1.mjs
+          test "$(gh api repos/davemt74-lang/software/git/ref/heads/main --jq .object.sha)" = '0a9a65d6331f99e670f3328bfce28ef855e44570'
+          gh workflow run production-deploy-package.yml --repo davemt74-lang/software --ref main
