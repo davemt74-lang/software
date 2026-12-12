@@ -12,3 +12,10 @@ dialog.vp3-stem-analysis{box-sizing:border-box;width:min(780px,95vw);max-height:
 .vp3-stem-analysis dt,.stem-analysis-bands label{color:#b3c8d9;font-size:12px}
 .vp3-stem-analysis dd{margin:2px 0;font-variant-numeric:tabular-nums}
 .stem-analysis-bands progress{display:block;width:100%;height:9px;accent-color:#65e2cc}
+dialog.vp3-trim-preview{width:min(470px,94vw);padding:20px}
+.vp3-trim-preview div{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 0}
+.vp3-trim-preview label{display:block;margin-top:18px;color:#eff5fc}
+.vp3-trim-preview input{display:block;width:100%;accent-color:#65e2cc;min-height:40px}
+.vp3-trim-preview button[aria-pressed=false]{color:white;background:#334759}
+.vp3-trim-preview button[aria-pressed=true]{background:#65e2cc;color:#092823;font-weight:650}
+.vp3-trim-preview button:disabled{opacity:.55}

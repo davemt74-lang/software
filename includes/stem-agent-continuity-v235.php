@@ -167,7 +167,7 @@ function stem_review_suggestions(PDO $pdo,int $uid,int $trackId,int $agentId,int
 }
 
 // Browser observations are for read-only answers, never edits or preference evidence.
-function stem_analysis_report(array $sources,array $media,array $input,string $message): string
+function stem_analysis_report(array $sources,array $media,array $input,string $message,?array &$valid=null): string
 {
     $observed=[];
     foreach($input as $m){
@@ -197,6 +197,7 @@ function stem_analysis_report(array $sources,array $media,array $input,string $m
             ||($m['peak']===null&&($m['fullScale']||$m['lufs']!==null||$m['quietPct']!=100||array_sum($bands)!=0))
             ||($m['channels']===2&&$m['peak']!==null&&!$number($m['rightPct']??null,0,100)))continue;
         $name='Track '.($index+1).' '.mb_substr((string)$row['stem_name'],0,64);
+        if($valid!==null)$valid[$id]=['name'=>$name,'peak'=>$m['peak'],'version'=>$m['version']];
         if($m['peak']===null){$silent[]=$name;$lines[]=$name.' · silent';continue;}
         if($m['lufs']!==null&&(!$loudest||$m['lufs']>$loudest[0]))$loudest=[$m['lufs'],$name];
         $clip=$m['fullScale']?"{$m['fullScale']} full-scale samples, first at {$m['firstAt']}s":'';
@@ -215,4 +216,56 @@ function stem_analysis_report(array $sources,array $media,array $input,string $m
     if(preg_match('/\bsilent\b/i',$message))return $summary.($silent?' Silent sources include '.implode(', ',$silent).'.':' No fully silent measured sources.');
     return $summary." Bands in order from bass through low mids, mids, presence and highs.\n".implode("\n",array_slice($lines,0,12))
         .($count>12?"\nOpen Analyze for all results or ask about a track by number.":'');
+}
+
+// Offer one conservative input trim reduction. Source peaks cannot predict the master.
+function stem_preview_plan(array $sources,array $media,array $measurements,array $state,string $message): array
+{
+    $answer=static fn($text,$preview=null)=>['commands'=>[],'answer'=>$text,'preview'=>$preview];
+    if(empty($media['complete'])||!empty($state['recording']))return $answer('Finish recording and load all current audio before previewing a mix change.');
+    $valid=[];
+    stem_analysis_report($sources,$media,$measurements,$message,$valid);
+    $tracks=array_column((array)($state['stems']??[]),null,'id');
+    $solo=(bool)array_filter($tracks,static fn($row)=>!empty($row['solo']));
+    $best=null;
+    foreach($valid as $id=>$m){
+        $row=$tracks[$id]??[];
+        $trim=$row['trim']??null;
+        if(!is_numeric($trim)||abs((float)$trim)>12||$m['peak']===null||!empty($row['muted'])
+            ||($solo&&empty($row['solo']))||($row['volume']??0)<=0)continue;
+        $level=$m['peak']+$trim;
+        if($level<=-3||($best&&$level<=$best['level']))continue;
+        $value=max(-12,$trim-6,floor((-3-$m['peak'])*10)/10);
+        if($value>=$trim)continue;
+        $best=$m+['stem_id'=>$id,'previous'=>(float)$trim,'value'=>$value,'level'=>round($level,2)];
+    }
+    if(!$best)return $answer('No eligible measured track needs a trim reduction. Check Analyze for unavailable sources, mute and solo settings.');
+    $text="{$best['name']} has a source peak of {$best['peak']} dBFS. With current trim the estimated peak is {$best['level']} dBFS. Try {$best['value']} dB trim instead of {$best['previous']} dB to leave more headroom. This cannot repair clipping in the recording.";
+    return $answer($text,$best);
+}
+
+// A completed recommendation may be rejected or used once to request a verified edit.
+function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conversation,array $input,array $media,bool $reject): array
+{
+    $id=(int)($input['preview_id']??0);
+    $q=$pdo->prepare("SELECT command_json FROM agent_studio_history WHERE id=? AND user_id=? AND session_id=? AND role='assistant' AND status='success'");
+    $q->execute([$id,$uid,$session]);
+    $original=$q->fetchColumn();
+    $record=json_decode((string)$original,true);
+    $plan=$record['preview']??null;
+    if(!$plan||isset($record['decision'])||$record['agent_id']!==$agent||$record['conversation_id']!==$conversation
+        ||$record['media']['revision']!==$media['revision']||!$media['complete'])throw new RuntimeException('Preview expired. Request a new suggestion.');
+    if(!$reject){
+        $value=$input['preview_value']??null;
+        $state=$input['state']??[];
+        $track=array_column((array)($state['stems']??[]),null,'id')[$plan['stem_id']]??[];
+        if(!empty($state['recording'])||!is_numeric($track['trim']??null)||(float)$track['trim']!==(float)$plan['previous']
+            ||!(is_int($value)||is_float($value))||!is_finite($value)||$value<max(-12,$plan['previous']-6)||$value>=$plan['previous'])
+            throw new RuntimeException('Trim changed or outside preview range. Request a new suggestion.');
+    }
+    $record['decision']=$reject?'rejected':'requested';
+    $u=$pdo->prepare('UPDATE agent_studio_history SET command_json=? WHERE id=? AND user_id=? AND command_json=?');
+    $u->execute([json_encode($record,JSON_THROW_ON_ERROR),$id,$uid,$original]);
+    if($u->rowCount()!==1)throw new RuntimeException('This preview has already been reviewed.');
+    return $plan;
 }
