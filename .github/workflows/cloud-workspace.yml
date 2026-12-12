@@ -976,6 +976,7 @@ jobs:
           node tests/coding-canvas-live-source-browser.mjs
           node tests/coding-canvas-live-prefix-v1.mjs
           php tests/coding-canvas-workflow-v1.php
+          php tests/coding-canvas-safe-restore-v1.php
           node tests/coding-canvas-workflow-runtime-browser.mjs
           node tests/coding-canvas-workflow-editor-browser.mjs
           node tests/coding-canvas-workflow-http-v1.mjs
@@ -1024,5 +1025,6 @@ jobs:
           php tests/coding-canvas-jobs-v1.php
           php tests/coding-canvas-response-v1.php
           php tests/coding-canvas-workflow-v1.php
+          php tests/coding-canvas-safe-restore-v1.php
           php tests/coding-canvas-source-v1.php
           php tests/coding-canvas-source-context-v1.php

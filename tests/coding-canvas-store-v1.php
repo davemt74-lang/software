@@ -168,6 +168,8 @@ vp3_coding_canvas_mark_tested_v1($pdo,$user,11,$canvasId,2,$newState['state']['r
 $applied = vp3_coding_canvas_activate_v1($pdo,$user,11,$canvasId,2,1);
 canvas_check($applied['revision']['artifact']===$repair && $applied['state']['value']->count===2, 'Repair applies with current live data');
 canvas_denied(409, fn() => vp3_coding_canvas_save_state_v1($pdo,$user,11,$canvasId,1,$applied['state']['revision'],['count'=>9]));
+canvas_denied(409,fn()=>vp3_coding_canvas_activate_v1($pdo,$user,11,$canvasId,1,2));
+vp3_coding_canvas_mark_tested_v1($pdo,$user,11,$canvasId,1,$applied['state']['revision']);
 $rollback = vp3_coding_canvas_activate_v1($pdo,$user,11,$canvasId,1,2);
 canvas_check($rollback['revision']['artifact']===$artifact && $rollback['state']['value']->count===2, 'Rollback selects prior working code and keeps current app data');
 

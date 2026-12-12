@@ -111,6 +111,8 @@ try{
     $changedGrant=canvas_images_fixture_settings($changed,['daily_limit'=>12]);
     check($changedGrant['automatic_triggers']===[],'A newly applied source version cannot inherit the old automatic grant');
     denied(403,fn()=>generate($changed,$changedGrant),'New code needs its own explicit automatic permission');
+    $oldVersion=vp3_coding_canvas_read_v1($pdo,$owner,7,$id,1);
+    vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,1,$oldVersion['state']['revision']);
     $restored=vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,1,2);
     $restoredGrant=canvas_images_fixture_settings($restored,['daily_limit'=>12,'automatic_triggers'=>['startup']]);
     check(generate($restored,$restoredGrant,'startup','cover-v1')['id']===$first['id'],'Restoring an exact approved source reuses its existing automatic image');

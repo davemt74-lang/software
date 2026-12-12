@@ -451,6 +451,8 @@
   });
   const test = button('Test preview',() => void testPreview());
   const testAndRepair=button('Test & repair',()=>void workflowEditor?.start(true));
+  const recoverCopy = button('Create recovery draft',() => void recoverVersion());
+  recoverCopy.hidden=true;
   const apply = button('Use this version',() => void applyVersion());
   const hideApp = button('Hide app from shortcuts',() => void setAppHidden());
   const remove = button('Delete canvas…',() => showDelete(true));
@@ -521,7 +523,7 @@
   const viewWorking = button('View working version',() => {
     if (!locked && matches() && current?.canvas.active_revision) void openSaved(current.canvas.id,current.canvas.active_revision);
   });
-  actions.append(test,testAndRepair,apply,viewWorking,openInApp,sendPhone,hideApp,remove);
+  actions.append(test,testAndRepair,apply,recoverCopy,viewWorking,openInApp,sendPhone,hideApp,remove);
 
   const deletion = node('div','','vp3-coding-canvas-controls');
   const deleteFolder = node('input');
@@ -539,7 +541,7 @@
   const appTools=node('details','','vp3-canvas-app-tools');
   const maintenance=node('div','','vp3-coding-canvas-controls');maintenance.append(hideApp,remove);
   appTools.append(node('summary','App settings & publishing'),githubPanel,appSettings,maintenance,deletion);
-  for(const control of [test,testAndRepair,apply,viewWorking,openInApp,hideApp,remove])control.dataset.canvasEditorControl='';
+  for(const control of [test,testAndRepair,apply,recoverCopy,viewWorking,openInApp,hideApp,remove])control.dataset.canvasEditorControl='';
   actions.classList.add('vp3-canvas-primary-actions');headerActions.prepend(actions);
   workspace.hidden = true;
   const editorControls = node('details','','vp3-coding-canvas-editor-controls');
@@ -1674,9 +1676,15 @@
     remove.disabled = locked || working;
     hideApp.disabled = locked || !current?.revision;
     hideApp.textContent = current?.canvas.hidden === true ? 'Show app in shortcuts' : 'Hide app from shortcuts';
-    test.disabled = locked || working || Boolean(sourceEditor?.dirty()) || current?.revision?.status !== 'draft';
+    const prior=current?.revision?.can_rollback===true;
+    const incompatible=prior&&current.revision.compatible===false;
+    const needsOutcome=current?.revision?.requires_checks&&!current.email_source&&(!current.revision.workflow_checks?.length||
+      (current.revision.commands?.includes('app-data')&&!current.revision.workflow_checks.some(check=>check.persist)));
+    recoverCopy.hidden=!prior||current.revision.can_recover_copy!==true||current.email_source===true||!current.source_editor?.can_edit;
+    recoverCopy.disabled=locked||working||Boolean(sourceEditor?.dirty())||recoverCopy.hidden;
+    test.disabled = locked || working || Boolean(sourceEditor?.dirty()) || incompatible || (!prior&&current?.revision?.status !== 'draft');
     apply.disabled = locked || working || Boolean(sourceEditor?.dirty()) || frame?.localSource || !current?.revision || !frame?.ready || !validFrame(frame) ||
-      (!current.revision.can_rollback && (current.revision.status !== 'draft' || !tested())) || current.revision.id === current.canvas.active_revision;
+      incompatible || needsOutcome || (!prior && current.revision.status !== 'draft') || !tested() || current.revision.id === current.canvas.active_revision;
     apply.textContent = current?.revision?.can_rollback ? 'Restore this version' : 'Use this version';
     viewWorking.hidden = !current?.canvas.active_revision || current.canvas.active_revision === current.revision?.id;
     viewWorking.disabled = locked;
@@ -1689,7 +1697,7 @@
     imageGallery?.setBlocked(locked || working || workflowBusy || uncertain);
     updatePublicationControls();
     testAndRepair.disabled=!workflowEditor||test.disabled||workflowBusy||!current?.workflow_testing?.ready||!current?.revision?.workflow_checks?.length;
-    if(workflowBusy)for(const control of [build,emailStart,repair,test,apply,remove,hideApp,sourceMakeChange])control.disabled=true;
+    if(workflowBusy)for(const control of [build,emailStart,repair,test,apply,recoverCopy,remove,hideApp,sourceMakeChange])control.disabled=true;
     workflowEditor?.update();
     if(externalReply())for(const control of [build,repair,sourceMakeChange])control.disabled=true;
     syncComposer();
@@ -1702,7 +1710,7 @@
       expectedDraft:current.canvas.draft_revision,checks:current.revision.workflow_checks??[],report:current.revision.workflow_result??null,
       imageToken:libraryImageSettings()?.token??null,emailSource:current.email_source===true,
       ready:current.workflow_testing?.ready===true,editable:current.workflow_testing?.can_edit===true,
-      canTest:current.revision.status==='draft',visible:editing()&&shown()&&matches()&&!document.hidden,
+      canTest:current.revision.status==='draft'||(current.revision.can_rollback&&current.revision.compatible!==false),visible:editing()&&shown()&&matches()&&!document.hidden,
       blocked:locked||activeJob(job)||lastIntent?.pending===true||sourceEditor?.dirty()||sourceEditor?.pending()};
   }
   function workflowChanged(){
@@ -2184,6 +2192,11 @@
     if(data?.revision){
       const reviewed=node('span',(data.revision.status==='draft'?'Draft':'Version')+' v'+data.revision.id,'vp3-canvas-badge');reviewed.dataset.status=data.revision.status;
       revisionBadges.append(reviewed);
+      const v=data.revision;
+      if(v.can_rollback&&v.compatible===false)revisionBadges.append(node('span',v.can_recover_copy?'Data format changed · recover a separate draft':'No compatible snapshot · adapt the source in a new draft','vp3-canvas-badge'));
+      else if(v.can_rollback&&!v.test_passed)revisionBadges.append(node('span','Test with current data before restoring','vp3-canvas-badge'));
+      if(v.requires_checks&&!data.email_source&&(!v.workflow_checks?.length||(v.commands?.includes('app-data')&&!v.workflow_checks.some(check=>check.persist))))
+        revisionBadges.append(node('span',v.commands?.includes('app-data')?'Action and reload check required':'Action check required','vp3-canvas-badge'));
       if(data.canvas.active_revision)revisionBadges.append(node('span','v'+data.canvas.active_revision+' Active','vp3-canvas-badge active'));
     }
     imagePermissions?.bind(imagePermissionContext());
@@ -2753,7 +2766,7 @@
       browserTest = {canvas:candidate.canvasId,revision:candidate.revision,snapshot:candidate.stateRevision,imageToken:candidate.imageToken};
       requestArtwork();
       report(connected ? 'The email deadline test passed with sample data.' :
-        'Preview loaded successfully. You can try the app here before using this version.');
+        'Preview loaded successfully. No workflow was verified.');
     } catch (error) {
       if (validFrame(candidate)) report(error.message);
     } finally {
@@ -2764,6 +2777,22 @@
         updateControls();
       }
     }
+  }
+
+  async function recoverVersion(){
+    if(recoverCopy.disabled||!matches()||!current?.revision?.can_recover_copy)return;
+    if(!window.confirm('Create a separate private draft with this version and its saved records? Your working app and its newer records will stay in place.'))return;
+    const version=epoch, selected=current, copy=crypto.randomUUID();
+    locked=true;updateControls();
+    try{
+      const data=await api('recover_copy',{canvas_id:selected.canvas.id,revision:selected.revision.id,state_revision:selected.state.revision,copy_id:copy});
+      if(epoch!==version||selected!==current||!shown()||!matches())return;
+      if(data.canvas?.id!==copy||data.revision?.status!=='draft')throw new Error('Check your Canvas list for the recovery draft.');
+      renderCanvas(data);
+      report('Separate recovery draft created. Test it before using it. Your working app is unchanged.');
+      scheduleFooterRefresh();
+    }catch(error){if(epoch===version)report(error.message);}
+    finally{if(epoch===version){locked=false;updateControls();}}
   }
 
   async function applyVersion() {

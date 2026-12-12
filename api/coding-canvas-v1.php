@@ -40,10 +40,10 @@ try {
 
     $canvasId = $input->canvas_id ?? null;
     $revision = $input->revision ?? null;
-    if (in_array($action, ['open', 'repair', 'test', 'apply', 'save_state', 'save_source','save_checks','begin_check','finish_check','check_repair', 'delete', 'email_data',
+    if (in_array($action, ['open', 'repair', 'test', 'apply', 'recover_copy', 'save_state', 'save_source','save_checks','begin_check','finish_check','check_repair', 'delete', 'email_data',
         'phone_targets','phone_send','command_grants','save_command_grants','command_data','publication_status','publish','unpublish','set_hidden','save_library_image'], true)
         && !is_string($canvasId)) throw new InvalidArgumentException('Choose a saved Canvas.');
-    if (($revision !== null || in_array($action, ['repair', 'test', 'apply', 'save_state', 'save_source','save_checks','begin_check','finish_check','check_repair', 'email_data','command_data','publish','save_library_image'], true))
+    if (($revision !== null || in_array($action, ['repair', 'test', 'apply', 'recover_copy', 'save_state', 'save_source','save_checks','begin_check','finish_check','check_repair', 'email_data','command_data','publish','save_library_image'], true))
         && (!is_int($revision) || $revision < 1)) throw new InvalidArgumentException('Choose an exact Canvas revision.');
 
     if(in_array($action,['github_context','github_save','github_preview'],true)){
@@ -245,7 +245,7 @@ try {
         }
     } else {
         $stateRevision = $input->state_revision ?? null;
-        if (in_array($action, ['test', 'save_state'], true) && (!is_string($stateRevision)
+        if (in_array($action, ['test', 'save_state', 'recover_copy'], true) && (!is_string($stateRevision)
             || !preg_match('/\A[a-f0-9]{64}\z/D', $stateRevision))) {
             throw new InvalidArgumentException('Open the current Canvas data again.');
         }
@@ -279,6 +279,8 @@ try {
         }
         $result = match ($action) {
             'list' => ['canvases'=>vp3_coding_canvas_list_v1($pdo,$user,$aid),'command_catalog'=>array_values(vp3_coding_canvas_command_library_v1())],
+            'recover_copy' => vp3_canvas_recover_copy_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$stateRevision,
+                is_string($input->copy_id??null)?$input->copy_id:''),
             'open' => vp3_coding_canvas_read_v1($pdo, $user, $aid, $canvasId, $revision),
             'save_library_image' => vp3_coding_canvas_library_image_save_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$expectedImage,$imageId),
             'test' => vp3_coding_canvas_email_test_v1($pdo,$user,$aid,$cid,vp3_coding_canvas_id_v1($canvasId),$revision,$stateRevision,
@@ -298,7 +300,8 @@ try {
             }
         }
     }
-        if (in_array($action,['open','test','apply','save_library_image','save_source','save_checks','begin_check','finish_check','recover_source'],true)) {
+        if($action==='recover_copy')$canvasId=$result['canvas']['id'];
+        if (in_array($action,['open','recover_copy','test','apply','save_library_image','save_source','save_checks','begin_check','finish_check','recover_source'],true)) {
             require_once dirname(__DIR__).'/includes/coding-canvas-email-v1.php';
             $result['email_source'] = vp3_coding_canvas_email_binding_v1($pdo,$user,$aid,$canvasId,$result['revision']['id']) !== null;
             $canvas=vp3_coding_canvas_require_row_v1($pdo,(int)$user['id'],$aid,vp3_coding_canvas_id_v1($canvasId));

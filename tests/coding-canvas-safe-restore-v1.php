@@ -1,0 +1,66 @@
+<?php
+ob_start();require __DIR__."/coding-canvas-jobs-v1.php";ob_end_clean();
+vp3_coding_canvas_job_v1($pdo,$owner,7,11,$replacementJob['run_id'],'stop');
+$id='7f000000-0000-4000-8000-000000000030';
+$v1=['html'=>'<p id="n">Item count</p>', 'css'=>'', 'js'=>'CanvasUI.text("#n",String(CanvasData.get().count));'];
+$v2=['html'=>'<p id="n">Item list</p>', 'css'=>'', 'js'=>'CanvasUI.text("#n",String(CanvasData.get().items.length));'];
+$one=vp3_coding_canvas_save_draft_v1($pdo,$owner,7,11,$id,'Counter',$v1,['count'=>1],commands:['app-data']);
+vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,1,$one['state']['revision']);
+vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,1,null);
+$two=vp3_coding_canvas_save_draft_v1($pdo,$owner,7,11,$id,'List',$v2,[],expectedActive:1,commands:['app-data']);
+vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,2,$two['state']['revision']);
+$active=vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,2,1);
+$data=vp3_coding_canvas_save_state_v1($pdo,$owner,7,$id,2,$active['state']['revision'],['items'=>['A','B']]);
+
+require_once __DIR__.'/../includes/coding-canvas-checks-v1.php';
+$n=0;
+$assert=function($ok,$reason)use(&$n){if(!$ok)throw new RuntimeException($reason);++$n;};
+$deny=function(callable $fn,$reason)use($assert){
+    try{$fn();}catch(RuntimeException $e){if(in_array($e->getCode(),[403,404,409],true)||($reason==='Other owner'&&$e->getMessage()==='That agent is not available.')){$assert(true,$reason);return;}throw $e;}
+    throw new RuntimeException($reason);
+};
+$old=vp3_coding_canvas_read_v1($pdo,$owner,7,$id,1);
+$assert(!$old['revision']['test_passed']&&!$old['revision']['compatible']&&$old['revision']['can_recover_copy'],'An old test cannot certify a different shape');
+$assert(!str_contains(json_encode($old),'state_json'),'Private snapshot never exported in a version response');
+$deny(fn()=>vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,1,$old['state']['revision']),'Incompatible startup proof');
+$deny(fn()=>vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,1,2),'Incompatible rollback');
+$copy='7f000000-0000-4000-8000-000000000031';
+$recover=fn($user,$token)=>vp3_canvas_recover_copy_v1($pdo,$user,7,11,$id,1,$token,$copy);
+$deny(fn()=>$recover(array_replace($owner,['id'=>2]),$old['state']['revision']),'Other owner');
+$deny(fn()=>$recover($owner,$active['state']['revision']),'Stale recovery');
+$private=$recover($owner,$old['state']['revision']);
+$assert($private['canvas']['id']===$copy&&$private['state']['value']->count===1&&$private['revision']['status']==='draft'&&!$private['revision']['test_passed'],'Separate private copy needs testing');
+$deny(fn()=>$recover($owner,$old['state']['revision']),'Lost response cannot duplicate the copy');
+$still=vp3_coding_canvas_read_v1($pdo,$owner,7,$id);
+$assert($still['state']==$data['state']&&$still['canvas']['active_revision']===2,'All live records and working app preserved');
+$more=vp3_coding_canvas_save_state_v1($pdo,$owner,7,$id,2,$still['state']['revision'],['count'=>2,'items'=>['A','B']]);
+vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,1,$more['state']['revision']);
+$other=vp3_coding_canvas_save_state_v1($pdo,$owner,7,$id,2,$more['state']['revision'],['count'=>3,'items'=>['A','B','C']]);
+$deny(fn()=>vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,1,2),'Newer edit invalidates restore preview');
+vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,1,$other['state']['revision']);
+$back=vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,1,2);
+$assert($back['state']['value']==$other['state']['value'],'Compatible restore keeps all newer records');
+vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,2,$back['state']['revision']);
+$again=vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,2,1);
+$assert($again['state']['value']==$other['state']['value'],'Undo returns to the previous working version without data loss');
+$assert(!vp3_canvas_shape_matches_v1([(object)['name'=>'A']],[(object)['name'=>'B'],(object)['title'=>'C']]),'Nested record drift');
+$auto='7f000000-0000-4000-8000-000000000032';
+$code=['html'=>'<button id="add">Add</button><p id="count">0</p>','css'=>'','js'=>'CanvasUI.on("#add","click",()=>CanvasUI.text("#count","1"));'];
+$build=fn($from,$checks)=>vp3_coding_canvas_save_draft_v1($pdo,$owner,7,11,$auto,'Tracker',$code,[],expectedDraft:$from,commands:['app-data'],workflowChecks:$checks,requireChecks:true);
+$proposal=$build(null,[]);
+vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$auto,1,$proposal['state']['revision']);
+$deny(fn()=>vp3_coding_canvas_activate_v1($pdo,$owner,7,$auto,1,null),'Startup alone cannot activate an automatic proposal');
+$plan=[['name'=>'Add one item','steps'=>[['action'=>'click','selector'=>'#add']],
+    'expect'=>['kind'=>'text','selector'=>'#count','value'=>'1','match'=>'equals'],'persist'=>false]];
+$noReload=$build(1,$plan);
+$begin=fn($v,$req)=>vp3_coding_canvas_check_begin_v1($pdo,$owner,7,11,$auto,$v['revision']['id'],$req,$v['revision']['source_hash'],$v['state']['revision'],null);
+$deny(fn()=>$begin($noReload,agent_event_uuid_v1920()),'Require a reload check for app data');
+$plan[0]['persist']=true;
+$withReload=$build(2,$plan);
+$req=agent_event_uuid_v1920();
+$begin($withReload,$req);
+vp3_coding_canvas_check_finish_v1($pdo,$owner,7,11,$auto,3,$req,['passed'=>1,'failed_case'=>null,'step'=>0,'reason'=>'none','email_fixture_checked'=>false]);
+$assert(vp3_coding_canvas_activate_v1($pdo,$owner,7,$auto,3,null)['canvas']['active_revision']===3,'Exact action and reload report accepted');
+vp3_coding_canvas_delete_v1($pdo,$owner,7,$id,true);
+$assert(!vp3_canvas_recovery_point_v1($pdo,$id,1),'Deleting the app removes its private recovery records');
+echo "CANVAS_SAFE_RESTORE=PASS ($n assertions)\n";

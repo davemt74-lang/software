@@ -46,8 +46,8 @@ await page.route('https://workspace.test/api/coding',route=>{
       return respond(result);
     }
     case 'test':
-      assert.equal(body.revision,3);assert.equal(body.state_revision,state.revision);revisions[0].test_passed=true;
-      return respond(detail(id,3));
+      assert.ok([2,3].includes(body.revision));assert.equal(body.state_revision,state.revision);revisions.find(item=>item.id===body.revision).test_passed=true;
+      return respond(detail(id,body.revision));
     case 'apply':{
       assert.equal(body.expected_active_revision,canvas.active_revision);
       const selected=revisions.find(item=>item.id===body.revision);
@@ -266,8 +266,12 @@ try{
   await panel.getByRole('button',{name:'View working version',exact:true}).click();
   await panel.locator('.vp3-coding-canvas-version-status').getByText('Reviewing version 3',{exact:false}).waitFor();
   assert.equal(records('apply').length,1,'Viewing the working version is a read');
+  revisions[1].test_passed=false;
   await panel.getByLabel('Version',{exact:true}).selectOption('2');
   const restore=panel.getByRole('button',{name:'Restore this version',exact:true});
+  await restore.waitFor();
+  assert.ok(await restore.isDisabled(),'An older revision requires a preview against current records');
+  await panel.getByRole('button',{name:'Test preview',exact:true}).click();
   await page.waitForFunction(()=>[...document.querySelectorAll('#chatCodingCanvasV1 button')].some(button=>button.textContent==='Restore this version'&&!button.disabled));
   await restore.click();
   await panel.locator('.vp3-coding-canvas-version-status').getByText('Working version 2',{exact:false}).waitFor();

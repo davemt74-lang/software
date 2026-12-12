@@ -89,6 +89,8 @@ try{
     $before=$calls;vp3_image_tick_v1($pdo,$owner,vp3_image_row_v1($pdo,$owner,$stale['id']),'transport');
     check($calls===$before,'Activating a new app revision invalidates the old queued image before dispatch');
     denied(403,fn()=>view($app,$grant,$gid),'A former active version cannot retain a paid runtime capability');
+    $oldVersion=vp3_coding_canvas_read_v1($pdo,$owner,7,$id,1);
+    vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,1,$oldVersion['state']['revision']);
     $restored=vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,1,2);
     check(view($restored,$grant,$gid)['image_available'],'Restoring the exact previously approved app version restores its own existing images');
     $pixels=vp3_coding_canvas_images_pixels_v1($pdo,$owner,7,11,$id,1,$grant['revision_token'],$gid);

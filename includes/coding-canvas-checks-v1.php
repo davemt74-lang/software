@@ -19,7 +19,7 @@ function vp3_coding_canvas_check_scope_v1(PDO $pdo,array $user,int $aid,int $cid
 
 function vp3_coding_canvas_check_current_v1(array $data,string $source,string $state): void
 {
-    if($data['canvas']['draft_revision']!==$data['revision']['id']||!hash_equals($data['revision']['source_hash'],$source)
+    if((!$data['revision']['can_rollback']&&$data['canvas']['draft_revision']!==$data['revision']['id'])||!hash_equals($data['revision']['source_hash'],$source)
         ||!hash_equals($data['state']['revision'],$state))throw new RuntimeException('This draft or its app data changed. Open the latest version and check it again.',409);
 }
 
@@ -36,6 +36,7 @@ function vp3_coding_canvas_check_begin_v1(PDO $pdo,array $user,int $aid,int $cid
     return vp3_coding_canvas_atomic_v1($pdo,(int)$user['id'],static function()use($pdo,$user,$aid,$cid,$id,$revision,$request,$source,$state,$image):array{
         [$row,$data,$user]=vp3_coding_canvas_check_scope_v1($pdo,$user,$aid,$cid,$id,$revision);
         vp3_coding_canvas_check_current_v1($data,$source,$state);
+        vp3_canvas_validate_preview_v1($data['revision']);
         vp3_coding_canvas_library_image_assert_version_v1($pdo,$row,$revision,$image);
         $checks=$data['revision']['workflow_checks'];
         if(!$checks)throw new RuntimeException('Add a workflow check before testing app actions.',422);
