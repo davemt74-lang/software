@@ -162,18 +162,60 @@ try{
     if($sessionId<1&&$action==='result')throw new RuntimeException('Studio session access changed.',403);
     if($sessionId<1){$s=$pdo->prepare("INSERT INTO agent_studio_sessions (user_id,track_id,status,started_at,last_activity_at) VALUES (?,?,'active',NOW(),NOW())");$s->execute([$userId,$trackId]);$sessionId=(int)$pdo->lastInsertId();}
     $conversationId=stem_agent_v131_conversation($pdo,$userId,$requestedConversation,false,'Stem Studio · '.(string)$track['title'],$agent);
-    if($action==='history'){$s=$pdo->prepare('SELECT id,role,message_text,command_json,status,result_text,created_at FROM agent_studio_history WHERE session_id=? ORDER BY id ASC LIMIT 400');$s->execute([$sessionId]);stem_agent_v105_json(true,['session_id'=>$sessionId,'conversation_id'=>$conversationId,'history'=>array_values(array_filter($s->fetchAll(),static fn(array $row):bool=>(int)(json_decode((string)($row['command_json']??''),true)['agent_id']??-1)===$agentId))]);}
+    if($action==='history'){
+        $cursor=max(0,(int)($input['before_id']??0)) ?: PHP_INT_MAX;
+        $history=[];
+        $s=$pdo->prepare('SELECT id,role,message_text,command_json,status,result_text,created_at FROM agent_studio_history WHERE session_id=? AND user_id=? AND id<? ORDER BY id DESC LIMIT 400');
+        do {
+            $s->execute([$sessionId,$userId,$cursor]);
+            $rows=$s->fetchAll();
+            foreach($rows as $row){
+                $cursor=(int)$row['id'];
+                if((int)(json_decode((string)$row['command_json'],true)['agent_id']??-1)!==$agentId)continue;
+                $history[]=$row;
+                if(count($history)===400)break;
+            }
+        }while(count($rows)===400 && count($history)<400);
+        stem_agent_v105_json(true,['session_id'=>$sessionId,'conversation_id'=>$conversationId,'history'=>array_reverse($history),'before_id'=>count($history)===400?$cursor:0]);
+    }
     if($action==='result'){
-        $historyId=(int)($input['history_id']??0);$status=in_array((string)($input['status']??''),['success','failed','cancelled'],true)?(string)$input['status']:'success';
+        $historyId=(int)($input['history_id']??0);$status=in_array((string)($input['status']??''),['success','failed','cancelled'],true)?(string)$input['status']:'';
+        if(!$status)throw new RuntimeException('Invalid Studio outcome.');
         $resultText=mb_strimwidth(trim((string)($input['result']??'')),0,8000,'…');$sharedReply=mb_strimwidth(trim((string)($input['result_text']??'')),0,8000,'…');$assistantMessageId=max(0,(int)($input['assistant_message_id']??0));
-        $resultMode=(string)($input['input_mode']??'text');$resultMode=$resultMode==='voice'?'voice':'text';
-        stem_agent_result_binding_v235($pdo,$userId,$sessionId,$historyId,$conversationId,$assistantMessageId,$agentId);
-        $s=$pdo->prepare("UPDATE agent_studio_history SET status=?,result_text=?,message_text=COALESCE(NULLIF(?,''),message_text) WHERE id=? AND session_id=?");$s->execute([$status,$resultText,$sharedReply,$historyId,$sessionId]);
+        $binding=stem_agent_result_binding_v235($pdo,$userId,$sessionId,$historyId,$conversationId,$assistantMessageId,$agentId);
+        $resultMode=($binding['input_mode']??'text')==='voice'?'voice':'text';
+        $outcome=$input['outcome']??'legacy';
+        $states=['answer'=>'success','no_change'=>'success','success'=>'success','failed'=>'failed','unsupported'=>'failed','cancelled'=>'cancelled'];
+        if($outcome!=='legacy' && ($states[$outcome]??null)!==$status)throw new RuntimeException('Inconsistent Studio outcome.');
+        $binding['outcome']=$outcome;
+        $binding['observations']=[];
+        foreach(($binding['commands']??[]) as $index=>$command){
+            $row=$input['command_results'][$index]??[];
+            $state=$row['status']??'unknown';
+            if(!in_array($state,['success','failed','unsupported','cancelled','no_change','unverified'],true))$state='unknown';
+            $binding['observations'][]=['status'=>$state,'verified'=>($row['verified']??false)===true];
+        }
+        $eventId=(int)($input['event_id']??0);
+        if($eventId>0){
+            $q=$pdo->prepare("SELECT id FROM agent_edit_events WHERE id=? AND user_id=? AND editor_kind='stem' AND project_id=? AND source_kind='agent' AND conversation_id=?");
+            $q->execute([$eventId,$userId,$trackId,$conversationId]);
+            if($q->fetchColumn())$binding['event_id']=$eventId;
+        }
+        $pdo->beginTransaction();
+        $s=$pdo->prepare("UPDATE agent_studio_history SET status=?,result_text=?,message_text=COALESCE(NULLIF(?,''),message_text),command_json=? WHERE id=? AND session_id=? AND status='pending'");
+        $s->execute([$status,$resultText,$sharedReply,json_encode($binding,JSON_THROW_ON_ERROR),$historyId,$sessionId]);
+        if($s->rowCount()!==1)throw new RuntimeException('Studio proposal already completed.');
         if($conversationId>0&&$assistantMessageId>0&&$sharedReply!==''){
             $owned=$pdo->prepare('SELECT id FROM chat_conversations WHERE id=? AND user_id=? LIMIT 1');$owned->execute([$conversationId,$userId]);
-            if($owned->fetchColumn()){$u=$pdo->prepare("UPDATE chat_messages SET message=? WHERE id=? AND conversation_id=? AND role='assistant'");$u->execute([$sharedReply,$assistantMessageId,$conversationId]);if($u->rowCount()>0)stem_agent_v131_reconcile_brain($user,$conversationId,$assistantMessageId,$sharedReply,$resultMode);$pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);}
+            if($owned->fetchColumn()){$u=$pdo->prepare("UPDATE chat_messages SET message=? WHERE id=? AND conversation_id=? AND role='assistant'");$u->execute([$sharedReply,$assistantMessageId,$conversationId]);$reconcile=$u->rowCount()>0;$pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);}
         }
-        $pdo->prepare('UPDATE agent_studio_sessions SET last_activity_at=NOW() WHERE id=?')->execute([$sessionId]);stem_agent_v105_json(true,['conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId]);
+        $pdo->prepare('UPDATE agent_studio_sessions SET last_activity_at=NOW() WHERE id=?')->execute([$sessionId]);
+        $pdo->commit();
+        if(!empty($reconcile)){
+            try{stem_agent_v131_reconcile_brain($user,$conversationId,$assistantMessageId,$sharedReply,$resultMode);}
+            catch(Throwable $error){error_log('Studio reply saved but Brain sync failed.');}
+        }
+        stem_agent_v105_json(true,['conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId]);
     }
     if($action!=='send')throw new RuntimeException('Unknown Studio Agent action.');
     $message=trim((string)($input['message']??''));if($message==='')throw new RuntimeException('Enter a Studio request.');if(mb_strlen($message)>8000)throw new RuntimeException('That request is too long.');
@@ -195,9 +237,9 @@ try{
 
     $s=$pdo->prepare("INSERT INTO agent_studio_history (session_id,user_id,role,message_text,command_json,status,created_at) VALUES (?,?,'assistant',?,?,'pending',NOW())");$s->execute([$sessionId,$userId,$answer,json_encode(['commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);$historyId=(int)$pdo->lastInsertId();
     $assistantMessageId=stem_agent_v131_append_chat($pdo,$user,$conversationId,'assistant',$answer,$inputMode,['editor'=>'stem','track_id'=>$trackId,'session_id'=>$sessionId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity,'agent_context'=>$agentContext]);
-    $proposal=['conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity];
+    $proposal=['input_mode'=>$inputMode,'conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity];
     $pdo->prepare('UPDATE agent_studio_history SET command_json=? WHERE id=? AND session_id=?')->execute([json_encode($proposal,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),$historyId,$sessionId]);
     agent_tool_log($user,'stem_studio.v105.agent_plan',$message,'queued',['track_id'=>$trackId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity,'agent_context'=>$agentContext],$conversationId);
     $pdo->prepare('UPDATE agent_studio_sessions SET last_activity_at=NOW() WHERE id=?')->execute([$sessionId]);
     stem_agent_v105_json(true,['session_id'=>$sessionId,'conversation_id'=>$conversationId,'history_id'=>$historyId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity]);
-}catch(Throwable $e){stem_agent_v105_json(false,['error'=>$e->getMessage()],400);}
+}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();stem_agent_v105_json(false,['error'=>$e->getMessage()],400);}

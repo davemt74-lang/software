@@ -802,9 +802,9 @@
       waveformQueued:false,
       waveformError:false,
       mediaUnavailable:false,
-      initialGain: Math.max(0, Math.min(1.5, Number(meta.volume || 1))),
+      initialGain: Math.max(0, Math.min(1.5, Number(meta.volume ?? 1))),
       initialPan: Math.max(-1, Math.min(1, Number(meta.pan || 0))),
-      userGain: Math.max(0, Math.min(1.5, Number(meta.volume || 1)))
+      userGain: Math.max(0, Math.min(1.5, Number(meta.volume ?? 1)))
     };
   }).filter(stem => stem.audio);
 
@@ -22932,6 +22932,7 @@
   function v90DiffStates(before,after) {
     const changes = [];
     const walk = (a,b,path) => {
+      if (changes.length > 500) return;
       if (JSON.stringify(a) === JSON.stringify(b)) return;
       if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
         new Set([...Object.keys(a),...Object.keys(b)]).forEach(key => walk(a[key],b[key],path ? `${path}.${key}` : key));
@@ -22940,15 +22941,16 @@
       changes.push({path,before:a ?? null,after:b ?? null});
     };
     walk(before,after,'');
-    return changes.slice(0,500);
+    return changes;
   }
 
   async function v90PostLedger(before,after,meta = {}) {
-    if (!v90LedgerEndpoint || !before || !after) return {changes:[]};
+    if (!before || !after) return {changes:[]};
     const changes = v90DiffStates(before,after);
     if (!changes.length) return {changes:[]};
     try {
-      await fetch(v90LedgerEndpoint,{
+      if (!v90LedgerEndpoint || changes.length > 500) throw new Error('Edit history unavailable or too large.');
+      const response = await fetch(v90LedgerEndpoint,{
         method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({
           action:'record',csrf_token:cfg.csrf,editor_kind:'stem',project_id:Number(trackId),
@@ -22958,10 +22960,17 @@
           before,after,changes
         })
       });
+      const receipt = response.ok && await response.json();
+      if (receipt?.ok !== true || receipt.recorded !== true ||
+          !Number.isSafeInteger(receipt.event_id) || receipt.event_id <= 0) {
+        throw new Error('No edit history receipt.');
+      }
+      return {changes, recorded:true, eventId:receipt.event_id};
     } catch (error) {
       console.warn('Stem edit ledger:',error);
+      setSaveStatus('Edit history unconfirmed. Check your mix before leaving.','error');
+      return {changes, recorded:false};
     }
-    return {changes};
   }
 
   async function v90FlushManualLedger() {
@@ -23121,8 +23130,8 @@
     return {...base,
       media_health:{evidence:'browser_observation',loader:window.StonefellowStemMediaV235?.snapshot?.()||null,failures:window.StonefellowStemMediaHealthV235?.snapshot?.()||[]},
       clips:v91ClipRecords(),selected_clip_id:v91SelectedClipId(),controls:v91ControlManifest(),
-      buses:[...Object.entries(groupState).map(([key,bus])=>({key,name:key,volume:Number(bus.volume||1),muted:Boolean(bus.muted)})),...customBuses.map(bus=>({key:String(bus.key||''),name:String(bus.name||bus.label||bus.key||''),volume:Number(bus.volume||1),muted:Boolean(bus.muted)}))],
-      master:{volume:Number(masterVolume?.value||1),aux_a:Number(auxReturnA?.value||0),aux_b:Number(auxReturnB?.value||0),plugins:(fixedPluginTargets.master.plugins||[]).map((p,index)=>({index,type:p.type,enabled:p.enabled!==false,params:{...p.params}}))},
+      buses:[...Object.entries(groupState).map(([key,bus])=>({key,name:key,volume:Number(bus.volume??1),muted:Boolean(bus.muted)})),...customBuses.map(bus=>({key:String(bus.key||''),name:String(bus.name||bus.label||bus.key||''),volume:Number(bus.volume??1),muted:Boolean(bus.muted)}))],
+      master:{volume:Number(masterVolume?.value??1),aux_a:Number(auxReturnA?.value||0),aux_b:Number(auxReturnB?.value||0),plugins:(fixedPluginTargets.master.plugins||[]).map((p,index)=>({index,type:p.type,enabled:p.enabled!==false,params:{...p.params}}))},
       loop:{active:Boolean(loopActive),start:Number(loopStart||0),end:Number(loopEnd||0)},markers:timelineMarkers.map(x=>({time:Number(x.time||0),label:String(x.label||'')})),regions:timelineRegions.map(x=>({start:Number(x.start||0),end:Number(x.end||0),label:String(x.label||''),note:String(x.note||''),note_id:Number(x.noteId||0),author:String(x.author||''),shared:Boolean(x.shared)})),zoom:Number(timelineZoom||1),snap:String(editSnapMode||'grid'),recording:Boolean(recordingActive),monitoring:Boolean(recordingMonitorEnabled),metronome:window.StonefellowMetronomeV91?.getState?.()||{}
     };
   }

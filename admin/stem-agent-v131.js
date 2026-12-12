@@ -13,7 +13,7 @@
   const initialVoice=!!cfg.voiceMode||!!Voice?.readShared?.(cfg.userId);
   let sessionId=Number(localStorage.getItem(key)||0),busy=false,historyLoaded=false,historyEpoch=0;
   trigger.setAttribute('aria-expanded','false');
-  const panel=document.createElement('aside');panel.className='editor-agent-panel studio-agent-panel';panel.hidden=true;panel.innerHTML=`<div class="editor-agent-history" data-agent-history></div><footer class="editor-agent-footer"><form class="editor-agent-composer" data-agent-form><textarea rows="1" maxlength="8000" placeholder="Message Stonefellow…" aria-label="Message Stonefellow"></textarea><button class="editor-agent-voice${initialVoice?' active':''}" type="button" data-agent-voice aria-label="${initialVoice?'Stop':'Start'} voice conversation" aria-pressed="${initialVoice?'true':'false'}">◉</button><button class="editor-agent-send" type="submit" aria-label="Send message">↑</button></form><small class="editor-agent-status" data-agent-status>${initialVoice?'Listening…':'Every Studio edit is archived to Agent Brain'}</small></footer>`;document.body.appendChild(panel);
+  const panel=document.createElement('aside');panel.className='editor-agent-panel studio-agent-panel';panel.hidden=true;panel.innerHTML=`<div class="editor-agent-history" data-agent-history></div><footer class="editor-agent-footer"><form class="editor-agent-composer" data-agent-form><textarea rows="1" maxlength="8000" placeholder="Message Stonefellow…" aria-label="Message Stonefellow"></textarea><button class="editor-agent-voice${initialVoice?' active':''}" type="button" data-agent-voice aria-label="${initialVoice?'Stop':'Start'} voice conversation" aria-pressed="${initialVoice?'true':'false'}">◉</button><button class="editor-agent-send" type="submit" aria-label="Send message">↑</button></form><small class="editor-agent-status" data-agent-status>${initialVoice?'Listening…':'Studio Agent ready'}</small></footer>`;document.body.appendChild(panel);
   const history=panel.querySelector('[data-agent-history]'),form=panel.querySelector('[data-agent-form]'),input=form.querySelector('textarea'),voiceButton=panel.querySelector('[data-agent-voice]'),status=panel.querySelector('[data-agent-status]');
   const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;');
   const bridge=()=>window.StonefellowStemStudioV91||null;
@@ -30,7 +30,7 @@
     if(visual==='speaking')trigger.classList.add('ai-responding','ai-busy');
     trigger.dataset.agentState=visual;
     trigger.setAttribute('aria-label',visual==='listening'?'AI · listening':visual==='processing'?'AI · thinking':visual==='speaking'?'AI · responding':'AI');
-    status.textContent=visual==='listening'?'Listening…':visual==='processing'?'Thinking…':visual==='speaking'?'Stonefellow is responding…':text||(enabled?'Listening…':'Every Studio edit is archived to Agent Brain');
+    status.textContent=visual==='listening'?'Listening…':visual==='processing'?'Thinking…':visual==='speaking'?'Stonefellow is responding…':text||(enabled?'Listening…':'Studio Agent ready');
     proof.stateTransitions.push({state,visual,at:Date.now()});if(proof.stateTransitions.length>40)proof.stateTransitions.shift();
   }
   function syncVoiceButton(on){voiceButton.setAttribute('aria-pressed',on?'true':'false');voiceButton.classList.toggle('active',on);voiceButton.setAttribute('aria-label',on?'Stop voice conversation':'Start voice conversation');}
@@ -137,7 +137,7 @@
   void editorAgentReady.then(agent=>{EditorAgent=agent||null;if(EditorAgent)registerEditorSurface();});
 
   function overallStatus(results){
-    if(results.some(r=>r.status==='failed'||r.status==='unverified'))return'failed';
+    if(results.some(r=>!VALID_STATUS.has(r.status)||r.status==='failed'||r.status==='unverified'||(r.status==='success'&&r.verified!==true)))return'failed';
     if(results.some(r=>r.status==='unsupported'))return'unsupported';
     if(results.some(r=>r.status==='cancelled'))return'cancelled';
     if(results.some(r=>r.status==='success'))return'success';
@@ -152,6 +152,7 @@
     if(resultStatus==='unsupported')return `I can’t safely execute all of that in Stem Studio yet. ${details}`.trim();
     if(resultStatus==='cancelled')return 'Okay. I did not make that Studio change.';
     if(resultStatus==='no_change')return `No change was needed. ${details}`.trim();
+    if(changes&&!ledger.recorded)return `Applied in Studio. I couldn't confirm the edit history was saved. ${details}`.trim();
     return `Done. I verified the Studio state${changes?` and logged ${changes} exact change${changes===1?'':'s'}`:''}. ${details}`.trim();
   }
 
@@ -174,8 +175,9 @@
       const replyText=reply.querySelector('div');if(replyText)replyText.textContent=responseText;
       reply.querySelector('small').textContent+=` · ${resultStatus}`;
       const historyStatus=resultStatus==='failed'||resultStatus==='unsupported'?'failed':resultStatus==='cancelled'?'cancelled':'success';
-      const resultText=results.map(r=>`[${r.status}] ${r.commandId?`${r.commandId}: `:''}${r.result}`).filter(Boolean).join('; ')+(ledger?.changes?.length?` · ${ledger.changes.length} exact state changes logged`:'');
-      await api({action:'result',history_id:Number(d.history_id||0),assistant_message_id:Number(d.assistant_message_id||0),status:historyStatus,result:resultText,result_text:responseText});
+      const resultText=results.map(r=>`[${r.status}] ${r.commandId?`${r.commandId}: `:''}${r.result}`).filter(Boolean).join('; ')+(ledger?.recorded&&ledger.changes?.length?` · ${ledger.changes.length} exact state changes logged`:'');
+      await api({action:'result',input_mode:inputMode,history_id:Number(d.history_id||0),assistant_message_id:Number(d.assistant_message_id||0),status:historyStatus,outcome:results.length?resultStatus:'answer',
+        event_id:ledger?.recorded?ledger.eventId:0,command_results:results.map(r=>({status:r.status,verified:r.verified===true})),result:resultText,result_text:responseText});
       void AgentContext?.refresh?.(true);
       const navigation=results.find(result=>result.status==='success'&&result.verified&&(result.redirect||result.raw?.redirect));
       busy=false;
@@ -208,6 +210,24 @@
     try{
       const d=await api({action:'history'});if(epoch!==historyEpoch)return;
       history.innerHTML='';(d.history||[]).forEach(h=>line(h.role==='user'?'user':'assistant',h.message_text||'',h.status||''));
+      if(d.before_id){
+        const older=document.createElement('button');
+        older.type='button';older.textContent='Earlier messages';history.prepend(older);
+        let cursor=d.before_id;
+        older.onclick=async()=>{
+          older.disabled=true;
+          try{
+            const page=await api({action:'history',before_id:cursor});
+            const offset=history.scrollHeight-history.scrollTop;
+            const anchor=older.nextSibling;
+            for(const h of page.history)history.insertBefore(line(h.role==='user'?'user':'assistant',h.message_text||'',h.status||''),anchor);
+            cursor=page.before_id;
+            if(!cursor)older.remove();
+            history.scrollTop=history.scrollHeight-offset;
+          }catch{older.textContent='Retry earlier messages';}
+          finally{older.disabled=false;}
+        };
+      }
       if(!d.history?.length){
         const ctx=AgentContext?await AgentContext.refresh(false):null;
         const count=Array.isArray(ctx?.proactive)?ctx.proactive.length:0;

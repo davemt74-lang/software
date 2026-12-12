@@ -81,6 +81,14 @@ try{
  await page.locator('.editor-agent-line.user').filter({hasText:'What needs attention in this production?'}).waitFor();
  const fullLink=page.locator('#vp3AgentChatPopup a').first();assert.match(await fullLink.getAttribute('href'),/conversation_id=101/);
  await page.evaluate(()=>window.VP3AgentOrb.close());
+ const readings=await page.evaluate(()=>{
+   const api=window.StonefellowStemStudioV91,input=document.querySelector('[data-group-volume="vocals"]');
+   return [0,.42,1.5,1].map(value=>{
+     input.value=String(value);input.dispatchEvent(new Event('input',{bubbles:true}));
+     return [api.getMixState().groups.vocals.volume,api.getAgentState().buses.find(b=>b.key==='vocals').volume];
+   });
+ });
+ assert.deepEqual(readings,[[0,0],[.42,.42],[1.5,1.5],[1,1]]);
  await page.locator('#stemPlayButton').click();
  await page.waitForFunction(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.isPlaying(),{timeout:10000});
  await page.waitForTimeout(200);await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.pause());
