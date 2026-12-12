@@ -67,6 +67,7 @@ $noop=vp3_coding_canvas_source_save_v1($pdo,$editorUser,11,14,$editorId,3,$third
 source_check(!$noop['source_saved']&&count($noop['revisions'])===3,'Unchanged source does not create empty revisions');
 vp3_coding_canvas_mark_tested_v1($pdo,$editorUser,11,$editorId,3,$third['state']['revision']);
 $active=vp3_coding_canvas_activate_v1($pdo,$editorUser,11,$editorId,3,1);
+vp3_coding_canvas_mark_tested_v1($pdo,$editorUser,11,$editorId,1,$active['state']['revision']);
 $restored=vp3_coding_canvas_activate_v1($pdo,$editorUser,11,$editorId,1,3);
 source_check($restored['canvas']['active_revision']===1&&$restored['state']['value']->count===7,'Use and Restore preserve current records after manual edits');
 

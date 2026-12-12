@@ -12,6 +12,8 @@ require_once __DIR__.'/coding-canvas-checks-schema-v1.php';
 require_once __DIR__.'/coding-canvas-response-schema-v1.php';
 require_once __DIR__.'/coding-canvas-images-schema-v1.php';
 
+require_once __DIR__.'/coding-canvas-recovery-v1.php';
+
 function vp3_coding_canvas_schema_v1(PDO $pdo): void
 {
     $options = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
@@ -57,6 +59,7 @@ function vp3_coding_canvas_schema_v1(PDO $pdo): void
     require_once __DIR__.'/coding-canvas-source-v1.php';
     vp3_coding_canvas_source_schema_v1($pdo);
     vp3_coding_canvas_checks_schema_v1($pdo);
+    vp3_canvas_recovery_schema_v1($pdo);
     vp3_coding_canvas_response_schema_v1($pdo);
     vp3_coding_canvas_images_schema_v1($pdo);
 }
@@ -220,7 +223,7 @@ function vp3_coding_canvas_revision_public_v1(array $row, array $canvas, string 
         'id' => $id,
         'source_hash' => (string)$row['artifact_hash'],
         'status' => $status,
-        'test_passed' => $everApplied || ($status === 'draft' && $row['tested_state_revision'] === $stateRevision),
+        'test_passed' => $status === 'active' || $row['tested_state_revision'] === $stateRevision,
         'can_rollback' => $everApplied && $status !== 'active',
         'created_at' => (string)$row['created_at'],
     ];
@@ -261,6 +264,15 @@ function vp3_coding_canvas_details_v1(PDO $pdo, array $row, ?int $version = null
         $versions[] = $info;
         if ($info['id'] !== $version) continue;
         $selected = $info + vp3_coding_canvas_artifact_projection_v1($pdo, $row, $candidate);
+        $point=vp3_canvas_recovery_point_v1($pdo,$canvas['id'],$version);
+        $selected['requires_checks']=!empty($point['require_checks']);
+        if($selected['can_rollback']){
+            require_once __DIR__.'/coding-canvas-command-grants-v1.php';
+            $prior=isset($point['state_json'])?json_decode($point['state_json'],false,25):null;
+            $selected['compatible']=$prior instanceof stdClass && vp3_canvas_shape_matches_v1($prior,$state['value']);
+            $selected['can_recover_copy']=$prior instanceof stdClass && !array_diff($selected['commands'],['app-data'])
+                && !empty(vp3_coding_canvas_command_settings_v1($pdo,$row)['app_data']['app_access']);
+        }
         $selected['workflow_result']=vp3_coding_canvas_check_report_v1($candidate['workflow_result_json']??null);
     }
     if ($selected === null) throw new RuntimeException('Coding Canvas revision not found.', 404);
@@ -304,7 +316,7 @@ function vp3_coding_canvas_create_folder_v1(PDO $pdo, array $user, string $id, s
 
 function vp3_coding_canvas_save_draft_v1(
     PDO $pdo, array $user, int $agentId, int $cid, string $canvasId, string $title, array $code, array $initialState,
-    int $runId = 0, ?int $expectedDraft = null, ?int $expectedActive = null, array $commands = [], array $workflowChecks = []
+    int $runId = 0, ?int $expectedDraft = null, ?int $expectedActive = null, array $commands = [], array $workflowChecks = [], bool $requireChecks = false
 ): array {
     $agent = vp3_coding_canvas_authority_v1($pdo, $user, $agentId, true);
     $id = vp3_coding_canvas_id_v1($canvasId);
@@ -319,7 +331,7 @@ function vp3_coding_canvas_save_draft_v1(
     $json=json_encode($source,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
 
     return vp3_coding_canvas_atomic_v1($pdo, $owner, static function () use (
-        $pdo, $user, $agent, $owner, $agentId, $cid, $id, $title, $json, $initialState, $runId, $expectedDraft, $expectedActive
+        $pdo, $user, $agent, $owner, $agentId, $cid, $id, $title, $json, $initialState, $runId, $expectedDraft, $expectedActive, $requireChecks
     ): array {
         $row = vp3_coding_canvas_row_v1($pdo, $owner, $agentId, $id, true);
         if (!$row) {
@@ -363,6 +375,7 @@ function vp3_coding_canvas_save_draft_v1(
         $pdo->prepare('INSERT INTO vp3_coding_canvas_versions_v1
             (canvas_id, revision, run_id, code_item_id, artifact_hash) VALUES (?,?,?,?,?)')
             ->execute([$id, $version, $runId > 0 ? $runId : null, $codeItem, hash('sha256', $json)]);
+        if($requireChecks)vp3_canvas_checkpoint_v1($pdo,$id,$version,null,true);
         $pdo->prepare('UPDATE vp3_coding_canvases_v1 SET draft_revision=?,updated_at=CURRENT_TIMESTAMP WHERE id=?')
             ->execute([$version, $id]);
         return vp3_coding_canvas_details_v1(
@@ -380,10 +393,11 @@ function vp3_coding_canvas_mark_tested_v1(
     return vp3_coding_canvas_atomic_v1($pdo, $owner, static function () use ($pdo, $owner, $agentId, $id, $revision, $stateRevision, $expectedImage): array {
         $row = vp3_coding_canvas_require_row_v1($pdo, $owner, $agentId, $id, true);
         $details = vp3_coding_canvas_details_v1($pdo, $row, $revision);
-        if ($details['canvas']['draft_revision'] !== $revision || !hash_equals($details['state']['revision'], $stateRevision)) {
+        if ((!$details['revision']['can_rollback'] && $details['canvas']['draft_revision'] !== $revision) || !hash_equals($details['state']['revision'], $stateRevision)) {
             throw new RuntimeException('The draft or saved app data changed. Reload it before testing again.', 409);
         }
         vp3_coding_canvas_library_image_assert_version_v1($pdo,$row,$revision,$expectedImage);
+        if($details['revision']['can_rollback'])vp3_canvas_validate_preview_v1($details['revision']+['startup_only'=>true]);
         if($details['revision']['workflow_checks']){
             $report=$details['revision']['workflow_result'];
             if(($report['status']??null)!=='passed'||!hash_equals($stateRevision,(string)($report['state_revision']??''))
@@ -403,7 +417,7 @@ function vp3_coding_canvas_activate_v1(
     vp3_coding_canvas_authority_v1($pdo, $user, $agentId, true);
     $id = vp3_coding_canvas_id_v1($canvasId);
     $owner = (int)$user['id'];
-    return vp3_coding_canvas_atomic_v1($pdo, $owner, static function () use ($pdo, $owner, $agentId, $id, $version, $expectedActive, $expectedImage): array {
+    return vp3_coding_canvas_atomic_v1($pdo, $owner, static function () use ($pdo, $user, $owner, $agentId, $id, $version, $expectedActive, $expectedImage): array {
         $row = vp3_coding_canvas_require_row_v1($pdo, $owner, $agentId, $id, true);
         $details = vp3_coding_canvas_details_v1($pdo, $row, $version);
         $canvas = $details['canvas'];
@@ -414,9 +428,14 @@ function vp3_coding_canvas_activate_v1(
         if ($canvas['active_revision'] === $version) return $details;
         $isDraft = $canvas['draft_revision'] === $version;
         $revision = $details['revision'];
-        if (!$revision['can_rollback'] && (!$isDraft || !$revision['test_passed'])) {
+        if($revision['requires_checks']&&!$revision['workflow_checks']){
+            $revision['sample_verified']=vp3_canvas_email_outcome_v1($pdo,$user,$agentId,$details);
+        }
+        vp3_canvas_validate_preview_v1($revision);
+        if ((!$revision['can_rollback'] && !$isDraft) || !$revision['test_passed']) {
             throw new RuntimeException('Test the current draft against the current app data before applying it.', 409);
         }
+        if($expectedActive!==null)vp3_canvas_checkpoint_v1($pdo,$id,$expectedActive,$row['state_content'],false);
         $pdo->prepare('UPDATE vp3_coding_canvas_versions_v1 SET ever_activated=1 WHERE canvas_id=? AND revision=?')
             ->execute([$id, $version]);
         $pdo->prepare('UPDATE vp3_coding_canvases_v1
@@ -486,6 +505,8 @@ function vp3_coding_canvas_delete_v1(PDO $pdo, array $user, int $agentId, string
                 ->execute([$owner, $folderId, VP3_CODING_CANVAS_ICON_FILE_V1, VP3_CODING_CANVAS_THUMBNAIL_PREFIX_V1.'%',
                     VP3_CODING_CANVAS_LIBRARY_IMAGE_PREFIX_V1.'%']);
         }
+        if(schema_metadata_table_exists($pdo,'vp3_canvas_recovery_v1'))
+            $pdo->prepare('DELETE FROM vp3_canvas_recovery_v1 WHERE canvas_id=?')->execute([$id]);
         $pdo->prepare('DELETE FROM vp3_coding_canvases_v1 WHERE id=?')->execute([$id]);
         if ($deleteFolder) shared_folders_v161_delete($pdo, $user, $folderId);
         return ['id' => $id, 'folder_id' => $folderId, 'deleted' => true, 'folder_deleted' => $deleteFolder];

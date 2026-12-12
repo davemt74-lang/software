@@ -339,6 +339,8 @@ function vp3_coding_canvas_execute_v1(PDO $pdo, array $user, array $claim, ?call
         $commands = vp3_coding_canvas_command_list_v1($goal['commands'] ?? $source['revision']['commands'] ?? []);
         $attribution = ['agent_id'=>$agentId,'conversation_id'=>$cid];
         if($specialistRuntime->receipt())$attribution['_specialist_runtime']=$specialistRuntime;
+        $requireChecks=isset($goal['initiative_origin'])||!empty($source['revision']['requires_checks']);
+        if($requireChecks)$attribution['require_outcome']=true;
         if($source!==null)$attribution['workflow_checks']=$source['revision']['workflow_checks'];
         require_once __DIR__.'/coding-canvas-response-v1.php';
         $lastHeartbeat=microtime(true);
@@ -388,7 +390,8 @@ function vp3_coding_canvas_execute_v1(PDO $pdo, array $user, array $claim, ?call
             $pdo, $user, $agentId, $source['canvas']['conversation_id'] ?? $cid, $canvasId,
             $source['canvas']['title'] ?? $draft['title'], $draft['artifact'], [], $runId,
             $goal['expected_draft'], $goal['expected_active'], $commands,
-            $source!==null?$source['revision']['workflow_checks']:vp3_coding_canvas_checks_v1($draft['workflow_checks']??[])
+            ($source!==null&&(!$requireChecks||$source['revision']['workflow_checks']))?$source['revision']['workflow_checks']:vp3_coding_canvas_checks_v1($draft['workflow_checks']??[]),
+            $requireChecks
         );
         $result = [
             'canvas_id' => $canvasId, 'canvas_revision' => $saved['revision']['id'],

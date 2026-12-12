@@ -102,7 +102,7 @@ function vp3_coding_canvas_source_save_v1(PDO $pdo,array $user,int $agentId,int 
         $q=$pdo->prepare('SELECT edit_origin_revision FROM vp3_coding_canvas_versions_v1 WHERE canvas_id=? AND revision=?');
         $q->execute([$id,$base]);$origin=$q->fetchColumn();$origin=$origin===null||$origin===false?$base:(int)$origin;
         if ($origin<1||$origin>$base)throw new RuntimeException('This source history could not be verified.',409);
-        $saved=vp3_coding_canvas_save_draft_v1($pdo,$user,$agentId,(int)$row['conversation_id'],$id,$row['title'],$artifact,[],0,$expectedDraft,$expectedActive,$selected['revision']['commands'],$checks);
+        $saved=vp3_coding_canvas_save_draft_v1($pdo,$user,$agentId,(int)$row['conversation_id'],$id,$row['title'],$artifact,[],0,$expectedDraft,$expectedActive,$selected['revision']['commands'],$checks,$selected['revision']['requires_checks']);
         $q=$pdo->prepare('UPDATE vp3_coding_canvas_versions_v1 SET edit_base_revision=?,edit_origin_revision=?,edit_request_id=?,edit_request_hash=? WHERE canvas_id=? AND revision=? AND run_id IS NULL');
         $q->execute([$base,$origin,$requestId,$hash,$id,$saved['revision']['id']]);
         return vp3_coding_canvas_details_v1($pdo,vp3_coding_canvas_require_row_v1($pdo,$owner,$agentId,$id),$saved['revision']['id'])+['source_saved'=>true];

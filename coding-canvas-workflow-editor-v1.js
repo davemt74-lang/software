@@ -38,7 +38,7 @@
       steps.textContent=recording?recording.steps.length+' / 12 recorded actions. Use the sample app, then enter the expected result.':'';
       if(!c?.ready)status.textContent='Run Database Upgrade to enable saved workflow checks.';
       else if(!message){const report=c.report;
-        status.textContent=report?.status==='passed'?'Saved workflow checks passed for this version.':report?.status==='failed'?'A saved workflow check failed. Review the check or choose Test & repair.':c.checks?.length?'Test the listed workflows with empty app data and sample connected sources.':'No workflow checks are saved. Record the app’s main task to test its behavior.';}
+        status.textContent=report?.status==='passed'&&report.state_revision===c.stateRevision?(c.checks.some(check=>check.persist)?'Workflow verified, including a reload.':'Workflow verified. No reload check was run.'):report?.status==='failed'?'A saved workflow check failed. Review the check or choose Test & repair.':c.checks?.length?'Test the listed workflows with empty app data and sample connected sources.':'No workflow checks are saved. Record the app’s main task to test its behavior.';}
     }
     for(const input of [name.input,expected.input])input.addEventListener('input',refresh);
     function rejectFrame(error){if(pendingFrame){clearTimeout(pendingFrame.timer);const old=pendingFrame;pendingFrame=null;old.reject(error);}}
