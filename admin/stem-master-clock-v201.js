@@ -18,6 +18,28 @@
     let running=false;
     let source='fallback';
     let lastTimeline=0;
+    let offsets=[],correction=0,correctFrom=0;
+    // One correction per native-speed streaming start. An isolated late track
+    // must go through drift recovery, never steer the master clock.
+    function observeStreams(errors){
+      if(!running||rate!==1||source!=='audio-context'||correction)return false;
+      const now=readClock();
+      const elapsed=now.time-anchorClock;
+      if(now.source!==source||elapsed<.15||elapsed>4)return false;
+      const values=errors.filter(Number.isFinite).sort((a,b)=>a-b);
+      if(values.length<2||values.length!==errors.length||values.at(-1)-values[0]>.04){
+        offsets=[];return false;
+      }
+      const middle=Math.floor(values.length/2);
+      const median=(values[middle]+values[Math.floor((values.length-1)/2)])/2;
+      if(Math.abs(median)<.02||Math.abs(median)>.12){offsets=[];return false;}
+      if(offsets.length&&Math.abs(median-offsets[0])>.012)offsets=[];
+      offsets.push(median);
+      if(offsets.length<3)return false;
+      correction=offsets.sort((a,b)=>a-b)[1];
+      correctFrom=now.time;
+      return true;
+    }
 
     const readClock=()=>{
       const audio=Number(audioNow());
@@ -31,11 +53,14 @@
       // Never mix two clock epochs during a running transport. AudioContext
       // availability changes are adopted at the next explicit anchor.
       if(now.source!==source)return lastTimeline;
-      lastTimeline=Math.max(0,anchorTimeline+Math.max(0,now.time-anchorClock)*rate);
+      // Ease in over two seconds so the playhead never jumps backward.
+      const blend=Math.min(1,Math.max(0,(now.time-correctFrom)/2));
+      lastTimeline=Math.max(0,anchorTimeline+Math.max(0,now.time-anchorClock)*rate+correction*blend);
       return lastTimeline;
     };
 
     const anchor=(position,nextRate,shouldRun,clockAt=null)=>{
+      offsets=[];correction=0;correctFrom=0;
       anchorTimeline=cleanPosition(position);
       rate=cleanRate(nextRate);
       const now=readClock();
@@ -51,7 +76,7 @@
       pause(position=current()){return anchor(position,rate,false);},
       seek(position){return anchor(position,rate,running);},
       setRate(nextRate){return anchor(current(),nextRate,running);},
-      current,
+      current,observeStreams,
       snapshot(){return {position:current(),rate,running,source,anchorClock,anchorTimeline};}
     });
   }

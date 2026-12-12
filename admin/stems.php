@@ -21,9 +21,9 @@ $html = preg_replace('~<link\b[^>]*\bdata-admin-tech-theme\b[^>]*>~i', '', $html
 $html = str_replace('</head>', '<link rel="stylesheet" href="' . e(url('/admin/stem-controls.css?v=media-20261026-' . substr(hash_file('sha256',__DIR__.'/stem-controls.css'),0,12))) . '"></head>', $html);
 
 $token = 'stem-recovery-v235-20261122';
-$transportToken = 'fd32ec14';
+$transportToken = '93ff0585';
 $projectLoaderToken = 'b4848d84';
-$coreToken = '15759c3b';
+$coreToken = '783003a7';
 $editingToken = 'stem-editing-foundation-v209-20260901';
 $professionalEditingToken = 'stem-professional-editing-v210-20260901';
 $automationMixerToken = 'stem-automation-mixer-v211-20260901';

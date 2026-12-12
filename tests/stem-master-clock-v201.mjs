@@ -75,3 +75,33 @@ assert.doesNotMatch(studio,/startedAt\s*=/);
 assert.ok(page.indexOf('stem-master-clock-v201.js') < page.indexOf('stem-transport-v200.js'));
 
 console.log('STEM_MASTER_CLOCK_V201=PASS');
+
+// Steady decoder latency should not cut off the song or jump the playhead.
+for(const offset of [-.1,.08]){
+  let time=0;
+  const native=clockApi.createClock({audioNow:()=>time});
+  native.start(0,1);
+  const observations=[offset+.005,offset,offset-.005];
+  time=.25;assert.equal(native.observeStreams(observations),false);
+  time=.50;assert.equal(native.observeStreams(observations),false);
+  time=.75;assert.equal(native.observeStreams(observations),true);
+  let previous=native.current();assert.equal(previous,.75);
+  for(let tick=1;tick<=200;tick++){
+    time=.75+tick/100;
+    const next=native.current();
+    assert.ok(next>previous&&next-previous<.011);
+    previous=next;
+  }
+  assert.ok(Math.abs(native.current()-(time+offset))<1e-8);
+  time=3600;assert.ok(Math.abs(native.current()-(3600+offset))<1e-8);
+  native.seek(15);assert.equal(native.current(),15);
+  native.pause();time+=5;assert.equal(native.current(),15);
+}
+for(const errors of [[-.08],[-.08,.08],[NaN,-.08],[-.3,-.3],[-.01,-.01]]){
+  let time=0;
+  const native=clockApi.createClock({audioNow:()=>time});
+  native.start(0);
+  for(time=.25;time<=5;time+=.25)assert.equal(native.observeStreams(errors),false);
+  assert.equal(native.current(),time);
+}
+console.log('STEM_STREAM_CLOCK=PASS bounded adjustment, stable one-hour clock, stop and seek, invalid or divergent samples');
