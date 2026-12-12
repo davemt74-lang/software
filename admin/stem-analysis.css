@@ -1,0 +1,14 @@
+dialog.vp3-stem-analysis{box-sizing:border-box;width:min(780px,95vw);max-height:88vh;overflow:auto;border:1px solid #435566;border-radius:15px;padding:0 18px 18px;background:#111b25;color:#eff5fc;font:14px/1.45 system-ui;overscroll-behavior:contain}
+.vp3-stem-analysis::backdrop{background:#040810bb}
+.vp3-stem-analysis header{position:sticky;top:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 0;background:#111b25;z-index:2}
+.vp3-stem-analysis h2{margin:0 auto 0 0;font-size:19px;color:inherit}
+.vp3-stem-analysis button{padding:9px 12px;border:0;border-radius:8px;background:#334759;color:white;font:inherit;min-height:42px;cursor:pointer}
+.vp3-stem-analysis button:first-of-type{background:#65e2cc;color:#092823;font-weight:650}
+.vp3-stem-analysis p{color:#bdcddb;margin:6px 0;overflow-wrap:anywhere}
+.vp3-stem-analysis [role=status]{color:#75ecd7;font-weight:bold}
+.vp3-stem-analysis article{background:#1b2a38;padding:16px;margin:12px 0 0;border-radius:10px}
+.vp3-stem-analysis h3{font-size:16px;color:inherit;margin:0;overflow-wrap:anywhere}
+.vp3-stem-analysis dl,.stem-analysis-bands{display:grid;grid-template-columns:repeat(auto-fit,minmax(123px,1fr));gap:10px}
+.vp3-stem-analysis dt,.stem-analysis-bands label{color:#b3c8d9;font-size:12px}
+.vp3-stem-analysis dd{margin:2px 0;font-variant-numeric:tabular-nums}
+.stem-analysis-bands progress{display:block;width:100%;height:9px;accent-color:#65e2cc}

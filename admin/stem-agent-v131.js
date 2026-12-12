@@ -227,7 +227,10 @@
     historyEpoch+=1;
     voice?.stopListening(false);line('user',msg);busy=true;setAgentState('processing','Thinking…');const b=bridge();
     try{
+      const analyze=/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i.test(msg);
+      const measurements=analyze?await window.VP3StemAnalysis?.inspect():null;
       const state=b?.getAgentState?.()||{};
+      if(measurements)state.source_analysis=measurements;
       const d=await api({action:'send',message:msg,input_mode:inputMode,state});
       const reply=line('assistant',d.commands?.length?'Working on it…':(d.answer||''));const results=[];
       for(const review of d.reviews||[])attachReview(reply,review.history_id,review);

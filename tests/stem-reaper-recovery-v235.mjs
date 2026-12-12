@@ -77,6 +77,18 @@ try{
  assert.deepEqual((await ask('Set track 1 volume to 50%',missing)).commands,[]);
  assert.equal((await post('stem-agent-v105',{...feedback,choice:'forgotten',version:1})).status,200);
  assert.equal((await ask('Show my mix preferences')).reviews.length,0);
+ const reading={...media_health.loader.stems[0],channels:1,duration:1,peak:0,lufs:-12,fullScale:3,firstAt:.5,quietPct:5,longestQuiet:.05,bands:[10,20,40,20,10]};
+ const report=async(message,row=reading,health=media_health)=>(await post('stem-agent-v105',{action:'send',message,input_mode:'text',state:{media_health:health,source_analysis:[row]}})).json();
+ const analyzed=await report('Analyze stems');
+ assert.deepEqual(analyzed.commands,[]);
+ assert.match(analyzed.answer,/1 of 19 measured.*18 unmeasured/s);
+ assert.match(analyzed.answer,/-12 LUFS/);
+ assert.match((await report('Which stems are clipping?')).answer,/3 full-scale samples, first at 0.5s/);
+ assert.match((await report('Which is loudest?')).answer,/-12 LUFS/);
+ for(const invalid of [{version:'old'},{id:99999},{peak:'fake'},{bands:[0,0,0,0,'fake']}])
+   assert.match((await report('Analyze stems',{...reading,...invalid})).answer,/0 of 19 measured/);
+ const offline=structuredClone(media_health);offline.loader.stems[0].state='failed';
+ assert.match((await report('Analyze stems',reading,offline)).answer,/0 of 19 measured/);
  console.log('STEM_REAPER_RECOVERY_V235=PASS compressed ZIP, 19 unmatched-source MP3s, metadata, actual PHP media bytes/ranges, foreign-owner denial and preserved mix/history');
 }finally{f.close();}
 await import('./stem-direct-client.mjs');

@@ -165,3 +165,54 @@ function stem_review_suggestions(PDO $pdo,int $uid,int $trackId,int $agentId,int
     }
     return $suggestions;
 }
+
+// Browser observations are for read-only answers, never edits or preference evidence.
+function stem_analysis_report(array $sources,array $media,array $input,string $message): string
+{
+    $observed=[];
+    foreach($input as $m){
+        if(is_array($m)&&is_int($m['id']??null))$observed[$m['id']]=$m;
+    }
+    $number=static fn($v,$lo,$hi)=> (is_int($v)||is_float($v))&&is_finite($v)&&$v>=$lo&&$v<=$hi;
+    $lines=[];$loudest=null;$clips=[];$silent=[];$total=0;
+    preg_match('/\b(?:track|stem)\s*#?(\d+)\b/i',$message,$target);
+    foreach($sources as $index=>$row){
+        $id=(int)$row['id'];
+        if(!isset($media['states'][$id])||(isset($target[1])&&$index+1!==(int)$target[1]))continue;
+        $total++;
+        $m=$observed[$id]??[];
+        if($media['states'][$id]!=='ready'||($m['version']??null)!==hash('sha256',$row['file_path'].':'.($row['updated_at']??'')))continue;
+        $bands=$m['bands']??[];
+        if(!is_array($bands)||!array_is_list($bands)||count($bands)!==5
+            ||count(array_filter($bands,fn($v)=>$number($v,0,100)))!==5
+            ||!in_array($m['channels']??0,[1,2],true)
+            ||!$number($m['duration']??null,0,700)
+            ||!$number($m['quietPct']??null,0,100)
+            ||!$number($m['longestQuiet']??null,0,$m['duration'])
+            ||!is_int($m['fullScale']??null)||!$number($m['fullScale'],0,700*96000)
+            ||($m['fullScale']&&!$number($m['firstAt']??null,0,$m['duration']))
+            ||!array_key_exists('peak',$m)||!array_key_exists('lufs',$m)
+            ||($m['peak']!==null&&!$number($m['peak'],-1000,100))
+            ||($m['lufs']!==null&&!$number($m['lufs'],-70,100))
+            ||($m['peak']===null&&($m['fullScale']||$m['lufs']!==null||$m['quietPct']!=100||array_sum($bands)!=0))
+            ||($m['channels']===2&&$m['peak']!==null&&!$number($m['rightPct']??null,0,100)))continue;
+        $name='Track '.($index+1).' '.mb_substr((string)$row['stem_name'],0,64);
+        if($m['peak']===null){$silent[]=$name;$lines[]=$name.' · silent';continue;}
+        if($m['lufs']!==null&&(!$loudest||$m['lufs']>$loudest[0]))$loudest=[$m['lufs'],$name];
+        $clip=$m['fullScale']?"{$m['fullScale']} full-scale samples, first at {$m['firstAt']}s":'';
+        if($clip)$clips[]=$name.' · '.$clip;
+        $level=$m['lufs']===null?'LUFS unavailable':$m['lufs'].' LUFS';
+        $balance=$m['channels']===1?'mono':"{$m['rightPct']}% right";
+        $lines[]=trim("$name · $level · peak {$m['peak']} dBFS · {$m['quietPct']}% quiet (longest {$m['longestQuiet']}s) · $balance · bands ".implode('/',$bands).'% '.$clip);
+    }
+    if(!$total)return 'No matching audio track.';
+    $count=count($lines);
+    $summary="Browser analysis before mixing · $count of $total measured.";
+    if($total>$count)$summary.=' '.($total-$count).' unmeasured. Check Analyze in the toolbar.';
+    if(!$count)return $summary;
+    if(preg_match('/\bloudest\b/i',$message))return $summary.($loudest?" Loudest measured with integrated loudness: {$loudest[1]} ({$loudest[0]} LUFS).":' No integrated loudness available.');
+    if(preg_match('/\bclipping\b/i',$message))return $summary.($clips?" Possible clipping among measured sources.\n".implode("\n",$clips):' No full-scale samples detected in measured sources.');
+    if(preg_match('/\bsilent\b/i',$message))return $summary.($silent?' Silent sources include '.implode(', ',$silent).'.':' No fully silent measured sources.');
+    return $summary." Bands in order from bass through low mids, mids, presence and highs.\n".implode("\n",array_slice($lines,0,12))
+        .($count>12?"\nOpen Analyze for all results or ask about a track by number.":'');
+}

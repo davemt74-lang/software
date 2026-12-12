@@ -1,3 +1,4 @@
+import './stem-analysis.mjs';
 import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 

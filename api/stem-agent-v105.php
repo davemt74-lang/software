@@ -253,12 +253,16 @@ try{
     $rawState=is_array($input['state']??null)?$input['state']:[];
     $media=stem_media_evidence($studioStems,(array)($rawState['media_health']??[]));
     $rawState['_studio_media']=$media;
+    $measurements=$rawState['source_analysis']??[];
+    unset($rawState['source_analysis']);
     $advice=preg_match('/\b(suggest|recommend|advice|preferences?)\b/i',$message);
     $controls=[];$showPreferences=false;
     $preferences=$advice&&$canReview()?stem_review_suggestions($pdo,$userId,$trackId,$agentId,$conversationId,$media,$controls):[];
     $direct=$advice?null:stem_agent_v105_direct($message,$studioStems);
     if($media['stale']){
         $direct=['commands'=>[],'answer'=>'Project audio changed. Reload Studio before editing the new sources.'];
+    }elseif(preg_match('/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i',$message)){
+        $direct=['commands'=>[],'answer'=>stem_analysis_report($studioStems,$media,is_array($measurements)?$measurements:[],$message)];
     }elseif(preg_match('/^(?:show |review |what are )?(?:my )?(?:saved |approved )?mix preferences[?!. ]*$/i',$message)){
         $showPreferences=true;
         $names=array_column($studioStems,'stem_name','id');

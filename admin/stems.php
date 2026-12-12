@@ -204,6 +204,9 @@ $html = preg_replace_callback('~<audio\\b[^>]*class="stem-audio"[^>]*>~i',static
     return preg_replace('~\\bsrc="([^"]*)"~','data-stem-media-source="$1"',$tag)??$tag;
 },$html)??$html;
 $mediaLoader='<script src="'.e(url('/admin/stem-media-loader-v235.js?v='.substr(hash_file('sha256',__DIR__.'/stem-media-loader-v235.js'),0,12))).'"></script>';
+$analysisAsset=static fn(string $name): string=>e(url('/admin/'.$name.'?v='.substr(hash_file('sha256',__DIR__.'/'.$name),0,12)));
+$mediaLoader.='<link rel="stylesheet" href="'.$analysisAsset('stem-analysis.css').'">'
+    .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" src="'.$analysisAsset('stem-analysis.js').'"></script>';
 $html=preg_replace('~(<script[^>]+src="[^"]*admin/stem-project-loader\\.js[^"]*"[^>]*></script>)~i',$mediaLoader.'$1',$html,1)??$html;
 
 $professionalEditingRuntime = '<link data-stem-editing-v210 rel="stylesheet" href="' . e(url('/admin/stem-professional-editing-v210.css?v=' . $professionalEditingToken)) . '">'
