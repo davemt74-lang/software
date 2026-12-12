@@ -1,17 +1,17 @@
-name: Cloud Education replay and progress
+name: Cloud Education sources and coordination
 on:
   push:
     branches: ['cloud-verify/education-55eb4ca7fb46']
 permissions:
   contents: read
 jobs:
-  replay:
+  sources:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 29c173853897d9bb94baa136626b2a030606f77b
+          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -24,39 +24,19 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run replay on 29c173853897
+      - name: Run sources on 245eeea471b1
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
-          node tests/agent-education-browser-v1.mjs
-          node tests/agent-learning-posts-browser-v1.mjs
-  education:
+          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          php tests/agent-education-signals-v1.php
+          node tests/agent-education-sources-browser-v1.mjs
+  media:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 29c173853897d9bb94baa136626b2a030606f77b
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run education on 29c173853897
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
-          php tests/agent-education-v1.php
-          php tests/agent-curiosity-analysis-v1.php
-  management:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 29c173853897d9bb94baa136626b2a030606f77b
+          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -69,61 +49,55 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run management on 29c173853897
+      - name: Run media on 245eeea471b1
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
+          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          php tests/agent-connection-youtube-activity-v1.php
+          node tests/chat-youtube-playback-browser.mjs
+          php tests/agent-initiative-transcripts-v1.php
+  planning:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - name: Run planning on 245eeea471b1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          php tests/agent-initiative-brainstorm-specialist-v1.php
+          php tests/agent-ob1-executive-v1.php
+          php tests/agent-initiative-engagement-memory-v1.php
+  workers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - name: Run workers on 245eeea471b1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          php tests/agent-initiative-worker-v1.php
+          php tests/agent-initiative-tools-pipeline-v1.php
           php tests/agent-specialist-management-v1.php
-          node tests/specialist-management-http-v1.mjs
-          node tests/specialist-management-browser-v1.mjs
-  knowledge:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 29c173853897d9bb94baa136626b2a030606f77b
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run knowledge on 29c173853897
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
-          php tests/knowledge-library-v161-contract.php
-          php tests/knowledge-library-v161-security-contract.php
-          node tests/knowledge-library-v161-browser-contract.mjs
-          php -l chat.php
-          php -l knowledge.php
-  interactive:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 29c173853897d9bb94baa136626b2a030606f77b
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.51.1
-      - run: bash tools/install-ci-chromium.sh
-      - name: Run interactive on 29c173853897
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
-          node tests/agent-discovery-browser-v1.mjs
-          node tests/agent-top-of-mind-followthrough-v1.mjs
   mysql:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -144,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 29c173853897d9bb94baa136626b2a030606f77b
+          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -152,9 +126,100 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run mysql on 29c173853897
+      - name: Run mysql on 245eeea471b1
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "29c173853897d9bb94baa136626b2a030606f77b"
-          php tests/agent-education-v1.php
+          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          php tests/agent-education-signals-v1.php
           php tests/agent-specialist-management-mysql-v1.php
+  mainfeed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: fixture
+      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_SECTION7_MYSQL_PASSWORD: fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run mainfeed on 245eeea471b1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          node tests/main-feed-agent-navigation.mjs
+          node tests/gmail-scheduled-open-chat.mjs --closed
+          node tests/gmail-scheduled-open-chat.mjs
+          node tests/gmail-scheduled-open-chat.mjs --push
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run replay on 245eeea471b1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          node tests/agent-education-browser-v1.mjs
+          node tests/agent-learning-posts-browser-v1.mjs
+  interactive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run interactive on 245eeea471b1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          node tests/agent-discovery-browser-v1.mjs
+          node tests/agent-top-of-mind-followthrough-v1.mjs
