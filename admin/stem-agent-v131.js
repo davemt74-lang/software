@@ -193,6 +193,12 @@
       label.textContent=name+' · '+c.control+' '+format(feedback?.value??c.value)+' · '+
         ({accepted:'Saved for this song',corrected:'Correction saved',rejected:'Rejected',undone:'Undone',forgotten:'Preference removed'}[choice]||'Use for future suggestions?');
       box.replaceChildren(label);
+      if(c.control==='trim'&&['accepted','corrected'].includes(choice)){
+        const explain=document.createElement('button');explain.type='button';explain.textContent='What have you learned?';
+        explain.style.cssText='min-height:36px;padding:5px 9px;border-radius:8px;cursor:pointer';
+        explain.onclick=()=>sendMessage('What have you learned about my mix?');
+        box.append(explain);
+      }
       const add=(title,action)=>{
         const button=document.createElement('button');button.type='button';button.textContent=title;
         button.style.cssText='min-height:36px;padding:5px 9px;border-radius:8px;cursor:pointer';

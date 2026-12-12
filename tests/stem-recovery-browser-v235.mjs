@@ -142,6 +142,27 @@ try{
  assert.deepEqual(actions,[['accepted',0,19],['forgotten',1,19]]);
  await page.unroute('**/studio-test.php');
  assert.equal(await page.evaluate(()=>window.VP3StemAnalysis.snapshot().length),19,'playback and seek preserve measurements for unchanged sources');
+ let explanationRequest;
+ await page.route('**/studio-test.php',route=>{
+   const body=route.request().postDataJSON();
+   if(body.action==='send'&&body.message==='What have you learned about my mix?'){
+     explanationRequest=body;
+     return route.fulfill({json:{ok:true,history_id:33,answer:'Two similar saved trims.',commands:[]}});
+   }
+   if(body.action==='send')return route.fulfill({json:{ok:true,history_id:32,answer:'Trim reviewed.',commands:[]}});
+   if(body.action==='result'&&body.history_id===32)return route.fulfill({json:{ok:true,candidate:{stem_id:f.stems[0].id,control:'trim',value:0,previous:1}}});
+   if(body.action==='feedback')return route.fulfill({json:{ok:true,feedback:{choice:body.choice,value:body.value},version:1}});
+   return route.fulfill({json:{ok:true}});
+ });
+ await page.locator('.studio-agent-panel textarea').fill('Review this trim');
+ await page.locator('.studio-agent-panel button[type=submit]').click();
+ const reviewed=page.locator('.editor-agent-line.assistant').filter({hasText:'Trim reviewed.'});
+ await reviewed.getByRole('button',{name:'Remember for song',exact:true}).click({timeout:6000});
+ await reviewed.getByRole('button',{name:'What have you learned?',exact:true}).click({timeout:6000});
+ await page.getByText('Two similar saved trims.',{exact:true}).waitFor({timeout:6000});
+ assert.equal(explanationRequest.state.source_analysis,undefined);
+ await page.waitForFunction(()=>window.VP3_ORB_ADAPTER.state().state==='idle',null,{timeout:6000});
+ await page.unroute('**/studio-test.php');
  const sampleId=f.stems[0].id;
  let declined=false,shared=0;
  await page.route('**/studio-test.php',route=>{

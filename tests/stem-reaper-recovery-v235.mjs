@@ -91,10 +91,10 @@ try{
  assert.match((await report('Analyze stems',reading,offline)).answer,/0 of 19 measured/);
  const mixer={media_health,source_analysis:[reading],stems:[{id:reading.id,trim:0,volume:1}]};
  const send=async(data={})=>(await post('stem-agent-v105',{action:'send',message:'Suggest a mix adjustment',state:mixer,...data})).json();
- const offer=async()=>{
+ const offer=async(expected=-3)=>{
    const p=await send();
    assert.deepEqual(p.commands,[],JSON.stringify(p));
-   assert.equal(p.preview.value,-3);
+   assert.equal(p.preview.value,expected);
    assert.equal((await post('stem-agent-v105',{action:'result',outcome:'answer',status:'success',history_id:p.history_id})).status,200);
    return p.history_id;
  };
@@ -107,12 +107,13 @@ try{
  assert.equal((await post('stem-agent-v105',decline)).status,200);
  assert.equal((await post('stem-agent-v105',decline)).status,400);
  assert.equal((await send({preview_id:rejected,preview_value:-3})).ok,false);
+ let lastTrim;
  for(const [value,decision] of [[-3,'accepted'],[-2,'modified']]){
    const preview_id=await offer();
    const apply={message:'Apply preview',preview_id,preview_value:value};
    assert.equal((await send({...apply,preview_value:-7})).ok,false);
    assert.equal((await send({...apply,state:{...mixer,stems:[{id:reading.id,trim:-1}]}})).ok,false);
-   const plan=await send(apply);
+   const plan=await send(apply);lastTrim=plan.history_id;
    assert.deepEqual(plan.commands,[{type:'v159_track_state',action:'trim',stem_ids:[reading.id],value}]);
    assert.equal((await send(apply)).ok,false);
    const change=await (await post(ledger,{...write,action_key:'agent_plan_'+plan.history_id,before:{stems:{[reading.id]:{trim:0}}},after:{stems:{[reading.id]:{trim:value}}},changes:[{path:'stems.'+reading.id+'.trim',before:0,after:value}]})).json();
@@ -121,6 +122,60 @@ try{
    assert.equal(receipt.candidate.value,value);
    assert.equal((await ask('Show my mix preferences')).reviews.length,0);
  }
+ const rememberTrim=async(history_id,value,choice='accepted',version=0)=>{
+   const res=await (await post('stem-agent-v105',{action:'feedback',media_health,history_id,choice,value,version})).json();
+   assert.equal(res.ok,true,JSON.stringify(res));
+ };
+ const explain=()=>ask('What have you learned about my mix?');
+ assert.match((await explain()).answer,/No approved mix/);
+ await rememberTrim(lastTrim,-2);
+ const firstPersonal=await send();
+ assert.equal(firstPersonal.preview.value,-2);
+ assert.equal(firstPersonal.preview.baseline,-3);
+ assert.match(firstPersonal.answer,/Your saved trim is -2 dB/);
+ assert.equal((await send({message:'Preview a mix adjustment'})).preview.value,-2);
+ assert.equal((await send({state:{...mixer,stems:[{...mixer.stems[0],trim:-2}]}})).preview,null);
+ assert.equal((await send({state:{...mixer,source_analysis:[{...reading,peak:2}]}})).preview.value,-5);
+ assert.equal((await send({state:{...mixer,stems:[{...mixer.stems[0],trim:8}]}})).preview.value,2);
+ const approveNext=async(expected,value)=>{
+   const preview_id=await offer(expected);
+   const plan=await send({message:'Apply preview',preview_id,preview_value:value});
+   assert.equal(plan.commands?.[0].value,value,JSON.stringify(plan));
+   const change=await (await post(ledger,{...write,action_key:'agent_plan_'+plan.history_id,before:{stems:{[reading.id]:{trim:0}}},after:{stems:{[reading.id]:{trim:value}}},changes:[{path:'stems.'+reading.id+'.trim',before:0,after:value}]})).json();
+   const receipt=await (await post('stem-agent-v105',{...result,history_id:plan.history_id,event_id:change.event_id})).json();
+   assert.equal(receipt.candidate.value,value);
+   // Merely applying a change cannot influence the next proposal.
+   assert.equal((await send()).preview.value,expected);
+   await rememberTrim(plan.history_id,value);
+   return plan.history_id;
+ };
+ const second=await approveNext(-2,-2.2);
+ const learned=await explain();
+ assert.deepEqual(learned.commands,[]);
+ assert.equal(learned.reviews[0].history_id,second);
+ assert.match(learned.answer,/2 similar corrections/);
+ assert.match(learned.answer,/0.6 dB lower/);
+ const pending=await offer(-2.2);
+ await rememberTrim(second,0,'forgotten',1);
+ assert.equal((await send({message:'Apply preview',preview_id:pending,preview_value:-2.2})).ok,false);
+ assert.equal((await send()).preview.value,-3);
+ assert.match((await explain()).answer,/No approved mix/);
+ await rememberTrim(second,-2.2,'accepted',2);
+ assert.match((await explain()).answer,/1 saved choice .*No later approved comparison/);
+ await approveNext(-2.2,-3.6);
+ const fourth=await approveNext(-3.6,-2.7);
+ const fallback=await send();
+ assert.equal(fallback.preview.value,-3);
+ assert.match(fallback.answer,/farther 2 times/);
+ assert.match((await explain()).answer,/Using the default/);
+ const resumed=await approveNext(-3,-2.4);
+ assert.equal((await send()).preview.value,-2.4);
+ await rememberTrim(resumed,-2.5,'corrected',1);
+ assert.equal((await send()).preview.value,-2.5);
+ await rememberTrim(resumed,0,'undone',2);
+ assert.equal((await send()).preview.value,-3);
+ assert.match((await explain()).answer,/No approved mix/);
+ console.log('STEM_LEARNING=PASS opt-in, repeated corrections, measured comparison, limits, forgetting, invalidation and harmful adaptation fallback');
  console.log('STEM_PREVIEW=PASS bounded suggestion, reject, replay, stale trim, verified acceptance and adjustment, separate learning consent');
  console.log('STEM_REAPER_RECOVERY_V235=PASS compressed ZIP, 19 unmatched-source MP3s, metadata, actual PHP media bytes/ranges, foreign-owner denial and preserved mix/history');
 }finally{f.close();}
