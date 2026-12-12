@@ -110,6 +110,7 @@
     const form=section('Build an exercise','Pick a specialist and a starting point. Use your own topic or choose recent activity.');
     const select=(label,items)=>{
       const wrapper=el('label',label),input=el('select');
+      input.setAttribute('aria-label',label);
       for(const [key,text] of items)input.add(new Option(text,key));
       wrapper.append(input);form.append(wrapper);return input;
     };

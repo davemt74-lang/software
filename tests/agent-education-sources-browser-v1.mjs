@@ -53,9 +53,12 @@ try{
     }
     const panel=page.locator('dialog.vp3-education'),click=name=>panel.getByRole('button',{name,exact:true}).click();
     await page.locator('.vp3-edu-open').click();await click('New exercise');
-    await panel.getByLabel('Specialist',{exact:true}).selectOption('media');
-    await panel.getByLabel('Starting point').selectOption(picked.key);
-    await panel.getByLabel('Activity format').selectOption('snippet');
+    await panel.getByRole('heading',{name:'Build an exercise'}).waitFor().catch(async error=>{
+      console.error('Education form',await panel.innerText(),faults);throw error;
+    });
+    await panel.getByRole('combobox',{name:'Specialist',exact:true}).selectOption('media');
+    await panel.getByRole('combobox',{name:'Starting point',exact:true}).selectOption(picked.key);
+    await panel.getByRole('combobox',{name:'Activity format',exact:true}).selectOption('snippet');
     await panel.getByText('Mic placement',{exact:true}).first().waitFor();
     assert.equal(await page.locator('iframe').count(),0);
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'No horizontal scroll at '+width);
