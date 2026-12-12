@@ -41,3 +41,9 @@
 .vp3-chat-follow-options{font-size:13px;padding:0 6px;max-width:100%}
 .vp3-chat-follow-options button{margin:3px 5px 3px 0;white-space:normal;max-width:100%;min-height:36px}
 @media(max-width:420px){.vp3-discovery section,.vp3-discovery>header{padding:14px}.vp3-discovery .vp3-d-activity h3{font-size:21px}.vp3-discovery :is(button,select){min-height:44px}.vp3-d-actions{gap:6px}}
+
+.vp3-d-image{margin-top:5px;color:inherit}
+.vp3-d-image summary{font-weight:600;cursor:pointer;min-height:36px;padding:6px 0}
+.vp3-d-image p,.vp3-d-image [role=status]{display:block;font-size:12px;line-height:1.45;margin:5px 0}
+.vp3-d-image select,.vp3-chat-specialist-activity .vp3-image-studio-image .vp3-d-image button{display:block;box-sizing:border-box;width:100%;height:auto;min-height:40px;aspect-ratio:auto;border:1px solid #9cb4c6;border-radius:7px;color:#17364d;background:#fff;white-space:normal;overflow-wrap:anywhere;padding:8px;font:600 13px/1.35 system-ui;margin:6px 0;cursor:pointer}
+.vp3-chat-specialist-activity .vp3-image-studio-image .vp3-d-image button:not(:disabled){color:white;background:#153850}

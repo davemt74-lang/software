@@ -80,6 +80,7 @@
       state=s;updateBar();
       if(panel.open)render(success);
       if(change)window.dispatchEvent(new Event('vp3:discovery-updated'));
+      return true;
     }catch(error){
       if(sent!==serial)return;
       if(change)notice.textContent=error.message==='Check your topic or choice.'?error.message:'Save could not be confirmed. Close and reopen to check.';
@@ -243,6 +244,27 @@
   window.addEventListener('pagehide',clear);
   document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);}else if(!panel.open)void sync();});
   panel.addEventListener('close',()=>{content.replaceChildren();if(!busy&&current())void sync();});
-  window.VP3Discovery=Object.freeze({open});
+  function imageControls(caption,scope,generation,asset,isLive){
+    const valid=()=>state&&!state.paused&&scope.cid===current()&&state.cid===scope.cid&&scope.owner===owner&&scope.agent===agent
+      &&scope.binding===binding&&generation.conversation_id===scope.cid&&isLive();
+    if(!valid())return;
+    const box=node('details','','vp3-d-image'),summary=node('summary','What caught your eye?');
+    const select=node('select');select.setAttribute('aria-label','Image reaction');
+    for(const [id,text] of [['','Choose one'],['subject','Subject'],['style','Style'],['palette','Colors'],['composition','Composition'],['none','Pass']]){
+      select.add(new Option(text,id));
+    }
+    const status=node('span');status.setAttribute('role','status');
+    const share=button('Share with Curiosity',async()=>{
+      if(!valid()||busy||!select.value||!box.isConnected)return;
+      share.disabled=true;select.disabled=true;status.textContent='Saving…';
+      const saved=await sync({action:'image_reaction',generation:generation.id,asset,aspect:select.value});
+      if(!box.isConnected||!isLive())return;
+      status.textContent=saved?'Saved. Edit or forget under Focus & Curiosity.':'Could not confirm. Reopen the image to check.';
+      select.disabled=false;share.disabled=!valid();
+    });
+    share.disabled=true;select.addEventListener('change',()=>{share.disabled=!select.value;status.textContent='';});
+    box.append(summary,hint('Share the image title and your choice only. The prompt and image stay here.'),select,share,status);caption.append(box);
+  }
+  window.VP3Discovery=Object.freeze({open,imageControls,ready:()=>!!state?.trial&&state.cid===current()});
   if(current())void sync();
 })();

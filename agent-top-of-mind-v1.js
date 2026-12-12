@@ -856,7 +856,7 @@
     if(current.hasChat&&current.cid>0&&snapshot.state==='ready'&&snapshot.discovery&&window.VP3Discovery){
       const focus=snapshot.discovery.focus;
       result+='<section class="agent-top-of-mind-context vp3-decision-focus"><strong>'+(focus?'Current focus · '+esc(focus):'Focus &amp; Curiosity')+'</strong>'
-        +'<button type="button" data-vp3-discover>'+(snapshot.discovery.ready?'Try a new idea':(focus?'Manage focus':'Set a focus'))+'</button></section>';
+        +'<button type="button" data-vp3-discover>'+(snapshot.discovery.ready&&window.VP3Discovery.ready?.()?'Try a new idea':(focus?'Manage focus':'Set a focus'))+'</button></section>';
     }
     const counts=[];
     if(current.hasChat&&current.cid>0&&Array.isArray(snapshot.catchup?.items)){
@@ -868,7 +868,7 @@
         counts.push(sourceLink(current,{chat_url:url.pathname+url.search,message_id:item.first,conversation_id:current.cid},item.name+' · '+item.count));
       }
     }
-    if(counts.length)result+='<section class="agent-top-of-mind-context vp3-decision-recap"><strong>Unread since your last visit</strong>'
+    if(counts.length)result+='<section class="agent-top-of-mind-context vp3-decision-recap"><strong>Unread updates</strong>'
       +'<small>'+(snapshot.catchup.more?'Latest 50 unread posts':'Open the first unread post in each group')+'</small><div>'+counts.join(' ')+'</div></section>';
     return result;
   }

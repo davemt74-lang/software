@@ -180,6 +180,9 @@
           const caption = node('figcaption');caption.append(node('strong',generation.title || 'Generated image'),
             node('small',[date(generation.created_at),generation.chat_label || 'Chat '+generation.conversation_id,
               pictures.length > 1 ? (index + 1)+' of '+pictures.length : ''].filter(Boolean).join(' · ')));
+          if(generation.status==='completed'&&asset.source==='openai_image'&&generation.conversation_id===initial.cid){
+            window.VP3Discovery?.imageControls?.(caption,initial,generation,asset.id,current);
+          }
           card.append(open,caption);gallery.append(card);count++;
         }
       }
