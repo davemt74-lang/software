@@ -120,7 +120,7 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
 {
     if($cid<1||$aid<0||vp3_participant_scope_v1()!==null||!has_permission('chat.access',$user))throw new RuntimeException('Private Chat required.',403);
     return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$aid,$cid,$input):array{
-        $write=!in_array($input['action']??null,['read','education_home','education_open','education_sources','education_create'],true);
+        $write=!in_array($input['action']??null,['read','education_home','education_open','education_status','education_sources','education_create','education_workshop'],true);
         $work=static function()use($pdo,$user,$aid,$cid,$input,$write):array{
             if($write)vp3_initiative_owner_lock_v1($pdo,$user);
             $binding=vp3_initiative_policy_v1($user,$aid);

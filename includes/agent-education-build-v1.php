@@ -31,20 +31,22 @@ function vp3_education_create_v1(PDO $pdo,array $user,array $binding,array $row,
     $aid=vp3_initiative_binding_agent_v1($binding);$cid=(int)$binding['conversation_id'];
     $family=$input['family']??null;$kind=$input['kind']??'auto';$key=$input['pick']??'';
     $topic=$input['topic']??'';
+    $sample=($input['action']??'')==='education_workshop';
     vp3_discovery_require_v1(is_string($family)&&isset(vp3_education_tracks_v1()[$family])&&is_string($key)
         &&($key===''||preg_match('/^[a-f0-9]{64}$/D',$key))&&in_array($kind,['auto','visual','lab','snippet','story'],true)
-        &&($topic===''||vp3_discovery_text_v1($topic,120)!==null)&&($topic!==''||$key!==''));
+        &&($topic===''||vp3_discovery_text_v1($topic,120)!==null)&&($sample?($topic===''&&$key===''&&$kind==='auto'):($topic!==''||$key!=='')));
     if($pdo->inTransaction())throw new LogicException('Education needs an independent request.');
     $track=vp3_education_catalog_v1($pdo,$user)[$family]??null;
     if(!$track)throw new RuntimeException('Specialist unavailable.',403);
     $runtime=Vp3SpecialistRuntimeV1::begin($pdo,$user,'education');
-    $check=static function()use($pdo,$user,$aid,$cid,$binding,$runtime,$family,$key,$row):array{
+    $stamp=vp3_specialist_runtime_stamp_v1(vp3_specialist_runtime_assert_v1($pdo,$user,$family));
+    $check=static function()use($pdo,$user,$aid,$cid,$binding,$runtime,$family,$key,$row,$stamp):array{
         $runtime->assertCurrent();
+        vp3_specialist_runtime_assert_v1($pdo,$user,$family,false,$stamp);
         if(vp3_initiative_policy_v1($user,$aid)!==$binding)throw new RuntimeException('Agent changed.',409);
         $live=vp3_initiative_access_v1($pdo,$user,$binding);
         if(!has_permission('chat.access',$live)||vp3_participant_scope_v1()!==null
             ||!knowledge_retrieval_v162_owner_session($live,vp3_initiative_principal_v1($pdo,$live,$aid))
-            ||!vp3_specialist_runtime_access_v1($pdo,$live,$family)['allowed']
             ||vp3_initiative_report_gate_v1($pdo,$live,$cid,$aid)!=='ready')throw new RuntimeException('Private Chat unavailable.',403);
         $fresh=vp3_discovery_read_v1($pdo,$live,$binding,$pdo->inTransaction());
         if(!$fresh||$fresh['revision']!==$row['revision']||!empty($fresh['body']['paused'])
@@ -55,13 +57,19 @@ function vp3_education_create_v1(PDO $pdo,array $user,array $binding,array $row,
         return [$live,$pick,$fresh];
     };
     [, $selected]=$check();
-    $direction=vp3_education_direction_v1($pdo,$user,$binding,$row,false);
-    $data=vp3_education_prompt_v1($family,trim($topic),$kind,$selected,$direction);
-    $prompt=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-    $preflight=static function()use($check):bool{$check();return true;};
-    $answer=$infer?$infer($prompt,$preflight):vp3_initiative_model_v1($pdo,$user,$prompt,'vp3.initiative-draft.v1',
-        $aid,true,$preflight,['background'=>false,'_specialist_runtime'=>$runtime]);
-    $response=vp3_tool_json_object_v1($answer,['draft','lesson','discovery'],16000);
+    if($sample){
+        require_once __DIR__.'/agent-education-workshops-v1.php';
+        $response=vp3_education_workshops_v1()[$family]??null;
+        vp3_discovery_require_v1($response!==null);
+    }else{
+        $direction=vp3_education_direction_v1($pdo,$user,$binding,$row,false);
+        $data=vp3_education_prompt_v1($family,trim($topic),$kind,$selected,$direction);
+        $prompt=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $preflight=static function()use($check):bool{$check();return true;};
+        $answer=$infer?$infer($prompt,$preflight):vp3_initiative_model_v1($pdo,$user,$prompt,'vp3.initiative-draft.v1',
+            $aid,true,$preflight,['background'=>false,'_specialist_runtime'=>$runtime]);
+        $response=vp3_tool_json_object_v1($answer,['draft','lesson','discovery'],16000);
+    }
     $lesson=vp3_discovery_lesson_v1($response['lesson']??null);
     $activity=vp3_discovery_trial_v1($response['discovery']??null);
     if(!$lesson||!$activity||($kind!=='auto'&&$kind!==$activity['kind']))throw new RuntimeException('No valid exercise returned.',503);
