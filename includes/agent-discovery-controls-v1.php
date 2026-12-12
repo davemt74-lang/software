@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/agent-discovery-v1.php';
+require_once __DIR__.'/agent-learning-knowledge-v1.php';
 require_once __DIR__.'/agent-initiative-v1.php';
 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 require_once __DIR__.'/knowledge-retrieval-v162.php';
@@ -42,6 +43,7 @@ function vp3_discovery_change_v1(array $body,array $input,int $now): array
             vp3_discovery_require_v1(in_array($answer,['more','different','pass'],true));
             vp3_discovery_require_v1($index===null||(is_int($index)&&isset($trial['choices'][$index])));
             $memory=['id'=>$t['id'],'title'=>$trial['title'],'kind'=>$trial['kind'],'topic'=>$trial['topic'],'answer'=>$answer,'at'=>$now];
+            if(isset($t['message_id']))$memory['message_id']=$t['message_id'];
             if($answer!=='pass'){
                 if($index!==null)$memory['choice']=$trial['choices'][$index]['label'];
                 $weights=$input['weights']??[];
@@ -51,9 +53,28 @@ function vp3_discovery_change_v1(array $body,array $input,int $now): array
                         vp3_discovery_require_v1(is_int($value)&&$value>=0&&$value<=10);
                         $memory['priorities'][]=['label'=>$trial['axes'][$idx],'weight'=>$value];
                     }
+                    $total=array_sum($weights);
+                    if($index!==null&&$total){
+                        $value=0;
+                        foreach($weights as $j=>$weight)$value+=$weight*$trial['choices'][$index]['ratings'][$j];
+                        $memory['result']='Illustrative fit  '.round(10*$value/$total).'%';
+                    }
                 }else vp3_discovery_require_v1($weights===[]);
+                if($trial['kind']==='snippet'){
+                    $values=$input['values']??null;
+                    vp3_discovery_require_v1(is_array($values)&&array_is_list($values)&&count($values)===count($trial['inputs']));
+                    foreach($trial['inputs'] as $j=>$spec){
+                        $n=$values[$j];
+                        vp3_discovery_require_v1(is_int($n)&&$n>=$spec['min']&&$n<=$spec['max']);
+                        $memory['inputs'][]=['label'=>$spec['label'],'value'=>$n];
+                    }
+                    $result=vp3_learning_run_v1($trial['program'],$values);
+                    vp3_discovery_require_v1($result!==null);
+                    $memory['result']=$trial['output'].'  '.round($result,4);
+                }
             }
-            $body['responses']=array_slice([$memory,...($body['responses']??[])],0,12);
+            $previous=array_filter($body['responses']??[],static fn($r)=>$r['id']!==$memory['id']);
+            $body['responses']=array_slice([$memory,...array_values($previous)],0,12);
         }
         unset($body['trial']);
     }elseif(in_array($action,['forget','revise'],true)){
@@ -65,7 +86,7 @@ function vp3_discovery_change_v1(array $body,array $input,int $now): array
             else{
                 vp3_discovery_require_v1(in_array($input['answer']??null,['more','different','pass'],true));
                 $item['answer']=$input['answer'];$item['at']=$now;
-                if($item['answer']==='pass')unset($item['choice'],$item['priorities']);
+                if($item['answer']==='pass')unset($item['choice'],$item['priorities'],$item['inputs'],$item['result']);
                 unset($body['responses'][$i]);array_unshift($body['responses'],$item);
             }
             break;
@@ -111,21 +132,14 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             if(!$row)throw new RuntimeException('Run Database Upgrade for discovery.',503);
             $scope=hash('sha256',json_encode([$binding['revision'],$user['id'],$aid,$cid],JSON_THROW_ON_ERROR));
             $now=time();
-            if(($row['body']['trial']['expires']??0)>$now){
-                $basis=$row['body']['trial']['basis'];$coverage=[];
-                $verified=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),
-                    false,[],$coverage,array_keys($basis),$aid,false);
-                foreach($basis as $ref=>$link){
-                    if(($verified[$ref]['revision']??null)!==$link['revision']){
-                        unset($row['body']['trial']);
-                        break;
-                    }
-                }
+            if(isset($row['body']['trial'])&&!vp3_learning_current_v1($pdo,$live,$aid,$row['body']['trial'])){
+                unset($row['body']['trial']);
             }
             if($write){
                 if(($input['scope']??null)!==$scope||($input['revision']??null)!==$row['revision']){
                     throw new RuntimeException('Another device updated this activity.',409);
                 }
+                $previousBody=$row['body'];
                 if(($input['action']??null)==='image_reaction'){
                     if(!empty($row['body']['paused']))throw new RuntimeException('Curiosity is paused.',409);
                     require_once __DIR__.'/agent-discovery-image-v1.php';
@@ -135,9 +149,11 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 }else{
                     $row['body']=vp3_discovery_change_v1($row['body'],$input,$now);
                 }
+                vp3_learning_sync_v1($pdo,$live,$aid,$cid,$previousBody,$row['body'],$input);
                 $row['revision']=vp3_discovery_store_v1($pdo,$live,$binding,$row['revision'],$row['body']);
             }
-            return vp3_discovery_public_v1($row,$now)+['scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
+            vp3_learning_links_v1($pdo,$live,$row['body']);
+            return vp3_discovery_public_v1($row,$now)+['filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
         };
         return $write?vp3_initiative_followthrough_transaction_v1($pdo,$work):$work();
     });

@@ -193,7 +193,9 @@
     const back = document.createElement('a');
     back.className = 'personal-knowledge-back';
     back.href = `${window.location.pathname || '/knowledge.php'}`;
-    back.textContent = '← Back to folders';
+    const parent = document.querySelector('[data-learning-parent]');
+    if (parent) back.href = parent.href;
+    back.textContent = parent ? '← ' + parent.textContent : '← Back to folders';
 
     const title = document.querySelector('.personal-knowledge-panel-head h2')?.textContent?.trim();
     if (title) {

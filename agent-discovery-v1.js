@@ -32,7 +32,126 @@
   const content=node('div','','vp3-d-content'),notice=node('p','','vp3-d-status');
   notice.setAttribute('role','status');panel.append(header,notice,content);document.body.append(panel);
   let state=null,serial=0,inflight=null,busy=false,timer=0;
+let activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,miniKey='';
+  const postSelector='[data-vp3-discovery-post][data-chat-message-role="assistant"]';
+  function resetPosts(){
+    thread.querySelectorAll('.vp3-d-inline').forEach(host=>host.remove());
+    mini=null;miniKey='';activityOnly=false;
+    clearTimeout(refreshPost);clearTimeout(expiresTimer);
+  }
+  function activeCard(t){
+    const key=state.scope+'|'+t.id+'|'+t.message_id+'|'+t.created;
+    if(!mini||miniKey!==key){mini=trialCard(t);miniKey=key;}
+    return mini;
+  }
+  function knowledgeLink(r){
+    if(!r?.knowledge_url)return null;
+    const target=new URL(r.knowledge_url,location.href);
+    if(target.origin!==location.origin||!target.pathname.endsWith('/knowledge.php'))return null;
+    const link=node('a','View in Knowledge','vp3-d-knowledge');
+    link.href=target.href;link.target='_blank';link.rel='noopener';
+    return link;
+  }
+  function openActivity(t){
+    if(!state||state.cid!==current()||t.id!==state.trial?.id||busy||panel.open)return;
+    activityOnly=true;panel.showModal();render('');
+  }
+  function fillPosts(){
+    if(!state||state.cid!==current())return;
+    const t=state.trial;
+    const nearBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<=32;
+    if(!t){mini=null;miniKey='';}
+    clearTimeout(expiresTimer);
+    if(t?.expires){
+      const left=t.expires*1000-Date.now();
+      expiresTimer=setTimeout(()=>{if(state?.trial===t){clear();void sync();}},Math.min(86401000,Math.max(1000,left)));
+    }
+    for(const post of thread.querySelectorAll(postSelector)){
+      if(Number(post.dataset.chatConversationId)!==state.cid)continue;
+      const mid=Number(post.dataset.chatMessageId);
+      if(!Number.isSafeInteger(mid)||mid<1)continue;
+      const active=mid===t?.message_id;
+      const saved=state.responses.find(r=>r.message_id===mid);
+      const key=state.scope+'|'+(active?t.id+'|'+t.presentation:saved?JSON.stringify(saved):'closed');
+      let host=post.querySelector('.vp3-d-inline');
+      if(host?.dataset.viewKey===key)continue;
+      if(!host){
+        host=node('div','','vp3-d-inline');
+        (post.querySelector('.message-body')||post).append(host);
+      }
+      host.dataset.viewKey=key;host.replaceChildren();
+      if(active&&t.presentation==='inline'){
+        host.append(activeCard(t));
+      }else if(active){
+        const preview=node('section','','vp3-d-preview');
+        preview.append(node('small','Interactive exercise · '+t.activity.topic),node('h3',t.activity.title),
+          node('p',t.lesson.share),node('p',t.lesson.teach),
+          button('Open activity',()=>openActivity(t),'vp3-d-primary'));
+        host.append(preview);
+      }else{
+        const summary=node('section','','vp3-d-finished');
+        if(saved){
+          summary.append(node('strong',saved.title),hint([reactions[saved.answer],saved.choice,saved.result].filter(Boolean).join(' · ')));
+          const link=knowledgeLink(saved);
+          if(link)summary.append(link);
+        }else summary.append(hint('This activity has ended.'));
+        host.append(summary);
+      }
+      const status=node('p','','vp3-d-status');status.setAttribute('role','status');host.append(status);
+    }
+    if(nearBottom&&thread.dataset.view==='chat')thread.scrollTop=thread.scrollHeight;
+  }
+  function saving(text='',locked=false){
+    notice.textContent=text;
+    const host=thread.querySelector('.vp3-d-inline:has(.vp3-d-activity,.vp3-d-preview)');
+    if(host){
+      host.inert=locked;
+      const status=host.querySelector('.vp3-d-status');if(status)status.textContent=text;
+    }
+  }
+  window.addEventListener('vp3:chat-message-persisted',event=>{
+    const post=event.detail?.element;
+    if(!post?.matches(postSelector)||!thread.contains(post)||event.detail.agentId!==agent)return;
+    clearTimeout(refreshPost);
+    refreshPost=setTimeout(()=>{
+      if(!current()||!thread.contains(post))return;
+      if(Number(post.dataset.chatMessageId)===state?.trial?.message_id)fillPosts();
+      else if(!busy)void sync();
+    },45);
+  });
+  function snippet(section,a){
+    const values=a.inputs.map(x=>x.initial),fields=[],out=node('output','','vp3-d-total');
+    const formula=node('code'),box=node('div','','vp3-d-snippet');
+    out.setAttribute('aria-live','polite');out.setAttribute('aria-label',a.output);
+    function run(){
+      const stack=[];
+      for(const op of a.program){
+        if(Number.isInteger(op))stack.push([op,String(op)]);
+        else if(/^x[0-3]$/.test(op)){
+          const i=Number(op[1]);stack.push([values[i],a.inputs[i].label]);
+        }else{
+          const [y,yl]=stack.pop(),[x,xl]=stack.pop();
+          const n=op==='+'?x+y:op==='-'?x-y:op==='*'?x*y:op==='/'&&Math.abs(y)>=1e-9?x/y:NaN;
+          stack.push([Number.isFinite(n)&&Math.abs(n)<=1e12?n:NaN,'('+xl+' '+op+' '+yl+')']);
+        }
+      }
+      const [n,expression]=stack[0];
+      formula.textContent=a.output+' = '+expression;
+      out.textContent=Number.isFinite(n)?a.output+'  '+n.toLocaleString(undefined,{maximumFractionDigits:4}):'Try another value. This calculation is undefined.';
+      box.dataset.valid=String(Number.isFinite(n));
+    }
+    a.inputs.forEach((spec,i)=>{
+      const label=node('label','','vp3-d-slider'),input=node('input'),value=node('output',String(spec.initial));
+      input.type='range';input.min=spec.min;input.max=spec.max;input.step=1;input.value=spec.initial;input.setAttribute('aria-label',spec.label);
+      input.addEventListener('input',()=>{values[i]=Number(input.value);value.textContent=input.value;run();});
+      fields.push(input);label.append(node('span',spec.label),input,value);box.append(label);
+    });
+    const reset=button('Reset',()=>{fields.forEach((input,i)=>{input.value=a.inputs[i].initial;input.dispatchEvent(new Event('input'));});});
+    box.prepend(formula);box.append(out,row(button('Run calculation',run),reset));run();section.append(box);
+    return {values,box};
+  }
   function clear(){
+    resetPosts();
     serial++;inflight?.abort();inflight=null;busy=false;content.inert=false;clearTimeout(timer);
     state=null;bar.hidden=true;pill.textContent='Focus & Curiosity';panel.close();content.replaceChildren();notice.textContent='';
   }
@@ -41,7 +160,7 @@
     if(!document.hidden)timer=setTimeout(()=>{if(panel.open||busy)schedule();else void sync();},75000);
   }
   function updateBar(){
-    const ready=!!state?.trial;
+    const ready=!!state?.trial&&!state.trial.message_id;
     bar.hidden=!state||state.cid!==current()||thread.dataset.view&&thread.dataset.view!=='chat';
     pill.classList.toggle('has-idea',ready);
     pill.textContent=ready?'Explore · '+state.trial.activity.title:state?.focus?'Focus · '+state.focus.topic:'Focus & Curiosity';
@@ -59,7 +178,7 @@
     const payload={owner,agent,cid,csrf_token:csrf,action:'read'};
     if(change){
       busy=true;Object.assign(payload,change,{revision:state.revision,scope:state.scope});
-      notice.textContent='Saving…';content.inert=true;
+      saving('Saving…',true);content.inert=true;
     }
     try{
       const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',signal:request.signal,
@@ -68,8 +187,8 @@
       if(sent!==serial||cid!==current())return;
       if(!response.ok||data.ok!==true){
         if([401,403,409].includes(response.status)){
-          const wasOpen=panel.open;clear();
-          if(wasOpen&&response.status===409){void sync();return;}
+          clear();
+          if(change&&response.status===409){void sync();return;}
           return;
         }
         throw Error(response.status===422?'Check your topic or choice.':'The current activity could not be verified.');
@@ -78,13 +197,18 @@
       if(s?.cid!==cid||s.owner!==owner||s.agent!==agent||!Number.isSafeInteger(s.revision)||!Array.isArray(s.responses)
         ||typeof s.scope!=='string')throw Error('Refresh this Chat to check the current activity.');
       state=s;updateBar();
-      if(panel.open)render(success);
+      if(change)saving('');
+      fillPosts();
+      if(panel.open){
+        if(activityOnly&&!state.trial)panel.close();
+        else render(success);
+      }
       if(change)window.dispatchEvent(new Event('vp3:discovery-updated'));
       return true;
     }catch(error){
       if(sent!==serial)return;
-      if(change)notice.textContent=error.message==='Check your topic or choice.'?error.message:'Save could not be confirmed. Close and reopen to check.';
-      else {state=null;bar.hidden=true;content.replaceChildren();notice.textContent='Could not load this activity. Please try again.';}
+      if(change)saving(error.message==='Check your topic or choice.'?error.message:'Save could not be confirmed. Check your connection and try again.');
+      else {resetPosts();state=null;bar.hidden=true;content.replaceChildren();notice.textContent='Could not load this activity. Please try again.';}
     }finally{
       clearTimeout(limit);
       if(sent===serial){busy=false;inflight=null;content.inert=false;schedule();}
@@ -92,7 +216,7 @@
   }
   async function open(){
     if(!current()||busy||panel.open)return;
-    state=null;notice.textContent='Checking your latest activity…';content.replaceChildren();panel.showModal();
+    activityOnly=false;heading.textContent='Focus & Curiosity';state=null;notice.textContent='Checking your latest activity…';content.replaceChildren();panel.showModal();
     await sync();
   }
   function stage(prompt){
@@ -122,7 +246,7 @@
   }
   function trialCard(trial){
     const a=trial.activity,section=node('section','','vp3-d-activity');
-    const formats={lab:'Interactive comparison',visual:'Visual study',story:'What if'};
+    const formats={snippet:'Live calculation',lab:'Interactive comparison',visual:'Visual study',story:'What if'};
     section.append(node('small',formats[a.kind]+' · '+a.topic),node('h3',a.title),node('p',a.why));
     const names={chat:'Your Chat',tasks:'Tasks & Lists',media:'Media',planning:'Planning',research:'Research',canvas:'Canvas Apps',github:'GitHub'};
     const lesson=trial.lesson;
@@ -135,6 +259,7 @@
       node('b','What you might want to learn'),node('p',lesson.learning_goal),
       node('b','What I’m curious about'),node('p',lesson.learn_about_owner));
     section.append(why);
+    const calculation=a.kind==='snippet'?snippet(section,a):null;
     const weights=[],buttons=[];
     const cards=node('div','','vp3-d-choices'),out=node('div','','vp3-d-answer');
     out.setAttribute('aria-live','polite');
@@ -169,8 +294,16 @@
       buttons.push(b);cards.append(b);
     });
     if(a.kind==='lab')calculate();
-    section.append(cards,out,hint('Trying this stays on this device. Share a reaction to save it with this agent. More and Different include your selected option'+(a.kind==='lab'?' and slider settings':'')+'.'));
-    const send=answer=>void sync({action:'answer',answer,id:trial.id,choice,weights},'Saved for this topic. Change or forget your reaction below.');
+    section.append(cards,out,hint('Try it privately. '+(state.filing?'Sharing saves this exercise in Knowledge › Learning exercises. ':'Sharing saves a reaction with this agent. ')+
+      'More and Different include your selection'+(a.kind==='lab'||calculation?', inputs and result':'')+'. Pass saves just your reaction.'));
+    const send=answer=>{
+      if(answer!=='pass'&&calculation?.box.dataset.valid==='false'){
+        saving('Choose inputs that give a valid result.');return;
+      }
+      const data={action:'answer',answer,id:trial.id};
+      if(answer!=='pass')Object.assign(data,{choice,weights},calculation?{values:calculation.values}:{});
+      void sync(data,'Saved for this topic. Change or forget your reaction below.');
+    };
     section.append(row(button('More like this',()=>send('more'),'vp3-d-primary'),button('Different angle',()=>send('different')),
       button('Pass',()=>send('pass')),button('Skip without saving',()=>void sync({action:'skip',id:trial.id},'Skipped. No reaction saved.'))));
     return section;
@@ -198,6 +331,7 @@
   const reactions={more:'More like this',different:'Different angle',pass:'Pass'};
   function feedback(){
     const box=node('section');box.append(node('h3','What you shared'));
+    if(state.filing)box.append(hint('Shared exercises stay in Knowledge. Forget removes the matching generated note. Notes you edit yourself are kept.'));
     box.append(hint('Only your last 12 reactions are kept here. Up to six recent choices guide Curiosity, Brainstorm and OB1. They don’t authorize actions.'));
     if(!state.responses.length)box.append(hint('No reactions saved.'));
     for(const r of state.responses){
@@ -206,6 +340,8 @@
       for(const [key,label] of Object.entries(reactions))select.add(new Option(label,key));
       select.value=r.answer;
       item.append(node('b',r.title),hint([r.topic,r.choice,...(r.priorities||[]).map(p=>p.label+' '+p.weight+'/10')].filter(Boolean).join(' · ')));
+      const link=knowledgeLink(r);
+      if(link)item.append(link);
       item.append(row(select,button('Update',()=>void sync({action:'revise',id:r.id,answer:select.value},'Reaction changed.')),
         button('Forget',()=>void sync({action:'forget',id:r.id},'Removed from future review context.'))));
       if(r.answer!=='pass'){
@@ -223,10 +359,24 @@
   }
   function render(status){
     notice.textContent=status;content.replaceChildren();
-    if(state.trial)content.append(trialCard(state.trial));
+    heading.textContent=activityOnly?'Learning exercise':'Focus & Curiosity';
+    if(activityOnly&&state.trial){
+      content.append(activeCard(state.trial));panel.scrollTop=0;return;
+    }
+    if(state.trial){
+      const t=state.trial;
+      const post=t.message_id&&thread.querySelector(postSelector+'[data-chat-message-id="'+t.message_id+'"]');
+      if(!post)content.append(activeCard(t));
+      else{
+        const entry=node('section');entry.append(node('h3',t.activity.title),
+          t.presentation==='inline'?button('Show in Chat',()=>{panel.close();post.scrollIntoView({block:'center'});}):
+          button('Open activity',()=>{activityOnly=true;render('');}));
+        content.append(entry);
+      }
+    }
     content.append(focusSection());
     const controls=node('section');
-    controls.append(node('h3','Curiosity'),hint(state.paused?'Activities are paused.':'Your agent can design a visual, comparison or what-if during normal background reviews. At most one new activity a day. No response is required.'),
+    controls.append(node('h3','Curiosity'),hint(state.paused?'Activities are paused.':'Your agent can design a calculation, visual, comparison or what-if during normal background reviews. At most one new activity a day. No response is required.'),
       hint('Curiosity draws on your private Chat and permitted specialist activity. You can optionally correct the direction here.'),
       button(state.paused?'Resume activities':'Pause activities',()=>void sync({action:state.paused?'resume':'pause'},state.paused?'Activities resumed.':'Activities paused.')));
     const override=node('details');override.append(node('summary',state.goal?'Learning goal · '+state.goal:'Suggest a different learning goal'));
@@ -243,7 +393,7 @@
   window.addEventListener('vp3:chat-canvas-view-changed',updateBar);
   window.addEventListener('pagehide',clear);
   document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);}else if(!panel.open)void sync();});
-  panel.addEventListener('close',()=>{content.replaceChildren();if(!busy&&current())void sync();});
+  panel.addEventListener('close',()=>{activityOnly=false;content.replaceChildren();if(!busy&&current())void sync();});
   function imageControls(caption,scope,generation,asset,isLive){
     const valid=()=>state&&!state.paused&&scope.cid===current()&&state.cid===scope.cid&&scope.owner===owner&&scope.agent===agent
       &&scope.binding===binding&&generation.conversation_id===scope.cid&&isLive();
@@ -263,7 +413,7 @@
       select.disabled=false;share.disabled=!valid();
     });
     share.disabled=true;select.addEventListener('change',()=>{share.disabled=!select.value;status.textContent='';});
-    box.append(summary,hint('Share the image title and your choice only. The prompt and image stay here.'),select,share,status);caption.append(box);
+    box.append(summary,hint('Share only the image title and your choice. The prompt and image stay here.'+(state.filing?' A private note is saved in Knowledge.':'')),select,share,status);caption.append(box);
   }
   window.VP3Discovery=Object.freeze({open,imageControls,ready:()=>!!state?.trial&&state.cid===current()});
   if(current())void sync();

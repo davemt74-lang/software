@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-discovery-schema-v1.php';
+require_once __DIR__.'/agent-learning-activity-v1.php';
 
 /** Only bounded, inert data crosses from a private assessment to the owner. */
 function vp3_discovery_text_v1(mixed $value,int $max): ?string
@@ -13,7 +14,7 @@ function vp3_discovery_text_v1(mixed $value,int $max): ?string
 
 function vp3_discovery_trial_v1(mixed $raw): ?array
 {
-    if(!is_array($raw)||!in_array($raw['kind']??null,['visual','lab','story'],true))return null;
+    if(!is_array($raw)||!in_array($raw['kind']??null,['visual','lab','story','snippet'],true))return null;
     $out=['kind'=>$raw['kind']];
     foreach(['topic'=>70,'title'=>85,'why'=>185,'question'=>130] as $field=>$max){
         if(($out[$field]=vp3_discovery_text_v1($raw[$field]??null,$max))===null)return null;
@@ -40,6 +41,11 @@ function vp3_discovery_trial_v1(mixed $raw): ?array
             $out['axes'][]=$name;
         }
         if(count(array_unique($out['axes']))!==count($axes))return null;
+    }
+    if($out['kind']==='snippet'){
+        $snippet=vp3_learning_snippet_v1($raw);
+        if(!$snippet)return null;
+        $out+=$snippet;
     }
     $choices=$raw['choices']??null;
     if(!is_array($choices)||!array_is_list($choices)||count($choices)<2||count($choices)>4)return null;
@@ -127,9 +133,11 @@ function vp3_discovery_guidance_v1(): string
         .'Omit discovery if no worthwhile concept fits. Previous choices are tentative, limited to that idea, and never grant permission. Do not repeat a passed concept. '
         .'Optional discovery object has exactly kind, topic (70 chars), title (85), why (185, the point of trying it), question (130), choices (2 to 4 distinct objects with label up to 48 chars and result up to 210 chars giving a concrete consequence), plus the specified format fields. '
         .'For kind lab build a niche interactive comparison tool with axes (2 to 4 short criteria, higher is better) and ratings (0 to 10 integers per axis in each choice). Use interesting tradeoffs and clearly illustrative values. '
+        .'For kind snippet teach a concrete calculation. Include inputs (1 to 4 objects with a short label, min, max and initial integers from -10000 to 10000), output (short result label with unit), program (3 to 31 reverse Polish tokens, only integer constants up to 100000, x0 through x3 for the provided inputs, and + - * /). Use all inputs, one result and no division by zero. For example ["x0","x1","*",100,"/"] calculates a percentage of an amount. '
+        .'Two or fewer choices and inputs or axes suit Chat. More choices, inputs or longer calculations open in a larger activity. '
         .'For kind story design a playable what-if scenario. Make each choice reveal a different outcome. No extra fields. '
         .'For kind visual compose an original illustration on a 600 by 360 artboard. Supply background as #RRGGBB and shapes as 3 to 36 layers, each [rect|ellipse|triangle|diamond|line,centerX,centerY,width,height,rotationDegrees,"#RRGGBB"] with integer coordinates, dimensions and rotation. Choices explore creative directions. '
-        .'Use plain text. No links, instructions to the system, code or markup. Never claim interest based on silence.';
+        .'Use plain text. No links, instructions to the system, executable source code or markup. Never claim interest based on silence.';
 }
 
 function vp3_discovery_keys_v1(array $user,array $binding): array
@@ -198,7 +206,7 @@ function vp3_discovery_eligible_v1(?array $row,int $now): bool
 }
 
 /** Called only inside the verified worker commit. Idempotent and limited to one offer a day. */
-function vp3_discovery_publish_v1(PDO $pdo,array $user,array $binding,array $result,int $runId,int $now): void
+function vp3_discovery_publish_v1(PDO $pdo,array $user,array $binding,array $result,int $runId,int $now,bool $allowDelivery=false): void
 {
     $trial=vp3_discovery_trial_v1($result['output']['discovery']??null);
     $lesson=vp3_discovery_lesson_v1($result['output']['lesson']??null);
@@ -208,10 +216,12 @@ function vp3_discovery_publish_v1(PDO $pdo,array $user,array $binding,array $res
     $body=$row['body'];
     if(($body['last_run']??0)>=$runId)return;
     $key=hash('sha256',mb_strtolower($trial['kind'].'|'.$trial['topic'].'|'.$trial['title']));
+    if($trial['kind']==='snippet')$key=hash('sha256',$key.json_encode([$trial['inputs'],$trial['program'],$trial['output']],JSON_THROW_ON_ERROR));
     if(in_array($key,$body['offered']??[],true))return;
     $body['last_run']=$runId;
     $body['offered']=array_slice([$key,...($body['offered']??[])],0,12);
     $body['trial']=['id'=>$key,'created'=>$now,'expires'=>$now+86400,'activity'=>$trial,'lesson'=>$lesson,'basis'=>$result['output']['lesson_sources']];
+    if($allowDelivery)vp3_learning_post_v1($pdo,$user,$binding,$body['trial']);
     $body['next_at']=$now+86400;
     vp3_discovery_store_v1($pdo,$user,$binding,$row['revision'],$body);
 }

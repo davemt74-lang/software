@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/shared-folders-v161.php';
+require_once __DIR__ . '/includes/agent-learning-knowledge-v1.php';
 require_once __DIR__ . '/includes/section12-data.php';
 require_once __DIR__ . '/includes/workspace-native-actions-v1.php';
 require_once __DIR__ . '/includes/coding-canvas-store-v1.php';
@@ -31,6 +32,7 @@ $error = flash('knowledge_error');
 $editId = $canManage ? max(0, (int)($_GET['edit'] ?? 0)) : 0;
 $editing = null;
 $folders = shared_folders_v161_list($pdo, $user);
+[$exerciseParents,$exerciseChildren]=vp3_learning_tree_v1($pdo,$uid);
 $folderFilterRaw = trim((string)($_GET['folder'] ?? 'all'));
 $folderFilter = 'all';
 if ($folderFilterRaw === 'unfiled') $folderFilter = 'unfiled';
@@ -243,8 +245,13 @@ $where = "i.created_by_user_id=? AND i.knowledge_scope='personal'";
 $params = [$uid];
 if ($folderFilter === 'unfiled') $where .= ' AND i.folder_id IS NULL';
 elseif (ctype_digit($folderFilter)) {
-    $where .= ' AND i.folder_id=?';
-    $params[] = (int)$folderFilter;
+    if(isset($exerciseChildren[(int)$folderFilter])){
+        $where .= ' AND (i.folder_id=? OR i.folder_id IN (SELECT folder_id FROM agent_learning_folders_v1 WHERE owner_user_id=? AND parent_id=?))';
+        array_push($params,(int)$folderFilter,$uid,(int)$folderFilter);
+    }else{
+        $where .= ' AND i.folder_id=?';
+        $params[] = (int)$folderFilter;
+    }
 }
 
 if ($typeFilter === 'documents') {
@@ -273,6 +280,15 @@ foreach ($statsStmt->fetchAll() ?: [] as $row) {
     ];
 }
 $total = array_sum(array_map(static fn(array $row): int => (int)$row['count'], $folderStats));
+$exerciseParent=isset($exerciseParents[(int)$folderFilter])?shared_folders_v161_get($pdo,$user,$exerciseParents[(int)$folderFilter]):null;
+$exerciseRoot=isset($exerciseChildren[(int)$folderFilter]);
+foreach($exerciseChildren as $parent=>$childIds){
+    $folderStats[$parent]??=['count'=>0,'latest'=>''];
+    foreach($childIds as $child){
+        $folderStats[$parent]['count']+=$folderStats[$child]['count']??0;
+        $folderStats[$parent]['latest']=max($folderStats[$parent]['latest'],$folderStats[$child]['latest']??'');
+    }
+}
 $chunkStmt = $pdo->prepare("SELECT COUNT(*) FROM knowledge_chunks c INNER JOIN knowledge_items i ON i.id=c.knowledge_id WHERE i.created_by_user_id=? AND i.knowledge_scope='personal'");
 $chunkStmt->execute([$uid]);
 $totalChunks = (int)$chunkStmt->fetchColumn();
@@ -295,7 +311,7 @@ $typeLabels = ['all'=>'All types','documents'=>'Documents','audio'=>'Audio / Med
 <meta name="theme-color" content="#ffffff">
 <title>My Knowledge | <?= e(system_agent_name()) ?></title>
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>">
-<link rel="stylesheet" href="<?= e(url('/personal-knowledge.css?v=screen-sessions-v1')) ?>">
+<link rel="stylesheet" href="<?= e(url('/personal-knowledge.css?v=learning-folders-v1')) ?>">
 </head>
 <body>
 <div class="chat-app personal-knowledge-app">
@@ -332,19 +348,24 @@ require __DIR__.'/includes/member-header.php';
 
     <nav class="personal-knowledge-breadcrumbs" aria-label="Breadcrumb">
         <a href="<?= e(url('/knowledge.php')) ?>">My Knowledge</a>
+        <?php if($exerciseParent):?><span>›</span><a data-learning-parent href="<?= e(url(personal_knowledge_redirect_target((string)$exerciseParent['id'],$typeFilter))) ?>"><?= e($exerciseParent['folder_name']) ?></a><?php endif;?>
         <?php if($folderFilter!=='all'):?><span>›</span><strong><?= e($currentSectionTitle) ?></strong><?php endif;?>
     </nav>
 
-    <section class="personal-knowledge-folder-grid" aria-label="Knowledge folders">
+    <section class="personal-knowledge-folder-grid" aria-label="Knowledge folders" <?= $exerciseRoot?'data-learning-subfolders':'' ?>>
+        <?php if(!$exerciseRoot):?>
         <article class="personal-knowledge-folder-card <?= $folderFilter==='all'?'active':'' ?>">
             <a href="<?= e(url('/knowledge.php'.($typeFilter!=='all'?'?type='.urlencode($typeFilter):''))) ?>"><span class="folder-mark">⌂</span><strong>All Knowledge</strong><small><?= $total ?> items</small><em>All items in your library</em></a>
         </article>
         <article class="personal-knowledge-folder-card <?= $folderFilter==='unfiled'?'active':'' ?>" data-knowledge-folder-drop="0">
             <a href="<?= e(url(personal_knowledge_redirect_target('unfiled',$typeFilter))) ?>"><span class="folder-mark">▱</span><strong>Unfiled</strong><small><?= (int)($folderStats[0]['count']??0) ?> items</small><em>Drop items here to remove their folder</em></a>
         </article>
-        <?php foreach($folders as $folder):$fid=(int)$folder['id'];$fstats=$folderStats[$fid]??['count'=>0,'latest'=>'']; ?>
+        <?php endif;?>
+        <?php foreach($folders as $folder):$fid=(int)$folder['id'];
+            if($exerciseRoot?($exerciseParents[$fid]??0)!==(int)$folderFilter:isset($exerciseParents[$fid]))continue;
+            $fstats=$folderStats[$fid]??['count'=>0,'latest'=>'']; ?>
         <article class="personal-knowledge-folder-card <?= $folderFilter===(string)$fid?'active':'' ?>" data-knowledge-folder-drop="<?= $fid ?>">
-            <a href="<?= e(url(personal_knowledge_redirect_target((string)$fid,$typeFilter))) ?>"><span class="folder-mark">▱</span><strong><?= e((string)$folder['folder_name']) ?></strong><small><?= (int)$fstats['count'] ?> items</small><em><?= $fstats['latest']!==''?'Latest '.e(date('M j',strtotime((string)$fstats['latest']))):'No Knowledge saved yet' ?></em></a>
+            <a href="<?= e(url(personal_knowledge_redirect_target((string)$fid,$typeFilter))) ?>"><span class="folder-mark">▱</span><strong><?= e((string)$folder['folder_name']) ?></strong><small><?= (int)$fstats['count'] ?> items</small><em><?= isset($exerciseChildren[$fid])?count($exerciseChildren[$fid]).' subfolders · ':'' ?><?= $fstats['latest']!==''?'Latest '.e(date('M j',strtotime((string)$fstats['latest']))):'No Knowledge saved yet' ?></em></a>
             <?php if($canManage):?><details class="personal-knowledge-folder-menu"><summary aria-label="Folder options">•••</summary><div>
                 <form method="post" class="personal-knowledge-folder-rename"><?= csrf_field() ?><input type="hidden" name="action" value="rename_folder"><input type="hidden" name="folder_id" value="<?= $fid ?>"><input name="folder_name" maxlength="80" value="<?= e((string)$folder['folder_name']) ?>" aria-label="Rename folder"><button type="submit">Rename</button></form>
                 <form method="post" onsubmit="return confirm('Delete this folder? Knowledge and transcriptions in it will move to Unfiled.')"><?= csrf_field() ?><input type="hidden" name="action" value="delete_folder"><input type="hidden" name="folder_id" value="<?= $fid ?>"><button class="danger" type="submit">Delete folder</button></form>
@@ -453,6 +474,6 @@ require __DIR__.'/includes/member-header.php';
 <?php if($canManage):?><form id="knowledge-drag-form" method="post" hidden><?= csrf_field() ?><input type="hidden" name="action" value="bulk_move"><input type="hidden" name="folder_id" value="0"></form><?php endif;?>
 <script>window.VP3_SHARED_FOLDER_PICKER_V161_CONFIG=<?= json_encode(['endpoint'=>url('/api/shared-folders-v161.php'),'csrf'=>csrf_token()],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>;</script>
 <script src="<?= e(url('/shared-folder-picker-v161.js?v=knowledge-library-v161-20260913')) ?>"></script>
-<script src="<?= e(url('/knowledge-library-v161.js?v=knowledge-library-v161-20260913')) ?>"></script>
+<script src="<?= e(url('/knowledge-library-v161.js?v=learning-folders-v1')) ?>"></script>
 <script src="<?= e(url('/member-shell-v77.js?v=universal-member-header-20260905')) ?>"></script>
 </body></html>
