@@ -1494,6 +1494,9 @@ try{
  });
  await check('desktop coaching is private, manual and reversible without captions or extra model access',async()=>{
   await fresh();captionCalls=[];await enable();await call();
+  // Drain the SDK accept refresh before the fixture publishes the signed answered state.
+  // Concurrent refreshes deliberately share the same previous snapshot.
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   const peer='+16025550555',contact={id:18,name:'Alex',phone_e164:peer,revision:'c'.repeat(64)};
   Object.assign(state,{training_private:true,review_available:true,contacts:[contact],calls:[{public_id:outgoingId,peer_e164:peer,number_id:1,agent_id:2,conversation_id:10,state:'answered',direction:'outbound'}]});
   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
@@ -1525,6 +1528,9 @@ try{
     const a=ctx.createOscillator(),gain=ctx.createGain();gain.gain.value=.05;a.connect(gain);gain.connect(remote);a.start();
     phoneFixture.calls.at(-1).getRemoteStream=()=>remote.stream;phoneFixture.coachAudio=ctx;void ctx.resume();
   });
+  // Drain the SDK accept refresh before the fixture publishes the signed answered state.
+  // Concurrent refreshes deliberately share the same previous snapshot.
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   const peer='+16025550555',contact={id:18,name:'Alex',phone_e164:peer,revision:'c'.repeat(64)};
   Object.assign(state,{training_private:true,review_available:true,contacts:[contact],calls:[{public_id:outgoingId,peer_e164:peer,number_id:1,agent_id:2,conversation_id:10,state:'answered',direction:'outbound'}],
     operator_live:{available:true,assist_available:true,eligible:true,call_id:outgoingId,state:'off',reason:'',fixtureCoach:true}});
