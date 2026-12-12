@@ -230,3 +230,11 @@
 .vp3-phone-schedule-form .vp3-call-sheet{padding:12px}
 .vp3-phone-schedule-form .vp3-call-sheet .vp3-phone-field{min-width:0}
 .vp3-call-sheet input[type=text]{box-sizing:border-box;min-width:0;width:100%}
+.vp3-learning-stack,.vp3-learning-entry{display:grid;min-width:0;grid-template-columns:minmax(0,1fr);gap:10px;overflow-wrap:anywhere}
+.vp3-learning-stack:empty,.vp3-learning-stack [hidden],.vp3-call-sheet button[hidden]{display:none!important}
+.vp3-learning-entry{padding:12px;border:1px solid #dce6eb;border-radius:10px;background:#f7fafb}
+.vp3-learning-entry .vp3-phone-button{justify-self:start}
+.vp3-learning-total{padding:10px 12px;border-radius:10px;color:#15584f;background:#e9f6f1;font-size:14px}
+.vp3-learning-stack summary{cursor:pointer;font-weight:600}
+.vp3-learning-stack details p{margin-top:8px}
+.vp3-phone-schedule-form .vp3-call-sheet :is(select,.vp3-review-copy,strong){min-width:0;max-width:100%;overflow-wrap:anywhere}

@@ -1,9 +1,11 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-call-learning-v1.php';
 
 /** Private owner-authored notes and approved preferences. Never store raw live audio or captions here. */
 function vp3_call_review_install_v1(PDO $pdo):void
 {
+    vp3_call_learning_install_v1($pdo);
     $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
     $pdo->exec("CREATE TABLE IF NOT EXISTS phone_call_reviews_v1 (
       call_id BIGINT PRIMARY KEY, contact_id BIGINT NOT NULL, owner_user_id BIGINT NOT NULL, binding_key CHAR(64) NOT NULL,
@@ -22,6 +24,8 @@ function vp3_call_review_ready_v1(PDO $pdo):bool
         $pdo->query('SELECT call_id,contact_id,binding_key,summary,notes,next_step,outcome,revision FROM phone_call_reviews_v1 WHERE 1=0');
         $pdo->query('SELECT action_key,binding_key,kind,record_id FROM phone_call_review_actions_v1 WHERE 1=0');
         $pdo->query('SELECT binding_key,guidance,style,revision FROM phone_call_coaching_v1 WHERE 1=0');
+        $pdo->query('SELECT binding_key,call_id,owner_user_id,source_key,lesson,revision FROM phone_call_learning_v1 WHERE 1=0');
+        $pdo->query('SELECT binding_key,owner_user_id,strategy_id,title,approach,revision FROM phone_call_strategies_v1 WHERE 1=0');
         return true;
     }catch(PDOException){return false;}
 }
@@ -173,14 +177,14 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
     vp3_phone_voicemail_require_private_v1();
     if(!$scope['conversation_id']||!vp3_call_review_ready_v1($pdo))vp3_call_review_unavailable_v1();
     $mode=$input['mode']??'';
-    if(!in_array($mode,['brief','load','save','preference','task','reminder','appointment'],true))vp3_call_review_unavailable_v1();
+    if(!in_array($mode,['brief','load','save','preference','learn','forget','strategy','remove_strategy','task','reminder','appointment'],true))vp3_call_review_unavailable_v1();
     return vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$input,$scope,$mode){
         $owner=$scope['owner_user_id'];$lock=vp3_phone_workspace_lock_v1($pdo);
         $q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.$lock);$q->execute([$owner]);
         if(!$q->fetchColumn())vp3_call_review_unavailable_v1();$q->closeCursor();
         $scope=vp3_phone_contact_private_v1($pdo,$scope,$input);
         $call=null;$id=0;
-        if($mode==='brief'||($mode==='preference'&&empty($input['call_id']))){
+        if($mode==='brief'||(in_array($mode,['preference','strategy','remove_strategy'],true)&&empty($input['call_id']))){
             $contactId=vp3_phone_workspace_id_v1($input['contact_id']??null);
             $contact=vp3_phone_contact_row_v1($pdo,$scope,$contactId);
             $peer=vp3_phone_caller_contacts_e164_v1((string)$contact['phone']);
@@ -195,7 +199,7 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
             $id=(int)$call['id'];$number=(int)$call['phone_number_id'];$peer=$call['peer_e164'];
             $contactId=(int)(vp3_phone_caller_contacts_lookup_v1($pdo,$owner,[$peer])[$peer]['id']??0);
             if($call['transport_kind']==='operator_scheduled'){
-                $q=$pdo->prepare("SELECT o.contact_id,o.reason FROM phone_operator_carrier_attempts_v1 a
+                $q=$pdo->prepare("SELECT o.contact_id,o.reason,o.event_id,o.assignment_revision FROM phone_operator_carrier_attempts_v1 a
                     JOIN phone_operator_occurrences_v1 o ON o.owner_user_id=a.owner_user_id AND o.event_id=a.event_id AND o.start_epoch=a.start_epoch
                     WHERE a.owner_user_id=? AND a.provider_sid=? AND a.call_public_id=? AND a.state='submitted'
                     AND o.state='ended' AND o.conversation_id=? AND o.chat_agent_id=? AND o.contact_id>0");
@@ -235,7 +239,9 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
         }
         if(in_array($mode,['task','reminder','appointment'],true))
             return ['receipt'=>vp3_call_review_action_v1($pdo,$scope,$call,$input,$mode,$binding)];
-        $data=['scheduled_reason'=>$scheduledReason??'','review'=>$review,'binding'=>$binding,'contact_id'=>$contactId,'peer'=>$peer,'preference'=>$pref];
+        $learning=vp3_call_learning_v1($pdo,$scope,$binding,$contactId,$peer,$line,$call,$receipt??null,$mode,$input);
+        if($mode!=='load'&&$mode!=='brief')return ['learning'=>$learning];
+        $data=['learning'=>$learning,'scheduled_reason'=>$scheduledReason??'','review'=>$review,'binding'=>$binding,'contact_id'=>$contactId,'peer'=>$peer,'preference'=>$pref];
         if($contactId){
             $data+=vp3_call_review_history_v1($pdo,$scope,$key,$contactId,$id,$binding);
             $detail=vp3_phone_contact_detail_v1($pdo,$scope,['contact_id'=>$contactId,'conversation_id'=>$scope['conversation_id'],'agent_id'=>$scope['agent_id']]);
