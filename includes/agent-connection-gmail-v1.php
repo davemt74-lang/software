@@ -129,7 +129,7 @@ function agent_connection_gmail_http_v1(string $method, string $url, array $head
             $reason = curl_errno($curl) === CURLE_OPERATION_TIMEDOUT ? 'transport_timeout' : 'transport_failure';
             throw new AgentConnectionGmailExceptionV1('Gmail could not complete the provider request.',0,$reason);
         }
-        return ['status' => (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'json' => json_decode($raw, true)];
+        return ['status' => (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'bytes' => strlen($raw), 'json' => json_decode($raw, true)];
     } finally {
         curl_close($curl);
     }

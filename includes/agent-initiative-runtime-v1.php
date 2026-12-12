@@ -68,7 +68,9 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
         WHEN r.source_key LIKE 'office-entry:%' OR r.source_key LIKE 'office-agent-task:%' THEN 8
         ELSE 7 END, ":'';
     $recentFailure=$failuresOnly?'COALESCE(r.completed_at,r.updated_at) DESC,':'';
-    $sql="SELECT r.* FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
+    // Queue timestamps use the database wall clock. Leases and retries are already UTC.
+    $checkpoint=vp3_initiative_db_wall_epoch_sql_v1($pdo,'COALESCE(r.updated_at,r.created_at)');
+    $sql="SELECT r.*,$checkpoint AS checkpoint_epoch FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
         AND r.source_kind='agent_initiative' AND r.execution_target='cloud'
         AND r.capability_key IN ('initiative.plan','initiative.prepare')
         AND CAST(".$value('$.binding.conversation_id')." AS CHAR)=? AND ".$value('$.binding.revision')."=?
@@ -421,7 +423,7 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
         'conversation_id'=>$cid,'policy_revision'=>'','paused'=>false,'policy_exists'=>false,
         'knowledge_scope'=>['mode'=>'off','folder_id'=>0],'configuration_ready'=>false,
         'execution_ready'=>false,'pump_available'=>false,'runner_state'=>'unknown','active_jobs'=>[],
-        'runner_observation_scope'=>'server','runner_last_success_at'=>'','last_checked_at'=>'','last_execution_at'=>'','foreground_last_tick_at'=>'',
+        'runner_observation_scope'=>'server','runner_last_attempt_at'=>'','runner_last_success_at'=>'','last_checked_at'=>'','last_execution_at'=>'','foreground_last_tick_at'=>'',
         'last_assessment'=>null,'latest_assessment_run'=>null,'assessment_read'=>'unchecked','assessment_error'=>null,'failure_detail'=>null,
         'retry_due_at'=>'','route'=>'','policy_reason'=>'',
         'execution_diagnostic'=>null];
@@ -448,6 +450,7 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
             $health['pump_available']=true;
             try{$runner=agent_worker_health_read_v1();}
             catch(Throwable $e){$runner=['state'=>'unknown','last_success_at'=>''];}
+            $health['runner_last_attempt_at']=$runner['last_attempt_at']??'';
             $health['runner_state']=$runner['state'];$health['runner_last_success_at']=$runner['last_success_at'];
             $tick=vp3_initiative_foreground_tick_v1($live,$policy);
             $health['foreground_last_tick_at']=$tick['at']??'';

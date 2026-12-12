@@ -717,6 +717,7 @@ async function testInitiativeLoop(){
       result:'question',message:'PRIVATE_MESSAGE'}
   },debugHealth:{
     state:'failed',reason:'assessment_unverified',
+    runner_last_attempt_at:'2026-11-11T19:30:21+00:00',foreground_last_tick_at:'2026-11-11T19:30:29+00:00',
     route:'vp3_cloud',runner_state:'fresh',runner_last_success_at:'2026-11-11T19:30:21+00:00',
     last_checked_at:'2026-11-11T19:30:26+00:00',
     latest_assessment_run:{run_id:321,status:'failed',at:'2026-11-11T19:30:27+00:00'},
@@ -793,6 +794,8 @@ async function testInitiativeLoop(){
     assert.match(report,/Reason: assessment_unverified/);
     assert.match(report,/Route: vp3_cloud/);
     assert.match(report,/Server worker: fresh/);
+    for(const label of ['Last server sweep attempt','Last successful server sweep','Last open-Chat tick'])
+      assert.match(report,new RegExp(label+': (?!—)'));
     assert.match(report,/Sources last checked: (?!—)/);
     assert.doesNotMatch(report,/PRIVATE_|owner-a|fixture|a{32}|Earlier assessment rejection/);
     const history=panel.locator('[data-initiative-debug-history]');

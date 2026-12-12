@@ -1230,16 +1230,22 @@
     const policyLabels = {paused:'Off',off:'Off',starting:'Starting',linked_elsewhere:'Linked to another Chat'};
     const policyLabel = Object.hasOwn(policyLabels,health.state) ? policyLabels[health.state]
       : health.enabled === true ? 'On' : 'Could not verify';
+    const routePending = !runtimeUnavailable && health.reason === 'route_check_required';
+    const saved = snapshot?.engagement?.recent_posts?.[0] || snapshot?.engagement?.last_post;
     const workerState = known('runner_state',health.runner_state);
     const rows = [
       ['State',known('state',health.state)],
       ['Reason',known('reason',health.reason)],
       ['Initiative',policyLabel],
-      ['Route',known('route',health.route)],
-      ['Execution ready',health.execution_ready === true ? 'Yes' : runtimeUnavailable ? 'Could not verify' : 'No'],
+      ['Route',routePending ? 'Pending check' : known('route',health.route)],
+      ['Execution ready',routePending ? 'Pending check' : health.execution_ready === true ? 'Yes' : runtimeUnavailable ? 'Could not verify' : 'No'],
       ['Server worker',workerState === 'unknown' || (runtimeUnavailable && ['never_seen','—'].includes(workerState))
         ? 'Could not verify' : workerState],
-      ['Last worker check-in',time(health.runner_last_success_at)],
+      ['Last server sweep attempt',time(health.runner_last_attempt_at)],
+      ['Last successful server sweep',time(health.runner_last_success_at)],
+      ['Last open-Chat tick',time(health.foreground_last_tick_at)],
+      ['Last saved proactive post',saved?.delivery === 'posted' && debugPostIdentity(saved)
+        ? time(saved.at) + ' · Message ' + saved.message_id : 'Could not verify'],
       ['Sources last checked',time(health.last_checked_at)],
       ['Last execution',time(health.last_execution_at)]
     ];
@@ -1461,6 +1467,8 @@
     const run = debugDashboardId(job.run_id) ? `Run ${job.run_id}` : '';
     const involved = Array.isArray(job.inputs) ? debugSpecialists.filter(([id]) => job.inputs.includes(id)).map(([,name]) => name) : [];
     const details = [['Current job',work],['Work phase',phase],['Work run',run],['Work destination',destination],['Work message',message],
+      ['Waiting for', ['queued','waiting'].includes(job.state) ? debugActivityDate(job.next_at) > clock.now
+        ? 'Next eligible time' : job.phase === 'presenting' ? 'Chat delivery' : 'Worker pickup' : ''],
       ['Next attempt',debugActivityDate(job.next_at) > clock.now ? initiativeDebugTime(job.next_at) : ''],
       ['Checkpoint observed',Number.isFinite(at) ? initiativeDebugTime(job.at) : ''],['Specialist inputs',involved.join(', ')]]
       .filter(([,value]) => value);

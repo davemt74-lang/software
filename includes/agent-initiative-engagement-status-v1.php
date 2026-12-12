@@ -542,7 +542,8 @@ function vp3_initiative_engagement_preparation_v1(PDO $pdo,int $owner,array $run
     $marked=match($status){
         'executing','interrupted'=>$heartbeat??$action['started_at']??null,
         'completed','failed'=>$action['completed_at']??$run['completed_at']??null,
-        'approved','queued'=>$run['updated_at']??$run['created_at']??null,
+        'approved','queued'=>isset($run['checkpoint_epoch'])?gmdate('Y-m-d H:i:s',(int)$run['checkpoint_epoch'])
+            :($run['updated_at']??$run['created_at']??null),
         'paused'=>$run['paused_at']??null,
         'cancelled'=>$run['cancelled_at']??$action['completed_at']??null,
         default=>null,

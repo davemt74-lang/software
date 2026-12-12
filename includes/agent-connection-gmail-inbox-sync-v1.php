@@ -168,6 +168,9 @@ function agent_connection_gmail_inbox_sync_page_v1(
         'q'=>'after:'.(intdiv($since,1000)-1).' before:'.(intdiv($before,1000)+1),
         'labelIds'=>'INBOX','includeSpamTrash'=>'false','maxResults'=>$limit,'fields'=>'messages(id),nextPageToken',
     ];
+    // On a no-content response retry the same frozen page with the standard
+    // list response. No extra request during backoff and no cursor reset.
+    if (($sync['failed_request'] ?? '') === 'list:204') unset($query['fields']);
     if ($page !== '') $query['pageToken'] = $page;
     try {
         $result = agent_connection_gmail_api_v1($access,'/messages?'.http_build_query($query,'','&',PHP_QUERY_RFC3986),null,$http);

@@ -256,17 +256,28 @@ function agent_connection_gmail_inbox_scan_v1(
         }
         $request = 'list:0';
         $transport = $http ?? 'agent_connection_gmail_http_v1';
-        $observe = static function ($method,$url,$headers,$body,$form) use ($transport,&$request): array {
+        $bytes = null;
+        $observe = static function ($method,$url,$headers,$body,$form) use ($transport,&$request,&$bytes): array {
             $operation = str_ends_with((string)parse_url($url,PHP_URL_PATH),'/messages') ? 'list' : 'metadata';
             $request = $operation.':0';
+            $bytes = null;
             $response = $transport($method,$url,$headers,$body,$form);
             $request = $operation.':'.(int)($response['status'] ?? 0);
+            $bytes = $response['bytes'] ?? null;
+            // No content is not a verified empty Gmail page, even if an adapter supplies [].
+            if ((int)($response['status'] ?? 0) === 204) $response['json'] = null;
             return $response;
         };
         try {
             return agent_connection_gmail_inbox_sync_page_v1($policy,$sync,$access,$claimCurrent,$alreadyClassified,$observe);
         } catch (AgentConnectionGmailExceptionV1 $error) {
             $catchupRetry = ['failed_request'=>$request,'retry_at'=>gmdate('Y-m-d H:i:s',time()+900)];
+            if (function_exists('agent_runtime_v125_trace')) {
+                agent_runtime_v125_trace('worker.gmail_inbox.catchup_retry',[
+                    'operation'=>explode(':',$request)[0],'http_status'=>(int)explode(':',$request)[1],
+                    'response_bytes'=>is_int($bytes)?$bytes:null,'retry_at'=>$catchupRetry['retry_at'],
+                ]);
+            }
             // Honor mailbox-wide authorization and rate-limit responses on both paths.
             if (in_array($error->getCode(),[401,403,429],true)) throw $error;
         }

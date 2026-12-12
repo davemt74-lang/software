@@ -104,6 +104,16 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
     }
     $counts=['owners'=>0,'cloud_completed'=>0,'homeserver_completed'=>0,'no_work'=>0,'failed'=>0];
     if($executor==='all'||$executor==='cloud'){
+        // Service due reminders and inbox work before unrelated model and media work
+        // can use the entire scheduled invocation. Each uses its own durable claim.
+        require_once __DIR__.'/includes/agent-initiative-followups-v1.php';
+        $counts['scheduled_followups']=vp3_initiative_followup_worker_maintenance_v1($pdo,$ownerLimit);
+        if(table_exists('agent_connection_gmail_inbox_v1')){
+            try{
+                require_once __DIR__.'/includes/agent-connection-gmail-inbox-v1.php';
+                $counts['gmail_inbox_review']=agent_connection_gmail_inbox_sweep_v1($pdo,$ownerLimit);
+            }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
+        }
         if(table_exists('vp3_phone_test_runs_v1')){
             require_once __DIR__.'/includes/phone-test-mode-v1.php';
             try{$counts['test_mode']=vp3_phone_test_tick_v1($pdo);}
@@ -123,8 +133,6 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         $counts['profile_speech']=agent_worker_profile_speech_maintenance_v1910($pdo,$ownerLimit);
         $counts['profile_attention']=agent_worker_profile_attention_maintenance_v1910($pdo,$ownerLimit);
         $counts['profile_reply_notifications']=agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit);
-        require_once __DIR__.'/includes/agent-initiative-followups-v1.php';
-        $counts['scheduled_followups']=vp3_initiative_followup_worker_maintenance_v1($pdo,$ownerLimit);
         try{
             vp3_initiative_sweep_v1($pdo,$ownerLimit);
             $ready=agent_brain_schema_ready()&&agent_job_engine_schema_ready_v1900($pdo);
@@ -203,10 +211,6 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.email_followup.sweep_failed',['error_class'=>get_class($e)]);}
     }
     if(($executor==='all'||$executor==='cloud')&&table_exists('agent_connection_gmail_inbox_v1')){
-        try{
-            require_once __DIR__.'/includes/agent-connection-gmail-inbox-v1.php';
-            $counts['gmail_inbox_review']=agent_connection_gmail_inbox_sweep_v1($pdo,$ownerLimit);
-        }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
         try{
             require_once __DIR__.'/includes/agent-connection-gmail-inbox-initial-v1.php';
             $counts['gmail_first_review']=agent_connection_gmail_inbox_initial_sweep_v1($pdo);

@@ -165,7 +165,8 @@ try {
     inbox_check($error->getCode()===409,'Main Feed is protected after changing default agents');
 }
 vp3_main_feed_guard_v1($pdo,1,58);
-$focus(56);
+$closedFixture=in_array('--emit-closed-chat',$argv,true);
+$focus($closedFixture ? 0 : 56,$closedFixture ? 3600000 : 0);
 $pdo->exec("UPDATE agent_connection_gmail_inbox_v1 SET last_status='checked' WHERE owner_user_id=1");
 $scheduledHttp = static function(string $method,string $url) use($history,$priorityArrived): array {
     $path = (string)parse_url($url,PHP_URL_PATH);
@@ -190,6 +191,21 @@ inbox_check(array_column($marker['review']['items'],'subject')===['Scheduled arr
 $workerResult = $monitor()['scheduled_scan'];
 inbox_check($workerResult['summary']==='1 routine · 0 priority · 1 Chat post' && $workerResult['trigger']==='scheduled',
     'a worker result identifies the exact posted routine batch');
+if ($closedFixture) {
+    require_once dirname(__DIR__,2).'/includes/agent-reminders-v1.php';
+    $pdo->exec('ALTER TABLE chat_messages MODIFY created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP');
+    reminder_schema_v1($pdo);
+    $alarm=new DateTimeImmutable('2026-12-11T15:00:00Z');
+    $schedule=['title'=>'Check the greenhouse','timezone'=>'America/Phoenix','start_local'=>'2026-12-11T08:00','delivery'=>'chat'];
+    reminder_execute_v1($pdo,1,'cloud:56','closed-check','Check the greenhouse',['operation'=>'create','schedule'=>$schedule],[],56,$alarm->modify('-1 hour'));
+    inbox_check(reminder_tick_v1($pdo,null,$alarm->modify('-1 minute'))===0 && reminder_tick_v1($pdo,null,$alarm)===1
+        && reminder_tick_v1($pdo,null,$alarm)===0,'a due reminder survives a closed browser and two worker passes');
+    $savedReminder=$pdo->query('SELECT * FROM chat_messages WHERE conversation_id=56 ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+    inbox_check((int)$savedReminder['id']>(int)$projected[0]['id'] && str_contains($savedReminder['message'],'Check the greenhouse'),
+        'both saved messages have distinct ids in the bound feed before the first open-Chat fallback');
+    echo 'CLOSED_CHAT='.json_encode([$projected[0],$savedReminder],JSON_THROW_ON_ERROR)."\n";
+    ++$beforeScheduled;
+}
 $due();
 $overdue = agent_connection_gmail_inbox_overdue_ref_v1($reviewRow(),agent_connection_gmail_inbox_sync_row_v1($pdo,$reviewRow()));
 agent_connection_gmail_inbox_check_overdue_v1($pdo,$owner,$overdue,static fn():array=>$history([],"902"));
