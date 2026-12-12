@@ -26,6 +26,18 @@ $empty=vp3_canvas_github_context_v1(...$scope);cg_check($empty['connected']&&$em
 $attached=vp3_canvas_github_save_v1(...[...$scope,$empty['expected'],1357596172,'main',$http]);
 cg_check($attached['binding']['commit']===str_repeat('e',40)&&$attached['binding']['canvas_source_hash']===$hash,'Attachment pins the verified branch commit and native Canvas source');
 cg_check(!str_contains(json_encode($attached),'ghu_')&&!isset($attached['binding']['grant_stamp']),'Canvas projection contains no credentials or grant stamp');
+$same=vp3_canvas_github_compare_v1(...[...$scope,$attached['expected'],$http]);
+cg_check(!$same['moved']&&$same['head']===$attached['binding']['commit'],'Current pin is verified without a write');
+$moved=static fn($path)=>str_contains($path,'/branches/')?['status'=>200,'body'=>['name'=>'main','commit'=>['sha'=>str_repeat('b',40)]]]:$http($path);
+$diff=vp3_canvas_github_compare_v1(...[...$scope,$attached['expected'],$moved]);
+cg_check($diff['moved']&&$diff['head']===str_repeat('b',40)&&$diff['commit']===str_repeat('e',40),'Drift check keeps the old pin separate from head');
+cg_reject(fn()=>vp3_canvas_github_save_v1(...[...$scope,$attached['expected'],1357596172,'main',$moved]),409,'No silent repin');
+cg_reject(fn()=>vp3_canvas_github_save_v1(...[...$scope,$attached['expected'],1357596172,'main',$moved,str_repeat('c',40)]),409,'Second move after review invalidates update');
+cg_check(vp3_canvas_github_context_v1(...$scope)['expected']===$attached['expected'],'Checks and rejected writes leave the original link intact');
+$refresh=vp3_canvas_github_save_v1(...[...$scope,$attached['expected'],1357596172,'main',$moved,$diff['head']]);
+cg_check($refresh['binding']['commit']===$diff['head'],'Only the explicitly reviewed commit becomes the new pin');
+cg_reject(fn()=>vp3_canvas_github_compare_v1(...[...$scope,$attached['expected'],$http]),409,'Earlier tab cannot stage against a newer link');
+$attached=vp3_canvas_github_save_v1(...[...$scope,$refresh['expected'],1357596172,'main',$http,str_repeat('e',40)]);
 $before=vp3_coding_canvas_read_v1($pdo,$owner,7,$id,$revision);cg_check(json_encode($before['state'])===json_encode($view['state'])&&$before['revision']['artifact']===$view['revision']['artifact'],'Attaching metadata preserves app code and app data');
 cg_reject(fn()=>vp3_canvas_github_save_v1(...[...$scope,$empty['expected'],1357596172,'main',$http]),409,'Stale tab cannot overwrite a moved attachment');
 cg_reject(fn()=>vp3_canvas_github_context_v1($pdo,$foreign,7,$id,$revision,$hash),403,'Another owner cannot open a Canvas repository link');
@@ -44,6 +56,7 @@ $policy['code_read']=true;vp3_github_save_setting_v1($pdo,vp3_github_policy_key_
 $policy['revision']=str_repeat('a',32);vp3_github_save_setting_v1($pdo,vp3_github_policy_key_v1(1),$policy);
 $revoked=vp3_canvas_github_context_v1(...$scope);cg_check($revoked['binding']===null,'Moved repository policy hides the earlier private binding');
 cg_reject(fn()=>vp3_canvas_github_preview_v1(...[...$scope,$attached['expected'],'src/app.js',$http]),409,'Permission change defeats previously captured source preview');
+cg_reject(fn()=>vp3_canvas_github_compare_v1(...[...$scope,$attached['expected'],$http]),409,'A revoked link cannot stage a coding request');
 $linked=vp3_canvas_github_save_v1(...[...$scope,$revoked['expected'],1357596172,'main',$http]);
 $denied=static fn()=>['status'=>404,'body'=>[]];cg_reject(fn()=>vp3_canvas_github_preview_v1(...[...$scope,$linked['expected'],'src/app.js',$denied]),404,'Upstream repository revocation is observed');
 cg_check(vp3_canvas_github_context_v1(...$scope)['binding']===null,'Observed revocation withdraws cached Canvas repository metadata');

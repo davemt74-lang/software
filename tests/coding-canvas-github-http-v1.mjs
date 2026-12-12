@@ -19,6 +19,7 @@ try{
  const linked=await call(200,{action:'github_save',repository_id:1357596172,branch:'main',expected:initial.expected});assert.equal(linked.binding.commit,'e'.repeat(40));
  await call(409,{action:'github_save',repository_id:1357596172,branch:'main',expected:initial.expected});
  await call(422,{action:'github_preview',expected:linked.expected,path:'../secret'});
+ const comparison=await call(200,{action:'github_compare',expected:linked.expected});assert.equal(comparison.head,linked.binding.commit);assert.equal(comparison.moved,false);
  const preview=await call(200,{action:'github_preview',expected:linked.expected,path:'app.js'});assert.match(preview.content,/untrustedRepositoryExecuted/);
  await call(200,{action:'github_save',repository_id:null,branch:'',expected:linked.expected});
  const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright'),browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
@@ -33,7 +34,7 @@ try{
   await panel.getByLabel('GitHub repository',{exact:true}).selectOption('1357596172');await panel.getByLabel('GitHub branch',{exact:true}).fill('main');await panel.getByRole('button',{name:'Attach repository',exact:true}).click();await panel.getByText('pinned eeeeeeeeeeee',{exact:false}).waitFor();checks++;
   await panel.getByLabel('Source file path',{exact:true}).fill('app.js');await panel.getByRole('button',{name:'Preview source file',exact:true}).click();await panel.getByText('<script>window.untrustedRepositoryExecuted=true;</script>',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.untrustedRepositoryExecuted),undefined);checks++;
   const prompt=page.locator('#chatInput');await prompt.fill('Keep this draft');await panel.getByRole('button',{name:'Stage coding request'}).click();assert.equal(await prompt.inputValue(),'Keep this draft');checks++;
-  await prompt.fill('');await panel.getByRole('button',{name:'Stage coding request'}).click();assert.match(await prompt.inputValue(),/pinned commit: e{40}/);checks++;
+  await prompt.fill('');await panel.getByRole('button',{name:'Stage coding request'}).click();await page.waitForFunction(()=>document.querySelector('#chatInput').value.includes('pinned commit:'));assert.match(await prompt.inputValue(),/pinned commit: e{40}/);checks++;
   await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.querySelector('.chat-sidebar').getBoundingClientRect().right<=0);await panel.locator('.vp3-coding-canvas-github').scrollIntoViewIfNeeded();assert.equal(await panel.locator('.vp3-coding-canvas-github').evaluate(e=>e.scrollWidth>e.clientWidth+1),false,'Repository controls and source text fit the mobile panel');await page.screenshot({path:path.join(root,'canvas-github-mobile.png')});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);checks++;
   await panel.getByRole('button',{name:'Detach',exact:true}).click();await panel.getByText('Choose an enabled repository and branch.',{exact:true}).waitFor();checks++;assert.deepEqual(errors,[]);checks++;
  }finally{await browser.close();}
