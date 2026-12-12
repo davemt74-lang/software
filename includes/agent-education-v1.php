@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/agent-learning-knowledge-v1.php';
+require_once __DIR__.'/agent-customization-v1.php';
 
 /** Save the shareable demonstration, not the evidence, raw Chat or private assessment. */
 function vp3_education_archive_v1(PDO $pdo,array $user,int $aid,int $cid,array $trial,array $response): void
@@ -72,7 +73,7 @@ function vp3_education_lessons_v1(PDO $pdo,array $user,int $aid,int $cid,int $id
         $item=['id'=>(int)$r['knowledge_id'],'version'=>(int)$r['revision'],'updated'=>(int)$r['updated_epoch'],
             'title'=>$lesson['activity']['title'],'topic'=>$lesson['activity']['topic'],'kind'=>$lesson['activity']['kind'],
             'stage'=>vp3_education_stage_v1($progress),'checks'=>$progress['checks'],'correct'=>$progress['correct'],
-            'practice'=>count($progress['attempts']),'from'=>$lesson['from'],'last_correct'=>$progress['last_check']['correct']??null,
+            'examples'=>(int)($progress['example_requests']??0),'practice'=>count($progress['attempts']),'from'=>$lesson['from'],'last_correct'=>$progress['last_check']['correct']??null,
             'url'=>url('/knowledge.php?folder='.((int)$r['folder_id']?:'unfiled'))];
         if($id)$item+=['lesson'=>$lesson,'progress'=>$progress];
         $records[]=$item;
@@ -145,6 +146,13 @@ function vp3_education_progress_v1(PDO $pdo,array $user,array $item,array $input
     if(($input['version']??null)!==$item['version'])throw new RuntimeException('Lesson changed.',409);
     $p=$item['progress'];$a=$item['lesson']['activity'];$now=time();$notice='';
     switch($input['action']){
+        case 'education_example':
+            // Count at most one explicit request per question. Viewing or reopening never signals a preference.
+            if(($p['example_round']??-1)===$p['checks'])return $item;
+            $p['example_round']=$p['checks'];
+            $p['example_requests']=min(2,1+(int)($p['example_requests']??0));
+            $notice='Example shown. Your practice and score are unchanged.';
+            break;
         case 'education_practice':
             $trial=['activity'=>$a,'id'=>'practice','expires'=>$now+1];
             // Reuse the original choice and input validation. Never accept a browser-computed result.
@@ -161,6 +169,12 @@ function vp3_education_progress_v1(PDO $pdo,array $user,array $item,array $input
             vp3_discovery_require_v1((is_int($value)||is_float($value))&&is_finite($value));
             if(isset($problem['options']))vp3_discovery_require_v1(is_int($value)&&isset($problem['options'][$value]));
             $right=abs($value-$problem['expected'])<0.00005;
+            $assisted=!empty($item['example_first'])||($p['example_round']??-1)===$p['checks']
+                ||($p['last_check']['correct']??null)===false;
+            if(!$assisted){
+                $p['unassisted_checks']=1+($p['unassisted_checks']??0);
+                $p['unassisted_correct']=(int)$right+($p['unassisted_correct']??0);
+            }
             $p['checks']++;
             if($right)$p['correct']++;
             $p['last_check']=['at'=>$now,'correct'=>$right,'prompt'=>$problem['prompt'],
@@ -208,7 +222,8 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
         require_once __DIR__.'/agent-education-build-v1.php';
         return vp3_education_create_v1($pdo,$user,$binding,$row,$input)+$state;
     }
-    if($input['action']==='education_home'){
+    if(in_array($input['action'],['education_home','education_undo_order','education_reset_order'],true)){
+        $state['order']=vp3_education_order_v1($pdo,$user,$state,$access,null,$input);
         $offset=$input['offset']??0;
         vp3_discovery_require_v1(is_int($offset)&&$offset>=0&&$offset<=1000000);
         $items=vp3_education_lessons_v1($pdo,$user,$aid,$cid,0,$offset);
@@ -225,7 +240,17 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
     vp3_discovery_require_v1(is_int($id)&&$id>0);
     $item=vp3_education_lessons_v1($pdo,$user,$aid,$cid,$id,0,$write)[0]??null;
     if(!$item)throw new RuntimeException('Private lesson unavailable.',403);
-    if($write)$item=vp3_education_progress_v1($pdo,$user,$item,$input);
+    $setting=in_array($input['action'],['education_preview_order','education_accept_order','education_dismiss_order'],true);
+    if($input['action']==='education_example'&&!$state['filing'])throw new RuntimeException('Private exercise access required.',403);
+    if($write&&!$setting){
+        if($input['action']==='education_check'){
+            $display=vp3_education_order_v1($pdo,$user,$state,$access,$item,$input);
+            $item['example_first']=!empty($display['first'])||!empty($display['preview']);
+        }
+        $item=vp3_education_progress_v1($pdo,$user,$item,$input);
+        unset($item['example_first']);
+    }
+    $state['order']=vp3_education_order_v1($pdo,$user,$state,$access,$item,$input);
     $problem=vp3_education_problem_v1($item['lesson']['activity'],$item['progress']['checks'],$item['progress']);
     unset($problem['expected']);
     return $state+['item'=>$item,'problem'=>$problem];
