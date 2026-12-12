@@ -608,6 +608,31 @@ canvas_pipeline_check($newDecision['initiative_delivery']==='delivered' && (int)
     && canvas_pipeline_count('chat_messages','conversation_id=19')===3,
     'a materially different owner question may reach the same Chat even with unchanged source revisions');
 
+// Replay five arrivals over 234 seconds against the same durable Chat clock.
+$clock=time();
+$pdo->beginTransaction();
+try{
+    $pdo->exec("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE conversation_id=19");
+    $candidate=['binding'=>$historyBinding,'tool'=>'coordination.review','coordination_priority'=>'normal'];
+    $finding=['type'=>'initiative_coordination','state'=>'needs_owner','situation_id'=>'one','next_step'=>'Check the launch date',
+        'evidence_revisions'=>['office:task:11'=>'v1'],'question'=>'Which day works?'];
+    $later=['situation_id'=>'two','question'=>'Is the venue available?','evidence_revisions'=>['planning:event:7'=>'v2']]+$finding;
+    $context=['source'=>'agent_initiative','initiative_work'=>['agent_id'=>7],'initiative_output'=>$finding,
+        'initiative_followthrough_state'=>['state'=>'open']];
+    $gate=static fn(array $out,int $seconds,array $extra=[]):string=>vp3_coordination_question_gate_v1($pdo,$extra+$candidate,$out,$clock+$seconds);
+    $decisions=[$gate($finding,0)];
+    $pdo->prepare("INSERT INTO chat_messages(conversation_id,role,message,context_json,created_at) VALUES(19,'assistant',?,?,?)")
+        ->execute([$finding['question'],json_encode($context),gmdate('Y-m-d H:i:s',$clock)]);
+    $decisions[]=$gate(['question'=>'Which date would you prefer?']+$finding,46);
+    $decisions[]=$gate($later,107);
+    $decisions[]=$gate(['situation_id'=>'another','evidence_revisions'=>['office:task:11'=>'v1','gmail:8'=>'other']]+$finding,171);
+    $decisions[]=$gate(['situation_id'=>'other','question'=>'Will the guests attend?']+$later,234);
+    canvas_pipeline_check($decisions===['ready','duplicate','question_spacing','duplicate','question_spacing']
+        &&$gate($later,300)==='ready'&&$gate($later,120,['coordination_priority'=>'high'])==='ready'
+        &&$gate($later,120,['followthrough'=>[]])==='ready'&&$gate(['evidence_revisions'=>['office:task:11'=>'v2']]+$finding,300)==='ready',
+        'five routine arrivals produce one question, two related repeats and two holds. Priority and owner replies bypass the hold');
+}finally{$pdo->rollBack();}
+
 // Move an untouched question beyond the newest six reports and the first older page.
 vp3_casual_checkin_save_v1($pdo,1,false);
 coordination_fixture_rule($pdo,$owner,'gmail','needs_attention','watch');
@@ -641,9 +666,24 @@ $officeRef = 'office:'.$oldOfficeRef;
 canvas_pipeline_check(!isset(vp3_coordination_sources_v1($pdo,$owner,$historyBinding)['items'][$officeRef])
     && vp3_coordination_sources_v1($pdo,$owner,$historyBinding,[$officeRef])['items'][$officeRef]['question']===$oldOfficeQuestion,
     'the older question is verified but lies beyond the newest report window');
+// Advance only the test clocks. A new checkpoint must not release a burst of questions.
+$advanceQuestions=static function()use($pdo):void{
+    $pdo->prepare("UPDATE chat_messages SET created_at=? WHERE conversation_id=19")->execute([gmdate('Y-m-d H:i:s',time()-310)]);
+    $pdo->exec("UPDATE agent_workflow_actions SET updated_at='2000-01-01 00:00:00'
+        WHERE status='completed' AND result_json LIKE '%question_spacing%'");
+};
+$advanceQuestions();
 $officeBeforeChat = canvas_pipeline_count('chat_messages','conversation_id=19');
 for ($scan=0;$scan<7;$scan++) {
     // Simulate the same checkpoint invalidation as a new Gmail finding.
+    $resetScan();
+    vp3_initiative_pump_v1($pdo,$owner,$agentId,$historyChat,$historyBinding['revision'],$model);
+}
+canvas_pipeline_check(canvas_pipeline_count('chat_messages','conversation_id=19')===$officeBeforeChat+1
+    && canvas_pipeline_count('agent_workflow_actions',"result_json LIKE '%question_spacing%'")>0,
+    'the first routine question posts once and independent work waits with a visible receipt');
+for ($interval=1;$interval<count($officeQuestions);$interval++) {
+    $advanceQuestions();
     $resetScan();
     vp3_initiative_pump_v1($pdo,$owner,$agentId,$historyChat,$historyBinding['revision'],$model);
 }
@@ -737,6 +777,12 @@ canvas_pipeline_check(count($starterRuns())===1 && ($starterResult['initiative_d
 $tickStarter();
 $secondStarter = $starterRuns()[1]??null;
 $secondStarterResult = $secondStarter!==null?coordination_fixture_receipt($secondStarter['id']):[];
+canvas_pipeline_check(($secondStarterResult['initiative_delivery_reason']??null)==='question_spacing',
+    'the second starter waits instead of interrupting the first unanswered question');
+$pdo->prepare('UPDATE chat_messages SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()-310),$starterId]);
+$pdo->prepare('UPDATE agent_workflow_actions SET updated_at=? WHERE run_id=?')->execute([gmdate('Y-m-d H:i:s',time()-310),$secondStarter['id']]);
+vp3_initiative_deliver_pending_v1($pdo,$owner,$agentId);
+$secondStarterResult=coordination_fixture_receipt($secondStarter['id']);
 $secondStarterId = (int)($secondStarterResult['initiative_message_id']??0);
 canvas_pipeline_check(count($starterRuns())===2 && $secondStarter['goal']['primary']!==$runStarter['goal']['primary']
     && ($secondStarterResult['initiative_delivery']??null)==='delivered'

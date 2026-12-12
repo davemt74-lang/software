@@ -1436,7 +1436,7 @@ function vp3_initiative_pending_results_v1(PDO $pdo,int $owner,?array $agent,boo
     $explicit="$tool='coordination.review' AND $specialist IN ('gmail','planning','tasks','canvas','connected-sites')
         AND ($action='ask' OR ($action='report' AND $priority='high'))";
     $mediaHold=$deferMedia?"CASE WHEN $specialist='media' THEN 1 ELSE 0 END,":'';
-    $held="COALESCE($reason,'') IN ('result_unavailable','transcript_pacing','delivery_held')";
+    $held="COALESCE($reason,'') IN ('result_unavailable','transcript_pacing','question_spacing','delivery_held')";
     $checkedAt='COALESCE(a.updated_at,a.completed_at)';
     $ready='';$dueOrder='';$params=[];
     if($deliveryOnly){
@@ -1602,7 +1602,7 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
                         $failureReason='rule_changed';
                         vp3_coordination_route_current_v1($pdo,$live,$goal,$evidence);
                         $failureReason=vp3_coordination_native_presentation_owned_v1($goal,$evidence)?'native_presentation':'duplicate';
-                        if(!vp3_coordination_should_report_v1($pdo,$live,$goal,(int)$row['run_id'],$result['initiative_tool_result'],$evidence)){
+                        if(!vp3_coordination_should_report_v1($pdo,$live,$goal,(int)$row['run_id'],$result['initiative_tool_result'],$evidence,$spaced)){
                             throw new RuntimeException('Top of Mind delivery changed.',409);
                         }
                     }else{
@@ -1626,6 +1626,8 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
                     }elseif($meetingPrep!==null&&!vp3_initiative_meeting_prep_eligible_v1($pdo,$owner,$agentId,$meetingPrep)){
                         $result['initiative_delivery']='withheld';
                         $result['initiative_delivery_reason']='meeting_changed';
+                    }elseif($coordination&&$spaced){
+                        $result['initiative_delivery_reason']='question_spacing';
                     }elseif(vp3_initiative_suggestion_delivery_ready_v1($pdo,$live,$goal)){
                         if(($goal['coordination_route']['specialist']??null)==='media')vp3_media_chat_record_v1($pdo,$live,$goal);
                         $result['initiative_message_id']=vp3_initiative_report_v1($pdo,$live,$cid,$draft,$evidence,(int)$row['run_id'],$result['initiative_tool_result']??[],$meetingPrep);
@@ -2245,11 +2247,12 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     vp3_coordination_gmail_draft_store_v1($pdo,$live,$payload,$evidence,$gmailReplyDraft);
                 }
                 vp3_coordination_queue_work_v1($pdo,$live,$payload,(int)$run['id'],$toolResult);
-                if(!vp3_coordination_should_report_v1($pdo,$live,$payload,(int)$run['id'],$toolResult,$evidence)){
+                if(!vp3_coordination_should_report_v1($pdo,$live,$payload,(int)$run['id'],$toolResult,$evidence,$spaced)){
                     $delivery='private';
                     $deliveryReason=vp3_coordination_native_presentation_owned_v1($payload,$evidence)?'native_presentation'
                         :(in_array($payload['coordination_route']['action']??null,['ask','report'],true)?'duplicate':'private');
                 }
+                if($delivery==='pending'&&$spaced)$deliveryReason='question_spacing';
                 if($delivery==='pending'&&($payload['coordination_route']['specialist']??null)==='transcripts'
                     &&vp3_coordination_transcript_automatic_v1($payload)){
                     // Sort through the same pending queue as other specialists.
@@ -2276,7 +2279,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 $delivery='withheld';
                 $deliveryReason='meeting_changed';
             }
-            if($delivery==='pending'&&!$transcriptDeferred&&$allowDelivery&&vp3_initiative_can_report_v1($pdo,$live,$cid)
+            if($delivery==='pending'&&$deliveryReason!=='question_spacing'&&!$transcriptDeferred&&$allowDelivery&&vp3_initiative_can_report_v1($pdo,$live,$cid)
                 &&vp3_initiative_suggestion_delivery_ready_v1($pdo,$live,$payload)){
                 $failurePhase='delivery';
                 if(($payload['coordination_route']['specialist']??null)==='media')vp3_media_chat_record_v1($pdo,$live,$payload);

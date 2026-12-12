@@ -340,7 +340,7 @@ function vp3_initiative_engagement_handoffs_v1(PDO $pdo,array $user,int $agentId
                     if(!vp3_media_chat_ready_v1($pdo,$user,$goal,$hold))$deliveryGate=$hold;
                 }
                 $pendingReason=$result['initiative_delivery_reason']??null;
-                $reason=in_array($pendingReason,['result_unavailable','transcript_pacing'],true)?$pendingReason:
+                $reason=in_array($pendingReason,['result_unavailable','transcript_pacing','question_spacing'],true)?$pendingReason:
                     (in_array($deliveryGate,['ready','quiet_chat_required','owner_turn_pending','recent_proactive_post','playing',
                         'cooldown','new_activity_required','already_offered'],true)
                         ?($deliveryGate==='ready'&&$pendingReason==='delivery_held'?'delivery_held':$deliveryGate):'result_unavailable');
@@ -563,7 +563,7 @@ function vp3_initiative_engagement_preparation_v1(PDO $pdo,int $owner,array $run
         'input_specialists'=>array_keys($inputSpecialists),
         'delivery'=>in_array($delivery,['private','pending','withheld','delivered'],true)?$delivery:null,
         'delivery_reason'=>in_array($reason,['private','specialist_report','source_changed','policy_changed','rule_changed',
-            'duplicate','native_presentation','meeting_changed','result_unavailable','public_topic_unavailable','transcript_history','transcript_pacing','delivery_held'],true)?$reason:null,
+            'duplicate','native_presentation','meeting_changed','result_unavailable','public_topic_unavailable','transcript_history','transcript_pacing','question_spacing','delivery_held'],true)?$reason:null,
         'opportunity_stage'=>$step==='image.prepare'&&($output['type']??null)==='initiative_image_concept'
             &&($output['status']??null)==='concept_ready'?'concept_ready':$stage,
         'message_id'=>$delivery==='delivered'&&$messageId!==false?$messageId:null];
