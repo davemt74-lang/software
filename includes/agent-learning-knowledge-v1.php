@@ -113,6 +113,8 @@ function vp3_learning_save_v1(PDO $pdo,array $user,int $aid,int $cid,array $tria
     $text=vp3_learning_note_v1($trial,$r)."\n\nMy response\n".vp3_learning_response_text_v1($r);
     $id=personal_knowledge_store($user,$key,$r['title'],$text,'Learning exercise · '.$r['topic'],$folder);
     $r['archive']=['id'=>$id,'key'=>$key,'digest'=>hash('sha256',$text)];
+    require_once __DIR__.'/agent-education-v1.php';
+    vp3_education_archive_v1($pdo,$user,$aid,$cid,$trial,$r);
 }
 
 /** Never overwrite or remove a note the owner edited, published or replaced separately. */
@@ -120,6 +122,8 @@ function vp3_learning_correct_v1(PDO $pdo,array $user,array $old,?array &$new): 
 {
     if(!isset($old['archive']))return;
     $a=$old['archive'];$uid=(int)$user['id'];
+    require_once __DIR__.'/agent-education-v1.php';
+    if($new===null||$new['answer']==='pass')vp3_education_unlink_v1($pdo,$uid,(int)$a['id']);
     $q=$pdo->prepare("SELECT title,description,content_text FROM knowledge_items WHERE id=? AND created_by_user_id=?
         AND knowledge_scope='personal' AND file_type='personal_note' AND file_name=? AND visibility='private' AND is_published=0"
         .($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));

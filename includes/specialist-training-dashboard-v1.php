@@ -108,6 +108,23 @@ function vp3_training_dashboard_v1(PDO $pdo, array $user, array &$sessions=[]): 
         }
     } else $planning['note']='Run the Cloud database upgrade to enable this lesson.';
     $courses['planning']['reschedule']=$planning;
+    $practice=$checked=0;
+    if(table_exists('agent_education_lessons_v1')&&personal_capability_has_v242('personal_knowledge.access',$user)){
+        $q=$pdo->prepare("SELECT l.progress_json FROM agent_education_lessons_v1 l JOIN knowledge_items k ON k.id=l.knowledge_id
+            AND k.created_by_user_id=l.owner_user_id WHERE l.owner_user_id=? AND k.knowledge_scope='personal'
+            AND k.visibility='private' AND k.is_published=0 ORDER BY l.updated_epoch DESC LIMIT 100");
+        $q->execute([(int)$user['id']]);
+        while($json=$q->fetchColumn()){
+            $p=json_decode($json,true);
+            if(!empty($p['attempts']))$practice=1;
+            if(!empty($p['correct']))$checked=1;
+            if($checked)break;
+        }
+    }
+    $courses['education']['learning-practice']=['total'=>1,'best'=>$practice,'url'=>url('/chat.php?education=home'),
+        'action'=>'Open Education','note'=>'Choose a saved exercise, change an input and compare the two results.'];
+    $courses['education']['learning-check']=['total'=>1,'best'=>$checked,'url'=>url('/chat.php?education=home'),
+        'action'=>'Check understanding','note'=>'Save a practice attempt to unlock a check and an application to your own work.'];
     $curriculum=vp3_training_curriculum_v1();
     $cards=[];
     foreach ($state['specialists'] as $row) {
@@ -122,6 +139,9 @@ function vp3_training_dashboard_v1(PDO $pdo, array $user, array &$sessions=[]): 
                 $lessons[$index]['url']='';
                 $lessons[$index]['note']='Tasks & Lists and Agent Brain access are required for this lesson.';
             }
+        }
+        if ($id==='education' && !$row['active']){
+            foreach($lessons as $index=>$lesson)$lessons[$index]['note']='Enable Education in Chat specialist settings to begin.';
         }
         if ($id==='planning' && !$row['active']) {
             $lessons['reschedule']['url']='';

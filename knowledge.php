@@ -3,6 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/shared-folders-v161.php';
 require_once __DIR__ . '/includes/agent-learning-knowledge-v1.php';
+require_once __DIR__ . '/includes/agent-education-v1.php';
 require_once __DIR__ . '/includes/section12-data.php';
 require_once __DIR__ . '/includes/workspace-native-actions-v1.php';
 require_once __DIR__ . '/includes/coding-canvas-store-v1.php';
@@ -153,6 +154,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_coding_canvas_assert_knowledge_editable_v1($pdo, $uid, [$id]);
             if (!empty($item['file_path'])) delete_local_upload((string)$item['file_path']);
             $pdo->prepare("DELETE FROM knowledge_items WHERE id=? AND created_by_user_id=? AND knowledge_scope='personal'")->execute([$id, $uid]);
+            vp3_education_unlink_v1($pdo,$uid,$id);
             flash('knowledge_notice', 'Personal knowledge deleted.');
             redirect(url(personal_knowledge_redirect_target($folderFilter, $typeFilter)));
         }
@@ -296,6 +298,7 @@ $recentStmt = $pdo->prepare("SELECT COUNT(*) FROM knowledge_items WHERE created_
 $recentStmt->execute([$uid]);
 $recentCount = (int)$recentStmt->fetchColumn();
 
+$educationLinks=vp3_education_note_links_v1($pdo,$uid,$items);
 $selectedFolder = ctype_digit($folderFilter) ? shared_folders_v161_get($pdo, $user, (int)$folderFilter) : null;
 $profileUrl = member_navigation_profile_url($user);
 $profileAgentAllowed = personal_capability_has_v242('profile_agent.access', $user);
@@ -397,6 +400,7 @@ require __DIR__.'/includes/member-header.php';
                         <details><summary>View knowledge</summary><p><?= nl2br(e((string)$item['content_text'])) ?></p><?php foreach(personal_knowledge_chat_citations_v1((string)$item['content_text']) as $href=>$label):?><a href="<?=e($href)?>"><?=e($label)?></a> <?php endforeach;?></details>
                     </div>
                     <div class="personal-knowledge-actions">
+                        <?php if(isset($educationLinks[$item['id']])):?><a data-education-replay href="<?=e($educationLinks[$item['id']])?>">Open exercise</a><?php endif;?>
                         <?php if(!empty($item['file_path'])):?><a href="<?= e(url('/knowledge-file.php?id='.(int)$item['id'])) ?>" target="_blank">Open file</a><?php endif;?>
                         <?php if($canManage):?><a href="<?= e(url(personal_knowledge_redirect_target($folderFilter,$typeFilter,(int)$item['id']).'#knowledge-form')) ?>">Edit</a><form method="post" onsubmit="return confirm('Delete this personal knowledge item?')"><?= csrf_field() ?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int)$item['id'] ?>"><button class="danger" type="submit">Delete</button></form><?php endif;?>
                     </div>
@@ -474,6 +478,6 @@ require __DIR__.'/includes/member-header.php';
 <?php if($canManage):?><form id="knowledge-drag-form" method="post" hidden><?= csrf_field() ?><input type="hidden" name="action" value="bulk_move"><input type="hidden" name="folder_id" value="0"></form><?php endif;?>
 <script>window.VP3_SHARED_FOLDER_PICKER_V161_CONFIG=<?= json_encode(['endpoint'=>url('/api/shared-folders-v161.php'),'csrf'=>csrf_token()],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>;</script>
 <script src="<?= e(url('/shared-folder-picker-v161.js?v=knowledge-library-v161-20260913')) ?>"></script>
-<script src="<?= e(url('/knowledge-library-v161.js?v=learning-folders-v1')) ?>"></script>
+<script src="<?= e(url('/knowledge-library-v161.js?v=education-replay-v1')) ?>"></script>
 <script src="<?= e(url('/member-shell-v77.js?v=universal-member-header-20260905')) ?>"></script>
 </body></html>

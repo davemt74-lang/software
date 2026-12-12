@@ -1,0 +1,188 @@
+(() => {
+  'use strict';
+  const cfg=window.STONEFELLOW_CHAT,route=window.STONEFELLOW_NOTIFICATION_DRAWER?.discoveryEndpoint;
+  const bar=document.querySelector('.vp3-d-bar');
+  if(!bar||!window.VP3Discovery||window.VP3Education||!cfg?.userId||!cfg.workingAttentionBinding||!route)return;
+  const url=new URL(route,location.href);
+  if(url.origin!==location.origin)return;
+  const owner=Number(cfg.userId),agent=Number(cfg.agentId||0),csrf=cfg.csrf,binding=cfg.workingAttentionBinding;
+  const chat=()=>window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
+  function current(){
+    const c=window.STONEFELLOW_CHAT,id=Number(chat()?.conversationId?.()||0);
+    return c?.workingAttentionBinding===binding&&c.csrf===csrf&&Number(c.userId)===owner&&Number(c.agentId||0)===agent
+      &&!chat()?.isRestoring?.()&&!window.VP3ParticipantContinuity?.selectedContext?.()&&!participant&&Number.isSafeInteger(id)&&id>0?id:0;
+  }
+  function el(tag,text='',cls=''){
+    const n=document.createElement(tag);if(cls)n.className=cls;n.textContent=text;return n;
+  }
+  const button=(text,fn,cls='')=>{
+    const b=el('button',text,cls);b.type='button';
+    b.addEventListener('click',event=>{if(event.isTrusted&&current()&&!pending)fn();});return b;
+  };
+  const action=(text,fn)=>button(text,fn,'vp3-d-primary');
+  const hint=t=>el('p',t,'vp3-d-hint');
+  const group=(...nodes)=>{const box=el('div','','vp3-d-actions');box.append(...nodes);return box;};
+  const section=(title,caption)=>{
+    const card=el('section');if(title)card.append(el('h3',title));if(caption)card.append(hint(caption));return card;
+  };
+  const panel=el('dialog','','vp3-discovery vp3-education'),header=el('header'),title=el('h2','Education');
+  const body=el('div'),notice=el('p','','vp3-d-status');
+  notice.setAttribute('role','status');title.id='vp3-edu-title';panel.setAttribute('aria-labelledby',title.id);
+  header.append(title,button('Close',()=>panel.close()));panel.append(header,notice,body);document.body.append(panel);
+  let session=null,pending=null,serial=0,participant=false,offset=0,entry=0;
+  const stages={practice:'Practice',check:'Check your understanding',apply:'Apply it',completed:'Completed'};
+  const kind={visual:'Visual study',story:'Scenario',snippet:'Calculation',lab:'Comparison'};
+  const home=()=>request('education_home',{offset});
+  function reset(){
+    serial++;pending?.abort();pending=null;session=null;entry=0;body.replaceChildren();body.inert=false;notice.textContent='';
+    if(panel.open)panel.close();
+  }
+  panel.addEventListener('close',()=>{if(!panel.open)reset();});
+  async function request(name,extra={}){
+    const id=current();
+    if(!id||entry!==id||!panel.open||pending)return;
+    const mine=++serial,controller=new AbortController();pending=controller;body.inert=true;
+    const timeout=setTimeout(()=>controller.abort(),20000);
+    notice.textContent=name==='education_home'||name==='education_open'?'Opening your lessons…':'Saving…';
+    const payload={owner,agent,cid:id,csrf_token:csrf,action:name,...extra};
+    if(session){payload.scope=session.scope;payload.revision=session.revision;}
+    try{
+      const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
+        headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},body:JSON.stringify(payload)});
+      const data=await response.json();
+      if(serial!==mine||current()!==id||!panel.open)return;
+      if(!response.ok||!data.ok){
+        if([401,403,409].includes(response.status)){
+          session=null;body.replaceChildren(group(button('Reload Education',home)));
+          notice.textContent=response.status===409?'This lesson changed on another device. Reload to continue.':'This private exercise is unavailable.';
+          return;
+        }
+        notice.textContent=response.status===422?'Check your choice or entry and try again.':'Could not confirm this change. Check Education before trying again.';
+        return;
+      }
+      const state=data.state;
+      if(state?.agent!==agent||state.owner!==owner||state.cid!==id||!state.scope)throw Error('scope');
+      session=state;body.replaceChildren();notice.textContent='';title.textContent=state.name||'Education';
+      if(!state.available){
+        const intro=section('Learn with your specialists',state.reason==='owner_disabled'?'Enable Education in specialist settings to begin. Choose On request or Proactive.':'Check your specialist settings to see whether Education is available.');
+        intro.append(button('Specialist settings',settings));body.append(intro);
+      }else if(state.item)lesson(state.item,state.problem);
+      else dashboard(state);
+      panel.scrollTop=0;
+    }catch{
+      if(serial===mine)notice.textContent='Could not load Education. Close and reopen to check your saved work.';
+    }finally{
+      clearTimeout(timeout);if(serial===mine){pending=null;body.inert=false;}
+    }
+  }
+  function settings(){panel.close();window.VP3SpecialistManagement?.open?.('education');}
+  function open(id=0){
+    if(!current()||panel.open)return false;
+    entry=current();offset=0;panel.showModal();
+    if(Number.isSafeInteger(id)&&id>0)void request('education_open',{knowledge:id});else void home();
+    return true;
+  }
+  function dashboard(s){
+    const intro=section('Continue learning',s.goal||'Explore an idea, try a variation and test what you learned.');
+    intro.className='edu-intro';
+    intro.append(group(button('Focus & Curiosity',()=>{panel.close();void window.VP3Discovery.open();}),button('Specialist settings',settings)));
+    body.append(intro);
+    if(!s.filing)body.append(hint('Private exercise saving requires Knowledge access and Database Upgrade.'));
+    const list=section('My exercises','Each shared lesson stays in your private Knowledge folder.');
+    if(!s.items.length)list.append(hint('Choose More like this or Different angle on a Chat exercise to keep a copy here.'));
+    for(const item of s.items){
+      const card=el('article','','edu-row');
+      card.append(el('small',kind[item.kind]+' · '+item.topic),el('h4',item.title),
+        hint(stages[item.stage]+' · '+item.practice+' saved practice attempts · '+item.correct+' of '+item.checks+' checks correct'));
+      card.append(button(item.stage==='completed'?'Review exercise':'Continue',()=>request('education_open',{knowledge:item.id})));
+      list.append(card);
+    }
+    const pages=group();
+    if(s.offset)pages.append(button('Newer',()=>{offset-=12;void home();}));
+    if(s.more)pages.append(button('Older',()=>{offset+=12;void home();}));
+    list.append(pages);body.append(list);
+    const info=section('Activity',s.mode==='proactive'?'Education can suggest exercises during background reviews.':'Education works when you ask.');
+    info.append(hint(s.paused?'Curiosity is paused. Saved exercises are still available.':'Chat invitations expire after 24 hours. Shared exercises stay available for replay.'));
+    body.append(info);
+  }
+  function describe(a){
+    return [a.choice,...(a.inputs||[]).map(x=>x.label+' '+x.value),...(a.priorities||[]).map(x=>x.label+' '+x.weight+'/10'),a.result].filter(Boolean).join(' · ')||'No option selected';
+  }
+  function lesson(item,problem){
+    const p=item.progress,ref={knowledge:item.id,version:item.version};
+    notice.textContent=item.notice||'';
+    const intro=section();intro.className='edu-intro';
+    const link=el('a','View in Knowledge','vp3-d-knowledge');link.href=item.url;link.target='_blank';link.rel='noopener';
+    intro.append(group(button('All exercises',home),link),el('h3',stages[item.stage]));
+    const steps=el('ol','','edu-steps');
+    for(const [key,label] of Object.entries(stages)){
+      const step=el('li',label);if(key===item.stage)step.setAttribute('aria-current','step');steps.append(step);
+    }
+    intro.append(steps);body.append(intro);
+    const saved=section('Compare attempts');
+    saved.append(el('strong','First attempt'),hint(describe(p.initial)));
+    if(p.attempts.length){
+      saved.append(el('strong','Latest practice'),hint(describe(p.attempts[0])));
+      if(p.attempts.length>1){
+        const history=el('details');history.append(el('summary','Earlier attempts'));
+        for(const a of p.attempts.slice(1))history.append(hint(new Date(a.at*1000).toLocaleString()+' · '+describe(a)));
+        saved.append(history);
+      }
+    }
+    if(p.attempts.length){
+      const check=section('Check your understanding',p.correct+' of '+p.checks+' correct');
+      if(p.last_check){
+        const reply=el('div','','vp3-d-lesson');
+        reply.append(el('strong',p.last_check.correct?'Correct':'Worked answer'),el('p',p.last_check.prompt),el('p',String(p.last_check.answer)),hint(p.last_check.hint));check.append(reply);
+      }
+      const field=el(problem.options?'select':'input');
+      if(problem.options){field.add(new Option('Choose an answer',''));problem.options.forEach((v,i)=>field.add(new Option(v,String(i))));}
+      else{field.type='number';field.step='any';field.inputMode='decimal';field.placeholder='Your prediction';}
+      field.setAttribute('aria-label','Your prediction');
+      const help=el('details');help.append(el('summary','Show a hint'),hint(problem.hint));
+      check.append(el('p',problem.prompt),help,field,group(action('Check answer',()=>{
+        if(field.value===''||!Number.isFinite(Number(field.value))){field.focus();return;}
+        void request('education_check',{...ref,prediction:Number(field.value)});
+      })));
+      body.append(check);
+    }
+    if(p.correct){
+      const apply=section('Apply it','Describe one way you could use this idea in a project. Your note stays in this lesson.');
+      const note=el('textarea');note.rows=3;note.maxLength=300;note.setAttribute('aria-label','How I will use this');note.value=p.reflection||'';
+      apply.append(note,group(action(p.reflection?'Update application':'Finish exercise',()=>{
+        const reflection=note.value.replace(/\s+/g,' ').trim();if(!reflection){note.focus();return;}
+        void request('education_apply',{...ref,reflection});
+      })));body.append(apply);
+    }
+    body.append(saved);
+    if(session.filing){
+      body.append(window.VP3Discovery.practiceCard(item.lesson,data=>request('education_practice',{...ref,...data})));
+    }
+  }
+  function launch(){
+    if(!current())return;
+    window.VP3ChatSpecialists?.update?.('education:lessons',{type:'education',label:'Education',presence:true,keepLauncher:true,inline:false,
+      title:'Learning exercises',detail:'Continue your private exercises and check your progress.',viewLabel:'Open Education',status:'Lessons',state:'idle',onView:()=>open()});
+    const params=new URL(location.href).searchParams;
+    const target=params.get('education');
+    if(target&&(target==='home'||/^[1-9][0-9]{0,15}$/.test(target))&&(!params.has('conversation_id')||Number(params.get('conversation_id'))===current())){
+      if(open(Number(target))){const here=new URL(location.href);here.searchParams.delete('education');history.replaceState(history.state,'',here);}
+    }
+  }
+  bar.append(button('Education',()=>open(),'vp3-edu-open'));
+  window.VP3Education=Object.freeze({open});
+  window.addEventListener('vp3:chat-context-ready',launch);
+  window.addEventListener('stonefellow:chat-context-changing',reset);
+  window.addEventListener('vp3:participant-selection-changed',()=>{reset();launch();});
+  window.addEventListener('vp3:participant-task-context',e=>{participant=Number(e.detail?.participant_id||0)>0;reset();launch();});
+  window.addEventListener('vp3:specialist-management-updated',e=>{
+    const managed=e.detail?.state?.specialists?.find(s=>s.id==='education');
+    if(panel.open&&session?.available&&!managed?.active)reset();
+    launch();
+  });
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden&&panel.open&&!current())reset();
+  });
+  window.addEventListener('pagehide',reset);
+  launch();
+})();

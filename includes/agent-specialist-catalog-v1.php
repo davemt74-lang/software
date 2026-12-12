@@ -12,6 +12,7 @@ function vp3_specialist_catalog_v1(): array
         'planning'=>['Planning & Scheduling', 'basic', true, 'Organize plans and time using the calendar access you approve.'],
         'research'=>['Research', 'basic', true, 'Investigate questions and preserve findings with their sources.'],
         'brainstorm'=>['Brainstorm', 'basic', true, 'Develop ideas and practical next steps for your projects.'],
+        'education'=>['Education', 'basic', false, 'Teach with private interactive lessons, practice and skill checks from approved sources.'],
         'curiosity'=>['Curiosity', 'basic', true, 'Ask relevant questions and notice useful gaps in your shared context.'],
         'profile'=>['Profile', 'basic', false, 'Review your public Profile Agent and its visitor conversations.'],
         'media'=>['Media & Entertainment', 'basic', false, 'Discover music and video and follow up on your listening interests.'],
@@ -38,7 +39,7 @@ function vp3_specialist_catalog_v1(): array
     foreach ($rows as $id=>[$label, $kind, $default, $description]) {
         $group = $kind === 'extra' ? ($id === 'app-suggestions' ? 'coding' : $id) : null;
         $catalog[$id] = ['id'=>$id, 'label'=>$label, 'kind'=>$kind, 'category'=>$kind,
-            'default_enabled'=>$default, 'default_activity_mode'=>in_array($id,['video','production','advertising'],true)?'on_request':'proactive',
+            'default_enabled'=>$default, 'default_activity_mode'=>in_array($id,['video','production','advertising','education'],true)?'on_request':'proactive',
             'soul_role'=>$id === 'gmail' ? 'email' : $id,
             'slot_group'=>$group, 'uses_slot'=>$kind === 'extra', 'description'=>$description,
             'admin_only'=>$id === 'development',
