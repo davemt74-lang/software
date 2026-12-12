@@ -451,6 +451,7 @@
   }
 
   async function request(form) {
+    controller?.signal.throwIfAborted();
     const action = String(form.get('action') || 'unknown');
     const response = await fetch(cfg.endpoint, {
       method: 'POST',
@@ -1147,17 +1148,11 @@
   });
 
   void checkPreviousFinish();
-  cancel.addEventListener('click', async () => {
-    if(finalizing||committed)return;
-    controller?.abort();
-    musicUI?.cancelled();
-    await abortUpload();
-
-    controller = null;
-    uploadId = '';
-    button.disabled = false;
-    input.disabled = false;
-    cancel.hidden = true;
-    setStatus('Upload cancelled.', true);
+  // Only the active run owns cleanup. Never let a cancelled run abort a new upload.
+  cancel.addEventListener('click', () => {
+    if(finalizing||committed||!controller)return;
+    cancel.hidden=true;
+    setStatus('Cancelling upload…');
+    controller.abort();
   });
 })();

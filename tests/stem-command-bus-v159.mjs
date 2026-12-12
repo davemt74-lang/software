@@ -66,4 +66,10 @@ assert(result.status==='success'&&result.mix_id===44,'voice Save As creates a pe
 result=await bus.executeAgentCommand({type:'v159_load_project',which:'recent'});
 assert(result.status==='success'&&result.redirect.includes('track=8'),'voice project loading returns verified navigation');
 
+const setVolume={type:'v159_track_state',action:'volume',stem_ids:[11],value:0};
+result=await bus.executeAgentCommand(setVolume);
+assert(result.status==='success'&&studioState.stems[0].volume===0,'zero volume read back');
+assert((await bus.executeAgentCommand(setVolume)).status==='no_change','repeat command does not become a positive example');
+assert((await bus.executeAgentCommand({...setVolume,stem_ids:[11,404],value:1})).status==='failed'&&studioState.stems[0].volume===0,'no partial target changes');
+assert((await bus.executeAgentCommand({...setVolume,value:'bad'})).status==='failed','invalid gain is rejected');
 console.log('STEM_COMMAND_BUS_V159=PASS');

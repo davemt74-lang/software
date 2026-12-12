@@ -34,8 +34,8 @@ function ledger_v90_project_allowed(string $editor, int $projectId, array $user)
 
     if ($editor === 'stem') {
         if ($projectId < 1) return false;
-        $track = get_track_by_id($projectId);
-        return $track && agent_tool_can_studio($track, $user);
+        require_once dirname(__DIR__).'/includes/stem-agent-continuity-v235.php';
+        return stem_agent_authorized_track_v235($pdo,$projectId,$user)!==null;
     }
 
     if ($editor === 'video') {
@@ -130,6 +130,29 @@ try {
     $provider = mb_substr(trim((string)($input['model_provider'] ?? '')),0,30);
     $model = mb_substr(trim((string)($input['model_name'] ?? '')),0,100);
 
+    // Serialize retries against the exact pending proposal. Never run a tool twice.
+    $guard=null;
+    if($editor==='stem' && $source==='agent' && preg_match('/^agent_plan_([1-9][0-9]*)$/D',$actionKey,$m)){
+        $guard=db();
+        $guard->beginTransaction();
+        $lock=$guard->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        $claim=$guard->prepare("SELECT h.command_json,h.status FROM agent_studio_history h JOIN agent_studio_sessions s ON h.session_id=s.id
+            WHERE h.id=? AND h.role='assistant' AND h.user_id=? AND s.user_id=? AND s.track_id=?".$lock);
+        $claim->execute([(int)$m[1],$user['id'],$user['id'],$projectId]);
+        $proposal=$claim->fetch();
+        $plan=json_decode($proposal['command_json']??'',true);
+        if(!$plan||($plan['conversation_id']??-1)!==$conversationId||empty($plan['commands']))throw new RuntimeException('Studio proposal mismatch.');
+        $lookup=$guard->prepare("SELECT id,session_key,before_json,after_json,changes_json FROM agent_edit_events
+            WHERE user_id=? AND project_id=? AND editor_kind='stem' AND source_kind='agent' AND action_key=? LIMIT 1");
+        $lookup->execute([$user['id'],$projectId,$actionKey]);
+        if($event=$lookup->fetch()){
+            if($event['session_key']!==$sessionKey||$event['before_json']!==$beforeJson||
+                $event['after_json']!==$afterJson||$event['changes_json']!==$changesJson)throw new RuntimeException('Studio edit already recorded with different data.');
+            $guard->commit();
+            ledger_v90_json(true,['recorded'=>true,'event_id'=>(int)$event['id'],'replayed'=>true]);
+        }
+        if($proposal['status']!=='pending')throw new RuntimeException('Studio proposal already closed.');
+    }
     $stmt = db()?->prepare(
         'INSERT INTO agent_edit_events
          (user_id,conversation_id,editor_kind,project_id,session_key,source_kind,action_key,request_text,model_provider,model_name,playhead_seconds,before_json,after_json,changes_json,created_at)
@@ -153,6 +176,7 @@ try {
     ]);
     $eventId = (int)(db()?->lastInsertId() ?? 0);
 
+    if($guard)$guard->commit();
     if (function_exists('agent_tool_log')) {
         agent_tool_log($user,$editor.'.edit_ledger',$requestText !== '' ? $requestText : $actionKey,'success',[
             'event_id'=>$eventId,
@@ -164,5 +188,6 @@ try {
 
     ledger_v90_json(true,['recorded'=>true,'event_id'=>$eventId]);
 } catch (Throwable $e) {
+    if(isset($guard)&&$guard->inTransaction())$guard->rollBack();
     ledger_v90_json(false,['error'=>$e->getMessage()],400);
 }

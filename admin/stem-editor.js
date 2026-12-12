@@ -1105,6 +1105,7 @@
     );
 
     saveLocalStateNow();
+    window.dispatchEvent(new CustomEvent('vp3:studio-undo',{detail:{before:current,after:previous}}));
 
     return true;
   }
@@ -22950,7 +22951,7 @@
     if (!changes.length) return {changes:[]};
     try {
       if (!v90LedgerEndpoint || changes.length > 500) throw new Error('Edit history unavailable or too large.');
-      const response = await fetch(v90LedgerEndpoint,{
+      const write = () => fetch(v90LedgerEndpoint,{
         method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({
           action:'record',csrf_token:cfg.csrf,editor_kind:'stem',project_id:Number(trackId),
@@ -22960,6 +22961,12 @@
           before,after,changes
         })
       });
+      let response;
+      try{response=await write();}
+      catch(error){
+        if(!meta.historyId||meta.mixedInput)throw error;
+        response=await write();
+      }
       const receipt = response.ok && await response.json();
       if (receipt?.ok !== true || receipt.recorded !== true ||
           !Number.isSafeInteger(receipt.event_id) || receipt.event_id <= 0) {
@@ -23083,7 +23090,7 @@
     sessionKey:v90LedgerSessionKey,
     executeAgentCommand:v90ExecuteAgentCommand,
     beginAgentEdit(meta={}) { void v90FlushManualLedger(); v90LedgerSuppress=true; v90AgentBefore=v90LedgerState(); v90AgentMeta={...meta}; },
-    async endAgentEdit(meta={}) { const before=v90AgentBefore;v90AgentBefore=null;v90LedgerSuppress=false;const merged={...v90AgentMeta,...meta,source:'agent',action:'agent_plan'};v90AgentMeta={};return before ? v90PostLedger(before,v90LedgerState(),merged) : {changes:[]}; },
+    async endAgentEdit(meta={}) { const before=v90AgentBefore;v90AgentBefore=null;v90LedgerSuppress=false;const merged={...v90AgentMeta,...meta,source:meta.mixedInput?'manual':'agent',action:meta.mixedInput?'mixed_edit':meta.historyId?'agent_plan_'+meta.historyId:'agent_plan'};v90AgentMeta={};return before ? v90PostLedger(before,v90LedgerState(),merged) : {changes:[]}; },
     cancelAgentEdit() { v90AgentBefore=null;v90AgentMeta={};v90LedgerSuppress=false; },
     flushLedger:v90FlushManualLedger
   };

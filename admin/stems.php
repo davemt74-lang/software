@@ -23,7 +23,7 @@ $html = str_replace('</head>', '<link rel="stylesheet" href="' . e(url('/admin/s
 $token = 'stem-recovery-v235-20261122';
 $transportToken = 'fd32ec14';
 $projectLoaderToken = 'b4848d84';
-$coreToken = '7a17bb0f';
+$coreToken = '15759c3b';
 $editingToken = 'stem-editing-foundation-v209-20260901';
 $professionalEditingToken = 'stem-professional-editing-v210-20260901';
 $automationMixerToken = 'stem-automation-mixer-v211-20260901';
@@ -37,7 +37,7 @@ $phase1Token = 'stem-tools-phase1-v127-20260826';
 $phase2Token = 'stem-tools-phase2-v128-20260826';
 $projectAgentToken = 'stem-project-library-v158-20260829';
 $studioAgentToken=substr(hash_file('sha256',__DIR__.'/stem-agent-v131.js'),0,12);
-$commandBusToken = 'stem-command-bus-v159-20260829';
+$commandBusToken=substr(hash_file('sha256',__DIR__.'/stem-command-bus-v159.js'),0,12);
 $studioUser = current_user();
 $studioConversationId = max(0,(int)($_GET['conversation_id'] ?? 0));
 $studioAgentIdentity=['agentId'=>0];

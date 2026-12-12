@@ -62,9 +62,20 @@
   async function trackState(command){
     const ids=trackIds(command);if(!ids.length)return receipt('failed','No matching track is available.');
     const action=lower(command.action);const exclusive=command.exclusive!==false;
+    const requested=Array.isArray(command.stem_ids)?command.stem_ids:[command.stem_id];
+    if(requested.some(id=>!ids.includes(Number(id))))return receipt('failed','One or more tracks are no longer available.');
+    if(!['solo','mute','volume','trim','pan'].includes(action))return receipt('unsupported','Unknown track control.');
+    const numeric=!['solo','mute'].includes(action);
+    if(numeric&&!Number.isFinite(Number(command.value)))return receipt('failed','A numeric control value is required.');
+    const expected=action==='volume'?clamp(command.value,0,1.5):action==='pan'?clamp(command.value,-1,1):action==='trim'?clamp(command.value,-24,24):command.value!==false;
+    const matches=row=>numeric?Math.abs(Number(row[action])-expected)<.001:Boolean(row[action==='mute'?'muted':'solo'])===expected;
     return atomic('Track control',async()=>{
       const rows=state().stems||[];const results=[];
-      if(action==='solo'&&exclusive){
+      const clearOthers=action==='solo'&&exclusive&&expected;
+      const targetsMatch=list=>ids.every(id=>list.some(row=>Number(row.id)===id&&matches(row)))&&
+        (!clearOthers||!list.some(row=>!ids.includes(Number(row.id))&&row.solo));
+      if(targetsMatch(rows))return receipt('no_change','Those track controls already match.');
+      if(clearOthers){
         for(const row of rows)if(!ids.includes(Number(row.id))&&row.solo)results.push(await runBase({type:'unsolo',stem_id:Number(row.id)}));
       }
       for(const id of ids){
@@ -77,6 +88,7 @@
         results.push(await runBase(next));
       }
       const failed=results.find(row=>!['success','no_change'].includes(row.status));if(failed)throw new Error(failed.result);
+      if(results.some(row=>!row.verified)||!targetsMatch(state().stems||[]))throw new Error('Mixer readback did not match the request.');
       return receipt('success',`${action} updated on ${ids.length} track${ids.length===1?'':'s'}.`,{verification:'shared-mixer-state',stem_ids:ids});
     });
   }

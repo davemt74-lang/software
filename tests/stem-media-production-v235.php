@@ -38,6 +38,7 @@ try{
  $source=['id'=>6,'file_path'=>'fixture','updated_at'=>'now'];
  $obs=['id'=>6,'state'=>'ready','version'=>hash('sha256','fixture:now')];
  $health=['loader'=>['stems'=>[$obs]]];
+ check(stem_media_evidence([$source,['id'=>99,'rpp_fx_summary'=>'Empty recording track']],$health)['complete'],'empty recording slots do not block readiness');
  check(stem_media_evidence([$source],[])['unknown']===1,'no reported failure does not imply ready');
  check(stem_media_evidence([$source],$health)['complete'],'matching ready source');
  check(!stem_media_evidence([$source],$health+['failures'=>[['id'=>6]]])['complete'],'missing overrides ready');
@@ -77,5 +78,37 @@ try{
  check(stem_agent_result_binding_v235($pdo,1,3,4,101,55,7)===$binding,'verified result matches the issued exact proposal');
  foreach([[1,3,4,102,55,7],[1,3,4,101,56,7],[1,9,4,101,55,7],[2,3,4,101,55,7],[1,3,4,101,55,8]] as $args)check(blocked(fn()=>stem_agent_result_binding_v235($pdo,...$args)),'forged result scope rejected');
  $pdo->exec("UPDATE agent_studio_history SET status='success' WHERE id=4");check(blocked(fn()=>stem_agent_result_binding_v235($pdo,1,3,4,101,55,7)),'completed proposals cannot be replayed');
+ $pdo->exec("CREATE TABLE agent_studio_sessions(id INTEGER PRIMARY KEY,user_id INTEGER,track_id INTEGER);
+ INSERT INTO agent_studio_sessions VALUES(3,1,1)");
+ $audio=stem_media_evidence([$source],$health);
+ $proposal=$binding+['event_id'=>55,'outcome'=>'success','media'=>$audio,
+    'commands'=>[['type'=>'v159_track_state','action'=>'volume','stem_ids'=>[6],'value'=>0]],
+    'observations'=>[['status'=>'success','verified'=>true]]];
+ $delta=[['path'=>'stems.6.volume','before'=>1,'after'=>0]];
+ $proposal['candidate']=stem_review_candidate($proposal,$delta);
+ check($proposal['candidate']['value']===0.0,'zero gain preserved in candidate');
+ foreach([['outcome'=>'no_change'],['event_id'=>0],['media'=>[]],['observations'=>[]],['commands'=>[]]] as $bad){
+    check(stem_review_candidate(array_replace($proposal,$bad),$delta)===null,'incomplete evidence excluded');
+ }
+ check(stem_review_candidate($proposal,array_merge($delta,$delta))===null,'mixed changes excluded');
+ $pdo->prepare("UPDATE agent_studio_history SET command_json=? WHERE id=4")->execute([json_encode($proposal)]);
+ $readPreferences=fn()=>stem_review_suggestions($pdo,1,1,7,101,$audio);
+ check($readPreferences()===[],'no implicit learning from a save');
+ $accept=['history_id'=>4,'choice'=>'accepted','version'=>0,'value'=>0];
+ foreach([[1,1,8,101],[1,2,7,101],[2,1,7,101],[1,1,7,102]] as $scopeArgs){
+    check(blocked(fn()=>stem_review_save($pdo,...[...$scopeArgs,$accept,$audio])),'out of scope feedback denied');
+ }
+ check(blocked(fn()=>stem_review_save($pdo,1,1,7,101,$accept,array_replace($audio,['revision'=>'changed']))),'replaced song cannot inherit a decision');
+ stem_review_save($pdo,1,1,7,101,$accept,$audio);
+ check($readPreferences()===[['stem_id'=>6,'control'=>'volume','value'=>0]],'numeric approved values only');
+ check(blocked(fn()=>stem_review_save($pdo,1,1,7,101,$accept,$audio)),'stale feedback rejected');
+ check(stem_review_suggestions($pdo,1,1,8,101,$audio)===[],'agent isolation');
+ check(stem_review_suggestions($pdo,1,1,7,101,array_replace($audio,['revision'=>'new']))===[],'replacement invalidates suggestions');
+ foreach(['corrected','undone','accepted','rejected','accepted','forgotten'] as $i=>$choice){
+    $decision=['history_id'=>4,'choice'=>$choice,'version'=>$i+1,'value'=>$choice==='corrected'?.42:0];
+    stem_review_save($pdo,1,1,7,101,$decision,$audio);
+    $current=$readPreferences();
+    check(in_array($choice,['accepted','corrected'],true)?$current[0]['value']===$decision['value']:$current===[],'preference updated for '.$choice);
+ }
  echo "STEM_MEDIA_PRODUCTION_V235=PASS {$checks} authority, evidence, source and conversation checks\n";
 }finally{if(is_file($temp.'/uploads/stems/tone.mp3'))unlink($temp.'/uploads/stems/tone.mp3');rmdir($temp.'/uploads/stems');rmdir($temp.'/uploads');rmdir($temp);}

@@ -4,7 +4,7 @@ import vm from 'node:vm';
 const read=name=>fs.readFileSync('admin/'+name+'.js','utf8');
 const core=read('stem-editor'),agent=read('stem-agent-v131');
 const source=core.slice(core.indexOf('function v90DiffStates'),core.indexOf('async function v90FlushManualLedger'))+
- agent.slice(agent.indexOf('function overallStatus'),agent.indexOf('async function sendMessage('));
+ agent.slice(agent.indexOf('function overallStatus'),agent.indexOf('let editing=false'));
 const context={v90LedgerEndpoint:'fixture',trackId:1,cfg:{},v90LedgerSessionKey:'fixture',setSaveStatus(){},VALID_STATUS:new Set(['success','no_change','failed'])};
 vm.runInNewContext(source,context);
 const result=[{status:'success',verified:true,result:'Muted'}];

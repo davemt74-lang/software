@@ -95,6 +95,7 @@
   }
 
   async function request(form) {
+    controller?.signal.throwIfAborted();
     const response = await fetch(cfg.endpoint, {
       method:'POST',
       credentials:'same-origin',
@@ -137,25 +138,31 @@
     return form;
   }
 
-  function durationFor(file) {
-    return new Promise(resolve => {
+  function durationFor(file,signal) {
+    return new Promise((resolve,reject) => {
+      signal.throwIfAborted();
       const audio = document.createElement('audio');
       const url = URL.createObjectURL(file);
       let settled = false;
+      const stop=()=>finish(0);
+      const timer=window.setTimeout(stop,8000);
+      signal.addEventListener('abort',stop,{once:true});
 
       const finish = value => {
         if (settled) return;
         settled = true;
+        window.clearTimeout(timer);
+        signal.removeEventListener('abort',stop);
         URL.revokeObjectURL(url);
         audio.removeAttribute('src');
+        if(signal.aborted)return reject(signal.reason);
         resolve(Number.isFinite(value) ? Math.max(0, value) : 0);
       };
 
       audio.preload = 'metadata';
-      audio.src = url;
       audio.addEventListener('loadedmetadata', () => finish(audio.duration), {once:true});
       audio.addEventListener('error', () => finish(0), {once:true});
-      window.setTimeout(() => finish(0), 8000);
+      audio.src = url;
     });
   }
 
@@ -254,19 +261,20 @@
     const probe=await request(base('probe'));
     safeChunkBytes=Math.min(Number(cfg.chunkBytes)||8*1024*1024,Number(probe.max_chunk_bytes)||0);
     if(safeChunkBytes<65536)throw new Error('The hosting PHP upload limits are too small for safe chunk uploads.');
-    const metadata = [];
-    for (let index = 0; index < files.length; index++) {
-      const duration = await durationFor(files[index]);
-      metadata.push({
-        name: files[index].name,
-        size: files[index].size,
-        duration
-      });
-      setProgress(
-        1 + ((index + 1) / files.length) * 5,
-        `Reading stem ${index + 1} of ${files.length}`
-      );
+    const metadata = new Array(files.length);
+    const signal=controller.signal;
+    let next=0,read=0;
+    async function readMetadata(){
+      while(next<files.length){
+        const index=next++,file=files[index];
+        const duration=await durationFor(file,signal);
+        signal.throwIfAborted();
+        metadata[index]={name:file.name,size:file.size,duration};
+        read++;
+        setProgress(1+read/files.length*5,`Reading stem ${read} of ${files.length}`);
+      }
     }
+    await Promise.all(Array.from({length:Math.min(3,files.length)},readMetadata));
 
     let rppMeta = null;
     if (rpp) {
@@ -434,23 +442,11 @@
   });
 
   void checkPreviousFinish();
-  cancel.addEventListener('click', async () => {
-    if(finalizing||committed)return;
-    const current = uploadId;
-    controller?.abort();
-    musicUI?.cancelled();
-    controller = null;
-
-    if (current) {
-      uploadId = current;
-      await abort();
-    }
-
-    uploadId = '';
-    button.disabled = false;
-    filesInput.disabled = false;
-    if (rppInput) rppInput.disabled = false;
-    cancel.hidden = true;
-    setStatus('Upload cancelled.', true);
+  // Only the active run owns cleanup. Never let a cancelled run abort a new upload.
+  cancel.addEventListener('click', () => {
+    if(finalizing||committed||!controller)return;
+    cancel.hidden=true;
+    setStatus('Cancelling upload…');
+    controller.abort();
   });
 })();
