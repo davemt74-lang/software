@@ -97,7 +97,7 @@ function vp3_discovery_change_v1(array $body,array $input,int $now): array
         // Retire any pending suggestion that may have depended on this response.
         unset($body['trial']);
     }elseif($action==='clear_feedback'){
-        unset($body['responses'],$body['trial'],$body['offered']);
+        unset($body['responses'],$body['trial'],$body['offered'],$body['reviews'],$body['review_after']);
     }else throw new InvalidArgumentException('Unknown action.',422);
     return $body;
 }
@@ -108,7 +108,7 @@ function vp3_discovery_public_v1(array $row,int $now): array
     $trial=empty($body['paused'])&&($body['trial']['expires']??0)>$now?$body['trial']:null;
     if($trial){
         $trial['from']=array_values(array_unique(array_column($trial['basis'],'from')));
-        unset($trial['basis'],$trial['education']);
+        unset($trial['basis'],$trial['education'],$trial['access'],$trial['run']);
     }
     return ['revision'=>$row['revision'],'paused'=>!empty($body['paused']),
         'focus'=>$focus&&(!$focus['until']||$focus['until']>$now)?$focus:null,
@@ -135,10 +135,11 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             if(is_string($input['action']??null)&&str_starts_with($input['action'],'education_')){
                 return vp3_education_controls_v1($pdo,$live,$binding,$row,$input,$scope,$write);
             }
-            $now=time();
-            if(isset($row['body']['trial'])&&!vp3_learning_current_v1($pdo,$live,$aid,$row['body']['trial'])){
+            $now=time();$nativeMaterial=null;
+            if(isset($row['body']['trial'])&&!vp3_learning_current_v1($pdo,$live,$aid,$row['body']['trial'],$nativeMaterial)){
                 unset($row['body']['trial']);
             }
+            if(!$write&&$nativeMaterial&&isset($row['body']['trial']))$row['body']['trial']['material']=$nativeMaterial;
             if(!$write&&!empty($row['body']['trial']['education']['key'])){
                 require_once __DIR__.'/agent-education-build-v1.php';
                 $material=vp3_education_material_v1($pdo,$live,$binding,$row['body']['trial']);

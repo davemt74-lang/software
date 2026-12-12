@@ -64,6 +64,8 @@ try{
     if(example){
       await click('Check delivery');
       await panel.getByText('Automatic invitations',{exact:true}).waitFor();
+      await panel.getByText('Learning reviews',{exact:true}).waitFor();
+      await panel.getByText(/Delivered to Chat · Message/).first().waitFor();
       assert.equal(sends,0);
       await click('Back to exercises');
       await panel.locator('article').filter({hasText:'Cut a video to the beat'}).getByRole('button',{name:'Post example'}).click();

@@ -107,6 +107,12 @@ try{
             $engagement['specialist_activity']['gmail']=$gmail['activity'];
             unset($gmail['activity']);
         }
+        try{
+            require_once dirname(__DIR__).'/includes/agent-initiative-learning-v1.php';
+            $learning=vp3_learning_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
+        }catch(Throwable $e){
+            $learning=['state'=>'unavailable','reviews'=>[]];
+        }
         $engagement['specialist_jobs']=vp3_initiative_engagement_specialist_jobs_v1($engagement,$health,time());
         vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'diagnostics'=>[
             'agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'observed_at'=>gmdate(DATE_ATOM),
@@ -116,6 +122,7 @@ try{
             'eyes'=>$eyes,
             'gmail'=>$gmail,
             'marketing'=>$marketing,
+            'learning'=>$learning,
         ]]);
     }
     $initiativeActions=['initiative_tick','initiative_setting','voice_candidates','voice_claim','voice_finish'];

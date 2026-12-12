@@ -736,6 +736,26 @@
     return rows;
   }
 
+  function initiativeLearningRows(history) {
+    if (!history || history.state === 'unlinked') return [];
+    const epoch = value => Number.isSafeInteger(value) && value > 0 && value < 1e11
+      ? initiativeDebugTime(new Date(value * 1000).toISOString()) : '—';
+    const rows = [['Invitations',history.outcome || 'Review unavailable']];
+    if (history.next_at > Date.now()/1000) rows.push(['Next eligible time',epoch(history.next_at)]);
+    for (const review of (Array.isArray(history.reviews) ? history.reviews.slice(0,6) : [])) {
+      const origin = Array.isArray(review.considered) ? review.considered : [];
+      const chosen = Array.isArray(review.selected) ? review.selected : [];
+      rows.push(['Run '+review.run, [review.outcome,epoch(review.at)].join(' · ')]);
+      rows.push(['Considered',origin.join(', ') || 'No eligible activity']);
+      const coverage = Object.entries(review.coverage || {}).map(([id,state]) => id+' '+state);
+      if (coverage.length) rows.push(['Source checks',coverage.join(' · ')]);
+      if (review.connected) rows.push(['Possible connections',review.connected]);
+      if (chosen.length) rows.push(['Selected',chosen.join(' + ')]);
+      if (review.message_id) rows.push(['Posted',['Message '+review.message_id,review.format,review.presentation].filter(Boolean).join(' · ')]);
+    }
+    return rows;
+  }
+
   function initiativeDebugCheckRows(diagnostic, checkLabel, databaseLabel) {
     const rows = [];
     if (['storage_error','storage_schema','storage_contention','storage_duplicate','storage_collation','invalid_internal_type','invalid_data',
@@ -1364,6 +1384,8 @@
         const recentPosts = verifiedChatPostLines(snapshot.engagement,browserCanvas);
         if (recentPosts.length) lines.push('',...recentPosts);
       }
+      const learning = initiativeLearningRows(snapshot.learning);
+      if (learning.length) lines.push('','Learning reviews',...learning.map(format));
       const marketing = marketingDebugDetails(snapshot.marketing);
       if (marketing) {
         lines.push('','Marketing campaign reports',...marketing.pairs.map(format));

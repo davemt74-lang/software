@@ -63,35 +63,42 @@ function vp3_education_pick_v1(string $family,string $ref,string $revision,strin
         'type'=>$type,'title'=>mb_substr(trim($title),0,130),'summary'=>mb_substr(trim($summary),0,320),'resource'=>$resource];
 }
 
-function vp3_education_recordings_v1(PDO $pdo,array $user,array $binding): array
+function vp3_education_recordings_v1(PDO $pdo,array $user,array $binding,bool $background=false): array
 {
     require_once __DIR__.'/agent-initiative-transcripts-v1.php';
     require_once __DIR__.'/agent-initiative-tools-v1.php';
     $scope=vp3_initiative_tools_scope_v1($pdo,$user,$binding);
-    return vp3_education_transcript_picks_v1($pdo,$scope,$binding);
+    return vp3_education_transcript_picks_v1($pdo,$scope,$binding,$background);
 }
 
-function vp3_education_transcript_picks_v1(PDO $pdo,array $scope,array $binding): array
+function vp3_education_transcript_picks_v1(PDO $pdo,array $scope,array $binding,bool $background=false): array
 {
     $scope=vp3_initiative_transcript_capabilities_scope_v1($pdo,$scope,$binding);
-    $catalog=vp3_transcript_catalog_v1($pdo,$scope['user'],$scope['principal']);
+    $catalog=vp3_transcript_catalog_v1($pdo,$scope['user'],$scope['principal'],forInference:$background);
     $items=[];
-    foreach(array_slice($catalog['sessions'],0,5) as $row){
+    $sessions=$catalog['sessions'];
+    if($background)usort($sessions,static fn($a,$b)=>strcmp($b['last_activity_at']??'',$a['last_activity_at']??''));
+    foreach(array_slice($sessions,0,$background?3:5) as $row){
         $id=(int)$row['id'];
         try{$snap=vp3_initiative_transcript_capabilities_snapshot_v1($pdo,$scope,$id);}
         catch(RuntimeException $e){if(in_array($e->getCode(),[403,404,409],true))continue;throw $e;}
+        if($background){
+            $meta=json_decode((string)($snap['session']['metadata_json']??'{}'),true);
+            if(!is_array($meta)||($meta['source']??'')==='phone_call_v1'||isset($meta['phone_recording_v1']))continue;
+        }
         $candidates=[];
         foreach(array_slice($snap['map']['pages'],0,20) as $page){
             foreach($page['segments'] as $seg){
                 $text=trim(preg_replace('/\s+/u',' ',(string)$seg['transcript_text'])??'');
                 if(mb_strlen($text)<12)continue;
                 $question=preg_match('/[?？]|\b(how|why|explain|learn|teach|understand|wonder)\b/iu',$text);
+                if($background&&!$question)continue;
                 $candidates[]=['question'=>$question,'text'=>$text,'ms'=>(int)$seg['started_ms'],'id'=>(int)$seg['id'],'page'=>(int)$page['page_number']];
                 if(count($candidates)===90)break 2;
             }
         }
         usort($candidates,static fn($a,$b)=>$b['question']<=>$a['question']?:$a['ms']<=>$b['ms']);
-        foreach(array_slice($candidates,0,2) as $c){
+        foreach(array_slice($candidates,0,$background?1:2) as $c){
             $at=artist_listening_v172_time($c['ms']);
             $items[]=vp3_education_pick_v1('transcripts','recording:'.$id.':'.$c['id'],$snap['revision'],
                 $c['question']?'Conversation question':'Transcript excerpt',$snap['session']['title'].' · '.$at,

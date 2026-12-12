@@ -73,6 +73,7 @@ function vp3_discovery_trial_v1(mixed $raw): ?array
  */
 function vp3_discovery_sources_v1(array $snapshot): array
 {
+    if(isset($snapshot['learning']['sources']))return $snapshot['learning']['sources'];
     $sources=[];
     foreach($snapshot['evidence']??[] as $ref=>$source){
         if(!is_string($ref)||empty($source['revision'])||empty($source['kind']))continue;
@@ -210,7 +211,7 @@ function vp3_education_direction_v1(PDO $pdo,array $user,array $binding,?array $
             $allowed[$source]??=vp3_specialist_runtime_access_v1($pdo,$user,$source,$background)['allowed'];
             if(!$allowed[$source])continue 2;
         }
-        $context['learning_progress'][]=array_intersect_key($item,array_flip(['topic','kind','from','stage','checks','correct']));
+        $context['learning_progress'][]=array_intersect_key($item,array_flip(['topic','kind','from','stage','checks','correct','last_correct']));
         if(count($context['learning_progress'])>=4)break;
     }
     return $context;
@@ -229,22 +230,53 @@ function vp3_discovery_eligible_v1(?array $row,int $now): bool
 }
 
 /** Called only inside the verified worker commit. Idempotent and limited to one offer a day. */
-function vp3_discovery_publish_v1(PDO $pdo,array $user,array $binding,array $result,int $runId,int $now,bool $allowDelivery=false): void
+function vp3_discovery_publish_v1(PDO $pdo,array $user,array $binding,array $result,int $runId,int $now,bool $allowDelivery=false,?array $snapshot=null): void
 {
+    if($runId<1)return;
+    require_once __DIR__.'/agent-initiative-learning-v1.php';
+    $row=vp3_discovery_read_v1($pdo,$user,$binding,true);
+    if(!$row)return;
+    $body=$row['body'];
+    if(max($body['last_run']??0,$body['reviews'][0]['run']??0)>=$runId)return;
     $trial=vp3_discovery_trial_v1($result['output']['discovery']??null);
     $lesson=vp3_discovery_lesson_v1($result['output']['lesson']??null);
-    if(!$trial||!$lesson||empty($result['output']['lesson_sources'])||$runId<1)return;
-    $row=vp3_discovery_read_v1($pdo,$user,$binding,true);
-    if(!vp3_discovery_eligible_v1($row,$now))return;
-    $body=$row['body'];
-    if(($body['last_run']??0)>=$runId)return;
-    $key=hash('sha256',mb_strtolower($trial['kind'].'|'.$trial['topic'].'|'.$trial['title']));
-    if($trial['kind']==='snippet')$key=hash('sha256',$key.json_encode([$trial['inputs'],$trial['program'],$trial['output']],JSON_THROW_ON_ERROR));
-    if(in_array($key,$body['offered']??[],true))return;
+    $basis=$result['output']['lesson_sources']??[];
+    $review=$snapshot['learning']??[];
+    $policy=vp3_learning_roster_v1($pdo,$user);
+    $access=vp3_learning_permissions_v1($policy,array_column($basis,'from'));
+    $reason=match(true){
+        !empty($body['paused'])=>'paused',
+        $policy['reason']!=='ready'=>$policy['reason'],
+        ($body['trial']['expires']??0)>$now=>'active',
+        ($body['next_at']??0)>$now=>'cooldown',
+        $access==='' => 'access_changed',
+        $snapshot!==null&&!($review['sources']??[])=>'no_sources',
+        $snapshot!==null&&$basis!==vp3_discovery_basis_v1(array_keys($basis),$snapshot)=>'unverified_sources',
+        !$trial||!$lesson||!$basis=>$result['output']['learning_rejection']??'no_activity',
+        default=>vp3_learning_mismatch_v1($trial,vp3_discovery_context_v1($row,$now))
+    };
+    if(!$reason){
+        $key=hash('sha256',mb_strtolower($trial['kind'].'|'.$trial['topic'].'|'.$trial['title']));
+        if($trial['kind']==='snippet')$key=hash('sha256',$key.json_encode([$trial['inputs'],$trial['program'],$trial['output']],JSON_THROW_ON_ERROR));
+        if(in_array($key,$body['offered']??[],true))$reason='duplicate';
+    }
+    if($reason){
+        if($snapshot===null)return;
+        vp3_learning_log_v1($body,$runId,$now,$review,$basis,$reason);
+        if(in_array($reason,['active','cooldown'],true)&&!empty($review['sources'])&&isset($snapshot['revision'])){
+            $body['review_after']=['revision'=>$snapshot['revision'],'time'=>max($body['trial']['expires']??0,$body['next_at']??0)];
+        }else unset($body['review_after']);
+        $row['body']=$body;
+        vp3_learning_log_only_v1($pdo,$user,$binding,$row);
+        return;
+    }
+    unset($body['review_after']);
     $body['last_run']=$runId;
     $body['offered']=array_slice([$key,...($body['offered']??[])],0,12);
-    $body['trial']=['id'=>$key,'created'=>$now,'expires'=>$now+86400,'activity'=>$trial,'lesson'=>$lesson,'basis'=>$result['output']['lesson_sources']];
+    $body['trial']=['id'=>$key,'created'=>$now,'expires'=>$now+86400,'activity'=>$trial,'lesson'=>$lesson,
+        'basis'=>$basis,'access'=>$access,'run'=>$runId];
     if($allowDelivery)vp3_learning_post_v1($pdo,$user,$binding,$body['trial']);
     $body['next_at']=$now+86400;
+    vp3_learning_log_v1($body,$runId,$now,$review,$basis,isset($body['trial']['message_id'])?'posted':'pending',$body['trial']);
     vp3_discovery_store_v1($pdo,$user,$binding,$row['revision'],$body);
 }

@@ -1999,6 +1999,9 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 'canvas_feedback'=>vp3_initiative_canvas_feedback_v1($pdo,$live,$agentId,$evidence),
                 'owner_context'=>vp3_initiative_owner_context_v1($pdo,$live,$binding)];
             $request+=vp3_discovery_hint_v1($direction);
+            require_once __DIR__.'/agent-initiative-learning-v1.php';
+            $request+=vp3_learning_guidance_v1($direction);
+            $request+=vp3_learning_brainstorm_v1(compact('evidence','direction','tools'),vp3_learning_roster_v1($pdo,$live),(int)$binding['conversation_id']);
             $request['specialists']=vp3_initiative_specialist_plan_context_v1($pdo,$live,$binding,$tools,$evidence,
                 is_array($payload['idle_specialist_reviews']??null)?$payload['idle_specialist_reviews']:[]);
             if(!empty($payload['idle_specialist_reviews']))$request['idle_work_review']='Review each due specialist’s current sources, existing assignments and operating outline. '
@@ -2223,7 +2226,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             vp3_initiative_result_current_v1($pdo,$live,$binding,$payload,$toolResult,$evidence);
             if(($payload['tool']??null)==='curiosity.analyze'){
                 vp3_curiosity_analysis_threads_commit_v1($pdo,$live,$binding,$toolResult,(int)$run['id']);
-                vp3_discovery_publish_v1($pdo,$live,$binding,$toolResult,(int)$run['id'],time(),$allowDelivery);
+                vp3_discovery_publish_v1($pdo,$live,$binding,$toolResult,(int)$run['id'],time(),$allowDelivery,
+                    $evidence[$payload['primary']]['curiosity_context']??null);
             }
             if(!vp3_agent_chat_conversation_v380($pdo,$cid,$uid,$agentId>0?['id'=>$agentId]:null,true))throw new RuntimeException('Initiative conversation changed.',403);
             if($officeTask!==null)vp3_initiative_office_agent_task_parent_v1($pdo,$live,$payload);
