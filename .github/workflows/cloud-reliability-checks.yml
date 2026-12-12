@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          ref: bd47da531089bca896151265102ac0642c6633d1
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -24,10 +24,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run sources on 245eeea471b1
+      - name: Run sources on bd47da531089
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          test "$(git rev-parse HEAD)" = "bd47da531089bca896151265102ac0642c6633d1"
           php tests/agent-education-signals-v1.php
           node tests/agent-education-sources-browser-v1.mjs
   media:
@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          ref: bd47da531089bca896151265102ac0642c6633d1
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -49,10 +49,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run media on 245eeea471b1
+      - name: Run media on bd47da531089
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          test "$(git rev-parse HEAD)" = "bd47da531089bca896151265102ac0642c6633d1"
           php tests/agent-connection-youtube-activity-v1.php
           node tests/chat-youtube-playback-browser.mjs
           php tests/agent-initiative-transcripts-v1.php
@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          ref: bd47da531089bca896151265102ac0642c6633d1
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -70,10 +70,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run planning on 245eeea471b1
+      - name: Run planning on bd47da531089
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          test "$(git rev-parse HEAD)" = "bd47da531089bca896151265102ac0642c6633d1"
           php tests/agent-initiative-brainstorm-specialist-v1.php
           php tests/agent-ob1-executive-v1.php
           php tests/agent-initiative-engagement-memory-v1.php
@@ -83,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          ref: bd47da531089bca896151265102ac0642c6633d1
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -91,10 +91,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run workers on 245eeea471b1
+      - name: Run workers on bd47da531089
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          test "$(git rev-parse HEAD)" = "bd47da531089bca896151265102ac0642c6633d1"
           php tests/agent-initiative-worker-v1.php
           php tests/agent-initiative-tools-pipeline-v1.php
           php tests/agent-specialist-management-v1.php
@@ -118,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          ref: bd47da531089bca896151265102ac0642c6633d1
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -126,10 +126,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run mysql on 245eeea471b1
+      - name: Run mysql on bd47da531089
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          test "$(git rev-parse HEAD)" = "bd47da531089bca896151265102ac0642c6633d1"
           php tests/agent-education-signals-v1.php
           php tests/agent-specialist-management-mysql-v1.php
   mainfeed:
@@ -152,7 +152,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          ref: bd47da531089bca896151265102ac0642c6633d1
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -165,10 +165,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run mainfeed on 245eeea471b1
+      - name: Run mainfeed on bd47da531089
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          test "$(git rev-parse HEAD)" = "bd47da531089bca896151265102ac0642c6633d1"
           node tests/main-feed-agent-navigation.mjs
           node tests/gmail-scheduled-open-chat.mjs --closed
           node tests/gmail-scheduled-open-chat.mjs
@@ -179,7 +179,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          ref: bd47da531089bca896151265102ac0642c6633d1
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -192,10 +192,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run replay on 245eeea471b1
+      - name: Run replay on bd47da531089
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          test "$(git rev-parse HEAD)" = "bd47da531089bca896151265102ac0642c6633d1"
           node tests/agent-education-browser-v1.mjs
           node tests/agent-learning-posts-browser-v1.mjs
   interactive:
@@ -204,7 +204,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 245eeea471b1113b7c83a7cd1d77168d09b64f32
+          ref: bd47da531089bca896151265102ac0642c6633d1
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -217,9 +217,9 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run interactive on 245eeea471b1
+      - name: Run interactive on bd47da531089
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "245eeea471b1113b7c83a7cd1d77168d09b64f32"
+          test "$(git rev-parse HEAD)" = "bd47da531089bca896151265102ac0642c6633d1"
           node tests/agent-discovery-browser-v1.mjs
           node tests/agent-top-of-mind-followthrough-v1.mjs
