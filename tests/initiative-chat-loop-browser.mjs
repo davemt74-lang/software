@@ -329,6 +329,95 @@ async function testBriefingCards(){
   }finally{await adBrief.context.close();}
 }
 
+async function testMorningActions(){
+  const calls=await fixture(17,{paused:true});
+  try{
+    const key='a'.repeat(64),rev='b'.repeat(64);
+    const task={kind:'task',title:'Pickup schedule',next:'Confirm the time',id:59,due:'2027-01-02',revision:rev,occurrence:91};
+    const email={kind:'gmail',title:'Review proposal',next:'Choose a delivery date',item_ref:key,generation:4,revision:6,urgent:true};
+    const event={kind:'calendar',id:701,title:'Production',conflict:{id:702,title:'Workshop'}};
+    const message={id:40,role:'assistant',message:'Morning brief\n\nRoutine specialist coverage',created_at:'2026-10-30 14:00:00'};
+    const update=rows=>{message.context_json=JSON.stringify({source:'agent_initiative_morning_brief',brief_actions:rows});};
+    update([email,task,event]);calls.addMessage(42,message);
+    const phone=await calls.open(),desktop=await calls.open();
+    const panel=page=>page.locator('[data-morning-brief]');
+    const actions=[];
+    for(const page of [phone,desktop]){
+      await page.addStyleTag({content:await fs.readFile(new URL('../chat.css',import.meta.url),'utf8')});
+      await page.evaluate(()=>{
+        window.VP3_GMAIL_INBOX_INITIAL_V1={endpoint:'/api/gmail-inbox-initial-v1.php',connectionsUrl:'/connections.php',csrf:'fixture',ownerKey:'1',agentId:17};
+        window.VP3_ORB_CONFIG={csrf:'fixture',taskControlsEndpoint:'/api/agent-task-controls-v1.php'};
+      });
+      await page.route('**/api/gmail-inbox-initial-v1.php',async route=>{
+        const p=route.request().postDataJSON();
+        if(p.action==='status')return route.fulfill({json:{ok:true,review:{state:'needs_start',limit:50}}});
+        assert.deepEqual([p.owner_key,p.agent_id,p.conversation_id,p.generation,p.working_attention_binding],['1',17,42,4,'owner-a']);
+        if(p.action==='triage_open'){
+          assert.equal(p.item_ref,key);actions.push('open');
+          return route.fulfill({json:{ok:true,item:{subject:'Review proposal',from:'Sender',body:'Requested source mail'}}});
+        }
+        assert.deepEqual([p.action,p.triage_id,p.revision,p.attention,p.remember_sender],['triage_correct',key,6,'act_soon',false]);
+        actions.push('priority');
+        email.priority=true;update([email,task,event]);
+        return route.fulfill({json:{ok:true,item:{id:key,attention:'act_soon'}}});
+      });
+      await page.route('**/api/agent-task-controls-v1.php',async route=>{
+        const p=route.request().postDataJSON();
+        assert.deepEqual([p.owner_key,p.agent_id,p.conversation_id,p.id,p.kind,p.revision],['1',17,42,59,'task',task.revision]);
+        assert.ok(p.request_id);
+        if(p.action==='reschedule'){
+          assert.equal(p.due_at,'2027-01-15');task.due=p.due_at;task.revision='c'.repeat(64);
+        }else if(p.action==='occurrence'){
+          assert.deepEqual([p.operation,p.minutes,p.expected_revision],['snooze',10,91]);
+          delete task.occurrence;
+        }else assert.equal(p.status,'completed');
+        actions.push(p.action);update(p.status==='completed'?[email,event]:[email,task,event]);
+        return route.fulfill({json:{ok:true,record:{id:59,kind:'task'},message:'Saved'}});
+      });
+      for(const name of ['task-workspace-v1.js','gmail-inbox-initial-v1.js'])
+        await page.addScriptTag({content:await fs.readFile(new URL('../'+name,import.meta.url),'utf8')});
+    }
+    for(const [page,width] of [[desktop,1280],[phone,320],[phone,390]]){
+      await page.setViewportSize({width,height:844});
+      const card=panel(page);
+      await card.getByRole('heading',{name:'Morning briefing'}).waitFor();
+      assert.equal(await card.locator('details').evaluate(d=>d.open),false);
+      assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1
+        &&[...el.querySelectorAll('button,a')].every(n=>n.getBoundingClientRect().height>=44&&n.getBoundingClientRect().right<=innerWidth+1)));
+      for(const [name,id] of [['Open event',701],['Review conflict',702]])
+        assert.equal(new URL(await card.getByRole('link',{name}).getAttribute('href')).searchParams.get('id'),String(id));
+    }
+    const click=(page,name)=>panel(page).getByRole('button',{name,exact:true}).click();
+    for(const label of ['Open email','Review reply']){
+      await click(phone,label);
+      const dialog=phone.getByRole('dialog',{name:'Gmail message'});
+      await dialog.getByText('Requested source mail').first().waitFor();
+      if(label==='Review reply')assert.equal(await dialog.getByRole('button',{name:'Reply',exact:true}).evaluate(n=>n===document.activeElement),true);
+      await dialog.getByRole('button',{name:'Close'}).click();
+    }
+    await click(phone,'Prioritize');
+    await panel(phone).getByText(/Marked for attention/).waitFor();
+    await desktop.clock.runFor(35000);
+    await panel(desktop).getByText('Prioritized',{exact:true}).waitFor();
+    await click(desktop,'Reschedule');
+    await panel(desktop).locator('input[type=date]').fill('2027-01-15');
+    await click(desktop,'Save date');
+    await panel(desktop).getByText('Saved',{exact:true}).waitFor();
+    await phone.clock.runFor(35000);
+    await panel(phone).getByText('Due 2027-01-15').waitFor();
+    await click(phone,'Snooze 10 min');
+    await panel(phone).getByText('Saved',{exact:true}).waitFor();
+    await desktop.clock.runFor(35000);
+    assert.equal(await panel(desktop).getByText('Snooze 10 min').count(),0);
+    await click(desktop,'Complete');await panel(desktop).getByText('Saved',{exact:true}).waitFor();
+    await phone.clock.runFor(35000);
+    assert.equal(await panel(phone).getByText('Pickup schedule').count(),0);
+    assert.deepEqual(actions,['open','open','priority','reschedule','occurrence','status']);
+    assert.deepEqual(calls.errors,[]);
+    console.log('PASS exact Gmail source, reply review and priority, task changes across two tabs, calendar conflicts and readable 320/390/1280 layouts');
+  }finally{await calls.context.close();}
+}
+
 async function testOperatorCallbacks(){
   const calls=await fixture(17,{paused:true});
   try{
@@ -1341,6 +1430,7 @@ async function testInitiativeLoop(){
 try{
   const callbacksOnly=process.argv.includes('--operator-callbacks');
   if(!callbacksOnly)await testBriefingCards();
+  await testMorningActions();
   await testOperatorCallbacks();
   if(!callbacksOnly)await testInitiativeLoop();
 }finally{await browser.close();}

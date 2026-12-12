@@ -6035,3 +6035,45 @@ body.chat-create-modal-open{
   .brief-callback-actions > .brief-callback-dismiss { flex-basis: 100%; }
   .brief-callback-sources a { min-height: 44px; }
 }
+
+/* Morning briefing uses the same primary and secondary controls as callbacks. */
+.message-body:has(> [data-morning-brief]) > .message-text[hidden] { display: none; }
+[data-morning-brief] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: .6rem 0;
+  padding: clamp(.75rem, 2vw, 1.15rem);
+  border-radius: .875rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--cream);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-morning-brief] h3 { font-size: 1.075rem; line-height: 1.4; margin: 0; }
+.brief-item { margin-top: .85rem; padding-top: .85rem; border-top: 1px solid var(--line); min-width: 0; }
+.brief-item small { display: flex; flex-wrap: wrap; gap: .4rem; align-items: baseline; font-weight: 650; color: var(--muted); }
+.brief-item small span { color: #87440b; background: #fff2da; padding: .15rem .5rem; border-radius: .5rem; }
+.brief-item strong { display: block; margin-top: .35rem; font-size: 1rem; }
+.brief-item p, .brief-item-status { margin: .28rem 0 0; font-size: .9rem; line-height: 1.5; }
+.brief-item-status:empty { display: none; }
+.brief-item .brief-callback-actions > a {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: .45rem .9rem; box-sizing: border-box;
+  font-size: .9rem; font-weight: 650; border-radius: .55rem; border: 1px solid var(--line);
+  color: inherit; text-decoration: none;
+}
+.brief-item .brief-callback-actions > a:first-child { background: #18314e; color: #fff; }
+.brief-item .brief-callback-actions :is(button,input,a) { min-height: 44px; max-width: 100%; white-space: normal; }
+.brief-item form input { min-width: 0; width: 100%; }
+[data-morning-brief] details { margin-top: .8rem; border-top: 1px solid var(--line); }
+[data-morning-brief] summary { padding: .8rem 0 .25rem; cursor: pointer; min-height: 44px; box-sizing: border-box; font-weight: 600; }
+.brief-details { white-space: pre-wrap; line-height: 1.5; font-size: .9rem; }
+[data-morning-brief] :is(summary,button,a,input):focus-visible { outline: 3px solid #2267b5; outline-offset: 2px; }
+@media (max-width: 480px) {
+  .brief-item .brief-callback-actions > :is(a,button) { flex: 1 1 8rem; min-width: 0; }
+  .brief-item form { padding: .5rem; }
+}

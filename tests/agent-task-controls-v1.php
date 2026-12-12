@@ -40,6 +40,12 @@ $again=runControl($payload);ck($again['record']['id']===$task['id']&&(int)$pdo->
 rejects(fn()=>runControl([...$payload,'title'=>'Changed']),'same save key cannot change its payload',409);
 rejects(fn()=>runControl([...$payload,'request_id'=>'invalid-rating','priority_rating'=>11]),'out-of-range priority rejected');
 rejects(fn()=>command('status',$task,['status'=>'fabricated']),'invalid status rejected');
+$earlier=$task;
+rejects(fn()=>command('reschedule',$task,['due_at'=>'2026-02-30']),'invalid due date cannot change a task');
+$task=command('reschedule',$task,['due_at'=>'2026-12-08'])['record'];
+ck($task['due_at']==='2026-12-08'&&$task['notes']===$earlier['notes']&&$task['lists']===$earlier['lists']
+    &&$task['priority_rating']===$earlier['priority_rating'],'rescheduling changes only the due date');
+rejects(fn()=>command('reschedule',$earlier,['due_at'=>'2026-12-09']),'another device cannot overwrite a new due date',409);
 $r=command('remind',$task,['schedule'=>['days'=>30,'timezone'=>'America/Phoenix']]);$task=$r['record'];$rid=(int)$task['reminder']['id'];
 ck($task['reminder']['next_at']==='2027-01-02T01:00:00Z','Remind in 30 days uses local calendar time');
 ck((int)$pdo->query('SELECT COUNT(*) FROM agent_reminders_v1')->fetchColumn()===1,'linked reminder uses canonical ledger');

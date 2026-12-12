@@ -365,6 +365,8 @@ function vp3_coordination_gmail_item_v1(PDO $pdo, array $mailbox, array $bound, 
         [$mailbox['generation'],$row['source_triage_id'],(string)$row['received_ms'],$evidence,$category,$state,$priority,$title,$summary,$next,$question])
         + ['trigger'=>$trigger,
             'legacy_delivered'=>$trigger === 'needs_attention' && agent_connection_gmail_content_legacy_delivered_v1($pdo,$mailbox,$agentId,$key,$row['finding_enc']),
+            // The last verified row is the exact evidence item, which can differ from the report anchor.
+            'triage_revision'=>(int)($triage['revision']??0),'triage_attention'=>$triage['attention_key']??null,
             'source_action'=>['type'=>'gmail_triage','item_ref'=>$evidence,'generation'=>$mailbox['generation']]];
     $received = agent_email_matters_received_ms_v1($row['received_ms']);
     if ($received > 0) $item['received_at'] = gmdate(DATE_ATOM,intdiv($received,1000));

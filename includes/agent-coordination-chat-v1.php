@@ -68,7 +68,7 @@ function vp3_coordination_chat_history_v1(PDO $pdo,array $user,int $agent,int $c
         if(($context['source']??null)==='agent_initiative_morning_brief'){
             $timings?->start('morning_brief');
             require_once __DIR__.'/agent-morning-brief-v1.php';
-            $row=vp3_morning_brief_history_v1($pdo,$user,$agent,$conversation,$row,$context);
+            $row=vp3_morning_brief_history_v1($pdo,$user,$agent,$conversation,$row,$context,showActions:$displayCallbackQuotes);
             continue;
         }
         if(($context['source']??null)==='agent_initiative_reminder'){

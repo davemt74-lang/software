@@ -227,6 +227,14 @@ canvas_pipeline_check(!morning_brief_post($owner,$binding,$snapshot,$morning->mo
     'repeated coordinator calls cannot publish a second brief for the same Agent and local day');
 canvas_pipeline_check(vp3_coordination_chat_history_v1($pdo,$owner,$agent,$chat,[$row])===[$row],
     'the ordinary Chat and model-history filter preserves a current verified brief');
+$injected=$row;
+$injected['context_json']=json_encode($post+['brief_actions'=>[['kind'=>'task','id'=>888]]]);
+$chatView=vp3_coordination_chat_history_v1($pdo,$owner,$agent,$chat,[$injected],true)[0];
+$briefButtons=json_decode($chatView['context_json'],true)['brief_actions']??[];
+canvas_pipeline_check(count($briefButtons)===1&&$briefButtons[0]['kind']==='gmail'
+    &&$briefButtons[0]['item_ref']===$snapshot['items'][$source]['source_action']['item_ref']
+    &&$briefButtons[0]['generation']>0&&$briefButtons[0]['revision']>0&&!isset($briefButtons[0]['message_id']),
+    'only the current sealed Gmail item can supply a briefing action, regardless of saved button data');
 $voiceContext=['scope'=>['user'=>$owner,'agent_id'=>$agent,'conversation_id'=>$chat,'principal'=>$principal],'policy'=>$binding];
 canvas_pipeline_check(vp3_initiative_voice_notice_record_v1($pdo,$voiceContext,(int)$row['id'],(int)$row['id'],true)['text']===$row['message'],
     'fresh optional voice reads the same proof-backed Chat message');
@@ -245,6 +253,10 @@ $tampered['context_json']=json_encode($changedPost,JSON_THROW_ON_ERROR);
 canvas_pipeline_check(morning_brief_hidden($tampered,$owner,$agent,$chat),'a missing assessment proof cannot expose summary text or links');
 coordination_fixture_rule($pdo,$owner,'gmail','needs_attention','watch');
 canvas_pipeline_check(morning_brief_hidden($row,$owner,$agent,$chat),'changing the source rule to watch withdraws it from brief history');
+$withdrawn=vp3_coordination_chat_history_v1($pdo,$owner,$agent,$chat,[$injected],true)[0];
+canvas_pipeline_check((json_decode($withdrawn['context_json'],true)['brief_actions']??null)===[]
+    &&!str_contains($withdrawn['context_json'],$briefButtons[0]['item_ref'])&&$withdrawn['message']!==$row['message'],
+    'revoking a source clears the action, combined summary and previous links on the next Chat sync');
 coordination_fixture_rule($pdo,$owner,'gmail','needs_attention','ask');
 canvas_pipeline_check(!morning_brief_hidden($row,$owner,$agent,$chat),'restoring permission reveals an otherwise unchanged verified brief');
 coordination_fixture_gmail_observe($pdo,$owner,2,'The vendor confirmed a different delivery date.');

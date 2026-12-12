@@ -432,7 +432,7 @@
         || !Number.isSafeInteger(item.generation) || item.generation < 1
         || !Number.isSafeInteger(item.conversation) || item.conversation < 0) return false;
     return openChatMessage(item.conversation,{action:'triage_open',item_ref:item.id,generation:item.generation,
-      working_attention_binding:binding,agent_id:agent,conversation_id:item.conversation});
+      working_attention_binding:binding,agent_id:agent,conversation_id:item.conversation},item.reviewReply===true);
   }
 
   function openArrivedItem(ref, conversationId) {
@@ -447,7 +447,19 @@
     return openChatMessage(conversationId,{action:'open_item',...proof});
   }
 
-  function openChatMessage(conversationId,payload) {
+  async function prioritizeBriefItem(item,signal) {
+    if (!thread || !inScope() || !itemRef(item?.id) || item.agent !== agent || item.binding !== binding
+        || chatTarget() !== item.conversation || !Number.isSafeInteger(item.revision) || item.revision<1
+        || !Number.isSafeInteger(item.generation) || item.generation<1) return false;
+    const response=await send({action:'triage_correct',agent_id:agent,conversation_id:item.conversation,
+      generation:item.generation,working_attention_binding:binding,triage_id:item.id,revision:item.revision,
+      attention:'act_soon',remember_sender:false},signal);
+    const data=await response.json();
+    return inScope() && chatTarget()===item.conversation && response.ok && data.ok===true
+      && data.item?.id===item.id && data.item.attention==='act_soon';
+  }
+
+  function openChatMessage(conversationId,payload,reviewReply=false) {
     const live = continuity();
     if (conversationId !== live.conversationId?.()) return false;
     live.showChatView?.();
@@ -478,6 +490,8 @@
         feedback.textContent = 'Finish your current Chat draft before replying.';
         panel.append(feedback);
       }
+    }).then(()=>{
+      if(reviewReply && selection===openedMessage && inScope())panel.querySelector('[data-gmail-review-action="reply"]')?.focus();
     });
     return true;
   }
@@ -1417,7 +1431,7 @@
       if (row._vp3GmailInboxReviewV1?.routine_digest === true) freshRoutineRows.add(row);
     }
     for (const row of thread.querySelectorAll('[data-gmail-content-post="true"]')) renderGmailPostLinks(row);
-    window.VP3GmailInboxInitialV1 = Object.freeze({openTriageItem,openArrivedItem,openReportedItem,
+    window.VP3GmailInboxInitialV1 = Object.freeze({openTriageItem,prioritizeBriefItem,openArrivedItem,openReportedItem,
       scanDiagnostics:conversationId => {
         const m = review?.inbox_background;
         if (!m || !inScope() || chatTarget() !== conversationId || !itemRef(updateAccess?.scope_ref)) return null;

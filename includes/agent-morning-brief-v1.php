@@ -381,10 +381,15 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
 }
 
 /** An earlier brief keeps its assessment, but Chat can show only evidence the owner can still read. */
-function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $row,array $context,bool $presentCards=true): array
+function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conversation,array $row,array $context,bool $presentCards=true,bool $showActions=false): array
 {
     try{
         $owner=(int)($user['id']??0);
+        // Action data is exclusively a current owner-Chat projection, never a stored action.
+        if(array_key_exists('brief_actions',$context)){
+            unset($context['brief_actions']);
+            $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
+        }
         $marker=$context['morning_brief']??[];
         $day=$marker['local_day']??null;
         $id=$marker['assessment_id']??null;
@@ -410,6 +415,7 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
             require_once __DIR__.'/ad-budget-alerts.php';
             if(!ad_budget_history_allowed($pdo,$user,$agent,$conversation,$saved['budget_campaigns']))throw new RuntimeException('Campaign budget unavailable.');
         }
+        $verified=[];$changed=false;
         if($selected){
             $binding=['owner_user_id'=>$owner,'agent_id'=>$agent,'conversation_id'=>$conversation,'enabled'=>true,'revision'=>$bindingRevision];
             $ordinary=array_filter($selected,static fn(array $item):bool=>$item['specialist']!=='curiosity');
@@ -421,9 +427,23 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
                     :($current[$ref]??null);
                 if($item===null||$item['revision']!==$expected['revision']||$item['specialist']!==$expected['specialist']
                     ||!in_array(vp3_coordination_item_route_v1($rules,$item)['action'],['ask','report'],true)){
-                    throw new RuntimeException('Morning brief source changed.');
+                    if(!$showActions||!$presentCards)throw new RuntimeException('Morning brief source changed.');
+                    $changed=true;
+                    continue;
                 }
+                $verified[$ref]=$item;
             }
+        }
+        if($showActions&&$presentCards){
+            require_once __DIR__.'/agent-morning-brief-actions-v1.php';
+            if($changed){
+                // The saved prose can mix multiple sources. Drop it and every old
+                // link when any one grant, rule, or revision has changed.
+                $row['message']='Morning brief updated. Changed or unavailable items have been removed.';
+                $context=['source'=>VP3_MORNING_BRIEF_SOURCE_V1,'skip_brain_archive'=>true,'sources'=>[]];
+            }
+            $context['brief_actions']=vp3_morning_brief_actions_v1($pdo,$user,$agent,$conversation,$verified);
+            $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
         }
         if (array_key_exists('advertising_summary',$context)) {
             unset($context['advertising_summary']);

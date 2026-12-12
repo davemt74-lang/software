@@ -1859,6 +1859,7 @@
       research_canvas_v1:raw.source==='agent_initiative' || raw.media_research_v1 ? raw.research_canvas_v1 : null,
       media_research_v1:raw.media_research_v1 && typeof raw.media_research_v1==='object' ? raw.media_research_v1 : null,
       advertising_summary:raw.source==='agent_initiative_morning_brief' ? raw.advertising_summary : null,
+      brief_actions:raw.source==='agent_initiative_morning_brief'?raw.brief_actions:null,
       operator_brief:['agent_initiative_morning_brief','operator_callback_reminder'].includes(raw.source) ? raw.operator_brief : null,
       ad_recovery_card:raw.source==='advertising_recovery' ? raw.ad_recovery_card : null,
       ad_budget_card:raw.source==='advertising_budget_notice' ? raw.ad_budget_card : null,
@@ -2227,6 +2228,154 @@
       panel.append(item);
     }
     if(previous)previous.replaceWith(panel);else body.append(panel);
+  }
+
+  function bindMorningBrief(element,rows,original) {
+    const body=element?.querySelector('.message-body'),text=body?.querySelector('.message-text');
+    if(!text)return;
+    const prior=body.querySelector('[data-morning-brief]');
+    if(!Array.isArray(rows)||rows.length>12){
+      if(prior){
+        prior.remove();text.hidden=false;text.textContent=original||'Morning brief unavailable.';
+        body.querySelectorAll('.message-sources').forEach(node=>node.remove());
+      }
+      return;
+    }
+    const signature=JSON.stringify([rows,original]);
+    if(prior?._state===signature){prior._checked=Date.now();return;}
+    const node=(tag,value,cls)=>{
+      const el=document.createElement(tag);
+      if(value)el.textContent=value;
+      if(cls)el.className=cls;
+      return el;
+    };
+    const id=value=>Number.isSafeInteger(value)&&value>0;
+    const scope={owner:Number(cfg.userId),agent:Number(cfg.agentId||0),cid:conversationId};
+    const panel=node('section','','vp3-chat-app-result-card');
+    panel.dataset.morningBrief='';panel._state=signature;panel._checked=Date.now();
+    const current=()=>panel.isConnected&&contextReady&&conversationId===scope.cid&&initiativeIdentityMatchesV1()
+      &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.()&&!initialRestorePending&&!restoringConversation;
+    const heading=node('h3','Morning briefing');
+    panel.append(heading);
+    const list=node('div','','brief-items');
+    const labels={gmail:'Gmail',task:'Tasks',calendar:'Calendar'};
+    const positiveDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value);
+    for(const row of rows){
+      if(!row||!Object.hasOwn(labels,row.kind)||typeof row.title!=='string')continue;
+      const item=node('section','','brief-item');
+      item.setAttribute('aria-label',labels[row.kind]+' · '+row.title);
+      const kicker=node('small',labels[row.kind]);
+      if(row.urgent===true)kicker.append(node('span','Time sensitive'));
+      if(row.kind==='task'&&positiveDate(row.due))kicker.append(node('span','Due '+row.due));
+      if(row.kind==='calendar'&&Number.isFinite(Date.parse(row.start)))
+        kicker.append(node('span',new Date(row.start).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})));
+      item.append(kicker,node('strong',row.title));
+      if(row.next)item.append(node('p',row.next));
+      const bar=node('div','','brief-callback-actions'),status=node('div','','brief-item-status');
+      status.setAttribute('role','status');
+      const button=(label,handler,primary=false)=>{
+        const control=node('button',label,primary?'brief-callback-primary':'');
+        control.type='button';
+        control.addEventListener('click',event=>{if(event.isTrusted&&current())handler(control);});
+        bar.append(control);
+        return control;
+      };
+      const save=async op=>{
+        if(!current()||bar.hasAttribute('aria-busy'))return;
+        const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);
+        status.textContent='Saving…';
+        bar.setAttribute('aria-busy','true');
+        for(const control of bar.querySelectorAll('button,input'))control.disabled=true;
+        try{
+          const result=await op(controller.signal);
+          if(!current())return;
+          if(!result)throw Error();
+          status.textContent=result;
+          panel._checked=0;
+        }catch(error){
+          if(current()){
+            status.textContent=error.status===409?'This item changed. Checking the latest version…':'Could not verify this change. Check the current item before retrying.';
+            panel._checked=0;
+          }
+        }finally{
+          clearTimeout(timeout);bar.removeAttribute('aria-busy');
+          for(const control of bar.querySelectorAll('button,input'))control.disabled=false;
+        }
+      };
+      if(row.kind==='gmail'&&/^[0-9a-f]{64}$/.test(row.item_ref)&&id(row.generation)){
+        const mail={id:row.item_ref,generation:row.generation,revision:row.revision,agent:scope.agent,conversation:scope.cid,binding:cfg.workingAttentionBinding};
+        const open=reviewReply=>{
+          if(!window.VP3GmailInboxInitialV1?.openTriageItem({...mail,reviewReply}))status.textContent='Gmail is unavailable in this Chat.';
+        };
+        button('Open email',()=>open(false),true);
+        button('Review reply',()=>open(true));
+        if(row.priority)kicker.append(node('span','Prioritized'));
+        else if(id(row.revision))button('Prioritize',control=>save(async signal=>{
+          if(!await window.VP3GmailInboxInitialV1?.prioritizeBriefItem(mail,signal))return false;
+          control.remove();return 'Marked for attention in Gmail review.';
+        }));
+      }else if(row.kind==='task'&&id(row.id)&&/^[0-9a-f]{64}$/.test(row.revision)){
+        let pending=null;
+        const change=payload=>save(async signal=>{
+          const key=JSON.stringify(payload);
+          if(pending?.key!==key)pending={key,request_id:crypto.randomUUID()};
+          const result=await window.VP3TaskWorkspaceV1.request(scope,{kind:'task',id:row.id,revision:row.revision,
+            request_id:pending.request_id,...payload},signal);
+          if(!current()||result?.record?.id!==row.id||result.record.kind!=='task')return false;
+          pending=null;
+          bar.replaceChildren();
+          window.dispatchEvent(new CustomEvent('vp3:task-record-changed',{detail:{kind:'task',id:row.id}}));
+          window.VP3TaskNotes?.refresh?.();
+          return result.message||'Task updated.';
+        });
+        button('Complete',()=>change({action:'status',status:'completed'}),true);
+        if(id(row.occurrence))button('Snooze 10 min',()=>change({action:'occurrence',operation:'snooze',minutes:10,expected_revision:row.occurrence}));
+        else if(row.can_remind)button('Remind tomorrow',()=>change({action:'remind',schedule:{days:1,
+          timezone:window.VP3_ORB_CONFIG?.taskControlsTimezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',
+          recurrence:'none',delivery:'both'}}));
+        const toggle=button('Reschedule',()=>{
+          const existing=bar.querySelector('form');
+          if(existing){existing.remove();toggle.setAttribute('aria-expanded','false');return;}
+          toggle.setAttribute('aria-expanded','true');
+          const form=node('form'),label=node('label','New due date'),date=node('input');
+          date.type='date';date.required=true;
+          if(positiveDate(row.due))date.value=row.due;
+          label.append(date);
+          const submit=node('button','Save date','brief-callback-primary');submit.type='submit';
+          const cancel=node('button','Cancel');cancel.type='button';
+          cancel.addEventListener('click',()=>{form.remove();toggle.setAttribute('aria-expanded','false');toggle.focus();});
+          form.append(label,submit,cancel);
+          form.addEventListener('submit',event=>{
+            event.preventDefault();
+            if(event.isTrusted&&current()&&positiveDate(date.value))change({action:'reschedule',due_at:date.value});
+          });
+          bar.append(form);date.focus();
+        });
+        toggle.setAttribute('aria-expanded','false');
+      }else if(row.kind==='calendar'&&id(row.id)){
+        const link=(eventId,label)=>{
+          const a=node('a',label);
+          const target=new URL('calendar-event.php',location.href);
+          target.searchParams.set('id',eventId);
+          a.href=target.href;bar.append(a);
+        };
+        if(id(row.conflict?.id)){
+          item.append(node('p','Overlaps '+row.conflict.title));
+          link(row.id,'Open event');link(row.conflict.id,'Review conflict');
+        }else link(row.id,'Open event');
+      }else continue;
+      item.append(bar,status);list.append(item);
+    }
+    panel.append(list);
+    if(original&&original.trim()!=='Morning brief'){
+      const details=node('details');
+      details.open=prior?.querySelector('details')?.open===true;
+      details.append(node('summary','Briefing details'),node('div',original,'brief-details'));
+      panel.append(details);
+    }
+    text.hidden=true;
+    if(prior)prior.replaceWith(panel);else text.after(panel);
+    if(list.childElementCount)panel.dataset.refreshBrief='true';
   }
 
   function bindOperatorBrief(element, card) {
@@ -3861,6 +4010,11 @@
     const reviews=Array.from(thread.querySelectorAll('[data-meeting-action-status="approval_pending"][data-meeting-action-plan]'))
       .map(card=>Number(card.closest('[data-chat-message-id]')?.dataset.chatMessageId))
       .filter(id=>Number.isSafeInteger(id)&&id>0);
+    const briefActions=Array.from(thread.querySelectorAll('[data-refresh-brief]'))
+      .filter(card=>Date.now()-card._checked>=30000)
+      .sort((a,b)=>a._checked-b._checked).slice(0,2)
+      .map(card=>Number(card.closest('[data-chat-message-id]')?.dataset.chatMessageId))
+      .filter(id=>Number.isSafeInteger(id)&&id>0);
     const operatorBriefs=Array.from(thread.querySelectorAll('[data-operator-brief="outstanding"]'))
       .filter(card=>Date.now()-card._operatorCheckedAt>=15000)
       .sort((left,right)=>left._operatorCheckedAt-right._operatorCheckedAt).slice(0,3)
@@ -3871,7 +4025,7 @@
       .sort((left,right)=>left._checkedAt-right._checkedAt).slice(0,3)
       .map(card=>Number(card.closest('[data-chat-message-id]')?.dataset.chatMessageId))
       .filter(id=>Number.isSafeInteger(id)&&id>0);
-    return [...new Set([...reviews,...pendingAssistantMessages.keys(),...operatorBriefs,...recoveries])].slice(0,40);
+    return [...new Set([...reviews,...pendingAssistantMessages.keys(),...operatorBriefs,...briefActions,...recoveries])].slice(0,40);
   }
 
   function unconfirmedAssistantMessage(message,context) {
@@ -5198,6 +5352,7 @@
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
         bindAdvertisingBrief(renderedMessage,context.advertising_summary);
+        bindMorningBrief(renderedMessage,context.brief_actions,message.message);
         bindOperatorBrief(renderedMessage,context.operator_brief);
         bindAdBudgetCard(renderedMessage,context.ad_budget_card);
         bindAdRecoveryCard(renderedMessage,context.ad_recovery_card);
@@ -5587,6 +5742,7 @@
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
           bindAdvertisingBrief(stored,context.advertising_summary);
+          bindMorningBrief(stored,context.brief_actions,message.message);
           bindOperatorBrief(stored,context.operator_brief);
           bindAdRecoveryCard(stored,context.ad_recovery_card);
           bindVideoSubmissionV1(stored,context.video_submission_v1);
@@ -5622,6 +5778,7 @@
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
         bindAdvertisingBrief(renderedMessage,context.advertising_summary);
+        bindMorningBrief(renderedMessage,context.brief_actions,message.message);
         bindOperatorBrief(renderedMessage,context.operator_brief);
         bindAdBudgetCard(renderedMessage,context.ad_budget_card);
         bindAdRecoveryCard(renderedMessage,context.ad_recovery_card);
