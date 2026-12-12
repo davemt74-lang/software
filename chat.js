@@ -5383,6 +5383,8 @@
     const load = messageId => readChat({
       action:'load',
       ...(compactHistory ? {compact_history:true} : {}),
+      ...(initialRestore && !messageId && !compactHistory && Number(id)===Number(cfg.mainFeedConversationId)
+        ? {start_main_feed:true} : {}),
       conversation_id:Number(id),
       ...(messageId ? {source_message_id:messageId} : {})
     }, controller.signal);
@@ -5442,6 +5444,20 @@
     });
 
     closeNav();
+    const resumePage=historyPaging;
+    if(initialRestore && ['older','newer'].includes(resumePage?.resume_history)){
+      const resume=()=>{
+        if(revision!==chatRevision||!historyIsCurrent()||historyPaging!==resumePage||!contextReady)return;
+        if(resumePage.resume_history==='older')void loadEarlierHistory();
+        else void loadNewerHistory();
+      };
+      // Let the initial rows paint, then use the same cancellable, scoped pager
+      // as the manual buttons. A user's navigation or manual paging wins.
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(window.requestIdleCallback)window.requestIdleCallback(resume,{timeout:900});
+        else window.setTimeout(resume,0);
+      }));
+    }
     if (sourceMessageId) thread.querySelector('[data-chat-message-id="'+sourceMessageId+'"]')?.scrollIntoView({block:'center'});
     window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'ready',conversationId:Number(id),durationMs:Math.round(performance.now()-loadStarted)});
     return true;

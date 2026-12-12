@@ -66,7 +66,24 @@ function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int 
     $q=$pdo->prepare('SELECT id,role,message,context_json,created_at FROM chat_messages WHERE '.$where
         .' ORDER BY id '.($forward?'ASC':'DESC').' LIMIT '.($limit+1));
     $q->execute($params);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$extra=count($rows)>$limit;
-    if($extra)array_pop($rows);if(!$forward)$rows=array_reverse($rows);
+    if($extra)array_pop($rows);
+    // The first rows in query order are nearest the landing point, whether
+    // that's oldest unread or the newest post. Page before the first distant
+    // briefing so its live source checks don't hold up the visible messages.
+    $resume=null;
+    if(($input['start_main_feed']??false)===true&&!$before&&!$after&&!$through
+        &&empty($input['source_message_id'])&&$limit===15){
+        foreach(array_slice($rows,6,null,true) as $index=>$candidate){
+            if(($candidate['role']??'')!=='assistant'||!str_contains((string)$candidate['context_json'],'agent_initiative_morning_brief'))continue;
+            $context=json_decode((string)$candidate['context_json'],true,32);
+            if(($context['source']??null)!=='agent_initiative_morning_brief')continue;
+            $resume=$forward?'newer':'older';
+            $rows=array_slice($rows,0,$index);
+            $extra=true;
+            break;
+        }
+    }
+    if(!$forward)$rows=array_reverse($rows);
     $first=$rows?(int)$rows[0]['id']:0;$last=$rows?(int)$rows[count($rows)-1]['id']:0;
     $older=$extra;
     if($forward){$q=$pdo->prepare('SELECT 1 FROM chat_messages WHERE conversation_id=? AND id<? LIMIT 1');$q->execute([$conversation,$first]);$older=(bool)$q->fetchColumn();}
@@ -78,5 +95,5 @@ function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int 
     }
     return ['rows'=>$rows,'page'=>['version'=>1,'has_more'=>$older,'before_message_id'=>$first,'limit'=>$limit,
         'has_newer'=>$forward?$extra:$last<$latest,'after_message_id'=>$last,'latest_message_id'=>$latest,
-        'oldest_unread_message_id'=>$unread,'pending_message_ids'=>$pending]];
+        'oldest_unread_message_id'=>$unread,'pending_message_ids'=>$pending]+($resume?['resume_history'=>$resume]:[])];
 }
