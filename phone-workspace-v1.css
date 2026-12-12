@@ -238,3 +238,13 @@
 .vp3-learning-stack summary{cursor:pointer;font-weight:600}
 .vp3-learning-stack details p{margin-top:8px}
 .vp3-phone-schedule-form .vp3-call-sheet :is(select,.vp3-review-copy,strong){min-width:0;max-width:100%;overflow-wrap:anywhere}
+.vp3-learning-stack[hidden],.vp3-trial-use[hidden]{display:none!important}
+.vp3-improvement{border-color:#b3d3ca}
+.vp3-improvement-goal{color:#15584f;font-size:16px}
+.vp3-improvement-result{display:grid;gap:6px;min-width:0}
+.vp3-improvement-result>div:first-child{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;font-size:14px}
+.vp3-improvement-track{border-radius:5px;height:7px;background:#e2ecee;overflow:hidden}
+.vp3-improvement-track span{display:block;height:100%;background:#177467;border-radius:inherit}
+.vp3-trial-use{display:grid;gap:8px;padding:12px;border-radius:10px;background:#edf6f4;overflow-wrap:anywhere}
+.vp3-post-call .vp3-trial-use input[type=checkbox]{width:20px;height:20px;flex:0 0 20px;padding:0;accent-color:#166a5c}
+.vp3-trial-use label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}

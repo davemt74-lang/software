@@ -25,6 +25,7 @@ function vp3_call_review_ready_v1(PDO $pdo):bool
         $pdo->query('SELECT action_key,binding_key,kind,record_id FROM phone_call_review_actions_v1 WHERE 1=0');
         $pdo->query('SELECT binding_key,guidance,style,revision FROM phone_call_coaching_v1 WHERE 1=0');
         $pdo->query('SELECT binding_key,call_id,owner_user_id,source_key,lesson,revision FROM phone_call_learning_v1 WHERE 1=0');
+        $pdo->query('SELECT binding_key,owner_user_id,revision,settings_json FROM phone_call_improvements_v1 WHERE 1=0');
         $pdo->query('SELECT binding_key,owner_user_id,strategy_id,title,approach,revision FROM phone_call_strategies_v1 WHERE 1=0');
         return true;
     }catch(PDOException){return false;}
@@ -177,14 +178,14 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
     vp3_phone_voicemail_require_private_v1();
     if(!$scope['conversation_id']||!vp3_call_review_ready_v1($pdo))vp3_call_review_unavailable_v1();
     $mode=$input['mode']??'';
-    if(!in_array($mode,['brief','load','save','preference','learn','forget','strategy','remove_strategy','task','reminder','appointment'],true))vp3_call_review_unavailable_v1();
+    if(!in_array($mode,['brief','load','save','preference','learn','forget','strategy','remove_strategy','improvement','task','reminder','appointment'],true))vp3_call_review_unavailable_v1();
     return vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$input,$scope,$mode){
         $owner=$scope['owner_user_id'];$lock=vp3_phone_workspace_lock_v1($pdo);
         $q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.$lock);$q->execute([$owner]);
         if(!$q->fetchColumn())vp3_call_review_unavailable_v1();$q->closeCursor();
         $scope=vp3_phone_contact_private_v1($pdo,$scope,$input);
         $call=null;$id=0;
-        if($mode==='brief'||(in_array($mode,['preference','strategy','remove_strategy'],true)&&empty($input['call_id']))){
+        if($mode==='brief'||(in_array($mode,['preference','strategy','remove_strategy','improvement'],true)&&empty($input['call_id']))){
             $contactId=vp3_phone_workspace_id_v1($input['contact_id']??null);
             $contact=vp3_phone_contact_row_v1($pdo,$scope,$contactId);
             $peer=vp3_phone_caller_contacts_e164_v1((string)$contact['phone']);
