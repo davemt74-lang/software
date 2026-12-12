@@ -133,16 +133,34 @@ function vp3_github_retry_post_v1(string $path,string $token,int $timeout):array
     try{$ok=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);}finally{curl_close($curl);}
     return ['status'=>$ok===false?0:$status,'headers'=>$headers];
 }}
+/** Resolve only the same approval in its original private Chat, even after a lost response. */
+function vp3_github_retry_existing_v1(PDO $pdo,array $scope,string $watchId,int $runId,string $revision):?array
+{
+    if(!vp3_github_retries_ready_v1($pdo))return null;
+    $q=$pdo->prepare('SELECT id FROM agent_github_retries_v1 WHERE owner_user_id=? AND watch_id=? AND run_id=? AND review_revision=?');
+    $q->execute([(int)$scope['user']['id'],$watchId,$runId,$revision]);
+    $existing=$q->fetchColumn();
+    $q->closeCursor();
+    return $existing===false?null:vp3_github_retry_public_v1($pdo,$scope,$existing);
+}
+
 function vp3_github_retry_approve_v1(PDO $pdo,array $scope,string $watchId,int $runId,int $epoch,string $revision,?callable $http=null,?callable $post=null,?callable $currentAuthority=null):array
 {
     require_once __DIR__.'/chat-github-watches-v1.php';vp3_chat_github_watch_current_v1($currentAuthority);
     // Lost browser acknowledgements recover the durable original receipt first.
-    if(vp3_github_retries_ready_v1($pdo)){
-        $q=$pdo->prepare('SELECT id FROM agent_github_retries_v1 WHERE owner_user_id=? AND watch_id=? AND run_id=? AND review_revision=?');$q->execute([(int)$scope['user']['id'],$watchId,$runId,$revision]);$existing=$q->fetchColumn();$q->closeCursor();
-        if($existing!==false)return vp3_github_retry_public_v1($pdo,$scope,$existing);
-    }
+    $existing=vp3_github_retry_existing_v1($pdo,$scope,$watchId,$runId,$revision);
+    if($existing!==null)return $existing;
     if($epoch<time()-120||$epoch>time())throw new DomainException('This retry review expired. Review the current failed run again.',409);
-    $source=vp3_github_retry_source_v1($pdo,$scope,$watchId,$runId,$http);$proof=$source['proof'];$a=$source['authority'];$owner=(int)$scope['user']['id'];
+    try{$source=vp3_github_retry_source_v1($pdo,$scope,$watchId,$runId,$http);}
+    catch(DomainException $error){
+        // Another approval may have already advanced the provider attempt during the remote read.
+        if((int)$error->getCode()!==409)throw $error;
+        vp3_chat_github_watch_current_v1($currentAuthority);
+        $existing=vp3_github_retry_existing_v1($pdo,$scope,$watchId,$runId,$revision);
+        if($existing!==null)return $existing;
+        throw $error;
+    }
+    $proof=$source['proof'];$a=$source['authority'];$owner=(int)$scope['user']['id'];
     if(!hash_equals(vp3_github_retry_hash_v1($proof,$epoch,$a['grant']),$revision))throw new DomainException('The reviewed PR, run, failed jobs or permissions changed.',409);
     $id=bin2hex(random_bytes(16));$now=time();$inserted=false;
     try{
@@ -157,6 +175,9 @@ function vp3_github_retry_approve_v1(PDO $pdo,array $scope,string $watchId,int $
         },$currentAuthority);
     }catch(PDOException $error){
         if(!in_array((string)$error->getCode(),['23000','23505'],true))throw $error;
+        vp3_chat_github_watch_current_v1($currentAuthority);
+        $existing=vp3_github_retry_existing_v1($pdo,$scope,$watchId,$runId,$revision);
+        if($existing!==null)return $existing;
         throw new DomainException('This run attempt already has a reviewed retry. Check the original Chat.',409);
     }
     if(!$inserted)return vp3_github_retry_public_v1($pdo,$scope,$saved);
@@ -183,7 +204,9 @@ function vp3_github_retry_approve_v1(PDO $pdo,array $scope,string $watchId,int $
             vp3_github_retry_rate_v1($pdo,$a,new Vp3DevelopmentGitHubErrorV1('GitHub paused requests.',429,max(60,(int)($headers['retry-after']??0),(int)($headers['x-ratelimit-reset']??0)-time())));
     }catch(Throwable $error){$state=$dispatched?'uncertain':((int)$error->getCode()===409?'superseded':'blocked');$reason=$dispatched?'response_unconfirmed':((int)$error->getCode()===409?'source_changed':'verification_unavailable');vp3_github_retry_rate_v1($pdo,$a,$error);}
     // Recovery never invokes this writer again, even after a process interruption.
-    section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$id,$state,$reason,$accepted):void{
+    // Reserve the same owner writer as the approval before reading the receipt.
+    // Otherwise a concurrent approver can acquire the SQLite write lock between the read and the update.
+    vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$owner,$id,$state,$reason,$accepted):void{
         $row=vp3_github_retry_row_v1($pdo,$owner,$id);
         if($row&&$row['state']==='submitting')vp3_github_retry_update_v1($pdo,$row,$state,$reason,0,$accepted);
         elseif($row&&$accepted&&(int)$row['accepted_epoch']===0)vp3_github_retry_update_v1($pdo,$row,$row['state'],$row['reason']==='initiator_unverified'?'':$row['reason'],0,true);

@@ -46,17 +46,19 @@ try {
     if (($revision !== null || in_array($action, ['repair', 'test', 'apply', 'recover_copy', 'save_state', 'save_source','save_checks','begin_check','finish_check','check_repair', 'email_data','command_data','publish','save_library_image'], true))
         && (!is_int($revision) || $revision < 1)) throw new InvalidArgumentException('Choose an exact Canvas revision.');
 
-    if(in_array($action,['github_context','github_save','github_preview'],true)){
+    if(in_array($action,['github_context','github_save','github_preview','github_compare'],true)){
         if(defined('VP3_PHONE_AGENT_NATIVE_V1'))throw new RuntimeException('Use the private owner Canvas editor for GitHub.',403);
         require_once dirname(__DIR__).'/includes/coding-canvas-github-v1.php';
-        $allowed=['action','csrf_token','agent_id','conversation_id','canvas_id','revision','source_hash','expected','repository_id','branch','path'];
+        $allowed=['action','csrf_token','agent_id','conversation_id','canvas_id','revision','source_hash','expected','repository_id','branch','path','reviewed_commit'];
         if(array_diff(array_keys(get_object_vars($input)),$allowed)||!is_string($canvasId)||!is_int($revision)||$revision<1||!is_string($input->source_hash??null))throw new InvalidArgumentException('Choose an exact saved Canvas version.',422);
         if($action!=='github_context'&&(!is_string($input->expected??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$input->expected)))throw new InvalidArgumentException('Reload the repository link.',422);
+        if(property_exists($input,'reviewed_commit')&&($action!=='github_save'||!is_string($input->reviewed_commit)||!preg_match('/\A[a-f0-9]{40}\z/D',$input->reviewed_commit)))throw new InvalidArgumentException('Review the selected branch.',422);
         if($action==='github_save'&&(!property_exists($input,'repository_id')||$input->repository_id!==null&&!is_int($input->repository_id)||!is_string($input->branch??'')))throw new InvalidArgumentException('Choose a repository and branch.',422);
         if($action==='github_preview'&&!is_string($input->path??null))throw new InvalidArgumentException('Choose a source file.',422);
         $result=['github'=>match($action){
             'github_context'=>vp3_canvas_github_context_v1($pdo,$user,$aid,$canvasId,$revision,$input->source_hash),
-            'github_save'=>vp3_canvas_github_save_v1($pdo,$user,$aid,$canvasId,$revision,$input->source_hash,$input->expected,$input->repository_id,$input->branch??''),
+            'github_save'=>vp3_canvas_github_save_v1($pdo,$user,$aid,$canvasId,$revision,$input->source_hash,$input->expected,$input->repository_id,$input->branch??'',null,$input->reviewed_commit??null),
+            'github_compare'=>vp3_canvas_github_compare_v1($pdo,$user,$aid,$canvasId,$revision,$input->source_hash,$input->expected),
             'github_preview'=>vp3_canvas_github_preview_v1($pdo,$user,$aid,$canvasId,$revision,$input->source_hash,$input->expected,$input->path),
         }];
     }elseif($action==='image_chat_target'){
