@@ -72,7 +72,7 @@ const server=http.createServer((req,res)=>{
    }
    else if(input.action==='chunk'){
     assert.equal(input.token,token);assert.equal(Buffer.from(input.pcm,'base64').length,128000);
-    result={call_id:outgoingId,seq:input.seq,speaker:'remote_audio',text:state.operator_live.fixtureConversation?'Agent, which day works?':'Fixture caller <script>words</script>'};
+    result={call_id:outgoingId,seq:input.seq,speaker:'remote_audio',text:state.operator_live.fixtureConversation?'Agent, which day works?':'Fixture caller <script>words</script> I will send $50 tomorrow.'};
     if(state.operator_live.controls_available)result.audio_seconds_remaining=120*(state.operator_live.fixtureMode==='both'?2:1)-input.seq*(state.operator_live.fixtureMode==='both'?8:4);
     if(state.operator_live.fixtureMode==='both'){assert.equal(Buffer.from(input.local_pcm,'base64').length,128000);result.local_text='Fixture owner words';}
     else assert.equal(input.local_pcm,undefined);
@@ -186,6 +186,13 @@ const server=http.createServer((req,res)=>{
      assert.equal(values.call_id,outgoingId);assert.equal(values.received,true);ownerPhone.last_test.received=true;ownerPhone.last_test.can_confirm=false;result={owner_phone:structuredClone(ownerPhone)};
    }
    if(values.action==='token'){tokenStarted=true;if(tokenGate)await tokenGate;result={token:'fixture-token-'+String(apiCalls.length).padStart(20,'0'),identity:'fixture-number-1',expires_at:Math.floor(Date.now()/1000)+3600};}
+   if(values.action==='operator_decision'){result={decision:values.choice};state.pending_decisions=[];}
+   if(values.action==='operator_review'){
+     const contact=state.contacts[0],review={summary:'',notes:'',next_step:'',outcome:'unreviewed',revision:0};
+     result={contact,contact_id:contact.id,peer:contact.phone_e164,binding:'a'.repeat(64),preference:{style:'warm',guidance:'Morning',revision:1},history:[{summary:'Review the quote',created_epoch:1751100000}],tasks:[],review};
+     if(values.mode==='save')result={review:{...review,...values,revision:1}};
+     if(values.mode==='task')result={receipt:{kind:'task',id:72,repeat:false}};
+   }
    if(values.action==='prepare_call')result={call:{id:9,public_id:outgoingId,peer_e164:values.to_number,conversation_id:Number(values.conversation_id),agent_id:Number(values.agent_id),state:'preparing'},connect_params:{call_intent:'c'.repeat(64)}};
    if(values.action==='bind_call')result={call:{id:8,public_id:values.call_id,peer_e164:'+16025550444',conversation_id:Number(values.conversation_id),agent_id:Number(values.agent_id),state:'ringing'}};
    if(values.action==='route_incoming'){
@@ -614,6 +621,50 @@ try{
  });
 
 
+ await check('owner chooses a bounded discussion after a verified scheduled call hold',async()=>{
+  await fresh();state.review_available=state.training_private=true;
+  state.pending_decisions=[{public_id:'d'.repeat(32),expires_epoch:Math.ceil(Date.now()/1000)+40,name:'Alex',speech_text:'Can you approve this order?'}];
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  await page.getByRole('button',{name:'Continue gathering information'}).click();
+  await page.locator('.vp3-phone-decision').waitFor({state:'hidden',timeout:4000});
+  assert.equal(apiCalls.find(a=>a.action==='operator_decision').choice,'discuss');
+  assert.equal(apiCalls.some(a=>a.action==='prepare_call'),false);
+ });
+ for(const keep of [true,false])await check('post-call review and private briefing at mobile width · carry notes '+keep,async()=>{
+  await fresh('',{viewport:{width:320,height:740}});await enable();await call();
+  const peer='+16025550555';
+  const contact={id:18,name:'Alex',phone_e164:peer,email:'alex@example.test',revision:'c'.repeat(64)};
+  Object.assign(state,{training_private:true,review_available:true,contacts:[contact],calls:[{public_id:outgoingId,peer_e164:peer,number_id:1,agent_id:2,conversation_id:10,state:'answered',direction:'outbound'}]});
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  const drawer=page.locator('.vp3-phone-panel'),post=drawer.locator('.vp3-post-call');
+  await drawer.getByRole('button',{name:'Open live call canvas'}).click();
+  await drawer.getByLabel('Private call notes').fill('Private quote');
+  if(keep)await drawer.getByLabel('Keep these notes').check();
+  if(keep)await drawer.locator('.vp3-call-tools').getByRole('button',{name:'Hang up'}).click();
+  else await page.evaluate(()=>phoneFixture.calls.at(-1).emit('disconnect'));
+  const notes=post.getByLabel('Private notes',{exact:true});
+  await notes.waitFor({timeout:4000});assert.equal(await notes.inputValue(),keep?'Private quote':'');
+  assert.deepEqual(apiCalls.filter(a=>a.action==='operator_review').map(a=>a.mode),['load']);
+  await post.getByLabel('Call summary').fill('Unsent draft');
+  state.calls[0].state='completed';state.calls[0].saved_report='Recorded follow-up <img src=x>';
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  assert.equal(await post.getByLabel('Call summary').inputValue(),'Unsent draft');
+  assert.equal(await post.locator('img').count(),0);
+  assert.equal(await post.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  await post.getByRole('button',{name:'Save review'}).click();
+  await post.getByText('Review saved.',{exact:false}).waitFor({timeout:3000});
+  await post.getByLabel('Follow-up title').fill('Confirm delivery');
+  await post.getByRole('button',{name:'Create task'}).click();
+  await post.getByText(/#72/).waitFor({timeout:3000});
+  assert.equal(apiCalls.find(a=>a.mode==='task').notes,undefined);
+  await post.getByRole('button',{name:'Back to Phone'}).click();
+  await drawer.getByRole('tab',{name:'Contacts'}).click();
+  await drawer.getByRole('button',{name:'Prepare call'}).first().click();
+  await post.getByText('Review the quote').waitFor({timeout:3000});
+  assert.equal((await post.innerText()).includes('Private quote'),false);
+  assert.equal(apiCalls.filter(a=>a.action==='prepare_call').length,1);
+  state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await post.innerText(),'');
+ });
  for(const choice of ['agent','voicemail','answer','cancel'])await check('incoming review before '+choice+' owns no microphone and addresses only this ringing call',async()=>{
   await fresh('',{viewport:{width:320,height:740}});await enable();await closeDrawer();
   const peer='+16025550444';
@@ -751,20 +802,23 @@ try{
   await caption.getByLabel('Everyone on this call has agreed to live Cloud AI transcription.',{exact:true}).check();
   await caption.getByRole('button',{name:'Start live captions',exact:true}).click();
   await caption.getByText('Live captions on · human call remains in control',{exact:true}).waitFor({timeout:15000});
-  await caption.getByText('Fixture caller <script>words</script>',{exact:true}).waitFor({timeout:20000});
+  await caption.getByText('Fixture caller <script>words</script> I will send $50 tomorrow.',{exact:true}).waitFor({timeout:20000});
   const firstChunk=captionCalls.find(row=>row.action==='chunk');assert.equal(firstChunk.bytes,128000);assert.equal(firstChunk.seq,1);
   assert.equal(captionCalls[0].consent_attested,true);
   assert.equal(await caption.locator('script').count(),0,'Caption content is inert text');
   await drawer.getByRole('button',{name:'Open live call canvas'}).click();
   const canvas=drawer.locator('.vp3-call-canvas');
-  await canvas.getByText('Fixture caller <script>words</script>',{exact:true}).first().waitFor();
+  await canvas.getByText('Fixture caller <script>words</script> I will send $50 tomorrow.',{exact:true}).first().waitFor();
   assert.equal(await canvas.locator('script').count(),0);
+  await canvas.getByText('Confirm who will follow up · Verify the date and time · Confirm the amount').first().waitFor({timeout:3000});
+  await canvas.getByRole('button',{name:'Add to private notes'}).first().click();
+  assert.match(await canvas.getByLabel('Private call notes').inputValue(),/send \$50 tomorrow/);
   assert.match(await canvas.locator('.vp3-phone-caption-turn time').first().innerText(),/^\d+:\d\d$/);
   assert.match(await drawer.locator('.vp3-call-time-left').innerText(),/\d+:\d\d left/);
   assert.equal(captionCalls.filter(c=>c.action==='start').length,1);
   await drawer.getByRole('button',{name:'Back to Phone'}).click();
   const chatCard=await canonicalCall('liveCaptionCard',outgoingId);
-  assert.equal(await chatCard.getByText('Fixture caller <script>words</script>',{exact:true}).count(),1);
+  assert.equal(await chatCard.getByText('Fixture caller <script>words</script> I will send $50 tomorrow.',{exact:true}).count(),1);
   const claims=await page.evaluate(()=>phoneFixture.claims);
   await drawer.getByRole('button',{name:'Open live call canvas'}).click();
   await drawer.getByRole('button',{name:'Stop captions and Agent assistance'}).click();
@@ -775,7 +829,7 @@ try{
   assert.equal(await page.evaluate(()=>phoneFixture.calls.at(-1).status()),'open');
   assert.equal(await page.evaluate(()=>phoneFixture.remoteTrack.readyState),'live','Stop must not end the underlying carrier track');
   assert.equal(await page.evaluate(()=>phoneFixture.claims),claims,'Caption capture cannot acquire another microphone lease');
-  assert.equal(await chatCard.getByText('Fixture caller <script>words</script>',{exact:true}).count(),0);
+  assert.equal(await chatCard.getByText('Fixture caller <script>words</script> I will send $50 tomorrow.',{exact:true}).count(),0);
   await drawer.getByRole('button',{name:'Hang up',exact:true}).click();
   await page.evaluate(()=>{phoneFixture.remoteTone.stop();phoneFixture.remoteTrack.stop();void phoneFixture.remoteAudio.close();});
   assert.ok(captionCalls.some(row=>row.action==='stop'));
@@ -940,12 +994,15 @@ try{
    assert.equal(await schedule.getByLabel('First call date',{exact:true}).inputValue(),'2026-12-01');assert.equal(await schedule.getByLabel('Call time',{exact:true}).inputValue(),'07:02','The selected timezone controls the local calendar day');
    assert.equal(apiCalls.some(call=>call.action==='save_phone_contact_schedule'),false,'The time preset cannot schedule or dial by itself');
    await schedule.getByLabel('First call date',{exact:true}).fill('2026-12-03');await schedule.getByLabel('Call time',{exact:true}).fill('17:15');await schedule.getByLabel('Time zone',{exact:true}).fill('UTC');
+   await schedule.getByLabel('Success means',{exact:true}).fill('Get a quote');
+   await schedule.getByLabel('Discussion limits',{exact:true}).fill('Do not book');
    await schedule.getByLabel('Repeat',{exact:true}).selectOption('daily');await schedule.getByLabel('Call notes and objectives',{exact:true}).fill('Review progress\nAgree the next step.');
    await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await schedule.getByLabel('Repeat',{exact:true}).inputValue(),'daily');
    assert.match(await page.locator('.vp3-phone-panel').innerText(),/Choose when Operator should call/);assert.equal(apiCalls.some(call=>call.action==='save_phone_contact_schedule'),false);
    await schedule.getByLabel('Repeat',{exact:true}).scrollIntoViewIfNeeded();await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-contact-schedule-'+viewport.width+'.png')});
    assert.equal(await page.locator('.vp3-phone-panel').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
    await schedule.getByRole('button',{name:'Save scheduled call',exact:true}).click();await page.getByText('Every day',{exact:true}).waitFor();
+   assert.match(apiCalls.find(a=>a.action==='save_phone_contact_schedule').objectives,/Discussion limits — Do not book\nSuccess means — Get a quote/);
    contactHistory=[{event_id:91,start_epoch:1796155920,state:'missed',reason:'calling_window'}];
    await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
    await page.locator('.vp3-phone-scheduled-history summary').waitFor();
@@ -1144,7 +1201,9 @@ try{
   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   const drawer=page.locator('.vp3-phone-panel'),caption=drawer.locator('.vp3-phone-live-caption');
   await caption.getByRole('button',{name:'Live transcription',exact:true}).click();
+  await caption.getByLabel('Caption session limit',{exact:true}).selectOption('240');
   await caption.getByLabel(/Include both audio sides/).check();await caption.getByLabel(/Everyone agrees that recent captions/).check();
+  assert.equal(await caption.getByLabel('Caption session limit',{exact:true}).inputValue(),'120');
   await caption.getByLabel('Caption session limit',{exact:true}).selectOption('120');
   assert.equal(await caption.getByRole('button',{name:'Start live captions',exact:true}).isDisabled(),true,'Changing limits requires the consent confirmation again');
   await caption.getByLabel('Everyone on this call has agreed to live Cloud AI transcription.',{exact:true}).check();

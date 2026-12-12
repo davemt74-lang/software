@@ -12,7 +12,7 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
     $url=static fn(string $step)=>vp3_phone_browser_callback_v1('operator_answer',['event'=>$step]);
     // Poll for at most 18 seconds across signed callbacks. No PHP process sleeps.
     $waits=['answer'=>[1,'retry'],'retry'=>[2,'wait2'],'wait2'=>[3,'wait3'],'wait3'=>[4,'wait4'],'wait4'=>[4,'wait5'],'wait5'=>[4,'last']];
-    if(!isset($waits[$event])&&!in_array($event,['last','confirm','status','recording'],true)&&!preg_match('/^turn[1-8]$/D',$event))throw new InvalidArgumentException('Unknown answer event.');
+    if(!isset($waits[$event])&&!in_array($event,['last','confirm','status','recording'],true)&&!preg_match('/^(?:turn|decision)[1-8]$/D',$event))throw new InvalidArgumentException('Unknown answer event.');
     $sid=vp3_phone_browser_verify_v1($form,$signature,$url($event));
     $query=$pdo->prepare("SELECT owner_user_id FROM phone_operator_carrier_attempts_v1 WHERE provider_sid=? AND state='submitted'");
     $query->execute([$sid]);
@@ -43,6 +43,8 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
         if(!in_array($event,['status','recording'],true)
             &&!vp3_operator_owner_email_refresh_call_v1($pdo,(int)$owner,$sid,$clock()))return $hangup;
     }
+    if(preg_match('/^decision([1-8])$/D',$event,$match))
+        return vp3_operator_decision_poll_v1($pdo,(int)$owner,$sid,(int)$match[1],$clock);
     if(preg_match('/^turn([1-8])$/D',$event,$match))
         return vp3_operator_conversation_turn_v1($pdo,(int)$owner,$sid,(int)$match[1],$form,$clock,$generator);
     $now=$clock();
@@ -70,6 +72,7 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
                 $turn->execute([$sid,$owner]);
                 $last=$turn->fetch(PDO::FETCH_ASSOC);
                 $reason=match(true){
+                    ($last['state']??'')==='owner_wait'=>'owner_review_required',
                     ($last['state']??'')==='withheld'=>'conversation_reply_withheld',
                     ($last['state']??'')==='failed'=>'conversation_model_failed',
                     ($last['state']??'')==='ready'&&(int)$last['step_number']===8=>'conversation_turn_limit',

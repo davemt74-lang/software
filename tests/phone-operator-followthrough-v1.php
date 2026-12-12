@@ -31,6 +31,7 @@ function personal_capability_has_v242($key,$user):bool{return empty($GLOBALS['fo
 function agent_brain_schema_ready():bool{return table_exists('agent_memory_items');}
 function agent_brain_normalize($text):string{return mb_strtolower(trim($text));}
 function user_data_policy_can_use_v236($pdo,$principal,$owner,$domain,$id,$public):bool{return empty($GLOBALS['followthrough_denied'][$id]);}
+function user_agent_principal_v236($viewer,$agent):array{return ["kind"=>"system","agent_id"=>0,"viewer_user_id"=>$viewer["id"]];}
 
 $before=$checks;
 ddl('CREATE TABLE agent_memory_items(id '.($mysql?'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY':'INTEGER PRIMARY KEY AUTOINCREMENT').',user_id '.($mysql?'INT UNSIGNED':'INTEGER').' NOT NULL,user_agent_id BIGINT NULL,memory_type VARCHAR(40),subject VARCHAR(190),memory_text TEXT,memory_hash VARCHAR(40) UNIQUE,memory_scope_version INTEGER,source_archive_id BIGINT NULL,confidence REAL,occurrence_count INTEGER,first_seen_at DATETIME,last_seen_at DATETIME,is_active INTEGER,metadata_json TEXT)');
@@ -142,4 +143,36 @@ $fault=objective_fixture();preparation_canonical($fault);$r=followthrough_prepar
 $r=followthrough_turn('Yes');$pdo->failMasterWrite=false;
 c(followthrough_kind($r)==='blocked'&&followthrough_counts()===$counts,'source-receipt failure rolls back the canonical task instead of reporting partial success');
 $r=followthrough_turn('Yes');c(followthrough_counts()===$counts&&!$r['tool_receipt']['changes_applied'],'failed handoff has no automatic retry');
+// Exercise the private review endpoint against a real signed browser call.
+$wrap=objective_fixture();$target=['call_id'=>$wrap['public']];
+$read=action('operator_review',['mode'=>'load']+$target);
+c($read['contact_id']===$wrap['contact']&&$read['review']['revision']===0,'review starts empty and recognizes the saved caller');
+$target['binding']=$read['binding'];
+$draft=['mode'=>'save','revision'=>0,'summary'=>'Confirmed quote','outcome'=>'follow_up','notes'=>'Private','next_step'=>'Ask about timing']+$target;
+bad(fn()=>action('operator_review',['conversation_id'=>0]+$draft),'no review outside its chat');
+bad(fn()=>action('operator_review',$draft,2),'other owner denied');
+bad(fn()=>action('operator_review',['binding'=>'wrong']+$draft),'stale contact or line denied');
+bad(fn()=>api('GET',['action'=>'operator_review']+$draft),'private review blocks GET');
+bad(fn()=>action('operator_review',['csrf_token'=>'']+$draft),'private review requires CSRF');
+$write=action('operator_review',$draft);
+c($write['review']['revision']===1&&$write['review']['notes']==='Private','review saves only on explicit write');
+bad(fn()=>action('operator_review',$draft),'another device cannot overwrite a later review');
+$pref=['mode'=>'preference','style'=>'warm','guidance'=>'Mornings only','revision'=>0]+$target;
+action('operator_review',$pref);
+bad(fn()=>action('operator_review',$pref),'stale coaching rejected');
+foreach(['task','reminder','appointment'] as $kind){
+    $item=['mode'=>$kind,'title'=>'Confirm next appointment','start_local'=>gmdate('Y-m-d\TH:i',time()+86400),'timezone'=>'UTC','duration'=>30]+$target;
+    $receipt=action('operator_review',$item)['receipt'];$again=action('operator_review',$item)['receipt'];
+    c($receipt['id']>0&&!$receipt['repeat']&&$again['repeat']&&$again['id']===$receipt['id'],'single verified follow-up '.$kind);
+}
+$brief=action('operator_review',['mode'=>'brief','number_id'=>1,'contact_id'=>$wrap['contact']]);
+c($brief['preference']['style']==='warm'&&$brief['history'][0]['summary']==='Confirmed quote'&&!isset($brief['history'][0]['notes']),'contact briefing recalls approved instructions and excludes private notes');
+c(in_array('Confirm next appointment',$brief['tasks'],true),'the next briefing includes the open task');
+c(($brief['appointments'][0]['title']??'')==='Confirm next appointment','brief includes the authorized Calendar commitment');
+$pdo->exec('CREATE TEMPORARY TABLE agent_email_triage_v1(owner_user_id INTEGER,connection_id INTEGER,grant_key VARCHAR(64),sender_address VARCHAR(254),subject VARCHAR(240),received_ms BIGINT)');
+$pdo->exec("INSERT INTO agent_email_triage_v1 VALUES(1,1,'active','alex@example.test','Delivery',1),(1,1,'previous','alex@example.test','Old grant',2),
+    (2,1,'active','alex@example.test','Wrong owner',3),(1,1,'active','other@example.test','Other sender',4),(1,2,'active','alex@example.test','Other inbox',5)");
+c(array_column(vp3_call_review_headers_v1($pdo,[1,1,'active'],'Alex@example.test'),'subject')===['Delivery'],'only matching authorized Gmail headers enter a briefing');
+$cleared=action('operator_review',['revision'=>1,'style'=>'default','guidance'=>'']+$pref);
+c($cleared['preference']['guidance']===''&&$cleared['preference']['style']==='default','forget contact coaching');
 echo 'OPERATOR_FOLLOWTHROUGH=PASS ('.($checks-$before).' additional checks)'.PHP_EOL;

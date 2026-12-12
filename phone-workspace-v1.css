@@ -214,3 +214,19 @@
  .is-live-canvas .vp3-phone-body{overflow:visible;flex:0 0 auto}
  .vp3-call-tools{position:sticky;top:0;z-index:1}
 }
+.vp3-post-call{min-width:0;overflow-wrap:anywhere}
+.vp3-post-call[hidden]{display:none!important}
+.vp3-post-call>.vp3-phone-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.vp3-post-call>.vp3-phone-actions strong{flex:1 1 175px}
+.vp3-review-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start}
+.vp3-review-copy{white-space:pre-line;line-height:1.5;color:#28455b}
+.vp3-post-call .vp3-phone-field{display:grid;gap:6px;min-width:0;font-size:14px;font-weight:600}
+.vp3-post-call :is(input,textarea,select){box-sizing:border-box;min-width:0;width:100%;padding:10px;border:1px solid #a9bec9;border-radius:9px;font-family:inherit;font-weight:400;font-size:16px;line-height:1.4;color:#132d42;background:white}
+.vp3-post-call .vp3-phone-meta:empty{display:none}
+.vp3-post-call [role=status]{font-size:14px;color:#07604f}
+@media(max-width:740px){.vp3-review-grid{grid-template-columns:minmax(0,1fr)}}
+.vp3-phone-decision[hidden]{display:none!important}
+.vp3-phone-decision{border-color:#d99c4a;background:#fff9eb;margin-bottom:14px;overflow-wrap:anywhere}
+.vp3-phone-schedule-form .vp3-call-sheet{padding:12px}
+.vp3-phone-schedule-form .vp3-call-sheet .vp3-phone-field{min-width:0}
+.vp3-call-sheet input[type=text]{box-sizing:border-box;min-width:0;width:100%}

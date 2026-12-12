@@ -104,14 +104,14 @@ function vp3_operator_live_budget_v1(PDO $pdo,int $owner,int $now): int
     // Include the longest session beyond the sliding hour so an in-flight
     // reservation cannot age out early. Uncertain paid attempts stay counted.
     $q=$pdo->prepare('SELECT COALESCE(SUM(reserved_seconds),0) FROM phone_operator_live_sessions_v1 WHERE owner_user_id=? AND consent_epoch>=?');
-    $q->execute([$owner,$now-3600-VP3_OPERATOR_LIVE_SECONDS_V1]);$seconds=(int)$q->fetchColumn();$q->closeCursor();return $seconds;
+    $q->execute([$owner,$now-3600-VP3_OPERATOR_LIVE_HOUR_SECONDS_V1]);$seconds=(int)$q->fetchColumn();$q->closeCursor();return $seconds;
 }
 function vp3_operator_live_start_v1(PDO $pdo,array $scope,string $public,int $now,bool $attested,bool $serviceReady,string $mode='remote',bool $suggestions=false,?int $seconds=null): array
 {
     if(!$attested)vp3_phone_workspace_error_v1('operator_live_consent_required',422,'Confirm that everyone agreed to separate live Cloud AI transcription.');
     if(!$serviceReady)vp3_phone_workspace_error_v1('operator_live_service_unavailable',503,'The Cloud speech service is not configured.');
     if(!in_array($mode,['remote','both'],true))vp3_phone_workspace_error_v1('operator_live_request',422,'Choose a supported capture mode.');
-    if($seconds!==null&&!in_array($seconds,[30,60,120],true))vp3_phone_workspace_error_v1('operator_live_request',422,'Choose a 30, 60 or 120 second caption session.');
+    if($seconds!==null&&!in_array($seconds,$mode==='both'?[30,60,120]:[30,60,120,180,240],true))vp3_phone_workspace_error_v1('operator_live_request',422,'Choose up to four minutes for caller audio or two minutes for both sides.');
     $controls=vp3_operator_live_controls_ready_v1($pdo);
     if($seconds!==null&&!$controls)vp3_phone_workspace_error_v1('operator_upgrade_required',503,'Run the Cloud session controls upgrade.');
     $requestedControls=$seconds!==null;
@@ -314,7 +314,7 @@ function vp3_operator_live_request_v1(PDO $pdo,?array $user,string $method,array
     if($action==='suggest')return vp3_operator_live_suggest_v1($pdo,$scope,$public,$token,$input['receipts']??null,$now,$suggestionModel,$clock===null?null:static fn():int=>$clock);
     if(in_array($action,['voice_prepare','voice_claim','voice_finish'],true)){
         $seq=$input['source_seq']??null;
-        if(!is_int($seq)||$seq>30||($seq<1&&($participationToken===null||!in_array($seq,[-1,-2],true))))vp3_phone_workspace_error_v1('operator_voice_request',422,'Choose a current reviewed suggestion.');
+        if(!is_int($seq)||$seq>intdiv(VP3_OPERATOR_LIVE_HOUR_SECONDS_V1,4)||($seq<1&&($participationToken===null||!in_array($seq,[-1,-2],true))))vp3_phone_workspace_error_v1('operator_voice_request',422,'Choose a current reviewed suggestion.');
         if($action==='voice_prepare'){
             if(!is_string($input['suggestion']??null)||!is_string($input['proof']??null)||!is_bool($input['voice_consent_attested']??null))
                 vp3_phone_workspace_error_v1('operator_voice_request',422,'Review the exact script and consent to the AI voice turn.');
@@ -327,7 +327,7 @@ function vp3_operator_live_request_v1(PDO $pdo,?array $user,string $method,array
             :vp3_operator_voice_finish_v1($pdo,$scope,$public,$token,$seq,$turn,$now);
     }
     $seq=$input['seq']??null;$encoded=$input['pcm']??null;
-    if(!is_int($seq)||$seq<1||$seq>30||!is_string($encoded)||strlen($encoded)!==170668)
+    if(!is_int($seq)||$seq<1||$seq>intdiv(VP3_OPERATOR_LIVE_HOUR_SECONDS_V1,4)||!is_string($encoded)||strlen($encoded)!==170668)
         vp3_phone_workspace_error_v1('operator_live_request',422,'Invalid live caption audio chunk.');
     $pcm=base64_decode($encoded,true);
     if($pcm===false||strlen($pcm)!==VP3_OPERATOR_LIVE_PCM_BYTES_V1||base64_encode($pcm)!==$encoded)

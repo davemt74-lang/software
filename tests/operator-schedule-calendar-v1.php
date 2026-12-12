@@ -297,6 +297,37 @@ $pdo->beginTransaction();
 try{
     c(str_contains($answer('turn1',[]),'did not hear')&&$read()['last_occurrence']['reason']==='conversation_silent','speech timeout ends without model work');
 }finally{$pdo->rollBack();}
+foreach(['discuss','end','expired'] as $decision){
+    $pdo->beginTransaction();
+    try{
+        $request=['SpeechResult'=>'Can you approve this purchase?'];
+        $response=$answer('turn1',$request,null,static function(){throw new LogicException('Model must not answer a commitment request');});
+        c(str_contains($response,'event=decision1')&&!str_contains($response,'Gather'),'a commitment request pauses the scheduled call');
+        c($answer('turn1',$request)===$response,'exact retry waits for the same decision');
+        $pending=vp3_operator_decision_pending_v1($pdo,$scope,$callTime+2);
+        c(count($pending)===1&&$pending[0]['speech_text']===$request['SpeechResult'],'owner sees the pending question once');
+        c(!vp3_operator_decision_pending_v1($pdo,array_replace($scope,['conversation_id'=>12]),$callTime+2),'decision cannot cross chats');
+        c(str_contains($answer('decision1',['Digits'=>'1','SpeechResult'=>'I approve']),'Pause'),'caller cannot grant owner permission');
+        $args=['decision_id'=>$pending[0]['public_id'],'choice'=>$decision];
+        if($decision!=='expired'){
+            vp3_operator_decision_choose_v1($pdo,$scope,$args,$callTime+3);
+            try{vp3_operator_decision_choose_v1($pdo,$scope,$args,$callTime+3);$blocked=false;}catch(VP3PhoneWorkspaceException){$blocked=true;}
+            c($blocked,'owner decision cannot be submitted twice');
+        }
+        $now=$callTime+($decision==='expired'?43:4);
+        $result=$answer('decision1',[],null,null,null,static fn()=>$now);
+        if($decision==='discuss')c(str_contains($result,'information only')&&str_contains($result,'turn2'),'approved continuation is non-binding');
+        else c(!str_contains($result,'Gather')&&$read()['last_occurrence']['reason']==='owner_review_required','decline or expiry closes the call for owner review');
+        c($answer('decision1',[])===$hangup,'decision poll cannot resume a second time');
+        if($decision==='end'){
+            $answer('status',['CallStatus'=>'completed']);
+            $public=$pdo->query("SELECT public_id FROM phone_browser_calls_v1 WHERE transport_kind='operator_scheduled' AND state='completed' ORDER BY id DESC LIMIT 1")->fetchColumn();
+            $review=action('operator_review',['mode'=>'load','call_id'=>$public]);
+            c($review['scheduled_reason']==='owner_review_required'&&$review['contact_id']===(int)$id,'the completed scheduled call opens the exact pending decision in Recent calls');
+        }
+    }finally{$pdo->rollBack();}
+}
+echo "PASS scheduled owner review, caller isolation, timeout and bounded continuation\n";
 echo "PASS objective-scoped scheduled speech turns, replay fencing and voice completion\n";
 
 $pdo->beginTransaction();

@@ -76,6 +76,7 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                     'contact_or_line_changed'=>'The contact or assigned line changed.',
                     'dispatch_window_expired'=>'The call window ended before dialing.',
                     'answer_consented'=>'The recipient agreed to a recorded and transcribed conversation.',
+                    'owner_review_required'=>'Owner review required. No agreement was authorized. Review the call before following up.',
                     'conversation_completed'=>'The recipient ended the conversation by voice.',
                     'conversation_opted_out'=>'The recipient asked the agent to stop calling this number. Future calls to this number are blocked.',
                     'conversation_silent'=>'The call ended while the agent was waiting for a spoken response.',
@@ -113,6 +114,14 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                 $title=$ownerGitHub?'GitHub update phone call':($ownerEmail?'Gmail review phone call':($proactive?'Operator-initiated phone call':'Scheduled phone call'));
                 if($name!=='')$title.=' with '.mb_substr($name,0,120);
                 $text=$title.' · '.gmdate('Y-m-d H:i \U\T\C',$key[2])."\n".$label;
+                if(!$ownerGitHub&&!$ownerEmail&&(int)$row['contact_id']>0){
+                    if(in_array($row['reason'],['carrier_busy','carrier_no_answer','carrier_failed'],true))
+                        $text.="\nNo automatic retry. Review the original schedule in Phone to choose a replacement time.";
+                    elseif($row['reason']==='owner_review_required')
+                        $text.="\nOpen Recent calls to record the decision and schedule any follow-up.";
+                    elseif(in_array($row['reason'],['conversation_completed','conversation_ended','conversation_turn_limit'],true))
+                        $text.="\nReview the call against your objectives. Mark what was resolved and what still needs follow-up in Recent calls.";
+                }
                 $receipt='scheduled:'.$key[1].':'.$key[2];
                 vp3_phone_workspace_delivery_v1($pdo,['owner_user_id'=>$owner,'conversation_id'=>$scope['conversation_id'],
                     'chat_agent_id'=>$scope['agent_id'],'public_id'=>$receipt,'contact_id'=>(int)$row['contact_id']],'scheduled_outcome',$receipt,$text,['status'=>$row['reason']]);

@@ -46,6 +46,7 @@ function vp3_operator_schedule_receipts_v1(PDO $pdo,array $scope,?int $contact=n
         'conversation_ended'=>'The call ended during the conversation.',
         'ended_before_consent'=>'The call ended before the recipient confirmed.',
         'answer_declined'=>'The recipient declined the conversation.',
+        'owner_review_required'=>'Owner review required. No agreement was authorized. Review the call before following up.',
         'conversation_completed'=>'The recipient ended the conversation.',
     ];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
