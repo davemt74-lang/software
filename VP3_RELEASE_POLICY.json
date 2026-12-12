@@ -16,7 +16,7 @@
     ".github/workflows/cloud-hosting-v100.yml",
     ".github/workflows/cognitive-loop-release-v2360.yml",
     ".github/workflows/gmail-composer-v1.yml",
-    ".github/workflows/homeserver-runtime-journey.yml",
+    ".github/workflows/cloud-workspace.yml",
     ".github/workflows/media-research-v1.yml",
     ".github/workflows/music-analytics-v1.yml",
     ".github/workflows/music-chat-v1.yml",

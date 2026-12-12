@@ -30,6 +30,7 @@ def fixture(root):
     for name in policy['upgrade_notes']:
         files.setdefault(name,'Run normal Database Upgrade for this fixture module.\n')
     files['VP3_RELEASE_POLICY.json']=json.dumps(policy,separators=(',',':'))+'\n'
+    files['.github/workflows/homeserver-runtime-journey.yml']='name: paired runtime\\n'
     for name in set(policy['required_workflows']+[policy['packager_workflow']]):files[name]='name: fixture workflow\non: push\n'
     for name,content in files.items():
         path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content)

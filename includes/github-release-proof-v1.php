@@ -15,6 +15,28 @@ function vp3_github_release_pages_v1(callable $get,string $path,string $field):a
     }
     throw new DomainException('Release evidence exceeds the complete-discovery budget.',409);
 }
+/** The dedicated workspace workflow replaced the old combined gate. Keep the original
+ * requirements for older policies. A shared or incomplete change set needs both runs. */
+function vp3_github_release_required_runs_v1(array $policy,array $commit): array
+{
+    $required=$policy['required_workflows'];
+    $peer='.github/workflows/homeserver-runtime-journey.yml';
+    if($policy['product']!=='cloud'||!in_array('.github/workflows/cloud-workspace.yml',$required,true)
+        ||in_array($peer,$required,true))return $required;
+    $both=[...$required,$peer];
+    $files=$commit['files']??null;
+    if(!is_array($files)||!array_is_list($files)||!$files||count($files)>=300)return $both;
+    foreach($files as $file){
+        if(!is_array($file)||!is_string($file['filename']??null)||$file['filename']===''
+            ||(($file['status']??'')==='renamed'&&empty($file['previous_filename'])))return $both;
+        foreach([$file['filename'],$file['previous_filename']??''] as $path){
+            if(!is_string($path)||$path==='VP3_LINKED_RELEASE.json'
+                ||preg_match('~(?:^|/)(?:homeserver|transfer|connection_lifecycle|agent-initiative-homeserver|workspace-sync)~D',$path))return $both;
+        }
+    }
+    return $required;
+}
+
 function vp3_github_release_sha_v1(mixed $sha):string
 {if(!is_string($sha)||!preg_match('/\A[a-f0-9]{40}\z/D',$sha))throw new DomainException('Choose an exact Git commit.',422);return $sha;}
 function vp3_github_release_run_v1(array $run,int $id,int $repository,string $branch,string $head):array
@@ -37,8 +59,9 @@ function vp3_github_release_inspect_v1(array $context,callable $transport):array
     if(($file['path']??null)!=='VP3_RELEASE_POLICY.json'||($file['type']??null)!=='file'||($file['encoding']??null)!=='base64'||!is_string($file['content']??null)||strlen($file['content'])>50000)throw new DomainException('A bounded committed release policy is required.',409);
     $raw=base64_decode(str_replace(["\n","\r"],'',$file['content']),true);if(!is_string($raw)||strlen($raw)>32000||($file['sha']??null)!==sha1('blob '.strlen($raw)."\0".$raw))throw new DomainException('Release policy bytes do not match the committed blob.',409);
     $policy=vp3_github_release_policy_v1(json_decode($raw,true,16,JSON_THROW_ON_ERROR));if($policy['branch']!==$branch)throw new DomainException('The release policy does not select the repository default branch.',409);
+    $required=vp3_github_release_required_runs_v1($policy,$commit);
     $sourceFiles=vp3_github_release_tree_v1($get($prefix.'/git/trees/'.$treeSha.'?recursive=1'),$treeSha);
-    if(($sourceFiles['VP3_RELEASE_POLICY.json']??null)!==$file['sha']||array_diff(array_merge($policy['required_workflows'],[$policy['packager_workflow']],$policy['upgrade_notes']),array_keys($sourceFiles)))throw new DomainException('Release policy references are missing from the exact committed source.',409);
+    if(($sourceFiles['VP3_RELEASE_POLICY.json']??null)!==$file['sha']||array_diff(array_merge($required,[$policy['packager_workflow']],$policy['upgrade_notes']),array_keys($sourceFiles)))throw new DomainException('Release policy references are missing from the exact committed source.',409);
     $prs=[];
     if(!$context['members']||count($context['members'])>10)throw new DomainException('Choose a bounded original PR watch group.',422);
     foreach($context['members'] as $member){
@@ -60,7 +83,7 @@ function vp3_github_release_inspect_v1(array $context,callable $transport):array
     foreach(array_keys($ids) as $runId){$row=vp3_github_release_run_v1($get($prefix.'/actions/runs/'.$runId),$runId,$id,$branch,$head);$runs[$runId]=$row;$key=$row['workflow_id'].':'.$row['event'];if(!isset($latest[$key])||[$row['created_at'],$row['id']]>[$latest[$key]['created_at'],$latest[$key]['id']])$latest[$key]=$row;}
     $currentIds=array_fill_keys(array_column($latest,'id'),true);$paths=[];$checkRows=[];$named=[];
     foreach($latest as $run){if($run['status']!=='completed'||$run['conclusion']!=='success')throw new DomainException('A current applicable workflow has not succeeded. Release approval remains blocked.',409);$paths[$run['path']]=true;}
-    if(array_diff($policy['required_workflows'],array_keys($paths)))throw new DomainException('A required release workflow is absent on this exact commit.',409);
+    if(array_diff($required,array_keys($paths)))throw new DomainException('A required release workflow is absent on this exact commit.',409);
     foreach($checks as $check){
         $runId=null;if(preg_match('~\Ahttps://github\.com/'.preg_quote($repository,'~').'/actions/runs/([1-9][0-9]{0,15})(?:/job/[1-9][0-9]{0,15})?\z~D',$check['details_url']??'',$match))$runId=(int)$match[1];
         if($runId!==null&&!isset($currentIds[$runId]))continue;
