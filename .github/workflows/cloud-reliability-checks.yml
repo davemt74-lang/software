@@ -1,17 +1,46 @@
-name: Cloud cloud-release-scope
+name: Cloud canvas-safe-restore
 on:
   push:
     branches: ['cloud-verify/foundation-8b220800fc4a']
 permissions:
   contents: read
 jobs:
-  scope:
+  storage:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
+          ref: 2ceb00308750f8c94cf5e5f872f6adcab1ca090c
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - name: Run storage on 2ceb00308750
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "2ceb00308750f8c94cf5e5f872f6adcab1ca090c"
+          php tests/coding-canvas-safe-restore-v1.php
+          php tests/coding-canvas-store-v1.php
+          php tests/coding-canvas-source-v1.php
+          php tests/coding-canvas-workflow-v1.php
+          php tests/coding-canvas-jobs-v1.php
+          php tests/coding-canvas-response-v1.php
+          php tests/coding-canvas-image-selections-v1.php
+          php tests/coding-canvas-images-v1.php
+          php tests/coding-canvas-images-automatic-v1.php
+          php tests/agent-initiative-canvas-pipeline-v1.php
+          php tests/agent-initiative-email-canvas-pipeline-v1.php
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2ceb00308750f8c94cf5e5f872f6adcab1ca090c
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -24,46 +53,21 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run scope on 0fee101254e6
+      - name: Run browser on 2ceb00308750
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
-          node tests/ci-workflow-consolidation.mjs
-          node tests/agent-missions-cloud-a4.mjs
-          php tests/cloud-release-scope-v1.php
-          python3 tests/github-release-manifest-v1.py
-          php tests/github-release-proof-v1.php
-          php tests/github-release-package-v1.php
-          php tests/github-release-installation-v1.php
-  release:
+          test "$(git rev-parse HEAD)" = "2ceb00308750f8c94cf5e5f872f6adcab1ca090c"
+          node tests/chat-coding-canvas-browser.mjs
+          node tests/coding-canvas-editor-workspace-browser.mjs
+          node tests/coding-canvas-recovery-browser.mjs
+          node tests/canvas-three-views-browser-v2.mjs
+  workflow:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run release on 0fee101254e6
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
-          php tests/github-release-native-v1.php
-          php tests/github-release-coordination-native-v1.php
-          php tests/github-release-compatibility-v1.php
-          php tests/github-release-download-v1.php
-  delivery:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
+          ref: 2ceb00308750f8c94cf5e5f872f6adcab1ca090c
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -76,12 +80,16 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run delivery on 0fee101254e6
+      - name: Run workflow on 2ceb00308750
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
-          node tests/github-release-http-v1.mjs
-          node tests/github-release-coordination-http-v1.mjs
+          test "$(git rev-parse HEAD)" = "2ceb00308750f8c94cf5e5f872f6adcab1ca090c"
+          node tests/coding-canvas-workflow-runtime-browser.mjs
+          node tests/coding-canvas-workflow-editor-browser.mjs
+          node tests/coding-canvas-workflow-http-v1.mjs
+          node tests/coding-canvas-recovery-http-v1.mjs
+          node tests/coding-canvas-source-http-v1.mjs
+          node tests/chat-coding-canvas-email-browser.mjs
   mysql:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -102,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
+          ref: 2ceb00308750f8c94cf5e5f872f6adcab1ca090c
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -110,38 +118,16 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run mysql on 0fee101254e6
+      - name: Run mysql on 2ceb00308750
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
-          php tests/github-release-proof-v1.php
-          php tests/github-release-native-v1.php
-          php tests/github-release-coordination-native-v1.php
-  canvas:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
-          persist-credentials: false
-          fetch-depth: 7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.51.1
-      - run: bash tools/install-ci-chromium.sh
-      - name: Run canvas on 0fee101254e6
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
-          node tests/chat-coding-canvas-browser.mjs
-          node tests/canvas-three-views-browser-v2.mjs
+          test "$(git rev-parse HEAD)" = "2ceb00308750f8c94cf5e5f872f6adcab1ca090c"
+          php -r '$db=new PDO(getenv("VP3_TEST_MYSQL_DSN"),"root","fixture");$db->exec("CREATE DATABASE section7");'
+          export VP3_SECTION7_MYSQL_DSN="$VP3_TEST_MYSQL_DSN;dbname=section7;charset=utf8mb4"
+          php tests/coding-canvas-safe-restore-v1.php
+          php tests/coding-canvas-workflow-v1.php
+          php tests/coding-canvas-source-v1.php
+          php tests/coding-canvas-store-v1.php
   mainfeed:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -162,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0fee101254e67784eef65c04fc1d0b17f0db2fca
+          ref: 2ceb00308750f8c94cf5e5f872f6adcab1ca090c
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -175,9 +161,9 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run mainfeed on 0fee101254e6
+      - name: Run mainfeed on 2ceb00308750
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "0fee101254e67784eef65c04fc1d0b17f0db2fca"
+          test "$(git rev-parse HEAD)" = "2ceb00308750f8c94cf5e5f872f6adcab1ca090c"
           node tests/main-feed-agent-navigation.mjs
           node tests/gmail-scheduled-open-chat.mjs --closed
