@@ -409,6 +409,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('phone_callback_dismissals_v1')
         && table_exists('phone_callback_reminder_receipts_v1')
         && vp3_phone_test_ready_v1($schemaConnection)
+        && vp3_call_review_ready_v1($schemaConnection)
+        && table_exists('phone_operator_decisions_v1')
         && vp3_profile_phone_ready_v1($schemaConnection)
         && vp3_profile_responses_ready_v1($schemaConnection)
         && vp3_profile_knowledge_ready_v1($schemaConnection)
