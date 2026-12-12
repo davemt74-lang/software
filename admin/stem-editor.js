@@ -10085,7 +10085,9 @@
 
   function bufferTransportEligibility() {
     if (!context || !bufferSchedulerFactory || !loopPlanner) {
-      return {ok:false,reason:'AudioBuffer scheduling is unavailable.'};
+      return {ok:false,reason:window.__STONEFELLOW_STEM_STREAMING_ONLY_V234__
+        ? 'Streaming to stay within the decoded audio memory limit.'
+        : 'AudioBuffer scheduling is unavailable.'};
     }
     if (Math.abs(transportRate() - 1) > .0001) {
       return {ok:false,reason:'Pitch-preserving tempo changes still use the media compatibility transport.'};
@@ -10353,6 +10355,11 @@
 
     transportDriftLastCheck = stamp;
     const errors = transportDriftErrors(globalTime);
+    if(!recordingActive && !recordingStopping && !recordingPendingSave &&
+       !bufferTransportActive && !timeStretchActive && !seekInProgress &&
+       !libraryClips.length && stems.every(stem=>Number(stem.sourceTempo||sourceTempo)===Number(sourceTempo))){
+      masterClock?.observeStreams?.(errors);
+    }
     const drifted = Boolean(
       transportSync?.driftRequiresRecovery(
         errors,
