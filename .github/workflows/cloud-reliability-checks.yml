@@ -1,11 +1,11 @@
-name: Cloud briefing actions
+name: Cloud task list trace
 on:
   push:
     branches: ['cloud-verify/reliability-cf0b1730bf']
 permissions:
   contents: read
 jobs:
-  briefing:
+  inspect:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -24,112 +24,18 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run briefing on 87148a968e1a
+      - name: Run inspect on 87148a968e1a
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "87148a968e1a82eb16b93aa1984da893d892e871"
-          php tests/agent-task-controls-v1.php
-          php tests/agent-morning-brief-v1.php
-          php tests/chat-history-page-v1.php
-          node tests/initiative-chat-loop-browser.mjs --operator-callbacks
-  mysql:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: fixture
-          MYSQL_ROOT_HOST: '%'
-        ports: ['3306:3306']
-        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
-    env:
-      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
-      VP3_TEST_MYSQL_USER: root
-      VP3_TEST_MYSQL_PASS: fixture
-      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
-      VP3_SECTION7_MYSQL_PASSWORD: fixture
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 87148a968e1a82eb16b93aa1984da893d892e871
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - name: Run mysql on 87148a968e1a
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "87148a968e1a82eb16b93aa1984da893d892e871"
-          php tests/agent-morning-brief-v1.php
-          php tests/agent-coordination-pipeline-v1.php
-          php tests/agent-connection-gmail-inbox-v1.php
-          php tests/agent-reminders-mysql.php
-  tasks:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 87148a968e1a82eb16b93aa1984da893d892e871
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.51.1
-      - run: bash tools/install-ci-chromium.sh
-      - name: Run tasks on 87148a968e1a
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "87148a968e1a82eb16b93aa1984da893d892e871"
-          node tests/agent-task-controls-api-v1.mjs
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tests/agent-task-controls-browser-v1.mjs')
+          s=p.read_text().replace("  page.on('pageerror',error=>errors.push(error.message));", """  page.on('pageerror',error=>{errors.push(error.message);console.log('PAGEERR',error.message)});
+            page.on('response',async r=>{if(!r.url().includes('agent-task-controls'))return;
+              const inp=r.request().postDataJSON();const d=await r.json().catch(()=>({}));
+              console.log('CHECK',r.status(),inp.action,inp.filter,inp.collection,inp.list_id,d?.message,d?.error,d?.items?.map(m=>[m.id,m.title,!!m.archived_at]));});""")
+          s=s.replace("selectOption('archived');task=", "selectOption('archived');await page.waitForTimeout(350);console.log('SNAPSHOT',await popup.innerText());task=")
+          p.write_text(s)
+          PY
           node tests/agent-task-controls-browser-v1.mjs
-  mainfeed:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: fixture
-          MYSQL_ROOT_HOST: '%'
-        ports: ['3306:3306']
-        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
-    env:
-      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
-      VP3_TEST_MYSQL_USER: root
-      VP3_TEST_MYSQL_PASS: fixture
-      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
-      VP3_SECTION7_MYSQL_PASSWORD: fixture
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 87148a968e1a82eb16b93aa1984da893d892e871
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.51.1
-      - run: bash tools/install-ci-chromium.sh
-      - name: Run mainfeed on 87148a968e1a
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "87148a968e1a82eb16b93aa1984da893d892e871"
-          node tests/main-feed-agent-navigation.mjs
-          node tests/gmail-scheduled-open-chat.mjs --closed
-          node tests/gmail-scheduled-open-chat.mjs
