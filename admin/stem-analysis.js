@@ -117,11 +117,14 @@
     return job.promise;
   }
   // Only audition the live Web Audio parameter. Never touch trimDb or the saved mix.
-  function current(plan){
+  function current(plan,audition=false){
     const r=window.STONEFELLOW_STUDIO_RUNTIME_V87,s=r?.getStem(plan.stem_id);
     return !!s&&!r.isCoreRecording()&&!window.StonefellowStemLiveRecordingV87?.masterEnabled?.()
       &&s.trimDb===plan.previous&&!s.muted&&s.userGain>0
-      &&snapshot().some(m=>m.id===plan.stem_id&&m.version===plan.version);
+      // Seeking can temporarily drop readyState below HAVE_FUTURE_DATA. During
+      // playback retain this measurement until replacement or a media failure.
+      &&!s.mediaUnavailable&&!s.audio?.error&&results.get(plan.stem_id)?.version===plan.version
+      &&(audition||source(plan.stem_id)?.state==='ready');
   }
   function compare(plan){
     if(!current(plan))throw Error('Audio or trim changed, or recording is active. Request another suggestion.');
@@ -157,7 +160,7 @@
     button('Reject',()=>finish('reject'),actions);
     button('Cancel',()=>finish('cancel'),actions);
     function select(next){
-      if(!current(plan)){finish('expired');return;}
+      if(!current(plan,true)){finish('expired');return;}
       useB=next;set(next?value:plan.previous);
       a.setAttribute('aria-pressed',String(!next));b.setAttribute('aria-pressed',String(next));
       b.textContent='B · '+value+' dB';
@@ -180,7 +183,7 @@
       box.close();box.remove();resolve({choice,value});
     }
     const timer=setInterval(()=>{
-      if(!current(plan))finish('expired');
+      if(!current(plan,true))finish('expired');
       else play.textContent=r.isPlaying()?'Pause':'Play';
     },200);
     box.oncancel=dismiss;box.onclose=dismiss;

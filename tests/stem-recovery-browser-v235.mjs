@@ -164,6 +164,11 @@ try{
  const trim=()=>page.evaluate(id=>window.StonefellowStemStudioV91.getMixState().stems[id].trim,sampleId);
  const gain=async db=>page.waitForFunction(([id,db])=>Math.abs(window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).trimNode.gain.value-10**(db/20))<.01,[sampleId,db],{timeout:4000});
  await previewButton('Play').click();
+ await page.waitForFunction(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.isPlaying(),null,{timeout:5000});
+ assert.ok(await dialog.isVisible(),await page.evaluate(id=>{
+   const s=window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id);
+   return JSON.stringify({trim:s.trimDb,volume:s.userGain,muted:s.muted,unavailable:s.mediaUnavailable,ready:s.audio.readyState,chat:document.querySelector('.studio-agent-panel').innerText.slice(-240)});
+ },sampleId));
  await previewButton('B · -3 dB').click();await gain(-3);assert.equal(await trim(),0);
  await previewButton('A · Original 0 dB').click();await gain(0);
  await dialog.getByRole('slider').press('ArrowRight');
