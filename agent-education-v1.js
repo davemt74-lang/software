@@ -42,8 +42,8 @@
     const id=current();
     if(!id||entry!==id||!panel.open||pending)return;
     const mine=++serial,controller=new AbortController();pending=controller;body.inert=true;
-    const timeout=setTimeout(()=>controller.abort(),20000);
-    notice.textContent=name==='education_home'||name==='education_open'?'Opening your lessons…':'Saving…';
+    const timeout=setTimeout(()=>controller.abort(),name==='education_create'?90000:20000);
+    notice.textContent=name==='education_create'?'Building an exercise…':name==='education_sources'?'Checking your available sources…':name==='education_home'||name==='education_open'?'Opening your lessons…':'Saving…';
     const payload={owner,agent,cid:id,csrf_token:csrf,action:name,...extra};
     if(session){payload.scope=session.scope;payload.revision=session.revision;}
     try{
@@ -54,10 +54,10 @@
       if(!response.ok||!data.ok){
         if([401,403,409].includes(response.status)){
           session=null;body.replaceChildren(group(button('Reload Education',home)));
-          notice.textContent=response.status===409?'This lesson changed on another device. Reload to continue.':'This private exercise is unavailable.';
+          notice.textContent=response.status===409&&name==='education_create'?'This Chat or source has changed. Reopen Education to check for an active exercise.':response.status===409?'This lesson changed on another device. Reload to continue.':'This private exercise is unavailable.';
           return;
         }
-        notice.textContent=response.status===422?'Check your choice or entry and try again.':'Could not confirm this change. Check Education before trying again.';
+        notice.textContent=response.status===503&&name==='education_create'?'Could not confirm a valid activity. Check Chat and your model settings before trying again.':response.status===422?'Check your choice or entry and try again.':'Could not confirm this change. Check Education before trying again.';
         return;
       }
       const state=data.state;
@@ -66,7 +66,9 @@
       if(!state.available){
         const intro=section('Learn with your specialists',state.reason==='owner_disabled'?'Enable Education in specialist settings to begin. Choose On request or Proactive.':'Check your specialist settings to see whether Education is available.');
         intro.append(button('Specialist settings',settings));body.append(intro);
-      }else if(state.item)lesson(state.item,state.problem);
+      }else if(state.tracks)build(state);
+      else if(state.created)posted(state);
+      else if(state.item)lesson(state.item,state.problem);
       else dashboard(state);
       panel.scrollTop=0;
     }catch{
@@ -82,9 +84,87 @@
     if(Number.isSafeInteger(id)&&id>0)void request('education_open',{knowledge:id});else void home();
     return true;
   }
+  function material(pick){
+    const box=el('aside','','edu-material'),r=pick.resource||{};
+    box.append(el('small',pick.type),el('strong',pick.title));
+    if(pick.summary)box.append(hint(pick.summary));
+    if(r.kind==='transcript'&&r.url){
+      const url=new URL(r.url,location.href);
+      if(url.origin===location.origin&&url.pathname.endsWith('/artist-listening.php')){
+        const link=el('a','Open transcript · '+r.label);link.href=url;link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+      }
+    }
+    if(r.kind==='youtube'&&window.VP3_CHAT_YOUTUBE_V1?.attach){
+      const load=button('Watch in Chat',()=>{
+        if(!current()||!box.isConnected)return;
+        if(r.expires_at<=Date.now()/1000){load.replaceWith(hint('This video link expired. Search again in Chat.'));return;}
+        const host=el('div');host.append(el('div','','message-text'));load.replaceWith(host);
+        host.dataset.vp3YoutubePrivate='1';
+        window.VP3_CHAT_YOUTUBE_V1.attach(host,r);
+      });
+      box.append(load);
+    }
+    return box;
+  }
+  function build(s){
+    const form=section('Build an exercise','Pick a specialist and a starting point. Use your own topic or choose recent activity.');
+    const select=(label,items)=>{
+      const wrapper=el('label',label),input=el('select');
+      input.setAttribute('aria-label',label);
+      for(const [key,text] of items)input.add(new Option(text,key));
+      wrapper.append(input);form.append(wrapper);return input;
+    };
+    const field=select('Specialist',s.tracks.map(t=>[t.id,t.name]));
+    const source=select('Starting point',[]);
+    const preview=el('div');form.append(preview);
+    const label=el('label','What would you like to learn?'),topic=el('input');topic.maxLength=120;topic.type='text';
+    label.append(topic);form.append(label);
+    const format=select('Activity format',[['auto','Choose for me'],...Object.entries(kind).map(([key,value])=>[key,value])]);
+    const create=action('Build and post in Chat',()=>{
+      if(!topic.value.trim()&&!source.value){topic.focus();notice.textContent='Choose an activity or enter a topic.';return;}
+      void request('education_create',{family:field.value,kind:format.value,topic:topic.value.trim(),pick:source.value});
+    });
+    function describeSource(){
+      const pick=s.sources.find(p=>p.family===field.value&&p.key===source.value);
+      const track=s.tracks.find(t=>t.id===field.value);
+      preview.replaceChildren();
+      topic.placeholder=pick?'Optional focus':track.example;
+      if(pick)preview.append(material(pick));
+      else preview.append(button('Try “'+track.example+'”',()=>{topic.value=track.example;topic.focus();}));
+      if(!pick&&field.value==='media'&&chat()?.stageSpecialistPrompt)preview.append(button('Find a YouTube video',()=>{
+        const id=current();if(!id)return;
+        panel.close();chat().stageSpecialistPrompt('Search YouTube for '+topic.value.trim(),id);
+      }));
+    }
+    function pickTrack(){
+      source.replaceChildren(new Option('My own topic',''));
+      for(const pick of s.sources.filter(p=>p.family===field.value))source.add(new Option(pick.type+' · '+pick.title,pick.key));
+      describeSource();
+    }
+    field.addEventListener('change',pickTrack);source.addEventListener('change',describeSource);pickTrack();
+    form.append(hint('Your selected reference and topic go to your configured model. The exercise appears in this private Chat. Sharing a response saves a copy in Knowledge.'),
+      group(create,button('Back to exercises',home)));
+    body.append(form);
+    const status=el('details','','edu-status');status.append(el('summary','Source availability'));
+    const labels={transcripts:'Transcripts',media:'YouTube',commerce:'Recorded purchases',activity:'Chat and specialist activity'};
+    const states={ready:'Available',empty:'No eligible items',restricted:'Access restricted',unavailable:'Unable to check'};
+    for(const [id,value] of Object.entries(s.coverage))status.append(hint(labels[id]+' · '+states[value]));
+    body.append(status);
+  }
+  function posted(s){
+    const info=section('Posted in Chat',s.presentation==='modal'?'Open the Chat card to launch the larger activity.':'Try the exercise directly in the conversation.');
+    info.append(group(action('Show exercise',()=>{panel.close();void window.VP3Discovery.open();}),button('Return to Chat',()=>panel.close())));
+    body.append(info);
+    if(current()===s.cid){
+      void window.VP3Discovery.refresh?.();
+      Promise.resolve(chat()?.syncConversation?.(s.cid)).catch(()=>{});
+    }
+  }
   function dashboard(s){
     const intro=section('Continue learning',s.goal||'Explore an idea, try a variation and test what you learned.');
     intro.className='edu-intro';
+    if(!s.paused)intro.append(s.active?action('Open current exercise',()=>{panel.close();void window.VP3Discovery.open();}):action('New exercise',()=>request('education_sources')));
+    if(s.active)intro.append(hint(s.active));
     intro.append(group(button('Focus & Curiosity',()=>{panel.close();void window.VP3Discovery.open();}),button('Specialist settings',settings)));
     body.append(intro);
     if(!s.filing)body.append(hint('Private exercise saving requires Knowledge access and Database Upgrade.'));
@@ -103,6 +183,12 @@
     list.append(pages);body.append(list);
     const info=section('Activity',s.mode==='proactive'?'Education can suggest exercises during background reviews.':'Education works when you ask.');
     info.append(hint(s.paused?'Curiosity is paused. Saved exercises are still available.':'Chat invitations expire after 24 hours. Shared exercises stay available for replay.'));
+    if(!s.paused){
+      if(s.active)info.append(hint('One activity is open. Finish or skip it before starting another.'));
+      else if(!s.can_suggest)info.append(hint('Enable Proactive for Education and Curiosity to use saved progress in automatic suggestions.'));
+      else if(s.next_at*1000>Date.now())info.append(hint('Next invitation eligible after '+new Date(s.next_at*1000).toLocaleString()+'.'));
+      else info.append(hint('Ready for a useful suggestion during the next eligible background review.'));
+    }
     body.append(info);
   }
   function describe(a){
@@ -170,7 +256,7 @@
     }
   }
   bar.append(button('Education',()=>open(),'vp3-edu-open'));
-  window.VP3Education=Object.freeze({open});
+  window.VP3Education=Object.freeze({open,material});
   window.addEventListener('vp3:chat-context-ready',launch);
   window.addEventListener('stonefellow:chat-context-changing',reset);
   window.addEventListener('vp3:participant-selection-changed',()=>{reset();launch();});

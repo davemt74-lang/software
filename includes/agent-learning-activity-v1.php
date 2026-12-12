@@ -52,6 +52,13 @@ function vp3_learning_current_v1(PDO $pdo,array $live,int $aid,array $trial): bo
 {
     $basis=$trial['basis']??[];
     if(!$basis||($trial['expires']??0)<=time())return false;
+    if(isset($trial['education'])){
+        // Owner-requested activities are self-contained. Linked media and excerpts are resolved separately at read time.
+        require_once __DIR__.'/agent-specialist-runtime-v1.php';
+        $family=$trial['education']['family']??'';
+        return isset(vp3_specialist_catalog_v1()[$family])&&vp3_specialist_runtime_access_v1($pdo,$live,'education')['allowed']
+            &&vp3_specialist_runtime_access_v1($pdo,$live,$family)['allowed'];
+    }
     $coverage=[];
     $verified=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),
         false,[],$coverage,array_keys($basis),$aid,false);

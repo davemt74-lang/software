@@ -178,6 +178,16 @@ function transcript_capability_read(array $refs,?array $evidence=null,?array $sc
 }
 
 $before=(int)$pdo->query('SELECT total_changes()')->fetchColumn();$schema=(int)$pdo->query('PRAGMA schema_version')->fetchColumn();
+require_once dirname(__DIR__).'/includes/agent-education-sources-v1.php';
+$educationPicks=vp3_education_transcript_picks_v1($pdo,$scope,$binding);
+$educationSerialized=json_encode($educationPicks,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+transcript_capability_check(str_contains($educationSerialized,'Saved transcript body 104')
+    &&str_contains($educationSerialized,'artist-listening.php?session=104&page=1')
+    &&!preg_match('/(106|107|108)&page=1/',$educationSerialized)&&!str_contains($educationSerialized,'DO NOT REUSE'),
+    'Education resolves authorized transcript excerpts with the original page and omits discarded, unrelated and stale material');
+$GLOBALS['transcriptParticipant']=true;
+transcript_capability_reject(fn()=>vp3_education_transcript_picks_v1($pdo,$scope,$binding),403,'A participant cannot browse learning excerpts');
+$GLOBALS['transcriptParticipant']=false;
 $evidence=transcript_capability_evidence(['transcript:101','transcript:102','transcript:103','transcript:104','transcript:110']);
 transcript_capability_check(count($evidence)===5&&$evidence['transcript:101']['analysis_state']==='missing','recordings with missing analysis are admitted');
 transcript_capability_check($evidence['transcript:102']['analysis_state']==='stale','recordings with stale analysis are admitted');

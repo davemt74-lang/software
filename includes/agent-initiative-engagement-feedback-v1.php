@@ -75,7 +75,7 @@ function vp3_initiative_engagement_revision_v1(PDO $pdo,array $user,array $bindi
     $events=vp3_initiative_engagement_events_v1($pdo,(int)($user['id']??0),(int)($binding['agent_id']??0),$cid,1);
     require_once __DIR__.'/agent-discovery-v1.php';
     $revision=isset($events[0]['id'])?(string)$events[0]['id']:'';
-    $direction=vp3_discovery_context_v1(vp3_discovery_read_v1($pdo,$user,$binding),time());
+    $direction=vp3_education_direction_v1($pdo,$user,$binding,vp3_discovery_read_v1($pdo,$user,$binding));
     return $direction?hash('sha256',json_encode([$revision,$direction],JSON_THROW_ON_ERROR)):$revision;
 }
 

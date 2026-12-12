@@ -40,7 +40,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     clearTimeout(refreshPost);clearTimeout(expiresTimer);
   }
   function activeCard(t){
-    const key=state.scope+'|'+t.id+'|'+t.message_id+'|'+t.created+'|'+state.filing;
+    const key=state.scope+'|'+t.id+'|'+t.message_id+'|'+t.created+'|'+state.filing+'|'+(t.material?.type||'');
     if(!mini||miniKey!==key){mini=trialCard(t);miniKey=key;}
     return mini;
   }
@@ -72,7 +72,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
       if(!Number.isSafeInteger(mid)||mid<1)continue;
       const active=mid===t?.message_id;
       const saved=state.responses.find(r=>r.message_id===mid);
-      const key=state.scope+'|'+(active?t.id+'|'+t.presentation+'|'+state.filing:saved?JSON.stringify(saved):'closed');
+      const key=state.scope+'|'+(active?t.id+'|'+t.presentation+'|'+state.filing+'|'+(t.material?.type||''):saved?JSON.stringify(saved):'closed');
       let host=post.querySelector('.vp3-d-inline');
       if(host?.dataset.viewKey===key)continue;
       if(!host){
@@ -250,11 +250,12 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     const a=trial.activity,section=node('section','','vp3-d-activity');
     const formats={snippet:'Live calculation',lab:'Interactive comparison',visual:'Visual study',story:'What if'};
     section.append(node('small',formats[a.kind]+' · '+a.topic),node('h3',a.title),node('p',a.why));
-    const names={chat:'Your Chat',tasks:'Tasks & Lists',media:'Media',planning:'Planning',research:'Research',canvas:'Canvas Apps',github:'GitHub'};
+    const names={chat:'Your Chat',education:'Education',transcripts:'Transcriptions',commerce:'Commerce',tasks:'Tasks & Lists',media:'Media',planning:'Planning',research:'Research',canvas:'Canvas Apps',github:'GitHub'};
     const lesson=trial.lesson;
     const lessonBox=node('div','','vp3-d-lesson');
     lessonBox.append(node('strong','Something to try'),node('p',lesson.share),node('p',lesson.teach));
     section.append(lessonBox);
+    if(trial.material&&window.VP3Education?.material)section.append(window.VP3Education.material(trial.material));
     if(a.kind==='visual')section.append(illustration(a));
     const why=node('details');why.append(node('summary','Why this idea?'),
       hint('Based on '+trial.from.map(id=>names[id]||id).join(' + ')),
@@ -427,6 +428,6 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     share.disabled=true;select.addEventListener('change',()=>{share.disabled=!select.value;status.textContent='';});
     box.append(summary,hint('Share only the image title and your choice. The prompt and image stay here.'+(state.filing?' A private note is saved in Knowledge.':' Knowledge saving is unavailable.')),select,share,status);caption.append(box);
   }
-  window.VP3Discovery=Object.freeze({open,imageControls,practiceCard:(lesson,save)=>trialCard({activity:lesson.activity,lesson,from:lesson.from},save),ready:()=>!!state?.trial&&state.cid===current()});
+  window.VP3Discovery=Object.freeze({open,imageControls,refresh:()=>sync(),practiceCard:(lesson,save)=>trialCard({activity:lesson.activity,lesson,from:lesson.from},save),ready:()=>!!state?.trial&&state.cid===current()});
   if(current())void sync();
 })();

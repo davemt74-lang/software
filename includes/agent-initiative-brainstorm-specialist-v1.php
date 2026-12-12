@@ -132,7 +132,7 @@ function vp3_brainstorm_snapshot_v1(PDO $pdo,array $user,array $binding,?array $
         ['ready','reason','source_refs','context_refs','approval_required_source_refs','auto_drafts_enabled']));
     ksort($evidence);ksort($toolState);
     $discovery=vp3_discovery_read_v1($pdo,$live,$binding);
-    $direction=vp3_discovery_context_v1($discovery,time());
+    $direction=vp3_education_direction_v1($pdo,$live,$binding,$discovery);
     // Volatile scan timestamps and our own pending/completed work do not invent novelty.
     $revision=vp3_initiative_brainstorm_semantic_v1(['binding'=>$binding,
         'sources'=>array_column($evidence,'revision','ref'),
