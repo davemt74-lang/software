@@ -1521,7 +1521,7 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
         $deferMedia=true;
     }
     $candidates=vp3_initiative_pending_results_v1($pdo,$owner,$agent,true,$deferMedia);
-    if(!$candidates)return false;
+    if(!$candidates)return vp3_learning_pending_v1($pdo,$live,$policy);
     $preflights=[];
     foreach(array_slice($candidates,0,4) as $row){
         $goal=json_decode((string)$row['goal'],true);$result=json_decode((string)$row['result_json'],true);
@@ -2223,7 +2223,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             vp3_initiative_result_current_v1($pdo,$live,$binding,$payload,$toolResult,$evidence);
             if(($payload['tool']??null)==='curiosity.analyze'){
                 vp3_curiosity_analysis_threads_commit_v1($pdo,$live,$binding,$toolResult,(int)$run['id']);
-                vp3_discovery_publish_v1($pdo,$live,$binding,$toolResult,(int)$run['id'],time());
+                vp3_discovery_publish_v1($pdo,$live,$binding,$toolResult,(int)$run['id'],time(),$allowDelivery);
             }
             if(!vp3_agent_chat_conversation_v380($pdo,$cid,$uid,$agentId>0?['id'=>$agentId]:null,true))throw new RuntimeException('Initiative conversation changed.',403);
             if($officeTask!==null)vp3_initiative_office_agent_task_parent_v1($pdo,$live,$payload);

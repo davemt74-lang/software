@@ -5381,6 +5381,7 @@
         bindAdRecoveryCard(renderedMessage,context.ad_recovery_card);
         bindCodingCanvasCardV1(renderedMessage,context.coding_canvas_card_v1);
         bindGmailReviewProjectionV1(renderedMessage,context);
+        if(context.source==='agent_curiosity_activity')renderedMessage.dataset.vp3DiscoveryPost='1';
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       if(message.role==='assistant')bindVideoSubmissionV1(renderedMessage,context.video_submission_v1);
@@ -5807,6 +5808,7 @@
         bindAdRecoveryCard(renderedMessage,context.ad_recovery_card);
         bindCodingCanvasCardV1(renderedMessage,context.coding_canvas_card_v1);
         bindGmailReviewProjectionV1(renderedMessage,context);
+        if(context.source==='agent_curiosity_activity')renderedMessage.dataset.vp3DiscoveryPost='1';
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       if(message.role==='assistant')bindVideoSubmissionV1(renderedMessage,context.video_submission_v1);
