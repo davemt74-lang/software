@@ -116,6 +116,79 @@
     })();
     return job.promise;
   }
+  // Only audition the live Web Audio parameter. Never touch trimDb or the saved mix.
+  function current(plan){
+    const r=window.STONEFELLOW_STUDIO_RUNTIME_V87,s=r?.getStem(plan.stem_id);
+    return !!s&&!r.isCoreRecording()&&!window.StonefellowStemLiveRecordingV87?.masterEnabled?.()
+      &&s.trimDb===plan.previous&&!s.muted&&s.userGain>0
+      &&snapshot().some(m=>m.id===plan.stem_id&&m.version===plan.version);
+  }
+  function compare(plan){
+    if(!current(plan))throw Error('Audio or trim changed, or recording is active. Request another suggestion.');
+    const r=window.STONEFELLOW_STUDIO_RUNTIME_V87;
+    r.ensureAudioGraph();
+    const stem=r.getStem(plan.stem_id),param=stem.trimNode?.gain,ctx=r.getContext();
+    if(!param||!ctx)throw Error('Audio preview unavailable.');
+    const box=element('dialog',null,document.body);
+    box.className='vp3-stem-analysis vp3-trim-preview';box.setAttribute('aria-label','Compare mix adjustment');
+    element('h2',plan.name,box);
+    element('p','Source peak '+plan.peak+' dBFS. Compare input trim in the mix. Only Apply changes the editor.',box);
+    const controls=element('div',null,box);
+    const button=(title,fn,parent=controls)=>{
+      const b=element('button',title,parent);b.type='button';b.onclick=fn;return b;
+    };
+    let useB=false,value=plan.value,closed=false,started=false;
+    const set=db=>{param.cancelScheduledValues(ctx.currentTime);param.setTargetAtTime(10**(db/20),ctx.currentTime,.008);};
+    const a=button('A · Original '+plan.previous+' dB',()=>select(false));
+    const b=button('B · Suggested',()=>select(true));
+    const play=button('Play',async()=>{
+      if(r.isPlaying()){r.pause();return;}
+      started=true;play.disabled=true;
+      try{await r.play();if(!closed)select(useB);}
+      catch{notice.textContent='Playback unavailable. Check the audio sources.';}
+      finally{play.disabled=false;}
+    });
+    const label=element('label','Adjust B trim',box);
+    const slider=element('input',null,label);
+    slider.type='range';slider.min=String(Math.max(-12,plan.previous-6));slider.max=String(plan.previous);slider.step='0.1';slider.value=String(value);
+    const notice=element('p','',box);notice.setAttribute('role','status');
+    const actions=element('div',null,box);
+    const apply=button('Apply B',()=>finish('apply'),actions);
+    button('Reject',()=>finish('reject'),actions);
+    button('Cancel',()=>finish('cancel'),actions);
+    function select(next){
+      if(!current(plan)){finish('expired');return;}
+      useB=next;set(next?value:plan.previous);
+      a.setAttribute('aria-pressed',String(!next));b.setAttribute('aria-pressed',String(next));
+      b.textContent='B · '+value+' dB';
+      apply.disabled=value>=plan.previous;
+      apply.textContent=value===plan.value?'Apply B':'Apply adjusted B';
+      notice.textContent=(next?'B · Preview':'A · Original')+' · estimated peak '+(plan.peak+(next?value:plan.previous)).toFixed(1)+' dBFS';
+    }
+    slider.oninput=()=>{value=slider.valueAsNumber;select(true);};
+    let resolve;
+    const result=new Promise(done=>{resolve=done;});
+    function dismiss(){finish('cancel');}
+    function finish(choice){
+      if(closed)return;
+      closed=true;clearInterval(timer);
+      window.removeEventListener('pagehide',dismiss);
+      document.removeEventListener('visibilitychange',dismiss);
+      if(choice!=='cancel'&&!current(plan))choice='expired';
+      set(stem.trimDb);
+      if(started)r.pause();
+      box.close();box.remove();resolve({choice,value});
+    }
+    const timer=setInterval(()=>{
+      if(!current(plan))finish('expired');
+      else play.textContent=r.isPlaying()?'Pause':'Play';
+    },200);
+    box.oncancel=dismiss;box.onclose=dismiss;
+    window.addEventListener('pagehide',dismiss);
+    document.addEventListener('visibilitychange',dismiss);
+    box.showModal();select(false);
+    return result;
+  }
   function install(){
     const header=document.querySelector('.daw-canvas-actions');
     if(!header||!rows.length)return;
@@ -128,7 +201,7 @@
     const close=element('button','Close',top);close.onclick=()=>dialog.close();
     status=element('p','',dialog);status.setAttribute('role','status');
     element('p','Original audio before mixer settings. Quiet time uses 50 ms windows below −60 dBFS. Full-scale samples may indicate clipping. Loudness needs at least 0.4 seconds above the gate.',dialog);
-    element('p','Band boundaries · 120 Hz, 500 Hz, 2 kHz and 6 kHz. Measurements stay in this tab until you ask the agent.',dialog);
+    element('p','Band boundaries · 120 Hz, 500 Hz, 2 kHz and 6 kHz. Measurements stay in this tab until you ask the agent. Try “Suggest a mix adjustment” in Studio chat.',dialog);
     list=element('section',null,dialog);
     trigger.onclick=()=>{dialog.showModal();render();};
     action.onclick=()=>{if(active){active.controller.abort();render();}else run().catch(e=>{status.textContent=e.name==='AbortError'?'Analysis cancelled.':e.message;});};
@@ -141,7 +214,7 @@
     });
   }
   window.addEventListener('pagehide',()=>{active?.controller.abort();results.clear();});
-  window.VP3StemAnalysis=Object.freeze({run,snapshot,inspect:async()=>{
+  window.VP3StemAnalysis=Object.freeze({run,snapshot,compare,current,inspect:async()=>{
     if(active||snapshot().length<rows.length){
       const opened=dialog&&!dialog.open;
       if(opened)dialog.showModal();

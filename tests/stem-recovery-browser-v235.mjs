@@ -141,6 +141,41 @@ try{
  await page.getByText(/Preference removed/).waitFor({timeout:5000});
  assert.deepEqual(actions,[['accepted',0,19],['forgotten',1,19]]);
  await page.unroute('**/studio-test.php');
+ const sampleId=f.stems[0].id;
+ let declined=false,shared=0;
+ await page.route('**/studio-test.php',route=>{
+   const body=route.request().postDataJSON();
+   if(body.action==='send'){
+     shared=body.state.source_analysis?.length;
+     return route.fulfill({json:{ok:true,history_id:21,answer:'Try reducing trim.',commands:[],
+       preview:{stem_id:sampleId,name:'First stem',peak:0,previous:0,value:-3,version:'fixture-'+sampleId}}});
+   }
+   if(body.action==='reject_preview')declined=body.preview_id===21;
+   return route.fulfill({json:{ok:true}});
+ });
+ await page.locator('.studio-agent-panel textarea').fill('Suggest a mix adjustment');
+ await page.locator('.studio-agent-panel button[type=submit]').click();
+ const compare=page.getByRole('button',{name:'Compare A/B',exact:true});
+ await compare.click({timeout:8000});
+ assert.equal(shared,19);
+ const dialog=page.getByRole('dialog',{name:'Compare mix adjustment'});
+ const previewButton=name=>dialog.getByRole('button',{name,exact:true});
+ assert.ok((await dialog.boundingBox()).width<=390);
+ const trim=()=>page.evaluate(id=>window.StonefellowStemStudioV91.getMixState().stems[id].trim,sampleId);
+ const gain=async db=>page.waitForFunction(([id,db])=>Math.abs(window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).trimNode.gain.value-10**(db/20))<.01,[sampleId,db],{timeout:4000});
+ await previewButton('Play').click();
+ await previewButton('B · -3 dB').click();await gain(-3);assert.equal(await trim(),0);
+ await previewButton('A · Original 0 dB').click();await gain(0);
+ await dialog.getByRole('slider').press('ArrowRight');
+ await gain(-2.9);assert.equal(await trim(),0);
+ await previewButton('Cancel').click();await gain(0);
+ await compare.click();
+ await previewButton('B · -3 dB').click();
+ await previewButton('Reject').click();
+ await page.getByText('Rejected · mix unchanged',{exact:true}).waitFor({timeout:5000});
+ assert.ok(declined);assert.equal(await trim(),0);await gain(0);
+ await page.unroute('**/studio-test.php');
+ console.log('STEM_PREVIEW_BROWSER=PASS mobile A/B, live gain, adjustment, cancel and reject');
  assert.deepEqual(errors,[],'canonical editor and one Agent UI have no uncaught browser errors');
  await Promise.all([page.waitForNavigation(),page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})))]);
  await page.waitForFunction(()=>window.StonefellowStemProjectLoaderV232?.isPlaybackReady(),{timeout:15000});

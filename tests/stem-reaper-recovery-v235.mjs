@@ -89,6 +89,39 @@ try{
    assert.match((await report('Analyze stems',{...reading,...invalid})).answer,/0 of 19 measured/);
  const offline=structuredClone(media_health);offline.loader.stems[0].state='failed';
  assert.match((await report('Analyze stems',reading,offline)).answer,/0 of 19 measured/);
+ const mixer={media_health,source_analysis:[reading],stems:[{id:reading.id,trim:0,volume:1}]};
+ const send=async(data={})=>(await post('stem-agent-v105',{action:'send',message:'Suggest a mix adjustment',state:mixer,...data})).json();
+ const offer=async()=>{
+   const p=await send();
+   assert.deepEqual(p.commands,[],JSON.stringify(p));
+   assert.equal(p.preview.value,-3);
+   assert.equal((await post('stem-agent-v105',{action:'result',outcome:'answer',status:'success',history_id:p.history_id})).status,200);
+   return p.history_id;
+ };
+ assert.equal((await send({state:{...mixer,recording:true}})).preview,null);
+ assert.equal((await send({state:{...mixer,media_health:offline}})).preview,null);
+ assert.equal((await send({state:{...mixer,source_analysis:[{...reading,peak:-8,fullScale:0}]}})).preview,null);
+ assert.equal((await send({state:{...mixer,source_analysis:[{...reading,peak:5}]}})).preview.value,-6);
+ const rejected=await offer();
+ const decline={action:'reject_preview',preview_id:rejected,media_health};
+ assert.equal((await post('stem-agent-v105',decline)).status,200);
+ assert.equal((await post('stem-agent-v105',decline)).status,400);
+ assert.equal((await send({preview_id:rejected,preview_value:-3})).ok,false);
+ for(const [value,decision] of [[-3,'accepted'],[-2,'modified']]){
+   const preview_id=await offer();
+   const apply={message:'Apply preview',preview_id,preview_value:value};
+   assert.equal((await send({...apply,preview_value:-7})).ok,false);
+   assert.equal((await send({...apply,state:{...mixer,stems:[{id:reading.id,trim:-1}]}})).ok,false);
+   const plan=await send(apply);
+   assert.deepEqual(plan.commands,[{type:'v159_track_state',action:'trim',stem_ids:[reading.id],value}]);
+   assert.equal((await send(apply)).ok,false);
+   const change=await (await post(ledger,{...write,action_key:'agent_plan_'+plan.history_id,before:{stems:{[reading.id]:{trim:0}}},after:{stems:{[reading.id]:{trim:value}}},changes:[{path:'stems.'+reading.id+'.trim',before:0,after:value}]})).json();
+   const receipt=await (await post('stem-agent-v105',{...result,history_id:plan.history_id,event_id:change.event_id})).json();
+   assert.equal(receipt.decision,decision,JSON.stringify(receipt));
+   assert.equal(receipt.candidate.value,value);
+   assert.equal((await ask('Show my mix preferences')).reviews.length,0);
+ }
+ console.log('STEM_PREVIEW=PASS bounded suggestion, reject, replay, stale trim, verified acceptance and adjustment, separate learning consent');
  console.log('STEM_REAPER_RECOVERY_V235=PASS compressed ZIP, 19 unmatched-source MP3s, metadata, actual PHP media bytes/ranges, foreign-owner denial and preserved mix/history');
 }finally{f.close();}
 await import('./stem-direct-client.mjs');

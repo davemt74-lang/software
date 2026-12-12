@@ -222,22 +222,55 @@
     attachReview(el,h.id,h.review);
     return el;
   }
-  async function sendMessage(message,inputMode='text'){
+  function attachPreview(reply,id,plan){
+    const button=document.createElement('button');
+    button.type='button';button.textContent='Compare A/B';
+    button.style.cssText='display:block;margin-top:10px;padding:10px 15px;border-radius:9px;background:#65e2cc;color:#092823;cursor:pointer';
+    reply.append(button);history.scrollTop=history.scrollHeight;
+    button.onclick=async()=>{
+      if(busy)return;
+      button.disabled=true;busy=true;
+      try{
+        const {choice,value}=await window.VP3StemAnalysis.compare(plan);
+        if(choice==='cancel'){button.disabled=false;return;}
+        if(choice==='expired')throw Error('Preview expired. Request another suggestion.');
+        if(choice==='reject'){
+          await api({action:'reject_preview',preview_id:id,media_health:bridge().getAgentState().media_health});
+          button.textContent='Rejected · mix unchanged';return;
+        }
+        button.textContent='Preview closed';
+        busy=false;
+        await sendMessage('Apply '+value+' dB trim to '+plan.name,'text',{id,value,plan});
+      }catch(error){
+        button.disabled=false;line('assistant',error.message||'Preview unavailable.','error');
+      }finally{busy=false;}
+    };
+  }
+  async function sendMessage(message,inputMode='text',preview=null){
     const msg=String(message||'').trim();if(!msg||busy)return;
     historyEpoch+=1;
     voice?.stopListening(false);line('user',msg);busy=true;setAgentState('processing','Thinking…');const b=bridge();
     try{
-      const analyze=/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i.test(msg);
-      const measurements=analyze?await window.VP3StemAnalysis?.inspect():null;
+      const suggest=/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i.test(msg);
+      const analyze=suggest||/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i.test(msg);
+      const measurements=!preview&&analyze?await window.VP3StemAnalysis?.inspect():null;
       const state=b?.getAgentState?.()||{};
       if(measurements)state.source_analysis=measurements;
-      const d=await api({action:'send',message:msg,input_mode:inputMode,state});
+      const checkPreview=()=>{
+        if(preview&&!window.VP3StemAnalysis.current(preview.plan))throw Error('Audio or trim changed. Request a new suggestion.');
+      };
+      checkPreview();
+      const d=await api({action:'send',message:msg,input_mode:inputMode,state,
+        ...(preview?{preview_id:preview.id,preview_value:preview.value}:{})});
       const reply=line('assistant',d.commands?.length?'Working on it…':(d.answer||''));const results=[];
       for(const review of d.reviews||[])attachReview(reply,review.history_id,review);
       mixedInput=false;editing=!!d.commands?.length;
       if(editing)b?.beginAgentEdit?.({request:msg,provider:d.provider||'',model:d.model||'',conversationId:Number(cfg.conversationId||0)});
       const registry=await editorAgentReady;EditorAgent=registry||EditorAgent;if(EditorAgent)registerEditorSurface();
       for(const command of d.commands||[]){
+        if(preview&&!window.VP3StemAnalysis.current(preview.plan)){
+          results.push({status:'cancelled',result:'Trim or source changed during approval.',verified:false});break;
+        }
         if(!EditorAgent?.hasSurface?.('stem')){results.push({status:'unsupported',result:'Universal Editor Agent Stem surface is unavailable.',verified:false});continue;}
         results.push(await EditorAgent.execute({surface:'stem',command,context:{request:msg,provider:d.provider||'',model:d.model||'',conversationId:Number(cfg.conversationId||0)}}));
       }
@@ -250,6 +283,10 @@
       const resultText=results.map(r=>`[${r.status}] ${r.commandId?`${r.commandId}: `:''}${r.result}`).filter(Boolean).join('; ')+(ledger?.recorded&&ledger.changes?.length?` · ${ledger.changes.length} exact state changes logged`:'');
       const saved=await api({action:'result',mixed_input:mixedInput,input_mode:inputMode,history_id:Number(d.history_id||0),assistant_message_id:Number(d.assistant_message_id||0),status:historyStatus,outcome:results.length?resultStatus:'answer',
         event_id:ledger?.recorded?ledger.eventId:0,command_results:results.map(r=>({status:r.status,verified:r.verified===true})),result:resultText,result_text:responseText});
+      if(d.preview&&window.VP3StemAnalysis)attachPreview(reply,d.history_id,d.preview);
+      if(saved.decision==='accepted'||saved.decision==='modified'){
+        reply.querySelector('small').textContent+=saved.decision==='modified'?' · Adjusted B applied':' · B applied';
+      }
       if(saved.candidate){
         attachReview(reply,d.history_id,saved,true);
         history.scrollTop=history.scrollHeight;

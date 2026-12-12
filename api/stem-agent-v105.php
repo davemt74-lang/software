@@ -165,6 +165,11 @@ try{
     $canReview=static function()use($pdo,$user,$userId,$agent): bool{
         return !$agent||user_data_policy_can_use_v236($pdo,vp3_agent_chat_principal_v380($user,$agent),$userId,'knowledge','music-production',false);
     };
+    if($action==='reject_preview'){
+        $media=stem_media_evidence(stem_agent_v105_stems($trackId),(array)($input['media_health']??[]));
+        stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,true);
+        stem_agent_v105_json(true,['decision'=>'rejected']);
+    }
     if($action==='feedback'){
         if(!$canReview()&&($input['choice']??'')!=='forgotten')throw new RuntimeException('Music production memory is disabled.');
         $evidence=stem_media_evidence(stem_agent_v105_stems($trackId),(array)($input['media_health']??[]));
@@ -215,6 +220,14 @@ try{
             if($changes!==false){
                 $binding['event_id']=$eventId;
                 $candidate=stem_review_candidate($binding,(array)json_decode($changes,true));
+                if(isset($binding['preview_source']) && $candidate && empty($input['mixed_input'])){
+                    $source=$binding['preview_source'];
+                    if($candidate['stem_id']===$source['stem_id'] && $candidate['control']==='trim'
+                        && $candidate['previous']==$source['previous']
+                        && stem_media_evidence(stem_agent_v105_stems($trackId),[])['revision']===$binding['media']['revision']){
+                        $binding['decision']=abs($candidate['value']-$source['value'])<.00001?'accepted':'modified';
+                    }else $candidate=null;
+                }
                 if($candidate && $canReview() && empty($input['mixed_input'])){
                     $binding['candidate']=$candidate;
                 }
@@ -234,7 +247,7 @@ try{
             try{stem_agent_v131_reconcile_brain($user,$conversationId,$assistantMessageId,$sharedReply,$resultMode);}
             catch(Throwable $error){error_log('Studio reply saved but Brain sync failed.');}
         }
-        stem_agent_v105_json(true,['conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'candidate'=>$binding['candidate']??null]);
+        stem_agent_v105_json(true,['conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'decision'=>$binding['decision']??null,'candidate'=>$binding['candidate']??null]);
     }
     if($action!=='send')throw new RuntimeException('Unknown Studio Agent action.');
     $message=trim((string)($input['message']??''));if($message==='')throw new RuntimeException('Enter a Studio request.');if(mb_strlen($message)>8000)throw new RuntimeException('That request is too long.');
@@ -259,8 +272,14 @@ try{
     $controls=[];$showPreferences=false;
     $preferences=$advice&&$canReview()?stem_review_suggestions($pdo,$userId,$trackId,$agentId,$conversationId,$media,$controls):[];
     $direct=$advice?null:stem_agent_v105_direct($message,$studioStems);
-    if($media['stale']){
+    $source=null;
+    if(isset($input['preview_id'])){
+        $source=stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,false);
+        $direct=['commands'=>[['type'=>'v159_track_state','action'=>'trim','stem_ids'=>[$source['stem_id']],'value'=>$input['preview_value']]],'answer'=>'Apply the chosen preview trim.'];
+    }elseif($media['stale']){
         $direct=['commands'=>[],'answer'=>'Project audio changed. Reload Studio before editing the new sources.'];
+    }elseif(preg_match('/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i',$message)){
+        $direct=stem_preview_plan($studioStems,$media,is_array($measurements)?$measurements:[],$rawState,$message);
     }elseif(preg_match('/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i',$message)){
         $direct=['commands'=>[],'answer'=>stem_analysis_report($studioStems,$media,is_array($measurements)?$measurements:[],$message)];
     }elseif(preg_match('/^(?:show |review |what are )?(?:my )?(?:saved |approved )?mix preferences[?!. ]*$/i',$message)){
@@ -280,7 +299,7 @@ try{
     if($direct){$commands=$direct['commands'];$answer=(string)$direct['answer'];$model='deterministic-v105';$provider='local';$complexity='routine';}
     else{$fallback=$advice?[]:stem_agent_v105_fallback($message,$studioStems);$rawState['_recent_conversation']=$recentHistory;$rawState['agent_context']=$agentContext;$plan=agent_v91_plan_stem($message,$rawState,$track,$user,$fallback,$preferences);$commands=is_array($plan['commands']??null)?$plan['commands']:[];$answer=(string)($plan['answer']??'');$model=(string)($plan['model']??'');$provider=(string)($plan['provider']??($model==='deterministic'?'local':ai_active_provider()));$complexity=(string)($plan['complexity']??'routine');}
 
-    if($advice)$commands=[];
+    if($advice&&!$source)$commands=[];
     if($commands && stem_media_evidence(stem_agent_v105_stems($trackId),[])['revision']!==$media['revision']){
         $commands=[];$answer='Project audio changed while I was planning. Reload Studio and try again.';
         $media['stale']=true;$media['complete']=false;
@@ -288,8 +307,10 @@ try{
     $s=$pdo->prepare("INSERT INTO agent_studio_history (session_id,user_id,role,message_text,command_json,status,created_at) VALUES (?,?,'assistant',?,?,'pending',NOW())");$s->execute([$sessionId,$userId,$answer,json_encode(['commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);$historyId=(int)$pdo->lastInsertId();
     $assistantMessageId=stem_agent_v131_append_chat($pdo,$user,$conversationId,'assistant',$commands?'Studio action awaiting verification.':$answer,$inputMode,['editor'=>'stem','track_id'=>$trackId,'session_id'=>$sessionId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity,'agent_context'=>$agentContext]);
     $proposal=['media'=>$media,'input_mode'=>$inputMode,'conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity];
+    if(isset($direct['preview']))$proposal['preview']=$direct['preview'];
+    if($source)$proposal['preview_source']=$source+['history_id'=>(int)$input['preview_id']];
     $pdo->prepare('UPDATE agent_studio_history SET command_json=? WHERE id=? AND session_id=?')->execute([json_encode($proposal,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),$historyId,$sessionId]);
     agent_tool_log($user,'stem_studio.v105.agent_plan',$message,'queued',['track_id'=>$trackId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity,'agent_context'=>$agentContext],$conversationId);
     $pdo->prepare('UPDATE agent_studio_sessions SET last_activity_at=NOW() WHERE id=?')->execute([$sessionId]);
-    stem_agent_v105_json(true,['reviews'=>$showPreferences?$controls:[],'session_id'=>$sessionId,'conversation_id'=>$conversationId,'history_id'=>$historyId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity]);
+    stem_agent_v105_json(true,['preview'=>$direct['preview']??null,'reviews'=>$showPreferences?$controls:[],'session_id'=>$sessionId,'conversation_id'=>$conversationId,'history_id'=>$historyId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity]);
 }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();stem_agent_v105_json(false,['error'=>$e->getMessage()],400);}
