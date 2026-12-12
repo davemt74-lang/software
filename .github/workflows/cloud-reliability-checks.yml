@@ -1,0 +1,21 @@
+name: Cloud baseline test fixtures
+on:
+  push:
+    branches: ['cloud-verify/reliability-cf0b1730bf']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cf0b1730bf1f09290dccaec65cf3d5ce838dbc29
+          persist-credentials: false
+      - name: Prepare matching Cloud tests and worker fixtures
+        run: git archive -o cloud-tests.tar HEAD tests tools/install-ci-chromium.sh AGENTS.md .github/workflows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-test-fixtures
+          path: cloud-tests.tar
+          retention-days: 1
