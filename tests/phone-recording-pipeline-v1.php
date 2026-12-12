@@ -79,6 +79,12 @@ try{
     $operatorBefore=$counts;
     $operatorEvidence=vp3_operator_recording_evidence_v1($pdo,$owner,0,$job,$operatorSource);
     check($operatorEvidence===['state'=>'ready','transcript_saved'=>true,'report_saved'=>true]&&$counts===$operatorBefore,'Operator verifies saved transcript and canonical Chat report without another paid request');
+    $pdo->beginTransaction();
+    $pdo->prepare('DELETE FROM phone_browser_deliveries_v1 WHERE owner_user_id=? AND event_key=?')->execute([(int)$owner['id'],'phone-recording:'.$job['public_id']]);
+    $deliveryKey=$pdo->prepare('UPDATE phone_browser_deliveries_v1 SET event_key=? WHERE owner_user_id=? AND chat_message_id=?');
+    $deliveryKey->execute(['phone-recording:'.$job['public_id'],(int)$owner['id'],(int)$job['report_message_id']]);
+    check(!vp3_operator_recording_evidence_v1($pdo,$owner,0,$job,$operatorSource)['report_saved'],'an arrival receipt alone never establishes an ordinary call report');
+    $pdo->rollBack();
     check(vp3_operator_recording_evidence_v1($pdo,$other,0,$job,$operatorSource)===null&&vp3_operator_recording_evidence_v1($pdo,$owner,8,$job,$operatorSource)===null,'Operator recording evidence rejects foreign owner and Agent');
     check(vp3_operator_recording_evidence_v1($pdo,$owner,0,$job,array_replace($operatorSource,['public_id'=>str_repeat('0',32)]))===null,'Operator does not infer a report from a similar caller');
     $pdo->prepare('UPDATE chat_messages SET context_json=? WHERE id=?')->execute(['{}',(int)$job['report_message_id']]);

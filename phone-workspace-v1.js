@@ -376,7 +376,7 @@
       if(!contact||contact.id!==brief.id||contact.phone!==briefScope(entry)?.peer_e164||!book)throw phoneError('Contact changed.');
       const agenda=response.agenda;
       brief.topics=['topics','questions'].map(key=>typeof agenda?.[key]==='string'?agenda[key].trim().slice(0,700):'').filter(Boolean);
-      brief.reminders=book.available?book.items.filter(item=>item.next_label).slice(0,3).map(item=>[item.next_label,item.objectives]):[];
+      brief.reminders=book.available?book.items.filter(item=>item.next_label).slice(0,3).map(item=>[item.next_label,item.objectives,item.operator_assignment]):[];
     }catch{brief.failed=true;}
     finally{if(entry.brief===brief){brief.loading=false;render();}}
   }
@@ -424,7 +424,11 @@
     if(brief.loading)box.append(node('p','vp3-phone-meta','Checking the saved contact agenda and calendar…'));
     if(brief.failed)box.append(node('p','vp3-phone-meta','Could not verify this contact. Reopen the briefing to retry.'));
     if(brief.topics?.length)add('Saved contact agenda',brief.topics.join('\n'));
-    for(const [when,objective] of brief.reminders||[])add('Calendar · '+when,objective||'Scheduled call');
+    for(const [when,objective,assignment] of brief.reminders||[]){
+      const kind=({assigned:'Operator call',off:'Calendar reminder',review:'Review assignment'})[assignment]||'Calendar';
+      add(kind+' · '+when,objective||'Scheduled call');
+      if(assignment==='assigned')appendDispatchStatus(box);
+    }
     if(!box.childElementCount)box.append(node('p','vp3-phone-meta','No matching recent calls, voicemail or call plans found.'));
     box.prepend(node('p','vp3-phone-meta','For your review only. Nothing here is spoken or sent to the caller.'));
     panel.append(box);
@@ -1101,6 +1105,7 @@
       panel.append(node('p',null,'Optional agreement note: '+admissionStates[model.consent_state]));
       if(model.expires_at&&model.consent_state==='owner_attested')panel.append(node('p','vp3-phone-meta','Expires '+displayTime(model.expires_at)));
       panel.append(node('p','vp3-phone-meta','Snapshot checked '+displayTime(model.checked_at)+'. Refresh to re-evaluate.'));
+      appendDispatchStatus(panel);
       const checks=node('dl','vp3-phone-call-details');
       for(const gate of model.gates){const row=node('div');row.append(node('dt',null,admissionLabels[gate.id]),node('dd',null,({pass:'Local check passed',blocked:'Blocked',unverified:'Not verified',off:'Disabled'}[gate.status])+'. '+gate.detail));checks.append(row);}
       panel.append(node('p','vp3-phone-meta','Outgoing contact calls use your assigned schedule or enabled call agenda and Auto Call settings. A connected phone is not required. Phone Tracking calls use that phone’s separate permissions.'));
@@ -1382,6 +1387,24 @@
     const mode=worker.mode==='dispatch'?'Dispatch mode':worker.mode==='prepare'?'Last run was preparation only':'Last run mode unknown';
     return [lastRun,worker.outcome==='failed'&&'Last run reported an error',mode,worker.last_observed_at&&displayTime(worker.last_observed_at)].filter(Boolean).join(' · ');
   }
+  // A server check-in describes the most recent run, never this call's result.
+  function appendDispatchStatus(host){
+    const w=state?.schedule_worker;
+    let message='';
+    if(stateError||w?.observation_scope!=='server'||!['observed','stale'].includes(w.state)){
+      message='Automatic dialing is unconfirmed. No current server check-in is available.';
+    }else if(w.state==='stale'){
+      message='Scheduled calls may be delayed. The last worker check-in is overdue.';
+    }else if(w.outcome==='failed'){
+      message='The last scheduled calling run reported an error. Check call history before rescheduling.';
+    }else if(w.mode==='prepare'){
+      message='The last run only prepared calls. Automatic dialing needs a dispatch run.';
+    }else if(w.mode!=='dispatch'||w.outcome!=='completed'){
+      message='Automatic dialing is unconfirmed. The last run did not confirm dispatch mode.';
+    }
+    if(message)host.append(node('p','vp3-phone-processing-error',message+' Check Admin → Phone or contact your administrator.'));
+    else host.append(node('p','vp3-phone-meta','The last worker run used dispatch mode. Operator rechecks permissions, calling hours and limits before dialing. Check call history for the actual result.'));
+  }
   function renderContactSchedules(host,draft,g){
     const section=node('section','vp3-phone-contact-schedules');section.append(node('h3',null,'Scheduled calls'),node('p','vp3-phone-empty','Choose when Operator should call, or turn Operator off to save a reminder.'));
     section.append(node('p','vp3-phone-meta','Last cron run · '+scheduleWorkerStatus(state?.schedule_worker)));
@@ -1401,6 +1424,7 @@
       if(Number.isSafeInteger(schedule.assignment_revision)&&['off','review','assigned'].includes(schedule.operator_assignment)){
         const assigned=schedule.operator_assignment==='assigned',line=selectedNumber();
         card.append(node('p','vp3-phone-meta',assigned?'Assigned to Operator. Uses your Auto Call settings; no connected phone is required.':schedule.operator_assignment==='review'?'Schedule changed. Review the Operator assignment.':'Calendar reminder'));
+        if(assigned)appendDispatchStatus(card);
         if(schedule.operator_assignment==='review'){
           const remove=button('Remove previous assignment',async event=>{
             if(!event.isTrusted||!current(g)||phoneContactDraft!==draft||draft.saving||draft.dirty)return;
@@ -1491,6 +1515,7 @@
     const operatorLabel=node('label','vp3-phone-check'),operator=node('input');operator.type='checkbox';operator.checked=schedule.operator_call;operator.disabled=draft.saving||Boolean(schedule.recovery);operator.dataset.phoneFocusKey='contact-schedule-operator';
     operator.addEventListener('change',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving){schedule.operator_call=operator.checked;render();}});
     operatorLabel.append(operator,node('span',null,'Operator makes this call'));form.append(operatorLabel);
+    if(schedule.operator_call)appendDispatchStatus(form);
     const line=selectedNumber();
     if(schedule.recovery)form.append(node('p','vp3-phone-meta',schedule.recovery.message));
     form.append(node('p','vp3-phone-empty',schedule.operator_call?'Saving also assigns Operator to call '+draft.model.phone+(line?' from '+line.phone_e164:'')+'. Blank notes use a general check-in. Calls follow your saved Auto Call hours and limits.':'Save a Calendar reminder for a call you make yourself.'));
