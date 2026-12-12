@@ -435,7 +435,89 @@
   function suggestedStrategy(data){
     return data?.strategies?.find(item=>item.version===data.suggested_version);
   }
+  function activeImprovement(trial){
+    return ['trying','kept'].includes(trial?.state)&&trial.goal&&trial.instruction?trial.goal+'\n'+trial.instruction:'';
+  }
+  function improvementComparison(host,label,counts){
+    const block=node('div','vp3-improvement-result'),rate=counts.rated?Math.round(100*counts.achieved/counts.rated):0;
+    const heading=node('div');
+    heading.append(node('strong',null,label),node('span',null,counts.rated?counts.achieved+' of '+counts.rated+' achieved':'No results yet'));
+    const track=node('div','vp3-improvement-track'),fill=node('span');
+    fill.style.width=rate+'%';track.setAttribute('aria-hidden','true');track.append(fill);
+    block.append(heading,track);
+    if(counts.rated)block.append(node('p','vp3-phone-meta',counts.partial+' partial · '+counts.missed+' missed'));
+    host.append(block);
+  }
+  function improvementPanel(draft,host,update){
+    let rendered='';
+    const card=node('div','vp3-learning-stack'),status=reviewFeedback(host);status.tabIndex=-1;
+    host.append(card);
+    return (notice='')=>{
+      const t=draft.data.learning.improvement;
+      if(rendered===t?.token&&!notice)return;
+      rendered=t?.token;card.replaceChildren();status.textContent=notice;
+      host.hidden=!notice&&(!t||t.state==='idle'&&!t.has_hidden);
+      if(!t||host.hidden)return;
+      const titles={idle:'Call improvements',proposed:'Suggested improvement',trying:'Trial in progress',review:'Review trial results',kept:'Saved for future briefings',paused:'Trial paused'};
+      const box=reviewHeading(card,titles[t.state]);box.classList.add('vp3-improvement');
+      const decide=(label,decision,done,values=()=>({}),primary=false)=>{
+        reviewMutation(draft,box,label,'improvement',()=>{
+          const input=values();if(input)return {decision,token:t.token,...input};
+        },({learning})=>{update(learning,done);status.focus({preventScroll:true});return '';},primary);
+      };
+      if(t.round>1)box.append(node('strong','vp3-phone-meta','Trial '+t.round+' · Same original comparison group'));
+      if(t.goal)box.append(node('strong','vp3-improvement-goal',t.goal));
+      if(t.state==='proposed'){
+        const explanation={partial:'This objective keeps getting partly resolved. Try closing the remaining gap before ending the call.',
+          missed:'This objective has been left open more than once. Try moving it earlier in the conversation.',
+          repeated_feedback:'You suggested the same change on at least two calls that left this objective open.'};
+        box.append(node('p','vp3-review-copy',explanation[t.reason]));
+        improvementComparison(box,'Recent calls',t.before);
+        const instruction=reviewField(box,'Change to try',t.instruction,'textarea',500);
+        box.append(node('p','vp3-phone-meta','Edit the wording before approval. This affects private briefings for this contact, line and Chat. Adding it to a scheduled call is separate.'));
+        decide('Try on 3 calls','start','Trial started. Confirm use when you review each later call.',()=>({instruction:instruction.value}),true);
+        decide('Dismiss suggestion','skip','Dismissed for this evidence. New results may suggest another change.');
+      }else if(t.state==='idle'){
+        box.append(node('p','vp3-phone-meta','No change is active for this contact.'));
+      }else{
+        if(t.state==='paused'){
+          box.append(node('p','vp3-review-copy','The original calls no longer support this trial. Guidance is paused. Review the earlier results or remove the trial.'));
+        }else{
+          box.append(node('p','vp3-review-copy',t.instruction));
+          improvementComparison(box,'Before',t.before);improvementComparison(box,'With change',t.after);
+          if(t.state==='trying'){
+            box.append(node('strong',null,t.after.rated+' of 3 uses assessed'),
+              node('p','vp3-phone-meta','Check “I used this change” in the feedback for each later call and assess this same objective. Other calls stay out of the comparison.'));
+          }else{
+            const points=Math.abs(t.delta),difference=t.delta===0?'No change in the achievement rate':points+' percentage point'+(points===1?'':'s')+(t.delta>0?' higher':' lower');
+            box.append(node('strong','vp3-learning-total',difference),
+              node('p','vp3-phone-meta','Three uses are an early signal. Other factors may explain the difference.'));
+            if(t.state==='review'){
+              box.append(node('p','vp3-review-copy','The trial has ended. Choose whether to keep this change in private briefings.'));
+              if(t.revision_idea){
+                box.append(node('p','vp3-phone-meta','The achievement rate did not improve. Try a different approach on three new calls using the same original comparison group.'));
+                const revised=reviewField(box,'Revised approach',t.revision_idea,'textarea',500);
+                decide('Try revised approach','revise','New trial started. Earlier uses stay out of this round.',()=>({instruction:revised.value}),true);
+              }
+              decide('Keep in briefings','keep','Change kept. You can remove it here at any time.',undefined,t.delta>0);
+            }else box.append(node('p','vp3-phone-meta','This change stays in private briefings until you remove it. Changes to the results can reopen the decision.'));
+          }
+        }
+        decide(t.state==='kept'?'Remove from briefings':'Stop and remove trial','stop','Change removed. Your original preferences and feedback are unchanged.',()=>{
+          if(window.confirm('Remove this change and its comparison? Call feedback and copies already added to plans will remain.'))return {};
+        });
+      }
+      if(t.has_hidden&&['idle','proposed'].includes(t.state))decide('Restore dismissed suggestions','restore','Suggestions will use the latest evidence.');
+      if(t.state!=='idle'){
+        const details=node('details');
+        details.append(node('summary',null,'How Operator compares calls'),node('p','vp3-phone-meta','Operator checks the latest 30 calls with saved feedback. It looks at up to five assessed results per objective. The latest must still be open, with at least two unresolved results making up half or more. Only later calls where you confirm use and assess that objective count toward the trial. Partial results count as unresolved. Unassessed goals are excluded.'));
+        box.append(details);
+      }
+    };
+  }
   function learningPriorities(data,add){
+    const active=activeImprovement(data?.improvement);
+    if(active)add(data.improvement.state==='trying'?'Approved trial':'Approved guidance',active);
     if(!data?.calls)return;
     const date=epoch=>new Date(Number(epoch)*1000).toLocaleDateString();
     for(const goal of data.open.slice(0,3))add('Revisit · '+displayState(goal.status)+' · '+date(goal.created_epoch),goal.text);
@@ -452,11 +534,13 @@
       return;
     }
     const feedbackArea=node('div','vp3-learning-stack'),insights=node('div','vp3-learning-stack');
-    left.append(feedbackArea,insights);
+    const trialArea=node('div','vp3-learning-stack');left.append(trialArea,feedbackArea,insights);
+    const showTrial=improvementPanel(draft,trialArea,update);showTrial();
+    let refreshTrial=()=>{};
     let refreshUsed=()=>{},refreshStrategies=()=>{};
     function showInsights(){
       const data=info();insights.replaceChildren();
-      if(!data.calls)return;
+      if(!data.calls&&!activeImprovement(data.improvement))return;
       const box=reviewHeading(insights,'Next call with '+(draft.data.contact?.name||draft.peer));
       box.append(node('p','vp3-phone-meta','Based on '+data.calls+' reviewed '+(data.calls===1?'call':'calls')+' · Latest 30 with feedback'),
         node('strong','vp3-learning-total',learningTotal(data)));
@@ -470,8 +554,8 @@
       }
       box.append(node('p','vp3-phone-meta','The latest assessed result for each matching objective determines what stays open. Suggestions are private until you add them to a plan.'));
     }
-    function update(learning){
-      draft.data.learning=learning;showInsights();refreshUsed();refreshStrategies();
+    function update(learning,notice){
+      draft.data.learning=learning;showInsights();refreshUsed();refreshStrategies();showTrial(notice);refreshTrial();
     }
     const library=reviewHeading(right,'Call strategies');
     library.append(node('p','vp3-phone-meta','For this contact, line and Chat. Saving a strategy never assigns a call. Editing it starts a new results history.'));
@@ -548,6 +632,34 @@
           else message.textContent='Remove an objective to make room.';
         });
       }
+      const jump=button('Review improvement',()=>{
+        const heading=trialArea.querySelector('h3');
+        if(heading){heading.tabIndex=-1;heading.focus();heading.scrollIntoView?.({block:'center'});}
+      });
+      const trialField=node('div','vp3-trial-use');box.append(trialField);
+      let trialCheck=null,shownVersion='';
+      refreshTrial=()=>{
+        const t=info().improvement;
+        const checked=trialCheck?.checked,previous=shownVersion;
+        trialField.replaceChildren();trialCheck=null;shownVersion='';
+        jump.hidden=!['proposed','review'].includes(t?.state);
+        jump.textContent=t?.state==='review'?'See trial results':'Review suggested improvement';
+        if(!t?.goal||!t.can_use&&!t.confirmed){trialField.hidden=true;return;}
+        trialField.hidden=false;shownVersion=t.version;
+        const label=node('label','vp3-phone-check'),control=node('input');control.type='checkbox';
+        trialCheck=control;control.checked=previous===t.version?checked:t.confirmed;
+        label.append(control,node('span',null,'I used this change'));
+        trialField.append(node('strong',null,t.goal),node('p','vp3-review-copy',t.instruction),label);
+        control.addEventListener('change',()=>{
+          if(!control.checked)return;
+          const key=text=>text.trim().toLowerCase().replace(/[?？\s]+$/gu,'').replace(/\s+/gu,' ');
+          const existing=fields.find(r=>key(r.field.value)===key(t.goal))||fields.find(r=>!r.field.value.trim()&&r.result.value==='unknown');
+          if(existing){if(!existing.field.value.trim())existing.field.value=t.goal;existing.result.focus();}
+          else if(fields.length<12){addGoal(t.goal);fields.at(-1).result.focus();}
+          else{control.checked=false;message.textContent='Remove an objective to make room for the trial.';}
+        });
+      };
+      refreshTrial();
       const worked=reviewField(box,'What worked',lesson.worked,'textarea',500);
       const change=reviewField(box,'What to try next',lesson.change,'textarea',500);
       const used=reviewField(box,'Strategy used on this call','','select');
@@ -574,11 +686,13 @@
           if(!field.value.trim()){message.textContent='Add the objective you assessed.';field.focus();return;}
           goals.push({text:field.value.trim(),status:result.value});
         }
-        message.textContent='';return {revision:lesson.revision,goals,worked:worked.value,change:change.value,used:used.value};
+        message.textContent='';return {revision:lesson.revision,goals,worked:worked.value,change:change.value,used:used.value,
+          ...(trialCheck?{improvement_used:trialCheck.checked?shownVersion:''}:{})};
       },({learning})=>{
         Object.assign(lesson,learning.lesson);update(learning);forget.hidden=false;
         return 'Feedback saved. Your next briefing is updated.';
       },true);
+      box.append(jump);
       const forget=reviewMutation(draft,box,'Forget call feedback','forget',()=>{
         if(window.confirm('Erase feedback for this call? Your review and saved strategies stay separate.'))return {revision:lesson.revision};
       },({learning})=>{
@@ -1922,6 +2036,8 @@
     const data=schedule.learning;
     if(schedule.preferenceLine!==line||!data?.available)return;
     const choices=[];
+    const guidance=activeImprovement(data.improvement);
+    if(guidance)choices.push({name:'Approved change · '+data.improvement.goal,value:guidance,trial:data.improvement.version});
     for(const item of data.open)choices.push({name:'Revisit · '+item.text,value:item.text});
     for(const item of data.strategies)choices.push({name:'Strategy · '+item.title,value:item.approach,method:item});
     if(!choices.length)return;
@@ -1939,13 +2055,14 @@
         const result=await api('operator_review',{mode:'brief',contact_id:draft.id,number_id:line},'POST',g);
         if(!valid())return;
         const fresh=result.learning;
-        const present=fresh?.available&&(choice.method?fresh.strategies.some(item=>item.version===choice.method.version&&item.approach===choice.value):fresh.open.some(item=>item.text===choice.value));
+        const present=fresh?.available&&(choice.trial?
+          fresh.improvement?.version===choice.trial&&activeImprovement(fresh.improvement)===choice.value:choice.method?fresh.strategies.some(item=>item.version===choice.method.version&&item.approach===choice.value):fresh.open.some(item=>item.text===choice.value));
         if(!present||result.peer!==draft.model.phone||result.binding!==schedule.learningBinding){
           note.textContent='This suggestion changed. Review contact preferences again.';return;
         }
         const value=choice.value;
         if(('\n'+schedule.objectives+'\n').includes('\n'+value+'\n')){note.textContent='Already in your call plan.';return;}
-        const objectives=[schedule.objectives,value].filter(Boolean).join('\n');
+        const objectives=(choice.trial?[value,schedule.objectives]:[schedule.objectives,value]).filter(Boolean).join('\n');
         if(plannedObjectives({...schedule,objectives}).length>2000){note.textContent='Shorten the plan to fit 2,000 characters.';return;}
         schedule.objectives=objectives;render();
         panel.querySelector('[data-phone-focus-key="contact-schedule-objectives"]')?.focus();
@@ -1983,7 +2100,7 @@
         }catch{feedback.textContent='Could not verify preferences. Try again.';}
         finally{check.disabled=false;}
       });
-      check.disabled=draft.saving;box.append(check,node('p','vp3-phone-meta','Includes saved strategies and open objectives for this contact and line.'));
+      check.disabled=draft.saving;box.append(check,node('p','vp3-phone-meta','Includes approved changes, saved strategies and open objectives for this contact and line.'));
       learningPlan(box,draft,schedule,g,line,currentPlan);
       const pref=schedule.preference;
       if(pref&&schedule.preferenceLine===line){

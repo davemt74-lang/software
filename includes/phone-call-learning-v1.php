@@ -1,10 +1,13 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-call-improvement-v1.php';
 
 /** These tables contain only explicitly saved, private feedback. Never copy recordings, reports or private notes. */
 function vp3_call_learning_install_v1(PDO $pdo):void
 {
     $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS phone_call_improvements_v1 (
+        binding_key CHAR(64) PRIMARY KEY,owner_user_id BIGINT NOT NULL,revision INTEGER NOT NULL,settings_json TEXT NOT NULL)".$suffix);
     $pdo->exec("CREATE TABLE IF NOT EXISTS phone_call_learning_v1 (
         binding_key CHAR(64) NOT NULL,call_id BIGINT NOT NULL,owner_user_id BIGINT NOT NULL,source_key CHAR(64) NOT NULL,
         lesson TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(binding_key,call_id))".$suffix);
@@ -102,7 +105,7 @@ function vp3_call_learning_source_v1(array $call):string
 }
 
 /** Recompute from current evidence. Edits cannot change call order or create additional observations. */
-function vp3_call_learning_summary_v1(PDO $pdo,array $scope,string $binding,int $contact,string $peer,array $line,array $strategies):array
+function vp3_call_learning_rows_v1(PDO $pdo,array $scope,string $binding,int $contact,string $peer,array $line,?array $references=null):array
 {
     $scheduled='';$args=[$binding,$scope['owner_user_id'],$scope['conversation_id'],$scope['agent_id'],$line['id'],$line['agent_id'],$line['phone_e164'],$peer];
     if(vp3_operator_schedule_assignment_ready_v1($pdo)){
@@ -113,19 +116,38 @@ function vp3_call_learning_summary_v1(PDO $pdo,array $scope,string $binding,int 
             AND a.state='submitted' AND o.state='ended' AND o.conversation_id=c.conversation_id AND o.chat_agent_id=c.chat_agent_id AND o.contact_id=?))";
         $args[]=$contact;
     }
+    // A trial follows the exact calls that supplied its results, even after the rolling briefing advances.
+    $filter='';
+    if($references!==null){
+        if(!$references)return [];
+        if(count($references)>8)throw new LogicException('Too many improvement references.');
+        $filter=' AND c.id IN ('.implode(',',array_fill(0,count($references),'?')).')';
+        $args=[...$args,...array_keys($references)];
+    }
     $q=$pdo->prepare("SELECT l.source_key,l.lesson,c.id,c.public_id,c.owner_user_id,c.agent_id,c.chat_agent_id,c.conversation_id,
             c.phone_number_id,c.peer_e164,c.provider_call_sid,c.transport_kind,c.created_epoch
         FROM phone_call_learning_v1 l JOIN phone_browser_calls_v1 c ON c.id=l.call_id AND c.owner_user_id=l.owner_user_id
         WHERE l.binding_key=? AND l.owner_user_id=? AND l.lesson<>'' AND c.conversation_id=? AND c.chat_agent_id=?
         AND c.phone_number_id=? AND c.agent_id=? AND c.phone_e164=? AND c.peer_e164=?
         AND c.state='completed' AND c.owner_phone_revision=0 AND c.paired_profile_id IS NULL AND c.paired_device_id IS NULL
-        AND (c.transport_kind='browser'$scheduled) ORDER BY c.created_epoch DESC,c.id DESC LIMIT 30");
-    $q->execute($args);
+        AND (c.transport_kind='browser'$scheduled)$filter ORDER BY c.created_epoch DESC,c.id DESC LIMIT 30");
+    $q->execute($args);$rows=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $id=(int)$row['id'];
+        if(!hash_equals($row['source_key'],vp3_call_learning_source_v1($row))
+            ||($references!==null&&$row['source_key']!==($references[$id]??null)))continue;
+        $rows[$id]=['source_key'=>$row['source_key'],'created_epoch'=>(int)$row['created_epoch'],
+            'lesson'=>json_decode($row['lesson'],true,16,JSON_THROW_ON_ERROR)];
+    }
+    return $rows;
+}
+
+function vp3_call_learning_summary_v1(array $rows,array $strategies):array
+{
     $totals=['achieved'=>0,'partial'=>0,'missed'=>0,'unknown'=>0];
     $calls=0;$latest=[];$open=[];$seen=[];
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
-        if(!hash_equals($row['source_key'],vp3_call_learning_source_v1($row)))continue;
-        $lesson=json_decode($row['lesson'],true,16,JSON_THROW_ON_ERROR);
+    foreach($rows as $row){
+        $lesson=$row['lesson'];
         if(!$calls)$latest=['worked'=>$lesson['worked'],'change'=>$lesson['change'],'created_epoch'=>(int)$row['created_epoch']];
         ++$calls;$rated=count($lesson['goals'])>0;$win=true;
         foreach($lesson['goals'] as $goal){
@@ -198,5 +220,8 @@ function vp3_call_learning_v1(PDO $pdo,array $scope,string $binding,int $contact
     }elseif(in_array($mode,['learn','forget'],true)){
         vp3_phone_workspace_error_v1('phone_review_invalid',409,'Wait for a completed call before saving feedback.');
     }
-    return $result+vp3_call_learning_summary_v1($pdo,$scope,$binding,$contact,$peer,$line,$strategies);
+    $read=static fn(?array $refs=null)=>vp3_call_learning_rows_v1($pdo,$scope,$binding,$contact,$peer,$line,$refs);
+    $rows=$read();
+    $result['improvement']=vp3_call_improvement_v1($pdo,$owner,$binding,$rows,$read,$eligible?$call:null,$input);
+    return $result+vp3_call_learning_summary_v1($rows,$strategies);
 }

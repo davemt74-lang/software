@@ -44,6 +44,8 @@ const lessonFixture=()=>({available:true,eligible:true,suggestions:['Which day?'
   totals:{achieved:2,partial:1,missed:0,unknown:1},calls:3,open:[{text:'Confirm the date',status:'partial',created_epoch:1751100000}],
   latest:{change:'Ask about the truck <img src=x>',worked:'Give two dates',created_epoch:1751100000},
   strategies:[{title:'Ask early',approach:'Ask before noon',strategy_id:'method',revision:1,version:'method:1',uses:3,rated:2,wins:2}],suggested_version:'method:1'});
+const trialFixture=state=>({state,token:'token-'+state,goal:'Who will attend?',instruction:'Ask early <img src=x>',reason:'missed',
+  before:{rated:3,achieved:1,missed:2,partial:0},after:{rated:2,achieved:1,missed:0,partial:1},version:'trial-a'});
 let learning;
 let contactDetail=null,contactSchedules=[],contactHistory=[],briefGate=null,briefAgenda=null;
 let state=fixture(),authorized=true,apiCalls=[],apiMethods=[],stateFailure=null,tokenGate=null,tokenStarted=false,contactGate=null,contactStarted=false,scriptLoads=0,captionCalls=[],captionStartGate=null;
@@ -195,7 +197,17 @@ const server=http.createServer((req,res)=>{
    if(values.action==='operator_review'){
      const contact=state.contacts[0],review={summary:'',notes:'',next_step:'',outcome:'unreviewed',revision:0};
      result={contact,contact_id:contact.id,peer:contact.phone_e164,binding:'a'.repeat(64),preference:{style:'warm',guidance:'Morning',revision:1},history:[{summary:'Review the quote',created_epoch:1751100000}],tasks:[],review};
+     if(values.mode==='improvement'){
+       const t=learning.improvement,decision=values.decision;
+       assert.equal(values.token,t.token);
+       if(decision==='skip'||decision==='stop')learning.improvement={state:'idle',has_hidden:true};
+       if(decision==='restore')learning.improvement=trialFixture('proposed');
+       if(decision==='start')learning.improvement={...t,state:'trying',instruction:values.instruction};
+       if(decision==='keep')learning.improvement={...t,state:'kept'};
+       learning.improvement.token='token-'+decision;
+     }
      if(values.mode==='learn'){
+       if(values.improvement_used)Object.assign(learning.improvement,{token:'results',state:'review',can_use:false,confirmed:true,delta:33,after:{rated:3,achieved:2,missed:0,partial:1}});
        learning.lesson={...values,saved:true,revision:values.revision+1};learning.latest.change=values.change;
      }
      if(values.mode==='forget'){learning.lesson={...lessonFixture().lesson,revision:values.revision+1};learning.latest.change='';learning.suggestions=[];}
@@ -642,6 +654,48 @@ try{
   assert.equal(apiCalls.find(a=>a.action==='operator_decision').choice,'discuss');
   assert.equal(apiCalls.some(a=>a.action==='prepare_call'),false);
  });
+ await check('review, approve, attribute and undo a scoped improvement at 320px',async()=>{
+  await fresh('',{viewport:{width:320,height:740}});
+  learning.improvement=trialFixture('proposed');
+  Object.assign(state,{training_private:true,review_available:true,calls:[historyCall(incomingId,{conversation_id:10,agent_id:2})]});
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());await page.getByRole('tab',{name:'Recent calls',exact:true}).click();
+  await page.getByRole('button',{name:'Review call',exact:true}).click();
+  const post=page.locator('.vp3-post-call'),card=post.locator('.vp3-improvement');
+  const act=async name=>card.getByRole('button',{name,exact:true}).click({timeout:3500});
+  const instruction=card.getByLabel('Change to try');await instruction.waitFor({timeout:3500});
+  assert.equal(await instruction.inputValue(),'Ask early <img src=x>');
+  assert.equal(await post.locator('img,script').count(),0);
+  assert.equal(await post.getByLabel('I used this change').count(),0);
+  assert.equal(apiCalls.some(c=>c.mode==='improvement'),false);
+  await act('Dismiss suggestion');await act('Restore dismissed suggestions');
+  await instruction.fill('Check the names before closing');
+  await post.getByLabel('Private notes',{exact:true}).fill('Do not share');
+  await act('Try on 3 calls');await card.getByText('Trial in progress').waitFor({timeout:3500});
+  const approved=apiCalls.find(c=>c.decision==='start');
+  assert.equal(approved.instruction,'Check the names before closing');assert.equal(approved.notes,undefined);
+  assert.equal(approved.token,'token-restore');assert.equal(approved.binding,'a'.repeat(64));
+  assert.equal(await post.getByLabel('Private notes',{exact:true}).inputValue(),'Do not share');
+  assert.equal(await post.getByLabel('I used this change').count(),0,'approval is not evidence of use on this past call');
+  await post.getByRole('button',{name:'Back to Phone'}).click();
+  state.calls=[historyCall(outgoingId,{conversation_id:10,agent_id:2})];learning.improvement.can_use=true;
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  await page.getByRole('button',{name:'Review call',exact:true}).click();
+  const used=post.getByLabel('I used this change');await used.waitFor({timeout:3500});
+  assert.equal(await used.isChecked(),false);await used.check();
+  assert.equal(await post.getByLabel('Objective 2',{exact:true}).inputValue(),'Who will attend?');
+  await post.getByLabel('Result 2',{exact:true}).selectOption('achieved');
+  await post.getByRole('button',{name:'Save call feedback'}).click();await post.getByRole('button',{name:'See trial results'}).click({timeout:3500});
+  assert.equal(apiCalls.find(c=>c.mode==='learn').improvement_used,'trial-a');
+  assert.match(await card.innerText(),/33 percentage points higher/);
+  assert.doesNotMatch(await post.innerText(),/Approved trial/);
+  assert.ok(await post.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await act('Keep in briefings');await post.getByText('Approved guidance').waitFor({timeout:3500});
+  page.once('dialog',dialog=>dialog.accept());await act('Remove from briefings');
+  await post.getByText(/Change removed/).waitFor({timeout:3500});
+  assert.doesNotMatch(await post.innerText(),/Check the names before closing|Approved guidance/);
+  assert.deepEqual(apiCalls.filter(c=>c.mode==='improvement').map(c=>c.decision),['skip','restore','start','keep','stop']);
+  assert.equal(apiCalls.some(c=>['prepare_call','assign_scheduled_operator','save_phone_contact_schedule','save_operator_consent'].includes(c.action)),false);
+ });
  for(const keep of [true,false])await check('post-call review and private briefing at mobile width · carry notes '+keep,async()=>{
   await fresh('',{viewport:{width:320,height:740}});await enable();await call();
   const peer='+16025550555';
@@ -740,6 +794,7 @@ try{
  });
  await check('private briefing uses only verified line and Chat evidence, Calendar and agenda, even across late reads',async()=>{
   await fresh('',{viewport:{width:320,height:740}});await enable();await call();
+  learning.improvement=trialFixture('trying');
   const peer='+16025550555',scope={peer_e164:peer,agent_id:2,conversation_id:10};
   const prior={...scope,public_id:'d'.repeat(32),number_id:1,created_at:'2026-12-11T00:00:00Z',direction:'inbound',state:'completed',saved_report:'Pickup confirmed <img src=x>'};
   const vm={...scope,kind:'voicemail',id:'job-77',call_id:prior.public_id,phone_number_id:1,created_at:prior.created_at,transcript:'Meet at the front desk.',state:'ready'};
@@ -761,6 +816,7 @@ try{
   const text=await brief.innerText();
   for(const phrase of ['Pickup confirmed <img src=x>','Meet at the front desk.','2 missed calls','Delivery window','Which entrance?','Wed 11:20'])assert.ok(text.includes(phrase),phrase);
   assert.doesNotMatch(text,/Unrelated|Do not include/);assert.equal(await brief.locator('img,script').count(),0);
+  assert.match(text,/Approved trial/);assert.match(text,/Ask early <img src=x>/);
   assert.match(text,/Ask about the truck/);assert.match(text,/Consider Ask early/);
   assert.deepEqual(apiCalls.slice(before).filter(c=>!['phone_contact_detail','state'].includes(c.action)).map(c=>[c.action,c.mode]),[['operator_review','brief']]);
   assert.ok(await panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1));await panel.screenshot({path:path.join(root,'tests/artifacts/operator-brief.png')});
@@ -1055,6 +1111,16 @@ try{
     await page.waitForFunction(()=>document.querySelector('[data-phone-focus-key="contact-schedule-objectives"]')?.value.includes('Ask before noon'));
     await select.selectOption('1');await apply.click();await schedule.getByText(/Already in your call plan/).waitFor({timeout:3000});
     assert.equal((await draft.inputValue()).split('Ask before noon').length,2);
+    learning.improvement=trialFixture('trying');
+    await schedule.getByRole('button',{name:'Review contact preferences'}).click();
+    await select.selectOption({label:'Approved change · Who will attend?'},{timeout:3500});
+    assert.doesNotMatch(await draft.inputValue(),/Ask early/);
+    learning.improvement.state='review';await apply.click();
+    await schedule.getByText(/suggestion changed/).waitFor({timeout:3500});
+    assert.doesNotMatch(await draft.inputValue(),/Ask early/);
+    learning.improvement.state='trying';await apply.click();
+    await page.waitForFunction(()=>document.querySelector('[data-phone-focus-key="contact-schedule-objectives"]')?.value.startsWith('Who will attend?'));
+    assert.match(await draft.inputValue(),/Ask early/);assert.equal(await schedule.locator('img').count(),0);
     assert.equal(apiCalls.some(a=>['save_phone_contact_schedule','prepare_call','assign_scheduled_operator'].includes(a.action)),false);
    }
    await schedule.getByLabel('Repeat',{exact:true}).selectOption('daily');await schedule.getByLabel('Call notes and objectives',{exact:true}).fill('Review progress\nAgree the next step.');
