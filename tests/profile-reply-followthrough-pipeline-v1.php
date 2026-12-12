@@ -203,6 +203,10 @@ rpp_check($stale['message']==='The information behind this Top of Mind finding i
 $runsBefore=count(rpp_runs($failedRef));rpp_scan();
 rpp_check(count(rpp_runs($failedRef))===$runsBefore,'review acknowledgement stays quiet on later ordinary scans');
 
+// Exercise the next delivery window after the five-minute question cooldown.
+// The original message must remain saved, including its stale source evidence.
+$pdo->prepare("UPDATE chat_messages SET created_at=? WHERE id=? AND conversation_id=11 AND role='assistant'")
+    ->execute([gmdate('Y-m-d H:i:s',time()-301),(int)$message['id']]);
 $laterRun=rpp_prepare($uncertainRef);
 rpp_action($seed['uncertain'],'review_later');
 rpp_check(!vp3_initiative_deliver_pending_v1($pdo,$owner,7)

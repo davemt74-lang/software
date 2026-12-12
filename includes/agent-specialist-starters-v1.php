@@ -48,6 +48,8 @@ const VP3_SPECIALIST_STARTERS_V1 = [
         'question'=>'Would you like an introduction to sharing screen or camera context with Agent Eyes?'],
     'starter-location'=>['specialist'=>'location','title'=>'Location introduction','label'=>'Learn about check-ins',
         'question'=>'Would you like to learn how approved phone check-ins and saved places can help your Agent?'],
+    'starter-education'=>['specialist'=>'education','title'=>'Education introduction','label'=>'Try a learning exercise',
+        'question'=>'Would you like to choose a topic and try a private example with the Education Specialist?'],
     'starter-operator'=>['specialist'=>'operator','title'=>'Operator introduction','label'=>'Prepare a call agenda',
         'question'=>'Would you like help preparing a call agenda or setting up your phone connection?'],
     'starter-advertising'=>['specialist'=>'advertising','title'=>'Advertising Specialist introduction','label'=>'Create a product campaign',
@@ -77,7 +79,7 @@ function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bo
     $owner=(int)$user['id'];
     // These are introductions, not permission to read records, start capture, generate or call.
     if(in_array($kind,['starter-planning','starter-curiosity','starter-profile','starter-github','starter-app-suggestions',
-        'starter-transcripts','starter-annotation','starter-marketing','starter-commerce','starter-eyes','starter-location','starter-operator','starter-video','starter-production','starter-advertising'],true))
+        'starter-transcripts','starter-annotation','starter-marketing','starter-commerce','starter-eyes','starter-location','starter-education','starter-operator','starter-video','starter-production','starter-advertising'],true))
         return agent_brain_schema_ready()&&personal_capability_has_v242('agent_brain.access',$user);
     switch($kind){
         case 'starter-image':
