@@ -195,6 +195,39 @@
     }
     body.append(auto,recent,manual,group(action('Back to exercises',home),button('Specialist settings',settings)));
   }
+  function presentation(s,item=null){
+    const order=s.order;
+    if(!order)return;
+    const change=(name,extra={})=>request('education_'+name+'_order',{order_revision:order.revision,
+      ...(item?{knowledge:item.id,version:item.version}:{}),...extra});
+    if(order.first||order.preview||order.steps?.length){
+      const demo=section(order.preview?'Preview · Worked example first':'Worked example');
+      if(order.steps?.length){
+        const list=el('ol');
+        for(const step of order.steps)list.append(el('li',step));
+        demo.append(list);body.append(demo);
+      }
+    }else if(item&&s.filing){
+      const control=group(button('Show a worked example',()=>request('education_example',{knowledge:item.id,version:item.version})));
+      body.append(control);
+    }
+    if(order.undo){
+      const card=section(order.paused?'Example setting paused':'Worked examples first',order.reason);
+      card.append(hint('Only Education for this agent uses this order.'),button('Undo example setting',()=>change('undo')));
+      body.append(card);
+    }else if(order.dismissed&&!item&&s.filing){
+      const card=section('Practice first','Automatic example suggestions are off for this agent.');
+      card.append(button('Allow example suggestions',()=>change('reset')));body.append(card);
+    }else if(order.suggest){
+      const card=section(order.preview?'Use this order for future lessons?':'Show worked examples first?',
+        'You asked for examples on two questions. This changes Education for this agent across your private lessons. Your other agents and specialists stay as they are.');
+      if(order.preview){
+        card.append(hint('You can undo this in Education. The preview expires in 15 minutes.'),
+          group(action('Use examples first',()=>change('accept',{preview:order.preview})),button('Keep current order',()=>change('dismiss'))));
+      }else card.append(group(action('Preview change',()=>change('preview')),button('Dismiss',()=>change('dismiss'))));
+      body.append(card);
+    }
+  }
   function dashboard(s){
     const intro=section('Continue learning',s.goal||'Explore an idea, try a variation and test what you learned.');
     intro.className='edu-intro';
@@ -203,6 +236,7 @@
     if(s.next&&!s.active)intro.append(el('p',s.next.title),button(s.next.label,()=>request('education_open',{knowledge:s.next.id})));
     intro.append(group(button('Focus & Curiosity',()=>{panel.close();void window.VP3Discovery.open();}),button('Specialist settings',settings)));
     body.append(intro);
+    presentation(s);
     if(!s.filing)body.append(hint('Private exercise saving requires Knowledge access and Database Upgrade.'));
     if(s.workshops?.length){
       const examples=section('Quick start','These examples post directly in Chat. They use fictional data and require no model call.');
@@ -255,6 +289,8 @@
       const step=el('li',label);if(key===item.stage)step.setAttribute('aria-current','step');steps.append(step);
     }
     intro.append(steps);body.append(intro);
+    presentation(session,item);
+    if(p.unassisted_checks)body.append(hint('Without a worked example or guided practice, you answered '+p.unassisted_correct+' of '+p.unassisted_checks+' checks correctly.'));
     const saved=section('Compare attempts');
     saved.append(el('strong','First attempt'),hint(describe(p.initial)));
     if(p.attempts.length){

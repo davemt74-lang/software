@@ -20,6 +20,12 @@ function vp3_discovery_install_v1(PDO $pdo): void
         policy_revision VARCHAR(32) NOT NULL, revision BIGINT NOT NULL, body_json TEXT NOT NULL,
         PRIMARY KEY(owner_user_id,agent_id,conversation_id)
     )'.$suffix);
+    $pdo->exec('CREATE TABLE IF NOT EXISTS agent_personal_settings_v1 (
+        owner_user_id BIGINT NOT NULL, agent_id BIGINT NOT NULL,
+        specialist VARCHAR(48) NOT NULL, setting_name VARCHAR(48) NOT NULL,
+        revision BIGINT NOT NULL, body_json TEXT NOT NULL,
+        PRIMARY KEY(owner_user_id,agent_id,specialist,setting_name)
+    )'.$suffix);
     // Both ends are ordinary owner folders. Losing either never removes the other.
     $pdo->exec('CREATE TABLE IF NOT EXISTS agent_learning_folders_v1 (
         owner_user_id BIGINT NOT NULL, agent_id BIGINT NOT NULL, conversation_id BIGINT NOT NULL,
