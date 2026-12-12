@@ -441,6 +441,27 @@ await test('history retains fixed server reasons and never offers an uncertain c
  const b=contactFixture({respond:({body,contact,reply})=>body.action==='phone_contact_detail'?reply({contact,editable:true,schedules:{available:true,execution_enabled:false,items:[],history:[{event_id:9,start_epoch:1796155920,state:'uncertain',reason:'new_fixed_reason',description:'The provider has not confirmed call acceptance.',recovery:{state:'blocked',message:'Carrier acceptance is active or uncertain.'}}]}}):undefined});
  await openContacts(b);b.findButton('Edit').click();await flush();assert.match(b.document.querySelector('.vp3-phone-scheduled-history').textContent,/provider has not confirmed/);assert.match(b.document.querySelector('.vp3-phone-scheduled-history').textContent,/active or uncertain/);assert.equal(b.findButton('Retry call'),undefined);assert.equal(b.findButton('Reschedule call'),undefined);assert.equal(b.facts.connects,0);b.window.VP3PhoneWorkspaceV1.dispose();
 });
+await test('automatic schedules explain when the worker can dial without changing a reminder or starting a call',async()=>{
+ const b=contactFixture();await openContacts(b);b.findButton('Edit').click();await flush();b.findButton('+ Scheduled call').click();
+ const review=()=>b.document.querySelector('.vp3-phone-schedule-form').textContent;
+ const writes=b.calls.length;
+ for(const [state,mode,outcome,expected] of [
+  ['never_seen','unknown','','No current server check-in'],
+  ['observed','prepare','completed','only prepared calls'],
+  ['stale','dispatch','completed','may be delayed'],
+  ['observed','dispatch','failed','Check call history before rescheduling'],
+  ['observed','unknown','completed','did not confirm dispatch mode'],
+  ['observed','dispatch','completed','Operator rechecks permissions']
+ ]){
+  b.state.schedule_worker={state,mode,outcome,observation_scope:'server'};
+  await b.window.VP3PhoneWorkspaceV1.refresh();
+  assert.ok(review().includes(expected),expected);
+ }
+ const toggle=b.field('contact-schedule-operator');toggle.checked=false;toggle.emit('change');
+ assert.match(review(),/Calendar reminder/);assert.doesNotMatch(review(),/worker run|Automatic dialing|Admin → Phone/);
+ assert.equal(b.calls.slice(writes).some(c=>c.action!=='state'),false);
+ b.window.VP3PhoneWorkspaceV1.dispose();
+});
 await test('new schedules default to Operator and save the selected setting atomically',async()=>{
  const b=contactFixture();await openContacts(b);b.findButton('Edit').click();await flush();b.findButton('+ Scheduled call').click();
  assert.equal(b.field('contact-schedule-operator').checked,true);assert.equal(b.field('contact-schedule-objectives').value,'Check in and ask how things are going.');

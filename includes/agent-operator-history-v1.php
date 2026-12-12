@@ -65,12 +65,17 @@ function vp3_operator_recording_evidence_v1(PDO $pdo,array $user,int $agentId,ar
     // current analysis. Never expose its text or a cross-Agent Chat pointer.
     if ($state==='ready' && (int)$job['report_message_id']>0 && (int)$job['conversation_id']>0
         && ((string)$job['transcript_hash']==='' || $out['transcript_saved'])) {
+        // Automatic voicemail can finish in its arrival message. Older reports
+        // retain their own receipt. Neither a manual repost nor audio alone is proof.
+        $keys=['phone-recording-report:'.$job['public_id']];
+        if(vp3_phone_voicemail_job_v1($job))$keys[]='phone-recording:'.$job['public_id'];
+        $slots=implode(',',array_fill(0,count($keys),'?'));
         $q=$pdo->prepare("SELECT m.context_json FROM phone_browser_deliveries_v1 d
             JOIN chat_messages m ON m.id=d.chat_message_id AND m.conversation_id=d.conversation_id AND m.role='assistant'
             JOIN chat_conversations c ON c.id=d.conversation_id AND c.user_id=d.owner_user_id AND COALESCE(c.user_agent_id,0)=d.chat_agent_id
-            WHERE d.owner_user_id=? AND d.event_key=? AND d.chat_message_id=? AND d.conversation_id=?"
+            WHERE d.owner_user_id=? AND d.event_key IN ($slots) AND d.chat_message_id=? AND d.conversation_id=?"
             .($agentId>0?' AND d.chat_agent_id=?':''));
-        $args=[(int)$user['id'],'phone-recording-report:'.$job['public_id'],(int)$job['report_message_id'],(int)$job['conversation_id']];
+        $args=[(int)$user['id'],...$keys,(int)$job['report_message_id'],(int)$job['conversation_id']];
         if ($agentId>0) $args[]=$agentId;
         $q->execute($args);$context=vp3_phone_recording_decode_v1($q->fetchColumn())['phone_v1']??[];
         $out['report_saved']=($context['kind']??null)==='voicemail'
