@@ -41,13 +41,17 @@ function vp3_curiosity_analysis_snapshot_v1(PDO $pdo,array $user,array $binding)
     if(($screens||$liveScreen)&&!in_array('eyes',$inputs,true))$inputs[]='eyes';
     if($locations&&!in_array('location',$inputs,true))$inputs[]='location';
     sort($inputs);
+    require_once __DIR__.'/agent-initiative-learning-v1.php';
+    $learning=vp3_learning_review_v1($pdo,$user,$binding,$base,vp3_learning_roster_v1($pdo,$user));
     return ['revision'=>vp3_initiative_brainstorm_semantic_v1(['binding'=>$binding,
         'sources'=>array_column($base['evidence'],'revision','ref'),
+        'learning'=>$learning['signature'],
         'reports'=>vp3_initiative_brainstorm_report_keys_v1($base['reports']),'email_activity'=>$activity,'email_candidates'=>$mail,'screens'=>$screens,'live_screen'=>$liveScreen,
         'attachment_reviews'=>$documents,...($captures?['email_captures'=>$captures]:[]),'owner_answers'=>$answers,'email_replies'=>$replies,'location_checkins'=>$locations,'feedback'=>$base['feedback'],
         ...($base['direction']?['direction'=>$base['direction']]:[])]),
-        'direction'=>$base['direction'],'discovery_ready'=>$base['discovery_ready'],
-        'ready'=>(bool)($meaningful||array_filter($base['evidence'],static fn($s)=>($s['kind']??'')==='chat_history')||isset($base['direction']['focus'])||isset($base['direction']['learning_goal'])||$mail||$activity||$screens||$liveScreen||$documents||$captures||$locations),
+        'learning'=>$learning,'direction'=>$base['direction'],
+        'discovery_ready'=>$base['discovery_ready']&&$learning['reason']==='ready'&&!empty($learning['sources']),
+        'ready'=>(bool)($meaningful||$learning['extra']||array_filter($base['evidence'],static fn($s)=>($s['kind']??'')==='chat_history')||isset($base['direction']['focus'])||isset($base['direction']['learning_goal'])||$mail||$activity||$screens||$liveScreen||$documents||$captures||$locations),
         'evidence'=>$base['evidence'],'briefs'=>$base['briefs'],'reports'=>$base['reports'],
         'email_activity'=>$activity,'email_candidates'=>$mail,'screen_findings'=>$screens,'live_screen'=>$liveScreen,
         'attachment_reviews'=>$documents,'email_captures'=>$captures,'owner_answers'=>$answers,'email_replies'=>$replies,
@@ -77,6 +81,10 @@ function vp3_curiosity_analysis_catalog_v1(array $evidence): array
 function vp3_curiosity_analysis_tool_result_v1(array $value): ?array
 {
     $out=$value['output']??null;
+    if(is_array($out)&&array_key_exists('learning_rejection',$out)){
+        if(!in_array($out['learning_rejection'],['invalid_activity','unverified_sources'],true)||isset($out['discovery']))return null;
+        unset($out['learning_rejection']);
+    }
     if(is_array($out)&&array_key_exists('lesson',$out)){
         if(!is_array($out['lesson'])||vp3_discovery_lesson_v1($out['lesson'])!==$out['lesson'])return null;
         $basis=$out['lesson_sources']??null;
@@ -178,6 +186,7 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
     $input['attachment_reviews']=array_map(static fn(array $row):array=>array_diff_key($row,array_flip(['document_key','revision','href'])),array_values($snapshot['attachment_reviews']));
     $input['email_captures']=array_map(static fn(array $row):array=>array_diff_key($row,array_flip(['url','revision'])),array_values($snapshot['email_captures']));
     $input+=vp3_discovery_hint_v1($snapshot['direction']??[]);
+    if(isset($snapshot['learning']))$input+=vp3_learning_brief_v1($snapshot['learning'],$snapshot['direction']??[]);
     $input['curiosity_questions']=vp3_discovery_questions_v1();
     $input['learning_sources']=array_map(static fn($s)=>['from'=>$s['from'],'recent_report'=>!empty($s['report'])],vp3_discovery_sources_v1($snapshot));
     $input['learning_evidence_rules']='Infer the learning goal from the owner’s actual questions, repeated attempts and requested explanations in the permitted chat_history evidence, and from specialist activity, open work and verified reports. Look at both. Prioritize a direct question or correction over inferred interests. A specialist performing a task is not proof of a learning goal. Combine references only when they illuminate the same topic. Do not treat assistant output, routine obligations, opens, or passive activity as confirmed interest. You need no setup or stated goal. For a lesson also return lesson_sources, an array of 1 to 4 exact references from learning_sources that support it, including Chat and specialist activity when both contribute. If uncertain, phrase the goal as a question. Never quote private messages.';
@@ -221,6 +230,8 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
     }
     if($lesson&&isset($input['discovery_design'])&&($trial=vp3_discovery_trial_v1($response['discovery']??null))!==null){
         $result['output']['discovery']=$trial;
+    }elseif(isset($input['discovery_design'],$response['discovery'])){
+        $result['output']['learning_rejection']=$basis?'invalid_activity':'unverified_sources';
     }
     return vp3_curiosity_analysis_tool_result_v1($result)??throw new InvalidArgumentException('Invalid Curiosity analysis.');
 }
@@ -287,7 +298,11 @@ function vp3_curiosity_analysis_schedule_v1(PDO $pdo,array $user,array $binding)
         $goal=['binding'=>$binding,'tool'=>'curiosity.analyze','primary'=>$ref,'sources'=>[$ref=>$evidence[$ref]['revision']],
             'canonical_sources'=>[$ref=>$evidence[$ref]['revision']],'report'=>false,'opportunity_lane'=>'curiosity_analysis',
             'focus'=>'Analyze current specialist data and observed email activity for Brainstorming and OB1.'];
+        $key=[$binding,'curiosity.analyze',$goal['sources']];
+        $waiting=vp3_discovery_read_v1($pdo,$live,$binding)['body']['review_after']??null;
+        if($waiting&&$waiting['revision']===$evidence[$ref]['revision']&&$waiting['time']<=time()
+            &&$evidence[$ref]['curiosity_context']['discovery_ready'])$key[]=$waiting['time'];
         return vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$goal,
-            hash('sha256',json_encode([$binding,'curiosity.analyze',$goal['sources']],JSON_THROW_ON_ERROR)))?'queued':'already_handled';
+            hash('sha256',json_encode($key,JSON_THROW_ON_ERROR)))?'queued':'already_handled';
     });
 }

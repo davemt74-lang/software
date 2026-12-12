@@ -130,7 +130,7 @@ foreach([
 }
 $segments=$pdo->prepare('INSERT INTO artist_transcript_segments_v172 VALUES(?,?,?,0,?,?,?,1000,2000,.9,?,?)');
 foreach([101,102,103,104,105,106,107,108,109] as $id){
-    $segments->execute([$id,$id,'segment-'.$id,'transcript','Owner','Saved transcript body '.$id.'. Follow up on the quoted proposal.','2026-11-06','2026-11-06']);
+    $segments->execute([$id,$id,'segment-'.$id,'transcript','Owner','Saved transcript body '.$id.'. Follow up on the quoted proposal.'.($id===104?' How do we compare acoustics?':''),'2026-11-06','2026-11-06']);
 }
 function transcript_capability_analysis(int $id,array $modules,?string $sourceHash=null):void
 {
@@ -180,6 +180,9 @@ function transcript_capability_read(array $refs,?array $evidence=null,?array $sc
 $before=(int)$pdo->query('SELECT total_changes()')->fetchColumn();$schema=(int)$pdo->query('PRAGMA schema_version')->fetchColumn();
 require_once dirname(__DIR__).'/includes/agent-education-sources-v1.php';
 $educationPicks=vp3_education_transcript_picks_v1($pdo,$scope,$binding);
+$backgroundPicks=vp3_education_transcript_picks_v1($pdo,$scope,$binding,true);
+transcript_capability_check(count($backgroundPicks)===1&&$backgroundPicks[0]['type']==='Conversation question'
+    &&str_contains($backgroundPicks[0]['summary'],'compare acoustics'),'Automatic Education considers authorized questions only');
 $educationSerialized=json_encode($educationPicks,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 transcript_capability_check(str_contains($educationSerialized,'Saved transcript body 104')
     &&str_contains($educationSerialized,'artist-listening.php?session=104&page=1')

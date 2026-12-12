@@ -72,7 +72,7 @@ function vp3_education_lessons_v1(PDO $pdo,array $user,int $aid,int $cid,int $id
         $item=['id'=>(int)$r['knowledge_id'],'version'=>(int)$r['revision'],'updated'=>(int)$r['updated_epoch'],
             'title'=>$lesson['activity']['title'],'topic'=>$lesson['activity']['topic'],'kind'=>$lesson['activity']['kind'],
             'stage'=>vp3_education_stage_v1($progress),'checks'=>$progress['checks'],'correct'=>$progress['correct'],
-            'practice'=>count($progress['attempts']),'from'=>$lesson['from'],
+            'practice'=>count($progress['attempts']),'from'=>$lesson['from'],'last_correct'=>$progress['last_check']['correct']??null,
             'url'=>url('/knowledge.php?folder='.((int)$r['folder_id']?:'unfiled'))];
         if($id)$item+=['lesson'=>$lesson,'progress'=>$progress];
         $records[]=$item;
@@ -88,27 +88,54 @@ function vp3_education_stage_v1(array $progress): string
 }
 
 /** Use verifiable examples only. A choice or a view does not earn a correct answer. */
-function vp3_education_problem_v1(array $a,int $round): array
+function vp3_education_problem_v1(array $a,int $round,array $progress=[]): array
 {
+    $guided=($progress['last_check']['correct']??null)===false;
+    $challenge=!$guided&&($progress['correct']??0)>=2;
+    $step=$guided?['level'=>'guided','support'=>match($a['kind']){
+        'snippet'=>'Use the worked answer above. Substitute one input at a time and calculate the innermost operation first.',
+        'lab'=>'Use the rating on just the named axis. Each point on a ten-point scale represents ten percent.',
+        default=>'Find the key change in the outcome and compare it with each choice before deciding.'
+    }]:['level'=>'practice'];
     $index=$round%count($a['choices']);$option=$a['choices'][$index];
     if($a['kind']==='snippet'){
         $values=array_column($a['inputs'],'initial');$i=$round%count($values);$spec=$a['inputs'][$i];
         $values[$i]=$spec['min']+($round+1)%($spec['max']-$spec['min']+1);
         if($values[$i]===$spec['initial'])$values[$i]=$spec['initial']===$spec['min']?$spec['max']:$spec['min'];
         if(vp3_learning_run_v1($a['program'],$values)===null)$values[$i]=$spec['initial'];
+        if($challenge&&count($values)>1){
+            $j=($i+1)%count($values);$next=$a['inputs'][$j];
+            $pair=$values;$pair[$j]=$values[$j]===$next['max']?$next['min']:$next['max'];
+            if($values[$i]!==$spec['initial']&&$pair[$j]!==$values[$j]&&vp3_learning_run_v1($a['program'],$pair)!==null){
+                $values=$pair;$step=['level'=>'challenge','support'=>'Two inputs have changed. Predict their combined effect.'];
+            }
+        }
         $parts=[];
         foreach($a['inputs'] as $j=>$x)$parts[]='x'.$j.' ('.$x['label'].') = '.$values[$j];
         $formula=vp3_learning_formula_v1($a['program']);
-        return ['prompt'=>'Predict '.$a['output'].' for '.implode(', ',$parts).'. Round to four decimal places if needed.',
+        return $step+['prompt'=>'Predict '.$a['output'].' for '.implode(', ',$parts).'. Round to four decimal places if needed.',
             'hint'=>$formula,'expected'=>round(vp3_learning_run_v1($a['program'],$values),4)];
     }
     if($a['kind']==='lab'){
         $axis=$round%count($a['axes']);
-        return ['prompt'=>'Give all the weight to '.$a['axes'][$axis].'. What percentage fit would '.$option['label'].' have?',
+        if($challenge&&count($a['axes'])>1){
+            $other=($axis+1)%count($a['axes']);
+            return ['level'=>'challenge','support'=>'Combine two ratings with equal weight.',
+                'prompt'=>'Give half the weight to '.$a['axes'][$axis].' and half to '.$a['axes'][$other].'. What percentage fit would '.$option['label'].' have?',
+                'hint'=>'Average the two ratings before converting to a percentage.',
+                'expected'=>5*($option['ratings'][$axis]+$option['ratings'][$other])];
+        }
+        return $step+['prompt'=>'Give all the weight to '.$a['axes'][$axis].'. What percentage fit would '.$option['label'].' have?',
             'hint'=>'The rating is '.$option['ratings'][$axis].' out of 10. Convert this to a percentage.','expected'=>10*$option['ratings'][$axis]];
     }
     $choices=array_column($a['choices'],'label');
-    return ['prompt'=>'Which option leads to this outcome? '.$option['result'],'options'=>$choices,
+    if($challenge&&count($choices)>2){
+        $other=($index+1)%count($choices);
+        return ['level'=>'challenge','support'=>'Compare the effects of two decisions.',
+            'prompt'=>'Which alternative to '.$choices[$index].' produces this outcome? '.$a['choices'][$other]['result'],
+            'options'=>$choices,'hint'=>'Eliminate the starting choice and compare the other outcomes.','expected'=>$other];
+    }
+    return $step+['prompt'=>'Which option leads to this outcome? '.$option['result'],'options'=>$choices,
         'hint'=>'Compare the consequences of the choices above.','expected'=>$index];
 }
 
@@ -129,7 +156,7 @@ function vp3_education_progress_v1(PDO $pdo,array $user,array $item,array $input
             break;
         case 'education_check':
             vp3_discovery_require_v1((bool)$p['attempts']);
-            $problem=vp3_education_problem_v1($a,$p['checks']);
+            $problem=vp3_education_problem_v1($a,$p['checks'],$p);
             $value=$input['prediction']??null;
             vp3_discovery_require_v1((is_int($value)||is_float($value))&&is_finite($value));
             if(isset($problem['options']))vp3_discovery_require_v1(is_int($value)&&isset($problem['options'][$value]));
@@ -169,7 +196,8 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
         'filing'=>vp3_learning_can_file_v1($pdo,$user)];
     if($input['action']==='education_status'){
         require_once __DIR__.'/agent-education-workshops-v1.php';
-        return $state+['status'=>vp3_education_readiness_v1($pdo,$user,$binding,$row['body'])];
+        require_once __DIR__.'/agent-initiative-learning-v1.php';
+        return $state+['history'=>vp3_learning_diagnostics_v1($pdo,$user,$aid,$cid),'status'=>vp3_education_readiness_v1($pdo,$user,$binding,$row['body'])];
     }
     if($input['action']==='education_sources'){
         require_once __DIR__.'/agent-education-sources-v1.php';
@@ -198,7 +226,7 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
     $item=vp3_education_lessons_v1($pdo,$user,$aid,$cid,$id,0,$write)[0]??null;
     if(!$item)throw new RuntimeException('Private lesson unavailable.',403);
     if($write)$item=vp3_education_progress_v1($pdo,$user,$item,$input);
-    $problem=vp3_education_problem_v1($item['lesson']['activity'],$item['progress']['checks']);
+    $problem=vp3_education_problem_v1($item['lesson']['activity'],$item['progress']['checks'],$item['progress']);
     unset($problem['expected']);
     return $state+['item'=>$item,'problem'=>$problem];
 }

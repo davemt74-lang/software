@@ -49,6 +49,7 @@ try{
     await panel.getByText('Latest practice').waitFor();
     await panel.getByLabel('Your prediction').fill('-100');await click('Check answer');
     await panel.getByText('Worked answer',{exact:true}).waitFor();
+    await panel.getByText('Guided practice',{exact:true}).waitFor();
     assert.equal(await panel.locator('textarea').count(),0);
     await panel.getByLabel('Your prediction').fill(String(fixture.right.item.progress.last_check.answer));await click('Check answer');
     await panel.getByLabel('How I will use this').fill(fixture.apply.item.progress.reflection);await click('Finish exercise');

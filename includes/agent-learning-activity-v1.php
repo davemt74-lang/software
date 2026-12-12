@@ -48,7 +48,7 @@ function vp3_learning_mode_v1(array $activity): string
         ||count($activity['program']??[])>15?'modal':'inline';
 }
 
-function vp3_learning_current_v1(PDO $pdo,array $live,int $aid,array $trial): bool
+function vp3_learning_current_v1(PDO $pdo,array $live,int $aid,array $trial,?array &$material=null): bool
 {
     $basis=$trial['basis']??[];
     if(!$basis||($trial['expires']??0)<=time())return false;
@@ -59,11 +59,8 @@ function vp3_learning_current_v1(PDO $pdo,array $live,int $aid,array $trial): bo
         return isset(vp3_specialist_catalog_v1()[$family])&&vp3_specialist_runtime_access_v1($pdo,$live,'education')['allowed']
             &&vp3_specialist_runtime_access_v1($pdo,$live,$family)['allowed'];
     }
-    $coverage=[];
-    $verified=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),
-        false,[],$coverage,array_keys($basis),$aid,false);
-    foreach($basis as $ref=>$link)if(($verified[$ref]['revision']??null)!==$link['revision'])return false;
-    return true;
+    require_once __DIR__.'/agent-initiative-learning-v1.php';
+    return vp3_learning_automatic_current_v1($pdo,$live,$aid,$trial,$material);
 }
 
 /** The saved message invites participation. Keep assessment and source data out of history. */
@@ -100,8 +97,37 @@ function vp3_learning_pending_v1(PDO $pdo,array $user,array $policy): bool
         if(vp3_initiative_policy_v1($user,$aid)!==$policy)return false;
         $live=vp3_initiative_access_v1($pdo,$user,$policy);
         $row=vp3_discovery_read_v1($pdo,$live,$policy,true);
-        if(!$pending($row['body']??[])||!vp3_learning_current_v1($pdo,$live,$aid,$row['body']['trial'])
-            ||!vp3_learning_post_v1($pdo,$live,$policy,$row['body']['trial']))return false;
+        if(!$pending($row['body']??[]))return false;
+        if(!vp3_learning_current_v1($pdo,$live,$aid,$row['body']['trial'])){
+            // Hold a source that may recover. An expired authorization period can never be resumed.
+            $trial=$row['body']['trial'];
+            if(isset($trial['access'],$trial['run'])){
+                $stamp=vp3_learning_permissions_v1(vp3_learning_roster_v1($pdo,$live),array_column($trial['basis'],'from'));
+                $revoked=!hash_equals($trial['access'],$stamp);
+                $changed=false;
+                foreach($row['body']['reviews']??[] as $i=>$review){
+                    if($review['run']!==$trial['run'])continue;
+                    $reason=$revoked?'access_changed':'unverified_sources';
+                    if($reason===$review['state'])break;
+                    $row['body']['reviews'][$i]['state']=$reason;
+                    $changed=true;
+                    break;
+                }
+                if($revoked){
+                    unset($row['body']['trial'],$row['body']['next_at']);
+                    vp3_discovery_store_v1($pdo,$live,$policy,$row['revision'],$row['body']);
+                }elseif($changed)vp3_learning_log_only_v1($pdo,$live,$policy,$row);
+            }
+            return false;
+        }
+        if(!vp3_learning_post_v1($pdo,$live,$policy,$row['body']['trial']))return false;
+        $trial=$row['body']['trial'];
+        foreach($row['body']['reviews']??[] as $i=>$review){
+            if($review['run']!==($trial['run']??0))continue;
+            $row['body']['reviews'][$i]=array_replace($review,['state'=>'posted','message_id'=>$trial['message_id'],
+                'presentation'=>$trial['presentation'],'at'=>time()]);
+            break;
+        }
         vp3_discovery_store_v1($pdo,$live,$policy,$row['revision'],$row['body']);
         return true;
     });

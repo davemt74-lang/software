@@ -138,10 +138,12 @@ function vp3_brainstorm_snapshot_v1(PDO $pdo,array $user,array $binding,?array $
         'sources'=>array_column($evidence,'revision','ref'),
         'reports'=>vp3_initiative_brainstorm_report_keys_v1($reports),'tools'=>$toolState,'feedback'=>$feedback,...($direction?['direction'=>$direction]:[]),
         'coverage'=>array_map(static fn(array $brief):array=>array_intersect_key($brief,array_flip(['state','sources','ready_tools'])),$briefs)]);
+    require_once __DIR__.'/agent-initiative-learning-v1.php';
     $contextCount=count(array_filter($evidence,static fn(array $source):bool=>!in_array($source['kind']??null,
         ['creative_starter','account_readiness','scheduling_readiness','calendar_readiness','product_readiness','business_readiness'],true)));
     return ['revision'=>$revision,'context_mode'=>$contextCount===0?'starter':($contextCount<=3?'light_context':'contextual'),
         'evidence'=>$evidence,'reports'=>$reports,'briefs'=>$briefs,'tools'=>$tools,'feedback'=>$feedback,
+        'conversation_id'=>(int)$binding['conversation_id'],'collaborators'=>$includeCuriosity?vp3_learning_roster_v1($pdo,$live)['members']:[],
         'direction'=>$direction,'discovery_ready'=>vp3_discovery_eligible_v1($discovery,time())];
 }
 
@@ -227,6 +229,9 @@ function vp3_brainstorm_prepare_v1(array $job,array $evidence,callable $infer): 
         'budget'=>['max_jobs'=>0,'max_opportunities'=>3,'max_refs'=>5],
         'objective'=>$job['focus']];
     $input+=vp3_discovery_hint_v1($snapshot['direction']??[]);
+    require_once __DIR__.'/agent-initiative-learning-v1.php';
+    $input+=vp3_learning_guidance_v1($snapshot['direction']??[]);
+    $input+=vp3_learning_brainstorm_v1($snapshot,['members'=>$snapshot['collaborators']??[]],(int)($snapshot['conversation_id']??0));
     $input['creative_guidance'].=' When Curiosity supplies a lesson, distinguish a stated learning goal from a hypothesis. Consider a concrete teaching artifact or demonstration the owner can use immediately, and respect prior feedback. Consider visual, business, problem-solving, cross-project, product and experimental approaches. Use the one that best advances an actual need. When the owner shared a trial choice, develop that direction into one concrete next step only with the right current evidence and tools.';
     $answer=$infer(json_encode($input,JSON_THROW_ON_ERROR),'vp3.initiative-plan.v1');
     $answer=vp3_creative_feedback_response_v1($answer,$snapshot['feedback'],$snapshot['evidence'],true);

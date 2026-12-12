@@ -129,7 +129,11 @@ async function fixture(agentId,{enabled=false,paused=false,twoTabs=false,initial
         if(url.searchParams.get('action')==='initiative_diagnostics'){
           diagnosticReads.push(id);
           return route.fulfill({json:{ok:true,diagnostics:{agent_id:agentId,conversation_id:id,release:'abc123456def',
-            observed_at:'2026-11-11T19:30:30+00:00',initiative:health(id),engagement:debugEngagement,gmail:debugGmail??{
+            observed_at:'2026-11-11T19:30:30+00:00',initiative:health(id),engagement:debugEngagement,
+            learning:{state:'active',outcome:'An exercise is already open',reviews:[
+              {run:44,at:1794438000,outcome:'Delivered to Chat',considered:['Chat','Media','Tasks'],connected:1,
+                coverage:{media:'ready'},selected:['Chat','Media'],message_id:534,format:'lab',presentation:'inline'}
+            ]},gmail:debugGmail??{
               stages:[{label:'Inbox scan',state:'complete',detail:'Checked 12 messages.'},
                 {label:'Content analysis',state:'blocked',detail:'The selected route cannot analyze Gmail content.'}],
               next_step:'Review the Gmail analysis model settings.',private_email:'PRIVATE_EMAIL'
@@ -854,6 +858,7 @@ async function testInitiativeLoop(){
     const report=await panel.locator('[data-initiative-debug-report]').textContent();
     assert.match(report,/Deployed build: abc123456def/);
     assert.match(report,/Current Initiative\nLatest assessment: Failed\nAssessment run: 321/);
+    assert.match(report,/Learning reviews[\s\S]*Run 44: Delivered to Chat[\s\S]*Considered: Chat, Media, Tasks[\s\S]*Source checks: media ready[\s\S]*Selected: Chat \+ Media[\s\S]*Posted: Message 534 · lab · inline/);
     assert.match(report,/Current Chat engagement[\s\S]*Chat presence: The browser reported Chat was busy/);
     assert.match(report,/Chat delivery: Waiting for quiet, focused Chat/);
     assert.match(report,/Reported busy reason: Waiting for a voice turn\nChat activity recorded: 4 seconds ago/);

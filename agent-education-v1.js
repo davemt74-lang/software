@@ -180,7 +180,20 @@
     const manual=section('Custom exercises',describe(r.route)+' · '+describe(r.model));
     manual.append(hint(s.filing?'Private Knowledge saving is available.':'Knowledge saving is unavailable. Check your permissions.'),
       hint('Quick start examples use no model. This check does not generate an exercise.'));
-    body.append(auto,manual,group(action('Back to exercises',home),button('Specialist settings',settings)));
+    const recent=section('Learning reviews','');
+    const reviews=s.history?.reviews||[];
+    if(!reviews.length)recent.append(hint('No learning reviews recorded in this Chat yet.'));
+    for(const review of reviews.slice(0,3)){
+      const row=el('div','','edu-row');
+      const message=review.message_id?' · Message '+review.message_id:'';
+      row.append(el('strong',review.outcome+message),hint(when(review.at)+' · Run '+review.run));
+      if(review.considered.length)row.append(hint('Considered · '+review.considered.join(', ')));
+      if(review.connected)row.append(hint('Possible connections · '+review.connected));
+      if(review.selected.length)row.append(hint('Selected · '+review.selected.join(' + ')));
+      if(review.format)row.append(hint([review.format,review.presentation].filter(Boolean).join(' · ')));
+      recent.append(row);
+    }
+    body.append(auto,recent,manual,group(action('Back to exercises',home),button('Specialist settings',settings)));
   }
   function dashboard(s){
     const intro=section('Continue learning',s.goal||'Explore an idea, try a variation and test what you learned.');
@@ -258,6 +271,7 @@
         const reply=el('div','','vp3-d-lesson');
         reply.append(el('strong',p.last_check.correct?'Correct':'Worked answer'),el('p',p.last_check.prompt),el('p',String(p.last_check.answer)),hint(p.last_check.hint));check.append(reply);
       }
+      if(problem.support)check.append(el('strong',problem.level==='guided'?'Guided practice':'Next challenge'),hint(problem.support));
       const field=el(problem.options?'select':'input');
       if(problem.options){field.add(new Option('Choose an answer',''));problem.options.forEach((v,i)=>field.add(new Option(v,String(i))));}
       else{field.type='number';field.step='any';field.inputMode='decimal';field.placeholder='Your prediction';}
