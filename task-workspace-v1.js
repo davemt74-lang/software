@@ -25,6 +25,16 @@
     let productionQueue = null, reviewInbox = null;
     let collection = listAlertsOnly ? 'lists' : 'tasks', filter = 'active', search = '', list = null, items = [], cursor = null, view = 'inventory', record = null, dayView = 'all';
     const selected = new Map();
+    // Keep the visibility picker alive across the inventory read after a save.
+    // Replacing a disabled picker can lose the next selection on Archive or Restore.
+    const visibility = el('select');
+    visibility.setAttribute('aria-label','Task visibility');
+    for (const key of ['active','completed','archived','all']) {
+      const option=el('option',key[0].toUpperCase()+key.slice(1));
+      option.value=key;
+      visibility.append(option);
+    }
+    visibility.addEventListener('change',()=>{filter=visibility.value;void load();});
     const root = el('section','','vp3-task-workspace'), status = el('p','','vp3-task-status'), body = el('div'), nav = el('nav','','vp3-task-toolbar');
     root.dataset.taskWorkspace = ''; status.setAttribute('role','status'); nav.setAttribute('aria-label','Tasks and lists controls');
     root.append(nav,status,body); host.replaceChildren(root);
@@ -62,7 +72,7 @@
       root.setAttribute('aria-busy','true'); const disabled = [...root.querySelectorAll('input,select,textarea,button')].map(n => [n,n.disabled]); disabled.forEach(([n]) => n.disabled = true);
       try {
         const data = await request(scope,pending.payload); if (!live()) return;
-        pending = null; notice(data.message); window.VP3TaskNotes?.refresh?.();
+        pending = null; if(after)notice(data.message); window.VP3TaskNotes?.refresh?.();
         if (payload.action === 'save' && data.record?.kind === 'list') { collection = 'lists'; list = null; }
         if (payload.action === 'save' && data.record?.kind === 'task') collection = 'tasks';
         if (data.record) { window.dispatchEvent(new CustomEvent('vp3:task-record-changed',{detail:{kind:data.record.kind,id:data.record.id}})); onChange(data.record); }
@@ -72,7 +82,7 @@
         if (!live()) return; notice(error.message);
         if ([401,403,419].includes(error.status)) { endVoice(); body.replaceChildren(); }
         else if (error.status === 409 && record?.id && !body.querySelector('[data-task-reload]')) { const reload = button('Reload saved item',() => edit(record)); reload.dataset.taskReload = ''; body.append(reload); }
-      } finally { busy = false; if (live()) { root.removeAttribute('aria-busy'); disabled.forEach(([n,was]) => { if(n.isConnected)n.disabled = was; }); } }
+      } finally { busy = false; if (live()) { root.removeAttribute('aria-busy'); disabled.forEach(([n,was]) => { if(n.isConnected || n===visibility)n.disabled = was; }); } }
     }
     function card(item) {
       const article = el('article','','vp3-task-entry'), actions = el('div','','vp3-task-toolbar'); article.dataset.taskRecord = item.kind + ':' + item.id;
@@ -116,12 +126,11 @@
         if (cursor) body.append(button('Load more lists',() => load(true)));
         return;
       }
-      const controls = el('div','','vp3-task-toolbar'), select = el('select'); select.setAttribute('aria-label','Task visibility');
-      for (const key of ['active','completed','archived','all']) { const option = el('option',key[0].toUpperCase()+key.slice(1)); option.value = key; option.selected = key === filter; select.append(option); }
-      select.addEventListener('change',() => { filter = select.value; void load(); });
+      const controls = el('div','','vp3-task-toolbar');
+      visibility.value=filter;
       const form = el('form','','vp3-task-search'), input = el('input'); input.type = 'search'; input.value = search; input.placeholder = 'Search saved items'; input.setAttribute('aria-label','Search tasks and lists');
       const submit = el('button','Search'); submit.type = 'submit'; form.append(input,submit); form.addEventListener('submit',event => { event.preventDefault(); search = input.value.trim(); void load(); });
-      controls.append(select,form); body.append(controls);
+      controls.append(visibility,form); body.append(controls);
       const dates = el('nav','','vp3-task-toolbar'); dates.setAttribute('aria-label','Daily task views');
       for(const [key,label] of [['all','All dates'],['today','Today'],['overdue','Overdue'],['upcoming','Upcoming']]){const b=button(label,()=>{dayView=key;void load();});b.setAttribute('aria-pressed',String(dayView===key));dates.append(b);} body.append(dates,el('small','Dates shown in '+zone()));
       const selection=el('div','','vp3-task-toolbar');selection.dataset.taskSelection='';body.append(selection);updateSelection();

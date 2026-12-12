@@ -201,7 +201,7 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
     $kind=$input['kind']??'task';$id=vp3_task_controls_id_v1($input['id']??0,true);
     if(!in_array($kind,['task','list','reminder'],true))throw new InvalidArgumentException('Invalid item type.');
     if($action==='read')return ['ok'=>true,'record'=>vp3_task_controls_record_v1($pdo,$u,$p,$kind,$id)];
-    if(!in_array($action,['save','archive','restore','status','remind','pause','resume','occurrence','confirm_list','cancel_list'],true))throw new InvalidArgumentException('Unknown task control.');
+    if(!in_array($action,['save','archive','restore','status','reschedule','remind','pause','resume','occurrence','confirm_list','cancel_list'],true))throw new InvalidArgumentException('Unknown task control.');
     $key=$input['request_id']??'';if(!is_string($key)||!preg_match('/\A[A-Za-z0-9:_-]{8,80}\z/D',$key))throw new InvalidArgumentException('A unique save request is required.');
     $owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);$hash=hash('sha256',json_encode([$cid,$input],JSON_THROW_ON_ERROR));
     $ownTransaction=!$pdo->inTransaction()&&!(function_exists('vp3_phone_transaction_active_v1')&&vp3_phone_transaction_active_v1($pdo));if($ownTransaction)$pdo->beginTransaction();
@@ -259,6 +259,20 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
                 else vp3_task_controls_pause_v1($pdo,$owner,$agent,$kind,$id,'archived');
             }
             $message=$action==='archive'?'Archived “'.$record['title'].'”. Linked reminders are paused.':'Restored “'.$record['title'].'”. Resume its reminder when ready.';
+        }elseif($action==='reschedule'){
+            if($kind!=='task'||$record['archived_at']!==null||in_array($record['status'],['completed','cancelled'],true))
+                throw new RuntimeException('Choose a current task.',409);
+            $due=$input['due_at']??null;
+            if(!is_string($due)||!preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/D',$due,$parts)
+                ||!checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1]))throw new InvalidArgumentException('Choose a valid due date.');
+            // Change only the due date, without resubmitting task notes, lists or reminder settings.
+            $q=$pdo->prepare('SELECT metadata_json FROM agent_memory_items WHERE id=? AND user_id=?');
+            $q->execute([$id,$owner]);
+            $meta=json_decode((string)$q->fetchColumn(),true,32,JSON_THROW_ON_ERROR);
+            $meta['due_at']=$due;
+            $pdo->prepare('UPDATE agent_memory_items SET metadata_json=? WHERE id=? AND user_id=?')
+                ->execute([json_encode($meta,JSON_THROW_ON_ERROR),$id,$owner]);
+            $message='Due date changed to '.$due.'.';
         }elseif($action==='status'){
             if($kind!=='task'||$record['archived_at']!==null)throw new RuntimeException('Restore the task before updating its status.',409);
             $status=$input['status']??'';if(!in_array($status,agent_task_v123_statuses(),true))throw new InvalidArgumentException('Choose a valid task status.');
@@ -282,6 +296,14 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
         }else{
             $r=$record['reminder'];$op=$input['operation']??'';
             if(!$r||!in_array($op,['complete','snooze','dismiss','cancel'],true))throw new InvalidArgumentException('Choose a valid reminder response.');
+            if($op==='snooze'&&isset($input['expected_revision'])){
+                $q=$pdo->prepare("SELECT id,wake_at FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=?
+                    AND status='pending' ORDER BY scheduled_at DESC,id DESC LIMIT 1".reminder_lock_v1($pdo));
+                $q->execute([$owner,$r['id']]);
+                $occurrence=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$occurrence||(int)$occurrence['id']!==$input['expected_revision']||$occurrence['wake_at']>reminder_utc_v1($now))
+                    throw new RuntimeException('This reminder changed. Review the current task.',409);
+            }
             $plan=['operation'=>$op,'id'=>(int)$r['id']];if($op==='snooze')$plan['minutes']=$input['minutes']??10;
             $out=reminder_execute_locked_v1($pdo,$owner,'controls:'.$agent,$key,json_encode($plan,JSON_THROW_ON_ERROR),$plan,[$r],$cid,$now,$r['timezone']);$message=$out['answer'];
         }
