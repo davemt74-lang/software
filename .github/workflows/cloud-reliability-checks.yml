@@ -1,0 +1,183 @@
+name: Cloud cloud-release-scope
+on:
+  push:
+    branches: ['cloud-verify/foundation-8b220800fc4a']
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run scope on c2f9173c7a1f
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          node tests/ci-workflow-consolidation.mjs
+          node tests/agent-missions-cloud-a4.mjs
+          php tests/cloud-release-scope-v1.php
+          python3 tests/github-release-manifest-v1.py
+          php tests/github-release-proof-v1.php
+          php tests/github-release-package-v1.php
+          php tests/github-release-installation-v1.php
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - name: Run release on c2f9173c7a1f
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          php tests/github-release-native-v1.php
+          php tests/github-release-coordination-native-v1.php
+          php tests/github-release-compatibility-v1.php
+          php tests/github-release-download-v1.php
+  delivery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run delivery on c2f9173c7a1f
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          node tests/github-release-http-v1.mjs
+          node tests/github-release-coordination-http-v1.mjs
+  mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: fixture
+      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_SECTION7_MYSQL_PASSWORD: fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - name: Run mysql on c2f9173c7a1f
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          php tests/github-release-proof-v1.php
+          php tests/github-release-native-v1.php
+          php tests/github-release-coordination-native-v1.php
+  canvas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run canvas on c2f9173c7a1f
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          node tests/chat-coding-canvas-browser.mjs
+          node tests/canvas-three-views-browser-v2.mjs
+  mainfeed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: fixture
+      VP3_SECTION7_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306'
+      VP3_SECTION7_MYSQL_PASSWORD: fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2f9173c7a1fa04ea0af2c7261e885e3ca514b84
+          persist-credentials: false
+          fetch-depth: 7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Run mainfeed on c2f9173c7a1f
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c2f9173c7a1fa04ea0af2c7261e885e3ca514b84"
+          node tests/main-feed-agent-navigation.mjs
+          node tests/gmail-scheduled-open-chat.mjs --closed
