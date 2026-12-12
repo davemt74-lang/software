@@ -111,7 +111,7 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             if(!$row)throw new RuntimeException('Run Database Upgrade for discovery.',503);
             $scope=hash('sha256',json_encode([$binding['revision'],$user['id'],$aid,$cid],JSON_THROW_ON_ERROR));
             $now=time();
-            if(($row['body']['trial']['expires']??0)>$now&&in_array($input['action']??'',['read','answer'],true)){
+            if(($row['body']['trial']['expires']??0)>$now){
                 $basis=$row['body']['trial']['basis'];$coverage=[];
                 $verified=vp3_initiative_evidence_v1($pdo,$live,new DateTimeImmutable('now',new DateTimeZone('UTC')),
                     false,[],$coverage,array_keys($basis),$aid,false);
@@ -126,7 +126,15 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 if(($input['scope']??null)!==$scope||($input['revision']??null)!==$row['revision']){
                     throw new RuntimeException('Another device updated this activity.',409);
                 }
-                $row['body']=vp3_discovery_change_v1($row['body'],$input,$now);
+                if(($input['action']??null)==='image_reaction'){
+                    if(!empty($row['body']['paused']))throw new RuntimeException('Curiosity is paused.',409);
+                    require_once __DIR__.'/agent-discovery-image-v1.php';
+                    $response=vp3_discovery_image_reaction_v1($pdo,$live,$aid,$cid,$input,$now);
+                    $previous=array_filter($row['body']['responses']??[],static fn($r)=>$r['id']!==$response['id']);
+                    $row['body']['responses']=array_slice([$response,...array_values($previous)],0,12);
+                }else{
+                    $row['body']=vp3_discovery_change_v1($row['body'],$input,$now);
+                }
                 $row['revision']=vp3_discovery_store_v1($pdo,$live,$binding,$row['revision'],$row['body']);
             }
             return vp3_discovery_public_v1($row,$now)+['scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];

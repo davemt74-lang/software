@@ -106,6 +106,15 @@ try{
     $finished=vp3_image_tick_v1($pdo,$u,vp3_image_row_v1($pdo,$u,$g['id']),'transportImage');
     check($finished['status']==='completed'&&$finished['active_lease_expires_at']===null&&imageCount()===1&&count($calls)===1,'one leased worker calls OpenAI, saves one actual PNG and clears its lease projection');
     check($finished['asset']['available']&&$finished['asset']['source']==='openai_image'&&str_contains($finished['asset']['url'],'media-library-file'),'the completed card references the existing private media route');
+    require_once dirname(__DIR__).'/includes/agent-discovery-v1.php';
+    require_once dirname(__DIR__).'/includes/agent-discovery-image-v1.php';
+    $feedback=['generation'=>$g['id'],'asset'=>$finished['asset']['id'],'aspect'=>'composition'];
+    $reaction=vp3_discovery_image_reaction_v1($pdo,$u,7,11,$feedback,time());
+    check($reaction['choice']==='Composition'&&$reaction['kind']==='image'&&!isset($reaction['prompt'],$reaction['asset'])
+        &&!str_contains(json_encode($reaction),$plan['prompt'])&&count($calls)===1,'An explicit reaction targets this finished image without a second image request or prompt copy');
+    reject(fn()=>vp3_discovery_image_reaction_v1($pdo,$u,7,12,$feedback,time()),'An image from another Chat cannot be used as feedback');
+    reject(fn()=>vp3_discovery_image_reaction_v1($pdo,$u,8,11,$feedback,time()),'Another Agent cannot submit this reaction');
+    reject(fn()=>vp3_discovery_image_reaction_v1($pdo,$u,7,11,array_replace($feedback,['asset'=>777777]),time()),'Feedback requires the exact image asset');
     $asset=media_studio_asset($finished['asset']['id'],$u);$meta=json_decode($asset['metadata_json'],true);check($meta['prompt']===$plan['prompt']&&$meta['usage']['total_tokens']===220&&$meta['width']===1024,'the private asset retains source prompt, model, dimensions and real usage');
     check(count($GLOBALS['imageUsage'])===1&&$GLOBALS['imageUsage'][0][5]['total_tokens']===220,'actual image-token usage reaches the existing quota accounting path');
     vp3_image_tick_v1($pdo,$u,vp3_image_row_v1($pdo,$u,$g['id']),'transportImage');check(count($calls)===1&&imageCount()===1,'reloading or repeated ticks never generate or save a second image');

@@ -25,6 +25,12 @@ try {
       const req=route.request(),path=new URL(req.url()).pathname;
       if(path==='/chat.php')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><main id="chatThread" data-view="chat"></main><div id="chatComposerShell"></div><div id="feed"></div>'});
       if(path==='/api/agent-top-of-mind-v1.php')return route.fulfill({json:{ok:true,state:{...top,observed_at:new Date().toISOString()}}});
+      if(path==='/media-library-file-v86.php')return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><circle cx="12" cy="10" r="7" fill="green"/></svg>'});
+      if(path==='/api/chat-image-studio-v1.php'){
+        const picture={id:15,available:true,media_type:'photo',url:'/media-library-file-v86.php?id=15',source:'openai_image'};
+        const generation={id:'a'.repeat(36),job_id:23,conversation_id:11,title:'Night lights',prompt:'Private example prompt',status:'completed',count:1,asset:picture,assets:[picture]};
+        return route.fulfill({json:{ok:true,state:{owner_user_id:1,agent_id:7,conversation_id:11,working_attention_binding:'session',contract:'vp3.image-studio.v1',source_revision:'1'.repeat(64),sources:[],generations:[generation,{...generation,id:'b'.repeat(36),conversation_id:12}],next_before:null,brainstorm:null}}});
+      }
       assert.equal(path,'/api/agent-discovery-v1.php');
       const body=req.postDataJSON();
       assert.equal(req.headers()['x-vp3-working-attention'],'session');
@@ -83,6 +89,27 @@ try {
     await page.locator('.vp3-d-bar button').click();await click('Forget');await panel.getByText('No reactions saved.').waitFor();
     await panel.getByLabel('Focus topic').fill('VP3 Cloud');
     await click('Set focus');await panel.getByText('VP3 Cloud',{exact:true}).waitFor();
+    await click('Close');
+    await page.evaluate(()=>{
+      window.VP3_IMAGE_STUDIO_V1={endpoint:'/api/chat-image-studio-v1.php',csrf:'csrf',ownerKey:'1',agentId:7,workingAttentionBinding:'session'};
+      document.body.append(Object.assign(document.createElement('div'),{id:'gallery',className:'vp3-chat-specialist-activity'}));
+    });
+    await page.addStyleTag({content:readFileSync('chat-image-studio-v1.css','utf8')});
+    await page.addScriptTag({content:readFileSync('chat-image-studio-v1.js','utf8')});
+    await page.evaluate(()=>{window.VP3ImageStudio.mountWorkspace(document.getElementById('gallery'),()=>({owner:1,agent:7,cid:11,hasChat:true,binding:'session'}),()=>{});});
+    const imagePanel=page.locator('.vp3-d-image');
+    await imagePanel.waitFor();
+    assert.equal(await imagePanel.count(),1);
+    await imagePanel.getByText('What caught your eye?').click();
+    const prior=writes.length;
+    await imagePanel.getByLabel('Image reaction').selectOption('composition');
+    assert.equal(writes.length,prior);
+    await imagePanel.getByText('Share with Curiosity').click();
+    await imagePanel.getByText(/Saved. Edit or forget/).waitFor();
+    assert.deepEqual([writes.at(-1).action,writes.at(-1).asset,writes.at(-1).aspect],['image_reaction',15,'composition']);
+    assert.ok(!JSON.stringify(writes).includes('Private example prompt'));
+    console.log('PASS finished image feedback',width);
+    await page.locator('.vp3-d-bar button').click();
     await click('Pause activities');await panel.getByText('Resume activities').waitFor();
     await page.evaluate(()=>{window.VP3ParticipantContinuity={selectedContext:()=>({id:1})};window.dispatchEvent(new Event('vp3:participant-selection-changed'));});
     await panel.waitFor({state:'hidden'});assert.equal(await page.locator('.vp3-d-bar').isVisible(),false);
