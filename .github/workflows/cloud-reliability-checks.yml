@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 77ffa141b4b40e3b53711a57a0494de7c34a85bd
+          ref: 4e3ebadcff85972efe757736f013f0cc9b8642cc
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -24,10 +24,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run posts on 77ffa141b4b4
+      - name: Run posts on 4e3ebadcff85
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "77ffa141b4b40e3b53711a57a0494de7c34a85bd"
+          test "$(git rev-parse HEAD)" = "4e3ebadcff85972efe757736f013f0cc9b8642cc"
           node tests/agent-learning-posts-browser-v1.mjs
   interactive:
     runs-on: ubuntu-24.04
@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 77ffa141b4b40e3b53711a57a0494de7c34a85bd
+          ref: 4e3ebadcff85972efe757736f013f0cc9b8642cc
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -48,10 +48,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run interactive on 77ffa141b4b4
+      - name: Run interactive on 4e3ebadcff85
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "77ffa141b4b40e3b53711a57a0494de7c34a85bd"
+          test "$(git rev-parse HEAD)" = "4e3ebadcff85972efe757736f013f0cc9b8642cc"
           node tests/agent-discovery-browser-v1.mjs
           node tests/agent-top-of-mind-followthrough-v1.mjs
   learning:
@@ -60,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 77ffa141b4b40e3b53711a57a0494de7c34a85bd
+          ref: 4e3ebadcff85972efe757736f013f0cc9b8642cc
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -68,10 +68,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run learning on 77ffa141b4b4
+      - name: Run learning on 4e3ebadcff85
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "77ffa141b4b40e3b53711a57a0494de7c34a85bd"
+          test "$(git rev-parse HEAD)" = "4e3ebadcff85972efe757736f013f0cc9b8642cc"
           php tests/agent-discovery-v1.php
           php tests/agent-curiosity-analysis-v1.php
           php tests/agent-initiative-brainstorm-specialist-v1.php
@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 77ffa141b4b40e3b53711a57a0494de7c34a85bd
+          ref: 4e3ebadcff85972efe757736f013f0cc9b8642cc
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -95,10 +95,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run knowledge on 77ffa141b4b4
+      - name: Run knowledge on 4e3ebadcff85
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "77ffa141b4b40e3b53711a57a0494de7c34a85bd"
+          test "$(git rev-parse HEAD)" = "4e3ebadcff85972efe757736f013f0cc9b8642cc"
           php tests/knowledge-library-v161-contract.php
           php tests/knowledge-library-v161-security-contract.php
           node tests/knowledge-library-v161-browser-contract.mjs
@@ -111,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 77ffa141b4b40e3b53711a57a0494de7c34a85bd
+          ref: 4e3ebadcff85972efe757736f013f0cc9b8642cc
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -119,10 +119,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run workers on 77ffa141b4b4
+      - name: Run workers on 4e3ebadcff85
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "77ffa141b4b40e3b53711a57a0494de7c34a85bd"
+          test "$(git rev-parse HEAD)" = "4e3ebadcff85972efe757736f013f0cc9b8642cc"
           php tests/agent-initiative-worker-v1.php
           php tests/agent-initiative-runtime-v1.php
   mysql:
@@ -145,7 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 77ffa141b4b40e3b53711a57a0494de7c34a85bd
+          ref: 4e3ebadcff85972efe757736f013f0cc9b8642cc
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -153,10 +153,10 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip, gd
           coverage: none
-      - name: Run mysql on 77ffa141b4b4
+      - name: Run mysql on 4e3ebadcff85
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "77ffa141b4b40e3b53711a57a0494de7c34a85bd"
+          test "$(git rev-parse HEAD)" = "4e3ebadcff85972efe757736f013f0cc9b8642cc"
           echo mysql
           php tests/agent-discovery-v1.php
           php tests/agent-curiosity-analysis-v1.php
@@ -181,7 +181,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 77ffa141b4b40e3b53711a57a0494de7c34a85bd
+          ref: 4e3ebadcff85972efe757736f013f0cc9b8642cc
           persist-credentials: false
           fetch-depth: 7
       - uses: shivammathur/setup-php@v2
@@ -194,10 +194,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: bash tools/install-ci-chromium.sh
-      - name: Run mainfeed on 77ffa141b4b4
+      - name: Run mainfeed on 4e3ebadcff85
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "77ffa141b4b40e3b53711a57a0494de7c34a85bd"
+          test "$(git rev-parse HEAD)" = "4e3ebadcff85972efe757736f013f0cc9b8642cc"
           node tests/main-feed-agent-navigation.mjs
           node tests/gmail-scheduled-open-chat.mjs --closed
           node tests/gmail-scheduled-open-chat.mjs
