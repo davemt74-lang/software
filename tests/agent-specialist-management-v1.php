@@ -82,6 +82,16 @@ $migration = vp3_specialist_management_migrate_existing_accounts_v1($pdo,2);
 sm_check($migration['migrated'] === 1 && $migration['remaining'] === 0, 'migration resumes without resetting earlier accounts');
 sm_check(vp3_specialist_management_migrate_existing_accounts_v1($pdo)['migrated'] === 0, 'migration is idempotent');
 $legacy = vp3_specialist_management_state_v1($pdo,sm_user(1));
+sm_check(!sm_item($legacy,'education')['enabled']&&sm_item($legacy,'education')['activity_mode']==='on_request',
+    'Education is opt-in after an existing account upgrade');
+$educationState=sm_save(1,'education',['enabled'=>true,'activity_mode'=>'on_request']);
+sm_check(sm_item($educationState,'education')['active']&&$educationState['slots']['used']===$legacy['slots']['used']
+    &&!vp3_specialist_runtime_access_v1($pdo,sm_user(1),'education',true)['allowed'],
+    'Education works on request without spending an extra specialist slot or starting background work');
+sm_save(1,'education',['activity_mode'=>'proactive']);
+sm_check(vp3_specialist_runtime_access_v1($pdo,sm_user(1),'education',true)['allowed'],'Owner can allow proactive Education');
+sm_save(1,'education',['enabled'=>false,'activity_mode'=>'on_request']);
+$legacy=vp3_specialist_management_state_v1($pdo,sm_user(1));
 sm_check(!sm_item($legacy,'video')['enabled'] && !sm_item($legacy,'video')['available'], 'migration does not grandfather a new paid Video slot');
 sm_check($legacy['migration'] === 'preserved' && $legacy['slots']['legacy'], 'saved legacy access is clearly labeled');
 sm_check(!sm_item(vp3_specialist_management_state_v1($pdo,sm_user(2)),'gmail')['available'], 'legacy migration does not grant product access to an unentitled account');

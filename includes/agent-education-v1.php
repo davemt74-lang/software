@@ -163,15 +163,20 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
     $access=vp3_specialist_runtime_access_v1($pdo,$user,'education');
     if(!$access['allowed'])return $state+['available'=>false,'reason'=>$access['reason']];
     if(!table_exists('agent_education_lessons_v1'))throw new RuntimeException('Run Database Upgrade.',503);
-    if(($write||$input['action']==='education_create')&&(($input['scope']??null)!==$scope||($input['revision']??null)!==$row['revision']))throw new RuntimeException('This Chat changed.',409);
+    $creating=in_array($input['action'],['education_create','education_workshop'],true);
+    if(($write||$creating)&&(($input['scope']??null)!==$scope||($input['revision']??null)!==$row['revision']))throw new RuntimeException('This Chat changed.',409);
     $state+=['available'=>true,'name'=>$access['display_name']?:'Education','mode'=>$access['activity_mode'],
         'filing'=>vp3_learning_can_file_v1($pdo,$user)];
+    if($input['action']==='education_status'){
+        require_once __DIR__.'/agent-education-workshops-v1.php';
+        return $state+['status'=>vp3_education_readiness_v1($pdo,$user,$binding,$row['body'])];
+    }
     if($input['action']==='education_sources'){
         require_once __DIR__.'/agent-education-sources-v1.php';
         $allowed=vp3_education_catalog_v1($pdo,$user);
         return $state+['tracks'=>array_values($allowed)]+vp3_education_sources_v1($pdo,$user,$binding,$allowed);
     }
-    if($input['action']==='education_create'){
+    if($creating){
         require_once __DIR__.'/agent-education-build-v1.php';
         return vp3_education_create_v1($pdo,$user,$binding,$row,$input)+$state;
     }
@@ -183,7 +188,9 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
         if($active&&!vp3_learning_current_v1($pdo,$user,$aid,$active))$active=null;
         $canSuggest=vp3_specialist_runtime_access_v1($pdo,$user,'education',true)['allowed']
             &&vp3_specialist_runtime_access_v1($pdo,$user,'curiosity',true)['allowed'];
-        return $state+['active'=>$active['activity']['title']??null,'can_suggest'=>$canSuggest,'items'=>array_slice($items,0,12),'more'=>count($items)>12,'offset'=>$offset,
+        require_once __DIR__.'/agent-education-workshops-v1.php';
+        $menu=!$active&&empty($row['body']['paused'])?vp3_education_workshop_menu_v1($pdo,$user):[];
+        return $state+['workshops'=>$menu,'next'=>vp3_education_next_v1(array_slice($items,0,12)),'active'=>$active['activity']['title']??null,'can_suggest'=>$canSuggest,'items'=>array_slice($items,0,12),'more'=>count($items)>12,'offset'=>$offset,
             'goal'=>$row['body']['goal']??'','paused'=>!empty($row['body']['paused']),'next_at'=>$row['body']['next_at']??0];
     }
     $id=$input['knowledge']??0;

@@ -43,7 +43,7 @@
     if(!id||entry!==id||!panel.open||pending)return;
     const mine=++serial,controller=new AbortController();pending=controller;body.inert=true;
     const timeout=setTimeout(()=>controller.abort(),name==='education_create'?90000:20000);
-    notice.textContent=name==='education_create'?'Building an exercise…':name==='education_sources'?'Checking your available sources…':name==='education_home'||name==='education_open'?'Opening your lessons…':'Saving…';
+    notice.textContent=name==='education_status'?'Checking delivery…':name==='education_workshop'?'Posting your example…':name==='education_create'?'Building an exercise…':name==='education_sources'?'Checking your available sources…':name==='education_home'||name==='education_open'?'Opening your lessons…':'Saving…';
     const payload={owner,agent,cid:id,csrf_token:csrf,action:name,...extra};
     if(session){payload.scope=session.scope;payload.revision=session.revision;}
     try{
@@ -66,7 +66,8 @@
       if(!state.available){
         const intro=section('Learn with your specialists',state.reason==='owner_disabled'?'Enable Education in specialist settings to begin. Choose On request or Proactive.':'Check your specialist settings to see whether Education is available.');
         intro.append(button('Specialist settings',settings));body.append(intro);
-      }else if(state.tracks)build(state);
+      }else if(state.status)readiness(state);
+      else if(state.tracks)build(state);
       else if(state.created)posted(state);
       else if(state.item)lesson(state.item,state.problem);
       else dashboard(state);
@@ -160,14 +161,49 @@
       Promise.resolve(chat()?.syncConversation?.(s.cid)).catch(()=>{});
     }
   }
+  function readiness(s){
+    const r=s.status,when=epoch=>new Date(epoch*1000).toLocaleString();
+    const reasons={paused:'Activities are paused. Resume in Focus & Curiosity.',
+      active:'There is an open exercise. Finish or skip it before the next invitation.',
+      education_on_request:'Education is set to On request. Choose Proactive to use practice progress in background reviews.',
+      curiosity_off:'Enable Curiosity and set it to Proactive to receive learning invitations.',
+      cooldown:'The next invitation is eligible after '+when(r.next_at)+'. You can still request an exercise.',
+      worker_waiting:'Waiting for the background service. Open Initiative Debug for the latest review.',
+      eligible:'A background review can suggest an exercise when there is a useful idea.'};
+    const labels={vp3_cloud:'VP3 Cloud',homeserver:'HomeServer',none:'No route',ready:'Available',
+      provider_configuration:'Check model provider settings',quota_exhausted:'Model allowance exhausted',
+      service_disabled:'Model service is disabled',route_check_required:'Waiting for a route check',route_unavailable:'No model route available'};
+    const describe=value=>labels[value]||String(value||'unknown').replaceAll('_',' ');
+    const auto=section('Automatic invitations',reasons[r.reason]||'Delivery status is unavailable.');
+    auto.append(hint('Background worker · '+describe(r.worker)),hint('Initiative · '+describe(r.worker_reason)));
+    if(r.last_success&&Number.isFinite(Date.parse(r.last_success)))auto.append(hint('Last successful worker check · '+new Date(r.last_success).toLocaleString()));
+    const manual=section('Custom exercises',describe(r.route)+' · '+describe(r.model));
+    manual.append(hint(s.filing?'Private Knowledge saving is available.':'Knowledge saving is unavailable. Check your permissions.'),
+      hint('Quick start examples use no model. This check does not generate an exercise.'));
+    body.append(auto,manual,group(action('Back to exercises',home),button('Specialist settings',settings)));
+  }
   function dashboard(s){
     const intro=section('Continue learning',s.goal||'Explore an idea, try a variation and test what you learned.');
     intro.className='edu-intro';
     if(!s.paused)intro.append(s.active?action('Open current exercise',()=>{panel.close();void window.VP3Discovery.open();}):action('New exercise',()=>request('education_sources')));
     if(s.active)intro.append(hint(s.active));
+    if(s.next&&!s.active)intro.append(el('p',s.next.title),button(s.next.label,()=>request('education_open',{knowledge:s.next.id})));
     intro.append(group(button('Focus & Curiosity',()=>{panel.close();void window.VP3Discovery.open();}),button('Specialist settings',settings)));
     body.append(intro);
     if(!s.filing)body.append(hint('Private exercise saving requires Knowledge access and Database Upgrade.'));
+    if(s.workshops?.length){
+      const examples=section('Quick start','These examples post directly in Chat. They use fictional data and require no model call.');
+      for(const w of s.workshops){
+        const item=el('article','','edu-row');
+        item.append(el('small',kind[w.kind]+' · '+(w.presentation==='inline'?'In Chat':'Opens in a larger window')),
+          el('h4',w.title),button('Post example',()=>request('education_workshop',{family:w.family})));
+        examples.append(item);
+      }
+      if(!s.items.length)body.append(examples);
+      else{
+        const more=el('details','','edu-status');more.append(el('summary','Quick start examples'),examples);body.append(more);
+      }
+    }
     const list=section('My exercises','Each shared lesson stays in your private Knowledge folder.');
     if(!s.items.length)list.append(hint('Choose More like this or Different angle on a Chat exercise to keep a copy here.'));
     for(const item of s.items){
@@ -187,8 +223,9 @@
       if(s.active)info.append(hint('One activity is open. Finish or skip it before starting another.'));
       else if(!s.can_suggest)info.append(hint('Enable Proactive for Education and Curiosity to use saved progress in automatic suggestions.'));
       else if(s.next_at*1000>Date.now())info.append(hint('Next invitation eligible after '+new Date(s.next_at*1000).toLocaleString()+'.'));
-      else info.append(hint('Ready for a useful suggestion during the next eligible background review.'));
+      else info.append(hint('An automatic exercise requires a fresh idea and an available background worker.'));
     }
+    info.append(button('Check delivery',()=>request('education_status')));
     body.append(info);
   }
   function describe(a){
