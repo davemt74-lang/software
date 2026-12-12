@@ -7,7 +7,7 @@ import {recoveryFixture} from './stem-recovery-fixture-v235.mjs';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright');
 const f=await recoveryFixture();let browser;
 try{
- const assets=['admin/admin.css','admin/stems-v107.css','admin/stems-extra-v107.css','admin/stem-controls.css','admin/stem-editor.js','admin/stem-master-clock-v201.js','admin/stem-buffer-scheduler-v202.js','admin/stem-project-loader.js','admin/stem-media-loader-v235.js','admin/stem-media-health-v235.js','admin/stem-transport-v200.js','admin/stem-agent-v131.js','editor-agent.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb.css','agent-orb-particles.css','editor-agent-v87.css','editor-agent-v107.css'];
+ const assets=['admin/stem-analysis.css','admin/stem-analysis.js','admin/stem-analysis-worker.js','admin/admin.css','admin/stems-v107.css','admin/stems-extra-v107.css','admin/stem-controls.css','admin/stem-editor.js','admin/stem-master-clock-v201.js','admin/stem-buffer-scheduler-v202.js','admin/stem-project-loader.js','admin/stem-media-loader-v235.js','admin/stem-media-health-v235.js','admin/stem-transport-v200.js','admin/stem-agent-v131.js','editor-agent.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb.css','agent-orb-particles.css','editor-agent-v87.css','editor-agent-v107.css'];
  for(const asset of assets){fs.mkdirSync(path.dirname(path.join(f.root,asset)),{recursive:true});fs.copyFileSync(asset,path.join(f.root,asset));}
  const layout=execFileSync(process.env.PHP_BINARY||'php',['-r',`
  function e($v){return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}function url($p){return $p;}function stem_format_duration($v){return '0:02';}
@@ -15,7 +15,7 @@ try{
  $maxDuration=1.296;$sourceTempo=170;$durationMeasures=0;$project=['project_name'=>'Recovery fixture','project_sample_rate'=>48000,'time_signature'=>'4/4'];
  $stems=json_decode($argv[1],true);eval('?>'.substr($source,$a,$b-$a).'</div>');
  `,JSON.stringify(f.stems)],{encoding:'utf8'}).replace(/(<audio\b[^>]*class="stem-audio"[^>]*)(>)/g,(_,attrs,end)=>attrs.replace(/preload="[^"]*"/g,'preload="none"').replace(/\bsrc=/g,'data-stem-media-source=')+end);
- const stems=f.stems.map((row,index)=>({id:row.id,name:row.stem_name,role:row.stem_role,duration:row.duration_seconds,durationMetadataRecovered:index===0,storedSourceDuration:index===0?0:row.duration_seconds,offset:0,volume:1,pan:0,channels:1,sampleRate:48000,sourceTempo:170,initialSourceStart:0,initialSourceEnd:row.duration_seconds,url:'/stem-media-v34.php?id='+row.id}));
+ const stems=f.stems.map((row,index)=>({id:row.id,mediaVersion:'fixture-'+row.id,name:row.stem_name,role:row.stem_role,duration:row.duration_seconds,durationMetadataRecovered:index===0,storedSourceDuration:index===0?0:row.duration_seconds,offset:0,volume:1,pan:0,channels:1,sampleRate:48000,sourceTempo:170,initialSourceStart:0,initialSourceEnd:row.duration_seconds,url:'/stem-media-v34.php?id='+row.id}));
  const cfg={userId:11,trackId:1,stems,duration:1.296,sourceTempo:170,projectTitle:'Recovery fixture',csrf:f.formData.csrf};
  const healthStyle=fs.readFileSync('admin/_footer.php','utf8').match(/<style data-stem-media-health-v229>([\s\S]*?)<\/style>/)?.[1];assert.ok(healthStyle);
  const missing=f.stems.at(-1),missingPath=path.join(f.root,missing.file_path.replace(/^\//,''));fs.unlinkSync(missingPath);
@@ -25,7 +25,7 @@ try{
  window.STONEFELLOW_NOTIFICATION_CENTER={};window.StonefellowPremiumVoiceV122={};
  window.VP3_ORB_CONFIG={ownerKey:'11',agentId:99,chatUrl:'/chat.php',voiceScript:'',drawerScript:''};
  </script>${['stem-master-clock-v201','stem-buffer-scheduler-v202','stem-transport-v200','stem-media-loader-v235','stem-project-loader','stem-editor','stem-media-health-v235','stem-agent-v131'].map(x=>`<script src="/admin/${x}.js"></script>`).join('')}
- <script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script></body></html>`;
+ <script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script><script data-worker="/admin/stem-analysis-worker.js" src="/admin/stem-analysis.js"></script></body></html>`;
  fs.writeFileSync(path.join(f.root,'fixture.html'),html);
  fs.writeFileSync(path.join(f.root,'studio-test.php'),`<?php header('Content-Type: application/json');$p=json_decode(file_get_contents('php://input'),true);echo json_encode(['ok'=>true,'session_id'=>1,'conversation_id'=>101,'history'=>[],'history_id'=>1,'assistant_message_id'=>55,'answer'=>'Your production is private.','commands'=>[]]);`);
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_EXECUTABLE_PATH,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
@@ -64,6 +64,12 @@ try{
  assert.equal(await page.evaluate(()=>window.StonefellowStemProjectLoaderV232.isPlaybackReady()),true,'late failures do not close the editor');
  fs.writeFileSync(latePath,f.mp3);await page.getByRole('button',{name:`Retry loading track ${late.id}`,exact:true}).click();
  await page.waitForFunction(id=>{const s=window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id);return !s.mediaUnavailable&&!!s.waveformData&&!s.waveformError;},late.id,{timeout:15000});
+ await page.getByRole('button',{name:'Analyze stems',exact:true}).click();
+ const panel=page.locator('.vp3-stem-analysis');
+ await panel.getByRole('button',{name:'Analyze stems',exact:true}).click();
+ await page.waitForFunction(()=>window.VP3StemAnalysis.snapshot().length===19,null,{timeout:30000});
+ assert.equal(await panel.locator('dl').count(),19);
+ await panel.getByRole('button',{name:'Close',exact:true}).click();
  await page.waitForFunction(()=>!!window.VP3AgentOrb,{timeout:10000});
  assert.equal(await page.evaluate(()=>window.VP3_ORB_CONFIG.agentId),7,'the editor conversation overrides another default Agent consistently');
  const recordingGuard=await page.evaluate(()=>{const r=window.STONEFELLOW_STUDIO_RUNTIME_V87,original=r.isCoreRecording;try{r.isCoreRecording=()=>true;return {recording:window.VP3_ORB_ADAPTER.state().recording,busy:window.VP3_ORB_ADAPTER.busy()};}finally{r.isCoreRecording=original;}});assert.deepEqual(recordingGuard,{recording:true,busy:true},'the shared orb honors the canonical recording state');
@@ -73,7 +79,7 @@ try{
  const mounted=await page.locator('.studio-agent-panel').boundingBox();assert.ok(mounted.x>=0&&mounted.x+mounted.width<=1441,'legacy panel transforms cannot displace the orb conversation');
  await page.locator('.studio-agent-panel textarea').fill('What needs attention in this production?');
  const request=page.waitForRequest(r=>r.url().endsWith('/studio-test.php')&&r.postDataJSON()?.action==='send');
- await page.locator('.studio-agent-panel button[type=submit]').click();const posted=(await request).postDataJSON();assert.equal(posted.agent_id,7);assert.equal(posted.conversation_id,101);
+ await page.locator('.studio-agent-panel button[type=submit]').click();const posted=(await request).postDataJSON();assert.equal(posted.state.source_analysis,undefined);assert.equal(posted.agent_id,7);assert.equal(posted.conversation_id,101);
  await page.locator('.editor-agent-line.assistant').filter({hasText:'Your production is private.'}).waitFor();
  await page.locator('.studio-agent-trigger').click();await page.locator('.studio-agent-orb-mounted').waitFor({state:'detached'});
  await page.evaluate(()=>window.VP3AgentOrb.open());await page.locator('.studio-agent-orb-mounted').waitFor({state:'visible'});
