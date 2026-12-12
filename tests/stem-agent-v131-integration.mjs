@@ -47,5 +47,5 @@ for(const [suite,marker] of [
   assert(String(run.stdout||'').includes(marker),`${suite} reports ${marker}`);
 }
 
-console.log('STEM_AGENT_V131_INTEGRATION=PASS');
 await import('./stem-receipts.mjs');
+console.log('STEM_AGENT_V131_INTEGRATION=PASS');

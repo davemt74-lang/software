@@ -156,6 +156,72 @@
     return `Done. I verified the Studio state${changes?` and logged ${changes} exact change${changes===1?'':'s'}`:''}. ${details}`.trim();
   }
 
+  let editing=false,mixedInput=false,lastReview=null;
+  for(const event of ['input','pointerdown','keydown']){
+    document.addEventListener(event,e=>{
+      if(editing&&e.isTrusted&&!panel.contains(e.target))mixedInput=true;
+    },true);
+  }
+  function attachReview(el,id,review,live=false){
+    const c=review?.candidate;
+    if(!c||!id)return;
+    const box=document.createElement('section');
+    box.style.cssText='display:flex;gap:6px;flex-wrap:wrap;margin:8px 0';
+    const label=document.createElement('span');
+    label.style.cssText='width:100%;font-size:13px';
+    label.setAttribute('role','status');
+    el.append(box);
+    let pending=false;
+    const valueOf=()=>bridge()?.getMixState?.()?.stems?.[c.stem_id]?.[c.control];
+    const format=value=>c.control==='trim'?value+' dB':Math.round(value*10000)/100+'%';
+    const submit=async choice=>{
+      if(pending)return;
+      pending=true;
+      box.querySelectorAll('button').forEach(b=>b.disabled=true);
+      try{
+        const data=await api({action:'feedback',choice,version:review.version||0,
+          history_id:id,value:valueOf(),media_health:bridge()?.getAgentState?.()?.media_health});
+        review.feedback=data.feedback;review.version=data.version;render();
+      }catch(error){
+        label.textContent=error.message||'Feedback was not saved.';
+        box.querySelectorAll('button').forEach(b=>b.disabled=false);
+      }finally{pending=false;}
+    };
+    function render(){
+      const feedback=review.feedback,choice=feedback?.choice;
+      const name=bridge()?.getAgentState?.()?.stems?.find(row=>row.id===c.stem_id)?.name||'Track '+c.stem_id;
+      label.textContent=name+' · '+c.control+' '+format(feedback?.value??c.value)+' · '+
+        ({accepted:'Saved for this song',corrected:'Correction saved',rejected:'Rejected',undone:'Undone',forgotten:'Preference removed'}[choice]||'Use for future suggestions?');
+      box.replaceChildren(label);
+      const add=(title,action)=>{
+        const button=document.createElement('button');button.type='button';button.textContent=title;
+        button.style.cssText='min-height:36px;padding:5px 9px;border-radius:8px;cursor:pointer';
+        button.onclick=()=>submit(action);box.append(button);
+      };
+      if(!choice||choice==='forgotten'||choice==='rejected'){
+        add('Remember for song','accepted');add('Reject','rejected');
+      }
+      add('Use adjusted value','corrected');
+      if(choice==='accepted'||choice==='corrected')add('Reject','rejected');
+      if(choice&&choice!=='forgotten')add('Forget','forgotten');
+    }
+    render();
+    if(live)lastReview={c,submit,review};
+  }
+  window.addEventListener('vp3:studio-undo',event=>{
+    if(!lastReview)return;
+    const {c,submit,review}=lastReview;
+    const value=state=>state?.stems?.[c.stem_id]?.[c.control];
+    if(value(event.detail.before)===c.value&&value(event.detail.after)===c.previous){
+      lastReview=null;
+      if(!['rejected','forgotten','corrected'].includes(review.feedback?.choice))void submit('undone');
+    }
+  });
+  function historyLine(h){
+    const el=line(h.role==='user'?'user':'assistant',h.message_text||'',h.status||'');
+    attachReview(el,h.id,h.review);
+    return el;
+  }
   async function sendMessage(message,inputMode='text'){
     const msg=String(message||'').trim();if(!msg||busy)return;
     historyEpoch+=1;
@@ -164,20 +230,27 @@
       const state=b?.getAgentState?.()||{};
       const d=await api({action:'send',message:msg,input_mode:inputMode,state});
       const reply=line('assistant',d.commands?.length?'Working on it…':(d.answer||''));const results=[];
-      b?.beginAgentEdit?.({request:msg,provider:d.provider||'',model:d.model||'',conversationId:Number(cfg.conversationId||0)});
+      for(const review of d.reviews||[])attachReview(reply,review.history_id,review);
+      mixedInput=false;editing=!!d.commands?.length;
+      if(editing)b?.beginAgentEdit?.({request:msg,provider:d.provider||'',model:d.model||'',conversationId:Number(cfg.conversationId||0)});
       const registry=await editorAgentReady;EditorAgent=registry||EditorAgent;if(EditorAgent)registerEditorSurface();
       for(const command of d.commands||[]){
         if(!EditorAgent?.hasSurface?.('stem')){results.push({status:'unsupported',result:'Universal Editor Agent Stem surface is unavailable.',verified:false});continue;}
         results.push(await EditorAgent.execute({surface:'stem',command,context:{request:msg,provider:d.provider||'',model:d.model||'',conversationId:Number(cfg.conversationId||0)}}));
       }
-      const ledger=await b?.endAgentEdit?.({request:msg,provider:d.provider||'',model:d.model||'',conversationId:Number(cfg.conversationId||0)});
+      const ledger=editing?await b?.endAgentEdit?.({historyId:Number(d.history_id),mixedInput}):null;
+      editing=false;
       const resultStatus=overallStatus(results);const responseText=finalReply(d.answer||'',results,ledger);
       const replyText=reply.querySelector('div');if(replyText)replyText.textContent=responseText;
       reply.querySelector('small').textContent+=` · ${resultStatus}`;
       const historyStatus=resultStatus==='failed'||resultStatus==='unsupported'?'failed':resultStatus==='cancelled'?'cancelled':'success';
       const resultText=results.map(r=>`[${r.status}] ${r.commandId?`${r.commandId}: `:''}${r.result}`).filter(Boolean).join('; ')+(ledger?.recorded&&ledger.changes?.length?` · ${ledger.changes.length} exact state changes logged`:'');
-      await api({action:'result',input_mode:inputMode,history_id:Number(d.history_id||0),assistant_message_id:Number(d.assistant_message_id||0),status:historyStatus,outcome:results.length?resultStatus:'answer',
+      const saved=await api({action:'result',mixed_input:mixedInput,input_mode:inputMode,history_id:Number(d.history_id||0),assistant_message_id:Number(d.assistant_message_id||0),status:historyStatus,outcome:results.length?resultStatus:'answer',
         event_id:ledger?.recorded?ledger.eventId:0,command_results:results.map(r=>({status:r.status,verified:r.verified===true})),result:resultText,result_text:responseText});
+      if(saved.candidate){
+        attachReview(reply,d.history_id,saved,true);
+        history.scrollTop=history.scrollHeight;
+      }
       void AgentContext?.refresh?.(true);
       const navigation=results.find(result=>result.status==='success'&&result.verified&&(result.redirect||result.raw?.redirect));
       busy=false;
@@ -189,7 +262,7 @@
         window.location.assign(target.toString());
       }else if(voice?.isEnabled())void voice.speak(responseText);else setAgentState('idle');
     }catch(error){
-      b?.cancelAgentEdit?.();busy=false;line('assistant',error.message||'Studio Agent failed.','error');
+      editing=false;b?.cancelAgentEdit?.();busy=false;line('assistant',error.message||'Studio Agent failed.','error');
       if(voice?.isEnabled())voice.resume(180);else setAgentState('idle');
     }finally{if(!panel.hidden)input.focus();}
   }
@@ -209,7 +282,7 @@
     historyLoaded=true;const epoch=historyEpoch;
     try{
       const d=await api({action:'history'});if(epoch!==historyEpoch)return;
-      history.innerHTML='';(d.history||[]).forEach(h=>line(h.role==='user'?'user':'assistant',h.message_text||'',h.status||''));
+      history.innerHTML='';(d.history||[]).forEach(h=>historyLine(h));
       if(d.before_id){
         const older=document.createElement('button');
         older.type='button';older.textContent='Earlier messages';history.prepend(older);
@@ -220,7 +293,7 @@
             const page=await api({action:'history',before_id:cursor});
             const offset=history.scrollHeight-history.scrollTop;
             const anchor=older.nextSibling;
-            for(const h of page.history)history.insertBefore(line(h.role==='user'?'user':'assistant',h.message_text||'',h.status||''),anchor);
+            for(const h of page.history)history.insertBefore(historyLine(h),anchor);
             cursor=page.before_id;
             if(!cursor)older.remove();
             history.scrollTop=history.scrollHeight-offset;

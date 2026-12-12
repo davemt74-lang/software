@@ -91,7 +91,25 @@ try{
  assert.deepEqual(readings,[[0,0],[.42,.42],[1.5,1.5],[1,1]]);
  await page.locator('#stemPlayButton').click();
  await page.waitForFunction(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.isPlaying(),{timeout:10000});
- await page.waitForTimeout(200);await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.pause());
+ const signal=await page.evaluate(async()=>{
+   const runtime=window.STONEFELLOW_STUDIO_RUNTIME_V87;
+   const analyser=runtime.getContext().createAnalyser();
+   const master=runtime.getMasterSource();master.connect(analyser);
+   try{
+     const values=new Float32Array(analyser.fftSize);
+     let peak=0;const start=runtime.getPosition();
+     for(let i=0;i<20;i++){
+       await new Promise(r=>setTimeout(r,15));
+       analyser.getFloatTimeDomainData(values);
+       for(const v of values)peak=Math.max(peak,Math.abs(v));
+       if(peak>.00001&&runtime.getPosition()>start+.05)break;
+     }
+     return {peak,elapsed:runtime.getPosition()-start};
+   }finally{master.disconnect(analyser);}
+ });
+ console.log('Master output',signal);
+ assert.ok(signal.peak>.00001&&signal.elapsed>0,'transport must advance with measurable master audio');
+ await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.pause());
  await page.waitForTimeout(300);assert.equal(await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.isPlaying()),false,'Stop remains authoritative');
  if(process.env.STEM_RECOVERY_SCREENSHOT){await page.screenshot({path:process.env.STEM_RECOVERY_SCREENSHOT,fullPage:true});}
  await page.setViewportSize({width:390,height:844});await page.locator('.studio-agent-trigger').click();
@@ -99,6 +117,24 @@ try{
  const mobilePanel=await page.locator('.studio-agent-panel').boundingBox();assert.ok(mobilePanel.x>=0&&mobilePanel.x+mobilePanel.width<=391,'one composer fits the mobile popup');
  const composer=await page.locator('.studio-agent-panel textarea').boundingBox();assert.ok(composer.height<90&&composer.y+composer.height<=844,'mobile composer is visible within the viewport');
  if(process.env.STEM_RECOVERY_SCREENSHOT)await page.screenshot({path:process.env.STEM_RECOVERY_SCREENSHOT.replace('.png','-mobile.png'),fullPage:true});
+ const actions=[];
+ await page.route('**/studio-test.php',route=>{
+   const body=route.request().postDataJSON();
+   if(body.action==='feedback'){
+     actions.push([body.choice,body.version,body.history_id]);
+     return route.fulfill({json:{ok:true,feedback:{choice:body.choice,value:body.value},version:body.version+1}});
+   }
+   if(body.action==='result')return route.fulfill({json:{ok:true,candidate:{stem_id:f.stems[0].id,control:'volume',value:.42,previous:1}}});
+   return route.fulfill({json:{ok:true,history_id:19,answer:'Reviewed level',commands:[]}});
+ });
+ await page.locator('.studio-agent-panel textarea').fill('Review level');
+ await page.locator('.studio-agent-panel button[type=submit]').click();
+ await page.getByRole('button',{name:'Remember for song',exact:true}).click({timeout:5000});
+ await page.getByText(/Saved for this song/).waitFor({timeout:5000});
+ await page.getByRole('button',{name:'Forget',exact:true}).click();
+ await page.getByText(/Preference removed/).waitFor({timeout:5000});
+ assert.deepEqual(actions,[['accepted',0,19],['forgotten',1,19]]);
+ await page.unroute('**/studio-test.php');
  assert.deepEqual(errors,[],'canonical editor and one Agent UI have no uncaught browser errors');
  await Promise.all([page.waitForNavigation(),page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})))]);
  await page.waitForFunction(()=>window.StonefellowStemProjectLoaderV232?.isPlaybackReady(),{timeout:15000});

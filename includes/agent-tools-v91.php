@@ -193,7 +193,7 @@ function agent_v91_sanitize_stem_commands(array $commands, array $state): array
     return array_slice($out,0,40);
 }
 
-function agent_v91_plan_stem(string $query,array $rawState,array $track,array $user,array $fallbackCommands=[]): array
+function agent_v91_plan_stem(string $query,array $rawState,array $track,array $user,array $fallbackCommands=[],array $preferences=[]): array
 {
     $state=agent_v91_sanitize_stem_state($rawState);
     if(isset($rawState['_studio_media']))$state['media_health']['sources']=$rawState['_studio_media'];
@@ -207,12 +207,17 @@ function agent_v91_plan_stem(string $query,array $rawState,array $track,array $u
         ."Use ui_click/ui_set/ui_select/ui_toggle with control_id ONLY from current state controls. Never invent IDs. Structured commands available: play,pause,save,save_as,tempo,reset_tempo,library,select,inspector,automation,mute,unmute,solo,unsolo,volume,pan,arm,monitor,record,live_mix_on,live_mix_off,live_track_on,live_track_off,plugin_picker,track_trim,send,route,plugin_param,plugin_bypass,plugin_remove,master_volume,bus_volume,bus_mute,aux_return,automation_point,automation_delete,automation_clear,clip_move,clip_trim,clip_gain,clip_fade,clip_mute,clip_split,clip_delete,loop_set,loop_clear,marker_add,region_add,reset_mix,zoom,snap,metronome.\n"
         ."Use only IDs present in current state. Never output code, selectors, URLs, shell commands, SQL, JavaScript, or unlisted commands. Destructive actions must remain conservative. Maximum 32 commands. You are also a conversational assistant inside Stem Studio: when the user is talking, checking whether you are listening, asking a question, reviewing work, or making a request that does not require a safe current Studio control, return a useful conversational answer with an empty commands array. Never turn normal conversation into a control-mapping error. Return JSON only: {\"answer\":\"grounded response\",\"commands\":[{\"type\":\"...\"}]}.";
     $instructions.=' Treat source readiness as browser evidence only. Never claim to hear audio. Defer whole-project recommendations while any source is missing, loading or unconfirmed. Allow targeted editing and repair.';
+    if($preferences && preg_match('/\b(suggest|recommend|advice|preferences?)\b/i',$query)){
+        $state['reviewed_mix_preferences']=$preferences;
+        $instructions.=' Explain the approved song preferences as optional suggestions. Do not execute a command.';
+    }
     $planned=agent_v90_llm_json(ai_v100_planner_context($user,$query,$state),$instructions,$complexity,$user,'stem_editor');
     if($planned['ok']??false){
         $data=(array)$planned['data'];$commands=agent_v91_sanitize_stem_commands(is_array($data['commands']??null)?$data['commands']:[],$state);
+        if(isset($state['reviewed_mix_preferences']))$commands=[];
         if($commands){$answer=trim((string)($data['answer']??''));if($answer==='')$answer='I prepared the requested Stem Studio changes.';return ['commands'=>$commands,'answer'=>$answer,'model'=>(string)$planned['model'],'provider'=>(string)($planned['provider']??''),'complexity'=>$complexity];}
         $advice=trim((string)($data['answer']??''));if($advice!=='')return ['commands'=>[],'answer'=>mb_strimwidth($advice,0,5000,'…'),'model'=>(string)$planned['model'],'provider'=>(string)($planned['provider']??''),'complexity'=>$complexity];
     }
-    if($fallback){return ['commands'=>$fallback,'answer'=>'I safely mapped the parts of that Studio request I could execute.','model'=>'deterministic_fallback','provider'=>'local','complexity'=>$complexity];}
+    if($fallback&&!isset($state['reviewed_mix_preferences'])){return ['commands'=>$fallback,'answer'=>'I safely mapped the parts of that Studio request I could execute.','model'=>'deterministic_fallback','provider'=>'local','complexity'=>$complexity];}
     return ['commands'=>[],'answer'=>'I could not complete that Studio request yet, but I am still listening. Try asking it conversationally or name the Studio control you want me to change.','model'=>(string)($planned['model']??''),'provider'=>(string)($planned['provider']??''),'complexity'=>$complexity];
 }
