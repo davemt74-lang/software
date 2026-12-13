@@ -35,10 +35,28 @@ try{
   let d=claim.device;d=ok(await mainAction('approve',{device_id:d.id,generation:d.generation,allow_location:false,request_id:randomUUID()})).device;
   const page=await phone.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/phone-location.php');await page.locator('#phone-tab-agent').click();
-  await page.locator('.phone-agent-approval').getByText(/No login is needed/).waitFor();
-  await page.locator('.phone-agent-approval').getByRole('button',{name:'Check for approval'}).click();
+  const gate=page.locator('.phone-agent-approval');
+  await gate.getByText(/No login is needed/).waitFor();
+  // Hold a resume check in flight. The holder must see progress immediately,
+  // before the next pairing heartbeat renders either approval button.
+  await page.evaluate(()=>{
+    const send=window.fetch.bind(window);
+    window.fetch=(url,options)=>new Promise(resolve=>{(window.heldReads??=[]).push(()=>resolve(send(url,options)));});
+    window.finishChecks=()=>{window.fetch=send;for(const start of window.heldReads)start();};
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  assert.equal(await gate.getByRole('button').isDisabled(),true);
+  assert.equal(await gate.getByRole('button').textContent(),'Checking…');
+  await page.evaluate(()=>window.finishChecks());
+  await gate.getByRole('button',{name:'Check for approval'}).click();
   await page.locator('.phone-agent-approval').getByText(/Still waiting for approval/).waitFor();
-  assert.ok((await page.locator('.phone-agent-approval').innerText()).includes(d.id.slice(0,8)));
+  assert.ok((await gate.innerText()).includes(d.id.slice(0,8)));
+  const agentSettings=page.locator('#phone-agent-enrollment');
+  assert.match(await agentSettings.textContent(),/Still waiting for approval/);
+  await page.locator('#phone-tab-connection').click();
+  await agentSettings.getByRole('button',{name:'Check for approval'}).click();
+  await agentSettings.getByText(/Still waiting for approval/).waitFor();
+  await page.locator('#phone-tab-agent').click();
   assert.equal((await pairedAction({action:'status',device_id:d.id})).state,'approval_required');
   assert.equal((await pairedAction({action:'enroll',device_id:d.id,confirmed:true,expected_revision:0,csrf_token:owner.csrf})).status,401);
   const browsed={...canvas,conversation_id:9}; // Open an existing Canvas while a different owned Chat is selected.

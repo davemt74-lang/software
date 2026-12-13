@@ -139,7 +139,7 @@
     const gate=make('section','','phone-agent-approval');
     gate.append(make('h1','Inbox'),make('p','Email drafts, custom canvases, images and private Agent results arrive here.'));
     const gateStatus=make('p');gateStatus.setAttribute('role','status');
-    let checkNote='',feedFailure=false;
+    let checkNote='',feedFailure=false,manualCheck=0;
     const checkApproval=button('Check for approval',()=>refreshStatus(true,true),'secondary');
     gate.append(gateStatus,checkApproval);
     host.append(gate,feedback,feed,detailHost);
@@ -485,15 +485,23 @@
           'In Phone Tracking, select '+(device?.name||'this phone')+' (#'+device?.id.slice(0,8)+'). Under Permissions, choose Allow Inbox access and Save Inbox access. No login is needed on this phone.');
       }
       enrollment.hidden=!device||device.status!=='approved';if(enrollment.hidden)return;
-      const signature=JSON.stringify([device.id,reachable,owner?.state,owner?.revision,owner?.scope_revision,owner?.agents,owner?.preferences,writing,note]);
+      const signature=JSON.stringify([device.id,reachable,owner?.state,owner?.revision,owner?.scope_revision,owner?.agents,owner?.preferences,writing,note,
+        owner?.state!=='ready'&&statusLoading,checkNote]);
       if(signature===settingsSignature)return;settingsSignature=signature;
       if(!enrollment.contains(enrollmentContent))enrollment.replaceChildren(enrollmentContent);
       enrollmentContent.replaceChildren();
       const heading=make('h2','My Agent on this phone');heading.id='phone-agent-enrollment-title';enrollmentContent.append(heading);
-      if(note)enrollmentContent.append(make('p',note,'phone-agent-feedback'));
+      if(note&&owner&&owner.state!=='approval_required')enrollmentContent.append(make('p',note,'phone-agent-feedback'));
       if(!reachable){enrollmentContent.append(make('p','Reconnect to check your private Agent workspace.'));return;}
-      if(!owner){enrollmentContent.append(make('p','Check whether this phone can receive your private Agent results.'),button('Check Agent access',()=>refreshStatus(true),'secondary'));return;}
-      if(owner.state==='approval_required'){enrollmentContent.append(make('p','Approve Inbox access for this phone in the main app’s Phone Tracking permissions. You do not need to sign in on the phone.'),button('Check for approval',()=>refreshStatus(true),'secondary'));return;}
+      if(!owner||owner.state==='approval_required'){
+        const waiting=owner?.state==='approval_required';
+        const feedback=make('p',statusLoading?'Checking this phone’s Inbox access…':checkNote||note||(waiting?
+          'Approve Inbox access for this phone in the main app’s Phone Tracking permissions. You do not need to sign in on the phone.':
+          'Check whether this phone can receive your private Agent results.'));
+        feedback.setAttribute('role','status');
+        const control=button(statusLoading?'Checking…':waiting?'Check for approval':'Check Agent access',()=>refreshStatus(true,true),'secondary');
+        control.disabled=statusLoading;enrollmentContent.append(feedback,control);return;
+      }
       if(owner.state==='sign_in_required'){
         enrollmentContent.append(make('p','Sign in as the account owner to receive your private Agent results and review email on this phone.'));
         const link=make('a','Sign in to your account');const url=new URL('login.php',location.href);url.searchParams.set('return_to',new URL('phone-location.php',location.href).pathname);link.href=url.href;
@@ -567,20 +575,28 @@
       }finally{inspecting=false;}
     }
     function refreshStatus(force=false,manual=false){
-      if(statusLoading)return statusWork;
+      if(statusLoading){
+        // A manual check joining a background refresh must still receive its result.
+        if(manual){manualCheck=statusSerial;renewed=false;renderEnrollment();}
+        return statusWork;
+      }
       statusWork=loadStatus(force,manual);
       return statusWork;
     }
     async function loadStatus(force,manual){
       if(!device||!reachable||document.hidden||statusLoading||!force&&Date.now()-statusAt<30000)return;
       const held=device.id,serial=++statusSerial;statusLoading=true;
-      if(manual){renewed=false;checkNote='';renderEnrollment();}
+      if(manual){manualCheck=serial;renewed=false;}
+      if(!owner||owner.state==='approval_required'||manual)renderEnrollment();
       try{
         const result=await api('status');if(device?.id!==held||serial!==statusSerial)return;
-        const value=status(result,held);checkNote='';
-        if(manual&&value.state==='approval_required'){
+        const value=status(result,held);
+        const requested=manualCheck===serial;
+        const stillPending=owner?.state==='approval_required'&&Boolean(checkNote);
+        checkNote='';
+        if((requested||stillPending)&&value.state==='approval_required'){
           checkNote='Checked. Still waiting for approval. In Phone Tracking, select '+(device.name||'this phone')+' (#'+held.slice(0,8)+'). Under Permissions, choose Allow Inbox access and Save Inbox access. No login is needed on this phone.';
-        }else if(manual&&value.state==='sign_in_required'){
+        }else if(requested&&value.state==='sign_in_required'){
           checkNote='The phone could not be verified. Check the connection in Phone settings.';
         }
         acceptStatus(value);statusAt=Date.now();
