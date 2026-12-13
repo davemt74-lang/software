@@ -379,6 +379,13 @@ $liveCoach=objective_fixture($coachee,true,false,true);
 $publicCoach=$liveCoach['public'];
 $coachRead=['mode'=>'coach','call_id'=>$publicCoach];
 $getPlan=static fn()=>action('operator_review',$coachRead);
+$training7=action('operator_review',['mode'=>'brief']+$coachBase)['learning']['guidance'];
+c($training7['state']==='off'&&$training7['methods'][0]['version']===$activeCoach['version'],'trial is available for explicit consideration only');
+$grant7=['mode'=>'guidance','decision'=>'approve','call_kind'=>'both','call_limit'=>1,
+    'revision'=>$training7['revision'],'method_key'=>$training7['methods'][0]['key']]+$coachBase;
+bad(fn()=>action('operator_review',$grant7,2),'other owner cannot approve Agent calls');
+bad(fn()=>action('operator_review',['csrf_token'=>'']+$grant7),'CSRF required for guidance');
+c($learnWrite($grant7)['guidance']['state']==='active','grant the exact approved trial to both eligible kinds');
 $plan6=$getPlan();
 c(array_column($plan6['goals'],'text')===['Who will attend?','Which day works?'],'current agenda, unresolved feedback and approved trial merge by objective');
 c($plan6['methods'][0]['approach']==='Ask for each name.'&&!str_contains(json_encode($plan6),'Do not send'),'approved words without private feedback');
@@ -417,6 +424,9 @@ denies(fn()=>$request6('suggest',['coach'=>$choose6,'receipts'=>$more6],29),409,
 $assist6=vp3_operator_live_assist_row_v1($pdo,$liveCoach['id']);
 c(count($inputs6)===2&&!(int)$assist6['suggestion_pending']&&(int)$assist6['suggestion_attempts']===2,'late reply revoked and billed attempt remains spent');
 c(!$getPlan()['methods'],'removed approach no longer present');
+$stopped7=action('operator_review',['mode'=>'brief']+$coachBase)['learning']['guidance'];
+c($stopped7['state']==='off'&&!$stopped7['methods'],'stopping the private trial also withdraws the call grant');
+bad(fn()=>$learnWrite(['revision'=>$stopped7['revision']]+$grant7),'stale trial cannot be reapproved');
 $finish6=static function(array $f)use($pdo){
     $status=form($f['child'],['ParentCallSid'=>$f['parent'],'CallStatus'=>'completed','CallDuration'=>'38']);
     c(vp3_phone_browser_status_v1($pdo,$status,signature('status',$status,$f['public']),$f['public'])['accepted'],'signed completed call');

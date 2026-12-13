@@ -102,7 +102,7 @@ function vp3_phone_voice_end_v140(string $spoken): string
 }
 
 /** Reuses Cloud inference and token charging, with an isolated phone-only prompt. */
-function vp3_phone_voice_ai_v140(PDO $pdo,int $ownerId,int $agentId,string $speech,array $history,string $objectives=''): array
+function vp3_phone_voice_ai_v140(PDO $pdo,int $ownerId,int $agentId,string $speech,array $history,string $objectives='',string $approach=''): array
 {
     $q=$pdo->prepare('SELECT * FROM users WHERE id=? LIMIT 1');$q->execute([$ownerId]);
     $user=$q->fetch(PDO::FETCH_ASSOC);
@@ -112,6 +112,7 @@ function vp3_phone_voice_ai_v140(PDO $pdo,int $ownerId,int $agentId,string $spee
     return ai_generate_chat_response($speech,$history,[],$user,'phone_voice',[
         'surface'=>'phone_voice','phone_agent_name'=>(string)$name,'phone_max_output_tokens'=>220,
         'phone_objectives'=>mb_strimwidth(trim($objectives),0,1200,'…'),
+        'phone_approach'=>mb_substr(trim($approach),0,500),
     ]);
 }
 

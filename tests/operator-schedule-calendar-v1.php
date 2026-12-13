@@ -160,6 +160,8 @@ $marker=json_decode((string)$q->fetchColumn(),true)['phone_v1'];
 c($marker['status']==='window_ended'&&$marker['contact_id']===$id&&$marker['conversation_id']===11,'missed window receipt opens the exact contact in the original Chat');
 $sent=0;
 $scenario=$argv[1]??'success';
+require_once __DIR__.'/operator-guidance-fixture-v1.php';
+[$guideTarget,$guideStrategy,$guidePolicy]=guidanceSetup((int)$id,'scheduled',1);
 $worker=vp3_operator_dispatch_tick_v1($pdo,function($request)use(&$sent,$plan,$pdo,$attempt,$unexpected,$scenario){
     ++$sent;
     c(!vp3_phone_transaction_active_v1($pdo)&&$request===$plan,'mock carrier receives the approved objective outside a transaction');
@@ -268,6 +270,7 @@ $confirmation=getenv('VP3_OPERATOR_TEST_KEYPAD')==='1'?['Digits'=>'1']:['SpeechR
 $consented=$answer('confirm',$confirmation,null,null,$recordCarrier);
 c(str_contains($consented,'input="speech"')&&$recordStarts===1,'explicit recipient consent starts recording before speech capture');
 c($answer('confirm',['Digits'=>'1'],null,null,$recordCarrier)===$hangup&&$recordStarts===1,'consent replay cannot start a second recording');
+require __DIR__.'/operator-guidance-scheduled-v1.php';
 $pdo->beginTransaction();
 try{
     c(str_contains($consented,'input="speech"')&&str_contains($consented,'event=turn1'),'consent begins a bounded speech turn');
