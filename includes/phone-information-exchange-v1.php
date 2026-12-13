@@ -128,11 +128,16 @@ function vp3_phone_information_view_v1(array $r,array $p,int $now):array
         'remind_epoch'=>$state==='pending'?(int)($r['remind_epoch']??0):0,'message'=>$hidden?'':$r['message'],'response'=>$hidden?'':$r['response'],'created_epoch'=>(int)$r['created_epoch'],
         'updated_epoch'=>(int)$r['updated_epoch'],'expires_epoch'=>(int)$r['expires_epoch']];
 }
-function vp3_phone_information_list_v1(PDO $pdo,array $d,array $p,int $now):array
+function vp3_phone_information_list_v1(PDO $pdo,array $d,array $p,int $now,?string $focus=null):array
 {
-    $rows=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND profile_id=?
-        AND created_epoch>? ORDER BY created_epoch DESC,exchange_id DESC LIMIT 20',
-        [(int)$d['owner_user_id'],$d['id'],$p['profile_id'],$now-VP3_PHONE_INFO_RETENTION_V1])->fetchAll(PDO::FETCH_ASSOC);
+    $select='SELECT * FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND profile_id=? AND created_epoch>?';
+    $args=[(int)$d['owner_user_id'],$d['id'],$p['profile_id'],$now-VP3_PHONE_INFO_RETENTION_V1];
+    $rows=vp3_phone_sql_v1($pdo,$select.' ORDER BY created_epoch DESC,exchange_id DESC LIMIT 20',$args)->fetchAll(PDO::FETCH_ASSOC);
+    if($focus!==null&&!in_array($focus,array_column($rows,'exchange_id'),true)){
+        // Resolve only the exact notified request under the same retention and phone scope.
+        $focused=vp3_phone_sql_v1($pdo,$select.' AND exchange_id=? LIMIT 1',[...$args,$focus])->fetch(PDO::FETCH_ASSOC);
+        if($focused){if(count($rows)===20)array_pop($rows);array_unshift($rows,$focused);}
+    }
     $available=vp3_phone_file_available_v1($pdo);
     $companion=[];
     if(function_exists('table_exists')&&table_exists('phone_call_shares_v1')&&$rows){
@@ -177,7 +182,8 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
     vp3_phone_information_need_v1(in_array($action,$allowed,true),403);
     if($action==='information_delete')return vp3_phone_information_delete_v1($pdo,$d,$input,$now);
     $p=vp3_phone_information_scope_v1($pdo,$d,$input,$now,$list);
-    if($list)return vp3_phone_information_list_v1($pdo,$d,$p,$now);
+    if($list)return vp3_phone_information_list_v1($pdo,$d,$p,$now,
+        $holder&&isset($input['focus_exchange_id'])?vp3_phone_information_id_v1($input['focus_exchange_id']):null);
     $id=vp3_phone_information_id_v1($input['exchange_id']??null);
     $scope=[(int)$d['owner_user_id'],$d['id'],$id];
     $r=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?'.vp3_phone_lock_v1($pdo),$scope)->fetch(PDO::FETCH_ASSOC);

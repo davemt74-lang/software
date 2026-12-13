@@ -35,9 +35,9 @@ function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,strin
         'state'=>$r['state'],'needs_action'=>(bool)$r['needs_action'],'priority'=>'normal',
         'occurred_epoch'=>(int)$r['occurred_epoch'],'updated_epoch'=>(int)$r['updated_epoch'],'target'=>$target];
 }
-function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int $now,int $limit=40): array
+function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int $now,int $limit=40,bool $canvasOnly=false): array
 {
-    $q=$pdo->prepare('SELECT source_kind,source_id FROM workspace_native_sources WHERE owner_user_id=? AND agent_id=? AND removed=0 ORDER BY updated_epoch DESC LIMIT '.($limit+1));
+    $q=$pdo->prepare('SELECT source_kind,source_id FROM workspace_native_sources WHERE owner_user_id=? AND agent_id=? AND removed=0 '.($canvasOnly?"AND source_kind='canvas' ":'').'ORDER BY updated_epoch DESC LIMIT '.($limit+1));
     $q->execute([(int)$user['id'],$agent]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];
     foreach(array_slice($rows,0,$limit) as $r){$v=vp3_phone_agent_source_resolve_v1($pdo,$user,$agent,$r['source_kind'],$r['source_id'],$now);if($v)$items[]=$v;}
     return ['items'=>$items,'has_more'=>count($rows)>$limit,'coverage'=>['agent_result'=>$GLOBALS['workspaceCoverage']??'ready']];
@@ -380,6 +380,12 @@ workspace_assert($pairedStatus['state']==='ready'&&$pairedStatus['authorization_
 $pairedBound=$bound($pairedStatus);$pairedRequest=static fn(array $data):array=>vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['device_id'=>$c]+$pairedBound+$data,$now);
 $newer=$pdo->prepare("INSERT INTO workspace_native_sources(source_id,owner_user_id,agent_id,conversation_id,source_kind,version,state,needs_action,occurred_epoch,updated_epoch,body) VALUES(?,2,0,?,'agent_result',1,'ready',0,?,?,'Later result')");
 for($n=300;$n<330;$n++)$newer->execute([(string)$n,$chat,$now,$now]);
+$badgeInput=['action'=>'feed','filter'=>'all','limit'=>1,'canvas_badge'=>true];
+$badgeRead=$pairedRequest($badgeInput);
+workspace_assert(!$badgeRead['items']&&$badgeRead['counts']['new_canvases']>0
+    &&$pairedRequest($badgeInput)['counts']['new_canvases']===$badgeRead['counts']['new_canvases'],
+    'A background badge poll counts canvases without disclosing feed content or marking anything seen');
+workspace_reject(422,fn()=>$pairedRequest($badgeInput+['visit'=>true]),'a badge check cannot double as an Inbox visit');
 $firstPinned=$pairedRequest(['action'=>'feed','limit'=>10]);
 workspace_assert($firstPinned['items'][0]['item_ref']===$nativeRefs['canvas'],'an explicitly delivered older Canvas appears first on the recipient phone');
 $allRefs=array_column($firstPinned['items'],'item_ref');$nextPage=$firstPinned;
@@ -424,6 +430,12 @@ $login(2,'other-password');$eNow=vp3_phone_agent_workspace_enrollment_v1($pdo,2,
 vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_agent_device_grant_v1($pdo,$owner2,$cDevice,array_replace($consent,['expected_revision'=>(int)$eNow['revision']]),$now));
 $_SESSION=$anonymousSession;$newScope=vp3_phone_agent_workspace_scope_v1($pdo,null,$tokenC,$c,false,$now);
 workspace_reject(409,fn()=>vp3_phone_agent_workspace_scope_current_v1($pdo,$pairedScope),'reapproving rotates the grant and invalidates old no-login review scopes');
+$pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET conversation_id=199999 WHERE owner_user_id=2 AND device_id=?')->execute([$c]);
+$restored=vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['action'=>'status','device_id'=>$c],$now);
+workspace_assert($restored['state']==='ready'&&$restored['agent']['id']===0&&$restored['conversation_id']===$chat
+    &&$restored['revision']===(int)$newScope['enrollment']['revision']+1,
+    'Status recovers a missing discussion only for the already granted owner and agent');
+$newScope=vp3_phone_agent_workspace_scope_v1($pdo,null,$tokenC,$c,false,$now);
 $pdo->exec("UPDATE users SET password_hash='rotated-owner-password' WHERE id=2");
 workspace_reject(403,fn()=>vp3_phone_agent_workspace_scope_current_v1($pdo,$newScope),'password rotation withdraws no-login delegated access');
 $pdo->exec("UPDATE users SET password_hash='other-password' WHERE id=2");

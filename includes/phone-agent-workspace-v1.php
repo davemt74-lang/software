@@ -274,7 +274,7 @@ function vp3_phone_agent_workspace_status_v1(PDO $pdo,?array $user,string $token
 {
     if (!vp3_phone_transaction_active_v1($pdo)) return vp3_phone_transaction_v1($pdo,
         static fn():array=>vp3_phone_agent_workspace_status_v1($pdo,$user,$token,$id,$now));
-    try{$paired=vp3_phone_agent_device_scope_v1($pdo,$token,$id,true,$now);if($paired!==null)return vp3_phone_agent_device_status_v1($pdo,$paired);}
+    try{$paired=vp3_phone_agent_device_scope_v1($pdo,$token,$id,true,$now,true);if($paired!==null)return vp3_phone_agent_device_status_v1($pdo,$paired);}
     catch(RuntimeException $error){if($error instanceof PDOException)throw $error;}
     $base=['state'=>'sign_in_required','enrolled'=>false,'owner_eligible'=>false,'enrollable'=>false,'revision'=>0,
         'enrollment_revision'=>0,'scope_revision'=>null,'device_id'=>$id,'agent'=>null,'conversation_id'=>null,
@@ -312,8 +312,11 @@ function vp3_phone_agent_workspace_status_v1(PDO $pdo,?array $user,string $token
 
 function vp3_phone_agent_workspace_primary_chat_v1(PDO $pdo,array $user,int $agent): int
 {
-    $row=vp3_phone_sql_v1($pdo,'SELECT id FROM chat_conversations WHERE user_id=? AND '.($agent>0?'user_agent_id=?':'user_agent_id IS NULL')
-        .' ORDER BY id DESC LIMIT 1',$agent>0?[(int)$user['id'],$agent]:[(int)$user['id']])->fetch(PDO::FETCH_ASSOC);
+    $sql='SELECT id FROM chat_conversations WHERE user_id=? AND '.($agent>0?'user_agent_id=?':'user_agent_id IS NULL');
+    foreach(['artist_workspace_id','team_workspace_id','is_shared'] as $column){
+        if(schema_metadata_column_exists($pdo,'chat_conversations',$column))$sql.=" AND COALESCE($column,0)=0";
+    }
+    $row=vp3_phone_sql_v1($pdo,$sql.' ORDER BY id DESC LIMIT 1',$agent>0?[(int)$user['id'],$agent]:[(int)$user['id']])->fetch(PDO::FETCH_ASSOC);
     if ($row) return (int)$row['id'];
     $chat=vp3_agent_chat_existing_conversation_v1($pdo,$user,$agent>0?['id'=>$agent]:null);
     return (int)$chat['id'];
@@ -353,7 +356,9 @@ function vp3_phone_agent_workspace_matches_v1(array $item,string $filter,int $no
 function vp3_phone_agent_workspace_feed_v1(PDO $pdo,array $scope,array $input): array
 {
     $filter=$input['filter']??'all';$limit=$input['limit']??10;$now=$scope['now'];
-    $visit=$input['visit']??false;vp3_phone_agent_workspace_need_v1(is_bool($visit));
+    $visit=$input['visit']??false;$badge=$input['canvas_badge']??false;
+    vp3_phone_agent_workspace_need_v1(is_bool($visit)&&is_bool($badge)
+        &&(!$badge||(!$visit&&$filter==='all'&&$limit===1&&!isset($input['cursor']))));
     vp3_phone_agent_workspace_need_v1(in_array($filter,['all','needs_you','for_you','history'],true)&&is_int($limit)&&$limit>=1&&$limit<=20);
     $after=null;
     if (isset($input['cursor'])) {
@@ -361,23 +366,43 @@ function vp3_phone_agent_workspace_feed_v1(PDO $pdo,array $scope,array $input): 
         $after=vp3_phone_agent_workspace_cursor_open_v1($scope,$filter,$limit,$input['cursor'],$now);
     }
     vp3_phone_agent_workspace_adapter_v1();
-    $discovery=vp3_phone_agent_sources_discover_v1($pdo,$scope['user'],$scope['agent']['id'],$now,40);
+    // The closed tab shows only new canvases. Never scan the mailbox or the
+    // owner's conversation history while Chat, Camera or another tab is active.
+    $discovery=vp3_phone_agent_sources_discover_v1($pdo,$scope['user'],$scope['agent']['id'],$now,40,$badge);
     vp3_phone_agent_workspace_need_v1(is_array($discovery['items']??null)&&count($discovery['items'])<=100,503);
     vp3_phone_agent_workspace_ingest_v1($pdo,(int)$scope['user']['id'],$scope['agent']['id'],$discovery['items'],$now);
-    $rows=vp3_phone_sql_v1($pdo,'SELECT item_ref,sequence_id FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=?'
+    // One resolution per item in this locked, device-specific feed request.
+    // Ignore a failed optional family rather than retrying its broken query
+    // for every historical item and discarding all of the healthy families.
+    $unavailable=array_keys(array_filter($discovery['coverage']??[],static fn($state)=>in_array($state,['unavailable','forbidden'],true)));
+    $exclude=$unavailable?' AND source_kind NOT IN ('.implode(',',array_fill(0,count($unavailable),'?')).')':'';
+    $identity=[(int)$scope['user']['id'],$scope['agent']['id'],...$unavailable];
+    $resolvedItems=[];
+    $resolve=static function(string $ref)use($pdo,$scope,&$resolvedItems):?array{
+        if(!array_key_exists($ref,$resolvedItems)){
+            try{$resolvedItems[$ref]=vp3_phone_agent_workspace_item_v1($pdo,$scope,$ref)['item'];}
+            catch(RuntimeException $error){
+                if($error instanceof PDOException||!in_array($error->getCode(),[403,404],true))throw $error;
+                $resolvedItems[$ref]=null;
+            }
+        }
+        return $resolvedItems[$ref];
+    };
+    $rows=$badge?[]:vp3_phone_sql_v1($pdo,'SELECT item_ref,sequence_id FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=?'.$exclude
         .($after!==null?' AND sequence_id<?':'').' ORDER BY sequence_id DESC LIMIT 101',
-        $after!==null?[(int)$scope['user']['id'],$scope['agent']['id'],$after]:[(int)$scope['user']['id'],$scope['agent']['id']])->fetchAll(PDO::FETCH_ASSOC);
+        $after!==null?[...$identity,$after]:$identity)->fetchAll(PDO::FETCH_ASSOC);
     // Explicit Canvas deliveries stay visible even when their canonical item is
     // older than the first feed page. Keep the ordinary sequence cursor intact.
     $pinned=[];$pinRefs=[];
-    if($filter!=='history'&&vp3_phone_agent_device_grants_ready_v1($pdo)){
+    $deliveries=!in_array('canvas',$unavailable,true)&&vp3_phone_agent_device_grants_ready_v1($pdo);
+    if(!$badge&&$filter!=='history'&&$deliveries){
         $sent=vp3_phone_sql_v1($pdo,'SELECT item_ref,MAX(created_epoch) AS sent_epoch FROM vp3_phone_canvas_deliveries_v1
             WHERE owner_user_id=? AND device_id=? AND grant_id=? AND created_epoch>?
             GROUP BY item_ref ORDER BY sent_epoch DESC,item_ref LIMIT 5',
             [(int)$scope['user']['id'],$scope['device']['id'],$scope['enrollment']['grant_id'],$now-86400])->fetchAll(PDO::FETCH_ASSOC);
         foreach($sent as $delivery){
-            try{$item=vp3_phone_agent_workspace_item_v1($pdo,$scope,$delivery['item_ref'])['item'];}
-            catch(RuntimeException $error){if(!$error instanceof PDOException&&in_array($error->getCode(),[403,404],true))continue;throw $error;}
+            $item=$resolve($delivery['item_ref']);
+            if(!$item)continue;
             if($item['receipt']['read_at']!==null||$item['receipt']['acknowledged_at']!==null
                 ||($item['receipt']['snoozed_until']!==null&&strtotime($item['receipt']['snoozed_until'])>$now)
                 ||!vp3_phone_agent_workspace_matches_v1($item,$filter,$now))continue;
@@ -389,21 +414,20 @@ function vp3_phone_agent_workspace_feed_v1(PDO $pdo,array $scope,array $input): 
     foreach(array_slice($rows,0,100) as $row) {
         $lastScanned=(int)$row['sequence_id'];
         if(isset($pinRefs[$row['item_ref']]))continue;
-        try { $resolved=vp3_phone_agent_workspace_item_v1($pdo,$scope,$row['item_ref']); }
-        catch(RuntimeException $e){if (!$e instanceof PDOException&&in_array($e->getCode(),[403,404],true))continue;throw $e;}
-        if (!vp3_phone_agent_workspace_matches_v1($resolved['item'],$filter,$now)) continue;
+        $item=$resolve($row['item_ref']);
+        if (!$item||!vp3_phone_agent_workspace_matches_v1($item,$filter,$now)) continue;
         if (count($items)===$limit) { $next=$lastAccepted??((int)$row['sequence_id']+1);break; }
-        $items[]=['sequence'=>(int)$row['sequence_id'],'item'=>$resolved['item']];
+        $items[]=['sequence'=>(int)$row['sequence_id'],'item'=>$item];
         $lastAccepted=(int)$row['sequence_id'];
     }
     if ($next===null&&count($rows)>100) $next=$lastScanned;
     $counts=['unread'=>0,'needs_action'=>0,'new_canvases'=>0,'complete'=>true];
-    $countRows=vp3_phone_sql_v1($pdo,'SELECT item_ref FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? ORDER BY sequence_id DESC LIMIT 201',
-        [(int)$scope['user']['id'],$scope['agent']['id']])->fetchAll(PDO::FETCH_ASSOC);
-    $counts['complete']=count($countRows)<=200&&empty($discovery['has_more']);
+    $countRows=vp3_phone_sql_v1($pdo,'SELECT item_ref FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=?'.$exclude
+        .($badge?" AND source_kind='canvas'":'').' ORDER BY sequence_id DESC LIMIT 201',$identity)->fetchAll(PDO::FETCH_ASSOC);
+    $counts['complete']=!$badge&&count($countRows)<=200&&empty($discovery['has_more']);
     foreach (($discovery['coverage']??[]) as $coverage) if (!in_array($coverage,['ready','not_supported'],true)) $counts['complete']=false;
     $countRefs=array_column(array_slice($countRows,0,200),'item_ref');
-    if(vp3_phone_agent_device_grants_ready_v1($pdo)){
+    if($deliveries){
         // A newly sent version may have an older canonical sequence. Include
         // this device's deliveries even when ordinary discovery has paged past it.
         $delivered=vp3_phone_sql_v1($pdo,'SELECT item_ref,MAX(created_epoch) AS sent_epoch FROM vp3_phone_canvas_deliveries_v1
@@ -413,14 +437,15 @@ function vp3_phone_agent_workspace_feed_v1(PDO $pdo,array $scope,array $input): 
         $countRefs=array_values(array_unique(array_merge($countRefs,array_column(array_slice($delivered,0,200),'item_ref'))));
     }
     foreach($countRefs as $countRef) {
-        try{$item=vp3_phone_agent_workspace_item_v1($pdo,$scope,$countRef)['item'];}
-        catch(RuntimeException $e){if(!$e instanceof PDOException&&in_array($e->getCode(),[403,404],true))continue;throw $e;}
+        $item=$resolve($countRef);
+        if(!$item)continue;
         if($item['source_kind']==='canvas'&&$item['receipt']['seen_at']===null){
             if($visit){
                 $item=vp3_phone_agent_workspace_mutate_v1($pdo,$scope,['operation'=>'seen','item_ref'=>$item['item_ref'],'expected_revision'=>$item['revision']])['item'];
                 foreach($items as &$listed)if($listed['item']['item_ref']===$item['item_ref'])$listed['item']=$item;unset($listed);
             }else $counts['new_canvases']++;
         }
+        if($badge)continue;
         if ($item['receipt']['read_at']===null) $counts['unread']++;
         if (vp3_phone_agent_workspace_matches_v1($item,'needs_you',$now)) $counts['needs_action']++;
     }
@@ -467,7 +492,7 @@ function vp3_phone_agent_workspace_request_v1(PDO $pdo,?array $user,string $toke
     $common=['action','device_id','csrf_token','enrollment_revision','scope_revision'];
     $fields=['status'=>[],'enroll'=>['confirmed','agent_id','expected_revision'],'select_agent'=>['agent_id','expected_revision'],
         'preferences'=>['notifications_enabled','expected_revision'],'revoke'=>['expected_revision'],
-        'feed'=>['filter','limit','cursor','visit'],'detail'=>['item_ref','expected_revision'],'discuss'=>['item_ref','expected_revision'],
+        'feed'=>['filter','limit','cursor','visit','canvas_badge'],'detail'=>['item_ref','expected_revision'],'discuss'=>['item_ref','expected_revision'],
         'mutate'=>['item_ref','expected_revision','operation','snooze_until']];
     vp3_phone_agent_workspace_need_v1(is_string($action)&&isset($fields[$action])&&!array_diff(array_keys($input),[...$common,...$fields[$action]]));
     if ($action==='status') return vp3_phone_agent_workspace_status_v1($pdo,$user,$token,$id,$now);

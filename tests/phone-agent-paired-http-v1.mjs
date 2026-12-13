@@ -36,6 +36,9 @@ try{
   const page=await phone.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/phone-location.php');await page.locator('#phone-tab-agent').click();
   await page.locator('.phone-agent-approval').getByText(/No login is needed/).waitFor();
+  await page.locator('.phone-agent-approval').getByRole('button',{name:'Check for approval'}).click();
+  await page.locator('.phone-agent-approval').getByText(/Still waiting for approval/).waitFor();
+  assert.ok((await page.locator('.phone-agent-approval').innerText()).includes(d.id.slice(0,8)));
   assert.equal((await pairedAction({action:'status',device_id:d.id})).state,'approval_required');
   assert.equal((await pairedAction({action:'enroll',device_id:d.id,confirmed:true,expected_revision:0,csrf_token:owner.csrf})).status,401);
   const browsed={...canvas,conversation_id:9}; // Open an existing Canvas while a different owned Chat is selected.

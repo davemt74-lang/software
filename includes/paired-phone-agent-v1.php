@@ -85,20 +85,37 @@ function vp3_paired_phone_bind_v1(PDO $pdo,string $id,int $owner,int $agent,int 
 
 function vp3_paired_phone_thread_v1(PDO $pdo,array $device): array
 {
+    return vp3_paired_phone_route_v1($pdo,$device,false)['origin'];
+}
+
+/**
+ * Keep the original pairing as the delivery key, even if the original agent
+ * was retired. A holder may send to the same owner's verified Main Feed only.
+ * This never rebinds Editor, file, request or Inbox permissions.
+ */
+function vp3_paired_phone_route_v1(PDO $pdo,array $device,bool $allowMainFeed): array
+{
     require_once __DIR__.'/agent-chat-boundary-v380.php';
     $owner=(int)$device['owner_user_id'];
     $thread=vp3_phone_sql_v1($pdo,'SELECT agent_id,conversation_id FROM vp3_paired_phone_threads_v1 WHERE owner_user_id=? AND device_id=?',
         [$owner,$device['id']])->fetch(PDO::FETCH_ASSOC);
     if ($thread) {
         $agent=(int)$thread['agent_id']; $cid=(int)$thread['conversation_id'];
-        if (!vp3_phone_camera_scope_v1($pdo,$owner,$agent,$cid)) throw new RuntimeException('Phone chat unavailable.',403);
+        if (!vp3_phone_camera_scope_v1($pdo,$owner,$agent,$cid)) {
+            if(!$allowMainFeed||!vp3_phone_obsolete_private_chat_v1($pdo,$owner,$cid))
+                throw new RuntimeException('Phone chat unavailable.',403);
+            $feed=vp3_main_feed_v1($pdo,$owner);
+            if(!$feed||!vp3_phone_camera_scope_v1($pdo,$owner,$feed['agent_id'],$feed['conversation_id']))
+                throw new RuntimeException('Phone chat unavailable.',403);
+            return ['origin'=>['agent_id'=>$agent,'conversation_id'=>$cid],'recovery'=>$feed];
+        }
     } else {
         $feed=vp3_main_feed_v1($pdo,$owner);
         if(!$feed)throw new RuntimeException('The account owner must create Main Feed with + in Chats.',409);
         $agent=$feed['agent_id'];$cid=$feed['conversation_id'];
         vp3_paired_phone_bind_v1($pdo,$device['id'],$owner,$agent,$cid);
     }
-    return ['agent_id'=>$agent,'conversation_id'=>$cid];
+    return ['origin'=>['agent_id'=>$agent,'conversation_id'=>$cid],'recovery'=>null];
 }
 
 function vp3_paired_phone_request_id_v1(mixed $value): string
@@ -117,17 +134,23 @@ function vp3_paired_phone_message_v1(mixed $value): string
     return $message;
 }
 
-function vp3_paired_phone_turns_v1(PDO $pdo,string $id,?string $focusRequest=null): array
+function vp3_paired_phone_turns_v1(PDO $pdo,string $id,?string $focusRequest=null,?array $recovery=null): array
 {
     $select="SELECT t.request_id,t.message,t.reply,t.state,t.lease_until,o.message AS owner_reply
         FROM vp3_paired_phone_turns_v1 t LEFT JOIN vp3_paired_phone_owner_replies_v1 o ON o.phone_message_id=t.user_message_id
         JOIN vp3_paired_phone_threads_v1 b ON b.device_id=t.device_id AND b.owner_user_id=t.owner_user_id ".vp3_paired_phone_origin_sql_v1($pdo)."
             JOIN chat_conversations tc ON tc.id=t.conversation_id AND tc.user_id=t.owner_user_id AND COALESCE(tc.user_agent_id,0)=t.agent_id WHERE t.device_id=?";
-    $rows=vp3_phone_sql_v1($pdo,$select.' ORDER BY COALESCE(o.owner_message_id,t.assistant_message_id,t.user_message_id) DESC LIMIT 30',[$id])->fetchAll(PDO::FETCH_ASSOC);
+    $args=[$id];
+    if($recovery!==null){
+        // A stale origin must never reopen historical messages outside Main Feed.
+        $select.=' AND t.agent_id=? AND t.conversation_id=?';
+        $args[]=$recovery['agent_id'];$args[]=$recovery['conversation_id'];
+    }
+    $rows=vp3_phone_sql_v1($pdo,$select.' ORDER BY COALESCE(o.owner_message_id,t.assistant_message_id,t.user_message_id) DESC LIMIT 30',$args)->fetchAll(PDO::FETCH_ASSOC);
     // A notification can refer to a reply that has moved beyond the recent
     // page. Include at most one exact turn, still bound to this private thread.
     if($focusRequest!==null&&!in_array($focusRequest,array_column($rows,'request_id'),true)){
-        $focused=vp3_phone_sql_v1($pdo,$select.' AND t.request_id=? LIMIT 1',[$id,$focusRequest])->fetch(PDO::FETCH_ASSOC);
+        $focused=vp3_phone_sql_v1($pdo,$select.' AND t.request_id=? LIMIT 1',[...$args,$focusRequest])->fetch(PDO::FETCH_ASSOC);
         if($focused)$rows[]=$focused;
     }
     $now=time();
@@ -181,17 +204,18 @@ function vp3_paired_phone_chat_v1(PDO $pdo,string $token,string $action,array $i
         if (!hash_equals($device['token_hash'],$hash) || $device['device_status']!=='approved' || (int)$device['expires_at']<=time())
             throw new RuntimeException('Phone unavailable.',403);
         if (!$send && !vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_threads_v1 WHERE device_id=?',[$id])->fetchColumn()) return ['turns'=>[]];
-        $thread=vp3_paired_phone_thread_v1($pdo,$device);
-        if (!$send) return vp3_paired_phone_turns_v1($pdo,$id,$focus);
+        $route=vp3_paired_phone_route_v1($pdo,$device,true);
+        $thread=$route['origin'];$recovery=$route['recovery'];
+        if (!$send) return vp3_paired_phone_turns_v1($pdo,$id,$focus,$recovery);
         $existing=vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_turns_v1 WHERE device_id=? AND request_id=?',[$id,$rid])->fetchColumn();
         if ($existing!==false) {
             if ($existing!==$message) throw new RuntimeException('Phone message changed.',409);
-            return vp3_paired_phone_turns_v1($pdo,$id);
+            return vp3_paired_phone_turns_v1($pdo,$id,null,$recovery);
         }
         $now=time();
         if ((int)vp3_phone_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_paired_phone_turns_v1 WHERE owner_user_id=? AND attempted_at>?',[$owner,$now-60])->fetchColumn()>=20)
             throw new RuntimeException('Please wait before trying again.',429);
-        $feed=vp3_main_feed_v1($pdo,$owner);
+        $feed=$recovery??vp3_main_feed_v1($pdo,$owner);
         if(!$feed)throw new RuntimeException('The account owner must create Main Feed with + in Chats.',409);
         $cid=$feed['conversation_id'];
         $withOrigin=schema_metadata_column_exists($pdo,'vp3_paired_phone_turns_v1','origin_conversation_id');
@@ -204,6 +228,6 @@ function vp3_paired_phone_chat_v1(PDO $pdo,string $token,string $action,array $i
             user_message_id,state,lease_until,attempted_at$originColumns) VALUES (?,?,?,?,?,?,?,'waiting',0,?$originSlots)",
             [$id,$owner,$feed['agent_id'],$cid,$rid,$message,$marker,$now,...$originValues]);
         vp3_phone_owner_activity_notice_v1($pdo,$owner,$id,'response','chat:'.$marker,'chat.php?agent='.($feed['agent_id']?:'system').'&conversation_id='.$cid.'&message_id='.$marker,$now);
-        return vp3_paired_phone_turns_v1($pdo,$id);
+        return vp3_paired_phone_turns_v1($pdo,$id,null,$recovery);
     });
 }

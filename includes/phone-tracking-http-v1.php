@@ -100,5 +100,15 @@ function vp3_phone_http_error_v1(Throwable $error): void
     if ($status === 503 && $error::class === RuntimeException::class && $error->getMessage() === 'Upgrade required.') {
         $result['code'] = 'upgrade_required';
     }
+    if($error::class===RuntimeException::class){
+        $code=match($error->getMessage()){
+            'Phone chat unavailable.'=>'chat_unavailable',
+            'Phone unavailable.','Phone connection unavailable.','This phone is unavailable.'=>'connection_changed',
+            'The account owner must create Main Feed with + in Chats.'=>'main_feed_required',
+            'Run Database Upgrade to route phone messages to Main Feed.'=>'upgrade_required',
+            default=>null,
+        };
+        if($code!==null)$result['code']=$code;
+    }
     echo json_encode($result);
 }

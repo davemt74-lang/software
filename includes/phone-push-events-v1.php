@@ -125,7 +125,7 @@ function vp3_phone_lock_screen_agent_v1(PDO $pdo,int $owner): string
     if (schema_metadata_column_exists($pdo,'user_agents','is_default')) {
         $name=(string)vp3_phone_sql_v1($pdo,"SELECT display_name FROM user_agents WHERE owner_user_id=? AND is_active=1 AND is_default=1 AND agent_role<>'platform_admin' ORDER BY id LIMIT 1",[$owner])->fetchColumn();
     }
-    return vp3_phone_push_caption_v1($name,40) ?: (function_exists('system_agent_name') ? vp3_phone_push_caption_v1(system_agent_name(),40) : 'Your agent');
+    return vp3_phone_push_caption_v1($name,40) ?: (function_exists('system_agent_name') ? vp3_phone_push_caption_v1(system_agent_name(),40) : '') ?: 'Your agent';
 }
 
 function vp3_phone_action_caption_v1(string $kind,string $actor): array
@@ -206,14 +206,13 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
         if($type==='owner_trip_delay'){
             $empty['trip_delay_minutes']=vp3_phone_trip_delay_source_minutes_v1($pdo,$current,$source,$now);
             if ($empty['trip_delay_minutes']===null) return $empty;
-            if ($actionOnly) return ['activity_preview'=>['title'=>$sender,'body'=>'Running late. Tap to see the trip update.']];
-            if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'Running late. Tap to see the trip update.']];
+            if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'Running about '.$empty['trip_delay_minutes'].' minutes late.']];
             return $empty+['sender_name'=>$sender];
         }
         if($type==='owner_trip_eta'){
             $empty['trip_eta_arrival_epoch']=vp3_phone_trip_eta_alert_source_v1($pdo,$current,$source,$now);
             if ($empty['trip_eta_arrival_epoch']===null) return $empty;
-            if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'Arrival time changed. Tap to see the updated arrival time.']];
+            if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'The estimated arrival time for your shared trip changed.']];
             return $empty+['sender_name'=>$sender];
         }
         $target=vp3_phone_push_source_target_v1($pdo,$current,$source,$now);
@@ -327,11 +326,13 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             }
         }
         if(!$caption)return $empty+['preview_result'=>'no_template'];
-        [$action,$instruction]=$caption;
+        [$action]=$caption;
         $action=vp3_phone_push_caption_v1($action,100);
         $excerpt=vp3_phone_push_caption_v1((string)($caption[2]??''),160);
-        $summary=$action.'.'.($excerpt!==''?' “'.$excerpt.'”':'');
-        $body=vp3_phone_push_caption_v1($summary,159-mb_strlen($instruction)).' '.$instruction;
+        // Put the event and permitted detail on the lock screen. The event
+        // reference already supplies navigation, so leave the space for the message.
+        $body=$action.'.';
+        if($excerpt!=='')$body.=' “'.vp3_phone_push_caption_v1($excerpt,157-mb_strlen($body)).'”';
         return $empty+['activity_preview'=>['title'=>$sender,'body'=>$body]];
     }catch(RuntimeException $error){
         if($error instanceof PDOException||!in_array($error->getCode(),[401,403,404,409],true))throw $error;

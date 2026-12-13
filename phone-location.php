@@ -37,7 +37,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <meta name="apple-mobile-web-app-title" content="VP3 Phone">
   <link rel="manifest" href="phone-app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/phone-pwa/icon-180.png">
-  <script src="phone-pwa-v1.js?v=3" defer></script>
+  <script src="phone-pwa-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-pwa-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="assets/phone-map/leaflet.css">
   <script src="assets/phone-map/leaflet.js" defer></script>
   <link rel="stylesheet" href="phone-location-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.css'), 0, 12) ?>">
@@ -46,12 +46,12 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-trip-history-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-history-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-trip-status-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-owner-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-owner-location-v1.js'), 0, 12) ?>" defer></script>
-  <link rel="stylesheet" href="phone-agent-workspace-v1.css?v=3">
+  <link rel="stylesheet" href="phone-agent-workspace-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-workspace-v1.css'), 0, 12) ?>">
   <link rel="stylesheet" href="agent-email-call-settings-v1.css?v=1">
   <link rel="stylesheet" href="phone-remote-dialer-v1.css?v=1">
   <link rel="stylesheet" href="phone-managed-call-ui-v1.css?v=3">
   <link rel="stylesheet" href="phone-camera-app-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-camera-app-v1.css'), 0, 12) ?>">
-  <script src="phone-camera-ice-v1.js?v=1" defer></script>
+  <script src="phone-camera-ice-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-camera-ice-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-recording-holder-v1.css?v=1">
   <link rel="stylesheet" href="phone-media-drafts-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-drafts-v1.css'), 0, 12) ?>">
   <script src="phone-media-drafts-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-drafts-v1.js'), 0, 12) ?>" defer></script>
@@ -66,7 +66,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="task-controls-voice-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/task-controls-voice-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-companion-shortcuts-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-companion-shortcuts-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-share.css">
-  <script src="phone-share.js" defer></script>
+  <script src="phone-share.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-share.js'), 0, 12) ?>" defer></script>
   <script src="./phone-offline-shopping.js" defer></script>
   <script src="phone-task-lists-v3.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-task-lists-v3.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-review-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-holder-v1.js'), 0, 12) ?>" defer></script>
@@ -75,7 +75,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-media-v1.js?v=1" defer></script>
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
-  <script src="phone-agent-workspace-v1.js?v=8" defer></script>
+  <script src="phone-agent-workspace-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-workspace-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-save-place-v1.js?v=2" defer></script>
   <script src="phone-information-ui-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-information-ui-v1.js'),0,12) ?>" defer></script>
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
@@ -299,7 +299,6 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   </section>
   <section id="phone-chat" role="tabpanel" aria-labelledby="phone-tab-chat" hidden>
   <p id="phone-offline-entry" hidden><a href="?shopping=offline">Open offline shopping list</a></p>
-    <button type="button" id="phone-share-open" hidden>Send this to my agent</button>
     <nav id="phone-companion-shortcuts" aria-label="Continue on this phone" hidden></nav>
     <div class="phone-chat-history" id="phone-chat-history" tabindex="0" aria-label="Chat history" role="region">
       <h1 id="phone-chat-title">Chat</h1>
@@ -368,9 +367,13 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
       <div id="phone-apps" class="phone-apps" role="group" aria-label="Phone apps" hidden>
         <h2>Phone apps</h2>
         <button type="button" id="phone-app-camera"><span aria-hidden="true" class="phone-app-icon camera-icon"></span>Camera</button>
+        <button type="button" id="phone-share-open" hidden><span aria-hidden="true" class="phone-app-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z"/></svg></span>Send this to my agent</button>
         <button type="button" id="phone-app-save-place" hidden><span aria-hidden="true" class="phone-app-icon place-icon"></span>Save location</button>
       </div>
-      <p id="phone-chat-status" role="status" hidden></p>
+      <div class="phone-chat-feedback">
+        <p id="phone-chat-status" role="status" hidden></p>
+        <button type="button" class="text-button" id="phone-chat-reload" hidden>Reload messages</button>
+      </div>
       <form id="phone-chat-form">
         <button type="button" id="phone-apps-toggle" aria-label="Phone apps" aria-expanded="false" aria-controls="phone-apps"><span aria-hidden="true">+</span></button>
         <button type="button" id="clip-attach" aria-label="Attach video" title="Attach video" disabled><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-3v10l-6-3z"/></svg></button>

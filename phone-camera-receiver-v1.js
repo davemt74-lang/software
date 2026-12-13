@@ -129,9 +129,10 @@
         transceivers[0].direction = 'recvonly';
         const description = await peer.createAnswer();
         if (ended) return;
-        await peer.setLocalDescription(description);
+        const ice=window.VP3PhoneCameraICE;
+        if(!ice.describe)await peer.setLocalDescription(description);
         if (ended) return;
-        const sdp = await window.VP3PhoneCameraICE.gather(peer, lifetime.signal);
+        const sdp = ice.describe ? await ice.describe(peer,lifetime.signal,description) : await ice.gather(peer,lifetime.signal);
         if (ended) return;
         const data = await request('answer', {sdp}, lifetime.signal);
         if (ended) return;
@@ -143,8 +144,9 @@
         frameTime = performance.now();
         authorizedAt = frameTime;
         healthTimer = setInterval(() => { void health(); }, 500);
-      } catch {
-        if (!ended) finish('unavailable', 'Could not connect to this camera preview.');
+      } catch (error) {
+        if (!ended) finish('unavailable',error.code==='camera_route_unavailable'
+          ? 'No video route found. Check the VP3 camera relay or try another network.' : 'Could not connect to this camera preview.');
       } finally {
         answering = false;
       }

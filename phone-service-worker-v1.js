@@ -14,7 +14,7 @@ function phonePushPayload(event){
     const display=value.display;
     if(display!==undefined && (!display || typeof display.title!=='string' || !display.title.trim()
       || Array.from(display.title).length>40 || Object.keys(display).some(key=>!['title','body'].includes(key))
-      || (display.body!==undefined && (typeof display.body!=='string'||Array.from(display.body).length>160))))return null;
+      || typeof display.body!=='string'||!display.body.trim()||Array.from(display.body).length>160))return null;
     return {v:1,event_ref:value.event_ref,receipt_token:value.receipt_token,display};
   }catch(_error){return null;}
 }
@@ -33,12 +33,12 @@ async function phonePushActivityPreview(payload){
     if(value?.ok!==true)return {reason:'unavailable'};
     const minutes=value.trip_delay_minutes,arrival=value.trip_eta_arrival_epoch,now=Math.floor(Date.now()/1000);
     const sender=typeof value.sender_name==='string'&&value.sender_name.trim()&&Array.from(value.sender_name).length<=40?value.sender_name:null;
-    if([5,10,15].includes(minutes))return {title:sender??'Running late',body:'Running about '+minutes+' minutes late. Tap to view the trip.'};
+    if([5,10,15].includes(minutes))return {title:sender??'Running late',body:'Running about '+minutes+' minutes late.'};
     if(Number.isSafeInteger(arrival)&&arrival>now&&arrival<=now+7*86400+1){
       const date=new Date(arrival*1000);
       const sameDay=date.toDateString()===new Date().toDateString();
       const format={hour:'numeric',minute:'2-digit',...(sameDay?{}:{weekday:'short',month:'short',day:'numeric'})};
-      return {title:sender??'Arrival time changed',body:'New estimated arrival · '+date.toLocaleString([],format)+'. Tap to view the trip.'};
+      return {title:sender??'Arrival time changed',body:'New estimated arrival · '+date.toLocaleString([],format)+'.'};
     }
     const preview=value.activity_preview;
     if(typeof preview?.title==='string'&&preview.title.trim()&&Array.from(preview.title).length<=80
@@ -146,18 +146,22 @@ self.addEventListener('message',event=>{
 });
 self.addEventListener('push',event=>{
   const payload=phonePushPayload(event);
-  // Duplicate delivery uses the same tag instead of silently discarding a push.
-  const options={body:'Tap to view your update.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
-    tag:payload?'vp3-phone-'+payload.event_ref:'vp3-phone-update',renotify:false,silent:false,data:payload?{v:1,event_ref:payload.event_ref}:null};
-  event.waitUntil(phonePushActivityPreview(payload).then(preview=>phonePushBackgroundAction(payload,preview)).then(async preview=>{
-    if(await caches.has('vp3-phone-notifications-off:'+phoneAppURL.pathname))return;
-    if(payload?.display && !preview.body && !preview.useDispatch && !['private','no_template'].includes(preview.reason))return;
-    const bundled=payload?.display && (preview.useDispatch || preview.reason==='no_template');
-    const display=bundled?payload.display:preview;
-    if(display.body)options.body=display.body;
-    return self.registration.showNotification((bundled?preview.title:null)??display.title??'New update',options)
-      .then(()=>payload?phonePushDisplayed(payload,display===payload?.display?'dispatch_action':preview.reason??'activity'):undefined);
-  }));
+  if(!payload)return;
+  event.waitUntil((async()=>{
+    const muteKey='vp3-phone-notifications-off:'+phoneAppURL.pathname;
+    if(await caches.has(muteKey))return;
+    const preview=await phonePushBackgroundAction(payload,await phonePushActivityPreview(payload));
+    // A definitive access or source denial always wins. Temporary transport
+    // errors can use the encrypted, action-only caption from dispatch.
+    const bundled=payload.display && !preview.body && (preview.useDispatch||preview.reason==='no_template');
+    const display=preview.body?preview:bundled?payload.display:
+      preview.reason==='private'?{title:'VP3 Phone',body:'Notification details are hidden by your privacy setting.'}:null;
+    if(!display||await caches.has(muteKey))return;
+    const options={body:display.body,icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
+      tag:'vp3-phone-'+payload.event_ref,renotify:false,silent:false,data:{v:1,event_ref:payload.event_ref}};
+    await self.registration.showNotification(preview.title||display.title,options);
+    await phonePushDisplayed(payload,bundled?'dispatch_action':preview.reason??'activity');
+  })());
 });
 self.addEventListener('notificationclick',event=>{
   event.notification.close();const data=event.notification.data;

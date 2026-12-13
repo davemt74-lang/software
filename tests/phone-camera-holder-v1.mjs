@@ -308,3 +308,26 @@ console.log('PASS Shared track freshness, simultaneous editor/map/Chat offers an
   assert.equal(f.track.readyState,'ended','recording cannot keep a suspended holder camera active');
 }
 console.log('PASS Holder recording consent, stream lifecycle, local activity timeout and suspension.');
+
+{
+  const window={};
+  vm.runInNewContext(readFileSync(new URL('../phone-camera-ice-v1.js',import.meta.url),'utf8'),{window,setTimeout,clearTimeout,DOMException});
+  const description={type:'offer',sdp:'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=end-of-candidates\r\n'};
+  const candidate={sdpMLineIndex:0,candidate:'candidate:1 1 UDP 2122260223 127.0.0.1 50000 typ host'};
+  const peer=Object.assign(new EventTarget(),{async setLocalDescription(value){
+    this.localDescription=value;
+    this.iceGatheringState='complete';
+    this.dispatchEvent(new Event('icegatheringstatechange'));
+    if (this.emitRoute) this.dispatchEvent(Object.assign(new Event('icecandidate'),{candidate}));
+  }});
+  peer.emitRoute=true;
+  const describe=signal=>window.VP3PhoneCameraICE.describe(peer,signal,description);
+  const controller=new AbortController();
+  assert.match(await describe(controller.signal),/a=candidate:1 .* typ host\r\na=end-of-candidates/);
+  peer.emitRoute=false;
+  await assert.rejects(describe(controller.signal),{code:'camera_route_unavailable'});
+  const waiting=describe(controller.signal);
+  controller.abort();
+  await assert.rejects(waiting,{name:'AbortError'});
+}
+console.log('PASS Video candidate delivered outside localDescription, no-route reporting and cancellation.');

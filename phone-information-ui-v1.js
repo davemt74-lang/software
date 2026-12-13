@@ -66,6 +66,7 @@
     const send=make('button','Send to phone');send.type='submit';send.className='phone-primary';form.append(kindLabel,messageLabel,attachment.box,send);
     root.append(title,notice,controls);if(!holder)root.append(form);root.append(list);
     const labels={pending:'Pending',accepted:'Accepted',declined:'Declined',completed:'Completed',acknowledged:'Acknowledged',canceled:'Canceled',expired:'Expired'};
+    let focusedRequest=null;
     let device=null,scopeKey='',epoch=0,writing=false,reading=false,nextRead=0,items=[],signature='',draftId='',draftHash='',filesReady=false,deleteReady=false,replies=new Map();
     let notificationExchange=null;
     const hex=v=>typeof v==='string'&&/^[a-f0-9]{32}$/.test(v);
@@ -76,7 +77,7 @@
     function clear(){
       epoch++;device=null;scopeKey='';writing=reading=false;nextRead=0;items=[];signature='';draftId=draftHash='';replies.clear();
       filesReady=deleteReady=false;message.value='';kind.value='update';attachment.input.value='';attachment.check.checked=false;notice.textContent='';list.replaceChildren();
-      notificationExchange=null;
+      notificationExchange=focusedRequest=null;
     }
     function setStatus(s){notice.textContent=s;}
     function setControls(){
@@ -217,7 +218,7 @@
     }
     function openNotification(exchangeId){
       if(!device||!holder||!hex(exchangeId))return;
-      notificationExchange=exchangeId;
+      notificationExchange=focusedRequest=exchangeId;
       items=[];signature='';list.replaceChildren();setStatus('Loading request…');
       nextRead=0;void read();
     }
@@ -225,12 +226,27 @@
       if(!device||reading||writing||document.hidden)return;
       const d=device,v=epoch,k=scopeKey;reading=true;setControls();
       nextRead=Date.now()+12000;
+      const focus=focusedRequest;
       try{
-        const result=await request('information_list',{device_id:d.id});
-        if(current(v,k)){accept(result,d);setStatus('');}
-      }catch{
-        if(current(v,k)){items=[];signature='';renderItems();setStatus('Could not confirm the current exchange. Refresh permissions and try again.');onChanged();}
-      }finally{if(current(v,k)){reading=false;setControls();}}
+        const result=await request('information_list',{device_id:d.id,...(focus?{focus_exchange_id:focus}:{})});
+        if(current(v,k)){
+          accept(result,d);
+          setStatus(focus&&notificationExchange?'This request is no longer available on this phone.':'');
+        }
+      }catch(error){
+        if(current(v,k)){
+          items=[];signature='';list.replaceChildren();
+          setStatus(error?.code==='upgrade_required'?'Requests need Database Upgrade.':
+            [401,403,419].includes(error?.status)?'Access to Requests changed. Check the permissions in Phone settings.':
+            'Requests could not load. Use Refresh exchange to try again.');
+          onChanged();
+        }
+      }finally{
+        if(current(v,k)){
+          reading=false;setControls();
+          if(focusedRequest!==focus&&notificationExchange)void read();
+        }
+      }
     }
     async function mutate(action,fields){
       if(!device||writing||document.hidden)return;

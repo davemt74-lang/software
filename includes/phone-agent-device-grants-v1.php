@@ -9,7 +9,7 @@ function vp3_phone_agent_device_marker_v1(PDO $pdo,array $e):bool
     return is_string($id)&&hash_equals($e['grant_id'],$id);
 }
 /** No user_id or password fingerprint is written to the phone's anonymous session. */
-function vp3_phone_agent_device_scope_v1(PDO $pdo,string $token,string $id,bool $lock,int $now):?array
+function vp3_phone_agent_device_scope_v1(PDO $pdo,string $token,string $id,bool $lock,int $now,bool $checkApproval=false):?array
 {
     if(!vp3_phone_secret_valid_v1($token)||!vp3_phone_agent_workspace_ready_v1($pdo)||!vp3_phone_agent_device_grants_ready_v1($pdo))return null;
     $hint=vp3_phone_sql_v1($pdo,'SELECT owner_user_id FROM vp3_phone_devices_v1 WHERE id=? AND token_hash=?',[$id,vp3_extension_hash_v2000($token)])->fetchColumn();
@@ -21,6 +21,21 @@ function vp3_phone_agent_device_scope_v1(PDO $pdo,string $token,string $id,bool 
     vp3_phone_agent_workspace_need_v1((int)$e['enabled']===1&&hash_equals($e['credential_hash'],$d['token_hash'])
         &&hash_equals($e['owner_fingerprint'],hash('sha256',(int)$hint.':'.(string)($user['password_hash']??''))),403);
     $agent=vp3_phone_agent_workspace_agent_v1($pdo,(int)$hint,(int)$e['selected_agent_id']);
+    // Only an explicit status check may repair the discussion target. Approval,
+    // grant, credential, owner fingerprint and the exact active agent were all
+    // verified above. Never enable a grant or substitute a different agent.
+    if($checkApproval&&$lock&&vp3_phone_transaction_active_v1($pdo)
+        &&!vp3_agent_chat_conversation_v380($pdo,(int)$e['conversation_id'],(int)$hint,$agent['id']?$agent:null)
+        &&vp3_phone_obsolete_private_chat_v1($pdo,(int)$hint,(int)$e['conversation_id'])){
+        $replacement=vp3_first_chat_v1($pdo,(int)$hint,$agent['id']);
+        if($replacement){
+            $updated=vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET conversation_id=?,revision=revision+1,updated_epoch=?
+                WHERE owner_user_id=? AND device_id=? AND grant_id=? AND revision=? AND enabled=1',
+                [(int)$replacement['id'],$now,(int)$hint,$id,$e['grant_id'],$e['revision']]);
+            vp3_phone_agent_workspace_need_v1($updated->rowCount()===1,409);
+            $e=vp3_phone_agent_workspace_enrollment_v1($pdo,(int)$hint,$id,true);
+        }
+    }
     vp3_phone_agent_workspace_chat_v1($pdo,(int)$hint,$agent['id'],(int)$e['conversation_id']);
     return ['user'=>$user,'device'=>$d,'enrollment'=>$e,'agent'=>$agent,'now'=>$now,'paired_access'=>true,
         'scope_revision'=>vp3_phone_agent_workspace_binding_v1($e,vp3_phone_agent_workspace_key_v1())];

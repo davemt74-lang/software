@@ -341,7 +341,7 @@ function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,strin
 /** Each family has a bounded native index query, and every row is reauthorized before ingestion.
  * Coverage describes these saved sources, never all mailbox mail or all historical Agent output.
  */
-function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int $now,int $limit=40): array
+function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int $now,int $limit=40,bool $canvasOnly=false): array
 {
     if($limit<1||$limit>100||$now<1)throw new InvalidArgumentException('Choose a bounded Agent inbox page.',422);
     $scope=vp3_phone_agent_source_scope_v1($pdo,$user,$agent);$owner=(int)$scope['user']['id'];
@@ -374,6 +374,7 @@ function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int
             ORDER BY m.id DESC LIMIT $count",
     ];
     $queries['gmail_attention']='';
+    if($canvasOnly)$queries=['canvas'=>$queries['canvas']];
     $items=[];$coverage=[];$more=false;
     foreach($queries as $kind=>$sql){
         try{

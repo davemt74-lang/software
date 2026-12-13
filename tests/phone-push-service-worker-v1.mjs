@@ -17,7 +17,7 @@ function setup(options={}){
  const sandbox={self,TextEncoder,btoa,URL,JSON,Object,Array,Number,String,RegExp,Promise,AbortController,AbortSignal,
   fetch:async(url,request)=>{
     if(new URL(url).pathname.endsWith('/phone-location-v1.php')){
-      previews.push({url,request});return options.preview?options.preview(url,request):{ok:true,json:async()=>({ok:true,trip_delay_minutes:null})};
+      previews.push({url,request});return options.preview?options.preview(url,request):{ok:true,json:async()=>({ok:true,activity_preview:{title:"Juniper",body:"Dave asked for a photo."}})};
     }
     if(new URL(url).pathname.endsWith('/phone-push-action-preview-v1.php'))return options.background(url,request);
     requests.push({url,request});return options.fetch?options.fetch(url,request):{ok:true,status:200};
@@ -38,8 +38,8 @@ await test('installation lifecycle keeps the exact existing scope and caches onl
    b.fire('fetch',{request:{url:new URL(url,b.app).href,method,mode:'navigate'},respondWith(){assert.fail('private request intercepted');}});
  }
 });
-await test('valid push shows only fixed generic text and keeps receipt capability out of notification data',async()=>{
- const b=setup();await b.push(payload).promise;assert.equal(b.shown.length,1);const notification=b.shown[0];assert.equal(notification.title,'New update');assert.equal(notification.body,'Tap to view your update.');assert.equal(notification.silent,false);assert.equal(notification.renotify,false);assert.equal(notification.tag,'vp3-phone-'+reference);assert.deepEqual(notification.data,{v:1,event_ref:reference});assert.equal(notification.icon,'https://phone.test/vp3/assets/phone-pwa/icon-192.png');assert.equal(Object.hasOwn(notification,'actions'),false);assert.equal(JSON.stringify(notification).includes(token),false);
+await test('valid push shows the verified name and event and keeps receipt capability out of notification data',async()=>{
+ const b=setup();await b.push(payload).promise;assert.equal(b.shown.length,1);const notification=b.shown[0];assert.equal(notification.title,'Juniper');assert.equal(notification.body,'Dave asked for a photo.');assert.equal(notification.silent,false);assert.equal(notification.renotify,false);assert.equal(notification.tag,'vp3-phone-'+reference);assert.deepEqual(notification.data,{v:1,event_ref:reference});assert.equal(notification.icon,'https://phone.test/vp3/assets/phone-pwa/icon-192.png');assert.equal(Object.hasOwn(notification,'actions'),false);assert.equal(JSON.stringify(notification).includes(token),false);
 });
 await test('authenticated preview gives a fixed preset title and preserves the existing tap',async()=>{
  const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:10,name:'Private name',url:'/admin'})})});
@@ -48,7 +48,7 @@ await test('authenticated preview gives a fixed preset title and preserves the e
  assert.equal(url,'https://phone.test/vp3/api/phone-location-v1.php');assert.equal(request.credentials,'same-origin');
  assert.equal(request.redirect,'error');assert.equal(request.headers['X-VP3-Phone'],'1');
  assert.deepEqual(JSON.parse(request.body),{action:'push_preview',event_ref:reference});
- assert.equal(b.shown[0].title,'Running late');assert.equal(b.shown[0].body,'Running about 10 minutes late. Tap to view the trip.');
+ assert.equal(b.shown[0].title,'Running late');assert.equal(b.shown[0].body,'Running about 10 minutes late.');
  assert.deepEqual(b.shown[0].data,{v:1,event_ref:reference});assert.doesNotMatch(JSON.stringify(b.shown),/Private name|\/admin/);
  await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
 });
@@ -77,19 +77,19 @@ await test('a current ETA appears in the authenticated preview without changing 
  await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
  for(const invalid of [String(arrival),arrival-1200,arrival+8*86400]){
   const rejected=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_eta_arrival_epoch:invalid})})});
-  await rejected.push(payload).promise;assert.equal(rejected.shown[0].title,'New update');
+  await rejected.push(payload).promise;assert.equal(rejected.shown.length,0);
  }
 });
-await test('preview timeout, unapproved details and missing sessions preserve a generic tappable alert',async()=>{
+await test('preview timeout uses a verified dispatch action, unapproved details and missing sessions cannot invent alerts',async()=>{
  const hung=setup({preview:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
- const pending=hung.push(payload);await flush();hung.expire(8000);await pending.promise;
- assert.equal(JSON.parse(hung.requests[0].request.body).preview_result,'timeout');assert.equal(hung.shown[0].title,'New update');assert.deepEqual(hung.shown[0].data,{v:1,event_ref:reference});
+ const pending=hung.push({...payload,display:{title:'Juniper',body:'Dave sent a file.'}});await flush();hung.expire(8000);await pending.promise;
+ assert.equal(JSON.parse(hung.requests[0].request.body).preview_result,'dispatch_action');assert.equal(hung.shown[0].title,'Juniper');assert.equal(hung.shown[0].body,'Dave sent a file.');assert.deepEqual(hung.shown[0].data,{v:1,event_ref:reference});
  for(const preview of [()=>({ok:false,status:401}),()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:60})})]){
-  const b=setup({preview});await b.push(payload).promise;assert.equal(b.shown[0].title,'New update');assert.equal(b.requests.length,1);
+  const b=setup({preview});await b.push(payload).promise;assert.equal(b.shown.length,0);assert.equal(b.requests.length,0);
  }
 });
 await test('display receipt is a bounded credential-free POST to the fixed deployment-local endpoint',async()=>{
- const b=setup();await b.push(payload).promise;assert.equal(b.requests.length,1);const {url,request}=b.requests[0];assert.equal(url,'https://phone.test/vp3/api/phone-push-receipt-v1.php');assert.equal(request.method,'POST');assert.equal(request.credentials,'omit');assert.equal(request.mode,'same-origin');assert.equal(request.cache,'no-store');assert.equal(request.redirect,'error');assert.equal(request.referrerPolicy,'no-referrer');assert.equal(request.headers['X-VP3-Phone'],'1');assert.equal(request.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,receipt_token:token,kind:'displayed',preview_result:'unavailable'});assert.equal(b.timers.size,0);
+ const b=setup();await b.push(payload).promise;assert.equal(b.requests.length,1);const {url,request}=b.requests[0];assert.equal(url,'https://phone.test/vp3/api/phone-push-receipt-v1.php');assert.equal(request.method,'POST');assert.equal(request.credentials,'omit');assert.equal(request.mode,'same-origin');assert.equal(request.cache,'no-store');assert.equal(request.redirect,'error');assert.equal(request.referrerPolicy,'no-referrer');assert.equal(request.headers['X-VP3-Phone'],'1');assert.equal(request.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,receipt_token:token,kind:'displayed',preview_result:'activity'});assert.equal(b.timers.size,0);
 });
 await test('installed phone gets an action-specific alert when its background fetch lacks a pairing cookie',async()=>{
  const auth=Buffer.alloc(16,7);
@@ -123,7 +123,7 @@ await test('the configured agent and action survive failed live previews with Ch
 await test('live rename wins and private or withdrawn previews suppress the dispatch caption',async()=>{
  const display={title:'Old name',body:'Prepared an email draft.'};
  for(const [value,title] of [[{activity_preview:{title:'New name',body:'Draft ready.'}},'New name'],
-   [{preview_result:'private'},'New update'],[{preview_result:'unavailable'},null],
+   [{preview_result:'private'},'VP3 Phone'],[{preview_result:'unavailable'},null],
    [{sender_name:'New name',preview_result:'no_template'},'New name']]){
    const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,...value})})});
    await b.push({...payload,display}).promise;
@@ -154,12 +154,14 @@ await test('receipt transport failures allow one bounded retry and leave the vis
 await test('a hung receipt request aborts after its bounded lifetime',async()=>{
  const b=setup({fetch:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError')),{once:true}))}),pending=b.push(payload);await flush();assert.equal(b.shown.length,1);assert.equal(b.timers.size,1);b.expire();await pending.promise;assert.equal(b.requests[0].request.signal.aborted,true);assert.equal(b.requests.length,1);
 });
-await test('missing malformed oversized and unknown payloads still display a generic alert without a capability or tap action',async()=>{
+await test('missing malformed oversized and unknown payloads never show a placeholder or create a navigation capability',async()=>{
  const invalid=[undefined,'{',null,[],{},'x'.repeat(1025),{...payload,v:2},{...payload,event_ref:'../../admin.php'},{...payload,event_ref:'A'.repeat(32)},{...payload,receipt_token:'x'.repeat(43)},{...payload,url:'https://private.invalid/secret'},{...payload,device_id:'d'.repeat(32)},{...payload,title:'Private Chat text',body:'private transcript',actions:[{action:'call'}]}];
- for(const value of invalid){const b=setup();await b.push(value).promise;assert.equal(b.shown.length,1);assert.equal(b.shown[0].title,'New update');assert.equal(b.shown[0].data,null);assert.equal(b.requests.length,0);assert.equal(b.previews.length,0);assert.doesNotMatch(JSON.stringify(b.shown),/private transcript|private\.invalid|Private Chat text/);const click=b.click();await click.promise;assert.equal(click.closed(),1);assert.equal(b.opened.length,0);assert.equal(b.facts.matches,0);}
+ for(const value of invalid){const b=setup();const result=b.push(value);if(result.promise)await result.promise;
+  assert.equal(b.shown.length,0);assert.equal(b.requests.length,0);assert.equal(b.previews.length,0);assert.equal(b.opened.length,0);}
 });
-await test('unexpected worker scope displays a generic alert but cannot navigate or issue a receipt',async()=>{
- const b=setup({scope:'https://phone.test/'});await b.push(payload).promise;assert.equal(b.shown.length,1);assert.equal(b.shown[0].data,null);assert.equal(b.requests.length,0);await b.click({data:{v:1,event_ref:reference},tag:'vp3-phone-'+reference}).promise;assert.equal(b.opened.length,0);
+await test('unexpected worker scope cannot show an alert, navigate or issue a receipt',async()=>{
+ const b=setup({scope:'https://phone.test/'});const result=b.push(payload);if(result.promise)await result.promise;
+ assert.equal(b.shown.length,0);assert.equal(b.opened.length,0);assert.equal(b.requests.length,0);
 });
 await test('duplicate pushes use one stable event tag while each push stays user-visible',async()=>{
  const b=setup();await b.push(payload).promise;await b.push(payload).promise;assert.equal(b.shown.length,2);assert.equal(b.shown[0].tag,b.shown[1].tag);assert.ok(b.shown.every(notification=>notification.silent===false&&notification.renotify===false));await b.push({...payload,event_ref:'b'.repeat(32)}).promise;assert.notEqual(b.shown[0].tag,b.shown[2].tag);

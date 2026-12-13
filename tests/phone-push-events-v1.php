@@ -71,11 +71,11 @@ $pdo->exec("CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGE
 $pdo->exec("INSERT INTO user_agents VALUES(1,2,'Other agent',1,1,'personal'),(2,1,'Longfellow',1,1,'personal')");
 $preview=fn(array $phone)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$event['event_ref']])['activity_preview']??null;
 $setMode=fn(string $from,string $to)=>vp3_phone_device_v1($pdo,$a['token'],'push_lock_screen',['device_id'=>$id,'expected_mode'=>$from,'mode'=>$to]);
-ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. “Private owner response” Tap to read the message.'],'a phone without a saved preference previews the actual reply');
+ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. “Private owner response”'],'a phone without a saved preference previews the actual reply');
 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET lock_screen_mode='action',lock_screen_binding=NULL WHERE id=?",[$id]);
 ppe_check(vp3_phone_lock_screen_mode_v1(vp3_phone_row_v1($pdo,1,$id))==='preview','legacy unselected action rows use the new default');
 $setMode('preview','action');
-ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. Tap to read the message.'],'an explicitly saved action-only choice excludes reply text');
+ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied.'],'an explicitly saved action-only choice excludes reply text');
 vp3_phone_push_delivery_receipt_v1($pdo,['event_ref'=>$event['event_ref'],'receipt_token'=>$payloads[0]['receipt_token'],'kind'=>'displayed','preview_result'=>'timeout'],$now);
 $diagnosis=vp3_phone_notification_history_v1($pdo,$a['d'],$now,true)['items'][0];
 ppe_check($diagnosis['preview_result']==='timeout' && !str_contains(json_encode($diagnosis),'Private owner response'),'history records the display reason without message text');
@@ -83,12 +83,12 @@ $setMode('action','private');
 ppe_check($preview($a)===null,'private mode excludes the sender and reply');
 ppe_reject(409,fn()=>$setMode('action','preview'),'a stale settings screen cannot enable previews');
 $setMode('private','preview');
-ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. “Private owner response” Tap to read the message.'],'phone sees the actual reply on the lock screen');
+ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. “Private owner response”'],'phone sees the actual reply on the lock screen');
 $background=static function(array $phone,string $ref)use($pdo,$now):array{
     $proof=vp3_phone_push_b64_v1(hash_hmac('sha256','vp3-phone-action-preview-v1:'.$ref,vp3_phone_push_decode_v1($phone['auth'],16),true));
     return vp3_phone_push_background_action_v1($pdo,['event_ref'=>$ref,'proof'=>$proof],$now);
 };
-ppe_check($background($a,$event['event_ref'])['activity_preview']===['title'=>'Longfellow','body'=>'Dave replied. Tap to read the message.'],
+ppe_check($background($a,$event['event_ref'])['activity_preview']===['title'=>'Longfellow','body'=>'Dave replied.'],
     'background subscription proof resolves an action caption without a pairing cookie or private message excerpt');
 ppe_reject(404,fn()=>$background($b,$event['event_ref']),'another subscription cannot preview the event');
 ppe_reject(404,fn()=>vp3_phone_push_background_action_v1($pdo,['event_ref'=>$event['event_ref'],'proof'=>$payloads[0]['receipt_token']],$now),
@@ -128,11 +128,11 @@ $requestEvent=$pdo->query("SELECT * FROM vp3_phone_push_outbox_v1 WHERE source_t
 ppe_check($requestEvent&&$requestEvent['source_id']===$exchange&&(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='agent_request'")->fetchColumn()===1,'canonical request creation queues one exact event');
 vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,time());
 $photoPreview=vp3_phone_device_v1($pdo,$a['token'],'push_preview',['event_ref'=>$requestEvent['event_ref']]);
-ppe_check($photoPreview['activity_preview']===['title'=>'Longfellow','body'=>'Dave has requested a photo. Click here to submit.'],'photo request has actual default agent and action');
+ppe_check($photoPreview['activity_preview']===['title'=>'Longfellow','body'=>'Dave has requested a photo.'],'photo request has actual default agent and action');
 ppe_check(vp3_phone_action_caption_v1('gmail_draft','Longfellow')===['Longfellow prepared an email draft','Tap to review the suggested reply.'],'draft action uses the verified workspace agent');
 $setMode('action','preview');
 $photoDetail=vp3_phone_device_v1($pdo,$a['token'],'push_preview',['event_ref'=>$requestEvent['event_ref']])['activity_preview'];
-ppe_check($photoDetail===['title'=>'Longfellow','body'=>'Dave has requested a photo. “Private information request” Click here to submit.'],'request detail preserves the submission instruction');
+ppe_check($photoDetail===['title'=>'Longfellow','body'=>'Dave has requested a photo. “Private information request”'],'request detail preserves the submission instruction');
 $setMode('preview','action');
 $opened=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$requestEvent['event_ref']]);
 ppe_check($opened['target']===['tab'=>'requests','exchange_id'=>$exchange],'request notification resolves exact exchange');

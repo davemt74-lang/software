@@ -171,11 +171,12 @@
         headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
         body:JSON.stringify({action,...data})
       });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || result.ok !== true) {
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result?.ok !== true) {
         const error = new Error('Phone action unavailable');
         error.status = response.status;
-        if (response.status === 503 && result.code === 'upgrade_required') error.code = 'upgrade_required';
+        if(!result||typeof result!=='object')error.code='unexpected_response';
+        else if(['upgrade_required','main_feed_required','connection_changed','chat_unavailable'].includes(result.code))error.code=result.code;
         throw error;
       }
       return result;
@@ -387,7 +388,14 @@
     infoDetails.hidden=!permitted;
     if(!permitted)infoDetails.open=false;
     const state=el('requests-status');
-    if(state){state.hidden=Boolean(permitted);state.textContent=device?.status!=='approved'?'Connect and approve this phone to review requests.':device.communication?.request_permission_saved!==true?'Information exchange is paused. Review its permissions in Phone settings.':'Reconnect to review information requests.';}
+    if(state){
+      state.hidden=Boolean(permitted);
+      state.textContent=device?.status!=='approved'?'Connect and approve this phone to review requests.':
+        !available||pending||dead||!secure||navigator.onLine===false?'Reconnect to review information requests.':
+        device.communication?.owner_requests===false?'The owner needs to allow requests for this phone in Phone Tracking.':
+        device.communication?.holder_requests===false?'Allow requests in Phone settings under Communication preferences.':
+        'Information exchange is paused. Review its permissions in Phone settings.';
+    }
     el('information-summary').textContent='Information exchange'+(Number.isSafeInteger(device?.communication?.information_pending)?' ('+device.communication.information_pending+' open)':'');
     exchange.bind(device,permitted,permitted&&infoDetails.open&&!(el('requests')||el('connection')).hidden);
   }
