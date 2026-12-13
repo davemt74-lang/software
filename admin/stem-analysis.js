@@ -116,11 +116,16 @@
     })();
     return job.promise;
   }
-  // Only audition the live Web Audio parameter. Never touch trimDb or the saved mix.
+  const mixKey=()=>{
+    const mix=window.StonefellowStemStudioV91.getMixState();
+    return JSON.stringify([mix.stems,mix.groups,mix.masterVolume]);
+  };
+  const setting=(control,value)=>control==='volume'?Math.round(value*10000)/100+'%':value===null?'Off':control==='pan'?(value===0?'Center':Math.round(Math.abs(value)*100)+'% '+(value<0?'left':'right')):value+' dB';
+  // Only audition the live Web Audio graph. Never touch the saved mix.
   function current(plan,audition=false){
     const r=window.STONEFELLOW_STUDIO_RUNTIME_V87,s=r?.getStem(plan.stem_id);
     return !!s&&!r.isCoreRecording()&&!window.StonefellowStemLiveRecordingV87?.masterEnabled?.()
-      &&s.trimDb===plan.previous&&!s.muted&&s.userGain>0
+      &&(plan.control?plan.mixKey===mixKey():s.trimDb===plan.previous)&&!s.muted&&s.userGain>0
       // Seeking can temporarily drop readyState below HAVE_FUTURE_DATA. During
       // playback retain this measurement until replacement or a media failure.
       &&!s.mediaUnavailable&&!s.audio?.error&&results.get(plan.stem_id)?.version===plan.version
@@ -132,17 +137,30 @@
     r.ensureAudioGraph();
     const stem=r.getStem(plan.stem_id),param=stem.trimNode?.gain,ctx=r.getContext();
     if(!param||!ctx)throw Error('Audio preview unavailable.');
+    const pan=plan.control==='pan',effect=Number.isInteger(plan.plugin_index);
+    if(pan&&!stem.panNode)throw Error('Stereo panning unavailable.');
+    if(effect&&!r.engineeringEffect)throw Error('Reload the editor to preview effects.');
+    const format=v=>setting(plan.control,v);
     const box=element('dialog',null,document.body);
     box.className='vp3-stem-analysis vp3-trim-preview';box.setAttribute('aria-label','Compare mix adjustment');
     element('h2',plan.name,box);
-    element('p','Source peak '+plan.peak+' dBFS. Compare input trim in the mix. Only Apply changes the editor.',box);
+    if(plan.control)element('p',plan.label+' · '+plan.reason,box);
+    else element('p','Source peak '+plan.peak+' dBFS. Compare input trim in the mix. Only Apply changes the editor.',box);
     const controls=element('div',null,box);
     const button=(title,fn,parent=controls)=>{
       const b=element('button',title,parent);b.type='button';b.onclick=fn;return b;
     };
     let useB=false,value=plan.value,closed=false,started=false;
-    const set=db=>{param.cancelScheduledValues(ctx.currentTime);param.setTargetAtTime(10**(db/20),ctx.currentTime,.008);};
-    const a=button('A · Original '+plan.previous+' dB',()=>select(false));
+    const set=next=>{
+      if(effect){r.engineeringEffect(plan,next?value:null);return;}
+      if(pan){
+        if(next)stem.auditionPan=value;else delete stem.auditionPan;
+        stem.panNode.pan.setTargetAtTime(next?value:Number(stem.pan.value),ctx.currentTime,.008);
+        return;
+      }
+      param.cancelScheduledValues(ctx.currentTime);param.setTargetAtTime(10**((next?value:stem.trimDb)/20),ctx.currentTime,.008);
+    };
+    const a=button('A · Original '+format(plan.previous),()=>select(false));
     const b=button('B · Suggested',()=>select(true));
     const play=button('Play',async()=>{
       if(r.isPlaying()){r.pause();return;}
@@ -151,9 +169,9 @@
       catch{notice.textContent='Playback unavailable. Check the audio sources.';}
       finally{play.disabled=false;}
     });
-    const label=element('label','Adjust B trim',box);
+    const label=element('label','Adjust B '+(plan.label||'trim'),box);
     const slider=element('input',null,label);
-    slider.type='range';slider.min=String(Math.max(-12,plan.previous-6));slider.max=String(plan.previous);slider.step='0.1';slider.value=String(value);
+    slider.type='range';slider.min=String(plan.min??Math.max(-12,plan.previous-6));slider.max=String(plan.max??plan.previous);slider.step=pan?'0.01':'0.1';slider.value=String(value);
     const notice=element('p','',box);notice.setAttribute('role','status');
     const actions=element('div',null,box);
     const apply=button('Apply B',()=>finish('apply'),actions);
@@ -161,12 +179,12 @@
     button('Cancel',()=>finish('cancel'),actions);
     function select(next){
       if(!current(plan,true)){finish('expired');return;}
-      useB=next;set(next?value:plan.previous);
+      useB=next;try{set(next);}catch{finish('expired');return;}
       a.setAttribute('aria-pressed',String(!next));b.setAttribute('aria-pressed',String(next));
-      b.textContent='B · '+value+' dB';
-      apply.disabled=value>=plan.previous;
+      b.textContent='B · '+format(value);
+      apply.disabled=plan.control?value===plan.previous:value>=plan.previous;
       apply.textContent=value===plan.value?'Apply B':'Apply adjusted B';
-      notice.textContent=(next?'B · Preview':'A · Original')+' · estimated peak '+(plan.peak+(next?value:plan.previous)).toFixed(1)+' dBFS';
+      notice.textContent=plan.control?(next?'B · '+format(value):'A · Original'):(next?'B · Preview':'A · Original')+' · estimated peak '+(plan.peak+(next?value:plan.previous)).toFixed(1)+' dBFS';
     }
     slider.oninput=()=>{value=slider.valueAsNumber;select(true);};
     let resolve;
@@ -178,7 +196,7 @@
       window.removeEventListener('pagehide',dismiss);
       document.removeEventListener('visibilitychange',dismiss);
       if(choice!=='cancel'&&!current(plan))choice='expired';
-      set(stem.trimDb);
+      set(false);
       if(started)r.pause();
       box.close();box.remove();resolve({choice,value});
     }
@@ -204,7 +222,7 @@
     const close=element('button','Close',top);close.onclick=()=>dialog.close();
     status=element('p','',dialog);status.setAttribute('role','status');
     element('p','Original audio before mixer settings. Quiet time uses 50 ms windows below −60 dBFS. Full-scale samples may indicate clipping. Loudness needs at least 0.4 seconds above the gate.',dialog);
-    element('p','Band boundaries · 120 Hz, 500 Hz, 2 kHz and 6 kHz. Measurements stay in this tab until you ask the agent. Try “Suggest a mix adjustment” in Studio chat.',dialog);
+    element('p','Band boundaries · 120 Hz, 500 Hz, 2 kHz and 6 kHz. Measurements stay in this tab until you ask the agent. Try “Suggest EQ”, “Suggest compression”, “Check masking”, “Improve vocal clarity” or “Suggest stereo placement” in Studio chat.',dialog);
     list=element('section',null,dialog);
     trigger.onclick=()=>{dialog.showModal();render();};
     action.onclick=()=>{if(active){active.controller.abort();render();}else run().catch(e=>{status.textContent=e.name==='AbortError'?'Analysis cancelled.':e.message;});};
@@ -220,7 +238,7 @@
     });
   }
   window.addEventListener('pagehide',()=>{active?.controller.abort();results.clear();});
-  window.VP3StemAnalysis=Object.freeze({run,snapshot,compare,current,inspect:async()=>{
+  window.VP3StemAnalysis=Object.freeze({run,snapshot,compare,current,mixKey,setting,inspect:async()=>{
     if(active||snapshot().length<rows.length){
       const opened=dialog&&!dialog.open;
       if(opened)dialog.showModal();

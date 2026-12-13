@@ -222,7 +222,7 @@ try{
                 $candidate=stem_review_candidate($binding,(array)json_decode($changes,true));
                 if(isset($binding['preview_source']) && $candidate && empty($input['mixed_input'])){
                     $source=$binding['preview_source'];
-                    if($candidate['stem_id']===$source['stem_id'] && $candidate['control']==='trim'
+                    if($candidate['stem_id']===$source['stem_id'] && $candidate['control']===($source['control']??'trim')
                         && $candidate['previous']==$source['previous']
                         && stem_media_evidence(stem_agent_v105_stems($trackId),[])['revision']===$binding['media']['revision']){
                         $binding['decision']=abs($candidate['value']-$source['value'])<.00001?'accepted':'modified';
@@ -270,7 +270,8 @@ try{
     unset($rawState['source_analysis']);
     $advice=preg_match('/\b(suggest|recommend|advice|preferences?)\b/i',$message);
     $explain=preg_match('/^(?:what (?:have you|did you) (?:learn|learned)(?: about (?:my |this |the )?(?:mix|song|track|stems?))?|(?:show|explain|review) (?:my )?(?:mix learning|learned (?:mix )?preferences|trim suggestions?))[?!. ]*$/i',$message);
-    $previewRequest=preg_match('/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i',$message);
+    $engineering=stem_engineering_intent($message);
+    $previewRequest=$engineering!==''||preg_match('/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i',$message);
     $controls=[];$showPreferences=false;$learning=[];
     $reviewAllowed=($advice||$explain||$previewRequest||isset($input['preview_id']))&&$canReview();
     $preferences=$reviewAllowed?stem_review_suggestions($pdo,$userId,$trackId,$agentId,$conversationId,$media,$controls,$learning):[];
@@ -278,9 +279,14 @@ try{
     $source=null;
     if(isset($input['preview_id'])){
         $source=stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,false,$learning);
-        $direct=['commands'=>[['type'=>'v159_track_state','action'=>'trim','stem_ids'=>[$source['stem_id']],'value'=>$input['preview_value']]],'answer'=>'Apply the chosen preview trim.'];
+        $command=isset($source['plugin_index'])
+            ?['type'=>'studio_effect','stem_id'=>$source['stem_id'],'control'=>$source['control'],'value'=>$input['preview_value']]
+            :['type'=>'v159_track_state','action'=>$source['control']??'trim','stem_ids'=>[$source['stem_id']],'value'=>$input['preview_value']];
+        $direct=['commands'=>[$command],'answer'=>'Apply the chosen preview.'];
     }elseif($media['stale']){
         $direct=['commands'=>[],'answer'=>'Project audio changed. Reload Studio before editing the new sources.'];
+    }elseif($engineering!==''){
+        $direct=stem_engineering_plan($engineering,$studioStems,$media,is_array($measurements)?$measurements:[],$rawState,$message,$learning);
     }elseif($previewRequest){
         $direct=stem_preview_plan($studioStems,$media,is_array($measurements)?$measurements:[],$rawState,$message,$learning);
     }elseif(preg_match('/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i',$message)){
@@ -289,11 +295,12 @@ try{
         $showPreferences=true;
         $names=array_column($studioStems,'stem_name','id');
         $labels=[];
-        foreach($preferences as $item){
-            $value=$item['control']==='trim'?$item['value'].' dB':round($item['value']*100,2).'%';
-            $line=($names[$item['stem_id']]??'Track').' · '.$item['control'].' '.$value;
-            if($item['control']==='trim'&&isset($learning[$item['stem_id']])){
-                $model=$learning[$item['stem_id']];
+        foreach($preferences as $pos=>$item){
+            $value=stem_setting_text($item['control'],$item['value']);
+            $line=($names[$item['stem_id']]??'Track').' · '.($controls[$pos]['candidate']['label']??$item['control']).' '.$value;
+            $key=$item['control']==='trim'?$item['stem_id']:$item['stem_id'].'.'.$item['control'];
+            if(isset($learning[$key])){
+                $model=$learning[$key];
                 $line.='. '.$model['summary'];
                 if($model['pause'])$line.=' Using the default until a new preference is approved.';
             }

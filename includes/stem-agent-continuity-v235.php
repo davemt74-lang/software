@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/stem-engineering.php';
 
 /** Private drafts use the same current production authority as the editor. */
 function stem_agent_authorized_track_v235(PDO $pdo,int $trackId,array $user): ?array
@@ -81,6 +82,7 @@ function stem_review_candidate(array $binding,array $changes): ?array
         ||($binding['observations'][0]['status']??'')!=='success'
         ||($binding['observations'][0]['verified']??false)!==true)return null;
     $command=$binding['commands'][0];
+    if(($command['type']??'')==='studio_effect')return stem_effect_candidate($binding,$changes);
     $group=($command['type']??'')==='v159_track_state';
     if($group && count($command['stem_ids']??[])!==1)return null;
     $id=(int)($group?($command['stem_ids'][0]??0):($command['stem_id']??0));
@@ -106,6 +108,8 @@ function stem_review_valid_value(string $control,float $value): bool
     return is_finite($value) && match($control){
         'volume'=>$value>=0 && $value<=1.5,
         'pan'=>abs($value)<=1,
+        'eq5.b1','eq5.b2','eq5.b3','eq5.b4','eq5.b5'=>$value>=-3&&$value<=-.5,
+        'compressor.threshold'=>$value>=-40&&$value<=-1,
         'trim'=>abs($value)<=24,
         default=>false
     };
@@ -145,8 +149,12 @@ function stem_review_save(PDO $pdo,int $uid,int $trackId,int $agentId,int $conve
 // Rebuild from reviewed, verified edits so revoking consent needs no background job.
 // Never score the first saved edit against itself. Only later previews with a
 // still-approved recommendation source can contribute to the comparison.
-function stem_trim_learning(array $samples): array
+function stem_control_learning(array $samples,string $control): array
 {
+    $pan=$control==='pan';
+    $scale=$pan?100:1;
+    $unit=$pan?' percentage points':' dB';
+    $radius=$pan?.05:.5;
     $target=$samples[0]['value'];
     $corrections=0;$matches=0;$better=0;$worse=0;$ties=0;$delta=0;
     $versions=array_column($samples,'version','id');
@@ -154,7 +162,7 @@ function stem_trim_learning(array $samples): array
     foreach($samples as $sample){
         $value=$sample['value'];
         $preview=$sample['preview'];
-        if(abs($value-$target)<=.5){
+        if(abs($value-$target)<=$radius){
             $matches++;
             if($sample['corrected']||($preview&&abs($value-$preview['value'])>.001))$corrections++;
         }
@@ -170,14 +178,14 @@ function stem_trim_learning(array $samples): array
         else $worse++;
     }
     $count=$better+$worse+$ties;
-    $summary=$matches.' saved '.($matches===1?'choice':'choices').' within 0.5 dB of '.$target.' dB';
+    $summary=$matches.' saved '.($matches===1?'choice':'choices') .' within '.($radius*$scale).$unit.' of '.stem_setting_text($control,$target);
     if($corrections>=2)$summary.=", including $corrections similar corrections";
     $summary.='.';
     if($count){
-        $gain=round(abs($delta)/$count,2);
+        $gain=round($scale*abs($delta)/$count,2);
         $times=static fn(int $n)=>$n.($n===1?' time':' times');
-        $summary.=' Compared with the default, personalized trim was closer to your saved choice '.$times($better).', farther '.$times($worse).' and tied '.$times($ties).'.';
-        $summary.=$gain==0?' Average errors were equal.':" Average error was $gain dB ".($delta>0?'lower.':'higher.');
+        $summary.=' Compared with the default, the personalized setting was closer to your saved choice '.$times($better).', farther '.$times($worse).' and tied '.$times($ties).'.';
+        $summary.=$gain==0?' Average errors were equal.':" Average error was $gain$unit ".($delta>0?'lower.':'higher.');
     }else $summary.=' No later approved comparison yet.';
     return ['target'=>$target,'summary'=>$summary,'id'=>$samples[0]['id'],'version'=>$samples[0]['version'],
         'revision'=>hash('sha256',json_encode($versions,JSON_THROW_ON_ERROR)),
@@ -199,11 +207,12 @@ function stem_review_suggestions(PDO $pdo,int $uid,int $trackId,int $agentId,int
         $candidate=$record['candidate'];$feedback=$record['feedback']??[];
         $key=$candidate['stem_id'].'.'.$candidate['control'];
         $approved=in_array($feedback['choice']??'',['accepted','corrected'],true);
-        if($learning!==null&&$candidate['control']==='trim'&&!isset($closed[$key])){
+        if($learning!==null&&$candidate['control']!=='volume'&&!isset($closed[$key])){
             if(!$approved||!empty($record['feedback_reset']))$closed[$key]=true;
-            if($approved&&is_numeric($feedback['value']??null)&&abs((float)$feedback['value'])<=12
+            if($approved&&is_numeric($feedback['value']??null)&&stem_review_valid_value($candidate['control'],(float)$feedback['value'])
                 &&!empty($record['event_id'])&&($record['outcome']??'')==='success'){
-                $samples[$candidate['stem_id']][]=[
+                $samples[$candidate['control']==='trim'?$candidate['stem_id']:$key][]=[
+                    'control'=>$candidate['control'],
                     'id'=>(int)$row['id'],'version'=>(int)$record['feedback_version'],
                     'value'=>(float)$feedback['value'],'corrected'=>$feedback['choice']==='corrected',
                     'preview'=>isset($record['decision'])?($record['preview_source']??null):null,
@@ -219,7 +228,7 @@ function stem_review_suggestions(PDO $pdo,int $uid,int $trackId,int $agentId,int
         if(count($suggestions)>=12&&$learning===null)break;
     }
     if($learning!==null){
-        foreach($samples as $id=>$group)$learning[$id]=stem_trim_learning($group);
+        foreach($samples as $id=>$group)$learning[$id]=stem_control_learning($group,$group[0]['control']);
     }
     return $suggestions;
 }
@@ -255,7 +264,8 @@ function stem_analysis_report(array $sources,array $media,array $input,string $m
             ||($m['peak']===null&&($m['fullScale']||$m['lufs']!==null||$m['quietPct']!=100||array_sum($bands)!=0))
             ||($m['channels']===2&&$m['peak']!==null&&!$number($m['rightPct']??null,0,100)))continue;
         $name='Track '.($index+1).' '.mb_substr((string)$row['stem_name'],0,64);
-        if($valid!==null)$valid[$id]=['name'=>$name,'peak'=>$m['peak'],'version'=>$m['version']];
+        if($valid!==null)$valid[$id]=['name'=>$name,'peak'=>$m['peak'],'version'=>$m['version'],'bands'=>$bands,
+            'lufs'=>$m['lufs'],'rightPct'=>$m['channels']===2?($m['rightPct']??null):null];
         if($m['peak']===null){$silent[]=$name;$lines[]=$name.' · silent';continue;}
         if($m['lufs']!==null&&(!$loudest||$m['lufs']>$loudest[0]))$loudest=[$m['lufs'],$name];
         $clip=$m['fullScale']?"{$m['fullScale']} full-scale samples, first at {$m['firstAt']}s":'';
@@ -301,7 +311,7 @@ function stem_preview_plan(array $sources,array $media,array $measurements,array
             $target=$memory['target'];
             $plan['learning_revision']=$memory['revision'];
             if($memory['pause']){
-                $plan['reason']='I used the default because personalized trim was farther from your saved choices on average.';
+                $plan['reason']='I used the default because the personalized setting was farther from your saved choices on average.';
             }elseif($m['peak']+$target> -1){
                 $plan['reason']='I used the default because the saved trim would leave less than 1 dB of headroom.';
             }elseif($target>=$trim){
@@ -338,12 +348,18 @@ function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conver
     if(!$plan||isset($record['decision'])||$record['agent_id']!==$agent||$record['conversation_id']!==$conversation
         ||$record['media']['revision']!==$media['revision']||!$media['complete'])throw new RuntimeException('Preview expired. Request a new suggestion.');
     if(!$reject){
-        if(($plan['learning_revision']??null)!==($learning[$plan['stem_id']]['revision']??null))
+        $key=isset($plan['control'])?$plan['stem_id'].'.'.$plan['control']:$plan['stem_id'];
+        if(($plan['learning_revision']??null)!==($learning[$key]['revision']??null))
             throw new RuntimeException('Saved preferences changed. Request a new suggestion.');
         $value=$input['preview_value']??null;
         $state=$input['state']??[];
         $track=array_column((array)($state['stems']??[]),null,'id')[$plan['stem_id']]??[];
-        if(!empty($state['recording'])||!is_numeric($track['trim']??null)||(float)$track['trim']!==(float)$plan['previous']
+        if(isset($plan['control'])){
+            if(!empty($state['recording'])||!empty($state['live_mix'])||stem_mix_revision($state)!==$plan['mix_revision']
+                ||!(is_int($value)||is_float($value))||!is_finite($value)||$value<$plan['min']||$value>$plan['max']
+                ||($plan['previous']!==null&&abs($value-$plan['previous'])<.001))
+                throw new RuntimeException('Mix changed or value outside preview range. Request a new suggestion.');
+        }elseif(!empty($state['recording'])||!is_numeric($track['trim']??null)||(float)$track['trim']!==(float)$plan['previous']
             ||!(is_int($value)||is_float($value))||!is_finite($value)||$value<max(-12,$plan['previous']-6)||$value>=$plan['previous'])
             throw new RuntimeException('Trim changed or outside preview range. Request a new suggestion.');
     }
