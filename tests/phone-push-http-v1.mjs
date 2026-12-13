@@ -110,7 +110,7 @@ try {
   await check('a dispatched test previews its sender and action with the holder cookie alone',async()=>{
     const body={action:'push_preview',event_ref:event.event_ref};
     const preview=(await ok(holder,body,{cookie:a.cookie})).result.activity_preview;
-    assert.ok(preview.title.trim());assert.equal(preview.body,'Your test notification reached this phone. Tap to view notification settings.');
+    assert.ok(preview.title.trim());assert.equal(preview.body,'Your test notification reached this phone.');
     assert.equal((await ok(holder,body,{cookie:b.cookie})).result.activity_preview,undefined);
     assert.equal((await send(holder,body)).status,401);
   });

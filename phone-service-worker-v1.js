@@ -18,10 +18,12 @@ function phonePushPayload(event){
     return {v:1,event_ref:value.event_ref,receipt_token:value.receipt_token,display};
   }catch(_error){return null;}
 }
+// WebKit sends Origin: null for same-origin POSTs with no-referrer.
+// Keep requests on this origin, without sending the app path or query string.
 async function phonePushActivityPreview(payload){
   if(!payload)return {reason:'invalid'};
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
-  const read=()=>fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
+  const read=()=>fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'strict-origin',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action:'push_preview',event_ref:payload.event_ref})});
   try{
     let response;
@@ -66,7 +68,7 @@ async function phonePushBackgroundAction(payload,primary){
     const proof=btoa(String.fromCharCode(...new Uint8Array(signature))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
     const url=new URL('./api/phone-push-action-preview-v1.php',self.location.href);
     const response=await fetch(url.href,{method:'POST',credentials:'omit',mode:'same-origin',redirect:'error',cache:'no-store',
-      referrerPolicy:'no-referrer',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
+      referrerPolicy:'strict-origin',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
       body:JSON.stringify({event_ref:payload.event_ref,proof})});
     if(!response.ok)return {...primary,useDispatch:response.status>=500};
     const value=await response.json(),caption=value.activity_preview;
@@ -85,7 +87,7 @@ async function phonePushDisplayed(payload,result){
   try{
     // This narrow capability reports only a successful showNotification call.
     // It is never used to read private content, resolve a source or claim a tap.
-    const send=()=>fetch(phoneReceiptURL.href,{method:'POST',keepalive:true,credentials:'omit',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
+    const send=()=>fetch(phoneReceiptURL.href,{method:'POST',keepalive:true,credentials:'omit',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'strict-origin',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({event_ref:payload.event_ref,receipt_token:payload.receipt_token,kind:'displayed',preview_result:result})});
     let response;
     try{response=await send();}catch(error){if(controller.signal.aborted)throw error;}
@@ -137,7 +139,7 @@ self.addEventListener('message',event=>{
     const digest=await self.crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
     const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
     const response=await fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',
-      signal:AbortSignal.timeout(5000),redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
+      signal:AbortSignal.timeout(5000),redirect:'error',referrerPolicy:'strict-origin',headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
       body:JSON.stringify({action:'push_named_alerts',endpoint_hash:hash})});
     if(response.ok && (await response.json()).named_alerts===true)namedBinding=binding;
   };

@@ -129,10 +129,10 @@ ppe_check($requestEvent&&$requestEvent['source_id']===$exchange&&(int)$pdo->quer
 vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,time());
 $photoPreview=vp3_phone_device_v1($pdo,$a['token'],'push_preview',['event_ref'=>$requestEvent['event_ref']]);
 ppe_check($photoPreview['activity_preview']===['title'=>'Longfellow','body'=>'Dave has requested a photo.'],'photo request has actual default agent and action');
-ppe_check(vp3_phone_action_caption_v1('gmail_draft','Longfellow')===['Longfellow prepared an email draft','Tap to review the suggested reply.'],'draft action uses the verified workspace agent');
+ppe_check(vp3_phone_action_caption_v1('gmail_draft','Longfellow')===['Longfellow prepared an email draft'],'draft action uses the verified workspace agent');
 $setMode('action','preview');
 $photoDetail=vp3_phone_device_v1($pdo,$a['token'],'push_preview',['event_ref'=>$requestEvent['event_ref']])['activity_preview'];
-ppe_check($photoDetail===['title'=>'Longfellow','body'=>'Dave has requested a photo. “Private information request”'],'request detail preserves the submission instruction');
+ppe_check($photoDetail===['title'=>'Longfellow','body'=>'Dave has requested a photo. “Private information request”'],'request detail shows the actual question');
 $setMode('preview','action');
 $opened=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$requestEvent['event_ref']]);
 ppe_check($opened['target']===['tab'=>'requests','exchange_id'=>$exchange],'request notification resolves exact exchange');

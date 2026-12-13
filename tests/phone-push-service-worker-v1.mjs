@@ -45,7 +45,7 @@ await test('authenticated preview gives a fixed preset title and preserves the e
  const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:10,name:'Private name',url:'/admin'})})});
  await b.push(payload).promise;
  assert.equal(b.previews.length,1);const {url,request}=b.previews[0];
- assert.equal(url,'https://phone.test/vp3/api/phone-location-v1.php');assert.equal(request.credentials,'same-origin');
+ assert.equal(url,'https://phone.test/vp3/api/phone-location-v1.php');assert.equal(request.credentials,'same-origin');assert.equal(request.referrerPolicy,'strict-origin');
  assert.equal(request.redirect,'error');assert.equal(request.headers['X-VP3-Phone'],'1');
  assert.deepEqual(JSON.parse(request.body),{action:'push_preview',event_ref:reference});
  assert.equal(b.shown[0].title,'Running late');assert.equal(b.shown[0].body,'Running about 10 minutes late.');
@@ -53,7 +53,7 @@ await test('authenticated preview gives a fixed preset title and preserves the e
  await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
 });
 await test('a temporary preview failure recovers before the single alert is displayed',async()=>{
- const caption={title:'Longfellow',body:'Dave has requested a photo. Click here to submit.'};
+ const caption={title:'Longfellow',body:'Dave has requested a photo. “Can you show me the new sign?”'};
  let attempts=0;
  const b=setup({preview:()=>++attempts===1?{ok:false,status:503}:{ok:true,json:async()=>({ok:true,activity_preview:caption})}});
  await b.push(payload).promise;
@@ -89,14 +89,14 @@ await test('preview timeout uses a verified dispatch action, unapproved details 
  }
 });
 await test('display receipt is a bounded credential-free POST to the fixed deployment-local endpoint',async()=>{
- const b=setup();await b.push(payload).promise;assert.equal(b.requests.length,1);const {url,request}=b.requests[0];assert.equal(url,'https://phone.test/vp3/api/phone-push-receipt-v1.php');assert.equal(request.method,'POST');assert.equal(request.credentials,'omit');assert.equal(request.mode,'same-origin');assert.equal(request.cache,'no-store');assert.equal(request.redirect,'error');assert.equal(request.referrerPolicy,'no-referrer');assert.equal(request.headers['X-VP3-Phone'],'1');assert.equal(request.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,receipt_token:token,kind:'displayed',preview_result:'activity'});assert.equal(b.timers.size,0);
+ const b=setup();await b.push(payload).promise;assert.equal(b.requests.length,1);const {url,request}=b.requests[0];assert.equal(url,'https://phone.test/vp3/api/phone-push-receipt-v1.php');assert.equal(request.method,'POST');assert.equal(request.credentials,'omit');assert.equal(request.mode,'same-origin');assert.equal(request.cache,'no-store');assert.equal(request.redirect,'error');assert.equal(request.referrerPolicy,'strict-origin');assert.equal(request.headers['X-VP3-Phone'],'1');assert.equal(request.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,receipt_token:token,kind:'displayed',preview_result:'activity'});assert.equal(b.timers.size,0);
 });
 await test('installed phone gets an action-specific alert when its background fetch lacks a pairing cookie',async()=>{
  const auth=Buffer.alloc(16,7);
  const b=setup({auth,preview:()=>({ok:false,status:401}),background:(_url,request)=>{
-   assert.equal(request.credentials,'omit');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,
+   assert.equal(request.credentials,'omit');assert.equal(request.referrerPolicy,'strict-origin');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,
      proof:createHmac('sha256',auth).update('vp3-phone-action-preview-v1:'+reference).digest('base64url')});
-   return {ok:true,json:async()=>({ok:true,activity_preview:{title:'My Agent',body:'My Agent prepared an email draft. Tap to review.'}})};
+   return {ok:true,json:async()=>({ok:true,activity_preview:{title:'My Agent',body:'My Agent prepared an email draft.'}})};
  }});
  await b.push(payload).promise;assert.equal(b.shown[0].title,'My Agent');assert.match(b.shown[0].body,/email draft/);
  assert.equal(JSON.parse(b.requests[0].request.body).preview_result,'background_action');
@@ -109,11 +109,11 @@ await test('only the paired app page advertises this worker for the active push 
  for(let i=0;i<2;i++)await b.fire('message',{data,source:{url:b.app.href}}).promise;
  assert.equal(b.previews.length,1);
  const {request}=b.previews[0],body=JSON.parse(request.body);
- assert.equal(request.credentials,'same-origin');assert.equal(body.action,'push_named_alerts');
+ assert.equal(request.credentials,'same-origin');assert.equal(request.referrerPolicy,'strict-origin');assert.equal(body.action,'push_named_alerts');
  assert.match(body.endpoint_hash,/^[a-f0-9]{64}$/);assert.equal(request.body.includes('push.test'),false);
 });
 await test('the configured agent and action survive failed live previews with Chat closed',async()=>{
- const display={title:'Juniper',body:'Juniper prepared an email draft. Tap to review.'};
+ const display={title:'Juniper',body:'Juniper prepared an email draft.'};
  const b=setup({auth:Buffer.alloc(16,4),preview:()=>({ok:false,status:401}),background:()=>{throw Error('offline');}});
  await b.push({...payload,display}).promise;
  assert.equal(b.shown[0].title,display.title);assert.equal(b.shown[0].body,display.body);
