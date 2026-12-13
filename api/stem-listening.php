@@ -14,7 +14,7 @@ try{
     if(($_SERVER['REQUEST_METHOD']??'')!=='POST')throw new DomainException('POST required.',405);
     $csrf=(string)($_SERVER['HTTP_X_VP3_CSRF']??'');
     if($csrf===''||!hash_equals(csrf_token(),$csrf))throw new DomainException('Session expired. Reload Studio.',419);
-    if(!stem_soundbase_ready($pdo))throw new DomainException('Run Database Upgrade to enable AI listening.',503);
+    if(!stem_listening_ready($pdo))throw new DomainException('Run Database Upgrade to enable AI listening.',503);
     $raw=(string)($_SERVER['HTTP_X_VP3_SELECTION']??'');
     if(strlen($raw)>2048)throw new DomainException('Invalid selection.',422);
     $input=json_decode($raw,true,6);

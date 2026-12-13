@@ -1,0 +1,69 @@
+/* Local inspection has its own controls, separate from shared markers and notes. */
+.daw-canvas-actions .vp3-inspect-open{white-space:nowrap;color:#8df1d5;border-color:#457266;background:#18342f}
+dialog.vp3-inspect{box-sizing:border-box;width:min(720px,96vw);max-height:92vh;max-height:92dvh;padding:0 22px 16px;
+  margin:auto;overflow:auto;overscroll-behavior:contain;scroll-padding-top:74px;color:#f0f5f8;background:#101a24;
+  border:1px solid #435666;border-radius:16px;font:14px/1.42 system-ui,sans-serif;text-align:left;color-scheme:dark}
+.vp3-inspect::backdrop{background:#03070cd9}
+.vp3-inspect *{box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
+.vp3-inspect [hidden]{display:none!important}
+.vp3-inspect header{position:sticky;top:0;z-index:3;display:flex;gap:10px;align-items:center;justify-content:space-between;
+  background:#101a24;padding:14px 0}
+.vp3-inspect :is(h2,h3,p,dt,dd){font:inherit;text-transform:none;letter-spacing:normal;color:inherit;margin:0}
+.vp3-inspect h2{font-size:20px;font-weight:670}
+.vp3-inspect h3{font-size:16px;font-weight:650;margin:10px 0}
+.vp3-inspect :is(button,select){display:inline-block;min-height:42px;height:auto;font:inherit;text-transform:none;letter-spacing:normal;
+  border:1px solid #415669;border-radius:9px;background:#223345;color:#f5f8fb;padding:9px 12px;cursor:pointer;max-width:100%}
+.vp3-inspect :is(button,select):hover{border-color:#89e7d7}
+.vp3-inspect button.vi-primary{background:#72e6ce;color:#072927;border-color:#72e6ce;font-weight:670}
+.vp3-inspect button:disabled{opacity:.55;cursor:default}
+.vp3-inspect :is(button,select,summary):focus-visible,.vp3-inspect-lane button:focus-visible{outline:3px solid #fddd75;outline-offset:2px}
+.vp3-inspect select{width:100%;background:#1a2a39;text-overflow:ellipsis}
+.vp3-inspect :is(.vi-task,.vi-actions,.vi-row){display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+.vp3-inspect .vi-task select{flex:1 1 210px}
+.vp3-inspect .vi-row :is(span,select){flex:1 1 160px}
+.vp3-inspect .vi-actions button{font-size:13px;padding:8px 10px}
+.vp3-inspect .vi-actions:empty,.vp3-inspect .vi-status:empty{display:none}
+.vp3-inspect p{margin:8px 0}
+.vp3-inspect .vi-note{font-size:13px;color:#aac1d3}
+.vp3-inspect .vi-status{font-weight:600;color:#92efda}
+.vp3-inspect progress{width:100%;height:8px;accent-color:#70e1cc}
+.vp3-inspect .vi-problems{margin:10px 0;color:#ffd89e}
+.vp3-inspect summary{cursor:pointer}
+.vp3-inspect .vi-archive:not(:empty){margin:14px 0;border-block:1px solid #37495b;padding:8px 0}
+.vp3-inspect .vi-wave{position:relative;height:72px;display:flex;align-items:center;gap:2px;overflow:hidden;background:#0b141e;margin:12px 0;border-radius:8px}
+.vp3-inspect .vi-wave i{flex:1;background:#4fa998;border-radius:3px}
+.vp3-inspect .vi-wave button.vi-tick{position:absolute;top:0;bottom:0;width:18px;transform:translateX(-50%);border-radius:0;
+  padding:0;border:0;background:linear-gradient(to right,transparent 8px,var(--flag) 8px 10px,transparent 10px)}
+.vp3-inspect .vi-spectrum{margin:0 0 12px;color:#b7d8ed;font-size:13px}
+.vp3-inspect .vi-spectrum label{display:block;font:inherit;text-transform:none;letter-spacing:normal;color:inherit;margin-top:8px}
+.vp3-inspect .vi-wave .vi-tick.current{background-color:#ffffff33;z-index:1}
+.vp3-inspect dl{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:2px 0;margin:12px 0;font-variant-numeric:tabular-nums}
+.vp3-inspect dt{font-size:12px;color:#b3c8d9}
+.vp3-inspect dd{font-weight:650}
+:is(.vp3-inspect,.vp3-inspect-lane) .warn{--flag:#ffab79}
+:is(.vp3-inspect,.vp3-inspect-lane) .review{--flag:#fce380}
+:is(.vp3-inspect,.vp3-inspect-lane) .info{--flag:#85d5ff}
+.vp3-inspect .vi-focus{padding:12px 16px 6px;border-radius:10px;border-left:4px solid var(--flag);background:#1b2c3c}
+.vp3-inspect .vi-focus h3{margin-top:0;color:var(--flag)}
+.vp3-inspect .vi-focus audio{display:block;width:100%;height:44px;margin:10px 0}
+.vp3-inspect .vi-list{display:grid;gap:6px}
+.vp3-inspect .vi-list button{width:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 10px;
+  border-left:4px solid var(--flag);text-align:left}
+.vp3-inspect .vi-list button[aria-pressed=true]{background:#263c4f;border-color:var(--flag)}
+.vp3-inspect .vi-list button span+span{font-size:13px;color:#d0e0ed;font-variant-numeric:tabular-nums}
+.vp3-inspect-lane{height:0;min-height:0;position:sticky;top:24px;z-index:20;pointer-events:none}
+.vp3-inspect-lane button.vi-pin{position:absolute;pointer-events:auto;top:1px;width:24px;min-width:0;height:24px;
+  padding:0;transform:translateX(-50%);color:#091520;background:var(--flag);border:1px solid #132332;
+  border-radius:6px 6px 10px 10px;font:700 11px/1 system-ui;cursor:pointer}
+.vp3-inspect-lane button[aria-pressed=true]{outline:2px solid white;z-index:2}
+@media(max-width:540px){
+  dialog.vp3-inspect{padding-inline:14px}
+  .vp3-inspect header{padding:10px 0}
+  .vp3-inspect select{font-size:16px}
+  .vp3-inspect .vi-task select{flex-basis:100%}
+  .vp3-inspect .vi-task button{flex:auto}
+  .vp3-inspect .vi-actions{gap:6px}
+  .vp3-inspect .vi-actions button{padding:7px 6px;font-size:12px;flex:auto}
+  .vp3-inspect dl{grid-template-columns:repeat(2,1fr);gap:8px}
+  .vp3-inspect .vi-wave{height:54px;gap:1px}
+}

@@ -1,8 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/stem-inspection-schema.php';
 
 function stem_soundbase_install(PDO $pdo): void
 {
+    stem_inspection_install($pdo);
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $pk=$sqlite?'INTEGER PRIMARY KEY AUTOINCREMENT':'BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY';
     $tail=$sqlite?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
@@ -37,6 +39,11 @@ function stem_soundbase_install(PDO $pdo): void
 }
 
 function stem_soundbase_ready(PDO $pdo): bool
+{
+    return stem_listening_ready($pdo)&&stem_inspection_ready($pdo);
+}
+
+function stem_listening_ready(PDO $pdo): bool
 {
     try{
         $pdo->query('SELECT enabled,version,updated_at FROM stem_listening_consent WHERE 1=0');

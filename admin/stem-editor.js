@@ -22972,6 +22972,20 @@
 
   window.STONEFELLOW_STUDIO_RUNTIME_V87 = {
     ensureAudioGraph,engineeringEffect,applyWholeMix,seekTo,
+    inspectionClock:()=>({duration,loop:loopActive}),
+    focusInspection:async(time,id)=>{
+      if(!Number.isFinite(time)||time<0||time>=duration||recordingActive||recordingStopping||
+          recordingPendingSave||recordingCountInActive||window.StonefellowStemLiveRecordingV87?.masterEnabled?.())return false;
+      if(id&&!stemById(id))return false;
+      pauseAll();
+      if(!await seekTo(time))return false;
+      if(id){
+        markSelectedStem(id);
+        stemById(id)?.arrangeRow?.scrollIntoView({block:'nearest',inline:'nearest'});
+      }
+      if(dawArrange&&timelineSurface)dawArrange.scrollLeft=Math.max(0,(time/duration)*timelineSurface.offsetWidth-dawArrange.clientWidth/2);
+      return true;
+    },
     canMeasureMix:()=>!(recordingActive||recordingStopping||recordingPendingSave||recordingCountInActive),
     getContext:() => context,
     getMasterInput:() => busInput,
@@ -23192,7 +23206,7 @@
     let generated = 0;
     const controls = [];
     document.querySelectorAll('button,input,select,textarea,a[href]').forEach(el => {
-      if (el.closest('.editor-agent-panel,.team-chat-widget')) return;
+      if (el.closest('.editor-agent-panel,.team-chat-widget,[data-local-inspection]')) return;
       if (el.type === 'hidden') return;
       if (!el.dataset.agentControlId) {
         const seed = String(el.id || el.dataset.stemId || el.dataset.trackId || el.dataset.pluginType || el.getAttribute('aria-label') || el.title || el.textContent || `control-${++generated}`)

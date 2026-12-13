@@ -40,6 +40,8 @@ jobs:
           node tests/stem-reaper-recovery-v235.mjs
           php tests/stem-media-production-v235.php
           php tests/stem-soundbase.php
+          node tests/stem-inspection.mjs
+          php tests/stem-inspection.php
           node tests/stem-media-failure-v228.mjs
           node tests/stem-project-loader.mjs
           node tests/stem-transport-v200.mjs

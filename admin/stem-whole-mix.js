@@ -15,13 +15,15 @@
       &&loader()?.snapshot().stems.every(s=>s.state==='ready');
   }
   function current(plan){return safe()&&key()===plan.mixKey;}
-  async function readPcm({left,right,n,energy},rate,ids,from,signal,retain){
+  async function readPcm({left,right,n,energy},rate,ids,from,signal,retain,inspect){
     if(n<rate*.4)throw Error('Choose a passage with at least 0.4 seconds of playback.');
+    if(inspect&&rate===48000)return inspect({length:n,numberOfChannels:2,sampleRate:rate,getChannelData:i=>i?right:left});
     const offline=new OfflineAudioContext(2,Math.round(n*48000/rate),48000);
     const audio=offline.createBuffer(2,n,rate);
     audio.copyToChannel(left.subarray(0,n),0);audio.copyToChannel(right.subarray(0,n),1);
     const src=offline.createBufferSource();src.buffer=audio;src.connect(offline.destination);src.start();
     const buffer=await offline.startRendering();signal.throwIfAborted();
+    if(inspect)return inspect(buffer);
     const m=await window.VP3StemAnalysis.measure(buffer,signal);
     if(m.peak===null||m.lufs===null||m.rightPct===null)throw Error('No measurable master signal. Choose a louder passage.');
     retain?.(buffer);
@@ -29,13 +31,14 @@
     ids.forEach((id,i)=>{if(energy[i]>0)levels[id]=Math.round(1000*Math.log10(energy[i]/n))/100;});
     return {from,seconds:m.duration,peak:m.peak,lufs:m.lufs,rightPct:m.rightPct,levels};
   }
-  async function pass(from,seconds,moves,stamp,signal,progress,retain){
+  async function pass(from,seconds,moves,stamp,signal,progress,retain,inspect){
     const r=runtime();
     if(!safe()||stamp!==key())throw Error('Load all audio, finish recording and compare the current mix.');
     r.ensureAudioGraph();
     const ctx=r.getContext();
     if(!ctx?.audioWorklet)throw Error('This browser needs Web Audio worklet support over HTTPS.');
-    const ids=loader().snapshot().stems.map(s=>s.id);
+    if(inspect&&seconds*ctx.sampleRate*8>128*1024*1024)throw Error('This live mix exceeds the capture budget. Inspect the saved song instead.');
+    const ids=inspect?[]:loader().snapshot().stems.map(s=>s.id);
     const taps=[r.getMasterSource(),...ids.map(id=>r.getStemCaptureSource(id))];
     if(taps.some(t=>!t))throw Error('Mixer channels are unavailable.');
     if(ctx.state==='suspended')await ctx.resume();
@@ -87,7 +90,8 @@
       if(r.canMeasureMix())await r.seekTo(from);
     }
     signal.throwIfAborted();progress('Measuring the master…');
-    const reading=await readPcm(pcm,ctx.sampleRate,ids,from,signal,retain);
+    if(inspect&&pcm.n<ctx.sampleRate*(seconds-.075))throw Error('Playback ended early. Start the full mix scan again.');
+    const reading=await readPcm(pcm,ctx.sampleRate,ids,from,signal,retain,inspect);
     if(stamp!==key()||!safe())throw Error('Mix changed while playing. Measure again.');
     return reading;
   }
