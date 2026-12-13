@@ -2989,7 +2989,68 @@
     }
   }
 
+  // Keep unrelated delay and reverb tails intact when switching between A and B.
+  function endEffectAudition(stem) {
+    const trial=stem.effectAudition;
+    if(!trial)return;
+    delete stem.effectAudition;
+    if(trial.graph){
+      trial.source.disconnect(trial.graph.input);
+      trial.graph.nodes.forEach(node=>node.disconnect());
+      trial.source.connect(trial.tap);
+    }else updateTrackPluginAudio(trial.original);
+  }
+
+  function engineeringEffect(plan,value,commit=false) {
+    const stem=stemById(plan.stem_id);
+    if(!stem)throw Error('Stem unavailable.');
+    if(value===null)return endEffectAudition(stem);
+    const index=plan.plugin_index;
+    const [type,key]=plan.control.split('.');
+    const allowed=(type==='eq5'&&/^b[1-5]$/.test(key)&&value>=-3&&value<=-.5)
+      ||(type==='compressor'&&key==='threshold'&&value>=-40&&value<=-1);
+    if(!allowed||!Number.isFinite(value)||!Number.isInteger(index)||index<0||index>=6
+      ||recordingActive||recordingStopping||recordingPendingSave)throw Error('Effect unavailable.');
+    const chain=stem.plugins,original=chain[index];
+    if(plan.insert?chain.length!==index:original?.type!==type||!original.enabled||original.params[key]!==plan.previous||!original._runtime)
+      throw Error('The insert changed. Request a new suggestion.');
+    if(commit&&!beginUndoGroup())throw Error('Finish recording first.');
+    try{
+      let trial=stem.effectAudition;
+      if(!trial){
+        const effect=plan.insert?defaultPlugin(type):{...original,params:{...original.params}};
+        effect.params[key]=value;
+        if(plan.insert&&type==='compressor')effect.params.ratio=2;
+        trial={effect,original};
+        if(plan.insert){
+          const source=stem.insertOutput,tap=stem.liveCaptureTap||stem.analyserNode;
+          const graph=createPluginGraph(effect);
+          source.connect(graph.input);
+          try{graph.output.connect(tap);source.disconnect(tap);}
+          catch(error){source.disconnect(graph.input);graph.output.disconnect();throw error;}
+          Object.assign(trial,{graph,source,tap});
+        }
+        stem.effectAudition=trial;
+      }
+      trial.effect.params[key]=value;
+      updateTrackPluginAudio(trial.effect);
+      if(!commit)return;
+      stem.plugins=chain.slice();stem.plugins[index]=trial.effect;
+      renderPluginTargetList(stem);
+      if(pluginTargetKey===(stem.pluginKey||stem.key)&&pluginEditIndex===index)openPluginEditor(pluginTargetKey,index);
+      scheduleLocalSave(0);
+      if(trial.graph){
+        stem.insertOutput=trial.graph.output;
+        stem.pluginNodes.push(...trial.graph.nodes);
+      }
+      delete stem.effectAudition;
+    }catch(error){
+      stem.plugins=chain;endEffectAudition(stem);throw error;
+    }finally{if(commit)endUndoGroup();}
+  }
+
   function rebuildTrackPluginGraph(stem) {
+    if(stem?.effectAudition)endEffectAudition(stem);
     if (
       !context ||
       !stem.analyserNode ||
@@ -3020,6 +3081,7 @@
       stem.pluginNodes.push(...graph.nodes);
     });
 
+    stem.insertOutput=current;
     // A stable post-fader/post-plugin tap keeps a live recording connected
     // even when plugins or the destination bus are changed during the take.
     current.connect(
@@ -11829,7 +11891,7 @@
 
       if (stem.panNode && context) {
         stem.panNode.pan.setTargetAtTime(
-          pan,
+          stem.auditionPan ?? pan,
           context.currentTime,
           0.008
         );
@@ -11844,7 +11906,7 @@
     stems.forEach(stem => {
       if (stem.panNode && context) {
         stem.panNode.pan.setTargetAtTime(
-          Number(stem.pan?.value || 0),
+          stem.auditionPan ?? Number(stem.pan?.value || 0),
           context.currentTime,
           0.008
         );
@@ -22889,7 +22951,7 @@
 
 
   window.STONEFELLOW_STUDIO_RUNTIME_V87 = {
-    ensureAudioGraph,
+    ensureAudioGraph,engineeringEffect,
     getContext:() => context,
     getMasterInput:() => busInput,
     getMasterSource:() => masterLiveMixTap || masterAnalyser,

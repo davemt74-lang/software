@@ -202,6 +202,59 @@ try{
  await page.getByText('Rejected · mix unchanged',{exact:true}).waitFor({timeout:5000});
  assert.ok(declined);assert.equal(await trim(),0);await gain(0);
  await page.unroute('**/studio-test.php');
+ const fxBase={stem_id:sampleId,name:'Test stem',peak:0,previous:null,plugin_index:0,insert:true,version:'fixture-'+sampleId,reason:'Compare the current mix.'};
+ const eqPlan={...fxBase,control:'eq5.b4',label:'EQ at 4000 Hz',min:-3,max:-.5,value:-2};
+ const effectState=()=>page.evaluate(id=>window.StonefellowStemStudioV91.getMixState().stems[id].plugins,sampleId);
+ const beginTrial=async plan=>{
+   await page.evaluate(p=>{
+     const a=window.VP3StemAnalysis;
+     window.trialPromise=a.compare({...p,mixKey:a.mixKey()});
+   },plan);
+ };
+ const waitTrial=()=>page.evaluate(()=>window.trialPromise);
+ await beginTrial({...fxBase,control:'compressor.threshold',label:'Compressor threshold',min:-22,max:-16,value:-19});
+ await previewButton('B · -19 dB').click();
+ assert.deepEqual(await page.evaluate(id=>{
+   const node=window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).effectAudition.effect._runtime.compressor;
+   return [node.threshold.value,node.ratio.value];
+ },sampleId),[-19,2]);
+ assert.deepEqual(await effectState(),[]);
+ await previewButton('Cancel').click();assert.equal((await waitTrial()).choice,'cancel');
+ const panPlan={...fxBase,plugin_index:undefined,control:'pan',previous:0,label:'Stereo pan',min:-.12,max:0,value:-.12};
+ await beginTrial(panPlan);
+ await previewButton('B · 12% left').click();
+ const checkPan=value=>page.waitForFunction(([id,x])=>Math.abs(window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).panNode.pan.value-x)<.005,[sampleId,value],{timeout:4000});
+ await checkPan(-.12);await previewButton('Cancel').click();await waitTrial();await checkPan(0);
+ let sentEffect=false;
+ await page.route('**/studio-test.php',route=>{
+   const body=route.request().postDataJSON();
+   if(body.action==='send'&&body.preview_id===75){
+     sentEffect=true;
+     return route.fulfill({json:{ok:true,history_id:76,commands:[{type:'studio_effect',stem_id:sampleId,control:'eq5.b4',value:-2}]}});
+   }
+   if(body.action==='send'&&body.state.source_analysis?.length===19)
+     return route.fulfill({json:{ok:true,history_id:75,answer:'Compare EQ.',commands:[],preview:eqPlan}});
+   return route.fulfill({json:{ok:true}});
+ });
+ await page.locator('.studio-agent-panel textarea').fill('Suggest EQ');
+ await page.locator('.studio-agent-panel button[type=submit]').click();
+ await compare.click({timeout:6000});
+ await previewButton('B · -2 dB').click();
+ const responseDb=await page.evaluate(id=>{
+   const filter=window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).effectAudition.effect._runtime.filters[3];
+   const mag=new Float32Array(1);
+   filter.getFrequencyResponse(new Float32Array([4000]),mag,new Float32Array(1));
+   return 20*Math.log10(mag[0]);
+ },sampleId);
+ assert.ok(Math.abs(responseDb+2)<.05);
+ assert.deepEqual(await effectState(),[]);
+ await previewButton('A · Original Off').click();
+ assert.equal(await page.evaluate(id=>!!window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).effectAudition,sampleId),false);
+ await previewButton('B · -2 dB').click();await previewButton('Apply B').click();
+ await page.waitForFunction(id=>window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).plugins[0]?.params.b4===-2,sampleId,{timeout:6000});
+ assert.equal(sentEffect,true);
+ await page.unroute('**/studio-test.php');
+ console.log('STEM_ENGINEERING_BROWSER=PASS mobile EQ response and Apply, compressor ratio, stereo pan and cancellation');
  console.log('STEM_PREVIEW_BROWSER=PASS mobile A/B, live gain, adjustment, cancel and reject');
  assert.deepEqual(errors,[],'canonical editor and one Agent UI have no uncaught browser errors');
  await Promise.all([page.waitForNavigation(),page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})))]);

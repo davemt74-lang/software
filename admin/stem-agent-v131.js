@@ -162,6 +162,15 @@
       if(editing&&e.isTrusted&&!panel.contains(e.target))mixedInput=true;
     },true);
   }
+  function reviewedValue(state,c){
+    const row=state?.stems?.[c.stem_id];
+    if(!Number.isInteger(c.plugin_index))return row?.[c.control];
+    const [type,key]=c.control.split('.');
+    const plugin=row?.plugins?.[c.plugin_index];
+    if(!plugin)return null;
+    if(plugin.type!==type||!plugin.enabled)return undefined;
+    return plugin.params[key];
+  }
   function attachReview(el,id,review,live=false){
     const c=review?.candidate;
     if(!c||!id)return;
@@ -172,8 +181,8 @@
     label.setAttribute('role','status');
     el.append(box);
     let pending=false;
-    const valueOf=()=>bridge()?.getMixState?.()?.stems?.[c.stem_id]?.[c.control];
-    const format=value=>c.control==='trim'?value+' dB':Math.round(value*10000)/100+'%';
+    const valueOf=()=>reviewedValue(bridge()?.getMixState?.(),c);
+    const format=value=>window.VP3StemAnalysis?.setting(c.control,value)??String(value);
     const submit=async choice=>{
       if(pending)return;
       pending=true;
@@ -190,10 +199,10 @@
     function render(){
       const feedback=review.feedback,choice=feedback?.choice;
       const name=bridge()?.getAgentState?.()?.stems?.find(row=>row.id===c.stem_id)?.name||'Track '+c.stem_id;
-      label.textContent=name+' · '+c.control+' '+format(feedback?.value??c.value)+' · '+
+      label.textContent=name+' · '+(c.label||c.control)+' '+format(feedback?.value??c.value)+' · '+
         ({accepted:'Saved for this song',corrected:'Correction saved',rejected:'Rejected',undone:'Undone',forgotten:'Preference removed'}[choice]||'Use for future suggestions?');
       box.replaceChildren(label);
-      if(c.control==='trim'&&['accepted','corrected'].includes(choice)){
+      if(c.control!=='volume'&&['accepted','corrected'].includes(choice)){
         const explain=document.createElement('button');explain.type='button';explain.textContent='What have you learned?';
         explain.style.cssText='min-height:36px;padding:5px 9px;border-radius:8px;cursor:pointer';
         explain.onclick=()=>sendMessage('What have you learned about my mix?');
@@ -217,7 +226,7 @@
   window.addEventListener('vp3:studio-undo',event=>{
     if(!lastReview)return;
     const {c,submit,review}=lastReview;
-    const value=state=>state?.stems?.[c.stem_id]?.[c.control];
+    const value=state=>reviewedValue(state,c);
     if(value(event.detail.before)===c.value&&value(event.detail.after)===c.previous){
       lastReview=null;
       if(!['rejected','forgotten','corrected'].includes(review.feedback?.choice))void submit('undone');
@@ -246,7 +255,7 @@
         }
         button.textContent='Preview closed';
         busy=false;
-        await sendMessage('Apply '+value+' dB trim to '+plan.name,'text',{id,value,plan});
+        await sendMessage('Apply '+window.VP3StemAnalysis.setting(plan.control,value)+' '+(plan.label||'trim')+' to '+plan.name,'text',{id,value,plan});
       }catch(error){
         button.disabled=false;line('assistant',error.message||'Preview unavailable.','error');
       }finally{busy=false;}
@@ -257,13 +266,15 @@
     historyEpoch+=1;
     voice?.stopListening(false);line('user',msg);busy=true;setAgentState('processing','Thinking…');const b=bridge();
     try{
-      const suggest=/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i.test(msg);
+      const engineering=/\b(suggest|recommend|preview|check|improve|find|compare|analy[sz]e|help|what|which|how|is|are|make)\b/i.test(msg)&&/\b(vocal clarity|clearer vocals?|vocals? (?:sound )?clearer|make (?:room|space) for (?:the )?vocals?|masking|stereo placement|panning|pan position|compression|compressor|eq|equalization)\b/i.test(msg);
+      const suggest=engineering||/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i.test(msg);
       const analyze=suggest||/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i.test(msg);
       const measurements=!preview&&analyze?await window.VP3StemAnalysis?.inspect():null;
       const state=b?.getAgentState?.()||{};
       if(measurements)state.source_analysis=measurements;
+      const mixKey=engineering&&!preview?window.VP3StemAnalysis?.mixKey():null;
       const checkPreview=()=>{
-        if(preview&&!window.VP3StemAnalysis.current(preview.plan))throw Error('Audio or trim changed. Request a new suggestion.');
+        if(preview&&!window.VP3StemAnalysis.current(preview.plan))throw Error('Audio or mix changed. Request a new suggestion.');
       };
       checkPreview();
       const d=await api({action:'send',message:msg,input_mode:inputMode,state,
@@ -275,7 +286,18 @@
       const registry=await editorAgentReady;EditorAgent=registry||EditorAgent;if(EditorAgent)registerEditorSurface();
       for(const command of d.commands||[]){
         if(preview&&!window.VP3StemAnalysis.current(preview.plan)){
-          results.push({status:'cancelled',result:'Trim or source changed during approval.',verified:false});break;
+          results.push({status:'cancelled',result:'Mix or source changed during approval.',verified:false});break;
+        }
+        if(command.type==='studio_effect'){
+          try{
+            const plan=preview?.plan;
+            if(!plan||plan.stem_id!==command.stem_id||command.control!==plan.control||preview.value!==command.value)
+              throw Error('A matching A/B approval is required.');
+            runtime().engineeringEffect(plan,command.value,true);
+            if(reviewedValue(b.getMixState(),plan)!==command.value)throw Error('Could not verify the effect setting.');
+            results.push({status:'success',verified:true,result:plan.label+' updated on '+plan.name});
+          }catch(error){results.push({status:'failed',verified:false,result:error.message});}
+          continue;
         }
         if(!EditorAgent?.hasSurface?.('stem')){results.push({status:'unsupported',result:'Universal Editor Agent Stem surface is unavailable.',verified:false});continue;}
         results.push(await EditorAgent.execute({surface:'stem',command,context:{request:msg,provider:d.provider||'',model:d.model||'',conversationId:Number(cfg.conversationId||0)}}));
@@ -289,7 +311,7 @@
       const resultText=results.map(r=>`[${r.status}] ${r.commandId?`${r.commandId}: `:''}${r.result}`).filter(Boolean).join('; ')+(ledger?.recorded&&ledger.changes?.length?` · ${ledger.changes.length} exact state changes logged`:'');
       const saved=await api({action:'result',mixed_input:mixedInput,input_mode:inputMode,history_id:Number(d.history_id||0),assistant_message_id:Number(d.assistant_message_id||0),status:historyStatus,outcome:results.length?resultStatus:'answer',
         event_id:ledger?.recorded?ledger.eventId:0,command_results:results.map(r=>({status:r.status,verified:r.verified===true})),result:resultText,result_text:responseText});
-      if(d.preview&&window.VP3StemAnalysis)attachPreview(reply,d.history_id,d.preview);
+      if(d.preview&&window.VP3StemAnalysis)attachPreview(reply,d.history_id,{...d.preview,mixKey});
       if(saved.decision==='accepted'||saved.decision==='modified'){
         reply.querySelector('small').textContent+=saved.decision==='modified'?' · Adjusted B applied':' · B applied';
       }

@@ -128,5 +128,19 @@ try{
  foreach([['revision'=>'new'],['complete'=>false]] as $bad){
     check($readLearning(1,1,7,101,array_replace($audio,$bad))===[],'stale or incomplete audio disables learning');
  }
+ $fx=$proposal;
+ $fx['commands']=[['type'=>'studio_effect','stem_id'=>6,'control'=>'compressor.threshold','value'=>-16]];
+ $fx['preview_source']=['stem_id'=>6,'control'=>'compressor.threshold','label'=>'Compressor threshold','plugin_index'=>0,'insert'=>true,'previous'=>null];
+ $newPlugin=['type'=>'compressor','enabled'=>true,'params'=>['threshold'=>-16,'ratio'=>2,'knee'=>12,'attack'=>.012,'release'=>.24,'makeup'=>0]];
+ $effectDelta=[['path'=>'stems.6.plugins','before'=>[],'after'=>[$newPlugin]]];
+ check(stem_review_candidate($fx,$effectDelta)['value']===-16,'verified compressor insert');
+ check(stem_review_candidate($fx,array_merge($effectDelta,$delta))===null,'extra volume edit prevents effect learning');
+ $effectDelta[0]['after'][0]['params']['makeup']=2;
+ check(stem_review_candidate($fx,$effectDelta)===null,'unapproved makeup change prevents effect learning');
+ $fx['preview_source']['insert']=false;
+ $fx['preview_source']['previous']=-12;
+ $effectDelta[0]['before']=$effectDelta[0]['after'];
+ $effectDelta[0]['before'][0]['params']['threshold']=-12;
+ check(stem_review_candidate($fx,$effectDelta)['previous']===-12,'one existing compressor setting verified');
  echo "STEM_MEDIA_PRODUCTION_V235=PASS {$checks} authority, evidence, source and conversation checks\n";
 }finally{if(is_file($temp.'/uploads/stems/tone.mp3'))unlink($temp.'/uploads/stems/tone.mp3');rmdir($temp.'/uploads/stems');rmdir($temp.'/uploads');rmdir($temp);}

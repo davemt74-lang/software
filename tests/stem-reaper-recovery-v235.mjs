@@ -15,7 +15,7 @@ try{
  const partial=await fetch(f.base+'/stem-media-v34.php?id='+id,{headers:{Range:'bytes=25-1023','X-User':'11'}});
  assert.equal(partial.status,206);assert.deepEqual(Buffer.from(await partial.arrayBuffer()),f.mp3.subarray(25,1024));
  const denied=await fetch(f.base+'/stem-media-v34.php?id='+id,{headers:{'X-User':'14'}});assert.equal(denied.status,403);
- for(const file of ['api/stem-agent-v105.php','includes/stem-agent-continuity-v235.php','includes/agent-chat-boundary-v380.php','includes/main-feed-v1.php','includes/schema-metadata.php'])fs.copyFileSync(file,path.join(f.root,file));
+ for(const file of ['api/stem-agent-v105.php','includes/stem-engineering.php','includes/stem-agent-continuity-v235.php','includes/agent-chat-boundary-v380.php','includes/main-feed-v1.php','includes/schema-metadata.php'])fs.copyFileSync(file,path.join(f.root,file));
  fs.appendFileSync(path.join(f.root,'includes/bootstrap.php'),"\nrequire_once __DIR__.'/agent-chat-boundary-v380.php';function agent_v91_plan_stem(...$args):array{throw new RuntimeException('History must not call a model.');}");
  f.run(`db()->exec("CREATE TABLE agent_studio_sessions(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER,track_id INTEGER,status TEXT,started_at TEXT,last_activity_at TEXT);CREATE TABLE agent_studio_history(id INTEGER PRIMARY KEY,session_id INTEGER,user_id INTEGER,role TEXT,message_text TEXT,command_json TEXT,status TEXT,result_text TEXT,created_at TEXT)");`);
  const studio=async(user,token=f.formData.csrf)=>fetch(f.base+'/api/stem-agent-v105.php',{method:'POST',headers:{'Content-Type':'application/json','X-User':String(user),Cookie:f.formData.cookie},body:JSON.stringify({action:'history',track_id:1,csrf_token:token,agent_id:0})});
@@ -175,6 +175,52 @@ try{
  await rememberTrim(resumed,0,'undone',2);
  assert.equal((await send()).preview.value,-3);
  assert.match((await explain()).answer,/No approved mix/);
+ const vox=reading.id,guitar=media_health.loader.stems[1].id;
+ f.run(`db()->exec("UPDATE track_stems SET stem_name='Lead vocal',stem_role='vocal' WHERE id=${vox}");
+ db()->exec("UPDATE track_stems SET stem_name='Guitar',stem_role='music' WHERE id=${guitar}");`);
+ const sessionState={media_health,source_analysis:[
+   {...reading,lufs:-14,bands:[3,10,25,50,12]},
+   {...reading,id:guitar,version:media_health.loader.stems[1].version,lufs:-10,bands:[5,12,32,45,6]}],
+   stems:[vox,guitar].map(id=>({id,volume:1,trim:0,pan:id===vox?.25:0,plugins:[],automation:{pan:[]}})),
+   clips:[vox,guitar].map(stem_id=>({stem_id,kind:'stem',start:0,duration:1}))};
+ const engineering=(message,state=sessionState)=>send({message,state});
+ const eq=await engineering('Suggest EQ for track 1');
+ assert.equal(eq.preview?.control,'eq5.b4',JSON.stringify(eq));
+ assert.deepEqual(eq.commands,[]);
+ const compression=await engineering('Suggest compression for track 1');
+ assert.equal(compression.preview.control,'compressor.threshold');
+ assert.equal(compression.preview.value,-6);
+ assert.equal((await engineering('Suggest stereo placement')).preview.value,.05);
+ const automated=structuredClone(sessionState);automated.stems[0].automation.pan=[{t:0,v:0}];
+ assert.equal((await engineering('Suggest stereo placement',automated)).preview,null);
+ const separate=structuredClone(sessionState);separate.clips[1].start=2;
+ assert.equal((await engineering('Check frequency masking',separate)).preview,null);
+ assert.equal((await engineering('Improve vocal clarity',separate)).preview,null);
+ assert.equal((await engineering('Check frequency masking')).preview.stem_id,guitar);
+ const bypass=structuredClone(sessionState);bypass.stems[1].plugins=[{type:'eq5',enabled:false}];
+ assert.equal((await engineering('Improve vocal clarity',bypass)).preview,null);
+ bypass.stems[1].plugins=Array(6).fill({type:'delay',enabled:true});
+ assert.equal((await engineering('Improve vocal clarity',bypass)).preview,null);
+ const vocal=await engineering('Improve vocal clarity');
+ assert.equal(vocal.preview.stem_id,guitar);assert.match(vocal.answer,/Possible masking with Track 1 Lead vocal/);
+ assert.equal((await post('stem-agent-v105',{action:'result',outcome:'answer',status:'success',history_id:vocal.history_id})).status,200);
+ const approve={message:'Apply choice',state:sessionState,preview_id:vocal.history_id,preview_value:-1.7};
+ assert.equal((await send({...approve,state:separate})).ok,false);
+ assert.equal((await send({...approve,preview_value:4})).ok,false);
+ const editPlan=await send(approve);
+ assert.deepEqual(editPlan.commands,[{type:'studio_effect',control:'eq5.b4',stem_id:guitar,value:-1.7}]);
+ const params={f1:80,f2:250,f3:1000,f4:4000,f5:12000,b1:0,b2:0,b3:0,b4:-1.7,b5:0};
+ const afterPlugins=[{type:'eq5',enabled:true,params}];
+ const fxChange=await (await post(ledger,{...write,action_key:'agent_plan_'+editPlan.history_id,before:{stems:{[guitar]:{plugins:[]}}},after:{stems:{[guitar]:{plugins:afterPlugins}}},changes:[{path:'stems.'+guitar+'.plugins',before:[],after:afterPlugins}]})).json();
+ const fxReceipt=await (await post('stem-agent-v105',{...result,history_id:editPlan.history_id,event_id:fxChange.event_id})).json();
+ assert.equal(fxReceipt.decision,'modified',JSON.stringify(fxReceipt));
+ assert.equal((await engineering('Improve vocal clarity')).preview.value,-2);
+ await rememberTrim(editPlan.history_id,-1.7);
+ assert.equal((await engineering('Improve vocal clarity')).preview.value,-1.7);
+ assert.equal((await engineering('Suggest compression for track 1')).preview.value,-6);
+ await rememberTrim(editPlan.history_id,0,'forgotten',1);
+ assert.equal((await engineering('Improve vocal clarity')).preview.value,-2);
+ console.log('STEM_ENGINEERING=PASS EQ, compressor, placement, overlapping clips, vocal protection, stale preview, edit receipt and scoped learning');
  console.log('STEM_LEARNING=PASS opt-in, repeated corrections, measured comparison, limits, forgetting, invalidation and harmful adaptation fallback');
  console.log('STEM_PREVIEW=PASS bounded suggestion, reject, replay, stale trim, verified acceptance and adjustment, separate learning consent');
  console.log('STEM_REAPER_RECOVERY_V235=PASS compressed ZIP, 19 unmatched-source MP3s, metadata, actual PHP media bytes/ranges, foreign-owner denial and preserved mix/history');
