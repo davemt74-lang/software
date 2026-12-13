@@ -224,3 +224,20 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 
 #phone-response-dialog { overflow-wrap:anywhere; }
 #phone-response-dialog form { margin-top:1rem; }
+
+/* The connection page owns scrolling, including on small Home Screen installs. */
+.phone-health { margin: .875rem 0 1.25rem; border: 1px solid #c6d8ce; border-radius: 16px; background: #fff; }
+.phone-health > summary { display: flex; align-items: center; gap: .55rem; list-style: none; cursor: pointer; min-height: 52px; padding: .8rem 1rem; font-weight: 700; }
+.phone-health > summary::-webkit-details-marker { display: none; }
+.phone-health > summary::after { content: ''; width: 7px; height: 7px; border-right: 2px solid #466058; border-bottom: 2px solid #466058; transform: rotate(45deg); flex-shrink: 0; }
+.phone-health[open] > summary::after { transform: rotate(225deg); }
+#phone-health-summary { margin-left: auto; font-size: .8rem; color: #15624d; text-align: right; }
+.phone-health[data-review=true] #phone-health-summary { color: #8c4a0d; }
+#phone-health-rows { margin: 0; padding: 0 1rem; list-style: none; }
+.phone-health-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .5rem; padding: .68rem 0; border-top: 1px solid #e1ebe5; }
+.phone-health-state { margin-left: auto; font-size: .8rem; font-weight: 650; padding: .14rem .6rem; border-radius: 1rem; background: #edf1f3; color: #435962; }
+.phone-health-row[data-tone=ok] .phone-health-state { background: #ddf4e8; color: #105a42; }
+.phone-health-row[data-tone=warn] .phone-health-state { background: #fff0d5; color: #87400e; }
+.phone-health-detail, #phone-health-note { color: #466058; font-size: .86rem; overflow-wrap: anywhere; flex-basis: 100%; }
+#phone-health-check { width: calc(100% - 2rem); margin: .35rem 1rem 0; }
+#phone-health-note { margin: .55rem 1rem .95rem; }

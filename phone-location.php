@@ -75,6 +75,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-media-v1.js?v=1" defer></script>
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
+  <script src="phone-connection-health-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-connection-health-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-workspace-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-save-place-v1.js?v=2" defer></script>
   <script src="phone-information-ui-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-information-ui-v1.js'),0,12) ?>" defer></script>
@@ -98,6 +99,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
           <div class="phone-user-dropdown"><p id="phone-menu-connection">This phone is not connected.</p>
             <a href="account.php">Your account</a><a href="chat.php">Open VP3</a>
             <button type="button" data-phone-open="connection">Phone settings</button>
+            <button type="button" data-phone-open="health">Connection health</button>
             <button type="button" data-phone-open="notifications">Notifications</button>
             <a id="phone-open-remote" hidden>Now playing</a>
             <a id="phone-open-card-scan" href="companion-tools.php?mode=scan" hidden>Scan a business card</a>
@@ -130,6 +132,12 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <div><dt>Shares with</dt><dd id="phone-owner"></dd></div>
       </dl>
 
+      <details id="phone-health" class="phone-health" hidden>
+        <summary>Connection health <span id="phone-health-summary">Checking…</span></summary>
+        <ul id="phone-health-rows" aria-label="Connection checks"></ul>
+        <button type="button" id="phone-health-check" class="secondary">Check now</button>
+        <p id="phone-health-note" role="status"></p>
+      </details>
       <section id="phone-agent-enrollment" class="phone-permission" aria-labelledby="phone-agent-enrollment-title" hidden></section>
       <form id="phone-pair-entry" hidden autocomplete="off">
         <label for="phone-pair-code">Pairing code</label>

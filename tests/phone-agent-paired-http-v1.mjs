@@ -120,6 +120,63 @@ try{
     await page.screenshot({path:path.join(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR,'paired-agent-phone.png')});
     await mainPage.screenshot({path:path.join(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR,'paired-agent-main-permissions.png')});
   }
+  // An interrupted view must renew the session, not enroll the phone or
+  // silently acknowledge any items. Exercise the actual paired endpoints.
+  await page.close();
+  const check=await phone.newPage();check.setDefaultTimeout(15000);
+  check.on('pageerror',e=>errors.push(e.message));
+  await check.addInitScript(endpoint=>{
+    const state=window.phoneChecks={media:0,expired:false,renewals:0,visits:0,probes:0,chats:0,gateway:false,writes:[]};
+    if(navigator.mediaDevices)navigator.mediaDevices.getUserMedia=()=>{state.media++;return Promise.reject(new Error('Unexpected permission request'));};
+    const send=window.fetch.bind(window);
+    window.fetch=async(target,options)=>{
+      const url=new URL(target,location.href);
+      if(options?.method!=='POST'||url.pathname!==endpoint)return send(target,options);
+      const {action,visit,canvas_badge}=JSON.parse(options.body);
+      const interrupted=status=>new Response('{"ok":false}',{status,headers:{'Content-Type':'application/json'}});
+      if(url.searchParams.has('workspace')){
+        if(action==='status'&&state.expired)state.renewals++;
+        if(action==='feed'&&visit){
+          state.visits++;
+          if(!state.expired){state.expired=true;return interrupted(419);}
+          if(state.visits===2)return interrupted(503);
+        }
+        if(action==='feed'&&!canvas_badge&&visit===false)state.probes++;
+      }else if(action==='status'&&state.gateway){
+        state.gateway=false;return new Response('Temporary server error',{status:403,headers:{'Content-Type':'text/html'}});
+      }else if(action==='chat_status'&&++state.chats===1)return interrupted(503);
+      if(['enroll','acknowledge','read','chat_send','camera_prepare','camera_start','information_reply','start','push_test'].includes(action))state.writes.push(action);
+      return send(target,options);
+    };
+  },endpoint);
+  const record=()=>check.evaluate(()=>window.phoneChecks);
+  await check.goto('/phone-location.php');
+  await check.locator('#phone-tab-agent').click();
+  await check.locator('.phone-agent-item').first().waitFor();
+  const {expired,renewals,visits}=await record();
+  assert.ok(expired&&renewals>0&&visits>=3,'Recovered the session and retried the interrupted feed');
+  const row=name=>check.locator('#phone-health [data-feature="'+name+'"] .phone-health-state');
+  const expectState=(name,value)=>row(name).filter({hasText:value}).waitFor({state:'attached'});
+  await check.locator('#phone-tab-chat').click();
+  await expectState('chat',/Loaded|Empty/);
+  assert.ok((await record()).chats>=2,'Recovered an interrupted Chat read');
+  await check.locator('[aria-label="User menu"]').click();
+  await check.locator('[data-phone-open="health"]').click();
+  await check.locator('#phone-health-note').filter({hasText:'Check complete'}).waitFor();
+  assert.deepEqual(await check.locator('#phone-health-rows li').evaluateAll(rows=>rows.map(row=>row.dataset.feature)),
+    ['pairing','chat','inbox','requests','camera','notifications']);
+  await expectState('pairing','Connected');await expectState('inbox',/Loaded|Partial/);
+  assert.ok((await record()).probes>0);
+  assert.ok(await check.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+  if(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR)await check.locator('#phone-health').screenshot({path:path.join(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR,'health.png')});
+  await check.evaluate(()=>{window.phoneChecks.gateway=true;});await check.locator('#phone-health-check').click();
+  await expectState('pairing','Reconnecting');
+  await expectState('pairing','Connected');
+  await phone.setOffline(true);await expectState('pairing','Offline');
+  await phone.setOffline(false);await expectState('pairing','Connected');
+  assert.equal((await record()).media,0);
+  assert.deepEqual((await record()).writes,[]);assert.deepEqual(errors,[]);
+  await check.close();
   await ready.dispose();
   assert.doesNotMatch(logs,/PHP (?:Fatal error|Warning|Parse error)/);
   console.log('Phone paired HTTP: cross-chat/new-chat phone discovery and delivery, preserved Canvas origin, stale/foreign context denial, native viewer without login and revocation passed.');

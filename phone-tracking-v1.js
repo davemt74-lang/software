@@ -915,7 +915,9 @@
       if(exchange)host.append(exchange.root);else host.append(element('p','Information exchange is unavailable.','phone-detail-meta'));
     }else{
       field('Connection',connection(d));field('Last seen',timestamp(d.last_seen_at));field('Location',stateLabels[effectiveState(d)]);
-      field('Push notifications',d.push?.state==='registered'?'Subscription saved · delivery pending':d.push?.state==='unavailable'?'Needs attention':'Not enrolled');
+      field('Inbox access',!d.agent_access?.ready?'Check setup':d.agent_access.enabled?'Approved':'Approval needed');
+      field('Information requests',!p?'Check setup':!p.owner_requests?'Owner permission needed':!p.holder_requests?'Phone permission needed':'Allowed');
+      field('Push notifications',d.push?.default_enabled===false?'Off':d.push?.state==='registered'?'Subscription saved':d.push?.state==='unavailable'?'Needs attention':'Not enrolled');
       field('Location history',d.history_state==='active'?'Enabled · '+d.history_retention_days+' days':d.history_state==='requested'?'Awaiting holder':'Off');
       field('Live camera',camera.liveCamera(d)?'Sharing':'Not sharing');field('Phone chat',d.agent_chat?.conversation_id?'Linked':'Not linked');
       host.append(facts);

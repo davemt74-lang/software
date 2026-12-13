@@ -153,13 +153,59 @@
     gpsNotice = {id:device.id,generation:device.generation,message};
   }
   let chain = Promise.resolve();
-  let pollQueued = false;
+  let currentPoll=null, missedPolls=0, pollAfter=0, rateLimitedUntil=0, acceptedAt=0, issue='', lifecycle=0;
+  const reads=window.VP3PhoneReadsV1;
+  const health=window.VP3PhoneHealthV1?.({
+    check:checkHealth,
+    features:()=>({camera:camera?.health?.(),notifications:push?.health?.()})
+  });
+  const reading={chat_status:'chat',information_list:'requests',camera_status:'camera'};
+  const seen={};
+  function phoneKey(){
+    return device?[device.id,device.generation,device.status].join('/'):'';
+  }
+  function requestsKey(){
+    const p=device?.communication;
+    return p?[p.profile_id,p.revision,p.request_permission_saved].join('/'):'';
+  }
   let dead = false;
   const queue = task => { chain = chain.then(task).catch(() => { info = 'Connection interrupted. Check again.'; render(); }); };
   const endpoint = new URL(root.dataset.endpoint, location.href);
   if (endpoint.origin !== location.origin) return;
 
   async function request(action, data = {}, keepalive = false) {
+    const name=reading[action],epoch=lifecycle,identity=phoneKey(),tab=root.dataset.tab;
+    const profile=action==='information_list'?requestsKey():'';
+    // A location generation change does not end a camera session. Camera
+    // responses are independently fenced by the holder's session revision.
+    const valid=()=>epoch===lifecycle&&!dead&&(action==='camera_status'||identity===phoneKey())&&(!profile||profile===requestsKey());
+    const active=()=>valid()&&!document.hidden&&available&&!pending&&navigator.onLine!==false&&tab===root.dataset.tab;
+    const serial=name?(seen[name]=(seen[name]||0)+1):0;
+    const report=(tone,title,hint)=>{
+      if(name&&valid()&&serial===seen[name])health?.report(name,tone,title,hint);
+    };
+    const perform=()=>transport(action,data,keepalive);
+    try{
+      const result=reads?await reads.read(action,perform,active,()=>report('neutral','Retrying','Waiting for VP3')):await perform();
+      if(name&&!valid())throw new DOMException('Connection changed','AbortError');
+      if(action==='chat_status'&&Array.isArray(result.turns)){
+        report('ok',result.turns.length?'Loaded':'Empty',result.turns.length?'Messages available':'No messages on this phone');
+      }else if(action==='information_list'){
+        const info=result.information;
+        if(!Array.isArray(info?.items)||info.profile_id!==device?.communication?.profile_id||info.profile_revision!==device?.communication?.revision)
+          throw Object.assign(Error('Requests changed'),{status:409});
+        report('ok',info.items.length?'Loaded':'Empty',info.items.length?'Requests available':'No requests on this phone');
+      }else if(action==='camera_status')report('ok','Ready','Camera service reachable');
+      return result;
+    }catch(error){
+      if(name&&valid()&&serial===seen[name])health?.failed(name,error);
+      // A section may lose one permission while pairing remains valid.
+      // Ask the authoritative status endpoint before clearing a phone.
+      if(action!=='status'&&identity&&valid()&&[401,403,419].includes(error.status)&&error.code!=='unexpected_response')schedulePoll();
+      throw error;
+    }
+  }
+  async function transport(action,data,keepalive) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), action === 'chat_send' ? 90000 : action==='task_recipe_preview'?20000 : (['information_attach_file','information_download'].includes(action)||(action==='task_list_reply'&&data.photo))?30000:10000);
     const target=new URL(endpoint);
@@ -175,11 +221,20 @@
       if (!response.ok || result?.ok !== true) {
         const error = new Error('Phone action unavailable');
         error.status = response.status;
-        if(!result||typeof result!=='object')error.code='unexpected_response';
+        error.retryAfter=reads?.waitFor(response)||0;
+        if(!result||result.ok!==false)error.code='unexpected_response';
         else if(['upgrade_required','main_feed_required','connection_changed','chat_unavailable'].includes(result.code))error.code=result.code;
         throw error;
       }
+      if(action==='chat_status'&&!Array.isArray(result.turns)||action==='camera_status'&&!Object.hasOwn(result,'camera')
+        ||action==='status'&&(!result.device||typeof result.device.id!=='string'||!Number.isSafeInteger(result.device.generation)
+          ||!['approved','pending','denied','revoked'].includes(result.device.status)))
+        throw Object.assign(Error('Incomplete phone response'),{code:'unexpected_response',status:response.status});
       return result;
+    } catch(error) {
+      if(controller.signal.aborted)throw Object.assign(Error('Phone check timed out'),{code:'timeout'});
+      if(error instanceof TypeError)throw Object.assign(Error('Network unavailable'),{code:'network'});
+      throw error;
     } finally { clearTimeout(timer); }
   }
   const scenes = window.VP3PhoneSceneCapture?.(request);
@@ -212,7 +267,7 @@
   el('open-shared-lists')?.addEventListener('click',()=>void chat?.openLists());
   el('camera-editor')?.addEventListener('click',()=>{camera?.close?.();void chat?.openEditor?.();});
   const shell=window.VP3PhoneShellV1?.({chat});
-  agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat});
+  agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat,health});
   const handoff=window.VP3PhoneHandoffV1?.({request:(action,body)=>new Promise((resolve,reject)=>queue(async()=>{
     try{
       if(dead||document.hidden)throw Error('Phone page not active');
@@ -277,6 +332,7 @@
     pending = null;
   }
   function endDevice(message) {
+    lifecycle++;issue=message;missedPolls=pollAfter=rateLimitedUntil=acceptedAt=0;
     void window.VP3OfflineShopping?.clear().catch(()=>{});
     cancelWatch();
     clearPending();
@@ -306,6 +362,8 @@
     }else if(!device){
       void window.VP3OfflineShopping?.sync().catch(()=>{});
     }
+    if(device&&device.id!==next.id)lifecycle++;
+    acceptedAt=Date.now();issue='';missedPolls=pollAfter=rateLimitedUntil=0;
     device = next;
     owner = typeof result.owner_name === 'string' ? result.owner_name : '';
     initial = false;
@@ -464,6 +522,13 @@
     }
     shortcuts?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     mediaReviews?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
+    health?.bind({
+      key:phoneKey(),phone:device?.id.slice(0,8),status:device?.status,online:navigator.onLine!==false,
+      confirmed:available,secure,initial,blocked:queued,reason:issue,until:pollAfter,acceptedAt,
+      limited:rateLimitedUntil>Date.now(),requestsKey:requestsKey(),requests:device?.communication?.request_permission_saved===true,
+      ownerAllows:device?.communication?.owner_requests,holderAllows:device?.communication?.holder_requests,
+      waiting:device?.communication?.information_pending
+    });
     agentWorkspace?.bind(paired,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!queued&&!claim);
     const gps = Boolean(secure && navigator.geolocation);
     el('label').textContent = device?.name || 'Connect this phone';
@@ -705,16 +770,22 @@
     render();
     queue(async () => { await flushWithdrawal(scope); render(); });
   }
-  function reportFailure(error) {
-    if (error.status === 401 || error.status === 403 || error.status === 404) {
+  function reportFailure(error,pairing=false) {
+    if (pairing&&error.code!=='unexpected_response'&&[401,403,404].includes(error.status)) {
       endDevice('Connection expired or disconnected. Scan a new QR code to connect again.');
+    } else if (!pairing&&[401,403,404,419].includes(error.status)){
+      info='Access changed. Checking the phone connection.';
+      schedulePoll();
     } else if (error.status === 409) {
       info = 'The phone’s permissions changed. Checking the current state.';
       schedulePoll();
     } else {
       if (run) discardDeferred(run);
       available = false;
-      info = pending ? '' : 'Cannot reach VP3. Check your connection and try again.';
+      issue=error.code==='upgrade_required'?'The owner needs to run Database Upgrade.':
+        error.code==='unexpected_response'?'The server did not return VP3 phone data (HTTP '+error.status+').':
+        error.code==='timeout'?'The phone check timed out.':'Cannot reach VP3. Check your connection and try again.';
+      info = pending ? '' : issue;
     }
   }
   // Persist only a terminal intent. No start request or GPS sample is ever queued for offline replay.
@@ -750,9 +821,11 @@
     queue(sendEnd);
   }
   async function poll() {
-    if (!secure || dead) return;
+    if (!secure || dead || navigator.onLine===false) return false;
+    const version=lifecycle;
     try {
       const result = await request('status');
+      if(version!==lifecycle)return false;
       info = '';
       accept(result);
       // A reload does not grant new consent. Close this tab's orphaned watch at its exact generation.
@@ -769,17 +842,40 @@
       }
       for (const scope of scopes) await flushWithdrawal(scope);
       await flushArrivalWithdrawals();
+      return version===lifecycle&&available;
     } catch (error) {
-      const hadDevice = Boolean(device);
-      if (!hadDevice && [401,403,404].includes(error.status)) {
-        endDevice(claim ? '' : (hash && !secretPattern.test(invite) ? 'Invalid invitation. Scan a new QR code.' : ''));
-      } else reportFailure(error);
+      if(version!==lifecycle)return false;
+      if (!device && error.code!=='unexpected_response' && [401,403,404].includes(error.status)) {
+        endDevice(claim ? '' : (hash && !secretPattern.test(invite) ? 'Invalid invitation. Scan a new QR code.' : issue));
+      } else {
+        reportFailure(error,true);
+        if(!available){
+          // Back off in the existing heartbeat. Never put a sleep in front
+          // of the holder’s Stop, Disconnect or pending consent withdrawal.
+          const backoff=reads?.delay(++missedPolls)||3000;
+          rateLimitedUntil=error.retryAfter?Date.now()+error.retryAfter:0;
+          pollAfter=Math.max(rateLimitedUntil,Date.now()+backoff);
+        }
+      }
+      return false;
     } finally { initial = false; render(); }
   }
-  function schedulePoll() {
-    if (pollQueued || dead || !secure) return;
-    pollQueued = true;
-    queue(async () => { pollQueued = false; await poll(); });
+  function schedulePoll(force=false) {
+    if (dead || !secure || navigator.onLine===false) return;
+    if(currentPoll)return currentPoll;
+    if(!pending&&!run&&(Date.now()<rateLimitedUntil||force!==true&&Date.now()<pollAfter))return;
+    const version=lifecycle;
+    const work=chain.then(()=>version===lifecycle?poll():false);
+    const task=work.catch(()=>false).finally(()=>{if(currentPoll===task)currentPoll=null;});
+    chain=currentPoll=task;
+    return task;
+  }
+  async function checkHealth(){
+    if(!await schedulePoll(true)||device?.status!=='approved'||dead||document.hidden||pending)return;
+    const data={device_id:device.id};
+    const checks=[request('chat_status',data),agentWorkspace?.checkHealth?.()];
+    if(device.communication?.request_permission_saved===true)checks.push(request('information_list',data));
+    await Promise.allSettled(checks);
   }
 
   function enterPairingCode(event){
@@ -978,9 +1074,10 @@
   el('history-stop').addEventListener('click',() => withdrawScope('history'));
   el('places-allow').addEventListener('click',() => grantScope('places'));
   el('places-stop').addEventListener('click',() => withdrawScope('places'));
-  el('retry').addEventListener('click',schedulePoll);
-  window.addEventListener('online',()=>{schedulePoll();void window.VP3OfflineShopping?.sync().catch(()=>{});});
+  el('retry').addEventListener('click',()=>schedulePoll(true));
+  window.addEventListener('online',()=>{schedulePoll(true);void window.VP3OfflineShopping?.sync().catch(()=>{});});
   window.addEventListener('offline',() => {
+    lifecycle++;currentPoll=null;
     if (run) discardDeferred(run);
     available = false; info = ''; render();
   });
@@ -1006,7 +1103,7 @@
   });
   window.addEventListener('pagehide',() => {
     hideOwnerResponse();
-    dead = true;
+    dead = true;lifecycle++;currentPoll=null;
     el('pair-code').value='';
     if(claim?.manual){claim=null;write('sessionStorage','claim',null);}
     dialer?.invalidate();
@@ -1019,8 +1116,8 @@
       if (navigator.onLine !== false) void request('stop',{device_id:old.id,generation:old.generation},true).catch(()=>{});
     }
   });
-  window.addEventListener('pageshow',() => { dead = false; schedulePoll(); });
-  document.addEventListener('visibilitychange',() => { if (document.hidden){hideOwnerResponse();exchange?.clear();dialer?.invalidate();managedCall?.invalidate();}else {schedulePoll();if(activeNotice)void openOwnerResponse(activeNotice);} });
+  window.addEventListener('pageshow',() => { dead = false; schedulePoll(true); });
+  document.addEventListener('visibilitychange',() => { if (document.hidden){hideOwnerResponse();exchange?.clear();dialer?.invalidate();managedCall?.invalidate();}else {schedulePoll(true);if(activeNotice)void openOwnerResponse(activeNotice);} });
   setInterval(() => {
     if (document.hidden || dead) return;
     if (device || !available) schedulePoll();

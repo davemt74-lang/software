@@ -276,6 +276,24 @@
     window.addEventListener('pageshow',()=>{render();void inspect(true);void resolveNavigation();});
     window.addEventListener('pagehide',()=>{pendingEvent=null;reset();ready=false;render();});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();void inspect(true);void resolveNavigation();}});
-    consumeNavigation();render();return {bind,connectGesture};
+    // Report browser subscription and server delivery independently of the saved toggle.
+    function health(){
+      const p=view(),delivery=p?.delivery;
+      if(p?.default_enabled===false)return ['neutral','Off','Notifications are switched off.'];
+      if(!p||p.upgrade_required||delivery?.state==='upgrade_required')return ['warn','Unavailable','Check notification setup and Database Upgrade.'];
+      if(!installed())return ['neutral','Install app','Open VP3 Phone from the Home Screen for push alerts.'];
+      if(!supported())return ['warn','Unsupported','This browser cannot receive push notifications.'];
+      if(permission()==='denied')return ['warn','Blocked','Allow notifications in device settings.'];
+      if(permission()!=='granted')return ['neutral','Permission needed','Open Notifications to allow alerts on this phone.'];
+      if(!registered(p))return ['warn','Not subscribed','Check the subscription in Notifications.'];
+      if(!observed||!registration)return inspecting?['neutral','Checking','Checking the installed app.']:['warn','App unavailable','Reopen the installed app to verify its background worker.'];
+      if(!sameLocal(p))return ['warn','Check subscription','This installation does not match the saved subscription.'];
+      if(!delivery?.enabled)return ['warn','Delivery off','Ask the owner to check server delivery in Admin → Phone.'];
+      if(delivery.state==='worker_unavailable'||!delivery.ready&&delivery.worker?.state!=='observed')
+        return ['warn','Worker overdue','Check the last worker run in Admin → Phone.'];
+      if(!delivery.ready)return ['warn','Server setup','Check the notification service in Admin → Phone.'];
+      return ['ok','Ready','Subscription matched. Send a test to confirm delivery.'];
+    }
+    consumeNavigation();render();return {bind,connectGesture,health};
   };
 })();
