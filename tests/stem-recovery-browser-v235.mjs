@@ -359,6 +359,7 @@ try{
    assert.ok(Math.abs(shift(moves[1].id))<.5,'Untouched channel drifted '+JSON.stringify(measuredRun));
    assert.ok(Math.abs(shift(moves[0].id)-shift(moves[1].id)+1.5+i)<.2,JSON.stringify(measuredRun));
  }
+ if(process.env.STEM_RECOVERY_SCREENSHOT)await page.screenshot({path:process.env.STEM_RECOVERY_SCREENSHOT.replace('.png','-refinement.png')});
  assert.ok(await refineBox.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'review fits narrow screens');
  await refineButton('Play A').click();await refineButton('Play B').click();await refineButton('Stop').click();
  const [download]=await Promise.all([page.waitForEvent('download',{timeout:5000}),refineButton('Download A/B WAV').click()]);
