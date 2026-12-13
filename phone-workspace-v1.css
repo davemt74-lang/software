@@ -269,3 +269,31 @@
 .vp3-coach-jump{flex:none;max-width:49%;border:1px solid #67958f;background:#204c53;color:#fff;border-radius:9px;min-height:36px;padding:4px 8px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .vp3-coach-jump[data-alert=yes]{color:#503100;background:#ffdfa1;border-color:#f5c262}
 .vp3-call-coach textarea,.vp3-call-coach .vp3-phone-field{font-size:16px}
+/* On-demand Operator results share the Phone canvas and its single scroll area. */
+.vp3-phone-section .vp3-insight-open{display:flex;align-items:center;justify-content:space-between;gap:10px;box-sizing:border-box;width:100%;min-height:46px;margin:10px 0;color:#115747;border-color:#b6d9cf;background:#eff9f6;font-weight:650}
+.vp3-insight-open:after{content:"";width:7px;height:7px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:5px}
+.vp3-insight-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px;padding:20px;border-radius:14px;color:#fff;background:#123545;font-variant-numeric:tabular-nums}
+.vp3-insight-summary strong{display:block;color:#fff;font-size:clamp(21px,3vw,30px);line-height:1.25;letter-spacing:-.03em}
+.vp3-insight-summary span,.vp3-insight-summary p{color:#d9ebe9;font-size:14px;line-height:1.4}
+.vp3-insight-summary p{grid-column:1/-1;margin:0}
+.vp3-insight-track{grid-column:1/-1;display:flex;gap:3px;height:8px;background:#2a4b59;border-radius:6px;overflow:hidden}
+.vp3-insight-track .is-achieved{background:#52d6b6}
+.vp3-insight-track .is-partial{background:#f8c36c}
+.vp3-insight-track .is-missed{background:#fc9486}
+.vp3-insight-track .is-unknown{background:#9eb4c6}
+.vp3-insight-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto;gap:12px;align-items:center;border-top:1px solid #dfe7eb;padding-top:14px;font-size:14px;line-height:1.45}
+.vp3-insight-row p{margin:3px 0}
+.vp3-insight-issue{color:#90450b;font-weight:600}
+.vp3-insight-ok{color:#076251;font-weight:600}
+.vp3-insight-practice{border-color:#9acabc}
+.vp3-insight-practice progress{width:100%;min-width:0;height:10px;accent-color:#126758}
+.vp3-insight-practice .vp3-insight-answer{text-align:left;justify-content:flex-start;font-size:15px;line-height:1.45}
+.vp3-insight-practice .vp3-insight-answer:hover{border-color:#126758;background:#eff9f6;color:#12473f}
+@media(max-width:640px){
+ .vp3-insight-row{grid-template-columns:minmax(0,1fr);gap:5px}
+ .vp3-insight-summary{gap:10px 7px;padding:14px}
+ .vp3-insight-summary strong{font-size:18px}
+ .vp3-insight-summary span,.vp3-insight-summary p{font-size:13px}
+}
+.vp3-insight-shortcuts{display:flex;flex-wrap:wrap;gap:6px}
+.vp3-insight-shortcuts .vp3-phone-button{flex:1 1 auto;padding:8px;font-weight:600}

@@ -38,6 +38,10 @@ try{
         'goals'=>[['text'=>'Confirm a delivery day','status'=>$v],['text'=>'Fee','status'=>'unknown']]])['learning']['guidance'];
     c($rate7(0,'achieved')['stats']['scheduled']===['calls'=>1,'assessed'=>1,'achieved'=>1,'pauses'=>1],'only assessed objectives count');
     c($rate7(1,'partial')['stats']['scheduled']['achieved']===0,'corrections replace prior outcomes');
+    $board=action('operator_review',['mode'=>'insights','number_id'=>$guideTarget['number_id']]);
+    $detail=action('operator_review',['mode'=>'insights','number_id'=>$guideTarget['number_id']]+$feedback7);
+    c(in_array($public7,array_column($board['contacts'],'call_id'),true)&&$detail['history'][0]['agent']
+        &&$detail['guided']['scheduled']['pauses']===1&&!$detail['strategies'][0]['uses'],'dashboard counts a verified scheduled pause without crediting strategy use');
     $changeMethod();
     c(action('operator_review',['mode'=>'load','call_id'=>$public7])['learning']['guidance']['receipt']['title']==='Earlier approach',
         'a new approach cannot inherit an earlier receipt');

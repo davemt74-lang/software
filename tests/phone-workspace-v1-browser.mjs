@@ -1632,5 +1632,69 @@ try{
   assert.equal(await page.evaluate(()=>window.fixtureCaptureRequests),0);
   state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await post.innerText(),'');
  });
+ for(const width of [320,1360])await check('private Operator insights, rehearsal and original reviews at '+width+'px',async()=>{
+  const numbers=fixture().numbers;numbers[0].status='ready';
+  await fresh('',{viewport:{width,height:width===320?740:900},initialState:{numbers,training_private:true,review_available:true}});
+  const panel=page.locator('.vp3-post-call'),practice=panel.locator('.vp3-insight-practice');
+  const tab=name=>page.getByRole('tab',{name,exact:true}).click();
+  const click=(root,name)=>root.getByRole('button',{name,exact:true}).first().click({timeout:4000});
+  const person={name:'Morgan Lee',peer:state.contacts[0].phone_e164,binding:'a'.repeat(64),call_id:outgoingId,calls:6,recurring:1,assessed:5,achieved:3,created_epoch:1751100000};
+  const overview={totals:{achieved:3,partial:1,missed:1,unknown:1},calls:6,contacts:[person],recurring:1};
+  const history=Array.from({length:6},(_,i)=>({call_id:i===0?outgoingId:i===5?incomingId:String(i).repeat(32),agent:i===0,
+    created_epoch:1751100000-i*86400,strategy:'Two options',goals:[{text:'Confirm a delivery day',status:['unknown','missed','partial','achieved','achieved','achieved'][i]}]}));
+  const detail={...overview,...person,patterns:[{goal:'Confirm a delivery day',unmet:2,rated:3,partial:1,missed:1}],
+    trial:{state:'proposed',before:{rated:3,achieved:1,missed:1,partial:1},goal:'Confirm a delivery day',instruction:'Confirm the day before discussing the delivery time.'},
+    strategies:[{title:'Two options <img src=x>',uses:3,rated:2,wins:2,suggested:true,approach:'Offer two dates and wait for a choice.'}],
+    history,coaching:{rated:3,helped:2},guided:{automatic:{calls:2,assessed:2,achieved:1,pauses:1}}};
+  let stage=0,revision=0;
+  const requests=[];
+  const step=()=>({stage,revision,attempts:revision,status:'missed',token:'exercise',goal:'Confirm a delivery day',updated:1751100000,
+    question:['How would you open the call?','What would you ask next?','How would you rate it?'][stage],
+    choices:stage<3?['Start with a clear question.','Assume it is settled.']:[]});
+  await page.route('**/api/phone-workspace-v1.php*',async route=>{
+    const request=route.request(),v=request.method()==='POST'?request.postDataJSON():{};
+    if(v.action!=='operator_review'||!['insights','practice'].includes(v.mode))return route.continue();
+    requests.push(v);let result=v.call_id?{...detail,practice:step()}:overview;
+    if(v.mode==='practice'){
+      const correct=v.answer===0;revision++;if(correct)stage++;
+      result={practice:{...step(),correct,feedback:'Ask directly.'}};
+    }
+    await route.fulfill({json:{ok:true,...result}});
+  });
+  await tab('Recent calls');assert.equal(requests.length,0);
+  await click(page,'Operator insights');await click(panel,'View insights for Morgan Lee');
+  await panel.getByText('Worth repeating').waitFor({timeout:4000});
+  assert.match(await panel.innerText(),/2 of 3 still needed work/);
+  assert.doesNotMatch(await panel.innerText(),/undefined|1 pauses|Round/);
+  await click(panel,'History');assert.ok(await panel.getByText('Learning history',{exact:true}).evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+  await click(panel,'Strategies');await click(panel,'Practice');
+  assert.equal(await panel.locator('img').count(),0);
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal(requests[1].call_id,outgoingId);assert.equal(requests[1].binding,person.binding);
+  await click(practice,'Start practice');await click(practice,'Assume it is settled.');
+  await practice.getByText(/Try again/).waitFor({timeout:3000});
+  await click(practice,'Start with a clear question.');await practice.getByText('Step 2 of 3').waitFor({timeout:3000});
+  await click(panel,'All contacts');await click(panel,'Back to Phone');await tab('Contacts');
+  await click(page,'Operator insights');await click(panel,'View insights for Morgan Lee');await click(practice,'Resume practice');
+  await click(practice,'Start with a clear question.');await practice.getByText('Step 3 of 3').waitFor({timeout:3000});
+  await click(practice,'Start with a clear question.');await practice.getByText('Practice complete').waitFor({timeout:3000});
+  assert.deepEqual(requests.filter(r=>r.mode==='practice').map(r=>[r.stage,r.revision]),[[0,0],[0,1],[1,2],[2,3]]);
+  assert.ok(requests.every(r=>r.number_id===1&&r.conversation_id===10&&r.csrf_token==='fixture-csrf'));
+  assert.equal(await panel.getByRole('button',{name:'Open review'}).count(),5);
+  await click(panel,'Show earlier reviews');
+  learning.lesson.saved=true;learning.improvement=trialFixture('proposed');
+  await panel.getByRole('button',{name:'Open review',exact:true}).last().click();
+  await panel.getByRole('button',{name:'Save call feedback'}).waitFor({timeout:3000});
+  const original=apiCalls.filter(a=>a.mode==='load').at(-1);
+  assert.equal(original.call_id,incomingId);assert.equal(original.expected_binding,person.binding);
+  await click(panel,'Back to insights');await click(panel,'Open improvement review');
+  await panel.locator('.vp3-improvement').waitFor({timeout:3000});
+  assert.equal(apiCalls.filter(a=>a.mode==='load').at(-1).call_id,outgoingId);
+  await click(panel,'Back to insights');await practice.getByText('Practice complete').waitFor({timeout:3000});
+  assert.equal(apiCalls.some(a=>['learn','improvement','guidance'].includes(a.mode)||a.action==='prepare_call'),false);
+  assert.equal(await page.evaluate(()=>window.fixtureCaptureRequests),0);
+  state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  assert.equal(await panel.innerText(),'');assert.equal(await page.getByRole('button',{name:'Operator insights'}).count(),0);
+ });
  assert.deepEqual(errors,[]);succeeded=true;console.log('PHONE_WORKSPACE_BROWSER=PASS ('+checks+' cases)');
 }finally{if(!succeeded&&page&&!page.isClosed()){await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-failure.png'),fullPage:true,timeout:5000}).catch(()=>{});}await browser.close();await new Promise(resolve=>server.close(resolve));}
