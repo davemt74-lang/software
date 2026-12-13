@@ -333,6 +333,7 @@ const base='http://127.0.0.1:'+server.address().port,browser=await chromium.laun
 let checks=0;const errors=[];let page,succeeded=false;
 async function fresh(suffix='',options={}){
  state=fixture();learning=lessonFixture();ownerPhone=emptyOwnerPhone();contactDetail=null;contactSchedules=[];contactHistory=[];authorized=true;tokenGate=null;tokenStarted=false;contactGate=null;contactStarted=false;apiCalls=[];apiMethods=[];stateFailure=options.stateFailure||null;
+ if(options.initialState)Object.assign(state,options.initialState);
  if(options.browserCalling)state.browser_calling={owner_user_id:1,available:true,enabled:true,revision:0};
  if(page)await page.close();page=await browser.newPage({viewport:options.viewport||{width:1360,height:900}});page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.fixtureCaptureRequests=0;const capture=navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);if(capture)navigator.mediaDevices.getUserMedia=(...args)=>{window.fixtureCaptureRequests++;return capture(...args);};});
@@ -1591,11 +1592,11 @@ try{
   await page.evaluate(()=>phoneFixture.coachAudio.close());
  });
  for(const width of [320,1360])await check('approve and stop Agent call guidance at '+width+'px',async()=>{
-  await fresh('',{viewport:{width,height:width===320?740:900}});
+  // Set up the review before opening the drawer, including on slow initial state reads.
+  await fresh('',{viewport:{width,height:width===320?740:900},initialState:{training_private:true,review_available:true,
+    calls:[historyCall(incomingId,{conversation_id:10,agent_id:2,transport_kind:'operator_scheduled',browser_control:false})]}});
   const method={key:'f'.repeat(64),version:'method:1',title:'Ask early',approach:'Ask before noon <img src=x>'};
   learning.guidance={state:'off',revision:0,method_key:'',methods:[method],stats:{}};
-  Object.assign(state,{training_private:true,review_available:true,calls:[historyCall(incomingId,{conversation_id:10,agent_id:2,transport_kind:'operator_scheduled',browser_control:false})]});
-  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   const post=page.locator('.vp3-post-call'),card=post.locator('.vp3-agent-guidance');
   const click=async(root,name)=>root.getByRole('button',{name,exact:true}).first().click({timeout:4000});
   await page.getByRole('tab',{name:'Contacts'}).click();await click(page,'Prepare call');

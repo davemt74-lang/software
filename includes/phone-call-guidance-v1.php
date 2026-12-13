@@ -54,8 +54,9 @@ function vp3_call_guidance_save_v1(PDO $pdo,int $owner,string $binding,array $ro
     }elseif($action!=='stop'||$row['method_key']==='')vp3_call_review_unavailable_v1();
     if($row['method_key']!==''){
         // Withdraw a stale decision card on this approval only. The signed poll will hang up.
-        $pdo->prepare("UPDATE phone_operator_decisions_v1 SET state='closed' WHERE owner_user_id=? AND state='waiting'
-            AND call_sid IN (SELECT c.provider_call_sid FROM phone_call_guidance_uses_v1 u JOIN phone_browser_calls_v1 c
+        $decisionSid=vp3_operator_decision_sid_sql_v1($pdo);
+        $pdo->prepare("UPDATE phone_operator_decisions_v1 AS d SET state='closed' WHERE owner_user_id=? AND state='waiting'
+            AND $decisionSid IN (SELECT c.provider_call_sid FROM phone_call_guidance_uses_v1 u JOIN phone_browser_calls_v1 c
                 ON c.id=u.call_id AND c.owner_user_id=u.owner_user_id
                 WHERE u.owner_user_id=? AND u.binding_key=? AND u.revision=? AND c.ended_epoch IS NULL)")
             ->execute([$owner,$owner,$binding,$row['revision']]);

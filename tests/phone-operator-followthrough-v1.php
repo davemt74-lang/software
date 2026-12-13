@@ -379,6 +379,8 @@ $liveCoach=objective_fixture($coachee,true,false,true);
 $publicCoach=$liveCoach['public'];
 $coachRead=['mode'=>'coach','call_id'=>$publicCoach];
 $getPlan=static fn()=>action('operator_review',$coachRead);
+// Reproduce a pre-upgrade MySQL decision column with a different collation from the call ledger.
+if($mysql)$pdo->exec('ALTER TABLE phone_operator_decisions_v1 MODIFY call_sid VARCHAR(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL');
 $training7=action('operator_review',['mode'=>'brief']+$coachBase)['learning']['guidance'];
 c($training7['state']==='off'&&$training7['methods'][0]['version']===$activeCoach['version'],'trial is available for explicit consideration only');
 $grant7=['mode'=>'guidance','decision'=>'approve','call_kind'=>'both','call_limit'=>1,
@@ -419,8 +421,14 @@ c(!str_contains(json_encode($inputs6),'Do not send')&&!str_contains(json_encode(
 c(isset($reply6['coaching']['proof'])&&!isset($reply6['speech_proof'])&&!$reply6['speech_enabled'],'private coaching cannot grant speech');
 bad(fn()=>$ask6($choose6),'no replay of the same caption');
 $more6=$chunk6(2,27);
-$onModel6=static fn()=>$learnWrite(['mode'=>'improvement','decision'=>'stop','token'=>$activeCoach['token']]+$coachBase);
+$withdrawn7=null;
+$onModel6=static function()use(&$withdrawn7,$learnWrite,$activeCoach,$coachBase){
+    try{$withdrawn7=$learnWrite(['mode'=>'improvement','decision'=>'stop','token'=>$activeCoach['token']]+$coachBase);}
+    catch(Throwable $e){$withdrawn7=$e;throw $e;}
+};
 denies(fn()=>$request6('suggest',['coach'=>$choose6,'receipts'=>$more6],29),409,'removing trial during provider wait suppresses the result');
+if($withdrawn7 instanceof Throwable)throw $withdrawn7;
+c(($withdrawn7['guidance']['state']??null)==='off','stopping during inference must commit the withdrawal');
 $assist6=vp3_operator_live_assist_row_v1($pdo,$liveCoach['id']);
 c(count($inputs6)===2&&!(int)$assist6['suggestion_pending']&&(int)$assist6['suggestion_attempts']===2,'late reply revoked and billed attempt remains spent');
 c(!$getPlan()['methods'],'removed approach no longer present');
