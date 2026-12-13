@@ -108,6 +108,13 @@
       const stamp=whole.key(),variant=source.value;
       controller=new AbortController();close.textContent='Cancel';
       const signal=controller.signal;
+      // Resume while the Prepare tap still qualifies as a user gesture on iOS.
+      if(!comparison){
+        r.ensureAudioGraph();
+        const ctx=r.getContext();
+        if(ctx?.state==='suspended')await ctx.resume();
+        signal.throwIfAborted();
+      }
       const loaded=state().media_health.loader.stems.map(({id,state,version})=>({id,state,version}));
       const {revision}=await api('prepare',{},JSON.stringify(loaded),signal);
       signal.throwIfAborted();

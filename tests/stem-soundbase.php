@@ -120,4 +120,18 @@ foreach(['unconfirmed'=>fn()=>throw new RuntimeException('Never expose'), 'rejec
     check_sound($latest['state']===$status&&!$latest['assessment']&&!$latest['asset_id'],'no invented output after '.$status);
 }
 check_sound(stem_soundbase_report($pdo,$admin)['summary']['reviewed']===2,'failures excluded');
+// Simulate a transfer or a second tab revoking consent during the funding reservation.
+foreach(["UPDATE artist_workspaces_v181 SET artist_user_id=2 WHERE id=10",
+    "UPDATE stem_listening_consent SET enabled=0,version=version+1 WHERE user_id=1"] as $change){
+    $pdo->exec("CREATE TRIGGER change_during_reservation AFTER INSERT ON ai_execution_ledger
+        WHEN NEW.service_key='stem_listening' BEGIN $change; END");
+    $input['request']=bin2hex(random_bytes(16));
+    $submit($input,$wav,$transport);
+    $last=stem_soundbase_history($pdo,1,11)['reviews'][0];
+    check_sound($last['request_id']===$input['request']&&$last['state']==='not_sent'&&$last['sent_at']===null
+        &&$calls===2,'revocation must precede dispatch');
+    check_sound(!$pdo->query("SELECT COUNT(*) FROM ai_execution_ledger WHERE service_status='pending'")->fetchColumn(),'release reservation');
+    $pdo->exec('DROP TRIGGER change_during_reservation; UPDATE artist_workspaces_v181 SET artist_user_id=1 WHERE id=10');
+}
+check_sound(!stem_soundbase_consent($pdo,1)['enabled'],'second tab switched listening off');
 echo "STEM_SOUNDBASE=PASS owner only, consent, selected bytes, policy, meter, failures, per-user feedback, generated WAV and admin lineage\n";

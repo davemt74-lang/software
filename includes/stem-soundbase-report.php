@@ -11,7 +11,7 @@ function stem_soundbase_report(PDO $pdo,array $user,int $owner=0,int $before=0):
     $args=$owner>0?[$owner]:[];
     $counts="COUNT(*) AS attempts,COUNT(r.sent_at) AS dispatched,
         SUM(CASE WHEN r.state='completed' THEN 1 ELSE 0 END) AS reviewed,
-        COUNT(a.asset_id) AS generated,COUNT(a.learned_from) AS adapted,
+        COUNT(a.asset_id) AS `generated`,COUNT(a.learned_from) AS adapted,
         SUM(CASE WHEN r.feedback=1 THEN 1 ELSE 0 END) AS preferred,
         SUM(CASE WHEN r.feedback=-1 THEN 1 ELSE 0 END) AS avoided";
     $all=static function(string $sql,array $params)use($pdo):array{
@@ -19,7 +19,7 @@ function stem_soundbase_report(PDO $pdo,array $user,int $owner=0,int $before=0):
     };
     $summary=$all("SELECT COUNT(DISTINCT r.user_id) AS artists,$counts".$join.$where,$args)[0];
     $patterns=$all("SELECT r.family,r.energy,r.concern,r.recipe,$counts".$join.$where.
-        " AND r.state='completed' GROUP BY r.family,r.energy,r.concern,r.recipe ORDER BY reviewed DESC,generated DESC,r.family,r.concern LIMIT 60",$args);
+        " AND r.state='completed' GROUP BY r.family,r.energy,r.concern,r.recipe ORDER BY reviewed DESC,`generated` DESC,r.family,r.concern LIMIT 60",$args);
     $users=$all("SELECT r.user_id,$counts,MAX(r.created_at) AS last_at".$join.$where.' GROUP BY r.user_id ORDER BY last_at DESC LIMIT 50',$args);
     $history=$all('SELECT r.id,r.user_id,r.track_id,r.created_at,r.sent_at,r.state,r.model,r.from_ms,r.frames,r.variant,r.family,r.energy,
         r.concern,r.recipe,a.asset_id,a.created_at AS generated_at,a.recipe AS applied,a.learned_from,a.removed_at'.$join.$where.
