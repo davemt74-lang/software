@@ -23,7 +23,7 @@ $html = str_replace('</head>', '<link rel="stylesheet" href="' . e(url('/admin/s
 $token = 'stem-recovery-v235-20261122';
 $transportToken = '93ff0585';
 $projectLoaderToken = 'b4848d84';
-$coreToken = 'b42c4290';
+$coreToken = '8e12ff09';
 $editingToken = 'stem-editing-foundation-v209-20260901';
 $professionalEditingToken = 'stem-professional-editing-v210-20260901';
 $automationMixerToken = 'stem-automation-mixer-v211-20260901';
@@ -207,7 +207,8 @@ $mediaLoader='<script src="'.e(url('/admin/stem-media-loader-v235.js?v='.substr(
 $analysisAsset=static fn(string $name): string=>e(url('/admin/'.$name.'?v='.substr(hash_file('sha256',__DIR__.'/'.$name),0,12)));
 $mediaLoader.='<link rel="stylesheet" href="'.$analysisAsset('stem-analysis.css').'">'
     .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" src="'.$analysisAsset('stem-analysis.js').'"></script>'
-    .'<script data-meter="'.$analysisAsset('stem-mix-meter.js').'" src="'.$analysisAsset('stem-whole-mix.js').'"></script>';
+    .'<script data-meter="'.$analysisAsset('stem-mix-meter.js').'" src="'.$analysisAsset('stem-whole-mix.js').'"></script>'
+    .'<script src="'.$analysisAsset('stem-refinement.js').'"></script>';
 $html=preg_replace('~(<script[^>]+src="[^"]*admin/stem-project-loader\\.js[^"]*"[^>]*></script>)~i',$mediaLoader.'$1',$html,1)??$html;
 
 $professionalEditingRuntime = '<link data-stem-editing-v210 rel="stylesheet" href="' . e(url('/admin/stem-professional-editing-v210.css?v=' . $professionalEditingToken)) . '">'
