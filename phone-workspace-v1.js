@@ -47,7 +47,11 @@
   const backdrop=node('button','vp3-phone-backdrop');backdrop.type='button';backdrop.tabIndex=-1;backdrop.setAttribute('aria-label','Close phone workspace');
   const panel=node('aside','vp3-phone-panel');panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','vp3PhoneTitle');panel.tabIndex=-1;
   const header=node('header','vp3-phone-header'),title=node('h2',null,'Phone');title.id='vp3PhoneTitle';
-  const closeButton=button('Close',close,'vp3-phone-close');closeButton.setAttribute('aria-label','Close phone workspace');header.append(title,closeButton);
+  const appButton=button('Operator',event=>{
+    if(event.isTrusted&&opened&&!review&&!windowOwner&&!canvasEntry)void launchOperator();
+  },'vp3-phone-button vp3-operator-launch');
+  const appHelp=node('div','vp3-operator-help');appHelp.hidden=true;appHelp.setAttribute('role','status');
+  const closeButton=button('Close',close,'vp3-phone-close');closeButton.setAttribute('aria-label','Close phone workspace');header.append(title,appButton,closeButton);
   if(windowOwner)closeButton.hidden=true;
   const notice=node('p','vp3-phone-notice');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
   const recovery=node('div','vp3-phone-recovery'),retryButton=button('Retry',()=>void refresh());recovery.hidden=true;recovery.append(retryButton);
@@ -63,7 +67,7 @@
   for(const key of Object.keys(tabNames)){
     const section=node('section','vp3-phone-section');section.id='vp3PhoneSection-'+key;section.setAttribute('role','tabpanel');section.setAttribute('aria-labelledby','vp3PhoneTab-'+key);section.tabIndex=0;sections[key]=section;body.append(section);
   }
-  panel.append(header,notice,recovery,tabs,body);layer.append(backdrop,panel);document.body.append(layer);
+  panel.append(header,notice,recovery,appHelp,tabs,body);layer.append(backdrop,panel);document.body.append(layer);
   const callbar=node('section','vp3-phone-callbar');callbar.hidden=true;callbar.id='vp3PhoneCallBar';callbar.setAttribute('aria-label','Current phone call');document.body.append(callbar);
 
   function button(label,handler,cls='vp3-phone-button'){
@@ -337,10 +341,24 @@
     }
     decisionCard.setAttribute('role','alert');body.scrollTop=0;
   }
-  function reviewAllowed(){
-    return current(generation)&&state?.review_available===true&&state.training_private===true&&opened&&context.ready
-      &&positive(context.conversation_id)&&!deferredContext&&!stateError&&!remoteView()&&!viewScopeUnavailable
-      &&!window.VP3ParticipantContinuity?.selectedContext?.();
+  const privateChatRequired='Open Main Feed or another saved private Chat to use Operator.';
+  function reviewBlocker(){
+    if(!current(generation)||!opened||!context.ready||deferredContext||viewScopeUnavailable)
+      return 'Wait for Chat to finish loading, then reopen Phone.';
+    if(window.VP3ParticipantContinuity?.selectedContext?.()||state?.training_private===false)
+      return 'Switch back to your private Chat to use Operator.';
+    if(!positive(context.conversation_id))return privateChatRequired;
+    if(stateError)return 'Retry the Phone connection before opening Operator.';
+    if(!state||state.view==='idle')return 'Phone is loading. Try Operator again in a moment.';
+    if(state.training_private!==true)return 'Reopen Phone in your private Chat to verify access.';
+    if(state.review_available!==true)return 'An administrator needs to run Database Upgrade to enable Operator reviews.';
+    if(remoteView())return 'Another tab or window is handling calls. Use that tab, or close it when idle and reopen Phone here.';
+    return '';
+  }
+  function reviewAllowed(){return !reviewBlocker();}
+  // Older Phone responses only carry status. Never override an explicit server denial.
+  function reviewLineReady(line){
+    return line?.operator_review_ready===true||(line?.operator_review_ready===undefined&&line?.status==='ready');
   }
   function reviewCall(call){
     return reviewAllowed()&&call&&publicId(call.public_id)&&!call.owner_test&&!call.connected_phone
@@ -351,20 +369,20 @@
   function postCallCurrent(draft){
     return review===draft&&current(draft.g)&&reviewAllowed()&&!active&&!pending.size
       &&(!draft.app||appAvailable()&&Number(selectedNumber()?.agent_id)===draft.agent)
-      &&(draft.insights?Number(selectedNumber()?.id)===draft.line&&selectedNumber().status==='ready'&&selectedNumber().phone_e164===draft.number
+      &&(draft.insights?Number(selectedNumber()?.id)===draft.line&&reviewLineReady(selectedNumber())&&selectedNumber().phone_e164===draft.number
         :draft.call?reviewCall(draft.call):Number(selectedNumber()?.id)===draft.line&&state.contacts.some(c=>Number(c.id)===draft.contact&&c.phone_e164===draft.peer));
   }
   function clearReview(){
     if(!review)return;
     review=null;reviewPanel.replaceChildren();reviewPanel.hidden=true;
-    panel.classList.remove('is-operator-app');appButton.hidden=!appAvailable();updateNotice();
+    panel.classList.remove('is-operator-app');updateAppButton();updateNotice();
     panel.classList.remove('is-live-canvas');title.textContent='Phone';tabs.hidden=false;selectTab(activeTab);body.scrollTop=0;
   }
   function displayReview(){
     if(!review)return;
     if(!postCallCurrent(review)){clearReview();return;}
     for(const section of Object.values(sections))section.hidden=true;
-    appButton.hidden=true;panel.classList.toggle('is-operator-app',!!review.app);if(review.app)updateNotice();
+    appButton.hidden=appHelp.hidden=true;panel.classList.toggle('is-operator-app',!!review.app);if(review.app)updateNotice();
     panel.classList.add('is-live-canvas');title.textContent=review.app?'Operator':review.insights?'Operator insights':review.call?'Post-Call Canvas':'Before the call';
     tabs.hidden=canvasLink.hidden=true;reviewPanel.hidden=false;
     const report=review.call&&state.calls.find(c=>c.public_id===review.call.public_id)?.saved_report;
@@ -889,15 +907,39 @@
   }
   // Reuse the private review surface so Agent Chat, Phone and the app share
   // one audio session, permission checks and the existing interruption path.
-  const appButton=button('Operator',event=>{
-    if(event.isTrusted&&appAvailable())void showOperator();
-  },'vp3-phone-button vp3-operator-launch');
-  appButton.hidden=true;
-  if(window.VP3SpecialistAppV1)header.insertBefore(appButton,closeButton);
-  function appAvailable(){
+  function appBlocker(){
+    if(active||pending.size||callBusy||setupPending||canvasEntry)return 'Finish the current call before opening Operator.';
+    if(windowOwner)return 'Open Operator from Phone in your private Chat.';
+    if(!window.VP3SpecialistAppV1)return 'Operator could not load. Reload this page to get the latest app files.';
+    const reason=reviewBlocker();
+    if(reason)return reason;
     const line=selectedNumber();
-    return window.VP3SpecialistAppV1&&reviewAllowed()&&!pending.size&&!active&&!callBusy&&!setupPending
-      &&!canvasEntry&&!windowOwner&&line?.status==='ready'&&positive(line.agent_id);
+    if(!positive(line?.agent_id))return 'Select an assigned phone number in Connections.';
+    if(!reviewLineReady(line))return 'This line is not ready for Operator. Choose another number in Connections or ask an administrator to check voice setup.';
+    return '';
+  }
+  function appAvailable(){return !appBlocker();}
+  function updateAppButton(){
+    appButton.hidden=!!review||!!canvasEntry||windowOwner||state?.training_private===false
+      ||!!window.VP3ParticipantContinuity?.selectedContext?.();
+    if(appHelp.hidden)return;
+    const reason=appButton.hidden?'':appBlocker();
+    if(!reason){appHelp.hidden=true;return;}
+    if(appHelp.dataset.reason===reason)return;
+    appHelp.dataset.reason=reason;
+    appHelp.replaceChildren(node('span',null,reason));
+    if(reason===privateChatRequired){
+      const link=node('a',null,'Open Main Feed');
+      link.href=new URL('chat.php',new URL(config.urlbase||'/',location.origin)).href;
+      appHelp.append(link);
+    }
+  }
+  async function launchOperator(){
+    const g=generation;
+    if(!state||state.view==='idle')await refresh();
+    if(!current(g)||!opened||review||canvasEntry)return;
+    if(!appAvailable()){appHelp.hidden=false;updateAppButton();return;}
+    return showOperator();
   }
   async function openOperator(source=document.activeElement){
     open(source);
@@ -905,11 +947,7 @@
     if(!opened)return;
     await refresh();
     if(!current(g)||!opened||review||canvasEntry||opener!==source)return;
-    if(!appAvailable()){
-      if(!active&&!pending.size&&!stateError)say('Open Operator in a saved private Chat with a ready phone line.');
-      return;
-    }
-    return showOperator();
+    return launchOperator();
   }
   async function showOperator(start='home'){
     if(!appAvailable())return;
@@ -1025,7 +1063,7 @@
   }
 
   function insightsEntry(tab){
-    if(!reviewAllowed()||active||pending.size||!selectedNumber()||selectedNumber().status!=='ready')return null;
+    if(!reviewAllowed()||active||pending.size||!reviewLineReady(selectedNumber()))return null;
     const g=generation;
     const control=button('Operator insights',event=>{
       if(event.isTrusted&&current(g))void openInsights();
@@ -1200,7 +1238,7 @@
   }
   async function openInsights(person=null,origin=null){
     const number=selectedNumber();
-    if(!reviewAllowed()||active||pending.size||number?.status!=='ready')return;
+    if(!reviewAllowed()||active||pending.size||!reviewLineReady(number))return;
     const line=Number(number.id),target={number_id:line};
     if(person)Object.assign(target,{call_id:person.call_id,binding:person.binding});
     const draft={insights:true,person,line,target,g:generation,number:number.phone_e164,origin};
@@ -1789,7 +1827,7 @@
   function open(source=document.activeElement){
     clearReview();hideCanvas();
     if(disposed||!authorized)return;
-    opener=source;opened=true;layer.hidden=false;document.body.classList.add('vp3-phone-open');
+    opener=source;opened=true;appHelp.hidden=true;layer.hidden=false;document.body.classList.add('vp3-phone-open');
     document.querySelectorAll('[data-phone-workspace-toggle]').forEach(item=>item.setAttribute('aria-expanded','true'));renderCallBar();
     render();panel.focus({preventScroll:true});void refresh();
   }
@@ -1828,7 +1866,7 @@
     const focused=document.activeElement,barFocused=callbar.contains(focused),focusKey=layer.contains(focused)||barFocused?focused?.dataset?.phoneFocusKey:'',selection=focusKey&&'selectionStart' in focused?[focused.selectionStart,focused.selectionEnd]:null,scroll=body.scrollTop;
     updateNotice();
     renderConnections();renderContacts();renderCalls();renderVoicemails();renderCards();selectTab(activeTab);renderCallBar();renderCanvas();displayReview();renderDecision();
-    appButton.hidden=!!review||!appAvailable();
+    updateAppButton();
     for(const audio of [...audioNodes])if(!audio.isConnected){try{audio.pause();audio.removeAttribute('src');audio.load();}catch(_){}audioNodes.delete(audio);}
     if(opened&&focusKey){const replacement=[...layer.querySelectorAll('[data-phone-focus-key]')].find(item=>item.dataset.phoneFocusKey===focusKey&&!item.closest('[hidden]'));if(replacement&&!replacement.disabled&&replacement!==document.activeElement){replacement.focus({preventScroll:true});if(selection)try{replacement.setSelectionRange(...selection);}catch(_){}}}
     body.scrollTop=scroll;

@@ -1,5 +1,15 @@
 /* One scrolling surface, shared by specialist apps on phone and desktop. */
-.vp3-operator-launch{margin-left:auto}
+.vp3-phone-header{flex-wrap:wrap}
+.vp3-phone-header .vp3-operator-launch{background:#126758;border-color:#126758;color:white;font-weight:600;min-height:42px}
+.vp3-phone-header .vp3-operator-launch:hover{background:#094f44}
+.vp3-operator-help{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 15px;padding:12px 20px;background:#ebf6f2;color:#12493f}
+.vp3-operator-help a{font-weight:600;color:#115748;text-decoration:underline}
+@media(max-width:420px){
+  .vp3-phone-panel:not(.is-live-canvas) .vp3-phone-header{gap:6px;padding:10px}
+  .vp3-phone-panel:not(.is-live-canvas) .vp3-phone-header h2{font-size:16px}
+  .vp3-phone-header :is(.vp3-operator-launch,.vp3-phone-close){padding-inline:8px}
+  .vp3-phone-header [data-phone-test-mode]{padding:6px;font-size:11px}
+}
 .vp3-phone-panel.is-operator-app{width:min(1120px,100%);background:#f6f8fa}
 .vp3-phone-panel.is-operator-app .vp3-phone-body{padding:0 0 env(safe-area-inset-bottom)}
 .vp3-phone-panel.is-operator-app .vp3-phone-decision{margin:12px}

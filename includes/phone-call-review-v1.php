@@ -32,6 +32,14 @@ function vp3_call_review_ready_v1(PDO $pdo):bool
         return true;
     }catch(PDOException){return false;}
 }
+/** Assignment starts at unconfigured. Successful carrier setup sets voice_enabled
+ * without changing status. This projection is only for private Operator reviews,
+ * never for placing calls or changing the carrier configuration. */
+function vp3_call_review_line_ready_v1(array $line):bool
+{
+    $status=$line['status']??null;
+    return $status==='ready'||($status==='unconfigured'&&in_array($line['voice_enabled']??null,[1,'1',true],true));
+}
 function vp3_call_review_binding_v1(array $scope,array $line,string $peer,int $contact):string
 {
     return hash('sha256',json_encode([$scope['owner_user_id'],$scope['conversation_id'],$scope['agent_id'],
@@ -189,7 +197,7 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
         if($mode==='app_layout'){
             require_once __DIR__.'/phone-operator-app-v1.php';
             $line=vp3_phone_workspace_number_v1($pdo,$scope,vp3_phone_workspace_id_v1($input['number_id']??null),false,true);
-            if($line['status']!=='ready')vp3_call_review_unavailable_v1();
+            if(!vp3_call_review_line_ready_v1($line))vp3_call_review_unavailable_v1();
             return vp3_operator_app_v1($pdo,$scope,$line,$input);
         }
         $insights=in_array($mode,['insights','practice'],true);
@@ -198,7 +206,7 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
             $requested=vp3_phone_workspace_id_v1($input['number_id']??null);
             if($mode==='insights'&&!isset($input['call_id'])){
                 $line=vp3_phone_workspace_number_v1($pdo,$scope,$requested,false,true);
-                if($line['status']!=='ready')vp3_call_review_unavailable_v1();
+                if(!vp3_call_review_line_ready_v1($line))vp3_call_review_unavailable_v1();
                 return vp3_operator_insights_overview_v1($pdo,$scope,$line);
             }
         }
@@ -229,7 +237,7 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
             }
         }
         $line=vp3_phone_workspace_number_v1($pdo,$scope,$number,false,true);
-        if(($line['status']??'')!=='ready'||!preg_match('/^\+[1-9][0-9]{7,14}$/D',$peer)||($call&&((int)$call['agent_id']!==(int)$line['agent_id']||$call['phone_e164']!==$line['phone_e164'])))vp3_call_review_unavailable_v1();
+        if(!vp3_call_review_line_ready_v1($line)||!preg_match('/^\+[1-9][0-9]{7,14}$/D',$peer)||($call&&((int)$call['agent_id']!==(int)$line['agent_id']||$call['phone_e164']!==$line['phone_e164'])))vp3_call_review_unavailable_v1();
         $key=vp3_call_review_binding_v1($scope,$line,$peer,0);
         $binding=vp3_call_review_binding_v1($scope,$line,$peer,$contactId);
         if(isset($input['expected_binding'])&&$input['expected_binding']!==$binding)vp3_call_review_unavailable_v1();

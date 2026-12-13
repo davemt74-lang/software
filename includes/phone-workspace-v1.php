@@ -135,7 +135,13 @@ function vp3_phone_workspace_numbers_v1(PDO $pdo,array $scope): array
         WHERE n.owner_user_id=? AND n.provider='twilio'";$args=[$scope['owner_user_id']];
     if($scope['agent_id']>0){$sql.=' AND n.agent_id=?';$args[]=$scope['agent_id'];}$q=$pdo->prepare($sql.' ORDER BY n.id LIMIT 50');$q->execute($args);
     $calling=vp3_phone_browser_settings_v1($pdo,$scope['owner_user_id']);
-    return array_map(static function(array $n)use($calling):array{foreach(['id','agent_id'] as $key)$n[$key]=(int)$n[$key];foreach(['voice_enabled','browser_enabled','recording_enabled'] as $key)$n[$key]=(bool)$n[$key];if($calling['available'])$n['browser_enabled']=$calling['enabled'];return $n;},$q->fetchAll(PDO::FETCH_ASSOC));
+    return array_map(static function(array $n)use($calling):array{
+        $n['operator_review_ready']=vp3_call_review_line_ready_v1($n);
+        foreach(['id','agent_id'] as $key)$n[$key]=(int)$n[$key];
+        foreach(['voice_enabled','browser_enabled','recording_enabled'] as $key)$n[$key]=(bool)$n[$key];
+        if($calling['available'])$n['browser_enabled']=$calling['enabled'];
+        return $n;
+    },$q->fetchAll(PDO::FETCH_ASSOC));
 }
 function vp3_phone_workspace_number_v1(PDO $pdo,array $scope,int $numberId,bool $voice=false,bool $lock=false): array
 {
