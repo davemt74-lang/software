@@ -1700,9 +1700,38 @@ try{
   state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   assert.equal(await panel.innerText(),'');assert.equal(await page.getByRole('button',{name:'Operator insights'}).count(),0);
  });
+ await check('Operator explains missing Chat, setup and line requirements without requesting private data',async()=>{
+  const numbers=fixture().numbers;
+  Object.assign(numbers[0],{status:'ready',operator_review_ready:false});
+  const initialState={numbers,training_private:true,review_available:true};
+  await fresh('?new=1',{initialState});
+  const launch=()=>page.getByRole('button',{name:'Operator',exact:true}).click({timeout:3000});
+  await launch();
+  assert.equal(await page.locator('.vp3-operator-help a').getAttribute('href'),base+'/chat.php');
+  assert.equal(await page.evaluate(()=>window.currentConversation),0);
+  assert.equal(apiCalls.some(v=>v.action==='operator_review'),false);
+  await fresh('',{initialState});
+  await launch();
+  const help=page.locator('.vp3-operator-help');
+  assert.match(await help.innerText(),/voice setup/);
+  state.review_available=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  assert.match(await help.innerText(),/Database Upgrade/);
+  assert.equal(apiCalls.some(v=>v.action==='operator_review'),false);
+  state.review_available=true;state.numbers[0].operator_review_ready=true;
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  assert.equal(await help.isVisible(),false);
+ });
  for(const width of [320,414,1360])await check('Operator app preview, device conflict, training and privacy at '+width+'px',async()=>{
-  const numbers=fixture().numbers;numbers[0].status='ready';
+  const numbers=fixture().numbers;
+  Object.assign(numbers[0],width===1360?{status:'ready'}:{status:'unconfigured',voice_enabled:true,operator_review_ready:true});
   await fresh('',{viewport:{width,height:width===320?680:896},initialState:{numbers,training_private:true,review_available:true}});
+  const header=page.locator('.vp3-phone-header');
+  await header.evaluate(h=>{
+    const test=document.createElement('button');test.textContent='TEST MODE';test.dataset.phoneTestMode='';
+    h.insertBefore(test,h.querySelector('button'));
+  });
+  assert.deepEqual(await header.getByRole('button').allTextContents(),['TEST MODE','Operator','Close']);
+  assert.ok(await header.evaluate(h=>h.scrollWidth<=h.clientWidth));
   const click=(name,root=page)=>root.getByRole('button',{name,exact:true}).first().click({timeout:4000});
   const app=page.locator('.vsa-root'),home=app.locator('.vsa-dashboard'),editor=app.locator('.vsa-editor');
   const defaults={cards:['insights','practice','calls','voicemail','contacts','schedules'],compact:false,pinned:true};
