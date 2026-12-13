@@ -41,6 +41,19 @@ function vp3_test_phone_information_v1(PDO $db,int $owner,int $other,string $id,
     $assert($find($create(1,'question','What is your preferred meeting time?'),$ids[0])===$row,'lost creation reply exact retry is idempotent');
     $reject(409,fn()=>$create(1,'question','Changed prompt'),'same identifier cannot send different text');
     $assert($find($holderAct('information_list'),$ids[0])===$row,'only the paired holder receives the request');
+    $older=md5('older-request');
+    $insert=$db->prepare("INSERT INTO vp3_phone_information_v1(owner_user_id,device_id,exchange_id,profile_id,profile_revision,version,kind,state,message,response,created_epoch,updated_epoch,expires_epoch,announced)
+        VALUES(?,?,?,?,?,1,'question','pending','Earlier question','',?,?,?,0)");
+    for($n=0;$n<=20;$n++){
+        $t=time()-3600+$n;
+        $insert->execute([$owner,$id,$n===0?$older:md5('older-'.$n),$profile,$p['revision'],$t,$t,$t+VP3_PHONE_INFO_TTL_V1]);
+    }
+    $assert(!in_array($older,array_column($holderAct('information_list')['items'],'exchange_id'),true),'older question starts outside the latest page');
+    $focused=$holderAct('information_list',['focus_exchange_id'=>$older]);
+    $assert(count($focused['items'])===20&&$focused['items'][0]['exchange_id']===$older,'a notification retrieves the exact older question within the page limit');
+    $db->prepare('UPDATE vp3_phone_information_v1 SET created_epoch=? WHERE device_id=? AND exchange_id=?')->execute([time()-VP3_PHONE_INFO_RETENTION_V1-60,$id,$older]);
+    $assert(!in_array($older,array_column($holderAct('information_list',['focus_exchange_id'=>$older])['items'],'exchange_id'),true),'an older tap respects retention');
+    $db->prepare('DELETE FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND message=?')->execute([$owner,$id,'Earlier question']);
     $reject(403,fn()=>$holderAct('information_list',['device_id'=>str_repeat('0',32)]),'wrong phone scope cannot read information');
     $reject(409,fn()=>$ownerAct('information_create',['exchange_id'=>$ids[1],'kind'=>'update','message'=>'stale','profile_revision'=>$p['revision']-1]),'stale consent revision cannot send');
     $create(2,'update','The meeting moved.');$create(3,'availability','Can you meet?');$create(4,'task','Please review the plan.');

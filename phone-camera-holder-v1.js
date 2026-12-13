@@ -260,6 +260,12 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       }).finally(() => { peer.answering = false; });
     }
   }
+  async function describe(peer,offer,signal) {
+    const ice=window.VP3PhoneCameraICE;
+    if(ice.describe)return ice.describe(peer,signal,offer);
+    await peer.setLocalDescription(offer);
+    return ice.gather(peer,signal);
+  }
   async function offerViewer(r,surface,viewer,iceServers) {
     const active = () => stillCurrent(r) && r.viewers[surface] === viewer;
     try {
@@ -276,8 +282,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       pc.addEventListener('iceconnectionstatechange',changed);
       const offer = await pc.createOffer();
       if (!active()) return;
-      await pc.setLocalDescription(offer);
-      const sdp = await window.VP3PhoneCameraICE.gather(pc,viewer.abort.signal);
+      const sdp = await describe(pc,offer,viewer.abort.signal);
       if (!active()) return;
       await request('camera_'+surface+'_offer',{session_id:r.id,viewer_id:viewer.id,sdp});
       if (active()) viewer.offered = true;
@@ -286,6 +291,18 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       viewer.failed = true;
       viewer.pc?.close();
     }
+  }
+  function failureMessage(error) {
+    if(error?.name==='NotAllowedError')return 'Camera permission was declined. Sharing is off.';
+    if(error?.name==='NotReadableError')return 'The camera is busy. Close any other camera app and try again. Sharing is off.';
+    if(error?.code==='camera_route_unavailable')return 'No video connection was available. Try Wi-Fi or ask the owner to check the VP3 camera relay. Sharing is off.';
+    if(error?.code==='upgrade_required')return 'Camera sharing needs Database Upgrade. Sharing is off.';
+    if(error?.code==='main_feed_required')return 'Ask the owner to create a private Chat using + in VP3. Sharing is off.';
+    if([401,403,419].includes(error?.status))return 'VP3 could not authorize camera sharing. Check this phone in Phone Tracking. Sharing is off.';
+    if([404,410].includes(error?.status))return 'The camera request expired. Start sharing again.';
+    if(error?.status===503||error?.name==='AbortError')return 'VP3 could not confirm the video connection. Try again. Sharing is off.';
+    if(error?.status===422)return 'VP3 could not use this video connection. Try starting the camera again. Sharing is off.';
+    return 'The private video connection failed. Try again. Sharing is off.';
   }
   async function startCamera() {
     if (!ready() || !supported() || run || opening || preparing || pendingStop) return;
@@ -306,7 +323,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
         current = camera;
       } catch (error) {
         if (preparing === attempt) notice = error.status === 409 ?
-          'Another camera request is open. Finish it before sharing.' : 'The private editor is unavailable. Your preview stays on this phone.';
+          'Another camera request is open. Finish it before sharing.' : failureMessage(error)+' Your preview stays on this phone.';
         return;
       } finally { if (preparing === attempt) preparing = null; render(); }
     }
@@ -367,8 +384,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       render();
       const offer = await pc.createOffer();
       if (!stillCurrent(r)) return;
-      await pc.setLocalDescription(offer);
-      const sdp = await window.VP3PhoneCameraICE.gather(pc,r.abort.signal);
+      const sdp = await describe(pc,offer,r.abort.signal);
       if (!stillCurrent(r)) return;
       const response = await request('camera_offer',{session_id:r.id,sdp});
       if (!stillCurrent(r)) return;
@@ -378,9 +394,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       await applyAnswer(r,response.camera);
       void poll();
     } catch (error) {
-      if (r === run) end(error.name === 'NotAllowedError'
-        ? 'Camera permission was declined. Sharing is off.'
-        : 'The camera could not start a private preview. Sharing is off.');
+      if (r === run) end(failureMessage(error));
     }
   }
 
@@ -403,10 +417,13 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
         checkViewerTimeout(run);
         await applyAnswer(run,next);
       }
-    } catch {
+    } catch (error) {
       if (stamp !== revision) return;
       if (run) end('Connection to VP3 was lost. Camera sharing stopped.');
-      else { current = null; stopPreview(); }
+      else {
+        current = null;
+        if([401,403,404,419].includes(error?.status))stopPreview();
+      }
     } finally { polling = false; render(); }
   }
   function suspend() {

@@ -44,7 +44,11 @@ try{
   const bread=await save('task','Bread',list.id),milk=await save('task','Milk',list.id);
   await share(list.id,true);
   const {page,errors}=await phone('a',390);
-  await click(page,'Send this to my agent');
+  await page.locator('#phone-apps-toggle').waitFor();
+  check(await page.locator('#phone-share-open').count()===1 && await page.locator('#phone-share-open').isHidden(),'Chat has no standalone share action');
+  await click(page,'Phone apps');
+  await click(page.locator('#phone-apps'),'Send this to my agent');
+  check(await page.locator('#phone-apps').isHidden() && await page.locator('#phone-apps-toggle').getAttribute('aria-expanded')==='false','opening Share closes the + menu');
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('Shared text or recipe link').fill('Ingredients\n2 eggs\n1 tsp salt\n1 lemon\nDirections\nMix.');
   await click(dialog,'Choose a shopping list');

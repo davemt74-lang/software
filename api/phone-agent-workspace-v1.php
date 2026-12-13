@@ -16,7 +16,11 @@ try {
         &&in_array($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin',['same-origin','none'],true),403);
     $input=vp3_phone_http_json_v1();$pdo=db();
     if (!$pdo) throw new RuntimeException('Workspace unavailable.',503);
-    $result=vp3_phone_agent_workspace_request_v1($pdo,current_user(),(string)($_COOKIE['vp3_phone_device_v1']??''),$input);
+    $user=current_user();
+    // The feed has no session mutations. Keep its authenticated snapshot
+    // without queuing every camera heartbeat and Chat refresh behind it.
+    if(($input['action']??null)==='feed'&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    $result=vp3_phone_agent_workspace_request_v1($pdo,$user,(string)($_COOKIE['vp3_phone_device_v1']??''),$input);
     vp3_phone_http_send_v1($result);
 } catch(Throwable $error) {
     $status=(int)$error->getCode();

@@ -36,6 +36,9 @@ try{
   const page=await phone.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/phone-location.php');await page.locator('#phone-tab-agent').click();
   await page.locator('.phone-agent-approval').getByText(/No login is needed/).waitFor();
+  await page.locator('.phone-agent-approval').getByRole('button',{name:'Check for approval'}).click();
+  await page.locator('.phone-agent-approval').getByText(/Still waiting for approval/).waitFor();
+  assert.ok((await page.locator('.phone-agent-approval').innerText()).includes(d.id.slice(0,8)));
   assert.equal((await pairedAction({action:'status',device_id:d.id})).state,'approval_required');
   assert.equal((await pairedAction({action:'enroll',device_id:d.id,confirmed:true,expected_revision:0,csrf_token:owner.csrf})).status,401);
   const browsed={...canvas,conversation_id:9}; // Open an existing Canvas while a different owned Chat is selected.
@@ -101,12 +104,14 @@ try{
   await mainPage.goto('/phone-tracking.php');
   await mainPage.locator('[data-device-id="'+d.id+'"] .phone-device').click();
   await mainPage.getByRole('button',{name:'Permissions',exact:true}).click();
-  const access=mainPage.getByLabel('Allow AGENT on this phone without signing in',{exact:true});
+  await mainPage.getByText('(#'+d.id.slice(0,8)+') · Not approved').waitFor();
+  const access=mainPage.getByLabel('Allow Inbox access on this phone without signing in',{exact:true});
   assert.equal(await access.isChecked(),false);
   await access.check();
   const grantSaved=mainPage.waitForResponse(r=>new URL(r.url()).pathname===tracking&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='agent_access');
-  await mainPage.getByRole('button',{name:'Save AGENT access',exact:true}).click();
+  await mainPage.getByRole('button',{name:'Save Inbox access',exact:true}).click();
   ok(await (await grantSaved).json());
+  await mainPage.getByText('(#'+d.id.slice(0,8)+') · Approved').waitFor();
   await page.locator('.phone-agent-approval').getByRole('button',{name:'Check for approval'}).click();
   await page.locator('.phone-agent-item').first().waitFor();
   assert.equal((await pairedAction({action:'status',device_id:d.id})).authorization_mode,'paired_device');

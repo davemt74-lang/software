@@ -61,6 +61,21 @@ vp3_paired_phone_schema_v1($db,'');
 vp3_paired_phone_schema_v1($db,'');
 check_phone_turn($status()['turns'][0]['reply_author']==='agent' && $status()['turns'][0]['reply']==='Old automatic answer',
     'The repeatable schema upgrade keeps existing phones, prompts, and the attributed Agent reply');
+$saved=$status();
+$db->exec("UPDATE chat_conversations SET user_agent_id=77 WHERE id=20");
+check_phone_turn($status()===$saved,'An obsolete pairing route keeps the replies already in this owner’s Main Feed');
+check_phone_turn(vp3_paired_phone_chat_v1($db,$token,'chat_send',$params)===$saved,'Recovery preserves idempotent retries');
+$another=array_replace($params,['request_id'=>'11223344-5566-4aaa-8bbb-ccccccccccc2','message'=>'New prompt']);
+$after=vp3_paired_phone_chat_v1($db,$token,'chat_send',$another);
+check_phone_turn(count($after['turns'])===2&&(int)$db->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id=10')->fetchColumn()===2,
+    'New messages use the existing Main Feed after recovery');
+$preview=fn()=>vp3_phone_camera_holder_v1($db,$token,'prepare',['device_id'=>$id]);
+check_phone_turn(!empty($preview()['camera']['session_id'])&&(int)$db->query('SELECT conversation_id FROM vp3_phone_camera_sessions_v1')->fetchColumn()===10,
+    'Phone-initiated video uses the same recovered private destination');
+$db->exec("UPDATE chat_conversations SET user_id=2 WHERE id=20");
+reject_phone_turn($status,403);
+reject_phone_turn($preview,403);
+$db->exec("UPDATE chat_conversations SET user_id=1,user_agent_id=NULL WHERE id=20");
 vp3_phone_sql_v1($db,"UPDATE vp3_phone_devices_v1 SET device_status='revoked' WHERE id=?",[$id]);
 reject_phone_turn($status,403);
 echo "PASS paired phone Chat delivery, duplicate sends, legacy turns, scope isolation and revocation.\n";

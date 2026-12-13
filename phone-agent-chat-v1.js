@@ -91,7 +91,11 @@ window.VP3PhoneAgentChat = function (request, apps) {
   });
   window.visualViewport?.addEventListener('resize',sizeViewport);
 
-  function status(message) {
+  const reload=get('chat-reload');
+  let loaded=false;
+  reload?.addEventListener('click',()=>{nextPoll=0;void refresh();});
+  function status(message,retry=false) {
+    if(reload)reload.hidden=!retry;
     if (notice.textContent !== message) notice.textContent = message;
     notice.hidden = !message;
   }
@@ -99,6 +103,10 @@ window.VP3PhoneAgentChat = function (request, apps) {
     if (error?.status === 503 && error.code === 'upgrade_required') {
       return 'Chat needs a VP3 database upgrade. Ask the account owner to run upgrade.php, then retry.';
     }
+    if(error?.code==='main_feed_required')return 'The owner needs to create a private Chat using + in VP3 before this phone can send messages.';
+    if(error?.code==='chat_unavailable')return 'The original conversation is unavailable. Ask the owner to check Main Feed in VP3.';
+    if(error?.code==='connection_changed')return 'Phone approval has changed. Check this phone in Phone Tracking.';
+    if(error?.code==='unexpected_response')return 'The server did not return a VP3 Chat response (HTTP '+error.status+'). Try reloading messages.';
     switch (error?.status) {
       case 401: case 419: return 'Your phone session changed. Check the connection before retrying.';
       case 403: case 404: return 'Chat access is unavailable. Ask the account owner to check this phone and its conversation.';
@@ -126,6 +134,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   for (const [id,open] of [['app-camera',apps.camera],['app-save-place',apps.savePlace]]) {
     get(id).addEventListener('click', () => { closeApps(true); open(); });
   }
+  get('share-open')?.addEventListener('click', () => closeApps(true));
   document.addEventListener('pointerdown', event => {
     if (!menu.hidden && !menu.contains(event.target) && !toggle.contains(event.target)) closeApps();
   });
@@ -149,7 +158,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   function render() {
     const visible = turns.slice();
     if (outgoing && !visible.some(t => t.request_id === outgoing.request_id)) visible.push(outgoing);
-    const signature = JSON.stringify([visible,online,sending,phoneName,ownerName]);
+    const signature = JSON.stringify([loaded,visible,online,sending,phoneName,ownerName]);
     if (signature === lastTranscript) return;
     lastTranscript = signature;
     const keepBottom = !chat.hidden && followReplies;
@@ -195,7 +204,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
       }
     }
     for (const [id,row] of existing) if (!retained.has(id)) row.remove();
-    empty.hidden = visible.length > 0;
+    empty.hidden = !loaded || visible.length > 0;
     if (keepBottom) history.scrollTop = history.scrollHeight;
     if(focusNotification&&notificationRequest&&!chat.hidden){
       const target=Array.from(transcript.children).find(row=>row.dataset.request===notificationRequest);
@@ -204,6 +213,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   }
   function accept(result) {
     if (!Array.isArray(result.turns)) throw new Error('Missing chat response');
+    loaded=true;
     turns = result.turns;
     if (outgoing && turns.some(t => t.request_id === outgoing.request_id)) outgoing = null;
     controls();
@@ -213,6 +223,8 @@ window.VP3PhoneAgentChat = function (request, apps) {
     if (!deviceId || !online || chat.hidden || document.hidden || polling || sending || Date.now() < nextPoll) return;
     const version = generation;
     polling = true;
+    if(!loaded&&!outgoing)status('Loading messages…');
+    if(reload)reload.disabled=true;
     nextPoll = Date.now() + (outgoing || turns.some(t => t.state === 'pending' || t.state === 'awaiting_owner') ? 3000 : 12000);
     try {
       const result = await request('chat_status',{device_id:deviceId,...(notificationRequest?{focus_request_id:notificationRequest}:{})});
@@ -220,9 +232,14 @@ window.VP3PhoneAgentChat = function (request, apps) {
       accept(result);
       if (online) status('');
     } catch (error) {
-      if (generation === version && online) status(chatFailure(error) || 'Could not refresh Chat. Check your connection.');
+      if (generation === version && online) {
+        if([401,403,404,419].includes(error.status)&&error.code!=='unexpected_response'){
+          turns=[];loaded=false;render();
+        }
+        status(chatFailure(error) || 'Could not refresh Chat. Check your connection.',true);
+      }
     } finally {
-      if (generation === version) polling = false;
+      if (generation === version) { polling = false;if(reload)reload.disabled=false; }
     }
   }
   async function sendTurn(turn) {
@@ -293,6 +310,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
       delete main.dataset.agentReady;
       deviceId = id;
       notificationRequest=null;focusNotification=false;
+      loaded=false;
       turns = [];
       outgoing = null;
       sending = polling = false;

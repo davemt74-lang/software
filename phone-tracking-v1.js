@@ -858,11 +858,11 @@
     }else if(profileTab==='permissions'){
       const access=d.agent_access,agentForm=element('form',undefined,'phone-profile-form');
       const allow=element('input');allow.type='checkbox';allow.checked=access?.enabled===true;allow.disabled=writing||access?.ready!==true;
-      const allowLabel=element('label',undefined,'phone-profile-check');allowLabel.append(allow,element('span','Allow AGENT on this phone without signing in'));
+      const allowLabel=element('label',undefined,'phone-profile-check');allowLabel.append(allow,element('span','Allow Inbox access on this phone without signing in'));
       const agentChoice=element('select');agentChoice.setAttribute('aria-label','Agent for this phone');
       for(const a of workspaceAgents){const option=element('option',a.name);option.value=String(a.id);agentChoice.append(option);}agentChoice.value=String(access?.agent_id??0);agentChoice.disabled=writing;
-      const grant=element('button','Save AGENT access','phone-primary');grant.type='submit';grant.disabled=writing||access?.ready!==true;
-      agentForm.append(element('h4','AGENT access'),allowLabel,element('p','This allows private email review and confirmed sends, canvases, images and Agent results for the selected Agent. You can revoke this phone here.'),agentChoice,grant);
+      const grant=element('button','Save Inbox access','phone-primary');grant.type='submit';grant.disabled=writing||access?.ready!==true;
+      agentForm.append(element('h4','Inbox access'),element('p',d.name+' (#'+d.id.slice(0,8)+') · '+(access?.enabled?'Approved':'Not approved'),'phone-detail-meta'),allowLabel,element('p','Share private email review and confirmed sends, canvases, images and results from the selected Agent. For requests, also select Allow information requests below and save permissions.'),agentChoice,grant);
       if(access?.ready!==true)agentForm.append(element('p','Run Database Upgrade to enable approval from the main app.'));
       agentForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&selected()?.id===d.id&&!writing&&access?.ready)void mutate('agent_access',d,{expected_revision:access.revision,enabled:allow.checked,confirmed:allow.checked,agent_id:Number(agentChoice.value),notifications_enabled:d.push?.default_enabled!==false});});
       host.append(agentForm);
@@ -909,7 +909,7 @@
       field('Holder call consent',p.holder_calls?'Saved':'Off');field('Holder information consent',p.holder_requests?'Saved':'Off');
       field('Future relationship memory',p.holder_memory?'Requested':'Off');field('Location permission',d.allow_location?'Allowed':'Off');
       field('Saved places',d.holder_can_save_places?'Owner allows':'Off');field('Camera',camera.liveCamera(d)?'Currently shared':'Not currently shared');host.append(facts);
-      host.append(element('p','The phone holder chooses their own number and preferences. Telephone and information permissions do not enable location or camera access. Private Agent reviews use the separate AGENT approval above.','phone-detail-meta'));
+      host.append(element('p','The phone holder chooses their own number and preferences. Telephone and information permissions do not enable location or camera access. Private Agent reviews use the separate Inbox approval above.','phone-detail-meta'));
     }else if(profileTab==='information'){
       host.dataset.exchangeDevice=d.id;
       if(exchange)host.append(exchange.root);else host.append(element('p','Information exchange is unavailable.','phone-detail-meta'));
@@ -1411,7 +1411,7 @@
       if (action === 'approve') { linkedDevice = null; selectedId = device.id; }
       if (action === 'request_start' && result.device) requestNotice = {id:result.device.id,generation:result.device.generation};
       if (action !== 'set_preferences') {
-        const messages = {approve:device.name+' approved.',deny:'Connection request denied for '+device.name+'.',request_start:'',stop:'Sharing stopped for '+device.name+'.',revoke:device.name+' disconnected.'};
+        const messages = {agent_access:'Inbox access '+(fields.enabled?'approved for ':'removed from ')+device.name+'.',approve:device.name+' approved.',deny:'Connection request denied for '+device.name+'.',request_start:'',stop:'Sharing stopped for '+device.name+'.',revoke:device.name+' disconnected.'};
         message.textContent = status.textContent = action === 'set_holder_place_access'
           ? (result.device.holder_can_save_places ? 'Enabled' : 'Disabled')+' saved location creation for '+device.name+'.'
           : messages[action] || (action==='save_communication_grants'?'Communication permissions saved.':'Settings saved.');

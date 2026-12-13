@@ -165,6 +165,19 @@ function vp3_phone_secret_valid_v1(mixed $value): bool
     return is_string($value) && preg_match('/^[A-Za-z0-9_-]{43}$/D', $value) === 1;
 }
 
+/**
+ * Only an obsolete private conversation reference is recoverable. A reassigned
+ * or shared conversation is never an alternate route to another person's data.
+ * Caller already holds the account and approved device locks.
+ */
+function vp3_phone_obsolete_private_chat_v1(PDO $pdo,int $owner,int $cid): bool
+{
+    if($owner<1||$cid<1)return false;
+    $chat=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_conversations WHERE id=?'.vp3_phone_lock_v1($pdo),[$cid])->fetch(PDO::FETCH_ASSOC);
+    return !$chat||((int)$chat['user_id']===$owner&&empty($chat['artist_workspace_id'])
+        &&empty($chat['team_workspace_id'])&&empty($chat['is_shared']));
+}
+
 function vp3_phone_row_v1(PDO $pdo, int $owner, string $id): array
 {
     $row = vp3_phone_sql_v1($pdo, 'SELECT * FROM vp3_phone_devices_v1

@@ -197,7 +197,8 @@ function vp3_phone_camera_holder_v1(PDO $pdo,string $token,string $action,array 
             if (array_diff(array_keys($input),['device_id'])) throw new RuntimeException('Unexpected camera request fields.',422);
             if (vp3_phone_camera_id_v1($input['device_id']??null)!==$device['id']) throw new RuntimeException('Phone unavailable.',403);
             if (!vp3_paired_phone_ready_v1($pdo)) throw new RuntimeException('Upgrade required.',503);
-            $thread=vp3_paired_phone_thread_v1($pdo,$device);
+            $route=vp3_paired_phone_route_v1($pdo,$device,true);
+            $thread=$route['recovery']??$route['origin'];
             $agent=(int)$thread['agent_id'];
             $cid=(int)$thread['conversation_id'];
             if (!vp3_phone_camera_scope_v1($pdo,$owner,$agent,$cid)) throw new RuntimeException('Camera conversation unavailable.',403);

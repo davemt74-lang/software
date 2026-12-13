@@ -125,29 +125,30 @@ function vp3_phone_lock_screen_agent_v1(PDO $pdo,int $owner): string
     if (schema_metadata_column_exists($pdo,'user_agents','is_default')) {
         $name=(string)vp3_phone_sql_v1($pdo,"SELECT display_name FROM user_agents WHERE owner_user_id=? AND is_active=1 AND is_default=1 AND agent_role<>'platform_admin' ORDER BY id LIMIT 1",[$owner])->fetchColumn();
     }
-    return vp3_phone_push_caption_v1($name,40) ?: (function_exists('system_agent_name') ? vp3_phone_push_caption_v1(system_agent_name(),40) : 'Your agent');
+    return vp3_phone_push_caption_v1($name,40) ?: (function_exists('system_agent_name') ? vp3_phone_push_caption_v1(system_agent_name(),40) : '') ?: 'Your agent';
 }
 
+/** The first element describes the event. Only an authorized preview may add a second, private excerpt. */
 function vp3_phone_action_caption_v1(string $kind,string $actor): array
 {
     return match ($kind) {
-        'photo_request'=>[$actor.' has requested a photo','Click here to submit.'],
-        'file_request'=>[$actor.' has requested a file','Tap to submit a file.'],
-        'file_share'=>[$actor.' shared a file','Tap to view the file.'],
-        'update'=>[$actor.' sent you an update','Tap to read it.'],
-        'question'=>[$actor.' asked a question','Tap to review and reply.'],
-        'availability'=>[$actor.' asked about your availability','Tap to respond.'],
-        'task'=>[$actor.' sent a task request','Tap to accept or decline.'],
-        'gmail_arrival'=>[$actor.' has a Gmail inbox update','Tap to read the inbox update.'],
-        'gmail_draft'=>[$actor.' prepared an email draft','Tap to review the suggested reply.'],
-        'gmail_attention'=>[$actor.' flagged an email','Tap to review it.'],
-        'sponsored_ad'=>[$actor.' sent a sponsored ad','Tap to view the ad in your Agent inbox.'],
-        'agent_result'=>[$actor.' finished work in Agent Chat','Tap to see the result.'],
-        'image'=>[$actor.' sent an image','Tap to view the image.'],
-        'canvas'=>[$actor.' updated a canvas','Tap to open the canvas.'],
-        'private_chat'=>[$actor.' replied','Tap to read the message.'],
-        'task_reminder'=>[$actor.' sent a task reminder','Tap to review the task.'],
-        default=>[$actor.' sent an update','Tap to view it.'],
+        'photo_request'=>[$actor.' has requested a photo'],
+        'file_request'=>[$actor.' has requested a file'],
+        'file_share'=>[$actor.' shared a file'],
+        'update'=>[$actor.' sent you an update'],
+        'question'=>[$actor.' asked a question'],
+        'availability'=>[$actor.' asked about your availability'],
+        'task'=>[$actor.' sent a task request'],
+        'gmail_arrival'=>[$actor.' has a Gmail inbox update'],
+        'gmail_draft'=>[$actor.' prepared an email draft'],
+        'gmail_attention'=>[$actor.' flagged an email'],
+        'sponsored_ad'=>[$actor.' sent a sponsored ad'],
+        'agent_result'=>[$actor.' finished work in Agent Chat'],
+        'image'=>[$actor.' sent an image'],
+        'canvas'=>[$actor.' updated a canvas'],
+        'private_chat'=>[$actor.' replied'],
+        'task_reminder'=>[$actor.' sent a task reminder'],
+        default=>[$actor.' sent an update'],
     };
 }
 
@@ -160,7 +161,7 @@ function vp3_phone_agent_item_caption_v1(PDO $pdo,array $scope,string $ref,strin
     $caption=vp3_phone_action_caption_v1($item['source_kind'],$actor);
     if ($mode==='preview') {
         $details=implode(' · ',array_filter([$item['title'],$item['summary']],static fn($text)=>trim($text)!==''));
-        if ($details!=='') $caption[2]=$details;
+        if ($details!=='') $caption[1]=$details;
     }
     return $caption;
 }
@@ -206,14 +207,13 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
         if($type==='owner_trip_delay'){
             $empty['trip_delay_minutes']=vp3_phone_trip_delay_source_minutes_v1($pdo,$current,$source,$now);
             if ($empty['trip_delay_minutes']===null) return $empty;
-            if ($actionOnly) return ['activity_preview'=>['title'=>$sender,'body'=>'Running late. Tap to see the trip update.']];
-            if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'Running late. Tap to see the trip update.']];
+            if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'Running about '.$empty['trip_delay_minutes'].' minutes late.']];
             return $empty+['sender_name'=>$sender];
         }
         if($type==='owner_trip_eta'){
             $empty['trip_eta_arrival_epoch']=vp3_phone_trip_eta_alert_source_v1($pdo,$current,$source,$now);
             if ($empty['trip_eta_arrival_epoch']===null) return $empty;
-            if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'Arrival time changed. Tap to see the updated arrival time.']];
+            if ($mode==='action') return ['activity_preview'=>['title'=>$sender,'body'=>'The estimated arrival time for your shared trip changed.']];
             return $empty+['sender_name'=>$sender];
         }
         $target=vp3_phone_push_source_target_v1($pdo,$current,$source,$now);
@@ -221,49 +221,49 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
         $id=$source['id'];
         $ownerName=vp3_phone_push_caption_v1(vp3_phone_account_v1($pdo,$owner,false),40);
         $caption=match($type){
-            'test'=>['Your test notification reached this phone','Tap to view notification settings.'],
-            'approval'=>[$ownerName.' approved this phone','Tap to view your connection.'],
-            'location_visit'=>['You left the shared area','Tap to see the visit.'],
-            'owner_location'=>[$ownerName.' shared their location','Tap to view the map.'],
-            'owner_arrival'=>[$ownerName.' has arrived','Tap to view the location.'],
-            'owner_trip_dest'=>[$ownerName.' changed the trip destination','Tap to view the trip.'],
-            'owner_trip_here'=>[$ownerName.' says “I’m here”','Tap to view the arrival message.'],
-            'shared_list'=>['Your shared list has changed','Tap to view the list.'],
-            'capture_task'=>['You have a production assignment','Tap to view the assignment.',
+            'test'=>['Your test notification reached this phone'],
+            'approval'=>[$ownerName.' approved this phone'],
+            'location_visit'=>['You left the shared area'],
+            'owner_location'=>[$ownerName.' shared their location'],
+            'owner_arrival'=>[$ownerName.' has arrived'],
+            'owner_trip_dest'=>[$ownerName.' changed the trip destination'],
+            'owner_trip_here'=>[$ownerName.' says “I’m here”'],
+            'shared_list'=>['Your shared list has changed'],
+            'capture_task'=>['You have a production assignment',
                 $mode==='preview'?vp3_production_row_v1($pdo,$owner,'task',$id)['title']:''],
             default=>null,
         };
         if ($type==='draft_bundle'){
             $count=count($target['item_refs']);
-            $caption=[$count.' email '.($count===1?'draft':'drafts').' ready','Tap to review.'];
+            $caption=[$count.' email '.($count===1?'draft':'drafts').' ready'];
         } elseif ($type==='agent_request') {
             $request=vp3_phone_sql_v1($pdo,'SELECT kind,message FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$owner,$current['id'],$id])->fetch(PDO::FETCH_ASSOC);
             if (!$request) return $empty;
             $caption=vp3_phone_action_caption_v1($request['kind'],$ownerName);
-            if ($mode==='preview' && trim($request['message'])!=='') $caption[2]=$request['message'];
+            if ($mode==='preview' && trim($request['message'])!=='') $caption[1]=$request['message'];
         } elseif ($type==='private_chat') {
             $caption=vp3_phone_action_caption_v1('private_chat',$ownerName);
             if ($mode==='preview') {
                 $message=(string)vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_owner_replies_v1 WHERE owner_message_id=?',[$id])->fetchColumn();
                 $first=preg_split('/\R/u',trim($message),2)[0]??'';
-                if (vp3_phone_push_caption_v1($first,160)!=='') $caption[2]=$first;
+                if (vp3_phone_push_caption_v1($first,160)!=='') $caption[1]=$first;
             }
         } elseif($mode==='preview'&&$type==='shared_list'&&isset($target['shared_task_id'])){
             $e=vp3_task_row_v3($pdo,'SELECT * FROM agent_task_list_events_v4 WHERE owner_user_id=? AND event_ref=?',[$owner,$id]);
             [,,$list,$task]=vp3_task_ft_event_source_v4($pdo,$e,$now);
-            $caption=['Shared list · '.$list['title'],'Tap to view the list.',vp3_task_ft_text_v4(array_replace($e,['note'=>'']),$task,$list)];
+            $caption=['Shared list · '.$list['title'],vp3_task_ft_text_v4(array_replace($e,['note'=>'']),$task,$list)];
         }elseif($type==='owner_notice'){
             $notice=vp3_phone_sql_v1($pdo,'SELECT n.kind,n.source_ref,n.owner_user_id,n.device_id,d.device_name FROM vp3_phone_owner_notices_v1 n JOIN vp3_phone_devices_v1 d ON d.owner_user_id=n.owner_user_id AND d.id=n.device_id WHERE n.owner_user_id=? AND n.notice_ref=?',[$owner,$id])->fetch(PDO::FETCH_ASSOC);
             if (!$notice) return $empty;
             $phoneName=vp3_phone_push_caption_v1($notice['device_name'],40);
             $caption=match ($notice['kind']) {
                 'response'=>match (true) {
-                    str_starts_with($notice['source_ref'],'chat:')=>[$phoneName.' sent a Phone Chat message','Tap to read the message.'],
-                    str_starts_with($notice['source_ref'],'capture:')=>[$phoneName.' responded to a production assignment','Tap to view the assignment.'],
-                    default=>[$phoneName.' responded to your request','Tap to view the response.'],
+                    str_starts_with($notice['source_ref'],'chat:')=>[$phoneName.' sent a Phone Chat message'],
+                    str_starts_with($notice['source_ref'],'capture:')=>[$phoneName.' responded to a production assignment'],
+                    default=>[$phoneName.' responded to your request'],
                 },
-                'editor'=>[$phoneName.' submitted media','Tap to review the media.'],
-                'stream'=>[$phoneName.' started streaming','Tap to open the stream update.'],
+                'editor'=>[$phoneName.' submitted media'],
+                'stream'=>[$phoneName.' started streaming'],
                 default=>null,
             };
             $take=vp3_phone_assignment_submission_v1($pdo,$notice);
@@ -278,13 +278,13 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             if ($take) {
                 $media=$take['media_type']==='photo'?'a photo':'a video';
                 $task=$mode==='preview'?'“'.vp3_phone_push_caption_v1($take['title'],50).'”':'your production assignment';
-                $caption=[$phoneName.' submitted '.$media.' for '.$task,'Tap to view the submitted take.'];
+                $caption=[$phoneName.' submitted '.$media.' for '.$task];
             } elseif ($notice['kind']==='response' && preg_match('/^[a-f0-9]{32}:/D',$notice['source_ref'])) {
                 $receipt=vp3_phone_request_receipt_v1($pdo,$notice,$now);
                 if (!$receipt) return $empty+['preview_result'=>'unavailable'];
                 $action=$phoneName.' '.$receipt['description'];
                 $requestLabel=$mode==='preview'?'“'.vp3_phone_push_caption_v1($receipt['request'],50).'”':'#'.substr($receipt['exchange_id'],0,8);
-                $caption=[$action.' · '.$requestLabel,'Tap to view the response.',$mode==='preview'?$receipt['answer']:''];
+                $caption=[$action.' · '.$requestLabel,$mode==='preview'?$receipt['answer']:''];
             } elseif ($notice['kind']==='response' && str_starts_with($notice['source_ref'],'capture:')) {
                 $event=vp3_phone_sql_v1($pdo,'SELECT e.label,e.note,t.title FROM vp3_production_events_v1 e JOIN vp3_production_tasks_v1 t
                     ON t.id=e.task_id AND t.owner_user_id=e.owner_user_id WHERE e.owner_user_id=? AND e.device_id=? AND e.id=?',
@@ -292,19 +292,19 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 if (!$event) return $empty;
                 $verb=match($event['label']){'accepted'=>'accepted','declined'=>'declined','question'=>'asked about',default=>'responded to'};
                 $task=$mode==='preview'?'“'.vp3_phone_push_caption_v1($event['title'],50).'”':'a production assignment';
-                $caption=[$phoneName.' '.$verb.' '.$task,'Tap to view the response.',$mode==='preview'?$event['note']:''];
+                $caption=[$phoneName.' '.$verb.' '.$task,$mode==='preview'?$event['note']:''];
             } elseif ($notice['kind']==='response' && $mode==='preview' && str_starts_with($notice['source_ref'],'chat:')) {
-                $caption[2]=(string)vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_turns_v1
+                $caption[1]=(string)vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_turns_v1
                     WHERE owner_user_id=? AND device_id=? AND user_message_id=?',[$owner,$notice['device_id'],substr($notice['source_ref'],5)])->fetchColumn();
             }
         }elseif($type==='media_review'){
             $review=vp3_phone_media_review_holder_source_v1($pdo,$current,$id);
             $view=vp3_phone_media_review_view_v1($pdo,$owner,$review['source'],$review['row'],true,false);
-            $caption=['Media review · '.str_replace('_',' ',$view['state']),'Tap to review the item.',$mode==='preview'?$view['title']:''];
+            $caption=['Media review · '.str_replace('_',' ',$view['state']),$mode==='preview'?$view['title']:''];
         }elseif($type==='owner_trip'){
             $trip=vp3_phone_owner_trip_event_row_v1($pdo,$current,$id);
             $body=match($trip['state']??''){'on_my_way'=>$ownerName.' is on the way','nearby'=>$ownerName.' is nearby','arrived'=>$ownerName.' has arrived','ended'=>'The shared trip has ended',default=>null};
-            if($body)$caption=[$body,'Tap to view the trip.'];
+            if($body)$caption=[$body];
         }elseif($type==='agent_item'||$type==='task_reminder'){
             // The target already verified the current notification grant, source and recipient.
             // A category can be shown while signed out. Excerpts require the normal workspace scope.
@@ -319,7 +319,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                         $caption=vp3_phone_agent_item_caption_v1($pdo,$scope,$id,$mode);
                     } else {
                         $reminder=vp3_phone_sql_v1($pdo,'SELECT r.title FROM agent_reminder_delivery_events_v2 e JOIN agent_reminders_v1 r ON e.owner_user_id=r.owner_user_id AND e.reminder_id=r.id WHERE e.owner_user_id=? AND e.event_ref=?',[$owner,$id])->fetchColumn();
-                        if ($reminder) $caption[2]=$reminder;
+                        if ($reminder) $caption[1]=$reminder;
                     }
                 } catch (RuntimeException $error) {
                     if ($error instanceof PDOException || !in_array($error->getCode(),[401,403],true)) throw $error;
@@ -327,11 +327,13 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             }
         }
         if(!$caption)return $empty+['preview_result'=>'no_template'];
-        [$action,$instruction]=$caption;
+        [$action]=$caption;
         $action=vp3_phone_push_caption_v1($action,100);
-        $excerpt=vp3_phone_push_caption_v1((string)($caption[2]??''),160);
-        $summary=$action.'.'.($excerpt!==''?' “'.$excerpt.'”':'');
-        $body=vp3_phone_push_caption_v1($summary,159-mb_strlen($instruction)).' '.$instruction;
+        $excerpt=vp3_phone_push_caption_v1((string)($caption[1]??''),160);
+        // Put the event and permitted detail on the lock screen. The event
+        // reference already supplies navigation, so leave the space for the message.
+        $body=$action.'.';
+        if($excerpt!=='')$body.=' “'.vp3_phone_push_caption_v1($excerpt,157-mb_strlen($body)).'”';
         return $empty+['activity_preview'=>['title'=>$sender,'body'=>$body]];
     }catch(RuntimeException $error){
         if($error instanceof PDOException||!in_array($error->getCode(),[401,403,404,409],true))throw $error;
