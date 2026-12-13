@@ -9,7 +9,7 @@ if(!user_has_role('admin',$user)){http_response_code(403);exit('Administrator ac
 header('Cache-Control: private, no-store');
 $adminTitle='VP3 Soundbase';$adminActive='soundbase';
 $pdo=db();$owner=max(0,(int)($_GET['artist']??0));$before=max(0,(int)($_GET['before']??0));
-$report=$pdo&&stem_soundbase_ready($pdo)?stem_soundbase_report($pdo,$user,$owner,$before):null;
+$report=$pdo&&stem_listening_ready($pdo)?stem_soundbase_report($pdo,$user,$owner,$before):null;
 require __DIR__.'/_header.php';
 ?>
 <section class="admin-section soundbase">

@@ -23,7 +23,7 @@ $html = str_replace('</head>', '<link rel="stylesheet" href="' . e(url('/admin/s
 $token = 'stem-recovery-v235-20261122';
 $transportToken = '93ff0585';
 $projectLoaderToken = 'b4848d84';
-$coreToken = '316316ed';
+$coreToken = substr(hash_file('sha256',__DIR__.'/stem-editor.js'),0,12);
 $editingToken = 'stem-editing-foundation-v209-20260901';
 $professionalEditingToken = 'stem-professional-editing-v210-20260901';
 $automationMixerToken = 'stem-automation-mixer-v211-20260901';
@@ -209,6 +209,18 @@ $mediaLoader.='<link rel="stylesheet" href="'.$analysisAsset('stem-analysis.css'
     .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" src="'.$analysisAsset('stem-analysis.js').'"></script>'
     .'<script data-meter="'.$analysisAsset('stem-mix-meter.js').'" src="'.$analysisAsset('stem-whole-mix.js').'"></script>'
     .'<script src="'.$analysisAsset('stem-refinement.js').'"></script>';
+// Inspection is local. Saving a numeric report is an independent owner-only action.
+require_once dirname(__DIR__).'/includes/stem-inspection.php';
+if(!empty($canProduceTrack)){
+    $inspectionRevision='';
+    try{$inspectionRevision=stem_inspection_context($pdo,$studioUser,$trackId)['revision'];}
+    catch(Throwable){ /* Local inspection remains available with existing production access. */ }
+    $mediaLoader.='<link rel="stylesheet" href="'.$analysisAsset('stem-inspection.css').'">'
+        .'<script src="'.$analysisAsset('stem-inspection-audio.js').'"></script>'
+        .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" data-revision="'.e($inspectionRevision).'"'
+        .' data-master="'.e(url('/media.php?track='.$trackId.'&type=audio')).'"'
+        .' data-endpoint="'.e(url('/api/stem-inspection.php')).'" src="'.$analysisAsset('stem-inspection.js').'"></script>';
+}
 // Never expose the listening control on a team member's editor.
 require_once dirname(__DIR__).'/includes/stem-soundbase.php';
 try{

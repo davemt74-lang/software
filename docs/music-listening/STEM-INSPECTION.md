@@ -1,0 +1,31 @@
+# Song inspection in the VP3 Stem Editor
+
+Open **Inspect song** in the editor. **Inspect** reads the saved master and all loaded original stems, or the sources you select. **Play and inspect mix** plays the current arrangement from the beginning through the master bus. Stop playback and turn off looping before using it. The inspector flags unavailable inputs. A missing master never becomes the first stem.
+
+Choose an inspected source. A waveform tick or list entry opens the finding. **Listen here** cues the original file around that point. **Go to timeline** seeks and selects the corresponding stem. For reused clips, choose a placement. The master uses its own clock, which may differ from the arrangement. Colored markers belong to the selected source and stay separate from shared notes and regions. Clearing inspection leaves saved reports alone.
+
+## Data and privacy
+
+Inspection runs in a browser worker with same-origin VP3 audio. No inference, listening submission, provider credentials, or user feedback is needed. It leaves the existing artist-only AI Listening switch unchanged. The default report lasts for the editor session. Only **Save report** sends measurements to VP3. Artist owners can save, reopen and delete their private reports on projects with owned sources. The API accepts no provider receipts, feedback or future phase events. Data is unverified browser output. A measurement cannot establish creative authorship, AI origin or rights.
+
+Run **Database Upgrade** after installation. The existing Soundbase migration creates four tables with versioned runs and related records. SQLite and MariaDB use the same logical model. Prior listening tables remain usable separately. Run IDs deduplicate repeated saves for a user, workspace, track, media revision and set of readings. Times are integer milliseconds on the source clock. The original-file fingerprint is SHA-256 of encoded bytes. A live mix uses a digest of editor settings together with the project media revision. It is not a hash of rendered audio. Reopening rejects changed revisions and changed live mix settings.
+
+| Phase | Data | Release behavior |
+| --- | --- | --- |
+| 1. Full song and stems | `stem_inspection_runs` and `stem_inspection_sources` | One versioned run with source kind, identity, digest, measurements, 96-point level overview and skipped count |
+| 2. Interactive findings | `stem_inspection_markers` | Source, ordinal, type, start, end and reading. Project the marker onto the current arrangement when viewing |
+| 3. Synthetic audio indicators | `origin_signal` | Reserved for model version, confidence, uncertainty and supporting observations |
+| 4. Production history | `provenance` | Reserved for recording, edit, credit and source evidence |
+| 5. Correction previews | `preview` | Reserved for a linked candidate asset, prior settings and comparison measurements |
+| 6. Recursive learning | `feedback` | Reserved for an artist decision on a specific proposal and its permitted scope |
+| 7. Exportable record | `report` | Reserved for an export, its included evidence and version |
+
+Phases 3 through 7 share `stem_inspection_events` with a phase-specific kind, source and optional marker, parent event, actor, timestamp, optional asset ID and versioned evidence JSON. No event writer or automation is enabled. Future writers must validate links, evidence and consent within the same artist scope. Deleting a report cascades through these records.
+
+## Measurement boundaries
+
+- One mono or stereo file at a time, up to 128 MiB encoded and 256 MiB estimated stereo PCM at 48 kHz. The live stereo capture budget is 128 MiB, about 5 minutes 49 seconds at 48 kHz. Device memory and codec support also apply. Oversized sources are reported and never scanned as a shortened excerpt.
+- Complete decoded PCM passes through the worker in blocks of up to five seconds. It preserves loudness filter state and joins findings across blocks. LUFS uses gated 400 ms windows. Peaks are sample peaks. Five frequency bands estimate relative spectral power.
+- A full-scale sample flags possible clipping. It cannot prove audible distortion. Quiet 50 ms windows below −60 dBFS mark interior gaps from 350 ms and quiet edges from two seconds. Mono loss requires correlation below −0.6 and more than 6 dB attenuation for at least 300 ms. Stereo imbalance above 12 dB and absolute window mean above 2.5% of full scale require a second.
+- At most 80 markers per source are retained, with an omitted count. Saving supports 128 sources, 1 MiB per request and 30 reports per song per owner. No PCM, filenames, lyrics or free-form text are saved in inspection records.
+- Run `node tests/stem-inspection.mjs`, `php tests/stem-inspection.php` and the existing Stem Editor Recovery browser suite for regression coverage.
