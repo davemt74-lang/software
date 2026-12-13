@@ -58,6 +58,8 @@ $button=vp3_phone_workspace_button_v1($owner);
 phone_ui_check(str_contains($button,'data-phone-workspace-toggle')&&str_contains($button,'aria-label="Phone"')&&str_contains($button,'aria-expanded="false"'),'Assigned owners receive the accessible shared Phone toggle.');
 
 $runtime=vp3_phone_workspace_runtime_v1($owner,7,42);
+phone_ui_check(str_contains($runtime,'/installed-vp3/specialist-app-shell-v1.css?v=')&&str_contains($runtime,'/installed-vp3/specialist-app-shell-v1.js?v=')
+    &&strpos($runtime,'specialist-app-shell-v1.js')<strpos($runtime,'<script data-phone-workspace-v1'),'The app shell loads before Phone on subdirectory installations.');
 phone_ui_check(preg_match('/window\.VP3_PHONE_WORKSPACE_V1=(.*?);<\/script>/s',$runtime,$match)===1,'The assigned member runtime includes a readable configuration.');
 $config=json_decode($match[1],true,512,JSON_THROW_ON_ERROR);
 phone_ui_check(($config['agent_id']??null)===7&&($config['conversation_id']??null)===42,'The rendered configuration preserves the real selected Agent/conversation using the frontend API keys.');

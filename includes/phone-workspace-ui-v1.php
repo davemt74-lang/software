@@ -23,7 +23,7 @@ function vp3_phone_workspace_runtime_v1(array $user,int $agentId=0,int $conversa
     if(!$pdo instanceof PDO||!vp3_phone_workspace_available_v1($pdo,$user))return '';
     $GLOBALS['VP3_PHONE_WORKSPACE_RUNTIME_V1']=true;
     $root=dirname(__DIR__);
-    $build=substr(hash('sha256',hash_file('sha256',$root.'/phone-workspace-v1.js').hash_file('sha256',$root.'/phone-workspace-v1.css').hash_file('sha256',$root.'/phone-call-continuity-v1.js').hash_file('sha256',$root.'/phone-call-window-v1.css').hash_file('sha256',$root.'/phone-operator-capture-v1.js').hash_file('sha256',$root.'/phone-voicemail-capture-v1.js').hash_file('sha256',$root.'/phone-operator-voice-mixer-v1.js').hash_file('sha256',$root.'/phone-operator-participation-v1.js')),0,12);
+    $build=substr(hash('sha256',hash_file('sha256',$root.'/specialist-app-shell-v1.js').hash_file('sha256',$root.'/specialist-app-shell-v1.css').hash_file('sha256',$root.'/phone-workspace-v1.js').hash_file('sha256',$root.'/phone-workspace-v1.css').hash_file('sha256',$root.'/phone-call-continuity-v1.js').hash_file('sha256',$root.'/phone-call-window-v1.css').hash_file('sha256',$root.'/phone-operator-capture-v1.js').hash_file('sha256',$root.'/phone-voicemail-capture-v1.js').hash_file('sha256',$root.'/phone-operator-voice-mixer-v1.js').hash_file('sha256',$root.'/phone-operator-participation-v1.js')),0,12);
     $config=['endpoint'=>url('/api/phone-workspace-v1.php'),'urlbase'=>url('/'),'csrf'=>csrf_token(),
         'operator_live_endpoint'=>url('/api/phone-operator-live-v1.php'),'operator_capture_url'=>url('/phone-operator-capture-v1.js?v='.$build),
         'operator_signals'=>true,'operator_voice_enabled'=>member_agent_voice_enabled($user),
@@ -42,6 +42,8 @@ function vp3_phone_workspace_runtime_v1(array $user,int $agentId=0,int $conversa
         .'<script data-phone-operator-voice-mixer src="'.e(url('/phone-operator-voice-mixer-v1.js?v='.$build)).'" defer></script>'
         .'<script data-phone-operator-participation src="'.e(url('/phone-operator-participation-v1.js?v='.$build)).'" defer></script>'
         .'<script src="'.e(url('/phone-call-continuity-v1.js?v='.$build)).'" defer></script>'
+        .'<link rel="stylesheet" href="'.e(url('/specialist-app-shell-v1.css?v='.$build)).'">'
+        .'<script src="'.e(url('/specialist-app-shell-v1.js?v='.$build)).'" defer></script>'
         .'<script data-phone-workspace-v1 src="'.e(url('/phone-workspace-v1.js?v='.$build)).'" defer></script>';
 }
 

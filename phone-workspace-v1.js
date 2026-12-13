@@ -7,7 +7,7 @@
   // its native cards without creating another Twilio registration or microphone.
   try{if(parent!==window&&parent.location.origin===location.origin&&parent.VP3PhoneWorkspaceV1?.ownerId===Number(config.owner_id)){
     const shared=parent.VP3PhoneWorkspaceV1;
-    window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:shared.ownerId,bindMessage:shared.bindMessage,open:shared.open,openHistory:shared.openHistory,openRecordings:shared.openRecordings,
+    window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:shared.ownerId,bindMessage:shared.bindMessage,open:shared.open,openOperator:shared.openOperator,openHistory:shared.openHistory,openRecordings:shared.openRecordings,
       openOwnerSetup:shared.openOwnerSetup,openConnectedPhone:shared.openConnectedPhone,openBriefCallback:shared.openBriefCallback,openPlaceDialer:shared.openPlaceDialer,close:shared.close,
       operatorDiagnostics:shared.operatorDiagnostics,presentVoicemailReadout:shared.presentVoicemailReadout,contextChanged:()=>{},refresh:shared.refresh});
     document.addEventListener('click',event=>{if(event.target.closest?.('[data-phone-workspace-toggle]')){event.preventDefault();shared.open();}});
@@ -71,7 +71,12 @@
   }
   function current(g){return !disposed&&authorized&&g===generation;}
   function sessionCurrent(session){return Boolean(session)&&current(session.generation)&&deviceSession===session&&!session.closed;}
-  function updateNotice(){notice.textContent=stateError+(stateError&&state?' Showing previously loaded data; retry to refresh.':'')||statusText;recovery.hidden=!stateError;retryButton.disabled=Boolean(fetching);}
+  function updateNotice(){
+    const appLine=review?.app&&!keepCallError&&selectedNumber();
+    const status=appLine?['Private Chat',appLine.agent_name,appLine.phone_e164].filter(Boolean).join(' · '):statusText;
+    notice.textContent=stateError+(stateError&&state?' Showing previously loaded data; retry to refresh.':'')||status;
+    recovery.hidden=!stateError;retryButton.disabled=Boolean(fetching);
+  }
   function say(message,callError=false){keepCallError=callError;statusText=text(message).slice(0,350);updateNotice();}
   function selectedNumber(){return (state?.numbers||[]).find(item=>Number(item.id)===Number(state?.selected_number_id));}
   const enabled=value=>value===true||value===1||value==='1';
@@ -345,19 +350,22 @@
   }
   function postCallCurrent(draft){
     return review===draft&&current(draft.g)&&reviewAllowed()&&!active&&!pending.size
+      &&(!draft.app||appAvailable()&&Number(selectedNumber()?.agent_id)===draft.agent)
       &&(draft.insights?Number(selectedNumber()?.id)===draft.line&&selectedNumber().status==='ready'&&selectedNumber().phone_e164===draft.number
         :draft.call?reviewCall(draft.call):Number(selectedNumber()?.id)===draft.line&&state.contacts.some(c=>Number(c.id)===draft.contact&&c.phone_e164===draft.peer));
   }
   function clearReview(){
     if(!review)return;
     review=null;reviewPanel.replaceChildren();reviewPanel.hidden=true;
+    panel.classList.remove('is-operator-app');appButton.hidden=!appAvailable();updateNotice();
     panel.classList.remove('is-live-canvas');title.textContent='Phone';tabs.hidden=false;selectTab(activeTab);body.scrollTop=0;
   }
   function displayReview(){
     if(!review)return;
     if(!postCallCurrent(review)){clearReview();return;}
     for(const section of Object.values(sections))section.hidden=true;
-    panel.classList.add('is-live-canvas');title.textContent=review.insights?'Operator insights':review.call?'Post-Call Canvas':'Before the call';
+    appButton.hidden=true;panel.classList.toggle('is-operator-app',!!review.app);if(review.app)updateNotice();
+    panel.classList.add('is-live-canvas');title.textContent=review.app?'Operator':review.insights?'Operator insights':review.call?'Post-Call Canvas':'Before the call';
     tabs.hidden=canvasLink.hidden=true;reviewPanel.hidden=false;
     const report=review.call&&state.calls.find(c=>c.public_id===review.call.public_id)?.saved_report;
     if(review.report&&typeof report==='string'&&report.trim()){
@@ -879,6 +887,143 @@
       }
     }
   }
+  // Reuse the private review surface so Agent Chat, Phone and the app share
+  // one audio session, permission checks and the existing interruption path.
+  const appButton=button('Operator',event=>{
+    if(event.isTrusted&&appAvailable())void showOperator();
+  },'vp3-phone-button vp3-operator-launch');
+  appButton.hidden=true;
+  if(window.VP3SpecialistAppV1)header.insertBefore(appButton,closeButton);
+  function appAvailable(){
+    const line=selectedNumber();
+    return window.VP3SpecialistAppV1&&reviewAllowed()&&!pending.size&&!active&&!callBusy&&!setupPending
+      &&!canvasEntry&&!windowOwner&&line?.status==='ready'&&positive(line.agent_id);
+  }
+  async function openOperator(source=document.activeElement){
+    open(source);
+    const g=generation;
+    if(!opened)return;
+    await refresh();
+    if(!current(g)||!opened||review||canvasEntry||opener!==source)return;
+    if(!appAvailable()){
+      if(!active&&!pending.size&&!stateError)say('Open Operator in a saved private Chat with a ready phone line.');
+      return;
+    }
+    return showOperator();
+  }
+  async function showOperator(start='home'){
+    if(!appAvailable())return;
+    const number=selectedNumber(),line=Number(number.id),agent=Number(number.agent_id);
+    const draft={app:true,insights:true,line,agent,g:generation,number:number.phone_e164};
+    clearReview();review=draft;displayReview();body.scrollTop=0;panel.focus({preventScroll:true});
+    const live=()=>postCallCurrent(draft)&&appAvailable();
+    const layout=async(operation='load',revision,layout)=>{
+      if(!live())throw phoneError('Reopen Operator.');
+      const result=await api('operator_review',{mode:'app_layout',number_id:line,line_agent:agent,operation,revision,
+        ...(operation==='save'?{layout}:{})},'POST',draft.g);
+      if(!live()||!result.app||!Array.isArray(result.app.layout?.cards))throw phoneError('Reopen Operator.');
+      return result.app;
+    };
+    const leave=(tab=activeTab)=>{
+      if(!live())return;
+      clearReview();selectTab(tab);render();body.scrollTop=0;tabButtons[tab].focus({preventScroll:true});
+    };
+    reviewPanel.append(node('p','vp3-phone-meta','Opening Operator…'));
+    try{
+      const [saved,overview]=await Promise.all([layout(),api('operator_review',{mode:'insights',number_id:line},'POST',draft.g)]);
+      if(!live())return;
+      const people=overview.contacts.filter(p=>p.assessed>0).sort((a,b)=>b.recurring-a.recurring);
+      const callbacks=(state.calls_to_return||[]).filter(row=>Number(row.number_id)===line);
+      const plural=(count,single,many=single+'s')=>count+' '+(count===1?single:many);
+      const jump=(label,run)=>button(label,event=>{if(event.isTrusted&&live())run();},'vsa-button');
+      const see=(person=null,practice=false)=>void openInsights(person,{practice,app:true});
+      const cards={
+        insights:{label:'Insights',stat:plural(overview.calls,'review'),detail:plural(overview.recurring,'recurring issue'),run:()=>see()},
+        practice:{label:'Training',stat:plural(people.length,'contact'),detail:'Practice using your feedback',run:show=>show('training')},
+        calls:{label:'Recent calls',stat:plural(callbacks.length,'callback'),detail:'Return calls and review outcomes',run:()=>leave('calls')},
+        voicemail:{label:'Voicemail',detail:'Listen to messages and review transcripts',run:()=>leave('voicemail')},
+        contacts:{label:'Contacts',detail:'Prepare a call or update a contact',run:()=>leave('contacts')},
+        schedules:{label:'Schedules',aliases:['automations'],detail:'Scheduled calls and automatic check-ins',run:show=>show('automations')}
+      };
+      function list(host,ids,show){
+        for(const id of ids){
+          const card=cards[id],row=node('div','vsa-item');
+          row.append(node('span','',card.detail),jump(card.label,()=>card.run(show)));host.append(row);
+        }
+      }
+      const sections={
+        chat:{label:'Chat',run:()=>{
+          close();const composer=document.getElementById('chatInput');
+          if(composer)composer.focus();else location.assign(new URL('chat.php',new URL(config.urlbase||'/',location.origin)).href);
+        }},
+        knowledge:{label:'Knowledge',render:host=>{
+          host.append(node('h4','','Call strategies'),node('p','vsa-hint','Choose a contact in Insights to see saved strategies and the reviews behind them.'));
+          const folder=node('a','vsa-button','Open Knowledge');folder.target='_blank';folder.rel='noopener';
+          folder.href=new URL('knowledge.php',new URL(config.urlbase||'/',location.origin)).href;
+          const group=node('div','vsa-actions');group.append(jump('Find strategies',()=>see()),folder);host.append(group);
+        }},
+        tools:{label:'Tools',render:(host,show)=>{
+          host.append(node('p','vsa-hint','All Operator tools remain available here when hidden on Home.'));
+          list(host,Object.keys(cards),show);
+        }},
+        automations:{label:'Automations',render:host=>{
+          host.append(node('h4','','Scheduled calls'),node('p','vsa-hint','Open a contact, choose Edit, then choose Scheduled call to review the date, objective and calling permissions.'),
+            jump('Manage schedules',()=>leave('contacts')),node('h4','','Automatic check-ins'),
+            node('p','vsa-hint','Choose Agent Auto Call on a contact to review the calling window and frequency for your line.'),
+            jump('Review Auto Call',()=>leave('contacts')));
+        }},
+        training:{label:'Training',render:host=>{
+          host.append(node('p','vsa-hint','Practice with recent feedback. Contacts with recurring issues appear first. Your answers stay separate from real call outcomes.'));
+          if(!people.length)host.append(node('p','','Assess an objective in a completed call review to unlock practice.'),jump('Review calls',()=>leave('calls')));
+          for(const p of people){
+            const row=node('div','vsa-item'),copy=node('div');
+            copy.append(node('strong','',p.name||p.peer),node('p','vsa-hint',p.achieved+' of '+p.assessed+' objectives achieved · '+plural(p.recurring,'recurring issue')));
+            const choose=jump('Practice',()=>see(p,true));choose.setAttribute('aria-label','Practice with '+(p.name||p.peer));
+            row.append(copy,choose);host.append(row);
+          }
+        }},
+        activity:{label:'Activity',render:(host,show,settings)=>{
+          list(host,['calls','voicemail','insights'],show);
+          host.append(node('h4','','Layout changes'));
+          if(!settings.history.length)host.append(node('p','vsa-hint','You’re using the original layout.'));
+          for(const item of settings.history){
+            const action={save:'Layout saved',reset:'Defaults restored',undo:'Previous layout restored'}[item.event];
+            host.append(node('p','vsa-hint',action+' · Version '+item.revision+' · '+insightWhen(item.at)));
+          }
+        }},
+        settings:{label:'Settings',render:(host,show)=>{
+          host.append(node('h4','','Display'),node('p','vsa-hint','Your layout follows this agent across your devices.'),
+            jump('Edit layout',()=>show('customize')),node('h4','','Phone settings'),
+            node('p','vsa-hint','Manage your assigned line, browser calling and recording preferences.'),
+            jump('Open connections',()=>leave('connections')));
+        }}
+      };
+      window.VP3SpecialistAppV1.mount(reviewPanel,{name:'Operator',saved,agent:number.agent_name||'Operator',line:draft.number,
+        backLabel:'Back to Phone',scopeHint:'Calls, schedules and permissions stay as they are.',
+        examples:'Try “Move voicemail first”, “Hide contacts” or “Show training”.',
+        current:live,back:()=>leave(),load:()=>layout(),save:layout,cards,sections,start,
+        scrollTop:()=>{body.scrollTop=0;panel.scrollTop=0;},
+        intro:(host,show)=>{
+          const band=node('section','vsa-focus'),copy=node('div');
+          const priority=people.find(p=>p.recurring);
+          const next=callbacks.length?plural(callbacks.length,'call')+' to return':priority?'Practice with '+(priority.name||priority.peer):
+            overview.calls?'Review your progress':'Start with a call review';
+          copy.append(node('span','vsa-kicker','Suggested next step'),node('h4','',next),
+            node('p','',callbacks.length?'Open recent calls to choose the next callback.':priority?'Rehearse an objective that needed work more than once.':
+              overview.calls?'See the results of your latest call reviews.':'Add feedback on a completed call to get a personalized exercise.'));
+          band.append(copy,jump(callbacks.length?'Review callbacks':priority?'View training':overview.calls?'See results':'Review calls',()=>{
+            if(callbacks.length||!overview.calls)leave('calls');else if(priority)show('training');else see();
+          }));
+          host.append(band,node('p','vsa-hint','Based on up to 30 reviewed calls on this line.'));
+        }
+      });
+    }catch{
+      if(!live())return;
+      reviewPanel.replaceChildren(node('p','','Operator could not confirm your layout and call results.'),
+        button('Retry Operator',()=>{if(live())void showOperator();}),button('Back to Phone',()=>leave()));
+    }
+  }
+
   function insightsEntry(tab){
     if(!reviewAllowed()||active||pending.size||!selectedNumber()||selectedNumber().status!=='ready')return null;
     const g=generation;
@@ -923,7 +1068,7 @@
       score.append(node('strong',null,person.assessed?person.achieved+' of '+person.assessed+' objectives achieved':'No assessed objectives'),
         node('p',person.recurring?'vp3-insight-issue':'vp3-phone-meta',count+' · '+person.recurring+(person.recurring===1?' recurring issue':' recurring issues')));
       const open=button('View insights',event=>{
-        if(event.isTrusted&&postCallCurrent(draft))void openInsights(person);
+        if(event.isTrusted&&postCallCurrent(draft))void openInsights(person,draft.origin);
       });
       open.setAttribute('aria-label','View insights for '+(person.name||person.peer));
       row.append(identity,score,open);box.append(row);
@@ -961,7 +1106,7 @@
         }catch(error){
           if(postCallCurrent(draft)){
             scenario.replaceChildren(node('p',null,'Could not verify this answer. Refresh insights to see your saved progress.'));
-            const refresh=button('Refresh insights',()=>{if(postCallCurrent(draft))void openInsights(draft.person);});
+            const refresh=button('Refresh insights',()=>{if(postCallCurrent(draft))void openInsights(draft.person,draft.origin);});
             scenario.append(refresh);refresh.focus();
           }
         }finally{draft.busy=false;}
@@ -989,7 +1134,7 @@
       if(!event.isTrusted||!postCallCurrent(draft)||draft.busy)return;
       const call={public_id:item.call_id,peer_e164:data.peer,conversation_id:context.conversation_id,agent_id:context.agent_id,
         number_id:draft.line,transport_kind:item.agent?'operator_scheduled':'browser'};
-      void openReview(call,null,'',null,{person:draft.person,trial});
+      void openReview(call,null,'',null,{person:draft.person,trial,origin:draft.origin});
     };
     const t=data.trial;
     const titles={proposed:'Suggested improvement',trying:'Trial in progress',review:'Review your trial',kept:'Approved for briefings',paused:'Trial paused'};
@@ -1053,19 +1198,22 @@
     }
     more();
   }
-  async function openInsights(person=null){
+  async function openInsights(person=null,origin=null){
     const number=selectedNumber();
     if(!reviewAllowed()||active||pending.size||number?.status!=='ready')return;
     const line=Number(number.id),target={number_id:line};
     if(person)Object.assign(target,{call_id:person.call_id,binding:person.binding});
-    const draft={insights:true,person,line,target,g:generation,number:number.phone_e164};
+    const draft={insights:true,person,line,target,g:generation,number:number.phone_e164,origin};
     clearReview();review=draft;displayReview();body.scrollTop=0;panel.focus({preventScroll:true});
     if(!postCallCurrent(draft))return;
     const tools=node('div','vp3-phone-actions'),host=node('div','vp3-call-side');
+    if(origin?.app)tools.append(button('Back to Operator',()=>{
+      if(postCallCurrent(draft)&&!draft.busy)void showOperator(origin.practice?'training':'home');
+    }));
     tools.append(button(person?'All contacts':'Back to Phone',()=>{
-      if(person)void openInsights();else{clearReview();render();panel.focus();}
+      if(person)void openInsights(null,origin?.app?{app:true}:null);else{clearReview();render();panel.focus();}
     }),node('strong',null,person?[person.name,person.peer].filter(Boolean).join(' · '):'Private Chat · '+number.phone_e164),
-      button('Refresh',()=>{if(postCallCurrent(draft)&&!draft.busy)void openInsights(person);}));
+      button('Refresh',()=>{if(postCallCurrent(draft)&&!draft.busy)void openInsights(person,origin);}));
     reviewPanel.append(tools,host);
     const status=reviewFeedback(host);status.textContent='Loading call results…';
     try{
@@ -1074,6 +1222,10 @@
       if(person&&data.peer!==person.peer)throw phoneError('This contact changed. Return to All contacts.');
       host.replaceChildren();insightSummary(host,data);
       if(person)insightDetail(draft,host,data);else insightOverview(draft,host,data);
+      if(origin?.practice&&person){
+        const practice=host.querySelector('.vp3-insight-practice');
+        if(practice){practice.tabIndex=-1;practice.focus({preventScroll:true});practice.scrollIntoView({block:'start'});}
+      }
     }catch(error){
       if(postCallCurrent(draft))host.replaceChildren(node('p','vp3-phone-empty',person?'These results may have changed. Return to All contacts and reopen the contact.':'Could not load Operator insights. Refresh to try again.'));
     }
@@ -1087,7 +1239,7 @@
     clearReview();review=draft;displayReview();body.scrollTop=0;panel.focus({preventScroll:true});
     if(!postCallCurrent(draft))return;
     const toolbar=node('div','vp3-phone-actions'),back=button(insights?'Back to insights':'Back to Phone',()=>{
-      if(insights&&postCallCurrent(draft)&&!draft.busy)void openInsights(draft.data?.learning?.lesson?.saved?insights.person:null);
+      if(insights&&postCallCurrent(draft)&&!draft.busy)void openInsights(draft.data?.learning?.lesson?.saved?insights.person:null,insights.origin);
       else if(!draft.busy){clearReview();render();panel.focus();}
     });
     toolbar.append(back,node('strong',null,draft.peer));const loading=node('p','vp3-phone-meta','Opening private call details…');reviewPanel.append(toolbar,loading);
@@ -1676,6 +1828,7 @@
     const focused=document.activeElement,barFocused=callbar.contains(focused),focusKey=layer.contains(focused)||barFocused?focused?.dataset?.phoneFocusKey:'',selection=focusKey&&'selectionStart' in focused?[focused.selectionStart,focused.selectionEnd]:null,scroll=body.scrollTop;
     updateNotice();
     renderConnections();renderContacts();renderCalls();renderVoicemails();renderCards();selectTab(activeTab);renderCallBar();renderCanvas();displayReview();renderDecision();
+    appButton.hidden=!!review||!appAvailable();
     for(const audio of [...audioNodes])if(!audio.isConnected){try{audio.pause();audio.removeAttribute('src');audio.load();}catch(_){}audioNodes.delete(audio);}
     if(opened&&focusKey){const replacement=[...layer.querySelectorAll('[data-phone-focus-key]')].find(item=>item.dataset.phoneFocusKey===focusKey&&!item.closest('[hidden]'));if(replacement&&!replacement.disabled&&replacement!==document.activeElement){replacement.focus({preventScroll:true});if(selection)try{replacement.setSelectionRange(...selection);}catch(_){}}}
     body.scrollTop=scroll;
@@ -4433,7 +4586,7 @@
     open();selectTab('connections');say('Review the destination and choose Call in this window.');render();return true;
   }
   const publicAccept=id=>remoteView()?continuity.control('answer',id):acceptCall(id),publicDecline=id=>remoteView()?continuity.control('decline',id):declineCall(id);
-  window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:Number(config.owner_id),attention,acceptCall:publicAccept,declineCall:publicDecline,endCall:id=>{if(remoteView())return continuity.control('hangup',id);if(active?.info.public_id===id)endActive('Call ended.');},operatorDiagnostics,presentVoicemailReadout,open,openHistory,openRecordings,openOwnerSetup,openConnectedPhone,openBriefCallback,openPlaceDialer,close,bindMessage,contextChanged,refresh,dispose,continuitySnapshot,continuityControl,continuityReview});
+  window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:Number(config.owner_id),attention,acceptCall:publicAccept,declineCall:publicDecline,endCall:id=>{if(remoteView())return continuity.control('hangup',id);if(active?.info.public_id===id)endActive('Call ended.');},operatorDiagnostics,presentVoicemailReadout,open,openOperator,openHistory,openRecordings,openOwnerSetup,openConnectedPhone,openBriefCallback,openPlaceDialer,close,bindMessage,contextChanged,refresh,dispose,continuitySnapshot,continuityControl,continuityReview});
   layer.id='vp3PhoneWorkspace';
   continuity?.attach(window.VP3PhoneWorkspaceV1);
   window.addEventListener('vp3:phone-continuity-changed',()=>{if(!disposed){render();window.dispatchEvent(new CustomEvent('vp3:phone-call-state',{detail:{busy:Boolean(remoteState().attention),source:'phone-window'}}));}});

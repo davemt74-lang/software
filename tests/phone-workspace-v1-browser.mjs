@@ -6,6 +6,8 @@ import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=process.cwd(),source=await fs.readFile(path.join(root,'phone-workspace-v1.js'),'utf8'),css=await fs.readFile(path.join(root,'phone-workspace-v1.css'),'utf8');
+const appSource=await fs.readFile(path.join(root,'specialist-app-shell-v1.js'),'utf8');
+const appStyle=await fs.readFile(path.join(root,'specialist-app-shell-v1.css'),'utf8');
 const captureSource=await fs.readFile(path.join(root,'phone-operator-capture-v1.js'),'utf8');
 const mixerSource=await fs.readFile(path.join(root,'phone-operator-voice-mixer-v1.js'),'utf8');
 const participationSource=await fs.readFile(path.join(root,'phone-operator-participation-v1.js'),'utf8');
@@ -56,6 +58,8 @@ const server=http.createServer((req,res)=>{
  if(url.pathname==='/phone-operator-voice-mixer-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(mixerSource);}
  if(url.pathname==='/phone-operator-participation-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(participationSource);}
  if(url.pathname==='/phone-operator-capture-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(captureSource);}
+ if(url.pathname==='/specialist-app-shell-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(appSource);}
+ if(url.pathname==='/specialist-app-shell-v1.css'){res.setHeader('Content-Type','text/css');return res.end(appStyle);}
  if(url.pathname==='/phone-workspace-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(source);}
  if(url.pathname==='/phone-workspace-v1.css'){res.setHeader('Content-Type','text/css');return res.end(css);}
  if(shellStyles.has(url.pathname)){res.setHeader('Content-Type','text/css');return res.end(shellStyles.get(url.pathname));}
@@ -326,7 +330,7 @@ const server=http.createServer((req,res)=>{
  }
  const cid=url.searchParams.get('new')==='1'?0:10;
  const inlineOptions=url.searchParams.has('inline')?{continuity_role:'inline',continuity_url:'/phone-call-window-v1.php?owner=1',attention_binding:'f'.repeat(64)}:{};
- res.setHeader('Content-Type','text/html');res.end(`${fixtureHead}${headerShell('<button class="chat-icon-button vp3-phone-header-button" data-phone-workspace-toggle aria-label="Phone"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a13 13 0 0 1-7-7l2-2-2-5Z"/></svg></button>')}<div id="chatThread" class="chat-thread"></div><script>window.VP3_PHONE_WORKSPACE_V1=${JSON.stringify({...inlineOptions,endpoint:'/api/phone-workspace-v1.php',operator_live_endpoint:'/api/phone-operator-live-v1.php',operator_capture_url:'/phone-operator-capture-v1.js',greeting_endpoint:'/api/phone-voicemail-greeting-v1.php',greeting_capture_url:'/phone-voicemail-capture-v1.js',urlbase:'/',csrf:'fixture-csrf',owner_id:1,agent_id:2,conversation_id:cid,sdk_url:'/assets/twilio-voice-2.18.5.min.js',sdk_integrity:integrity})};window.currentConversation=${cid};window.STONEFELLOW_CHAT_CONTINUITY={conversationId:()=>window.currentConversation,isReady:()=>true,isRestoring:()=>false,isBusy:()=>false,ensureConversation:async()=>{window.currentConversation=12;window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:12,agent_id:2,ready:true});return 12;}};</script><script src="/phone-operator-voice-mixer-v1.js"></script><script src="/phone-operator-participation-v1.js"></script>${inlineOptions.continuity_role?'<script src="/phone-call-continuity-v1.js"></script>':''}<script src="/phone-workspace-v1.js"></script>`);
+ res.setHeader('Content-Type','text/html');res.end(`${fixtureHead}${headerShell('<button class="chat-icon-button vp3-phone-header-button" data-phone-workspace-toggle aria-label="Phone"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a13 13 0 0 1-7-7l2-2-2-5Z"/></svg></button>')}<div id="chatThread" class="chat-thread"></div><script>window.VP3_PHONE_WORKSPACE_V1=${JSON.stringify({...inlineOptions,endpoint:'/api/phone-workspace-v1.php',operator_live_endpoint:'/api/phone-operator-live-v1.php',operator_capture_url:'/phone-operator-capture-v1.js',greeting_endpoint:'/api/phone-voicemail-greeting-v1.php',greeting_capture_url:'/phone-voicemail-capture-v1.js',urlbase:'/',csrf:'fixture-csrf',owner_id:1,agent_id:2,conversation_id:cid,sdk_url:'/assets/twilio-voice-2.18.5.min.js',sdk_integrity:integrity})};window.currentConversation=${cid};window.STONEFELLOW_CHAT_CONTINUITY={conversationId:()=>window.currentConversation,isReady:()=>true,isRestoring:()=>false,isBusy:()=>false,ensureConversation:async()=>{window.currentConversation=12;window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:12,agent_id:2,ready:true});return 12;}};</script><script src="/phone-operator-voice-mixer-v1.js"></script><script src="/phone-operator-participation-v1.js"></script>${inlineOptions.continuity_role?'<script src="/phone-call-continuity-v1.js"></script>':''}<link rel="stylesheet" href="/specialist-app-shell-v1.css"><script src="/specialist-app-shell-v1.js"></script><script src="/phone-workspace-v1.js"></script>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
@@ -1695,6 +1699,94 @@ try{
   assert.equal(await page.evaluate(()=>window.fixtureCaptureRequests),0);
   state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   assert.equal(await panel.innerText(),'');assert.equal(await page.getByRole('button',{name:'Operator insights'}).count(),0);
+ });
+ for(const width of [320,414,1360])await check('Operator app preview, device conflict, training and privacy at '+width+'px',async()=>{
+  const numbers=fixture().numbers;numbers[0].status='ready';
+  await fresh('',{viewport:{width,height:width===320?680:896},initialState:{numbers,training_private:true,review_available:true}});
+  const click=(name,root=page)=>root.getByRole('button',{name,exact:true}).first().click({timeout:4000});
+  const app=page.locator('.vsa-root'),home=app.locator('.vsa-dashboard'),editor=app.locator('.vsa-editor');
+  const defaults={cards:['insights','practice','calls','voicemail','contacts','schedules'],compact:false,pinned:true};
+  const person={name:'Morgan Lee',peer:state.contacts[0].phone_e164,binding:'a'.repeat(64),call_id:outgoingId,calls:4,recurring:1,assessed:3,achieved:1,created_epoch:1751100000};
+  const overview={totals:{achieved:1,partial:1,missed:1,unknown:1},calls:4,contacts:[person],recurring:1};
+  const detail={...overview,...person,patterns:[],trial:{state:'idle'},strategies:[],history:[],guided:{},coaching:{rated:0,helped:0},
+    practice:{stage:0,revision:0,attempts:0,status:'missed',token:'exercise',goal:'Confirm delivery',question:'How would you open?',choices:['Ask','Assume']}};
+  let data={revision:0,layout:defaults,previous:null,defaults,history:[],writable:true};
+  const writes=[];let delayed=null;
+  await page.route('**/api/phone-workspace-v1.php*',async route=>{
+    const req=route.request(),v=req.method()==='POST'?req.postDataJSON():{};
+    if(v.action!=='operator_review')return route.continue();
+    assert.equal(v.conversation_id,10);assert.equal(v.number_id,1);assert.equal(v.csrf_token,'fixture-csrf');
+    if(v.mode==='insights')return route.fulfill({json:{ok:true,...(v.call_id?detail:overview)}});
+    assert.equal(v.mode,'app_layout');assert.equal(v.line_agent,2);
+    if(v.operation!=='load'){
+      writes.push(v);
+      if(v.revision!==data.revision)return route.fulfill({status:409,json:{ok:false,error:'operator_layout_changed'}});
+      const layout=v.operation==='reset'?defaults:v.operation==='undo'?data.previous:v.layout;
+      data={...data,layout,previous:data.layout,revision:data.revision+1,history:[{event:v.operation,at:1751100000,revision:data.revision+1}]};
+    }else if(delayed){delayed.started=true;await delayed.promise;}
+    return route.fulfill({json:{ok:true,app:data}});
+  });
+  const fits=async()=>{
+    await app.evaluate(n=>Promise.all(n.closest('.vp3-phone-workspace').getAnimations({subtree:true})
+      .filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
+    const overflow=await app.evaluate(n=>[n,...n.querySelectorAll('button,input,a')].some(b=>{
+      const r=b.getBoundingClientRect();return r.width>0&&(r.left<0||r.right>innerWidth+1||b.scrollWidth>b.clientWidth+2);
+    }));
+    assert.equal(overflow,false,'all controls fit the viewport');
+  };
+  const navigate=async name=>{
+    if(!await app.locator('nav').isVisible())await click('Operator menu',app);
+    await click(name,app.locator('nav'));
+  };
+  const first=root=>root.locator('[data-panel]').first().getAttribute('data-panel',{timeout:3000});
+  await click('Operator');await home.waitFor({timeout:4000});await fits();
+  assert.equal(await first(home),'insights');assert.match(await app.innerText(),/Practice with Morgan Lee/);
+  await click('Customize',app.locator('.vsa-top'));await fits();
+  const command=editor.getByLabel('Layout request'),sample=editor.locator('.vsa-sample');
+  const request=async value=>{await command.fill(value);await click('Preview',editor);};
+  await request('Call Morgan <img src=x>');assert.equal(await first(sample),'insights');
+  assert.equal(await app.locator('img').count(),0);assert.equal(writes.length,0);
+  await request('Move voicemail first');assert.equal(await first(sample),'voicemail');
+  await click('Move Voicemail down',editor);assert.equal(await first(sample),'insights');
+  await click('Cancel',editor);assert.equal(await first(home),'insights');assert.equal(writes.length,0);
+  await click('Customize',app.locator('.vsa-top'));await request('Hide contacts');
+  await request('Put training first');await editor.getByLabel('Compact panels').check();
+  await editor.getByLabel('Pin menu on desktop').uncheck();await fits();
+  await click('Save layout',editor);await home.waitFor({timeout:4000});
+  assert.equal(await first(home),'practice');assert.equal(await home.locator('[data-panel=contacts]').count(),0);
+  assert.deepEqual(data.layout,{cards:['practice','insights','calls','voicemail','schedules'],compact:true,pinned:false});
+  assert.equal(writes.length,1);assert.equal(JSON.stringify(writes).includes('Morgan'),false);
+  await closeDrawer();await page.evaluate(()=>window.VP3PhoneWorkspaceV1.openOperator());
+  await home.waitFor({timeout:4000});assert.equal(await first(home),'practice');await fits();
+  await navigate('Tools');await fits();assert.ok(await app.getByRole('button',{name:'Contacts',exact:true}).isVisible());
+  await navigate('Training');await click('Practice with Morgan Lee');
+  await page.getByText('Confirm delivery',{exact:true}).first().waitFor({timeout:4000});
+  assert.equal(await page.locator('.vp3-insight-practice').evaluate(n=>n.getBoundingClientRect().top<innerHeight),true);
+  await click('Back to Operator');await app.locator('[aria-label="Practice with Morgan Lee"]').waitFor({timeout:4000});
+  await navigate('Activity');assert.match(await app.innerText(),/Version 1/);
+  await navigate('Developer');assert.doesNotMatch(await app.locator('pre').innerText(),/Morgan|1602|binding/);
+  await navigate('Customize');await click('Reset to defaults',editor);assert.equal(data.revision,1);
+  await click('Save defaults',editor);await home.waitFor({timeout:4000});assert.equal(await first(home),'insights');
+  await navigate('Customize');await click('Undo last save',editor);await click('Restore layout',editor);
+  await home.waitFor({timeout:4000});assert.equal(await first(home),'practice');
+  await navigate('Customize');await request('Move voicemail first');
+  data={...data,revision:4,layout:defaults};
+  await click('Save layout',editor);await app.getByRole('button',{name:'Reload latest'}).waitFor({timeout:3000});
+  assert.equal(await first(sample),'voicemail');assert.equal(data.revision,4);
+  await click('Reload latest');assert.equal(await first(home),'insights');await fits();
+  await navigate('Knowledge');assert.match(await app.locator('a').getAttribute('href'),/\/knowledge\.php$/);
+  await navigate('Automations');await click('Manage schedules');
+  assert.equal(await page.getByRole('tab',{name:'Contacts'}).getAttribute('aria-selected'),'true');
+  assert.equal(apiCalls.some(v=>/prepare_call|save_auto_call_policy|save_phone_contact_schedule/.test(v.action)),false);
+  assert.equal(await page.evaluate(()=>window.fixtureCaptureRequests),0);
+  delayed={started:false};delayed.promise=new Promise(resolve=>{delayed.release=resolve;});
+  await click('Operator');
+  for(let i=0;i<80&&!delayed.started;i++)await page.waitForTimeout(10);
+  assert.equal(delayed.started,true);
+  state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  delayed.release();await page.waitForTimeout(70);
+  assert.equal(await app.count(),0);assert.equal(await page.locator('.vp3-post-call').innerText(),'');
+  assert.equal(await page.getByRole('button',{name:'Operator',exact:true}).count(),0);
  });
  assert.deepEqual(errors,[]);succeeded=true;console.log('PHONE_WORKSPACE_BROWSER=PASS ('+checks+' cases)');
 }finally{if(!succeeded&&page&&!page.isClosed()){await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-failure.png'),fullPage:true,timeout:5000}).catch(()=>{});}await browser.close();await new Promise(resolve=>server.close(resolve));}

@@ -277,7 +277,7 @@ try {
   await page.evaluate(() => { window.currentChat=42;window.dispatchEvent(new Event('vp3:chat-context-ready')); });
   await specialist.waitFor({state:'detached'});
   await page.evaluate(() => {
-    window.VP3PhoneWorkspaceV1={open:()=>{window.operatorPhoneOpens=(window.operatorPhoneOpens||0)+1;},openHistory:()=>{window.operatorHistoryOpens=(window.operatorHistoryOpens||0)+1;},openRecordings:()=>{window.operatorRecordingOpens=(window.operatorRecordingOpens||0)+1;}};
+    window.VP3PhoneWorkspaceV1={openOperator:()=>{window.operatorAppOpens=(window.operatorAppOpens||0)+1;},open:()=>{window.operatorPhoneOpens=(window.operatorPhoneOpens||0)+1;},openHistory:()=>{window.operatorHistoryOpens=(window.operatorHistoryOpens||0)+1;},openRecordings:()=>{window.operatorRecordingOpens=(window.operatorRecordingOpens||0)+1;}};
     window.VP3ChatSpecialists.update('operator',{label:'Operator Specialist',status:'Idle',state:'idle',presence:true});
   });
   await page.locator('[data-chat-specialist="operator"]').click();
@@ -289,6 +289,12 @@ try {
   assert.equal(await page.evaluate(()=>window.operatorPhoneOpens),1,'Operator hands off to the canonical Phone workspace');
   await page.locator('[data-chat-specialist="operator"]').click();
   await specialist.getByText('3 recent calls · 2 caller groups',{exact:true}).waitFor();
+  const operatorApp=specialist.getByRole('button',{name:'Open Operator app',exact:true});
+  await operatorApp.evaluate(control=>control.click());
+  assert.equal(await page.evaluate(()=>window.operatorAppOpens||0),0,'Synthetic clicks cannot launch Operator');
+  await operatorApp.click();await specialist.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>window.operatorAppOpens),1,'Operator launches the private application from the specialist menu');
+  await page.locator('[data-chat-specialist="operator"]').click();
   await specialist.getByText('Signed HomeServer report verified',{exact:true}).waitFor();
   await specialist.getByText('Registration reporting only. Autonomous calls are off; live call readiness is not verified.',{exact:true}).waitFor();
   await specialist.getByText('1 saved transcripts · 1 saved reports',{exact:true}).waitFor();

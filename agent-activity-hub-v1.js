@@ -3799,6 +3799,10 @@
       });
       tab.dataset.operatorFocus=id;tab.setAttribute('aria-pressed',String(operatorTab===id));nav.append(tab);
     }
+    if(history.coverage==='ready'&&typeof window.VP3PhoneWorkspaceV1?.openOperator==='function'){
+      const app=button('Open Operator app',event=>operatorPhoneAction(current,'openOperator',event));
+      app.dataset.operatorFocus='openOperator';nav.append(app);
+    }
     panel.append(nav);
     if(operatorTab==='brain')renderOperatorWorker(panel,worker);
     if (history.coverage!=='ready') {
