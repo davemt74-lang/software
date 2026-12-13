@@ -6,8 +6,15 @@
     const summary=menu.querySelector('summary');
     async function open(view){
       menu.open=false;
-      const fn={home:chat.openHome,chat:chat.openChat,requests:chat.openRequests,connection:chat.openConnection,notifications:chat.openConnection}[view];
+      const fn={home:chat.openHome,chat:chat.openChat,requests:chat.openRequests,connection:chat.openConnection,health:chat.openConnection,notifications:chat.openConnection}[view];
       if(!fn||await fn()===false)return;
+      if(view==='health'){
+        const panel=get('health');
+        if(panel&&!panel.hidden){
+          panel.open=true;panel.scrollIntoView({block:'start'});
+          panel.querySelector('summary').focus({preventScroll:true});
+        }
+      }
       if(view==='notifications'){
         get('notifications')?.scrollIntoView({block:'start'});
         const target=get('push-enable');if(target&&!target.hidden&&!target.disabled)target.focus({preventScroll:true});

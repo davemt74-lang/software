@@ -9,6 +9,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   const app = card?.tagName === 'DIALOG' ? card : null;
   const recording = app && window.VP3PhoneRecording?.(request);
   const local = element('-local'), lens = element('-lens'), back = element('-close'), mode = element('-mode');
+  let captureFailed = false;
   let expanded = false, preview = null, opening = null, preparing = null, facing = 'environment';
   let deviceId = null, owner = '', current = null, run = null, notice = '';
   let revision = 0, polling = false, pendingStop = null, stopping = false;
@@ -130,13 +131,14 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       if (opening !== attempt || !ready() || !expanded) { stream.getTracks().forEach(t => t.stop()); return null; }
       const [track] = stream.getVideoTracks();
       if (!track || track.readyState !== 'live') { stream.getTracks().forEach(t => t.stop()); throw Error(); }
-      preview = stream;
+      preview = stream;captureFailed=false;
       track.addEventListener('ended',() => {
         if (preview === stream) { stopPreview(); notice = 'Camera disconnected. Tap Preview to try again.'; render(); }
       },{once:true});
       showStream(stream);
       return stream;
     } catch (error) {
+      if (opening === attempt) captureFailed = true;
       if (opening === attempt) notice = error.name === 'NotAllowedError' ?
         'Camera permission was declined. Sharing is off.' : 'Camera unavailable. Tap Preview to try again.';
       return null;
@@ -389,12 +391,12 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       const response = await request('camera_offer',{session_id:r.id,sdp});
       if (!stillCurrent(r)) return;
       if (!valid(response.camera) || response.camera.session_id !== r.id) throw new Error('Request ended');
-      r.offered = true;
+      r.offered = true;captureFailed=false;
       checkViewerTimeout(r);
       await applyAnswer(r,response.camera);
       void poll();
     } catch (error) {
-      if (r === run) end(failureMessage(error));
+      if (r === run) { captureFailed=true;end(failureMessage(error)); }
     }
   }
 
@@ -463,7 +465,15 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   });
   window.addEventListener('vp3:phone-recording-draft-restored',()=>{if(app){open();void poll();}});
   setInterval(poll,2000);
-  return {open,close:leave,prepareCapture() {
+  function health() {
+    if(!supported())return 'unsupported';
+    if(run?.offered)return 'sharing';
+    if(opening||preparing||run)return 'starting';
+    if(preview)return 'preview';
+    if(current?.state==='requested')return 'requested';
+    return captureFailed?'error':'idle';
+  }
+  return {open,close:leave,health,prepareCapture() {
     if (recording?.isActive?.() || chatVideo?.isActive()) { notice='Stop the current recording before capturing new media.';render();return false; }
     if (run) end('Live sharing stopped for local capture.');
     else stopPreview();
@@ -474,7 +484,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     expanded = false;
     if (app?.open) app.close();
     end('',!!run,true);
-    deviceId = id;
+    deviceId = id;captureFailed=false;
     if (id && pendingStop && pendingStop.deviceId !== id) saveStop(null);
     render();
     if (id) void poll();

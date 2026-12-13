@@ -105,7 +105,7 @@
   }
   window.VP3PhoneAgentWorkspaceContractV1=Object.freeze({status,item,page,detail,scopeResponse,createState});
 
-  window.VP3PhoneAgentWorkspaceV1=({shell})=>{
+  window.VP3PhoneAgentWorkspaceV1=({shell,health})=>{
     const root=document.getElementById('phone-location'),panel=document.getElementById('phone-agent');
     const host=document.getElementById('phone-agent-workspace'),enrollment=document.getElementById('phone-agent-enrollment');
     if(!root||!panel||!host||!enrollment||!shell)return null;
@@ -113,7 +113,7 @@
     const model=createState();
     let device=null,reachable=false,visible=false,owner=null,scope=null,selected='all',rows=[],nextCursor=null,hasMore=false;
     let loading=false,writing=false,statusLoading=false,statusAt=0,statusSerial=0,listSerial=0,detailSerial=0,auditSerial=0;
-    let native=null,nativeController=null,opened=null,returnRef=null,feedScroll=0,pendingNotification=null,settingsSignature='',recoveredScope='';
+    let native=null,nativeController=null,opened=null,returnRef=null,feedScroll=0,pendingNotification=null,settingsSignature='',renewed=false,inspecting=false,statusWork=null;
     let callClient=null,callSettings=null,callSettingsHost=null,callLoading=false,callSerial=0,callAt=0,callRefreshPending=false;
     const callContract=window.VP3EmailCallSettingsContractV1,callState=callContract?.createCallState();
     const callEndpoint=root.dataset.emailCallSettingsApi||'';
@@ -139,7 +139,7 @@
     const gate=make('section','','phone-agent-approval');
     gate.append(make('h1','Inbox'),make('p','Email drafts, custom canvases, images and private Agent results arrive here.'));
     const gateStatus=make('p');gateStatus.setAttribute('role','status');
-    let checkNote='',feedFailure=false;
+    let checkNote='',feedFailure=false,manualCheck=0;
     const checkApproval=button('Check for approval',()=>refreshStatus(true,true),'secondary');
     gate.append(gateStatus,checkApproval);
     host.append(gate,feedback,feed,detailHost);
@@ -163,6 +163,15 @@
     }
     function invalidate(value){clearPrivate();owner=null;settingsSignature='';renderEnrollment(value);}
     async function api(action,body={},capture=null){
+      const held=device?.id,view=visible,series=statusSerial,reads=window.VP3PhoneReadsV1;
+      const call=()=>sendRequest(action,body,capture);
+      const valid=()=>held===device?.id&&reachable&&!document.hidden&&
+        (capture?current(capture)&&view===visible:series===statusSerial);
+      return reads?reads.read('workspace_'+action,call,valid,()=>{
+        health?.report('inbox','neutral','Retrying','Reconnecting to Inbox');
+      }):call();
+    }
+    async function sendRequest(action,body,capture){
       const held=device?.id;check(reference(held));
       const request=model.request(),input={action,device_id:held};
       if(action!=='status'){
@@ -176,20 +185,29 @@
           headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},signal:request.controller.signal,body:JSON.stringify(input)});
         const result=await response.json().catch(()=>null);
         if(device?.id!==held||capture&&!current(capture)||request.controller.signal.aborted)throw new DOMException('Connection changed','AbortError');
-        if(!response.ok||result?.ok!==true){const error=new Error('This Agent item could not be verified. Refresh to check its current state.');error.status=response.status;throw error;}
+        if(!response.ok||result?.ok!==true){const error=new Error('This Agent item could not be verified. Refresh to check its current state.');error.status=response.status;
+          error.retryAfter=window.VP3PhoneReadsV1?.waitFor(response)||0;
+          if(result?.ok!==false)error.code='unexpected_response';
+          else if(result.code==='upgrade_required')error.code=result.code;
+          throw error;}
         return result;
       }catch(error){
-        if(timedOut)throw new Error('The Inbox check timed out. Try Refresh.');
+        if(timedOut)throw Object.assign(new Error('The Inbox check timed out. Try Refresh.'),{code:'timeout'});
+        if(error instanceof TypeError)throw Object.assign(new Error('Cannot reach Inbox. Check the connection.'),{code:'network'});
         throw error;
       }finally{clearTimeout(timer);request.finish();}
     }
     function failure(error,capture){
       if(error?.name==='AbortError'||capture&&!current(capture))return;
-      if([401,403,404,409,419].includes(error.status)||error.code==='invalid_workspace_response'){
-        const deniedScope=scope?[scope.device_id,scope.enrollment_revision,scope.scope_revision].join('/'):'',recover=Boolean(deniedScope&&deniedScope!==recoveredScope&&[401,403,404,409,419].includes(error.status));
-        if(recover)recoveredScope=deniedScope;
+      health?.failed('inbox',error);
+      const denied=error.code!=='unexpected_response'&&[401,403,404,409,419].includes(error.status);
+      if(denied||error.code==='invalid_workspace_response'){
+        // A new session can change the revision on every attempt. Allow one
+        // immediate renewal until an authorized feed has actually succeeded.
+        const recover=denied&&scope&&!renewed;
+        if(recover)renewed=true;
         statusSerial++;statusLoading=false;statusAt=0;invalidate('Your private Agent workspace changed. Check this phone’s approval in the main app.');
-        if(recover)void refreshStatus(true);
+        if(recover)return refreshStatus(true);
       }else message(error.message||'The Agent workspace is temporarily unavailable. Try Refresh.',true);
     }
     function controls(){
@@ -293,6 +311,11 @@
       empty.hidden=rows.length>0||loading||feedFailure||hasMore;empty.textContent=selected==='needs_you'?'Nothing in this view needs your decision.':selected==='history'?'No completed or acknowledged items in this view yet.':selected==='for_you'?'Your Agent’s results will appear here.':'Your Agent has no current results to show here.';
       controls();renderCallProgress();
     }
+    function reportFeed(result){
+      renewed=false;
+      if(result.missing)health?.report('inbox','warn','Partial','Some Inbox sources could not load');
+      else health?.report('inbox','ok',result.items.length?'Loaded':'Empty',result.items.length?'Inbox items available':'No items in this view');
+    }
     async function loadFeed(append=false,{silent=false}={}){
       if(!live()||loading||writing||append&&!nextCursor)return false;
       const capture=captured(),serial=++listSerial,cursor=append?nextCursor:null,filter=selected;loading=true;controls();
@@ -301,7 +324,7 @@
       try{
         const result=page(await api('feed',{filter,limit:10,visit:visible&&!opened,...(cursor?{cursor}:{})},capture),capture.scope);
         if(!current(capture)||serial!==listSerial||filter!==selected)return false;
-        const received=result.items.map(row=>model.merge(row));
+        reportFeed(result);const received=result.items.map(row=>model.merge(row));
         if(append){const values=new Map(rows.map(row=>[row.item_ref,row]));for(const row of received)values.set(row.item_ref,row);rows=[...values.values()];}else rows=received;
         nextCursor=result.next_cursor;hasMore=result.has_more;setCounts(result.counts);
         const previousFailure=feedFailure;feedFailure=!!result.missing&&!rows.length;
@@ -319,7 +342,7 @@
     let badgeLoading=false;
     async function refreshBadge(){
       if(!live()||visible||badgeLoading)return;const capture=captured();badgeLoading=true;
-      try{const result=page(await api('feed',{filter:'all',limit:1,canvas_badge:true},capture),capture.scope);if(current(capture)&&!visible)setCounts(result.counts);}
+      try{const result=page(await api('feed',{filter:'all',limit:1,canvas_badge:true},capture),capture.scope);if(current(capture)&&!visible){renewed=false;setCounts(result.counts);}}
       catch(error){failure(error,capture);}finally{badgeLoading=false;}
     }
     async function canClose(){
@@ -462,15 +485,23 @@
           'In Phone Tracking, select '+(device?.name||'this phone')+' (#'+device?.id.slice(0,8)+'). Under Permissions, choose Allow Inbox access and Save Inbox access. No login is needed on this phone.');
       }
       enrollment.hidden=!device||device.status!=='approved';if(enrollment.hidden)return;
-      const signature=JSON.stringify([device.id,reachable,owner?.state,owner?.revision,owner?.scope_revision,owner?.agents,owner?.preferences,writing,note]);
+      const signature=JSON.stringify([device.id,reachable,owner?.state,owner?.revision,owner?.scope_revision,owner?.agents,owner?.preferences,writing,note,
+        owner?.state!=='ready'&&statusLoading,checkNote]);
       if(signature===settingsSignature)return;settingsSignature=signature;
       if(!enrollment.contains(enrollmentContent))enrollment.replaceChildren(enrollmentContent);
       enrollmentContent.replaceChildren();
       const heading=make('h2','My Agent on this phone');heading.id='phone-agent-enrollment-title';enrollmentContent.append(heading);
-      if(note)enrollmentContent.append(make('p',note,'phone-agent-feedback'));
+      if(note&&owner&&owner.state!=='approval_required')enrollmentContent.append(make('p',note,'phone-agent-feedback'));
       if(!reachable){enrollmentContent.append(make('p','Reconnect to check your private Agent workspace.'));return;}
-      if(!owner){enrollmentContent.append(make('p','Check whether this phone can receive your private Agent results.'),button('Check Agent access',()=>refreshStatus(true),'secondary'));return;}
-      if(owner.state==='approval_required'){enrollmentContent.append(make('p','Approve Inbox access for this phone in the main app’s Phone Tracking permissions. You do not need to sign in on the phone.'),button('Check for approval',()=>refreshStatus(true),'secondary'));return;}
+      if(!owner||owner.state==='approval_required'){
+        const waiting=owner?.state==='approval_required';
+        const feedback=make('p',statusLoading?'Checking this phone’s Inbox access…':checkNote||note||(waiting?
+          'Approve Inbox access for this phone in the main app’s Phone Tracking permissions. You do not need to sign in on the phone.':
+          'Check whether this phone can receive your private Agent results.'));
+        feedback.setAttribute('role','status');
+        const control=button(statusLoading?'Checking…':waiting?'Check for approval':'Check Agent access',()=>refreshStatus(true,true),'secondary');
+        control.disabled=statusLoading;enrollmentContent.append(feedback,control);return;
+      }
       if(owner.state==='sign_in_required'){
         enrollmentContent.append(make('p','Sign in as the account owner to receive your private Agent results and review email on this phone.'));
         const link=make('a','Sign in to your account');const url=new URL('login.php',location.href);url.searchParams.set('return_to',new URL('phone-location.php',location.href).pathname);link.href=url.href;
@@ -507,28 +538,73 @@
       if(next){gate.hidden=true;feed.hidden=Boolean(opened);scope=changed?next:Object.assign(scope,next);model.bind([next.device_id,next.enrollment_revision,next.scope_revision].join('/'));heading.textContent=value.agent.name||'Your Agent';
         setCounts(value.counts);shell.setAgent({enabled:true,unread:value.counts.new_canvases??0,countsComplete:value.counts.complete,defaultView:true});setupCalls();}
       settingsSignature='';renderEnrollment();
-      if(next&&visible&&!opened&&(!rows.length||changed))void loadFeed();
-      if(next&&!visible)void refreshBadge();
+      if(!next){
+        const gateText={
+          approval_required:['Approval needed','The owner can save Inbox access in Phone Tracking'],
+          not_enrolled:['Set up','Choose Connect my Agent in settings'],
+          sign_in_required:['Sign in','Check account sign-in in Phone settings'],
+          unavailable:['Unavailable','Ask the owner to check Database Upgrade']
+        };
+        health?.report('inbox','warn',...(gateText[value.state]||['Check access','Open Inbox to review access']));
+      }else if(changed)health?.report('inbox','neutral','Approved','Open Inbox or use Check now to verify results');
+      if(next&&visible&&!opened&&(!rows.length||changed||feedFailure))void loadFeed();
+      if(next&&!visible&&!inspecting)void refreshBadge();
       else if(next&&visible&&opened)void auditOpenSource();
       if(next)void refreshCalls();
       if(next&&pendingNotification){const ref=pendingNotification;pendingNotification=null;void shell.openAgent().then(ok=>{if(ok)void showNotification(ref);});}
     }
-    async function refreshStatus(force=false,manual=false){
+    async function checkHealth(){
+      if(inspecting||writing)return;
+      inspecting=true;
+      try{
+        const held=device?.id;
+        await refreshStatus(true);
+        for(let attempt=0;attempt<2&&live()&&device.id===held&&!visible&&!writing;attempt++){
+          const capture=captured();
+          try{
+            const result=page(await api('feed',{filter:'all',limit:1,visit:false},capture),capture.scope);
+            if(current(capture))reportFeed(result);
+            return;
+          }catch(error){
+            if(!current(capture))return;
+            const renewal=failure(error,capture);
+            if(!renewal)return;
+            await renewal;
+          }
+        }
+      }finally{inspecting=false;}
+    }
+    function refreshStatus(force=false,manual=false){
+      if(statusLoading){
+        // A manual check joining a background refresh must still receive its result.
+        if(manual){manualCheck=statusSerial;renewed=false;renderEnrollment();}
+        return statusWork;
+      }
+      statusWork=loadStatus(force,manual);
+      return statusWork;
+    }
+    async function loadStatus(force,manual){
       if(!device||!reachable||document.hidden||statusLoading||!force&&Date.now()-statusAt<30000)return;
       const held=device.id,serial=++statusSerial;statusLoading=true;
-      if(manual){checkNote='';renderEnrollment();}
+      if(manual){manualCheck=serial;renewed=false;}
+      if(!owner||owner.state==='approval_required'||manual)renderEnrollment();
       try{
         const result=await api('status');if(device?.id!==held||serial!==statusSerial)return;
-        const value=status(result,held);checkNote='';
-        if(manual&&value.state==='approval_required'){
+        const value=status(result,held);
+        const requested=manualCheck===serial;
+        const stillPending=owner?.state==='approval_required'&&Boolean(checkNote);
+        checkNote='';
+        if((requested||stillPending)&&value.state==='approval_required'){
           checkNote='Checked. Still waiting for approval. In Phone Tracking, select '+(device.name||'this phone')+' (#'+held.slice(0,8)+'). Under Permissions, choose Allow Inbox access and Save Inbox access. No login is needed on this phone.';
-        }else if(manual&&value.state==='sign_in_required'){
+        }else if(requested&&value.state==='sign_in_required'){
           checkNote='The phone could not be verified. Check the connection in Phone settings.';
         }
         acceptStatus(value);statusAt=Date.now();
       }catch(error){
         if(device?.id===held&&serial===statusSerial&&error.name!=='AbortError'){
-          checkNote=error.status===503?'Inbox is unavailable. Ask the owner to check Database Upgrade.':
+          health?.failed('inbox',error);
+          checkNote=error.code==='unexpected_response'?'VP3 did not return Inbox data. Check the connection and try again.':
+            error.code==='upgrade_required'?'Inbox is unavailable. Ask the owner to check Database Upgrade.':
             [401,403,419].includes(error.status)?'VP3 could not verify this session. Check this phone in Phone settings.':
             'Inbox access could not be verified. Check the connection and try again.';
           invalidate(checkNote);statusAt=Date.now();
@@ -546,7 +622,7 @@
     function bind(next,available){
       const valid=next?.status==='approved'&&reference(next.id),changed=(valid?next.id:null)!==device?.id;
       const wasReachable=reachable;reachable=Boolean(valid&&available);device=valid?next:null;
-      if(changed||wasReachable&&!reachable){checkNote='';statusSerial++;statusLoading=false;statusAt=0;pendingNotification=null;owner=null;clearPrivate();settingsSignature='';if(changed)recoveredScope='';}
+      if(changed||wasReachable&&!reachable){checkNote='';statusSerial++;statusLoading=false;statusAt=0;pendingNotification=null;owner=null;clearPrivate();settingsSignature='';if(changed)renewed=false;}
       enrollment.hidden=!device;if(!device)return;
       renderEnrollment();controls();if(reachable)void refreshStatus(!wasReachable||changed);
     }
@@ -583,6 +659,6 @@
     setInterval(()=>void refreshCalls(),10000);
     panel.addEventListener('scroll',()=>{if(!opened)void refreshCalls();},{passive:true});
     async function leave(){if(!await canClose())return false;if(opened)resetDetail();return true;}
-    return Object.freeze({bind,setVisible,canClose,leave,openNotification,refresh:()=>refreshStatus(true)});
+    return Object.freeze({bind,checkHealth,setVisible,canClose,leave,openNotification,refresh:()=>refreshStatus(true)});
   };
 })();

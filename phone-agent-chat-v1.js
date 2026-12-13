@@ -233,6 +233,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
       if (online) status('');
     } catch (error) {
       if (generation === version && online) {
+        if(error.name==='AbortError'){nextPoll=0;return;}
         if([401,403,404,419].includes(error.status)&&error.code!=='unexpected_response'){
           turns=[];loaded=false;render();
         }
@@ -336,7 +337,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
     online = reachable;
     if (!id) return;
     get('app-camera').disabled = !online;
-    if (!online) status('Offline. Reconnect to send a message.');
+    if (!online) status(navigator.onLine===false?'Offline. Reconnect to send a message.':'Reconnecting to VP3…');
     else if (reconnected) status('');
     if (changed || reconnected) nextPoll = 0;
     controls();

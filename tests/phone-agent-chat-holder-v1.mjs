@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {runInNewContext} from 'node:vm';
 import {createRequire} from 'node:module';
 import {createECDH,createHash,randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -7,6 +8,31 @@ import {fileURLToPath} from 'node:url';
 
 const {chromium} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
 const root = new URL('../',import.meta.url);
+// Drive retry policy without sleeping. Every write, including explicit holder
+// consent, must stay a single attempt even if the connection drops mid-request.
+{
+  const context={window:{},DOMException,setTimeout:fn=>fn()};
+  runInNewContext(readFileSync(new URL('phone-connection-health-v1.js',root),'utf8'),context);
+  const {read,delay,waitFor}=context.window.VP3PhoneReadsV1;
+  const outage={status:503};
+  for(const [action,error,expected] of [
+    ['information_list',outage,3],['workspace_detail',{code:'network'},3],['chat_status',{code:'timeout'},3],
+    ['workspace_feed',{status:429,retryAfter:12000},1],['workspace_status',{status:403},1],
+    ['chat_status',{status:503,code:'upgrade_required'},1],['chat_status',{status:419},1],
+    ...['chat_send','camera_start','information_reply','information_attach_file','push_test','workspace_enroll',
+      'workspace_ack','start','save_communication_profile','unknown'].map(a=>[a,outage,1])
+  ]){
+    let calls=0;
+    await assert.rejects(read(action,async()=>{calls++;throw error;},()=>true),value=>value===error);
+    assert.equal(calls,expected,action);
+  }
+  let current=true,attempts=0;
+  await assert.rejects(read('information_list',async()=>{attempts++;throw outage;},()=>current,()=>{current=false;}),
+    {name:'AbortError'});
+  assert.equal(attempts,1);
+  assert.equal(waitFor({headers:{get:()=>'12'}}),12000);
+  assert.equal(delay(10),30000);assert.ok(delay(0)<delay(1));
+}
 const html = execFileSync(process.env.PHP_BINARY || 'php',[fileURLToPath(new URL('phone-location.php',root))],{encoding:'utf8'});
 const browser = await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 try {
@@ -284,6 +310,8 @@ try {
   assert.equal(await page.getByRole('tab',{name:'Requests',exact:true}).getAttribute('aria-selected'),'true');
   assert.equal(await page.locator('#phone-information').evaluate(section=>section.open),true);
   await page.waitForFunction(id=>document.activeElement?.dataset.exchangeId===id,focusedExchange);
+  assert.equal(await page.locator('#phone-health [data-feature="requests"] .phone-health-state').textContent(),'Loaded');
+  assert.ok(!(await page.locator('#phone-health-rows').textContent()).includes('The exact notified information request.'));
   assert.equal(await page.locator('.phone-information-item').count(),2,'only the notified card receives focus within the current inbox');
   await page.goto('https://phone.test/phone-location.php?push_event='+pushRefs.test);
   await page.getByText('Notification opened in VP3 Phone.',{exact:true}).waitFor();
