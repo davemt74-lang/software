@@ -2,11 +2,13 @@
 declare(strict_types=1);
 require_once __DIR__.'/phone-call-improvement-v1.php';
 require_once __DIR__.'/phone-call-coach-v1.php';
+require_once __DIR__.'/phone-call-guidance-v1.php';
 
 /** These tables contain only explicitly saved, private feedback. Never copy recordings, reports or private notes. */
 function vp3_call_learning_install_v1(PDO $pdo):void
 {
     $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    vp3_call_guidance_install_v1($pdo,$suffix);
     $pdo->exec("CREATE TABLE IF NOT EXISTS phone_call_improvements_v1 (
         binding_key CHAR(64) PRIMARY KEY,owner_user_id BIGINT NOT NULL,revision INTEGER NOT NULL,settings_json TEXT NOT NULL)".$suffix);
     $pdo->exec("CREATE TABLE IF NOT EXISTS phone_call_learning_v1 (
@@ -234,5 +236,6 @@ function vp3_call_learning_v1(PDO $pdo,array $scope,string $binding,int $contact
     $read=static fn(?array $refs=null)=>vp3_call_learning_rows_v1($pdo,$scope,$binding,$contact,$peer,$line,$refs);
     $rows=$read();
     $result['improvement']=vp3_call_improvement_v1($pdo,$owner,$binding,$rows,$read,$eligible?$call:null,$input);
+    $result['guidance']=vp3_call_guidance_view_v1($pdo,$owner,$binding,$strategies,$result['improvement'],$rows,$eligible?$call:null,$input);
     return $result+vp3_call_learning_summary_v1($rows,$strategies);
 }

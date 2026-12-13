@@ -208,6 +208,13 @@ const server=http.createServer((req,res)=>{
      if(values.mode==='coach')Object.assign(result,{call_id:outgoingId,token:'bound',
        goals:[{key:'delivery',text:'Confirm delivery date'},{key:'price',text:'Confirm price'}],
        methods:[{version:'trial-v1',title:'Approved trial',goal:'delivery',approach:'Ask for a specific day.'}]});
+     if(values.mode==='guidance'){
+       const g=learning.guidance;
+       assert.equal(values.revision,g.revision);
+       if(values.decision==='stop')Object.assign(g,{state:'off',method_key:'',revision:g.revision+1});
+       else Object.assign(g,{state:'active',revision:g.revision+1,method_key:values.method_key,call_kind:values.call_kind,
+         call_limit:values.call_limit,remaining:values.call_limit,pause_phrase:values.pause_phrase});
+     }
      if(values.mode==='improvement'){
        const t=learning.improvement,decision=values.decision;
        assert.equal(values.token,t.token);
@@ -326,6 +333,7 @@ const base='http://127.0.0.1:'+server.address().port,browser=await chromium.laun
 let checks=0;const errors=[];let page,succeeded=false;
 async function fresh(suffix='',options={}){
  state=fixture();learning=lessonFixture();ownerPhone=emptyOwnerPhone();contactDetail=null;contactSchedules=[];contactHistory=[];authorized=true;tokenGate=null;tokenStarted=false;contactGate=null;contactStarted=false;apiCalls=[];apiMethods=[];stateFailure=options.stateFailure||null;
+ if(options.initialState)Object.assign(state,options.initialState);
  if(options.browserCalling)state.browser_calling={owner_user_id:1,available:true,enabled:true,revision:0};
  if(page)await page.close();page=await browser.newPage({viewport:options.viewport||{width:1360,height:900}});page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.fixtureCaptureRequests=0;const capture=navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);if(capture)navigator.mediaDevices.getUserMedia=(...args)=>{window.fixtureCaptureRequests++;return capture(...args);};});
@@ -1582,6 +1590,47 @@ try{
   assert.equal(grade.coaching[0].rating,'helped');
   assert.doesNotMatch(JSON.stringify(grade),/Please confirm Friday|What day can we|I can deliver/);
   await page.evaluate(()=>phoneFixture.coachAudio.close());
+ });
+ for(const width of [320,1360])await check('approve and stop Agent call guidance at '+width+'px',async()=>{
+  // Set up the review before opening the drawer, including on slow initial state reads.
+  await fresh('',{viewport:{width,height:width===320?740:900},initialState:{training_private:true,review_available:true,
+    calls:[historyCall(incomingId,{conversation_id:10,agent_id:2,transport_kind:'operator_scheduled',browser_control:false})]}});
+  const method={key:'f'.repeat(64),version:'method:1',title:'Ask early',approach:'Ask before noon <img src=x>'};
+  learning.guidance={state:'off',revision:0,method_key:'',methods:[method],stats:{}};
+  const post=page.locator('.vp3-post-call'),card=post.locator('.vp3-agent-guidance');
+  const click=async(root,name)=>root.getByRole('button',{name,exact:true}).first().click({timeout:4000});
+  await page.getByRole('tab',{name:'Contacts'}).click();await click(page,'Prepare call');
+  await card.waitFor({timeout:4000});assert.equal(await card.getByText('Approve guidance').isVisible(),false);
+  await card.getByLabel('Approach for Agent calls').selectOption(method.key);
+  assert.equal(await card.getByLabel('Apply to').inputValue(),'scheduled');assert.equal(await card.getByLabel('Use for').inputValue(),'1');
+  assert.match(await card.innerText(),/Ask before noon <img src=x>/);assert.equal(await card.locator('img').count(),0);
+  await card.getByLabel('Apply to').selectOption('both');
+  await card.getByLabel('Use for').selectOption('3');
+  await card.getByLabel(/Pause if/).fill('delivery fee');
+  assert.ok(await post.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal(apiCalls.filter(a=>a.mode==='guidance').length,0);
+  await click(card,'Approve guidance');
+  await card.getByText(/3 of 3 remaining/).waitFor({timeout:4000});
+  const approval=apiCalls.find(a=>a.mode==='guidance');
+  assert.equal(approval.method_key,method.key);assert.equal(approval.call_kind,'both');assert.equal(approval.call_limit,3);
+  assert.equal(approval.approach,undefined);assert.equal(approval.pause_phrase,'delivery fee');
+  await click(post,'Back to Phone');
+  learning.guidance.receipt={title:'Ask early',kind:'scheduled',version:'method:1',replies:2,pauses:1};
+  learning.guidance.stats={scheduled:{calls:1,assessed:2,achieved:1,pauses:1}};
+  await page.getByRole('tab',{name:'Recent calls',exact:true}).click();await click(page,'Review call');
+  await post.getByText('Scheduled call guidance').waitFor({timeout:4000});
+  assert.match(await post.innerText(),/2 guided replies · 1 pause/);
+  assert.match(await card.innerText(),/1 of 2 assessed objectives achieved/);
+  const used=post.getByLabel('Strategy used on this call');
+  assert.equal(await used.inputValue(),'');await click(post,'Confirm Agent used this strategy');
+  assert.equal(await used.inputValue(),method.version);
+  await click(card,'Stop guidance');await post.getByText(/Guidance stopped/).waitFor({timeout:4000});
+  assert.equal(apiCalls.filter(a=>a.mode==='guidance').at(-1).revision,1);
+  assert.equal(await used.inputValue(),method.version);
+  assert.ok(await post.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal(apiCalls.some(a=>a.mode==='learn'||a.action==='prepare_call'||a.action==='save_operator_agenda'),false);
+  assert.equal(await page.evaluate(()=>window.fixtureCaptureRequests),0);
+  state.training_private=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await post.innerText(),'');
  });
  assert.deepEqual(errors,[]);succeeded=true;console.log('PHONE_WORKSPACE_BROWSER=PASS ('+checks+' cases)');
 }finally{if(!succeeded&&page&&!page.isClosed()){await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-failure.png'),fullPage:true,timeout:5000}).catch(()=>{});}await browser.close();await new Promise(resolve=>server.close(resolve));}

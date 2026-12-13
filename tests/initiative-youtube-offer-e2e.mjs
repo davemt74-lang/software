@@ -226,6 +226,11 @@ if($path==='/fixture-casual-prerequisites'){
 }
 if($path==='/fixture-coordination-wake'){
     db()->exec("UPDATE agent_memory_items SET is_active=0 WHERE user_id=1 AND subject='coordination-scan'");
+    // Space only independent specialist examples. Keep owner activity and Media timestamps real.
+    if(($_GET['elapsed']??'')==='starters')db()->exec("UPDATE chat_messages SET created_at=datetime('now','-5 minutes')
+        WHERE conversation_id=17 AND role='assistant' AND EXISTS (
+            SELECT 1 FROM json_each(CASE WHEN json_valid(context_json) THEN context_json ELSE '{}' END,'$.initiative_output.evidence_revisions')
+            WHERE key LIKE 'casual:starter-%')");
     if(($_GET['elapsed']??'')==='1')db()->exec("UPDATE chat_messages SET created_at='2000-01-01 00:00:00' WHERE conversation_id=17");
     header('Content-Type:application/json');echo '{"ok":true}';return;
 }
@@ -1070,7 +1075,7 @@ try{
       assert.equal(snapshot.runs.filter(row=>current(row)&&['approved','executing'].includes(row.status)
         &&row.capability_key!=='initiative.plan'&&!starter(row)).length,0,'Unexpected current-bound work is not a starter prerequisite.');
       const before=snapshot,eligible=prerequisites.eligible;
-      await fixturePost('/fixture-coordination-wake'); // Preserve actual message and foreground activity times.
+      await fixturePost('/fixture-coordination-wake?elapsed=starters');
       const {result:tick,revision}=await initiativeTick(17);
       assert.equal(revision,policy.revision);assert.equal(tick.reason,'completed',JSON.stringify(tick));
       snapshot=await state();prerequisites=await read();
@@ -1188,6 +1193,8 @@ try{
   assert.equal(previousCuriosityRoute,'ask');
   await post('Create a VP3 music playlist for ambient.');
   await fixturePost('/fixture-casual-enable');
+  // Complete verified onboarding before playback can admit a starter that competes with the music offer.
+  await settleCasualPrerequisites('before first music invitation');
   await page.evaluate(async()=>{
     const audio=new Audio('/media.php?type=audio&track=41');
     audio.id='fixture-casual-playing-audio';
@@ -1261,7 +1268,9 @@ try{
   await fixturePost('/fixture-coordination-wake');
   await initiativeTick(18);
   assert.equal((await casualRuns()).length,1,'Switching Chats does not add another unanswered invitation.');
-  await page.goto(base+'/?conversation_id=17',{waitUntil:'domcontentloaded'});
+  // With the verified examples, the original offer can fall outside a page of 15 messages.
+  const musicLink=base+'/?conversation_id=17&message_id='+firstMusic.message.id;
+  await page.goto(musicLink,{waitUntil:'domcontentloaded'});
   await activityMatches(17,false);
   await casualMusic.waitFor();
   const selectedReply=page.waitForRequest(request=>request.url().includes('/api/chat-v236.php')
@@ -1283,6 +1292,8 @@ try{
   assert.equal(replay.media_playback,undefined);
   const offerRow=(await state()).messages.find(row=>row.id===Number(musicReceipt.initiative_message_id));
   assert.equal(JSON.parse(offerRow.context_json).initiative_followthrough_state.state,'owner_resolved');
+  // Chat consumes the deep link after use. Reload at that same receipt to verify playback stays stopped.
+  await page.evaluate(url=>history.replaceState(history.state,'',url),musicLink);
   await page.reload({waitUntil:'domcontentloaded'});
   await casualMusic.waitFor();
   assert.equal(await casualMusic.count(),1);

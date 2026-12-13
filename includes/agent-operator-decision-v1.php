@@ -4,11 +4,16 @@ declare(strict_types=1);
 /** A decision can allow one non-binding discussion to continue. No paid action or contract is authorized. */
 function vp3_operator_decision_install_v1(PDO $pdo):void
 {
-    $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
     $pdo->exec("CREATE TABLE IF NOT EXISTS phone_operator_decisions_v1 (
         public_id CHAR(32) PRIMARY KEY, owner_user_id BIGINT NOT NULL, conversation_id BIGINT NOT NULL,
         chat_agent_id BIGINT NOT NULL, call_sid VARCHAR(40) NOT NULL, step_number INTEGER NOT NULL,
         state VARCHAR(20) NOT NULL, expires_epoch BIGINT NOT NULL, UNIQUE(call_sid,step_number))".$suffix);
+}
+/** Older MySQL decision tables use the server default collation. Carrier IDs are exact bytes. */
+function vp3_operator_decision_sid_sql_v1(PDO $pdo):string
+{
+    return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'CAST(d.call_sid AS BINARY)':'d.call_sid';
 }
 function vp3_operator_decision_required_v1(string $speech):bool
 {
@@ -35,9 +40,10 @@ function vp3_operator_decision_pending_v1(PDO $pdo,array $scope,int $now):array
 {
     if(!$scope['conversation_id']||!vp3_phone_voicemail_owner_private_v1())return [];
     try{
+        $decisionSid=vp3_operator_decision_sid_sql_v1($pdo);
         $q=$pdo->prepare("SELECT d.public_id,d.expires_epoch,t.speech_text,c.name FROM phone_operator_decisions_v1 d
-            JOIN phone_voice_turns_v140 t ON t.call_sid=d.call_sid AND t.step_number=d.step_number AND t.owner_user_id=d.owner_user_id
-            JOIN phone_operator_carrier_attempts_v1 a ON a.provider_sid=d.call_sid AND a.owner_user_id=d.owner_user_id
+            JOIN phone_voice_turns_v140 t ON t.call_sid=$decisionSid AND t.step_number=d.step_number AND t.owner_user_id=d.owner_user_id
+            JOIN phone_operator_carrier_attempts_v1 a ON a.provider_sid=$decisionSid AND a.owner_user_id=d.owner_user_id
             JOIN phone_operator_occurrences_v1 o ON o.owner_user_id=a.owner_user_id AND o.event_id=a.event_id AND o.start_epoch=a.start_epoch
             JOIN crm_contacts c ON c.id=o.contact_id AND c.owner_user_id=o.owner_user_id AND c.status<>'archived'
             WHERE d.owner_user_id=? AND d.conversation_id=? AND d.chat_agent_id=? AND d.state='waiting' AND d.expires_epoch>?
@@ -71,8 +77,9 @@ function vp3_operator_decision_poll_v1(PDO $pdo,int $owner,string $sid,int $step
     return section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$sid,$step,$clock){
         $now=$clock();$context=vp3_operator_conversation_context_v1($pdo,$owner,$sid,$now,true);
         if(!$context)return vp3_phone_browser_hangup_v1();
+        $decisionSid=vp3_operator_decision_sid_sql_v1($pdo);
         $q=$pdo->prepare("SELECT d.* FROM phone_operator_decisions_v1 d JOIN phone_voice_turns_v140 t
-            ON t.call_sid=d.call_sid AND t.step_number=d.step_number AND t.owner_user_id=d.owner_user_id
+            ON t.call_sid=$decisionSid AND t.step_number=d.step_number AND t.owner_user_id=d.owner_user_id
             WHERE d.owner_user_id=? AND d.call_sid=? AND d.step_number=? AND t.state='owner_wait'".vp3_phone_workspace_lock_v1($pdo));
         $q->execute([$owner,$sid,$step]);$decision=$q->fetch(PDO::FETCH_ASSOC);
         if(!$decision)return vp3_phone_browser_hangup_v1();

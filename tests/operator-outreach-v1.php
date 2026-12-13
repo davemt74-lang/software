@@ -45,9 +45,11 @@ $pdo->exec('UPDATE phone_operator_contact_policies_v1 SET enabled=0');
 c(vp3_operator_preview_request_v1($pdo,$receipt,$when)['reason']==='owner_permission','owner withdrawal after planning blocks dispatch');
 $pdo->exec('UPDATE phone_operator_contact_policies_v1 SET enabled=1');
 $pdo->exec('UPDATE vp3_phone_communication_profiles_v1 SET holder_proactive=1');
+[$outreachBase,$outreachStrategy,$outreachPolicy]=guidanceSetup((int)$id,'automatic',3);
 $sent=0;
 $counts=vp3_operator_dispatch_tick_v1($pdo,function($request)use(&$sent,$input){
     $sent++;
+    c($request['contact_call_kind']==='automatic'&&!str_contains(json_encode($request),'short question'),'carrier request excludes the guidance');
     c(str_contains($request['objectives'],$input['topics']),'mock transport receives objective from the worker');
     return ['sid'=>'CA'.str_repeat('d',32),'account_sid'=>vp3_phone_twilio_state_v100()['account_sid'],'from'=>$request['fields']['From'],'to'=>$request['fields']['To']];
 },$when);
@@ -60,11 +62,25 @@ c(str_contains($consentPrompt,'VP3 AI')&&!str_contains($consentPrompt,'Which day
 $rec=static fn()=>['sid'=>'RE'.str_repeat('e',32),'account_sid'=>vp3_phone_twilio_state_v100()['account_sid'],'call_sid'=>$sid,'source'=>'StartCallRecordingAPI','status'=>'in-progress','channels'=>2];
 $opening=$answer('confirm',$carrier+['Digits'=>'1'],null,null,$rec,$clock);
 c(str_contains($opening,'Which day works for you?'),'exact first question is spoken after consent and confirmed recording');
-$turn=$answer('turn1',$carrier+['SpeechResult'=>'Friday afternoon'],null,static function($speech,$history,$current)use($input){
+$turn=$answer('turn1',$carrier+['SpeechResult'=>'Friday afternoon'],null,static function($speech,$history,$current)use($input,$outreachStrategy){
+    c($current['approved_approach']===$outreachStrategy['approach'],'automatic check-in receives the separate approved approach');
     c($speech==='Friday afternoon'&&str_contains($current['objectives'],$input['questions']),'model sees exact remaining questions and recipient response');
     return ['ok'=>true,'answer'=>'Who will attend?'];
 },null,$clock);
 c(str_contains($turn,'Who will attend?'),'authorized second question reaches the voice response');
+$afterAuto=action('operator_review',['mode'=>'brief']+$outreachBase)['learning']['guidance'];
+c($afterAuto['remaining']===2&&$afterAuto['state']==='active','automatic check-in consumes one of three conversations');
+$pdo->beginTransaction();
+try{
+    $answer('status',$carrier+['CallStatus'=>'completed'],null,null,null,$clock);
+    $q7=$pdo->prepare("SELECT call_public_id FROM phone_operator_carrier_attempts_v1 WHERE provider_sid=?");
+    $q7->execute([$sid]);$autoPublic=$q7->fetchColumn();
+    $autoReport=action('operator_review',['mode'=>'learn','revision'=>0,'binding'=>$outreachBase['binding'],'call_id'=>$autoPublic,
+        'goals'=>[['text'=>'Confirm a day','status'=>'achieved']]])['learning']['guidance'];
+    c($autoReport['receipt']['kind']==='automatic'&&$autoReport['stats']['automatic']['achieved']===1
+        &&!isset($autoReport['stats']['scheduled']),'automatic results stay distinct from scheduled outcomes');
+}finally{$pdo->rollBack();}
+echo "PASS approved automatic guidance, three-conversation budget and separate outcomes\n";
 echo "PASS signed answer, notice, recording and two exact questions through simulated speech callbacks\n";
 $input['enabled']=false;$input['expected_revision']=2;
 action('save_operator_agenda',$input);

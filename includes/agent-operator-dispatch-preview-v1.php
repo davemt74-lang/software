@@ -133,6 +133,7 @@ function vp3_operator_current_request_v1(PDO $pdo,array $row,int $now,?string $a
             return ['reason'=>'questions_reviewed'];
         $plan=array_replace($plan,vp3_operator_question_brief_v1($preparation,$event['description'],$mode==='spontaneous',$missed));
     }
+    $plan['contact_call_kind']=$mode==='spontaneous'?'automatic':'scheduled';
     return $plan;
 }
 

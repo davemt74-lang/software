@@ -194,13 +194,14 @@ function vp3_phone_workspace_call_projection_v1(array $row): array
 {
     $connected=(string)($row['paired_profile_id']??'')!=='';
     $managed=($row['transport_kind']??'browser')==='managed_callback';
+    $scheduled=($row['transport_kind']??'')==='operator_scheduled';
     return ['id'=>(int)$row['id'],'public_id'=>(string)$row['public_id'],'call_id'=>(string)$row['public_id'],'direction'=>(string)$row['direction'],
         'peer_e164'=>$connected?'':(string)$row['peer_e164'],'phone_e164'=>(string)$row['phone_e164'],'state'=>(string)$row['state'],
         'agent_id'=>(int)$row['agent_id'],'number_id'=>(int)$row['phone_number_id'],'conversation_id'=>(int)($row['conversation_id']??0),
         'duration_seconds'=>(int)$row['duration_seconds'],'created_at'=>gmdate(DATE_ATOM,(int)$row['created_epoch']),'recording_enabled'=>(bool)$row['recording_enabled'],
         'agent_conversation_active'=>($row['incoming_choice']??'')==='agent'&&($row['parent_voice_state']??'')==='conversation_active',
         'incoming_choice'=>(string)($row['incoming_choice']??''),'incoming_routing_available'=>array_key_exists('incoming_choice',$row),
-        'source_kind'=>'browser','browser_control'=>!$managed]+($managed?['transport_kind'=>'managed_callback']+(($row['managed_parent_kind']??'callback')==='native'?['managed_mode'=>'twilio_native']:[]):[])+((int)($row['owner_phone_revision']??0)>0?['owner_test'=>true]:[])+($connected?['connected_phone'=>true,'peer_masked'=>'Ending in '.substr((string)$row['peer_e164'],-4),'connected_profile_id'=>(string)$row['paired_profile_id']]:[]);
+        'source_kind'=>'browser','browser_control'=>!$managed&&!$scheduled]+($scheduled?['transport_kind'=>'operator_scheduled']:[])+($managed?['transport_kind'=>'managed_callback']+(($row['managed_parent_kind']??'callback')==='native'?['managed_mode'=>'twilio_native']:[]):[])+((int)($row['owner_phone_revision']??0)>0?['owner_test'=>true]:[])+($connected?['connected_phone'=>true,'peer_masked'=>'Ending in '.substr((string)$row['peer_e164'],-4),'connected_profile_id'=>(string)$row['paired_profile_id']]:[]);
 }
 /** The existing signed inbound receipt remains the historical owner authority. */
 function vp3_phone_workspace_legacy_calls_v1(PDO $pdo,array $scope,bool $terminalOnly=false): array

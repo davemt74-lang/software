@@ -339,7 +339,7 @@
   }
   function reviewCall(call){
     return reviewAllowed()&&call&&publicId(call.public_id)&&!call.owner_test&&!call.connected_phone
-      &&(!call.transport_kind||call.transport_kind==='browser')&&Number(call.conversation_id)===context.conversation_id
+      &&(!call.transport_kind||['browser','operator_scheduled'].includes(call.transport_kind))&&Number(call.conversation_id)===context.conversation_id
       &&/^\+[1-9]\d{7,14}$/.test(call.peer_e164)&&state.numbers.some(line=>Number(line.id)===Number(call.number_id))
       &&(!context.agent_id||Number(call.agent_id)===context.agent_id);
   }
@@ -526,6 +526,67 @@
     const pick=suggestedStrategy(data);
     if(pick)add('Consider '+pick.title,pick.approach+'\n'+learningEvidence(pick));
   }
+  function guidancePanel(draft,host,update){
+    const area=node('div','vp3-learning-stack'),status=reviewFeedback(area),content=node('div','vp3-learning-stack');
+    status.tabIndex=-1;area.append(content);host.prepend(area);
+    const kinds=[['scheduled','Scheduled calls'],['automatic','Automatic check-ins'],['both','Both call types']];
+    const label=kind=>kinds.find(item=>item[0]===kind)?.[1]||'Agent calls';
+    let shown='';
+    return (notice='')=>{
+      const g=draft.data.learning.guidance;
+      if(!g){area.hidden=true;return;}
+      const signature=JSON.stringify([g.state,g.revision,g.remaining,g.methods,g.stats]);
+      if(!notice&&shown===signature)return;
+      shown=signature;content.replaceChildren();area.hidden=false;
+      status.textContent=notice;
+      const box=reviewHeading(content,'Agent call guidance');box.classList.add('vp3-agent-guidance');
+      const method=g.methods.find(m=>m.key===g.method_key);
+      const save=(decision,values)=>reviewMutation(draft,box,decision==='stop'?'Stop guidance':'Approve guidance','guidance',()=>{
+        const data=values();if(data)return {decision,revision:g.revision,...data};
+      },({learning})=>{
+        update(learning,'',decision==='stop'?'Guidance stopped. Your call schedule is unchanged.':'Guidance approved. No new call was scheduled.');
+        status.focus({preventScroll:true});return '';
+      },decision==='approve');
+      if(g.state!=='off'){
+        const text=g.state==='changed'?'Approach unavailable':g.state==='spent'?'Limit reached':g.remaining+' of '+g.call_limit+' remaining';
+        box.append(node('strong','vp3-learning-total',label(g.call_kind)+' · '+text));
+        if(method)box.append(node('strong',null,method.title),node('p','vp3-review-copy',method.approach));
+        if(g.pause_phrase)box.append(node('p',null,'Pause when the caller says “'+g.pause_phrase+'”.'));
+        if(g.state!=='active')box.append(node('p',null,'Stop this approval to choose another approach or renew the limit.'));
+        box.append(node('p','vp3-phone-meta','Stopping ends a guided conversation at the next reply or decision check. Future calls keep their original plans.'));
+        save('stop',()=>({}));
+      }else if(g.methods.length){
+        box.append(node('p',null,'Off · Use an approved approach when Operator speaks with this contact.'));
+        const methodField=reviewField(box,'Approach for Agent calls','','select',0,[['','Choose an approach'],...g.methods.map(m=>[m.key,m.title])]);
+        const preview=node('div','vp3-learning-entry'),words=node('p','vp3-review-copy');
+        preview.append(node('strong',null,'What the Agent will use'),words);box.append(preview);
+        const kind=reviewField(preview,'Apply to','scheduled','select',0,kinds);
+        const limit=reviewField(preview,'Use for','1','select',0,[['1','Next conversation'],['3','Next 3 conversations']]);
+        const phrase=reviewField(preview,'Pause if the caller says (optional)','','text',80);
+        phrase.placeholder='For example, delivery fee';
+        preview.append(node('p','vp3-phone-meta','A matching phrase in the caller’s transcript pauses the call for your decision. You have up to 40 seconds. Without a response the call ends. Speech recognition can miss a phrase.'),
+          node('p','vp3-phone-meta','Only for this contact, line and Chat. The Agent may use these words in its replies. Each conversation counts from the caller’s first substantive response after consent. Calling permissions, limits and schedules stay the same.'));
+        const approve=save('approve',()=>{
+          if(!methodField.value||!g.methods.some(m=>m.key===methodField.value))return;
+          return {method_key:methodField.value,call_kind:kind.value,call_limit:Number(limit.value),pause_phrase:phrase.value.trim()};
+        });
+        const select=()=>{
+          const m=g.methods.find(x=>x.key===methodField.value);
+          approve.hidden=preview.hidden=!m;words.textContent=m?.approach||'';
+        };
+        methodField.addEventListener('change',select);select();
+      }else{
+        box.append(node('p','vp3-phone-meta','Off · Save a strategy or approve a trial to choose how Operator asks questions on future calls.'));
+      }
+      for(const [kind,s] of Object.entries(g.stats||{})){
+        const result=node('div','vp3-learning-entry');
+        result.append(node('strong',null,label(kind)+' · '+s.calls+' reviewed'),
+          node('p',null,(s.assessed?s.achieved+' of '+s.assessed+' assessed objectives achieved':'No assessed objectives')+' · '+s.pauses+(s.pauses===1?' pause':' pauses')));
+        box.append(result);
+      }
+      if(Object.keys(g.stats||{}).length)box.append(node('p','vp3-phone-meta','Across all approaches in your last 30 reviews with feedback. Only calls with a guided reply count.'));
+    };
+  }
   function reviewLearning(draft,left,right){
     const info=()=>draft.data.learning;
     if(!info())return;
@@ -564,8 +625,21 @@
       }
       box.append(node('p','vp3-phone-meta','The latest assessed result for each matching objective determines what stays open. Suggestions are private until you add them to a plan.'));
     }
-    function update(learning,notice){
-      draft.data.learning=learning;showInsights();refreshUsed();refreshStrategies();showTrial(notice);refreshTrial();
+    const showGuidance=guidancePanel(draft,right,update);showGuidance();
+    const guidanceReceipt=node('div','vp3-learning-stack');feedbackArea.before(guidanceReceipt);
+    function receipt(){
+      const r=info().guidance?.receipt;
+      guidanceReceipt.replaceChildren();
+      if(!r)return;
+      const panel=reviewHeading(guidanceReceipt,r.kind==='scheduled'?'Scheduled call guidance':'Automatic check-in guidance');
+      panel.append(node('strong',null,r.title),
+        node('p',null,r.replies+' guided '+(r.replies===1?'reply':'replies')+' · '+r.pauses+' '+(r.pauses===1?'pause':'pauses')),
+        node('p','vp3-phone-meta',r.replies?'Confirm what the Agent actually used and assess the outcome in call feedback. No result was assumed.':'No guided reply was prepared. This call is excluded from guidance results.'));
+    }
+    receipt();
+    function update(learning,notice,approval){
+      if(!approval&&info().guidance?.state==='active'&&learning.guidance?.state==='off')approval='The approved approach changed. Agent call guidance is off.';
+      draft.data.learning=learning;showGuidance(approval);receipt();showInsights();refreshUsed();refreshStrategies();showTrial(notice);refreshTrial();
     }
     const library=reviewHeading(right,'Call strategies');
     library.append(node('p','vp3-phone-meta','For this contact, line and Chat. Saving a strategy never assigns a call. Editing it starts a new results history.'));
@@ -662,7 +736,7 @@
         trialField.hidden=false;shownVersion=t.version;
         const label=node('label','vp3-phone-check'),control=node('input');control.type='checkbox';
         trialCheck=control;control.checked=previous===t.version?checked:t.confirmed;
-        label.append(control,node('span',null,'I used this change'));
+        label.append(control,node('span',null,info().guidance?.receipt?.version===t.version&&info().guidance.receipt.replies?'The Agent used this change':'I used this change'));
         trialField.append(node('strong',null,t.goal),node('p','vp3-review-copy',t.instruction),label);
         control.addEventListener('change',()=>{
           if(!control.checked)return;
@@ -696,6 +770,13 @@
         used.value=value;if(used.selectedIndex<0)used.value='';
       };
       refreshUsed();
+      const guided=info().guidance?.receipt;
+      if(guided?.replies&&info().strategies.some(item=>item.version===guided.version)){
+        box.append(button('Confirm Agent used this strategy',()=>{
+          if(!info().strategies.some(item=>item.version===guided.version)){message.textContent='This strategy changed. Review the current version first.';return;}
+          used.value=guided.version;used.focus();message.textContent='Save call feedback to confirm use.';
+        }));
+      }
       box.append(button('Draft strategy from feedback',()=>{
         const text=[worked.value.trim(),change.value.trim()].filter(Boolean).join('\n');
         if(!text){message.textContent='Add what worked or what to try next first.';worked.focus();return;}
@@ -2298,7 +2379,7 @@
     if(pick)box.append(node('strong',null,'Consider '+pick.title),node('p','vp3-phone-meta',learningEvidence(pick)));
     const field=reviewField(box,'Open objectives and strategies','','select',0,[['','Choose an item to preview'],...choices.map((item,i)=>[String(i),item.name])]);
     const preview=node('p','vp3-review-copy'),note=reviewFeedback(box);
-    box.append(preview,node('p','vp3-phone-meta','Review the editable instructions before saving. Put priorities first. Operator may shorten long plans when speaking.'));
+    box.append(preview,node('p','vp3-phone-meta','This adds a separate copy. Stopping Agent call guidance won’t remove it. Review the instructions before saving. Operator may shorten long plans.'));
     const apply=button('Add selection to call plan',async event=>{
       const valid=()=>currentPlan()&&reviewAllowed()&&line===Number(selectedNumber()?.id)&&field.isConnected;
       const choice=choices[field.value];
@@ -2592,7 +2673,7 @@
         row=node('article','vp3-phone-row');
         const details=node('div','vp3-phone-row-copy'),contact=callerContact(call);
         details.append(node('strong',null,contact?.name||callPeerName(call)));if(contact)details.append(node('span',null,call.peer_e164));
-        details.append(node('span',null,[displayState(localStates.get(call.public_id)||call.state),displayTime(call.created_at)].filter(Boolean).join(' · ')));
+        details.append(node('span',null,[call.transport_kind==='operator_scheduled'?'Agent call':'',displayState(localStates.get(call.public_id)||call.state),displayTime(call.created_at)].filter(Boolean).join(' · ')));
         row.append(details);returnActions(row,call,null,renderGeneration,false);
       }
       if(!active&&!pending.size&&reviewCall(call)&&(['completed','ended','no_answer','no-answer','busy','canceled','failed'].includes(call.state)||localStates.get(call.public_id)==='ended'))

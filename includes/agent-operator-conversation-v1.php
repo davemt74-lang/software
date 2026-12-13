@@ -25,7 +25,14 @@ function vp3_operator_conversation_context_v1(PDO $pdo,int $owner,string $sid,in
     if(!$row||!in_array($row['reason'],['answer_consented','conversation_active'],true))return [];
     try{$current=vp3_operator_current_request_v1($pdo,$row,$now,$sid);}
     catch(VP3PhoneWorkspaceException){return [];}
-    return $current['reason']==='eligible'?['row'=>$row,'current'=>$current]:[];
+    if($current['reason']!=='eligible')return [];
+    $context=['row'=>$row,'current'=>$current];
+    // Replays and owner-decision polls must also respect revocation, even without new inference.
+    if($row['reason']==='conversation_active'){
+        $context['guidance']=vp3_call_guidance_live_v1($pdo,$context,$sid);
+        if($context['guidance']===[])return [];
+    }
+    return $context;
 }
 /** A current connected-phone memory grant. The token fences changes while inference is in flight. */
 function vp3_operator_conversation_memory_v1(PDO $pdo,array $context,int $now):array
@@ -103,12 +110,17 @@ function vp3_operator_conversation_turn_v1(PDO $pdo,int $owner,string $sid,int $
             if(isset($context['current']['owner_github_request_id']))vp3_operator_owner_github_sync_v1($pdo,$key[0],(int)$key[1],(int)$key[2],$clock());
             return ['kind'=>'end','reason'=>$reason];
         }
+        $guidance=$step===1?vp3_call_guidance_live_v1($pdo,$context,$sid,true):($context['guidance']??null);
+        if($guidance===[])return ['kind'=>'hangup'];
         $q=$pdo->prepare("INSERT INTO phone_voice_turns_v140(call_sid,step_number,owner_user_id,agent_id,speech_hash,speech_text,state) VALUES (?,?,?,?,?,?,'processing')");
         $q->execute([$sid,$step,$owner,$context['current']['agent_id'],$hash,$speech]);
         $pdo->prepare("UPDATE phone_operator_occurrences_v1 SET reason='conversation_active' WHERE owner_user_id=? AND event_id=? AND start_epoch=? AND state='submitted'")->execute($key);
         $ownerEmail=isset($context['current']['owner_email_request_id']);
         $ownerGitHub=isset($context['current']['owner_github_request_id']);
-        if(!$ownerEmail&&!$ownerGitHub&&(int)$row['contact_id']>0&&vp3_operator_decision_required_v1($speech)){
+        $phrase=$guidance['pause_phrase']??'';
+        $pause=$phrase!==''&&mb_stripos($speech,$phrase)!==false;
+        if(!$ownerEmail&&!$ownerGitHub&&(int)$row['contact_id']>0&&($pause||vp3_operator_decision_required_v1($speech))){
+            if($guidance)vp3_call_guidance_count_v1($pdo,$owner,$guidance,true);
             $pdo->prepare("UPDATE phone_voice_turns_v140 SET state='owner_wait' WHERE owner_user_id=? AND call_sid=? AND step_number=?")->execute([$owner,$sid,$step]);
             vp3_operator_decision_open_v1($pdo,$context,$sid,$step,$clock());
             return ['kind'=>'decision'];
@@ -120,7 +132,8 @@ function vp3_operator_conversation_turn_v1(PDO $pdo,int $owner,string $sid,int $
         $prior=$pdo->prepare("SELECT speech_text,response_text FROM phone_voice_turns_v140 WHERE call_sid=? AND step_number<? AND state='ready' ORDER BY step_number DESC LIMIT 4");
         $prior->execute([$sid,$step]);
         foreach(array_reverse($prior->fetchAll(PDO::FETCH_ASSOC)) as $item){$history[]=['role'=>'user','message'=>$item['speech_text']];$history[]=['role'=>'assistant','message'=>$item['response_text']];}
-        return ['kind'=>'generate','speech'=>$speech,'history'=>array_slice($history,-8),
+        if($guidance)$context['current']['approved_approach']=$guidance['approach'];
+        return ['kind'=>'generate','guidance'=>$guidance,'speech'=>$speech,'history'=>array_slice($history,-8),
             'question_fingerprint'=>(string)($context['current']['question_preparation']['fingerprint']??''),
             'memory_token'=>$memory&&$history?$memory['token']:'','current'=>$context['current']];
     });
@@ -140,15 +153,16 @@ function vp3_operator_conversation_turn_v1(PDO $pdo,int $owner,string $sid,int $
                 $result=vp3_operator_owner_email_reply_v1($pdo,$prepared['current'],$sid,$step,$prepared['speech'],$clock());
             else $result=$generator?$generator($prepared['speech'],$prepared['history'],$prepared['current']):
                 vp3_phone_voice_ai_v140($pdo,$owner,$prepared['current']['agent_id'],$prepared['speech'],$prepared['history'],
-                    "Gather information only. Never agree to terms, spend money, place orders or confirm bookings. Ask for owner review if needed.\n".$prepared['current']['objectives']);
+                    "Gather information only. Never agree to terms, spend money, place orders or confirm bookings. Ask for owner review if needed.\n".$prepared['current']['objectives'],
+                    $prepared['current']['approved_approach']??'');
         }
         catch(Throwable){$result=['ok'=>false];}
         $reply=mb_strimwidth(trim((string)($result['answer']??'')),0,650,'…');
         $hasReply=!empty($result['ok'])&&$reply!=='';
-        $memoryToken=$prepared['memory_token'];$questionFingerprint=$prepared['question_fingerprint'];
-        $saved=section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$sid,$step,$clock,$reply,$hasReply,$memoryToken,$questionFingerprint){
+        $guidance=$prepared['guidance'];$memoryToken=$prepared['memory_token'];$questionFingerprint=$prepared['question_fingerprint'];
+        $saved=section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$sid,$step,$clock,$reply,$hasReply,$memoryToken,$questionFingerprint,$guidance){
             $context=vp3_operator_conversation_context_v1($pdo,$owner,$sid,$clock(),true);
-            $authorized=(bool)$context;
+            $authorized=(bool)$context&&($context['guidance']??null)===$guidance;
             if($authorized&&!hash_equals($questionFingerprint,(string)($context['current']['question_preparation']['fingerprint']??'')))$authorized=false;
             if($authorized&&$memoryToken!==''){
                 $memory=vp3_operator_conversation_memory_v1($pdo,$context,$clock());
@@ -157,7 +171,9 @@ function vp3_operator_conversation_turn_v1(PDO $pdo,int $owner,string $sid,int $
             $state=$authorized?($hasReply?'ready':'failed'):'withheld';
             $q=$pdo->prepare("UPDATE phone_voice_turns_v140 SET response_text=?,state=? WHERE owner_user_id=? AND call_sid=? AND step_number=? AND state='processing'");
             $q->execute([$state==='ready'?$reply:null,$state,$owner,$sid,$step]);
-            return $authorized&&$q->rowCount()===1;
+            if(!$authorized||$q->rowCount()!==1)return false;
+            if($hasReply&&$guidance)vp3_call_guidance_count_v1($pdo,$owner,$guidance,false);
+            return true;
         });
         if(!$saved)return $hangup;
         if(!$hasReply)return vp3_phone_voice_end_v140('The assistant is unavailable. Goodbye.');

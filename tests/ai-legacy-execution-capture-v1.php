@@ -184,6 +184,15 @@ try{
         &&str_starts_with($request['payload']['instructions'],'PH3F_PHONE_VOICE.')
         &&!str_contains(json_encode($request['payload']),'PRIVATE_CONTEXT_MUST_NOT_TRAVEL')&&$row['service_stage']==='phone_voice',
         'Observing phone usage preserves its chosen provider, isolated phone prompt and lack of private owner context.');
+    $purpose='Information only. '.str_repeat('Confirm available dates. ',60);
+    $guided=ai_generate_chat_response('What time?',[],[['text'=>'NEVER_SEND_PRIVATE_NOTES']],$admin,'phone_voice',
+        ['surface'=>'phone_voice','phone_agent_name'=>'Fixture Phone Agent','phone_objectives'=>$purpose,
+         'phone_approach'=>'Ask early about delivery.']);$guidedRequest=end($requests)['payload'];
+    check(!empty($guided['ok'])&&str_contains($guidedRequest['instructions'],substr($purpose,0,1200))
+        &&str_contains($guidedRequest['instructions'],'Ask early about delivery.')
+        &&str_contains($guidedRequest['instructions'],'Never agree to terms')
+        &&!str_contains(json_encode($guidedRequest),'NEVER_SEND_PRIVATE_NOTES'),
+        'Phone approach is separate from the full purpose budget and never enables owner context.');
     $before=$count('ai_usage_ledger');
     $result=ai_generate_chat_response('Tell me the public hours.',[],[['source'=>'public','text'=>'Public hours are noon to five.']],$personal,'profile_agent',
         ['surface'=>'profile_agent','profile_owner_user_id'=>2,'profile_agent_name'=>'Public Fixture','profile_owner_name'=>'Owner']);$request=end($requests);$row=$last();
