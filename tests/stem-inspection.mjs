@@ -1,3 +1,4 @@
+import {verifyOrigin} from './stem-origin.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
@@ -58,3 +59,4 @@ assert.equal(long.events[0].from,239999);
 assert.equal(long.fullScale,1);
 assert.ok(long.events.every(e=>e.to<=long.duration&&e.from<e.to),'last sample is in range');
 console.log('STEM_INSPECTION=PASS full-duration PCM, loudness, ranges, stereo, silence, clipping, chunk boundaries and repeated clip placement');
+verifyOrigin();

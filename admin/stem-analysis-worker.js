@@ -197,13 +197,32 @@ if(typeof module==='object'){
   module.exports=analyze;
   module.exports.createInspector=createInspector;
 }else{
-  let inspector=null;
+  let inspector=null,detector=null,requested=false;
   self.onmessage=({data})=>{
     try{
       if(!data?.inspect){self.postMessage({result:analyze(data)});return;}
-      if(!inspector)inspector=createInspector(data.frames,data.planes.length);
+      if(!inspector){
+        inspector=createInspector(data.frames,data.planes.length);
+        requested=data.origin===true;
+        if(requested){
+          // Local, fixed scripts only. Ordinary inspection never loads the model.
+          try{
+            importScripts('stem-origin-weights-v1.js','stem-origin-v1.js');
+            detector=vp3OriginDetector.create(data.frames);
+          }catch{detector=null;}
+        }
+      }
       inspector.push(data.planes);
-      self.postMessage(data.last?{result:inspector.finish()}:{next:true});
+      if(detector){
+        try{detector.push(data.planes);}catch{detector=null;}
+      }
+      if(!data.last){self.postMessage({next:true});return;}
+      const result=inspector.finish();
+      if(requested){
+        try{result.origin=detector?.finish();}catch{detector=null;}
+        if(!result.origin)result.origin={model:'vp3-fp1',reason:'unavailable',score:null,sections:[]};
+      }
+      self.postMessage({result});
     }catch(error){self.postMessage({error:error.message});}
   };
 }

@@ -73,7 +73,7 @@
       signal.addEventListener('abort',stop,{once:true});
     });
   }
-  function measure(buffer,workerUrl,signal,progress){
+  function measure(buffer,workerUrl,signal,progress,origin){
     return new Promise((resolve,reject)=>{
       signal.throwIfAborted();
       const frames=buffer.length,count=buffer.numberOfChannels;
@@ -94,7 +94,7 @@
           const planes=Array.from({length:count},(_,i)=>buffer.getChannelData(i).slice(cursor,end));
           cursor=end;clearTimeout(timer);
           timer=setTimeout(()=>finish(null,Error('Inspection timed out. Retry this source.')),30000);
-          worker.postMessage({inspect:true,frames,planes,last:end===frames},planes.map(p=>p.buffer));
+          worker.postMessage({inspect:true,origin,frames,planes,last:end===frames},planes.map(p=>p.buffer));
         }catch(e){finish(null,e);}
       }
       signal.addEventListener('abort',abort,{once:true});
@@ -102,12 +102,13 @@
       worker.onmessage=({data})=>{
         progress(cursor/frames);
         if(data.next)send();
+        else if(origin&&data.result&&!data.result.origin)finish(null,Error('Reload the editor to update the origin detector.'));
         else finish(data.result,data.error&&Error(data.error));
       };
       send();
     });
   }
-  async function source(row,worker,signal,progress){
+  async function source(row,worker,signal,progress,origin=false){
     const blob=await blobFor(row,signal);
     const seconds=await durationOf(blob,signal);
     if(seconds*48000*8>maxDecoded)throw Error('Decoded stereo audio exceeds 256 MiB. Use a shorter source.');
@@ -118,17 +119,17 @@
     const buffer=await ctx.decodeAudioData(bytes);
     signal.throwIfAborted();
     if(buffer.duration<seconds*.98-.1)throw Error('The audio ended before its declared duration.');
-    const metrics=await measure(buffer,worker,signal,progress);
+    const metrics=await measure(buffer,worker,signal,progress,origin);
     return {key:row.key,fingerprint,...metrics};
   }
-  async function mix(worker,signal,progress){
+  async function mix(worker,signal,progress,origin=false){
     const whole=window.VP3WholeMix,r=runtime(),{duration,loop}=r.inspectionClock();
     if(!whole.safe()||!canInspect()||r.isPlaying()||loop)
       throw Error('Load all stems, stop playback and turn off looping before inspecting the mix.');
     const stamp=whole.key(),position=r.getPosition(),fingerprint=mixFingerprint();
     try{
       const metrics=await whole.pass(0,duration,[],stamp,signal,t=>progress(t),null,
-        b=>measure(b,worker,signal,p=>progress('Measuring · '+Math.round(p*100)+'%')));
+        b=>measure(b,worker,signal,p=>progress('Measuring · '+Math.round(p*100)+'%'),origin));
       return {key:'mix',fingerprint:await fingerprint,...metrics};
     }finally{
       if(canInspect()&&!r.isPlaying())await r.seekTo(position);

@@ -71,3 +71,50 @@ foreach(['sources','markers','events'] as $table){
 }
 inspection_check(!(int)$pdo->query('SELECT COUNT(*) FROM stem_listening_reviews')->fetchColumn(),'inspection never creates a listening receipt');
 echo "STEM_INSPECTION_STORAGE=PASS artist scope, stale revisions, master-only projects, idempotent upgrades, numeric data, deletion and all seven phases\n";
+// Phase 3 is an opt-in extension to a private report. No endpoint accepts a verdict.
+$origin=['model'=>'vp3-fp1','score'=>990,'reason'=>'ok','sections'=>[
+    ['from'=>0,'to'=>15000,'score'=>975,'reason'=>'ok'],
+    ['from'=>15000,'to'=>30000,'score'=>null,'reason'=>'sparse']
+]];
+$tagged=array_replace($sample,['origin'=>$origin,'duration'=>30000,'peakAt'=>1000,
+    'events'=>[['code'=>'peak','from'=>1000,'to'=>1001,'value'=>-2.0]]]);
+$short=array_replace($tagged,['key'=>'stem-111','duration'=>9000,
+    'origin'=>['model'=>'vp3-fp1','score'=>null,'reason'=>'short','sections'=>[]]]);
+$v2=array_replace($save,['version'=>2,'sources'=>[$tagged,$short]]);
+inspection_denied(fn()=>$send(array_replace($v2,['version'=>1])),422);
+inspection_denied(fn()=>$send(array_replace($save,['version'=>2])),422);
+foreach([['model'=>'future'],['score'=>1001],['score'=>true],['score'=>-1],['score'=>null],['score'=>9.1],
+    ['score'=>'12'],['reason'=>'ai_generated'],['reason'=>'short','score'=>null,'sections'=>[]],['sections'=>[]],
+    ['sections'=>[array_replace($origin['sections'][0],['from'=>1]),$origin['sections'][1]]],
+    ['sections'=>[$origin['sections'][0],array_replace($origin['sections'][1],['to'=>30001])]],
+    ['sections'=>[$origin['sections'][0],array_replace($origin['sections'][1],['score'=>522])]]] as $bad){
+    $altered=$v2;
+    $altered['sources'][0]['origin']=array_replace($origin,$bad);
+    inspection_denied(fn()=>$send($altered),422);
+}
+$contaminated=$v2;
+$contaminated['sources'][0]['origin']+=['audio'=>'Private','artist'=>'Private','phase'=>6,'asset_id'=>'Privileged'];
+$contaminated['sources'][0]['origin']['sections'][0]['note']='Ignored';
+$contaminated['events']=[['phase'=>4,'kind'=>'provenance']];
+$oid=$send($contaminated)['id'];
+inspection_check($send($v2)['id']===$oid,'idempotent after filtering extra fields');
+$get=['action'=>'read','id'=>$oid];
+$roundtrip=$send($get)['sources'];
+inspection_check($roundtrip==[$tagged,$short]&&array_column($roundtrip,'origin')===[$origin,$short['origin']],'private origin history round trip');
+inspection_check((int)$pdo->query("SELECT COUNT(*) FROM stem_inspection_events WHERE phase=3 AND kind='origin_signal'
+    AND actor_user_id=1 AND asset_id IS NULL AND run_id='$oid'")->fetchColumn()===2,'one evidence record per source');
+inspection_check((int)$pdo->query("SELECT finding_count FROM stem_inspection_runs WHERE run_id='$oid'")->fetchColumn()===3,'includes one review passage');
+foreach([2,3,9] as $other){
+    inspection_denied(fn()=>$send($get,$other),403);
+    inspection_denied(fn()=>$send($v2,$other),403);
+    inspection_denied(fn()=>$send(['action'=>'remove','id'=>$oid],$other),403);
+}
+$pdo->exec("UPDATE tracks SET updated_at='different' WHERE id=11");
+inspection_denied(fn()=>$send($get),409);
+$pdo->exec("UPDATE tracks SET updated_at='a' WHERE id=11");
+$pdo->exec("DELETE FROM stem_inspection_events WHERE run_id='$oid' AND source_key='master'");
+inspection_denied(fn()=>$send($get),409);
+$send(['action'=>'remove','id'=>$oid]);
+inspection_check((int)$pdo->query('SELECT COUNT(*) FROM stem_inspection_events')->fetchColumn()===0,'private evidence deleted');
+inspection_check((int)$pdo->query('SELECT COUNT(*) FROM stem_listening_reviews')->fetchColumn()===0,'no external listening receipt');
+echo "STEM_ORIGIN_STORAGE=PASS private actor, bounds, window partition, consent isolation, deduplication, stale and missing evidence\n";
