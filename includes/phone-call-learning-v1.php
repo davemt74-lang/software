@@ -107,39 +107,57 @@ function vp3_call_learning_source_v1(array $call):string
     return hash('sha256',vp3_operator_objectives_call_hash_v1($call).'|'.$call['transport_kind'].'|'.$call['created_epoch']);
 }
 
-/** Recompute from current evidence. Edits cannot change call order or create additional observations. */
-function vp3_call_learning_rows_v1(PDO $pdo,array $scope,string $binding,int $contact,string $peer,array $line,?array $references=null):array
+/** One bounded read shared by the line overview and contact reviews. Never expose unverified rows. */
+function vp3_call_learning_window_v1(PDO $pdo,array $scope,array $line,?array $bound,?array $references=null):array
 {
-    $scheduled='';$args=[$binding,$scope['owner_user_id'],$scope['conversation_id'],$scope['agent_id'],$line['id'],$line['agent_id'],$line['phone_e164'],$peer];
+    $receipt='NULL';$scheduled='';$filter='';
+    $args=[$scope['owner_user_id'],$scope['conversation_id'],$scope['agent_id'],$line['id'],$line['agent_id'],$line['phone_e164']];
+    if($bound){
+        $filter=' AND l.binding_key=? AND c.peer_e164=?';
+        $args[]=$bound['binding'];$args[]=$bound['peer'];
+    }
     if(vp3_operator_schedule_assignment_ready_v1($pdo)){
-        $scheduled=" OR (c.transport_kind='operator_scheduled' AND EXISTS (
-            SELECT 1 FROM phone_operator_carrier_attempts_v1 a JOIN phone_operator_occurrences_v1 o
+        $match=" FROM phone_operator_carrier_attempts_v1 a JOIN phone_operator_occurrences_v1 o
             ON o.owner_user_id=a.owner_user_id AND o.event_id=a.event_id AND o.start_epoch=a.start_epoch
             WHERE a.owner_user_id=c.owner_user_id AND a.call_public_id=c.public_id AND a.provider_sid=c.provider_call_sid
-            AND a.state='submitted' AND o.state='ended' AND o.conversation_id=c.conversation_id AND o.chat_agent_id=c.chat_agent_id AND o.contact_id=?))";
-        $args[]=$contact;
+            AND a.state='submitted' AND o.state='ended' AND o.conversation_id=c.conversation_id AND o.chat_agent_id=c.chat_agent_id";
+        if($bound){
+            $scheduled=" OR (c.transport_kind='operator_scheduled' AND EXISTS (SELECT 1 $match AND o.contact_id=?))";
+            $args[]=$bound['contact'];
+        }else{
+            $scheduled=" OR c.transport_kind='operator_scheduled'";
+            $receipt="CASE WHEN c.transport_kind='operator_scheduled' THEN (SELECT o.contact_id $match LIMIT 1) END";
+        }
     }
+    $ids='';
     // A trial follows the exact calls that supplied its results, even after the rolling briefing advances.
-    $filter='';
     if($references!==null){
         if(!$references)return [];
         if(count($references)>8)throw new LogicException('Too many improvement references.');
-        $filter=' AND c.id IN ('.implode(',',array_fill(0,count($references),'?')).')';
+        $ids=' AND c.id IN ('.implode(',',array_fill(0,count($references),'?')).')';
         $args=[...$args,...array_keys($references)];
     }
-    $q=$pdo->prepare("SELECT l.source_key,l.lesson,c.id,c.public_id,c.owner_user_id,c.agent_id,c.chat_agent_id,c.conversation_id,
+    $q=$pdo->prepare("SELECT l.binding_key,l.source_key,l.lesson,l.revision,$receipt AS receipt_contact,c.id,c.public_id,c.owner_user_id,c.agent_id,c.chat_agent_id,c.conversation_id,
             c.phone_number_id,c.peer_e164,c.provider_call_sid,c.transport_kind,c.created_epoch
         FROM phone_call_learning_v1 l JOIN phone_browser_calls_v1 c ON c.id=l.call_id AND c.owner_user_id=l.owner_user_id
-        WHERE l.binding_key=? AND l.owner_user_id=? AND l.lesson<>'' AND c.conversation_id=? AND c.chat_agent_id=?
-        AND c.phone_number_id=? AND c.agent_id=? AND c.phone_e164=? AND c.peer_e164=?
+        WHERE l.owner_user_id=? AND l.lesson<>'' AND c.conversation_id=? AND c.chat_agent_id=?
+        AND c.phone_number_id=? AND c.agent_id=? AND c.phone_e164=?$filter
         AND c.state='completed' AND c.owner_phone_revision=0 AND c.paired_profile_id IS NULL AND c.paired_device_id IS NULL
-        AND (c.transport_kind='browser'$scheduled)$filter ORDER BY c.created_epoch DESC,c.id DESC LIMIT 30");
-    $q->execute($args);$rows=[];
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        AND (c.transport_kind='browser'$scheduled)$ids ORDER BY c.created_epoch DESC,c.id DESC LIMIT 30");
+    $q->execute($args);
+    return $q->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Recompute from current evidence. Edits cannot change call order or create additional observations. */
+function vp3_call_learning_rows_v1(PDO $pdo,array $scope,string $binding,int $contact,string $peer,array $line,?array $references=null):array
+{
+    $rows=[];
+    foreach(vp3_call_learning_window_v1($pdo,$scope,$line,compact('binding','peer','contact'),$references) as $row){
         $id=(int)$row['id'];
         if(!hash_equals($row['source_key'],vp3_call_learning_source_v1($row))
             ||($references!==null&&$row['source_key']!==($references[$id]??null)))continue;
-        $rows[$id]=['source_key'=>$row['source_key'],'created_epoch'=>(int)$row['created_epoch'],
+        $rows[$id]=['public_id'=>$row['public_id'],'transport_kind'=>$row['transport_kind'],'revision'=>(int)$row['revision'],
+            'source_key'=>$row['source_key'],'created_epoch'=>(int)$row['created_epoch'],
             'lesson'=>json_decode($row['lesson'],true,16,JSON_THROW_ON_ERROR)];
     }
     return $rows;

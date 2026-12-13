@@ -345,7 +345,8 @@
   }
   function postCallCurrent(draft){
     return review===draft&&current(draft.g)&&reviewAllowed()&&!active&&!pending.size
-      &&(draft.call?reviewCall(draft.call):Number(selectedNumber()?.id)===draft.line&&state.contacts.some(c=>Number(c.id)===draft.contact&&c.phone_e164===draft.peer));
+      &&(draft.insights?Number(selectedNumber()?.id)===draft.line&&selectedNumber().status==='ready'&&selectedNumber().phone_e164===draft.number
+        :draft.call?reviewCall(draft.call):Number(selectedNumber()?.id)===draft.line&&state.contacts.some(c=>Number(c.id)===draft.contact&&c.phone_e164===draft.peer));
   }
   function clearReview(){
     if(!review)return;
@@ -356,7 +357,7 @@
     if(!review)return;
     if(!postCallCurrent(review)){clearReview();return;}
     for(const section of Object.values(sections))section.hidden=true;
-    panel.classList.add('is-live-canvas');title.textContent=review.call?'Post-Call Canvas':'Before the call';
+    panel.classList.add('is-live-canvas');title.textContent=review.insights?'Operator insights':review.call?'Post-Call Canvas':'Before the call';
     tabs.hidden=canvasLink.hidden=true;reviewPanel.hidden=false;
     const report=review.call&&state.calls.find(c=>c.public_id===review.call.public_id)?.saved_report;
     if(review.report&&typeof report==='string'&&report.trim()){
@@ -430,7 +431,7 @@
     return [t.achieved+' achieved',t.partial+' partial',t.missed+' missed',t.unknown+' not assessed'].join(' · ');
   }
   function learningEvidence(s){
-    return s.uses?s.uses+' uses · All objectives achieved on '+s.wins+' of '+s.rated+' fully assessed calls':'No reported uses yet';
+    return s.uses?s.uses+(s.uses===1?' use':' uses')+' · '+(s.rated?'All objectives achieved on '+s.wins+' of '+s.rated+' fully assessed calls':'No fully assessed calls yet'):'No reported uses yet';
   }
   function suggestedStrategy(data){
     return data?.strategies?.find(item=>item.version===data.suggested_version);
@@ -878,18 +879,221 @@
       }
     }
   }
-  async function openReview(call,contact=null,notes='',coaching=null){
+  function insightsEntry(tab){
+    if(!reviewAllowed()||active||pending.size||!selectedNumber()||selectedNumber().status!=='ready')return null;
+    const g=generation;
+    const control=button('Operator insights',event=>{
+      if(event.isTrusted&&current(g))void openInsights();
+    },'vp3-phone-button vp3-insight-open');
+    control.dataset.phoneFocusKey='open-insights-'+tab;
+    return control;
+  }
+  function insightSummary(host,data){
+    const bar=node('section','vp3-insight-summary'),t=data.totals;
+    const rated=t.achieved+t.partial+t.missed;
+    const metric=(number,label)=>{
+      const item=node('div');item.append(node('strong',null,number),node('span',null,label));bar.append(item);
+    };
+    metric(data.calls,data.calls===1?'Reviewed call':'Reviewed calls');
+    metric(rated?t.achieved+' / '+rated:'—','Objectives achieved');
+    const recurring=data.recurring??data.patterns.length;
+    metric(recurring,recurring===1?'Recurring issue':'Recurring issues');
+    const track=node('div','vp3-insight-track');track.setAttribute('aria-hidden','true');
+    for(const key of ['achieved','partial','missed','unknown']){
+      if(t[key]){const part=node('span','is-'+key);part.style.flexGrow=String(t[key]);track.append(part);}
+    }
+    bar.append(track,node('p',null,learningTotal(data)));host.append(bar);
+  }
+  const insightResultLabels=Object.fromEntries(goalResults);
+  function insightWhen(epoch){
+    return new Date(Number(epoch)*1000).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+  }
+  function insightOverview(draft,host,data){
+    const box=reviewHeading(host,'Contacts on this line');
+    if(!data.contacts.length){
+      box.append(node('p',null,'No call feedback yet. In Recent calls, review a completed call with a unique saved contact. Add an objective and save call feedback to start tracking it here.'));
+      return;
+    }
+    box.append(node('p','vp3-phone-meta','Latest 30 calls with feedback in this private Chat on the selected line. Open a contact to see their own last 30 reviews and practice a conversation.'));
+    for(const person of data.contacts){
+      const row=node('div','vp3-insight-row'),identity=node('div');
+      identity.append(node('strong',null,person.name||person.peer),node('p','vp3-phone-meta',person.peer+' · '+insightWhen(person.created_epoch)));
+      const count=person.calls+(person.calls===1?' review':' reviews');
+      const score=node('div');
+      score.append(node('strong',null,person.assessed?person.achieved+' of '+person.assessed+' objectives achieved':'No assessed objectives'),
+        node('p',person.recurring?'vp3-insight-issue':'vp3-phone-meta',count+' · '+person.recurring+(person.recurring===1?' recurring issue':' recurring issues')));
+      const open=button('View insights',event=>{
+        if(event.isTrusted&&postCallCurrent(draft))void openInsights(person);
+      });
+      open.setAttribute('aria-label','View insights for '+(person.name||person.peer));
+      row.append(identity,score,open);box.append(row);
+    }
+  }
+  function insightPractice(draft,host,practice){
+    const box=reviewHeading(host,'Practice this conversation');box.classList.add('vp3-insight-practice');
+    if(!practice||practice.unavailable){
+      box.append(node('p','vp3-phone-meta',practice?'Run Database Upgrade to enable Specialist Training.':'Assess an objective in a call review to unlock a practice conversation.'));
+      return;
+    }
+    const label=node('strong','vp3-improvement-goal',practice.goal);
+    const scenario=node('div','vp3-call-side');
+    box.append(label,node('p','vp3-phone-meta','Private rehearsal. No call is placed. Answers save here and never change your call results.'),scenario);
+    const renderStep=(step,focus=false)=>{
+      const progress=node('progress');progress.max=3;progress.value=step.stage;progress.setAttribute('aria-label','Practice steps completed');
+      const heading=node('strong',null,step.stage===3?'Practice complete':'Step '+(step.stage+1)+' of 3');heading.tabIndex=-1;
+      scenario.replaceChildren(heading,progress);
+      if(step.feedback){
+        const explanation=node('p',step.correct?'vp3-insight-ok':'vp3-insight-issue',(step.correct?'Correct. ':'Try again. ')+step.feedback);
+        explanation.setAttribute('role','status');scenario.append(explanation);
+      }
+      if(step.stage===3){
+        scenario.append(node('p',null,'All 3 steps completed in '+step.attempts+' answers.'),node('p','vp3-phone-meta',insightWhen(step.updated)));
+      }else{
+        scenario.append(node('p',null,step.question));
+      }
+      const answer=(name,index)=>button(name,async event=>{
+        if(!event.isTrusted||!postCallCurrent(draft)||draft.busy||!scenario.contains(event.currentTarget))return;
+        draft.busy=true;for(const b of scenario.querySelectorAll('button'))b.disabled=true;
+        const message=reviewFeedback(scenario);message.textContent='Saving practice…';
+        try{
+          const result=await api('operator_review',{...draft.target,mode:'practice',token:step.token,stage:step.stage,revision:step.revision,answer:index},'POST',draft.g);
+          if(postCallCurrent(draft))renderStep(result.practice,true);
+        }catch(error){
+          if(postCallCurrent(draft)){
+            scenario.replaceChildren(node('p',null,'Could not verify this answer. Refresh insights to see your saved progress.'));
+            const refresh=button('Refresh insights',()=>{if(postCallCurrent(draft))void openInsights(draft.person);});
+            scenario.append(refresh);refresh.focus();
+          }
+        }finally{draft.busy=false;}
+      },'vp3-phone-button vp3-insight-answer');
+      if(step.stage===3)scenario.append(answer('Practice again','again'));
+      else step.choices.forEach((item,index)=>scenario.append(answer(item,index)));
+      if(focus)heading.focus();
+    };
+    if(practice.stage===3)renderStep(practice);
+    else{
+      scenario.append(node('p',null,'Latest assessed result · '+insightResultLabels[practice.status]),button(practice.attempts?'Resume practice':'Start practice',event=>{
+        if(event.isTrusted&&postCallCurrent(draft))renderStep(practice,true);
+      },'vp3-phone-button vp3-phone-primary'));
+      if(practice.attempts)scenario.append(node('p','vp3-phone-meta',practice.stage+' of 3 complete · Saved '+insightWhen(practice.updated)));
+    }
+  }
+  function insightDetail(draft,host,data){
+    const grid=node('div','vp3-review-grid'),left=node('div','vp3-call-side'),right=node('div','vp3-call-side');
+    const shortcuts=node('nav','vp3-insight-shortcuts');shortcuts.setAttribute('aria-label','Jump to results');host.append(shortcuts);
+    const jump=(label,box)=>shortcuts.append(button(label,()=>{
+      if(!postCallCurrent(draft))return;
+      box.tabIndex=-1;box.focus({preventScroll:true});box.scrollIntoView({block:'start'});
+    }));
+    const reviewSource=(item,trial=false)=>event=>{
+      if(!event.isTrusted||!postCallCurrent(draft)||draft.busy)return;
+      const call={public_id:item.call_id,peer_e164:data.peer,conversation_id:context.conversation_id,agent_id:context.agent_id,
+        number_id:draft.line,transport_kind:item.agent?'operator_scheduled':'browser'};
+      void openReview(call,null,'',null,{person:draft.person,trial});
+    };
+    const t=data.trial;
+    const titles={proposed:'Suggested improvement',trying:'Trial in progress',review:'Review your trial',kept:'Approved for briefings',paused:'Trial paused'};
+    if(titles[t.state]){
+      const next=reviewHeading(left,titles[t.state]);
+      if(t.goal)next.append(node('strong','vp3-improvement-goal',t.goal),node('p','vp3-review-copy',t.instruction));
+      if(t.state==='paused')next.append(node('p',null,'The evidence supporting this trial changed. Review it before continuing.'));
+      if(t.before)improvementComparison(next,'Before',t.before);
+      if(t.after&&t.state!=='proposed')improvementComparison(next,t.round?'Trial · Round '+t.round:'Trial',t.after);
+      if(t.revision_idea)next.append(node('p',null,'Next idea · '+t.revision_idea));
+      next.append(button('Open improvement review',reviewSource(data.history[0],true)));
+    }
+    const patterns=reviewHeading(left,'Recurring issues');
+    if(!data.patterns.length)patterns.append(node('p',null,'No repeated shortfalls in the latest assessed results.'));
+    for(const p of data.patterns){
+      const row=node('div','vp3-learning-entry');
+      row.append(node('strong',null,p.goal),node('p',null,p.unmet+' of '+p.rated+' still needed work · '+p.partial+' partial · '+p.missed+' missed'));
+      patterns.append(row);
+    }
+    patterns.append(node('p','vp3-phone-meta','At least two partial or missed results in the last five assessments, at least half unmet, and the latest still open.'));
+    insightPractice(draft,right,data.practice);
+    const methods=reviewHeading(right,'Strategy results');
+    jump('Practice',right.querySelector('.vp3-insight-practice'));jump('Strategies',methods);
+    if(!data.strategies.length)methods.append(node('p',null,'Save a strategy and confirm when you use it in a call review to see its results.'));
+    for(const s of data.strategies){
+      const item=node('div','vp3-learning-entry');
+      item.append(node('strong',null,s.title),node('p',null,learningEvidence(s)));
+      if(s.suggested)item.append(node('strong','vp3-insight-ok','Worth repeating'),node('p','vp3-review-copy',s.approach));
+      methods.append(item);
+    }
+    if(data.strategies.length)methods.append(node('p','vp3-phone-meta','Only confirmed uses of the current version count. A suggestion needs at least two wins and a majority of fully assessed calls. These results describe what happened. Other factors can affect each call.'));
+    if(data.coaching.rated||Object.keys(data.guided).length){
+      const support=reviewHeading(left,'Agent assistance');
+      if(data.coaching.rated)support.append(node('p',null,data.coaching.helped+' of '+data.coaching.rated+' coaching suggestions rated helpful'));
+      for(const [kind,s] of Object.entries(data.guided)){
+        support.append(node('strong',null,kind==='automatic'?'Automatic check-ins':'Scheduled calls'),
+          node('p',null,s.calls+(s.calls===1?' call':' calls')+' with guided replies · '+s.pauses+(s.pauses===1?' pause':' pauses')+' · '+(s.assessed?s.achieved+' of '+s.assessed+' objectives achieved':'No assessed objectives')));
+      }
+    }
+    grid.append(left,right);host.append(grid);
+    const history=reviewHeading(host,'Learning history');jump('History',history);
+    history.append(node('p','vp3-phone-meta','Latest 30 calls with feedback for this contact, number and Chat. Reopen the original review to correct or forget feedback.'));
+    let shown=0;
+    function more(){
+      const chunk=data.history.slice(shown,shown+5);
+      for(const item of chunk){
+        const row=node('div','vp3-insight-row'),identity=node('div'),results=node('div');
+        identity.append(node('strong',null,insightWhen(item.created_epoch)),node('p','vp3-phone-meta',[item.agent?'Agent call':'Phone call',item.strategy].filter(Boolean).join(' · ')));
+        if(!item.goals.length)results.append(node('p',null,'Feedback only'));
+        for(const goal of item.goals){
+          const line=node('p');line.append(node('strong',null,insightResultLabels[goal.status]+' · '),document.createTextNode(goal.text));results.append(line);
+        }
+        row.append(identity,results,button('Open review',reviewSource(item)));history.append(row);
+      }
+      shown+=chunk.length;
+      if(shown<data.history.length)history.append(button('Show earlier reviews',e=>{
+        if(!postCallCurrent(draft))return;
+        const previous=e.currentTarget.previousElementSibling;e.currentTarget.remove();more();
+        previous.nextElementSibling.querySelector('button').focus();
+      }));
+    }
+    more();
+  }
+  async function openInsights(person=null){
+    const number=selectedNumber();
+    if(!reviewAllowed()||active||pending.size||number?.status!=='ready')return;
+    const line=Number(number.id),target={number_id:line};
+    if(person)Object.assign(target,{call_id:person.call_id,binding:person.binding});
+    const draft={insights:true,person,line,target,g:generation,number:number.phone_e164};
+    clearReview();review=draft;displayReview();body.scrollTop=0;panel.focus({preventScroll:true});
+    if(!postCallCurrent(draft))return;
+    const tools=node('div','vp3-phone-actions'),host=node('div','vp3-call-side');
+    tools.append(button(person?'All contacts':'Back to Phone',()=>{
+      if(person)void openInsights();else{clearReview();render();panel.focus();}
+    }),node('strong',null,person?[person.name,person.peer].filter(Boolean).join(' · '):'Private Chat · '+number.phone_e164),
+      button('Refresh',()=>{if(postCallCurrent(draft)&&!draft.busy)void openInsights(person);}));
+    reviewPanel.append(tools,host);
+    const status=reviewFeedback(host);status.textContent='Loading call results…';
+    try{
+      const data=await api('operator_review',{mode:'insights',...target},'POST',draft.g);
+      if(!postCallCurrent(draft))return;
+      if(person&&data.peer!==person.peer)throw phoneError('This contact changed. Return to All contacts.');
+      host.replaceChildren();insightSummary(host,data);
+      if(person)insightDetail(draft,host,data);else insightOverview(draft,host,data);
+    }catch(error){
+      if(postCallCurrent(draft))host.replaceChildren(node('p','vp3-phone-empty',person?'These results may have changed. Return to All contacts and reopen the contact.':'Could not load Operator insights. Refresh to try again.'));
+    }
+  }
+  async function openReview(call,contact=null,notes='',coaching=null,insights=null){
     if(!reviewAllowed()||active||pending.size||call&&!reviewCall(call))return;
     const line=Number(call?.number_id||selectedNumber()?.id);
     const target=call?{call_id:call.public_id}:{contact_id:Number(contact.id),number_id:line};
+    if(insights)target.expected_binding=insights.person.binding;
     const draft={call,contact:target.contact_id,peer:call?.peer_e164||contact.phone_e164,g:generation,line,target,notes};
     clearReview();review=draft;displayReview();body.scrollTop=0;panel.focus({preventScroll:true});
     if(!postCallCurrent(draft))return;
-    const toolbar=node('div','vp3-phone-actions'),back=button('Back to Phone',()=>{clearReview();render();panel.focus();});
+    const toolbar=node('div','vp3-phone-actions'),back=button(insights?'Back to insights':'Back to Phone',()=>{
+      if(insights&&postCallCurrent(draft)&&!draft.busy)void openInsights(draft.data?.learning?.lesson?.saved?insights.person:null);
+      else if(!draft.busy){clearReview();render();panel.focus();}
+    });
     toolbar.append(back,node('strong',null,draft.peer));const loading=node('p','vp3-phone-meta','Opening private call details…');reviewPanel.append(toolbar,loading);
     try{
       const data=await api('operator_review',{...target,mode:call?'load':'brief'},'POST',draft.g);
-      if(!postCallCurrent(draft)||data.peer!==draft.peer||!data.binding||!data.review||!data.preference||!call&&data.contact_id!==draft.contact)throw phoneError('Call details changed. Reopen Phone.');
+      if(!postCallCurrent(draft)||data.peer!==draft.peer||insights&&data.binding!==insights.person.binding||!data.binding||!data.review||!data.preference||!call&&data.contact_id!==draft.contact)throw phoneError('Call details changed. Reopen Phone.');
       draft.coaching=coaching?.binding===data.binding?coaching:null;
       draft.data=data;loading.remove();
       if(data.contact?.name)toolbar.lastChild.textContent=data.contact.name+' · '+draft.peer;
@@ -909,10 +1113,14 @@
         reviewBriefing(draft,left);reviewCoaching(draft,right);
       }
       displayReview();
+      if(insights?.trial){
+        const box=reviewPanel.querySelector('.vp3-improvement');
+        if(box){box.tabIndex=-1;box.focus();box.scrollIntoView({block:'start'});}
+      }
     }catch(error){
       if(!postCallCurrent(draft))return;
       loading.textContent=error.phonePublicMessage||'Call details are still syncing.';
-      reviewPanel.append(button('Retry review',()=>{if(postCallCurrent(draft))void openReview(call,contact,draft.notes,coaching);}));
+      reviewPanel.append(button('Retry review',()=>{if(postCallCurrent(draft))void openReview(call,contact,draft.notes,coaching,insights);}));
       if(draft.notes)reviewPanel.append(node('p','vp3-review-copy',draft.notes));
     }
   }
@@ -2043,6 +2251,7 @@
     const add=button('+ Contact',()=>void openPhoneContact(0),'vp3-phone-button vp3-phone-primary');add.disabled=state.contact_details_ready!==true||Boolean(stateError||autoCallDraft||calendarDraft);const scan=node('a','vp3-phone-button','Scan a business card');scan.href=new URL('companion-tools.php?mode=scan',new URL(config.urlbase||'/',location.origin)).href;const share=node('a','vp3-phone-button','Show my contact QR');
     share.href=new URL('my-contact-qr.php',scan.href).href;
     tools.append(search,add,scan,share);host.append(tools);
+    const insights=insightsEntry('contacts');if(insights&&!autoCallDraft&&!calendarDraft&&!admissionDraft)host.append(insights);
     if(state.contact_details_ready===false)host.append(node('p','vp3-phone-empty','Run the Cloud database upgrade to add contacts and save private notes.'));
     if(state.auto_call?.available===false)host.append(node('p','vp3-phone-empty','Auto Call preferences are unavailable. Run the Cloud database upgrade if needed. Manual calling is unchanged.'));
     else if(state.auto_call?.available===true&&!positive(context.conversation_id))host.append(node('p','vp3-phone-empty','Open a saved private Chat to change Auto Call permissions.'));
@@ -2654,8 +2863,11 @@
     return details;
   }
   function renderCalls(){
-    const host=sections.calls;if(!state||(!state.calls.length&&!state.calls_to_return?.length)){host.replaceChildren();listEmpty(host,state?'No recent calls.':'Recent calls are unavailable.');return;}
-    const renderGeneration=generation,contents=[];
+    const host=sections.calls,insights=insightsEntry('calls');
+    const renderGeneration=generation,contents=insights?[insights]:[];
+    if(!state||(!state.calls.length&&!state.calls_to_return?.length)){
+      host.replaceChildren(...contents);listEmpty(host,state?'No recent calls.':'Recent calls are unavailable.');return;
+    }
     if(state.calls_to_return?.length){
       const group=node('section','vp3-phone-return-list');group.append(node('h3',null,'Calls to return'));
       for(const item of state.calls_to_return){
