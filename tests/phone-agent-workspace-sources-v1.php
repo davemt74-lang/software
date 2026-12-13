@@ -392,8 +392,8 @@ try{
             'the phone displays the existing Chat image and links to its original message');
         $preview=vp3_phone_agent_item_caption_v1($pdo,$adScope,$ref,'preview');
         $action=vp3_phone_agent_item_caption_v1($pdo,$adScope,$ref,'action');
-        pas_check(str_contains($preview[0],'sent a sponsored ad')&&str_contains($preview[2],$brand.' · '.$product)
-            &&str_contains($preview[2],$summary)&&!isset($action[2]),'dynamic previews name the brand and product only at the selected detail level');
+        pas_check(str_contains($preview[0],'sent a sponsored ad')&&str_contains($preview[1],$brand.' · '.$product)
+            &&str_contains($preview[1],$summary)&&count($action)===1,'dynamic previews name the brand and product only at the selected detail level');
         pas_check(vp3_phone_ad_card_v1($pdo,$owner,8,(string)$mid,$clock+31)===null,'another Agent cannot open the private placement');
     }
 
@@ -417,9 +417,9 @@ try{
     $phoneScope=vp3_phone_agent_workspace_scope_v1($pdo,$owner,$token,$deviceId,false,$clock+33);
     $opened=vp3_phone_agent_workspace_item_v1($pdo,$phoneScope,$ref,null,true);
     $caption=vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'preview');
-    pas_check($opened['item']['target']['message_id']===$postId && str_contains($caption[2],'Delivery confirmed')
-        && str_contains($caption[2],'delivery@example.test') && str_contains($caption[0],'Gmail inbox update')
-        && !isset(vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'action')[2]),
+    pas_check($opened['item']['target']['message_id']===$postId && str_contains($caption[1],'Delivery confirmed')
+        && str_contains($caption[1],'delivery@example.test') && str_contains($caption[0],'Gmail inbox update')
+        && count(vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'action'))===1,
         'arrival preview names the exact sender and subject while action-only mode hides them');
 
     // Explicit main-app Canvas delivery creates a separately approved no-login device grant.
