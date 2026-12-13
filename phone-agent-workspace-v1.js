@@ -459,7 +459,7 @@
         gateStatus.textContent=!reachable?'Reconnect to check Inbox approval.':statusLoading?'Checking this phone’s Inbox access…':
           checkNote||note||(owner?.state==='unavailable'?'Inbox is unavailable. Ask the owner to run Database Upgrade.':
           owner?.state==='not_enrolled'?'Open Phone settings and choose Connect my Agent to finish setup.':
-          'In the main app, open Phone Tracking, select this phone, then Permissions → Allow Inbox access. No login is needed on this phone.');
+          'In Phone Tracking, select '+(device?.name||'this phone')+' (#'+device?.id.slice(0,8)+'). Under Permissions, choose Allow Inbox access and Save Inbox access. No login is needed on this phone.');
       }
       enrollment.hidden=!device||device.status!=='approved';if(enrollment.hidden)return;
       const signature=JSON.stringify([device.id,reachable,owner?.state,owner?.revision,owner?.scope_revision,owner?.agents,owner?.preferences,writing,note]);
@@ -521,7 +521,7 @@
         const result=await api('status');if(device?.id!==held||serial!==statusSerial)return;
         const value=status(result,held);checkNote='';
         if(manual&&value.state==='approval_required'){
-          checkNote='Checked. Still waiting for approval. In Phone Tracking, select '+(device.name||'this phone')+' (#'+held.slice(0,8)+') → Permissions → Allow Inbox access. No login is needed on this phone.';
+          checkNote='Checked. Still waiting for approval. In Phone Tracking, select '+(device.name||'this phone')+' (#'+held.slice(0,8)+'). Under Permissions, choose Allow Inbox access and Save Inbox access. No login is needed on this phone.';
         }else if(manual&&value.state==='sign_in_required'){
           checkNote='The phone could not be verified. Check the connection in Phone settings.';
         }

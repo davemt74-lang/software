@@ -392,8 +392,8 @@
       state.hidden=Boolean(permitted);
       state.textContent=device?.status!=='approved'?'Connect and approve this phone to review requests.':
         !available||pending||dead||!secure||navigator.onLine===false?'Reconnect to review information requests.':
-        device.communication?.owner_requests===false?'The owner needs to allow requests for this phone in Phone Tracking.':
-        device.communication?.holder_requests===false?'Allow requests in Phone settings under Communication preferences.':
+        device.communication?.owner_requests===false?'In Phone Tracking, the owner needs to select this phone, open Permissions, choose Allow information requests and save.':
+        device.communication?.holder_requests===false?'In Phone settings, open Communication preferences, choose Allow information requests and save.':
         'Information exchange is paused. Review its permissions in Phone settings.';
     }
     el('information-summary').textContent='Information exchange'+(Number.isSafeInteger(device?.communication?.information_pending)?' ('+device.communication.information_pending+' open)':'');
