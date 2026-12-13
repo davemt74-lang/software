@@ -222,7 +222,7 @@
     const close=element('button','Close',top);close.onclick=()=>dialog.close();
     status=element('p','',dialog);status.setAttribute('role','status');
     element('p','Original audio before mixer settings. Quiet time uses 50 ms windows below −60 dBFS. Full-scale samples may indicate clipping. Loudness needs at least 0.4 seconds above the gate.',dialog);
-    element('p','Band boundaries · 120 Hz, 500 Hz, 2 kHz and 6 kHz. Measurements stay in this tab until you ask the agent. Try “Suggest EQ”, “Suggest compression”, “Check masking”, “Improve vocal clarity” or “Suggest stereo placement” in Studio chat.',dialog);
+    element('p','Band boundaries · 120 Hz, 500 Hz, 2 kHz and 6 kHz. Measurements stay in this tab until you ask the agent. Try “Analyze my mix”, “Suggest EQ”, “Suggest compression”, “Check masking”, “Improve vocal clarity” or “Suggest stereo placement” in Studio chat.',dialog);
     list=element('section',null,dialog);
     trigger.onclick=()=>{dialog.showModal();render();};
     action.onclick=()=>{if(active){active.controller.abort();render();}else run().catch(e=>{status.textContent=e.name==='AbortError'?'Analysis cancelled.':e.message;});};
@@ -238,7 +238,7 @@
     });
   }
   window.addEventListener('pagehide',()=>{active?.controller.abort();results.clear();});
-  window.VP3StemAnalysis=Object.freeze({run,snapshot,compare,current,mixKey,setting,inspect:async()=>{
+  window.VP3StemAnalysis=Object.freeze({run,snapshot,compare,current,mixKey,setting,measure,inspect:async()=>{
     if(active||snapshot().length<rows.length){
       const opened=dialog&&!dialog.open;
       if(opened)dialog.showModal();

@@ -4934,6 +4934,26 @@
     }
   }
 
+  // Group trims form one undo entry. Validate every target before touching audio.
+  function applyWholeMix(moves){
+    if(!Array.isArray(moves)||moves.length<2||moves.length>4||new Set(moves.map(m=>m.id)).size!==moves.length)
+      throw Error('Invalid mix comparison.');
+    const edits=moves.map(({id,before,after})=>{
+      const stem=stemById(id);
+      if(!stem||stem.mediaUnavailable||stem.trimDb!==before||!Number.isFinite(after)
+        ||after< -12||after>=before||before-after>3.00001)throw Error('Mix changed. Compare again.');
+      return {stem,before,after};
+    });
+    if(!beginUndoGroup())throw Error('Finish recording first.');
+    try{
+      for(const edit of edits)setTrackTrim(edit.stem,edit.after,false);
+      if(edits.some(e=>e.stem.trimDb!==e.after))throw Error('Trim verification failed.');
+      scheduleLocalSave(0);
+    }catch(error){
+      edits.forEach(e=>setTrackTrim(e.stem,e.before,false));throw error;
+    }finally{endUndoGroup();}
+  }
+
   function setTrackTrim(
     stem,
     value,
@@ -22951,7 +22971,8 @@
 
 
   window.STONEFELLOW_STUDIO_RUNTIME_V87 = {
-    ensureAudioGraph,engineeringEffect,
+    ensureAudioGraph,engineeringEffect,applyWholeMix,seekTo,
+    canMeasureMix:()=>!(recordingActive||recordingStopping||recordingPendingSave||recordingCountInActive),
     getContext:() => context,
     getMasterInput:() => busInput,
     getMasterSource:() => masterLiveMixTap || masterAnalyser,

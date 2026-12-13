@@ -9,6 +9,7 @@ if(!$user||!$pdo){http_response_code(403);echo json_encode(['ok'=>false,'error'=
 $input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($input))$input=$_POST;
 if(!hash_equals(csrf_token(),(string)($input['csrf_token']??''))){http_response_code(419);echo json_encode(['ok'=>false,'error'=>'Session expired.']);exit;}
 require_once dirname(__DIR__).'/includes/stem-agent-continuity-v235.php';
+require_once dirname(__DIR__).'/includes/stem-whole-mix.php';
 $trackId=(int)($input['track_id']??0);$track=stem_agent_authorized_track_v235($pdo,$trackId,$user);
 if(!$track){http_response_code(403);echo json_encode(['ok'=>false,'error'=>'This Stem Studio project is not available to your account.']);exit;}
 if(!table_exists('agent_studio_sessions')||!table_exists('agent_studio_history')){http_response_code(503);echo json_encode(['ok'=>false,'error'=>'Run the v84 database upgrade first.']);exit;}
@@ -165,10 +166,16 @@ try{
     $canReview=static function()use($pdo,$user,$userId,$agent): bool{
         return !$agent||user_data_policy_can_use_v236($pdo,vp3_agent_chat_principal_v380($user,$agent),$userId,'knowledge','music-production',false);
     };
+    if($action==='whole_choice'){
+        if(!$canReview()&&($input['choice']??'')!=='forget')throw new RuntimeException('Music production memory is disabled.');
+        $media=stem_media_evidence(stem_agent_v105_stems($trackId),(array)($input['media_health']??[]));
+        stem_agent_v105_json(true,stem_whole_save($pdo,$userId,$trackId,$agentId,$conversationId,$input,$media));
+    }
     if($action==='reject_preview'){
         $media=stem_media_evidence(stem_agent_v105_stems($trackId),(array)($input['media_health']??[]));
-        stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,true);
-        stem_agent_v105_json(true,['decision'=>'rejected']);
+        $prior=$canReview()&&isset($input['whole_b'])?stem_whole_memory($pdo,$userId,$trackId,$agentId,$conversationId,$media):[];
+        $rejected=stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,true,[],$prior);
+        stem_agent_v105_json(true,['decision'=>'rejected','whole_review'=>isset($rejected['b'])&&$canReview()?stem_whole_review($rejected,'A'):null]);
     }
     if($action==='feedback'){
         if(!$canReview()&&($input['choice']??'')!=='forgotten')throw new RuntimeException('Music production memory is disabled.');
@@ -219,6 +226,12 @@ try{
             $changes=$q->fetchColumn();
             if($changes!==false){
                 $binding['event_id']=$eventId;
+                if(($binding['preview_source']['kind']??null)==='whole'&&empty($input['mixed_input'])
+                    &&stem_whole_verified($binding,(array)json_decode($changes,true))
+                    &&stem_media_evidence(stem_agent_v105_stems($trackId),[])['revision']===$binding['media']['revision']){
+                    $binding['decision']='accepted';
+                    if($canReview())$binding['whole_review']=stem_whole_review($binding['preview_source'],'B');
+                }
                 $candidate=stem_review_candidate($binding,(array)json_decode($changes,true));
                 if(isset($binding['preview_source']) && $candidate && empty($input['mixed_input'])){
                     $source=$binding['preview_source'];
@@ -247,7 +260,7 @@ try{
             try{stem_agent_v131_reconcile_brain($user,$conversationId,$assistantMessageId,$sharedReply,$resultMode);}
             catch(Throwable $error){error_log('Studio reply saved but Brain sync failed.');}
         }
-        stem_agent_v105_json(true,['conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'decision'=>$binding['decision']??null,'candidate'=>$binding['candidate']??null]);
+        stem_agent_v105_json(true,['conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'whole_review'=>$binding['whole_review']??null,'decision'=>$binding['decision']??null,'candidate'=>$binding['candidate']??null]);
     }
     if($action!=='send')throw new RuntimeException('Unknown Studio Agent action.');
     $message=trim((string)($input['message']??''));if($message==='')throw new RuntimeException('Enter a Studio request.');if(mb_strlen($message)>8000)throw new RuntimeException('That request is too long.');
@@ -270,21 +283,28 @@ try{
     unset($rawState['source_analysis']);
     $advice=preg_match('/\b(suggest|recommend|advice|preferences?)\b/i',$message);
     $explain=preg_match('/^(?:what (?:have you|did you) (?:learn|learned)(?: about (?:my |this |the )?(?:mix|song|track|stems?))?|(?:show|explain|review) (?:my )?(?:mix learning|learned (?:mix )?preferences|trim suggestions?))[?!. ]*$/i',$message);
+    $whole=preg_match('/\b(?:analy[sz]e|measure|review|improve|compare|balance|check|preview) (?:my |the |this )?(?:(?:whole|full|entire|combined) )?mix(?:es)?\b/i',$message)&&!preg_match('/\b(?:preferences|learning|adjustment|change|improvement)\b/i',$message);
     $engineering=stem_engineering_intent($message);
     $previewRequest=$engineering!==''||preg_match('/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i',$message);
     $controls=[];$showPreferences=false;$learning=[];
-    $reviewAllowed=($advice||$explain||$previewRequest||isset($input['preview_id']))&&$canReview();
+    $reviewAllowed=($whole||$advice||$explain||$previewRequest||isset($input['preview_id']))&&$canReview();
     $preferences=$reviewAllowed?stem_review_suggestions($pdo,$userId,$trackId,$agentId,$conversationId,$media,$controls,$learning):[];
+    $wholeMemory=$reviewAllowed&&($whole||$explain||isset($input['whole_b'])||preg_match('/mix preferences/i',$message))
+        ?stem_whole_memory($pdo,$userId,$trackId,$agentId,$conversationId,$media):[];
+    $wholeControls=[];
     $direct=$advice?null:stem_agent_v105_direct($message,$studioStems);
     $source=null;
     if(isset($input['preview_id'])){
-        $source=stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,false,$learning);
-        $command=isset($source['plugin_index'])
+        $source=stem_preview_take($pdo,$userId,$sessionId,$agentId,$conversationId,$input,$media,false,$learning,$wholeMemory);
+        if(($source['kind']??'')==='whole')$command=['type'=>'whole_trim','moves'=>$source['moves']];
+        else $command=isset($source['plugin_index'])
             ?['type'=>'studio_effect','stem_id'=>$source['stem_id'],'control'=>$source['control'],'value'=>$input['preview_value']]
             :['type'=>'v159_track_state','action'=>$source['control']??'trim','stem_ids'=>[$source['stem_id']],'value'=>$input['preview_value']];
         $direct=['commands'=>[$command],'answer'=>'Apply the chosen preview.'];
     }elseif($media['stale']){
         $direct=['commands'=>[],'answer'=>'Project audio changed. Reload Studio before editing the new sources.'];
+    }elseif($whole){
+        $direct=stem_whole_plan($studioStems,$media,(array)($input['whole_a']??[]),$rawState,$wholeMemory);
     }elseif($engineering!==''){
         $direct=stem_engineering_plan($engineering,$studioStems,$media,is_array($measurements)?$measurements:[],$rawState,$message,$learning);
     }elseif($previewRequest){
@@ -305,6 +325,12 @@ try{
                 if($model['pause'])$line.=' Using the default until a new preference is approved.';
             }
             $labels[]=$line;
+        }
+        foreach($wholeMemory as $review){
+            $items=[];
+            foreach($review['settings'] as $id=>$trim)$items[]=($names[$id]??'Stem').' '.$trim.' dB';
+            $labels[]='Whole mix '.$review['side'].' · '.implode(', ',$items).". Master peak A {$review['a']['peak']} dBFS, B {$review['b']['peak']} dBFS.";
+            $wholeControls[]=$review;
         }
         $answer=$labels?implode("\n",$labels):'No approved mix preferences for this song and conversation.';
         if(!$reviewAllowed)$answer='Music production memory is disabled.';
@@ -331,5 +357,5 @@ try{
     $pdo->prepare('UPDATE agent_studio_history SET command_json=? WHERE id=? AND session_id=?')->execute([json_encode($proposal,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),$historyId,$sessionId]);
     agent_tool_log($user,'stem_studio.v105.agent_plan',$message,'queued',['track_id'=>$trackId,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity,'agent_context'=>$agentContext],$conversationId);
     $pdo->prepare('UPDATE agent_studio_sessions SET last_activity_at=NOW() WHERE id=?')->execute([$sessionId]);
-    stem_agent_v105_json(true,['preview'=>$direct['preview']??null,'reviews'=>$showPreferences?$controls:[],'session_id'=>$sessionId,'conversation_id'=>$conversationId,'history_id'=>$historyId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity]);
+    stem_agent_v105_json(true,['whole_controls'=>$wholeControls,'preview'=>$direct['preview']??null,'reviews'=>$showPreferences?$controls:[],'session_id'=>$sessionId,'conversation_id'=>$conversationId,'history_id'=>$historyId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'commands'=>$commands,'model'=>$model,'provider'=>$provider,'complexity'=>$complexity]);
 }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();stem_agent_v105_json(false,['error'=>$e->getMessage()],400);}

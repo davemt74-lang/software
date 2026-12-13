@@ -237,6 +237,52 @@
     attachReview(el,h.id,h.review);
     return el;
   }
+  function attachWholeChoice(reply,id,review){
+    const section=document.createElement('section');
+    const note=document.createElement('p'),button=document.createElement('button');
+    button.type='button';button.style.cssText='min-height:40px;padding:7px 12px;border-radius:9px;cursor:pointer';
+    section.append(note,button);reply.append(section);
+    let version=review.version||0,remembered=!!review.history_id;
+    function render(){
+      note.textContent='Mix '+review.side+' · '+Object.keys(review.settings).length+' stems · '+(remembered?'Remembered for this song':'Only remember this combination if it should guide future suggestions.');
+      button.textContent=remembered?'Forget mix choice':'Remember '+review.side+' for this song';
+      history.scrollTop=history.scrollHeight;
+    }
+    button.onclick=async()=>{
+      button.disabled=true;
+      try{
+        const d=await api({action:'whole_choice',history_id:id,choice:remembered?'forget':'remember',version,media_health:bridge().getAgentState().media_health});
+        version=d.version;remembered=d.choice==='remember';render();
+      }catch(error){note.textContent=error.message;}
+      finally{button.disabled=false;}
+    };
+    render();
+  }
+  function attachWholePreview(reply,id,plan){
+    const button=document.createElement('button');
+    button.type='button';button.textContent='Compare whole mix';
+    button.style.cssText='display:block;margin-top:10px;padding:10px 15px;border-radius:9px;background:#65e2cc;color:#092823;cursor:pointer';
+    reply.append(button);history.scrollTop=history.scrollHeight;
+    button.onclick=async()=>{
+      if(busy)return;
+      busy=true;button.disabled=true;
+      try{
+        const {choice,reading}=await window.VP3WholeMix.show(plan);
+        if(choice==='cancel'){button.disabled=false;return;}
+        if(!window.VP3WholeMix.current(plan))throw Error('Mix changed. Measure again.');
+        if(choice==='reject'){
+          const state=bridge().getAgentState();
+          const d=await api({action:'reject_preview',preview_id:id,state,media_health:state.media_health,whole_b:reading});
+          button.textContent='A retained · mix unchanged';
+          if(d.whole_review)attachWholeChoice(reply,id,d.whole_review);
+          return;
+        }
+        button.textContent='Comparison closed';busy=false;
+        await sendMessage('Apply whole mix B','text',{id,plan,reading});
+      }catch(error){button.disabled=false;line('assistant',error.message,'error');}
+      finally{busy=false;}
+    };
+  }
   function attachPreview(reply,id,plan){
     const button=document.createElement('button');
     button.type='button';button.textContent='Compare A/B';
@@ -266,27 +312,43 @@
     historyEpoch+=1;
     voice?.stopListening(false);line('user',msg);busy=true;setAgentState('processing','Thinking…');const b=bridge();
     try{
+      const whole=window.VP3WholeMix;
+      const passage=!preview&&whole?.intent(msg)?await whole.show():null;
+      if(passage?.choice==='cancel'){busy=false;line('assistant','Measurement cancelled. Mix unchanged.');setAgentState('idle');return;}
+      const isWhole=preview?.plan.kind==='whole';
+      const stillCurrent=()=>isWhole?whole.current(preview.plan):window.VP3StemAnalysis.current(preview.plan);
       const engineering=/\b(suggest|recommend|preview|check|improve|find|compare|analy[sz]e|help|what|which|how|is|are|make)\b/i.test(msg)&&/\b(vocal clarity|clearer vocals?|vocals? (?:sound )?clearer|make (?:room|space) for (?:the )?vocals?|masking|stereo placement|panning|pan position|compression|compressor|eq|equalization)\b/i.test(msg);
       const suggest=engineering||/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i.test(msg);
       const analyze=suggest||/\b(?:analy[sz]e (?:all )?(?:(?:my|the|these|this) )?(?:audio|stems?|tracks?|mix)|(?:audio|stem|track) analysis|loudest|loudness|LUFS|clipping|silence|silent|stereo balance|frequency (?:bands|distribution)|sample peaks?|peak levels?)\b/i.test(msg);
-      const measurements=!preview&&analyze?await window.VP3StemAnalysis?.inspect():null;
+      const measurements=!preview&&!passage&&analyze?await window.VP3StemAnalysis?.inspect():null;
       const state=b?.getAgentState?.()||{};
       if(measurements)state.source_analysis=measurements;
       const mixKey=engineering&&!preview?window.VP3StemAnalysis?.mixKey():null;
       const checkPreview=()=>{
-        if(preview&&!window.VP3StemAnalysis.current(preview.plan))throw Error('Audio or mix changed. Request a new suggestion.');
+        if(preview&&!stillCurrent())throw Error('Audio or mix changed. Request a new suggestion.');
       };
       checkPreview();
       const d=await api({action:'send',message:msg,input_mode:inputMode,state,
-        ...(preview?{preview_id:preview.id,preview_value:preview.value}:{})});
+        ...(passage?{whole_a:passage.reading}:{}),
+        ...(preview?{preview_id:preview.id,preview_value:preview.value,whole_b:preview.reading}:{})});
       const reply=line('assistant',d.commands?.length?'Working on it…':(d.answer||''));const results=[];
+      for(const item of d.whole_controls||[])attachWholeChoice(reply,item.history_id,item);
       for(const review of d.reviews||[])attachReview(reply,review.history_id,review);
       mixedInput=false;editing=!!d.commands?.length;
       if(editing)b?.beginAgentEdit?.({request:msg,provider:d.provider||'',model:d.model||'',conversationId:Number(cfg.conversationId||0)});
       const registry=await editorAgentReady;EditorAgent=registry||EditorAgent;if(EditorAgent)registerEditorSurface();
       for(const command of d.commands||[]){
-        if(preview&&!window.VP3StemAnalysis.current(preview.plan)){
+        if(preview&&!stillCurrent()){
           results.push({status:'cancelled',result:'Mix or source changed during approval.',verified:false});break;
+        }
+        if(command.type==='whole_trim'||isWhole){
+          try{
+            if(!isWhole||d.commands.length!==1||command.type!=='whole_trim'||JSON.stringify(command.moves)!==JSON.stringify(preview.plan.moves))
+              throw Error('A matching whole-mix approval is required.');
+            runtime().applyWholeMix(command.moves);
+            results.push({status:'success',verified:true,result:'Applied B to '+command.moves.length+' stems. Master sample peak '+preview.plan.a.peak+' → '+preview.reading.peak+' dBFS.'});
+          }catch(error){results.push({status:'failed',verified:false,result:error.message});}
+          continue;
         }
         if(command.type==='studio_effect'){
           try{
@@ -311,7 +373,9 @@
       const resultText=results.map(r=>`[${r.status}] ${r.commandId?`${r.commandId}: `:''}${r.result}`).filter(Boolean).join('; ')+(ledger?.recorded&&ledger.changes?.length?` · ${ledger.changes.length} exact state changes logged`:'');
       const saved=await api({action:'result',mixed_input:mixedInput,input_mode:inputMode,history_id:Number(d.history_id||0),assistant_message_id:Number(d.assistant_message_id||0),status:historyStatus,outcome:results.length?resultStatus:'answer',
         event_id:ledger?.recorded?ledger.eventId:0,command_results:results.map(r=>({status:r.status,verified:r.verified===true})),result:resultText,result_text:responseText});
-      if(d.preview&&window.VP3StemAnalysis)attachPreview(reply,d.history_id,{...d.preview,mixKey});
+      if(saved.whole_review)attachWholeChoice(reply,d.history_id,saved.whole_review);
+      if(d.preview?.kind==='whole'&&passage)attachWholePreview(reply,d.history_id,{...d.preview,mixKey:passage.mixKey});
+      else if(d.preview&&window.VP3StemAnalysis)attachPreview(reply,d.history_id,{...d.preview,mixKey});
       if(saved.decision==='accepted'||saved.decision==='modified'){
         reply.querySelector('small').textContent+=saved.decision==='modified'?' · Adjusted B applied':' · B applied';
       }
