@@ -227,6 +227,13 @@
       }
       dialog.close();agent.refine();
     };
+    if(window.VP3StemListening){
+      const listen=element('button','AI listening',top);
+      listen.onclick=()=>{
+        if(active){status.textContent='Finish source analysis first.';return;}
+        dialog.close();window.VP3StemListening.open();
+      };
+    }
     const close=element('button','Close',top);close.onclick=()=>dialog.close();
     status=element('p','',dialog);status.setAttribute('role','status');
     element('p','Original audio before mixer settings. Quiet time uses 50 ms windows below −60 dBFS. Full-scale samples may indicate clipping. Loudness needs at least 0.4 seconds above the gate.',dialog);

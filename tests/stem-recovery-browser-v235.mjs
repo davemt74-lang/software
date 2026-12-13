@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import {recoveryFixture} from './stem-recovery-fixture-v235.mjs';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright');
 const f=await recoveryFixture();let browser;
 try{
- const assets=['admin/stem-whole-mix.js','admin/stem-refinement.js','admin/stem-mix-meter.js','admin/stem-analysis.css','admin/stem-analysis.js','admin/stem-analysis-worker.js','admin/admin.css','admin/stems-v107.css','admin/stems-extra-v107.css','admin/stem-controls.css','admin/stem-editor.js','admin/stem-master-clock-v201.js','admin/stem-buffer-scheduler-v202.js','admin/stem-loop-planner-v204.js','admin/stem-project-loader.js','admin/stem-media-loader-v235.js','admin/stem-media-health-v235.js','admin/stem-transport-v200.js','admin/stem-agent-v131.js','editor-agent.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb.css','agent-orb-particles.css','editor-agent-v87.css','editor-agent-v107.css'];
+ const assets=['admin/stem-listening.js','admin/stem-whole-mix.js','admin/stem-refinement.js','admin/stem-mix-meter.js','admin/stem-analysis.css','admin/stem-analysis.js','admin/stem-analysis-worker.js','admin/admin.css','admin/stems-v107.css','admin/stems-extra-v107.css','admin/stem-controls.css','admin/stem-editor.js','admin/stem-master-clock-v201.js','admin/stem-buffer-scheduler-v202.js','admin/stem-loop-planner-v204.js','admin/stem-project-loader.js','admin/stem-media-loader-v235.js','admin/stem-media-health-v235.js','admin/stem-transport-v200.js','admin/stem-agent-v131.js','editor-agent.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb.css','agent-orb-particles.css','editor-agent-v87.css','editor-agent-v107.css'];
  for(const asset of assets){fs.mkdirSync(path.dirname(path.join(f.root,asset)),{recursive:true});fs.copyFileSync(asset,path.join(f.root,asset));}
  const layout=execFileSync(process.env.PHP_BINARY||'php',['-r',`
  function e($v){return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}function url($p){return $p;}function stem_format_duration($v){return '0:02';}
@@ -25,7 +26,7 @@ try{
  window.STONEFELLOW_NOTIFICATION_CENTER={};window.StonefellowPremiumVoiceV122={};
  window.VP3_ORB_CONFIG={ownerKey:'11',agentId:99,chatUrl:'/chat.php',voiceScript:'',drawerScript:''};
  </script>${['stem-master-clock-v201','stem-buffer-scheduler-v202','stem-loop-planner-v204','stem-transport-v200','stem-media-loader-v235','stem-project-loader','stem-editor','stem-media-health-v235','stem-agent-v131'].map(x=>`<script src="/admin/${x}.js"></script>`).join('')}
- <script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script><script data-worker="/admin/stem-analysis-worker.js" src="/admin/stem-analysis.js"></script><script data-meter="/admin/stem-mix-meter.js" src="/admin/stem-whole-mix.js"></script><script src="/admin/stem-refinement.js"></script></body></html>`;
+ <script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script><script data-worker="/admin/stem-analysis-worker.js" src="/admin/stem-analysis.js"></script><script data-meter="/admin/stem-mix-meter.js" src="/admin/stem-whole-mix.js"></script><script src="/admin/stem-refinement.js"></script><script data-endpoint="/api/stem-listening.php" src="/admin/stem-listening.js"></script></body></html>`;
  fs.writeFileSync(path.join(f.root,'fixture.html'),html);
  fs.writeFileSync(path.join(f.root,'studio-test.php'),`<?php header('Content-Type: application/json');$p=json_decode(file_get_contents('php://input'),true);echo json_encode(['ok'=>true,'session_id'=>1,'conversation_id'=>101,'history'=>[],'history_id'=>1,'assistant_message_id'=>55,'answer'=>'Your production is private.','commands'=>[]]);`);
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_EXECUTABLE_PATH,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
@@ -371,6 +372,55 @@ try{
  assert.ok(wave.subarray(44,split).some(x=>x));
  assert.ok(wave.subarray(split,split+48000*4).every(x=>x===0));
  assert.ok(wave.subarray(split+48000*4).some(x=>x));
+ // This is a simulated provider boundary. Exact request bytes must match
+ // the preview even when the browser also holds a second mix.
+ let listenConsent={enabled:false,version:0};
+ const listeningCalls=[],reviews=[];
+ await page.route('**/api/stem-listening.php',route=>{
+   const req=route.request(),meta=JSON.parse(req.headers()['x-vp3-selection']),body=req.postDataBuffer();
+   listeningCalls.push({meta,body});
+   const action=meta.action;
+   if(action==='prepare')return route.fulfill({json:{ok:true,revision:'test-revision'}});
+   if(action==='consent')listenConsent={enabled:meta.enabled,version:listenConsent.version+1};
+   if(action==='submit')reviews.unshift({id:701,request_id:meta.request,from_ms:meta.from_ms,frames:(body.length-44)/4,
+     variant:meta.variant,created_at:1780000000,sent_at:1780000000,state:'completed',model:'gpt-6.3-astra',
+     family:'vocal',concern:'balance',energy:'medium',recipe:'center',assessment:'Check the image near the chorus.',
+     plan:{recipe:'center',learned_from:null},input_sha256:'test'});
+   if(action==='generate')Object.assign(reviews[0],{asset_id:'a'.repeat(32),applied:'center',feedback:0,made_at:1780000001});
+   if(action==='vote')reviews[0].feedback=meta.vote;
+   return route.fulfill({json:{ok:true,review:701,consent:listenConsent,reviews}});
+ });
+ const listening=page.getByRole('dialog',{name:'AI listening',exact:true});
+ const listenButton=name=>listening.getByRole('button',{name,exact:true});
+ const listenToggle=listening.getByRole('switch',{name:'Allow AI listening'});
+ const submissions=()=>listeningCalls.filter(x=>x.meta.action==='submit');
+ await refineButton('AI listening').click();
+ await listening.getByText('Allow AI listening · Off').waitFor({timeout:6000});
+ assert.equal(await listenButton('Send to Astra').isVisible(),false);
+ await listenToggle.click();
+ await listening.getByLabel('Source',{exact:true}).selectOption('B');
+ await listenButton('Prepare passage').click();
+ await listenButton('Send to Astra').waitFor({timeout:6000});
+ assert.equal(submissions().length,0);
+ const previewBytes=await listening.locator('audio').evaluate(async el=>{
+   const bytes=await (await fetch(el.src)).arrayBuffer();
+   const digest=await crypto.subtle.digest('SHA-256',bytes);
+   return {hash:[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join(''),length:bytes.byteLength};
+ });
+ assert.equal(previewBytes.length,split,'only one variant and no WAV comparison gap');
+ assert.ok(await listening.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ if(process.env.STEM_RECOVERY_SCREENSHOT)await page.screenshot({path:process.env.STEM_RECOVERY_SCREENSHOT.replace('.png','-listening.png')});
+ await listenButton('Send to Astra').click();
+ await listenButton('Create reference WAV').waitFor({timeout:6000});
+ assert.equal(submissions().length,1);
+ const sent=submissions()[0];
+ assert.equal(sent.meta.variant,'B');assert.equal(sent.meta.confirmed,true);
+ assert.equal(createHash('sha256').update(sent.body).digest('hex'),previewBytes.hash);
+ assert.deepEqual(Object.keys(sent.meta).sort(),['action','confirmed','from_ms','request','revision','track','variant','version']);
+ await listenButton('Create reference WAV').click();await listenButton('Prefer').click();
+ await listening.locator('button[aria-pressed=true]',{hasText:'Prefer'}).waitFor({timeout:5000});
+ assert.equal(submissions().length,1);
+ await listenButton('Close').click();
  await refineButton('Cancel').click();assert.deepEqual(await trims(),beforeGroup);
  await reviewBest.click();await refineButton('Apply B').click();
  await page.waitForFunction(id=>window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).trimDb===-1.5,moves[0].id,{timeout:6000});
@@ -379,6 +429,19 @@ try{
  await page.evaluate(()=>window.VP3AgentOrb.close());
  await page.keyboard.press('Control+z');assert.deepEqual(await trims(),beforeGroup);
  await page.unroute('**/studio-test.php');
+ await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.seekTo(0));
+ await page.getByRole('button',{name:'Analyze stems',exact:true}).click();
+ await page.getByRole('button',{name:'AI listening',exact:true}).click();
+ await listening.getByText('Allow AI listening · On').waitFor({timeout:6000});
+ await listening.getByLabel('Length (seconds)').fill('0.65');
+ await listenButton('Prepare passage').click();
+ try{await listenButton('Send to Astra').waitFor({timeout:9000});}catch(error){console.log('Listening',await listening.innerText(),errors);throw error;}
+ await listenToggle.click();
+ await listening.getByText('Allow AI listening · Off').waitFor({timeout:6000});
+ assert.equal(await listenButton('Send to Astra').isVisible(),false);
+ assert.equal(submissions().length,1,'switching off discards the new local capture');
+ await listenButton('Close').click();
+ console.log('STEM_LISTENING_BROWSER=PASS opt-in, exact single-pass audio, no auto-submit, receipt, private reference, feedback and revocation');
  console.log('STEM_REFINEMENT_BROWSER=PASS actual repeated master passes, cancellation, earlier winner, stereo WAV, explicit Apply and undo');
  console.log('STEM_WHOLE_BROWSER=PASS master PCM, per-stem level changes, cancellation, coordinated Apply and one undo');
  console.log('STEM_ENGINEERING_BROWSER=PASS mobile EQ response and Apply, compressor ratio, stereo pan and cancellation');

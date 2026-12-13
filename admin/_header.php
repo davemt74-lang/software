@@ -114,6 +114,7 @@ $adminUserMenuLinks[]=['label'=>'Sign out','url'=>url('/logout.php'),'group'=>'s
       <section class="admin-nav-group admin-nav-group-music" data-admin-nav-group="music" data-admin-nav-default="closed">
         <button class="admin-nav-group-toggle" type="button" aria-expanded="false" aria-controls="admin-nav-music"><span>Music</span><span class="admin-nav-group-chevron">⌄</span></button>
         <div class="admin-nav-group-links" id="admin-nav-music" hidden>
+          <?php if (user_has_role('admin',$user)): ?><a class="<?= $adminActive === 'soundbase' ? 'active' : '' ?>" href="<?= e(url('/admin/stem-soundbase.php')) ?>"><span>VP3 Soundbase</span></a><?php endif; ?>
           <?php if ($isArtistAdmin && has_permission('admin.access')): ?><a class="<?= $adminActive === 'artist-workspace' ? 'active' : '' ?>" href="<?= e(url('/admin/artist.php')) ?>"><span>Artist Workspace</span></a><?php endif; ?>
           <?php if (has_permission('shows.manage')): ?><a class="<?= $adminActive === 'shows' ? 'active' : '' ?>" href="<?= e(url($isArtistAdmin?'/admin/artist-shows.php':'/admin/shows.php')) ?>"><span>Shows</span></a><?php endif; ?>
           <?php if (has_permission('photos.manage')): ?><a class="<?= $adminActive === 'photos' ? 'active' : '' ?>" href="<?= e(url($isArtistAdmin?'/admin/artist-media.php':'/admin/photos.php')) ?>"><span>Photos</span></a><?php endif; ?>

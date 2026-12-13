@@ -27,3 +27,12 @@ dialog.vp3-trim-preview{width:min(470px,94vw);padding:20px}
 .vp3-refine :is(th,td){text-align:right;color:inherit;font:inherit;letter-spacing:normal;text-transform:none;overflow-wrap:anywhere;padding:6px 3px;border-bottom:1px solid #354758}
 .vp3-refine th:first-child{text-align:left;white-space:nowrap}
 .vp3-refine tr.chosen{color:#75ecd7;background:#183636}
+.vp3-listening section{min-width:0}
+.vp3-listening h3{margin:18px 0 6px}
+.vp3-listening label{font:inherit;color:inherit;margin:8px 0}
+.vp3-listening :is(select,input){box-sizing:border-box;width:100%;font:inherit;color:inherit;background:#1b2a38;padding:6px 10px;border:1px solid #546579;border-radius:8px}
+.vp3-listening audio{width:100%;margin:8px 0}
+.vp3-listening summary{cursor:pointer;color:#86decd;padding:8px 0}
+.vp3-listening section>button{margin:8px 6px 4px 0}
+.vp3-listening button[role=switch][aria-checked=false]{background:#334759;color:white}
+.vp3-listening :is(p,h3){overflow-wrap:anywhere}

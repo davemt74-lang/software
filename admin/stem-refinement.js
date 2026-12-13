@@ -128,15 +128,15 @@
     const reduction=Math.max(0,...both.map((m,i)=>m.peak+db[i]+1));
     return db.map(g=>10**((g-reduction)/20));
   }
-  function download({a,b},scale,n){
-    const rate=a.sampleRate,size=(2*n+rate)*4;
+  function wav(buffers,scale,n){
+    const rate=buffers[0].sampleRate,size=(buffers.length*n+(buffers.length-1)*rate)*4;
     const data=new DataView(new ArrayBuffer(44+size));
     const text=(at,s)=>{for(let i=0;i<s.length;i++)data.setUint8(at+i,s.charCodeAt(i));};
     const u32=(at,value)=>data.setUint32(at,value,true);
     const u16=(at,value)=>data.setUint16(at,value,true);
     text(0,'RIFF');u32(4,size+36);text(8,'WAVEfmt ');u32(16,16);u16(20,1);u16(22,2);
     u32(24,rate);u32(28,rate*4);u16(32,4);u16(34,16);text(36,'data');u32(40,size);
-    [a,b].forEach((buffer,index)=>{
+    buffers.forEach((buffer,index)=>{
       const offset=44+index*(n+rate)*4;
       for(let c=0;c<2;c++){
         const samples=buffer.getChannelData(c);
@@ -146,8 +146,11 @@
         }
       }
     });
+    return new Blob([data],{type:'audio/wav'});
+  }
+  function download({a,b},scale,n){
     const link=document.createElement('a');
-    link.href=URL.createObjectURL(new Blob([data],{type:'audio/wav'}));
+    link.href=URL.createObjectURL(wav([a,b],scale,n));
     link.download='VP3-level-matched-AB.wav';link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   }
@@ -195,6 +198,10 @@
       if(valid())download(clips,scale,n);
       else status.textContent='Mix changed. Start a new comparison.';
     });
+    if(window.VP3StemListening)button(add(box,'div'),'AI listening',()=>{
+      if(!valid()){status.textContent='Mix changed. Start a new comparison.';return;}
+      stop();window.VP3StemListening.open({clips,plan,valid,n});
+    });
     function finish(choice){
       closed=true;stop();
       if(choice!=='cancel')pair=null;
@@ -204,5 +211,5 @@
     button(actions,'Apply B',()=>finish('apply'));button(actions,'Keep A',()=>finish('reject'));
     return open(actions,()=>finish('cancel'));
   }
-  window.VP3StemRefinement=Object.freeze({intent,run,compare});
+  window.VP3StemRefinement=Object.freeze({intent,run,compare,wav});
 })();
