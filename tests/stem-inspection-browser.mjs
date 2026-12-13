@@ -1,3 +1,4 @@
+import {probe} from './stem-origin.mjs';
 import assert from 'node:assert/strict';
 
 export async function inspectSong(page){
@@ -9,16 +10,19 @@ export async function inspectSong(page){
     const x=i>=48000&&i<48050?32767:Math.round((10000+7000*Math.sin(i/1800))*Math.sin(i*Math.PI/24));
     wav.writeInt16LE(x,44+i*4);wav.writeInt16LE(i>=14400&&i<36000?-x:x,46+i*4);
   }
-  let unavailable=false,report=null,calls=0;
+  let unavailable=false,report=null,calls=0,media=wav;
   const messages=[];
   page.on('request',req=>{if(/stem-listening|openai\.com/.test(req.url()))calls++;});
   await page.route('**/media.php?track=1*',route=>unavailable?route.fulfill({status:404,body:'missing'}):
-    route.fulfill({body:wav,headers:{'Content-Length':String(wav.length),'Content-Type':'audio/wav'}}));
+    route.fulfill({body:media,headers:{'Content-Length':String(media.length),'Content-Type':'audio/wav'}}));
   await page.route('**/api/stem-inspection.php',route=>{
     const req=route.request(),body=req.postDataJSON();
     assert.equal(req.method(),'POST');assert.ok(req.headers()['x-vp3-csrf']);
     messages.push(body.action);
-    if(body.action==='save')report=body.sources;
+    if(body.action==='save'){
+      report=body.sources;
+      assert.equal(body.version,report[0].origin?2:1);
+    }
     return route.fulfill({json:{ok:true,revision:'fixture',id:'a'.repeat(64),sources:report,skipped:0,
       runs:[{run_id:'a'.repeat(64),created_at:1780000000,media_revision:'fixture',source_count:report?.length,finding_count:22}]}});
   });
@@ -31,7 +35,9 @@ export async function inspectSong(page){
     assert.equal(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1),true);
     if(process.env.STEM_RECOVERY_SCREENSHOT)await page.screenshot({path:process.env.STEM_RECOVERY_SCREENSHOT.replace('.png','-inspect-'+name+'.png')});
   };
+  const origin=dialog.getByRole('checkbox',{name:'Check AI origin locally'});
   await trigger.click();
+  assert.equal(await origin.isChecked(),false);
   await scan();
   try{await dialog.getByText('20 sources inspected',{exact:true}).waitFor({timeout:25000});}
   catch(e){console.error('Inspection UI',await dialog.innerText());throw e;}
@@ -51,6 +57,7 @@ export async function inspectSong(page){
   await dialog.locator('audio').waitFor({timeout:5000});
   await btn('Save report').click();
   await btn('Saved').waitFor();
+  assert.ok(report.every(s=>!('origin' in s)));
   assert.equal(report.length,20);assert.equal(report[0].fullScale,100);
   assert.ok(!/base64|file_path|audio_url|\.php|fixture-/.test(JSON.stringify(report)));
   await btn('Go to timeline').click();
@@ -72,19 +79,67 @@ export async function inspectSong(page){
   await scan();
   await dialog.getByText(/No readable saved master/).waitFor({timeout:7000});
   assert.equal(await page.locator('.vi-pin').count(),0);
+  await origin.check();
   await btn('Play and inspect mix').click();
   try{await dialog.getByText('1 source inspected',{exact:true}).waitFor({timeout:9500});}
   catch(e){console.error('Live inspection UI',await dialog.innerText());throw e;}
   assert.ok((await dialog.getByLabel('Inspected source').innerText()).includes('Current mix'));
   assert.equal(await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.isPlaying()),false);
+  await dialog.getByText('At least 10 seconds of audio are needed.').waitFor({timeout:4000});
+  assert.equal(await origin.isChecked(),false);
+  await btn('Clear').click();
+
+  // Test local inference, interactive findings and saved evidence with identical
+  // metadata to the previous recording. Only the PCM has changed.
+  unavailable=false;
+  const impulse=probe(.12),noise=probe(0);
+  media=Buffer.alloc(44+48000*30*4);
+  wav.copy(media,0,0,44);media.writeUInt32LE(media.length-8,4);media.writeUInt32LE(media.length-44,40);
+  for(let i=0;i<48000*30;i++){
+    const value=Math.round((i<impulse.length?impulse[i]:noise[i-impulse.length])*32768);
+    media.writeInt16LE(value,44+i*4);media.writeInt16LE(value,46+i*4);
+  }
+  await dialog.getByLabel('Audio to inspect').selectOption('all');
+  await origin.check();
+  await scan();
+  await dialog.getByText('Pattern to review',{exact:true}).waitFor({timeout:15000});
+  assert.equal(await origin.isChecked(),false);
+  assert.equal(await dialog.locator('.vi-tick.origin').count(),1);
+  assert.equal(await page.locator('.vi-pin.origin').count(),1);
+  assert.deepEqual(messages,['save','list','read']);
+  await shot('origin');
+  await dialog.locator('.vi-wave .vi-tick').first().click();
+  assert.match(await dialog.locator('.vi-focus h3').innerText(),/Highest peak/);
+  await dialog.locator('.vi-passages .vi-tick.origin').click();
+  assert.match(await dialog.locator('.vi-focus h3').innerText(),/AI pattern/);
+  await dialog.getByLabel('Inspected source').selectOption('1');
+  await dialog.getByText(/Limited confidence on isolated stems/).waitFor();
+  assert.equal(await page.locator('.vi-pin.origin').count(),0);
+  await btn('Next source to review').click();
+  await btn('Review passage').click();
+  assert.match(await dialog.locator('.vi-focus h3').innerText(),/0:00.000 – 0:15.000/);
+  await btn('Save report').click();await btn('Saved').waitFor();
+  assert.equal(report[0].origin.sections.length,2);
+  assert.equal(report.length,20);
+  assert.ok(report.slice(1).every(s=>s.origin.reason==='short'&&s.origin.score===null));
+  assert.deepEqual(Object.keys(report[0].origin).sort(),['model','reason','score','sections']);
+  assert.ok(!report[0].events.some(e=>e.code==='origin'));
+  await btn('Go to timeline').click();
+  await page.locator('.vi-pin.origin').click();
+  await dialog.getByText('Pattern to review',{exact:true}).waitFor();
+  await btn('Clear').click();
+  await btn('Saved reports').click();await btn('Open').click();
+  await dialog.getByText('Pattern to review',{exact:true}).waitFor();
+  await btn('Listen here').click();
+  await dialog.locator('audio').waitFor();
   await btn('Clear').click();
   await dialog.getByLabel('Audio to inspect').selectOption('stems');
-  await scan();await btn('Cancel').click();await dialog.waitFor({state:'hidden'});
+  await origin.check();await scan();await btn('Cancel').click();await dialog.waitFor({state:'hidden'});
   await page.waitForTimeout(200);
   assert.equal(await page.locator('.vi-pin').count(),0);
-  assert.deepEqual(messages,['save','list','read']);assert.equal(calls,0,'inspection made no listening or external AI request');
+  assert.deepEqual(messages,['save','list','read','save','list','read']);assert.equal(calls,0,'inspection made no listening or external AI request');
   await page.setViewportSize({width:1440,height:900});
   await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.seekTo(0));
   await page.unroute('**/media.php?track=1*');await page.unroute('**/api/stem-inspection.php');
-  console.log('STEM_INSPECTION_BROWSER=PASS saved master, 19 real MP3s, live mix, local preview, private report, marker navigation, cancellation, mobile and missing master');
+  console.log('STEM_INSPECTION_BROWSER=PASS opt-in local AI origin, passage pins, saved master, 19 real MP3s, live mix, local preview, private report, marker navigation, cancellation, mobile and missing master');
 }

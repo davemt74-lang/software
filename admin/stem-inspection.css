@@ -67,3 +67,29 @@ dialog.vp3-inspect{box-sizing:border-box;width:min(720px,96vw);max-height:92vh;m
   .vp3-inspect dl{grid-template-columns:repeat(2,1fr);gap:8px}
   .vp3-inspect .vi-wave{height:54px;gap:1px}
 }
+
+/* Origin screening belongs to the owner’s temporary inspection dialog. */
+.vp3-inspect label.vi-opt{display:flex;align-items:center;gap:12px;margin:6px 0 12px;padding:10px 12px;background:#202439;
+  border:1px solid #40435c;border-radius:10px;cursor:pointer;text-transform:none;letter-spacing:normal;font:inherit;color:#efeaff}
+.vp3-inspect .vi-opt input[type=checkbox]{appearance:auto;display:block;position:static;width:21px;min-width:21px;height:21px;
+  margin:0;padding:0;accent-color:#caafff;opacity:1;cursor:pointer}
+.vp3-inspect .vi-opt:has(input:checked){border-color:#c4a3ff}
+.vp3-inspect .vi-opt small{display:block;font-size:12px;color:#c9c9de;margin-top:2px}
+.vp3-inspect .vi-origin{padding:12px 14px;margin-top:10px;border-radius:10px;background:#212537}
+.vp3-inspect .vi-origin :is(.vi-result,li){display:flex;align-items:baseline;gap:3px 10px;flex-wrap:wrap;justify-content:space-between}
+.vp3-inspect .vi-result{color:#ddcfff;font-size:16px}
+.vp3-inspect .vi-result span{font-variant-numeric:tabular-nums;font-weight:650}
+.vp3-inspect .vi-origin p{color:#d6deed;font-size:13px;margin:6px 0}
+.vp3-inspect .vi-origin summary{color:#cbb3f6;padding-top:4px;font-size:13px}
+.vp3-inspect .vi-origin button{background:#49386c;border-color:#8266ab}
+.vp3-inspect .vi-origin ol{padding:0;margin:4px 0 0;font-size:13px;font-variant-numeric:tabular-nums}
+.vp3-inspect .vi-origin li{padding:5px 0;border-top:1px solid #383e54}
+.vp3-inspect .vi-origin li small{width:100%;color:#bcc6d6}
+:is(.vp3-inspect,.vp3-inspect-lane) .origin{--flag:#c4a3ff}
+.vp3-inspect .vi-passages{position:relative;margin:12px 0 0;height:28px;background:#0b141e;border-radius:5px;overflow:hidden}
+.vp3-inspect .vi-passages+.vi-wave{margin-top:3px}
+.vp3-inspect .vi-passages .vi-tick{position:absolute;top:0;bottom:0;min-height:0;padding:0;border:0;
+  border-radius:3px;box-shadow:inset 0 0 0 1px #151828;background:#886aba}
+.vp3-inspect .vi-passages .vi-tick:is(:hover,[aria-pressed=true]){background:#d7bcff}
+.vp3-inspect .vi-passages .vi-tick:focus-visible{outline-offset:-3px}
+@media(max-width:380px){.vp3-inspect .vi-actions button{flex:1 1 42%}}
