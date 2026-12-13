@@ -846,6 +846,16 @@ try {
                 $userId ?: null,
             ]);
 
+            // New projects have no incoming track ID for the usual post-write sync.
+            if(column_exists('tracks','workspace_id')&&table_exists('artist_workspaces_v181')){
+                $workspace=music_workspace_resources_v330_owner_workspace($pdo,$userId);
+                if($workspace){
+                    $pdo->prepare('UPDATE tracks SET workspace_id=? WHERE id=? AND owner_user_id=? AND workspace_id IS NULL')
+                        ->execute([(int)$workspace['id'],$trackId,$userId]);
+                    music_workspace_resources_v331_sync_track_graph($pdo,$trackId);
+                }
+            }
+
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -2719,8 +2729,7 @@ try {
                 0,
                 stem_cut(
                     trim(
-                        (string)$source['rpp_fx_summary']
-                        . ' · Library tempo: '
+                        'Library tempo: '
                         . rtrim(
                             rtrim(
                                 number_format(
@@ -2768,6 +2777,7 @@ try {
                         )
                         . ' · Library signature: '
                         . $signature
+                        . ' · ' . (string)$source['rpp_fx_summary']
                         . (
                             !empty($source['source_song_title'])
                                 ? ' · Library source: '

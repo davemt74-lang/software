@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../includes/stem-soundbase.php';
+require_once __DIR__.'/../includes/music-workspace-resources-v331.php';
 require_once __DIR__.'/../includes/stem-soundbase-report.php';
 require_once __DIR__.'/../includes/ai-service-policy-v1.php';
 require_once __DIR__.'/../includes/ai-service-usage-v1.php';
@@ -11,6 +12,8 @@ function sound_denied(callable $test,int $status): void{
     throw new RuntimeException('Missing access check '.$status);
 }
 // Make every account an editor. That alone must never permit disclosure.
+function table_exists(string $table): bool{return in_array($table,['tracks','track_projects','track_stems'],true);}
+function column_exists(string $table,string $column): bool{return table_exists($table)&&$column==='workspace_id';}
 function can_manage_track_production(array $track,array $user): bool{return true;}
 function user_has_role(string $role,array $user): bool{return $role==='admin'&&$user['id']===9;}
 function subscription_has_entitlement(array $user,string $key): bool{return true;}
@@ -69,10 +72,17 @@ foreach([2,3,9] as $uid){
     sound_denied(fn()=>stem_soundbase_submit($pdo,['id'=>$uid],11,$input,$wav,$transport),403);
 }
 sound_denied(fn()=>stem_soundbase_revision($pdo,33,$owner),403);
+$pdo->beginTransaction();
+$pdo->exec("UPDATE track_stems SET workspace_id=NULL WHERE id=111; UPDATE track_projects SET workspace_id=NULL WHERE id=101");
+sound_denied(fn()=>stem_soundbase_revision($pdo,11,$owner),403);
+music_workspace_resources_v331_sync_track_graph($pdo,11);
+check_sound(stem_soundbase_revision($pdo,11,$owner)===$revision,'new stem inherits its parent scope');
+$pdo->rollBack();
 foreach(["UPDATE track_stems SET workspace_id=20 WHERE id=111","UPDATE track_projects SET workspace_id=20 WHERE id=101",
     "UPDATE tracks SET owner_user_id=9 WHERE id=11","UPDATE artist_workspaces_v181 SET artist_user_id=2 WHERE id=10",
     "UPDATE track_stems SET rpp_fx_summary='Library tempo: 120 BPM' WHERE id=111"] as $sql){
     $pdo->beginTransaction();$pdo->exec($sql);
+    music_workspace_resources_v331_sync_track_graph($pdo,11);
     sound_denied(fn()=>$submit($input,$wav,$transport),403);$pdo->rollBack();
 }
 sound_denied(fn()=>$submit(array_replace($input,['confirmed'=>false]),$wav,$transport),422);

@@ -27,6 +27,7 @@ dialog.vp3-trim-preview{width:min(470px,94vw);padding:20px}
 .vp3-refine :is(th,td){text-align:right;color:inherit;font:inherit;letter-spacing:normal;text-transform:none;overflow-wrap:anywhere;padding:6px 3px;border-bottom:1px solid #354758}
 .vp3-refine th:first-child{text-align:left;white-space:nowrap}
 .vp3-refine tr.chosen{color:#75ecd7;background:#183636}
+dialog.vp3-listening{padding-top:0;scroll-padding-top:72px}
 .vp3-listening section{min-width:0}
 .vp3-listening h3{margin:18px 0 6px}
 .vp3-listening label{font:inherit;color:inherit;margin:8px 0}
