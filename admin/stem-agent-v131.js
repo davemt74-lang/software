@@ -36,9 +36,9 @@
   function syncVoiceButton(on){voiceButton.setAttribute('aria-pressed',on?'true':'false');voiceButton.classList.toggle('active',on);voiceButton.setAttribute('aria-label',on?'Stop voice conversation':'Start voice conversation');}
   function line(role,text,state=''){const el=document.createElement('article');el.className=`editor-agent-line ${role}`;el.innerHTML=`<small>${role==='user'?'You':'Stonefellow'}${state?` · ${esc(state)}`:''}</small><div>${esc(text)}</div>`;history.appendChild(el);history.scrollTop=history.scrollHeight;return el;}
   async function context(){try{return AgentContext?await AgentContext.refresh(false):{};}catch(error){return AgentContext?.snapshot?.()||{};}}
-  async function api(payload){
+  async function api(payload,signal){
     const agentContext=await context();
-    const r=await fetch(cfg.endpoint,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({csrf_token:cfg.csrf,track_id:Number(cfg.trackId),session_id:sessionId,conversation_id:Number(cfg.conversationId||0),agent_id:Number(cfg.agentId||0),agent_context:agentContext,...payload})});
+    const r=await fetch(cfg.endpoint,{method:'POST',signal,headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({csrf_token:cfg.csrf,track_id:Number(cfg.trackId),session_id:sessionId,conversation_id:Number(cfg.conversationId||0),agent_id:Number(cfg.agentId||0),agent_context:agentContext,...payload})});
     const raw=await r.text();let d=null;try{d=JSON.parse(raw);}catch(e){throw new Error(`Studio Agent returned an invalid response (${r.status}).`);}if(!r.ok||!d?.ok)throw new Error(d?.error||'Studio Agent request failed.');
     if(d.session_id){sessionId=Number(d.session_id);localStorage.setItem(key,String(sessionId));}
     if(d.conversation_id){cfg.conversationId=Number(d.conversation_id);AgentContext?.setConversationId?.(cfg.conversationId);}
@@ -244,7 +244,7 @@
     section.append(note,button);reply.append(section);
     let version=review.version||0,remembered=!!review.history_id;
     function render(){
-      note.textContent='Mix '+review.side+' · '+Object.keys(review.settings).length+' stems · '+(remembered?'Remembered for this song':'Only remember this combination if it should guide future suggestions.');
+      note.textContent=(review.goal||'Mix')+' '+review.side+' · '+Object.keys(review.settings).length+' stems · '+(remembered?'Remembered for this song':'Only remember this combination if it should guide future suggestions.');
       button.textContent=remembered?'Forget mix choice':'Remember '+review.side+' for this song';
       history.scrollTop=history.scrollHeight;
     }
@@ -260,14 +260,14 @@
   }
   function attachWholePreview(reply,id,plan){
     const button=document.createElement('button');
-    button.type='button';button.textContent='Compare whole mix';
+    button.type='button';button.textContent=plan.refinement?'Review best pass':'Compare whole mix';
     button.style.cssText='display:block;margin-top:10px;padding:10px 15px;border-radius:9px;background:#65e2cc;color:#092823;cursor:pointer';
     reply.append(button);history.scrollTop=history.scrollHeight;
     button.onclick=async()=>{
       if(busy)return;
       busy=true;button.disabled=true;
       try{
-        const {choice,reading}=await window.VP3WholeMix.show(plan);
+        const {choice,reading}=await (plan.refinement?window.VP3StemRefinement.compare(plan):window.VP3WholeMix.show(plan));
         if(choice==='cancel'){button.disabled=false;return;}
         if(!window.VP3WholeMix.current(plan))throw Error('Mix changed. Measure again.');
         if(choice==='reject'){
@@ -313,7 +313,8 @@
     voice?.stopListening(false);line('user',msg);busy=true;setAgentState('processing','Thinking…');const b=bridge();
     try{
       const whole=window.VP3WholeMix;
-      const passage=!preview&&whole?.intent(msg)?await whole.show():null;
+      const refine=!preview&&window.VP3StemRefinement?.intent(msg);
+      const passage=refine?await window.VP3StemRefinement.run(msg,api):!preview&&whole?.intent(msg)?await whole.show():null;
       if(passage?.choice==='cancel'){busy=false;line('assistant','Measurement cancelled. Mix unchanged.');setAgentState('idle');return;}
       const isWhole=preview?.plan.kind==='whole';
       const stillCurrent=()=>isWhole?whole.current(preview.plan):window.VP3StemAnalysis.current(preview.plan);
@@ -329,7 +330,7 @@
       };
       checkPreview();
       const d=await api({action:'send',message:msg,input_mode:inputMode,state,
-        ...(passage?{whole_a:passage.reading}:{}),
+        ...(passage?.refinement?{refinement:passage.refinement}:passage?{whole_a:passage.reading}:{}),
         ...(preview?{preview_id:preview.id,preview_value:preview.value,whole_b:preview.reading}:{})});
       const reply=line('assistant',d.commands?.length?'Working on it…':(d.answer||''));const results=[];
       for(const item of d.whole_controls||[])attachWholeChoice(reply,item.history_id,item);
@@ -345,7 +346,7 @@
           try{
             if(!isWhole||d.commands.length!==1||command.type!=='whole_trim'||JSON.stringify(command.moves)!==JSON.stringify(preview.plan.moves))
               throw Error('A matching whole-mix approval is required.');
-            runtime().applyWholeMix(command.moves);
+            runtime().applyWholeMix(command.moves,!!preview.plan.refinement);
             results.push({status:'success',verified:true,result:'Applied B to '+command.moves.length+' stems. Master sample peak '+preview.plan.a.peak+' → '+preview.reading.peak+' dBFS.'});
           }catch(error){results.push({status:'failed',verified:false,result:error.message});}
           continue;
@@ -447,6 +448,7 @@
   form.addEventListener('submit',e=>{e.preventDefault();const msg=input.value.trim();input.value='';sendMessage(msg,'text');});
   let qTimes=[];document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){if(window.VP3_ORB_ADAPTER?.hideBar)window.VP3AgentOrb?.close();else closePanel();return;}if(e.target.matches?.('input,textarea,select')||e.target.isContentEditable)return;if(e.key.toLowerCase()!=='q'){qTimes=[];return;}const now=Date.now();qTimes=qTimes.filter(t=>now-t<900);qTimes.push(now);if(qTimes.length>=3){qTimes=[];e.preventDefault();togglePanel();}});
   Object.assign(proof,{
+    refine:()=>{if(!busy){if(panel.hidden)togglePanel();void sendMessage('Refine my mix');}},
     conversationRef:()=>({id:continuity.conversationId(),agent:Number(cfg.agentId||0)}),
     state:()=>({state:busy?'thinking':voice?.isSpeaking()?'speaking':voice?.isListening()?'listening':'idle',recording:Boolean(runtime()?.isCoreRecording?.()||document.querySelector('[data-recording="true"],.is-recording,[data-agent-state="recording"]'))}),
     focus:()=>input.focus(),

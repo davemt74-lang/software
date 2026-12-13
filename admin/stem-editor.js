@@ -4935,8 +4935,8 @@
   }
 
   // Group trims form one undo entry. Validate every target before touching audio.
-  function applyWholeMix(moves){
-    if(!Array.isArray(moves)||moves.length<2||moves.length>4||new Set(moves.map(m=>m.id)).size!==moves.length)
+  function applyWholeMix(moves,refined=false){
+    if(!Array.isArray(moves)||moves.length<(refined?1:2)||moves.length>4||new Set(moves.map(m=>m.id)).size!==moves.length)
       throw Error('Invalid mix comparison.');
     const edits=moves.map(({id,before,after})=>{
       const stem=stemById(id);
@@ -22976,6 +22976,7 @@
     getContext:() => context,
     getMasterInput:() => busInput,
     getMasterSource:() => masterLiveMixTap || masterAnalyser,
+    getPlaybackAnchor:()=>masterClock?.snapshot()?.anchorClock,
     getStem:id => stemById(Number(id || 0)),
     getStemCaptureSource:id => {
       const stem = stemById(Number(id || 0));

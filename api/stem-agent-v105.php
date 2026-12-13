@@ -10,6 +10,7 @@ $input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($
 if(!hash_equals(csrf_token(),(string)($input['csrf_token']??''))){http_response_code(419);echo json_encode(['ok'=>false,'error'=>'Session expired.']);exit;}
 require_once dirname(__DIR__).'/includes/stem-agent-continuity-v235.php';
 require_once dirname(__DIR__).'/includes/stem-whole-mix.php';
+require_once dirname(__DIR__).'/includes/stem-refinement.php';
 $trackId=(int)($input['track_id']??0);$track=stem_agent_authorized_track_v235($pdo,$trackId,$user);
 if(!$track){http_response_code(403);echo json_encode(['ok'=>false,'error'=>'This Stem Studio project is not available to your account.']);exit;}
 if(!table_exists('agent_studio_sessions')||!table_exists('agent_studio_history')){http_response_code(503);echo json_encode(['ok'=>false,'error'=>'Run the v84 database upgrade first.']);exit;}
@@ -166,6 +167,16 @@ try{
     $canReview=static function()use($pdo,$user,$userId,$agent): bool{
         return !$agent||user_data_policy_can_use_v236($pdo,vp3_agent_chat_principal_v380($user,$agent),$userId,'knowledge','music-production',false);
     };
+    // A rehearsal isn't a chat turn or an edit. Only the completed search
+    // goes through the normal preview, approval and result ledger below.
+    if($action==='refine_step'){
+        $sources=stem_agent_v105_stems($trackId);
+        $state=(array)($input['state']??[]);
+        $health=stem_media_evidence($sources,(array)($state['media_health']??[]));
+        $memory=$canReview()?stem_whole_memory($pdo,$userId,$trackId,$agentId,$conversationId,$health):[];
+        $step=stem_refine_run($sources,$health,$state,(array)($input['refinement']??[]),$memory);
+        stem_agent_v105_json(true,['session_id'=>$sessionId,'conversation_id'=>$conversationId,'step'=>$step]);
+    }
     if($action==='whole_choice'){
         if(!$canReview()&&($input['choice']??'')!=='forget')throw new RuntimeException('Music production memory is disabled.');
         $media=stem_media_evidence(stem_agent_v105_stems($trackId),(array)($input['media_health']??[]));
@@ -283,7 +294,8 @@ try{
     unset($rawState['source_analysis']);
     $advice=preg_match('/\b(suggest|recommend|advice|preferences?)\b/i',$message);
     $explain=preg_match('/^(?:what (?:have you|did you) (?:learn|learned)(?: about (?:my |this |the )?(?:mix|song|track|stems?))?|(?:show|explain|review) (?:my )?(?:mix learning|learned (?:mix )?preferences|trim suggestions?))[?!. ]*$/i',$message);
-    $whole=preg_match('/\b(?:analy[sz]e|measure|review|improve|compare|balance|check|preview) (?:my |the |this )?(?:(?:whole|full|entire|combined) )?mix(?:es)?\b/i',$message)&&!preg_match('/\b(?:preferences|learning|adjustment|change|improvement)\b/i',$message);
+    $refining=isset($input['refinement'])||preg_match('/\b(?:refine|optimi[sz]e|fine[- ]?tune) (?:my |the |this )?(?:(?:whole|full|entire) )?mix\b/i',$message);
+    $whole=$refining||preg_match('/\b(?:analy[sz]e|measure|review|improve|compare|balance|check|preview) (?:my |the |this )?(?:(?:whole|full|entire|combined) )?mix(?:es)?\b/i',$message)&&!preg_match('/\b(?:preferences|learning|adjustment|change|improvement)\b/i',$message);
     $engineering=stem_engineering_intent($message);
     $previewRequest=$engineering!==''||preg_match('/\b(?:suggest|recommend|preview) (?:a |an |one |the )?(?:mix (?:change|adjustment|improvement)|trim (?:change|adjustment)|more headroom)\b/i',$message);
     $controls=[];$showPreferences=false;$learning=[];
@@ -303,6 +315,11 @@ try{
         $direct=['commands'=>[$command],'answer'=>'Apply the chosen preview.'];
     }elseif($media['stale']){
         $direct=['commands'=>[],'answer'=>'Project audio changed. Reload Studio before editing the new sources.'];
+    }elseif($refining){
+        $direct=isset($input['refinement'])
+            ?stem_refine_run($studioStems,$media,$rawState,(array)$input['refinement'],$wholeMemory)
+            :['answer'=>'Open Analyze and choose Refine mix to measure a passage.','commands'=>[]];
+        if(!empty($direct['next']))throw new RuntimeException('Finish measuring the passage before reviewing a mix.');
     }elseif($whole){
         $direct=stem_whole_plan($studioStems,$media,(array)($input['whole_a']??[]),$rawState,$wholeMemory);
     }elseif($engineering!==''){
@@ -329,7 +346,7 @@ try{
         foreach($wholeMemory as $review){
             $items=[];
             foreach($review['settings'] as $id=>$trim)$items[]=($names[$id]??'Stem').' '.$trim.' dB';
-            $labels[]='Whole mix '.$review['side'].' · '.implode(', ',$items).". Master peak A {$review['a']['peak']} dBFS, B {$review['b']['peak']} dBFS.";
+            $labels[]=($review['goal']??'Whole mix').' '.$review['side'].' · '.implode(', ',$items).". Master peak A {$review['a']['peak']} dBFS, B {$review['b']['peak']} dBFS.";
             $wholeControls[]=$review;
         }
         $answer=$labels?implode("\n",$labels):'No approved mix preferences for this song and conversation.';

@@ -219,6 +219,14 @@
     const top=element('header',null,dialog);
     element('h2','Stem analysis',top);
     action=element('button','Analyze stems',top);
+    const refine=element('button','Refine mix',top);
+    refine.onclick=()=>{
+      const agent=window.STONEFELLOW_STEM_AGENT_V131;
+      if(active||!agent?.refine||agent.state().state==='thinking'){
+        status.textContent='Finish analysis and wait for the Studio agent to be ready.';return;
+      }
+      dialog.close();agent.refine();
+    };
     const close=element('button','Close',top);close.onclick=()=>dialog.close();
     status=element('p','',dialog);status.setAttribute('role','status');
     element('p','Original audio before mixer settings. Quiet time uses 50 ms windows below −60 dBFS. Full-scale samples may indicate clipping. Loudness needs at least 0.4 seconds above the gate.',dialog);

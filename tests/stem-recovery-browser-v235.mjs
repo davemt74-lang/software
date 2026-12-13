@@ -7,7 +7,7 @@ import {recoveryFixture} from './stem-recovery-fixture-v235.mjs';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright');
 const f=await recoveryFixture();let browser;
 try{
- const assets=['admin/stem-whole-mix.js','admin/stem-mix-meter.js','admin/stem-analysis.css','admin/stem-analysis.js','admin/stem-analysis-worker.js','admin/admin.css','admin/stems-v107.css','admin/stems-extra-v107.css','admin/stem-controls.css','admin/stem-editor.js','admin/stem-master-clock-v201.js','admin/stem-buffer-scheduler-v202.js','admin/stem-project-loader.js','admin/stem-media-loader-v235.js','admin/stem-media-health-v235.js','admin/stem-transport-v200.js','admin/stem-agent-v131.js','editor-agent.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb.css','agent-orb-particles.css','editor-agent-v87.css','editor-agent-v107.css'];
+ const assets=['admin/stem-whole-mix.js','admin/stem-refinement.js','admin/stem-mix-meter.js','admin/stem-analysis.css','admin/stem-analysis.js','admin/stem-analysis-worker.js','admin/admin.css','admin/stems-v107.css','admin/stems-extra-v107.css','admin/stem-controls.css','admin/stem-editor.js','admin/stem-master-clock-v201.js','admin/stem-buffer-scheduler-v202.js','admin/stem-loop-planner-v204.js','admin/stem-project-loader.js','admin/stem-media-loader-v235.js','admin/stem-media-health-v235.js','admin/stem-transport-v200.js','admin/stem-agent-v131.js','editor-agent.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb.css','agent-orb-particles.css','editor-agent-v87.css','editor-agent-v107.css'];
  for(const asset of assets){fs.mkdirSync(path.dirname(path.join(f.root,asset)),{recursive:true});fs.copyFileSync(asset,path.join(f.root,asset));}
  const layout=execFileSync(process.env.PHP_BINARY||'php',['-r',`
  function e($v){return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}function url($p){return $p;}function stem_format_duration($v){return '0:02';}
@@ -24,8 +24,8 @@ try{
  window.calls=[];window.StonefellowEditorAgent={build:'fixture',hasSurface:()=>true};
  window.STONEFELLOW_NOTIFICATION_CENTER={};window.StonefellowPremiumVoiceV122={};
  window.VP3_ORB_CONFIG={ownerKey:'11',agentId:99,chatUrl:'/chat.php',voiceScript:'',drawerScript:''};
- </script>${['stem-master-clock-v201','stem-buffer-scheduler-v202','stem-transport-v200','stem-media-loader-v235','stem-project-loader','stem-editor','stem-media-health-v235','stem-agent-v131'].map(x=>`<script src="/admin/${x}.js"></script>`).join('')}
- <script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script><script data-worker="/admin/stem-analysis-worker.js" src="/admin/stem-analysis.js"></script><script data-meter="/admin/stem-mix-meter.js" src="/admin/stem-whole-mix.js"></script></body></html>`;
+ </script>${['stem-master-clock-v201','stem-buffer-scheduler-v202','stem-loop-planner-v204','stem-transport-v200','stem-media-loader-v235','stem-project-loader','stem-editor','stem-media-health-v235','stem-agent-v131'].map(x=>`<script src="/admin/${x}.js"></script>`).join('')}
+ <script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script><script data-worker="/admin/stem-analysis-worker.js" src="/admin/stem-analysis.js"></script><script data-meter="/admin/stem-mix-meter.js" src="/admin/stem-whole-mix.js"></script><script src="/admin/stem-refinement.js"></script></body></html>`;
  fs.writeFileSync(path.join(f.root,'fixture.html'),html);
  fs.writeFileSync(path.join(f.root,'studio-test.php'),`<?php header('Content-Type: application/json');$p=json_decode(file_get_contents('php://input'),true);echo json_encode(['ok'=>true,'session_id'=>1,'conversation_id'=>101,'history'=>[],'history_id'=>1,'assistant_message_id'=>55,'answer'=>'Your production is private.','commands'=>[]]);`);
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_EXECUTABLE_PATH,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
@@ -301,6 +301,85 @@ try{
  await page.keyboard.press('Control+z');
  assert.deepEqual(await trims(),beforeGroup);
  await page.unroute('**/studio-test.php');
+ // Let the real graph audition two variants. Have the fixture pick the
+ // earlier one so a last-pass-wins regression cannot silently pass.
+ await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.seekTo(0));
+ const refineMoves=[{...moves[0],after:-1.5}];
+ let measuredRun,refinePreview,chosenPass;
+ await page.route('**/studio-test.php',route=>{
+   const body=route.request().postDataJSON();
+   if(body.action==='refine_step'){
+     const {original,trials}=body.refinement;
+     if(trials.length<2){
+       const changes=trials.length?[{...refineMoves[0],after:-2.5}]:refineMoves;
+       return route.fulfill({json:{ok:true,step:{best:trials.length,next:{token:'t'+trials.length,moves:changes}}}});
+     }
+     const passes=trials.map((t,i)=>({...t.reading,pass:i+1,error:i+.1}));
+     refinePreview={kind:'whole',a:original,b:trials[0].reading,moves:refineMoves,labels:['Reduce backing'],
+       refinement:{goal:'vocal',title:'Vocal focus',pass:1,token:trials[0].token,passes}};
+     return route.fulfill({json:{ok:true,step:{next:null,preview:refinePreview}}});
+   }
+   if(body.action==='send'&&body.refinement){
+     measuredRun=body.refinement;
+     return route.fulfill({json:{ok:true,history_id:82,commands:[],answer:'Best pass 1.',preview:refinePreview}});
+   }
+   if(body.preview_id===82){
+     chosenPass=body.whole_b;
+     return route.fulfill({json:{ok:true,history_id:83,commands:[{type:'whole_trim',moves:refineMoves}]}});
+   }
+   return route.fulfill({json:{ok:true}});
+ });
+ await page.locator('.studio-agent-trigger').click();
+ const startRefine=async()=>{
+   await page.locator('.studio-agent-panel textarea').fill('Refine my mix for vocals');
+   await page.locator('.studio-agent-panel button[type=submit]').click();
+   assert.equal(await page.getByLabel('Mix goal',{exact:true}).inputValue({timeout:5000}),'vocal');
+   await page.getByRole('button',{name:'Start refinement'}).click();
+ };
+ const refineBox=page.locator('dialog.vp3-refine[open]');
+ const refineButton=name=>refineBox.getByRole('button',{name,exact:true});
+ await startRefine();
+ await page.waitForFunction(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.isPlaying(),null,{timeout:6000});
+ await refineButton('Cancel').click();
+ await refineBox.waitFor({state:'hidden',timeout:6000});
+ assert.deepEqual(await trims(),beforeGroup);
+ assert.equal(measuredRun,undefined);
+ await startRefine();
+ const reviewBest=page.getByRole('button',{name:'Review best pass',exact:true});
+ try{await reviewBest.click({timeout:24000});}catch(error){
+   console.log('Refinement',await refineBox.allTextContents(),errors,await page.locator('.editor-agent-line.assistant').last().innerText());throw error;
+ }
+ assert.deepEqual(await trims(),beforeGroup);
+ assert.deepEqual(Object.keys(measuredRun).sort(),['goal','original','target','trials']);
+ assert.equal(measuredRun.trials.length,2);
+ assert.equal(measuredRun.goal,'vocal');
+ for(const [i,t] of measuredRun.trials.entries()){
+   assert.deepEqual(Object.keys(t.reading).sort(),['from','levels','lufs','peak','rightPct','seconds']);
+   const shift=id=>t.reading.levels[id]-measuredRun.original.levels[id];
+   assert.ok(Math.abs(shift(moves[1].id))<.5,'Untouched channel drifted '+JSON.stringify(measuredRun));
+   assert.ok(Math.abs(shift(moves[0].id)-shift(moves[1].id)+1.5+i)<.2,JSON.stringify(measuredRun));
+ }
+ if(process.env.STEM_RECOVERY_SCREENSHOT)await page.screenshot({path:process.env.STEM_RECOVERY_SCREENSHOT.replace('.png','-refinement.png')});
+ assert.ok(await refineBox.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'review fits narrow screens');
+ await refineButton('Play A').click();await refineButton('Play B').click();await refineButton('Stop').click();
+ const [download]=await Promise.all([page.waitForEvent('download',{timeout:5000}),refineButton('Download A/B WAV').click()]);
+ const wave=fs.readFileSync(await download.path());
+ assert.equal(wave.toString('ascii',0,4),'RIFF');
+ assert.equal(wave.readUInt32LE(4),wave.length-8);
+ assert.equal(wave.readUInt16LE(22),2);assert.equal(wave.readUInt32LE(24),48000);
+ const split=44+(wave.length-44-48000*4)/2;
+ assert.ok(wave.subarray(44,split).some(x=>x));
+ assert.ok(wave.subarray(split,split+48000*4).every(x=>x===0));
+ assert.ok(wave.subarray(split+48000*4).some(x=>x));
+ await refineButton('Cancel').click();assert.deepEqual(await trims(),beforeGroup);
+ await reviewBest.click();await refineButton('Apply B').click();
+ await page.waitForFunction(id=>window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id).trimDb===-1.5,moves[0].id,{timeout:6000});
+ assert.deepEqual(chosenPass,measuredRun.trials[0].reading);
+ await page.waitForFunction(()=>window.VP3_ORB_ADAPTER.state().state==='idle');
+ await page.evaluate(()=>window.VP3AgentOrb.close());
+ await page.keyboard.press('Control+z');assert.deepEqual(await trims(),beforeGroup);
+ await page.unroute('**/studio-test.php');
+ console.log('STEM_REFINEMENT_BROWSER=PASS actual repeated master passes, cancellation, earlier winner, stereo WAV, explicit Apply and undo');
  console.log('STEM_WHOLE_BROWSER=PASS master PCM, per-stem level changes, cancellation, coordinated Apply and one undo');
  console.log('STEM_ENGINEERING_BROWSER=PASS mobile EQ response and Apply, compressor ratio, stereo pan and cancellation');
  console.log('STEM_PREVIEW_BROWSER=PASS mobile A/B, live gain, adjustment, cancel and reject');

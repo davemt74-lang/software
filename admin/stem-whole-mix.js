@@ -15,7 +15,7 @@
       &&loader()?.snapshot().stems.every(s=>s.state==='ready');
   }
   function current(plan){return safe()&&key()===plan.mixKey;}
-  async function readPcm({left,right,n,energy},rate,ids,from,signal){
+  async function readPcm({left,right,n,energy},rate,ids,from,signal,retain){
     if(n<rate*.4)throw Error('Choose a passage with at least 0.4 seconds of playback.');
     const offline=new OfflineAudioContext(2,Math.round(n*48000/rate),48000);
     const audio=offline.createBuffer(2,n,rate);
@@ -24,11 +24,12 @@
     const buffer=await offline.startRendering();signal.throwIfAborted();
     const m=await window.VP3StemAnalysis.measure(buffer,signal);
     if(m.peak===null||m.lufs===null||m.rightPct===null)throw Error('No measurable master signal. Choose a louder passage.');
+    retain?.(buffer);
     const levels={};
     ids.forEach((id,i)=>{if(energy[i]>0)levels[id]=Math.round(1000*Math.log10(energy[i]/n))/100;});
     return {from,seconds:m.duration,peak:m.peak,lufs:m.lufs,rightPct:m.rightPct,levels};
   }
-  async function pass(from,seconds,moves,stamp,signal,progress){
+  async function pass(from,seconds,moves,stamp,signal,progress,retain){
     const r=runtime();
     if(!safe()||stamp!==key())throw Error('Load all audio, finish recording and compare the current mix.');
     r.ensureAudioGraph();
@@ -63,7 +64,7 @@
         const start=performance.now();
         node.onprocessorerror=()=>reject(Error('Master measurement failed.'));
         node.port.onmessage=e=>resolve(e.data);
-        node.port.postMessage('start');
+        node.port.postMessage({type:'start',at:r.getPlaybackAnchor?.()??ctx.currentTime});
         timer=setInterval(()=>{
           const elapsed=(performance.now()-start)/1000;
           progress(Math.min(elapsed,seconds).toFixed(1)+' / '+seconds+' s');
@@ -86,7 +87,7 @@
       if(r.canMeasureMix())await r.seekTo(from);
     }
     signal.throwIfAborted();progress('Measuring the master…');
-    const reading=await readPcm(pcm,ctx.sampleRate,ids,from,signal);
+    const reading=await readPcm(pcm,ctx.sampleRate,ids,from,signal,retain);
     if(stamp!==key()||!safe())throw Error('Mix changed while playing. Measure again.');
     return reading;
   }
@@ -152,5 +153,5 @@
     document.addEventListener('visibilitychange',dismiss);window.addEventListener('pagehide',dismiss);
     box.showModal();return promise;
   }
-  window.VP3WholeMix=Object.freeze({intent,show,current});
+  window.VP3WholeMix=Object.freeze({intent,show,current,key,safe,pass});
 })();

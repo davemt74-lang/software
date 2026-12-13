@@ -59,6 +59,26 @@ function stem_whole_save(PDO $pdo,int $uid,int $song,int $agent,int $conversatio
     return ['choice'=>$choice,'version'=>$r['whole_version']];
 }
 
+// Only use audible, currently authorized stem taps. Some may be at the
+// trim floor and still contribute to a vocal comparison.
+function stem_whole_levels(array $media,array $data,array $state,bool $includeFloor=false): array
+{
+    $rows=array_column($state['stems']??[],null,'id');
+    $solo=(bool)array_filter($rows,static fn($row)=>!empty($row['solo']));
+    $buses=array_column($state['buses']??[],null,'key');
+    $levels=[];
+    foreach($media['states'] as $id=>$status){
+        $level=$data['levels'][$id]??null;$row=$rows[$id]??[];
+        $bus=$buses[$row['route']??'direct']??[];
+        if(!empty($bus['muted'])||($bus['volume']??1)<=0)continue;
+        if(!(is_int($level)||is_float($level))||!is_finite($level)||$level< -60||$level>60||
+            !empty($row['muted'])||($solo&&empty($row['solo']))||($row['volume']??0)<=0||
+            !is_numeric($row['trim']??null)||$row['trim']< ($includeFloor?-12:-11.5)||$row['trim']>12)continue;
+        $levels[$id]=$level;
+    }
+    return $levels;
+}
+
 function stem_whole_plan(array $sources,array $media,array $data,array $state,array $memory): array
 {
     $answer=static fn($text,$preview=null)=>['answer'=>$text,'preview'=>$preview,'commands'=>[]];
@@ -69,18 +89,7 @@ function stem_whole_plan(array $sources,array $media,array $data,array $state,ar
     $report="Master from {$a['from']}s for {$a['seconds']}s · {$a['peak']} dBFS sample peak · {$a['lufs']} LUFS · {$a['rightPct']}% right energy.";
     $rows=array_column($state['stems']??[],null,'id');
     $names=array_column($sources,'stem_name','id');
-    $solo=(bool)array_filter($rows,static fn($row)=>!empty($row['solo']));
-    $buses=array_column($state['buses']??[],null,'key');
-    $levels=[];
-    foreach($media['states'] as $id=>$status){
-        $level=$data['levels'][$id]??null;$row=$rows[$id]??[];
-        $bus=$buses[$row['route']??'direct']??[];
-        if(!empty($bus['muted'])||($bus['volume']??1)<=0)continue;
-        if(!(is_int($level)||is_float($level))||!is_finite($level)||$level< -60||$level>60||
-            !empty($row['muted'])||($solo&&empty($row['solo']))||($row['volume']??0)<=0||
-            !is_numeric($row['trim']??null)||$row['trim']< -11.5||$row['trim']>12)continue;
-        $levels[$id]=$level;
-    }
+    $levels=stem_whole_levels($media,$data,$state);
     if(count($levels)<2)return $answer($report.' Fewer than two eligible stems were active in this passage. Try a denser passage.');
     arsort($levels,SORT_NUMERIC);
     $highest=reset($levels);
@@ -123,11 +132,11 @@ function stem_whole_verified(array $binding,array $changes): bool
             ||abs($move['before']-$change['before'])>.00001||abs($move['after']-$change['after'])>.00001)return false;
         unset($expected[$path]);
     }
-    return !$expected&&count($plan['moves'])>=2;
+    return !$expected&&count($plan['moves'])>=(isset($plan['refinement'])?1:2);
 }
 
 function stem_whole_review(array $plan,string $side): array
 {
     return ['side'=>$side,'group'=>$plan['group'],'settings'=>array_column($plan['moves'],$side==='A'?'before':'after','id'),
-        'a'=>$plan['a'],'b'=>$plan['b']];
+        'a'=>$plan['a'],'b'=>$plan['b'],'goal'=>$plan['refinement']['title']??null];
 }

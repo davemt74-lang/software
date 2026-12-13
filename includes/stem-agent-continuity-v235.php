@@ -351,6 +351,7 @@ function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conver
         $state=$input['state']??[];
         $b=stem_whole_reading((array)($input['whole_b']??[]));
         $prior=$wholeMemory[$plan['group']]??null;
+        if(isset($plan['refinement'])&&$b!=$plan['b'])throw new RuntimeException('The selected pass changed. Refine the mix again.');
         if(!$b||abs($b['from']-$plan['a']['from'])>.02||abs($b['seconds']-$plan['a']['seconds'])>.25
             ||!empty($state['recording'])||!empty($state['live_mix'])||stem_whole_revision($state)!==$plan['mix_revision']
             ||($prior?[$prior['history_id'],$prior['version']]:null)!==$plan['learned_from'])
