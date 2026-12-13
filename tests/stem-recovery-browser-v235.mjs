@@ -7,7 +7,7 @@ import {recoveryFixture} from './stem-recovery-fixture-v235.mjs';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright');
 const f=await recoveryFixture();let browser;
 try{
- const assets=['admin/stem-whole-mix.js','admin/stem-refinement.js','admin/stem-mix-meter.js','admin/stem-analysis.css','admin/stem-analysis.js','admin/stem-analysis-worker.js','admin/admin.css','admin/stems-v107.css','admin/stems-extra-v107.css','admin/stem-controls.css','admin/stem-editor.js','admin/stem-master-clock-v201.js','admin/stem-buffer-scheduler-v202.js','admin/stem-project-loader.js','admin/stem-media-loader-v235.js','admin/stem-media-health-v235.js','admin/stem-transport-v200.js','admin/stem-agent-v131.js','editor-agent.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb.css','agent-orb-particles.css','editor-agent-v87.css','editor-agent-v107.css'];
+ const assets=['admin/stem-whole-mix.js','admin/stem-refinement.js','admin/stem-mix-meter.js','admin/stem-analysis.css','admin/stem-analysis.js','admin/stem-analysis-worker.js','admin/admin.css','admin/stems-v107.css','admin/stems-extra-v107.css','admin/stem-controls.css','admin/stem-editor.js','admin/stem-master-clock-v201.js','admin/stem-buffer-scheduler-v202.js','admin/stem-loop-planner-v204.js','admin/stem-project-loader.js','admin/stem-media-loader-v235.js','admin/stem-media-health-v235.js','admin/stem-transport-v200.js','admin/stem-agent-v131.js','editor-agent.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb.css','agent-orb-particles.css','editor-agent-v87.css','editor-agent-v107.css'];
  for(const asset of assets){fs.mkdirSync(path.dirname(path.join(f.root,asset)),{recursive:true});fs.copyFileSync(asset,path.join(f.root,asset));}
  const layout=execFileSync(process.env.PHP_BINARY||'php',['-r',`
  function e($v){return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}function url($p){return $p;}function stem_format_duration($v){return '0:02';}
@@ -24,7 +24,7 @@ try{
  window.calls=[];window.StonefellowEditorAgent={build:'fixture',hasSurface:()=>true};
  window.STONEFELLOW_NOTIFICATION_CENTER={};window.StonefellowPremiumVoiceV122={};
  window.VP3_ORB_CONFIG={ownerKey:'11',agentId:99,chatUrl:'/chat.php',voiceScript:'',drawerScript:''};
- </script>${['stem-master-clock-v201','stem-buffer-scheduler-v202','stem-transport-v200','stem-media-loader-v235','stem-project-loader','stem-editor','stem-media-health-v235','stem-agent-v131'].map(x=>`<script src="/admin/${x}.js"></script>`).join('')}
+ </script>${['stem-master-clock-v201','stem-buffer-scheduler-v202','stem-loop-planner-v204','stem-transport-v200','stem-media-loader-v235','stem-project-loader','stem-editor','stem-media-health-v235','stem-agent-v131'].map(x=>`<script src="/admin/${x}.js"></script>`).join('')}
  <script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script><script data-worker="/admin/stem-analysis-worker.js" src="/admin/stem-analysis.js"></script><script data-meter="/admin/stem-mix-meter.js" src="/admin/stem-whole-mix.js"></script><script src="/admin/stem-refinement.js"></script></body></html>`;
  fs.writeFileSync(path.join(f.root,'fixture.html'),html);
  fs.writeFileSync(path.join(f.root,'studio-test.php'),`<?php header('Content-Type: application/json');$p=json_decode(file_get_contents('php://input'),true);echo json_encode(['ok'=>true,'session_id'=>1,'conversation_id'=>101,'history'=>[],'history_id'=>1,'assistant_message_id'=>55,'answer'=>'Your production is private.','commands'=>[]]);`);
@@ -355,7 +355,9 @@ try{
  assert.equal(measuredRun.goal,'vocal');
  for(const [i,t] of measuredRun.trials.entries()){
    assert.deepEqual(Object.keys(t.reading).sort(),['from','levels','lufs','peak','rightPct','seconds']);
-   assert.ok(Math.abs(t.reading.levels[moves[0].id]-measuredRun.original.levels[moves[0].id]+1.5+i)<.6,JSON.stringify(measuredRun));
+   const shift=id=>t.reading.levels[id]-measuredRun.original.levels[id];
+   assert.ok(Math.abs(shift(moves[1].id))<.5,'Untouched channel drifted '+JSON.stringify(measuredRun));
+   assert.ok(Math.abs(shift(moves[0].id)-shift(moves[1].id)+1.5+i)<.2,JSON.stringify(measuredRun));
  }
  assert.ok(await refineBox.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'review fits narrow screens');
  await refineButton('Play A').click();await refineButton('Play B').click();await refineButton('Stop').click();

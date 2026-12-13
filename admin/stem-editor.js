@@ -22976,6 +22976,7 @@
     getContext:() => context,
     getMasterInput:() => busInput,
     getMasterSource:() => masterLiveMixTap || masterAnalyser,
+    getPlaybackAnchor:()=>masterClock?.snapshot()?.anchorClock,
     getStem:id => stemById(Number(id || 0)),
     getStemCaptureSource:id => {
       const stem = stemById(Number(id || 0));

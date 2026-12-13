@@ -211,3 +211,24 @@ assert.doesNotMatch(studio.match(/function waitForSeek[\s\S]*?\n  }/)?.[0]||'',/
 
 console.log('STEM_TRANSPORT_V200=PASS');
 console.log('STEM_TRANSPORT_HARDENING_V208=PASS');
+
+// A scheduled start can fall halfway through a render quantum. Skip the
+// transport lead-in on every tap but retain any silence inside the song.
+{
+  let Meter,output;
+  const env={currentFrame:0,sampleRate:48000,registerProcessor:(_,type)=>{Meter=type;},
+    AudioWorkletProcessor:class{constructor(){this.port={postMessage:data=>{output=data;}};}}};
+  vm.runInNewContext(fs.readFileSync('admin/stem-mix-meter.js','utf8'),env);
+  const meter=new Meter({processorOptions:{count:1,limit:4}});
+  meter.port.onmessage({data:{type:'start',at:6/48000}});
+  for(const chunk of [[9,9,9,9],[9,9,0,1],[2,3,9,9]]){
+    const plane=Float32Array.from(chunk);
+    meter.process([[plane],[plane]],[[plane]]);
+    env.currentFrame+=plane.length;
+  }
+  assert.equal(output.n,4);
+  assert.deepEqual([...output.left],[0,1,2,3]);
+  assert.deepEqual([...output.right],[0,1,2,3]);
+  assert.equal(output.energy[0],14);
+  console.log('STEM_METER=PASS scheduled start and partial render quanta');
+}

@@ -64,7 +64,7 @@
         const start=performance.now();
         node.onprocessorerror=()=>reject(Error('Master measurement failed.'));
         node.port.onmessage=e=>resolve(e.data);
-        node.port.postMessage('start');
+        node.port.postMessage({type:'start',at:r.getPlaybackAnchor?.()??ctx.currentTime});
         timer=setInterval(()=>{
           const elapsed=(performance.now()-start)/1000;
           progress(Math.min(elapsed,seconds).toFixed(1)+' / '+seconds+' s');

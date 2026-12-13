@@ -113,6 +113,14 @@ function stem_refine_run(array $sources,array $media,array $state,array $request
             throw new RuntimeException('A proposed stem was silent in this pass. Choose a longer passage.');
         if(array_diff_key($all,$observed)||array_diff_key($observed,$all))
             throw new RuntimeException('The active stems changed between passes. Try again.');
+        // A changed reading on an untouched channel is timing or playback
+        // drift. Never award a better score for losing part of a passage.
+        $untouched=array_diff_key($all,array_column($moves,null,'id'));
+        foreach($untouched as $id=>$db){
+            if(abs($observed[$id]-$db)>.5){
+                return $finish('Playback varied by more than 0.5 dB on an unchanged stem. Try a longer passage. Kept the original.');
+            }
+        }
         if($goal==='vocal'){
             $gain=stem_refine_vocal_ratio($observed,$vocals)-$initial;
         }else $gain=$a[$goal]-$b[$goal];

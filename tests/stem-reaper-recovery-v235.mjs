@@ -310,6 +310,9 @@ try{
  assert.equal((await refineStep({...headroom,trials:[...headroom.trials,headroom.trials[0]]})).ok,false);
  const front={goal:'vocal',target:2,original:wholeA,trials:[]};
  assert.match((await refineStep(front,separate)).step.answer,/No overlap/);
+ const drift=structuredClone(front);
+ await trial(drift,{levels:{[vox]:-10.8,[guitar]:-18.2}});
+ assert.match((await next(drift)).answer,/unchanged stem/);
  const vocalTrial=structuredClone(front);
  assert.deepEqual(await trial(vocalTrial,{levels:{[vox]:-10,[guitar]:-17.4}}),[{id:guitar,before:0,after:-1.4}]);
  assert.deepEqual(await trial(vocalTrial,{levels:{[vox]:-10,[guitar]:-18},peak:-.7}),[{id:guitar,before:0,after:-2}]);
