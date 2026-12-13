@@ -17,8 +17,12 @@ function vp3_personal_setting_read_v1(PDO $pdo,int $owner,int $agent,string $spe
 /** Only internal allowlisted handlers can save. The caller holds the owner transaction. */
 function vp3_personal_setting_store_v1(PDO $pdo,int $owner,int $agent,string $specialist,string $name,int $revision,array $body): int
 {
-    if(!$pdo->inTransaction()||$specialist!=='education'||$name!=='example_order'
-        ||!in_array($body['value']??null,['standard','example_first'],true))throw new LogicException('Unsupported personal setting.');
+    $education=$specialist==='education'&&$name==='example_order'
+        &&in_array($body['value']??null,['standard','example_first'],true);
+    $operator=$specialist==='operator'&&$name==='app_layout'&&($body['format']??null)===1
+        &&function_exists('vp3_operator_layout_validate_v1')
+        &&vp3_operator_layout_validate_v1($body['layout']??null)===$body['layout'];
+    if(!$pdo->inTransaction()||!($education||$operator))throw new LogicException('Unsupported personal setting.');
     $args=[$revision+1,json_encode($body,JSON_THROW_ON_ERROR),$owner,$agent,$specialist,$name];
     if(!$revision){
         $q=$pdo->prepare('INSERT INTO agent_personal_settings_v1 (revision,body_json,owner_user_id,agent_id,specialist,setting_name) VALUES(?,?,?,?,?,?)');
@@ -28,7 +32,7 @@ function vp3_personal_setting_store_v1(PDO $pdo,int $owner,int $agent,string $sp
         $args[]=$revision;
     }
     $q->execute($args);
-    if($q->rowCount()!==1)throw new RuntimeException('Your setting changed. Open Education again.',409);
+    if($q->rowCount()!==1)throw new RuntimeException('Your setting changed. Reopen '.ucfirst($specialist).'.',409);
     return $revision+1;
 }
 

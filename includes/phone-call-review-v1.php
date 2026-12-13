@@ -180,12 +180,18 @@ function vp3_call_review_request_v1(PDO $pdo,array $scope,array $input):array
     vp3_phone_voicemail_require_private_v1();
     if(!$scope['conversation_id']||!vp3_call_review_ready_v1($pdo))vp3_call_review_unavailable_v1();
     $mode=$input['mode']??'';
-    if(!in_array($mode,['insights','practice','brief','load','coach','save','preference','learn','forget','strategy','remove_strategy','improvement','guidance','task','reminder','appointment'],true))vp3_call_review_unavailable_v1();
+    if(!in_array($mode,['app_layout','insights','practice','brief','load','coach','save','preference','learn','forget','strategy','remove_strategy','improvement','guidance','task','reminder','appointment'],true))vp3_call_review_unavailable_v1();
     return vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$input,$scope,$mode){
         $owner=$scope['owner_user_id'];$lock=vp3_phone_workspace_lock_v1($pdo);
         $q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.$lock);$q->execute([$owner]);
         if(!$q->fetchColumn())vp3_call_review_unavailable_v1();$q->closeCursor();
         $scope=vp3_phone_contact_private_v1($pdo,$scope,$input);
+        if($mode==='app_layout'){
+            require_once __DIR__.'/phone-operator-app-v1.php';
+            $line=vp3_phone_workspace_number_v1($pdo,$scope,vp3_phone_workspace_id_v1($input['number_id']??null),false,true);
+            if($line['status']!=='ready')vp3_call_review_unavailable_v1();
+            return vp3_operator_app_v1($pdo,$scope,$line,$input);
+        }
         $insights=in_array($mode,['insights','practice'],true);
         if($insights){
             require_once __DIR__.'/phone-operator-insights-v1.php';

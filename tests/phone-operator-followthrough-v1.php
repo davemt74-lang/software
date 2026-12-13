@@ -294,6 +294,7 @@ $changed=$assess($miss,'partial',['revision'=>1,'change'=>'Ask for names first']
 c($changed['reason']==='repeated_feedback'&&$changed['instruction']==='Ask for names first','same owner feedback on two unmet calls supplies the editable proposal');
 bad(fn()=>$choose($suggestion,'start',$draftTrial),'stale evidence cannot authorize a trial');
 require __DIR__.'/phone-operator-insights-v1.php';
+require __DIR__.'/phone-operator-app-v1.php';
 $skip=$choose($changed,'skip');
 c($skip['state']==='idle'&&$briefTrial()['has_hidden'],'dismissal persists for the same evidence');
 c(!isset($dash8($detail8)['trial']['instruction']),'dismissed proposals stay out of insights');
