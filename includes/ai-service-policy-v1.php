@@ -13,6 +13,7 @@ function vp3_ai_service_catalog_v1(): array
         'conversation' => ['label' => 'Conversation', 'providers' => $textProviders, 'wired' => true],
         'initiative' => ['label' => 'Initiative', 'providers' => $textProviders, 'wired' => true],
         'chat_canvas' => ['label' => 'Chat Canvas', 'providers' => $textProviders, 'wired' => false],
+        'stem_listening' => ['label' => 'Stem Editor listening', 'providers' => ['openai'], 'wired' => true],
         'image_generation' => ['label' => 'Image Generation', 'providers' => ['openai'], 'wired' => true],
         'code_build' => ['label' => 'Code Build', 'providers' => $textProviders, 'wired' => true],
         'code_repair' => ['label' => 'Code Repair', 'providers' => $textProviders, 'wired' => true],
@@ -92,6 +93,7 @@ function vp3_ai_service_models_from_config_v1(array $config, string $service): a
 {
     $definition = vp3_ai_service_catalog_v1()[$service] ?? null;
     if ($definition === null) return [];
+    if ($service === 'stem_listening') return ['openai'=>['gpt-6.3-astra'=>'GPT-6.3 Astra']];
     if ($service === 'image_generation') {
         $models = ['openai' => function_exists('vp3_image_models_v1') ? vp3_image_models_v1() : []];
     } elseif (in_array($service, VP3_AI_CODING_SERVICES_V1, true)) {

@@ -1,0 +1,46 @@
+<?php
+declare(strict_types=1);
+
+function stem_soundbase_install(PDO $pdo): void
+{
+    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $pk=$sqlite?'INTEGER PRIMARY KEY AUTOINCREMENT':'BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY';
+    $tail=$sqlite?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+    $blob=$sqlite?'BLOB':'MEDIUMBLOB';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_listening_consent (
+        user_id INT UNSIGNED PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0,
+        updated_at BIGINT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    )$tail");
+    // Keep an input fingerprint, never the submitted sound or a provider file URL.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_listening_reviews (
+        id $pk, request_id CHAR(32) NOT NULL, user_id INT UNSIGNED NOT NULL, track_id BIGINT UNSIGNED NOT NULL,
+        media_revision CHAR(64) NOT NULL, consent_version INTEGER NOT NULL, input_sha256 CHAR(64) NOT NULL,
+        from_ms INTEGER NOT NULL, frames INTEGER NOT NULL, variant VARCHAR(12) NOT NULL,
+        model VARCHAR(60) NOT NULL, state VARCHAR(16) NOT NULL, execution_id BIGINT NULL,
+        created_at BIGINT NOT NULL, sent_at BIGINT NULL, finished_at BIGINT NULL,
+        family VARCHAR(24) NULL, energy VARCHAR(16) NULL, concern VARCHAR(24) NULL,
+        recipe VARCHAR(24) NULL, assessment TEXT NULL, feedback INTEGER NOT NULL DEFAULT 0, feedback_at BIGINT NULL,
+        UNIQUE(user_id,request_id), FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    )$tail");
+    // Only an explicit save creates an output. Removing it leaves the usage receipt.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_soundbase_assets (
+        asset_id CHAR(32) PRIMARY KEY, review_id BIGINT UNSIGNED NOT NULL UNIQUE, recipe VARCHAR(24) NOT NULL,
+        learned_from BIGINT NULL, output_sha256 CHAR(64) NOT NULL, created_at BIGINT NOT NULL,
+        removed_at BIGINT NULL, content $blob NULL,
+        FOREIGN KEY(review_id) REFERENCES stem_listening_reviews(id) ON DELETE CASCADE
+    )$tail");
+    foreach(['stem_reviews_track'=>'user_id,track_id,id','stem_reviews_traits'=>'state,family,concern',
+        'stem_reviews_preferences'=>'user_id,family,concern,feedback_at'] as $key=>$columns){
+        if(!$sqlite&&$pdo->query("SHOW INDEX FROM stem_listening_reviews WHERE Key_name='$key'")->fetch())continue;
+        $pdo->exec('CREATE INDEX '.($sqlite?'IF NOT EXISTS ':'')."$key ON stem_listening_reviews ($columns)");
+    }
+}
+
+function stem_soundbase_ready(PDO $pdo): bool
+{
+    try{
+        $pdo->query('SELECT enabled,version,updated_at FROM stem_listening_consent WHERE 1=0');
+        $pdo->query('SELECT r.user_id,r.input_sha256,r.consent_version,r.frames,r.media_revision,r.variant,r.family,r.energy,r.concern,r.recipe,r.assessment,r.feedback_at,r.sent_at,r.execution_id,a.asset_id,a.output_sha256,a.learned_from,a.removed_at,a.content FROM stem_listening_reviews r LEFT JOIN stem_soundbase_assets a ON a.review_id=r.id WHERE 1=0');
+        return true;
+    }catch(PDOException){return false;}
+}

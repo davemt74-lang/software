@@ -20,11 +20,12 @@ function music_workspace_resources_v331_sync_track_graph(PDO $pdo,int $trackId):
     $stmt->execute([$trackId]);$workspaceId=(int)$stmt->fetchColumn();
     if($workspaceId<1)return;
 
+    // Fill missing parent scope only. Opening Studio must never reassign another artist’s audio.
     if(table_exists('track_projects')&&column_exists('track_projects','workspace_id')){
-        $pdo->prepare('UPDATE track_projects SET workspace_id=? WHERE track_id=? AND (workspace_id IS NULL OR workspace_id<>?)')->execute([$workspaceId,$trackId,$workspaceId]);
+        $pdo->prepare('UPDATE track_projects SET workspace_id=? WHERE track_id=? AND workspace_id IS NULL')->execute([$workspaceId,$trackId]);
     }
     if(table_exists('track_stems')&&column_exists('track_stems','workspace_id')){
-        $pdo->prepare('UPDATE track_stems SET workspace_id=? WHERE track_id=? AND (workspace_id IS NULL OR workspace_id<>?)')->execute([$workspaceId,$trackId,$workspaceId]);
+        $pdo->prepare('UPDATE track_stems SET workspace_id=? WHERE track_id=? AND workspace_id IS NULL')->execute([$workspaceId,$trackId]);
     }
     if(table_exists('track_studio_participants')&&column_exists('track_studio_participants','workspace_id')&&table_exists('track_projects')){
         $pdo->prepare('UPDATE track_studio_participants sp INNER JOIN track_projects p ON p.id=sp.project_id SET sp.workspace_id=? WHERE p.track_id=? AND (sp.workspace_id IS NULL OR sp.workspace_id<>?)')->execute([$workspaceId,$trackId,$workspaceId]);

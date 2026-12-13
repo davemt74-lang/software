@@ -209,6 +209,13 @@ $mediaLoader.='<link rel="stylesheet" href="'.$analysisAsset('stem-analysis.css'
     .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" src="'.$analysisAsset('stem-analysis.js').'"></script>'
     .'<script data-meter="'.$analysisAsset('stem-mix-meter.js').'" src="'.$analysisAsset('stem-whole-mix.js').'"></script>'
     .'<script src="'.$analysisAsset('stem-refinement.js').'"></script>';
+// Never expose the listening control on a team member's editor.
+require_once dirname(__DIR__).'/includes/stem-soundbase.php';
+try{
+    if($pdo&&stem_soundbase_artist($pdo,$trackId,current_user()??[])){
+        $mediaLoader.='<script data-endpoint="'.e(url('/api/stem-listening.php')).'" src="'.$analysisAsset('stem-listening.js').'"></script>';
+    }
+}catch(Throwable){ /* Older installations keep local analysis available. */ }
 $html=preg_replace('~(<script[^>]+src="[^"]*admin/stem-project-loader\\.js[^"]*"[^>]*></script>)~i',$mediaLoader.'$1',$html,1)??$html;
 
 $professionalEditingRuntime = '<link data-stem-editing-v210 rel="stylesheet" href="' . e(url('/admin/stem-professional-editing-v210.css?v=' . $professionalEditingToken)) . '">'
