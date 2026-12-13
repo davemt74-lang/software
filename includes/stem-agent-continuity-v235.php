@@ -337,7 +337,7 @@ function stem_preview_plan(array $sources,array $media,array $measurements,array
 }
 
 // A completed recommendation may be rejected or used once to request a verified edit.
-function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conversation,array $input,array $media,bool $reject,array $learning=[]): array
+function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conversation,array $input,array $media,bool $reject,array $learning=[],array $wholeMemory=[]): array
 {
     $id=(int)($input['preview_id']??0);
     $q=$pdo->prepare("SELECT command_json FROM agent_studio_history WHERE id=? AND user_id=? AND session_id=? AND role='assistant' AND status='success'");
@@ -347,7 +347,17 @@ function stem_preview_take(PDO $pdo,int $uid,int $session,int $agent,int $conver
     $plan=$record['preview']??null;
     if(!$plan||isset($record['decision'])||$record['agent_id']!==$agent||$record['conversation_id']!==$conversation
         ||$record['media']['revision']!==$media['revision']||!$media['complete'])throw new RuntimeException('Preview expired. Request a new suggestion.');
-    if(!$reject){
+    if(($plan['kind']??'')==='whole'){
+        $state=$input['state']??[];
+        $b=stem_whole_reading((array)($input['whole_b']??[]));
+        $prior=$wholeMemory[$plan['group']]??null;
+        if(!$b||abs($b['from']-$plan['a']['from'])>.02||abs($b['seconds']-$plan['a']['seconds'])>.25
+            ||!empty($state['recording'])||!empty($state['live_mix'])||stem_whole_revision($state)!==$plan['mix_revision']
+            ||($prior?[$prior['history_id'],$prior['version']]:null)!==$plan['learned_from'])
+            throw new RuntimeException('Passage, mix or preferences changed. Compare again.');
+        $plan['b']=$b;
+        if($reject)$record['whole_review']=stem_whole_review($plan,'A');
+    }elseif(!$reject){
         $key=isset($plan['control'])?$plan['stem_id'].'.'.$plan['control']:$plan['stem_id'];
         if(($plan['learning_revision']??null)!==($learning[$key]['revision']??null))
             throw new RuntimeException('Saved preferences changed. Request a new suggestion.');
