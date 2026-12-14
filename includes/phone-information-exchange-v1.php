@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/phone-transactions-v1.php';
 require_once __DIR__.'/phone-information-files-v1.php';
 require_once __DIR__.'/phone-followup-v1.php';
-require_once __DIR__.'/phone-reply-transfer-v1.php';
+require_once __DIR__.'/phone-reply-upload-v1.php';
 
 /** PS5A: bounded, explicit text exchange. No device sensor, file or model access. */
 const VP3_PHONE_INFO_TTL_V1=86400;
