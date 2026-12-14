@@ -43,6 +43,18 @@ try{
   for(const p of [ownerPage,holder]){
     p.setDefaultTimeout(14000);p.on('pageerror',e=>errors.push(e.message));
   }
+  // A browser can resolve register() with no registration. Foreground
+  // Requests must remain usable without a receipt flusher or runtime errors.
+  const restricted=await browser.newPage({baseURL,serviceWorkers:'block'});
+  restricted.on('pageerror',e=>errors.push(e.message));
+  await restricted.goto('/phone-location.php');
+  await restricted.waitForFunction(()=>['unavailable','unsupported'].includes(document.getElementById('phone-install-panel').dataset.workerState));
+  await restricted.evaluate(()=>{
+    window.dispatchEvent(new Event('pageshow'));window.dispatchEvent(new Event('online'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await restricted.close();
+  assert.deepEqual(errors,[]);
   const profile=randomUUID().replaceAll('-',''),exchange=randomUUID().replaceAll('-','');
   sql("vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_communication_profiles_v1(owner_user_id,device_id,profile_id,revision,owner_requests,holder_requests,updated_epoch) VALUES(1,?,?,1,1,1,?)',[$id,$argv[4],$now]);",profile);
   sql("require_once $argv[2].'/includes/phone-tracking-chat-v1.php';vp3_main_feed_install_v1($pdo);"+

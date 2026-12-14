@@ -23,13 +23,16 @@
     try{await selected.prompt();await selected.userChoice;}catch(_error){}finally{busy=false;render();}
   });
   render();
-  if(!window.isSecureContext||!('serviceWorker' in navigator)){workerState='unsupported';render();return;}
+  if(!window.isSecureContext||typeof navigator.serviceWorker?.register!=='function'){workerState='unsupported';render();return;}
   // Scope includes only this phone page (including query strings), never the main app or its APIs.
   const script=new URL('./phone-service-worker-v1.js',location.href);
   const scope=new URL('./phone-location.php',location.href);
   if(script.origin!==location.origin||scope.pathname!==location.pathname){workerState='unavailable';render();return;}
-  navigator.serviceWorker.register(script.href,{scope:scope.href,updateViaCache:'none'})
+  Promise.resolve().then(()=>navigator.serviceWorker.register(script.href,{scope:scope.href,updateViaCache:'none'}))
     .then(reg=>{
+      // Some browsers resolve without a registration when workers are blocked.
+      // Install no reconnect listeners or timers until this phone scope is verified.
+      if(!reg||reg.scope!==scope.href){workerState='unavailable';render();return;}
       function flush(){
         if(!document.hidden&&navigator.onLine!==false&&reg.scope===scope.href&&reg.active?.scriptURL===script.href){
           try{reg.active.postMessage({type:'vp3-flush-receipts'});}catch{}
