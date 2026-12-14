@@ -659,6 +659,11 @@
     setInterval(()=>void refreshCalls(),10000);
     panel.addEventListener('scroll',()=>{if(!opened)void refreshCalls();},{passive:true});
     async function leave(){if(!await canClose())return false;if(opened)resetDetail();return true;}
-    return Object.freeze({bind,checkHealth,setVisible,canClose,leave,openNotification,refresh:()=>refreshStatus(true)});
+    function recoverySummary(id){
+      if(device?.id!==id||!reachable||!owner)return null;
+      if(owner.state==='approval_required')return {approval:true};
+      return live()?{unread:owner.counts.unread,needs:owner.counts.needs_action,complete:owner.counts.complete}:null;
+    }
+    return Object.freeze({bind,checkHealth,recoverySummary,setVisible,canClose,leave,openNotification,refresh:()=>refreshStatus(true)});
   };
 })();

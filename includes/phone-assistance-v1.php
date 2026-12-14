@@ -213,6 +213,7 @@ function vp3_phone_assist_signals_v1(PDO $pdo,array $d,array $row,int $now,?stri
     }
     $detail['notifications']=implode(' ',$parts);
     return ['connection'=>$pair,'detail'=>$detail,'issues'=>$issues,'good'=>$good,'test'=>$test,
+        'request_delivery'=>($latest['source_type']??null)==='agent_request'&&vp3_followup_ready_v1($pdo),
         'can_test'=>$enabled&&$subscribed&&$status['ready'],'subscription_revision'=>(int)($push['revision']??0),
         'config_revision'=>(int)$status['revision'],'notifications_enabled'=>$enabled];
 }
@@ -252,7 +253,7 @@ function vp3_phone_assist_check_v1(PDO $pdo,array $d,int $now,string $mode='read
         if($item['ended']&&($item['ended']<=$now-30*86400||count($keep)>=24))continue;
         $why=vp3_phone_assist_issue_v1($f,$item['code']);
         $present=isset($s['issues'][$f])&&!$item['ended'];
-        if($notify&&$present&&!$item['reported']){
+        if($notify&&$present&&!$item['reported']&&!($f==='delivery'&&$s['request_delivery'])){
             $alerts[]=$why;
             $item['reported']=true;
         }
@@ -301,7 +302,7 @@ function vp3_phone_assist_owner_v1(PDO $pdo,int $owner,array $input):array
 {
     if(function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)throw new RuntimeException('Open your private Phone workspace.',403);
     $id=$input['device_id']??null;$event=$input['event_ref']??null;
-    if(array_diff(array_keys($input),['request_id','device_id','event_ref','recheck','message_id','agent_id','conversation_id'])
+    if(array_diff(array_keys($input),['request_id','device_id','event_ref','test_request_id','recheck','message_id','agent_id','conversation_id'])
         ||!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id)
         ||$event!==null&&(!is_string($event)||!preg_match('/^[a-f0-9]{32}$/D',$event)))throw new RuntimeException('Choose a connected phone.',422);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$input,$event):array{
@@ -314,6 +315,16 @@ function vp3_phone_assist_owner_v1(PDO $pdo,int $owner,array $input):array
                 AND assistant_message_id=? AND map_device_id=? AND map_link IN ('health','healthpush')",
                 [$owner,$aid,$cid,(int)$input['message_id'],$id])->fetchColumn();
             if(!$turn)throw new RuntimeException('Open the original phone check.',403);
+        }
+        if(isset($input['test_request_id'])){
+            $key=$input['test_request_id'];
+            if($event!==null||!is_string($key)||!preg_match('/^[a-f0-9]{32}$/D',$key)||!empty($input['recheck']))
+                throw new RuntimeException('Choose the original test.',422);
+            $ref=vp3_phone_sql_v1($pdo,"SELECT event_ref FROM vp3_phone_push_outbox_v1 WHERE owner_user_id=? AND device_id=?
+                AND credential_hash=? AND source_type='test' AND source_id=? AND created_epoch>=? ORDER BY created_epoch DESC LIMIT 1",
+                [$owner,$id,$d['token_hash'],$key,time()-600])->fetchColumn();
+            $result=vp3_phone_assist_check_v1($pdo,$d,time(),'read',$ref?:null);
+            return $result+['test_ref'=>$result['test']!==null?$ref:null];
         }
         return vp3_phone_assist_check_v1($pdo,$d,time(),($input['recheck']??false)===true?'recheck':'read',$event);
     });
@@ -432,11 +443,13 @@ function vp3_phone_assist_scan_v1(PDO $pdo,int $now,?int $owner=null,?int $aid=n
                     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_assistance_v1 SET next_scan=? WHERE owner_user_id=? AND device_id=?',[$now+300,$uid,$d['id']]);
                     return [];
                 }
-                if(!$r['notice'])return [];
-                return vp3_phone_chat_store_v1($pdo,$uid,$feed['agent_id'],$feed['conversation_id'],'',$r['notice'],
+                $alert=vp3_followup_alert_v1($pdo,$d,$feed,$now);
+                if(!$r['notice'])return $alert?[$alert]:[];
+                $health=vp3_phone_chat_store_v1($pdo,$uid,$feed['agent_id'],$feed['conversation_id'],'',$r['notice'],
                     $r['notifications_enabled']&&$r['needs_push_help']?'healthpush':'health',null,null,$d['id']);
+                return $alert?[$alert,$health]:[$health];
             });
-            if($turn)$updates[]=vp3_phone_chat_announcement_v1($turn);
+            foreach($turn as $notice)$updates[]=vp3_phone_chat_announcement_v1($notice);
         }catch(RuntimeException $e){
             if(!in_array($e->getCode(),[403,404,409],true))throw $e;
             // An unavailable owner must not monopolize the worker's bounded batch.

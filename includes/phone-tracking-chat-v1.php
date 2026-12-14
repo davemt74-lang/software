@@ -82,6 +82,7 @@ function vp3_phone_chat_plan_v1(mixed $text): ?array
     $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '', " \t\r\n.!?");
     $text = preg_replace('/^(?:(?:can|could|would) you |please )+/iu', '', $text);
     $text = preg_replace('/,? please$/iu', '', $text);
+    if(!$hasControls&&($follow=vp3_followup_plan_v1($text))!==null)return $follow;
     if(!$hasControls&&($help=vp3_phone_assist_plan_v1($text))!==null)return $help;
     if(!$hasControls&&preg_match('/^(?:find (?:my )?errands (?:on|along) my route|what errands can i (?:do|run) on (?:my route|the way)|anything i can (?:knock out|pick up) on the way(?: home)?)$/iu',$text))return ['action'=>'routeerrands'];
     if(!$hasControls&&preg_match('/^(?:what (?:list or item |task |list |item )?research (?:have i requested|is pending)|(?:show|list) my (?:list |task |item )?research requests)$/iu',$text))
@@ -254,6 +255,7 @@ function vp3_phone_chat_result_v1(array $row,string $mode,?PDO $pdo=null): array
     if(in_array($row['map_link'],['health','healthpush'],true))
         vp3_private_owner_chat_scope_v1($pdo??db(),['id'=>$row['owner_user_id']],(int)$row['agent_id'],(int)$row['conversation_id'],false,true);
     $extra=[];
+    if(in_array($row['map_link'],['followup','followalert'],true))$extra=vp3_followup_result_v1($pdo??db(),$row);
     if($row['map_link']==='cardevent')$extra=vp3_card_event_result($pdo??db(),$row);
     if($row['map_link']==='meetingnote')$extra=vp3_meeting_note_result($pdo??db(),$row);
     if($row['map_link']==='routeerrands'){
@@ -444,6 +446,7 @@ function vp3_phone_chat_save_place_v1(PDO $pdo,int $uid,int $aid,int $cid,array 
 function vp3_phone_chat_execute_v1(PDO $pdo,int $uid,int $aid,int $cid,array $plan,string $key): array
 {
     $action=$plan['action'];
+    if($action==='followup')return vp3_followup_chat_v1($pdo,$uid,$aid,$cid,$plan);
     if($action==='phone_assist')return vp3_phone_assist_chat_v1($pdo,$uid,$aid,$cid,$plan);
     if($action==='cardevent'){
         vp3_trip_pickup_private_chat_v1($pdo,$uid,$cid,true);
@@ -825,7 +828,7 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
         AND (t.assistant_message_id IN ($marks) OR t.user_message_id IN ($marks))",[...$params,(int)$user['id'],$aid,$cid,...$ids,...$ids]);
     foreach ($records->fetchAll(PDO::FETCH_ASSOC) as $record) {
         $assistant=(int)$record['assistant_message_id']; $author=(int)$record['user_message_id'];
-        if(in_array($record['map_link'],['health','healthpush'],true)){
+        if(in_array($record['map_link'],['health','healthpush','followup','followalert'],true)){
             try{vp3_private_owner_chat_scope_v1($pdo,$user,$aid,$cid,false,true);}
             catch(Vp3PrivateOwnerChatExceptionV1){continue;}
         }
@@ -926,6 +929,9 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 $reply=vp3_phone_information_chat_reply_v1($pdo,(int)$user['id'],$aid,$cid,(string)$record['map_device_id'],$record['query_hash']);
                 $rows[$i]['message']=$reply?$reply['speech']:'This connected-phone reply is unavailable.';
                 if(!$reply)$context['actions']=[];
+            } elseif (in_array($record['map_link'],['followup','followalert'],true)) {
+                $view=vp3_followup_result_v1($pdo,$record);
+                $rows[$i]['message']=$view['answer'];$context['actions']=$view['actions'];
             } elseif ($record['map_link']==='cardevent') {
                 $view=vp3_card_event_result($pdo,$record);
                 $rows[$i]['message']=$view['answer'];$context['actions']=$view['actions'];

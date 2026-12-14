@@ -93,17 +93,35 @@
   thread?.addEventListener('click',async event=>{
     if(!event.isTrusted||event.defaultPrevented||event.button!==0||event.ctrlKey||event.shiftKey||event.metaKey||event.altKey)return;
     const link=event.target.closest?.('.chat-agent-actions > a.chat-agent-action');
+    if(link)void runInline(link,false,event);
+  });
+  async function runInline(link,resume,event){
     const post=link?.closest('[data-chat-message-role="assistant"]');
     if(!post)return;
     const url=new URL(link.href),action=url.searchParams.get('assist'),id=url.searchParams.get('device_id');
     if(url.origin!==location.origin||url.pathname!==new URL('phone-tracking.php',location.href).pathname
-       ||url.hash!=='#phone-push-owner'||!/^[a-f0-9]{32}$/.test(id||'')
-       ||!({test:['Send test notification'],check:['Check worker','Check again'],history:['Incident history']})[action]?.includes?.(link.textContent))return;
+       ||!/^[a-f0-9]{32}$/.test(id||''))return;
+    const op=url.searchParams.get('follow'),exchange=url.searchParams.get('exchange_id'),version=Number(url.searchParams.get('version'));
+    if(op){
+      if(resume||url.hash!=='#phone-communication-profile'||!['remind','cancel'].includes(op)
+        ||link.textContent!==(op==='remind'?'Send reminder':'Cancel request')||!/^[a-f0-9]{32}$/.test(exchange||'')
+        ||!Number.isSafeInteger(version)||version<1)return;
+    }else if(url.hash!=='#phone-push-owner'||!({test:['Send test notification'],check:['Check worker','Check again'],history:['Incident history']})[action]?.includes?.(link.textContent))return;
     const page=()=>window.STONEFELLOW_CHAT_CONTINUITY?.phoneCameraScope?.();
     const initial=page(),cid=Number(post.dataset.chatConversationId),mid=Number(post.dataset.chatMessageId);
     if(!initial||cid!==initial.conversation||!Number.isSafeInteger(mid)||mid<1)return;
-    event.preventDefault();
-    const key=id+'/'+action;
+    event?.preventDefault();
+    const key=id+'/'+(op?exchange:action);
+    const slot='vp3-phone-check-v1/'+[initial.owner,initial.agent,cid,mid,key].join('/');
+    const remember=value=>{
+      try{if(value)localStorage.setItem(slot,JSON.stringify(value));else localStorage.removeItem(slot);}catch{}
+    };
+    let saved;
+    if(!op&&action!=='history'){
+      try{saved=JSON.parse(localStorage.getItem(slot));}catch{}
+      if(saved&&!(saved.until>Date.now()&&saved.until<=Date.now()+600000)){remember(null);saved=null;}
+    }
+    if(resume&&(!saved||document.hidden||navigator.onLine===false))return;
     if(inFlight.has(key))return;
     const binding=cfg.workingAttentionBinding,csrf=cfg.csrf;
     const current=()=>{
@@ -118,13 +136,48 @@
     }
     inFlight.add(key);link.setAttribute('aria-busy','true');
     try{
+      if(op){
+        const label=op==='remind'?'Send one reminder for':'Cancel';
+        if(!current()||!window.confirm(label+' request #'+exchange.slice(0,8)+'?')||!current())return;
+        const value=await request('phone_followup',{message_id:mid,agent_id:initial.agent,conversation_id:cid,
+          device_id:id,exchange_id:exchange,version,operation:op,confirmed:true});
+        if(!current()||value.device_id!==id||value.exchange_id!==exchange)return;
+        host.textContent=value.answer;
+        for(const item of group.querySelectorAll('a[href*="follow="]')){
+          const target=new URL(item.href);
+          if(op==='remind'&&target.searchParams.get('follow')==='cancel'){
+            target.searchParams.set('version',String(value.version));item.href=target.href;
+          }else item.remove();
+        }
+        return;
+      }
       await import(assets.health);
       if(!current()||document.hidden)return;
-      await window.VP3PhoneAssistanceV1({host,request,id,action,current,
+      await window.VP3PhoneAssistanceV1({host,request,id,action,current,resume,saved,remember,
         scope:{message_id:mid,agent_id:initial.agent,conversation_id:cid}});
-    }catch(_error){if(current())host.textContent='Open Phone Tracking to check this connection.';}
+    }catch(_error){if(current())host.textContent=op?'Refresh the request to confirm its current status.':'Open Phone Tracking to check this connection.';}
     finally{inFlight.delete(key);link.removeAttribute('aria-busy');}
-  });
+  }
+  // Resume read-only checks when the original private turn is restored.
+  // No test send or request action may be initiated by a page load.
+  if(thread){
+    let timer;
+    const scan=()=>{
+      clearTimeout(timer);
+      timer=setTimeout(()=>{
+        for(const link of thread.querySelectorAll('.chat-agent-actions > a.chat-agent-action[href*="assist="]')){
+          if(!link.parentNode.nextElementSibling?.classList.contains('phone-check-result'))void runInline(link,true);
+        }
+      },120);
+    };
+    const reconnect=()=>{
+      if(!document.hidden)for(const link of thread.querySelectorAll('.chat-agent-actions > a.chat-agent-action[href*="assist="]'))void runInline(link,true);
+    };
+    new MutationObserver(scan).observe(thread,{childList:true,subtree:true});
+    for(const name of ['pageshow','online'])window.addEventListener(name,reconnect);
+    document.addEventListener('visibilitychange',reconnect);
+    scan();
+  }
   function displayDevice() {
     const version = ++revision;
     const device = devices.find(row => row.id === phones.value);

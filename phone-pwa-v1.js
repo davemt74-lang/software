@@ -30,9 +30,19 @@
   if(script.origin!==location.origin||scope.pathname!==location.pathname){workerState='unavailable';render();return;}
   navigator.serviceWorker.register(script.href,{scope:scope.href,updateViaCache:'none'})
     .then(reg=>{
+      function flush(){
+        if(!document.hidden&&navigator.onLine!==false&&reg.scope===scope.href&&reg.active?.scriptURL===script.href){
+          try{reg.active.postMessage({type:'vp3-flush-receipts'});}catch{}
+        }
+      }
+      window.addEventListener('online',flush);
+      window.addEventListener('pageshow',flush);
+      document.addEventListener('visibilitychange',flush);
+      navigator.serviceWorker.addEventListener?.('controllerchange',flush);
+      setInterval(flush,60000);
       const observe=()=>{
         workerState=new URL(reg.scope).href!==scope.href?'unavailable':reg.active?.scriptURL===script.href?'registered':'activating';
-        render();
+        render();flush();
       };
       const watch=()=>{reg.installing?.addEventListener('statechange',observe);reg.waiting?.addEventListener('statechange',observe);observe();};
       reg.addEventListener?.('updatefound',watch);watch();

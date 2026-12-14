@@ -215,6 +215,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
     if (!Array.isArray(result.turns)) throw new Error('Missing chat response');
     loaded=true;
     turns = result.turns;
+    if(!chat.hidden&&!document.hidden&&deviceId)apps.onMessages?.(deviceId,turns);
     if (outgoing && turns.some(t => t.request_id === outgoing.request_id)) outgoing = null;
     controls();
     render();

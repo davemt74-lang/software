@@ -118,6 +118,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <button type="button" role="tab" id="phone-tab-editor" aria-controls="phone-editor" aria-selected="false" tabindex="-1" hidden>Editor</button>
       </div>
       <?php require __DIR__.'/includes/phone-camera-app-view.php'; ?>
+      <div id="phone-catchup" class="phone-command-row" role="status" aria-label="Activity since reconnecting" hidden></div>
       <div id="phone-dialer-alert-host"></div>
       <div id="phone-managed-alert-host"></div>
     </div>
