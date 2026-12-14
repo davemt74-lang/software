@@ -29,6 +29,11 @@ require __DIR__.'/_header.php';
 <div class="totals"><?php foreach(['artists'=>'Artists','dispatched'=>'Dispatched','reviewed'=>'Analyzed','generated'=>'WAVs created','adapted'=>'Used feedback','preferred'=>'Preferred','avoided'=>'Avoided'] as $key=>$label): ?>
 <div><?= $label ?><b><?= number_format((int)$report['summary'][$key]) ?></b></div>
 <?php endforeach; ?></div>
+<h3>Studio correction choices</h3>
+<p>Counts include active choices shared across the artist’s similar sources, drawn from the latest 1,000 decisions. Song-only and history-only choices stay private.</p>
+<div class="totals"><?php foreach(['accept'=>'Accepted','adjust'=>'Adjusted','reject'=>'Rejected','adapted'=>'Used prior choices','copies'=>'WAV copies'] as $key=>$label): ?>
+<div><?= $label ?><b><?= number_format((int)$report['corrections'][$key]) ?></b></div>
+<?php endforeach; ?></div>
 <?php foreach([
     'patterns'=>['Sound patterns',['family'=>'Sound','energy'=>'Energy','concern'=>'Concern','recipe'=>'Astra suggestion','reviewed'=>'Reviews','generated'=>'WAVs','adapted'=>'Adapted','preferred'=>'Preferred','avoided'=>'Avoided']],
     'users'=>['Active artists',['user_id'=>'Artist ID','dispatched'=>'Dispatched','reviewed'=>'Reviews','generated'=>'WAVs','adapted'=>'Adapted','last_at'=>'Latest UTC']]

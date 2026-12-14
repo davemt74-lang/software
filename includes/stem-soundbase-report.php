@@ -25,5 +25,27 @@ function stem_soundbase_report(PDO $pdo,array $user,int $owner=0,int $before=0):
         r.concern,r.recipe,a.asset_id,a.created_at AS generated_at,a.recipe AS applied,a.learned_from,a.removed_at'.$join.$where.
         ' AND r.id<? ORDER BY r.id DESC LIMIT 51',[...$args,$before?:PHP_INT_MAX]);
     $more=count($history)>50;if($more)array_pop($history);
-    return compact('summary','patterns','users','history','more');
+    $corrections=stem_correction_totals($pdo,$user,$owner);
+    return compact('summary','patterns','users','history','more','corrections');
+}
+
+function stem_correction_totals(PDO $pdo,array $user,int $owner=0): array
+{
+    if(!user_has_role('admin',$user))throw new DomainException('Administrator access required.',403);
+    $totals=['accept'=>0,'adjust'=>0,'reject'=>0,'adapted'=>0,'copies'=>0];
+    if(!function_exists('stem_inspection_ready')||!stem_inspection_ready($pdo))return $totals;
+    $sql="SELECT f.evidence_json,p.evidence_json AS preview FROM stem_inspection_events f
+        JOIN stem_inspection_runs r ON f.run_id=r.run_id AND r.user_id=f.actor_user_id
+        JOIN stem_inspection_events p ON p.event_id=f.parent_event AND p.run_id=r.run_id AND p.phase=5
+        WHERE f.phase=6".($owner>0?' AND r.user_id=?':'').' ORDER BY f.created_at DESC,f.event_id DESC LIMIT 1000';
+    $stmt=$pdo->prepare($sql);$stmt->execute($owner>0?[$owner]:[]);
+    while($row=$stmt->fetch(PDO::FETCH_ASSOC)){
+        $d=json_decode($row['evidence_json'],true);
+        if(($d['scope']??'')!=='workspace'||($d['status']??'')!=='active'||!in_array($d['choice']??'', ['accept','adjust','reject'],true))continue;
+        $totals[$d['choice']]++;
+        $p=json_decode($row['preview'],true);
+        if(!empty($p['based_on']))$totals['adapted']++;
+        if(!empty($p['wav']))$totals['copies']++;
+    }
+    return $totals;
 }

@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/stem-soundbase.php';
 require_once __DIR__.'/stem-inspection-origin.php';
 require_once __DIR__.'/stem-inspection-history.php';
+require_once __DIR__.'/stem-inspection-corrections.php';
 
 // These are owner-submitted browser measurements, never provider receipts.
 function stem_inspection_context(PDO $pdo,array $user,int $track): array
@@ -122,6 +123,8 @@ function stem_inspection_handle(PDO $pdo,array $user,int $track,array $input): a
     $ctx=stem_inspection_context($pdo,$user,$track);
     $where=' WHERE user_id=? AND workspace_id=? AND track_id=?';
     $action=$input['action']??'';
+    if(in_array($action,['corrections','correction_proposal','correction_review','correction_undo','correction_redo','correction_forget'],true))
+        return stem_correction_handle($pdo,$user,$ctx,$input);
     if($action==='history')return stem_inspection_history($pdo,$user,$ctx,$input);
     if($action==='save')return ['id'=>stem_inspection_save($pdo,$user,$track,$input)];
     if($action==='list')return ['revision'=>$ctx['revision'],'runs'=>stem_soundbase_query($pdo,
