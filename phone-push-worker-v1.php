@@ -50,6 +50,11 @@ try{
         echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
         $exit=0;
     }
+    // Diagnostics are independent of delivery. They never queue a test or delay a send.
+    try{
+        require_once __DIR__.'/includes/phone-tracking-chat-v1.php';
+        vp3_phone_assist_scan_v1($pdo,time());
+    }catch(Throwable){fwrite(STDERR,"Phone health monitoring was unavailable.\n");}
 }catch(Throwable){
     fwrite(STDERR,"Phone notification worker did not complete.\n");
     try{vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>false,'code'=>'worker_failed']);}catch(Throwable){}

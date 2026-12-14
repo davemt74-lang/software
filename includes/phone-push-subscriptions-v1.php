@@ -156,7 +156,7 @@ function vp3_phone_push_row_v1(PDO $pdo,array $d,bool $lock=false):?array
     $q=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_push_subscriptions_v1 WHERE owner_user_id=? AND device_id=?'.($lock?vp3_phone_lock_v1($pdo):''),[(int)$d['owner_user_id'],$d['id']]);
     $s=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $s?:null;
 }
-function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?string $testKey=null):?array
+function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?string $testKey=null,bool $withHistory=true):?array
 {
     if(!vp3_phone_push_ready_v1($pdo)||!in_array($d['device_status'],['approved','pending'],true)||(int)$d['expires_at']<=$now)return null;
     $c=vp3_phone_push_config_v1($pdo);$s=vp3_phone_push_row_v1($pdo,$d);
@@ -177,7 +177,7 @@ function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?st
         $out['key_id']=$keyId;$out['application_server_key']=$c['public_key'];
         if($registered)$out['endpoint_hash']=$s['endpoint_hash'];
     }
-    if(function_exists('vp3_phone_push_delivery_view_v1')){
+    if($withHistory&&function_exists('vp3_phone_push_delivery_view_v1')){
         $delivery=vp3_phone_push_delivery_view_v1($pdo,$d,$now,$testKey);
         $out['delivery_ready']=$registered&&$delivery['ready'];
         if($holder)$out['delivery']=$delivery;

@@ -111,6 +111,7 @@
   let selectedId = '';
   let followId = '';
   let linkedDevice = new URLSearchParams(location.search).get('device_id');
+  const initialHealth=location.hash==='#phone-push-owner';
   const initialInformation=new URLSearchParams(location.search).get('profile')==='information';
   const initialManaged=new URLSearchParams(location.search).get('profile')==='managed';
   const initialTrip=new URLSearchParams(location.search).get('profile')==='trip';
@@ -1176,7 +1177,7 @@
       }
     }
     // A link from private Chat refers to one specific phone, even after access changes.
-    if (linkedDevice !== null) selectedId = approved.find(d => d.id === linkedDevice && (initialInformation||initialManaged||initialTrip||d.allow_location))?.id || '';
+    if (linkedDevice !== null) selectedId = approved.find(d => d.id === linkedDevice && (initialHealth||initialInformation||initialManaged||initialTrip||d.allow_location))?.id || '';
     else if (!approved.some(d => d.id === selectedId)) selectedId = approved[0]?.id || '';
     if (!devices.some(d => d.id === followId && hasPoint(d))) followId = '';
     camera.update(approved);

@@ -826,14 +826,30 @@
     render();
     queue(sendEnd);
   }
+  let remoteCheck='',finishedCheck='';
+  function verifyConnection(id,challenge){
+    if(!/^[a-f0-9]{32}$/.test(challenge||'')||remoteCheck||finishedCheck===challenge||!health||document.hidden)return;
+    const current=()=>device?.id===id&&device.status==='approved'&&!dead&&!pending&&!document.hidden&&available;
+    if(!current())return;
+    remoteCheck=challenge;
+    const epoch=lifecycle;
+    // Reuse the same permission-limited reads as Check now. The next normal
+    // status poll carries the result. A challenge cannot initiate capture.
+    void checkHealth().then(completed=>{
+      if(completed&&epoch===lifecycle&&current())finishedCheck=challenge;
+    }).catch(()=>{}).finally(()=>{remoteCheck='';});
+  }
   async function poll() {
     if (!secure || dead || navigator.onLine===false) return false;
     const version=lifecycle;
     try {
-      const result = await request('status');
+      const sample=health?.sample?.();
+      const result = await request('status',sample?{device_id:device.id,health:sample,health_check:finishedCheck}:{});
       if(version!==lifecycle)return false;
       info = '';
       accept(result);
+      if(!result.health_check)finishedCheck='';
+      else verifyConnection(result.device.id,result.health_check);
       // A reload does not grant new consent. Close this tab's orphaned watch at its exact generation.
       const interrupted = read('sessionStorage','watch');
       if (!run && !pending && interrupted) {
@@ -882,6 +898,7 @@
     const checks=[request('chat_status',data),agentWorkspace?.checkHealth?.()];
     if(device.communication?.request_permission_saved===true)checks.push(request('information_list',data));
     await Promise.allSettled(checks);
+    return true;
   }
 
   function enterPairingCode(event){
