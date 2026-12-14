@@ -121,3 +121,56 @@
   .vp3-d-bar button{font-size:11px;padding-inline:6px;min-height:34px}
   .vp3-d-bar:not([hidden]){max-width:100%}
 }
+
+/* Private dashboard. Leave scrolling to the existing dialog, including on small screens. */
+.vp3-specialist-homes .vp3-home-cards section{min-width:0}
+.vp3-specialist-homes [data-home-section=workspace]>.vp3-d-actions:first-child{margin:0 0 12px}
+.vp3-source{margin:16px 0 20px}
+.vp3-source-head,.vp3-source-card>div:first-child,.vp3-prompt-line{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.vp3-source-head button,.vp3-prompt-line button:last-child{flex:none}
+.vp3-specialist-homes .vp3-source-head+.vp3-d-hint{font-size:12px;margin:-2px 0 10px}
+.vp3-source-tabs,.vp3-source-actions{display:flex;gap:5px;flex-wrap:wrap}
+.vp3-specialist-homes .vp3-source-tabs button,.vp3-specialist-homes .vp3-source-actions button,.vp3-source-actions a{padding:7px 10px;font-size:13px}
+.vp3-specialist-homes .vp3-source-tabs [aria-pressed=true]{color:#0e5b4b;background:#e5f5ee;border-color:#9ccbbd}
+.vp3-source-actions a{display:inline-flex;align-items:center;color:#155d77;font-weight:600;min-height:44px}
+.vp3-source-items{margin-top:12px}
+.vp3-source-card{border-bottom:1px solid #dfe7ea;padding:12px 0;font-size:14px;line-height:1.4}
+.vp3-source-card:last-child{border:0;padding-bottom:0}
+.vp3-source-card small{padding:3px 8px;border-radius:6px;background:#eef3f7;color:#23445c;font-weight:600}
+.vp3-source-card time{font-size:12px;color:#415e70}
+.vp3-source-card .vp3-source-actions,.vp3-source-more{margin-top:8px}
+.vp3-source-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid #cbdeda;border-radius:12px;background:#f4faf8;padding:12px 6px}
+.vp3-source-stats div{text-align:center;color:#135348;font-size:14px}
+.vp3-source-stats div+div{border-left:1px solid #cbdeda}
+.vp3-source-stats strong{display:block;font-size:23px;font-variant-numeric:tabular-nums;line-height:1.24}
+.vp3-bench{background:#f3f7fa;border-radius:14px;padding:clamp(12px,3vw,20px);border:1px solid #dfe8ee}
+.vp3-bench-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.vp3-bench-fields label:has(textarea),.vp3-bench-fields label:has(input[type=text]),.vp3-bench-fields label:only-child{grid-column:1/-1}
+.vp3-specialist-homes :is(.vp3-bench-fields,.vp3-prompt-edit) label{display:flex;flex-direction:column;gap:5px;align-items:stretch;justify-content:space-between;margin:0;font:600 13px/1.4 system-ui;color:#29445a}
+.vp3-specialist-homes textarea{display:block;width:100%;resize:vertical;field-sizing:content;min-height:92px;height:auto;font:400 16px/1.45 system-ui;color:#142f43;padding:10px;background:#fff;border:1px solid #bccdd9;border-radius:9px}
+.vp3-specialist-homes .vp3-bench select{width:100%;font-size:16px}
+.vp3-specialist-homes .vp3-bench :is(input,textarea)::placeholder{color:#63788b;opacity:1}
+.vp3-specialist-homes .vp3-bench .vp3-d-actions button{font-size:13px;padding-inline:9px}
+.vp3-bench-copy{background:white;border-left:3px solid #197b69;border-radius:0 9px 9px 0;padding:12px 14px;margin-top:14px;color:#224052;line-height:1.45;font-size:14px;overflow-wrap:anywhere;white-space:pre-wrap}
+.vp3-bench-copy strong{color:#0a5447;font-size:16px}
+.vp3-bench-copy>div{padding:4px 0}
+.vp3-bench-copy progress{accent-color:#0c7864;display:block;max-width:100%;width:100%;margin-top:10px}
+.vp3-frame-demo{position:relative;margin:10px auto;background:#c4d7e3;border:1px solid #9cb7c5;box-sizing:border-box}
+.vp3-frame-demo>div{position:absolute;background:#ebfaf3;border:2px dashed #136b57}
+.vp3-grid-demo{display:grid;align-items:center;grid-template-columns:max-content 1fr;gap:6px 10px}
+.vp3-grid-demo>div{display:grid;gap:3px}
+.vp3-grid-demo span{background:#277661;border-radius:3px;height:15px}
+.vp3-prompt-line{margin:8px 0}
+.vp3-prompt-line button.vp3-prompt-use{flex:1;text-align:left;color:#144d42;background:#f2f8f5;border-color:#c4dbd1}
+.vp3-prompt-edit:not(:empty){display:grid;gap:10px;background:#f4f8f7;border:1px solid #d4e2dc;padding:14px;border-radius:12px}
+.vp3-prompt-edit small{color:#415e70;text-align:right}
+.vp3-prompt-edit p{white-space:pre-wrap}
+.vp3-specialist-homes button:disabled{opacity:.55;cursor:default}
+.vp3-specialist-homes section:focus:not(:focus-visible){outline:none}
+@media(max-width:480px){
+  .vp3-bench-fields{grid-template-columns:1fr}
+  .vp3-prompt-line{gap:6px}
+  .vp3-specialist-homes .vp3-bench .vp3-d-actions button:first-child{flex-basis:100%}
+  .vp3-specialist-homes .vp3-source-tabs button{flex:1 1 auto}
+  .vp3-specialist-homes .vp3-source-head h3{font-size:16px}
+}

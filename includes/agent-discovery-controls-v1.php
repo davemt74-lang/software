@@ -122,6 +122,7 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
     if($cid<1||$aid<0||vp3_participant_scope_v1()!==null||!has_permission('chat.access',$user))throw new RuntimeException('Private Chat required.',403);
     return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$aid,$cid,$input):array{
         $write=!in_array($input['action']??null,['read','education_home','education_open','education_status','education_sources','education_create','education_workshop'],true);
+        if(($input['action']??null)==='specialist_dashboard'&&in_array($input['operation']??null,['open','source','prompts'],true))$write=false;
         if((($input['action']??null)==='home_directory'&&($input['operation']??null)==='list')
             ||(($input['action']??null)==='personal_home'&&($input['operation']??null)==='load'))$write=false;
         $work=static function()use($pdo,$user,$aid,$cid,$input,$write):array{
@@ -135,6 +136,12 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             $row=vp3_discovery_read_v1($pdo,$live,$binding,$write);
             if(!$row)throw new RuntimeException('Run Database Upgrade for discovery.',503);
             $scope=hash('sha256',json_encode([$binding['revision'],$user['id'],$aid,$cid],JSON_THROW_ON_ERROR));
+            if(($input['action']??null)==='specialist_dashboard'){
+                if(($input['scope']??null)!==$scope)throw new RuntimeException('This Chat changed.',409);
+                require_once __DIR__.'/agent-discovery-prompts-v1.php';
+                return ['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope]
+                    +vp3_specialist_dashboard_v1($pdo,$live,$aid,$cid,$binding,$input);
+            }
             if(($input['action']??null)==='home_directory'){
                 if(($input['scope']??null)!==$scope)throw new RuntimeException('This Chat changed.',409);
                 $directory=vp3_discovery_directory_v1($pdo,$live,$aid,$scope,$input);
