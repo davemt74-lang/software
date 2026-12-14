@@ -288,3 +288,4 @@ inspection_denied(fn()=>$send($history+['before'=>['credits'=>-1]]),422);
 inspection_denied(fn()=>$send($history+['before'=>['other'=>12]]),422);
 inspection_denied(fn()=>$send($history+['before'=>$page1['before']],2),403);
 echo "STEM_PRODUCTION_HISTORY_PAGES=PASS bounded queries, older records and owner checks\n";
+require __DIR__.'/stem-adaptive.php';

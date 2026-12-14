@@ -121,6 +121,11 @@
           join([interval(d),d.mode,'Suggested '+d.suggested+' → compared '+d.compared+' '+d.unit]));
         el(item,'p',join([scope,d.status,d.paused?'Learning paused':null,'Prior choices used '+d.priorChoices]));
         el(item,'small','A · '+reading(d.before));el(item,'small','B · '+reading(d.after));
+        if(d.trial){
+          el(item,'p',(d.trial.blind?'Blind':'Labeled')+' comparison · Preferred '+d.trial.winner);
+          el(item,'small','Standard · '+reading(d.trial.standard));
+          el(item,'small','Personalized · '+reading(d.trial.personal));
+        }
         if(d.wavSha256)el(item,'code','WAV copy SHA-256 · '+d.wavSha256);
       }
       heading('Production timeline');

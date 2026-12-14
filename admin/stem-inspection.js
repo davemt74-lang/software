@@ -22,6 +22,8 @@
     silent:['Silent source','warn',()=>'All decoded samples are zero. Check the recording or export.'],
     peak:['Highest peak','info',v=>v+' dBFS. This is a reference point for checking headroom.']
   };
+  const adaptive=window.VP3Adaptive;
+  for(const [id,label] of Object.entries(adaptive?.labels||{}))types[id]=[label,'review'];
   const rank={origin:-1,warn:0,review:1,info:2};
   const scoreText=n=>n===null?'—':n<10?'<1':n>990?'>99':String(n/10);
   const reasons={
@@ -138,6 +140,9 @@
     });
     const clear=button(actions,'Clear',()=>{reset();status.textContent='Cleared from this editor. Saved reports are unchanged.';});
     const archive=add(inspector,'section','','vi-archive');
+    const advice=add(inspector,'section','','vi-advice');
+    const dismissed=new Set();
+    let expanded=false;
     const content=add(inspector,'section');
     add(inspector,'p',assets.revision?'Saving keeps private measurements and markers in VP3. Audio stays out of the report.':'Local inspection only. Saving requires the artist owner and a project with owned sources.','vi-note');
     function open(){
@@ -173,7 +178,7 @@
       pins.hidden=clear.hidden=!report.length&&!problems.length;
       pins.disabled=clear.disabled=history.disabled=timeline.disabled=!!job;
       pins.textContent=displayPins?'Hide markers':'Show markers';
-      production.inert=content.inert=archive.inert=!!job;
+      production.inert=advice.inert=content.inert=archive.inert=!!job;
       close.textContent=job?'Cancel':'Close';
       if(!job)progress.hidden=true;
     }
@@ -191,7 +196,7 @@
       closeReport?.();closeReport=null;
       leaveProduction();
       stopPreview();report=[];points=[];problems=[];skipped=active=selected=page=0;observedMix=savedId='';
-      archive.replaceChildren();content.replaceChildren();paintLane();updateActions();
+      archive.replaceChildren();advice.replaceChildren();dismissed.clear();expanded=false;content.replaceChildren();paintLane();updateActions();
     }
     function check(signal,start){
       signal.throwIfAborted();
@@ -364,6 +369,11 @@
         add(card,'p',label+' · '+units+' · '+correction.scopes[entry.scope]+' · '+entry.status+(entry.paused?' · Learning paused':''));
         const detail=add(card,'details');add(detail,'summary','A/B measurements');
         add(detail,'p','A · '+correction.text(entry.before));add(detail,'p','B · '+correction.text(entry.after));
+        if(entry.trial){
+          add(card,'p',(entry.trial.blind?'Blind':'Labeled')+' · Preferred '+entry.trial.winner);
+          add(detail,'p','Standard · '+correction.text(entry.trial.standard));
+          add(detail,'p','Personalized · '+correction.text(entry.trial.personal));
+        }
         if(entry.wav)add(detail,'code','WAV SHA-256 · '+entry.wav);
         if(entry.scope!=='history'&&entry.status!=='forgotten')
           button(card,'Forget choice',()=>work(async signal=>{
@@ -446,6 +456,7 @@
       signal.throwIfAborted();
       add(archive,'h3','Private reports');
       if(!data.runs.length)add(archive,'p','No reports saved for this song.');
+      if(adaptive&&data.runs.length)adaptive.revisionPicker({archive,runs:data.runs,rows,api,work,add,button,select,stamp,time});
       for(const row of data.runs){
         const item=add(archive,'div','','vi-row');
         const stale=row.media_revision!==assets.revision||data.revision!==assets.revision;
@@ -457,7 +468,7 @@
           if(!confirm('Delete this saved inspection and its markers? The song and stems stay unchanged.'))return;
           await api('remove',{id:row.run_id},signal);signal.throwIfAborted();
           if(row.run_id===savedId)reset();
-          item.remove();status.textContent='Report deleted.';
+          archive.replaceChildren();await showHistory(signal);status.textContent='Report deleted.';
         }));
       }
       box.scrollTop=0;
@@ -578,17 +589,92 @@
       }
     }
     let currentPlacement=0;
-    function compare(saveFirst=false){
+    function recommendations(){
+      if(!adaptive||!correction||!report.length)return [];
+      const states=window.StonefellowStemStudioV91.getMixState().stems;
+      const solo=Object.values(states).some(s=>s.solo);
+      const audible=key=>{
+        const m=states[rows.get(key)?.id];
+        return m&&!m.muted&&(!solo||m.solo)&&(m.volume>0||m.automation.volume?.some(p=>p.v>0));
+      };
+      const projection=(key,e)=>engine.placements(e,runtime().getStem(rows.get(key)?.id),runtime().inspectionClock().duration);
+      return adaptive.plan(report,rows,projection,audible);
+    }
+    const recordKey=item=>[item.key,item.marker,item.strategy,item.vocal].join('/');
+    function renderPlan(){
+      advice.replaceChildren();
+      if(!adaptive||!correction||!report.length)return;
+      const all=recommendations(),options=all.filter(item=>!dismissed.has(recordKey(item)));
+      const section=add(advice,'details','','vi-plan');
+      section.open=expanded;
+      section.ontoggle=()=>{if(section.isConnected)expanded=section.open;};
+      add(section,'summary','Adaptive Production · '+(options.length?counted(options.length,'suggestion'):'No suggestions'));
+      if(!options.length)add(section,'p',all.length?'All suggestions dismissed for this scan.':'No priority changes found in the sources inspected.');
+      if(skipped)add(section,'p',skipped+' skipped. Review these sources before judging the full mix.');
+      if(options.length)add(section,'p','Ranked by the measurements in this scan. '+(savedId?
+        'Preview checks your private Soundbase choices.':'Save & preview saves this inspection in VP3 and checks your private choices.')+
+        ' Nothing changes until you approve.','vi-note');
+      if(dismissed.size)button(section,'Restore dismissed',()=>{dismissed.clear();renderPlan();});
+      let limit=0;
+      function more(){
+        for(const item of options.slice(limit,limit+5)){
+          const {key,marker,reason,title}=item,source=report.find(s=>s.key===key);
+          const line=add(section,'article');
+          add(line,'h3',title);
+          add(line,'p',rows.get(key).name+' · '+time(source.events[marker].from),'vi-time');
+          add(line,'p',reason);
+          const tools=add(line,'div','','vi-row');
+          const locate=()=>{
+            active=report.indexOf(source);selectFirst();choose(marker);
+            content.querySelector('.vi-focus')?.scrollIntoView({block:'center'});
+          };
+          const projected=rows.get(key).id?engine.placements(source.events[marker],runtime().getStem(rows.get(key).id),runtime().inspectionClock().duration):[true];
+          if(!projected.length)add(line,'p','This passage is outside the current arrangement.','vi-note');
+          if(!item.review&&projected.length){
+            button(tools,savedId?'Preview improvement':'Save & preview',()=>{
+              expanded=true;
+              active=report.indexOf(source);selectFirst();selected=marker;
+              currentPlacement=item.placement??0;
+              void compare(true,item);
+            },'vi-primary');
+          }
+          button(tools,'Show marker',locate);
+          button(tools,'Dismiss',()=>{expanded=true;dismissed.add(recordKey(item));renderPlan();});
+        }
+        limit+=5;
+        if(limit<options.length){
+          const next=button(section,'Show more suggestions',()=>{next.remove();more();});
+        }
+      }
+      more();
+    }
+    function compare(saveFirst=false,item=null){
       return work(async signal=>{
         const source=report[active],event=points[selected],marker=selected,row=rows.get(source.key);
-        if(saveFirst&&!savedId)await saveReport(signal);
-        const result=await correction.compare({source,row,event,marker,id:savedId,placement:mapped(event)[currentPlacement],signal});
+        if(saveFirst&&!savedId){await saveReport(signal);renderPlan();}
+        if(item?.vocal){
+          const fresh=recommendations().find(s=>recordKey(s)===recordKey(item));
+          if(!fresh)throw Error('Vocal overlap changed. Review the arrangement again.');
+          currentPlacement=fresh.placement;
+          if(await loadedFingerprint(item.vocal,signal)!==report.find(s=>s.key===item.vocal)?.fingerprint)
+            throw Error('Vocal source changed. Inspect the current stems again.');
+        }
+        const result=await correction.compare({source,row,event,marker,id:savedId,placement:mapped(event)[currentPlacement],signal,
+          strategy:item?.strategy||'',vocal:item?.vocal});
         if(source.key==='mix'&&observedMix!==engine.mixSettings())reset();
         else if(report.length)render();
         if(result)notice(result);
       });
     }
     window.VP3InspectionCommand=async message=>{
+      if(/^(?:show (?:me )?(?:my )?(?:production recommendations|mix suggestions)|what should I (?:fix|improve) in (?:this|my) mix)[?.!]?$/i.test(message)){
+        if(!correction)return 'Private production suggestions are available to the artist owner.';
+        if(job)return 'Finish the current inspection first.';
+        expanded=true;open();renderPlan();
+        const item=recommendations().find(i=>!dismissed.has(recordKey(i)));
+        if(!item)return report.length?'No pending suggestions for this scan.':'Run Inspect song to rank production suggestions locally.';
+        return item.title+' · '+rows.get(item.key).name+' at '+time(report.find(s=>s.key===item.key).events[item.marker].from)+'. '+item.reason;
+      }
       const action=/^(explain|preview|what (?:did you learn|have you learned) about) (?:this|the|selected) (?:inspection )?marker[?.!]?$/i.exec(message)?.[1]?.toLowerCase();
       if(!action)return null;
       const source=report[active],event=points[selected];
@@ -603,11 +689,12 @@
       }
       if(!savedId)return 'This is a local comparison. Save the report to use private choices.';
       const hint=await correction.proposal(savedId,source,selected);
+      if(hint.suspended)return 'I returned to the standard setting after you preferred it three times in a row.';
       return hint.count?'VP3 used '+hint.count+' matching private choice'+(hint.count===1?'':'s')+' for this suggestion.':'No earlier choices matched this marker.';
     };
     function render(){
       currentPlacement=0;
-      content.replaceChildren();updateActions();paintLane();
+      content.replaceChildren();updateActions();paintLane();renderPlan();
       if(problems.length){
         const errors=add(content,'details','','vi-problems');errors.open=!report.length;
         add(errors,'summary',problems.length+' unavailable · Review skipped sources');

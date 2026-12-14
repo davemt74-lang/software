@@ -2,6 +2,12 @@
 
 ## Current state
 
+[Adaptive Production](STEM-INSPECTION.md#phase-9--adaptive-production) ranks measured findings and supports
+owner-approved EQ, compression, vocal space, pan and level previews. Artists can compare the original,
+standard and personalized treatment blind or labeled and review saved revisions. VP3 reuses My Soundbase
+controls and suspends a treatment after three consecutive eligible standard wins. Music Brain shows
+aggregate paired preferences. The existing inspection tables are sufficient. AI Listening stays off by default.
+
 [My Soundbase](STEM-INSPECTION.md#phase-8--my-soundbase) brings together the artist's passages, WAV references, inspections,
 comparisons and active preferences. Studio explains the choices behind suggestions. Admin Music Brain
 compares aggregate outcomes. Run Database Upgrade to add the reference pause table.

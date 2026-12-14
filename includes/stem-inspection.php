@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/stem-soundbase.php';
 require_once __DIR__.'/stem-inspection-origin.php';
 require_once __DIR__.'/stem-inspection-history.php';
+require_once __DIR__.'/stem-adaptive.php';
 require_once __DIR__.'/stem-inspection-corrections.php';
 require_once __DIR__.'/stem-inspection-report.php';
 
@@ -123,10 +124,14 @@ function stem_inspection_handle(PDO $pdo,array $user,int $track,array $input): a
         return stem_report_handle($pdo,$user,$ctx,$input);
     if(in_array($action,['corrections','correction_proposal','correction_review','correction_undo','correction_redo','correction_forget'],true))
         return stem_correction_handle($pdo,$user,$ctx,$input);
+    if($action==='compare_revisions')return stem_revisions($pdo,$ctx,$input);
     if($action==='history')return stem_inspection_history($pdo,$user,$ctx,$input);
     if($action==='save')return ['id'=>stem_inspection_save($pdo,$user,$track,$input)];
     if($action==='list')return ['revision'=>$ctx['revision'],'runs'=>stem_soundbase_query($pdo,
-        'SELECT run_id,media_revision,schema_version,created_at,source_count,finding_count,skipped FROM stem_inspection_runs'.$where.
+        "SELECT run_id,media_revision,schema_version,created_at,source_count,finding_count,skipped,
+        (SELECT COUNT(*) FROM stem_inspection_sources z WHERE z.run_id=stem_inspection_runs.run_id AND z.source_kind='mix') AS mix_scan,
+        (SELECT COUNT(*) FROM stem_inspection_sources z WHERE z.run_id=stem_inspection_runs.run_id AND z.source_kind='master') AS master_scan
+        FROM stem_inspection_runs".$where.
         ' ORDER BY created_at DESC,run_id DESC LIMIT 30',$ctx['scope'])->fetchAll(PDO::FETCH_ASSOC)];
     $id=$input['id']??null;
     if(!in_array($action,['read','remove'],true)||!is_string($id)||!preg_match('/\A[a-f0-9]{64}\z/D',$id))
