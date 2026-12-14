@@ -224,6 +224,8 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
     }
     if(in_array($input['action'],['education_home','education_undo_order','education_reset_order',
         'education_keep_order','education_restore_order','education_modify_order','education_file_order'],true)){
+        require_once __DIR__.'/agent-discovery-home-v1.php';
+        $state['home']=vp3_discovery_home_v1($pdo,$user,$aid,'education');
         $state['order']=vp3_education_order_v1($pdo,$user,$state,$access,null,$input);
         $offset=$input['offset']??0;
         vp3_discovery_require_v1(is_int($offset)&&$offset>=0&&$offset<=1000000);

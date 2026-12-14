@@ -82,7 +82,8 @@
   function settings(){panel.close();window.VP3SpecialistManagement?.open?.('education');}
   function open(id=0){
     if(!current()||panel.open)return false;
-    entry=current();offset=0;panel.showModal();
+    // The previous close event may still be queued on a rapid reopen.
+    reset();entry=current();offset=0;panel.showModal();
     if(Number.isSafeInteger(id)&&id>0)void request('education_open',{knowledge:id});else void home();
     return true;
   }
@@ -262,6 +263,7 @@
     body.append(intro);
     presentation(s);
     if(!s.filing)body.append(hint('Private exercise saving requires Knowledge access and Database Upgrade.'));
+    let quick;
     if(s.workshops?.length){
       const examples=section('Quick start','These examples post directly in Chat. They use fictional data and require no model call.');
       for(const w of s.workshops){
@@ -270,7 +272,7 @@
           el('h4',w.title),button('Post example',()=>request('education_workshop',{family:w.family})));
         examples.append(item);
       }
-      if(!s.items.length)body.append(examples);
+      if(!s.items.length||s.home){quick=examples;body.append(examples);}
       else{
         const more=el('details','','edu-status');more.append(el('summary','Quick start examples'),examples);body.append(more);
       }
@@ -298,6 +300,11 @@
     }
     info.append(button('Check delivery',()=>request('education_status')));
     body.append(info);
+    if(s.home&&window.VP3Discovery.mountHome){
+      if(!quick)quick=section('Quick start',s.active?'Finish your current exercise to choose another example.':
+        s.paused?'Resume activities in Focus & Curiosity to see examples.':'No examples available right now.');
+      window.VP3Discovery.mountHome(body,s,'education',{continue:intro,examples:quick,exercises:list,delivery:info});
+    }
   }
   function describe(a){
     return [a.choice,...(a.inputs||[]).map(x=>x.label+' '+x.value),...(a.priorities||[]).map(x=>x.label+' '+x.weight+'/10'),a.result].filter(Boolean).join(' · ')||'No option selected';
