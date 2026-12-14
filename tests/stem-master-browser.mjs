@@ -74,8 +74,20 @@ export async function masterChecks(browser,f){
     await studio.setViewportSize({width:320,height:700});
     await modal.getByLabel('Playback simulation').selectOption('car');
     check('Changing environments releases the player and the controls fit at 320 px',await fits(modal)&&!await modal.locator('audio').count());
-    await studio.setViewportSize({width:1280,height:850});await click('Phone');
-    const destination=modal.getByLabel('Your approved phone');await destination.selectOption(id);
+    await studio.setViewportSize({width:1280,height:850});
+    // A slow refresh must never offer the previous phone list, even to a
+    // keyboard or automation client which can reach an inert form.
+    const destination=modal.getByLabel('Your approved phone');
+    let unblock;
+    const held=new Promise(resolve=>{unblock=resolve;});
+    await studio.route('**'+endpoint,async route=>{await held;await route.continue();},{times:1});
+    const refreshing=studio.waitForRequest(req=>req.url().endsWith(endpoint)&&req.postDataJSON().action==='summary');
+    try{
+      await click('Phone');await refreshing;
+      assert.equal(await destination.count(),0,'A pending grant check cannot expose stale destinations');
+    }finally{unblock();}
+    await destination.selectOption(id);
+    assert.equal(await destination.inputValue(),id);
     check('Sending requires a named phone and separate sharing consent',await btn('Send to phone').isDisabled());
     await modal.getByText(/Share these three/).click();await click('Send to phone');
     await modal.getByText(/Waiting for feedback/).waitFor();

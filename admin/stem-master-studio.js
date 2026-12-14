@@ -179,7 +179,7 @@
       buttons[1].disabled=buttons[3].disabled=false;
       selected=state.recipe.suggested;start.max=String((state.info.frames-19200)/48000);start.value='0';
       timeLabel();version.value=outVersion.value=String(selected);
-      drawPlan();drawVersions();drawSend();
+      drawPlan();drawVersions();
       notify('Plan ready. Your project is unchanged.');results.scrollIntoView({block:'start'});
     }
     function drawPlan(){
@@ -251,8 +251,12 @@
     button(phone,'Refresh reviews',()=>run(refresh));
     const reviews=add(phone,'section');
     async function refresh(signal,offset=0){
+      // Rebuild sharing controls only after the current grant check succeeds.
+      // A previous selection or consent must never survive a new phone list.
+      sendArea.hidden=true;phoneConfig.replaceChildren();reviews.replaceChildren();
+      notify('Checking approved phones and private reviews…');
       const data=await call('summary',{goal:goal.value,offset},signal);signal.throwIfAborted();
-      summary=data;drawSend();drawHistory();
+      summary=data;drawSend();drawHistory();notify('');
       if(state&&stamp!==data.profile.stamp)notify('Learning changed. Rebuild the plan to use your latest preferences.');
     }
     function drawHistory(){
