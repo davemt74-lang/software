@@ -23,7 +23,7 @@ $html = str_replace('</head>', '<link rel="stylesheet" href="' . e(url('/admin/s
 $token = 'stem-recovery-v235-20261122';
 $transportToken = '93ff0585';
 $projectLoaderToken = 'b4848d84';
-$coreToken = '87021968';
+$coreToken = '7b551ef1';
 $editingToken = 'stem-editing-foundation-v209-20260901';
 $professionalEditingToken = 'stem-professional-editing-v210-20260901';
 $automationMixerToken = 'stem-automation-mixer-v211-20260901';
@@ -217,6 +217,7 @@ if(!empty($canProduceTrack)){
     catch(Throwable){ /* Local inspection remains available with existing production access. */ }
     $mediaLoader.='<link rel="stylesheet" href="'.$analysisAsset('stem-inspection.css').'">'
         .'<script src="'.$analysisAsset('stem-inspection-audio.js').'"></script>'
+        .'<script src="'.$analysisAsset('stem-corrections.js').'"></script>'
         .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" data-revision="'.e($inspectionRevision).'"'
         .' data-master="'.e(url('/media.php?track='.$trackId.'&type=audio')).'"'
         .' data-endpoint="'.e(url('/api/stem-inspection.php')).'" src="'.$analysisAsset('stem-inspection.js').'"></script>';

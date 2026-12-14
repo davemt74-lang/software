@@ -115,7 +115,9 @@
     const status=add(inspector,'p','','vi-status');status.setAttribute('role','status');
     const progress=add(inspector,'progress');progress.max=1;progress.hidden=true;progress.setAttribute('aria-label','Inspection progress');
     const actions=add(inspector,'div','','vi-actions');
-    const save=button(actions,'Save report',()=>work(saveReport));
+    const notice=message=>{status.textContent=message;box.scrollTop=0;};
+    const correction=assets.revision&&window.VP3Corrections?.attach({api,add,button,select,engine,time,types,notice});
+    const save=button(actions,'Save report',()=>work(async signal=>{await saveReport(signal);render();}));
     const history=button(actions,'Saved reports',()=>work(showHistory));
     const timeline=button(actions,'Production history',()=>work(productionHistory));
     save.hidden=history.hidden=timeline.hidden=!assets.revision;
@@ -332,6 +334,28 @@
         }else add(card,'p',[e.applied?'Treatment · '+e.applied:'',e.preference?'Used earlier feedback':''].filter(Boolean).join(' · '));
       }
     }
+    async function choices(section,signal){
+      const data=await api('corrections',{},signal);
+      signal.throwIfAborted();section.replaceChildren();
+      add(section,'p','Latest 100 comparisons. Forgetting stops future learning and keeps this private history.');
+      if(!data.choices.length)add(section,'p','No saved comparisons yet.');
+      for(const entry of data.choices){
+        const card=add(section,'article','','vi-choice');
+        add(card,'h3',(rows.get(entry.key)?.name||'Earlier source')+' · '+types[entry.issue][0]);
+        add(card,'p',new Date(entry.at*1000).toLocaleString()+' · '+time(entry.from)+' – '+time(entry.to)+' · '+entry.mode);
+        const label={accept:'Accepted',adjust:'Adjusted',reject:'Kept original'}[entry.choice];
+        const units=entry.issue==='balance'&&entry.source==='stem'?entry.amount+'% pan':(entry.amount/10).toFixed(1)+' dB';
+        add(card,'p',label+' · '+units+' · '+correction.scopes[entry.scope]+' · '+entry.status);
+        const detail=add(card,'details');add(detail,'summary','A/B measurements');
+        add(detail,'p','A · '+correction.text(entry.before));add(detail,'p','B · '+correction.text(entry.after));
+        if(entry.wav)add(detail,'code','WAV SHA-256 · '+entry.wav);
+        if(entry.scope!=='history'&&entry.status!=='forgotten')
+          button(card,'Forget choice',()=>work(async signal=>{
+            await api('correction_forget',{decision:entry.decision},signal);
+            await choices(section,signal);
+          }));
+      }
+    }
     async function productionHistory(signal){
       status.textContent='Reading private production history…';
       const data=await api('history',{revision:assets.revision},signal);
@@ -345,6 +369,14 @@
       const nav=add(production,'div','','vi-row');
       button(nav,'Back to inspection',()=>{leaveProduction();timeline.focus();box.scrollTop=0;});
       add(nav,'span','Private · Artist only','vi-private');
+      if(correction){
+        const panel=add(production,'section');
+        const show=button(nav,'Corrections and learning',()=>work(async signal=>{
+          if(panel.childElementCount){panel.replaceChildren();show.setAttribute('aria-expanded','false');return;}
+          await choices(panel,signal);show.setAttribute('aria-expanded','true');
+        }));
+        show.setAttribute('aria-expanded','false');
+      }
       const summary=add(production,'dl');
       named(summary,'Stems',stems.length);
       named(summary,'Reports',new Set(items.filter(e=>e.kind==='report').map(e=>e.run)).size);
@@ -528,7 +560,36 @@
         }
       }
     }
+    let currentPlacement=0;
+    function compare(saveFirst=false){
+      return work(async signal=>{
+        const source=report[active],event=points[selected],marker=selected,row=rows.get(source.key);
+        if(saveFirst&&!savedId)await saveReport(signal);
+        const result=await correction.compare({source,row,event,marker,id:savedId,placement:mapped(event)[currentPlacement],signal});
+        if(source.key==='mix'&&observedMix!==engine.mixSettings())reset();
+        else if(report.length)render();
+        if(result)notice(result);
+      });
+    }
+    window.VP3InspectionCommand=async message=>{
+      const action=/^(explain|preview|what (?:did you learn|have you learned) about) (?:this|the|selected) (?:inspection )?marker[?.!]?$/i.exec(message)?.[1]?.toLowerCase();
+      if(!action)return null;
+      const source=report[active],event=points[selected];
+      if(!event||!source)return 'Open Inspect song, run a scan and select a marker first.';
+      if(job)return 'Finish the current inspection first.';
+      const reason=types[event.code][0]+' at '+time(event.from)+'. '+types[event.code][2](event.value);
+      if(!correction||!window.VP3Corrections.supported(source,event))return reason+' This finding is for review.';
+      if(action==='explain')return reason+' You can compare a local correction before making an edit.';
+      if(action==='preview'){
+        open();void compare();
+        return 'Compare A and B in Studio. Only your choice can change the mix.';
+      }
+      if(!savedId)return 'This is a local comparison. Save the report to use private choices.';
+      const hint=await correction.proposal(savedId,source,selected);
+      return hint.count?'VP3 used '+hint.count+' matching private choice'+(hint.count===1?'':'s')+' for this suggestion.':'No earlier choices matched this marker.';
+    };
     function render(){
+      currentPlacement=0;
       content.replaceChildren();updateActions();paintLane();
       if(problems.length){
         const errors=add(content,'details','','vi-problems');errors.open=!report.length;
@@ -612,13 +673,20 @@
         if(linked.length>1){
           const list=select(tools,'Timeline placement');
           for(const [i,point] of linked.entries())list.add(new Option('Use '+(i+1)+' · '+time(point.time*1000),i));
-          list.onchange=()=>{selectedTime=linked[Number(list.value)].time;};
+          list.onchange=()=>{currentPlacement=Number(list.value);selectedTime=linked[currentPlacement].time;};
         }
         button(tools,'Go to timeline',()=>work(async signal=>{
           await jump(selectedTime,signal);takeOriginChoice();box.close();
         }),'vi-primary');
       }else add(focus,'p','This passage is outside the current arrangement or muted in its clips.');
       if(source.key==='master')add(focus,'p','Saved song times use the original file clock. The arrangement may differ.','vi-note');
+      if(correction&&(source.key==='master'||linked.length)&&window.VP3Corrections.supported(source,event)){
+        const controls=add(focus,'div','','vi-row');
+        button(controls,'Preview correction',()=>compare(),'vi-primary');
+        if(!savedId)button(controls,'Save & compare',()=>compare(true));
+        add(focus,'p',savedId?'Decisions are saved to your private history. You choose whether VP3 learns.':
+          'Preview stays local. Save & compare keeps the report and your decision.','vi-note');
+      }else if(correction)add(focus,'p','Review only. Check the source and placement before editing.','vi-note');
       const list=events(),count=list.length;
       add(content,'h3','Markers · '+count+(source.omitted?' shown, '+source.omitted+' more':''));
       const buttons=add(content,'div','','vi-list');
@@ -634,7 +702,7 @@
         add(nav,'span',(page+1)+' / '+Math.ceil(count/8));
         button(nav,'Next',()=>choose(list[(page+1)*8].index)).disabled=(page+1)*8>=count;
       }
-      add(content,'p','Markers follow the selected source. Quiet windows use −60 dBFS. Orange flags deserve a listen. No mix settings are changed.','vi-note');
+      add(content,'p','Markers follow the selected source. Quiet windows use −60 dBFS. Orange flags deserve a listen. Only Apply changes the mix.','vi-note');
     }
     function invalidate(){
       revision++;job?.abort();reset();

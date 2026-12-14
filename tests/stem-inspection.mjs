@@ -60,3 +60,40 @@ assert.equal(long.fullScale,1);
 assert.ok(long.events.every(e=>e.to<=long.duration&&e.from<e.to),'last sample is in range');
 console.log('STEM_INSPECTION=PASS full-duration PCM, loudness, ranges, stereo, silence, clipping, chunk boundaries and repeated clip placement');
 verifyOrigin();
+
+{
+  const corrections=require('../admin/stem-corrections.js');
+  const fake=(n,len)=>{
+    const channels=Array.from({length:n},()=>new Float32Array(len));
+    return {numberOfChannels:n,length:len,getChannelData:i=>channels[i]};
+  };
+  const b=fake(2,144000);
+  b.getChannelData(0).fill(.75);b.getChannelData(1).fill(.25);
+  const ctx={createBuffer:fake},e={code:'balance',value:15},span={from:1000,to:2000};
+  const pass=a=>corrections.masterPass(ctx,b,e,span,a);
+  const A=corrections.measure(pass(0)),B=corrections.measure(pass(30));
+  assert.ok(B.rms<A.rms&&B.peak===A.peak&&B.right>A.right);
+  const wav=new DataView(corrections.wav(b,e,span,30));
+  assert.equal(wav.getUint16(20,true),3);
+  assert.equal(wav.getUint32(24,true),48000);
+  assert.equal(wav.byteLength,44+8*b.length);
+  const passB=pass(30).getChannelData(0);
+  for(let i=0;i<b.length;i++){
+    const inside=i>=48000&&i<96000;
+    assert.equal(wav.getFloat32(44+8*i,true),inside?passB[i-48000]:.75);
+    assert.equal(wav.getFloat32(48+8*i,true),.25);
+  }
+  assert.equal(b.getChannelData(0)[72000],.75);
+  const mix={volume:1,pan:0,automation:{volume:[{t:0,v:1},{t:3,v:.4}]}};
+  const lane=corrections.changeLane(1,mix,{code:'clip'},span,30);
+  assert.equal(lane.points.length,6);
+  assert.deepEqual(lane.points[0],mix.automation.volume[0]);
+  assert.deepEqual(lane.points.at(-1),mix.automation.volume[1]);
+  assert.ok(lane.points[2].v<.6);
+  assert.equal(corrections.changeLane(1,mix,e,span,20).points[1].v,.2);
+  assert.equal(corrections.supported({key:'mix',channels:2},e),false);
+  assert.equal(corrections.supported({key:'master'},{code:'origin'}),false);
+  assert.throws(()=>corrections.changeLane(1,{...mix,automation:{volume:Array.from({length:64},(_,t)=>({t:t/10,v:1}))}},{code:'peak'},span,15));
+  assert.deepEqual(corrections.range(50,55,1296),{from:0,to:1296});
+  console.log('STEM_CORRECTION_AUDIO=PASS full float WAV, A/B samples, channel energy, fades and automation limits');
+}

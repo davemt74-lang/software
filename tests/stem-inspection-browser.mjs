@@ -12,12 +12,33 @@ export async function inspectSong(page){
   }
   let unavailable=false,report=null,calls=0,media=wav;
   const messages=[];
+  const correctionCalls=[];
+  const compare=page.getByRole('dialog',{name:'Preview correction',exact:true});
+  const edit=name=>compare.getByRole('button',{name,exact:true});
+  const applyAndCheck=async()=>{
+    await edit('Apply correction').click();
+    try{await compare.waitFor({state:'hidden',timeout:7000});}
+    catch(e){console.error('Apply interrupted',await compare.innerText(),correctionCalls.map(c=>c.action));throw e;}
+  };
+  const playBoth=async()=>{
+    try{await edit('Play A · Original').click({timeout:5000});}
+    catch(e){console.error('Comparison unavailable',await dialog.innerText());throw e;}
+    await compare.getByText('Play the other version to compare.').waitFor({timeout:12000});
+    await edit('Play B · Correction').click();
+    try{await compare.getByText('Choose the version you prefer.').waitFor({timeout:12000});}
+    catch(e){console.error('Comparison interrupted',await compare.innerText());throw e;}
+  };
+
   page.on('request',req=>{if(/stem-listening|openai\.com/.test(req.url()))calls++;});
   await page.route('**/media.php?track=1*',route=>unavailable?route.fulfill({status:404,body:'missing'}):
     route.fulfill({body:media,headers:{'Content-Length':String(media.length),'Content-Type':'audio/wav'}}));
   await page.route('**/api/stem-inspection.php',route=>{
     const req=route.request(),body=req.postDataJSON();
     assert.equal(req.method(),'POST');assert.ok(req.headers()['x-vp3-csrf']);
+    if(body.action.startsWith('correction_')){
+      correctionCalls.push(body);
+      return route.fulfill({json:{ok:true,amount:18,count:1,stamp:'b'.repeat(64),decision:'c'.repeat(64)}});
+    }
     messages.push(body.action);
     if(body.action==='history'){
       if(body.before){
@@ -74,6 +95,18 @@ export async function inspectSong(page){
   assert.match(await dialog.locator('.vi-focus h3').innerText(),/Possible clipping/);
   await dialog.locator('.vi-list button').filter({hasText:'Mono loss'}).click();
   await dialog.locator('.vi-list button').filter({hasText:'Possible clipping'}).click();
+  await btn('Preview correction').click();
+  await playBoth();
+  await edit('Create WAV copy').click();
+  const copy=compare.getByRole('link',{name:'Download WAV copy'});
+  await copy.waitFor();
+  const header=await copy.evaluate(async link=>{
+    const bytes=await (await fetch(link.href)).arrayBuffer(),v=new DataView(bytes);
+    return [v.getUint16(20,true),v.getUint32(24,true),v.getUint16(34,true),bytes.byteLength];
+  });
+  assert.deepEqual(header,[3,48000,32,44+62208*8]);
+  assert.deepEqual(correctionCalls,[],'local preview never records a decision');
+  await edit('Discard local copy').click();
   await btn('Listen here').click();
   await dialog.locator('audio').waitFor({timeout:5000});
   await btn('Save report').click();
@@ -90,6 +123,33 @@ export async function inspectSong(page){
   await btn('Saved reports').click();await btn('Open').click();
   await dialog.getByText('20 sources inspected · Saved report').waitFor();
   await dialog.getByLabel('Inspected source').selectOption('1');
+  await dialog.locator('.vi-tick[title^="Highest peak"]').first().click();
+  await btn('Preview correction').click();
+  await compare.waitFor({timeout:7000});
+  assert.equal(await compare.getByLabel('Listen in').inputValue(),'solo');
+  assert.equal(await compare.getByLabel('How VP3 uses this choice').inputValue(),'history');
+  await playBoth();
+  assert.deepEqual(before,await studio(),'solo A/B is non-destructive');
+  await compare.getByLabel('Listen in').selectOption('mix');
+  assert.equal(await edit('Apply correction').isDisabled(),true);
+  await playBoth();
+  assert.deepEqual(before,await studio(),'mix A/B is non-destructive');
+  await compare.getByLabel('Correction strength').fill('35');
+  assert.equal(await edit('Apply correction').isDisabled(),true);
+  await edit('Play B · Correction').click();
+  await compare.getByText('Choose the version you prefer.').waitFor({timeout:12000});
+  await compare.getByLabel('How VP3 uses this choice').selectOption('song');
+  await applyAndCheck();
+  const changed=await studio(),id=report[1].key.slice(5);
+  assert.notDeepEqual(changed.stems[id].automation.volume,before.stems[id].automation.volume);
+  const native=type=>page.evaluate(type=>window.StonefellowStemStudioV91.executeAgentCommand({type}),type);
+  await native('undo');assert.deepEqual(await studio(),before);
+  await native('redo');assert.deepEqual(await studio(),changed);
+  await native('undo');await page.waitForTimeout(300);
+  assert.deepEqual(correctionCalls.map(x=>x.action),['correction_proposal','correction_review','correction_undo','correction_redo','correction_undo']);
+  assert.equal(correctionCalls[1].choice,'adjust');assert.equal(correctionCalls[1].scope,'song');
+  assert.ok(correctionCalls[1].before.rms<0&&!/base64|file_path|audio_url|fixture-/.test(JSON.stringify(correctionCalls)));
+  console.log('STEM_CORRECTION_BROWSER=PASS local WAV, solo and mix A/B, adjustment, undo, redo and decision links');
   await btn('Go to timeline').click();await dialog.waitFor({state:'hidden'});
   const selected=await page.evaluate(()=>window.StonefellowStemStudioV91.getAgentState().selected_id);
   assert.equal(selected,Number(report[1].key.slice(5)));
@@ -108,7 +168,18 @@ export async function inspectSong(page){
   assert.equal(await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.isPlaying()),false);
   await dialog.getByText('At least 10 seconds of audio are needed.').waitFor({timeout:4000});
   assert.equal(await origin.isChecked(),false);
-  await btn('Clear').click();
+  // This summed fixture reaches full scale. The inspector uses clipping regions
+  // instead of adding a duplicate highest-peak reference in that case.
+  await dialog.locator('.vi-list button').filter({hasText:'Possible clipping'}).first().click({timeout:5000});
+  assert.match(await page.evaluate(()=>window.VP3InspectionCommand('explain this marker')),/Possible clipping/);
+  await page.evaluate(()=>window.VP3InspectionCommand('preview this marker'));
+  await playBoth();
+  await applyAndCheck();
+  const mixed=await studio();
+  assert.ok(Object.keys(mixed.stems).filter(k=>mixed.stems[k].automation.volume.length).length>1);
+  await native('undo');assert.deepEqual(await studio(),before);
+  console.log('STEM_CORRECTION_MIX=PASS marker command, measured master A/B and one native undo');
+  if(await btn('Clear').isVisible())await btn('Clear').click();
 
   // Test local inference, interactive findings and saved evidence with identical
   // metadata to the previous recording. Only the PCM has changed.

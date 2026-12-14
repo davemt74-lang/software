@@ -14,11 +14,30 @@ The artist owner opens **Inspect song → Production history** on a project with
 - **Compare file** checks the loaded bytes against the saved browser fingerprint. **Compare settings** checks mix settings only. Use **Open findings** to reopen a current source and its markers. Earlier revisions remain available for comparison without placing obsolete findings on the current timeline.
 - Astra history shows separate listening requests, their selected passage, result categories and associated VP3 references, including removal. Only completed requests count as reviews. **Cue in current mix** uses the saved position with matching stem versions. The arrangement or mix may differ. Reading history never enables AI Listening, sends audio or creates a preference.
 
-The artist can review evidence and changes. A byte match, project credit, recording label or AI pattern cannot establish who created a recording. Deleting a report removes its private phase 3 and 4 evidence. The underlying sources, edit logs, credits and listening records keep their own lifecycle.
+The artist can review evidence and changes. A byte match, project credit, recording label or AI pattern cannot establish who created a recording. Deleting a report removes its private phase 3 through 6 evidence. The underlying sources, edit logs, credits and listening records keep their own lifecycle.
+
+## Phase 5 · Compare a correction
+
+In **Inspect song**, choose a technical marker and a placement. **Preview correction** uses a session-only report until the artist saves it. **Save & compare** records the report in VP3. The artist can also ask Studio to “explain this marker”, “preview this marker” or “what have you learned about this marker?” locally.
+
+Hear **A · Original** and **B · Correction** on the same passage of up to eight seconds. Changing the strength requires another B pass. Switching between solo and in-mix playback requires both passes again. Compare sample peak, RMS, channel energy and full-scale counts. A smaller peak cannot restore samples that were already distorted.
+
+- **Stem** adjusts volume for peak or clipping markers and pan for stereo imbalance. Apply writes automation with 60 ms transitions and keeps existing points outside the comparison. Densely edited lanes are refused before truncation.
+- **Current mix** offers headroom across audible stem lanes as one undoable edit. The master worklet measures both passes. Inspect again after applying a mix change.
+- **Saved song** attenuates the passage or its louder channel. Create a full 48 kHz float WAV in the browser and download or discard that copy. The upload is untouched. Creating a copy records its fingerprint on a saved comparison. It does not prove a download occurred.
+- Origin patterns, silence, DC offset, gaps, phase and mix-wide stereo issues are for review. Nothing auto-applies. AI Listening remains separate, off by default and limited to an owner-approved passage.
+
+## Phase 6 · Private learning
+
+A saved comparison records the artist’s choice, the original and adjusted readings and the linked evidence. The default **History only** keeps the decision private without teaching suggestions. **Learn for this song** applies only to the same track. **Learn for my similar sources** uses matching sources within this artist’s workspace. Admin Soundbase reports counts for active workspace choices from the latest 1,000 decisions. It receives no new audio or song text.
+
+Each suggestion uses up to 12 matches by source type, role and issue from the latest 512 owner decisions. The default has a weight of two. Recent decisions carry more weight, same-track decisions count twice, adjustments teach the chosen strength and rejections favor smaller changes. This is bounded preference weighting in VP3. It requires no provider call or model training.
+
+**Production history → Corrections and learning** shows the latest 100 decisions for this track. **Forget choice** ends the influence of a choice while retaining its comparison. Undo and Redo update the linked decision during the editing session. Removing a report also removes its choices. There is a limit of 256 decisions per report. A failed save is reported independently from the local edit.
 
 ## Data and privacy
 
-Inspection runs in a browser worker with same-origin VP3 audio. Technical inspection requires no model. The artist owner can add [local AI pattern screening](STEM-ORIGIN.md) for a single scan. It leaves the existing artist-only AI Listening switch unchanged. The default report lasts for the editor session. Only **Save report** sends measurements to VP3. Artist owners can save, reopen and delete their private reports on projects with owned sources. The API accepts no provider receipts, feedback or future phase events. Data is unverified browser output. A measurement cannot establish creative authorship, AI origin or rights.
+Inspection runs in a browser worker with same-origin VP3 audio. Technical inspection requires no model. The artist owner can add [local AI pattern screening](STEM-ORIGIN.md) for a single scan. It leaves the existing artist-only AI Listening switch unchanged. The default report lasts for the editor session. **Save report** and **Save & compare** store the measurements in VP3. Artist owners can save, reopen and delete their private reports on projects with owned sources. The API accepts typed correction decisions and rejects arbitrary event writes. Data is unverified browser output. A measurement cannot establish creative authorship, AI origin or rights.
 
 Run **Database Upgrade** after installation. The existing Soundbase migration creates four tables with versioned runs and related records. SQLite and MariaDB use the same logical model. Prior listening tables remain usable separately. Run IDs deduplicate repeated saves for a user, workspace, track, media revision, set of readings and production snapshot. Times are integer milliseconds on the source clock. The original-file fingerprint is SHA-256 of encoded bytes. A live mix uses a digest of editor settings together with the project media revision. It is not a hash of rendered audio. Reopening rejects changed revisions and changed live mix settings.
 
@@ -28,11 +47,11 @@ Run **Database Upgrade** after installation. The existing Soundbase migration cr
 | 2. Interactive findings | `stem_inspection_markers` | Source, ordinal, type, start, end and reading. Project the marker onto the current arrangement when viewing |
 | 3. Synthetic audio indicators | `origin_signal` | Optional local pattern scores, passage boundaries and reasons for inconclusive readings |
 | 4. Production history | `provenance` | Private source snapshots and links to local pattern evidence, alongside live Studio activity |
-| 5. Correction previews | `preview` | Reserved for a linked candidate asset, prior settings and comparison measurements |
-| 6. Recursive learning | `feedback` | Reserved for an artist decision on a specific proposal and its permitted scope |
+| 5. Correction previews | `preview` | Linked marker, measurements, proposal lineage and optional WAV fingerprint |
+| 6. Recursive learning | `feedback` | Private decision, permitted scope and undo or forgetting status |
 | 7. Exportable record | `report` | Reserved for an export, its included evidence and version |
 
-Phases 3 through 7 share `stem_inspection_events` with a phase-specific kind, source and optional marker, parent event, actor, timestamp, optional asset ID and versioned evidence JSON. The private report writer handles phases 3 and 4. Future writers must validate links, evidence and consent within the same artist scope. Deleting a report cascades through these records.
+Phases 3 through 7 share `stem_inspection_events` with a phase-specific kind, source and optional marker, parent event, actor, timestamp, optional asset ID and versioned evidence JSON. Typed private writers handle phases 3 through 6. Future writers must validate links, evidence and consent within the same artist scope. Deleting a report cascades through these records.
 
 ## Measurement boundaries
 
