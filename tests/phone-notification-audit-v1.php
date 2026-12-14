@@ -52,6 +52,13 @@ try{
     ppd_check(vp3_phone_notification_reconcile_v1($pdo,$now,$key)===0,'worker reconciliation does not repeat existing approvals');
     ppd_disable($pdo,$b,$now,$key);$bd=ppd_row($pdo,$b);
     ppd_check(!vp3_phone_notification_preference_v1($pdo,$bd)['enabled'],'explicit Off remains saved independently of provider subscription');
+    $off=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_notification_switch_v1($pdo,$bd,
+        ['device_id'=>$bd['id'],'subscription_revision'=>(int)vp3_phone_push_row_v1($pdo,$bd)['revision']],$now));
+    $bd=ppd_row($pdo,$b);
+    ppd_check($off['push']['single_switch']&&!$off['push']['default_enabled'],'adopting the single switch keeps a saved Off');
+    ppd_reject(409,fn()=>vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_push_holder_v1($pdo,$bd,'push_register',
+        ['device_id'=>$bd['id'],'confirmed'=>true,'subscription_revision'=>$off['push']['revision']],$now,$key)),
+        'a legacy register request cannot bypass a saved Off on an upgraded phone');
     $current=vp3_phone_push_view_v1($pdo,$bd,$now,true,$key);
     ppd_reject(409,fn()=>vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_push_holder_v1($pdo,$bd,'push_register',['automatic'=>true,'device_id'=>$bd['id'],'subscription_revision'=>$current['revision'],'confirmed'=>true,'key_id'=>$current['key_id'],'subscription'=>[]],$now,$key)),'stale automatic registration cannot override explicit Off');
     $s=vp3_phone_notification_owner_v1($pdo,1,'push_status',['device_id'=>$id],$now,$key);

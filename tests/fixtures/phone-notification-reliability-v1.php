@@ -18,6 +18,10 @@ pas_check($send($clock+22)['attempted']===1,'legacy queued alert still dispatche
 $readPreview=static fn()=>vp3_phone_transaction_v1($pdo,static fn()=>vp3_phone_push_activity_preview_v1(
     $pdo,$device,['event_ref'=>$event['event_ref']],$clock+22,$token));
 $preview=$readPreview()['activity_preview'];
+pas_check($preview['title']==='Main personal Agent','signed-out alerts name the verified Inbox agent, even without a default agent');
+$pdo->exec("UPDATE user_agents SET display_name='Renamed agent' WHERE id=7");
+pas_check($readPreview()['activity_preview']['title']==='Renamed agent','the current active agent name wins at display time');
+$pdo->exec("UPDATE user_agents SET display_name='Main personal Agent' WHERE id=7");
 pas_check(str_contains($preview['body'],'prepared an email draft.') && !str_contains($preview['body'],'BODY_SENTINEL'),
     'a signed-out enrolled phone sees the draft action without private email content');
 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET lock_screen_mode='preview',lock_screen_binding=token_hash WHERE id=?",[$deviceId]);

@@ -28,6 +28,8 @@ ck(!str_contains(json_encode($outbox),'Private push task')&&!str_contains(json_e
 $payload=null;$transport=static function($subscription,$vapid,$data,$options)use($pdo,&$payload){ck(!vp3_phone_transaction_active_v1($pdo),'transport executes after source locks release');$payload=json_decode($data,true,8,JSON_THROW_ON_ERROR);return ['state'=>'accepted','code'=>'provider_accepted','http_status'=>201,'retry_after'=>0,'dispatched'=>true];};
 vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,$epoch);
 ck(array_keys($payload)===['v','event_ref','receipt_token'],'device payload remains opaque and content-free');
+$caption=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_push_activity_preview_v1($pdo,$a['d'],['event_ref'=>$outbox['event_ref']],$epoch,'',true));
+ck($caption['activity_preview']===['title'=>'Agent','body'=>'Agent sent a task reminder.'],'background reminders name the correct enrolled agent without revealing the private task');
 $e=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminder_delivery_events_v2 WHERE event_ref=?',[$ref]);ck((int)$e['push_accepted_epoch']===$epoch&&!(int)$e['displayed_epoch'],'accepted push retained without inventing display');
 vp3_phone_push_delivery_receipt_v1($pdo,['event_ref'=>$outbox['event_ref'],'receipt_token'=>$payload['receipt_token'],'kind'=>'displayed'],$epoch+1);
 $e=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminder_delivery_events_v2 WHERE event_ref=?',[$ref]);ck((int)$e['displayed_epoch']===$epoch+1,'real device receipt persists display fact');

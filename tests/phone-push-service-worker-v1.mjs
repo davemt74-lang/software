@@ -14,6 +14,7 @@ function setup(options={}){
   clients:{claim:async()=>{facts.claim++;},matchAll:async value=>{facts.matches++;assert.deepEqual(JSON.parse(JSON.stringify(value)),{type:'window',includeUncontrolled:true});return options.clients||[];},openWindow:async url=>{opened.push(url);return null;}},
   skipWaiting:async()=>{facts.skip++;},addEventListener:(name,fn)=>handlers.set(name,fn)};
  if(options.auth){self.crypto=webcrypto;self.registration.pushManager={getSubscription:async()=>({endpoint:'https://push.test/sub-one',getKey:name=>name==='auth'?options.auth:null})};}
+ if(options.visible)self.registration.getNotifications=async({tag})=>[{tag}];
  const sandbox={self,TextEncoder,btoa,URL,JSON,Object,Array,Number,String,RegExp,Promise,AbortController,AbortSignal,
   fetch:async(url,request)=>{
     if(new URL(url).pathname.endsWith('/phone-location-v1.php')){
@@ -145,8 +146,12 @@ await test('a temporary receipt failure retries without displaying another notif
 await test('no displayed receipt is sent before notification rendering succeeds',async()=>{
  const gate=defer(),b=setup({show:()=>gate.promise}),pending=b.push(payload);await flush();assert.equal(b.shown.length,1);assert.equal(b.requests.length,0);gate.resolve();await pending.promise;assert.equal(b.requests.length,1);
 });
-await test('a rejected showNotification cannot invent a displayed receipt',async()=>{
- const b=setup({show:()=>Promise.reject(Error('OS denied display'))});await assert.rejects(b.push(payload).promise,/OS denied display/);assert.equal(b.shown.length,1);assert.equal(b.requests.length,0);
+await test('a rejected display reports only a fixed failure and a later confirmed display can recover',async()=>{
+ let blocked=true;
+ const b=setup({show:()=>blocked?Promise.reject(Error('OS denied display')):Promise.resolve()});
+ await assert.rejects(b.push(payload).promise,/OS denied display/);assert.equal(b.shown.length,1);assert.equal(b.requests.length,1);
+ assert.deepEqual(JSON.parse(b.requests[0].request.body),{event_ref:reference,receipt_token:token,kind:'not_displayed',preview_result:'display_failed'});
+ blocked=false;await b.push(payload).promise;assert.equal(JSON.parse(b.requests[1].request.body).kind,'displayed');
 });
 await test('receipt transport failures allow one bounded retry and leave the visible notification intact',async()=>{
  for(const response of [()=>Promise.reject(Error('offline')),()=>({ok:false,status:503})]){const b=setup({fetch:response});await b.push(payload).promise;assert.equal(b.shown.length,1);assert.equal(b.requests.length,2);assert.equal(b.timers.size,0);}
@@ -163,8 +168,38 @@ await test('unexpected worker scope cannot show an alert, navigate or issue a re
  const b=setup({scope:'https://phone.test/'});const result=b.push(payload);if(result.promise)await result.promise;
  assert.equal(b.shown.length,0);assert.equal(b.opened.length,0);assert.equal(b.requests.length,0);
 });
-await test('duplicate pushes use one stable event tag while each push stays user-visible',async()=>{
- const b=setup();await b.push(payload).promise;await b.push(payload).promise;assert.equal(b.shown.length,2);assert.equal(b.shown[0].tag,b.shown[1].tag);assert.ok(b.shown.every(notification=>notification.silent===false&&notification.renotify===false));await b.push({...payload,event_ref:'b'.repeat(32)}).promise;assert.notEqual(b.shown[0].tag,b.shown[2].tag);
+await test('concurrent and replayed pushes show once, distinct references remain independent',async()=>{
+ const gate=defer(),b=setup({show:()=>gate.promise});
+ const burst=Array.from({length:8},()=>b.push(payload).promise);
+ await flush();assert.equal(b.shown.length,1);gate.resolve();await Promise.all(burst);
+ await b.push(payload).promise;assert.equal(b.shown.length,1);assert.equal(b.requests.length,1);assert.equal(b.previews.length,1);
+ assert.ok(b.shown[0].silent===false&&b.shown[0].renotify===false);
+ await b.push({...payload,event_ref:'b'.repeat(32)}).promise;assert.equal(b.shown.length,2);assert.notEqual(b.shown[0].tag,b.shown[1].tag);
+});
+await test('a restarted worker respects a recorded display or a still-visible matching OS tag',async()=>{
+ const display={title:'Juniper',body:'Dave requested a photo.'};
+ for(const background of [false,true]){
+   const seen=()=>({ok:true,json:async()=>({ok:true,already_seen:true,activity_preview:display})});
+   const b=setup({auth:Buffer.alloc(16,4),preview:background?()=>({ok:false,status:401}):seen,background:seen});
+   await b.push({...payload,display}).promise;assert.equal(b.shown.length,0);assert.equal(b.requests.length,0);
+ }
+ const b=setup({visible:true});await b.push(payload).promise;
+ assert.equal(b.shown.length,0);assert.equal(b.previews.length,0);assert.equal(b.requests.length,0);
+});
+await test('live revocation always wins over the bundled caption and background fallback',async()=>{
+ for(const preview of [()=>({ok:false,status:403}),()=>({ok:false,status:410}),()=>({ok:true,json:async()=>({ok:true,preview_result:'unavailable'})})]){
+   let fallback=0;
+   const b=setup({auth:Buffer.alloc(16,4),preview,background:()=>{fallback++;throw Error('offline');}});
+   await b.push({...payload,display:{title:'Juniper',body:'Old action.'}}).promise;
+   assert.equal(fallback,0);assert.equal(b.shown.length,0);assert.equal(b.requests.length,0);
+ }
+});
+await test('a temporary preview outage reports missing text or uses the encrypted action when present',async()=>{
+ const b=setup({preview:()=>({ok:false,status:429})});
+ await b.push(payload).promise;assert.equal(b.shown.length,0);
+ assert.equal(JSON.parse(b.requests[0].request.body).preview_result,'preview_failed');
+ await b.push({...payload,display:{title:'Juniper',body:'Dave requested a photo.'}}).promise;
+ assert.equal(b.shown[0].body,'Dave requested a photo.');assert.equal(JSON.parse(b.requests[1].request.body).preview_result,'dispatch_action');
 });
 await test('a valid tap opens only the exact app with a bounded opaque reference',async()=>{
  const b=setup();await b.push(payload).promise;const click=b.click();await click.promise;assert.equal(click.closed(),1);assert.deepEqual(b.opened,['https://phone.test/vp3/phone-location.php?push_event='+reference]);assert.equal(b.requests.length,1,'A tap does not send a capability-based opened receipt or fetch private source');

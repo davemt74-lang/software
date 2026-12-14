@@ -81,6 +81,7 @@ try {
         return route.fulfill({json:{ok:true,device,owner_name:'Studio',push:device.push,...device.push.delivery.last_test}});
       case 'push_resolve': {
         assert.deepEqual(Object.keys(q).sort(),['action','device_id','event_ref']);assert.equal(q.device_id,device.id);resolutions.push(q.event_ref);
+        if(q.event_ref===pushRefs.chat&&resolutions.length===1)return route.fulfill({status:503,json:{ok:false}});
         if(q.event_ref===pushRefs.stale)return route.fulfill({status:404,json:{ok:false,error:'Fixture private source is unavailable'}});
         const target=q.event_ref===pushRefs.chat?{tab:'chat',request_id:focusedRequest}:q.event_ref===pushRefs.requests?{tab:'requests',exchange_id:focusedExchange}:q.event_ref===pushRefs.location?{tab:'location'}:{tab:'info'};
         return route.fulfill({json:{ok:true,device,owner_name:'Studio',...pushReceipt(q.event_ref,{state:'uncertain',opened_epoch:Math.floor(Date.now()/1000)}),target}});
@@ -295,7 +296,12 @@ try {
   await page.locator('#phone-connection').waitFor();
   // A notification carries only its reference. The normal authenticated holder
   // API chooses a fixed destination and the foreground UI reads the private source.
-  device.status='approved';device.push={...device.push,state:'registered',revision:3,endpoint_hash:endpointHash};
+  device.status='approved';device.push={...device.push,state:'registered',revision:3,default_enabled:true,endpoint_hash:endpointHash};
+  device.push.delivery.history={available:true,items:[
+    {...pushReceipt(pushRefs.chat),kind:'private_chat',state:'accepted',stage:'not_shown',explanation:'The phone could not display this alert.'},
+    {...pushReceipt(pushRefs.requests),kind:'task_reminder',stage:'shown',subscription_revision:2},
+    {...pushReceipt(pushRefs.location),kind:'shared_list',stage:'queued'}
+  ]};
   device.communication={profile_id:'c'.repeat(32),revision:2,request_permission_saved:true,information_pending:2};
   await page.goto('https://phone.test/phone-location.php?push_event='+pushRefs.chat);
   const notifiedTurn=page.locator('.phone-turn[data-request="'+focusedRequest+'"]');
@@ -316,6 +322,16 @@ try {
   await page.goto('https://phone.test/phone-location.php?push_event='+pushRefs.test);
   await page.getByText('Notification opened in VP3 Phone.',{exact:true}).waitFor();
   assert.equal(await connection.getAttribute('aria-expanded'),'true');
+  await page.waitForFunction(()=>document.activeElement?.id==='phone-notification-switch');
+  await page.getByText('View notification history',{exact:true}).click();
+  const history=page.locator('#phone-push-history');
+  await history.getByText('Private reply · Phone could not show the alert',{exact:true}).waitFor();
+  assert.equal(await history.getByRole('button').count(),1,'history cannot open pending or differently bound notifications');
+  await history.getByText('Task reminder · Installation reported showing',{exact:true}).waitFor();
+  await history.getByText('Shared list · Queued',{exact:true}).waitFor();
+  await history.getByRole('button',{name:/Open Private reply/}).click();
+  await notifiedTurn.getByText(historicPushTurn.reply,{exact:true}).waitFor();
+  await page.waitForFunction(id=>document.activeElement?.dataset.request===id,focusedRequest);
   const readsBeforeUnavailable=chatReads;
   await page.goto('https://phone.test/phone-location.php?push_event='+pushRefs.stale);
   await page.getByText('This notification is no longer available. Review the current connection in VP3 Phone.',{exact:true}).waitFor();
@@ -326,7 +342,7 @@ try {
   await page.goto('https://phone.test/phone-location.php?push_event='+pushRefs.location);
   await page.locator('#phone-location-page').waitFor({state:'visible'});
   assert.equal(await page.getByRole('tab',{name:'Location',exact:true}).getAttribute('aria-selected'),'true','location notification opens its map tab');
-  assert.deepEqual(resolutions,[pushRefs.chat,pushRefs.requests,pushRefs.test,pushRefs.stale,pushRefs.location]);
+  assert.deepEqual(resolutions,[pushRefs.chat,pushRefs.chat,pushRefs.requests,pushRefs.test,pushRefs.chat,pushRefs.stale,pushRefs.location]);
   assert.equal(await page.getByText('Fixture private source is unavailable',{exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log('PASS shared mobile composer, enrollment and delivery test status, exact authenticated notification destinations, private owner replies, retry, draft retention and revocation.');

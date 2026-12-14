@@ -49,6 +49,9 @@ function setup(options={}){
  const sandbox={window,document,navigator,location,history,Notification,crypto,performance:{now:()=>1000},TextEncoder,Uint8Array,ArrayBuffer,Date:ClockDate,Number,String,Boolean,Promise,Object,Array,Map,Set,RegExp,JSON,URL,
   atob:value=>Buffer.from(value,'base64').toString('binary'),MutationObserver:class{constructor(fn){observers.push(fn);}observe(){}},console};
  for(const name of ['localStorage','sessionStorage','indexedDB'])Object.defineProperty(sandbox,name,{get(){throw Error('Private push state must not be persisted in '+name);}});
+ if(options.caches)window.caches=options.caches;
+ sandbox.setTimeout=options.setTimeout||setTimeout;sandbox.clearTimeout=clearTimeout;
+ vm.runInNewContext(fs.readFileSync(new URL('../phone-connection-health-v1.js',import.meta.url),'utf8'),sandbox);
  vm.runInNewContext(source,sandbox);controller=window.VP3PhonePushSubscriptionsV1({request,onResolved:value=>resolved.push(structuredClone(value)),onUnavailable:()=>unavailable.push(elements.get('phone-push-test-state')?.textContent)});
  const toggle=(enabled,trusted=true)=>{facts.gesture=trusted;const input=elements.get('phone-notification-switch');input.checked=enabled;const pending=input.emit('change',{isTrusted:trusted});facts.gesture=false;return pending;};
  const click=(id,trusted=true)=>{facts.gesture=trusted;const pending=elements.get(id).emit('click',{isTrusted:trusted});facts.gesture=false;return pending;};
@@ -195,6 +198,66 @@ await test('automatic subscription completion is fenced when connection changes 
 await test('automatic setup failure does not loop on repeated state polls',async()=>{
  const b=setup({automatic:true,local:false,request:()=>Promise.reject(Error('fixture unavailable'))}),d=fixture();d.push={...d.push,state:'off',revision:0,default_enabled:true};delete d.push.endpoint_hash;
  b.bind(d);await flush();b.bind(d);await flush();await b.wake();await flush();assert.equal(b.calls.length,1);assert.match(b.elements.get('phone-push-feedback').textContent,/could not be confirmed/);await b.dispose();
+});
+await test('a fresh binding repairs a missed mute write in either direction and respects the installed path',async()=>{
+ const calls=[],caches={delete:async key=>calls.push(['unmute',key]),open:async key=>calls.push(['mute',key])};
+ const b=await ready({caches});b.bind();await flush();await b.toggle(false);await flush();
+ const marker='vp3-phone-notifications-off:/vp3/phone-location.php';
+ assert.deepEqual(calls,[['unmute',marker],['mute',marker]]);
+ const reopened=await ready({caches,device:b.device});assert.equal(reopened.calls.length,0);
+ assert.deepEqual(calls.at(-1),['mute',marker]);assert.equal(calls.length,3);
+});
+await test('provider expiration replaces only the matching subscription once, without prompting again',async()=>{
+ const device=fixture();device.push.state='off';delete device.push.endpoint_hash;
+ let requests=0;
+ const b=await ready({device,automatic:true,request:(action,body,ctx)=>{
+   assert.equal(action,'push_register');assert.equal(body.automatic,true);
+   if(++requests===1)return {renew_subscription:true,push:device.push};
+   const enrolled=structuredClone(device);
+   Object.assign(enrolled.push,{revision:5,state:'registered',endpoint_hash:endpointHash});
+   ctx.bind(enrolled);return {push:enrolled.push};
+ }});
+ assert.equal(requests,2);assert.equal(b.facts.unsubscribed,1);assert.equal(b.facts.subscriptions,1);
+ assert.equal(b.facts.permissionPrompts,0);assert.equal(b.device.push.state,'registered');
+ await b.wake();await flush();assert.equal(requests,2);await b.dispose();
+});
+await test('a late provider expiration cannot replace an updated binding or a saved Off',async()=>{
+ for(const off of [false,true]){
+   const d=fixture();d.push.state='off';delete d.push.endpoint_hash;const gate=defer();
+   const b=await ready({device:d,automatic:true,request:()=>gate.promise});
+   const changed=fixture();changed.push.revision++;changed.push.default_enabled=!off;
+   if(off)changed.push.state='off';b.bind(changed);
+   gate.resolve({renew_subscription:true,push:d.push});await flush();
+   assert.equal(b.facts.unsubscribed,0);assert.equal(b.facts.subscriptions,0);
+   assert.equal(b.elements.get('phone-notification-switch').checked,!off);await b.dispose();
+ }
+});
+await test('a transient tap failure gets two bounded retries for the same reference and no new send',async()=>{
+ const url='https://phone.test/vp3/phone-location.php?push_event='+eventRef;
+ for(const recover of [true,false]){
+   const delays=[],timers=[];let attempts=0;
+   const b=await ready({url,setTimeout:(fn,ms)=>{delays.push(ms);return timers.push(fn);},
+     request:async(action,body,{receipt})=>{
+       if(++attempts===3&&recover)return receipt({opened_epoch:Math.floor(Date.now()/1000),target:{tab:'chat',request_id:requestId}});
+       throw Object.assign(Error('private'),{status:503});
+     }});
+   for(let i=0;i<2;i++){assert.equal(timers.length,1);timers.shift()();await flush();}
+   assert.equal(timers.length,0);
+   assert.equal(delays.length,2);assert.ok(delays[0]>=1000&&delays[1]>=2000);
+   assert.equal(b.calls.length,3);assert.ok(b.calls.every(call=>call.action==='push_resolve'&&call.event_ref===eventRef));
+   assert.equal(b.resolved.length,recover?1:0);assert.equal(b.unavailable.length,recover?0:1);
+   if(!recover)assert.match(b.unavailable[0],/notification history/);await b.dispose();
+ }
+});
+await test('a replacement pairing cancels a pending tap retry and long Retry-After is honored',async()=>{
+ const url='https://phone.test/vp3/phone-location.php?push_event='+eventRef;
+ for(const delay of [0,15000]){
+   let timer=null;
+   const b=await ready({url,setTimeout:fn=>{timer=fn;return 1;},request:async()=>{throw Object.assign(Error(),{status:429,retryAfter:delay});}});
+   if(delay)assert.equal(timer,null);
+   else{assert.ok(timer);b.bind({...fixture(),id:'e'.repeat(32)});timer();await flush();}
+   assert.equal(b.calls.length,1);assert.equal(b.resolved.length,0);await b.dispose();
+ }
 });
 await test('owner alerts resolve only an opaque owner notice target, not supplied URLs',async()=>{
  const b=setup({url:'https://phone.test/vp3/phone-location.php?push_event='+eventRef,request:(_action,_body,{receipt})=>receipt({opened_epoch:Math.floor(Date.now()/1000),target:{tab:'owner',notice_ref:'b'.repeat(32)}})});

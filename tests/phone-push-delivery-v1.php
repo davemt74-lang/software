@@ -242,10 +242,19 @@ try{
 
     $s=ppd_source($pdo,$b,$now);$gone=ppd_enqueue($pdo,$b,$s,$now,$key);
     $second=ppd_enqueue($pdo,$b,ppd_source($pdo,$b,$now),$now,$key);
-    ppd_run($pdo,$now,$key,static fn()=>['state'=>'expired','code'=>'subscription_expired','http_status'=>410,'retry_after'=>0,'dispatched'=>true],1);
+    $rejected=null;
+    ppd_run($pdo,$now,$key,static function($subscription)use(&$rejected){
+        $rejected=$subscription;
+        return ['state'=>'expired','code'=>'subscription_expired','http_status'=>410,'retry_after'=>0,'dispatched'=>true];
+    },1);
     $srow=vp3_phone_push_row_v1($pdo,ppd_row($pdo,$b));
     $states=[vp3_phone_push_delivery_event_v1($pdo,$gone['event_ref'])['state'],vp3_phone_push_delivery_event_v1($pdo,$second['event_ref'])['state']];sort($states);
     ppd_check($srow['state']==='off'&&$srow['subscription_cipher']===null&&$states===['cancelled','expired'],'410 erases only current expired subscription and cancels its remaining queue');
+    $reconcile=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_push_holder_v1($pdo,ppd_row($pdo,$b),'push_register',[
+        'device_id'=>$b['device']['id'],'subscription_revision'=>(int)$srow['revision'],'automatic'=>true,'confirmed'=>true,
+        'key_id'=>hash('sha256',vp3_phone_push_config_v1($pdo)['public_key']),'subscription'=>$rejected],$now+1,$key));
+    ppd_check(!empty($reconcile['renew_subscription'])&&$reconcile['push']['state']==='off'&&$reconcile['push']['default_enabled']
+        &&vp3_phone_push_row_v1($pdo,ppd_row($pdo,$b))['subscription_cipher']===null,'a browser holding the exact expired subscription must renew it instead of saving it again');
     ppd_subscribe($pdo,$b,$now+1,$key);
     $event=ppd_enqueue($pdo,$b,ppd_source($pdo,$b,$now),$now,$key);
     ppd_run($pdo,$now,$key,static function()use($pdo,$b,$now,$key):array{

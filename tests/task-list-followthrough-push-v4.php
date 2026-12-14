@@ -25,6 +25,10 @@ ck(!str_contains(json_encode($event),'Do not put this title')&&!str_contains(jso
 $payload=null;$sent=0;$transport=static function($subscription,$vapid,$data,$options)use($pdo,&$payload,&$sent){ck(!vp3_phone_transaction_active_v1($pdo),'phone push transport runs after source locks release');$payload=json_decode($data,true,8,JSON_THROW_ON_ERROR);$sent++;return ['state'=>'accepted','code'=>'provider_accepted','http_status'=>201,'retry_after'=>0,'dispatched'=>true];};
 vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,$epoch);
 ck($sent===1&&array_keys($payload)===['v','event_ref','receipt_token'],'actual encrypted outbox path supplies an opaque device payload');
+$caption=fn(bool $actionOnly)=>vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_push_activity_preview_v1($pdo,$devices['a'],['event_ref'=>$event['event_ref']],$epoch,'',$actionOnly))['activity_preview'];
+ck($caption(true)['body']==='You were assigned a shared task.','the encrypted action describes the assignment without private titles');
+ck(str_contains($caption(false)['body'],$task['title'])&&str_contains($caption(false)['body'],$l['title'])
+    &&!str_contains($caption(false)['body'],'Private recipe'),'a live preview names the assigned task and list without exposing notes');
 $e=vp3_task_row_v3($pdo,'SELECT * FROM agent_task_list_events_v4 WHERE event_ref=?',[$source['id']]);ck($e['notice_state']==='push_accepted','provider acceptance is recorded without inventing display');
 vp3_phone_push_delivery_receipt_v1($pdo,['event_ref'=>$event['event_ref'],'receipt_token'=>$payload['receipt_token'],'kind'=>'displayed'],$epoch+1);
 $e=vp3_task_row_v3($pdo,'SELECT * FROM agent_task_list_events_v4 WHERE event_ref=?',[$source['id']]);ck($e['notice_state']==='device_reported_display','device display is recorded only after its signed receipt');

@@ -217,6 +217,7 @@ function vp3_phone_push_delivery_view_v1(PDO $pdo,array $d,int $now,?string $tes
     if(!vp3_phone_push_delivery_ready_v1($pdo))return $out;
     $subscription=vp3_phone_push_row_v1($pdo,$d);$push=vp3_phone_push_config_v1($pdo);
     $valid=$d['device_status']==='approved'&&(int)$d['expires_at']>$now&&$subscription&&$subscription['state']==='registered'
+        &&!empty(vp3_phone_notification_preference_v1($pdo,$d)['enabled'])
         &&is_string($subscription['credential_hash'])&&hash_equals($d['token_hash'],$subscription['credential_hash'])
         &&($subscription['expires_epoch']===null||(int)$subscription['expires_epoch']>$now)
         &&$push&&$subscription['key_id']===hash('sha256',$push['public_key']);
@@ -266,6 +267,8 @@ function vp3_phone_push_delivery_context_v1(PDO $pdo,int $owner,string $device,i
         (!$push||!$c||!(bool)$c['enabled']?'delivery_disabled':
         (!vp3_phone_push_delivery_subject_v1($c['subject'])||!vp3_phone_push_config_valid_v1($push,$key)?'credential_unavailable':
         ($s['key_id']!==hash('sha256',$push['public_key'])||!is_string($s['payload_hash'])||!is_string($s['subscription_cipher'])?'subscription_unavailable':'')))));
+    // A stale registration must never override a saved Off, even during a repair.
+    if($reason===''&&empty(vp3_phone_notification_preference_v1($pdo,$d,true)['enabled']))$reason='permission_changed';
     return ['device'=>$d?:null,'subscription'=>$s,'push'=>$push,'config'=>$c,'key'=>$key,'reason'=>$reason];
 }
 
@@ -529,19 +532,21 @@ function vp3_phone_push_delivery_run_v1(PDO $pdo,int $limit,callable $sourceCurr
     return $out;
 }
 
-/** Narrow, unauthenticated, event-only display acknowledgement. No read or open.
+/** Narrow, event-only display outcome. No read or open.
  * A client report is separate from push-service acceptance and from a user tap.
  */
 function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):array
 {
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
+    $failure=($input['kind']??null)==='not_displayed';
     vp3_phone_push_delivery_need_v1(!array_diff(array_keys($input),['event_ref','receipt_token','kind','preview_result'])
-        && (!array_key_exists('preview_result',$input)||in_array($input['preview_result'],['activity','background_action','dispatch_action','private','timeout','unavailable','access','no_template','network','invalid'],true))
+        && ($failure ? in_array($input['preview_result']??null,['display_failed','preview_failed'],true)
+            : (!array_key_exists('preview_result',$input)||in_array($input['preview_result'],['activity','background_action','dispatch_action','private','timeout','unavailable','access','no_template','network','invalid'],true)))
         &&is_string($input['event_ref']??null)&&preg_match('/^[a-f0-9]{32}$/D',$input['event_ref'])===1
-        &&vp3_phone_push_decode_v1($input['receipt_token']??null,32)!==null&&($input['kind']??null)==='displayed');
+        &&vp3_phone_push_decode_v1($input['receipt_token']??null,32)!==null&&($failure||($input['kind']??null)==='displayed'));
     $hint=vp3_phone_push_delivery_event_v1($pdo,$input['event_ref']);
     vp3_phone_push_delivery_need_v1($hint!==null&&hash_equals($hint['receipt_hash'],hash('sha256',$input['receipt_token'])),404);
-    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$input,$now):array{
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$input,$now,$failure):array{
         // Receipts do not need decryption/master-key access; current durable grants suffice.
         $account=vp3_phone_authorized_owner_v1($pdo,(int)$hint['owner_user_id'],true);
         $q=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND id=?'.vp3_phone_lock_v1($pdo),[(int)$hint['owner_user_id'],$hint['device_id']]);
@@ -556,11 +561,18 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
             &&$e['payload_hash']===$s['payload_hash']&&(int)$e['expires_epoch']>$now&&(int)$e['send_started_epoch']>0
             &&in_array($e['state'],['claimed','sending','accepted','uncertain','retry','failed'],true)
             &&hash_equals($e['receipt_hash'],hash('sha256',$input['receipt_token'])),404);
-        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=CASE WHEN client_observed_epoch=0 THEN ? ELSE client_observed_epoch END,updated_epoch=? WHERE event_ref=?',[$now,$now,$e['event_ref']]);
-        if (isset($input['preview_result']) && array_key_exists('preview_result',$e)) {
-            vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET preview_result=? WHERE event_ref=?',[$input['preview_result'],$e['event_ref']]);
+        // Keep the first successful outcome. A failure must never stop a safe server
+        // retry, mark a message read or overwrite a successful display or tap.
+        if((int)$e['client_observed_epoch']>0)return ['ok'=>true];
+        if($failure){
+            if(!(int)$e['opened_epoch'] && array_key_exists('preview_result',$e))
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET preview_result=? WHERE event_ref=?',[$input['preview_result'],$e['event_ref']]);
+            return ['ok'=>true];
         }
-        $e['client_observed_epoch']=max((int)$e['client_observed_epoch'],$now);vp3_phone_push_delivery_observe_source_v1($pdo,$e);
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=?,updated_epoch=? WHERE event_ref=?',[$now,$now,$e['event_ref']]);
+        if(array_key_exists('preview_result',$e))
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET preview_result=? WHERE event_ref=?',[$input['preview_result']??null,$e['event_ref']]);
+        $e['client_observed_epoch']=$now;vp3_phone_push_delivery_observe_source_v1($pdo,$e);
         if(in_array($e['state'],['claimed','retry'],true))vp3_phone_push_delivery_terminal_v1($pdo,$e,'uncertain','client_observed',$now);
         return ['ok'=>true];
     });

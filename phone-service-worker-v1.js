@@ -30,9 +30,13 @@ async function phonePushActivityPreview(payload){
     try { response=await read(); }
     catch(error) { if(controller.signal.aborted)throw error; }
     if(!response||[502,503,504].includes(response.status))response=await read();
-    if(!response.ok)return {reason:[401,403].includes(response.status)?'access':'unavailable',useDispatch:response.status>=500};
+    if(!response.ok){
+      if([403,404,409,410].includes(response.status))return {reason:'withdrawn'};
+      return {reason:response.status===401?'access':'unavailable',useDispatch:response.status>=500||[408,429].includes(response.status)};
+    }
     const value=await response.json();
     if(value?.ok!==true)return {reason:'unavailable'};
+    if(value.already_seen===true)return {reason:'duplicate'};
     const minutes=value.trip_delay_minutes,arrival=value.trip_eta_arrival_epoch,now=Math.floor(Date.now()/1000);
     const sender=typeof value.sender_name==='string'&&value.sender_name.trim()&&Array.from(value.sender_name).length<=40?value.sender_name:null;
     if([5,10,15].includes(minutes))return {title:sender??'Running late',body:'Running about '+minutes+' minutes late.'};
@@ -48,7 +52,7 @@ async function phonePushActivityPreview(payload){
       return {title:preview.title,body:preview.body};
     }
     const reason=['private','no_template','unavailable','access'].includes(value.preview_result)?value.preview_result:'unavailable';
-    return {reason,title:sender};
+    return {reason:reason==='access'||value.preview_result==='unavailable'?'withdrawn':reason,title:sender};
   }catch(_error){return {reason:controller.signal.aborted?'timeout':'network',useDispatch:true};}
   finally{clearTimeout(timer);}
 }
@@ -70,8 +74,9 @@ async function phonePushBackgroundAction(payload,primary){
     const response=await fetch(url.href,{method:'POST',credentials:'omit',mode:'same-origin',redirect:'error',cache:'no-store',
       referrerPolicy:'strict-origin',signal:controller.signal,headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
       body:JSON.stringify({event_ref:payload.event_ref,proof})});
-    if(!response.ok)return {...primary,useDispatch:response.status>=500};
+    if(!response.ok)return {...primary,useDispatch:response.status>=500||[408,429].includes(response.status)};
     const value=await response.json(),caption=value.activity_preview;
+    if(value.ok===true&&value.already_seen===true)return {reason:'duplicate'};
     if(value.ok===true&&value.preview_result==='private')return {reason:'private'};
     if(value.ok===true&&typeof caption?.title==='string'&&caption.title.trim()&&Array.from(caption.title).length<=80
       &&typeof caption.body==='string'&&caption.body.trim()&&Array.from(caption.body).length<=160)
@@ -82,13 +87,13 @@ async function phonePushBackgroundAction(payload,primary){
   };
   try{return await Promise.race([read(),timedOut]);}catch{return offline;}finally{clearTimeout(timer);}
 }
-async function phonePushDisplayed(payload,result){
+async function phonePushOutcome(payload,result,kind='displayed'){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
   try{
-    // This narrow capability reports only a successful showNotification call.
+    // Only a successful showNotification call can produce a displayed receipt.
     // It is never used to read private content, resolve a source or claim a tap.
     const send=()=>fetch(phoneReceiptURL.href,{method:'POST',keepalive:true,credentials:'omit',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'strict-origin',signal:controller.signal,
-      headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({event_ref:payload.event_ref,receipt_token:payload.receipt_token,kind:'displayed',preview_result:result})});
+      headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({event_ref:payload.event_ref,receipt_token:payload.receipt_token,kind,preview_result:result})});
     let response;
     try{response=await send();}catch(error){if(controller.signal.aborted)throw error;}
     if(!response||[502,503,504].includes(response.status))await send();
@@ -146,24 +151,47 @@ self.addEventListener('message',event=>{
   namedPending=announce().catch(()=>{}).finally(()=>{namedPending=null;});
   event.waitUntil(namedPending);
 });
+// Keep only opaque references in memory. The server receipt and visible OS
+// notifications cover worker restarts, including a lost receipt response.
+const showing=new Map(),recentlyShown=new Set();
+const muteKey='vp3-phone-notifications-off:'+phoneAppURL.pathname;
+async function phonePushVisible(tag){
+  if(!self.registration.getNotifications)return false;
+  try{return (await self.registration.getNotifications({tag})).some(item=>item.tag===tag);}
+  catch{return false;}
+}
+async function phonePushShow(payload){
+  const ref=payload.event_ref,tag='vp3-phone-'+ref;
+  if(recentlyShown.has(ref)||await caches.has(muteKey)||await phonePushVisible(tag))return;
+  const preview=await phonePushBackgroundAction(payload,await phonePushActivityPreview(payload));
+  if(['duplicate','withdrawn'].includes(preview.reason)||await caches.has(muteKey))return;
+  // A definitive access or source denial always wins. Temporary transport
+  // errors can use the encrypted, action-only caption from dispatch.
+  const bundled=payload.display && !preview.body && (preview.useDispatch||preview.reason==='no_template');
+  const display=preview.body?preview:bundled?payload.display:
+    preview.reason==='private'?{title:'VP3 Phone',body:'Notification details are hidden by your privacy setting.'}:null;
+  if(!display){
+    if(preview.useDispatch||preview.reason==='no_template')await phonePushOutcome(payload,'preview_failed','not_displayed');
+    return;
+  }
+  const options={body:display.body,icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
+    tag,renotify:false,silent:false,data:{v:1,event_ref:ref}};
+  try{
+    await self.registration.showNotification(preview.title||display.title,options);
+  }catch(error){
+    await phonePushOutcome(payload,'display_failed','not_displayed');
+    throw error;
+  }
+  recentlyShown.add(ref);
+  if(recentlyShown.size>128)recentlyShown.delete(recentlyShown.values().next().value);
+  await phonePushOutcome(payload,bundled?'dispatch_action':preview.reason??'activity');
+}
 self.addEventListener('push',event=>{
   const payload=phonePushPayload(event);
   if(!payload)return;
-  event.waitUntil((async()=>{
-    const muteKey='vp3-phone-notifications-off:'+phoneAppURL.pathname;
-    if(await caches.has(muteKey))return;
-    const preview=await phonePushBackgroundAction(payload,await phonePushActivityPreview(payload));
-    // A definitive access or source denial always wins. Temporary transport
-    // errors can use the encrypted, action-only caption from dispatch.
-    const bundled=payload.display && !preview.body && (preview.useDispatch||preview.reason==='no_template');
-    const display=preview.body?preview:bundled?payload.display:
-      preview.reason==='private'?{title:'VP3 Phone',body:'Notification details are hidden by your privacy setting.'}:null;
-    if(!display||await caches.has(muteKey))return;
-    const options={body:display.body,icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
-      tag:'vp3-phone-'+payload.event_ref,renotify:false,silent:false,data:{v:1,event_ref:payload.event_ref}};
-    await self.registration.showNotification(preview.title||display.title,options);
-    await phonePushDisplayed(payload,bundled?'dispatch_action':preview.reason??'activity');
-  })());
+  const ref=payload.event_ref;
+  if(!showing.has(ref))showing.set(ref,phonePushShow(payload).finally(()=>showing.delete(ref)));
+  event.waitUntil(showing.get(ref));
 });
 self.addEventListener('notificationclick',event=>{
   event.notification.close();const data=event.notification.data;

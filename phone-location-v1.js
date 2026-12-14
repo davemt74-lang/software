@@ -280,12 +280,18 @@
     try{if(dead||document.hidden||!device||device.id!==body.device_id)throw Error('Phone connection changed');
       const result=await request(action,body);if(!dead&&result.device?.id===device?.id){accept(result);render();}resolve(result);
     }catch(error){reject(error);}
-  })),onUnavailable:()=>chat?.openConnection(),onResolved:async notification=>{
+  })),onUnavailable:()=>shell?.openNotifications?.()??chat?.openConnection(),onResolved:async notification=>{
     if(dead||pending||notification.device_id!==device?.id)return;
     const target=notification.target;
     if(target.tab==='owner'){await openOwnerResponse(notification);return;}
     if(target.tab==='reminder'){const targetUrl=new URL('task-reminder-open-v2.php',location.href);targetUrl.searchParams.set('event',target.reminder_ref);location.assign(targetUrl.href);return;}
-    if(target.tab==='info')chat?.openConnection();
+    if(target.tab==='info'){
+      const delivery=device?.push?.delivery;
+      const test=delivery?.last_test?.event_ref===notification.event_ref ||
+        delivery?.history?.items?.some(item=>item.event_ref===notification.event_ref&&item.kind==='test');
+      if(test&&shell?.openNotifications)await shell.openNotifications();
+      else await chat?.openConnection();
+    }
     else if(target.tab==='location'||target.tab==='phone')chat?.openLocation?.();
     else if(target.tab==='chat')chat?.openNotification(target.request_id);
     else if(target.tab==='agent')await agentWorkspace?.openNotification(target.item_refs||target.item_ref);

@@ -345,6 +345,10 @@ try{
         'enrollment_revision'=>(int)$liveScope['enrollment']['revision'],'scope_revision'=>$liveScope['scope_revision'],
         'item_ref'=>$freshEvent['source_id'],'expected_revision'=>(int)$freshEvent['source_revision'],'operation'=>'read'],$clock+25);
     pas_check(!vp3_phone_push_source_current_v1($pdo,$device,$freshSource,$clock+26),'explicit owner read suppresses further escalation without approving the email');
+    pas_check(vp3_phone_push_source_target_v1($pdo,$device,$freshSource,$clock+26,true)===['tab'=>'agent','item_ref'=>$freshEvent['source_id']]
+        && !vp3_phone_push_source_target_v1($pdo,$device,$eventSource,$clock+26,true)
+        && !vp3_phone_push_source_target_v1($pdo,$device,array_replace($freshSource,['grant_id'=>str_repeat('f',32)]),$clock+26,true),
+        'a read item can reopen only with its exact revision and current Inbox grant');
     pas_check($pdo->query("SELECT status FROM agent_connection_email_drafts_v1 WHERE id='".$new['id']."'")->fetchColumn()==='prepared',
         'reading an Agent item never sends or approves its Gmail draft');
     unset($_SESSION);
@@ -418,7 +422,7 @@ try{
     $opened=vp3_phone_agent_workspace_item_v1($pdo,$phoneScope,$ref,null,true);
     $caption=vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'preview');
     pas_check($opened['item']['target']['message_id']===$postId && str_contains($caption[1],'Delivery confirmed')
-        && str_contains($caption[1],'delivery@example.test') && str_contains($caption[0],'Gmail inbox update')
+        && str_contains($caption[1],'delivery@example.test') && $caption[0]==='New email in Gmail'
         && count(vp3_phone_agent_item_caption_v1($pdo,$phoneScope,$ref,'action'))===1,
         'arrival preview names the exact sender and subject while action-only mode hides them');
 

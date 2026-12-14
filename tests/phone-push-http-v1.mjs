@@ -139,11 +139,26 @@ try {
     }
     assert.equal(fixture('snapshot',{event_ref:event.event_ref}).event.opened_epoch,0);
   });
+  await check('a display failure records neither a display nor a tap and accepts only fixed reasons',async()=>{
+    const failed={...display(payload),kind:'not_displayed',preview_result:'display_failed'};
+    for(const change of [{preview_result:'activity'},{kind:'displayed'},{preview_result:'private message'}])
+      assert.equal((await send(receiptPath,{...failed,...change})).status,422);
+    assert.deepEqual((await ok(receiptPath,failed)).result,{ok:true});
+    const status=(await phoneCall(a,'status')).result.device.push.delivery;
+    const row=status.history.items.find(i=>i.event_ref===event.event_ref);
+    assert.equal(row.stage,'not_shown');assert.equal(row.client_observed_epoch,0);assert.equal(row.opened_epoch,0);
+    assert.ok(row.provider_accepted_epoch>0);assert.match(row.explanation,/notification permission/);
+  });
   await check('successful unauthenticated receipt only records display and returns no source',async()=>{
     const response=await ok(receiptPath,display(payload));assert.deepEqual(response.result,{ok:true});
     assert.match(response.headers.get('cache-control')||'',/no-store/);assert.equal(response.headers.get('referrer-policy'),'no-referrer');assert.equal(response.headers.get('x-content-type-options'),'nosniff');assert.equal(response.headers.get('access-control-allow-origin'),null);assert.match(response.headers.get('permissions-policy')||'',/camera=\(\).*microphone=\(\).*geolocation=\(\)/);
     const before=fixture('snapshot',{event_ref:event.event_ref}).event;assert.ok(before.client_observed_epoch>0);assert.equal(before.opened_epoch,0);
     await ok(receiptPath,display(payload));assert.equal(fixture('snapshot',{event_ref:event.event_ref}).event.client_observed_epoch,before.client_observed_epoch,'repeat receipt preserves its original timestamp');
+    await ok(receiptPath,{...display(payload),kind:'not_displayed',preview_result:'display_failed'});
+    const history=(await phoneCall(a,'status')).result.device.push.delivery.history;
+    const shown=history.items.find(row=>row.event_ref===event.event_ref);
+    assert.equal(shown.stage,'shown');assert.equal(shown.preview_result,undefined);
+    assert.equal((await ok(holder,{action:'push_preview',event_ref:event.event_ref},{cookie:a.cookie})).result.already_seen,true);
   });
   await check('authenticated resolution is restricted to the exact installation and fixed Info target',async()=>{
     for(const phone of [b,c])assert.equal((await send(holder,{action:'push_resolve',device_id:phone.id,event_ref:event.event_ref},{cookie:phone.cookie})).status,404);

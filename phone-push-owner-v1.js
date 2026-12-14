@@ -11,9 +11,10 @@
     const stamp=epoch=>Number.isSafeInteger(epoch)&&epoch>0?new Date(epoch*1000).toLocaleString():'';
     function testSummary(test){
       if(!test)return 'No test in recent notification history.';
-      const parts=[test.stage];
+      const parts=[test.stage==='not_shown'?'The phone could not show the alert':test.stage];
       if(Number.isSafeInteger(test.attempts))parts.push(test.attempts+' delivery attempt'+(test.attempts===1?'':'s'));
       if(test.reason)parts.push(test.reason);
+      if(test.stage==='not_shown'&&test.explanation)parts.push(test.explanation);
       if(stamp(test.retry_at))parts.push('Next retry '+stamp(test.retry_at));
       if(test.stage==='queued'&&stamp(test.expires_epoch))parts.push('Test expires '+stamp(test.expires_epoch));
       return parts.join(' · ');
@@ -85,6 +86,16 @@
       if(worker?.code&&worker.code!=='never_seen')lines.push('Last worker result: '+worker.code+(worker.runtime?' (PHP '+worker.runtime+')':''));
       if(checkedAt)lines.push('Status checked: '+new Date(checkedAt).toLocaleString());
       lines.push('Last test: '+testSummary(latest));
+      const recent=status.history.items.slice(0,30);
+      const count=(...stages)=>recent.filter(item=>stages.includes(item.stage)).length;
+      if(recent.length){
+        lines.push('Recent alerts ('+recent.length+'): '+count('opened')+' opened, '+count('shown')+' shown without a tap, '+
+          count('accepted')+' awaiting a display report, '+count('not_shown')+' could not display, '+
+          count('queued','attempting','retry')+' pending, '+count('uncertain')+' uncertain, '+
+          count('failed','expired','cancelled')+' failed, expired or canceled.');
+        const problem=recent.find(item=>['not_shown','failed','uncertain','retry'].includes(item.stage));
+        if(problem)lines.push('Latest issue: '+testSummary(problem));
+      }
       const text=lines.join('\n');
       try{await navigator.clipboard.writeText(text);if(v===generation&&id===device?.id){notice='Notification health copied.';render();}}
       catch(_error){if(v===generation){notice=text;render();}}
