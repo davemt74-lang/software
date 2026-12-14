@@ -93,3 +93,31 @@ dialog.vp3-inspect{box-sizing:border-box;width:min(720px,96vw);max-height:92vh;m
 .vp3-inspect .vi-passages .vi-tick:is(:hover,[aria-pressed=true]){background:#d7bcff}
 .vp3-inspect .vi-passages .vi-tick:focus-visible{outline-offset:-3px}
 @media(max-width:380px){.vp3-inspect .vi-actions button{flex:1 1 42%}}
+
+/* One scrolling surface for inspection and private production history. */
+.vp3-inspect .vi-production{padding-bottom:12px}
+.vp3-inspect .vi-private{color:#88e8d7;font-size:13px;text-align:right}
+.vp3-inspect .vi-production dl{grid-template-columns:1fr 1fr 1.25fr;background:#192b38;border-radius:10px;padding:12px;gap:8px}
+.vp3-inspect .vi-production dd{font-size:20px}
+.vp3-inspect .vi-production ol{padding:0 0 0 12px;margin:16px 0;list-style:none}
+.vp3-inspect .vi-entry{--dot:#7cdece;position:relative;border-left:1px solid #395265;padding:0 0 20px 18px}
+.vp3-inspect .vi-entry::before{content:'';position:absolute;left:-5px;top:5px;width:9px;height:9px;
+  border-radius:50%;background:var(--dot);box-shadow:0 0 0 4px #101a24}
+.vp3-inspect .vi-entry:last-child{border-color:transparent;padding-bottom:2px}
+.vp3-inspect .vi-entry.vi-listening{--dot:#ffbf88}
+.vp3-inspect .vi-entry.vi-reports{--dot:#c8b2fa}
+.vp3-inspect .vi-entry.vi-edits{--dot:#7bc5ff}
+.vp3-inspect .vi-entry time{display:block;font-size:12px;color:var(--dot);font-variant-numeric:tabular-nums;margin-bottom:3px}
+.vp3-inspect .vi-entry strong{display:block;font-weight:650}
+.vp3-inspect .vi-production :is(summary,p,code){font-size:13px;line-height:1.45;color:#bdcfdf;margin:5px 0}
+.vp3-inspect .vi-production summary{color:#a4cfee;padding:3px 0}
+.vp3-inspect .vi-production code{display:block;white-space:normal;overflow-wrap:anywhere}
+.vp3-inspect .vi-entry .vi-check{color:#dacaff}
+.vp3-inspect .vi-entry .vi-compare{color:#83ead3}
+.vp3-inspect .vi-production p.vi-caution{color:#ffcf9e}
+.vp3-inspect .vi-production .vi-compare:empty{display:none}
+@media(max-width:480px){
+  .vp3-inspect .vi-production .vi-row :is(span,select){flex:1 1 120px}
+  .vp3-inspect .vi-production .vi-row span{flex:1 1 85px}
+  .vp3-inspect .vi-production dl{padding:10px 8px;gap:4px}
+}
