@@ -34,3 +34,48 @@ dialog.vp3-inspect.sm-studio{width:min(660px,96vw);scrollbar-gutter:stable;scrol
   .sm-studio .sm-status:not(:empty){top:67px}
   .sm-studio header h2{font-size:17px}
 }
+
+.sm-studio .sm-tabs:has(button:nth-child(5)){grid-template-columns:repeat(4,minmax(0,1fr)) 1.4fr}
+.sm-studio .sm-panel :is(input[type=text],textarea){
+  display:block;width:100%;max-width:100%;margin:6px 0;padding:10px 12px;min-height:44px;
+  border-radius:8px;color:#f4fafc;background:#0b1823;border:1px solid #526a79;font:400 16px/1.4 system-ui,sans-serif
+}
+.sm-studio .sm-panel textarea{resize:vertical}
+.sm-studio .sm-panel h3{white-space:pre-wrap}
+.sm-studio .sr-history{border-left:3px solid var(--mint)}
+.sm-studio .sm-panel .vi-row{align-items:center}
+.sm-studio .sm-panel .vi-row label{flex:1 1 140px}
+.sm-studio .sm-panel :is(button,summary){touch-action:manipulation}
+.sm-studio .sm-panel summary{padding:6px 0}
+@media(max-width:470px){
+  .sm-studio .sm-tabs:has(button:nth-child(5)){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sm-studio .sm-tabs button:nth-child(5){grid-column:span 2}
+  .sm-studio .sm-panel select{font-size:16px}
+}
+
+.vp3-inspect.sm-studio label.sm-check{display:flex;align-items:center;gap:10px;font-weight:500}
+.sm-studio .sr-graph{height:68px;border-radius:8px;position:relative;margin:10px 0 4px;
+  background:linear-gradient(to right,transparent var(--left),#20494f var(--left),#20494f var(--right),transparent var(--right)),
+  repeating-linear-gradient(90deg,#344655 0 1px,transparent 1px 12.5%),#0d1a24}
+.sm-studio .sr-graph::before{content:"";position:absolute;inset:0;clip-path:var(--line);background:var(--mint)}
+.sm-studio .sr-graph i{position:absolute;top:0;height:100%;border-left:2px dashed #f7bb77}
+.sm-studio .sr-axis{display:flex;justify-content:space-between;color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px}
+.sm-studio .sr-history .vi-row{margin-bottom:8px}
+
+/* Named versions use the existing Studio dialog and its single scroll area. */
+.sm-studio .mv-entry,.sm-studio .mv-heading{margin:12px 0 15px;display:flex;flex-wrap:wrap;gap:9px}
+.sm-studio .mv-heading{display:block;background:#13343d;border:1px solid #2c675f;border-radius:13px;padding:16px}
+.sm-studio :is(.mv-heading,.mv-preview)>small{letter-spacing:.1em;color:#8cf3db;font-weight:700}
+.sm-studio :is(.mv-heading,.mv-note,.mv-preview,.mv-results){overflow-wrap:anywhere;min-width:0}
+.sm-studio :is(.mv-heading,.mv-note) input:not([type=checkbox]):not([type=range]){color:#f1fcff;background:#101f2a;border:1px solid #436072;border-radius:8px;padding:10px;min-height:44px}
+.sm-studio .mv-note>summary{display:flex;align-items:center;gap:8px;min-height:36px;margin:0}
+.sm-studio .mv-note>summary:before{content:'+';color:var(--mint);font-size:20px}
+.sm-studio .mv-note[open]>summary:before{content:'−'}
+.sm-studio .mv-note[open]{border-color:#55b9aa}
+.sm-studio .mv-preview,.sm-studio .mv-note,.sm-studio .mv-report{scroll-margin-top:155px}
+.sm-studio .mv-preview [aria-pressed=true]{background:var(--mint);color:#0d2630}
+.sm-studio .mv-report,.sm-studio .mv-result{border-top:1px solid #345363;margin-top:14px;padding:14px 0 4px}
+.sm-studio .mv-result button{margin:3px 6px 3px 0}
+.sm-studio .mv-result>strong{color:#97e5d7}
+.sm-studio .mv-notes select,.sm-studio .mv-preview select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+.sm-studio :is(.mv-preview,.mv-heading,.mv-results,.mv-note) button{white-space:normal;max-width:100%;overflow-wrap:anywhere}

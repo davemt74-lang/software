@@ -165,6 +165,15 @@
   let song,info,recipe,reference=null;
   self.onmessage=({data:d})=>{
     try{
+      if(d.action==='version_stats'){
+        const scan=createInspector(d.audio[0].length,d.audio.length);
+        for(let i=0;i<d.audio[0].length;i+=240000)scan.push(d.audio.map(ch=>ch.subarray(i,i+240000)));
+        const info=scan.finish();
+        info.longestQuiet=info.quietMs/1000;
+        info.width=stats(d.audio).width;
+        info.events=info.events.filter(event=>event.code!=='peak');
+        self.postMessage({info});return;
+      }
       if(d.action==='reference'){
         reference=d.audio?stats(d.audio):null;self.postMessage({reference});return;
       }

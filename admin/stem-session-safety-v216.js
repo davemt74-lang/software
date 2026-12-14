@@ -628,6 +628,7 @@
       recallA:()=>loadRecord(indexState.slot_a?.id,{kind:'slot_a'}),
       recallB:()=>loadRecord(indexState.slot_b?.id,{kind:'slot_b'}),
       checkpoint:createCheckpoint,
+      revisionCheckpoint:async label=>(await saveReserved('checkpoint',label))?.mixId||0,
       restoreCheckpoint:id=>loadRecord(id,{kind:'checkpoint'}),
       deleteCheckpoint,
       refreshIndex,

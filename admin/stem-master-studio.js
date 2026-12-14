@@ -51,7 +51,7 @@
     if(b.duration<seconds*.98-.1)throw Error('Audio ended early. Check the file.');
     return {hash,audio:planes(b)};
   }
-  function open(message=''){
+  function open(message='',draft=null){
     if(document.querySelector('dialog.sm-studio[open]'))return;
     const root=add(document.body,'dialog','','vp3-inspect sm-studio');
     root.dataset.localInspection='';root.setAttribute('aria-label','Master and review');
@@ -61,14 +61,16 @@
     const close=button(head,'Close',end);
     const status=add(root,'p','','sm-status');status.role='status';
     const main=add(root,'div'),tabs=add(main,'div','','sm-tabs');
-    const panels=[],buttons=['Plan','Listen','Phone','Export'].map((name,i)=>{
+    const panels=[],buttons=['Plan','Listen','Phone','Export',...(window.VP3Revisions?['Revisions']:[])].map((name,i)=>{
       const b=button(tabs,name,()=>show(i));panels.push(add(main,'section','','sm-panel'));return b;
     });
-    const [setup,listen,phone,output]=panels;
+    const [setup,listen,phone,output,revisions]=panels;
+    let revisionUI;
     let worker,job=null,state,summary,stamp,sourceHash,mixKey,referenceHash='',previewURL='',downloadURL='',reportURL='',selected=1;
     let previewPlayer=null,closing=false,wasVoice=false;
     const notify=s=>{status.textContent=s;};
     function stop(){
+      revisionUI?.stop();
       if(previewPlayer){previewPlayer.pause();previewPlayer.removeAttribute('src');previewPlayer.load();previewPlayer.remove();previewPlayer=null;}
       if(previewURL)URL.revokeObjectURL(previewURL);previewURL='';
     }
@@ -88,12 +90,16 @@
       document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',end);
     }
     function hide(){if(document.hidden)stop();}
-    function show(i){
-      if(job||buttons[i].disabled)return;
+    function activate(i){
       stop();
       panels.forEach((p,k)=>{p.hidden=k!==i;buttons[k].setAttribute('aria-pressed',String(i===k));});
       root.scrollTop=0;notify('');
+    }
+    function show(i){
+      if(job||buttons[i].disabled)return;
+      activate(i);
       if(i===2)void run(refresh);
+      if(i===4)void run(s=>revisionUI.load(s));
     }
     async function run(fn){
       if(job||closing)return;
@@ -270,8 +276,13 @@
         if(r.wav_digest)add(card,'p','WAV · '+r.wav_digest.slice(0,12)+' · '+fmt(r.frames/48000),'vi-note');
         if(!done)add(card,'p','Expires '+new Date(r.expires_at*1000).toLocaleString());
         if(done&&r.phone)add(card,'p',Array.from(r.blind_order,(v,i)=>'ABC'[i]+' · '+names[v]).join(' / '));
-        for(const note of r.notes){
+        for(const [ordinal,note] of r.notes.entries()){
           add(card,'p',names[note.variant]+' · '+fmt(note.ms/1000)+' — '+note.text);
+          if(revisions)button(card,'Add to revisions',()=>run(async signal=>{
+            const saved=await call('revision_add',{parent:r.review_id,ordinal},signal);
+            await revisionUI.load(signal,saved.note);
+            activate(4);
+          }));
           if(state&&r.current&&r.source_hash===sourceHash){
             button(card,'Go to '+fmt(note.ms/1000),()=>{
               start.value=String(note.ms/1000);timeLabel();version.value=String(note.variant);version.onchange();show(1);
@@ -326,7 +337,10 @@
         const d=summary.devices.find(d=>d.id===dest.value);if(!d||!agree.checked)return;
         notify('Verifying your song and phone…');await confirmCurrent(signal);
         const {from,frames}=range();
-        const {id}=await call('begin',{stamp,source:sourceHash,goal:goal.value,from,frames,device:d.id,binding:d.binding,approved:true},signal);
+        const recipe=await audio.hex(new TextEncoder().encode(JSON.stringify([state.recipe.options,referenceHash,wasVoice])));
+        const mix=mixKey?await audio.mixFingerprint():null;
+        unchanged();
+        const {id}=await call('begin',{stamp,recipe,mix,source:sourceHash,goal:goal.value,from,frames,device:d.id,binding:d.binding,approved:true},signal);
         let submitted=false;
         try{
           for(let i=0;i<3;i++){
@@ -400,7 +414,12 @@
     }
     reset();root.oncancel=e=>{e.preventDefault();end();};
     document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',end,{once:true});
-    root.showModal();show(0);
+    if(revisions)revisionUI=window.VP3Revisions.attach({
+      panel:revisions,root,cfg,assets,call,run,notify,add,select,button,tick,draft,compute,
+      invalidate:()=>{reset();source.value='mix';},
+      plan:()=>{reset();source.value='mix';show(0);}
+    });
+    root.showModal();show(draft&&revisionUI?4:0);
   }
   window.VP3MasterStudio={open};
 })();

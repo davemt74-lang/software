@@ -2,6 +2,12 @@
 
 ## Current state
 
+[Named mix versions](STEM-INSPECTION.md#phase-12--named-mix-versions) turns open notes into a private version of a song.
+The artist can audition coordinated automation, request blind feedback on several passages, apply one undo group
+and measure the complete mix. Run Database Upgrade to add the version and passage tables. No HomeServer change is required.
+
+[Private mix revisions](STEM-INSPECTION.md#phase-11--private-mix-revisions) connects artist and phone notes to a specific passage. The owner can audition a level or pan adjustment, recover a checkpoint, request a private two-way comparison and explicitly teach a kept move for this song. Run Database Upgrade before opening Revisions. Phase 10 three-way reviews remain available.
+
 [Private mix review and mastering](STEM-INSPECTION.md#phase-10--private-mix-review-and-mastering)
 builds on Adaptive Production. The artist can plan a full recording, compare a local reference,
 simulate playback environments, share three versions with a specific approved phone, learn from

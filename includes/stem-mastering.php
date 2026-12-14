@@ -3,6 +3,9 @@ declare(strict_types=1);
 require_once __DIR__.'/stem-inspection.php';
 require_once __DIR__.'/phone-transactions-v1.php';
 
+require_once __DIR__.'/stem-revisions.php';
+require_once __DIR__.'/stem-mix-versions.php';
+
 const STEM_MASTER_PART=288000; // Six seconds of stereo 48 kHz PCM per transfer.
 const STEM_MASTER_LIMIT=17280000;
 function stem_master_check(bool $ok,int $status=422): void
@@ -64,10 +67,13 @@ function stem_master_expire(PDO $pdo,int $now,?int $owner=null): void
 {
     // Also used by the existing phone worker on quiet sites.
     $filter="expires_at>0 AND expires_at<=? AND phase IN ('upload','open')";
-    $rows=stem_soundbase_query($pdo,"SELECT review_id FROM stem_master_reviews WHERE $filter".
+    $rows=stem_soundbase_query($pdo,"SELECT review_id,goal FROM stem_master_reviews WHERE $filter".
         ($owner===null?'':' AND user_id=?').' ORDER BY expires_at LIMIT 6',$owner===null?[$now]:[$now,$owner]);
-    foreach($rows->fetchAll(PDO::FETCH_COLUMN) as $id)
+    foreach($rows->fetchAll(PDO::FETCH_ASSOC) as $r){
+        $id=$r['review_id'];
+        if($r['goal']==='passages'&&stem_version_close_partial($pdo,$id))continue;
         stem_soundbase_query($pdo,"DELETE FROM stem_master_reviews WHERE review_id=? AND $filter",[$id,$now]);
+    }
 }
 
 function stem_master_summary(PDO $pdo,array $ctx,string $goal,int $now,mixed $offset=0): array
@@ -75,7 +81,7 @@ function stem_master_summary(PDO $pdo,array $ctx,string $goal,int $now,mixed $of
     stem_master_check(is_int($offset)&&$offset>=0&&$offset<=2147483647);
     $q=stem_soundbase_query($pdo,"SELECT review_id,source_hash,wav_digest,media_revision,device_id,goal,phase,created_at,expires_at,
         winner,learning,notes,start_frame,frames,blind_order FROM stem_master_reviews
-        WHERE user_id=? AND workspace_id=? AND track_id=? ORDER BY CASE WHEN phase='done' THEN 1 ELSE 0 END,created_at DESC,review_id DESC LIMIT 21 OFFSET $offset",$ctx['scope']);
+        WHERE user_id=? AND workspace_id=? AND track_id=? AND goal NOT IN ('revision','passages') ORDER BY CASE WHEN phase='done' THEN 1 ELSE 0 END,created_at DESC,review_id DESC LIMIT 21 OFFSET $offset",$ctx['scope']);
     $reviews=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
         $r['current']=$r['media_revision']===$ctx['revision'];
@@ -90,7 +96,7 @@ function stem_master_summary(PDO $pdo,array $ctx,string $goal,int $now,mixed $of
 
 function stem_master_part(array $r,mixed $variant,mixed $part): int
 {
-    stem_master_check(is_int($variant)&&$variant>=0&&$variant<=2&&is_int($part)&&$part>=0&&$part<60);
+    stem_master_check(is_int($variant)&&$variant>=0&&$variant<strlen($r['blind_order'])&&is_int($part)&&$part>=0&&$part<60);
     $n=min(STEM_MASTER_PART,(int)$r['frames']-$part*STEM_MASTER_PART);
     stem_master_check($n>0);
     return $n*4;
@@ -100,11 +106,22 @@ function stem_master_create(PDO $pdo,array $ctx,array $in,int $now,bool $phone):
 {
     $goal=$in['goal']??'';
     stem_master_check(is_string($goal)&&($in['approved']??null)===true);
-    $profile=stem_master_profile($pdo,$ctx,$goal);
-    stem_master_check($profile['stamp']===($in['stamp']??null),409);
+    $pair=$goal==='revision';
+    if($pair){
+        stem_master_check($phone);
+        $edit=stem_revision_edit($pdo,$ctx,stem_revision_hex($in['edit']??null));
+        $details=$edit['details'];
+        stem_master_check(!$edit['undone']&&!(int)$edit['learning']&&$edit['media_revision']===$ctx['revision']&&
+            !stem_revision_result($pdo,$edit['edit_id'])&&$details['after']===($in['source']??null)&&
+            $details['from']===($in['from']??null)&&$details['frames']===($in['frames']??null),409);
+        $profile=['stamp'=>$edit['receipt']];
+    }else{
+        $profile=stem_master_profile($pdo,$ctx,$goal);
+        stem_master_check($profile['stamp']===($in['stamp']??null),409);
+    }
     $id=bin2hex(random_bytes(16));$source=$in['source']??null;$from=$in['from']??null;$frames=$in['frames']??null;
     stem_master_check(is_string($source)&&preg_match('/^[a-f0-9]{64}$/D',$source)===1&&
-        is_int($from)&&$from>=0&&is_int($frames)&&$frames>=19200&&$frames<=STEM_MASTER_LIMIT&&$from<=STEM_MASTER_LIMIT-$frames);
+        is_int($from)&&$from>=0&&is_int($frames)&&$frames>=19200&&$frames<=STEM_MASTER_LIMIT&&($pair||$from<=STEM_MASTER_LIMIT-$frames));
     $device=$binding=$winner=$digest=null;$phase='done';$expires=0;$order='012';$learn=0;
     if($phone){
         $device=$in['device']??null;
@@ -113,7 +130,7 @@ function stem_master_create(PDO $pdo,array $ctx,array $in,int $now,bool $phone):
         stem_master_check($binding!==null&&$binding===($in['binding']??null),403);
         $quota=stem_soundbase_query($pdo,"SELECT COUNT(*) AS n,SUM(frames) AS total FROM stem_master_reviews WHERE user_id=? AND phase IN ('upload','open')",[$ctx['scope'][0]])->fetch(PDO::FETCH_ASSOC);
         stem_master_check((int)$quota['n']<6&&(int)$quota['total']+$frames<=STEM_MASTER_LIMIT*2,429);
-        $phase='upload';$expires=$now+3600;$order=['012','021','102','120','201','210'][random_int(0,5)];
+        $phase='upload';$expires=$now+3600;$order=$pair?['01','10'][random_int(0,1)]:['012','021','102','120','201','210'][random_int(0,5)];
     }else{
         $winner=$in['winner']??null;
         $digest=$in['wav']??null;
@@ -125,6 +142,12 @@ function stem_master_create(PDO $pdo,array $ctx,array $in,int $now,bool $phone):
         (review_id,user_id,workspace_id,track_id,media_revision,source_hash,goal,device_id,binding,start_frame,frames,blind_order,
         phase,created_at,expires_at,profile_stamp,wav_digest,winner,learning) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [$id,...$ctx['scope'],$ctx['revision'],$source,$goal,$device,$binding,$from,$frames,$order,$phase,$now,$expires,$profile['stamp'],$digest,$winner,$learn]);
+    if($phone&&($pair||isset($in['recipe']))){
+        $mix=$pair?$details['after']:(isset($in['mix'])?stem_revision_hex($in['mix'],64):null);
+        $recipe=$pair?null:stem_revision_hex($in['recipe'],64);
+        stem_soundbase_query($pdo,'INSERT INTO stem_revision_links (review_id,edit_id,mix_key,recipe_hash) VALUES(?,?,?,?)',
+            [$id,$edit['edit_id']??null,$mix,$recipe]);
+    }
     return ['id'=>$id];
 }
 
@@ -136,6 +159,8 @@ function stem_master_owner(PDO $pdo,array $user,array $in,?string $pcm=null): ar
     if($action!=='summary'&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')
         stem_soundbase_query($pdo,'SELECT id FROM users WHERE id=? FOR UPDATE',[$uid])->fetchColumn();
     $ctx=stem_inspection_context($pdo,$user,$track);
+    if(str_starts_with($action,'version_'))return stem_version_action($pdo,$ctx,$in,$now);
+    if(is_string($action)&&str_starts_with($action,'revision_'))return stem_revision_action($pdo,$ctx,$in,$now);
     if(in_array($action,['summary','begin','approve'],true)){
         stem_master_expire($pdo,$now,$uid);
         stem_master_check($ctx['revision']===($in['revision']??null),409);
@@ -147,12 +172,18 @@ function stem_master_owner(PDO $pdo,array $user,array $in,?string $pcm=null): ar
     $r=stem_soundbase_query($pdo,'SELECT * FROM stem_master_reviews WHERE user_id=? AND workspace_id=? AND track_id=? AND review_id=?',
         [...$ctx['scope'],$id])->fetch(PDO::FETCH_ASSOC);
     stem_master_check((bool)$r,404);
+    $pair=$r['goal']==='revision';
     if($action==='delete'){
+        stem_master_check($r['goal']!=='passages'||$r['phase']!=='done',409);
+        if($r['goal']==='passages'&&stem_version_close_partial($pdo,$id))return ['removed'=>true];
+        foreach(stem_soundbase_query($pdo,'SELECT note_id FROM stem_revision_notes WHERE review_id=?',[$id])->fetchAll(PDO::FETCH_COLUMN) as $note)
+            stem_revision_clear_transfers($pdo,$note);
         stem_soundbase_query($pdo,'DELETE FROM stem_master_reviews WHERE review_id=?',[$id]);
         return ['removed'=>true];
     }
+    if($r['goal']==='passages')return stem_version_upload($pdo,$ctx,$r,$in,$pcm,$now);
     if($action==='learning'){
-        stem_master_check($r['phase']==='done'&&is_bool($in['enabled']??null)&&($in['was']??null)===(bool)$r['learning'],409);
+        stem_master_check(!$pair&&$r['phase']==='done'&&is_bool($in['enabled']??null)&&($in['was']??null)===(bool)$r['learning'],409);
         stem_soundbase_query($pdo,'UPDATE stem_master_reviews SET learning=? WHERE review_id=?',[(int)$in['enabled'],$id]);
         return ['changed'=>true];
     }
@@ -173,12 +204,19 @@ function stem_master_owner(PDO $pdo,array $user,array $in,?string $pcm=null): ar
         return ['stored'=>true];
     }
     stem_master_check($action==='send');
-    stem_master_check($r['profile_stamp']===stem_master_profile($pdo,$ctx,$r['goal'])['stamp'],409);
+    if($pair){
+        $linked=stem_soundbase_query($pdo,'SELECT edit_id FROM stem_revision_links WHERE review_id=?',[$id])->fetchColumn();
+        $edit=stem_revision_edit($pdo,$ctx,(string)$linked);
+        stem_master_check(!$edit['undone']&&$r['profile_stamp']===$edit['receipt'],409);
+    }else stem_master_check($r['profile_stamp']===stem_master_profile($pdo,$ctx,$r['goal'])['stamp'],409);
     $sets=stem_soundbase_query($pdo,'SELECT variant,digest FROM stem_master_blocks WHERE review_id=? ORDER BY variant,part',[$id])->fetchAll(PDO::FETCH_ASSOC);
-    stem_master_check(count($sets)===3*(int)ceil($r['frames']/STEM_MASTER_PART),409);
-    $hashes=['','',''];
+    $variants=$pair?2:3;
+    stem_master_check(count($sets)===$variants*(int)ceil($r['frames']/STEM_MASTER_PART),409);
+    $hashes=array_fill(0,$variants,'');
     foreach($sets as $item)$hashes[(int)$item['variant']].=$item['digest'];
-    if(count(array_unique($hashes))!==3)throw new DomainException('The passage has identical versions. Choose another passage.',422);
+    if($pair)foreach(['original','changed'] as $v=>$key)
+        stem_master_check(hash('sha256',$hashes[$v])===$edit['details'][$key],409);
+    if(count(array_unique($hashes))!==$variants)throw new DomainException('The passage has identical versions. Choose another passage.',422);
     $expiry=$now+86400;
     stem_soundbase_query($pdo,"UPDATE stem_master_reviews SET phase='open',expires_at=? WHERE review_id=?",[$expiry,$id]);
     $notice=vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'mix_review','id'=>$id,'revision'=>1,'expires_epoch'=>$expiry],$now);
@@ -219,14 +257,22 @@ function stem_master_holder(PDO $pdo,array $scope,array $in): array
         foreach($rows->fetchAll(PDO::FETCH_ASSOC) as $r){
             if(stem_master_available($pdo,$r,$d,$user,$now))
                 $list[]=['id'=>$r['review_id'],'from'=>(int)$r['start_frame'],'frames'=>(int)$r['frames'],
-                    'created'=>(int)$r['created_at'],'expires'=>(int)$r['expires_at']];
+                    'created'=>(int)$r['created_at'],'expires'=>(int)$r['expires_at']]+
+                    ($r['goal']==='passages'?['passages'=>stem_version_inbox($pdo,$r['review_id'])]:($r['goal']==='revision'?['pair'=>true]:[]));
         }
         return ['items'=>$list];
     }
     $id=$in['id']??'';
     stem_master_check(is_string($id)&&preg_match('/^[0-9a-f]{32}$/D',$id)===1);
     $r=stem_soundbase_query($pdo,'SELECT * FROM stem_master_reviews WHERE review_id=? AND device_id=?',[$id,$d['id']])->fetch(PDO::FETCH_ASSOC);
-    stem_master_check($r&&stem_master_available($pdo,$r,$d,$user,$now),404);
+    if($r&&$r['goal']==='passages')return stem_version_holder($pdo,$r,$d,$user,$in,$now);
+    $pair=$r&&$r['goal']==='revision';
+    // Retry a lost acknowledgement only for the identical vote and current paired device.
+    $retry=$pair&&$r['phase']==='done'&&$action==='vote';
+    if($retry){
+        stem_master_check((int)$r['user_id']===(int)$user['id']&&$r['binding']&&$r['binding']===stem_master_binding($pdo,$d,$now)&&
+            stem_inspection_context($pdo,$user,(int)$r['track_id'])['revision']===$r['media_revision'],404);
+    }else stem_master_check($r&&stem_master_available($pdo,$r,$d,$user,$now),404);
     if($action==='block'){
         $expected=stem_master_part($r,$in['slot']??null,$in['part']??null);
         $slot=$in['slot'];$variant=(int)$r['blind_order'][$slot];
@@ -237,22 +283,27 @@ function stem_master_holder(PDO $pdo,array $scope,array $in): array
             [$id,$variant,$in['part']]);
         return $part;
     }
-    stem_master_check($action==='vote'&&in_array($in['slot']??null,[0,1,2],true)&&($in['confirmed']??null)===true);
+    stem_master_check($action==='vote'&&in_array($in['slot']??null,$pair?[0,1,2,3]:[0,1,2],true)&&($in['confirmed']??null)===true);
     $count=stem_soundbase_query($pdo,'SELECT COUNT(*) FROM stem_master_blocks WHERE review_id=? AND delivered=1',[$id])->fetchColumn();
-    stem_master_check((int)$count===3*(int)ceil($r['frames']/STEM_MASTER_PART),409);
+    stem_master_check($retry||(int)$count===($pair?2:3)*(int)ceil($r['frames']/STEM_MASTER_PART),409);
     $notes=$in['notes']??null;
     stem_master_check(is_array($notes)&&array_is_list($notes)&&count($notes)<=12);
     $saved=[];
     foreach($notes as $note){
         $slot=$note['slot']??null;$time=$note['ms']??null;$text=$note['text']??null;
-        stem_master_check(in_array($slot,[0,1,2],true)&&is_string($text)&&trim($text)!==''&&mb_strlen($text)<=400&&
+        stem_master_check(in_array($slot,$pair?[0,1]:[0,1,2],true)&&is_string($text)&&trim($text)!==''&&mb_strlen($text)<=400&&
             is_int($time)&&$time>=0&&$time<=ceil($r['frames']/48));
         $saved[]=['variant'=>(int)$r['blind_order'][$slot],'ms'=>$time+(int)round($r['start_frame']/48),'text'=>trim($text)];
     }
     // The paired device can review, never train or authorize an export.
-    $winner=(int)$r['blind_order'][$in['slot']];
-    $changed=stem_soundbase_query($pdo,"UPDATE stem_master_reviews SET winner=?,notes=?,phase='done',expires_at=0,binding=NULL
-        WHERE review_id=? AND phase='open'",[$winner,json_encode($saved,JSON_THROW_ON_ERROR),$id]);
+    $winner=$pair&&$in['slot']>=2?$in['slot']:(int)$r['blind_order'][$in['slot']];
+    $encoded=json_encode($saved,JSON_THROW_ON_ERROR);
+    if($retry){
+        stem_master_check($winner===(int)$r['winner']&&$encoded===$r['notes'],409);
+        return ['winner'=>$winner,'order'=>$r['blind_order']];
+    }
+    $changed=stem_soundbase_query($pdo,"UPDATE stem_master_reviews SET winner=?,notes=?,phase='done',expires_at=0,binding=?
+        WHERE review_id=? AND phase='open'",[$winner,$encoded,$pair?$r['binding']:null,$id]);
     stem_master_check($changed->rowCount()===1,409);
     stem_soundbase_query($pdo,'DELETE FROM stem_master_blocks WHERE review_id=?',[$id]);
     return ['winner'=>$winner,'order'=>$r['blind_order']];

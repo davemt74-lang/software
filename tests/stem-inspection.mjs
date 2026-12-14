@@ -99,3 +99,5 @@ verifyOrigin();
 }
 await import('./stem-adaptive.mjs');
 await import('./stem-master-engine.mjs');
+await import('./stem-revisions.mjs');
+await import('./stem-versions.mjs');
