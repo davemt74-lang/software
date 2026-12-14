@@ -401,10 +401,23 @@ jobs:
       - name: Install browsers for the shipped Chat tools
         run: |
           npm install --no-save --ignore-scripts playwright@1.62.1 jsqr@1.4.0 pngjs@7.0.0
+          # A stalled CDN transfer must not consume the entire job. Limit only
+          # the browser downloads, leaving OS dependency installs and tests alone.
+          fetch_browser() {
+            if timeout --kill-after=15s 4m ./node_modules/.bin/playwright install "$1"; then
+              return 0
+            fi
+            echo "::warning::Retrying the $1 browser download once"
+            # Allow Playwright's cache lock to expire after an interrupted transfer.
+            sleep 15
+            timeout --kill-after=15s 4m ./node_modules/.bin/playwright install "$1"
+          }
+          fetch_browser chromium
+          # The shared launcher reuses the pinned downloads and checks both modes.
           bash tools/install-ci-chromium.sh
           # Try the pinned browser with the runner's existing libraries first.
           # If launch fails, install its full dependencies and require launch again.
-          ./node_modules/.bin/playwright install webkit
+          fetch_browser webkit
           check_webkit_launch() {
             node --input-type=module -e "import { webkit } from 'playwright'; const browser = await webkit.launch({headless:true,timeout:30000}); try { const page = await browser.newPage(); await page.goto('about:blank'); } finally { await browser.close(); }"
           }
