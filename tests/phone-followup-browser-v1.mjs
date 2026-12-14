@@ -109,6 +109,11 @@ try{
   const recovery=holder.locator('#phone-catchup');
   await recovery.getByText('1 open request',{exact:true}).waitFor();
   await recovery.getByText('Check Inbox approval',{exact:true}).waitFor();
+  await holder.locator('#phone-tab-connection').click();
+  assert.equal(await recovery.isVisible(),false,'catch-up keeps the connection overview in place');
+  assert.ok(await holder.locator('#phone-label').evaluate(el=>el.getBoundingClientRect().top<innerHeight*.35));
+  await holder.locator('#phone-tab-chat').click();
+  await recovery.getByText('1 open request',{exact:true}).waitFor();
   await holder.locator('#phone-tab-agent').click();
   await phone.setOffline(true);await holder.waitForFunction(()=>!navigator.onLine);
   sql("require_once $argv[2].'/includes/paired-phone-agent-v1.php';"+

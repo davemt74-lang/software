@@ -243,4 +243,5 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 #phone-health-note { margin: .55rem 1rem .95rem; }
 
 #phone-catchup:not([hidden]) { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.5rem; }
+#phone-location[data-tab="connection"] #phone-catchup { display:none; }
 #phone-catchup .secondary { flex:1 1 auto; min-width:0; width:auto; margin:0; min-height:44px; font-size:.85rem; overflow-wrap:anywhere; }
