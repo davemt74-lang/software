@@ -90,7 +90,12 @@ function vp3_learning_post_v1(PDO $pdo,array $user,array $policy,array &$trial):
 function vp3_learning_pending_v1(PDO $pdo,array $user,array $policy): bool
 {
     $pending=static fn($body)=>empty($body['paused'])&&empty($body['trial']['message_id'])&&($body['trial']['expires']??0)>time();
-    if(!$pending(vp3_discovery_read_v1($pdo,$user,$policy)['body']??[]))return false;
+    $state=vp3_discovery_read_v1($pdo,$user,$policy);
+    if(!$state)return false;
+    if(!$pending($state['body'])){
+        require_once __DIR__.'/agent-personal-feed-v1.php';
+        return vp3_personal_pending_v1($pdo,$user,$policy,$state);
+    }
     return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$pending){
         vp3_initiative_owner_lock_v1($pdo,$user);
         $aid=vp3_initiative_binding_agent_v1($policy);

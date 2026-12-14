@@ -145,7 +145,12 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 $material=vp3_education_material_v1($pdo,$live,$binding,$row['body']['trial']);
                 if($material)$row['body']['trial']['material']=$material;
             }
-            if($write){
+            $notice=($input['action']??null)==='personal_notice';
+            if($notice){
+                if(($input['scope']??null)!==$scope||($input['revision']??null)!==$row['revision'])throw new RuntimeException('This Chat changed.',409);
+                require_once __DIR__.'/agent-personal-feed-v1.php';
+                vp3_personal_notices_v1($pdo,$live,$binding,$row['body'],true);
+            }elseif($write){
                 if(($input['scope']??null)!==$scope||($input['revision']??null)!==$row['revision']){
                     throw new RuntimeException('Another device updated this activity.',409);
                 }
@@ -163,7 +168,12 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 $row['revision']=vp3_discovery_store_v1($pdo,$live,$binding,$row['revision'],$row['body']);
             }
             vp3_learning_links_v1($pdo,$live,$row['body']);
-            return vp3_discovery_public_v1($row,$now)+['filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
+            $personal=[];
+            if(!$write||$notice){
+                require_once __DIR__.'/agent-personal-feed-v1.php';
+                $personal=vp3_personal_notices_v1($pdo,$live,$binding,$row['body']);
+            }
+            return vp3_discovery_public_v1($row,$now)+['personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
         };
         return $write?vp3_initiative_followthrough_transaction_v1($pdo,$work):$work();
     });

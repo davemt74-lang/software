@@ -119,3 +119,7 @@
  .vsa-item{gap:8px;flex-wrap:wrap}
  .vsa-item .vsa-button{max-width:100%}
 }
+.vsa-root .vsa-trial{margin:14px 0;padding:16px;border:1px solid #b7dbd1;border-radius:14px;background:linear-gradient(115deg,#eefaf6,#fff 75%)}
+.vsa-root .vsa-trial h4{color:#115548}
+.vsa-root .vsa-trial .vsa-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.vsa-root .vsa-trial .vsa-sample{margin-block:12px}

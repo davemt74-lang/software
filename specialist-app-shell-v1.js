@@ -84,11 +84,23 @@
       const link=control(item.label,()=>show(id),'link');link.prepend(icon(id));link.title=item.label;
       menu.append(link);navButtons.set(id,link);
     }
+    let observed=false;
+    function observe(id){
+      const p=saved.personal;
+      if(observed||!options.personalize||!p)return;
+      if(p.phase!=='trial'&&!(p.phase==='learning'&&p.eligible))return;
+      observed=true;
+      const initial=saved;
+      // Navigation is independent of the optional first-choice signal.
+      options.personalize('observe',initial,id).then(next=>{
+        if(live()&&saved===initial&&!busy)saved=next;
+      }).catch(()=>{});
+    }
     function renderGrid(holder,layout,preview=false){
       const grid=el('div','grid');grid.classList.toggle('vsa-compact',layout.compact);
       for(const id of layout.cards){
         const card=cards[id];
-        const tile=preview?el('div','card'):control('',()=>{if(live()&&!busy)card.run(show);},'card');
+        const tile=preview?el('div','card'):control('',()=>{if(live()&&!busy){observe(id);card.run(show);}},'card');
         tile.dataset.panel=id;
         const label=el('span','card-header');label.append(icon(id),el('strong','',card.label));
         if(!preview)label.append(el('span','arrow','↗'));
@@ -98,6 +110,74 @@
         grid.append(tile);
       }
       holder.replaceChildren(grid);
+    }
+    async function decide(op){
+      if(!live()||busy)return;
+      busy=true;main.inert=true;root.setAttribute('aria-busy','true');notice.textContent='Updating…';
+      try{
+        const next=await options.personalize(op,saved);
+        if(!live())return;
+        if(!next.personal)throw Error('Unconfirmed');
+        saved=next;busy=false;
+        const copy={try:'Trial started for this agent.',keep:'Layout kept. You can undo it in Customize.',
+          restore:'Original layout restored.',dismiss:'Suggestion dismissed.',file:'Review saved to Knowledge.',
+          stop:'Suggestions paused. Recent choices cleared.',resume:'Suggestions enabled.'};
+        show(['resume','stop'].includes(op)?'settings':'home',copy[op]||'');
+      }catch{
+        if(!live())return;
+        notice.textContent='Change unconfirmed. Check the current setting before trying again. ';
+        const retry=control('Reload latest',()=>sync(true));notice.append(retry);retry.focus();
+      }finally{
+        busy=false;main.inert=false;root.removeAttribute('aria-busy');
+      }
+    }
+    function personal(){
+      const p=saved.personal;
+      if(!p||!options.personalize)return;
+      const add=(target,label,op,primary=false)=>target.append(control(label,()=>decide(op),primary?'primary':'button'));
+      if(view==='settings'){
+        main.append(el('h4','','Layout suggestions'),el('p','hint','Use the first panel you choose on up to five recent visits to suggest a layout. Trial reviews use counts only.'));
+        if(p.phase==='learning')add(main,'Pause suggestions','stop');
+        else if(p.phase==='off')add(main,'Allow suggestions','resume');
+        else main.append(control('Review suggestion',()=>show('home')));
+        return;
+      }
+      if(view==='activity'&&p.history.length){
+        main.append(el('h4','','Suggestion history'));
+        for(const item of p.history){
+          const label={dismiss:'Dismissed',keep:'Kept',restore:'Restored',modify:'Edited'}[item.decision];
+          main.append(el('p','hint',label+' · '+new Date(item.at*1000).toLocaleDateString()+' '+item.summary));
+        }
+        return;
+      }
+      if(view!=='home'||['learning','off'].includes(p.phase))return;
+      const card=el('section','trial'),actions=el('div','actions'),preview=p.phase==='preview';
+      const h=el('h4'),summary=el('p','hint');
+      card.append(h,summary);
+      if(['offer','preview'].includes(p.phase)){
+        h.textContent=preview?'Preview · Voicemail first':'Move Voicemail to the top?';
+        summary.textContent='You chose Voicemail first on '+p.before[0]+' of your last five visits. '+
+          (saved.layout.cards.includes('calls')?'Recent calls would sit next to it. ':'')+'Try it for seven days. Your original layout returns automatically.';
+        if(preview){
+          const demo=el('div','sample');renderGrid(demo,p.candidate,true);
+          card.append(demo,el('p','hint','Only the order changes. We’ll count how often you choose Voicemail first.'));
+        }
+        add(actions,preview?'Try for a week':'Preview change',preview?'try':'preview',true);
+        add(actions,'Dismiss','dismiss');
+      }else{
+        const ended=p.phase==='review';
+        h.textContent=ended?'Keep Voicemail first?':'Trying Voicemail first';
+        summary.textContent=(ended?'Your original layout is back. ':'Ends '+new Date(p.until*1000).toLocaleString()+'. ')+p.summary;
+        if(ended){
+          card.append(el('p','hint','Trial order · '+p.candidate.cards.map(id=>cards[id].label).join(' → ')));
+          if(p.filed)card.append(el('p','hint','Saved in Knowledge · Learning exercises · Personalization reviews'));
+          else if(p.filing)add(card,'Save review to Knowledge','file');
+        }
+        add(actions,'Keep changes','keep',true);
+        actions.append(control('Modify',()=>show('customize','Edit the trial layout. Saving ends this trial.')));
+        add(actions,ended?'Keep original':'Restore original','restore');
+      }
+      card.append(actions);main.append(card);
     }
     function show(id,message=''){
       if(!live()||busy||!Object.hasOwn(links,id))return;
@@ -111,16 +191,16 @@
       notice.textContent=message;main.replaceChildren();root.dataset.view=view;
       if(id==='home'){
         const dashboard=el('div','dashboard');
-        options.intro(main,show);
+        options.intro(main,show);personal();
         main.append(dashboard);renderGrid(dashboard,saved.layout);
         if(!saved.writable)main.append(el('p','hint','Run Database Upgrade to save a personal layout.'));
       }else if(id==='customize'){
-        draft=clone(saved.layout);operation='save';editor();
+        draft=clone(saved.personal?.phase==='review'?saved.personal.candidate:saved.layout);operation='save';editor();
       }else if(id==='developer'){
-        main.append(el('h4','',name+' layout'),el('p','hint','Only panel names, order, display options and recent layout changes are saved.'));
+        main.append(el('h4','',name+' layout'),el('p','hint','Panel order, display options, recent first choices and trial decisions are saved for this agent.'));
         const code=el('pre','code',JSON.stringify({format:1,revision:saved.revision,layout:saved.layout},null,2));
         main.append(code);
-      }else selected.render(main,show,saved);
+      }else{selected.render(main,show,saved);personal();}
       options.scrollTop();heading.focus({preventScroll:true});
     }
     async function sync(reload=false){
@@ -213,6 +293,13 @@
       wrap.append(controls,preview);main.append(wrap);change(draft,saved.writable?'':'Saving requires Database Upgrade.');
     }
     show(options.start||'home');
+    function checkExpiry(){
+      if(!live())return;
+      const t=saved.personal;
+      if(!busy&&view==='home'&&t?.phase==='trial'&&t.until*1000<=Date.now())void sync(true);
+      if(live()&&options.personalize)setTimeout(checkExpiry,60000);
+    }
+    if(options.personalize)setTimeout(checkExpiry,60000);
   }
   window.VP3SpecialistAppV1=Object.freeze({mount});
 })();
