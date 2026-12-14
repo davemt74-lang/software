@@ -15,6 +15,11 @@ export async function inspectSong(page){
   const correctionCalls=[];
   const compare=page.getByRole('dialog',{name:'Preview correction',exact:true});
   const edit=name=>compare.getByRole('button',{name,exact:true});
+  const applyAndCheck=async()=>{
+    await edit('Apply correction').click();
+    try{await compare.waitFor({state:'hidden',timeout:7000});}
+    catch(e){console.error('Apply interrupted',await compare.innerText(),correctionCalls.map(c=>c.action));throw e;}
+  };
   const playBoth=async()=>{
     await edit('Play A · Original').click();
     await compare.getByText('Play the other version to compare.').waitFor({timeout:12000});
@@ -133,7 +138,7 @@ export async function inspectSong(page){
   await edit('Play B · Correction').click();
   await compare.getByText('Choose the version you prefer.').waitFor({timeout:12000});
   await compare.getByLabel('How VP3 uses this choice').selectOption('song');
-  await edit('Apply correction').click();await compare.waitFor({state:'hidden',timeout:7000});
+  await applyAndCheck();
   const changed=await studio(),id=report[1].key.slice(5);
   assert.notDeepEqual(changed.stems[id].automation.volume,before.stems[id].automation.volume);
   const native=type=>page.evaluate(type=>window.StonefellowStemStudioV91.executeAgentCommand({type}),type);
@@ -166,7 +171,7 @@ export async function inspectSong(page){
   assert.match(await page.evaluate(()=>window.VP3InspectionCommand('explain this marker')),/Highest peak/);
   await page.evaluate(()=>window.VP3InspectionCommand('preview this marker'));
   await playBoth();
-  await edit('Apply correction').click();await compare.waitFor({state:'hidden',timeout:7000});
+  await applyAndCheck();
   const mixed=await studio();
   assert.ok(Object.keys(mixed.stems).filter(k=>mixed.stems[k].automation.volume.length).length>1);
   await native('undo');assert.deepEqual(await studio(),before);

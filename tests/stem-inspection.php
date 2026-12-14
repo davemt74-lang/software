@@ -244,7 +244,15 @@ $masterTarget=array_replace($target,['key'=>'master','fingerprint'=>$tagged['fin
 $masterReview=array_replace($review,$masterTarget,['action'=>'correction_review','choice'=>'accept','mode'=>'master',
     'amount'=>10,'stamp'=>$send($masterTarget)['stamp'],'nonce'=>str_repeat('4',32)]);
 inspection_denied(fn()=>$send($masterReview),422);
+$otherReport=$send(array_replace($solo,['revision'=>stem_inspection_context($pdo,$owner,12)['revision']]),1,12)['id'];
+$otherTarget=array_replace($masterTarget,['id'=>$otherReport,'fingerprint'=>$sample['fingerprint']]);
+inspection_check($send($otherTarget,1,12)['count']===0,'matching requires the same kind of issue');
 $send($masterReview+['wav'=>str_repeat('d',64)]);
+inspection_check($send($otherTarget,1,12)['count']===0,'peak decisions do not affect clipping');
+$otherPeak=$send(array_replace($solo,['revision'=>stem_inspection_context($pdo,$owner,12)['revision'],
+    'sources'=>[array_replace($sample,['events'=>$tagged['events']])]]),1,12)['id'];
+$otherTarget['id']=$otherPeak;
+inspection_check($send($otherTarget,1,12)['count']===1,'workspace feedback follows the same artist to another song');
 inspection_check($totals()['copies']===1&&$totals()['accept']===1,'master fingerprint and aggregate');
 echo "STEM_CORRECTION_LEARNING=PASS owner, lineage, scopes, weighting, undo, redo, forgetting and admin totals\n";
 $pdo->exec("UPDATE tracks SET updated_at='changed' WHERE id=11");

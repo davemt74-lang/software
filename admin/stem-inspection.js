@@ -567,7 +567,7 @@
         if(saveFirst&&!savedId)await saveReport(signal);
         const result=await correction.compare({source,row,event,marker,id:savedId,placement:mapped(event)[currentPlacement],signal});
         if(source.key==='mix'&&observedMix!==engine.mixSettings())reset();
-        else render();
+        else if(report.length)render();
         if(result)notice(result);
       });
     }
@@ -578,7 +578,8 @@
       if(!event||!source)return 'Open Inspect song, run a scan and select a marker first.';
       if(job)return 'Finish the current inspection first.';
       const reason=types[event.code][0]+' at '+time(event.from)+'. '+types[event.code][2](event.value);
-      if(action==='explain'||!correction||!window.VP3Corrections.supported(source,event))return reason+' This finding is for review.';
+      if(!correction||!window.VP3Corrections.supported(source,event))return reason+' This finding is for review.';
+      if(action==='explain')return reason+' You can compare a local correction before making an edit.';
       if(action==='preview'){
         open();void compare();
         return 'Compare A and B in Studio. Only your choice can change the mix.';
