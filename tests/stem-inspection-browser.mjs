@@ -29,7 +29,7 @@ export async function inspectSong(page){
       assert.deepEqual(Object.keys(body).sort(),['action','revision','track']);
       assert.equal(body.revision,'fixture');
       const entry={group:'reports',kind:'report',run:'a'.repeat(64),current:true,at:1780000010,
-        origin:true,snapshot:{source:{kind:'master'},project:{edits:2,credits:1},marked:1,score:980}};
+        origin:true,snapshot:{source:{kind:'master'},project:{edits:2,credits:1,mixes:1,reviews:0},marked:1,score:980}};
       return route.fulfill({json:{ok:true,revision:'fixture',gaps:[],before:{edits:17},items:[
         {...entry,key:'master',fingerprint:report[0].fingerprint},
         {...entry,key:report[1].key,fingerprint:report[1].fingerprint,snapshot:null},
@@ -162,6 +162,8 @@ export async function inspectSong(page){
   assert.equal(await production.locator('em').count(),0);
   await source.selectOption('master');
   assert.equal(await btn('Open findings').count(),1,'earlier revision excluded');
+  await production.getByText('File evidence at save').first().click();
+  await production.getByText('Project at save · 1 credit · 2 editor entries · 1 mix · 0 completed reviews',{exact:true}).waitFor();
   await btn('Compare file').first().click();
   await production.getByText(/Loaded file matches/).waitFor();
   await btn('Compare file').last().click();

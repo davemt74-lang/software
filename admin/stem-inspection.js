@@ -259,6 +259,7 @@
     const states={completed:'Completed',preparing:'Preparing',sending:'Sending',unconfirmed:'Delivery unconfirmed',
       rejected:'Request rejected',unusable:'No usable response',not_sent:'Not sent',unknown:'Status unknown'};
     const stamp=t=>t?new Date(t*1000).toLocaleString():'Date unavailable';
+    const counted=(n,one,many=one+'s')=>n==null?'Unknown '+many:n+' '+(Number(n)===1?one:many);
     const sourceName=key=>rows.get(key)?.name||'Earlier stem '+key.slice(5);
     function reportEntry(card,entry){
       const {key,snapshot:s,current}=entry;
@@ -274,8 +275,9 @@
       if(s){
         const {source,project}=s;
         add(details,'p',[kinds[source.kind],source.role,source.parent?'Take of '+sourceName(source.parent):'',
-          source.added?'Added '+stamp(source.added):'',source.stems?source.stems+' stems':''].filter(Boolean).join(' · '));
-        add(details,'p','Project at save · '+Object.entries(project).map(([k,v])=>(v??'Unknown')+' '+(k==='edits'?'editor entries':k==='reviews'?'completed reviews':k)).join(' · '));
+          source.added?'Added '+stamp(source.added):'',source.stems?counted(source.stems,'stem'):''].filter(Boolean).join(' · '));
+        add(details,'p',['Project at save',counted(project.credits,'credit'),counted(project.edits,'editor entry','editor entries'),
+          counted(project.mixes,'mix','mixes'),counted(project.reviews,'completed review')].join(' · '));
       }else add(details,'p','Earlier report · No production snapshot was recorded.');
       add(details,'p',(mixOnly?'Settings only':'Browser file')+' · SHA-256','vi-note');
       add(details,'code',entry.fingerprint);
@@ -399,7 +401,8 @@
       for(const row of data.runs){
         const item=add(archive,'div','','vi-row');
         const stale=row.media_revision!==assets.revision||data.revision!==assets.revision;
-        add(item,'span',new Date(row.created_at*1000).toLocaleString()+' · '+row.source_count+' sources · '+row.finding_count+' markers'+(Number(row.schema_version)===2?' · AI origin':'')+(stale?' · Earlier revision':''));
+        add(item,'span',[stamp(row.created_at),counted(row.source_count,'source'),counted(row.finding_count,'marker'),
+          Number(row.schema_version)===2?'AI origin':'',stale?'Earlier revision':''].filter(Boolean).join(' · '));
         button(item,'Open',()=>work(signal=>openSaved(row.run_id,signal))).disabled=stale;
         button(item,'Delete',()=>work(async signal=>{
           if(!confirm('Delete this saved inspection and its markers? The song and stems stay unchanged.'))return;
