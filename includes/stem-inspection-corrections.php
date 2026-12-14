@@ -22,8 +22,9 @@ function stem_correction_reading(mixed $m): array
 function stem_correction_target(PDO $pdo,array $ctx,array $input): array
 {
     $id=$input['id']??null;$key=$input['key']??null;$number=$input['marker']??null;
-    if(!is_string($id)||!preg_match('/\A[a-f0-9]{64}\z/',$id)||!is_string($key)||!isset($ctx['keys'][$key])
+    if(!is_string($id)||!preg_match('/\A[a-f0-9]{64}\z/',$id)||!is_string($key)
         ||!is_int($number)||$number<0||$number>79)stem_correction_bad();
+    if(!isset($ctx['keys'][$key]))throw new DomainException('Saved marker unavailable. Save a current report.',404);
     $row=stem_soundbase_query($pdo,"SELECT r.media_revision,s.source_kind,s.fingerprint,s.duration_ms,
         m.code,m.reading,m.from_ms,m.to_ms,p.event_id,p.evidence_json
         FROM stem_inspection_runs r JOIN stem_inspection_sources s ON r.run_id=s.run_id
