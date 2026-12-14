@@ -3012,7 +3012,7 @@
     }else updateTrackPluginAudio(trial.original);
   }
 
-  function engineeringEffect(plan,value,commit=false) {
+  function engineeringEffect(plan,value,commit=false,inspectionToken='') {
     const stem=stemById(plan.stem_id);
     if(!stem)throw Error('Stem unavailable.');
     if(value===null)return endEffectAudition(stem);
@@ -3025,6 +3025,12 @@
     const chain=stem.plugins,original=chain[index];
     if(plan.insert?chain.length!==index:original?.type!==type||!original.enabled||original.params[key]!==plan.previous||!original._runtime)
       throw Error('The insert changed. Request a new suggestion.');
+    const previous=undoStack.at(-1);
+    if(inspectionToken){
+      if(!commit||!localPersistenceReady||undoGroupHold||loopActive||playing||recordingCountInActive||
+        window.StonefellowStemLiveRecordingV87?.masterEnabled?.())throw Error('Finish the current edit first.');
+      setUndoBaseline();
+    }
     if(commit&&!beginUndoGroup())throw Error('Finish recording first.');
     try{
       let trial=stem.effectAudition;
@@ -3050,6 +3056,10 @@
       renderPluginTargetList(stem);
       if(pluginTargetKey===(stem.pluginKey||stem.key)&&pluginEditIndex===index)openPluginEditor(pluginTargetKey,index);
       scheduleLocalSave(0);
+      if(inspectionToken){
+        if(!undoStack.length||previous===undoStack.at(-1))throw Error('This effect has no change to save.');
+        inspectionEdits.set(undoStack.at(-1),inspectionToken);
+      }
       if(trial.graph){
         stem.insertOutput=trial.graph.output;
         stem.pluginNodes.push(...trial.graph.nodes);

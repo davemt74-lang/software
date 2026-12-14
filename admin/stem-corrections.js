@@ -93,15 +93,15 @@
     function sync(token,act){
       const entry=linked.get(token);
       if(!entry)return;
-      entry.pending=entry.pending.then(()=>api('correction_'+act,{decision:entry.id})).catch(()=>{
+      entry.pending=entry.pending.then(()=>entry.receipt.then(({decision})=>api('correction_'+act,{decision}))).catch(()=>{
         notice('Edit changed locally. Could not update learning. Review the choice in Production history.');
       });
     }
     window.addEventListener('vp3:inspection-edit',({detail})=>sync(detail.token,detail.action));
-    async function proposal(id,s,i,signal){
-      return id?api('correction_proposal',contextOf(id,s,i),signal):{amount:baseline(s.events[i]),count:0};
+    async function proposal(id,s,i,signal,options={}){
+      return id?api('correction_proposal',{...contextOf(id,s,i),...options},signal):{amount:baseline(s.events[i]),count:0};
     }
-    async function compare({source,row,event,marker,id,placement,signal}){
+    async function compare({source,row,event,marker,id,placement,signal,strategy='',vocal}){
       const live=source.key!=='master',stem=!!row.id,pan=event.code==='balance';
       const r=runtime(),whole=window.VP3WholeMix;
       if(!supported(source,event)||!engine.canInspect())throw Error('This marker is for review only.');
@@ -128,10 +128,13 @@
       const span=live?range(Math.floor(placement.time*1000),Math.ceil(placement.end*1000),
         Math.min(Math.floor(r.inspectionClock().duration*1000),source.key==='mix'?source.duration:Infinity)):
         range(event.from,event.to,Math.min(source.duration,Math.floor(original.length/48)));
-      const hint=await proposal(id,source,marker,signal);
+      const options=strategy?{strategy,vocal}:{};
+      const effect=strategy?window.VP3Adaptive.effect(strategy,source,row,mix[row.id]):null;
+      const hint=await proposal(id,source,marker,signal,options);
       verify();
       const ids=live?Object.keys(mix).map(Number):[],solo=ids.some(k=>mix[k].solo);
       const audible=k=>!mix[k].muted&&(!solo||mix[k].solo);
+      if(vocal&&!audible(row.id))throw Error('Unmute the competing stem and try again.');
       const targets=stem?[row.id]:ids.filter(k=>audible(k)&&(mix[k].volume>0||mix[k].automation.volume?.length));
       const lanes=value=>targets.map(k=>changeLane(k,mix[k],event,span,value));
       const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -152,12 +155,16 @@
       const abort=()=>close();
       signal.addEventListener('abort',abort,{once:true});
       add(box,'h3',row.name+' · '+time(span.from)+' – '+time(span.to));
+      if(effect)add(box,'p',types[strategy][0]+' · Audition this passage. Apply adds one insert to the entire stem.','vi-note');
       const why=add(box,'details');
-      add(why,'summary',types[event.code][0]+' · Why this change?');
-      add(why,'p',types[event.code][2](event.value)+' '+(pan?'Check the balance against the artist’s intended placement.':
+      add(why,'summary',types[strategy||event.code][0]+' · Why this change?');
+      if(effect)add(why,'p',vocal?'Check the competing stem alongside the vocal. Overlap alone cannot establish masking.':
+        strategy==='compression'?'Compare a threshold below the measured source peak. Keep the natural attack if it suits the part.':
+        'One frequency band carries at least 45% of the measured energy. This can be intentional.');
+      else add(why,'p',types[event.code][2](event.value)+' '+(pan?'Check the balance against the artist’s intended placement.':
         'Lowering the level creates room for peaks. It cannot reconstruct distortion already in the recording.'));
       if(hint.reasons?.length){
-        const unit=n=>pan?n+'% pan':(n/10).toFixed(1)+' dB';
+        const unit=n=>pan&&live?n+'% pan':(n/10).toFixed(1)+(strategy==='compression'?' dB below peak':' dB');
         add(why,'p','Marker alone · '+unit(hint.base)+'  →  With your choices · '+unit(hint.amount));
         add(why,'p','VP3 matches the source type, role and issue. The starting value has weight 2. Recent choices count more and this song counts twice. Keeping the original contributes half the tested strength.');
         for(const r of hint.reasons){
@@ -165,14 +172,15 @@
           add(why,'p',(r.sameSong?'This song':'Similar source')+' · '+label+' '+unit(r.amount)+' · Weight '+r.weight,'vi-note');
         }
       }
-      add(box,'p',hint.count?'Suggested using '+hint.count+' matching private choice'+(hint.count===1?'':'s')+'.':
+      if(hint.suspended)add(box,'p','Personalization paused. Standard won three matching comparisons in a row. Teach a new setting or review your choices in My Soundbase.','vi-status');
+      else add(box,'p',hint.count?'Suggested using '+hint.count+' matching private choice'+(hint.count===1?'':'s')+'.':
         'Based on this marker. No past choices used.','vi-note');
       const mode=select(box,'Listen in');
-      if(stem)mode.add(new Option('Solo stem','solo'));
+      if(stem&&!vocal)mode.add(new Option('Solo stem','solo'));
       if(!stem||audible(row.id))mode.add(new Option(live?'In the mix':'Saved song',live?'mix':'master'));
       if(!stem)mode.hidden=true;
       const amount=add(box,'label','','vi-amount'),title=add(amount,'span'),slider=add(amount,'input');
-      Object.assign(slider,{type:'range',min:1,max:60,step:1,value:hint.amount});
+      Object.assign(slider,{type:'range',min:effect?.min??1,max:effect?.max??60,step:1,value:hint.amount});
       slider.setAttribute('aria-label','Correction strength');
       const pair=add(box,'div','','vi-pair');
       const a=add(pair,'section'),b=add(pair,'section');
@@ -190,42 +198,113 @@
       const reject=button(actions,'Keep original',()=>decide(true));
       const accept=button(actions,live?'Apply correction':'Create WAV copy',()=>decide(false),'vi-primary');
       const val=()=>Number(slider.value);
+      // A three-way vote is only available when the artist has a distinct
+      // learned candidate. Freeze strengths and hide every cue until a pick.
+      const switcher=add(box,'div','','vi-row');pair.before(switcher);
+      const trio=add(box,'div','','vi-trio');pair.after(trio);trio.hidden=true;
+      const labels={original:'Original',standard:'Standard',personal:'Personalized'};
+      const values={original:0,standard:hint.base,personal:hint.amount};
+      let trial=null;
+      const description=n=>effect?effect.describe(n):pan&&live?'Pan '+n+'% '+(event.value>0?'right':'left'):
+        'Reduce '+(pan?(event.value>0?'left ':'right '):'')+'by '+(n/10).toFixed(1)+' dB';
+      function startTrial(blind){
+        if(task||committing||trial)return;
+        before=after=null;
+        trial={blind,order:window.VP3Adaptive.order(blind),readings:{},pick:null,cards:[]};
+        pair.hidden=amount.hidden=why.hidden=switcher.hidden=true;
+        trio.hidden=false;
+        for(const [i,key] of trial.order.entries()){
+          const card=add(trio,'section'),letter='ABC'[i];
+          const name=blind?letter:labels[key];
+          const play=button(card,'Play '+name,()=>listen(key!=='original',key));
+          const info=add(card,'p',blind?'Not yet played':key==='original'?'Unchanged':description(values[key]));
+          const pick=button(card,'Choose '+name,()=>{
+            if(task||committing||trial.pick||!complete())return;
+            trial.pick=key;before=trial.readings.original;
+            after=trial.readings[key==='standard'?'standard':'personal'];
+            slider.value=values[key==='standard'?'standard':'personal'];
+            for(const c of trial.cards){
+              c.play.textContent=c.letter+' · '+labels[c.key];
+              c.play.classList.toggle('vi-primary',c.key===key);
+              c.info.textContent=(c.key==='original'?'':description(values[c.key])+' · ')+text(trial.readings[c.key]);
+              c.pick.hidden=true;
+            }
+            why.hidden=false;
+            status.textContent='You chose '+labels[key]+'. Confirm below or close without saving.';
+            refresh();
+          });
+          trial.cards.push({key,play,info,pick,letter});
+        }
+        status.textContent=blind?'Listen to A, B and C in any order. Choose before the labels appear.':'Play all three versions, then choose one.';
+        refresh();trial.cards[0].play.focus();
+      }
+      function complete(){return trial.order.every(key=>trial.readings[key]);}
+      if(id&&hint.count&&hint.amount!==hint.base&&window.VP3Adaptive){
+        button(switcher,'Compare three versions',()=>startTrial(false));
+        button(switcher,'Blind comparison',()=>startTrial(true));
+      }else{
+        switcher.hidden=true;
+        if(id&&hint.count)add(why,'p','Your setting matches the standard. There are only two distinct versions.');
+      }
       function refresh(){
-        title.textContent=(pan&&live?'Pan '+val()+'% '+(event.value>0?'right':'left'):
-          'Reduce '+(pan?(event.value>0?'left ':'right '):'')+'by '+(val()/10).toFixed(1)+' dB')+(val()===hint.amount?' · suggested':'');
+        const busy=!!task||committing;
+        title.textContent=description(val())+(val()===hint.amount?' · suggested':'');
         readA.textContent=before?text(before):'Original measurements';
         readB.textContent=after?text(after):'Proposed measurements';
-        first.disabled=second.disabled=mode.disabled=slider.disabled=!!task||committing;
-        if(scope)scope.disabled=!!task||committing;
+        first.disabled=second.disabled=slider.disabled=busy;
+        mode.disabled=busy||!!trial;
+        for(const b of switcher.children)b.disabled=busy;
+        if(scope)scope.disabled=busy;
         cancel.disabled=committing;
-        reject.disabled=accept.disabled=!!task||committing||!before||!after;
+        reject.disabled=accept.disabled=busy||!before||!after;
+        if(trial){
+          reject.hidden=trial.pick!=='original';
+          accept.hidden=!trial.pick||trial.pick==='original';
+          for(const c of trial.cards){
+            c.play.disabled=busy||!!trial.pick;
+            c.pick.disabled=busy||!complete()||!!trial.pick;
+          }
+        }
       }
       slider.oninput=()=>{after=null;status.textContent='Play B again to hear the new setting.';refresh();};
       mode.onchange=()=>{before=after=null;status.textContent='Compare both versions in this mode.';refresh();};
-      async function listen(corrected){
+      async function listen(corrected,key){
+        if(task||committing||closed||trial?.pick)return;
         const ctrl=task=new AbortController();refresh();
-        status.textContent=corrected?'Playing correction…':'Playing original…';
+        const n=key?values[key]:corrected?val():0;
+        status.textContent=key?'Playing passage…':corrected?'Playing correction…':'Playing original…';
         try{
           verify();
           let reading;
           if(live){
             const position=r.getPosition();
-            const release=r.inspectionEdit(corrected?lanes(val()):[],mode.value==='solo'?row.id:0);
+            const release=r.inspectionEdit(corrected&&!effect?lanes(n):[],mode.value==='solo'?row.id:0);
             try{
+              if(effect&&corrected){
+                r.ensureAudioGraph();
+                r.engineeringEffect(effect.plan,effect.value(n));
+              }
               reading=await whole.pass(span.from/1000,(span.to-span.from)/1000,[],stamp,ctrl.signal,
                 t=>{status.textContent='Listening · '+t;},null,measure);
             }finally{
-              release();
+              try{if(effect&&corrected)r.engineeringEffect(effect.plan,null);}
+              finally{release();}
               if(engine.canInspect()&&!r.isPlaying())await r.seekTo(position);
             }
           }else{
             ctx??=new AudioContext();await ctx.resume();ctrl.signal.throwIfAborted();
-            const buf=masterPass(ctx,original,event,span,corrected?val():0);
+            const buf=masterPass(ctx,original,event,span,n);
             reading=measure(buf);await play(ctx,buf,ctrl.signal);
           }
           ctrl.signal.throwIfAborted();verify();
-          if(corrected)after=reading;else before=reading;
-          status.textContent=after&&before?'Choose the version you prefer.':'Play the other version to compare.';
+          if(key){
+            trial.readings[key]=reading;
+            trial.cards.find(c=>c.key===key).info.textContent=trial.blind?'Played':(values[key]?description(values[key])+' · ':'')+text(reading);
+            status.textContent=complete()?'Choose the version you prefer.':'Play each remaining version.';
+          }else{
+            if(corrected)after=reading;else before=reading;
+            status.textContent=after&&before?'Choose the version you prefer.':'Play the other version to compare.';
+          }
         }catch(e){status.textContent=e.message;}
         finally{task=null;refresh();}
       }
@@ -235,9 +314,15 @@
         let result='',fingerprint='';
         try{
           verify();
+          if(id){
+            const check=await proposal(id,source,marker,signal,options);
+            if(check.stamp!==hint.stamp)throw Error('Your preferences changed. Close and compare again.');
+            verify();
+          }
           if(!keep){
             if(live){
-              r.inspectionEdit(lanes(val()),0,nonce);
+              if(effect)r.engineeringEffect(effect.plan,effect.value(val()),true,nonce);
+              else r.inspectionEdit(lanes(val()),0,nonce);
               result='Correction applied. Use Undo to restore the mix.';
             }else{
               const bytes=wav(original,event,span,val());
@@ -248,12 +333,14 @@
           }else result='Original kept.';
           if(id){
             try{
-              const response=await api('correction_review',{...contextOf(id,source,marker),...span,nonce,before,after,
+              const receipt=api('correction_review',{...contextOf(id,source,marker),...options,...span,nonce,before,after,
+                trial:trial?{blind:trial.blind,standard:trial.readings.standard,personal:trial.readings.personal}:undefined,
                 mode:mode.value,scope:scope.value,choice:keep?'reject':val()===hint.amount?'accept':'adjust',
                 amount:val(),stamp:hint.stamp,wav:fingerprint});
-              if(!keep&&live)linked.set(nonce,{id:response.decision,pending:Promise.resolve()});
+              if(!keep&&live)linked.set(nonce,{receipt,pending:Promise.resolve()});
+              await receipt;
               result+=' Choice saved.';
-            }catch(e){result+=' Could not confirm choice. '+e.message;}
+            }catch(e){linked.delete(nonce);result+=' Could not confirm choice. '+e.message;}
           }
           committing=false;
           if(!url||signal.aborted){close(result);return;}
@@ -262,7 +349,7 @@
           download.href=url;download.download='VP3-passage-correction.wav';
           button(actions,'Discard local copy',()=>close('Local WAV copy discarded. Original unchanged.'));
           cancel.disabled=false;status.textContent=result;download.focus();
-        }catch(e){committing=false;refresh();status.textContent=e.message;}
+        }catch(e){committing=false;if(signal.aborted)close();else{refresh();status.textContent=e.message;}}
       }
       refresh();box.showModal();
       try{return await completion;}finally{signal.removeEventListener('abort',abort);}

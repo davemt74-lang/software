@@ -129,6 +129,12 @@ function stem_learning_decision(array $r,array $parents,Closure $href): void
     <div class="metrics">
     <?php if(isset($p['base'])): ?><div>Marker alone<b><?= $amount($p['base']) ?></b></div><?php endif; ?>
     <div>Suggested<b><?= $amount($p['suggested']) ?></b></div><div>Compared<b><?= $amount($d['amount']) ?></b></div></div>
+    <?php if(isset($p['trial'])): ?>
+    <p><?= $p['trial']['blind']?'Blind':'Labeled' ?> comparison · You chose the <?= e(['personal'=>'personalized version','standard'=>'standard version','original'=>'original'][$p['trial']['winner']]) ?>.</p>
+    <?php foreach(['standard'=>'Standard','personal'=>'Personalized'] as $name=>$label): $reading=$p['trial'][$name]; ?>
+    <p><?= $label ?> · <?= e((string)$reading['peak']) ?> dBFS peak · <?= e((string)$reading['rms']) ?> dB RMS</p>
+    <?php endforeach; endif; ?>
+    <?php if(!empty($p['suspended'])): ?><p>VP3 returned to the standard setting after three wins for it.</p><?php endif; ?>
     <?php if($d['status']==='forgotten'): ?><p>Forgotten · No future influence</p><?php endif; ?>
     <details><summary>Why this suggestion?</summary>
     <p><?= e($r['source_key']) ?> · Marker #<?= 1+(int)$r['marker_no'] ?> · <?= e(stem_library_span($r)) ?></p>

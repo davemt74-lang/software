@@ -97,3 +97,4 @@ verifyOrigin();
   assert.deepEqual(corrections.range(50,55,1296),{from:0,to:1296});
   console.log('STEM_CORRECTION_AUDIO=PASS full float WAV, A/B samples, channel energy, fades and automation limits');
 }
+await import('./stem-adaptive.mjs');

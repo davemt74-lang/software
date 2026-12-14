@@ -60,6 +60,37 @@ The artist can open **My Soundbase** from their own profile's Music tab, the Pro
 
 Database Upgrade adds `stem_reference_pauses`. Pausing a correction keeps undo status separate from learning. My Soundbase has no provider call, upload or consent action. AI Listening remains off by default. An artist must explicitly enable it and confirm a selected passage in Studio.
 
+## Phase 9 · Adaptive Production
+
+In **Inspect song**, run **Inspect** or **Play and inspect mix** and expand **Adaptive Production**. Studio ranks the current findings locally. In Studio chat, ask “Show my mix suggestions” to open the same list and hear about the first pending finding. **Show marker** opens the passage. **Dismiss** applies for this inspection session only. **Restore dismissed** brings the list back.
+
+**Save & preview** saves the private inspection and checks the artist’s Soundbase choices. This is the first step that needs the saved measurements. A scan alone saves nothing. **Preview improvement** works on an already saved report. The current artist must own the recording and its sources. No part of Adaptive Production calls Astra, enables listening, submits recordings to a provider or changes the artist’s consent.
+
+### What the artist can audition
+
+- Full-scale samples, high peaks and stereo imbalance use the existing passage level or pan edits. The saved song uses a separate WAV copy. Silence, mono loss, gaps and possible DC offset require review. Skipped inputs stay visible.
+- The EQ suggestion tests a cut in the band containing at least 45% of a stem’s measured power. Compression tests a 2:1 insert with a threshold 1–6 dB below the source peak on stems with a crest factor of at least 12 dB. The threshold is a starting point because the live mixer can change the level reaching that insert.
+- Vocal space tests a midrange cut on a competing stem. A vocal and another audible track must overlap at the marker and both have at least 20% of their measured power in the same midrange band. These are full-source estimates. Listen in the mix to check for actual masking.
+- Preview runs through the native mixer. Applying EQ, compression or vocal space adds one insert to the **whole stem**, with one Undo. It never replaces an existing insert. The preview requires a free slot. Changing the mix, source or eligible feedback invalidates a pending comparison.
+
+### Test a recommendation
+
+If the standard and learned settings differ, choose **Compare three versions** or **Blind comparison**. Play the same passage in all three versions. Blind mode randomizes A, B and C and hides the labels, settings and readings. Choosing reveals the versions. Close to discard the choice, or explicitly confirm the edit, WAV copy or original. The ordinary A/B preview still lets the artist adjust strength. The audio is played at the proposed levels, so a level change remains audible.
+
+**History only** is the default. Learn for this song or similar sources to influence later suggestions. Each treatment has its own history, including separate EQ bands. Active matching choices use the same bounded weighting and ownership checks as Phase 6. Three successive matching learning decisions in favor of Standard suspend that treatment. VP3 uses the baseline until a new eligible choice changes the sequence or the artist changes which choices are active. Undo and Redo change the linked decision during the editing session. My Soundbase preserves pause, resume, forget and reset. A rejected or unconfirmed save is reported separately from the local edit.
+
+### Compare revisions
+
+Save a live mix inspection before and after editing. Under **Saved reports → Compare revisions**, choose two reports and select **Compare reports**. Read from the first selection to the second. Comparisons use matching source keys within this artist’s song. A mix fingerprint identifies settings. A file fingerprint identifies encoded bytes. Earlier revisions can be compared without applying their settings. Reports with different channel counts or durations more than 100 ms apart show a warning instead of deltas.
+
+Fewer full-scale samples or reduced peaks above −1 dBFS count as technical improvements. Loudness, crest, correlation, stereo and quiet-time changes are shown without guessing artistic intent. Absent measurements and sources are never counted as zero.
+
+### Music Brain
+
+**Admin → VP3 Soundbase → Music Brain** shows separate aggregate blind and labeled outcomes when the artist filter is clear. Active similar-source decisions among the latest 1,000 are eligible. The rate is personalized wins divided by personalized plus standard wins. Original choices are separate. A 95% Wilson interval describes uncertainty, and fewer than ten decisive comparisons are labeled as a small sample. Repeated decisions need not be independent. These preferences cannot establish objective sound quality. Artist-only history and private production exports include the comparison. Inspection summaries omit it.
+
+Phase 9 reuses the Phase 8 tables. The existing Stem Editor Recovery workflow runs the new acceptance cases via the inspection and browser suites. The test entries are in `tests/stem-adaptive.mjs`, `tests/stem-adaptive.php` and `tests/stem-adaptive-browser.mjs`.
+
 ## Data and privacy
 
 Inspection runs in a browser worker with same-origin VP3 audio. Technical inspection requires no model. The artist owner can add [local AI pattern screening](STEM-ORIGIN.md) for a single scan. It leaves the existing artist-only AI Listening switch unchanged. The default report lasts for the editor session. **Save report** and **Save & compare** store the measurements in VP3. Artist owners can save, reopen and delete their private reports on projects with owned sources. The API accepts typed correction decisions and rejects arbitrary event writes. Data is unverified browser output. A measurement cannot establish creative authorship, AI origin or rights.

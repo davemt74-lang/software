@@ -151,9 +151,9 @@ export async function inspectSong(page){
   await native('undo');assert.deepEqual(await studio(),before);
   await native('redo');assert.deepEqual(await studio(),changed);
   await native('undo');await page.waitForTimeout(300);
-  assert.deepEqual(correctionCalls.map(x=>x.action),['correction_proposal','correction_review','correction_undo','correction_redo','correction_undo']);
-  assert.equal(correctionCalls[1].choice,'adjust');assert.equal(correctionCalls[1].scope,'song');
-  assert.ok(correctionCalls[1].before.rms<0&&!/base64|file_path|audio_url|fixture-/.test(JSON.stringify(correctionCalls)));
+  assert.deepEqual(correctionCalls.map(x=>x.action),['correction_proposal','correction_proposal','correction_review','correction_undo','correction_redo','correction_undo']);
+  assert.equal(correctionCalls[2].choice,'adjust');assert.equal(correctionCalls[2].scope,'song');
+  assert.ok(correctionCalls[2].before.rms<0&&!/base64|file_path|audio_url|fixture-/.test(JSON.stringify(correctionCalls)));
   console.log('STEM_CORRECTION_BROWSER=PASS local WAV, solo and mix A/B, adjustment, undo, redo and decision links');
   await btn('Go to timeline').click();await dialog.waitFor({state:'hidden'});
   const selected=await page.evaluate(()=>window.StonefellowStemStudioV91.getAgentState().selected_id);

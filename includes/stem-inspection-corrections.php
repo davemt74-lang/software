@@ -25,7 +25,7 @@ function stem_correction_target(PDO $pdo,array $ctx,array $input): array
     if(!is_string($id)||!preg_match('/\A[a-f0-9]{64}\z/',$id)||!is_string($key)
         ||!is_int($number)||$number<0||$number>79)stem_correction_bad();
     if(!isset($ctx['keys'][$key]))throw new DomainException('Saved marker unavailable. Save a current report.',404);
-    $row=stem_soundbase_query($pdo,"SELECT r.media_revision,s.source_kind,s.fingerprint,s.duration_ms,
+    $row=stem_soundbase_query($pdo,"SELECT r.media_revision,s.source_kind,s.fingerprint,s.duration_ms,s.metrics_json,
         m.code,m.reading,m.from_ms,m.to_ms,p.event_id,p.evidence_json
         FROM stem_inspection_runs r JOIN stem_inspection_sources s ON r.run_id=s.run_id
         JOIN stem_inspection_markers m ON m.run_id=s.run_id AND m.source_key=s.source_key
@@ -44,33 +44,45 @@ function stem_correction_target(PDO $pdo,array $ctx,array $input): array
         'peak'=>min(60,max(10,(int)round(((float)$row['reading']+1.5)*10))),
         'clip'=>30
     };
-    return ['run'=>$id,'key'=>$key,'marker'=>$number,'parent'=>$row['event_id'],'source'=>$kind,
-        'role'=>$role,'issue'=>$issue,'base'=>$base,'at'=>(int)$row['from_ms'],'end'=>(int)$row['to_ms'],'duration'=>(int)$row['duration_ms']];
+    return stem_strategy_target($pdo,$ctx,['run'=>$id,'key'=>$key,'marker'=>$number,'parent'=>$row['event_id'],'source'=>$kind,
+        'role'=>$role,'issue'=>$issue,'base'=>$base,'at'=>(int)$row['from_ms'],'end'=>(int)$row['to_ms'],'duration'=>(int)$row['duration_ms']],$row,$input);
 }
 
 function stem_correction_proposal(PDO $pdo,array $ctx,array $target): array
 {
     [$uid,$workspace,$track]=$ctx['scope'];
-    $rows=stem_soundbase_query($pdo,"SELECT r.track_id,f.event_id,f.evidence_json
+    $rows=stem_soundbase_query($pdo,"SELECT r.track_id,f.event_id,f.created_at,f.evidence_json
         FROM stem_inspection_runs r JOIN stem_inspection_events f ON f.run_id=r.run_id AND f.actor_user_id=r.user_id
         WHERE r.user_id=? AND r.workspace_id=? AND f.phase=6 ORDER BY f.created_at DESC,f.event_id DESC LIMIT 512",[$uid,$workspace]);
     $access=stem_learning_access($pdo,['id'=>$uid]);
-    $reasons=[];$refs=[];$total=2*$target['base'];$weights=2;
+    $eligible=[];$reasons=[];$refs=[];$total=2*$target['base'];$weights=2;
     foreach($rows->fetchAll(PDO::FETCH_ASSOC) as $row){
         $d=json_decode($row['evidence_json'],true,8,JSON_THROW_ON_ERROR);
         $same=(int)$row['track_id']===$track;
         if(($d['status']??'')!=='active'||!empty($d['paused'])||!($d['scope']==='workspace'||($same&&$d['scope']==='song'))
             ||$d['source']!==$target['source']||$d['role']!==$target['role']||$d['issue']!==$target['issue']
             ||!$access((int)$row['track_id'],$workspace))continue;
+        $eligible[]=['d'=>$d,'id'=>$row['event_id'],'same'=>$same,
+            'time'=>$d['sequence']??((int)$row['created_at']*1000000)];
+    }
+    usort($eligible,static fn($a,$b)=>$b['time']<=>$a['time']);
+    $losses=0;
+    foreach(array_slice($eligible,0,3) as $match){
+        if(($match['d']['trialWinner']??'')!=='standard')break;
+        $losses++;
+    }
+    $suspended=$losses===3;
+    foreach($suspended?[]:array_slice($eligible,0,12) as $match){
+        ['d'=>$d,'same'=>$same]=$match;
         $weight=($same?2:1)/(1+count($refs)*.25);
         $total+=$weight*($d['choice']==='reject'?$d['amount']*.5:$d['amount']);
-        $weights+=$weight;$refs[]=$row['event_id'];
+        $weights+=$weight;$refs[]=$match['id'];
         $reasons[]=['choice'=>$d['choice'],'amount'=>$d['amount'],'sameSong'=>$same,'weight'=>round($weight,3)];
-        if(count($refs)===12)break;
     }
-    $amount=min(60,max(1,(int)round($total/$weights)));
-    return ['amount'=>$amount,'count'=>count($refs),'stamp'=>hash('sha256',json_encode([$target,$amount,$refs],JSON_THROW_ON_ERROR)),
-        'refs'=>$refs,'base'=>$target['base'],'reasons'=>$reasons];
+    $amount=min($target['max']??60,max($target['min']??1,(int)round($total/$weights)));
+    $held=$suspended?array_column(array_slice($eligible,0,3),'id'):[];
+    return ['amount'=>$amount,'count'=>count($refs),'stamp'=>hash('sha256',json_encode([$target,$amount,$refs,$held],JSON_THROW_ON_ERROR)),
+        'suspended'=>$suspended,'refs'=>$refs,'base'=>$target['base'],'reasons'=>$reasons];
 }
 
 function stem_correction_insert(PDO $pdo,array $ctx,array $input): array
@@ -79,7 +91,8 @@ function stem_correction_insert(PDO $pdo,array $ctx,array $input): array
     $choice=$input['choice']??'';$scope=$input['scope']??'';$mode=$input['mode']??'';
     $from=$input['from']??null;$to=$input['to']??null;$amount=$input['amount']??null;
     $nonce=$input['nonce']??'';$wav=$input['wav']??'';
-    if(!is_string($nonce)||!preg_match('/\A[a-f0-9]{32}\z/',$nonce)||!is_int($amount)||$amount<1||$amount>60||
+    if(!is_string($nonce)||!preg_match('/\A[a-f0-9]{32}\z/',$nonce)||!is_int($amount)||$amount<($t['min']??1)||$amount>($t['max']??60)||
+        (isset($t['vocal'])&&$mode!=='mix')||
         !in_array($choice,['accept','adjust','reject'],true)||!in_array($scope,['history','song','workspace'],true)||
         !in_array($mode,match($t['source']){'master'=>['master'],'stem'=>['solo','mix'],default=>['mix']},true)||
         !is_int($from)||!is_int($to)||$from<0||$to-$from<400||$to-$from>8000||$to>1200000||
@@ -88,7 +101,11 @@ function stem_correction_insert(PDO $pdo,array $ctx,array $input): array
     $before=stem_correction_reading($input['before']??null);$after=stem_correction_reading($input['after']??null);
     $preview=hash('sha256',"preview-v1/{$t['parent']}/{$t['marker']}/$nonce");
     $decision=hash('sha256',"feedback-v1/$preview");
-    $request=hash('sha256',json_encode([$amount,$scope,$choice,$mode,$from,$to,$before,$after,$wav],JSON_THROW_ON_ERROR));
+    $trial=$input['trial']??null;
+    if($trial!==null&&!is_array($trial))stem_correction_bad();
+    $identity=[$amount,$scope,$choice,$mode,$from,$to,$before,$after,$wav];
+    if(isset($t['min'])||$trial!==null)$identity[]=[$t['issue'],$t['vocal']??null,$trial];
+    $request=hash('sha256',json_encode($identity,JSON_THROW_ON_ERROR));
     $seen=stem_soundbase_query($pdo,'SELECT evidence_json FROM stem_inspection_events WHERE event_id=? AND run_id=? AND actor_user_id=?',
         [$decision,$t['run'],$ctx['scope'][0]])->fetchColumn();
     if($seen!==false){
@@ -102,6 +119,12 @@ function stem_correction_insert(PDO $pdo,array $ctx,array $input): array
     if((int)$count>=256)throw new DomainException('Review limit reached for this report.',409);
     $evidence=compact('mode','from','to','before','after','wav')+['base'=>$proposal['base'],'suggested'=>$proposal['amount'],'based_on'=>$proposal['refs']];
     $feedback=compact('choice','amount','scope','request')+['status'=>'active','source'=>$t['source'],'role'=>$t['role'],'issue'=>$t['issue']];
+    $feedback['sequence']=(int)round(microtime(true)*1000000);
+    if($proposal['suspended'])$evidence['suspended']=true;
+    if($trial!==null){
+        $evidence['trial']=stem_trial($trial,$proposal,$choice,$amount,$after);
+        $feedback['trialWinner']=$evidence['trial']['winner'];
+    }
     $now=time();
     foreach([[$preview,5,'preview',$t['parent'],$evidence],[$decision,6,'feedback',$preview,$feedback]] as [$eid,$phase,$kind,$parent,$body]){
         stem_soundbase_query($pdo,'INSERT INTO stem_inspection_events
@@ -127,7 +150,7 @@ function stem_correction_handle(PDO $pdo,array $user,array $ctx,array $input): a
             $owner.' ORDER BY f.created_at DESC,f.event_id DESC LIMIT 100',$ctx['scope'])->fetchAll(PDO::FETCH_ASSOC) as $row){
             $d=json_decode($row['evidence_json'],true,8,JSON_THROW_ON_ERROR);
             $p=json_decode($row['preview'],true,8,JSON_THROW_ON_ERROR);
-            unset($d['request'],$p['based_on']);
+            unset($d['request'],$d['sequence'],$p['based_on']);
             $items[]=['decision'=>$row['event_id'],'key'=>$row['source_key'],'at'=>(int)$row['created_at']]+$d+$p;
         }
         return ['choices'=>$items];

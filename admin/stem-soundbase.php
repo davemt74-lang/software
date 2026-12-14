@@ -38,7 +38,7 @@ require __DIR__.'/_header.php';
 <p>Compare choices made with and without earlier feedback. Rates describe artist decisions. Different material and small samples can change the results.</p>
 <?php
 $rate=static fn(int $n,int $total):string=>$total?number_format(100*$n/$total,1).'%':'—';
-$labels=['initial'=>'Marker only','learned'=>'Used earlier choices','peak'=>'High peaks','clip'=>'Clipping','balance'=>'Stereo balance'];
+$labels=['initial'=>'Marker only','learned'=>'Used earlier choices','peak'=>'High peaks','clip'=>'Clipping','balance'=>'Stereo balance']+STEM_STRATEGIES;
 $counts=$report['corrections'];
 ?>
 <div class="totals"><?php foreach(['initial'=>$counts['initial'],'learned'=>$counts['learned']]+$counts['issues'] as $group=>$c):
@@ -46,6 +46,19 @@ $counts=$report['corrections'];
 <div><strong><?= e($labels[$group]) ?></strong><b><?= $rate($c['accept'],$n) ?></b>
 Accepted as suggested · <?= $c['accept'] ?> of <?= $n ?><br>Adjusted <?= $c['adjust'] ?> · Rejected <?= $c['reject'] ?> (<?= $rate($c['reject'],$n) ?>)</div>
 <?php endforeach; ?></div>
+<?php if(isset($counts['trials'])): ?>
+<h3>Adaptive Production · Same-passage comparisons</h3>
+<p>Across artists, how often did they choose the personalized version over the standard one?
+Only active choices for similar sources count. Keeping the original is shown separately.</p>
+<div class="totals"><?php foreach(['blind'=>'Blind listening','labeled'=>'Labeled listening'] as $mode=>$title):
+    $t=$counts['trials'][$mode]; ?>
+<div><strong><?= $title ?></strong><b><?= $t['rate']===null?'—':number_format($t['rate'],1).'%' ?></b>
+<?= e($t['signal']) ?><br>Personalized <?= $t['personal'] ?> · Standard <?= $t['standard'] ?> · Original <?= $t['original'] ?><br>
+<?= $t['decisive'] ?> decisive of <?= $t['total'] ?> comparisons
+<?php if($t['range']): ?><br>95% Wilson interval <?= $t['range'][0] ?>–<?= $t['range'][1] ?>%<?php endif; ?></div>
+<?php endforeach; ?></div>
+<p>These rates describe preferences. Repeated listeners and small samples limit the estimate. They cannot establish audio quality.</p>
+<?php elseif($owner): ?><p>Clear the artist filter to see aggregate three-way comparisons.</p><?php endif; ?>
 <h3>Reference WAV feedback</h3>
 <p>Only current votes on retained WAVs count toward preference rates. Paused preferences are excluded.</p>
 <div class="totals"><?php $outcomes=array_column($report['outcomes'],null,'basis');

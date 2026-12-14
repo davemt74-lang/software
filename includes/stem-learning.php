@@ -219,7 +219,7 @@ function stem_learning_label(array $r): string
 {
     if(!isset($r['decision']))return ucfirst($r['family']).' · '.$r['concern'].' · Reference WAVs';
     $d=$r['decision'];
-    return implode(' · ',array_filter([ucfirst($d['source']),$d['role'],['peak'=>'High peaks','clip'=>'Clipping','balance'=>'Stereo balance'][$d['issue']],
+    return implode(' · ',array_filter([ucfirst($d['source']),$d['role'],STEM_STRATEGIES[$d['issue']],
         ['workspace'=>'Similar sources','song'=>'This song','history'=>'History only'][$d['scope']]]));
 }
 

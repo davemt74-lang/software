@@ -80,13 +80,19 @@ function stem_report_decisions(PDO $pdo,string $id,int $user,array $labels): arr
             ||!in_array($p['mode']??null,['solo','mix','master'],true))
             throw new DomainException('Incomplete correction record. Inspect the song again.',409);
         $pan=$row['code']==='balance'&&$p['mode']!=='master';
-        $decisions[]=['source'=>$labels[$row['source_key']],'marker'=>(int)$row['marker_no']+1,'issue'=>$row['code'],
+        $decisions[]=['source'=>$labels[$row['source_key']],'marker'=>(int)$row['marker_no']+1,'issue'=>$d['issue']??$row['code'],
             'at'=>(int)$row['created_at'],'from'=>(int)$p['from'],'to'=>(int)$p['to'],'mode'=>$p['mode'],
             'choice'=>$d['choice'],'scope'=>$d['scope'],'status'=>$d['status'],
-            'unit'=>$pan?'percent pan':'dB reduction','suggested'=>(int)$p['suggested']/($pan?1:10),
+            'unit'=>$pan?'percent pan':($d['issue']==='compression'?'dB below peak':'dB reduction'),'suggested'=>(int)$p['suggested']/($pan?1:10),
             'compared'=>(int)$d['amount']/($pan?1:10),'priorChoices'=>count($p['based_on']),
             'before'=>stem_correction_reading($p['before']),'after'=>stem_correction_reading($p['after']),
             'wavSha256'=>preg_match('/\A[a-f0-9]{64}\z/',$p['wav']??'')?$p['wav']:null];
+        if(isset($p['trial'])){
+            $decisions[array_key_last($decisions)]['trial']=[
+                'winner'=>$p['trial']['winner'],'blind'=>$p['trial']['blind'],
+                'standard'=>stem_correction_reading($p['trial']['standard']),
+                'personal'=>stem_correction_reading($p['trial']['personal'])];
+        }
         if(!empty($d['paused']))$decisions[array_key_last($decisions)]['paused']=true;
     }
     $expected=stem_soundbase_query($pdo,'SELECT COUNT(*) FROM stem_inspection_events WHERE run_id=? AND actor_user_id=? AND phase=6',[$id,$user])->fetchColumn();
