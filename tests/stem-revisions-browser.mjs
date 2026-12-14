@@ -82,7 +82,12 @@ export async function revisionChecks({studio,phone,modal,click,btn,original,php,
   const rid=query("SELECT review_id FROM stem_master_reviews WHERE goal='revision'");
   const receipt=JSON.parse(query('SELECT details FROM stem_revision_edits'));
   check('5.03 5.05',order.length===2&&Number(query('SELECT SUM(length(pcm)) FROM stem_master_blocks'))===receipt.frames*8&&query('SELECT COUNT(*) FROM stem_master_reviews')==='2');
-  await phone.reload();await click('Compare two versions',phone);
+  await phone.reload();
+  await phone.waitForFunction(()=>['unavailable','unsupported'].includes(document.getElementById('phone-install-panel').dataset.workerState));
+  await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await btn('Compare two versions',phone).waitFor();
+  check('5.08',!failures.length&&await btn('Compare two versions',phone).isVisible());
+  await click('Compare two versions',phone);
   const send=btn('Send feedback to Studio',phone);
   assert.equal(await btn('Load C',phone).count(),0);
   for(const [i,key] of ['A','B'].entries()){

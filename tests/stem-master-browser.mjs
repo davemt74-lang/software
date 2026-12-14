@@ -33,7 +33,7 @@ export async function masterChecks(browser,f){
     f.stems.map(r=>"INSERT INTO track_stems VALUES("+Number(r.id)+",1,10,101,'part.mp3','now','',1,0);").join('')+
     '");echo stem_inspection_context(db(),["id"=>11],1)["revision"];'),source=sample(220,21000),reference=sample(4000,11000);
   const id='a'.repeat(32),endpoint='/private-mix/api/stem-mastering.php';
-  for(const asset of ['admin/stem-revision-engine.js','admin/stem-revisions.js','admin/stem-master-studio.js','admin/stem-master-engine.js','admin/stem-master-studio.css','phone-stem-master-v1.js','phone-media-review-v1.css','phone-location-v1.css'])
+  for(const asset of ['admin/stem-revision-engine.js','admin/stem-revisions.js','admin/stem-master-studio.js','admin/stem-master-engine.js','admin/stem-master-studio.css','phone-stem-master-v1.js','phone-pwa-v1.js','phone-media-review-v1.css','phone-location-v1.css'])
     fs.copyFileSync(asset,path.join(f.root,asset));
   const html=fs.readFileSync(path.join(f.root,'fixture.html'),'utf8')
     .replace('"trackId":1,','"trackId":1,"canSaveMix":true,"mixEndpoint":"/private-mix/api/stem-mix.php",')
@@ -42,9 +42,10 @@ export async function masterChecks(browser,f){
     .replace('</head>','<link rel="stylesheet" href="/admin/stem-master-studio.css"></head>')
     .replace('<script src="/admin/stem-adaptive.js">','<script src="/admin/stem-revision-engine.js"></script><script src="/admin/stem-revisions.js"></script><script data-worker="/admin/stem-master-engine.js" data-revision="'+rev+'" data-endpoint="'+endpoint+'" data-master="/media.php?track=1" src="/admin/stem-master-studio.js"></script><script src="/admin/stem-adaptive.js">');
   fs.writeFileSync(path.join(dir,'studio.html'),html);
-  fs.writeFileSync(path.join(dir,'holder.html'),'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/phone-location-v1.css"><link rel="stylesheet" href="/phone-media-review-v1.css"><main id="phone-location"><section id="phone-requests" role="tabpanel"><div class="phone-card"><section id="phone-mix-reviews" class="phone-media-review-list" hidden></section></div></section></main><script src="/phone-stem-master-v1.js"></script><script>window.holder=VP3MixReviews();holder.bind({id:"'+id+'",status:"approved",generation:1},true)</script>');
+  // Exercise the same Phone registration path with push unavailable.
+  fs.writeFileSync(path.join(dir,'phone-location.php'),'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/phone-location-v1.css"><link rel="stylesheet" href="/phone-media-review-v1.css"><main id="phone-location"><section hidden id="phone-install-panel"><p id="phone-install-status"></p><span id="phone-install-help"></span><button id="phone-install-button"></button></section><section id="phone-requests" role="tabpanel"><div class="phone-card"><section id="phone-mix-reviews" class="phone-media-review-list" hidden></section></div></section></main><script src="/phone-pwa-v1.js"></script><script src="/phone-stem-master-v1.js"></script><script>window.holder=VP3MixReviews();holder.bind({id:"'+id+'",status:"approved",generation:1},true)</script>');
   const studio=await browser.newPage({viewport:{width:1280,height:850}});
-  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
   // Use the real phone cookie restriction. A test cookie at '/' would hide
   // accidental requests to the artist-only endpoint.
   const phonePath='/private-mix/api/phone-location-v1.php';
@@ -105,7 +106,7 @@ export async function masterChecks(browser,f){
     await modal.getByText(/Share these three/).click();await click('Send to phone');
     await modal.getByText(/Waiting for feedback/).waitFor();
     assert.deepEqual(sent,[384000,384000,384000]);
-    await phone.goto(f.base+'/private-mix/holder.html');
+    await phone.goto(f.base+'/private-mix/phone-location.php');
     await click('Compare three mixes',phone);
     const card=phone.locator('[data-mix-review]');
     check('A paired phone receives a blind review without mix labels or a track title',
