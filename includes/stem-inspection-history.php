@@ -151,7 +151,7 @@ function stem_history_listening(array $row,string $revision): array
 
 // Source records and saved reports are bounded by the project and report archive.
 // Fetch this part once, even when the owner pages through older activity.
-function stem_history_project(PDO $pdo,array $ctx,array &$gaps): array
+function stem_history_project(PDO $pdo,array $ctx,array &$gaps,bool $includeReports=true): array
 {
     [, $workspace,$track]=$ctx['scope'];
     $items=[];
@@ -167,6 +167,7 @@ function stem_history_project(PDO $pdo,array $ctx,array &$gaps): array
         FROM track_projects WHERE track_id=? AND workspace_id=?",[$track,$workspace],'project',$gaps);
     foreach($projects as $p)$items[]=['group'=>'sources','at'=>(int)($p['kind']==='project'?$p['added']:$p['imported']),'kind'=>$p['kind']];
 
+    if(!$includeReports)return $items;
     // Up to 30 reports of 128 sources. Only project the typed snapshot, not
     // waveform arrays, marker bodies or raw origin sections into this view.
     $reports=stem_soundbase_query($pdo,"SELECT r.run_id,r.media_revision,r.schema_version,r.created_at,
@@ -186,7 +187,7 @@ function stem_history_project(PDO $pdo,array $ctx,array &$gaps): array
     return $items;
 }
 
-function stem_inspection_history(PDO $pdo,array $user,array $ctx,array $input): array
+function stem_inspection_history(PDO $pdo,array $user,array $ctx,array $input,bool $includeReports=true): array
 {
     if(($input['revision']??'')!==$ctx['revision'])throw new DomainException('Song or stems changed. Reload Studio.',409);
     [$uid,$workspace,$track]=$ctx['scope'];
@@ -194,7 +195,7 @@ function stem_inspection_history(PDO $pdo,array $user,array $ctx,array $input): 
     $created=stem_history_time($pdo,'created_at');
     $updated=stem_history_time($pdo,'updated_at');
     $before=$input['before']??null;
-    if($before===null)$items=stem_history_project($pdo,$ctx,$gaps);
+    if($before===null)$items=stem_history_project($pdo,$ctx,$gaps,$includeReports);
     else{
         if(!is_array($before)||!$before)throw new DomainException('Invalid history page.',422);
         foreach($before as $stream=>$id){

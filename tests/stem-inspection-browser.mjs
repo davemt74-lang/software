@@ -113,6 +113,7 @@ export async function inspectSong(page){
   await btn('Saved').waitFor();
   assert.ok(report.every(s=>!('origin' in s)));
   assert.equal(report.length,20);assert.equal(report[0].fullScale,100);
+  await (await import('./stem-report-browser.mjs')).exportChecks(page,btn('Export report'));
   assert.ok(!/base64|file_path|audio_url|\.php|fixture-/.test(JSON.stringify(report)));
   await btn('Go to timeline').click();
   await dialog.waitFor({state:'hidden'});

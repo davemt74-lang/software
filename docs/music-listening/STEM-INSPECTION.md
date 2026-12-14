@@ -14,7 +14,7 @@ The artist owner opens **Inspect song → Production history** on a project with
 - **Compare file** checks the loaded bytes against the saved browser fingerprint. **Compare settings** checks mix settings only. Use **Open findings** to reopen a current source and its markers. Earlier revisions remain available for comparison without placing obsolete findings on the current timeline.
 - Astra history shows separate listening requests, their selected passage, result categories and associated VP3 references, including removal. Only completed requests count as reviews. **Cue in current mix** uses the saved position with matching stem versions. The arrangement or mix may differ. Reading history never enables AI Listening, sends audio or creates a preference.
 
-The artist can review evidence and changes. A byte match, project credit, recording label or AI pattern cannot establish who created a recording. Deleting a report removes its private phase 3 through 6 evidence. The underlying sources, edit logs, credits and listening records keep their own lifecycle.
+The artist can review evidence and changes. A byte match, project credit, recording label or AI pattern cannot establish who created a recording. Deleting a report removes its private phase 3 through 7 evidence. The underlying sources, edit logs, credits and listening records keep their own lifecycle.
 
 ## Phase 5 · Compare a correction
 
@@ -35,6 +35,18 @@ Each suggestion uses up to 12 matches by source type, role and issue from the la
 
 **Production history → Corrections and learning** shows the latest 100 decisions for this track. **Forget choice** ends the influence of a choice while retaining its comparison. Undo and Redo update the linked decision during the editing session. Removing a report also removes its choices. There is a limit of 256 decisions per report. A failed save is reported independently from the local edit.
 
+## Phase 7 · Export and verify
+
+The artist owner can choose **Save report → Export report** or **Saved reports → Export**. Select a scope and choose **Prepare report**. Check the preview before downloading offline HTML or JSON. **Print / Save PDF** uses the browser print dialog. You can also open and print the HTML offline.
+
+- **Inspection summary** is the default every time. It covers every inspected source, skipped counts, measurements, time ranges and any local pattern screening the artist chose to save. It omits names, title, original file hashes and project history. Copies of a saved inspection share a pseudonymous reference.
+- **Private production record** adds the current title, file or mix settings digests, available source snapshots, take links and project totals at inspection. Decisions include the passage, amount, A/B measurements, WAV digest when available, learning scope and current status for this inspection. The project timeline reflects activity at preparation, including edits, credit activity, mixes, listening requests and linked reference activity. It reads up to 1,000 records per paginated stream, flags earlier records and identifies unavailable sources of history. Other inspections stay separate.
+- Both scopes exclude audio, paths, filenames, prompts, private notes, raw provider replies, credit names and account identifiers. Preparing or checking a report never starts AI Listening, trains a model or changes any choice.
+
+VP3 prepares the report from saved records. It keeps a private receipt with scope, version, counts, first preparation time and a SHA-256 digest. Preparing identical content reuses that receipt. A receipt records preparation only. It cannot establish a download or who made the recording.
+
+Use **Verify a JSON copy** in the same saved inspection. The browser hashes the original UTF-8 JSON bytes, including the final newline, and sends only the digest alongside the inspection and track IDs. A match confirms exact bytes. Editing or reformatting will break the match. HTML and PDF are readable copies. Only JSON can be checked. Earlier revisions allow verification only. Deleting the saved inspection removes its receipts. Copies you downloaded remain on your device.
+
 ## Data and privacy
 
 Inspection runs in a browser worker with same-origin VP3 audio. Technical inspection requires no model. The artist owner can add [local AI pattern screening](STEM-ORIGIN.md) for a single scan. It leaves the existing artist-only AI Listening switch unchanged. The default report lasts for the editor session. **Save report** and **Save & compare** store the measurements in VP3. Artist owners can save, reopen and delete their private reports on projects with owned sources. The API accepts typed correction decisions and rejects arbitrary event writes. Data is unverified browser output. A measurement cannot establish creative authorship, AI origin or rights.
@@ -49,9 +61,9 @@ Run **Database Upgrade** after installation. The existing Soundbase migration cr
 | 4. Production history | `provenance` | Private source snapshots and links to local pattern evidence, alongside live Studio activity |
 | 5. Correction previews | `preview` | Linked marker, measurements, proposal lineage and optional WAV fingerprint |
 | 6. Recursive learning | `feedback` | Private decision, permitted scope and undo or forgetting status |
-| 7. Exportable record | `report` | Reserved for an export, its included evidence and version |
+| 7. Exportable record | `report` | Owner-only preparation receipt for a versioned summary or private production record |
 
-Phases 3 through 7 share `stem_inspection_events` with a phase-specific kind, source and optional marker, parent event, actor, timestamp, optional asset ID and versioned evidence JSON. Typed private writers handle phases 3 through 6. Future writers must validate links, evidence and consent within the same artist scope. Deleting a report cascades through these records.
+Phases 3 through 7 share `stem_inspection_events` with a phase-specific kind, source and optional marker, parent event, actor, timestamp, optional asset ID and versioned evidence JSON. Typed private writers handle phases 3 through 7. Future writers must validate links, evidence and consent within the same artist scope. Deleting a report cascades through these records.
 
 ## Measurement boundaries
 

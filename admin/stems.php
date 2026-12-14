@@ -218,6 +218,7 @@ if(!empty($canProduceTrack)){
     $mediaLoader.='<link rel="stylesheet" href="'.$analysisAsset('stem-inspection.css').'">'
         .'<script src="'.$analysisAsset('stem-inspection-audio.js').'"></script>'
         .'<script src="'.$analysisAsset('stem-corrections.js').'"></script>'
+        .'<script src="'.$analysisAsset('stem-report.js').'"></script>'
         .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" data-revision="'.e($inspectionRevision).'"'
         .' data-master="'.e(url('/media.php?track='.$trackId.'&type=audio')).'"'
         .' data-endpoint="'.e(url('/api/stem-inspection.php')).'" src="'.$analysisAsset('stem-inspection.js').'"></script>';

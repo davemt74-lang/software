@@ -52,6 +52,9 @@ inspection_check($restored['sources']==[$sample,$stem],'preserve markers while d
 inspection_check(!str_contains(json_encode($restored),'Private')&&!str_contains(json_encode($restored),'Secret'),'no paths or labels');
 $solo=array_replace($save,['sources'=>[$sample],'revision'=>stem_inspection_context($pdo,$owner,12)['revision']]);
 inspection_check($send($solo,1,12)['id']!==$id,'master without stems');
+$oldExport=$send(['action'=>'prepare_report','scope'=>'inspection','id'=>$id]);
+$oldBody=json_decode($oldExport['document'],true,16,JSON_THROW_ON_ERROR);
+inspection_check($oldBody['sources'][0]['screening']===null&&$oldBody['sources'][0]['markers'][0]['code']==='clip','technical report without opt-in screening');
 $pdo->exec("UPDATE track_stems SET updated_at='changed' WHERE id=111");
 inspection_denied(fn()=>$send($read),409);
 $pdo->exec("UPDATE track_stems SET updated_at='now',workspace_id=20 WHERE id=111");
@@ -254,8 +257,11 @@ $otherPeak=$send(array_replace($solo,['revision'=>stem_inspection_context($pdo,$
 $otherTarget['id']=$otherPeak;
 inspection_check($send($otherTarget,1,12)['count']===1,'workspace feedback follows the same artist to another song');
 inspection_check($totals()['copies']===1&&$totals()['accept']===1,'master fingerprint and aggregate');
+require __DIR__.'/stem-inspection-report.php';
 echo "STEM_CORRECTION_LEARNING=PASS owner, lineage, scopes, weighting, undo, redo, forgetting and admin totals\n";
 $pdo->exec("UPDATE tracks SET updated_at='changed' WHERE id=11");
+inspection_denied(fn()=>$send($makeReport),409);
+inspection_check($send($verifyReport)['matched']&&!$send($verifyReport)['current'],'older copy verified only as a past revision');
 inspection_denied(fn()=>$send($target),409);
 inspection_denied(fn()=>$send($history),409);
 $history['revision']=stem_inspection_context($pdo,$owner,11)['revision'];
@@ -265,6 +271,7 @@ $pdo->exec("DELETE FROM stem_inspection_events WHERE run_id='$run' AND phase=4")
 $old=array_filter($send($history)['items'],static fn($r)=>$r['kind']==='report'&&$r['snapshot']===null);
 inspection_check(count($old)===3,'no backdated snapshots for older reports');
 $send(['action'=>'remove','id'=>$run]);
+inspection_denied(fn()=>$send($verifyReport),404);
 inspection_check(!$send(['action'=>'corrections'])['choices']&&$totals()['copies']===0,'report removal clears decisions');
 inspection_check(!$pdo->query("SELECT COUNT(*) FROM stem_inspection_events WHERE run_id='$run'")->fetchColumn(),'origin and production cascade');
 inspection_check((int)$pdo->query("SELECT COUNT(*) FROM stem_listening_reviews")->fetchColumn()===5

@@ -140,3 +140,29 @@ dialog.vp3-inspect.vi-correct{width:min(590px,96vw);padding-bottom:0;scroll-padd
   .vi-correct .vi-pair section{padding:6px}
   .vi-correct .vi-pair button{padding:6px;font-size:13px}
 }
+
+/* Export shares the Studio dialog and scrolls as one page, including the paper preview. */
+.vi-export fieldset{display:grid;gap:8px;border:0;margin:14px 0;padding:0;min-width:0}
+.vi-export legend{font-size:13px;color:#aac1d3;margin-bottom:6px}
+.vi-export fieldset label{display:flex;align-items:flex-start;gap:12px;cursor:pointer;padding:13px;
+  border:1px solid #425668;border-radius:12px;background:#192b38;color:#e9f2f8;text-transform:none;letter-spacing:normal}
+.vi-export fieldset label:has(:checked){border-color:#72e6ce;background:#153633}
+.vi-export fieldset input{flex:0 0 auto;accent-color:#72e6ce;width:18px;height:18px;margin:1px 0}
+.vi-export label b,.vi-export label small{display:block;font-size:15px}
+.vi-export label small{font-size:13px;color:#c1d3dc;margin-top:4px;font-weight:400;line-height:1.45}
+.vi-export details{margin:16px 0;padding-top:12px;border-top:1px solid #354958}
+.vi-export summary{cursor:pointer;color:#a4cfee}
+.vi-export input[type=file]{max-width:100%;color:#d8e6ed}
+.vi-export .vi-downloads{position:sticky;top:68px;z-index:2;display:flex;flex-wrap:wrap;gap:6px;
+  background:#101a24;padding:10px 0}
+.vi-export .vi-downloads :is(a,button){flex:1 1 100px;display:grid;place-items:center;font:600 13px/1.3 system-ui,sans-serif;
+  text-align:center;min-height:44px;height:auto;white-space:normal;padding:6px;border-radius:8px;text-decoration:none}
+.vi-export .vi-downloads a{border:1px solid #54707b;color:#ddf4f3;background:#19343d}
+.vi-export .vi-downloads a:first-child{background:#72e6ce;color:#082721;border-color:#72e6ce}
+.vi-export .vi-downloads a:hover{border-color:white}
+.vi-export .vi-proof{color-scheme:light;margin-bottom:14px}
+.vi-export iframe{position:fixed;left:-200vw;width:1px;height:1px;border:0;pointer-events:none}
+@media(max-width:560px){
+  .vi-export .vi-downloads :is(a,button){flex:1 1 28%;font-size:12px}
+  .vi-export .vi-downloads{top:60px}
+}
