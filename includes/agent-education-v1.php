@@ -222,7 +222,8 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
         require_once __DIR__.'/agent-education-build-v1.php';
         return vp3_education_create_v1($pdo,$user,$binding,$row,$input)+$state;
     }
-    if(in_array($input['action'],['education_home','education_undo_order','education_reset_order'],true)){
+    if(in_array($input['action'],['education_home','education_undo_order','education_reset_order',
+        'education_keep_order','education_restore_order','education_modify_order','education_file_order'],true)){
         $state['order']=vp3_education_order_v1($pdo,$user,$state,$access,null,$input);
         $offset=$input['offset']??0;
         vp3_discovery_require_v1(is_int($offset)&&$offset>=0&&$offset<=1000000);
@@ -240,11 +241,12 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
     vp3_discovery_require_v1(is_int($id)&&$id>0);
     $item=vp3_education_lessons_v1($pdo,$user,$aid,$cid,$id,0,$write)[0]??null;
     if(!$item)throw new RuntimeException('Private lesson unavailable.',403);
-    $setting=in_array($input['action'],['education_preview_order','education_accept_order','education_dismiss_order'],true);
+    $setting=in_array($input['action'],['education_preview_order','education_accept_order','education_try_order','education_dismiss_order'],true);
     if($input['action']==='education_example'&&!$state['filing'])throw new RuntimeException('Private exercise access required.',403);
     if($write&&!$setting){
         if($input['action']==='education_check'){
-            $display=vp3_education_order_v1($pdo,$user,$state,$access,$item,$input);
+            // Inspect the order before grading. Count the result only after a successful save.
+            $display=vp3_education_order_v1($pdo,$user,$state,$access,$item,['action'=>'education_open']);
             $item['example_first']=!empty($display['first'])||!empty($display['preview']);
         }
         $item=vp3_education_progress_v1($pdo,$user,$item,$input);

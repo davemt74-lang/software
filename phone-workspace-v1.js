@@ -955,10 +955,11 @@
     const draft={app:true,insights:true,line,agent,g:generation,number:number.phone_e164};
     clearReview();review=draft;displayReview();body.scrollTop=0;panel.focus({preventScroll:true});
     const live=()=>postCallCurrent(draft)&&appAvailable();
-    const layout=async(operation='load',revision,layout)=>{
+    const layout=async(operation='load',revision,layout,metadata={})=>{
       if(!live())throw phoneError('Reopen Operator.');
       const result=await api('operator_review',{mode:'app_layout',number_id:line,line_agent:agent,operation,revision,
-        ...(operation==='save'?{layout}:{})},'POST',draft.g);
+        ...(operation==='save'?{layout}:{}),...metadata},'POST',draft.g);
+      if(operation!=='load'&&(operation!=='observe'||result.app?.personal?.phase==='offer'))void window.VP3Discovery?.refresh?.();
       if(!live()||!result.app||!Array.isArray(result.app.layout?.cards))throw phoneError('Reopen Operator.');
       return result.app;
     };
@@ -1025,7 +1026,7 @@
           host.append(node('h4','','Layout changes'));
           if(!settings.history.length)host.append(node('p','vsa-hint','You’re using the original layout.'));
           for(const item of settings.history){
-            const action={save:'Layout saved',reset:'Defaults restored',undo:'Previous layout restored'}[item.event];
+            const action={save:'Layout saved',keep:'Trial layout kept',reset:'Defaults restored',undo:'Previous layout restored'}[item.event];
             host.append(node('p','vsa-hint',action+' · Version '+item.revision+' · '+insightWhen(item.at)));
           }
         }},
@@ -1040,6 +1041,7 @@
         backLabel:'Back to Phone',scopeHint:'Calls, schedules and permissions stay as they are.',
         examples:'Try “Move voicemail first”, “Hide contacts” or “Show training”.',
         current:live,back:()=>leave(),load:()=>layout(),save:layout,cards,sections,start,
+        personalize:(op,app,panel)=>layout(op,app.revision,null,{ticket:app.personal.ticket,preview:app.personal.preview,visit:app.personal.visit,panel}),
         scrollTop:()=>{body.scrollTop=0;panel.scrollTop=0;},
         intro:(host,show)=>{
           const band=node('section','vsa-focus'),copy=node('div');

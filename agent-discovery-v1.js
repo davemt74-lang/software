@@ -56,10 +56,31 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     if(!state||state.cid!==current()||t.id!==state.trial?.id||busy||panel.open)return;
     activityOnly=true;panel.showModal();render('');
   }
+  // Attach actions only to server-confirmed messages in the current private Chat.
+  function personalPosts(){
+    const active=new Set();
+    for(const n of state.personal||[]){
+      if(!Number.isSafeInteger(n.message_id)||n.message_id<=0||!['education','operator'].includes(n.kind))continue;
+      const post=thread.querySelector('[data-chat-message-role="assistant"][data-chat-conversation-id="'+state.cid+'"][data-chat-message-id="'+n.message_id+'"]');
+      if(!post)continue;
+      const existing=post.querySelector('.vp3-personal-post');
+      if(existing){active.add(existing);continue;}
+      const host=node('div','','vp3-d-inline vp3-personal-post');
+      const label=n.kind==='operator'?'Operator':'Education';
+      const launch=button((n.review?'Review trial in ':'View suggestion in ')+label,()=>{
+        if(!current()||state?.cid!==current()||!state.personal?.some(r=>r.message_id===n.message_id))return;
+        if(n.kind==='operator')void window.VP3PhoneWorkspaceV1?.openOperator?.(launch);
+        else window.VP3Education?.open(n.lesson);
+      },'vp3-d-primary');
+      host.append(row(launch));(post.querySelector('.message-body')||post).append(host);active.add(host);
+    }
+    thread.querySelectorAll('.vp3-personal-post').forEach(el=>{if(!active.has(el))el.remove();});
+  }
   function fillPosts(){
     if(!state||state.cid!==current())return;
     const t=state.trial;
     const nearBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<=32;
+    personalPosts();
     if(!t){mini=null;miniKey='';}
     clearTimeout(expiresTimer);
     if(t?.expires){
@@ -111,7 +132,9 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
   }
   window.addEventListener('vp3:chat-message-persisted',event=>{
     const post=event.detail?.element;
-    if(!post?.matches(postSelector)||!thread.contains(post)||event.detail.agentId!==agent)return;
+    if(!post||!thread.contains(post)||event.detail.agentId!==agent)return;
+    if(state?.cid===current()&&state?.personal?.some(n=>n.message_id===Number(post.dataset.chatMessageId)))personalPosts();
+    if(!post.matches(postSelector))return;
     clearTimeout(refreshPost);
     refreshPost=setTimeout(()=>{
       if(!current()||!thread.contains(post))return;
@@ -206,6 +229,10 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         else render(success);
       }
       if(change)window.dispatchEvent(new Event('vp3:discovery-updated'));
+      if(!change&&s.personal?.some(n=>n.message_id===0)){
+        // Use the existing authenticated poll as a fallback when the worker is late.
+        setTimeout(()=>{if(state===s&&current()===cid&&!busy&&!panel.open)void sync({action:'personal_notice'});},0);
+      }
       return true;
     }catch(error){
       if(sent!==serial)return;

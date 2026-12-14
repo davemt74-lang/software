@@ -71,6 +71,7 @@
       else if(state.created)posted(state);
       else if(state.item)lesson(state.item,state.problem);
       else dashboard(state);
+      if(name==='education_example'||name.endsWith('_order'))void window.VP3Discovery.refresh?.();
       panel.scrollTop=0;
     }catch{
       if(serial===mine)notice.textContent='Could not load Education. Close and reopen to check your saved work.';
@@ -211,8 +212,30 @@
       const control=group(button('Show a worked example',()=>request('education_example',{knowledge:item.id,version:item.version})));
       body.append(control);
     }
-    if(order.undo){
-      const card=section(order.paused?'Example setting paused':'Worked examples first',order.reason);
+    const p=order.personal;
+    if(!item&&p?.history?.length){
+      const log=el('details','','edu-status');log.append(el('summary','Presentation history'));
+      for(const entry of p.history){
+        const label={dismiss:'Dismissed',accept:'Accepted',keep:'Kept',modify:'Edited',restore:'Restored'}[entry.decision];
+        log.append(hint(label+' · '+new Date(entry.at*1000).toLocaleDateString()+' '+entry.summary));
+      }
+      body.append(log);
+    }
+    if(p?.phase==='trial'||p?.phase==='review'){
+      const ended=p.phase==='review',decide=op=>change(op,{ticket:p.ticket});
+      const card=section(p.blocked?'Trial paused':ended?'Keep examples first?':'Trying examples first',p.blocked?
+        'Your access or lesson settings changed. The original order applies.':ended?'Your original order is back.':'Ends '+new Date(p.until*1000).toLocaleString());
+      const choices=group();
+      if(!p.blocked){
+        card.append(hint(p.summary));
+        if(p.filed)card.append(hint('Saved in Knowledge · Learning exercises · Personalization reviews'));
+        else if(ended&&s.filing)card.append(button('Save review to Knowledge',()=>decide('file')));
+        choices.append(action('Keep changes',()=>decide('keep')),button('Only after a missed answer',()=>decide('modify')));
+      }
+      choices.append(button(ended?'Keep original':'Restore original',()=>decide('restore')));
+      card.append(choices);body.append(card);
+    }else if(order.undo){
+      const card=section(order.paused?'Example setting paused':order.adaptive?'Examples after a missed answer':'Worked examples first',order.reason);
       card.append(hint('Only Education for this agent uses this order.'),button('Undo example setting',()=>change('undo')));
       body.append(card);
     }else if(order.dismissed&&!item&&s.filing){
@@ -222,8 +245,9 @@
       const card=section(order.preview?'Use this order for future lessons?':'Show worked examples first?',
         'You asked for examples on two questions. This changes Education for this agent across your private lessons. Your other agents and specialists stay as they are.');
       if(order.preview){
-        card.append(hint('You can undo this in Education. The preview expires in 15 minutes.'),
-          group(action('Use examples first',()=>change('accept',{preview:order.preview})),button('Keep current order',()=>change('dismiss'))));
+        card.append(hint('The preview expires in 15 minutes. Try this for seven days to compare practice results. The original order returns automatically.'),
+          group(action('Try for a week',()=>change('try',{preview:order.preview})),button('Use examples first',()=>change('accept',{preview:order.preview})),
+            button('Keep current order',()=>change('dismiss'))));
       }else card.append(group(action('Preview change',()=>change('preview')),button('Dismiss',()=>change('dismiss'))));
       body.append(card);
     }
