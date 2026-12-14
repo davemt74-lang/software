@@ -22,6 +22,7 @@ require_once __DIR__.'/phone-push-subscriptions-v1.php';
 require_once __DIR__.'/phone-push-delivery-v1.php';
 require_once __DIR__.'/phone-push-events-v1.php';
 require_once __DIR__.'/phone-notification-audit-v1.php';
+require_once __DIR__.'/phone-assistance-v1.php';
 require_once __DIR__.'/phone-agent-workspace-schema-v1.php';
 require_once __DIR__.'/production-workspace-v1.php';
 
@@ -109,6 +110,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
     vp3_phone_push_install_v1($pdo,$options);
     vp3_phone_push_delivery_install_v1($pdo,$options);
     vp3_phone_notification_install_v1($pdo,$options);
+    vp3_phone_assist_install_v1($pdo,$options);
     vp3_phone_agent_workspace_install_v1($pdo);
     vp3_phone_agent_workspace_worker_install_v1($pdo);
     vp3_phone_agent_email_calls_install_v1($pdo);
@@ -243,6 +245,7 @@ function vp3_phone_generation_v1(array $row, array $input, bool $allowEarlier=fa
 
 function vp3_phone_save_row_v1(PDO $pdo, array $row): void
 {
+    if(in_array($row['device_status'],['revoked','denied'],true))vp3_phone_assist_forget_v1($pdo,$row);
     vp3_phone_sql_v1($pdo, 'UPDATE vp3_phone_devices_v1 SET device_role=?, device_status=?,allow_location=?,
         generation=?,location_state=?,latitude=?,longitude=?,accuracy=?,fix_at=?,first_fix_at=?,started_at=?,
         expires_at=?,last_seen_at=?,update_interval_seconds=?,accuracy_mode=?,preferences_version=?,
@@ -566,7 +569,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
         if($action==='trip_history')return ['trip_history'=>vp3_phone_trip_history_page_v1($pdo,$row,$input,$now)];
         if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];
         if($action==='trip_stop_suggest')return ['stop_suggest_claim'=>vp3_phone_trip_stop_suggest_claim_v1($pdo,$row,$input,$now)];
-        $receipt = [];
+        $receipt = $action==='status'?vp3_phone_assist_sample_v1($pdo,$row,$input,$now):[];
         $touch = (int)$row['last_seen_at'] < $now - 10;
         if ($action !== 'status') {
             $previousFix = $row['fix_at'];

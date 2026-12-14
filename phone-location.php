@@ -137,6 +137,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <ul id="phone-health-rows" aria-label="Connection checks"></ul>
         <button type="button" id="phone-health-check" class="secondary">Check now</button>
         <p id="phone-health-note" role="status"></p>
+        <p>While this app is open, the account owner can recheck services and see status codes. Checks share no messages, location or camera images.</p>
       </details>
       <section id="phone-agent-enrollment" class="phone-permission" aria-labelledby="phone-agent-enrollment-title" hidden></section>
       <form id="phone-pair-entry" hidden autocomplete="off">

@@ -86,6 +86,45 @@
     if (!response.ok || !data.ok) throw Object.assign(Error(data.error || 'Phone settings are unavailable.'),{status:response.status});
     return data;
   }
+  // Only buttons from an authenticated private phone turn can run an inline
+  // check. A pasted URL, new tab or page load simply opens Phone Tracking.
+  const thread=document.getElementById('chatThread');
+  const inFlight=new Set();
+  thread?.addEventListener('click',async event=>{
+    if(!event.isTrusted||event.defaultPrevented||event.button!==0||event.ctrlKey||event.shiftKey||event.metaKey||event.altKey)return;
+    const link=event.target.closest?.('.chat-agent-actions > a.chat-agent-action');
+    const post=link?.closest('[data-chat-message-role="assistant"]');
+    if(!post)return;
+    const url=new URL(link.href),action=url.searchParams.get('assist'),id=url.searchParams.get('device_id');
+    if(url.origin!==location.origin||url.pathname!==new URL('phone-tracking.php',location.href).pathname
+       ||url.hash!=='#phone-push-owner'||!/^[a-f0-9]{32}$/.test(id||'')
+       ||!({test:['Send test notification'],check:['Check worker','Check again'],history:['Incident history']})[action]?.includes?.(link.textContent))return;
+    const page=()=>window.STONEFELLOW_CHAT_CONTINUITY?.phoneCameraScope?.();
+    const initial=page(),cid=Number(post.dataset.chatConversationId),mid=Number(post.dataset.chatMessageId);
+    if(!initial||cid!==initial.conversation||!Number.isSafeInteger(mid)||mid<1)return;
+    event.preventDefault();
+    const key=id+'/'+action;
+    if(inFlight.has(key))return;
+    const binding=cfg.workingAttentionBinding,csrf=cfg.csrf;
+    const current=()=>{
+      const now=page();
+      return post.isConnected&&link.isConnected&&Number(post.dataset.chatMessageId)===mid&&now?.owner===initial.owner
+        &&now?.agent===initial.agent&&now?.conversation===cid&&cfg.csrf===csrf&&cfg.workingAttentionBinding===binding;
+    };
+    const group=link.parentNode;
+    let host=group.nextElementSibling;
+    if(!host?.classList.contains('phone-check-result')){
+      host=el('div');host.className='phone-check-result';group.after(host);
+    }
+    inFlight.add(key);link.setAttribute('aria-busy','true');
+    try{
+      await import(assets.health);
+      if(!current()||document.hidden)return;
+      await window.VP3PhoneAssistanceV1({host,request,id,action,current,
+        scope:{message_id:mid,agent_id:initial.agent,conversation_id:cid}});
+    }catch(_error){if(current())host.textContent='Open Phone Tracking to check this connection.';}
+    finally{inFlight.delete(key);link.removeAttribute('aria-busy');}
+  });
   function displayDevice() {
     const version = ++revision;
     const device = devices.find(row => row.id === phones.value);

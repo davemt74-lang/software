@@ -120,6 +120,30 @@
         'Checks never start the camera, send messages or grant access.';
       if(notice.textContent!==note)notice.textContent=note;
     }
+    // Owner diagnostics use a fixed vocabulary. A pending approval or an
+    // intentionally disabled permission is not a failed read.
+    function sample(){
+      if(document.hidden||!session||connection.status!=='approved'||!connection.confirmed||connection.blocked)return null;
+      const result={};
+      for(const name of ['chat','inbox','requests']){
+        const item=observations[name];
+        if(!item||Date.now()-item.at>90000||name==='requests'&&!connection.requests)continue;
+        const code=item.tone==='ok'?'ok':item.tone==='warn'&&({
+          'Upgrade needed':'upgrade','Main Feed needed':'feed','Server response':'server',
+          'Check access':'access','Please wait':'limited','Timed out':'timeout','Could not load':'network','Partial':'server'
+        })[item.title];
+        if(code)result[name]=code;
+      }
+      const {camera,notifications}=features();
+      const video=({unsupported:'unsupported',reduced:'weak',partial:'interrupted',frozen:'frozen',error:'unavailable'})[camera];
+      if(video)result.camera=video;
+      else if(camera==='sharing'||observations.camera?.tone==='ok'&&Date.now()-observations.camera.at<=90000
+        && !['waiting','reconnecting','starting'].includes(camera))result.camera='ok';
+      const push=({'Install app':'install',Unsupported:'unsupported',Blocked:'permission','Permission needed':'permission',
+        'App unavailable':'unavailable','Check subscription':'mismatch',Ready:'ok'})[notifications?.[1]];
+      if(push)result.notifications=push;
+      return result;
+    }
     function report(name,tone,title,hint) {
       if(!session||!rows[name])return;
       observations[name]={tone,title,hint,at:Date.now()};
@@ -160,6 +184,6 @@
     }
     button.addEventListener('click',()=>void refresh());
     panel.addEventListener('toggle',()=>{if(panel.open&&!document.hidden&&!complete)void refresh();});
-    return {bind,report,failed};
+    return {bind,report,failed,sample};
   };
 })();

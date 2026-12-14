@@ -1,5 +1,101 @@
 (() => {
   'use strict';
+  // Both Phone Tracking and private Chat use the same verification path.
+  // Keep an uncertain send's request ID until the exact test is terminal.
+  const attempts=new Map(), running=new Set();
+  window.VP3PhoneAssistanceV1=async({host,request,id,action,scope={},current})=>{
+    const node=(tag,value)=>{const el=document.createElement(tag);el.textContent=value;return el;};
+    const output=node('div',''),status=node('p','Checking this connection…');
+    status.setAttribute('role','status');
+    host.replaceChildren(status,output);
+    const active=()=>status.isConnected&&!document.hidden&&current();
+    const stamp=at=>new Date(at*1000).toLocaleString();
+    const read=async(fields={})=>{
+      const r=await request('phone_assist',{device_id:id,...scope,...fields});
+      if(r?.device_id!==id||!Array.isArray(r.history)||!r.features)throw Error();
+      return r;
+    };
+    const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    function show(r){
+      output.replaceChildren();
+      const details=node('details','');
+      details.append(node('summary','Connection checks'));
+      for(const value of Object.values(r.features))details.append(node('p',value));
+      if(action==='check')details.open=true;
+      output.append(details);
+      if(action!=='history')return;
+      const list=node('ol','');
+      for(const item of r.history){
+        const state=({open:'Open',verified:'Recovery verified',changed:'Cause changed',unverified:'Awaiting a fresh check'})[item.state];
+        list.append(node('li',stamp(item.opened)+' · '+item.issue+' '+state+(item.ended?' '+stamp(item.ended):'')));
+      }
+      output.append(list.children.length?list:node('p','No recorded incidents in the last 30 days.'));
+    }
+    let ownsTest=false;
+    try{
+      if(action==='test'){
+        if(running.has(id)){status.textContent='A test is already in progress for this phone.';return;}
+        running.add(id);ownsTest=true;
+      }
+      let r=await read({recheck:action==='check'});
+      if(!active())return;
+      if(action==='history'){
+        status.textContent=r.name+' · Connection incidents · Up to 24 recent entries';show(r);return;
+      }
+      if(action==='check'){
+        const challenge=r.check_id;
+        show(r);
+        status.textContent=r.summary+' Waiting for a fresh check from the phone…';
+        for(let i=0;i<10&&challenge&&!r.checked;i++){
+          await pause(2500);if(!active())return;
+          r=await read();if(!active())return;
+          if(r.check_id!==challenge){status.textContent='A newer check has started. Check again for the latest result.';return;}
+        }
+        show(r);
+        status.textContent=r.name+' · '+r.connection+' '+(r.checked?'Phone responded at '+stamp(r.checked)+'. Review the checks below.':
+          'Fresh checks are still unconfirmed. Open VP3 Phone, then check again.');
+        return;
+      }
+      if(action!=='test')return;
+      if(!r.can_test){status.textContent=r.name+' · Test paused. '+r.features.notifications;return;}
+      const sub=r.subscription_revision,config=r.config_revision;
+      let intent=attempts.get(id);
+      if(!intent||intent.sub!==sub||intent.config!==config){
+        const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+        intent={sub,config,key};attempts.set(id,intent);
+      }
+      if(!intent.ref){
+        status.textContent='Requesting one test notification for '+r.name+'…';
+        const response=await request('push_test_owner',{device_id:id,subscription_revision:sub,config_revision:config,
+          confirmed:true,request_id:intent.key});
+        if(response.device_id!==id||!/^[a-f0-9]{32}$/.test(response.test?.event_ref||''))throw Error();
+        intent.ref=response.test.event_ref;
+      }
+      for(let i=0;i<=18&&active();i++){
+        if(i)await pause(5000);
+        if(!active())return;
+        r=await read({event_ref:intent.ref});
+        if(!active())return;
+        const prefix=r.name+' · ';
+        if(['shown','opened'].includes(r.test)){
+          status.textContent=prefix+'Verified. The phone reported this test '+(r.test==='shown'?'displayed.':'opened.');
+          attempts.delete(id);return;
+        }
+        if(!['queued','accepted','retry'].includes(r.test)){
+          status.textContent=prefix+({display:'The phone could not display this test.',uncertain:'Test outcome is uncertain.',
+            expired:'The test expired.',cancelled:'The test was cancelled.',failed:'The test failed.',rejected:'The push service rejected this test.',
+            subscription:'The subscription expired.'}[r.test]||'This test is unavailable for the current settings.')+' '+r.features.notifications;
+          if(r.test)attempts.delete(id);return;
+        }
+        status.textContent=prefix+(r.test==='accepted'?'Push service accepted this test. ':r.test==='retry'?'Waiting to retry. ':'Test queued. ')+
+          (i===18?'Display is unconfirmed. Tap again to check the same test.':'Waiting for the phone to report display…');
+      }
+    }catch(error){
+      if(active())status.textContent=error.status===503?'Phone troubleshooting is unavailable. Check Database Upgrade.':
+        error.status===409?'Phone settings changed. Refresh this check.':action==='test'?'Test unconfirmed. Tap again to check the same request.':
+        'This connection could not be verified. Reopen the phone in Phone Tracking.';
+    }finally{if(ownsTest)running.delete(id);}
+  };
   window.VP3PhonePushOwnerV1=({host,request})=>{
     if(!host)return null;
     let device=null,available=false,generation=0,busy=false,status=null,checkedAt=0,intent=null,notice='';
@@ -7,7 +103,18 @@
     const title=make('h3','PWA notifications'),health=make('p'),send=make('button','Send test PWA notification'),refresh=make('button','Refresh notification status'),report=make('button','Copy notification health'),feedback=make('p'),history=make('div'),historyDetails=make('details'),historySummary=make('summary','View notification history'),actions=make('div');
     for(const b of [send,refresh,report])b.type='button';feedback.setAttribute('role','status');
     actions.className='phone-command-row';actions.append(send,refresh,report);historyDetails.append(historySummary,history);
-    host.append(title,health,actions,feedback,historyDetails);
+    const incidents=make('details'),log=make('div'),again=make('button','Recheck connection');
+    again.type='button';
+    incidents.append(make('summary','Connection incident history'),again,log);
+    host.append(title,health,actions,feedback,historyDetails,incidents);
+    function inspect(action){
+      if(!incidents.open||!available||!device||document.hidden)return;
+      const held=generation,id=device.id;
+      void window.VP3PhoneAssistanceV1({host:log,request,id,action,
+        current:()=>incidents.open&&generation===held&&device?.id===id});
+    }
+    incidents.addEventListener('toggle',()=>inspect('history'));
+    again.addEventListener('click',event=>{if(event.isTrusted)inspect('check');});
     const stamp=epoch=>Number.isSafeInteger(epoch)&&epoch>0?new Date(epoch*1000).toLocaleString():'';
     function testSummary(test){
       if(!test)return 'No test in recent notification history.';
@@ -57,9 +164,15 @@
     }
     function bind(next,ready){
       const changed=next?.id!==device?.id;
-      if(changed){generation++;status=null;intent=null;busy=false;checkedAt=0;notice='';}
+      if(changed){incidents.open=false;log.replaceChildren();generation++;status=null;intent=null;busy=false;checkedAt=0;notice='';}
       device=next;available=Boolean(ready)&&!!next&&next.status==='approved';
-      render();if(available&&Date.now()-checkedAt>10000)void load();
+      render();
+      if(changed&&available&&host.id==='phone-push-owner'&&location.hash==='#phone-push-owner'
+          &&new URLSearchParams(location.search).get('device_id')===device.id){
+        host.scrollIntoView({block:'start'});
+        incidents.open=new URLSearchParams(location.search).get('assist')==='history';
+      }
+      if(available&&Date.now()-checkedAt>10000)void load();
     }
     refresh.addEventListener('click',event=>{if(event.isTrusted)void load();});
     send.addEventListener('click',async event=>{
