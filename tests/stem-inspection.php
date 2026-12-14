@@ -199,7 +199,56 @@ inspection_check($ofKind('reference')[0]['applied']==='soften'&&$ofKind('referen
 $reports=array_column($ofKind('report'),null,'key');
 inspection_check($reports['master']['snapshot']['marked']===1&&$reports['stem-112']['snapshot']['source']['parent']==='stem-111'
     &&$reports['master']['snapshot']['project']===['credits'=>1,'edits'=>4,'mixes'=>1,'reviews'=>1],'source and project snapshot');
+require_once __DIR__.'/../includes/stem-soundbase-report.php';
+function user_has_role(string $name,array $u):bool{return $name==='admin'&&$u['id']===9;}
+$totals=static fn()=>stem_correction_totals($pdo,['id'=>9]);
+inspection_denied(fn()=>stem_correction_totals($pdo,$owner),403);
+$target=['action'=>'correction_proposal','id'=>$run,'key'=>'stem-111','marker'=>0,'fingerprint'=>$short['fingerprint']];
+$hint=$send($target);
+inspection_check($hint['count']===0&&$hint['amount']===10,'initial suggestion');
+foreach([2,3,9] as $uid)inspection_denied(fn()=>$send($target,$uid),403);
+inspection_denied(fn()=>$send($target,1,12),404);
+inspection_denied(fn()=>$send(array_replace($target,['fingerprint'=>str_repeat('a',64)])),409);
+inspection_denied(fn()=>$send(array_replace($target,['marker'=>1])),404);
+$reading=['peak'=>-1.5,'rms'=>-11.6,'full'=>0,'right'=>48,'audio'=>'Secret'];
+$review=array_replace($target,['action'=>'correction_review','stamp'=>$hint['stamp'],'choice'=>'adjust','scope'=>'history',
+    'mode'=>'solo','nonce'=>str_repeat('1',32),'amount'=>50,'from'=>0,'to'=>2600,'before'=>$reading,'after'=>$reading,
+    'parent_event'=>'Secret','audio'=>'Secret']);
+foreach([['stamp'=>'bad'],['scope'=>'public'],['choice'=>'accept'],['amount'=>99],['mode'=>'master'],['to'=>8001],
+    ['wav'=>'fake'],['after'=>array_replace($reading,['full'=>-1])]] as $change)
+    inspection_denied(fn()=>$send(array_replace($review,$change)),isset($change['stamp'])?409:422);
+$first=$send($review);
+inspection_check($send($review)===$first&&$send($target)===$hint&&$totals()['adjust']===0,'history only and deduplicated retry');
+inspection_denied(fn()=>$send(array_replace($review,['amount'=>47])),409);
+$review['nonce']=str_repeat('2',32);$review['scope']='song';
+$adjusted=$send($review);
+inspection_check($send($target)['amount']===30&&$send($target)['count']===1&&$totals()['adjust']===0,'song preference stays private');
+$alter=static fn(string $action)=>['action'=>'correction_'.$action]+$adjusted;
+inspection_denied(fn()=>$send($alter('undo'),3),403);
+inspection_denied(fn()=>$send($alter('undo'),1,12),404);
+$send($alter('undo'));inspection_check($send($target)===$hint,'undo excludes');
+$send($alter('redo'));inspection_check($send($target)['amount']===30,'redo restores');
+$review['nonce']=str_repeat('3',32);$review['scope']='workspace';
+inspection_denied(fn()=>$send($review),409);
+$review['stamp']=$send($target)['stamp'];$review['choice']='reject';$review['amount']=12;
+$last=$send($review);
+inspection_check($send($target)['amount']<30&&$totals()['reject']===1&&$totals()['adapted']===1,'reject softens the next choice');
+$send(['action'=>'correction_forget']+$last);$send($alter('forget'));$send($alter('redo'));
+inspection_check($send($target)===$hint&&$totals()['reject']===0,'forget is permanent');
+$decisions=$send(['action'=>'corrections']);
+inspection_check(count($decisions['choices'])===3&&!str_contains(json_encode($decisions),'Secret'),'redacted personal history');
+inspection_check((int)$pdo->query("SELECT COUNT(*) FROM stem_inspection_events f JOIN stem_inspection_events p ON f.parent_event=p.event_id
+    JOIN stem_inspection_events s ON p.parent_event=s.event_id WHERE f.phase=6 AND p.phase=5 AND s.phase=4 AND f.run_id='$run'
+    AND f.marker_no=p.marker_no AND f.source_key=p.source_key AND f.actor_user_id=1 AND p.actor_user_id=1")->fetchColumn()===3,'exact decision lineage');
+$masterTarget=array_replace($target,['key'=>'master','fingerprint'=>$tagged['fingerprint']]);
+$masterReview=array_replace($review,$masterTarget,['action'=>'correction_review','choice'=>'accept','mode'=>'master',
+    'amount'=>10,'stamp'=>$send($masterTarget)['stamp'],'nonce'=>str_repeat('4',32)]);
+inspection_denied(fn()=>$send($masterReview),422);
+$send($masterReview+['wav'=>str_repeat('d',64)]);
+inspection_check($totals()['copies']===1&&$totals()['accept']===1,'master fingerprint and aggregate');
+echo "STEM_CORRECTION_LEARNING=PASS owner, lineage, scopes, weighting, undo, redo, forgetting and admin totals\n";
 $pdo->exec("UPDATE tracks SET updated_at='changed' WHERE id=11");
+inspection_denied(fn()=>$send($target),409);
 inspection_denied(fn()=>$send($history),409);
 $history['revision']=stem_inspection_context($pdo,$owner,11)['revision'];
 $old=array_filter($send($history)['items'],static fn($r)=>$r['kind']==='report'&&!$r['current']);
@@ -208,6 +257,7 @@ $pdo->exec("DELETE FROM stem_inspection_events WHERE run_id='$run' AND phase=4")
 $old=array_filter($send($history)['items'],static fn($r)=>$r['kind']==='report'&&$r['snapshot']===null);
 inspection_check(count($old)===3,'no backdated snapshots for older reports');
 $send(['action'=>'remove','id'=>$run]);
+inspection_check(!$send(['action'=>'corrections'])['choices']&&$totals()['copies']===0,'report removal clears decisions');
 inspection_check(!$pdo->query("SELECT COUNT(*) FROM stem_inspection_events WHERE run_id='$run'")->fetchColumn(),'origin and production cascade');
 inspection_check((int)$pdo->query("SELECT COUNT(*) FROM stem_listening_reviews")->fetchColumn()===5
     &&!(int)$pdo->query('SELECT COUNT(*) FROM stem_listening_consent')->fetchColumn(),'history never grants consent or edits receipts');
