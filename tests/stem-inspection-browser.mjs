@@ -21,7 +21,8 @@ export async function inspectSong(page){
     catch(e){console.error('Apply interrupted',await compare.innerText(),correctionCalls.map(c=>c.action));throw e;}
   };
   const playBoth=async()=>{
-    await edit('Play A · Original').click();
+    try{await edit('Play A · Original').click({timeout:5000});}
+    catch(e){console.error('Comparison unavailable',await dialog.innerText());throw e;}
     await compare.getByText('Play the other version to compare.').waitFor({timeout:12000});
     await edit('Play B · Correction').click();
     try{await compare.getByText('Choose the version you prefer.').waitFor({timeout:12000});}
@@ -167,8 +168,10 @@ export async function inspectSong(page){
   assert.equal(await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.isPlaying()),false);
   await dialog.getByText('At least 10 seconds of audio are needed.').waitFor({timeout:4000});
   assert.equal(await origin.isChecked(),false);
-  await dialog.locator('.vi-tick[title^="Highest peak"]').first().click();
-  assert.match(await page.evaluate(()=>window.VP3InspectionCommand('explain this marker')),/Highest peak/);
+  // This summed fixture reaches full scale. The inspector uses clipping regions
+  // instead of adding a duplicate highest-peak reference in that case.
+  await dialog.locator('.vi-list button').filter({hasText:'Possible clipping'}).first().click({timeout:5000});
+  assert.match(await page.evaluate(()=>window.VP3InspectionCommand('explain this marker')),/Possible clipping/);
   await page.evaluate(()=>window.VP3InspectionCommand('preview this marker'));
   await playBoth();
   await applyAndCheck();
