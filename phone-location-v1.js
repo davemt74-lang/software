@@ -275,10 +275,11 @@
        device?.status!=='approved'||navigator.onLine===false)return;
     recover=false;recovering=true;
     const key=recoveryScope,epoch=lifecycle,id=device.id,fields={device_id:id};
-    const allowed=device.communication?.request_permission_saved===true;
     try{
-      const [messages,requests,inbox]=await Promise.allSettled([
-        request('chat_status',fields),allowed?request('information_list',fields):null,agentWorkspace?.checkHealth?.()
+      // The just-verified status includes the permission-scoped number of
+      // pending and accepted requests. Only open their contents on selection.
+      const [messages,inbox]=await Promise.allSettled([
+        chat.selectedTab?.()==='chat'?null:request('chat_status',fields),agentWorkspace?.refresh?.()
       ]);
       if(epoch!==lifecycle||key!==recoveryScope||!available||document.hidden||dead||device?.id!==id){recover=true;return;}
       clearActivity();
@@ -291,12 +292,12 @@
       const known=seenReplies(id);
       const replies=messages.value?.turns?.filter(t=>t.state==='replied'&&!known.has(t.request_id)).length||0;
       if(replies)add('chat',replies===1?'1 new reply':replies+' new replies',()=>chat.openChat());
-      const count=requests.value?.information?.items?.filter(t=>['pending','accepted'].includes(t.state)).length||0;
+      const count=device.communication?.request_permission_saved===true?device.communication.information_pending:0;
       if(count)add('requests',count===1?'1 open request':count+' open requests',()=>chat.openRequests());
       const summary=agentWorkspace?.recoverySummary?.(id);
       if(summary?.approval)add('agent','Check Inbox approval',()=>chat.openAgent());
       else if(summary?.unread||summary?.needs)add('agent','Inbox · '+summary.unread+' unread · '+summary.needs+' need action'+(summary.complete?'':' (partial)'),()=>chat.openAgent());
-      if([messages,requests,inbox].some(s=>s.status==='rejected'&&![401,403,404,419].includes(s.reason?.status))){
+      if([messages,inbox].some(s=>s.status==='rejected'&&![401,403,404,419].includes(s.reason?.status))){
         recover=true;retryRecovery=Date.now()+30000;
       }
     }finally{recovering=false;}
