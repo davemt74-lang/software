@@ -30,6 +30,8 @@
   if(script.origin!==location.origin||scope.pathname!==location.pathname){workerState='unavailable';render();return;}
   navigator.serviceWorker.register(script.href,{scope:scope.href,updateViaCache:'none'})
     .then(reg=>{
+      // A blocked worker may resolve without a registration. Requests still works without push.
+      if(!reg||reg.scope!==scope.href){workerState='unavailable';render();return;}
       function flush(){
         if(!document.hidden&&navigator.onLine!==false&&reg.scope===scope.href&&reg.active?.scriptURL===script.href){
           try{reg.active.postMessage({type:'vp3-flush-receipts'});}catch{}

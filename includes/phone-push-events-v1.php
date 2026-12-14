@@ -282,7 +282,9 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             'owner_trip_dest'=>[$ownerName.' changed the trip destination'],
             'owner_trip_here'=>[$ownerName.' says “I’m here”'],
             'shared_list'=>vp3_phone_push_list_caption_v1($pdo,$current,$id,$target,$now,$mode),
-            'mix_review'=>['Three private mixes are ready. Tap to compare A, B and C'],
+            'mix_review'=>[stem_soundbase_query($pdo,'SELECT goal FROM stem_master_reviews WHERE review_id=?',[$id])->fetchColumn()==='revision'
+                ?'A revised passage is ready. Compare A and B and send your feedback'
+                :'Three private mixes are ready. Tap to compare A, B and C'],
             'capture_task'=>['You have a production assignment',
                 $mode==='preview'?vp3_production_row_v1($pdo,$owner,'task',$id)['title']:''],
             default=>null,

@@ -256,3 +256,24 @@ function stem_learning_patterns(PDO $pdo,array $user): array
     }
     return array_values($patterns);
 }
+
+// Revision preferences are deliberately song-specific. Never return the original note.
+function stem_revision_preferences(PDO $p,array $artist): array
+{
+    $query=stem_soundbase_query($p,'SELECT e.edit_id,e.stem_id,e.amount,e.control,e.details,e.learning,e.version,e.media_revision,
+        n.track_id,n.workspace_id,t.title FROM stem_revision_edits e JOIN stem_revision_notes n ON n.note_id=e.note_id
+        JOIN tracks t ON t.id=n.track_id AND t.workspace_id=n.workspace_id
+        WHERE n.user_id=? AND e.learning IN (1,2) AND e.kept=1 AND e.undone=0 ORDER BY e.created_at DESC,e.edit_id DESC LIMIT 512',
+        [(int)$artist['id']]);
+    $out=[];$contexts=[];
+    foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $track=(int)$row['track_id'];
+        try{$ctx=$contexts[$track]??=stem_inspection_context($p,$artist,$track);}
+        catch(DomainException){continue;}
+        if($ctx['revision']!==$row['media_revision']||!isset($ctx['keys']['stem-'.$row['stem_id']]))continue;
+        $row['start']=json_decode($row['details'],true)['start'];
+        unset($row['details']);
+        $out[]=$row;
+    }
+    return $out;
+}

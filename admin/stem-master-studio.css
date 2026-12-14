@@ -34,3 +34,30 @@ dialog.vp3-inspect.sm-studio{width:min(660px,96vw);scrollbar-gutter:stable;scrol
   .sm-studio .sm-status:not(:empty){top:67px}
   .sm-studio header h2{font-size:17px}
 }
+
+.sm-studio .sm-tabs:has(button:nth-child(5)){grid-template-columns:repeat(4,minmax(0,1fr)) 1.4fr}
+.sm-studio .sm-panel :is(input[type=text],textarea){
+  display:block;width:100%;max-width:100%;margin:6px 0;padding:10px 12px;min-height:44px;
+  border-radius:8px;color:#f4fafc;background:#0b1823;border:1px solid #526a79;font:400 16px/1.4 system-ui,sans-serif
+}
+.sm-studio .sm-panel textarea{resize:vertical}
+.sm-studio .sm-panel h3{white-space:pre-wrap}
+.sm-studio .sr-history{border-left:3px solid var(--mint)}
+.sm-studio .sm-panel .vi-row{align-items:center}
+.sm-studio .sm-panel .vi-row label{flex:1 1 140px}
+.sm-studio .sm-panel :is(button,summary){touch-action:manipulation}
+.sm-studio .sm-panel summary{padding:6px 0}
+@media(max-width:470px){
+  .sm-studio .sm-tabs:has(button:nth-child(5)){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sm-studio .sm-tabs button:nth-child(5){grid-column:span 2}
+  .sm-studio .sm-panel select{font-size:16px}
+}
+
+.vp3-inspect.sm-studio label.sm-check{display:flex;align-items:center;gap:10px;font-weight:500}
+.sm-studio .sr-graph{height:68px;border-radius:8px;position:relative;margin:10px 0 4px;
+  background:linear-gradient(to right,transparent var(--left),#20494f var(--left),#20494f var(--right),transparent var(--right)),
+  repeating-linear-gradient(90deg,#344655 0 1px,transparent 1px 12.5%),#0d1a24}
+.sm-studio .sr-graph::before{content:"";position:absolute;inset:0;clip-path:var(--line);background:var(--mint)}
+.sm-studio .sr-graph i{position:absolute;top:0;height:100%;border-left:2px dashed #f7bb77}
+.sm-studio .sr-axis{display:flex;justify-content:space-between;color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px}
+.sm-studio .sr-history .vi-row{margin-bottom:8px}

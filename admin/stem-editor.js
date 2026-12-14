@@ -6571,7 +6571,7 @@
         : position;
 
     stems.forEach(stem => {
-      const audible = inspectionPass?.solo ? Number(stem.id)===inspectionPass.solo : !stem.muted && (!anySolo || stem.solo);
+      const audible = inspectionPass?.solo ? Number(stem.id)===inspectionPass.solo : inspectionPass?.omit!==Number(stem.id) && !stem.muted && (!anySolo || stem.solo);
 
       const automatedVolume =
         automationValueAt(
@@ -11864,7 +11864,7 @@
         stem.sends.b
       );
 
-      const audible = inspectionPass?.solo ? Number(stem.id)===inspectionPass.solo : !stem.muted && (!anySolo || stem.solo);
+      const audible = inspectionPass?.solo ? Number(stem.id)===inspectionPass.solo : inspectionPass?.omit!==Number(stem.id) && !stem.muted && (!anySolo || stem.solo);
 
       const playbackSlots =
         stemPlaybackSlotsAt(
@@ -22985,8 +22985,14 @@
 
   window.STONEFELLOW_STUDIO_RUNTIME_V87 = {
     ensureAudioGraph,engineeringEffect,applyWholeMix,seekTo,
+    revisionHistory(token,action){
+      if(!token||playing||inspectionPass)return false;
+      const top=(action==='undo'?undoStack:redoStack).at(-1);
+      if(inspectionEdits.get(top)!==token)return false;
+      return action==='undo'?undoLastChange():action==='redo'&&redoLastChange();
+    },
     inspectionClock:()=>({duration,loop:loopActive}),
-    inspectionEdit(changes,solo=0,token=''){
+    inspectionEdit(changes,solo=0,token='',omit=0){
       if(inspectionPass||recordingActive||recordingStopping||recordingPendingSave||recordingCountInActive||
         playing||loopActive||window.StonefellowStemLiveRecordingV87?.masterEnabled?.())throw Error('Stop recording, looping and playback first.');
       if(solo&&!stemById(solo))throw Error('Stem unavailable.');
@@ -22998,7 +23004,7 @@
         lanes.set(stem,{[parameter]:normalizeAutomation({[parameter]:points})[parameter]});
       }
       if(!token){
-        const pass=inspectionPass={lanes,solo};
+        const pass=inspectionPass={lanes,solo,omit};
         return ()=>{
           if(pass!==inspectionPass)return;
           inspectionPass=null;

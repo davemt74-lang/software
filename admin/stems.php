@@ -23,7 +23,7 @@ $html = str_replace('</head>', '<link rel="stylesheet" href="' . e(url('/admin/s
 $token = 'stem-recovery-v235-20261122';
 $transportToken = '93ff0585';
 $projectLoaderToken = 'b4848d84';
-$coreToken = '51ea8b89';
+$coreToken = '301a6a09';
 $editingToken = 'stem-editing-foundation-v209-20260901';
 $professionalEditingToken = 'stem-professional-editing-v210-20260901';
 $automationMixerToken = 'stem-automation-mixer-v211-20260901';
@@ -219,6 +219,8 @@ if(!empty($canProduceTrack)){
         .($inspectionRevision!==''?'<link rel="stylesheet" href="'.$analysisAsset('stem-master-studio.css').'">':'')
         .'<script src="'.$analysisAsset('stem-inspection-audio.js').'"></script>'
         .'<script src="'.$analysisAsset('stem-adaptive.js').'"></script>'
+        .($inspectionRevision!==''?'<script src="'.$analysisAsset('stem-revision-engine.js').'"></script>'
+            .'<script src="'.$analysisAsset('stem-revisions.js').'"></script>':'')
         .($inspectionRevision!==''?'<script data-worker="'.$analysisAsset('stem-master-engine.js').'" data-revision="'.e($inspectionRevision).'"'
             .' data-master="'.e(url('/media.php?track='.$trackId.'&type=audio')).'" data-endpoint="'.e(url('/api/stem-mastering.php')).'"'
             .' src="'.$analysisAsset('stem-master-studio.js').'"></script>':'')
@@ -329,7 +331,7 @@ HTML;
 $sessionSafetyRuntime = $sessionSafetyConfig
     . $sessionRecoveryGuard
     . '<link data-stem-session-v216 rel="stylesheet" href="' . e(url('/admin/stem-session-safety-v216.css?v=' . $sessionSafetyToken)) . '">'
-    . '<script data-stem-session-v216 src="' . e(url('/admin/stem-session-safety-v216.js?v=' . $sessionSafetyToken)) . '"></script>';
+    . '<script data-stem-session-v216 src="' . e(url('/admin/stem-session-safety-v216.js?v=' . $sessionSafetyToken . '&r=' . substr(hash_file('sha256', __DIR__.'/stem-session-safety-v216.js'),0,12))) . '"></script>';
 if ($advancedStudioRuntime) {
     $html = preg_replace(
         '~(<script[^>]+src="[^"]*admin/stem-editor\.js[^"]*"[^>]*></script>)~i',
