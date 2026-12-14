@@ -87,6 +87,7 @@ function stem_report_decisions(PDO $pdo,string $id,int $user,array $labels): arr
             'compared'=>(int)$d['amount']/($pan?1:10),'priorChoices'=>count($p['based_on']),
             'before'=>stem_correction_reading($p['before']),'after'=>stem_correction_reading($p['after']),
             'wavSha256'=>preg_match('/\A[a-f0-9]{64}\z/',$p['wav']??'')?$p['wav']:null];
+        if(!empty($d['paused']))$decisions[array_key_last($decisions)]['paused']=true;
     }
     $expected=stem_soundbase_query($pdo,'SELECT COUNT(*) FROM stem_inspection_events WHERE run_id=? AND actor_user_id=? AND phase=6',[$id,$user])->fetchColumn();
     if(count($decisions)!==(int)$expected)throw new DomainException('A correction link is incomplete. Prepare an inspection summary instead.',409);

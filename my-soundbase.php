@@ -1,0 +1,112 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/stem-learning.php';
+require_login();
+header('Cache-Control: private, no-store');
+header('Referrer-Policy: no-referrer');
+header('X-Content-Type-Options: nosniff');
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+header('X-Robots-Tag: noindex, nofollow');
+$user=current_user();$pdo=db();
+$base=url('/my-soundbase.php');
+$href=static fn(array $args):string=>e($base.'?'.http_build_query(array_filter($args)));
+$preview=null;$error=null;$notice=flash('soundbase');
+$tabs=['listening'=>'Passages','references'=>'Reference WAVs','inspections'=>'Inspections','decisions'=>'Corrections','learning'=>'Learning'];
+try{
+    if(!$user||!$pdo)throw new DomainException('Sign in to open your Soundbase.',403);
+    if(!stem_soundbase_ready($pdo))throw new DomainException('Run Database Upgrade to use My Soundbase.',503);
+    $query=stem_library_query($_GET);
+    ['view'=>$view,'page'=>$page,'track'=>$track,'id'=>$id,'source'=>$source]=$query;
+    $nav=['view'=>$view,'track'=>$track,'source'=>$source,'item'=>$id];
+    $back=$base.'?'.http_build_query(array_filter($nav+['page'=>$page]));
+    if($_SERVER['REQUEST_METHOD']==='POST'){
+        if(!verify_csrf())throw new DomainException('Session expired. Reload My Soundbase.',419);
+        if(($_POST['action']??'')==='download'){
+            require_once __DIR__.'/includes/ai-service-usage-v1.php';
+            if(!is_string($_POST['id']??null)||$_POST['id']==='')stem_library_invalid();
+            $ref=stem_library_page($pdo,$user,['view'=>'references','item'=>$_POST['id']])['items'][0];
+            $wav=stem_soundbase_asset($pdo,(int)$user['id'],(int)$ref['track_id'],$ref['asset_id'],'download');
+            header('Content-Type: audio/wav');
+            header('Content-Disposition: attachment; filename="VP3-reference-'.(int)$ref['id'].'.wav"');
+            echo $wav;exit;
+        }
+        $result=stem_learning_change($pdo,$user,$_POST);
+        if(isset($result['confirm']))$preview=$result;
+        else{
+            $message=match($_POST['action']){
+                'pause'=>'Preference paused. It will be skipped in future suggestions.',
+                'resume'=>'Preference resumed. VP3 can use it for matching suggestions.',
+                'forget'=>'Preference forgotten. Your production history is unchanged.',
+                'reset'=>'Matching preferences reset. Your recordings and history are unchanged.'
+            };
+            flash('soundbase',$message);
+            header('Location: '.$back, true,303);exit;
+        }
+    }elseif($_SERVER['REQUEST_METHOD']!=='GET')throw new DomainException('Open My Soundbase again.',405);
+    if(!$preview)$library=stem_library_page($pdo,$user,$_GET);
+    $listening=stem_soundbase_consent($pdo,(int)$user['id'])['enabled'];
+}catch(Throwable $ex){
+    $known=$ex instanceof DomainException&&in_array($ex->getCode(),[403,404,405,409,419,422,503],true);
+    http_response_code($known?$ex->getCode():503);
+    $error=$known?$ex->getMessage():'Soundbase is unavailable. Please try again.';
+}
+require_once __DIR__.'/includes/stem-learning-view.php';
+?>
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Soundbase · VP3 Studio</title>
+<link rel="stylesheet" href="<?= e(url('/stem-learning.css?v='.substr(hash_file('sha256',__DIR__.'/stem-learning.css'),0,12))) ?>">
+</head><body>
+<main>
+<header><a href="<?= e(url('/profile-agent.php?tab=agent')) ?>">← Profile Agent</a><span>VP3 / Studio</span></header>
+<div class="title"><div><span class="kicker">Private artist history</span><h1>My Soundbase</h1></div>
+<?php if(!$error): ?><span class="pill">AI Listening · <?= $listening?'On':'Off' ?></span><?php endif; ?></div>
+<?php if($error): ?>
+<section role="alert"><h2><?= e($error) ?></h2><a href="<?= e($base) ?>">Open My Soundbase</a></section>
+<?php elseif($preview): ?>
+<section><span class="kicker">Review reset</span><h2><?= e(stem_learning_label($preview['item'])) ?></h2>
+<p>This resets <?= $preview['count'] ?> matching <?= $preview['count']===1?'preference':'preferences' ?> across <?= $preview['songs'] ?> <?= $preview['songs']===1?'song':'songs' ?>, including paused choices in this scope. This cannot be undone. It only stops future use of these choices. Your audio, past decisions and receipts stay in VP3.</p>
+<form method="post" action="<?= e($back) ?>"><?= csrf_field() ?>
+<?php foreach(['id','kind','stamp'] as $field): ?><input type="hidden" name="<?= $field ?>" value="<?= e($_POST[$field]) ?>"><?php endforeach; ?>
+<input type="hidden" name="confirm" value="<?= e($preview['confirm']) ?>">
+<div class="buttons"><a href="<?= e($back) ?>">Cancel</a><button class="danger" name="action" value="reset">Confirm reset</button></div></form></section>
+<?php else: ?>
+<p class="intro">Trace your recordings and control which choices shape future suggestions. Learning stays in VP3. Opening this page sends no audio.</p>
+<nav aria-label="Soundbase history"><?php foreach($tabs as $key=>$label): ?>
+<a <?= $key===$view?'aria-current="page"':'' ?> href="<?= $href(['view'=>$key,'track'=>$key==='learning'?0:$track]) ?>"><?= $label ?></a>
+<?php endforeach; ?></nav>
+<?php if($notice): ?><p role="status"><?= e($notice) ?></p><?php endif; ?>
+<?php if($id||$track||$source): ?><div class="filter">
+<span><?= $source?'References influenced by review #'.$source:($id?'Linked record':'One song') ?></span>
+<a href="<?= $href(['view'=>$view]) ?>">Show all <?= e(strtolower($tabs[$view])) ?></a></div><?php endif; ?>
+<?php if($view==='learning'): ?>
+<h2>What guides your suggestions</h2>
+<p>VP3 uses your latest eligible reference vote for each sound and concern. Correction patterns summarize your last 512 decisions across songs. A suggestion can use up to 12 matching choices. Only active preferences appear here.</p>
+<?php if(!$library['items']): ?><section><h3>No active preferences</h3><p>Choose a learning scope when saving a correction, or vote on a WAV in Studio. You can resume paused preferences in Corrections or Reference WAVs.</p></section><?php endif; ?>
+<?php foreach($library['items'] as $pattern)stem_learning_pattern($pattern,$href); ?>
+<?php else: ?>
+<?php if(!$library['items']): ?>
+<section><h2><?= $source?'No references used this feedback.':'No matching records yet.' ?></h2>
+<p><?= $view==='decisions'?'Save a comparison in the Stem Editor to see its influence here.':
+    ($view==='inspections'?'Choose Inspect song, then Save report in the Stem Editor.':'Only passages you choose to send from Studio appear here. Local inspections stay separate.') ?></p></section>
+<?php endif; ?>
+<?php foreach($library['items'] as $row): $song=(int)$row['track_id']; ?>
+<article>
+<div class="meta"><span class="kicker"><?= e(stem_library_heading($view,$row)) ?></span><time><?= e(stem_library_date($row['created_at'])) ?></time></div>
+<h2><?= e((string)($row['title']?:'Untitled song')) ?></h2>
+<?php if($view==='decisions')stem_learning_decision($row,$library['parents'],$href);
+elseif($view==='inspections')stem_learning_inspection($row,$href);
+else stem_learning_passage($row,$library['parents'],$href); ?>
+<?php if(($view==='decisions'||isset($row['asset_id']))&&stem_learning_group($row))stem_learning_controls($row,$back); ?>
+<footer><a href="<?= e(url('/admin/stems.php?track='.$song)) ?>">Open Studio →</a>
+<?php if(!$track): ?><a href="<?= $href(['view'=>$view,'track'=>$song]) ?>">Only this song</a><?php endif; ?></footer>
+</article>
+<?php endforeach; ?>
+<div class="pages"><?php if($page>1): ?><a href="<?= $href($nav+['page'=>$page-1]) ?>">← Newer</a><?php endif; ?>
+<?php if($page>1||$library['more']): ?><span>Page <?= $page ?></span><?php endif; ?>
+<?php if($library['more']): ?><a href="<?= $href($nav+['page'=>$page+1]) ?>">Older →</a><?php endif; ?></div>
+<?php endif; ?>
+<?php endif; ?>
+</main></body></html>

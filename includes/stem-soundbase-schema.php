@@ -31,6 +31,11 @@ function stem_soundbase_install(PDO $pdo): void
         removed_at BIGINT NULL, content $blob NULL,
         FOREIGN KEY(review_id) REFERENCES stem_listening_reviews(id) ON DELETE CASCADE
     )$tail");
+    // A pause preserves the original vote and its order. No listening setting changes.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_reference_pauses (
+        review_id BIGINT UNSIGNED PRIMARY KEY, paused_at BIGINT NOT NULL,
+        FOREIGN KEY(review_id) REFERENCES stem_listening_reviews(id) ON DELETE CASCADE
+    )$tail");
     foreach(['stem_reviews_track'=>'user_id,track_id,id','stem_reviews_traits'=>'state,family,concern',
         'stem_reviews_preferences'=>'user_id,family,concern,feedback_at'] as $key=>$columns){
         if(!$sqlite&&$pdo->query("SHOW INDEX FROM stem_listening_reviews WHERE Key_name='$key'")->fetch())continue;
@@ -46,6 +51,7 @@ function stem_soundbase_ready(PDO $pdo): bool
 function stem_listening_ready(PDO $pdo): bool
 {
     try{
+        $pdo->query('SELECT review_id,paused_at FROM stem_reference_pauses WHERE 1=0');
         $pdo->query('SELECT enabled,version,updated_at FROM stem_listening_consent WHERE 1=0');
         $pdo->query('SELECT r.user_id,r.input_sha256,r.consent_version,r.frames,r.media_revision,r.variant,r.family,r.energy,r.concern,r.recipe,r.assessment,r.feedback_at,r.sent_at,r.execution_id,a.asset_id,a.output_sha256,a.learned_from,a.removed_at,a.content FROM stem_listening_reviews r LEFT JOIN stem_soundbase_assets a ON a.review_id=r.id WHERE 1=0');
         return true;

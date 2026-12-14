@@ -2,6 +2,10 @@
 
 ## Current state
 
+[My Soundbase](STEM-INSPECTION.md#phase-8--my-soundbase) brings together the artist's passages, WAV references, inspections,
+comparisons and active preferences. Studio explains the choices behind suggestions. Admin Music Brain
+compares aggregate outcomes. Run Database Upgrade to add the reference pause table.
+
 In the Stem Editor, the artist owner can export a saved [song inspection](STEM-INSPECTION.md#phase-7--export-and-verify)
 as a summary or a private production record and check the original JSON against a VP3 receipt.
 The existing inspection tables hold Phase 7 receipts. This leaves AI Listening off by default.

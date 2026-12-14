@@ -54,19 +54,23 @@ function stem_correction_proposal(PDO $pdo,array $ctx,array $target): array
     $rows=stem_soundbase_query($pdo,"SELECT r.track_id,f.event_id,f.evidence_json
         FROM stem_inspection_runs r JOIN stem_inspection_events f ON f.run_id=r.run_id AND f.actor_user_id=r.user_id
         WHERE r.user_id=? AND r.workspace_id=? AND f.phase=6 ORDER BY f.created_at DESC,f.event_id DESC LIMIT 512",[$uid,$workspace]);
-    $refs=[];$total=2*$target['base'];$weights=2;
+    $access=stem_learning_access($pdo,['id'=>$uid]);
+    $reasons=[];$refs=[];$total=2*$target['base'];$weights=2;
     foreach($rows->fetchAll(PDO::FETCH_ASSOC) as $row){
         $d=json_decode($row['evidence_json'],true,8,JSON_THROW_ON_ERROR);
         $same=(int)$row['track_id']===$track;
-        if(($d['status']??'')!=='active'||!($d['scope']==='workspace'||($same&&$d['scope']==='song'))
-            ||$d['source']!==$target['source']||$d['role']!==$target['role']||$d['issue']!==$target['issue'])continue;
+        if(($d['status']??'')!=='active'||!empty($d['paused'])||!($d['scope']==='workspace'||($same&&$d['scope']==='song'))
+            ||$d['source']!==$target['source']||$d['role']!==$target['role']||$d['issue']!==$target['issue']
+            ||!$access((int)$row['track_id'],$workspace))continue;
         $weight=($same?2:1)/(1+count($refs)*.25);
         $total+=$weight*($d['choice']==='reject'?$d['amount']*.5:$d['amount']);
         $weights+=$weight;$refs[]=$row['event_id'];
+        $reasons[]=['choice'=>$d['choice'],'amount'=>$d['amount'],'sameSong'=>$same,'weight'=>round($weight,3)];
         if(count($refs)===12)break;
     }
     $amount=min(60,max(1,(int)round($total/$weights)));
-    return ['amount'=>$amount,'count'=>count($refs),'stamp'=>hash('sha256',json_encode([$target,$amount,$refs],JSON_THROW_ON_ERROR)),'refs'=>$refs];
+    return ['amount'=>$amount,'count'=>count($refs),'stamp'=>hash('sha256',json_encode([$target,$amount,$refs],JSON_THROW_ON_ERROR)),
+        'refs'=>$refs,'base'=>$target['base'],'reasons'=>$reasons];
 }
 
 function stem_correction_insert(PDO $pdo,array $ctx,array $input): array
@@ -96,7 +100,7 @@ function stem_correction_insert(PDO $pdo,array $ctx,array $input): array
     if($choice!=='reject'&&($amount!==$proposal['amount'])!==($choice==='adjust'))stem_correction_bad();
     $count=stem_soundbase_query($pdo,'SELECT COUNT(*) FROM stem_inspection_events WHERE run_id=? AND phase=6',[$t['run']])->fetchColumn();
     if((int)$count>=256)throw new DomainException('Review limit reached for this report.',409);
-    $evidence=compact('mode','from','to','before','after','wav')+['suggested'=>$proposal['amount'],'based_on'=>$proposal['refs']];
+    $evidence=compact('mode','from','to','before','after','wav')+['base'=>$proposal['base'],'suggested'=>$proposal['amount'],'based_on'=>$proposal['refs']];
     $feedback=compact('choice','amount','scope','request')+['status'=>'active','source'=>$t['source'],'role'=>$t['role'],'issue'=>$t['issue']];
     $now=time();
     foreach([[$preview,5,'preview',$t['parent'],$evidence],[$decision,6,'feedback',$preview,$feedback]] as [$eid,$phase,$kind,$parent,$body]){
@@ -143,6 +147,7 @@ function stem_correction_handle(PDO $pdo,array $user,array $ctx,array $input): a
             if($d['status']!=='forgotten'){
                 if($action!=='correction_forget'&&($d['source']==='master'||$d['choice']==='reject'))stem_correction_bad();
                 $d['status']=match($action){'correction_undo'=>'undone','correction_redo'=>'active','correction_forget'=>'forgotten'};
+                if($d['status']==='forgotten')unset($d['paused']);
                 stem_soundbase_query($pdo,'UPDATE stem_inspection_events SET evidence_json=? WHERE event_id=? AND actor_user_id=?',
                     [json_encode($d,JSON_THROW_ON_ERROR),$id,$ctx['scope'][0]]);
             }

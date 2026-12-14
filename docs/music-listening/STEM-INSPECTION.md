@@ -47,6 +47,19 @@ VP3 prepares the report from saved records. It keeps a private receipt with scop
 
 Use **Verify a JSON copy** in the same saved inspection. The browser hashes the original UTF-8 JSON bytes, including the final newline, and sends only the digest alongside the inspection and track IDs. A match confirms exact bytes. Editing or reformatting will break the match. HTML and PDF are readable copies. Only JSON can be checked. Earlier revisions allow verification only. Deleting the saved inspection removes its receipts. Copies you downloaded remain on your device.
 
+## Phase 8 · My Soundbase
+
+The artist can open **My Soundbase** from their own profile's Music tab, the Profile Agent settings or **Inspect song** in Studio. Use **Only this song** to narrow the history. The Learning tab always describes the artist's catalog. Production grants, public profile visits and admin roles do not grant access to a different artist's private records.
+
+- **Passages** includes attempts, dispatch state, the selected time range, completed assessments and processing receipts. A failed request does not count as a completed review.
+- **Reference WAVs** links each output to its review and the earlier feedback that guided it. **See where this feedback was used** shows later references. Removing a reference leaves its receipt and clears its vote. Download checks the existing WAV against its SHA-256 digest.
+- **Inspections** links saved scans to their measurements, markers and export receipts. Earlier revisions remain separate. **Corrections** shows the starting strength when recorded, suggestion, compared strength, A/B measurements, source fingerprint and links to contributing decisions. A correction WAV created locally stays on the artist's device.
+- **Learning** summarizes eligible choices among the latest 512 correction decisions across songs and the latest active reference vote per sound family and concern. Studio explains the actual matches used for a specific suggestion. The average shown in Learning describes previous choices. It does not predict the next suggestion.
+- **Pause learning** skips one vote or choice until resumed. **Forget this preference** ends its influence permanently. **Review matching reset** counts matching choices, including paused ones, and affected songs before a separate confirmation. Reset applies only to the selected reference family and concern, or the same correction issue, source type, role and learning scope within the workspace. Song-only corrections stay within one song. A changed set invalidates confirmation. Historical output and earlier comparisons survive.
+- **Admin → VP3 Soundbase → Music Brain** compares marker-only and feedback-guided correction outcomes among the latest 1,000 decisions. Only active, workspace-scoped choices contribute. WAV preference rates use retained references with current votes. The dashboard reports sample sizes and describes choices. It cannot establish improvement in audio quality.
+
+Database Upgrade adds `stem_reference_pauses`. Pausing a correction keeps undo status separate from learning. My Soundbase has no provider call, upload or consent action. AI Listening remains off by default. An artist must explicitly enable it and confirm a selected passage in Studio.
+
 ## Data and privacy
 
 Inspection runs in a browser worker with same-origin VP3 audio. Technical inspection requires no model. The artist owner can add [local AI pattern screening](STEM-ORIGIN.md) for a single scan. It leaves the existing artist-only AI Listening switch unchanged. The default report lasts for the editor session. **Save report** and **Save & compare** store the measurements in VP3. Artist owners can save, reopen and delete their private reports on projects with owned sources. The API accepts typed correction decisions and rejects arbitrary event writes. Data is unverified browser output. A measurement cannot establish creative authorship, AI origin or rights.

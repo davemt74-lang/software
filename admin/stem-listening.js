@@ -182,7 +182,8 @@
           button(actions,'Remove WAV',()=>work(async()=>{
             if(confirm('Remove this reference and its preference? The usage receipt remains.'))refresh(await api('remove',{asset:row.asset_id}));
           }));
-          add(article,'p','Guide your future VP3 references for this sound and mix concern. This feedback stays in VP3.');
+          add(article,'p',row.paused_at?'Learning paused in My Soundbase. Choosing a new vote replaces the paused preference.':
+            'Guide your future VP3 references for this sound and mix concern. This feedback stays in VP3.');
           const votes=add(article,'div');
           for(const [v,text] of [[1,'Prefer'],[-1,'Avoid'],[0,'Forget']]){
             const b=button(votes,text,()=>work(async()=>refresh(await api('vote',{asset:row.asset_id,vote:v}))));
@@ -190,6 +191,10 @@
           }
         }else if(row.plan&&selected?.review===id){
           const plan=row.plan;
+          const why=add(article,'details');add(why,'summary','Why this treatment?');
+          add(why,'p','Astra suggested “'+recipes[row.recipe]+'”. '+(plan.learned_from?
+            'For '+row.family+' and '+row.concern+', VP3 used your latest matching feedback on review #'+plan.learned_from+'.':
+            'No past preference changed the recommendation.'));
           add(article,'p',recipes[plan.recipe]+(plan.learned_from?' · Based on your feedback on #'+plan.learned_from:''));
           add(article,'p','Save a private WAV of this passage in VP3. Your mix stays unchanged. No further call to Astra.');
           button(article,'Create reference WAV',()=>work(async()=>{

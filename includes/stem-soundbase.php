@@ -44,10 +44,8 @@ function stem_soundbase_artist(PDO $pdo,int $track,array $user): int
     return (int)$row['workspace_id'];
 }
 
-function stem_soundbase_revision(PDO $pdo,int $track,array $user,?array $loaded=null): string
+function stem_owned_sources(PDO $pdo,int $track,int $workspace): array
 {
-    $workspace=stem_soundbase_artist($pdo,$track,$user);
-    if(!$workspace)throw new DomainException('Only the artist who owns this recording can use AI listening.',403);
     $sources=stem_soundbase_query($pdo,'SELECT s.id,s.file_path,s.updated_at,s.rpp_fx_summary,s.workspace_id,p.workspace_id AS project_workspace
         FROM track_stems s LEFT JOIN track_projects p ON p.id=s.project_id AND p.track_id=s.track_id
         WHERE s.track_id=? AND s.is_active=1 ORDER BY s.id',[$track])->fetchAll(PDO::FETCH_ASSOC);
@@ -56,6 +54,32 @@ function stem_soundbase_revision(PDO $pdo,int $track,array $user,?array $loaded=
             ||preg_match('/Library tempo:\s*[0-9.]+\s*BPM/i',(string)$source['rpp_fx_summary']))
             throw new DomainException('Only stems belonging to this artist workspace can be reviewed.',403);
     }
+    return $sources;
+}
+
+// Request-local cache only. Revalidate the source of a learned preference as
+// well as its destination, including after a transfer or a project import.
+function stem_learning_access(PDO $pdo,array $user): Closure
+{
+    $checked=[];
+    return static function(int $track,int $workspace=0)use($pdo,$user,&$checked): bool{
+        if(!isset($checked[$track])){
+            $owner=stem_soundbase_artist($pdo,$track,$user);
+            if($owner){
+                try{stem_owned_sources($pdo,$track,$owner);}
+                catch(DomainException $e){if($e->getCode()!==403)throw $e;$owner=0;}
+            }
+            $checked[$track]=$owner;
+        }
+        return $checked[$track]>0&&(!$workspace||$checked[$track]===$workspace);
+    };
+}
+
+function stem_soundbase_revision(PDO $pdo,int $track,array $user,?array $loaded=null): string
+{
+    $workspace=stem_soundbase_artist($pdo,$track,$user);
+    if(!$workspace)throw new DomainException('Only the artist who owns this recording can use AI listening.',403);
+    $sources=stem_owned_sources($pdo,$track,$workspace);
     $media=stem_media_evidence($sources,['loader'=>['stems'=>$loaded??[]]]);
     if($loaded!==null&&!$media['complete'])throw new DomainException('Load the current audio before preparing a passage.',409);
     if(!$media['expected'])throw new DomainException('Load the project audio first.',409);
@@ -147,13 +171,17 @@ function stem_soundbase_submit(PDO $pdo,array $user,int $track,array $data,strin
 
 // Memory is private to the submitting account. A vote applies to a saved
 // reference, never to a mere AI response or an unplayed suggestion.
-function stem_soundbase_plan(PDO $pdo,array $review): array
+function stem_soundbase_plan(PDO $pdo,array $review,?Closure $access=null): array
 {
-    $row=stem_soundbase_query($pdo,"SELECT r.id,r.feedback,a.recipe FROM stem_listening_reviews r
+    $access??=stem_learning_access($pdo,['id'=>(int)$review['user_id']]);
+    $candidates=stem_soundbase_query($pdo,"SELECT r.id,r.feedback,r.track_id,a.recipe FROM stem_listening_reviews r
         JOIN stem_soundbase_assets a ON a.review_id=r.id AND a.removed_at IS NULL
-        WHERE r.user_id=? AND r.family=? AND r.concern=? AND r.feedback<>0 AND r.id<>?
-        ORDER BY r.feedback_at DESC,r.id DESC LIMIT 1",
-        [$review['user_id'],$review['family'],$review['concern'],$review['id']])->fetch(PDO::FETCH_ASSOC);
+        LEFT JOIN stem_reference_pauses h ON h.review_id=r.id
+        WHERE r.user_id=? AND r.family=? AND r.concern=? AND r.feedback IN (-1,1) AND r.id<>?
+        AND r.state='completed' AND h.review_id IS NULL ORDER BY r.feedback_at DESC,r.id DESC",
+        [$review['user_id'],$review['family'],$review['concern'],$review['id']]);
+    while(($row=$candidates->fetch(PDO::FETCH_ASSOC))&&!$access((int)$row['track_id'])){}
+    $candidates->closeCursor();
     $recipe=$review['recipe'];$source=null;
     if($row&&(int)$row['feedback']===1){
         $recipe=$row['recipe'];$source=(int)$row['id'];
@@ -167,13 +195,15 @@ function stem_soundbase_history(PDO $pdo,int $uid,int $track,int $before=0): arr
 {
     $rows=stem_soundbase_query($pdo,'SELECT r.id,r.user_id,r.request_id,r.from_ms,r.frames,r.input_sha256,r.variant,
         r.state,r.created_at,r.sent_at,r.finished_at,r.model,r.family,r.energy,r.concern,r.recipe,r.assessment,r.feedback,
-        a.asset_id,a.recipe AS applied,a.learned_from,a.output_sha256,a.created_at AS made_at,a.removed_at
+        a.asset_id,a.recipe AS applied,a.learned_from,a.output_sha256,a.created_at AS made_at,a.removed_at,h.paused_at
         FROM stem_listening_reviews r LEFT JOIN stem_soundbase_assets a ON a.review_id=r.id
+        LEFT JOIN stem_reference_pauses h ON h.review_id=r.id
         WHERE r.user_id=? AND r.track_id=? AND r.id<? ORDER BY r.id DESC LIMIT 13',
         [$uid,$track,$before?:PHP_INT_MAX])->fetchAll(PDO::FETCH_ASSOC);
     $more=count($rows)>12;if($more)array_pop($rows);
+    $access=stem_learning_access($pdo,['id'=>$uid]);
     foreach($rows as &$row){
-        if($row['state']==='completed'&&!$row['asset_id'])$row['plan']=stem_soundbase_plan($pdo,$row);
+        if($row['state']==='completed'&&!$row['asset_id'])$row['plan']=stem_soundbase_plan($pdo,$row,$access);
         if(in_array($row['state'],['preparing','sending'],true)&&time()-(int)$row['created_at']>180)
             $row['state']=$row['sent_at']?'unconfirmed':'not_sent';
         unset($row['user_id']);
@@ -245,6 +275,7 @@ function stem_soundbase_asset(PDO $pdo,int $uid,int $track,string $asset,string 
     $pdo->beginTransaction();
     try{
         vp3_ai_service_usage_lock_owner_v1($pdo,$uid);
+        if(!stem_learning_access($pdo,['id'=>$uid])($track))throw new DomainException('Reference unavailable.',404);
         $field=$action==='download'?',a.content':'';
         $row=stem_soundbase_query($pdo,"SELECT r.id,a.output_sha256 $field FROM stem_soundbase_assets a
             JOIN stem_listening_reviews r ON a.review_id=r.id WHERE r.user_id=? AND r.track_id=? AND a.asset_id=? AND a.removed_at IS NULL",
@@ -257,6 +288,7 @@ function stem_soundbase_asset(PDO $pdo,int $uid,int $track,string $asset,string 
                 stem_soundbase_query($pdo,'UPDATE stem_soundbase_assets SET removed_at=?,content=NULL WHERE asset_id=?',[time(),$asset]);
                 $vote=0;
             }
+            stem_soundbase_query($pdo,'DELETE FROM stem_reference_pauses WHERE review_id=?',[$row['id']]);
             stem_soundbase_query($pdo,'UPDATE stem_listening_reviews SET feedback=?,feedback_at=? WHERE id=?',[$vote,time(),$row['id']]);
         }else throw new DomainException('Invalid feedback.',422);
         $pdo->commit();return $row['content']??null;

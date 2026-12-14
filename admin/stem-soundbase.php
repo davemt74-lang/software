@@ -34,6 +34,26 @@ require __DIR__.'/_header.php';
 <div class="totals"><?php foreach(['accept'=>'Accepted','adjust'=>'Adjusted','reject'=>'Rejected','adapted'=>'Used prior choices','copies'=>'WAV copies'] as $key=>$label): ?>
 <div><?= $label ?><b><?= number_format((int)$report['corrections'][$key]) ?></b></div>
 <?php endforeach; ?></div>
+<h3>Music Brain · Learning outcomes</h3>
+<p>Compare choices made with and without earlier feedback. Rates describe artist decisions. Different material and small samples can change the results.</p>
+<?php
+$rate=static fn(int $n,int $total):string=>$total?number_format(100*$n/$total,1).'%':'—';
+$labels=['initial'=>'Marker only','learned'=>'Used earlier choices','peak'=>'High peaks','clip'=>'Clipping','balance'=>'Stereo balance'];
+$counts=$report['corrections'];
+?>
+<div class="totals"><?php foreach(['initial'=>$counts['initial'],'learned'=>$counts['learned']]+$counts['issues'] as $group=>$c):
+    $n=array_sum($c); ?>
+<div><strong><?= e($labels[$group]) ?></strong><b><?= $rate($c['accept'],$n) ?></b>
+Accepted as suggested · <?= $c['accept'] ?> of <?= $n ?><br>Adjusted <?= $c['adjust'] ?> · Rejected <?= $c['reject'] ?> (<?= $rate($c['reject'],$n) ?>)</div>
+<?php endforeach; ?></div>
+<h3>Reference WAV feedback</h3>
+<p>Only current votes on retained WAVs count toward preference rates. Paused preferences are excluded.</p>
+<div class="totals"><?php $outcomes=array_column($report['outcomes'],null,'basis');
+foreach(['initial'=>'Original treatment','learned'=>'Used earlier feedback'] as $group=>$label):
+    $row=$outcomes[$group]??[];$yes=(int)($row['preferred']??0);$no=(int)($row['avoided']??0); ?>
+<div><strong><?= $label ?></strong><b><?= $rate($yes,$yes+$no) ?></b>
+Preferred <?= $yes ?> · Avoided <?= $no ?><br><?= $yes+$no ?> votes across <?= (int)($row['generated']??0) ?> WAVs</div>
+<?php endforeach; ?></div>
 <?php foreach([
     'patterns'=>['Sound patterns',['family'=>'Sound','energy'=>'Energy','concern'=>'Concern','recipe'=>'Astra suggestion','reviewed'=>'Reviews','generated'=>'WAVs','adapted'=>'Adapted','preferred'=>'Preferred','avoided'=>'Avoided']],
     'users'=>['Active artists',['user_id'=>'Artist ID','dispatched'=>'Dispatched','reviewed'=>'Reviews','generated'=>'WAVs','adapted'=>'Adapted','last_at'=>'Latest UTC']]

@@ -258,6 +258,7 @@ $otherTarget['id']=$otherPeak;
 inspection_check($send($otherTarget,1,12)['count']===1,'workspace feedback follows the same artist to another song');
 inspection_check($totals()['copies']===1&&$totals()['accept']===1,'master fingerprint and aggregate');
 require __DIR__.'/stem-inspection-report.php';
+require __DIR__.'/stem-learning.php';
 echo "STEM_CORRECTION_LEARNING=PASS owner, lineage, scopes, weighting, undo, redo, forgetting and admin totals\n";
 $pdo->exec("UPDATE tracks SET updated_at='changed' WHERE id=11");
 inspection_denied(fn()=>$send($makeReport),409);
