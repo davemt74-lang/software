@@ -2,6 +2,12 @@
 
 ## Current state
 
+In the Stem Editor, the artist owner can export a saved [song inspection](STEM-INSPECTION.md#phase-7--export-and-verify)
+as a summary or a private production record and check the original JSON against a VP3 receipt.
+The existing inspection tables hold Phase 7 receipts. This leaves AI Listening off by default.
+The storage and browser acceptance suites cover scope isolation, redaction, mobile downloads,
+offline printing, modified bytes and deletion.
+
 The companion media remote lets an owner enable control on one active Chat
 player. An approved phone with private Agent access can see the title and
 artwork, play or pause, seek and advance an existing queue. The desktop

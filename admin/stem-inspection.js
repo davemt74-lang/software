@@ -118,6 +118,14 @@
     const notice=message=>{status.textContent=message;box.scrollTop=0;};
     const correction=assets.revision&&window.VP3Corrections?.attach({api,add,button,select,engine,time,types,notice});
     const save=button(actions,'Save report',()=>work(async signal=>{await saveReport(signal);render();}));
+    let closeReport;
+    const exportButton=button(actions,'Export report',()=>exportReport(savedId));
+    function exportReport(id,stale=false){
+      if(job||!id||!assets.revision)return;
+      stopPreview();
+      if(!window.VP3StudioReport){notice('Reload Studio to open report exports.');return;}
+      closeReport=window.VP3StudioReport.open(id,stale,{add,button,api,engine,types,kinds,states,time,assessment,reasons,scoreText});
+    }
     const history=button(actions,'Saved reports',()=>work(showHistory));
     const timeline=button(actions,'Production history',()=>work(productionHistory));
     save.hidden=history.hidden=timeline.hidden=!assets.revision;
@@ -146,6 +154,7 @@
       box.scrollTop=0;
     }
     function dismiss(){
+      closeReport?.();closeReport=null;
       leaveProduction();
       takeOriginChoice();job?.abort();stopPreview();box.close();
     }
@@ -156,6 +165,7 @@
       if(play)play.disabled=!!job;
       save.disabled=!!job||!!savedId;save.textContent=savedId?'Saved':'Save report';
       save.hidden=!assets.revision||!report.length;
+      exportButton.hidden=!assets.revision||!savedId;exportButton.disabled=!!job;
       pins.hidden=clear.hidden=!report.length&&!problems.length;
       pins.disabled=clear.disabled=history.disabled=timeline.disabled=!!job;
       pins.textContent=displayPins?'Hide markers':'Show markers';
@@ -174,6 +184,7 @@
       }finally{job=null;updateActions();}
     }
     function reset(){
+      closeReport?.();closeReport=null;
       leaveProduction();
       stopPreview();report=[];points=[];problems=[];skipped=active=selected=page=0;observedMix=savedId='';
       archive.replaceChildren();content.replaceChildren();paintLane();updateActions();
@@ -284,6 +295,7 @@
       add(details,'p',(mixOnly?'Settings only':'Browser file')+' · SHA-256','vi-note');
       add(details,'code',entry.fingerprint);
       const controls=add(card,'div','','vi-actions');
+      button(controls,current?'Export report':'Verify JSON',()=>exportReport(entry.run,!current));
       const result=add(card,'p','','vi-compare');result.setAttribute('role','status');
       if(!rows.has(key)){result.textContent='Source no longer loaded.';return;}
       button(controls,mixOnly?'Compare settings':'Compare file',()=>work(async signal=>{
@@ -436,6 +448,7 @@
         add(item,'span',[stamp(row.created_at),counted(row.source_count,'source'),counted(row.finding_count,'marker'),
           Number(row.schema_version)===2?'AI origin':'',stale?'Earlier revision':''].filter(Boolean).join(' · '));
         button(item,'Open',()=>work(signal=>openSaved(row.run_id,signal))).disabled=stale;
+        button(item,stale?'Verify JSON':'Export',()=>exportReport(row.run_id,stale));
         button(item,'Delete',()=>work(async signal=>{
           if(!confirm('Delete this saved inspection and its markers? The song and stems stay unchanged.'))return;
           await api('remove',{id:row.run_id},signal);signal.throwIfAborted();
