@@ -53,7 +53,7 @@
     });
   });
 
-  function attach({panel,root,cfg,assets,call,run,notify,add,select,button,tick,draft,invalidate,plan}){
+  function attach({panel,root,cfg,assets,call,run,notify,add,select,button,tick,draft,invalidate,plan,compute}){
     if(!api){
       api=call;storageKey='vp3.revisions.'+assets.revision;
       try{
@@ -71,7 +71,10 @@
       const input=add(add(p,'label',title),'input');input.type=type;input.value=value;input.setAttribute('aria-label',title);
       return input;
     };
+    const versions=window.VP3MixVersions?.attach({panel,root,cfg,assets,call,run,notify,add,select,button,tick,invalidate,plan,
+      compute,pass,load,uuid,field,box,row,note,rows,duration,header,name,fingerprint,amountText});
     function stop(){
+      versions?.stop();
       for(const el of panel.querySelectorAll('audio'))el.pause();
       if(player){player.pause();player.removeAttribute('src');player.remove();player=null;}
       if(url)URL.revokeObjectURL(url);url='';
@@ -94,6 +97,12 @@
           if(!confirm('Discard unsent changes to history? Your local mix stays as edited. Check learning in My Soundbase.'))return;
           queue.clear();persist();await load(s);
         }));
+      }
+      if(versions&&!queue.size){
+        if(draft?.versions){
+          const compose=draft.compose;draft=null;await versions.open(signal,compose);return;
+        }
+        if(!selected)versions.entry();
       }
       const item=list.items.find(n=>n.note_id===selected);
       if(item&&!queue.size)return showNote(item);
@@ -192,10 +201,11 @@
           el.onloadedmetadata=()=>{if(n.position_ms<el.duration*1000)el.currentTime=n.position_ms/1000;};
         }
       }
+      if(n.versions?.length&&versions)button(title,'Open mix versions',()=>run(s=>versions.open(s)));
       if(n.edits.length)add(panel,'h3','Revision history');
       for(const e of n.edits)historyCard(e,n,reload);
     }
-    async function pass(span,lanes,solo,omit,signal,inspectOnly=false){
+    async function pass(span,lanes,solo,omit,signal,inspectOnly=false,analyze=null){
       const r=runtime();
       if(!whole.safe()||!audio.canInspect()||r.isPlaying()||r.inspectionClock().loop)
         throw Error('Load all stems, finish recording and stop playback and looping first.');
@@ -204,7 +214,8 @@
       const from=inspectOnly?Math.min(span.start,duration()-length):span.from;
       const release=r.inspectionEdit(lanes,solo,'',omit);
       try{
-        const captured=await whole.pass(from/1000,length/1000,[],stamp,signal,t=>notify('Listening · '+t),null,engine.capture,inspectOnly);
+        const captured=await whole.pass(from/1000,length/1000,[],stamp,signal,t=>notify('Listening · '+t),null,analyze||engine.capture,inspectOnly);
+        if(analyze)return captured;
         if(captured.data.length<length*96)throw Error('The passage ended early. Choose a shorter section and listen again.');
         return captured;
       }finally{

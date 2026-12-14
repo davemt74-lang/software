@@ -271,7 +271,9 @@ function stem_revision_preferences(PDO $p,array $artist): array
         try{$ctx=$contexts[$track]??=stem_inspection_context($p,$artist,$track);}
         catch(DomainException){continue;}
         if($ctx['revision']!==$row['media_revision']||!isset($ctx['keys']['stem-'.$row['stem_id']]))continue;
-        $row['start']=json_decode($row['details'],true)['start'];
+        $detail=json_decode($row['details'],true);
+        $row['start']=$detail['start'];
+        if(isset($detail['mixVersion']))$row['mix_version']=$detail['mixVersion'];
         unset($row['details']);
         $out[]=$row;
     }

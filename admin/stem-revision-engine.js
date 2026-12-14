@@ -12,6 +12,8 @@
     return Number(m[1])*60000+Number(m[2])*1000+Number((m[3]||'').padEnd(3,'0'));
   }
   function draft(message){
+    if(/^(?:prepare|build|make|start|open|show)(?: me)?(?: a| my)? (?:mix 2|second mix|mix versions?)(?: from (?:my |the )?(?:open )?(?:mix )?notes)?(?:[.!?]\s*(?:let me hear the changes first[.!?]?)?)?$/i.test(message.trim()))
+      return {versions:true,compose:/^(prepare|build|make|start)/i.test(message)};
     if(/^show (?:my )?(?:mix revisions|mix notes|revision list)[.!?]?$/i.test(message))return {};
     const m=/^(?:flag|mark|note) (.{1,400}?) at (\d{1,4}:[0-5]?\d(?:\.\d{1,3})?)[.!?]?$/i.exec(message.trim());
     return m?{body:m[1],ms:parse(m[2])}:null;

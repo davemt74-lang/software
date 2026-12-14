@@ -415,7 +415,7 @@
     reset();root.oncancel=e=>{e.preventDefault();end();};
     document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',end,{once:true});
     if(revisions)revisionUI=window.VP3Revisions.attach({
-      panel:revisions,root,cfg,assets,call,run,notify,add,select,button,tick,draft,
+      panel:revisions,root,cfg,assets,call,run,notify,add,select,button,tick,draft,compute,
       invalidate:()=>{reset();source.value='mix';},
       plan:()=>{reset();source.value='mix';show(0);}
     });

@@ -96,7 +96,7 @@ require_once __DIR__.'/includes/stem-learning-view.php';
 <h3>Passage revisions</h3>
 <p>For a matching move in the same song, Studio suggests the latest active amount on that stem. Pause or forget a move to stop using it.</p>
 <?php foreach($moves as $move): ?>
-<section><span class="kicker"><?= (int)$move['learning']===1?'Active':'Paused' ?> · Edit <?= e(substr($move['edit_id'],0,8)) ?></span>
+<section><span class="kicker"><?= (int)$move['learning']===1?'Active':'Paused' ?><?= isset($move['mix_version'])?' · Mix version '.e(substr($move['mix_version'],0,8)):'' ?> · Edit <?= e(substr($move['edit_id'],0,8)) ?></span>
 <h3><?= e($move['title']) ?> · <?= e(stem_library_time((int)$move['start'])) ?></h3>
 <p>Stem #<?= (int)$move['stem_id'] ?> · <?= e($move['control']==='volume'?sprintf('%+.1f dB',$move['amount']/10):sprintf('%+d%% pan',$move['amount'])) ?> · This song only</p>
 <form method="post" action="<?= e($back) ?>"><?= csrf_field() ?>

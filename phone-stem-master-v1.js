@@ -41,16 +41,18 @@
       if(!r.ok||!data?.ok)throw Error(data?.error||'Review unavailable. Check your connection.');
       return data;
     }
-    function review(row){
+    function review(original){
+      const batch=original.passages,section=batch?.find(s=>!s.done);
+      const row=section?{...original,...section,pair:true}:original;
       clear();selection=row.id;host.hidden=false;
       const signal=(controller=new AbortController()).signal;
       const box=add(host,'article');
       box.tabIndex=-1;box.dataset.mixReview=row.id;
       button(box,'All mix reviews',()=>{clear();void refresh();});
       const count=row.pair?2:3,labels=row.pair?['Original','Revision','No difference','Needs work']:names;
-      add(box,'h2',row.pair?'Blind revision review':'Blind mix review');
+      add(box,'h2',section?'Passage '+(section.index+1)+' of '+batch.length:row.pair?'Blind revision review':'Blind mix review');
       add(box,'p',clock(row.from/48000)+' – '+clock((row.from+row.frames)/48000)+' · '+new Date(row.created*1000).toLocaleString());
-      add(box,'p',row.pair?'Listen to both clips, then send your preference or ask for another edit.':'Play A, B and C, then choose a favorite. Your notes and choice go privately to the artist.');
+      add(box,'p',section?'Compare both clips or leave this passage unanswered. Each decision is saved separately.':row.pair?'Listen to both clips, then send your preference or ask for another edit.':'Play A, B and C, then choose a favorite. Your notes and choice go privately to the artist.');
       const status=add(box,'p','Choose a version.');status.role='status';
       const actions=add(box,'section'),switcher=add(actions,'div','','phone-media-review-actions');
       const player=add(actions,'audio');player.controls=true;player.preload='metadata';player.hidden=true;
@@ -66,14 +68,30 @@
       const choice=add(decide,'select');choice.setAttribute('aria-label','My favorite');
       choice.add(new Option('Choose a favorite',''));
       for(let i=0;i<labels.length;i++)choice.add(new Option(i<count?letters[i]:labels[i],i));
-      const submit=button(decide,'Send feedback to Studio',async()=>{
+      if(section){text.hidden=true;mark.hidden=true;}
+      const finish=result=>{
+        const next={...original,passages:result.passages};
+        if(next.passages.some(p=>!p.done)){review(next);return;}
+        clearTimeout(expiry);release();actions.remove();status.textContent='Review complete. Your choices went privately to Studio.';
+      };
+      const submit=button(decide,section?'Save choice':'Send feedback to Studio',async()=>{
         if(busy||heard.size!==count||!choice.value||text.value.trim())return;
         busy=true;update();player.pause();
         try{
-          const result=await request('vote',{id:row.id,slot:Number(choice.value),notes,confirmed:true},signal);
+          const result=await request('vote',{id:row.id,slot:Number(choice.value),section:section?.index,notes,confirmed:true},signal);
           if(signal.aborted)return;
+          if(section){finish(result);return;}
           clearTimeout(expiry);release();actions.remove();
           status.textContent='Sent to Studio. You chose '+labels[result.winner]+'. '+Array.from(result.order,(index,i)=>letters[i]+' · '+labels[index]).join('  /  ')+'.';
+        }catch(e){if(!signal.aborted)status.textContent=e.message;}
+        finally{busy=false;update();}
+      });
+      if(section)button(actions,'Leave unanswered',async()=>{
+        if(busy)return;
+        busy=true;update();player.pause();
+        try{
+          const data=await request('vote',{id:row.id,section:section.index,slot:4,confirmed:true},signal);
+          if(!signal.aborted)finish(data);
         }catch(e){if(!signal.aborted)status.textContent=e.message;}
         finally{busy=false;update();}
       });
@@ -91,7 +109,7 @@
         try{
           for(let part=0;part*partFrames<row.frames;part++){
             status.textContent='Loading '+letter+' · '+(part+1)+' of '+Math.ceil(row.frames/partFrames);
-            const bytes=await request('block',{id:row.id,slot,part},signal);
+            const bytes=await request('block',{id:row.id,section:section?.index,slot,part},signal);
             signal.throwIfAborted();
             if(bytes.byteLength!==Math.min(row.frames-partFrames*part,partFrames)*4)throw Error('Incomplete version.');
             parts.push(bytes);
@@ -128,8 +146,9 @@
           if(focus)add(host,'p','This review has ended or is no longer shared with this phone.');
           for(const row of items){
             const card=add(host,'article');
-            add(card,'p',new Date(row.created*1000).toLocaleString()+' · '+clock(row.frames/48000)+' per version');
-            button(card,row.pair?'Compare two versions':'Compare three mixes',()=>review(row));
+            add(card,'p',new Date(row.created*1000).toLocaleString()+' · '+(row.passages?
+              row.passages.filter(s=>s.done).length+' of '+row.passages.length+' passages reviewed':clock(row.frames/48000)+' per version'));
+            button(card,row.passages?'Compare passages':row.pair?'Compare two versions':'Compare three mixes',()=>review(row));
           }
         }
       }catch(e){

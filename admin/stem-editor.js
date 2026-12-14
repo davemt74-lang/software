@@ -22987,8 +22987,17 @@
     ensureAudioGraph,engineeringEffect,applyWholeMix,seekTo,
     revisionHistory(token,action){
       if(!token||playing||inspectionPass)return false;
-      const top=(action==='undo'?undoStack:redoStack).at(-1);
+      const top=(action==='redo'?redoStack:undoStack).at(-1);
       if(inspectionEdits.get(top)!==token)return false;
+      // A local verification failure never became a saved edit. Do not send an
+      // undo receipt or leave an unverified group available for Redo.
+      if(action==='discard'&&token.startsWith('version:')){
+        if(recordingActive||recordingStopping||recordingPendingSave)return false;
+        inspectionEdits.delete(top);
+        if(!undoLastChange())return false;
+        redoStack.pop();
+        return true;
+      }
       return action==='undo'?undoLastChange():action==='redo'&&redoLastChange();
     },
     inspectionClock:()=>({duration,loop:loopActive}),
@@ -22999,9 +23008,10 @@
       const lanes=new Map();
       for(const {id,parameter,points} of changes){
         const stem=stemById(id);
-        if(!stem||lanes.has(stem)||!['volume','pan'].includes(parameter)||!Array.isArray(points)||!points.length||points.length>64||
-          points.some(p=>!Number.isFinite(p.t)||!Number.isFinite(p.v)))throw Error('Invalid correction lane.');
-        lanes.set(stem,{[parameter]:normalizeAutomation({[parameter]:points})[parameter]});
+        if(!stem||lanes.get(stem)?.[parameter]||!['volume','pan'].includes(parameter)||!Array.isArray(points)||(token&&!points.length)||points.length>64||
+          points.some((p,i)=>!Number.isFinite(p.t)||!Number.isFinite(p.v)||p.t<0||p.t>duration+.001||
+            i&&p.t<=points[i-1].t||(parameter==='pan'?Math.abs(p.v)>1:p.v<0||p.v>1.5)))throw Error('Invalid correction lane.');
+        lanes.set(stem,{...lanes.get(stem),[parameter]:normalizeAutomation({[parameter]:points})[parameter]});
       }
       if(!token){
         const pass=inspectionPass={lanes,solo,omit};
