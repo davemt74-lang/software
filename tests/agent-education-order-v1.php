@@ -68,6 +68,10 @@ if(in_array('--emit-order',$argv,true))echo 'ORDER_JSON='.json_encode($packOrder
 
 // Phase 10 · real discovery controls, delivery, knowledge and grading.
 $stage10=$checks;
+// The shared image fixture uses INTEGER. Match the Cloud parent key before
+// installing the real Main Feed table with its conversation foreign key.
+if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')
+    $pdo->exec('ALTER TABLE chat_conversations MODIFY id BIGINT UNSIGNED NOT NULL');
 vp3_main_feed_install_v1($pdo);
 $pdo->exec("INSERT INTO agent_main_feeds_v1(owner_user_id,conversation_id) VALUES(1,11)");
 $change('reset_order',$open());
