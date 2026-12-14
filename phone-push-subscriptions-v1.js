@@ -16,6 +16,7 @@
     let d=null,ready=false,version=0,busy=false,inspecting=false,checkedAt=0,registration=null,local=null,localHash='',localKeyOK=false,observed=false,notice='';
     let autoAttempt='',autoAt=0,nextAdoption=0,pendingChoice=null;
     let testRequest=null,testReceipt=null,testNotice='',pendingEvent=null,resolving=false;
+    let resolveTimer=null,resolveAttempts=0,markerState=null,markerWrite=Promise.resolve();
     const reference=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
     const epoch=value=>Number.isSafeInteger(value)&&value>=0;
     const testStates=new Set(['queued','accepted','retry','uncertain','failed','cancelled','expired']);
@@ -27,7 +28,7 @@
     const sameLocal=p=>!!local&&localKeyOK&&registered(p)&&localHash===p.endpoint_hash;
     const binding=()=>({device_id:d?.id,subscription_revision:view()?.revision,key_id:view()?.key_id});
     const current=expected=>connected()&&d.id===expected.device_id&&view()?.revision===expected.subscription_revision&&view()?.key_id===expected.key_id;
-    const canTest=()=>d?.status==='approved'&&usable()&&supported()&&installed()&&registration&&observed&&exact(registration)&&sameLocal(view())&&permission()==='granted'&&view()?.delivery?.enabled===true&&view()?.delivery?.ready===true;
+    const canTest=()=>d?.status==='approved'&&view()?.default_enabled!==false&&usable()&&supported()&&installed()&&registration&&observed&&exact(registration)&&sameLocal(view())&&permission()==='granted'&&view()?.delivery?.enabled===true&&view()?.delivery?.ready===true;
     function testResult(raw,expected){
       if(!raw||!reference(raw.event_ref)||raw.device_id!==expected.device_id||raw.subscription_revision!==expected.subscription_revision||!testStates.has(raw.state))return null;
       const result={event_ref:raw.event_ref,device_id:raw.device_id,subscription_revision:raw.subscription_revision,state:raw.state};
@@ -37,11 +38,13 @@
       if(result.created_epoch<1||result.expires_epoch<=result.created_epoch||[result.provider_accepted_epoch,result.client_observed_epoch,result.opened_epoch].some(value=>value>Math.floor(Date.now()/1000)+300))return null;
       return result;
     }
-    const testSettled=receipt=>receipt&&(receipt.client_observed_epoch>0||receipt.opened_epoch>0||['failed','cancelled','expired'].includes(receipt.state)||receipt.expires_epoch<=Math.floor(Date.now()/1000));
+    const notShown=receipt=>view()?.delivery?.history?.items?.some(item=>item.event_ref===receipt.event_ref&&item.stage==='not_shown');
+    const testSettled=receipt=>receipt&&(receipt.client_observed_epoch>0||receipt.opened_epoch>0||notShown(receipt)||['failed','cancelled','expired'].includes(receipt.state)||receipt.expires_epoch<=Math.floor(Date.now()/1000));
     function testDescription(receipt){
       if(['cancelled','expired'].includes(receipt.state))return 'This test notification is no longer active. Send another test when notifications are ready.';
       if(receipt.opened_epoch>0)return 'The test notification was opened in VP3 Phone.';
       if(receipt.client_observed_epoch>0)return 'This installation reported showing the test notification.';
+      if(notShown(receipt))return 'This phone could not show the alert. Check notification history for details.';
       if(receipt.state==='failed')return 'The test could not be sent. Check your notification setup before trying again.';
       if(receipt.expires_epoch<=Math.floor(Date.now()/1000))return 'The test notification window expired without a display report. Send another test when notifications are ready.';
       if(receipt.provider_accepted_epoch>0||receipt.state==='accepted')return 'The push service accepted the test. Display on this device is not confirmed.';
@@ -51,6 +54,7 @@
     }
     function deliveryLabel(){
       const p=view(),delivery=p?.delivery,expected=binding();
+      if(p?.default_enabled===false)return testNotice||'Turn Notifications On to receive alerts and send a test.';
       const saved=testResult(delivery?.last_test,expected),own=testResult(testReceipt,expected);
       const receipt=saved&&(!own||saved.event_ref===own.event_ref||saved.created_epoch>own.created_epoch)?saved:own;
       let problem='';
@@ -74,14 +78,23 @@
         url.searchParams.delete('push_event');history.replaceState(null,'',url.pathname+url.search+url.hash);
       }catch(_error){pendingEvent=null;}
     }
+    function cancelNavigation(){
+      if(resolveTimer!==null)clearTimeout(resolveTimer);
+      resolveTimer=null;resolveAttempts=0;pendingEvent=null;
+    }
+    function openHistory(ref){
+      const p=view();
+      if(!usable()||resolving||pendingEvent||d?.status!=='approved'||p?.default_enabled===false||!registered(p))return;
+      if(!reference(ref)||!p.delivery?.history?.items?.some(item=>item.event_ref===ref&&item.subscription_revision===p.revision))return;
+      pendingEvent=ref;void resolveNavigation();
+    }
     async function resolveNavigation(){
-      if(!pendingEvent||resolving||!ready||document.hidden||navigator.onLine===false||d?.status!=='approved')return;
+      if(!pendingEvent||resolving||resolveTimer!==null||!ready||document.hidden||navigator.onLine===false||d?.status!=='approved')return;
       const expected=binding(),ref=pendingEvent,v=version;resolving=true;
       try{
         const result=await request('push_resolve',{device_id:expected.device_id,event_ref:ref});
-        if(v!==version||!current(expected))return;
+        if(v!==version||!current(expected)||pendingEvent!==ref)return;
         if(document.hidden||!ready)return;
-        pendingEvent=null;
         const receipt=testResult(result,expected);
         if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','location','chat','requests','agent','owner','editor','reminder'].includes(result.target.tab))throw Error('Notification source unavailable');
         const target={tab:result.target.tab};
@@ -110,10 +123,26 @@
         if(target.tab==='reminder'){if(!reference(result.target.reminder_ref))throw Error('Invalid notification source');target.reminder_ref=result.target.reminder_ref;}
         if(target.tab==='editor'&&result.target.assignment_ref){if(!reference(result.target.assignment_ref))throw Error('Invalid notification source');target.assignment_ref=result.target.assignment_ref;}
         else if(target.tab==='editor'){if(!reference(result.target.media_review_ref))throw Error('Invalid notification source');target.media_review_ref=result.target.media_review_ref;}
+        cancelNavigation();
         testNotice=result.target.tab==='info'?'Notification opened in VP3 Phone.':'';render();
-        onResolved({event_ref:ref,device_id:expected.device_id,subscription_revision:expected.subscription_revision,state:receipt.state,opened_epoch:receipt.opened_epoch,target});
-      }catch(_error){if(v===version&&current(expected)){pendingEvent=null;testNotice='This notification is no longer available. Review the current connection in VP3 Phone.';render();onUnavailable();}}
-      finally{if(v===version)resolving=false;}
+        await onResolved({event_ref:ref,device_id:expected.device_id,subscription_revision:expected.subscription_revision,state:receipt.state,opened_epoch:receipt.opened_epoch,target});
+      }catch(error){
+        if(v!==version||!current(expected))return;
+        const policy=window.VP3PhoneReadsV1;
+        const temporary=![401,403,404,409,410,422].includes(error?.status)&&policy?.temporary(error);
+        // Resolving the same event preserves its first open time. Schedule outside
+        // the phone action queue so Stop and Disconnect never wait for backoff.
+        if(temporary&&pendingEvent===ref&&resolveAttempts<2&&!(error.retryAfter>8000)){
+          const delay=Math.max(error.retryAfter||0,policy.delay(resolveAttempts++));
+          testNotice='Reconnecting to open your notification…';render();
+          resolveTimer=setTimeout(()=>{resolveTimer=null;void resolveNavigation();},delay);
+          return;
+        }
+        cancelNavigation();
+        testNotice=temporary?'Could not reconnect. Open the alert from notification history when you’re back online.':
+          'This notification is no longer available. Review the current connection in VP3 Phone.';
+        render();onUnavailable();
+      }finally{if(v===version)resolving=false;}
     }
     function keyBytes(value){
       const binary=atob(value.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-value.length%4)%4));
@@ -157,7 +186,9 @@
         else if(perm==='granted')label='Permission allowed · preparing notifications…';
         else label='Allow notifications for VP3 Phone on this device.';
       }
-      window.VP3PhonePushHistoryV1?.(historyHost,p?.delivery?.history);
+      window.VP3PhonePushHistoryV1?.(historyHost,p?.delivery?.history,
+        d?.status==='approved'&&registered(p)&&p.default_enabled!==false
+          ?{revision:p.revision,available:ready&&navigator.onLine!==false,open:openHistory}:null);
       if(status.textContent!==label)status.textContent=label;
       if(feedback.textContent!==notice)feedback.textContent=notice;
       if(testState){testState.hidden=!isApproved;if(testState.textContent!==deliveryLabel())testState.textContent=deliveryLabel();}
@@ -185,17 +216,32 @@
       const key=[id,p.revision,p.key_id].join(':');
       if(autoAttempt===key&&performance.now()-autoAt<30000)return;
       autoAttempt=key;autoAt=performance.now();busy=true;render();
+      const active=()=>v===version&&d?.id===id&&!document.hidden&&ready&&navigator.onLine!==false&&exact(registration)
+        &&view()?.key_id===p.key_id&&view()?.revision===p.revision&&view()?.default_enabled===true&&permission()==='granted';
       try{
-        const sub=local||await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(p.application_server_key)});
-        if(v!==version||d?.id!==id||document.hidden||!ready||view()?.revision!==p.revision||view()?.default_enabled===false)return;
-        if(permission()!=='granted'||!keyMatches(sub,p))throw Error('Permission not confirmed');
-        const raw=sub.toJSON(),subscription={endpoint:raw.endpoint,expirationTime:raw.expirationTime??null,keys:{p256dh:raw.keys.p256dh,auth:raw.keys.auth}};
-        const hash=await fingerprint(subscription.endpoint);
-        if(v!==version||d?.id!==id||document.hidden||!ready||view()?.revision!==p.revision||view()?.default_enabled===false)return;
-        const result=await request('push_register',{device_id:id,subscription_revision:p.revision,confirmed:true,automatic:true,key_id:p.key_id,subscription});
-        if(v!==version||d?.id!==id)return;
-        if(result.push?.state!=='registered'||result.push.endpoint_hash!==hash)throw Error('Subscription not confirmed');
-        d={...d,push:result.push};local=sub;localHash=hash;localKeyOK=true;observed=true;notice='';
+        for(let attempt=0;attempt<2&&active();attempt++){
+          const sub=local||await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(p.application_server_key)});
+          if(!active())return;
+          if(!keyMatches(sub,p))throw Error('Permission not confirmed');
+          const raw=sub.toJSON(),subscription={endpoint:raw.endpoint,expirationTime:raw.expirationTime??null,keys:{p256dh:raw.keys.p256dh,auth:raw.keys.auth}};
+          const hash=await fingerprint(subscription.endpoint);
+          if(!active())return;
+          const result=await request('push_register',{device_id:id,subscription_revision:p.revision,confirmed:true,automatic:true,key_id:p.key_id,subscription});
+          if(v!==version||d?.id!==id)return;
+          if(attempt===0&&result.renew_subscription===true&&result.push?.state==='off'&&result.push.revision===p.revision
+              &&result.push.default_enabled===true&&active()){
+            const saved=await registration.pushManager.getSubscription();
+            if(!active()||!saved||!keyMatches(saved,p)||JSON.stringify(saved.toJSON())!==JSON.stringify(raw))return;
+            if(!await saved.unsubscribe())throw Error('Subscription could not be renewed');
+            if(!active())return;
+            local=null;localKeyOK=false;localHash='';
+            continue;
+          }
+          if(result.push?.state!=='registered'||result.push.endpoint_hash!==hash||result.push.default_enabled===false)throw Error('Subscription not confirmed');
+          if(![p.revision,result.push.revision].includes(view()?.revision)||view()?.default_enabled===false)return;
+          d={...d,push:result.push};local=sub;localHash=hash;localKeyOK=true;observed=true;notice='';
+          break;
+        }
       }catch(_error){if(v===version)notice='Automatic notification setup could not be confirmed. Open Notifications to check the connection.';}
       finally{if(v===version){busy=false;render();}}
     }
@@ -204,14 +250,29 @@
       // Called synchronously from Connect, before any network wait.
       try{void Notification.requestPermission().then(()=>{render();void inspect(true);}).catch(()=>{});}catch(_error){}
     }
+    // The server choice is authoritative. Repair a missed cache write after a
+    // page close, switch response loss or new pairing, in acknowledgement order.
+    function syncMute(enabled){
+      if(!window.caches||typeof enabled!=='boolean'||markerState===enabled)return markerWrite;
+      markerState=enabled;
+      const marker='vp3-phone-notifications-off:'+scope.pathname;
+      markerWrite=markerWrite.then(async()=>{
+        if(enabled)await window.caches.delete(marker);
+        else await window.caches.open(marker);
+      }).catch(()=>{markerState=null;});
+      return markerWrite;
+    }
     function reset(){
       version++;autoAttempt='';autoAt=0;nextAdoption=0;pendingChoice=null;registration=null;local=null;localHash='';localKeyOK=false;observed=false;checkedAt=0;notice='';testRequest=testReceipt=null;testNotice='';resolving=busy=inspecting=false;
     }
     function bind(next,available){
       const changed=(next?.id||null)!==(d?.id||null)||next?.status!==d?.status||next?.push?.key_id!==d?.push?.key_id;
-      if(changed){if(d?.id)pendingEvent=null;reset();}
-      else if(next?.push?.revision!==d?.push?.revision){testRequest=testReceipt=null;testNotice='';}
+      if(changed){
+        if(d?.id&&!(d.id===next?.id&&d.status==='pending'&&next.status==='approved'))cancelNavigation();
+        reset();
+      }else if(next?.push?.revision!==d?.push?.revision){cancelNavigation();testRequest=testReceipt=null;testNotice='';}
       d=next;ready=Boolean(available);
+      if(ready&&connected()&&!busy&&view()?.single_switch===true)void syncMute(view().default_enabled);
       render();
       if(ready&&connected()&&view()?.single_switch===false&&!busy&&!document.hidden && Date.now()>=nextAdoption){
         nextAdoption=Date.now()+10000;
@@ -229,11 +290,8 @@
         if(v!==version||d?.id!==id)return;
         if(result.push?.single_switch!==true || (typeof enabled==='boolean' && result.push.default_enabled!==enabled))throw Error();
         d={...d,push:result.push};
-        try{
-          const marker='vp3-phone-notifications-off:'+scope.pathname;
-          if(result.push.default_enabled)await window.caches?.delete(marker);
-          else await window.caches?.open(marker);
-        }catch{/* Server preference is already saved. Continue revoking the local subscription. */}
+        await syncMute(result.push.default_enabled);
+        if(v!==version||d?.id!==id)return;
         if(enabled===false&&sub){try{await sub.unsubscribe();}catch{}}
         if(enabled===true){autoAttempt='';autoAt=0;}
       }catch{
@@ -274,7 +332,7 @@
     },true);
     navigator.serviceWorker?.addEventListener?.('controllerchange',()=>{render();void inspect(true);});
     window.addEventListener('pageshow',()=>{render();void inspect(true);void resolveNavigation();});
-    window.addEventListener('pagehide',()=>{pendingEvent=null;reset();ready=false;render();});
+    window.addEventListener('pagehide',()=>{cancelNavigation();reset();ready=false;render();});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();void inspect(true);void resolveNavigation();}});
     // Report browser subscription and server delivery independently of the saved toggle.
     function health(){
@@ -292,6 +350,9 @@
       if(delivery.state==='worker_unavailable'||!delivery.ready&&delivery.worker?.state!=='observed')
         return ['warn','Worker overdue','Check the last worker run in Admin → Phone.'];
       if(!delivery.ready)return ['warn','Server setup','Check the notification service in Admin → Phone.'];
+      const last=delivery.history?.items?.find(item=>item.subscription_revision===p.revision&&['not_shown','shown','opened','failed'].includes(item.stage));
+      if(last?.stage==='not_shown')return ['warn','Display failed','Open Notifications to check the last alert and send a test.'];
+      if(last?.stage==='failed')return ['warn','Send failed','Check notification history for the reason and send a test.'];
       return ['ok','Ready','Subscription matched. Send a test to confirm delivery.'];
     }
     consumeNavigation();render();return {bind,connectGesture,health};

@@ -130,6 +130,18 @@ vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transp
 $photoPreview=vp3_phone_device_v1($pdo,$a['token'],'push_preview',['event_ref'=>$requestEvent['event_ref']]);
 ppe_check($photoPreview['activity_preview']===['title'=>'Longfellow','body'=>'Dave has requested a photo.'],'photo request has actual default agent and action');
 ppe_check(vp3_phone_action_caption_v1('gmail_draft','Longfellow')===['Longfellow prepared an email draft'],'draft action uses the verified workspace agent');
+require_once dirname(__DIR__).'/includes/phone-agent-workspace-v1.php';
+$kinds=array_merge(VP3_PHONE_AGENT_KINDS_V1,['photo_request','file_request','file_share','update','question','availability','task','private_chat']);
+$captions=[];
+foreach($kinds as $kind){
+    [$description]=vp3_phone_action_caption_v1($kind,'Dave');
+    ppe_check($description!=='' && !preg_match('/new update|sent (you )?an update|click here/i',$description)
+        && !in_array($description,$captions,true),'specific caption for '.$kind);
+    $captions[]=$description;
+}
+ppe_reject(409,fn()=>vp3_phone_action_caption_v1('unknown','Dave'),'unknown actions cannot silently send a generic caption');
+ppe_check(vp3_phone_push_caption_v1("<b>Dave</b>\n\u{202e}  replied",40)==='Dave replied'
+    &&mb_strlen(vp3_phone_push_caption_v1(str_repeat('📷',200),160))===160,'OS text strips markup and controls and respects Unicode character limits');
 $setMode('action','preview');
 $photoDetail=vp3_phone_device_v1($pdo,$a['token'],'push_preview',['event_ref'=>$requestEvent['event_ref']])['activity_preview'];
 ppe_check($photoDetail===['title'=>'Longfellow','body'=>'Dave has requested a photo. “Private information request”'],'request detail shows the actual question');

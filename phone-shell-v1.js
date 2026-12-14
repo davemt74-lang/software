@@ -17,7 +17,7 @@
       }
       if(view==='notifications'){
         get('notifications')?.scrollIntoView({block:'start'});
-        const target=get('push-enable');if(target&&!target.hidden&&!target.disabled)target.focus({preventScroll:true});
+        const target=get('notification-switch');if(target&&!target.hidden&&!target.disabled)target.focus({preventScroll:true});
       }
     }
     for(const button of root.querySelectorAll('[data-phone-open]'))button.addEventListener('click',event=>{
@@ -43,6 +43,6 @@
       const count=get('requests-count');count.hidden=!active||!known||pending===0;count.textContent=known&&pending>0?String(Math.min(99,pending))+(pending>99?'+':''):'';
       if(get('home-notifications'))get('home-notifications').hidden=!active||device?.push?.state==='registered'&&device?.push?.delivery?.ready===true;
     }
-    return {bind};
+    return {bind,openNotifications:()=>open('notifications')};
   };
 })();

@@ -4,13 +4,16 @@
   const previewLabels={dispatch_action:'Agent name and action delivered with the notification',activity:'Action displayed',background_action:'Action displayed using this phone’s push subscription',private:'Details hidden by your preference',timeout:'Preview timed out',unavailable:'Preview unavailable or no longer current',access:'Phone access could not be verified',no_template:'No description configured for this action',network:'Preview connection failed',invalid:'Preview could not be verified'};
   const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',draft_bundle:'Email drafts',location_visit:'Location update',owner_location:'Owner location',owner_arrival:'Account owner arrived',owner_trip:'Trip update',media_review:'Media review',capture_task:'Capture assignment'};
   const tripLabels={on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended'};
+  labels.not_shown='Phone could not show the alert';
+  kinds.shared_list='Shared list';
+  kinds.task_reminder='Task reminder';
   kinds.owner_trip_dest='Destination changed';
   kinds.owner_trip_here='I’m here';
   kinds.owner_trip_eta='Arrival time changed';
   const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
-  window.VP3PhonePushHistoryV1=(host,history)=>{
+  window.VP3PhonePushHistoryV1=(host,history,actions=null)=>{
     if(!host)return;
-    const signature=JSON.stringify(history||null);if(host.dataset.signature===signature)return;host.dataset.signature=signature;
+    const signature=JSON.stringify([history,actions?.revision,actions?.available]);if(host.dataset.signature===signature)return;host.dataset.signature=signature;
     host.replaceChildren();
     const add=(parent,tag,text)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e;};
     add(host,'h4','Notification history');
@@ -32,6 +35,17 @@
       if(item.explanation)add(li,'p',item.explanation);
       if(Object.hasOwn(previewLabels,item.preview_result))add(li,'p',previewLabels[item.preview_result]);
       if(typeof item.reason==='string'&&item.reason)add(li,'p',item.reason);
+      // Only the receiving installation can ask the holder API to reopen a
+      // delivered item. History itself never carries a destination or body.
+      if(actions && item.subscription_revision===actions.revision && item.kind!=='test'
+          && ['accepted','shown','opened','not_shown','uncertain'].includes(item.stage)){
+        const button=add(li,'button','Open');
+        button.type='button';button.className='secondary';button.disabled=!actions.available;
+        button.setAttribute('aria-label','Open '+title+' from '+stamp(item.created_epoch));
+        button.addEventListener('click',event=>{
+          if(event.isTrusted && !button.disabled)actions.open(item.event_ref);
+        });
+      }
     }
   };
 })();

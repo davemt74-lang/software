@@ -267,7 +267,9 @@ function vp3_phone_push_holder_v1(PDO $pdo,array $d,string $action,array $input,
     $s=vp3_phone_push_row_v1($pdo,$d,true);$rev=(int)($s['revision']??0);
     vp3_phone_push_need_v1(is_int($input['subscription_revision']??null)&&$input['subscription_revision']===$rev&&$rev<9007199254740990,409);
     if(array_key_exists('automatic',$input))vp3_phone_push_need_v1($input['automatic']===true&&$action==='push_register');
-    if(($input['automatic']??false)&&function_exists('vp3_phone_notification_preference_v1'))vp3_phone_push_need_v1((bool)vp3_phone_notification_preference_v1($pdo,$d,true)['enabled'],409);
+    if($action==='push_register' && (($input['automatic']??false)||vp3_phone_uses_notification_switch_v1($d))
+        && function_exists('vp3_phone_notification_preference_v1'))
+        vp3_phone_push_need_v1((bool)vp3_phone_notification_preference_v1($pdo,$d,true)['enabled'],409);
     if($action==='push_disable'){
         if(function_exists('vp3_phone_notification_choice_v1'))vp3_phone_notification_choice_v1($pdo,$d,false);
         if(!$s){vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_push_subscriptions_v1(owner_user_id,device_id,revision,state,created_epoch,updated_epoch) VALUES(?,?,1,'off',?,?)",[(int)$d['owner_user_id'],$d['id'],$now,$now]);}
@@ -286,6 +288,17 @@ function vp3_phone_push_holder_v1(PDO $pdo,array $d,string $action,array $input,
     $q=vp3_phone_sql_v1($pdo,'SELECT owner_user_id,device_id FROM vp3_phone_push_subscriptions_v1 WHERE endpoint_hash=?'.vp3_phone_lock_v1($pdo),[$endpointHash]);
     $other=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
     vp3_phone_push_need_v1(!$other||((int)$other['owner_user_id']===(int)$d['owner_user_id']&&$other['device_id']===$d['id']),409);
+    // Some browsers still return the old subscription after a provider 404/410.
+    // Only request renewal for the exact rejected material of this installation.
+    if(($input['automatic']??false) && $s && $s['state']==='off' && !$other
+        && function_exists('vp3_phone_push_delivery_ready_v1') && vp3_phone_push_delivery_ready_v1($pdo)){
+        $rejected=vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_phone_push_outbox_v1
+            WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND subscription_revision=?
+            AND key_id=? AND payload_hash=? AND state='expired' AND provider_state='expired'
+            AND provider_http_status IN (404,410) LIMIT 1",
+            [(int)$d['owner_user_id'],$d['id'],$d['token_hash'],$rev-1,$keyId,$payloadHash])->fetchColumn();
+        if($rejected)return ['renew_subscription'=>true,'push'=>vp3_phone_push_view_v1($pdo,$d,$now,true,$testKey)];
+    }
     $next=$rev+1;$expires=$sub['expirationTime']===null?null:intdiv($sub['expirationTime'],1000);
     $payload=['owner_user_id'=>(int)$d['owner_user_id'],'device_id'=>$d['id'],'credential_hash'=>$d['token_hash'],'revision'=>$next,'key_id'=>$keyId,'subscription'=>$sub];
     $cipher=ai_encrypt_secret_with_key(json_encode($payload,JSON_THROW_ON_ERROR),$key);

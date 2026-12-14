@@ -68,6 +68,8 @@ function vp3_phone_notification_explanation_v1(array $event,array $status,int $n
     $reason=match(true){
         (int)$event['opened_epoch']>0=>'Opened on the phone.',
         (int)$event['client_observed_epoch']>0=>'The phone reported displaying the alert.',
+        ($event['preview_result']??'')==='display_failed'=>'The phone could not display this alert. Check notification permission on the phone and send a test.',
+        ($event['preview_result']??'')==='preview_failed'=>'The phone could not load a verified description. Check the connection and open the item from notification history.',
         (int)$event['provider_accepted_epoch']>0=>'The push service accepted the alert. The phone has not reported displaying it.',
         ($event['last_code']??'')==='draft_grouped'=>'Included in a grouped email draft notification.',
         ($event['last_code']??'')==='reminder_rescheduled'=>'A later reminder replaced this notification.',
@@ -122,7 +124,8 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
     $deliveryStatus=$saved?vp3_phone_push_delivery_status_v1($pdo,$now):[];
     foreach($saved as $e){
         $row=vp3_phone_push_delivery_public_v1($e);$row['kind']=$e['source_type'];$row['explanation']=vp3_phone_notification_explanation_v1($e,$deliveryStatus,$now);$row['updated_epoch']=(int)$e['updated_epoch'];
-        if (!empty($e['preview_result'])) $row['preview_result']=$e['preview_result'];
+        $displayFailed=in_array($e['preview_result']??'',['display_failed','preview_failed'],true);
+        if (!empty($e['preview_result']) && (!$displayFailed || !$row['opened_epoch'])) $row['preview_result']=$e['preview_result'];
         if($e['source_type']==='owner_trip'){
             $trip=$trips[$e['source_id']]??null;
             if($trip){$row['trip_state']=$trip['state'];$row['trip_ref']=$trip['trip_ref'];}
@@ -132,6 +135,7 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
         $row['stage']=match(true){
             in_array($row['state'],['failed','cancelled','expired'],true)=>$row['state'],
             $row['opened_epoch']>0=>'opened',$row['client_observed_epoch']>0=>'shown',
+            $displayFailed && in_array($row['state'],['accepted','uncertain'],true)=>'not_shown',
             $row['state']==='uncertain'=>'uncertain',$row['expires_epoch']<=$now=>'expired',
             $row['provider_accepted_epoch']>0=>'accepted',in_array($e['state'],['claimed','sending'],true)=>'attempting',
             default=>$row['state'],

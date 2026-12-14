@@ -582,10 +582,14 @@ function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array 
         $native=vp3_phone_agent_workspace_source_v1($pdo,$user,$agent['id'],$row['source_kind'],$row['source_id'],$now);
         if (!$native||!hash_equals($row['source_revision'],$native['source_revision'])||$native['conversation_id']!==(int)$row['conversation_id']
             ||!in_array($native['state'],['ready','needs_review'],true)) return false;
-        if($opening && $row['source_kind']==='gmail_draft' && !empty($native['desktop_reviewed_epoch'])
-            && isset($source['grant_id']) && $source['expires_epoch']>$now-30*86400) return true;
-        if($source['expires_epoch']<=$now || ($native['notification_eligible']??true)===false) return false;
+        // A read suppresses future sends, but does not invalidate a delivered link.
+        // Keep the exact revision, current grant, source access and wake generation.
         $receipt=vp3_phone_agent_workspace_receipt_v1($pdo,['enrollment'=>$e],$row);
+        if($opening && isset($source['grant_id']) && $source['expires_epoch']>$now-30*86400
+            && (int)($source['wake_revision']??0)===(int)($receipt['wake_revision']??0)
+            && (($row['source_kind']==='gmail_draft' && !empty($native['desktop_reviewed_epoch']))
+                || ($native['notification_eligible']??true)!==false))return true;
+        if($source['expires_epoch']<=$now || ($native['notification_eligible']??true)===false) return false;
         return (int)($source['wake_revision']??0)===(int)($receipt['wake_revision']??0)
             &&($receipt['read_epoch']??null)===null&&($receipt['acknowledged_epoch']??null)===null&&(int)($receipt['snoozed_until']??0)<=$now;
     } catch (RuntimeException|DomainException $error) {

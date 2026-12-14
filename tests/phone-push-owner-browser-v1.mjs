@@ -50,6 +50,8 @@ try{
  await page.getByRole('button',{name:'Copy notification health'}).click();
  await page.getByText('Notification health copied.').waitFor();
  const report=await page.evaluate(()=>navigator.clipboard.readText());
+ check(report.includes('Recent alerts (11)')&&report.includes('1 awaiting a display report')&&!report.includes(id)&&!report.includes(attempts[0].request_id),
+   'copied delivery counts omit identifiers and distinguish provider acceptance from display');
  check(report.includes('Worker: stale')&&report.includes('Last worker result: ready (PHP 8.2)')&&report.includes('Status checked:'),'copied health distinguishes a stale heartbeat from its last runtime result');
  check(report.includes('Last test: queued · 0 delivery attempts · Test expires')&&!report.includes('No recorded failure'),'queued report gives actual attempt count and expiry');
  stale=false;

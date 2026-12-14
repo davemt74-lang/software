@@ -19,7 +19,7 @@ try{
     $input=vp3_phone_http_json_v1();
     $pdo=db();
     if(!$pdo||!vp3_phone_push_delivery_ready_v1($pdo))throw new RuntimeException('Upgrade required.',503);
-    // An event capability can only say that showNotification completed. It
+    // An event capability can only report a bounded display outcome. It
     // cannot open a source, authenticate a pairing, or change any subscription.
     vp3_phone_push_delivery_receipt_v1($pdo,$input,time());
     vp3_phone_http_send_v1([]);
