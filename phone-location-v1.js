@@ -207,7 +207,7 @@
   }
   async function transport(action,data,keepalive) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), action === 'chat_send' ? 90000 : action==='task_recipe_preview'?20000 : (['information_attach_file','information_download'].includes(action)||(action==='task_list_reply'&&data.photo))?30000:10000);
+    const timer = setTimeout(() => controller.abort(), action === 'chat_send' ? 90000 : action==='task_recipe_preview'?20000 : (['information_attach_file','information_chunk','information_download'].includes(action)||(action==='task_list_reply'&&data.photo))?30000:10000);
     const target=new URL(endpoint);
     if(action==='information_attach_file')target.searchParams.set('information_file','1');
     try {
@@ -510,6 +510,7 @@
   if(exchange&&infoHost)infoHost.append(exchange.root);
   function renderInformation(){
     if(!infoDetails||!exchange)return;
+    if(device&&available&&!pending&&secure)window.VP3PhoneReplyDraftsV1?.sync(device);
     const permitted=device?.status==='approved'&&available&&!pending&&!dead&&secure&&navigator.onLine!==false&&device.communication?.request_permission_saved===true;
     infoDetails.hidden=!permitted;
     if(!permitted)infoDetails.open=false;

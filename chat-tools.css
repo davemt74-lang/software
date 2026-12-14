@@ -96,3 +96,7 @@
 .vp3-chat-phone-notifications label{display:block;margin:8px 0}
 .vp3-chat-phone-notifications label input[type=checkbox]{margin-right:8px}
 .vp3-chat-phone-notifications button,.vp3-chat-phone-notifications select{min-height:38px;margin:4px 6px 4px 0;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#172033;padding:5px 8px;font:inherit}
+
+.phone-check-result:not(:empty){margin-block:10px;overflow-wrap:anywhere;white-space:pre-wrap}
+.phone-check-result img{display:block;max-width:100%;max-height:52vh;object-fit:contain;border-radius:12px;margin-bottom:8px}
+.phone-check-result button{font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:8px;padding:8px 12px;min-height:44px}
