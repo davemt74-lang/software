@@ -122,6 +122,20 @@ Run **Admin → Database Upgrade** once to add `stem_revision_notes`, `stem_revi
 
 Run `node tests/stem-revisions.mjs` for passage processing and SQLite storage, and `node tests/stem-recovery-browser-v235.mjs` for the editor and paired phone. The browser fixture uses generated audio, two separate browser contexts and a simulated lost receipt. Physical listening and live notification delivery require device verification.
 
+## Phase 12 · Named mix versions
+
+Run **Admin → Database Upgrade** once. In the owner’s Stem Editor, open **Inspect song → Master & review → Revisions → Prepare Mix 2**.
+You can also ask Studio “Prepare Mix 2 from my open notes.” Use “Show mix versions” to reopen a saved draft or comparison.
+
+1. Review the original time, date and source. Only open notes enter a draft. Confirm a range to realign a note after a recording or mix change. Skip a note to leave it open.
+2. Choose **Prepare suggestions**. Inspect the stems heard in each range, choose a move and adjust the amount. Unclear comments require a choice. Each note allows up to eight moves. Overlapping changes of the same amount on a lane merge. Resolve conflicting amounts before playing.
+3. **Play changes** auditions each original and proposed passage in order. Up to 24 passages fit in a version. Each includes up to eight seconds of context. Original and revised replays share one clock. Matching lowers the louder replay only. Any edit requires a new audition.
+4. **Save mix version** stores separate starting and revised mixer checkpoints. Leave both available and unchanged. To edit an alternative, use **Revise a copy**. Reopening verifies the recording, mixer and checkpoints. A new audition is required before applying.
+5. Optionally, send up to six selected pairs to one approved phone. Confirm the destination and times. Phone → Requests opens one blind review. Each answer clears that pair’s temporary audio. Uploads expire after one hour and open requests after 24 hours. A partly answered request keeps submitted decisions when it expires or is revoked. The rest stay unanswered.
+6. **Check whole song** compares both complete mixes before mastering. Inspect new findings before applying. The artist’s confirmation applies the combined automation as one native undo group. If Studio shows **Retry mix history**, retrying resends the decision without changing the mix again. Native Undo and Redo require the matching editor history entry. Use the saved mixes after a reload.
+
+Resolve notes separately. Applied moves go into private history with learning off. Only the owner can intentionally teach an eligible single move on this recording. A multi-move comparison cannot identify a winning move. Keep Astra listening off for local-only analysis. A changed mix needs a new production plan, WAV check and approval before downloading a master.
+
 ## Data and privacy
 
 Inspection runs in a browser worker with same-origin VP3 audio. Technical inspection requires no model. The artist owner can add [local AI pattern screening](STEM-ORIGIN.md) for a single scan. It leaves the existing artist-only AI Listening switch unchanged. The default report lasts for the editor session. **Save report** and **Save & compare** store the measurements in VP3. Artist owners can save, reopen and delete their private reports on projects with owned sources. The API accepts typed correction decisions and rejects arbitrary event writes. Data is unverified browser output. A measurement cannot establish creative authorship, AI origin or rights.

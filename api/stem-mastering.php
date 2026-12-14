@@ -24,7 +24,7 @@ try{
         stem_master_check(is_array($in)&&($in['action']??null)==='put');
         $pcm=file_get_contents('php://input',false,null,0,STEM_MASTER_PART*4+1);
         stem_master_check(is_string($pcm)&&strlen($pcm)<=STEM_MASTER_PART*4);
-    }else $in=vp3_phone_http_json_v1([],['vote'=>32768]);
+    }else $in=vp3_phone_http_json_v1([],['vote'=>32768,'version_save'=>65536,'version_seal'=>65536,'version_send'=>32768]);
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $result=vp3_phone_transaction_v1($pdo,static function()use($pdo,$phone,$in,$pcm,$user){
         if(!$phone)return stem_master_owner($pdo,$user,$in,$pcm);

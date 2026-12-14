@@ -64,7 +64,8 @@ function stem_revision_list(PDO $p,array $ctx): array
             &&isset($ctx['keys']['stem-'.$e['stem_id']])){
             $active[]=['id'=>$e['edit_id'],'stem'=>(int)$e['stem_id'],'control'=>$e['control'],'amount'=>(int)$e['amount']];
         }
-        $items[$e['note_id']]['edits'][]=$e;
+        if(isset($e['details']['mixVersion']))$items[$e['note_id']]['versions'][]=$e;
+        else $items[$e['note_id']]['edits'][]=$e;
     }
     return ['items'=>array_values($items),'active'=>$active,'stamp'=>hash('sha256',json_encode([$ctx['revision'],$active],JSON_THROW_ON_ERROR))];
 }
@@ -77,7 +78,7 @@ function stem_revision_add(PDO $p,array $ctx,array $in,int $now): array
         stem_master_check(is_int($ordinal)&&$ordinal>=0&&$ordinal<12);
         $r=stem_soundbase_query($p,"SELECT r.notes,r.media_revision,l.mix_key FROM stem_master_reviews r
             LEFT JOIN stem_revision_links l ON l.review_id=r.review_id WHERE r.review_id=? AND r.user_id=?
-            AND r.workspace_id=? AND r.track_id=? AND r.phase='done' AND r.goal<>'revision'",[$parent,...$ctx['scope']])->fetch(PDO::FETCH_ASSOC);
+            AND r.workspace_id=? AND r.track_id=? AND r.phase='done' AND r.goal NOT IN ('revision','passages')",[$parent,...$ctx['scope']])->fetch(PDO::FETCH_ASSOC);
         stem_master_check((bool)$r,404);
         $original=json_decode($r['notes']??'[]',true)[$ordinal]??null;
         stem_master_check((bool)$original,404);
@@ -111,6 +112,10 @@ function stem_revision_change(PDO $p,array $ctx,array $in): array
     $op=$in['op']??'';
     $kept=(int)$e['kept'];$learn=(int)$e['learning'];$undone=(int)$e['undone'];
     stem_master_check(($in['version']??null)===(int)$e['version'],409);
+    if(isset($e['details']['mixVersion'])){
+        stem_master_check(in_array($op,['learn','pause','resume','forget'],true),409);
+        if(in_array($op,['learn','resume'],true))stem_version_teachable($p,$ctx,$e);
+    }
     if($op==='undo'||$op==='redo'){
         $undone=(int)($op==='undo');
         if($undone){
@@ -201,6 +206,10 @@ function stem_revision_action(PDO $p,array $ctx,array $in,int $now): array
 
 function stem_revision_clear_transfers(PDO $p,string $note): void
 {
+    // The selection contains validated 32-character note ids, never the original comment.
+    $ids=stem_soundbase_query($p,'SELECT DISTINCT a.review_id FROM stem_mix_passages a
+        JOIN stem_mix_versions v ON a.version_id=v.version_id WHERE v.selection LIKE ?',['%"note":"'.$note.'"%'])->fetchAll(PDO::FETCH_COLUMN);
+    foreach($ids as $id)stem_soundbase_query($p,'DELETE FROM stem_master_reviews WHERE review_id=?',[$id]);
     stem_soundbase_query($p,'DELETE FROM stem_master_reviews WHERE review_id IN (SELECT l.review_id FROM stem_revision_links l
         JOIN stem_revision_edits e ON l.edit_id=e.edit_id WHERE e.note_id=?)',[$note]);
 }
