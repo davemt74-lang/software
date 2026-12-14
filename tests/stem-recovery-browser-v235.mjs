@@ -66,6 +66,7 @@ try{
  fs.writeFileSync(latePath,f.mp3);await page.getByRole('button',{name:`Retry loading track ${late.id}`,exact:true}).click();
  await page.waitForFunction(id=>{const s=window.STONEFELLOW_STUDIO_RUNTIME_V87.getStem(id);return !s.mediaUnavailable&&!!s.waveformData&&!s.waveformError;},late.id,{timeout:15000});
  await (await import('./stem-inspection-browser.mjs')).inspectSong(page);
+ await (await import('./stem-learning-browser.mjs')).learningChecks(browser,f);
  await page.getByRole('button',{name:'Analyze stems',exact:true}).click();
  const panel=page.locator('.vp3-stem-analysis');
  await panel.getByRole('button',{name:'Analyze stems',exact:true}).click();

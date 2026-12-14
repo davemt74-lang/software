@@ -14,14 +14,9 @@ function stem_inspection_context(PDO $pdo,array $user,int $track): array
     $master=stem_soundbase_query($pdo,'SELECT audio_path,updated_at FROM tracks WHERE id=? AND workspace_id=?',
         [$track,$workspace])->fetch(PDO::FETCH_ASSOC);
     if(!$master)throw new DomainException('Song access changed.',403);
-    $sources=stem_soundbase_query($pdo,'SELECT s.id,s.file_path,s.updated_at,s.rpp_fx_summary,s.workspace_id,p.workspace_id AS project_workspace
-        FROM track_stems s LEFT JOIN track_projects p ON p.id=s.project_id AND p.track_id=s.track_id
-        WHERE s.track_id=? AND s.is_active=1 ORDER BY s.id',[$track])->fetchAll(PDO::FETCH_ASSOC);
+    $sources=stem_owned_sources($pdo,$track,$workspace);
     $keys=['master'=>true];
     foreach($sources as $row){
-        if((int)$row['workspace_id']!==$workspace||(int)$row['project_workspace']!==$workspace||
-            preg_match('/Library tempo:\s*[0-9.]+\s*BPM/i',(string)$row['rpp_fx_summary']))
-            throw new DomainException('Only sources owned by this artist workspace can be saved.',403);
         if(!str_contains((string)$row['rpp_fx_summary'],'Empty recording track'))$keys['stem-'.(int)$row['id']]=true;
     }
     if(count($keys)>1)$keys['mix']=true;

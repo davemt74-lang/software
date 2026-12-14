@@ -161,6 +161,7 @@ dialog.vp3-inspect.vi-correct{width:min(590px,96vw);padding-bottom:0;scroll-padd
 .vi-export .vi-downloads a:first-child{background:#72e6ce;color:#082721;border-color:#72e6ce}
 .vi-export .vi-downloads a:hover{border-color:white}
 .vi-export .vi-proof{color-scheme:light;margin-bottom:14px}
+.vp3-inspect .vi-library{display:inline-flex;align-items:center;min-height:44px;color:#89e7d4;padding:0 6px;text-underline-offset:4px}
 .vi-export iframe{position:fixed;left:-200vw;width:1px;height:1px;border:0;pointer-events:none}
 @media(max-width:560px){
   .vi-export .vi-downloads :is(a,button){flex:1 1 28%;font-size:12px}

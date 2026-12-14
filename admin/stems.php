@@ -220,6 +220,7 @@ if(!empty($canProduceTrack)){
         .'<script src="'.$analysisAsset('stem-corrections.js').'"></script>'
         .'<script src="'.$analysisAsset('stem-report.js').'"></script>'
         .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" data-revision="'.e($inspectionRevision).'"'
+        .' data-soundbase="'.e(url('/my-soundbase.php')).'"'
         .' data-master="'.e(url('/media.php?track='.$trackId.'&type=audio')).'"'
         .' data-endpoint="'.e(url('/api/stem-inspection.php')).'" src="'.$analysisAsset('stem-inspection.js').'"></script>';
 }

@@ -156,6 +156,15 @@
       add(why,'summary',types[event.code][0]+' · Why this change?');
       add(why,'p',types[event.code][2](event.value)+' '+(pan?'Check the balance against the artist’s intended placement.':
         'Lowering the level creates room for peaks. It cannot reconstruct distortion already in the recording.'));
+      if(hint.reasons?.length){
+        const unit=n=>pan?n+'% pan':(n/10).toFixed(1)+' dB';
+        add(why,'p','Marker alone · '+unit(hint.base)+'  →  With your choices · '+unit(hint.amount));
+        add(why,'p','VP3 matches the source type, role and issue. The starting value has weight 2. Recent choices count more and this song counts twice. Keeping the original contributes half the tested strength.');
+        for(const r of hint.reasons){
+          const label={accept:'Accepted',adjust:'Adjusted to',reject:'Kept original after testing'}[r.choice];
+          add(why,'p',(r.sameSong?'This song':'Similar source')+' · '+label+' '+unit(r.amount)+' · Weight '+r.weight,'vi-note');
+        }
+      }
       add(box,'p',hint.count?'Suggested using '+hint.count+' matching private choice'+(hint.count===1?'':'s')+'.':
         'Based on this marker. No past choices used.','vi-note');
       const mode=select(box,'Listen in');

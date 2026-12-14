@@ -128,6 +128,10 @@
     }
     const history=button(actions,'Saved reports',()=>work(showHistory));
     const timeline=button(actions,'Production history',()=>work(productionHistory));
+    if(assets.revision&&assets.soundbase){
+      const library=add(actions,'a','My Soundbase','vi-library');
+      library.href=assets.soundbase;
+    }
     save.hidden=history.hidden=timeline.hidden=!assets.revision;
     const pins=button(actions,'Hide markers',()=>{
       displayPins=!displayPins;paintLane();pins.textContent=displayPins?'Hide markers':'Show markers';
@@ -357,7 +361,7 @@
         add(card,'p',new Date(entry.at*1000).toLocaleString()+' · '+time(entry.from)+' – '+time(entry.to)+' · '+entry.mode);
         const label={accept:'Accepted',adjust:'Adjusted',reject:'Kept original'}[entry.choice];
         const units=entry.issue==='balance'&&entry.source==='stem'?entry.amount+'% pan':(entry.amount/10).toFixed(1)+' dB';
-        add(card,'p',label+' · '+units+' · '+correction.scopes[entry.scope]+' · '+entry.status);
+        add(card,'p',label+' · '+units+' · '+correction.scopes[entry.scope]+' · '+entry.status+(entry.paused?' · Learning paused':''));
         const detail=add(card,'details');add(detail,'summary','A/B measurements');
         add(detail,'p','A · '+correction.text(entry.before));add(detail,'p','B · '+correction.text(entry.after));
         if(entry.wav)add(detail,'code','WAV SHA-256 · '+entry.wav);

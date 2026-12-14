@@ -119,6 +119,8 @@ $personalKnowledgeAllowed = personal_capability_has_v242('personal_knowledge.acc
       <section class="profile-agent-view" data-pa-view="agent">
         <div class="profile-agent-panel" id="profileAgentSettings"></div>
         <div class="profile-agent-panel" id="profileImageSettings"></div>
+        <div class="profile-agent-panel"><h2>Studio learning</h2><p>Review your private audio history and control how past choices guide the Stem Editor.</p>
+          <a class="btn" href="<?= e(url('/my-soundbase.php')) ?>">My Soundbase</a></div>
         <div class="profile-agent-panel" id="profilePhoneSettings"></div>
       </section>
 

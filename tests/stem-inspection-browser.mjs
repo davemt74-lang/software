@@ -37,7 +37,8 @@ export async function inspectSong(page){
     assert.equal(req.method(),'POST');assert.ok(req.headers()['x-vp3-csrf']);
     if(body.action.startsWith('correction_')){
       correctionCalls.push(body);
-      return route.fulfill({json:{ok:true,amount:18,count:1,stamp:'b'.repeat(64),decision:'c'.repeat(64)}});
+      return route.fulfill({json:{ok:true,amount:18,count:1,base:10,reasons:[{choice:'adjust',amount:34,sameSong:false,weight:1}],
+        stamp:'b'.repeat(64),decision:'c'.repeat(64)}});
     }
     messages.push(body.action);
     if(body.action==='history'){
@@ -129,6 +130,9 @@ export async function inspectSong(page){
   await compare.waitFor({timeout:7000});
   assert.equal(await compare.getByLabel('Listen in').inputValue(),'solo');
   assert.equal(await compare.getByLabel('How VP3 uses this choice').inputValue(),'history');
+  await compare.locator('summary').first().click();
+  assert.match(await compare.innerText(),/Marker alone · 1.0 dB[\s\S]*With your choices · 1.8 dB[\s\S]*Similar source · Adjusted to 3.4 dB/);
+  await compare.locator('summary').first().click();
   await playBoth();
   assert.deepEqual(before,await studio(),'solo A/B is non-destructive');
   await compare.getByLabel('Listen in').selectOption('mix');

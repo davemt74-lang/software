@@ -120,6 +120,7 @@ sound_denied(fn()=>stem_soundbase_report($pdo,$owner),403);
 $report=stem_soundbase_report($pdo,$admin);
 check_sound($report['summary']['reviewed']===2&&$report['summary']['generated']===2&&$report['summary']['adapted']===1&&count($report['patterns'])===2,'accurate totals');
 check_sound(!str_contains(json_encode($report),'Private')&&!str_contains(json_encode($report),hash('sha256',$wav)),'redacted admin results');
+require __DIR__.'/stem-learning-references.php';
 stem_soundbase_asset($pdo,1,11,$asset,'remove');
 sound_denied(fn()=>stem_soundbase_asset($pdo,1,11,$asset,'download'),404);
 check_sound(stem_soundbase_report($pdo,$admin)['summary']['generated']===2,'usage preserved after removal');
