@@ -333,6 +333,15 @@
   let localSaveTimer = 0;
   let selectedStemId = 0;
 
+  // Preview overrides only the audio graph. No preview data goes into the mix or ledger.
+  let inspectionPass = null;
+  const inspectionEdits = new WeakMap();
+  function transferInspectionEdit(from,to,action) {
+    const token=inspectionEdits.get(from);
+    if (!token) return;
+    inspectionEdits.set(to,token);
+    window.dispatchEvent(new CustomEvent('vp3:inspection-edit',{detail:{token,action}}));
+  }
   const undoStack = [];
   const redoStack = [];
   const undoLimit = 80;
@@ -1105,6 +1114,7 @@
     );
 
     saveLocalStateNow();
+    transferInspectionEdit(previous,current,'undo');
     window.dispatchEvent(new CustomEvent('vp3:studio-undo',{detail:{before:current,after:previous}}));
 
     return true;
@@ -1135,6 +1145,7 @@
     }
     setUndoBaseline(next);
     saveLocalStateNow();
+    transferInspectionEdit(next,current,'redo');
     return true;
   }
 
@@ -6550,16 +6561,11 @@
         : position;
 
     stems.forEach(stem => {
-      const audible =
-        !stem.muted &&
-        (
-          !anySolo ||
-          stem.solo
-        );
+      const audible = inspectionPass?.solo ? Number(stem.id)===inspectionPass.solo : !stem.muted && (!anySolo || stem.solo);
 
       const automatedVolume =
         automationValueAt(
-          stem.automation.volume || [],
+          inspectionPass?.lanes.get(stem)?.volume || stem.automation.volume || [],
           mixTime,
           stem.userGain
         );
@@ -11816,10 +11822,9 @@
     );
 
     stems.forEach(stem => {
-      const volumePoints =
-        stem.automation.volume || [];
-      const panPoints =
-        stem.automation.pan || [];
+      const pending=inspectionPass?.lanes.get(stem);
+      const volumePoints = pending?.volume || stem.automation.volume || [];
+      const panPoints = pending?.pan || stem.automation.pan || [];
       const auxAPoints =
         stem.automation.auxA || [];
       const auxBPoints =
@@ -11849,9 +11854,7 @@
         stem.sends.b
       );
 
-      const audible =
-        !stem.muted &&
-        (!anySolo || stem.solo);
+      const audible = inspectionPass?.solo ? Number(stem.id)===inspectionPass.solo : !stem.muted && (!anySolo || stem.solo);
 
       const playbackSlots =
         stemPlaybackSlotsAt(
@@ -22973,6 +22976,45 @@
   window.STONEFELLOW_STUDIO_RUNTIME_V87 = {
     ensureAudioGraph,engineeringEffect,applyWholeMix,seekTo,
     inspectionClock:()=>({duration,loop:loopActive}),
+    inspectionEdit(changes,solo=0,token=''){
+      if(inspectionPass||recordingActive||recordingStopping||recordingPendingSave||recordingCountInActive||
+        playing||loopActive||window.StonefellowStemLiveRecordingV87?.masterEnabled?.())throw Error('Stop recording, looping and playback first.');
+      if(solo&&!stemById(solo))throw Error('Stem unavailable.');
+      const lanes=new Map();
+      for(const {id,parameter,points} of changes){
+        const stem=stemById(id);
+        if(!stem||lanes.has(stem)||!['volume','pan'].includes(parameter)||!Array.isArray(points)||!points.length||points.length>64||
+          points.some(p=>!Number.isFinite(p.t)||!Number.isFinite(p.v)))throw Error('Invalid correction lane.');
+        lanes.set(stem,{[parameter]:normalizeAutomation({[parameter]:points})[parameter]});
+      }
+      if(!token){
+        const pass=inspectionPass={lanes,solo};
+        return ()=>{
+          if(pass!==inspectionPass)return;
+          inspectionPass=null;
+          restoreStaticAutomationTargets();updateGains();
+        };
+      }
+      if(!localPersistenceReady||undoGroupHold||!lanes.size)throw Error('Finish the current edit and try again.');
+      setUndoBaseline();
+      if(!beginUndoGroup())throw Error('Editor busy.');
+      const old=new Map();
+      try{
+        for(const [stem,patch] of lanes){
+          old.set(stem,stem.automation);
+          stem.automation={...stem.automation,...patch};
+          renderAutomationLane(stem);
+        }
+        updateGains();
+        const previous=undoStack.at(-1);
+        scheduleLocalSave(0);
+        if(!undoStack.length||previous===undoStack.at(-1))throw Error('This change has no effect.');
+        inspectionEdits.set(undoStack.at(-1),token);
+      }catch(e){
+        for(const [stem,original] of old){stem.automation=original;renderAutomationLane(stem);}
+        updateGains();throw e;
+      }finally{endUndoGroup();}
+    },
     focusInspection:async(time,id)=>{
       if(!Number.isFinite(time)||time<0||time>=duration||recordingActive||recordingStopping||
           recordingPendingSave||recordingCountInActive||window.StonefellowStemLiveRecordingV87?.masterEnabled?.())return false;
