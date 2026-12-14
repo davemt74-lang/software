@@ -66,7 +66,7 @@ try {
     assert.match(await page.locator('.vp3-decision-recap a').getAttribute('href'),/message_id=7/);
     const panel=page.locator('.vp3-discovery');
     const click=name=>panel.getByRole('button',{name,exact:true}).click();
-    await page.locator('.vp3-d-bar button').click();
+    await page.locator('.vp3-d-bar button:first-child').click();
     await panel.getByText('Why this idea?').click();
     await panel.getByText('Based on Your Chat + Tasks & Lists').waitFor();
     assert.ok(await panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1));
@@ -86,7 +86,7 @@ try {
     if(kind==='lab')assert.deepEqual(writes[0].weights,[10,0]);
     await click('Teach me');await panel.waitFor({state:'hidden'});
     assert.match((await page.evaluate(()=>window.staged)).prompt,/Teach me this/);assert.equal(writes.length,1);
-    await page.locator('.vp3-d-bar button').click();await click('Forget');await panel.getByText('No reactions saved.').waitFor();
+    await page.locator('.vp3-d-bar button:first-child').click();await click('Forget');await panel.getByText('No reactions saved.').waitFor();
     await panel.getByLabel('Focus topic').fill('VP3 Cloud');
     await click('Set focus');await panel.getByText('VP3 Cloud',{exact:true}).waitFor();
     await click('Close');
@@ -109,7 +109,7 @@ try {
     assert.deepEqual([writes.at(-1).action,writes.at(-1).asset,writes.at(-1).aspect],['image_reaction',15,'composition']);
     assert.ok(!JSON.stringify(writes).includes('Private example prompt'));
     console.log('PASS finished image feedback',width);
-    await page.locator('.vp3-d-bar button').click();
+    await page.locator('.vp3-d-bar button:first-child').click();
     await click('Pause activities');await panel.getByText('Resume activities').waitFor();
     await page.evaluate(()=>{window.VP3ParticipantContinuity={selectedContext:()=>({id:1})};window.dispatchEvent(new Event('vp3:participant-selection-changed'));});
     await panel.waitFor({state:'hidden'});assert.equal(await page.locator('.vp3-d-bar').isVisible(),false);

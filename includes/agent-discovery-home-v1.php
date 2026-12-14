@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/agent-customization-v1.php';
+require_once __DIR__.'/agent-discovery-directory-v1.php';
 
 /** Stable destinations, never tool names or user-supplied code. The live
  * specialist still owns every section and all permissions on its actions. */
@@ -9,9 +9,15 @@ const VP3_DISCOVERY_HOMES_V1=[
     'curiosity'=>['focus','activities','goal','feedback'],
 ];
 
+function vp3_discovery_home_sections_v1(string $kind): array
+{
+    return VP3_DISCOVERY_HOMES_V1[$kind]??(vp3_shared_specialist_home_v1($kind)
+        ?['workspace','activity','drafts','preferences']:[]);
+}
+
 function vp3_discovery_home_layout_v1(string $kind,mixed $layout): array
 {
-    $allowed=VP3_DISCOVERY_HOMES_V1[$kind]??[];
+    $allowed=vp3_discovery_home_sections_v1($kind);
     $order=$layout['order']??null;$fold=$layout['collapsed']??null;
     if(!$allowed||!is_array($layout)||count($layout)!==3||!is_bool($layout['compact']??null)
         ||!is_array($order)||!array_is_list($order)||count($order)!==count($allowed)
@@ -32,7 +38,8 @@ function vp3_discovery_home_layout_v1(string $kind,mixed $layout): array
  * exercises, reactions and seven-day trials. The caller locks the owner first. */
 function vp3_discovery_home_v1(PDO $pdo,array $user,int $aid,string $kind,?array $input=null): ?array
 {
-    if(!isset(VP3_DISCOVERY_HOMES_V1[$kind]))throw new InvalidArgumentException('Unknown home.',422);
+    $sections=vp3_discovery_home_sections_v1($kind);
+    if(!$sections)throw new InvalidArgumentException('Unknown home.',422);
     $op=$input['operation']??'load';
     if(!in_array($op,['load','save','reset','undo'],true))throw new InvalidArgumentException('Unknown layout action.',422);
     if(!table_exists('agent_personal_settings_v1')){
@@ -40,13 +47,13 @@ function vp3_discovery_home_v1(PDO $pdo,array $user,int $aid,string $kind,?array
         return null;
     }
     $access=vp3_specialist_runtime_access_v1($pdo,$user,$kind);
-    if(!$access['allowed']){
+    if(!$access['allowed']||(!isset(VP3_DISCOVERY_HOMES_V1[$kind])&&!$access['ready'])){
         if($input!==null)throw new RuntimeException('This specialist is unavailable.',403);
         return null;
     }
     $uid=(int)$user['id'];
     $stamp=hash('sha256',json_encode([$uid,$aid,$kind,vp3_specialist_runtime_stamp_v1($access)],JSON_THROW_ON_ERROR));
-    $defaults=['order'=>VP3_DISCOVERY_HOMES_V1[$kind],'collapsed'=>[],'compact'=>false];
+    $defaults=['order'=>$sections,'collapsed'=>[],'compact'=>false];
     try{
         $row=vp3_personal_setting_read_v1($pdo,$uid,$aid,$kind,'home_layout',$op!=='load');
         $body=$row['body'];$revision=$row['revision'];

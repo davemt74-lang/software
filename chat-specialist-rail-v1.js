@@ -381,10 +381,11 @@
   });
   window.addEventListener('pageshow', () => { suspended = false; seedRoster(); });
 
-  function snapshot({includeResults = false} = {}) {
+  function snapshot({includeResults = false,includeSpecialist = false} = {}) {
     if (suspended || privateContext()) return [];
     const included = entry => includeResults || (entry.presence ? workingStates.has(entry.state) : activeStates.has(entry.state));
     return [...entries.values()].filter(entry => included(entry) && visible(entry,included)).map(entry => ({
+      ...(includeSpecialist ? {specialistId:specialistId(entry.type || entry.key)} : {}),
       key:entry.key,label:entry.label,status:entry.status,title:entry.title,
       detail:entry.detail,viewLabel:entry.viewLabel,canView:Boolean(entry.onView),
       state:entry.state,inline:entry.inline,

@@ -138,3 +138,4 @@ $change('undo_order',$open());
 echo 'EDUCATION_TRIAL=PASS ('.($checks-$stage10)." checks)\n";
 if(in_array('--emit-trial',$argv,true))echo 'TRIAL_JSON='.json_encode(compact('offer','week','right10','finished','filed','modified','posted','reviewPost','restored','kept'),JSON_THROW_ON_ERROR)."\n";
 require __DIR__.'/agent-discovery-home-v1.php';
+require __DIR__.'/agent-discovery-directory-v1.php';
