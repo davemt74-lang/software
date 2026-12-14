@@ -13,7 +13,7 @@ window.VP3PhoneRecording = function (request) {
   const types = ['video/mp4','video/webm;codecs=vp8','video/webm'];
   const maxBytes = 32 * 1024 * 1024, chunkBytes = 512 * 1024;
   const retainedTakes = new Set();
-  let active = null, leaving = false, phoneDevice=null;
+  let active = null, leaving = false, phoneDevice=null, interrupted=false;
   const drafts=window.VP3PhoneDraftPanelV1?.({host:document.getElementById('phone-record-drafts'),kind:'recording',restore:restoreDraft,
     canDiscard:saved=>saved.id!==active?.takeId||!['starting','recording','finishing','uploading'].includes(active?.phase),
     async onDiscard(saved){if(!saved.blob)return;const task=active;if(saved.id!==task?.takeId)return;await task.draftSave;if(active!==task)return;clearPlayer();release(task.take);task.take=null;task.phase='offer';task.message='Saved take discarded. Record a new take if the original request is still active.';render();},
@@ -73,22 +73,24 @@ window.VP3PhoneRecording = function (request) {
       : !live(task.stream) ? 'The owner requested a recording. Start sharing this camera to record a take.'
       : 'The owner requested a video. Record on this phone, then review it before sending.'
       : phase === 'starting' ? 'Starting the recording…'
+      : phase === 'recording' && interrupted ? 'Recording locally while video reconnects. Tap Stop recording to review.'
       : phase === 'recording' ? 'Recording video on this phone. Tap Stop recording to review.'
       : phase === 'finishing' ? 'Preparing your take…'
       : phase === 'uploading' ? 'Submitting your recording…'
       : phase === 'done' ? 'Recording submitted to the owner.'
       : phase === 'declining' ? 'Declining the request…'
+      : interrupted ? 'Your take is on this phone. Save a copy or wait for video to reconnect before submitting.'
       : 'Play your take before submitting it to the owner.');
     if (status.textContent !== text) status.textContent = text;
     start.hidden = !offered || !supported;
-    start.disabled = !live(task.stream);
+    start.disabled = interrupted || !live(task.stream);
     stop.hidden = phase !== 'recording';
     decline.hidden = !offered;
     review.hidden = !take || !reviewing;
     local.hidden = !take || !reviewing;
     submit.hidden = !take || (phase !== 'review' && phase !== 'uploading');
-    submit.disabled = phase !== 'review' || !take || take.blob.size > task.limit || task.currentGrant===false;
-    redo.hidden = !take || phase !== 'review' || !live(task.stream) || !supported;
+    submit.disabled = interrupted || phase !== 'review' || !take || take.blob.size > task.limit || task.currentGrant===false;
+    redo.hidden = interrupted || !take || phase !== 'review' || !live(task.stream) || !supported;
     if (take && reviewing && review.getAttribute('src') !== take.url) {
       review.src = take.url;
       save.href = take.url;
@@ -135,6 +137,7 @@ window.VP3PhoneRecording = function (request) {
     retained.hidden = false;
   }
   function end() {
+    interrupted=false;
     const task = active;
     if (!task) return;
     active = null;
@@ -175,6 +178,7 @@ window.VP3PhoneRecording = function (request) {
     if (task.recorder.state !== 'inactive') task.recorder.stop();
   }
   async function begin(event) {
+    if (interrupted) return;
     const task = active;
     if (!event.isTrusted || !task || !['offer','review'].includes(task.phase) || !live(task.stream) || !canRecord()) return;
     task.phase = 'starting';
@@ -184,13 +188,14 @@ window.VP3PhoneRecording = function (request) {
     try {
       await task.reviewAck;
       if (active !== task) return;
-      if (!live(task.stream)) throw Error('Camera unavailable');
+      if (interrupted || !live(task.stream)) throw Error('Camera unavailable');
       const previous = task.take || task.serverState === 'reviewing' ? task.takeId : null;
       const data = checked(await recordingCall('accept',task,previous),task,'accepted');
       if (active !== task) return;
       if (!data.take_id || !live(task.stream)) throw Error('Recording unavailable');
       task.takeId = data.take_id;
       task.serverState = 'accepted';
+      if (interrupted) throw Error('Camera interrupted');
       const Recorder = window.MediaRecorder;
       const mime = types.find(type => Recorder.isTypeSupported?.(type));
       const recorder = new Recorder(task.stream,mime ? {mimeType:mime,videoBitsPerSecond:2500000} : undefined);
@@ -249,6 +254,7 @@ window.VP3PhoneRecording = function (request) {
   }
 
   async function send(event) {
+    if (interrupted) return;
     const task = active;
     if (!event.isTrusted || !task?.take || task.phase !== 'review' || task.take.blob.size > task.limit || task.currentGrant===false) return;
     const take = task.take, takeId = task.takeId;
@@ -326,5 +332,12 @@ window.VP3PhoneRecording = function (request) {
     for (const dispose of retainedTakes) dispose();
   });
   window.addEventListener('pageshow',() => { leaving = false; });
-  return {bindDevice(next,enabled){phoneDevice=next;drafts?.bind(next,enabled);},sync,end,isActive:() => !!active && !['offer','declining','done'].includes(active.phase)};
+  return {bindDevice(next,enabled){phoneDevice=next;drafts?.bind(next,enabled);},sync,end,
+    connectionLost(value){
+      if (interrupted===value) return;
+      interrupted=value;
+      if (value) active?.upload?.abort();
+      render();
+    },
+    isActive:() => !!active && !['offer','declining','done'].includes(active.phase)};
 };

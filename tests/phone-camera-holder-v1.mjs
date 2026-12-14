@@ -8,7 +8,7 @@ assert.match(template,/geolocation=\(self\), camera=\(self\), microphone=\(self\
 assert.ok(template.indexOf('phone-camera-ice-v1.js') < template.indexOf('phone-camera-holder-v1.js'));
 const drain = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture({inScope,conflict=false,app=false,recorder} = {}) {
+function fixture({inScope,conflict=false,app=false,recorder,modern=false} = {}) {
   const el = new Map();
   const document = Object.assign(new EventTarget(),{hidden:false,getElementById:id => {
     if (!el.has(id)) el.set(id,Object.assign(new EventTarget(),{hidden:true,textContent:'',dataset:{},setAttribute(){},focus(){},getClientRects(){return [];},pause(){},async play(){}}));
@@ -20,7 +20,7 @@ function fixture({inScope,conflict=false,app=false,recorder} = {}) {
   const pending = {};
   const capture = new Promise((resolve,reject) => Object.assign(pending,{resolve,reject}));
   const track = Object.assign(new EventTarget(),{readyState:'live',stop(){this.readyState='ended';}});
-  const navigator = {onLine:true,mediaDevices:{getUserMedia:opts => {ops.push(['capture',opts]);return capture;}}};
+  const navigator = {onLine:true,connection:Object.assign(new EventTarget(),{type:'wifi'}),mediaDevices:{getUserMedia:opts => {ops.push(['capture',opts]);return capture;}}};
   const storage = new Map(), ops = [], timers = new Map();
   const peers = [];
   let tick, pc, camera, now = 100, fail = false, mapOfferFailure=false;
@@ -34,6 +34,8 @@ function fixture({inScope,conflict=false,app=false,recorder} = {}) {
   }
   window.RTCPeerConnection = Peer;
   window.VP3PhoneCameraICE={gather:async (peer,signal) => {signal.throwIfAborted(); return peer.localDescription.sdp;}};
+  if (modern) window.VP3PhoneCameraICE.pageKey=()=> 'e'.repeat(32);
+  let interrupted=0, held=null, renewals=0;
   const ctx = {window,document,navigator,location:{pathname:'/vp3/phone-location.php'},sessionStorage:{
     getItem:key=>storage.get(key)??null,setItem:(key,val)=>storage.set(key,val),removeItem:key=>storage.delete(key)},
     setInterval:fn=>{tick=fn;},setTimeout:(fn,ms)=>{const id={fn,ms};timers.set(id,fn);return id;},
@@ -41,6 +43,10 @@ function fixture({inScope,conflict=false,app=false,recorder} = {}) {
   vm.runInNewContext(source,ctx);
   const request = async (action,body={}) => {
     ops.push([action,body]);
+    if (action==='camera_status' && interrupted) {
+      const status=interrupted; interrupted=0; throw Object.assign(Error('Interrupted'),{status});
+    }
+    if (action==='camera_status' && held) await held.promise;
     if (fail) throw new Error('Network interrupted');
     if (action==='camera_prepare') camera={session_id:'from-device',device_id:'phone-a',state:'requested',expires_at:now+80};
     if (action==='camera_start') {
@@ -48,7 +54,15 @@ function fixture({inScope,conflict=false,app=false,recorder} = {}) {
       camera.state='sharing';
       if (conflict) throw Object.assign(new Error('Already granted'),{status:409});
     }
-    if (action==='camera_offer') assert.equal(body.sdp,'video offer');
+    if (action==='camera_offer') {
+      assert.equal(body.sdp,'video offer');
+      if(modern) {
+        assert.equal(body.source_key,'e'.repeat(32));
+        if(renewals) assert.equal(body.replace_offer,camera.offer_id);
+        camera.offer_id=String(++renewals).repeat(64);
+        delete camera.answer_sdp;
+      }
+    }
     if (action==='camera_map_offer' && mapOfferFailure) throw new Error('Map dismissed');
     if (action==='camera_stop' && body.session_id===camera?.session_id) camera=null;
     return {camera:camera?{...camera}:null,ice_servers:[{urls:'stun:fixture.invalid'}]};
@@ -56,6 +70,12 @@ function fixture({inScope,conflict=false,app=false,recorder} = {}) {
   const client=window.VP3PhoneCameraHolder(request,inScope);
   const button=(name)=>document.getElementById('phone-camera-'+name);
   return {ops,el:button,track,client,peers,get peer(){return pc;},tick:()=>tick(),
+    issue(status){interrupted=status;},
+    offline(){navigator.onLine=false;window.dispatchEvent(new Event('offline'));},
+    online(){navigator.onLine=true;window.dispatchEvent(new Event('online'));},
+    change(type){navigator.connection.type=type;navigator.connection.dispatchEvent(new Event('change'));},
+    deadline(){for (const [timer,fn] of [...timers]) if(timer.ms===15000){timers.delete(timer);fn();}},
+    hold(){held={};held.promise=new Promise(resolve=>{held.resolve=resolve;});return held.resolve;},
     setViewer(surface,id,answer){camera[surface+'_viewer']=id ? {viewer_id:id,answer_sdp:answer} : null;},
     failMapOffer(){mapOfferFailure=true;},advance(seconds){now+=seconds;},
     fireViewerTimeout(){for(const [timer,fn] of [...timers])if(timer.ms===60000){timers.delete(timer);fn();}},
@@ -64,7 +84,7 @@ function fixture({inScope,conflict=false,app=false,recorder} = {}) {
     bind(id='phone-a'){client.bind(id,'Map owner');},
     capture(){pending.resolve({getVideoTracks:()=>[track],getTracks:()=>[track]});},
     deny(){pending.reject(Object.assign(new Error('Camera unavailable'),{name:'NotAllowedError'}));},
-    answer(){Object.assign(camera,{answer_sdp:'editor answer',state:'answered'});},
+    answer(){Object.assign(camera,{answer_sdp:'editor answer',state:'answered',recoverable:modern});},
     hide(){document.hidden=true; document.dispatchEvent(new Event('visibilitychange'));},
     revoke(){camera=null;},expire(){now+=81;},networkFail(){fail=true;}};
 }
@@ -331,3 +351,113 @@ console.log('PASS Holder recording consent, stream lifecycle, local activity tim
   await assert.rejects(waiting,{name:'AbortError'});
 }
 console.log('PASS Video candidate delivered outside localDescription, no-route reporting and cancellation.');
+
+async function activeCamera() {
+  const f=fixture({modern:true});
+  f.request();f.bind();await drain();f.click('start');f.capture();await drain();
+  f.answer();await f.tick();
+  f.peer.connectionState='connected';f.peer.dispatchEvent(new Event('connectionstatechange'));
+  assert.equal(f.client.health(),'sharing');
+  return f;
+}
+for(const failure of ['offline','cellular','disconnect','503']) {
+  const f=await activeCamera(), first=f.peer;
+  if (failure==='offline') {
+    f.offline();
+    assert.equal(first.connectionState,'closed');
+    assert.equal(f.client.health(),'reconnecting');
+    assert.equal(f.track.readyState,'live');
+    f.online();
+  }
+  if(failure==='cellular'){ f.change('wifi');assert.equal(f.peers.length,1);f.change('cellular'); }
+  if(failure==='disconnect') {
+    first.connectionState='disconnected';first.dispatchEvent(new Event('connectionstatechange'));
+    f.advance(2);await f.tick();
+  }
+  if(failure==='503'){f.issue(503);await f.tick();assert.equal(first.connectionState,'closed');await f.tick();}
+  await drain();
+  assert.equal(f.peers.length,2,failure+' replaces a single transport');
+  assert.equal(first.connectionState,'closed');
+  assert.equal(f.track.readyState,'live');
+  assert.equal(f.peer.remoteDescription,undefined,'old answer stays off the fresh connection');
+  f.answer();await f.tick();
+  f.peer.connectionState='connected';f.peer.dispatchEvent(new Event('connectionstatechange'));
+  assert.equal(f.client.health(),'sharing');
+  assert.equal(f.ops.filter(([action])=>action==='camera_start').length,1);
+  assert.equal(f.ops.filter(([action])=>action==='capture').length,1);
+  assert.equal(f.ops.filter(([action])=>action==='camera_stop').length,0);
+}
+for(const stop of ['stop','hide','revoke','expire','unbind','403','timeout']) {
+  const f=await activeCamera();
+  if (stop==='403'){f.issue(403);await f.tick();}
+  else {
+    f.offline();
+    if(stop==='stop')f.click('stop');
+    else if(stop==='timeout')f.deadline();
+    else if(stop==='unbind')f.bind(null);
+    else f[stop]();
+    f.online();
+    await drain();await f.tick();
+  }
+  assert.equal(f.track.readyState,'ended',stop+' releases the lens');
+  assert.equal(f.peers.length,1,stop+' never restores sharing');
+}
+{
+  const f=await activeCamera(), release=f.hold();
+  f.offline();f.online();f.click('stop');release();await drain();
+  assert.equal(f.track.readyState,'ended');
+  assert.equal(f.peers.length,1,'delayed reauthorization cannot undo Stop');
+}
+console.log('PASS network handoff, Wi-Fi to cellular, disconnect and temporary errors recover once. Stop, hide, revoked access and expiry stay terminal.');
+
+{
+  const window={};
+  let now=10000,loss=0,rtt=.04,bps=2500000,updates=[];
+  const options={encodings:[{maxBitrate:1800000,scaleResolutionDownBy:1,active:true}]};
+  const sender={getParameters:()=>structuredClone(options),setParameters:async params=>{updates.push(params.encodings[0]);Object.assign(options,params);}};
+  const peer={connectionState:'connected',async getStats(){return new Map([
+    ['out',{id:'out',kind:'video',type:'outbound-rtp',packetsSent:now/10,remoteId:'report',framesPerSecond:24,frameHeight:720}],
+    ['report',{type:'remote-inbound-rtp',kind:'video',fractionLost:loss,roundTripTime:rtt}],
+    ['pair',{type:'candidate-pair',nominated:true,state:'succeeded',availableOutgoingBitrate:bps}]
+  ]);}};
+  vm.runInNewContext(readFileSync(new URL('../phone-camera-ice-v1.js',import.meta.url),'utf8'),{window,Date:{now:()=>now}});
+  const quality=window.VP3PhoneCameraICE.monitor(peer,sender);
+  const sample=async()=>{now+=2000;await quality.sample();};
+  await sample();assert.match(quality.result.label,/720p · 24 fps/);assert.equal(updates.length,0);
+  loss=.04;await sample();assert.equal(updates.at(-1).maxBitrate,850000);
+  loss=.1;await sample();assert.equal(updates.at(-1).maxFramerate,15);assert.equal(updates.at(-1).scaleResolutionDownBy,2);
+  assert.equal(updates.at(-1).active,true);
+  loss=0;await sample();await sample();assert.equal(updates.length,2,'do not oscillate after a short improvement');
+  await sample();assert.equal(updates.at(-1).maxBitrate,850000);
+  for(let i=0;i<3;i++)await sample();
+  assert.equal(updates.at(-1).maxBitrate,1800000);assert.equal(updates.at(-1).maxFramerate,undefined);
+  assert.equal(quality.result.adjusting,false);
+  bps=320000;await sample();assert.equal(updates.at(-1).maxBitrate,360000);
+  peer.connectionState='closed';const prior=updates.length;await sample();assert.equal(updates.length,prior);
+  const noStats=window.VP3PhoneCameraICE.monitor({},null);await noStats.sample();assert.equal(noStats.result.label,'');
+}
+console.log('PASS per-preview quality, loss and capacity limits, gradual recovery to original settings, unsupported stats and closed peer.');
+
+{
+  const window={}, nodes=new Map();
+  const node=()=>Object.assign(new EventTarget(),{dataset:{},children:[],append(...items){this.children.push(...items);}});
+  const document={createElement:node,getElementById(id){
+    if(!nodes.has(id))nodes.set(id,node());
+    return nodes.get(id);
+  }};
+  vm.runInNewContext(readFileSync(new URL('../phone-connection-health-v1.js',import.meta.url),'utf8'),{window,document});
+  let camera;
+  const panel=window.VP3PhoneHealthV1({features:()=>({camera})});
+  const row=nodes.get('phone-health-rows').children.find(n=>n.dataset.feature==='camera');
+  for (const [state,title,hint] of [
+    ['waiting','Waiting',/open the private preview/i],['reconnecting','Reconnecting',/keep Camera open/i],
+    ['reduced','Weak connection',/Wi-Fi/],['partial','Preview interrupted',/reopen/i],
+    ['frozen','Camera paused',/stop and start/i],['sharing','Sharing',/stop it/i]
+  ]) {
+    camera=state;
+    panel.bind({key:'phone',phone:'1234',status:'approved',secure:true,confirmed:true,online:true});
+    assert.equal(row.children[1].textContent,title);
+    assert.match(row.children[2].textContent,hint);
+  }
+}
+console.log('PASS Connection health shows distinct camera states, next actions, and a return to Sharing.');

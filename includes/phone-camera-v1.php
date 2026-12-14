@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/phone-transactions-v1.php';
 require_once __DIR__.'/phone-video-scenes-v1.php';
 
+require_once __DIR__.'/phone-camera-recovery-v1.php';
 require_once __DIR__.'/phone-camera-map-v1.php';
 require_once __DIR__.'/phone-camera-recording-v1.php';
 
@@ -82,7 +83,7 @@ function vp3_phone_camera_expiry_times_v1(int $now): array
     return [$now,$cutoff,$cutoff];
 }
 
-/** A session can exchange exactly one video-only, one-way WebRTC offer and answer. */
+/** Each connection exchanges one video-only, one-way WebRTC offer and answer. */
 function vp3_phone_camera_sdp_v1(mixed $sdp,string $direction): string
 {
     if (!is_string($sdp) || strlen($sdp)>49152 || !str_starts_with($sdp,"v=0\n") && !str_starts_with($sdp,"v=0\r\n")
@@ -111,8 +112,7 @@ function vp3_phone_camera_view_v1(array $row,string $deviceName,bool $holder): a
     if (in_array($row['state'],['sharing','answered'],true)) {
         $camera['relay_expires_at']=min((int)$row['started_at']+VP3_PHONE_CAMERA_MAX_SECONDS_V1,(int)$row['device_expires']);
     }
-    $field=$holder ? 'answer_sdp' : 'offer_sdp';
-    if ($row['state']!=='stopped' && $row[$field]!==null) $camera[$field]=$row[$field];
+    if ($row['state']!=='stopped') $camera+=vp3_camera_signal_view_v1($row,$holder);
     return ['camera'=>$camera];
 }
 
@@ -261,19 +261,18 @@ function vp3_phone_camera_transition_v1(PDO $pdo,array $row,string $action,array
         $sceneDevice=vp3_phone_row_v1($pdo,(int)$row['owner_user_id'],$row['device_id']);
         vp3_scene_queue_v1($pdo,'live',$id,$sceneDevice,(int)$row['agent_id'],(int)$row['conversation_id'],35);
         vp3_phone_owner_activity_notice_v1($pdo,(int)$row['owner_user_id'],$row['device_id'],'stream',$id,'phone-tracking.php?device_id='.$row['device_id'],$now);
-    } elseif ($action==='offer' || $action==='answer') {
+    } elseif ($action==='offer' || $action==='answer' || (!$holder && $action==='status' && isset($input['refresh_offer']))) {
         if ($row['state']==='requested' || ($action==='answer' && $row['offer_sdp']===null)) throw new RuntimeException('Wait for the phone to share.',409);
-        $field=$holder ? 'offer_sdp' : 'answer_sdp';
-        $sdp=vp3_phone_camera_sdp_v1($input['sdp']??null,$holder ? 'sendonly' : 'recvonly');
-        if ($row[$field]!==null && !hash_equals($row[$field],$sdp)) throw new RuntimeException('Camera negotiation already exists.',409);
-        if ($row[$field]===null) {
-            $row[$field]=$sdp;
-            if (!$holder) {
+        $pair=vp3_camera_exchange_update_v1($row,$action==='status'?'refresh':$action,$input);
+        if ($row['offer_sdp']!==$pair['offer_sdp'] || $row['answer_sdp']!==$pair['answer_sdp']) {
+            $row=array_replace($row,$pair);
+            // Keep the original owner and holder deadlines during renegotiation.
+            if ($action==='answer' && $row['state']!=='answered') {
                 $row['state']='answered';
                 $row['expires_at']=min((int)$row['started_at']+VP3_PHONE_CAMERA_MAX_SECONDS_V1,(int)$row['device_expires']);
             }
-            vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_camera_sessions_v1 SET $field=?,state=?,expires_at=? WHERE id=?",
-                [$sdp,$row['state'],$row['expires_at'],$id]);
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_camera_sessions_v1 SET offer_sdp=?,answer_sdp=?,state=?,expires_at=? WHERE id=?',
+                [$row['offer_sdp'],$row['answer_sdp'],$row['state'],$row['expires_at'],$id]);
         }
     }
     // An idle phone tab can read/stop the grant but cannot keep a departed source alive.

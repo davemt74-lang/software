@@ -171,3 +171,65 @@ $holder('status',$beat);
 $owner('stop',$id);
 check_camera(!$db->query('SELECT COUNT(*) FROM vp3_phone_camera_map_v1')->fetchColumn() && !$db->query('SELECT COUNT(*) FROM vp3_phone_camera_viewers_v1')->fetchColumn() && $inventory()===null,
     'ending the parent camera wipes Map and Chat signaling and the private live marker');
+
+// Modern peers can recover independently under the original grant. No page
+// can replay a prior answer or take over another page's signaling slot.
+$cam=$owner('request',$device);
+$id=['session_id'=>$cam['session_id']];
+$beat=$id+['heartbeat'=>true,'map_source_live'=>true];
+$source=['source_key'=>bin2hex(random_bytes(16))];
+$holder('start',$id);
+$ids=[];
+foreach (['editor','map','chat'] as $surface) {
+    $prefix=$surface==='editor'?'':$surface.'_';
+    $slot=$id;
+    if ($prefix!=='') {
+        $holder('status',$beat);
+        $slot+=$device+['viewer_id'=>bin2hex(random_bytes(16))];
+        $owner($prefix.'open',$slot);
+    }
+    $asSource=fn($fields)=>$holder($prefix.'offer',$slot+$fields);
+    $read=fn($fields=[])=>$owner($prefix.'status',$slot+$fields);
+    $asReceiver=fn($fields)=>$owner($prefix.'answer',$slot+$fields);
+    $receiver=['receiver_key'=>bin2hex(random_bytes(16))];
+    $asSource($source+['sdp'=>$offer]);
+    $first=$read();
+    $ref=$first['offer_id'];
+    check_camera(strlen($ref)===64 && $first['offer_sdp']===$offer && !$first['recoverable'],
+        "$surface receives only the clean video description");
+    $replace=$source+['sdp'=>$otherOffer,'replace_offer'=>$ref];
+    reject_camera(fn()=>$asSource($replace),409);
+    $reply=$receiver+['sdp'=>$answer,'offer_id'=>$ref];
+    $accepted=$asReceiver($reply);
+    $asReceiver($reply);
+    check_camera($accepted['recoverable'] && $accepted['session_id']===$id['session_id'],"$surface binds its page once");
+    reject_camera(fn()=>$read(['refresh_offer'=>$ref,'receiver_key'=>bin2hex(random_bytes(16))]),409);
+    $read($receiver+['refresh_offer'=>$ref]);
+    $status=$holder('status',$beat);
+    $view=$prefix===''?$status:$status[$prefix.'viewer'];
+    check_camera($view['refresh_requested'] && $view['answer_sdp']===$answer,"$surface asks the original holder to refresh");
+    reject_camera(fn()=>$asSource(['source_key'=>bin2hex(random_bytes(16))]+$replace),409);
+    reject_camera(fn()=>$asSource(['replace_offer'=>str_repeat('0',64)]+$replace),409);
+    $asSource($replace);
+    $next=$read();
+    $asSource($replace);
+    $ids[$surface]=$next['offer_id'];
+    check_camera($next['awaiting_answer'] && $next['offer_id']!==$ref && $read()['offer_id']===$next['offer_id']
+        && $next['offer_sdp']===$otherOffer,"$surface advances exactly once after an interrupted acknowledgement");
+    reject_camera(fn()=>$asReceiver($reply),409);
+    reject_camera(fn()=>$asReceiver(['sdp'=>$otherAnswer]),409);
+    $approved=['offer_id'=>$next['offer_id'],'sdp'=>$otherAnswer];
+    reject_camera(fn()=>$asReceiver($approved+['receiver_key'=>bin2hex(random_bytes(16))]),409);
+    $asReceiver($approved+$receiver);
+    $status=$holder('status',$beat);
+    $view=$prefix===''?$status:$status[$prefix.'viewer'];
+    check_camera(!isset($view['refresh_requested']) && $view['answer_sdp']===$otherAnswer
+        && $view['offer_id']===$next['offer_id'] && $status['session_id']===$id['session_id'],
+        "$surface restores only the approved new answer on the original grant");
+}
+check_camera($status['offer_id']===$ids['editor'] && $status['map_viewer']['offer_id']===$ids['map']
+    && $status['chat_viewer']['offer_id']===$ids['chat'],'the three receivers remain independently bound');
+$holder('stop',$id);
+check_camera(!$db->query('SELECT COUNT(*) FROM vp3_phone_camera_viewers_v1')->fetchColumn()
+    && !$db->query('SELECT COUNT(*) FROM vp3_phone_camera_sessions_v1 WHERE offer_sdp IS NOT NULL OR answer_sdp IS NOT NULL')->fetchColumn(),
+    'Stop erases all negotiation data including page bindings');

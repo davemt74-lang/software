@@ -41,6 +41,19 @@ enable Allow phone to add saved locations. On that phone, choose +, then Save
 location. Name the spot and tap Save current location. This uses one location
 reading. Live location sharing and history can stay off.
 
+Recovering a private stream
+Keep the phone page visible. If the network changes, the phone can reconnect
+the same viewers while the existing approval is valid. A frozen picture is
+hidden until fresh frames arrive. The preview shows measured resolution and
+frame rate when available. On supported browsers, weak connections reduce
+the quality sent to the affected viewer without changing the local recording.
+
+During a brief outage, the phone stops sending video and can keep recording
+locally for up to 15 seconds from its last confirmation. Tap Stop recording
+to review and save the take. Reconnecting never submits it. Stop sharing,
+leaving the page, lost permission or an expired session ends capture. Start
+sharing again explicitly to resume. Use Connection health to check the camera.
+
 Using the phone across different networks
 The phone and editor use WebRTC. Direct connections work where the network
 allows them. For cellular service or restrictive NAT/firewalls, configure your

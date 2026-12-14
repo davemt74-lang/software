@@ -243,6 +243,18 @@ async function verifyRecording(chat, selected, second, foreign) {
   const firstStop=phone.locator('#phone-record-stop');
   await start.click();
   await eventually('first real MediaRecorder is running',()=>phone.evaluate(()=>window.recordingStarts===1));
+  // Drop the sending device offline while the real recorder and private previews are running.
+  const before=await phone.evaluate(()=>window.cameraPeers.length);
+  await selected.context.setOffline(true);
+  await phone.locator('#phone-record-status').filter({hasText:'Recording locally'}).waitFor({timeout:5000});
+  await delay(650);
+  await selected.context.setOffline(false);
+  await eventually('phone rebuilds the interrupted video transport',()=>phone.evaluate(count=>
+    window.cameraPeers.slice(count).some(p=>p.connectionState==='connected'),before),25000);
+  await decodedVideo(chat.locator('.vp3-footer-stream[data-state="live"] video'));
+  assert.deepEqual(await phone.evaluate(()=>[window.recordingStarts,window.cameraReads.length,
+    window.cameraReads[0].tracks[0].readyState]),[1,1,'live'],'handoff keeps the original capture and recorder');
+  assert.equal(uploads.length,0,'recovery never submits the local take');
   await delay(850);
   await firstStop.click();
   const first=await reviewedTake(phone);
@@ -458,6 +470,11 @@ async function verifyPreviews(origin,desktop,owner,outsider){
   assert.ok(hiddenFrame,'a stalled private camera must hide the frozen frame');
   assert.equal(await selected.phone.evaluate(()=>window.cameraPeers.some(peer=>peer.connectionState==='connected')),true,
     'the test interrupts frame delivery independently of connection health');
+  await movingPreview(editor);
+  assert.deepEqual(await selected.phone.evaluate(()=>[window.cameraReads.length,window.cameraPeers.length,
+    window.cameraReads[0].tracks[0].readyState]),[1,2,'live'],'rebuild one peer with the same approved camera');
+  await eventually('real preview shows measured quality',async()=>/\d+ fps|\d+p/.test(await editor.locator('#phoneCameraPreviewStatus').textContent()));
+  console.log('PASS frozen video recovered on the original grant with fresh decoded frames and measured quality.');
   assert.equal(await second.phone.locator('#phone-camera-start').isVisible(),false);
   await selected.phone.locator('#phone-camera-stop').click();
   await ended(editor,selected.phone);
