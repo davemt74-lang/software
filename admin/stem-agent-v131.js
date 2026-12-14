@@ -312,6 +312,12 @@
     historyEpoch+=1;
     voice?.stopListening(false);line('user',msg);busy=true;setAgentState('processing','Thinking…');const b=bridge();
     try{
+      if(!preview&&window.VP3InspectionCommand){
+        const local=await window.VP3InspectionCommand(msg);
+        if(local!==null){
+          line('assistant',local);busy=false;setAgentState('idle');return;
+        }
+      }
       const whole=window.VP3WholeMix;
       const refine=!preview&&window.VP3StemRefinement?.intent(msg);
       const passage=refine?await window.VP3StemRefinement.run(msg,api):!preview&&whole?.intent(msg)?await whole.show():null;
