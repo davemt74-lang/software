@@ -6550,7 +6550,7 @@
     updateKnob(stem);
   }
 
-  function updateGains() {
+  function updateGains(persist = true) {
     const anySolo =
       stems.some(
         stem => stem.solo
@@ -6721,7 +6721,7 @@
     });
 
     updateTrackInspector();
-    scheduleLocalSave();
+    if(persist&&!inspectionPass)scheduleLocalSave();
   }
 
 
@@ -22992,27 +22992,27 @@
         return ()=>{
           if(pass!==inspectionPass)return;
           inspectionPass=null;
-          restoreStaticAutomationTargets();updateGains();
+          restoreStaticAutomationTargets();updateGains(false);
         };
       }
       if(!localPersistenceReady||undoGroupHold||!lanes.size)throw Error('Finish the current edit and try again.');
       setUndoBaseline();
       if(!beginUndoGroup())throw Error('Editor busy.');
-      const old=new Map();
+      const old=new Map(),previous=undoStack.at(-1);
       try{
         for(const [stem,patch] of lanes){
           old.set(stem,stem.automation);
           stem.automation={...stem.automation,...patch};
           renderAutomationLane(stem);
         }
-        updateGains();
-        const previous=undoStack.at(-1);
+        // Let the group create its one undo entry only after all lanes are ready.
+        updateGains(false);
         scheduleLocalSave(0);
         if(!undoStack.length||previous===undoStack.at(-1))throw Error('This change has no effect.');
         inspectionEdits.set(undoStack.at(-1),token);
       }catch(e){
         for(const [stem,original] of old){stem.automation=original;renderAutomationLane(stem);}
-        updateGains();throw e;
+        updateGains(false);throw e;
       }finally{endUndoGroup();}
     },
     focusInspection:async(time,id)=>{
