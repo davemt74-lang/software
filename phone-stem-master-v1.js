@@ -47,9 +47,10 @@
       const box=add(host,'article');
       box.tabIndex=-1;box.dataset.mixReview=row.id;
       button(box,'All mix reviews',()=>{clear();void refresh();});
-      add(box,'h2','Blind mix review');
+      const count=row.pair?2:3,labels=row.pair?['Original','Revision','No difference','Needs work']:names;
+      add(box,'h2',row.pair?'Blind revision review':'Blind mix review');
       add(box,'p',clock(row.from/48000)+' – '+clock((row.from+row.frames)/48000)+' · '+new Date(row.created*1000).toLocaleString());
-      add(box,'p','Play A, B and C, then choose a favorite. Your notes and choice go privately to the artist.');
+      add(box,'p',row.pair?'Listen to both clips, then send your preference or ask for another edit.':'Play A, B and C, then choose a favorite. Your notes and choice go privately to the artist.');
       const status=add(box,'p','Choose a version.');status.role='status';
       const actions=add(box,'section'),switcher=add(actions,'div','','phone-media-review-actions');
       const player=add(actions,'audio');player.controls=true;player.preload='metadata';player.hidden=true;
@@ -64,15 +65,15 @@
       const list=add(actions,'div'),decide=add(actions,'div','','phone-media-review-actions');
       const choice=add(decide,'select');choice.setAttribute('aria-label','My favorite');
       choice.add(new Option('Choose a favorite',''));
-      for(let i=0;i<3;i++)choice.add(new Option(letters[i],i));
+      for(let i=0;i<labels.length;i++)choice.add(new Option(i<count?letters[i]:labels[i],i));
       const submit=button(decide,'Send feedback to Studio',async()=>{
-        if(busy||heard.size!==3||!choice.value||text.value.trim())return;
+        if(busy||heard.size!==count||!choice.value||text.value.trim())return;
         busy=true;update();player.pause();
         try{
           const result=await request('vote',{id:row.id,slot:Number(choice.value),notes,confirmed:true},signal);
           if(signal.aborted)return;
           clearTimeout(expiry);release();actions.remove();
-          status.textContent='Sent to Studio. You chose '+names[result.winner]+'. '+Array.from(result.order,(index,i)=>letters[i]+' · '+names[index]).join('  /  ')+'.';
+          status.textContent='Sent to Studio. You chose '+labels[result.winner]+'. '+Array.from(result.order,(index,i)=>letters[i]+' · '+labels[index]).join('  /  ')+'.';
         }catch(e){if(!signal.aborted)status.textContent=e.message;}
         finally{busy=false;update();}
       });
@@ -83,7 +84,7 @@
           button(line,'Remove',()=>{if(!busy){notes.splice(i,1);drawNotes();update();}});
         });
       }
-      const buttons=Array.from(letters,(letter,slot)=>button(switcher,'Load '+letter,async()=>{
+      const buttons=Array.from(letters.slice(0,count),(letter,slot)=>button(switcher,'Load '+letter,async()=>{
         if(busy)return;
         busy=true;release();loaded=-1;player.hidden=true;update();
         const parts=[wavHeader(row.frames*4)];
@@ -102,10 +103,10 @@
       }));
       function update(){
         buttons.forEach((b,i)=>{b.disabled=busy;b.setAttribute('aria-pressed',String(loaded===i));b.textContent='Load '+letters[i]+(heard.has(i)?' ✓':'');});
-        choice.disabled=busy||heard.size!==3;submit.disabled=choice.disabled||choice.value===''||!!text.value.trim();
+        choice.disabled=busy||heard.size!==count;submit.disabled=choice.disabled||choice.value===''||!!text.value.trim();
         mark.disabled=busy||loaded<0||!text.value.trim()||notes.length>=12;text.disabled=busy||loaded<0||notes.length>=12;
       }
-      player.onplaying=()=>{if(loaded>=0){heard.add(loaded);status.textContent='Listening to '+letters[loaded]+' · '+heard.size+' of 3 played.';update();}};
+      player.onplaying=()=>{if(loaded>=0){heard.add(loaded);status.textContent='Listening to '+letters[loaded]+' · '+heard.size+' of '+count+' played.';update();}};
       player.onerror=()=>{if(player.hasAttribute('src'))status.textContent='Unable to play this version. Load it again.';};
       text.oninput=choice.onchange=update;
       expiry=setTimeout(()=>{clear();void refresh();},Math.max(0,row.expires*1000-Date.now()));
@@ -128,7 +129,7 @@
           for(const row of items){
             const card=add(host,'article');
             add(card,'p',new Date(row.created*1000).toLocaleString()+' · '+clock(row.frames/48000)+' per version');
-            button(card,'Compare three mixes',()=>review(row));
+            button(card,row.pair?'Compare two versions':'Compare three mixes',()=>review(row));
           }
         }
       }catch(e){

@@ -30,6 +30,29 @@ function stem_soundbase_install(PDO $pdo): void
         digest CHAR(64) NOT NULL,pcm $blob NOT NULL,delivered INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(review_id,variant,part),
         FOREIGN KEY(review_id) REFERENCES stem_master_reviews(review_id) ON DELETE CASCADE
     )$tail");
+    // Notes refer to the original review text by position. No audio goes into revision history.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_revision_notes (
+        note_id CHAR(32) PRIMARY KEY,user_id INT UNSIGNED NOT NULL,workspace_id BIGINT UNSIGNED NOT NULL,
+        track_id BIGINT UNSIGNED NOT NULL,review_id CHAR(32) NULL,ordinal INTEGER NULL,
+        position_ms INTEGER NOT NULL,body TEXT NULL,media_revision CHAR(64) NOT NULL,mix_key CHAR(64) NULL,
+        state VARCHAR(12) NOT NULL,version INTEGER NOT NULL DEFAULT 1,created_at BIGINT NOT NULL,
+        UNIQUE(review_id,ordinal), FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY(review_id) REFERENCES stem_master_reviews(review_id) ON DELETE CASCADE
+    )$tail");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_revision_edits (
+        edit_id CHAR(32) PRIMARY KEY,note_id CHAR(32) NOT NULL,media_revision CHAR(64) NOT NULL,
+        stem_id BIGINT UNSIGNED NOT NULL,control VARCHAR(10) NOT NULL,amount INTEGER NOT NULL,
+        details TEXT NOT NULL,receipt CHAR(64) NOT NULL,created_at BIGINT NOT NULL,
+        kept INTEGER NOT NULL DEFAULT 0,learning INTEGER NOT NULL DEFAULT 0,undone INTEGER NOT NULL DEFAULT 0,
+        version INTEGER NOT NULL DEFAULT 1,FOREIGN KEY(note_id) REFERENCES stem_revision_notes(note_id) ON DELETE CASCADE
+    )$tail");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_revision_links (
+        review_id CHAR(32) PRIMARY KEY,edit_id CHAR(32) NULL,mix_key CHAR(64) NULL,recipe_hash CHAR(64) NULL,
+        FOREIGN KEY(review_id) REFERENCES stem_master_reviews(review_id) ON DELETE CASCADE,
+        FOREIGN KEY(edit_id) REFERENCES stem_revision_edits(edit_id) ON DELETE CASCADE
+    )$tail");
+    if($sqlite||!$pdo->query("SHOW INDEX FROM stem_revision_notes WHERE Key_name='stem_revision_scope'")->fetch())
+        $pdo->exec('CREATE INDEX '.($sqlite?'IF NOT EXISTS ':'').'stem_revision_scope ON stem_revision_notes(user_id,workspace_id,track_id,created_at)');
     foreach(['owner'=>'user_id,workspace_id,track_id,created_at','phone'=>'device_id,phase,expires_at','expiry'=>'expires_at,phase'] as $key=>$columns){
         $idx='stem_master_'.$key;
         if(!$sqlite&&$pdo->query("SHOW INDEX FROM stem_master_reviews WHERE Key_name='$idx'")->fetch())continue;
@@ -68,6 +91,7 @@ function stem_soundbase_install(PDO $pdo): void
 function stem_soundbase_ready(PDO $pdo): bool
 {
     try{
+        $pdo->query('SELECT n.note_id,e.receipt,l.recipe_hash FROM stem_revision_notes n LEFT JOIN stem_revision_edits e ON e.note_id=n.note_id LEFT JOIN stem_revision_links l ON l.edit_id=e.edit_id WHERE 1=0');
         $pdo->query('SELECT r.profile_stamp,r.wav_digest,r.learning,b.delivered,b.pcm FROM stem_master_reviews r LEFT JOIN stem_master_blocks b ON b.review_id=r.review_id WHERE 1=0');
     }catch(PDOException){return false;}
     return stem_listening_ready($pdo)&&stem_inspection_ready($pdo);

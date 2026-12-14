@@ -671,6 +671,13 @@
       });
     }
     window.VP3InspectionCommand=async message=>{
+      const draft=window.VP3RevisionEngine?.draft(message);
+      if(draft){
+        if(!mastering)return 'Only the artist owner can open private revisions.';
+        if(job)return 'Finish the current inspection first.';
+        stopPreview();window.VP3MasterStudio.open('',draft);
+        return draft.body?'Review the time and save your draft note in Revisions.':'Opened your private mix revisions.';
+      }
       if(/\b(?:master (?:my |the |this )?(?:song|track|recording|mix)|master (?:and|&) review|finish mixing|prepare (?:three |3 )?masters?|check release readiness|send (?:me )?(?:three|3) (?:versions|mixes) to (?:my )?phone)\b/i.test(message)){
         if(!mastering)return 'Only the artist owner can prepare a private master.';
         if(job)return 'Finish the current inspection first.';

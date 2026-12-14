@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {execFileSync} from 'node:child_process';
+const E=createRequire(import.meta.url)('../admin/stem-revision-engine.js');
+const ok=(ids,success)=>{assert.ok(success,ids);console.log('REVISION_CHECKS '+ids);};
+const start=77200,end=80200;
+const range=E.span(start,end,180000);
+assert.equal(E.parse('1:18.400'),78400);
+assert.equal(E.time(78400),'1:18.400');
+assert.equal(E.draft('Flag guitar at 1:18.400').ms,78400);
+assert.equal(E.draft('Delete all tracks at 1:18'),null);
+assert.throws(()=>E.parse('1:78.3'));
+const clips=[{timelineStart:21,timelineLength:4},{timelineStart:76,timelineLength:6}];
+const guitar={clips,automation:{volume:[],pan:[]},volume:1,pan:0};
+const row={id:1,role:'guitar',name:'Guitar'},voice={id:2,role:'Vocals',name:'Lead'};
+const mix={stems:{1:guitar,2:{...guitar,clips:[clips[1]]}}};
+const readings={1:{power:.2,mid:.1},2:{power:.1,mid:.08}};
+const options=(patch={},rm=readings)=>E.candidates([row,voice],{stems:{...mix.stems,1:{...guitar,...patch}}},rm,range);
+const selected=options()[0];
+ok('2.05',selected.clips.length===1&&selected.clips[0].timelineStart===76);
+ok('2.06',options({muted:true}).length===1&&options({clips:[]}).length===1&&
+  options({clips:[clips[0]]}).length===1&&options({clips:[{...clips[1],muted:true}]}).length===1&&
+  !options({},{}).length);
+ok('2.07',options({},{...readings,1:{power:0,mid:0}}).every(r=>r.id!==1));
+ok('2.08',selected.competing&&options().some(s=>s.voice&&!s.competing)&&
+  !options({},{1:readings[1]}).some(s=>s.competing));
+ok('2.10',E.candidates([],{stems:{}},readings,range).length===0);
+const before=structuredClone(mix);
+const lift=E.lane(2,guitar,'volume',15,range);
+assert.throws(()=>E.lane(2,{...guitar,volume:1.49},'volume',15,range),/limits/);
+ok('3.02',lift.points[1].v>1);
+const cut=E.lane(1,guitar,'volume',-15,range);
+ok('3.03',cut.points[1].v<1&&cut.id===1&&JSON.stringify(mix.stems[2])===JSON.stringify(before.stems[2]));
+const pan=E.lane(2,guitar,'pan',-35,range);
+assert.throws(()=>E.lane(2,{...guitar,pan:-.9},'pan',-20,range),/limits/);
+ok('3.04',pan.points[1].v===-.35&&pan.points[0].v===0&&pan.points.at(-1).v===0);
+ok('3.05',Math.abs(20*Math.log10(cut.points[1].v)+1.5)<.001);
+assert.throws(()=>E.span(200,319,4000));
+ok('3.06',cut.points.map(p=>Math.round(p.t*1000)).join(',')==='77200,77260,80140,80200');
+const existing=[{t:12,v:0},{t:77,v:.4},{t:81,v:1.2},{t:90,v:.8}];
+const revised=E.lane(1,{...guitar,automation:{volume:existing}},'volume',-20,range).points;
+assert.deepEqual(revised.filter(p=>p.t<77.2||p.t>80.2),existing);
+ok('3.07',Math.abs(revised[2].v-.44)<1e-6&&Math.abs(revised.at(-3).v-1.04)<1e-6);
+ok('3.08',!cut.points.some(p=>p.t<77.2||p.t>80.2)&&JSON.stringify(mix)===JSON.stringify(before));
+for(const points of [[existing[1],existing[1]],Array.from({length:64},(_,t)=>({t,v:1}))])
+  assert.throws(()=>E.lane(1,{...guitar,automation:{volume:points}},'volume',-10,range));
+ok('3.09',existing.length===4);
+assert.throws(()=>E.lane(1,null,'volume',10,range));
+assert.throws(()=>E.lane(1,{...guitar,volume:0},'volume',10,range));
+assert.throws(()=>E.lane(1,guitar,'volume',0,range));
+assert.throws(()=>E.pcm({peak:1100000,data:new Float32Array(48000)},24000),/overloaded/);
+ok('3.10',JSON.stringify(mix)===JSON.stringify(before));
+const channel=new Float32Array(48000).fill(.25),pass=E.capture({length:48000,getChannelData:()=>channel});
+const raw=E.pcm(pass,48000),matched=E.pcm(pass,48000,125000);
+assert.ok(Buffer.from(raw).equals(Buffer.from(E.pcm(pass,48000,800000))));
+ok('4.01',range.from<=start&&range.from+range.length>=end&&range.length===8000&&
+  E.wav(raw).byteLength===E.wav(matched).byteLength);
+ok('4.02',new DataView(matched).getInt16(0,true)===4096&&new DataView(raw).getInt16(0,true)===8192&&pass.data[0]===.25);
+const decision={stem:1,control:'volume',amount:-23,id:'example'};
+assert.equal(E.suggest([decision],1,'volume',-15).amount,-23);
+assert.equal(E.suggest([decision],1,'volume',15).amount,15);
+assert.equal(E.suggest([decision],2,'volume',-15).amount,-15);
+assert.equal(E.suggest([decision],1,'pan',-15).amount,-15);
+process.stdout.write(execFileSync(process.env.PHP_BINARY||'php',['tests/stem-revisions.php'],{encoding:'utf8'}));

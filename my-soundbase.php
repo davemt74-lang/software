@@ -31,7 +31,14 @@ try{
             header('Content-Disposition: attachment; filename="VP3-reference-'.(int)$ref['id'].'.wav"');
             echo $wav;exit;
         }
-        $result=stem_learning_change($pdo,$user,$_POST);
+        if(($_POST['kind']??null)==='revision'){
+            require_once __DIR__.'/includes/stem-mastering.php';
+            if(!in_array($_POST['action']??null,['resume','pause','forget'],true))stem_library_invalid();
+            $result=vp3_phone_transaction_v1($pdo,static fn()=>stem_master_owner($pdo,$user,[
+                'track'=>(int)($_POST['song']??0),'action'=>'revision_change','op'=>$_POST['action'],
+                'revision'=>$_POST['revision']??null,'version'=>(int)($_POST['version']??0),'edit'=>$_POST['id']??null
+            ]));
+        }else $result=stem_learning_change($pdo,$user,$_POST);
         if(isset($result['confirm']))$preview=$result;
         else{
             $message=match($_POST['action']){
@@ -45,6 +52,7 @@ try{
         }
     }elseif($_SERVER['REQUEST_METHOD']!=='GET')throw new DomainException('Open My Soundbase again.',405);
     if(!$preview)$library=stem_library_page($pdo,$user,$_GET);
+    $moves=$view==='learning'?stem_revision_preferences($pdo,$user):[];
     $listening=stem_soundbase_consent($pdo,(int)$user['id'])['enabled'];
 }catch(Throwable $ex){
     $known=$ex instanceof DomainException&&in_array($ex->getCode(),[403,404,405,409,419,422,503],true);
@@ -84,7 +92,26 @@ require_once __DIR__.'/includes/stem-learning-view.php';
 <?php if($view==='learning'): ?>
 <h2>What guides your suggestions</h2>
 <p>VP3 uses your latest eligible reference vote for each sound and concern. Correction patterns summarize your last 512 decisions across songs. A suggestion can use up to 12 matching choices. Only active preferences appear here.</p>
-<?php if(!$library['items']): ?><section><h3>No active preferences</h3><p>Choose a learning scope when saving a correction, or vote on a WAV in Studio. You can resume paused preferences in Corrections or Reference WAVs.</p></section><?php endif; ?>
+<?php if($moves): ?>
+<h3>Passage revisions</h3>
+<p>For a matching move in the same song, Studio suggests the latest active amount on that stem. Pause or forget a move to stop using it.</p>
+<?php foreach($moves as $move): ?>
+<section><span class="kicker"><?= (int)$move['learning']===1?'Active':'Paused' ?> · Edit <?= e(substr($move['edit_id'],0,8)) ?></span>
+<h3><?= e($move['title']) ?> · <?= e(stem_library_time((int)$move['start'])) ?></h3>
+<p>Stem #<?= (int)$move['stem_id'] ?> · <?= e($move['control']==='volume'?sprintf('%+.1f dB',$move['amount']/10):sprintf('%+d%% pan',$move['amount'])) ?> · This song only</p>
+<form method="post" action="<?= e($back) ?>"><?= csrf_field() ?>
+<input type="hidden" name="kind" value="revision">
+<input type="hidden" name="id" value="<?= e($move['edit_id']) ?>">
+<input type="hidden" name="version" value="<?= (int)$move['version'] ?>">
+<input type="hidden" name="revision" value="<?= e($move['media_revision']) ?>">
+<input type="hidden" name="song" value="<?= (int)$move['track_id'] ?>">
+<div class="buttons">
+<?php if((int)$move['learning']===1): ?><button name="action" value="pause">Pause learning</button>
+<?php else: ?><button name="action" value="resume">Resume learning</button><?php endif; ?>
+<button name="action" class="danger" value="forget">Forget preference</button>
+</div></form></section>
+<?php endforeach;endif; ?>
+<?php if(!$library['items']&&!$moves): ?><section><h3>No active preferences</h3><p>Choose a learning scope when saving a correction, or vote on a WAV in Studio. You can resume paused preferences in Corrections or Reference WAVs.</p></section><?php endif; ?>
 <?php foreach($library['items'] as $pattern)stem_learning_pattern($pattern,$href); ?>
 <?php else: ?>
 <?php if(!$library['items']): ?>

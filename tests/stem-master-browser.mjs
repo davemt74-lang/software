@@ -27,15 +27,20 @@ export async function masterChecks(browser,f){
   const boot=path.join(dir,'includes/bootstrap.php');
   fs.writeFileSync(boot,'<?php define("MIX_DATABASE","sqlite:".__DIR__."/review.sqlite");require '+JSON.stringify(path.resolve('tests/fixtures/stem-master.php'))+';');
   const php=code=>execFileSync(process.env.PHP_BINARY||'php',['-r','require '+JSON.stringify(boot)+';'+code],{encoding:'utf8'}).trim();
-  const rev=php('echo master_seed();'),source=sample(220,21000),reference=sample(4000,11000);
+  fs.copyFileSync('api/stem-mix.php',path.join(dir,'api/stem-mix.php'));
+  fs.copyFileSync('includes/stem-mix-storage.php',path.join(dir,'includes/stem-mix-storage.php'));
+  const rev=php('master_seed();db()->exec("ALTER TABLE track_stems ADD COLUMN sort_order INTEGER DEFAULT 0;DELETE FROM track_stems;'+
+    f.stems.map(r=>"INSERT INTO track_stems VALUES("+Number(r.id)+",1,10,101,'part.mp3','now','',1,0);").join('')+
+    '");echo stem_inspection_context(db(),["id"=>11],1)["revision"];'),source=sample(220,21000),reference=sample(4000,11000);
   const id='a'.repeat(32),endpoint='/private-mix/api/stem-mastering.php';
-  for(const asset of ['admin/stem-master-studio.js','admin/stem-master-engine.js','admin/stem-master-studio.css','phone-stem-master-v1.js','phone-media-review-v1.css','phone-location-v1.css'])
+  for(const asset of ['admin/stem-revision-engine.js','admin/stem-revisions.js','admin/stem-master-studio.js','admin/stem-master-engine.js','admin/stem-master-studio.css','phone-stem-master-v1.js','phone-media-review-v1.css','phone-location-v1.css'])
     fs.copyFileSync(asset,path.join(f.root,asset));
   const html=fs.readFileSync(path.join(f.root,'fixture.html'),'utf8')
+    .replace('"trackId":1,','"trackId":1,"canSaveMix":true,"mixEndpoint":"/private-mix/api/stem-mix.php",')
     .replace('data-revision="fixture"','data-revision="'+rev+'"')
     .replace('"csrf":'+JSON.stringify(f.formData.csrf),'"csrf":"studio-form"')
     .replace('</head>','<link rel="stylesheet" href="/admin/stem-master-studio.css"></head>')
-    .replace('<script src="/admin/stem-adaptive.js">','<script data-worker="/admin/stem-master-engine.js" data-revision="'+rev+'" data-endpoint="'+endpoint+'" data-master="/media.php?track=1" src="/admin/stem-master-studio.js"></script><script src="/admin/stem-adaptive.js">');
+    .replace('<script src="/admin/stem-adaptive.js">','<script src="/admin/stem-revision-engine.js"></script><script src="/admin/stem-revisions.js"></script><script data-worker="/admin/stem-master-engine.js" data-revision="'+rev+'" data-endpoint="'+endpoint+'" data-master="/media.php?track=1" src="/admin/stem-master-studio.js"></script><script src="/admin/stem-adaptive.js">');
   fs.writeFileSync(path.join(dir,'studio.html'),html);
   fs.writeFileSync(path.join(dir,'holder.html'),'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/phone-location-v1.css"><link rel="stylesheet" href="/phone-media-review-v1.css"><main id="phone-location"><section id="phone-requests" role="tabpanel"><div class="phone-card"><section id="phone-mix-reviews" class="phone-media-review-list" hidden></section></div></section></main><script src="/phone-stem-master-v1.js"></script><script>window.holder=VP3MixReviews();holder.bind({id:"'+id+'",status:"approved",generation:1},true)</script>');
   const studio=await browser.newPage({viewport:{width:1280,height:850}});
@@ -67,6 +72,7 @@ export async function masterChecks(browser,f){
   try{
     await studio.goto(f.base+'/private-mix/studio.html');
     await studio.waitForFunction(()=>window.StonefellowStemProjectLoaderV232.isPlaybackReady());
+    const revisions=async()=> (await import('./stem-revisions-browser.mjs')).revisionChecks({studio,phone,modal,click,btn,original,php,endpoint,f,shot,failures});
     const before=await original();
     await studio.locator('.vp3-inspect-open').click();await click('Master & review',studio);
     await modal.getByLabel('Reference track',{exact:true}).setInputFiles({name:'private.wav',mimeType:'audio/wav',buffer:reference});
@@ -153,6 +159,7 @@ export async function masterChecks(browser,f){
       php('echo (int)stem_soundbase_consent(db(),11)["enabled"];')==='0'&&!failures.length);
     assert.equal(cases.length,10);
     console.log('PHASE10_5='+JSON.stringify(cases));
+    await click('Close');await revisions();
   }catch(error){
     console.error('Mastering fixture',failures,cases.length,await modal.innerText({timeout:500}).catch(()=>''),await phone.locator('body').innerText({timeout:500}).catch(()=>''));
     await shot(studio,'failure');throw error;
