@@ -1,6 +1,6 @@
 (()=>{
   'use strict';
-  const endpoint=new URL('api/stem-mastering.php',location.href),letters='ABC';
+  const endpoint=new URL('api/phone-location-v1.php?mix_review=1',location.href),letters='ABC';
   const names=['Open','Balanced','Forward'],partFrames=288000;
   const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s)%60).padStart(2,'0')+'.'+String(Math.floor(s*10)%10);
   function add(p,tag,value,cls){

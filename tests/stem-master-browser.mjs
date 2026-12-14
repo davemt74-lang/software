@@ -19,6 +19,7 @@ function sample(hz,amplitude){
 export async function masterChecks(browser,f){
   const dir=path.join(f.root,'private-mix');
   fs.mkdirSync(path.join(dir,'api'),{recursive:true});fs.mkdirSync(path.join(dir,'includes'));
+  fs.copyFileSync('api/phone-location-v1.php',path.join(dir,'api/phone-location-v1.php'));
   fs.copyFileSync('api/stem-mastering.php',path.join(dir,'api/stem-mastering.php'));
   for(const name of ['phone-tracking-http-v1','phone-agent-workspace-v1','stem-mastering']){
     fs.writeFileSync(path.join(dir,'includes',name+'.php'),'<?php require_once '+JSON.stringify(path.resolve('includes',name+'.php'))+';');
@@ -28,7 +29,7 @@ export async function masterChecks(browser,f){
   const php=code=>execFileSync(process.env.PHP_BINARY||'php',['-r','require '+JSON.stringify(boot)+';'+code],{encoding:'utf8'}).trim();
   const rev=php('echo master_seed();'),source=sample(220,21000),reference=sample(4000,11000);
   const id='a'.repeat(32),endpoint='/private-mix/api/stem-mastering.php';
-  for(const asset of ['admin/stem-master-studio.js','admin/stem-master-engine.js','admin/stem-master-studio.css','stem-master-phone.js','phone-media-review-v1.css','phone-location-v1.css'])
+  for(const asset of ['admin/stem-master-studio.js','admin/stem-master-engine.js','admin/stem-master-studio.css','phone-stem-master-v1.js','phone-media-review-v1.css','phone-location-v1.css'])
     fs.copyFileSync(asset,path.join(f.root,asset));
   const html=fs.readFileSync(path.join(f.root,'fixture.html'),'utf8')
     .replace('data-revision="fixture"','data-revision="'+rev+'"')
@@ -36,10 +37,16 @@ export async function masterChecks(browser,f){
     .replace('</head>','<link rel="stylesheet" href="/admin/stem-master-studio.css"></head>')
     .replace('<script src="/admin/stem-adaptive.js">','<script data-worker="/admin/stem-master-engine.js" data-revision="'+rev+'" data-endpoint="'+endpoint+'" data-master="/media.php?track=1" src="/admin/stem-master-studio.js"></script><script src="/admin/stem-adaptive.js">');
   fs.writeFileSync(path.join(dir,'studio.html'),html);
-  fs.writeFileSync(path.join(dir,'holder.html'),'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/phone-location-v1.css"><link rel="stylesheet" href="/phone-media-review-v1.css"><main id="phone-location"><section id="phone-requests" role="tabpanel"><div class="phone-card"><section id="phone-mix-reviews" class="phone-media-review-list" hidden></section></div></section></main><script src="/stem-master-phone.js"></script><script>window.holder=VP3MixReviews();holder.bind({id:"'+id+'",status:"approved",generation:1},true)</script>');
+  fs.writeFileSync(path.join(dir,'holder.html'),'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/phone-location-v1.css"><link rel="stylesheet" href="/phone-media-review-v1.css"><main id="phone-location"><section id="phone-requests" role="tabpanel"><div class="phone-card"><section id="phone-mix-reviews" class="phone-media-review-list" hidden></section></div></section></main><script src="/phone-stem-master-v1.js"></script><script>window.holder=VP3MixReviews();holder.bind({id:"'+id+'",status:"approved",generation:1},true)</script>');
   const studio=await browser.newPage({viewport:{width:1280,height:850}});
   const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
-  await ctx.addCookies([{name:'vp3_phone_device_v1',value:'a'.repeat(43),url:f.base}]);
+  // Use the real phone cookie restriction. A test cookie at '/' would hide
+  // accidental requests to the artist-only endpoint.
+  const phonePath='/private-mix/api/phone-location-v1.php';
+  await ctx.addCookies([{name:'vp3_phone_device_v1',value:'a'.repeat(43),domain:new URL(f.base).hostname,
+    path:phonePath,httpOnly:true,sameSite:'Strict'}]);
+  assert.equal((await ctx.cookies(f.base+endpoint)).length,0);
+  assert.equal((await ctx.cookies(f.base+phonePath+'?mix_review=1')).length,1);
   const phone=await ctx.newPage(),failures=[],cases=[],sent=[];
   const check=(name,ok)=>{assert.ok(ok,name);cases.push(name);};
   const shot=async(page,suffix)=>{if(process.env.STEM_RECOVERY_SCREENSHOT)await page.screenshot({path:process.env.STEM_RECOVERY_SCREENSHOT.replace('.png','-master-'+suffix+'.png')});};
@@ -49,7 +56,7 @@ export async function masterChecks(browser,f){
       if(/^https?:/.test(req.url())&&(!req.url().startsWith(f.base+'/')||/astra|api\/stem-listening/.test(req.url())))failures.push(req.url());
       if(req.url().endsWith(endpoint)&&req.headers()['content-type']==='application/octet-stream')sent.push(req.postDataBuffer().length);
     });
-    page.on('response',r=>{if(r.url().endsWith(endpoint)&&r.status()!==200)failures.push('HTTP '+r.status());});
+    page.on('response',r=>{if((r.url().endsWith(endpoint)||r.url().endsWith(phonePath+'?mix_review=1'))&&r.status()!==200)failures.push('HTTP '+r.status());});
   }
   await studio.route('**/media.php?track=1*',r=>r.fulfill({contentType:'audio/wav',body:source}));
   const modal=studio.getByRole('dialog',{name:'Master and review'});

@@ -11,7 +11,8 @@ try{
     $expected=(vp3_phone_http_secure_v1()?'https://':'http://').($_SERVER['HTTP_HOST']??'');
     stem_master_check(($_SERVER['REQUEST_METHOD']??'')==='POST'&&($origin===''||strcasecmp($expected,$origin)===0)
         &&($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin')==='same-origin',403);
-    $phone=($_SERVER['HTTP_X_VP3_PHONE']??'')==='1';
+    $phone=defined('VP3_STEM_MASTER_HOLDER')&&VP3_STEM_MASTER_HOLDER===true;
+    stem_master_check($phone?(($_SERVER['HTTP_X_VP3_PHONE']??'')==='1'):!isset($_SERVER['HTTP_X_VP3_PHONE']),403);
     $pdo=db();$user=current_user();$pcm=null;
     if(!$pdo||!stem_soundbase_ready($pdo))throw new DomainException('Run Database Upgrade to open private mastering.',503);
     if(function_exists('vp3_participant_scope_v1'))stem_master_check(vp3_participant_scope_v1()===null,403);
