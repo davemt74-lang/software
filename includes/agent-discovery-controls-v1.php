@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-discovery-v1.php';
 require_once __DIR__.'/agent-learning-knowledge-v1.php';
 require_once __DIR__.'/agent-education-v1.php';
+require_once __DIR__.'/agent-discovery-home-v1.php';
 require_once __DIR__.'/agent-initiative-v1.php';
 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 require_once __DIR__.'/knowledge-retrieval-v162.php';
@@ -132,6 +133,12 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             $row=vp3_discovery_read_v1($pdo,$live,$binding,$write);
             if(!$row)throw new RuntimeException('Run Database Upgrade for discovery.',503);
             $scope=hash('sha256',json_encode([$binding['revision'],$user['id'],$aid,$cid],JSON_THROW_ON_ERROR));
+            if(($input['action']??null)==='personal_home'){
+                if(($input['scope']??null)!==$scope)throw new RuntimeException('This Chat changed.',409);
+                if(!is_string($input['kind']??null)||!is_string($input['operation']??null))throw new InvalidArgumentException('Choose a specialist and action.',422);
+                $home=vp3_discovery_home_v1($pdo,$live,$aid,$input['kind'],$input);
+                return ['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope,'home'=>$home];
+            }
             if(is_string($input['action']??null)&&str_starts_with($input['action'],'education_')){
                 return vp3_education_controls_v1($pdo,$live,$binding,$row,$input,$scope,$write);
             }
@@ -173,7 +180,7 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 require_once __DIR__.'/agent-personal-feed-v1.php';
                 $personal=vp3_personal_notices_v1($pdo,$live,$binding,$row['body']);
             }
-            return vp3_discovery_public_v1($row,$now)+['personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
+            return vp3_discovery_public_v1($row,$now)+['home'=>vp3_discovery_home_v1($pdo,$live,$aid,'curiosity'),'personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
         };
         return $write?vp3_initiative_followthrough_transaction_v1($pdo,$work):$work();
     });

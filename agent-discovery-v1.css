@@ -61,3 +61,28 @@
 .vp3-d-total{display:block;color:#145f51;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
 .vp3-d-snippet[data-valid=false] .vp3-d-total{color:#933718;font-size:14px}
 @media(max-width:420px){.vp3-d-inline .vp3-d-slider{grid-template-columns:1fr auto;gap:0 6px}.vp3-d-inline .vp3-d-slider input{grid-column:1/-1;grid-row:2;width:100%}.vp3-d-inline .vp3-d-slider output{grid-column:2;grid-row:1}}
+
+/* Shared layout editor stays in the existing dialog and uses its single scroll surface. */
+.vp3-discovery .vp3-home [hidden]{display:none!important}
+.vp3-home-bar,.vp3-home-edit{background:#f5f9f8;border-bottom:1px solid #dbe7e3;padding:12px clamp(12px,4vw,24px)}
+.vp3-home-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.vp3-home-bar strong,.vp3-home-caption{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#38675b}
+.vp3-home-edit{padding-top:18px}
+.vp3-home-list{list-style:none;padding:0;display:grid;gap:6px;margin:13px 0}
+.vp3-home-list li{background:#fff;border-radius:12px;border:1px solid #d8e4e2;padding:5px 6px 5px 10px;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 44px 44px;gap:5px}
+.vp3-discovery .vp3-home-edit label{display:flex;align-items:center;gap:9px;min-height:44px;padding:0;margin:0;line-height:1.3;font-size:14px;font-weight:600;overflow-wrap:anywhere;cursor:pointer}
+.vp3-discovery .vp3-home-edit input[type=checkbox]{width:19px;height:19px;min-height:0;flex:none;accent-color:#136853;margin:0;padding:0;cursor:pointer}
+.vp3-discovery .vp3-home-list button{font-size:18px;padding:0;min-height:44px;border-radius:9px}
+.vp3-home-edit button:disabled{opacity:.45;cursor:default}
+.vp3-home-caption{display:block;margin-top:20px;padding-top:14px;border-top:1px solid #d8e4e2}
+.vp3-discovery details.vp3-home-fold{margin:0;border-bottom:1px solid #dee8e5}
+.vp3-discovery .vp3-home-fold>summary{display:list-item;min-height:46px;font-size:15px;padding:13px clamp(12px,4vw,24px)}
+.vp3-home-cards.is-compact section{padding:12px 16px}
+.vp3-home-cards.is-compact article{padding-top:8px;margin-top:8px}
+.vp3-home-cards.is-compact .vp3-d-hint{margin:4px 0 8px}
+.vp3-discovery .vp3-home-edit button,.vp3-discovery .vp3-home-bar button{min-height:44px}
+@media(max-width:390px){.vp3-home-list li{padding-left:7px}.vp3-discovery .vp3-home-edit label{font-size:13px;gap:6px}}
+.vp3-home-fold>section>h3:first-child{display:none}
+.vp3-home .vp3-d-status:empty{display:none}
+.vp3-discovery .vp3-home-edit button.vp3-d-primary{background:#145f50;border-color:#145f50;color:#fff}
+.vp3-discovery .vp3-home-edit button.vp3-d-primary:hover{background:#0b493c}

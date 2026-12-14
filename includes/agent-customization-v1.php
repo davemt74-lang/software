@@ -26,7 +26,11 @@ function vp3_personal_setting_store_v1(PDO $pdo,int $owner,int $agent,string $sp
     $trial=in_array($specialist,['operator','education'],true)&&$name==='presentation_trial'
         &&($body['format']??null)===1&&!array_diff(array_keys($body),['format','disabled','history','ticket','base','offered',
             'before','during','until','preview','expires','post','visits','sequence','stamp','lesson','note']);
-    if(!$pdo->inTransaction()||!($education||$operator||$trial))throw new LogicException('Unsupported personal setting.');
+    $home=$name==='home_layout'&&($body['format']??null)===1&&function_exists('vp3_discovery_home_layout_v1')
+        &&array_keys($body)===['format','layout','previous']
+        &&vp3_discovery_home_layout_v1($specialist,$body['layout'])===$body['layout']
+        &&vp3_discovery_home_layout_v1($specialist,$body['previous'])===$body['previous'];
+    if(!$pdo->inTransaction()||!($education||$operator||$trial||$home))throw new LogicException('Unsupported personal setting.');
     $args=[$revision+1,json_encode($body,JSON_THROW_ON_ERROR),$owner,$agent,$specialist,$name];
     if(!$revision){
         $q=$pdo->prepare('INSERT INTO agent_personal_settings_v1 (revision,body_json,owner_user_id,agent_id,specialist,setting_name) VALUES(?,?,?,?,?,?)');
