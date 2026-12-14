@@ -19,6 +19,27 @@ export async function inspectSong(page){
     const req=route.request(),body=req.postDataJSON();
     assert.equal(req.method(),'POST');assert.ok(req.headers()['x-vp3-csrf']);
     messages.push(body.action);
+    if(body.action==='history'){
+      if(body.before){
+        assert.deepEqual(body.before,{edits:17});
+        return route.fulfill({json:{ok:true,revision:'fixture',gaps:[],before:[],items:[
+          {group:'edits',kind:'restore',at:1770000000,keys:[],controls:['Tempo'],position:null}
+        ]}});
+      }
+      assert.deepEqual(Object.keys(body).sort(),['action','revision','track']);
+      assert.equal(body.revision,'fixture');
+      const entry={group:'reports',kind:'report',run:'a'.repeat(64),current:true,at:1780000010,
+        origin:true,snapshot:{source:{kind:'master'},project:{edits:2,credits:1},marked:1,score:980}};
+      return route.fulfill({json:{ok:true,revision:'fixture',gaps:[],before:{edits:17},items:[
+        {...entry,key:'master',fingerprint:report[0].fingerprint},
+        {...entry,key:report[1].key,fingerprint:report[1].fingerprint,snapshot:null},
+        {...entry,key:'master',current:false,at:1780000000,fingerprint:'f'.repeat(64),snapshot:null},
+        {group:'sources',kind:'take',at:1780000000,key:report[2].key,parent:report[1].key,role:'Vocal'},
+        {group:'edits',kind:'agent',at:1780000000,keys:[report[1].key],controls:['Pan'],position:350},
+        {group:'listening',kind:'review',key:'mix',at:1780000000,state:'completed',review:11,variant:'A',from:200,to:1500,current:true},
+        {group:'credits',kind:'credit',at:1780000000,role:'Guitar',name:'<em>Artist</em>'}
+      ]}});
+    }
     if(body.action==='save'){
       report=body.sources;
       assert.equal(body.version,report[0].origin?2:1);
@@ -130,6 +151,39 @@ export async function inspectSong(page){
   await btn('Clear').click();
   await btn('Saved reports').click();await btn('Open').click();
   await dialog.getByText('Pattern to review',{exact:true}).waitFor();
+  await btn('Production history').click();
+  const production=dialog.locator('.vi-production');
+  await production.waitFor();
+  await btn('Load earlier records').click();
+  await production.getByText('Tempo',{exact:true}).waitFor();
+  assert.equal(await btn('Load earlier records').isVisible(),false);
+  await shot('history');
+  const source=production.getByLabel('History source'),type=production.getByLabel('History type');
+  assert.equal(await production.locator('em').count(),0);
+  await source.selectOption('master');
+  assert.equal(await btn('Open findings').count(),1,'earlier revision excluded');
+  await btn('Compare file').first().click();
+  await production.getByText(/Loaded file matches/).waitFor();
+  await btn('Compare file').last().click();
+  await production.getByText(/Loaded file differs/).waitFor();
+  const original=media;media=wav;
+  await btn('Open findings').click();
+  await dialog.getByText(/Loaded file differs from this report/).waitFor();
+  media=original;
+  await source.selectOption('');
+  await type.selectOption('listening');
+  await production.getByText(/0:00.200 – 0:01.500/).waitFor();
+  await type.selectOption('sources');
+  await production.getByRole('button',{name:/View parent/}).click();
+  assert.equal(await source.inputValue(),report[1].key);
+  assert.match(await production.innerText(),/Pan/);
+  await btn('Open findings').click();
+  await production.waitFor({state:'hidden'});
+  assert.equal(await dialog.getByLabel('Inspected source').inputValue(),'1');
+  await btn('Production history').click();
+  await btn('Back to inspection').click();
+  await btn('Next source to review').click();
+  assert.equal(await origin.isChecked(),false);
   await btn('Listen here').click();
   await dialog.locator('audio').waitFor();
   await btn('Clear').click();
@@ -137,7 +191,9 @@ export async function inspectSong(page){
   await origin.check();await scan();await btn('Cancel').click();await dialog.waitFor({state:'hidden'});
   await page.waitForTimeout(200);
   assert.equal(await page.locator('.vi-pin').count(),0);
-  assert.deepEqual(messages,['save','list','read','save','list','read']);assert.equal(calls,0,'inspection made no listening or external AI request');
+  assert.deepEqual(messages,['save','list','read','save','list','read','history','history','read','read','history']);
+  assert.equal(calls,0,'inspection made no listening or external AI request');
+  console.log('STEM_PRODUCTION_HISTORY_BROWSER=PASS mobile filters, take links, file match and mismatch, stale reports, exact source, privacy');
   await page.setViewportSize({width:1440,height:900});
   await page.evaluate(()=>window.STONEFELLOW_STUDIO_RUNTIME_V87.seekTo(0));
   await page.unroute('**/media.php?track=1*');await page.unroute('**/api/stem-inspection.php');

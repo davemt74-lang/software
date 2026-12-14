@@ -82,7 +82,10 @@
     box.setAttribute('aria-label','Song inspection');box.onkeydown=e=>e.stopPropagation();
     const top=add(box,'header');add(top,'h2','Song inspection');
     const close=button(top,'Close',dismiss);
-    const task=add(box,'div','','vi-task');
+    const production=add(box,'section','','vi-production');
+    production.hidden=true;
+    const inspector=add(box,'div');
+    const task=add(inspector,'div','','vi-task');
     const target=select(task,'Audio to inspect');
     target.add(new Option(stems.length?'Saved song + all stems':'Saved song','all'));
     if(stems.length){
@@ -93,10 +96,10 @@
     const run=button(task,'Inspect',()=>work(scan),'vi-primary');
     let play;
     if(stems.length)play=button(task,'Play and inspect mix',()=>work(scanMix));
-    add(box,'p','Inspect reads the original files in this browser. '+(stems.length?'Play and inspect mix plays the entire current arrangement. ':'')+'Audio stays in VP3.','vi-note');
+    add(inspector,'p','Inspect reads the original files in this browser. '+(stems.length?'Play and inspect mix plays the entire current arrangement. ':'')+'Audio stays in VP3.','vi-note');
     let originSwitch;
     if(assets.revision){
-      const label=add(box,'label','','vi-opt');
+      const label=add(inspector,'label','','vi-opt');
       task.before(label);
       originSwitch=add(label,'input');originSwitch.type='checkbox';originSwitch.autocomplete='off';
       originSwitch.setAttribute('aria-label','Check AI origin locally');
@@ -109,19 +112,20 @@
       if(originSwitch)originSwitch.checked=false;
       return enabled;
     }
-    const status=add(box,'p','','vi-status');status.setAttribute('role','status');
-    const progress=add(box,'progress');progress.max=1;progress.hidden=true;progress.setAttribute('aria-label','Inspection progress');
-    const actions=add(box,'div','','vi-actions');
+    const status=add(inspector,'p','','vi-status');status.setAttribute('role','status');
+    const progress=add(inspector,'progress');progress.max=1;progress.hidden=true;progress.setAttribute('aria-label','Inspection progress');
+    const actions=add(inspector,'div','','vi-actions');
     const save=button(actions,'Save report',()=>work(saveReport));
     const history=button(actions,'Saved reports',()=>work(showHistory));
-    save.hidden=history.hidden=!assets.revision;
+    const timeline=button(actions,'Production history',()=>work(productionHistory));
+    save.hidden=history.hidden=timeline.hidden=!assets.revision;
     const pins=button(actions,'Hide markers',()=>{
       displayPins=!displayPins;paintLane();pins.textContent=displayPins?'Hide markers':'Show markers';
     });
     const clear=button(actions,'Clear',()=>{reset();status.textContent='Cleared from this editor. Saved reports are unchanged.';});
-    const archive=add(box,'section','','vi-archive');
-    const content=add(box,'section');
-    add(box,'p',assets.revision?'Saving keeps private measurements and markers in VP3. Audio stays out of the report.':'Local inspection only. Saving requires the artist owner and a project with owned sources.','vi-note');
+    const archive=add(inspector,'section','','vi-archive');
+    const content=add(inspector,'section');
+    add(inspector,'p',assets.revision?'Saving keeps private measurements and markers in VP3. Audio stays out of the report.':'Local inspection only. Saving requires the artist owner and a project with owned sources.','vi-note');
     function open(){
       if(box.open)return;
       box.showModal();
@@ -132,7 +136,15 @@
       preview.player.pause();preview.player.removeAttribute('src');preview.player.load();
       URL.revokeObjectURL(preview.url);preview.player.remove();preview=null;
     }
+    function leaveProduction(){
+      if(production.hidden)return;
+      production.hidden=true;production.replaceChildren();inspector.hidden=false;
+      actions.before(status,progress);status.textContent='';
+      top.querySelector('h2').textContent='Song inspection';
+      box.scrollTop=0;
+    }
     function dismiss(){
+      leaveProduction();
       takeOriginChoice();job?.abort();stopPreview();box.close();
     }
     box.oncancel=e=>{e.preventDefault();dismiss();};
@@ -143,9 +155,9 @@
       save.disabled=!!job||!!savedId;save.textContent=savedId?'Saved':'Save report';
       save.hidden=!assets.revision||!report.length;
       pins.hidden=clear.hidden=!report.length&&!problems.length;
-      pins.disabled=clear.disabled=history.disabled=!!job;
+      pins.disabled=clear.disabled=history.disabled=timeline.disabled=!!job;
       pins.textContent=displayPins?'Hide markers':'Show markers';
-      content.inert=archive.inert=!!job;
+      production.inert=content.inert=archive.inert=!!job;
       close.textContent=job?'Cancel':'Close';
       if(!job)progress.hidden=true;
     }
@@ -160,6 +172,7 @@
       }finally{job=null;updateActions();}
     }
     function reset(){
+      leaveProduction();
       stopPreview();report=[];points=[];problems=[];skipped=active=selected=page=0;observedMix=savedId='';
       archive.replaceChildren();content.replaceChildren();paintLane();updateActions();
     }
@@ -168,12 +181,13 @@
       if(start!==revision)throw Error('Audio changed during inspection. Start again.');
       if(!engine.canInspect())throw Error('Finish recording before inspecting.');
     }
-    function accept(sources,errors,omitted=errors.length,id=''){
+    function accept(sources,errors,omitted=errors.length,id='',preferred=''){
       reset();report=sources;problems=errors;skipped=Number(omitted);savedId=id;displayPins=true;
       if(sources[0]?.key==='mix')observedMix=engine.mixSettings();
       const detected=sources.findIndex(s=>s.origin&&(s.origin.score>=950||assessment(s).hits.length));
       const warning=sources.findIndex(s=>s.events.some(e=>grade(e)<2));
-      active=detected>=0?detected:Math.max(0,warning);
+      const requested=sources.findIndex(s=>s.key===preferred);
+      active=requested>=0?requested:detected>=0?detected:Math.max(0,warning);
       selectFirst();
       status.textContent=report.length+' source'+(report.length===1?'':'s')+' inspected'+(skipped?' · '+skipped+' unavailable':'')+(savedId?' · Saved report':'');
       render();box.scrollTop=0;
@@ -212,6 +226,170 @@
       signal.throwIfAborted();savedId=result.id;
       archive.replaceChildren();status.textContent='Private report saved in VP3.';box.scrollTop=0;
     }
+    async function loadedFingerprint(key,signal){
+      const row=rows.get(key);
+      if(!row)throw Error('Source no longer available in this project.');
+      const start=revision;check(signal,start);
+      const digest=key==='mix'?await engine.mixFingerprint():
+        await engine.hex(await (await engine.blobFor(row,signal)).arrayBuffer());
+      check(signal,start);return digest;
+    }
+    async function openSaved(id,signal,preferred=''){
+      const result=await api('read',{id},signal);
+      if(result.revision!==assets.revision||!result.sources.length||result.sources.some(s=>!rows.has(s.key)))
+        throw Error('Recording changed. Reload Studio and inspect again.');
+      const mixed=result.sources.find(s=>s.key==='mix');
+      if(mixed&&mixed.fingerprint!==await engine.mixFingerprint())throw Error('Mix settings changed. Reopen the original mix first.');
+      if(preferred&&preferred!=='mix'){
+        const found=result.sources.find(s=>s.key===preferred);
+        if(!found||found.fingerprint!==await loadedFingerprint(preferred,signal))
+          throw Error('Loaded file differs from this report. Inspect the current source again.');
+      }
+      signal.throwIfAborted();accept(result.sources,[],result.skipped,id,preferred);
+    }
+
+    const kinds={
+      master:'Song added to VP3',project:'Studio project created',archive:'Project archive imported',
+      project_reaper:'REAPER project imported',recording:'Studio recording',take:'Archived take',
+      pending:'Take awaiting confirmation',stem:'Stem added',reaper:'REAPER stem',mix:'Mix settings',
+      manual:'Manual edit',agent:'Agent edit',import:'Imported edit',restore:'Restore',editor:'Editor entry',
+      saved_mix:'Mix saved',credit:'Credit added',review:'Astra review',reference:'VP3 reference saved',
+      removed:'VP3 reference removed',report:'Inspection saved',unknown:'Source details unavailable'
+    };
+    const states={completed:'Completed',preparing:'Preparing',sending:'Sending',unconfirmed:'Delivery unconfirmed',
+      rejected:'Request rejected',unusable:'No usable response',not_sent:'Not sent',unknown:'Status unknown'};
+    const stamp=t=>t?new Date(t*1000).toLocaleString():'Date unavailable';
+    const sourceName=key=>rows.get(key)?.name||'Earlier stem '+key.slice(5);
+    function reportEntry(card,entry){
+      const {key,snapshot:s,current}=entry;
+      const mixOnly=key==='mix';
+      if(!current)add(card,'p','Earlier revision · Findings cannot be placed on this timeline.','vi-caution');
+      if(entry.origin){
+        const score=s?.score;
+        add(card,'p','Local AI origin check'+(s?' · '+(score==null?'Inconclusive':'Score '+scoreText(score)+' / 100')+
+          ' · '+s.marked+' marked passage'+(s.marked===1?'':'s'):'')+(key.startsWith('stem-')?' · Limited confidence on stems':''),'vi-check');
+      }
+      const details=add(card,'details');
+      add(details,'summary',mixOnly?'Mix settings at save':'File evidence at save');
+      if(s){
+        const {source,project}=s;
+        add(details,'p',[kinds[source.kind],source.role,source.parent?'Take of '+sourceName(source.parent):'',
+          source.added?'Added '+stamp(source.added):'',source.stems?source.stems+' stems':''].filter(Boolean).join(' · '));
+        add(details,'p','Project at save · '+Object.entries(project).map(([k,v])=>(v??'Unknown')+' '+(k==='edits'?'editor entries':k==='reviews'?'completed reviews':k)).join(' · '));
+      }else add(details,'p','Earlier report · No production snapshot was recorded.');
+      add(details,'p',(mixOnly?'Settings only':'Browser file')+' · SHA-256','vi-note');
+      add(details,'code',entry.fingerprint);
+      const controls=add(card,'div','','vi-actions');
+      const result=add(card,'p','','vi-compare');result.setAttribute('role','status');
+      if(!rows.has(key)){result.textContent='Source no longer loaded.';return;}
+      button(controls,mixOnly?'Compare settings':'Compare file',()=>work(async signal=>{
+        result.textContent='Comparing in this browser…';
+        let digest;
+        try{digest=await loadedFingerprint(key,signal);}
+        catch(e){signal.throwIfAborted();result.textContent='Cannot compare. '+e.message;return;}
+        const same=digest===entry.fingerprint;
+        result.classList.toggle('vi-caution',!same);
+        result.textContent=mixOnly?(same?'Mix settings match. Audio was not compared.':'Mix settings changed.'):
+          (same?'Loaded file matches the saved fingerprint.':'Loaded file differs from the saved fingerprint.');
+      }));
+      if(current)button(controls,'Open findings',()=>work(signal=>openSaved(entry.run,signal,key)),'vi-primary');
+    }
+    function productionEntry(parent,e,filter){
+      const card=add(parent,'li','','vi-entry vi-'+e.group);
+      add(card,'time',stamp(e.at));
+      const label=e.group==='listening'?' · Review #'+e.review:e.key?' · '+sourceName(e.key):'';
+      add(card,'strong',kinds[e.kind]+label);
+      if(e.kind==='report')return reportEntry(card,e);
+      if(e.group==='credits')add(card,'p',[e.name,e.role].filter(Boolean).join(' · '));
+      if(e.group==='sources'){
+        if(e.role)add(card,'p',e.role+(e.modified>e.at?' · Last stem update '+stamp(e.modified):''));
+        if(e.kind==='take'){
+          if(e.parent)button(card,'View parent · '+sourceName(e.parent),()=>filter(e.parent));
+          else add(card,'p','Parent stem unavailable.');
+        }
+      }
+      if(e.group==='edits'){
+        if(e.kind==='saved_mix'){
+          if(e.added&&e.added!==e.at)add(card,'p','First saved '+stamp(e.added));
+        }else{
+          add(card,'p',[...e.keys.map(sourceName),...e.controls,e.position===null?'':'Playhead '+time(e.position)].filter(Boolean).join(' · '));
+        }
+      }
+      if(e.group==='listening'){
+        add(card,'p',[e.variant==='mix'?'Mix':'Mix '+e.variant,time(e.from)+' – '+time(e.to),
+          e.current?'Same stem revision':'Earlier stem revision'].join(' · '));
+        if(e.kind==='review'){
+          add(card,'p',[states[e.state],e.family,e.concern?'Concern · '+e.concern:'',e.recipe?'Suggested '+e.recipe:''].filter(Boolean).join(' · '));
+          if(e.current&&e.from<runtime()?.inspectionClock().duration*1000){
+            button(card,'Cue in current mix',()=>work(async signal=>{
+              check(signal,revision);
+              if(!await runtime().focusInspection(e.from/1000,0))throw Error('This position is unavailable.');
+              signal.throwIfAborted();dismiss();
+            }));
+          }
+        }else add(card,'p',[e.applied?'Treatment · '+e.applied:'',e.preference?'Used earlier feedback':''].filter(Boolean).join(' · '));
+      }
+    }
+    async function productionHistory(signal){
+      status.textContent='Reading private production history…';
+      const data=await api('history',{revision:assets.revision},signal);
+      signal.throwIfAborted();
+      if(data.revision!==assets.revision)throw Error('Recording changed. Reload Studio.');
+      const {items,gaps}=data;
+      let before=data.before;
+      takeOriginChoice();inspector.hidden=true;production.hidden=false;
+      production.before(status,progress);status.textContent='';
+      top.querySelector('h2').textContent='Production history';
+      const nav=add(production,'div','','vi-row');
+      button(nav,'Back to inspection',()=>{leaveProduction();timeline.focus();box.scrollTop=0;});
+      add(nav,'span','Private · Artist only','vi-private');
+      const summary=add(production,'dl');
+      named(summary,'Stems',stems.length);
+      named(summary,'Reports',new Set(items.filter(e=>e.kind==='report').map(e=>e.run)).size);
+      named(summary,'Astra reviews','');
+      add(production,'p','Studio records and local AI patterns cannot establish authorship or rule out AI use.','vi-note');
+      const info=add(production,'details');
+      add(info,'summary','What the evidence means');
+      add(info,'p','Dates show when VP3 added or updated a record. Studio identifies takes and recordings from project metadata. Credits are supplied by the project. Edit entries come from your editor log.');
+      add(info,'p','Compare file checks the loaded bytes against a browser fingerprint. Mix fingerprints cover settings only. A match cannot verify who created the audio.');
+      add(info,'p','A local AI check never sends audio. The Astra total counts completed reviews. Cue uses your current arrangement, which may have changed since that review.');
+      const missing=add(production,'p','','vi-caution');
+      const older=button(production,'Load earlier records',()=>work(async signal=>{
+        const next=await api('history',{revision:assets.revision,before},signal);
+        signal.throwIfAborted();
+        if(next.revision!==assets.revision)throw Error('Recording changed. Reload Studio.');
+        before=next.before;items.push(...next.items);items.sort((a,b)=>b.at-a.at);
+        gaps.push(...next.gaps);totals();paint();
+        status.textContent='Earlier activity loaded. '+next.items.length+' additional record'+(next.items.length===1?'':'s')+'.';
+      }));
+      function totals(){
+        summary.lastElementChild.querySelector('dd').textContent=items.filter(e=>e.kind==='review'&&e.state==='completed').length+(before.listening?'+':'');
+        missing.hidden=!gaps.length;missing.textContent='Unavailable history · '+[...new Set(gaps)].join(', ')+'.';
+        older.hidden=!Object.keys(before).length;
+      }
+      totals();
+      const filters=add(production,'div','','vi-row');
+      const group=select(filters,'History type'),source=select(filters,'History source');
+      for(const [key,name] of Object.entries({'':'All activity',sources:'Song and stems',edits:'Edits and mixes',
+        reports:'Inspection reports',listening:'Astra and references',credits:'Credits'}))group.add(new Option(name,key));
+      source.add(new Option('All sources',''));
+      const available=new Set(['master',...(stems.length?['mix']:[]),...stems.map(s=>s.key),...items.map(e=>e.key).filter(Boolean)]);
+      for(const key of available)source.add(new Option(sourceName(key),key));
+      const list=add(production,'ol');
+      const more=button(production,'Show more',()=>paint(false));
+      let limit=0;
+      function filter(key){source.value=key;group.value='';paint();box.scrollTop=0;}
+      function paint(reset=true){
+        if(reset){limit=0;list.replaceChildren();status.textContent='';}
+        const selected=items.filter(e=>(!group.value||group.value===e.group)&&
+          (!source.value||e.key===source.value||e.parent===source.value||e.keys?.includes(source.value)));
+        for(const entry of selected.slice(limit,limit+12))productionEntry(list,entry,filter);
+        if(!selected.length)add(list,'li','No records for this selection.','vi-note');
+        limit+=12;more.hidden=limit>=selected.length;
+      }
+      group.onchange=source.onchange=()=>paint();
+      paint();box.scrollTop=0;
+    }
     async function showHistory(signal){
       if(archive.childElementCount){archive.replaceChildren();return;}
       const data=await api('list',{},signal);
@@ -222,14 +400,7 @@
         const item=add(archive,'div','','vi-row');
         const stale=row.media_revision!==assets.revision||data.revision!==assets.revision;
         add(item,'span',new Date(row.created_at*1000).toLocaleString()+' · '+row.source_count+' sources · '+row.finding_count+' markers'+(Number(row.schema_version)===2?' · AI origin':'')+(stale?' · Earlier revision':''));
-        button(item,'Open',()=>work(async signal=>{
-          const result=await api('read',{id:row.run_id},signal);
-          if(result.revision!==assets.revision||!result.sources.length||result.sources.some(s=>!rows.has(s.key)))
-            throw Error('Recording changed. Reload Studio and inspect again.');
-          const mixed=result.sources.find(s=>s.key==='mix');
-          if(mixed&&mixed.fingerprint!==await engine.mixFingerprint())throw Error('Mix settings changed. Reopen the original mix first.');
-          signal.throwIfAborted();accept(result.sources,[],result.skipped,row.run_id);
-        })).disabled=stale;
+        button(item,'Open',()=>work(signal=>openSaved(row.run_id,signal))).disabled=stale;
         button(item,'Delete',()=>work(async signal=>{
           if(!confirm('Delete this saved inspection and its markers? The song and stems stay unchanged.'))return;
           await api('remove',{id:row.run_id},signal);signal.throwIfAborted();

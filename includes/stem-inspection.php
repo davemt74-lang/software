@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/stem-soundbase.php';
 require_once __DIR__.'/stem-inspection-origin.php';
+require_once __DIR__.'/stem-inspection-history.php';
 
 // These are owner-submitted browser measurements, never provider receipts.
 function stem_inspection_context(PDO $pdo,array $user,int $track): array
@@ -23,7 +24,8 @@ function stem_inspection_context(PDO $pdo,array $user,int $track): array
     }
     if(count($keys)>1)$keys['mix']=true;
     $scope=[(int)$user['id'],$workspace,$track];
-    return ['scope'=>$scope,'keys'=>$keys,'revision'=>hash('sha256',json_encode([$scope,$master,$sources],JSON_THROW_ON_ERROR))];
+    return ['scope'=>$scope,'keys'=>$keys,'listening_revision'=>stem_media_evidence($sources,[])['revision'],
+        'revision'=>hash('sha256',json_encode([$scope,$master,$sources],JSON_THROW_ON_ERROR))];
 }
 
 function stem_inspection_validate(array $input,array $ctx): array
@@ -80,12 +82,13 @@ function stem_inspection_save(PDO $pdo,array $user,int $track,array $input): str
     $ctx=stem_inspection_context($pdo,$user,$track);
     $clean=stem_inspection_validate($input,$ctx);
     $version=$input['version'];
-    $id=hash('sha256',json_encode(['inspection-v'.$version,$ctx['revision'],$input['skipped'],$clean],JSON_THROW_ON_ERROR));
     $pdo->beginTransaction();
     try{
         $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' FOR UPDATE';
         stem_soundbase_query($pdo,'SELECT id FROM users WHERE id=?'.$lock,[$ctx['scope'][0]])->fetchColumn();
         if(stem_inspection_context($pdo,$user,$track)!==$ctx)throw new DomainException('Recording changed. Refresh Studio.',409);
+        $snapshot=stem_history_snapshot($pdo,$ctx,$clean);
+        $id=hash('sha256',json_encode(['inspection-v'.$version,$ctx['revision'],$input['skipped'],$clean,$snapshot],JSON_THROW_ON_ERROR));
         $saved=stem_soundbase_query($pdo,'SELECT run_id FROM stem_inspection_runs WHERE user_id=? AND workspace_id=? AND track_id=?',$ctx['scope'])->fetchAll(PDO::FETCH_COLUMN);
         if(in_array($id,$saved,true)){$pdo->commit();return $id;}
         if(count($saved)>=30)throw new DomainException('Remove an older inspection before saving another.',409);
@@ -107,6 +110,7 @@ function stem_inspection_save(PDO $pdo,array $user,int $track,array $input): str
             $stem=str_starts_with($key,'stem-')?(int)substr($key,5):null;
             $source->execute([$id,$key,$stem?'stem':$key,$stem,$row['fingerprint'],$row['metrics']['duration'],json_encode($row['metrics'],JSON_THROW_ON_ERROR)]);
             if($version===2)stem_inspection_record_origin($pdo,$id,$key,$ctx['scope'][0],$time,$row['origin']);
+            stem_history_record($pdo,$id,$key,$ctx['scope'][0],$time,$snapshot[$key]);
             foreach($row['events'] as $i=>$event)$marker->execute([$id,$key,$i,...array_values($event)]);
         }
         $pdo->commit();return $id;
@@ -118,6 +122,7 @@ function stem_inspection_handle(PDO $pdo,array $user,int $track,array $input): a
     $ctx=stem_inspection_context($pdo,$user,$track);
     $where=' WHERE user_id=? AND workspace_id=? AND track_id=?';
     $action=$input['action']??'';
+    if($action==='history')return stem_inspection_history($pdo,$user,$ctx,$input);
     if($action==='save')return ['id'=>stem_inspection_save($pdo,$user,$track,$input)];
     if($action==='list')return ['revision'=>$ctx['revision'],'runs'=>stem_soundbase_query($pdo,
         'SELECT run_id,media_revision,schema_version,created_at,source_count,finding_count,skipped FROM stem_inspection_runs'.$where.

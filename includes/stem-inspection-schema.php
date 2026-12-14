@@ -25,8 +25,8 @@ function stem_inspection_install(PDO $pdo): void
         PRIMARY KEY(run_id,source_key,marker_no),
         FOREIGN KEY(run_id,source_key) REFERENCES stem_inspection_sources(run_id,source_key) ON DELETE CASCADE
     )$tail");
-    // This release exposes no writer for phases 3–7. Only future trusted services
-    // can attach evidence, provenance, a preview, a learning decision or a report.
+    // Typed report writers attach origin and production evidence in phases 3–4.
+    // Preview, feedback and export remain reserved. There is no generic writer.
     $pdo->exec("CREATE TABLE IF NOT EXISTS stem_inspection_events (
         event_id CHAR(64) PRIMARY KEY, run_id CHAR(64) NOT NULL, source_key VARCHAR(32) NOT NULL,
         phase INTEGER NOT NULL, kind VARCHAR(24) NOT NULL, marker_no INTEGER NULL, parent_event CHAR(64) NULL,
