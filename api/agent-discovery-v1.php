@@ -7,10 +7,12 @@ header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');
 try{
     if(($_SERVER['REQUEST_METHOD']??'')!=='POST')throw new RuntimeException('POST required.',405);
-    $raw=(string)file_get_contents('php://input',false,null,0,4097);
-    if(strlen($raw)>4096)throw new InvalidArgumentException('Too large.',413);
+    $raw=(string)file_get_contents('php://input',false,null,0,16385);
+    if(strlen($raw)>16384)throw new InvalidArgumentException('Too large.',413);
     $input=json_decode($raw,true,10,JSON_THROW_ON_ERROR);
     if(!is_array($input)||array_is_list($input))throw new InvalidArgumentException('Invalid request.',422);
+    if(strlen($raw)>4096&&!(($input['action']??null)==='specialist_dashboard'&&($input['operation']??null)==='save_prompt'))
+        throw new InvalidArgumentException('Too large.',413);
     $user=current_user();
     if(!$user||($input['owner']??null)!==(int)$user['id']||!is_string($input['csrf_token']??null)
         ||!hash_equals(csrf_token(),$input['csrf_token'])||empty($_SERVER['HTTP_X_VP3_WORKING_ATTENTION'])

@@ -67,6 +67,9 @@ $suspended=$directoryRead();
 canvas_pipeline_check(!$suspended['directory']['pins']&&!in_array('planning',array_column($suspended['directory']['items'],'id'),true),'Disabled apps disappear from pins and list');
 $reject(fn()=>$saveHome($prior,$next),403,'Disabled app cannot save');
 $reject(fn()=>$directoryPin($removed,'planning',false),403,'Cannot address a disabled favorite');
+$reject(fn()=>$write($removed,['action'=>'specialist_dashboard','operation'=>'open','kind'=>'planning']),403,'Disabled app cannot read prompts');
+$reject(fn()=>$write($removed,['action'=>'specialist_dashboard','operation'=>'save_prompt','kind'=>'planning',
+    'stamp'=>$prior['home']['stamp'],'prompt_id'=>'','prompt_revision'=>0,'title'=>'x','text'=>'y']),403,'Disabled app cannot save prompts');
 $setPlanning(true);
 $reject(fn()=>$saveHome($prior,$next),409,'Re-enabled app requires fresh stamp');
 $reject(fn()=>$directoryPin($removed,'tasks',true),409,'Re-enabled app invalidates old pin stamp');
@@ -102,3 +105,4 @@ foreach($full['directory']['items'] as $row){
         $sendHome($saved,'undo')['home']['layout']===$initial['home']['layout'],'Full roster save, reopen and undo '.$id);
 }
 echo 'FULL_ROSTER=PASS ('.count($full['directory']['items'])." specialists)\n";
+require __DIR__.'/agent-discovery-prompts-v1.php';

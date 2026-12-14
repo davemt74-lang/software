@@ -1,3 +1,4 @@
+import './agent-discovery-tools-v1.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
@@ -26,14 +27,16 @@ export async function testDirectory(browser,mobile=browser){
       if(url.origin!=='https://cloud.test')return route.abort();
       if(url.pathname==='/chat.php')return route.fulfill({contentType:'text/html',body:
         '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div class="chat-app"><aside class="chat-sidebar" id="chatSidebar"></aside><main class="chat-main"><div id="chatThread" class="chat-thread" data-view="chat"></div><div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer"><textarea id="chatInput"></textarea></form></div></main></div>'});
+      if(url.pathname==='/agent-discovery-tools-v1.js')return route.fulfill({path:'.'+url.pathname,contentType:'text/javascript'});
       if(req.resourceType()==='stylesheet'&&/^\/[a-z0-9-]+\.css$/.test(url.pathname))return route.fulfill({path:'.'+url.pathname});
       if(['font','image'].includes(req.resourceType()))return route.abort();
       assert.equal(url.pathname,'/api/agent-discovery-v1.php');
       assert.equal(req.headers()['x-vp3-working-attention'],'owner');
       const data=req.postDataJSON();
-      assert.ok(['read','home_directory','personal_home','education_home'].includes(data.action));
+      assert.ok(['read','home_directory','personal_home','specialist_dashboard','education_home'].includes(data.action));
       if(['pin','save','undo','reset'].includes(data.operation))writes.push([data.operation,data.kind]);
       const json=await send(data);
+      assert.ok(json.ok||[403,409,422,503].includes(json.status),json.error);
       if(hold&&data.operation==='list')await hold;
       if(wrongOwner&&data.operation==='list')json.state.owner=2;
       return route.fulfill({json,status:json.ok?200:json.status||500});
@@ -44,8 +47,8 @@ export async function testDirectory(browser,mobile=browser){
       window.STONEFELLOW_NOTIFICATION_DRAWER={discoveryEndpoint:'/api/agent-discovery-v1.php'};
       window.calls=[];
       window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>11,stageSpecialistPrompt:(text,id)=>{
-        if(id!==11||document.querySelector('textarea').value)return false;
-        document.querySelector('textarea').value=text;return true;
+        if(id!==11||document.querySelector('#chatInput').value)return false;
+        document.querySelector('#chatInput').value=text;return true;
       }};
       window.VP3AgentActivityHub={openSpecialist:id=>{calls.push(id);return true;}};
       window.VP3PhoneWorkspaceV1={openOperator:()=>{calls.push('operator');return true;}};
@@ -110,22 +113,78 @@ export async function testDirectory(browser,mobile=browser){
     console.log('PASS 1360 + 414 shared database, activity during preview, inert text, save, conflict, reload, undo, reset and exact report');
     await click(phone,'Back');await open(phone,'gmail');
     await phone.evaluate(()=>VP3ChatSpecialists.update('email:latest',{state:'running',label:'Gmail',status:'Reading',title:'Inbox review'}));
-    await dialog(phone).getByText('Inbox review').waitFor();
+    await dialog(phone).locator('[data-home-section=activity]').getByText('Inbox review').waitFor();
     await phone.evaluate(()=>VP3ChatSpecialists.remove('email:latest'));
     await dialog(phone).getByText('No current activity reported in this Chat.').waitFor();
     await click(phone,'Specialist settings');assert.deepEqual(await phone.evaluate(()=>calls),['settings-gmail']);
     const small=await visit(mobile,320);
     for(const item of items.filter(i=>!['education','operator','curiosity'].includes(i.id))){
       await open(small,item.id);await verify(small,false);await fit(small);
-      assert.equal(await dialog(small).locator('[data-home-section="drafts"] button').count(),2,item.id);
+      await dialog(small).locator('[data-tool="'+item.id+'"]').waitFor();
+      await click(small,'Try example');
+      await dialog(small).locator('.vp3-bench-copy strong').waitFor();
+      await fit(small);
+      assert.equal(await dialog(small).locator('[data-home-section="drafts"] .vp3-prompt-use').count(),2,item.id);
       await click(small,'Customize '+item.name);await fit(small);await click(small,'Cancel');await click(small,'Back');
     }
-    await small.evaluate(()=>document.querySelector('textarea').value='Keep my draft');
+    await launch(desk);
+    const promptFields=async(p,name,value)=>{
+      await dialog(p).getByLabel('Button name',{exact:true}).fill(name);
+      await dialog(p).getByLabel('Prompt',{exact:true}).fill(value);
+    };
+    const savePrompt=async p=>{
+      await click(p,'Save prompt');await dialog(p).getByText('Prompt saved.',{exact:true}).waitFor();
+    };
+    const openDash=async(p,id)=>{
+      await open(p,id);await dialog(p).locator('[data-tool="'+id+'"]').waitFor();
+    };
+    for(const item of items.filter(i=>!['education','operator','curiosity'].includes(i.id))){
+      const key=item.id,title='My '+key,text='A private '+key+' draft <img src=x>\nSecond line';
+      await openDash(desk,key);
+      await click(desk,'Try example');await dialog(desk).locator('.vp3-bench-copy strong').waitFor();
+      await fit(desk);
+      await dialog(desk).locator('.vp3-source-head+ p').filter({hasText:'Updated'}).waitFor();
+      await click(desk,'Add prompt');await promptFields(desk,title,text);await savePrompt(desk);
+      await click(desk,'Back');
+      await openDash(small,key);await click(small,'Edit '+title);
+      const editor=dialog(small).getByLabel('Prompt',{exact:true});
+      assert.equal(await editor.inputValue(),text);
+      await promptFields(small,title+' edited',text+' edited');await fit(small);await savePrompt(small);
+      await click(small,'Back');await openDash(desk,key);await click(desk,title+' edited');
+      assert.equal(await desk.locator('#chatInput').inputValue(),text+' edited');
+      await desk.locator('#chatInput').fill('');await launch(desk);
+      console.log('PASS desktop save, phone reopen and edit, desktop exact draft',key);
+    }
+    await openDash(desk,'gmail');await openDash(small,'gmail');
+    await dialog(desk).locator('.vp3-source-stats').waitFor();
+    await dialog(desk).getByRole('button',{name:'Plan follow-up',exact:true}).first().click();
+    assert.match(await dialog(desk).getByLabel('Email subject',{exact:true}).inputValue(),/EMAIL_CANVAS_PRIVATE_SUBJECT/);
+    await click(desk,'Scan health');await dialog(desk).getByText('Last successful scan').waitFor();
+    await click(desk,'Latest arrivals');await dialog(desk).getByLabel('Filter latest arrivals').fill('no_matching_123');
+    await dialog(desk).getByText('No matches in this preview.').waitFor();
+    await click(desk,'Refresh');await dialog(desk).locator('.vp3-source-card strong').first().waitFor();
+    await click(desk,'Edit Check urgent email');await click(small,'Edit Check urgent email');
+    await promptFields(desk,'Morning check','Only show important mail.');await savePrompt(desk);
+    await promptFields(small,'Evening check','List mail waiting for me.');await click(small,'Save prompt');
+    await click(small,'Compare latest');await dialog(small).getByText('Only show important mail.').waitFor();
+    await click(small,'Keep mine as new');await savePrompt(small);
+    await click(small,'Edit Evening check');await click(small,'Delete prompt');await click(small,'Confirm delete');
+    await dialog(small).getByText('Prompt deleted.').waitFor();
+    await click(small,'Edit Morning check');await click(small,'Restore original');await click(small,'Confirm restore');
+    await dialog(small).getByText('Original restored.').waitFor();
+    await click(small,'Check urgent email');assert.equal(await small.locator('#chatInput').inputValue(),'Any urgent emails today?');
+    await small.locator('#chatInput').fill('');await launch(small);
+    await click(desk,'Back');await openDash(desk,'video');await click(desk,'Try example');
+    await click(desk,'Save as prompt');await savePrompt(desk);await click(desk,'Build a cut list');
+    assert.match(await desk.locator('#chatInput').inputValue(),/0:43/);
+    await desk.locator('#chatInput').fill('');
+    console.log('PASS cross-device edit conflict, preserve both copies, restore, delete, saved tool output and Gmail health');
+    await small.evaluate(()=>document.querySelector('#chatInput').value='Keep my draft');
     await open(small,'tasks');await click(small,'Review saved tasks');
     await dialog(small).getByText(/Your message is unchanged/).waitFor();
-    assert.equal(await small.locator('textarea').inputValue(),'Keep my draft');
-    await small.evaluate(()=>document.querySelector('textarea').value='');await click(small,'Review saved tasks');
-    assert.equal(await small.locator('textarea').inputValue(),'List saved Brain tasks');
+    assert.equal(await small.locator('#chatInput').inputValue(),'Keep my draft');
+    await small.evaluate(()=>document.querySelector('#chatInput').value='');await click(small,'Review saved tasks');
+    assert.equal(await small.locator('#chatInput').inputValue(),'List saved Brain tasks');
     assert.deepEqual(await small.evaluate(()=>calls),[]);
     await launch(small);await open(small,'media');await click(small,'Open workspace');
     await launch(small);await open(small,'operator');assert.deepEqual(await small.evaluate(()=>calls),['media','operator']);
