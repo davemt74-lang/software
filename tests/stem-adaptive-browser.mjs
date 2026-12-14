@@ -89,7 +89,13 @@ export async function adaptiveChecks(browser,f){
     check('Blind mode hides strength, labels and readings',
       !await preview.getByLabel('Correction strength').isVisible()&&!/dBFS|Personalized|Standard|Original/.test(await preview.locator('.vi-trio').innerText()));
     check('No pick is possible before all passes finish',await button('Choose A').isDisabled()&&await button('Choose C').isDisabled());
-    check('The blind dialog fits a phone screen',await fits(preview)&&await fits(dialog));
+    await page.setViewportSize({width:320,height:640});
+    const narrow=await fits(preview)&&await fits(dialog)&&await button('Close').evaluate(el=>{
+      const label=document.createRange();label.selectNodeContents(el);
+      return label.getClientRects().length===1;
+    });
+    await page.setViewportSize({width:390,height:844});
+    check('The blind dialog fits a phone screen',narrow&&await fits(preview)&&await fits(dialog));
     for(const letter of ['C','A','B']){
       await button('Play '+letter).click();
       await preview.locator('.vi-trio').getByText('Played',{exact:true}).nth(['C','A','B'].indexOf(letter)).waitFor();
