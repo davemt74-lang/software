@@ -105,7 +105,6 @@ function vp3_phone_schema_v1(PDO $pdo): void
     vp3_phone_communication_install_v1($pdo,$options);
     vp3_phone_information_install_v1($pdo,$options);
     vp3_phone_file_install_v1($pdo,$options);
-    vp3_reply_install_v1($pdo,$options);
     vp3_phone_dialer_install_v1($pdo,$options);
     vp3_phone_handoff_install_v1($pdo,$options);
     vp3_phone_push_install_v1($pdo,$options);

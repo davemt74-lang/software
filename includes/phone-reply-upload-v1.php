@@ -26,7 +26,12 @@ function vp3_reply_install_v1(PDO $pdo,string $options):void
 
 function vp3_reply_ready_v1(PDO $pdo):bool
 {
-    return schema_metadata_table_exists($pdo,'vp3_phone_reply_parts_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_reply_reviews_v1');
+    try{
+        return (bool)$pdo->query('SELECT p.owner_user_id,p.device_id,p.exchange_id,p.part_no,p.version,p.credential_hash,
+            p.digest,p.total_bytes,p.part_digest,p.payload,p.expires_epoch,
+            r.owner_user_id,r.device_id,r.exchange_id,r.digest,r.lease,r.started_epoch,r.analysis,r.expires_epoch
+            FROM vp3_phone_reply_parts_v1 p, vp3_phone_reply_reviews_v1 r WHERE 1=0');
+    }catch(PDOException){return false;}
 }
 
 function vp3_reply_clear_v1(PDO $pdo,array $scope):void
@@ -74,7 +79,7 @@ function vp3_reply_transfer_v1(PDO $pdo,array $d,array $p,array $r,string $actio
     }
     vp3_phone_information_need_v1($r['state']==='accepted'&&(int)$r['version']===$version&&(int)$r['expires_epoch']>$now,409);
     if(!$isFile)return $proof('ready',0);
-    vp3_phone_information_need_v1(vp3_reply_ready_v1($pdo)&&vp3_phone_file_available_v1($pdo),503);
+    vp3_phone_information_need_v1(vp3_phone_file_available_v1($pdo),503);
     $from=' FROM vp3_phone_reply_parts_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=? ORDER BY part_no';
     $parts=vp3_phone_sql_v1($pdo,'SELECT part_no,version,credential_hash,digest,total_bytes,part_digest'.$from,$scope)->fetchAll(PDO::FETCH_ASSOC);
     $previous=$parts[0]['digest']??null;

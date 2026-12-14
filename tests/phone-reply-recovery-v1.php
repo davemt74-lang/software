@@ -40,8 +40,6 @@ try{
     $scope=['device_id'=>$id,'generation'=>$a['device']['generation'],'profile_id'=>$profile,'profile_revision'=>1];
     $create=fn($ref,$kind='photo_request')=>vp3_phone_information_owner_v1($pdo,1,'information_create',$scope+[
         'exchange_id'=>$ref,'kind'=>$kind,'message'=>'Private fixture request']);
-    vp3_reply_install_v1($pdo,$o);vp3_reply_install_v1($pdo,$o);
-    ppd_check(vp3_reply_ready_v1($pdo),'repeat upgrade preserves pairing and grants');
     $act=fn($action,$fields)=>vp3_phone_device_v1($pdo,$a['token'],'information_'.$action,$fields+$scope)['information'];
     $count=fn($table)=>(int)$pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn();
     $parts=fn()=>$count('vp3_phone_reply_parts_v1');
@@ -60,7 +58,22 @@ try{
         $raw=substr($data,$index*VP3_PHONE_REPLY_PART_V1,VP3_PHONE_REPLY_PART_V1);
         return $desc($ref,$data)+['offset'=>$index*VP3_PHONE_REPLY_PART_V1,'part_digest'=>hash('sha256',$raw),'chunk'=>base64_encode($raw),'share_confirmed'=>true];
     };
-    $accept($exchange);
+    // Model a Phase 6 installation with a live pairing and an outstanding request.
+    $create($exchange);
+    $pending=fn()=>vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_information_v1 WHERE owner_user_id=1 AND device_id=? AND exchange_id=?',[$id,$exchange])->fetch();
+    $beforeUpgrade=$pending();
+    $pdo->exec('DROP TABLE vp3_phone_reply_reviews_v1');
+    ppd_check(!vp3_phone_file_ready_v1($pdo),'Database Upgrade detects missing photo permissions table');
+    $pdo->exec('DROP TABLE vp3_phone_reply_parts_v1');
+    ppd_check(vp3_phone_file_storage_ready_v1($pdo)&&!vp3_phone_file_ready_v1($pdo),'Phase 6 storage alone does not pass the upgrade check');
+    vp3_phone_schema_v1($pdo);
+    ppd_check(vp3_phone_file_ready_v1($pdo),'Database Upgrade installs both reply tables');
+    $pdo->exec('DROP TABLE vp3_phone_reply_parts_v1');
+    ppd_check(!vp3_phone_file_ready_v1($pdo),'Database Upgrade detects missing upload table');
+    vp3_phone_schema_v1($pdo);vp3_phone_schema_v1($pdo);
+    ppd_check(vp3_phone_file_ready_v1($pdo)&&$pending()===$beforeUpgrade,'repeat upgrade preserves the pending request unchanged');
+    $act('accept',['exchange_id'=>$exchange,'version'=>1]);
+    ppd_check($pending()['state']==='accepted','same phone can accept with existing pairing and permissions');
     $first=$piece($exchange,$image,0);$second=$piece($exchange,$image,1);$last=$piece($exchange,$image,2);
     $check=$desc($exchange,$image);
     ppd_check($act('verify',$check)['transfer']['offset']===0,'empty staging reports zero');
