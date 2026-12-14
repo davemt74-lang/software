@@ -93,6 +93,11 @@
         const {camera,notifications}=features();
         if(!camera||camera==='unsupported')set('camera','warn','Unavailable','Camera capture or live video is unavailable in this browser.');
         else if(camera==='sharing') set('camera','ok','Sharing','Live sharing is active. Stop it in Camera.');
+        else if(camera==='waiting')set('camera','neutral','Waiting','Open the private preview in Chat, the map or the editor.');
+        else if(camera==='reconnecting')set('camera','neutral','Reconnecting','Keep Camera open while VP3 checks the same private connection.');
+        else if(camera==='reduced')set('camera','warn','Weak connection','Live video quality may drop. Move closer to Wi-Fi if possible.');
+        else if(camera==='partial')set('camera','warn','Preview interrupted','Reopen the affected preview. Other viewers can stay connected.');
+        else if(camera==='frozen')set('camera','warn','Camera paused','Check the local preview. If it stays frozen, stop and start sharing again.');
         else if(camera==='preview')set('camera','ok','Private preview','Only this phone can see the preview.');
         else if(camera==='starting')set('camera','neutral','Starting','Waiting for the camera.');
         else if(permission==='denied')set('camera','warn','Blocked','Allow camera access in your browser or device settings.');

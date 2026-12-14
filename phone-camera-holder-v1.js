@@ -61,6 +61,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     }
     chatVideo?.sync(current,run?.granted ? run.stream : null);
     recording?.sync(current,run?.granted ? run.stream : null);
+    recording?.connectionLost?.(!!run?.interrupted);
     if (status.textContent !== message) status.textContent = message;
     start.hidden = (!current && !expanded) || (!!current && current.state !== 'requested') || !!run;
     start.disabled = !ready() || !supported() || !!preparing || !!opening || !!pendingStop;
@@ -152,10 +153,9 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     run = null;
     if (old) {
       clearTimeout(old.connectTimer);
+      clearTimeout(old.deadline);
       if (old.frameRequest != null) video.cancelVideoFrameCallback?.(old.frameRequest);
-      for (const surface of viewerSurfaces) closeViewerPeer(old,surface);
-      old.abort.abort();
-      old.pc?.close();
+      for (const surface of Object.keys(old.peers)) closePeer(old,surface);
       for (const track of old.stream?.getTracks() || []) track.stop();
     }
     video.pause();
@@ -176,22 +176,6 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     render();
   }
 
-  async function applyAnswer(r, camera) {
-    if (!stillCurrent(r) || !r.offered || r.editorFailed || r.answering || r.pc.remoteDescription || !camera.answer_sdp) return;
-    r.answering = true;
-    try { await r.pc.setRemoteDescription({type:'answer',sdp:camera.answer_sdp}); }
-    catch {
-      if (run !== r) return;
-      if (!hasOtherConsumer(r)) end('The editor could not connect. Camera sharing stopped.');
-      else {
-        r.editorFailed = true;
-        r.pc.close();
-        checkViewerTimeout(r);
-      }
-    }
-    finally { r.answering = false; }
-  }
-  // Report motion from the approved camera track even before either owner preview is open.
   function sourceLive(r) {
     const track = r.stream?.getVideoTracks()[0];
     if (!track || track.readyState !== 'live' || track.muted || track.enabled === false ||
@@ -203,9 +187,11 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       }
     }
     if (typeof video.requestVideoFrameCallback === 'function') {
-      if (r.frameRequest == null) r.frameRequest = video.requestVideoFrameCallback((time,metadata) => {
+      if (r.frameRequest == null) r.frameRequest = video.requestVideoFrameCallback(function observe(time,metadata) {
         r.frameRequest = null;
-        if (stillCurrent(r)) noteFrame(metadata.presentedFrames);
+        if (run!==r || document.hidden || !valid(current)) return;
+        noteFrame(metadata.presentedFrames);
+        r.frameRequest=video.requestVideoFrameCallback(observe);
       });
     } else {
       noteFrame(video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.webkitDecodedFrameCount);
@@ -213,86 +199,199 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     return r.frameCount >= 2 && Date.now() - r.lastFrame < 5000;
   }
   function connected(pc) {
-    return ['connected','completed'].includes(pc?.connectionState || pc?.iceConnectionState);
+    if (!pc || ['failed','disconnected','closed'].includes(pc.iceConnectionState)) return false;
+    return ['connected','completed'].includes(pc.connectionState||pc.iceConnectionState);
   }
-  function hasOtherConsumer(r) {
-    return (recording?.isActive?.() || chatVideo?.isActive()) === true || viewerSurfaces.some(surface => r.viewers[surface] && !r.viewers[surface].failed);
-  }
-  function hasConnectedViewer(r) {
-    return connected(r.pc) || viewerSurfaces.some(surface => connected(r.viewers[surface]?.pc));
-  }
+  const peers = r => Object.values(r.peers);
+  const activePeer = (r,peer) => stillCurrent(r) && !r.interrupted && r.peers[peer.surface]===peer;
+  const viewing = r => peers(r).some(peer=>connected(peer.pc) && !peer.paused);
+  const recordingActive = () => recording?.isActive?.() || chatVideo?.isActive?.();
+  const recovering = r => r.interrupted || peers(r).some(peer=>peer.replacing || peer.disconnected || peer.paused);
+
   function checkViewerTimeout(r) {
-    if (!stillCurrent(r) || !r.offered) return;
-    const viewing = hasConnectedViewer(r);
-    if (viewing || recording?.isActive?.() || chatVideo?.isActive()) {
-      r.message = viewing ? 'Sharing camera video with the owner’s private preview.' : 'Camera sharing is active.';
+    if (run!==r || !r.offered) return;
+    const live=viewing(r);
+    if (live || recordingActive()) {
       clearTimeout(r.connectTimer);
-      r.connectTimer = null;
+      r.connectTimer=null;
     } else if (!r.connectTimer) {
-      r.message = 'Camera ready. Waiting for the owner to open a private preview.';
-      r.connectTimer = setTimeout(() => {
-        r.connectTimer = null;
-        if (run === r && !hasConnectedViewer(r) && !recording?.isActive?.() && !chatVideo?.isActive()) end('No private preview connected. Camera sharing stopped.');
+      r.connectTimer=setTimeout(()=>{
+        r.connectTimer=null;
+        if (run===r && !viewing(r) && !recordingActive()) end('No private preview connected. Camera sharing stopped.');
       },60000);
     }
+    const quality=peers(r).filter(peer=>connected(peer.pc)).map(peer=>peer.quality?.result).filter(Boolean);
+    const worst=quality.find(item=>item.weak||item.adjusting)||quality[0];
+    if (r.interrupted) r.message='Connection interrupted. Checking camera access…';
+    else if (r.frozen) r.message='Camera paused. Check the local preview. If it stays frozen, stop and start sharing again.';
+    else if (recovering(r)) r.message='Reconnecting private video…';
+    else if (peers(r).some(peer=>peer.failed)) r.message='A preview could not reconnect. Check the network and reopen the preview.';
+    else if (live) r.message='Sharing privately'+(worst?.label?' · '+worst.label:' · Connected');
+    else if (recordingActive()) r.message='Camera sharing is active.';
+    else r.message='Camera ready. Waiting for the owner to open a private preview.';
   }
-  function closeViewerPeer(r,surface) {
-    const peer = r.viewers[surface];
-    delete r.viewers[surface];
+  function closePeer(r,surface) {
+    const peer=r.peers[surface];
+    delete r.peers[surface];
     if (!peer) return;
     peer.abort.abort();
     peer.pc?.close();
   }
-  function syncViewer(r,surface,viewer,iceServers) {
-    const id = /^[0-9a-f]{32}$/.test(viewer?.viewer_id || '') ? viewer.viewer_id : null;
-    if (id !== (r.viewers[surface]?.id || null)) {
-      closeViewerPeer(r,surface);
-      if (id) {
-        const peer = {id,abort:new AbortController()};
-        r.viewers[surface] = peer;
-        void offerViewer(r,surface,peer,iceServers);
-      }
-    }
-    const peer = r.viewers[surface];
-    if (peer?.offered && !peer.failed && !peer.answering && !peer.pc.remoteDescription && viewer?.answer_sdp) {
-      peer.answering = true;
-      peer.pc.setRemoteDescription({type:'answer',sdp:viewer.answer_sdp}).catch(() => {
-        peer.failed = true;
-        peer.pc.close();
-      }).finally(() => { peer.answering = false; });
-    }
-  }
   async function describe(peer,offer,signal) {
     const ice=window.VP3PhoneCameraICE;
-    if(ice.describe)return ice.describe(peer,signal,offer);
+    if (ice.describe) return ice.describe(peer,signal,offer);
     await peer.setLocalDescription(offer);
     return ice.gather(peer,signal);
   }
-  async function offerViewer(r,surface,viewer,iceServers) {
-    const active = () => stillCurrent(r) && r.viewers[surface] === viewer;
+  function temporary(error) {
+    if (error?.code==='upgrade_required') return false;
+    return ['timeout','network'].includes(error?.code) || error?.name==='AbortError' || error instanceof TypeError
+      || [408,425,429,500,502,503,504].includes(error?.status);
+  }
+  function failedPeer(r,peer,error) {
+    if (r.peers[peer.surface]!==peer || run!==r) return;
+    peer.failed=true;
+    peer.paused=peer.disconnected=peer.replacing=false;
+    peer.abort.abort();
+    peer.pc?.close();
+    if (peer.surface==='editor' && !recordingActive() && !peers(r).some(p=>p!==peer && !p.failed)) {
+      captureFailed=true;
+      end(failureMessage(error));
+    } else {
+      checkViewerTimeout(r);
+      render();
+    }
+  }
+  async function openPeer(r,surface,id,servers,replace=null) {
+    const old=r.peers[surface];
+    const history=(old?.history||[]).filter(time=>Date.now()-time<60000);
+    if (replace) {
+      if (history.length>=3) { failedPeer(r,old,Error('Recovery limit'));return; }
+      history.push(Date.now());
+    }
+    closePeer(r,surface);
+    const peer={surface,id,history,abort:new AbortController(),replacing:!!replace,replacedId:replace,started:Date.now(),opening:true};
+    r.peers[surface]=peer;
+    const active=()=>activePeer(r,peer) && !peer.abort.signal.aborted;
     try {
-      const pc = new RTCPeerConnection({iceServers:iceServers || []});
-      viewer.pc = pc;
-      pc.addTransceiver(r.stream.getVideoTracks()[0],{direction:'sendonly',streams:[r.stream]});
+      const pc=peer.pc=new RTCPeerConnection({iceServers:servers||[]});
+      const tx=pc.addTransceiver(r.stream.getVideoTracks()[0],{direction:'sendonly',streams:[r.stream]});
+      if (tx?.sender) peer.quality=window.VP3PhoneCameraICE.monitor?.(pc,tx.sender);
       function changed() {
         if (!active()) return;
-        if (pc.connectionState === 'failed') viewer.failed = true;
+        if (connected(pc)) {
+          peer.disconnected=0;
+          peer.replacing=false;
+          peer.established=true;
+        } else if ([pc.connectionState,pc.iceConnectionState].some(s=>['failed','closed','disconnected'].includes(s))) {
+          peer.disconnected ||= Date.now();
+        }
         checkViewerTimeout(r);
         render();
       }
       pc.addEventListener('connectionstatechange',changed);
       pc.addEventListener('iceconnectionstatechange',changed);
-      const offer = await pc.createOffer();
+      const offer=await pc.createOffer();
       if (!active()) return;
-      const sdp = await describe(pc,offer,viewer.abort.signal);
+      const sdp=await describe(pc,offer,peer.abort.signal);
       if (!active()) return;
-      await request('camera_'+surface+'_offer',{session_id:r.id,viewer_id:viewer.id,sdp});
-      if (active()) viewer.offered = true;
-    } catch {
-      // Each preview owns its negotiation. The accepted camera track belongs to the holder.
-      viewer.failed = true;
-      viewer.pc?.close();
+      const action=surface==='editor'?'camera_offer':'camera_'+surface+'_offer';
+      const fields={session_id:r.id,sdp,...(id?{viewer_id:id}:{}),...(r.key?{source_key:r.key}:{}),
+        ...(replace?{replace_offer:replace}:{})};
+      let response;
+      // A dropped acknowledgement may replay only the identical offer on this page.
+      try { response=await request(action,fields); }
+      catch(error) {
+        if (!active()||!r.key||!temporary(error)||error.retryAfter>0) throw error;
+        response=await request(action,fields);
+      }
+      if (!active()) return;
+      if (!valid(response.camera) || response.camera.session_id!==r.id || response.camera.state==='requested') {
+        end('Camera access ended. Start sharing again to reconnect.',false);
+        return;
+      }
+      peer.opening=false;
+      if (surface==='editor') {
+        r.offered=true;
+        captureFailed=false;
+        await syncPeer(r,peer,response.camera,response.ice_servers);
+      }
+    } catch (error) {
+      if (!peer.abort.signal.aborted) failedPeer(r,peer,error);
     }
+  }
+  async function syncPeer(r,peer,data,servers) {
+    if (!activePeer(r,peer) || peer.opening || peer.failed || peer.answering) return;
+    // A poll already in flight at replacement can still carry the old answer.
+    if ((peer.replacedId && peer.replacedId===data.offer_id) || (peer.offerId && peer.offerId!==data.offer_id)) return;
+    peer.offerId=data.offer_id;
+    peer.recoverable=!!(r.key && data.recoverable && data.offer_id);
+    if (!peer.paused && data.answer_sdp && !peer.pc.remoteDescription) {
+      peer.answering=true;
+      try { await peer.pc.setRemoteDescription({type:'answer',sdp:data.answer_sdp}); }
+      catch (error) { if(!peer.abort.signal.aborted) failedPeer(r,peer,error);return; }
+      finally { peer.answering=false; }
+    }
+    if (!activePeer(r,peer)) return;
+    if (connected(peer.pc)) {
+      peer.established=true;
+      void peer.quality?.sample();
+    }
+    const lost=peer.disconnected && Date.now()-peer.disconnected>=1500;
+    if (peer.replacing && Date.now()-peer.started>20000) {
+      failedPeer(r,peer,Error('Preview timeout'));
+      return;
+    }
+    if ((peer.paused || lost || data.refresh_requested) && !peer.replacing) {
+      if (!peer.recoverable || !data.answer_sdp) {
+        if (peer.paused || lost) failedPeer(r,peer,Error('Connection lost'));
+        return;
+      }
+      void openPeer(r,peer.surface,peer.id,servers,peer.offerId);
+    }
+  }
+  function syncViewer(r,surface,viewer,servers) {
+    const id=/^[0-9a-f]{32}$/.test(viewer?.viewer_id||'')?viewer.viewer_id:null;
+    const peer=r.peers[surface];
+    if (id!==(peer?.id||null)) {
+      closePeer(r,surface);
+      if (id) void openPeer(r,surface,id,servers);
+    } else if (peer) void syncPeer(r,peer,viewer,servers);
+  }
+  function armDeadline(r) {
+    clearTimeout(r.deadline);
+    const limit=Math.min(15000,current.expires_at*1000-Date.now());
+    r.deadline=setTimeout(()=>{
+      if (run===r) end('Camera sharing stopped. Check the connection and tap Start Sharing again.');
+    },Math.max(0,limit));
+  }
+  function interrupt(r) {
+    if (run!==r || r.interrupted) return;
+    if (!r.offered || !valid(current) || document.hidden ||
+        !(recordingActive()||peers(r).some(p=>p.established && p.recoverable))) {
+      end('Connection to VP3 was lost. Camera sharing stopped.');
+      return;
+    }
+    r.interrupted=true;
+    revision++;
+    // Stop transmission immediately. Keep the approved local recording track
+    // and wait for a fresh authenticated heartbeat before rebuilding peers.
+    for (const peer of peers(r)) {
+      if (peer.failed) continue;
+      peer.paused=true;
+      peer.opening=peer.replacing=false;
+      peer.abort.abort();
+      peer.pc?.close();
+    }
+    checkViewerTimeout(r);
+    render();
+  }
+  function changedNetwork() {
+    if (!run?.offered || !ready()) return;
+    for (const peer of peers(run)) {
+      if (peer.established && peer.recoverable && !peer.replacing) peer.paused=true;
+    }
+    void poll();
   }
   function failureMessage(error) {
     if(error?.name==='NotAllowedError')return 'Camera permission was declined. Sharing is off.';
@@ -331,7 +430,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     }
     if (!valid(current) || current.state !== 'requested') return;
     revision++;
-    const r = {id:current.session_id,viewers:{},abort:new AbortController(),message:'Waiting for camera permission…'};
+    const r = {id:current.session_id,peers:{},key:window.VP3PhoneCameraICE.pageKey?.(),message:'Waiting for camera permission…'};
     run = r;
     notice = '';
     render();
@@ -364,36 +463,14 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       revision++;
       current = grant.camera;
       r.granted = true;
-      const pc = new RTCPeerConnection({iceServers:grant.ice_servers || []});
-      r.pc = pc;
-      pc.addTransceiver(track,{direction:'sendonly',streams:[stream]});
-      function connectionChanged() {
-        if (run !== r) return;
-        const state = pc.connectionState || pc.iceConnectionState;
-        if (['failed','closed','disconnected'].includes(state)) {
-          if (!hasOtherConsumer(r)) end('The editor disconnected. Camera sharing stopped.');
-          else checkViewerTimeout(r);
-        }
-        else if (state === 'connected' || state === 'completed') {
-          checkViewerTimeout(r);
-          render();
-        }
-      }
-      pc.addEventListener('connectionstatechange',connectionChanged);
-      pc.addEventListener('iceconnectionstatechange',connectionChanged);
+      r.captureTime=Date.now();
+      armDeadline(r);
       showStream(stream);
-      r.message = 'Camera ready. Waiting for the owner to open a private preview.';
+      r.message='Camera ready. Waiting for the owner to open a private preview.';
       render();
-      const offer = await pc.createOffer();
+      await openPeer(r,'editor',null,grant.ice_servers);
       if (!stillCurrent(r)) return;
-      const sdp = await describe(pc,offer,r.abort.signal);
-      if (!stillCurrent(r)) return;
-      const response = await request('camera_offer',{session_id:r.id,sdp});
-      if (!stillCurrent(r)) return;
-      if (!valid(response.camera) || response.camera.session_id !== r.id) throw new Error('Request ended');
-      r.offered = true;captureFailed=false;
       checkViewerTimeout(r);
-      await applyAnswer(r,response.camera);
       void poll();
     } catch (error) {
       if (r === run) { captureFailed=true;end(failureMessage(error)); }
@@ -407,7 +484,8 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     polling = true;
     try {
       if (pendingStop?.deviceId === deviceId) await flushStop();
-      const heartbeat = run?.granted ? {session_id:run.id,heartbeat:true,map_source_live:sourceLive(run)} : {};
+      const live=run?.granted && sourceLive(run);
+      const heartbeat=run?.granted ? {session_id:run.id,heartbeat:true,map_source_live:live} : {};
       const {camera,ice_servers} = await request('camera_status',heartbeat);
       if (stamp !== revision || !ready()) return;
       const next = valid(camera) && camera.session_id !== pendingStop?.sessionId ? camera : null;
@@ -415,13 +493,20 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
       if (next && next.session_id !== current?.session_id) notice = '';
       current = next;
       if (run?.granted && next) {
-        for (const surface of viewerSurfaces) syncViewer(run,surface,next[surface+'_viewer'],ice_servers);
-        checkViewerTimeout(run);
-        await applyAnswer(run,next);
+        const r=run;
+        if (!['sharing','answered'].includes(next.state)) { end('Camera sharing ended.',false);return; }
+        armDeadline(r);
+        r.interrupted=false;
+        r.frozen=!!(!live && Date.now()-(r.lastFrame||r.captureTime)>5000);
+        if (r.frozen && video.paused) void video.play().catch(()=>{});
+        for (const surface of viewerSurfaces) syncViewer(r,surface,next[surface+'_viewer'],ice_servers);
+        if (r.peers.editor) await syncPeer(r,r.peers.editor,next,ice_servers);
+        checkViewerTimeout(r);
       }
     } catch (error) {
       if (stamp !== revision) return;
-      if (run) end('Connection to VP3 was lost. Camera sharing stopped.');
+      if (run && temporary(error)) interrupt(run);
+      else if (run) end(failureMessage(error));
       else {
         current = null;
         if([401,403,404,419].includes(error?.status))stopPreview();
@@ -434,7 +519,14 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   }
   document.addEventListener('visibilitychange',() => { if (document.hidden) suspend(); else void poll(); });
   window.addEventListener('pagehide',suspend);
-  window.addEventListener('offline',() => { if (run) end('Camera sharing stopped while this phone is offline.'); else suspend(); });
+  window.addEventListener('offline',()=>{ if (run) interrupt(run); else suspend(); });
+  let networkType=navigator.connection?.type;
+  navigator.connection?.addEventListener?.('change',()=>{
+    const next=navigator.connection.type;
+    if (!next || next==='none' || next===networkType) return;
+    networkType=next;
+    changedNetwork();
+  });
   window.addEventListener('online',() => void poll());
   if (app) {
     back.addEventListener('click',() => {
@@ -467,7 +559,13 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
   setInterval(poll,2000);
   function health() {
     if(!supported())return 'unsupported';
-    if(run?.offered)return 'sharing';
+    if(run?.offered) {
+      if(run.frozen)return 'frozen';
+      if(recovering(run))return 'reconnecting';
+      if(peers(run).some(p=>p.failed))return 'partial';
+      if(peers(run).some(p=>p.quality?.result.weak||p.quality?.result.adjusting))return 'reduced';
+      return viewing(run)?'sharing':'waiting';
+    }
     if(opening||preparing||run)return 'starting';
     if(preview)return 'preview';
     if(current?.state==='requested')return 'requested';

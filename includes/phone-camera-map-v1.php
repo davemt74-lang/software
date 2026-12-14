@@ -42,10 +42,10 @@ function vp3_phone_camera_source_viewers_v1(PDO $pdo,array $session,array $input
     if (!$live) return $viewers;
     $cutoff=$now-VP3_PHONE_CAMERA_VIEWER_LEASE_V1;
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_camera_viewers_v1 SET viewer_seen=NULL,offer_sdp=NULL,answer_sdp=NULL WHERE session_id=? AND viewer_seen<=?',[$id,$cutoff]);
-    $rows=vp3_phone_sql_v1($pdo,'SELECT surface,viewer_id,answer_sdp FROM vp3_phone_camera_viewers_v1 WHERE session_id=? AND viewer_seen>?',[$id,$cutoff]);
+    $rows=vp3_phone_sql_v1($pdo,'SELECT surface,viewer_id,offer_sdp,answer_sdp FROM vp3_phone_camera_viewers_v1 WHERE session_id=? AND viewer_seen>?',[$id,$cutoff]);
     foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $viewer=['viewer_id'=>$row['viewer_id']];
-        if ($row['answer_sdp']!==null) $viewer['answer_sdp']=$row['answer_sdp'];
+        $viewer+=vp3_camera_signal_view_v1($row,true);
         $viewers[$row['surface'].'_viewer']=$viewer;
     }
     return $viewers;
@@ -55,13 +55,22 @@ function vp3_phone_camera_source_viewers_v1(PDO $pdo,array $session,array $input
 function vp3_phone_camera_viewer_offer_v1(PDO $pdo,array $session,string $surface,array $input,int $now): void
 {
     $viewer=vp3_phone_camera_id_v1($input['viewer_id']??null);
-    $sdp=vp3_phone_camera_sdp_v1($input['sdp']??null,'sendonly');
-    $row=vp3_phone_sql_v1($pdo,'SELECT v.offer_sdp FROM vp3_phone_camera_viewers_v1 v
+    $row=vp3_phone_sql_v1($pdo,'SELECT v.offer_sdp,v.answer_sdp FROM vp3_phone_camera_viewers_v1 v
         JOIN vp3_phone_camera_map_v1 s ON s.session_id=v.session_id
         WHERE v.session_id=? AND v.surface=? AND v.viewer_id=? AND s.source_seen>? AND v.viewer_seen>?',
         [$session['id'],$surface,$viewer,$now-VP3_PHONE_CAMERA_FRAME_LEASE_V1,$now-VP3_PHONE_CAMERA_VIEWER_LEASE_V1])->fetch(PDO::FETCH_ASSOC);
-    if (!$row || ($row['offer_sdp']!==null && $row['offer_sdp']!==$sdp)) throw new RuntimeException('Camera viewer changed.',409);
-    if ($row['offer_sdp']===null) vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_camera_viewers_v1 SET offer_sdp=? WHERE session_id=? AND surface=? AND viewer_id=?',[$sdp,$session['id'],$surface,$viewer]);
+    if (!$row) throw new RuntimeException('Camera viewer changed.',409);
+    vp3_phone_camera_viewer_signal_v1($pdo,$row,$session['id'],$surface,$viewer,'offer',$input);
+}
+
+function vp3_phone_camera_viewer_signal_v1(PDO $pdo,array $slot,string $session,string $surface,string $viewer,string $action,array $input):array
+{
+    $pair=vp3_camera_exchange_update_v1($slot,$action,$input);
+    if ($slot['offer_sdp']!==$pair['offer_sdp'] || $slot['answer_sdp']!==$pair['answer_sdp']) {
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_camera_viewers_v1 SET offer_sdp=?,answer_sdp=? WHERE session_id=? AND surface=? AND viewer_id=?',
+            [$pair['offer_sdp'],$pair['answer_sdp'],$session,$surface,$viewer]);
+    }
+    return array_replace($slot,$pair);
 }
 
 function vp3_phone_camera_map_until_v1(array $row): int
@@ -131,13 +140,8 @@ function vp3_phone_camera_viewer_v1(PDO $pdo,array $row,string $surface,string $
         $slot['offer_sdp']=$slot['answer_sdp']=null;
     } else {
         if (!$same || !$active) return ['camera'=>null];
-        if ($action==='answer') {
-            $sdp=vp3_phone_camera_sdp_v1($input['sdp']??null,'recvonly');
-            if ($slot['offer_sdp']===null || ($slot['answer_sdp']!==null && $slot['answer_sdp']!==$sdp)) throw new RuntimeException('Camera viewer changed.',409);
-            if ($slot['answer_sdp']===null) {
-                vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_camera_viewers_v1 SET answer_sdp=? WHERE session_id=? AND surface=?',[$sdp,$session,$surface]);
-                $slot['answer_sdp']=$sdp;
-            }
+        if ($action==='answer' || ($action==='status' && isset($input['refresh_offer']))) {
+            $slot=vp3_phone_camera_viewer_signal_v1($pdo,$slot,$session,$surface,$viewer,$action==='status'?'refresh':'answer',$input);
         }
         if ((int)$slot['viewer_seen']<$now-2) vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_camera_viewers_v1 SET viewer_seen=? WHERE session_id=? AND surface=?',[$now,$session,$surface]);
     }
@@ -147,6 +151,6 @@ function vp3_phone_camera_viewer_v1(PDO $pdo,array $row,string $surface,string $
     }
     $camera=['session_id'=>$session,'viewer_id'=>$viewer,'device_id'=>$row['device_id'],'device_name'=>$row['device_name'],
         'state'=>$slot['answer_sdp']===null?'sharing':'answered','expires_at'=>$until,'relay_expires_at'=>$hardExpiry];
-    if ($slot['offer_sdp']!==null) $camera['offer_sdp']=$slot['offer_sdp'];
+    $camera+=vp3_camera_signal_view_v1($slot,false);
     return ['camera'=>$camera];
 }

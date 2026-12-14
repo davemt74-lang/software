@@ -102,6 +102,27 @@ assert.ok(page.indexOf('phone-recording-holder-v1.js')<page.indexOf('phone-camer
   f.app.end(); assert.equal(f.track.readyState,'live');
 }
 {
+  const f=fixture(); f.sync();
+  f.app.connectionLost(true); await f.click('start');
+  assert.equal(f.sessions.length,0,'a network gap cannot begin a new recording');
+  f.app.connectionLost(false); await f.click('start');
+  const recorder=f.sessions[0];
+  recorder.emit('before-'); f.app.connectionLost(true);
+  assert.match(f.by('status').textContent,/Recording locally/);
+  assert.equal(recorder.state,'recording'); recorder.emit('during');
+  f.click('stop'); await drain();
+  const url=f.by('save').href;
+  assert.equal(await f.urls.get(url).text(),'before-during');
+  assert.equal(f.by('submit').disabled,true);
+  await f.click('submit'); await f.click('redo');
+  f.app.connectionLost(false); f.sync();
+  assert.equal(f.by('save').href,url);
+  assert.equal(f.sessions.length,1,'reconnecting cannot restart the recorder');
+  assert.equal(f.uploads.length,0,'reconnecting cannot send an unapproved take');
+  await f.click('submit');
+  assert.equal(await f.uploads[0].chunk.text(),'before-during');
+}
+{
   const f=fixture({mime:'video/webm',chunk:4});
   f.sync(); await f.take('abcdefghij'); assert.match(f.by('save').download,/\.webm$/);
   f.setReviewFailure(true); await f.click('submit'); assert.equal(f.uploads.length,0);
