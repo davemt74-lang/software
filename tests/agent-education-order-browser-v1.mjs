@@ -1,3 +1,4 @@
+import {testDirectory} from "./agent-discovery-directory-browser-v1.mjs";
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -225,4 +226,5 @@ try{
     }
     assert.deepEqual(errors,[]);await page.close();
   }
+  await testDirectory(browser);
 }finally{await browser.close();}

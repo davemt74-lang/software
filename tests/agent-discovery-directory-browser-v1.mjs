@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {readFileSync} from 'node:fs';
+
+export async function testDirectory(browser,mobile=browser){
+  const php=spawn('php',['tests/agent-discovery-directory-browser-v1.php'],{stdio:['pipe','pipe','inherit']});
+  const lines=createInterface({input:php.stdout})[Symbol.asyncIterator]();
+  const next=async()=>JSON.parse((await lines.next()).value);
+  const pages=[],errors=[],writes=[];
+  let queue=Promise.resolve(),hold=null,wrongOwner=false;
+  const send=data=>queue=queue.then(()=>{php.stdin.write(JSON.stringify(data)+'\n');return next();});
+  const dialog=p=>p.locator('dialog.vp3-specialist-homes');
+  const launch=p=>p.getByRole('button',{name:'My specialists',exact:true}).click();
+  const click=(p,name)=>dialog(p).getByRole('button',{name,exact:true}).click();
+  const search=p=>dialog(p).getByLabel('Search specialists');
+  const entry=(p,id)=>dialog(p).locator('[data-specialist="'+id+'"]');
+  const open=(p,id)=>entry(p,id).locator('.vp3-directory-go').click();
+  const fit=async p=>assert.equal(await dialog(p).evaluate(n=>n.scrollWidth<=n.clientWidth&&
+    document.documentElement.scrollWidth<=innerWidth&&n.getBoundingClientRect().width<=innerWidth),true);
+  async function visit(engine,width){
+    const p=await engine.newPage({viewport:{width,height:820}});
+    pages.push(p);p.setDefaultTimeout(7500);p.on('pageerror',e=>errors.push(e.message));
+    await p.route('**/*',async route=>{
+      const req=route.request(),url=new URL(req.url());
+      if(url.origin!=='https://cloud.test')return route.abort();
+      if(url.pathname==='/chat.php')return route.fulfill({contentType:'text/html',body:
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div class="chat-app"><aside class="chat-sidebar" id="chatSidebar"></aside><main class="chat-main"><div id="chatThread" class="chat-thread" data-view="chat"></div><div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer"><textarea id="chatInput"></textarea></form></div></main></div>'});
+      if(req.resourceType()==='stylesheet'&&/^\/[a-z0-9-]+\.css$/.test(url.pathname))return route.fulfill({path:'.'+url.pathname});
+      if(['font','image'].includes(req.resourceType()))return route.abort();
+      assert.equal(url.pathname,'/api/agent-discovery-v1.php');
+      assert.equal(req.headers()['x-vp3-working-attention'],'owner');
+      const data=req.postDataJSON();
+      assert.ok(['read','home_directory','personal_home','education_home'].includes(data.action));
+      if(['pin','save','undo','reset'].includes(data.operation))writes.push([data.operation,data.kind]);
+      const json=await send(data);
+      if(hold&&data.operation==='list')await hold;
+      if(wrongOwner&&data.operation==='list')json.state.owner=2;
+      return route.fulfill({json,status:json.ok?200:json.status||500});
+    });
+    await p.goto('https://cloud.test/chat.php');
+    await p.evaluate(()=>{
+      window.STONEFELLOW_CHAT={userId:1,agentId:7,csrf:'fixture',workingAttentionBinding:'owner'};
+      window.STONEFELLOW_NOTIFICATION_DRAWER={discoveryEndpoint:'/api/agent-discovery-v1.php'};
+      window.calls=[];
+      window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>11,stageSpecialistPrompt:(text,id)=>{
+        if(id!==11||document.querySelector('textarea').value)return false;
+        document.querySelector('textarea').value=text;return true;
+      }};
+      window.VP3AgentActivityHub={openSpecialist:id=>{calls.push(id);return true;}};
+      window.VP3PhoneWorkspaceV1={openOperator:()=>{calls.push('operator');return true;}};
+      window.VP3SpecialistManagement={open:id=>{calls.push('settings-'+id);return true;}};
+    });
+    for(const name of ['chat','chat-header-ui','chat-tools','stonefellow-ui']){
+      await p.addStyleTag({content:readFileSync(name+'.css','utf8')});
+    }
+    for(const name of ['chat-specialist-rail-v1','agent-discovery-v1','agent-education-v1']){
+      if(!name.includes('rail'))await p.addStyleTag({content:readFileSync(name+'.css','utf8')});
+      await p.addScriptTag({content:readFileSync(name+'.js','utf8')});
+    }
+    await p.locator('.vp3-specialists-open').waitFor();
+    assert.equal(await p.locator('.vp3-d-bar').evaluate(n=>[...n.children].every(b=>b.scrollWidth<=b.clientWidth||
+      b.textContent.startsWith('Focus · ')||b.textContent.startsWith('Explore · '))),true,'Three visible shortcuts');
+    await launch(p);await entry(p,'tasks').waitFor();await fit(p);
+    return p;
+  }
+  try{
+    const items=await next();
+    const desk=await visit(browser,1360),phone=await visit(mobile,414);
+    await search(phone).fill('my wEeK');assert.equal(await entry(phone,'planning').count(),1);
+    await search(phone).fill('planning');assert.equal(await entry(phone,'planning').count(),1);
+    await search(phone).fill('nonexistent');await dialog(phone).getByText('No matches.',{exact:false}).waitFor();
+    await search(phone).fill('');assert.deepEqual(writes,[]);
+    await click(desk,'Pin Tasks & Lists');await dialog(desk).getByText('Pinned',{exact:true}).waitFor();
+    await entry(phone,'planning').locator('.vp3-directory-pin').click();
+    await click(phone,'Reload list');await click(phone,'Unpin Tasks & Lists');
+    await entry(phone,'tasks').locator('[aria-pressed=false]').waitFor();
+    await entry(phone,'planning').locator('.vp3-directory-pin').click();
+    await entry(phone,'planning').locator('[aria-pressed=true]').waitFor();
+    await click(phone,'Pin Tasks & Lists');await entry(phone,'tasks').locator('[aria-pressed=true]').waitFor();
+    await click(desk,'Close');await launch(desk);await entry(desk,'tasks').waitFor();
+    assert.deepEqual(await dialog(desk).locator('[data-specialist]').evaluateAll(nodes=>nodes.slice(0,2).map(n=>n.dataset.specialist)),['planning','tasks']);
+    console.log('PASS search by display and original name, no implicit writes, stale second device, pin order and reopen');
+    const edit=async p=>{
+      await click(p,'Customize Tasks & Lists');await click(p,'Move Activity up');
+      await dialog(p).getByLabel('Expand Start in Chat on open',{exact:true}).uncheck();
+      await dialog(p).getByLabel('Compact spacing').check();
+      await fit(p);assert.equal(await dialog(p).locator('.vp3-home-cards').evaluate(el=>el.inert),true);
+    };
+    const verify=async(p,saved)=>{
+      const cards=dialog(p).locator('.vp3-home-cards');await cards.waitFor();
+      assert.deepEqual(await cards.evaluate(el=>[el.firstChild.dataset.homeSection,!!el.querySelector('details'),el.classList.contains('is-compact')]),
+        [saved?'activity':'workspace',saved,saved]);
+    };
+    const report=(p,key='tasks:fixture')=>p.evaluate(key=>VP3ChatSpecialists.update(key,{label:'Tasks',status:'In progress',state:'running',
+      title:'Review list',detail:'<img src=x> is text',viewLabel:'View list',onView:()=>calls.push('report')}),key);
+    await open(desk,'tasks');await open(phone,'tasks');await edit(desk);await edit(phone);
+    await report(desk);
+    await dialog(desk).getByText('<img src=x> is text',{exact:false}).waitFor();
+    assert.equal(await dialog(desk).locator('img').count(),0);
+    await click(desk,'Save layout');await dialog(desk).getByText('Layout saved for this agent.').waitFor();
+    await click(phone,'Save layout');await click(phone,'Reload layout');
+    await dialog(phone).getByText('Latest layout loaded.').waitFor();await verify(phone,true);
+    await click(phone,'Customize Tasks & Lists');await click(phone,'Undo last save');await click(phone,'Restore layout');
+    await dialog(phone).getByText('Layout saved for this agent.').waitFor();await verify(phone,false);
+    await edit(phone);await click(phone,'Save layout');await dialog(phone).getByText('Layout saved for this agent.').waitFor();
+    await click(phone,'Customize Tasks & Lists');await click(phone,'Reset to defaults');await click(phone,'Save defaults');
+    await dialog(phone).getByText('Layout saved for this agent.').waitFor();await verify(phone,false);
+    await click(desk,'View list');assert.deepEqual(await desk.evaluate(()=>calls),['report']);
+    console.log('PASS 1360 + 414 shared database, activity during preview, inert text, save, conflict, reload, undo, reset and exact report');
+    await click(phone,'Back');await open(phone,'gmail');
+    await phone.evaluate(()=>VP3ChatSpecialists.update('email:latest',{state:'running',label:'Gmail',status:'Reading',title:'Inbox review'}));
+    await dialog(phone).getByText('Inbox review').waitFor();
+    await phone.evaluate(()=>VP3ChatSpecialists.remove('email:latest'));
+    await dialog(phone).getByText('No current activity reported in this Chat.').waitFor();
+    await click(phone,'Specialist settings');assert.deepEqual(await phone.evaluate(()=>calls),['settings-gmail']);
+    const small=await visit(mobile,320);
+    for(const item of items.filter(i=>!['education','operator','curiosity'].includes(i.id))){
+      await open(small,item.id);await verify(small,false);await fit(small);
+      assert.equal(await dialog(small).locator('[data-home-section="drafts"] button').count(),2,item.id);
+      await click(small,'Customize '+item.name);await fit(small);await click(small,'Cancel');await click(small,'Back');
+    }
+    await small.evaluate(()=>document.querySelector('textarea').value='Keep my draft');
+    await open(small,'tasks');await click(small,'Review saved tasks');
+    await dialog(small).getByText(/Your message is unchanged/).waitFor();
+    assert.equal(await small.locator('textarea').inputValue(),'Keep my draft');
+    await small.evaluate(()=>document.querySelector('textarea').value='');await click(small,'Review saved tasks');
+    assert.equal(await small.locator('textarea').inputValue(),'List saved Brain tasks');
+    assert.deepEqual(await small.evaluate(()=>calls),[]);
+    await launch(small);await open(small,'media');await click(small,'Open workspace');
+    await launch(small);await open(small,'operator');assert.deepEqual(await small.evaluate(()=>calls),['media','operator']);
+    await launch(small);await open(small,'education');await small.locator('dialog.vp3-education[open]').waitFor();
+    await small.locator('dialog.vp3-education').getByRole('button',{name:'Close',exact:true}).click();
+    await launch(small);await open(small,'curiosity');await small.locator('dialog.vp3-discovery:not(.vp3-specialist-homes)[open]').waitFor();
+    console.log('PASS Gmail activity, settings, 24 narrow dashboards, 48 prompt controls, protected draft, native app routing');
+    wrongOwner=true;await launch(desk);await dialog(desk).getByText(/Could not verify/).waitFor();
+    assert.equal(await dialog(desk).locator('[data-specialist]').count(),0);
+    wrongOwner=false;await click(desk,'Reload list');await entry(desk,'tasks').waitFor();
+    await desk.evaluate(()=>dispatchEvent(new CustomEvent('vp3:specialist-management-updated',{detail:{state:{ready:true,specialists:[]}}})));
+    await dialog(desk).waitFor({state:'detached'});
+    let resume;hold=new Promise(resolve=>{resume=resolve;});
+    const pending=desk.waitForRequest(r=>r.postData()?.includes('"operation":"list"'));
+    await launch(desk);await pending;
+    await desk.evaluate(()=>dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:2}})));
+    resume();hold=null;await dialog(desk).waitFor({state:'detached'});
+    assert.equal(await desk.locator('.vp3-specialists-open').isVisible(),false);
+    assert.deepEqual(errors,[]);
+    console.log('PASS foreign owner response, revoked roster, pending read at participant switch');
+  }finally{
+    php.stdin.end();await Promise.all(pages.map(p=>p.close()));
+  }
+}

@@ -122,6 +122,8 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
     if($cid<1||$aid<0||vp3_participant_scope_v1()!==null||!has_permission('chat.access',$user))throw new RuntimeException('Private Chat required.',403);
     return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$aid,$cid,$input):array{
         $write=!in_array($input['action']??null,['read','education_home','education_open','education_status','education_sources','education_create','education_workshop'],true);
+        if((($input['action']??null)==='home_directory'&&($input['operation']??null)==='list')
+            ||(($input['action']??null)==='personal_home'&&($input['operation']??null)==='load'))$write=false;
         $work=static function()use($pdo,$user,$aid,$cid,$input,$write):array{
             if($write)vp3_initiative_owner_lock_v1($pdo,$user);
             $binding=vp3_initiative_policy_v1($user,$aid);
@@ -133,6 +135,11 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             $row=vp3_discovery_read_v1($pdo,$live,$binding,$write);
             if(!$row)throw new RuntimeException('Run Database Upgrade for discovery.',503);
             $scope=hash('sha256',json_encode([$binding['revision'],$user['id'],$aid,$cid],JSON_THROW_ON_ERROR));
+            if(($input['action']??null)==='home_directory'){
+                if(($input['scope']??null)!==$scope)throw new RuntimeException('This Chat changed.',409);
+                $directory=vp3_discovery_directory_v1($pdo,$live,$aid,$scope,$input);
+                return ['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope,'directory'=>$directory];
+            }
             if(($input['action']??null)==='personal_home'){
                 if(($input['scope']??null)!==$scope)throw new RuntimeException('This Chat changed.',409);
                 if(!is_string($input['kind']??null)||!is_string($input['operation']??null))throw new InvalidArgumentException('Choose a specialist and action.',422);

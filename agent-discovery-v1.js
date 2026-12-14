@@ -174,7 +174,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     return {values,box};
   }
   function clear(){
-    resetPosts();
+    closeDirectory();resetPosts();
     serial++;inflight?.abort();inflight=null;busy=false;content.inert=false;clearTimeout(timer);
     state=null;bar.hidden=true;pill.textContent='Focus & Curiosity';panel.close();content.replaceChildren();notice.textContent='';
   }
@@ -221,6 +221,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         ||typeof s.scope!=='string')throw Error('Refresh this Chat to check the current activity.');
       const serverTime=Date.parse(response.headers.get('Date'));
       if(Number.isFinite(serverTime))clockOffset=serverTime-Date.now();
+      if(state&&state.scope!==s.scope)closeDirectory();
       state=s;updateBar();
       if(change)saving('');
       fillPosts();
@@ -237,7 +238,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     }catch(error){
       if(sent!==serial)return;
       if(change)saving(error.message==='Check your topic or choice.'?error.message:'Save could not be confirmed. Check your connection and try again.');
-      else {resetPosts();state=null;bar.hidden=true;content.replaceChildren();notice.textContent='Could not load this activity. Please try again.';}
+      else {closeDirectory();resetPosts();state=null;bar.hidden=true;content.replaceChildren();notice.textContent='Could not load this activity. Please try again.';}
     }finally{
       clearTimeout(limit);
       if(sent===serial){busy=false;inflight=null;content.inert=false;schedule();}
@@ -404,7 +405,8 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     if(!saved||saved.kind!==kind||s.cid!==current()||s.owner!==owner||s.agent!==agent||!s.scope)return;
     const labels=kind==='education'
       ?{continue:'Continue learning',examples:'Quick start',exercises:'My exercises',delivery:'Activity'}
-      :{focus:'Current focus',activities:'Automatic activities',goal:'Learning goal',feedback:'What you shared'};
+      :kind==='curiosity'?{focus:'Current focus',activities:'Automatic activities',goal:'Learning goal',feedback:'What you shared'}
+      :{workspace:'Workspace',activity:'Activity',drafts:'Start in Chat',preferences:'Preferences'};
     const valid=l=>l&&typeof l.compact==='boolean'&&Array.isArray(l.order)&&l.order.length===Object.keys(labels).length
       &&l.order.every(id=>Object.hasOwn(labels,id))&&new Set(l.order).size===l.order.length
       &&Array.isArray(l.collapsed)&&l.collapsed.length<l.order.length&&new Set(l.collapsed).size===l.collapsed.length&&l.collapsed.every(id=>l.order.includes(id));
@@ -416,7 +418,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     let draft,op='save',saving=false,editing=false,conflict=false;
     const live=()=>wrap.isConnected&&host.contains(wrap)&&dialog.open&&s.cid===current();
     const scope=s.scope;
-    const title=kind==='education'?'Education':'Curiosity';
+    const title=kind==='education'?'Education':kind==='curiosity'?'Curiosity':s.title;
     const edit=button('Customize',()=>begin());
     edit.setAttribute('aria-label','Customize '+title);
     bar.append(node('strong','My layout'),edit);
@@ -602,6 +604,233 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     share.disabled=true;select.addEventListener('change',()=>{share.disabled=!select.value;status.textContent='';});
     box.append(summary,hint('Share only the image title and your choice. The prompt and image stay here.'+(state.filing?' A private note is saved in Knowledge.':' Knowledge saving is unavailable.')),select,share,status);caption.append(box);
   }
+  // Each example prepares a draft through Chat's existing composer guard.
+  // Never interpret a display name, activity or saved layout as a command.
+  function installDirectory(){
+    const examples={
+      production:[['Plan a shoot','Outline a shot list for a one-minute product demo.'],['Check production needs','Help me identify missing assets for my next production.']],
+      tasks:[['Review saved tasks','List saved Brain tasks'],['Pick a priority','Which of my open tasks should I tackle first today, and why?']],
+      planning:[['Review my calendar','Do I have any events on my calendar?'],['Find focus time','Suggest a free hour for focused work this week.']],
+      research:[['Compare sources','Find two reliable sources on a topic I choose and compare their evidence.'],['Frame a question','Help me turn my current project into a focused research question.']],
+      brainstorm:[['Explore an idea','Brainstorm three ways to make my weekly planning easier.'],['Challenge an assumption','Help me identify and test one assumption behind my latest idea.']],
+      profile:[['Draft an introduction','Help me draft a short introduction for my public Profile.'],['Review visibility','Help me decide what information to share on my public Profile.']],
+      media:[['Listen to music','Play some music'],['Find a video','Search YouTube for a short live acoustic performance']],
+      gmail:[['Check urgent email','Any urgent emails today?'],['Review replies','Which recent emails are still waiting for my reply?']],
+      github:[['Review pull requests','Summarize the open pull requests in my connected repository.'],['Review checks','Which checks need attention on my latest pull request?']],
+      coding:[['Build a checklist','/build Make a private checklist with three sample tasks and a progress bar.'],['Plan a test','Help me write a regression test for the issue I describe next.']],
+      'app-suggestions':[['Find an opportunity','Which repeated task could I simplify with a small app?'],['Scope an app','Sketch the smallest useful version of my latest app idea.']],
+      transcripts:[['Find decisions','Summarize the decisions in my latest approved transcript.'],['Find follow-ups','List action items and owners from my latest approved transcript.']],
+      video:[['Plan a rough cut','Suggest a rough cut for my selected footage.'],['Pick highlights','Help me choose three highlights for a short video.']],
+      'image-generator':[['Draft a concept','Suggest three distinct visual concepts for my current project.'],['Try a prompt','Generate a square image of a desert observatory under a starry sky.']],
+      annotation:[['Review a passage','What should I look for when reviewing this passage?'],['Find open questions','List unresolved questions in my recent annotations.']],
+      canvas:[['Find a project','Show my saved Canvas projects.'],['Plan an edit','Help me plan a small improvement to my current Canvas app.']],
+      mission:[['Plan a mission','Help me turn my current goal into a mission with a measurable outcome.'],['Review progress','Summarize progress and blockers on my active missions.']],
+      'connected-sites':[['Review sites','Summarize recent activity on my connected sites.'],['Plan an update','Help me plan an update for one connected site.']],
+      advertising:[['Plan an ad','Help me define an audience and budget for a product ad.'],['Review results','Which of my advertising campaigns needs attention?']],
+      marketing:[['Define an audience','Help me define the audience for my next campaign.'],['Draft a brief','Draft a campaign brief for a product I choose.']],
+      commerce:[['Review orders','Which recent orders need my attention?'],['Review a product','Help me review a product listing for missing details.']],
+      eyes:[['Review a screenshot','Help me understand a screenshot I choose to share.'],['Check sharing','Explain how to share just one area of my screen.']],
+      location:[['Review alerts','List my arrival alerts'],['Plan a check-in','Help me choose when to use an arrival reminder.']],
+      development:[['Propose a change','/develop Outline a clearer empty state for the Missions panel.'],['Plan validation','Suggest acceptance tests for my next Agent workflow change.']]
+    };
+    const native={
+      operator:()=>window.VP3PhoneWorkspaceV1?.openOperator?.(launcher),
+      education:()=>window.VP3Education?.open?.(),
+      curiosity:()=>open()
+    };
+    const reports=new Set(['tasks','planning','research','coding','media','mission','brainstorm','annotation','marketing','video']);
+    const launcher=button('Specialists',start,'vp3-specialists-open');
+    launcher.setAttribute('aria-haspopup','dialog');launcher.setAttribute('aria-label','My specialists');
+    bar.append(launcher);
+    let active=null,participant=0;
+    window.addEventListener('vp3:participant-task-context',event=>{
+      participant=Number(event.detail?.participant_id)||0;
+      launcher.hidden=!!participant;if(participant)active?.close();
+    });
+    window.addEventListener('vp3:chat-specialists-changed',()=>active?.refresh());
+    window.addEventListener('vp3:specialist-management-updated',event=>{
+      if(event.detail?.ownerBinding===window.STONEFELLOW_SPECIALIST_MANAGEMENT?.ownerBinding)active?.check(event.detail?.state);
+    });
+    function start(){
+      const cid=current(),scope=state?.scope;
+      if(active||participant||!cid||cid!==state?.cid||!scope||bar.hidden)return;
+      const modal=node('dialog','','vp3-discovery vp3-specialist-homes'),head=node('header'),title=node('h2','My specialists');
+      title.id='vp3-specialists-title';modal.setAttribute('aria-labelledby',title.id);
+      const back=button('Back',()=>load()),close=button('Close',()=>modal.close());
+      const status=node('div','','vp3-d-status'),body=node('div');
+      back.hidden=true;status.setAttribute('role','status');
+      head.append(back,title,close);modal.append(head,status,body);document.body.append(modal);
+      let directory=null,request=null,query='',activity=null,chosen='',timer=0;
+      const visible=()=>modal.open&&modal.isConnected&&!participant&&current()===cid&&state?.scope===scope&&state.cid===cid;
+      function check(roster){
+        if(!visible()){modal.close();return;}
+        if(!directory)return;
+        const rows=roster?.ready&&Array.isArray(roster.specialists)?roster.specialists.filter(r=>r.allowed&&r.rail_visible):[];
+        if(rows.length!==directory.items.length||directory.items.some(item=>!rows.some(r=>
+          item.id===r.id&&item.name===r.display_name&&item.mode===r.activity_mode)))modal.close();
+      }
+      active={close:()=>modal.close(),refresh,check};
+      modal.addEventListener('close',()=>{
+        clearTimeout(timer);request?.abort();active=null;modal.remove();
+      },{once:true});
+      modal.showModal();void load();
+      function handoff(fn){
+        if(!visible()||request)return;
+        if(fn()===false){status.textContent='This workspace is unavailable right now. Try again shortly.';modal.scrollTop=0;return;}
+        modal.close();
+      }
+      function settings(id=''){handoff(()=>window.VP3SpecialistManagement?.open?.(id)===true);}
+      const mode=item=>item.mode==='proactive'?'Proactive':'On request';
+      function renderList(focusId){
+        const tools=node('div','','vp3-directory-tools'),search=node('input');
+        search.type='search';search.autocomplete='off';search.placeholder='Search specialists';search.value=query;
+        search.setAttribute('aria-label','Search specialists');
+        tools.append(search,button('Manage specialists',()=>settings()));
+        const list=node('div','','vp3-directory-list');
+        body.replaceChildren(tools,list);
+        if(!directory.editable)status.textContent='Update VP3 to change your pins.';
+        const draw=()=>{
+          list.replaceChildren();
+          const term=query.trim().toLocaleLowerCase();
+          const filtered=directory.items.filter(i=>(i.label+' '+i.name).toLocaleLowerCase().includes(term));
+          const pinned=directory.pins.map(id=>filtered.find(i=>i.id===id)).filter(Boolean);
+          const rest=filtered.filter(i=>!directory.pins.includes(i.id)).sort((a,b)=>a.name.localeCompare(b.name));
+          if(!filtered.length)list.append(hint(term?'No matches. Try another name.':'No active specialists. Open Manage specialists to review access.'));
+          for(const [label,items] of [['Pinned',pinned],[term?'Matches':pinned.length?'More specialists':'All specialists',rest]]){
+            if(!items.length)continue;
+            list.append(node('h3',label));
+            for(const item of items){
+              const id=item.id,on=directory.pins.includes(id);
+              const entry=node('div','','vp3-directory-entry'),go=button('',()=>{
+                if(Object.hasOwn(native,id)){
+                  if(id==='operator'&&!window.VP3PhoneWorkspaceV1?.openOperator||id==='education'&&!window.VP3Education?.open){
+                    status.textContent='This specialist is still loading. Try again shortly.';modal.scrollTop=0;return;
+                  }
+                  handoff(native[id]);
+                }else void load(item);
+              },'vp3-directory-go');
+              const name=item.name===item.label?item.name:item.name+' · '+item.label;
+              go.setAttribute('aria-label','Open '+name);
+              go.append(node('strong',name),node('small',mode(item)));
+              const pin=button(on?'Unpin':'Pin',()=>void load(null,id),'vp3-directory-pin');
+              pin.setAttribute('aria-label',(on?'Unpin ':'Pin ')+name);pin.setAttribute('aria-pressed',String(on));
+              pin.disabled=!directory.editable;entry.dataset.specialist=id;entry.append(go,pin);list.append(entry);
+              if(id===focusId)(chosen?go:pin).focus();
+            }
+          }
+          refresh();
+        };
+        search.addEventListener('input',()=>{query=search.value;draw();});draw();
+        if(!focusId)close.focus({preventScroll:true});
+      }
+      function observed(){
+        const rows=window.VP3ChatSpecialists?.snapshot?.({includeResults:true,includeSpecialist:true})||[];
+        return rows.filter(r=>r.specialistId&&!r.key.endsWith(':managed')&&(!r.expiresAt||r.expiresAt>Date.now()));
+      }
+      function refresh(){
+        clearTimeout(timer);
+        if(!visible()){modal.close();return;}
+        if(!directory||request)return;
+        const latest=observed();
+        const expiry=Math.min(...latest.filter(r=>r.expiresAt).map(r=>r.expiresAt));
+        if(Number.isFinite(expiry))timer=setTimeout(refresh,Math.max(1,Math.min(2147483647,expiry-Date.now()+1)));
+        if(!activity){
+          for(const entry of body.querySelectorAll('[data-specialist]')){
+            const id=entry.dataset.specialist,report=latest.find(r=>r.specialistId===id);
+            const small=entry.querySelector('small');
+            small.textContent=report?.status||mode(directory.items.find(i=>i.id===id));
+            small.classList.toggle('is-current',!!report?.status);
+          }
+          return;
+        }
+        const report=latest.find(r=>r.specialistId===chosen);
+        const text=JSON.stringify(report||null);
+        if(text===activity.last)return;
+        activity.last=text;
+        const hadFocus=activity.contains(document.activeElement);
+        activity.replaceChildren(node('h3','Activity'));
+        if(!report)activity.append(hint('No current activity reported in this Chat.'));
+        else{
+          activity.append(node('strong',report.title||report.status||report.label),
+            hint([report.title&&report.status,report.detail].filter(Boolean).join(' · ')));
+          if(report.canView)activity.append(button(report.viewLabel||'View activity',()=>{
+            if(!observed().some(r=>r.key===report.key&&r.specialistId===chosen&&r.canView)){refresh();return;}
+            handoff(()=>window.VP3ChatSpecialists?.view?.(report.key)===true);
+          }));
+        }
+        if(hadFocus)(activity.querySelector('button')||activity).focus({preventScroll:true});
+      }
+      function renderHome(item,result){
+        const id=item.id;
+        const workspace=node('section'),drafts=node('section'),preferences=node('section');
+        activity=node('section');activity.tabIndex=-1;activity.setAttribute('aria-live','polite');
+        workspace.append(node('h3','Workspace'),hint(item.description),button(id==='github'?'Open GitHub workspace ↗':'Open workspace',()=>{
+          handoff(()=>window.VP3AgentActivityHub?.openSpecialist?.(id,launcher,{
+            label:item.name,focusReturn:launcher,fullReport:reports.has(id)})===true);
+        },'vp3-d-primary'));
+        drafts.append(node('h3','Start in Chat'),hint('Choose a draft to edit before you send it.'));
+        const note=hint('');note.setAttribute('role','status');
+        drafts.append(row(...examples[id].map(([label,prompt])=>button(label,()=>{
+          if(!visible()||request)return;
+          if(chat()?.stageSpecialistPrompt?.(prompt,cid)===true){
+            modal.close();document.getElementById('chatInput')?.focus();
+          }else note.textContent='Chat is busy or has a draft. Finish it first. Your message is unchanged.';
+        }))),note);
+        preferences.append(node('h3','Preferences'),hint(item.mode==='proactive'?
+          'Proactive · Can look for work within your permissions.':'On request · Works when you ask.'),
+          button('Specialist settings',()=>settings(id)));
+        result.title=item.name;mountHome(body,result,id,{workspace,activity,drafts,preferences});
+        if(!workspace.isConnected)throw Error('Invalid layout');
+        back.focus({preventScroll:true});
+      }
+      async function load(item=null,pin=''){
+        if(!visible()||request)return;
+        const req=new AbortController(),limit=setTimeout(()=>req.abort(),15000);
+        request=req;activity=null;
+        const change=pin?{kind:pin,pinned:!directory.pins.includes(pin),directory_revision:directory.revision,stamp:directory.stamp}:{};
+        if(!pin){
+          body.replaceChildren();back.hidden=!item;title.textContent=item?.name||'My specialists';
+        }
+        status.textContent=pin?'Saving…':'Loading…';body.inert=true;back.disabled=true;
+        try{
+          const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',signal:req.signal,
+            headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},
+            body:JSON.stringify({owner,agent,cid,scope,csrf_token:csrf,...(item?{action:'personal_home',operation:'load',kind:item.id}
+              :{action:'home_directory',operation:pin?'pin':'list',...change})})});
+          const data=await response.json(),result=data.state;
+          if(!visible()){modal.close();return;}
+          if(!response.ok||data.ok!==true||result?.owner!==owner||result.agent!==agent||result.cid!==cid||result.scope!==scope)
+            throw Error('Unconfirmed');
+          status.textContent='';body.inert=false;back.disabled=false;modal.scrollTop=0;
+          if(item){
+            if(!Object.hasOwn(examples,item.id)||result.home?.kind!==item.id||!result.home.stamp||
+              !Number.isSafeInteger(result.home.revision))throw Error('Unknown home');
+            chosen=item.id;renderHome(item,result);
+          }else{
+            const d=result.directory;
+            if(!Array.isArray(d?.items)||!d.items.every(i=>i?.name&&typeof i.name==='string'&&typeof i.label==='string'&&
+                (Object.hasOwn(examples,i.id)||Object.hasOwn(native,i.id)))||new Set(d.items.map(i=>i.id)).size!==d.items.length||
+                !Array.isArray(d.pins)||new Set(d.pins).size!==d.pins.length||!d.pins.every(id=>d.items.some(i=>i.id===id))||
+                !Number.isSafeInteger(d.revision)||d.revision<0||!d.stamp||typeof d.editable!=='boolean'||
+                pin&&(d.revision!==directory.revision+1||d.stamp!==directory.stamp||d.pins.includes(pin)!==change.pinned))
+              throw Error('Unconfirmed list');
+            directory=d;renderList(pin||chosen);chosen='';
+          }
+        }catch{
+          if(!visible())return;
+          directory=null;activity=null;title.textContent='My specialists';back.hidden=true;
+          status.textContent=pin?'Could not confirm your pins. Reload the list to check what was saved.':
+            'Could not verify this view. Check your connection or specialist access.';
+          const retry=button('Reload list',()=>void load());body.replaceChildren(row(retry));modal.scrollTop=0;
+        }finally{
+          clearTimeout(limit);request=null;back.disabled=false;body.inert=false;
+          if(visible())refresh();
+        }
+      }
+    }
+    return ()=>active?.close();
+  }
+  const closeDirectory=installDirectory();
   window.VP3Discovery=Object.freeze({open,imageControls,mountHome,refresh:()=>sync(),practiceCard:(lesson,save)=>trialCard({activity:lesson.activity,lesson,from:lesson.from},save),ready:()=>!!state?.trial&&state.cid===current()});
   if(current())void sync();
 })();

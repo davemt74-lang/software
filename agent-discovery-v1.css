@@ -86,3 +86,38 @@
 .vp3-home .vp3-d-status:empty{display:none}
 .vp3-discovery .vp3-home-edit button.vp3-d-primary{background:#145f50;border-color:#145f50;color:#fff}
 .vp3-discovery .vp3-home-edit button.vp3-d-primary:hover{background:#0b493c}
+.vp3-d-bar .vp3-specialists-open{flex:none;order:3}
+.vp3-d-bar .vp3-specialists-open[hidden],.vp3-specialist-homes button[hidden]{display:none}
+.vp3-discovery.vp3-specialist-homes{width:min(640px,96vw);scroll-padding-top:86px}
+.vp3-specialist-homes>header{gap:12px}
+.vp3-specialist-homes>header h2{flex:1}
+.vp3-specialist-homes>header button{flex:none}
+.vp3-specialist-homes button{min-height:44px}
+.vp3-specialist-homes .vp3-directory-tools{display:flex;align-items:center;padding:18px 22px 0;gap:10px}
+.vp3-specialist-homes .vp3-directory-tools button{flex:none}
+.vp3-specialist-homes .vp3-directory-list{padding:2px 22px 22px}
+.vp3-specialist-homes .vp3-directory-list h3{font-size:12px;margin:18px 0 8px;color:#38675b;letter-spacing:.06em;text-transform:uppercase}
+.vp3-specialist-homes .vp3-directory-entry{display:flex;align-items:center;gap:10px;border-bottom:1px solid #e3ebee;padding:5px 0}
+.vp3-specialist-homes .vp3-directory-entry button.vp3-directory-go{display:grid;gap:3px;text-align:left;flex:1;border:0;padding:10px;background:transparent;font-size:15px}
+.vp3-specialist-homes .vp3-directory-entry button.vp3-directory-go:hover{background:#f0f7f6}
+.vp3-specialist-homes .vp3-directory-go small{font-weight:500;color:#526675;font-size:13px}
+.vp3-specialist-homes .vp3-directory-go .is-current{color:#126758}
+.vp3-specialist-homes .vp3-directory-pin{flex:none;min-width:72px}
+.vp3-specialist-homes .vp3-directory-pin[aria-pressed=true]{color:#125541;background:#ebf6f2;border-color:#abcec0}
+.vp3-specialist-homes .vp3-directory-pin:disabled{opacity:.55;cursor:default}
+.vp3-specialist-homes>div>.vp3-d-actions{padding:8px 20px 20px}
+.vp3-specialist-homes section>strong{display:block;font-size:14px;margin-top:10px}
+.vp3-specialist-homes .vp3-d-hint:empty{display:none}
+@media(max-width:520px){
+  .vp3-d-bar button{padding:6px 9px}
+  .vp3-specialist-homes>header{padding:10px 12px;gap:8px}
+  .vp3-specialist-homes>header h2{font-size:16px}
+  .vp3-specialist-homes .vp3-directory-tools{align-items:stretch;flex-direction:column;padding:14px 14px 0;gap:8px}
+  .vp3-specialist-homes .vp3-directory-list{padding:2px 14px 18px}
+}
+.vp3-specialist-homes button.vp3-d-primary{background:#153850;color:white;border-color:#153850}
+.vp3-specialist-homes button.vp3-d-primary:hover{background:#205679}
+@media(max-width:360px){
+  .vp3-d-bar button{font-size:11px;padding-inline:6px;min-height:34px}
+  .vp3-d-bar:not([hidden]){max-width:100%}
+}

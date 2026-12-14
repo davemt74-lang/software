@@ -30,7 +30,9 @@ function vp3_personal_setting_store_v1(PDO $pdo,int $owner,int $agent,string $sp
         &&array_keys($body)===['format','layout','previous']
         &&vp3_discovery_home_layout_v1($specialist,$body['layout'])===$body['layout']
         &&vp3_discovery_home_layout_v1($specialist,$body['previous'])===$body['previous'];
-    if(!$pdo->inTransaction()||!($education||$operator||$trial||$home))throw new LogicException('Unsupported personal setting.');
+    $directory=$specialist==='directory'&&$name==='pinned_specialists'
+        &&function_exists('vp3_directory_pins_valid_v1')&&vp3_directory_pins_valid_v1($body);
+    if(!$pdo->inTransaction()||!($education||$operator||$trial||$home||$directory))throw new LogicException('Unsupported personal setting.');
     $args=[$revision+1,json_encode($body,JSON_THROW_ON_ERROR),$owner,$agent,$specialist,$name];
     if(!$revision){
         $q=$pdo->prepare('INSERT INTO agent_personal_settings_v1 (revision,body_json,owner_user_id,agent_id,specialist,setting_name) VALUES(?,?,?,?,?,?)');
