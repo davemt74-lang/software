@@ -9,3 +9,19 @@
 .phone-media-review-list p,.phone-media-owner-review p { white-space:pre-wrap; }
 
 .phone-media-review-list [data-production-task]>small{display:block;margin-top:6px;color:#475467}.phone-media-review-list [data-production-task] textarea{display:block;width:100%;max-width:100%;min-height:80px;box-sizing:border-box;font:inherit}
+
+#phone-mix-reviews article{background:#fbfdfc;border-radius:14px;padding:14px}
+#phone-mix-reviews h2{font:700 1.25rem/1.24 system-ui,sans-serif;letter-spacing:-.025em;margin:8px 0 4px}
+#phone-mix-reviews p{font-size:.925rem;line-height:1.4;margin:6px 0;color:#38544e}
+#phone-mix-reviews button{min-height:44px;padding:9px 10px;margin:0;font-size:.94rem}
+#phone-mix-reviews [role=status]{background:#e4f3ec;color:#154e46;padding:9px 10px;border-radius:9px;font-weight:600}
+#phone-mix-reviews [data-mix-review]>button:first-child,#phone-mix-reviews p button{width:auto;font-size:.89rem;background:none;color:#0a665b;text-decoration:underline;padding:0}
+#phone-mix-reviews p button{margin-left:8px}
+#phone-mix-reviews [data-mix-review] [aria-pressed]{flex:1 1 0;min-width:0;background:#fff;border:1px solid #92b8ac;color:#0b564c;padding-inline:2px;font-size:.875rem}
+#phone-mix-reviews [data-mix-review] [aria-pressed=true]{background:#0a665b;border-color:#0a665b;color:white}
+#phone-mix-reviews textarea,#phone-mix-reviews select{display:block;min-height:44px;width:100%;font:inherit;background:white;color:#163d36;border:1px solid #afc8bf;border-radius:9px;padding:9px}
+#phone-mix-reviews textarea{margin:10px 0}
+#phone-mix-reviews audio{width:100%;display:block}
+#phone-mix-reviews section>button{background:#e3eee9;color:#12574b}
+#phone-mix-reviews button:disabled{cursor:default;opacity:.62}
+#phone-mix-reviews article:focus{outline-offset:3px}

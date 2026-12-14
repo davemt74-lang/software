@@ -13,6 +13,28 @@ function stem_soundbase_install(PDO $pdo): void
         user_id INT UNSIGNED PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0,
         updated_at BIGINT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
     )$tail");
+    // Master review is independent of provider consent. Only a confirmed
+    // private transfer has PCM blocks. Desktop decisions store no audio.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_master_reviews (
+        review_id CHAR(32) PRIMARY KEY,user_id INT UNSIGNED NOT NULL,workspace_id BIGINT UNSIGNED NOT NULL,
+        track_id BIGINT UNSIGNED NOT NULL,media_revision CHAR(64) NOT NULL,source_hash CHAR(64) NOT NULL,
+        goal VARCHAR(12) NOT NULL,device_id CHAR(32) NULL,binding CHAR(64) NULL,
+        start_frame INTEGER NOT NULL,frames INTEGER NOT NULL,blind_order CHAR(3) NOT NULL,
+        phase VARCHAR(12) NOT NULL,created_at BIGINT NOT NULL,expires_at BIGINT NOT NULL,
+        profile_stamp CHAR(64) NOT NULL,wav_digest CHAR(64) NULL,winner INTEGER NULL,notes TEXT NULL,
+        learning INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    )$tail");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stem_master_blocks (
+        review_id CHAR(32) NOT NULL,variant INTEGER NOT NULL,part INTEGER NOT NULL,
+        digest CHAR(64) NOT NULL,pcm $blob NOT NULL,delivered INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(review_id,variant,part),
+        FOREIGN KEY(review_id) REFERENCES stem_master_reviews(review_id) ON DELETE CASCADE
+    )$tail");
+    foreach(['owner'=>'user_id,workspace_id,track_id,created_at','phone'=>'device_id,phase,expires_at','expiry'=>'expires_at,phase'] as $key=>$columns){
+        $idx='stem_master_'.$key;
+        if(!$sqlite&&$pdo->query("SHOW INDEX FROM stem_master_reviews WHERE Key_name='$idx'")->fetch())continue;
+        $pdo->exec('CREATE INDEX '.($sqlite?'IF NOT EXISTS ':'')."$idx ON stem_master_reviews ($columns)");
+    }
     // Keep an input fingerprint, never the submitted sound or a provider file URL.
     $pdo->exec("CREATE TABLE IF NOT EXISTS stem_listening_reviews (
         id $pk, request_id CHAR(32) NOT NULL, user_id INT UNSIGNED NOT NULL, track_id BIGINT UNSIGNED NOT NULL,
@@ -45,6 +67,9 @@ function stem_soundbase_install(PDO $pdo): void
 
 function stem_soundbase_ready(PDO $pdo): bool
 {
+    try{
+        $pdo->query('SELECT r.profile_stamp,r.wav_digest,r.learning,b.delivered,b.pcm FROM stem_master_reviews r LEFT JOIN stem_master_blocks b ON b.review_id=r.review_id WHERE 1=0');
+    }catch(PDOException){return false;}
     return stem_listening_ready($pdo)&&stem_inspection_ready($pdo);
 }
 

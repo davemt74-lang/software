@@ -98,3 +98,4 @@ verifyOrigin();
   console.log('STEM_CORRECTION_AUDIO=PASS full float WAV, A/B samples, channel energy, fades and automation limits');
 }
 await import('./stem-adaptive.mjs');
+await import('./stem-master-engine.mjs');

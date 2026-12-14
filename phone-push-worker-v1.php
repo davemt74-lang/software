@@ -5,6 +5,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/phone-tracking-v1.php';
+require_once __DIR__.'/includes/schema-metadata.php';
 require_once __DIR__.'/includes/phone-push-transport-v1.php';
 require_once __DIR__.'/includes/phone-push-worker-v1.php';
 
@@ -25,6 +26,12 @@ try{
     $health=['runtime'=>PHP_VERSION,'transport_ready'=>$transport['available'],'code'=>$transport['code']];
     vp3_phone_push_delivery_heartbeat_v1($pdo,time(),$health);
     $reconciled=vp3_phone_notification_reconcile_v1($pdo,time());
+    if(schema_metadata_table_exists($pdo,'stem_master_reviews')){
+        try{
+            require_once __DIR__.'/includes/stem-mastering.php';
+            stem_master_expire($pdo,time());
+        }catch(Throwable){error_log('VP3 private mix cleanup will retry on the next tick.');}
+    }
     if(!$transport['available']){
         // PHP 8.1 may host the web app, but cannot load the PHP 8.2+ sender.
         // Preflight failure leaves jobs and their attempt counters untouched.

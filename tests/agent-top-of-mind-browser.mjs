@@ -407,7 +407,7 @@ try{
       await Promise.all(element.getAnimations().map(animation=>animation.finished.catch(()=>{})));
       await new Promise(requestAnimationFrame);
     });
-    const box=await page.locator('#chatNotificationDrawer').boundingBox();assert.ok(box.width<=width&&box.x>=-1,JSON.stringify({outside,expectedWidth:width,box,viewport:await page.evaluate(()=>({innerWidth,clientWidth:document.documentElement.clientWidth,drawerWidth:getComputedStyle(document.querySelector('#chatNotificationDrawer')).width,transform:getComputedStyle(document.querySelector('#chatNotificationDrawer')).transform}))}));
+    const box=await page.locator('#chatNotificationDrawer').boundingBox();assert.ok(box,'Reopened drawer must remain visible');assert.ok(box.width<=width&&box.x>=-1,JSON.stringify({outside,expectedWidth:width,box,viewport:await page.evaluate(()=>({innerWidth,clientWidth:document.documentElement.clientWidth,drawerWidth:getComputedStyle(document.querySelector('#chatNotificationDrawer')).width,transform:getComputedStyle(document.querySelector('#chatNotificationDrawer')).transform}))}));
     assert.ok(box.x+box.width<=width+1,'the settled drawer must fit inside the right viewport edge');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     if(process.env.VP3_TOP_OF_MIND_SCREENSHOT_DIR){mkdirSync(process.env.VP3_TOP_OF_MIND_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:join(process.env.VP3_TOP_OF_MIND_SCREENSHOT_DIR,outside?'top-of-mind-mobile.png':'top-of-mind-desktop.png')});}
@@ -455,6 +455,26 @@ try{
     assert.deepEqual(triageOpens,[outside?triageSecond:triageEarlier]);
     assert.deepEqual(errors,[]);
     console.log('PASS '+(outside?'mobile floating Agent away from Chat':'desktop main Chat')+': same Brain feed, optional Brain-off/failed voice independence, live progress, stale network recovery, hidden/closed polling stop and responsive layout');
+    // Reopen during the outgoing transition. Deliver the old hide callback
+    // before the new animation frame, then close before a queued open frame.
+    const transition=await page.evaluate(()=>{
+      const center=window.STONEFELLOW_NOTIFICATION_CENTER,drawer=document.getElementById('chatNotificationDrawer');
+      const later=window.setTimeout,frame=window.requestAnimationFrame,frames=[],timers=[];
+      try{
+        window.setTimeout=(fn,ms,...args)=>ms===180?timers.push(fn):later(fn,ms,...args);
+        window.requestAnimationFrame=fn=>frames.push(fn);
+        center.close();center.openBrain();
+        if(!timers.length||!frames.length)throw Error('Missing drawer transition');
+        timers.splice(0).forEach(fn=>fn());
+        const visible=!drawer.hidden;
+        center.close();
+        frames.splice(0).forEach(fn=>fn(performance.now()));
+        timers.splice(0).forEach(fn=>fn());
+        return {visible,closed:drawer.hidden&&!drawer.classList.contains('open')};
+      }finally{window.setTimeout=later;window.requestAnimationFrame=frame;}
+    });
+    assert.deepEqual(transition,{visible:true,closed:true},'the last drawer action wins across frames and delayed callbacks');
+    await page.unrouteAll({behavior:'wait'});
     await context.close();
   }
   const timeoutContext=await browser.newContext({viewport:{width:1100,height:820}}),timeoutPage=await timeoutContext.newPage();

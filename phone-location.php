@@ -69,6 +69,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-share.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-share.js'), 0, 12) ?>" defer></script>
   <script src="./phone-offline-shopping.js" defer></script>
   <script src="phone-task-lists-v3.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-task-lists-v3.js'), 0, 12) ?>" defer></script>
+  <script src="stem-master-phone.js?v=<?= substr(hash_file('sha256', __DIR__ . '/stem-master-phone.js'),0,12) ?>" defer></script>
   <script src="phone-media-review-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-holder-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-editor-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-editor-v1.css'), 0, 12) ?>">
   <script src="phone-transcript-list.js?v=1" defer></script>
@@ -287,6 +288,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <section id="phone-requests" role="tabpanel" aria-labelledby="phone-tab-requests" hidden>
     <div class="phone-card"><h1>Requests</h1><p id="phone-requests-status" role="status">Connect this phone to review information requests.</p>
         <button type="button" id="phone-open-shared-lists">Open shared lists</button>
+        <section id="phone-mix-reviews" class="phone-media-review-list" hidden></section>
         <section id="phone-production-requests" class="phone-media-review-list" hidden></section>
         <section id="phone-media-retake-requests" class="phone-media-review-list" hidden></section>
         <details id="phone-information" class="phone-permission" open hidden>

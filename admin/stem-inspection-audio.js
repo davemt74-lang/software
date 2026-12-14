@@ -135,7 +135,7 @@
       if(canInspect()&&!r.isPlaying())await r.seekTo(position);
     }
   }
-  const api={placements,canInspect,source,mix,blobFor,hex,mixFingerprint,mixSettings};
+  const api={placements,canInspect,source,mix,blobFor,durationOf,hex,mixFingerprint,mixSettings};
   if(typeof module==='object')module.exports=api;
   else window.VP3InspectionAudio=Object.freeze(api);
 })();

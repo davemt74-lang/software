@@ -68,6 +68,7 @@ try{
  await (await import('./stem-inspection-browser.mjs')).inspectSong(page);
  await (await import('./stem-learning-browser.mjs')).learningChecks(browser,f);
  await (await import('./stem-adaptive-browser.mjs')).adaptiveChecks(browser,f);
+ await (await import('./stem-master-browser.mjs')).masterChecks(browser,f);
  await page.getByRole('button',{name:'Analyze stems',exact:true}).click();
  const panel=page.locator('.vp3-stem-analysis');
  await panel.getByRole('button',{name:'Analyze stems',exact:true}).click();
