@@ -164,6 +164,29 @@
         if(i.attachment){const f=i.attachment;card.append(make('p',f.filename+' · '+Math.ceil(f.bytes/1024)+' KiB · Unscanned file','phone-information-text'));const get=make('button','Download file');get.type='button';get.addEventListener('click',event=>{if(event.isTrusted)void download(i);});card.append(get);}
         card.append(make('small',new Date(i.created_epoch*1000).toLocaleString()));
         const actions=make('div',undefined,'phone-information-controls');
+        if(!holder&&i.progress){
+          const p=i.progress;
+          const timeline=make('ol',undefined,'phone-request-progress');
+          timeline.setAttribute('aria-label','Request #'+i.exchange_id.slice(0,8)+' delivery history');
+          const stages={sent:'Sent',displayed:'Displayed',opened:'Alert opened',accepted:'Accepted',
+            reminded:'Reminder requested',responded:'Responded',completed:'Completed'};
+          for(const name of Object.keys(stages).filter(k=>p[k]>0).sort((a,b)=>p[a]-p[b]))
+            timeline.append(make('li',stages[name]+' · '+new Date(p[name]*1000).toLocaleString()));
+          card.append(make('small','Request #'+i.exchange_id.slice(0,8)),timeline);
+          if(!p.displayed&&i.state==='pending')card.append(make('small',({
+            no_push:'No alert recorded',queued:'Alert queued',accepted:'Push service accepted · Display unconfirmed',
+            retry:'Delivery retry pending',scheduled:'Reminder scheduled',display:'Could not display',rejected:'Push rejected',
+            subscription:'Subscription expired',failed:'Delivery failed',cancelled:'Alert canceled'
+          })[p.delivery]||'Display unconfirmed'));
+          if(p.can_remind){
+            const remind=make('button','Send reminder');remind.type='button';
+            remind.addEventListener('click',e=>{
+              if(e.isTrusted&&window.confirm('Send one reminder for request #'+i.exchange_id.slice(0,8)+'?'))
+                void mutate('information_remind',{exchange_id:i.exchange_id,version:i.version,confirmed:true});
+            });
+            actions.append(remind);
+          }
+        }
         if(holder&&i.state==='pending'){
           actions.append(['update','file_share'].includes(i.kind)?button(i.kind==='file_share'?'Acknowledge file':'Acknowledge update','information_ack',i):button('Accept request','information_accept',i),button('Decline','information_decline',i));
         }
@@ -315,7 +338,13 @@
         form.hidden=true;refresh.hidden=true;setStatus(p?.information_pending==null?'Information exchange requires the latest database upgrade.':'Both the account owner and phone holder must allow information exchange.');return;
       }
       const k=key(d);
-      if(k!==scopeKey){clear();scopeKey=k;signature='';setStatus('Loading…');}
+      if(k!==scopeKey){
+        clear();scopeKey=k;signature='';setStatus('Loading…');
+        if(!holder){
+          const params=new URLSearchParams(location.search),id=params.get('exchange_id');
+          if(params.get('device_id')===d.id&&/^[a-f0-9]{32}$/.test(id||''))notificationExchange=focusedRequest=id;
+        }
+      }
       device=d;form.hidden=holder;refresh.hidden=false;setControls();
       if(!reading&&!writing&&Date.now()>=nextRead)void read();
     }

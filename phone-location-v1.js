@@ -248,11 +248,66 @@
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
   const ownerLocation = window.VP3PhoneOwnerLocationV1?.(request);
   let agentWorkspace = null;
+  const catchup=el('catchup');
+  let notificationLanding=new URL(location.href).searchParams.has('push_event');
+  let recover=true,recovering=false,recoveryScope='',retryRecovery=0;
+  function clearActivity(view){
+    if(!catchup)return;
+    if(view)catchup.querySelector('[data-view="'+view+'"]')?.remove();
+    else catchup.replaceChildren();
+    catchup.hidden=!catchup.childElementCount;
+  }
+  function seenReplies(id){
+    const last=read('localStorage','seen-replies');
+    return new Set(last?.id===id&&Array.isArray(last.ids)?last.ids:[]);
+  }
+  function rememberReplies(id,turns){
+    if(device?.id!==id||document.hidden)return;
+    const ids=seenReplies(id);
+    for(const row of turns)if(row.state==='replied'&&/^[a-f0-9-]{32,36}$/i.test(row.request_id))ids.add(row.request_id);
+    write('localStorage','seen-replies',{id,ids:[...ids].slice(-100)});
+    clearActivity('chat');
+  }
+  // Read snapshots only. Do not visit Inbox, mark messages read, replay a
+  // submission or activate the camera while recovering an interrupted session.
+  async function recoverActivity(){
+    if(!chat||notificationLanding||!catchup||!recover||recovering||Date.now()<retryRecovery||document.hidden||dead||!available||initial||claim||pending||
+       device?.status!=='approved'||navigator.onLine===false)return;
+    recover=false;recovering=true;
+    const key=recoveryScope,epoch=lifecycle,id=device.id,fields={device_id:id};
+    const allowed=device.communication?.request_permission_saved===true;
+    try{
+      const [messages,requests,inbox]=await Promise.allSettled([
+        request('chat_status',fields),allowed?request('information_list',fields):null,agentWorkspace?.checkHealth?.()
+      ]);
+      if(epoch!==lifecycle||key!==recoveryScope||!available||document.hidden||dead||device?.id!==id){recover=true;return;}
+      clearActivity();
+      const add=(view,label,open)=>{
+        if(chat?.selectedTab?.()===view)return;
+        const b=document.createElement('button');b.type='button';b.className='secondary';b.dataset.view=view;b.textContent=label;
+        b.addEventListener('click',e=>{if(e.isTrusted&&device?.id===id&&key===recoveryScope&&available)void open();});
+        catchup.append(b);catchup.hidden=false;
+      };
+      const known=seenReplies(id);
+      const replies=messages.value?.turns?.filter(t=>t.state==='replied'&&!known.has(t.request_id)).length||0;
+      if(replies)add('chat',replies===1?'1 new reply':replies+' new replies',()=>chat.openChat());
+      const count=requests.value?.information?.items?.filter(t=>['pending','accepted'].includes(t.state)).length||0;
+      if(count)add('requests',count===1?'1 open request':count+' open requests',()=>chat.openRequests());
+      const summary=agentWorkspace?.recoverySummary?.(id);
+      if(summary?.approval)add('agent','Check Inbox approval',()=>chat.openAgent());
+      else if(summary?.unread||summary?.needs)add('agent','Inbox · '+summary.unread+' unread · '+summary.needs+' need action'+(summary.complete?'':' (partial)'),()=>chat.openAgent());
+      if([messages,requests,inbox].some(s=>s.status==='rejected'&&![401,403,404,419].includes(s.reason?.status))){
+        recover=true;retryRecovery=Date.now()+30000;
+      }
+    }finally{recovering=false;}
+  }
   const chat = window.VP3PhoneAgentChat?.(request, {
     camera: () => camera?.open(),
     savePlace: () => savedPlace?.open(),
     leaveAgent: () => agentWorkspace?.leave() ?? true,
+    onMessages:rememberReplies,
     onTabChange: view => {
+      clearActivity(view);
       transcriptions?.visible(view==='transcriptions');
       agentWorkspace?.setVisible(view === 'agent');
       queueMicrotask(()=>shortcuts?.wake());
@@ -338,6 +393,7 @@
     pending = null;
   }
   function endDevice(message) {
+    write('localStorage','seen-replies',null);clearActivity();
     lifecycle++;issue=message;missedPolls=pollAfter=rateLimitedUntil=acceptedAt=0;
     void window.VP3OfflineShopping?.clear().catch(()=>{});
     cancelWatch();
@@ -505,6 +561,8 @@
     push?.bind(device,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!pending&&!claim&&!actionBusy);
     const queued = Boolean(pending && pending.id === device?.id);
     const paired = connected && pending?.action !== 'disconnect' ? device : null;
+    const recoveryKey=paired&&available?phoneKey()+'/'+requestsKey():'';
+    if(recoveryScope!==recoveryKey){recoveryScope=recoveryKey;clearActivity();recover=true;retryRecovery=0;}
     scenes?.bind(paired);
     camera?.bind(paired?.id || null, owner);
     camera?.draftDevice?.(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
@@ -880,7 +938,7 @@
         }
       }
       return false;
-    } finally { initial = false; render(); }
+    } finally { initial = false; render(); if(version===lifecycle)void recoverActivity(); }
   }
   function schedulePoll(force=false) {
     if (dead || !secure || navigator.onLine===false) return;
@@ -1098,7 +1156,7 @@
   el('places-allow').addEventListener('click',() => grantScope('places'));
   el('places-stop').addEventListener('click',() => withdrawScope('places'));
   el('retry').addEventListener('click',()=>schedulePoll(true));
-  window.addEventListener('online',()=>{schedulePoll(true);void window.VP3OfflineShopping?.sync().catch(()=>{});});
+  window.addEventListener('online',()=>{notificationLanding=false;recover=true;retryRecovery=0;schedulePoll(true);void window.VP3OfflineShopping?.sync().catch(()=>{});});
   window.addEventListener('offline',() => {
     lifecycle++;currentPoll=null;
     if (run) discardDeferred(run);
@@ -1139,8 +1197,8 @@
       if (navigator.onLine !== false) void request('stop',{device_id:old.id,generation:old.generation},true).catch(()=>{});
     }
   });
-  window.addEventListener('pageshow',() => { dead = false; schedulePoll(true); });
-  document.addEventListener('visibilitychange',() => { if (document.hidden){hideOwnerResponse();exchange?.clear();dialer?.invalidate();managedCall?.invalidate();}else {schedulePoll(true);if(activeNotice)void openOwnerResponse(activeNotice);} });
+  window.addEventListener('pageshow',() => { recover=true;dead = false; schedulePoll(true); });
+  document.addEventListener('visibilitychange',() => { if (document.hidden){notificationLanding=false;hideOwnerResponse();exchange?.clear();dialer?.invalidate();managedCall?.invalidate();}else {recover=true;schedulePoll(true);if(activeNotice)void openOwnerResponse(activeNotice);} });
   setInterval(() => {
     if (document.hidden || dead) return;
     if (device || !available) schedulePoll();

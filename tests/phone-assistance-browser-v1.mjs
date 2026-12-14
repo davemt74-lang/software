@@ -78,7 +78,12 @@ try{
   await holder.goto('/phone-location.php');
   await holder.locator('#phone-label').filter({hasText:'Dave'}).waitFor({state:'attached'});
   await link('Check worker').click();
+  await wait('Waiting for a fresh check');
+  const challenge=()=>sql('echo $pdo->query("SELECT challenge FROM vp3_phone_assistance_v1")->fetchColumn();');
+  const original=challenge();
+  await ownerPage.reload();
   await wait('Phone responded at');
+  assert.ok(original&&challenge()===original,'reload resumes the original phone challenge');
   await wait('Worker checked in');
   assert.equal(await holder.evaluate(()=>window.captures),0);
   assert.equal(count(),0);
@@ -94,10 +99,12 @@ try{
   });
   await link('Send test notification').click();await wait('Test unconfirmed');
   assert.equal(count(),1);
-  await link('Send test notification').click();await wait('Test queued');
+  await ownerPage.reload();await wait('Test queued');
   assert.equal(count(),1,'retries reuse the committed test');
   sql('vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET state=\'accepted\',provider_accepted_epoch=? WHERE source_type=\'test\'",[$now]);');
   await wait('Push service accepted this test');
+  await ownerPage.reload();await wait('Push service accepted this test');
+  assert.equal(count(),1,'repeated reloads only read the existing event');
   assert.doesNotMatch(await result.innerText(),/Verified/);
   sql('vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=? WHERE source_type=\'test\'",[$now]);');
   await wait('Verified. The phone reported this test displayed.');

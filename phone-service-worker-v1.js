@@ -87,18 +87,96 @@ async function phonePushBackgroundAction(payload,primary){
   };
   try{return await Promise.race([read(),timedOut]);}catch{return offline;}finally{clearTimeout(timer);}
 }
-async function phonePushOutcome(payload,result,kind='displayed'){
+// Keep an outcome-specific proof, never the push capability, payload, phone
+// credential or caption. A proof cannot change the outcome or resolve a tap.
+async function phoneReceiptStore(work){
+  let db;
+  try{
+    if(!self.indexedDB||!phonePushScope())return;
+    db=await new Promise((resolve,reject)=>{
+      const open=self.indexedDB.open('vp3-phone-receipts-v1:'+phoneAppURL.pathname,1);
+      open.onupgradeneeded=()=>open.result.createObjectStore('pending',{keyPath:'event_ref'});
+      open.onsuccess=()=>resolve(open.result);
+      open.onerror=open.onblocked=()=>reject(Error('Receipt storage unavailable'));
+    });
+    return await new Promise((resolve,reject)=>{
+      const tx=db.transaction('pending','readwrite'),store=tx.objectStore('pending');
+      const read=store.getAll();
+      let value;
+      read.onsuccess=()=>{
+        const rows=[];
+        for(const row of read.result){
+          if(!phonePushRef(row.event_ref)||!Number.isSafeInteger(row.observed_epoch)
+              ||row.observed_epoch<=Date.now()/1000-86400||!/^[a-f0-9]{64}$/.test(row.receipt_proof)){
+            store.delete(row.event_ref);
+          }else rows.push(row);
+        }
+        value=work(store,rows.sort((a,b)=>a.observed_epoch-b.observed_epoch));
+      };
+      tx.oncomplete=()=>resolve(value);
+      tx.onerror=tx.onabort=()=>reject(Error('Receipt storage unavailable'));
+    });
+  }catch{/* Private browsing or storage pressure must not suppress the live receipt. */}
+  finally{db?.close();}
+}
+async function phoneSignedOutcome(payload,result,kind){
+  try{
+    if(!self.indexedDB||!self.crypto?.subtle)return null;
+    const encode=value=>new TextEncoder().encode(value);
+    const observed_epoch=Math.floor(Date.now()/1000);
+    const key=await self.crypto.subtle.importKey('raw',await self.crypto.subtle.digest('SHA-256',encode(payload.receipt_token)),
+      {name:'HMAC',hash:'SHA-256'},false,['sign']);
+    const message=['vp3-receipt-v1',payload.event_ref,kind,result,observed_epoch].join(':');
+    const sig=await self.crypto.subtle.sign('HMAC',key,encode(message));
+    const receipt_proof=Array.from(new Uint8Array(sig),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const proof={event_ref:payload.event_ref,observed_epoch,kind,preview_result:result,receipt_proof};
+    await phoneReceiptStore((store,rows)=>{
+      if(rows.length>=64&&!rows.some(r=>r.event_ref===proof.event_ref))store.delete(rows[0].event_ref);
+      store.put(proof);
+    });
+    return proof;
+  }catch{return null;}
+}
+async function phonePostReceipt(body,immediate){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
   try{
-    // Only a successful showNotification call can produce a displayed receipt.
-    // It is never used to read private content, resolve a source or claim a tap.
     const send=()=>fetch(phoneReceiptURL.href,{method:'POST',keepalive:true,credentials:'omit',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'strict-origin',signal:controller.signal,
-      headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({event_ref:payload.event_ref,receipt_token:payload.receipt_token,kind,preview_result:result})});
+      headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify(body)});
     let response;
     try{response=await send();}catch(error){if(controller.signal.aborted)throw error;}
-    if(!response||[502,503,504].includes(response.status))await send();
-  }catch(_error){/* A lost receipt does not change the visible notification. */}
+    if(immediate&&(!response||[502,503,504].includes(response.status)))response=await send();
+    if(!response)return false;
+    if(response.ok)return typeof response.json!=='function'||(await response.json()).ok===true;
+    return [400,401,403,404,409,410,422].includes(response.status);
+  }catch{return false;}
   finally{clearTimeout(timer);}
+}
+function phoneForgetOutcome(proof){
+  return phoneReceiptStore((store,rows)=>{
+    if(rows.some(row=>row.event_ref===proof.event_ref&&row.receipt_proof===proof.receipt_proof))store.delete(proof.event_ref);
+  });
+}
+async function phonePushOutcome(payload,result,kind='displayed'){
+  const proof=await phoneSignedOutcome(payload,result,kind);
+  const done=await phonePostReceipt({event_ref:payload.event_ref,receipt_token:payload.receipt_token,kind,preview_result:result},true);
+  if(done&&proof)await phoneForgetOutcome(proof);
+}
+let phoneReceiptFlush=null;
+function phoneFlushReceipts(){
+  if(phoneReceiptFlush)return phoneReceiptFlush;
+  phoneReceiptFlush=(async()=>{
+    const muted=await caches.has(muteKey);
+    const rows=await phoneReceiptStore((store,rows)=>{
+      if(muted){store.clear();return [];}
+      return rows.filter(row=>!showing.has(row.event_ref)).slice(0,8);
+    });
+    for(const row of rows||[]){
+      if(await caches.has(muteKey))break;
+      if(await phonePostReceipt(row,false))await phoneForgetOutcome(row);
+      else break;
+    }
+  })().catch(()=>{}).finally(()=>{phoneReceiptFlush=null;});
+  return phoneReceiptFlush;
 }
 function phonePushWindow(client){
   try{const url=new URL(client.url);return url.origin===phoneAppURL.origin&&url.pathname===phoneAppURL.pathname&&!url.username&&!url.password;}catch(_error){return false;}
@@ -134,6 +212,9 @@ self.addEventListener('install',event=>{event.waitUntil(caches.open(shellCache).
 self.addEventListener('activate',event=>{event.waitUntil(caches.delete('vp3-shopping-v1:'+phoneAppURL.pathname).then(()=>self.clients.claim()));});
 let namedBinding='',namedPending=null;
 self.addEventListener('message',event=>{
+  if(event.data?.type==='vp3-flush-receipts'&&phonePushScope()&&phonePushWindow(event.source)){
+    event.waitUntil(phoneFlushReceipts());return;
+  }
   if(event.data?.type!=='vp3-named-alerts'||!Number.isSafeInteger(event.data.revision)||!phonePushScope()||!phonePushWindow(event.source))return;
   if(namedPending){event.waitUntil(namedPending);return;}
   const announce=async()=>{
@@ -151,8 +232,7 @@ self.addEventListener('message',event=>{
   namedPending=announce().catch(()=>{}).finally(()=>{namedPending=null;});
   event.waitUntil(namedPending);
 });
-// Keep only opaque references in memory. The server receipt and visible OS
-// notifications cover worker restarts, including a lost receipt response.
+// In-flight work and visible alerts are deduplicated independently of delivery receipts.
 const showing=new Map(),recentlyShown=new Set();
 const muteKey='vp3-phone-notifications-off:'+phoneAppURL.pathname;
 async function phonePushVisible(tag){
@@ -163,6 +243,7 @@ async function phonePushVisible(tag){
 async function phonePushShow(payload){
   const ref=payload.event_ref,tag='vp3-phone-'+ref;
   if(recentlyShown.has(ref)||await caches.has(muteKey)||await phonePushVisible(tag))return;
+  if(await phoneReceiptStore((_store,rows)=>rows.some(r=>r.event_ref===ref&&r.kind==='displayed')))return;
   const preview=await phonePushBackgroundAction(payload,await phonePushActivityPreview(payload));
   if(['duplicate','withdrawn'].includes(preview.reason)||await caches.has(muteKey))return;
   // A definitive access or source denial always wins. Temporary transport
@@ -191,7 +272,7 @@ self.addEventListener('push',event=>{
   if(!payload)return;
   const ref=payload.event_ref;
   if(!showing.has(ref))showing.set(ref,phonePushShow(payload).finally(()=>showing.delete(ref)));
-  event.waitUntil(showing.get(ref));
+  event.waitUntil(Promise.all([showing.get(ref),phoneFlushReceipts()]));
 });
 self.addEventListener('notificationclick',event=>{
   event.notification.close();const data=event.notification.data;

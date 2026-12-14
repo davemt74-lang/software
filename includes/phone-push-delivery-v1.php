@@ -535,17 +535,30 @@ function vp3_phone_push_delivery_run_v1(PDO $pdo,int $limit,callable $sourceCurr
 /** Narrow, event-only display outcome. No read or open.
  * A client report is separate from push-service acceptance and from a user tap.
  */
+function vp3_phone_receipt_matches_v1(array $event,array $input):bool
+{
+    if(isset($input['receipt_token']))return hash_equals($event['receipt_hash'],hash('sha256',$input['receipt_token']));
+    if(!preg_match('/^[0-9a-f]{64}$/D',$event['receipt_hash']??''))return false;
+    $bytes=implode(':',['vp3-receipt-v1',$event['event_ref'],$input['kind'],$input['preview_result'],$input['observed_epoch']]);
+    return hash_equals(hash_hmac('sha256',$bytes,hex2bin($event['receipt_hash'])),$input['receipt_proof']);
+}
+
 function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):array
 {
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
     $failure=($input['kind']??null)==='not_displayed';
-    vp3_phone_push_delivery_need_v1(!array_diff(array_keys($input),['event_ref','receipt_token','kind','preview_result'])
+    $deferred=array_key_exists('receipt_proof',$input);
+    $fields=$deferred?['event_ref','kind','preview_result','observed_epoch','receipt_proof']:['event_ref','receipt_token','kind','preview_result'];
+    vp3_phone_push_delivery_need_v1(!array_diff(array_keys($input),$fields)
         && ($failure ? in_array($input['preview_result']??null,['display_failed','preview_failed'],true)
             : (!array_key_exists('preview_result',$input)||in_array($input['preview_result'],['activity','background_action','dispatch_action','private','timeout','unavailable','access','no_template','network','invalid'],true)))
         &&is_string($input['event_ref']??null)&&preg_match('/^[a-f0-9]{32}$/D',$input['event_ref'])===1
-        &&vp3_phone_push_decode_v1($input['receipt_token']??null,32)!==null&&($failure||($input['kind']??null)==='displayed'));
+        &&($deferred?is_string($input['receipt_proof'])&&preg_match('/^[a-f0-9]{64}$/D',$input['receipt_proof'])
+            &&isset($input['preview_result'])&&is_int($input['observed_epoch']??null)&&$input['observed_epoch']>0
+            :vp3_phone_push_decode_v1($input['receipt_token']??null,32)!==null)
+        &&($failure||($input['kind']??null)==='displayed'));
     $hint=vp3_phone_push_delivery_event_v1($pdo,$input['event_ref']);
-    vp3_phone_push_delivery_need_v1($hint!==null&&hash_equals($hint['receipt_hash'],hash('sha256',$input['receipt_token'])),404);
+    vp3_phone_push_delivery_need_v1($hint!==null&&vp3_phone_receipt_matches_v1($hint,$input),404);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$input,$now,$failure):array{
         // Receipts do not need decryption/master-key access; current durable grants suffice.
         $account=vp3_phone_authorized_owner_v1($pdo,(int)$hint['owner_user_id'],true);
@@ -560,7 +573,7 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
             &&(int)$e['subscription_revision']===(int)$s['revision']&&$e['key_id']===$s['key_id']&&$e['key_id']===hash('sha256',$p['public_key'])
             &&$e['payload_hash']===$s['payload_hash']&&(int)$e['expires_epoch']>$now&&(int)$e['send_started_epoch']>0
             &&in_array($e['state'],['claimed','sending','accepted','uncertain','retry','failed'],true)
-            &&hash_equals($e['receipt_hash'],hash('sha256',$input['receipt_token'])),404);
+            &&vp3_phone_receipt_matches_v1($e,$input)&&!empty(vp3_phone_notification_preference_v1($pdo,$d,true)['enabled']),404);
         // Keep the first successful outcome. A failure must never stop a safe server
         // retry, mark a message read or overwrite a successful display or tap.
         if((int)$e['client_observed_epoch']>0)return ['ok'=>true];
@@ -569,10 +582,12 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
                 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET preview_result=? WHERE event_ref=?',[$input['preview_result'],$e['event_ref']]);
             return ['ok'=>true];
         }
-        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=?,updated_epoch=? WHERE event_ref=?',[$now,$now,$e['event_ref']]);
+        // Device clocks can drift. Bound the original display to the actual dispatch window.
+        $observed=min($now,max((int)$e['send_started_epoch'],$input['observed_epoch']??$now));
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=?,updated_epoch=? WHERE event_ref=?',[$observed,$now,$e['event_ref']]);
         if(array_key_exists('preview_result',$e))
             vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET preview_result=? WHERE event_ref=?',[$input['preview_result']??null,$e['event_ref']]);
-        $e['client_observed_epoch']=$now;vp3_phone_push_delivery_observe_source_v1($pdo,$e);
+        $e['client_observed_epoch']=$observed;vp3_phone_push_delivery_observe_source_v1($pdo,$e);
         if(in_array($e['state'],['claimed','retry'],true))vp3_phone_push_delivery_terminal_v1($pdo,$e,'uncertain','client_observed',$now);
         return ['ok'=>true];
     });
