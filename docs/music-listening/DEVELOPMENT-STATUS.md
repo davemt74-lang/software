@@ -2,6 +2,12 @@
 
 ## Current state
 
+[Private mix review and mastering](STEM-INSPECTION.md#phase-10--private-mix-review-and-mastering)
+builds on Adaptive Production. The artist can plan a full recording, compare a local reference,
+simulate playback environments, share three versions with a specific approved phone, learn from
+private preferences and check a separate WAV before approval. Run Database Upgrade for the review
+and temporary audio tables. Learning stays inside VP3 and Astra listening remains off by default.
+
 [Adaptive Production](STEM-INSPECTION.md#phase-9--adaptive-production) ranks measured findings and supports
 owner-approved EQ, compression, vocal space, pan and level previews. Artists can compare the original,
 standard and personalized treatment blind or labeled and review saved revisions. VP3 reuses My Soundbase

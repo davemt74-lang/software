@@ -67,6 +67,9 @@
   }
   let drawer = null;
   let backdrop = null;
+  // Only the latest action can finish a transition, even when a close
+  // timeout lands between reopening the drawer and its next paint.
+  let drawerTransition = 0;
   let button = null;
   let activeTab = 'notifications';
   let busy = false;
@@ -1213,12 +1216,14 @@
 
   function openDrawer() {
     ensureDrawer();
+    const transition = ++drawerTransition;
     if (!document.body.classList.contains('chat-notification-drawer-open')) {
       drawer.querySelector('[data-agent-top-of-mind]')?.remove();
     }
     drawer.hidden = false;
     backdrop.hidden = false;
     requestAnimationFrame(() => {
+      if (transition !== drawerTransition) return;
       drawer.classList.add('open');
       backdrop.classList.add('open');
     });
@@ -1232,6 +1237,7 @@
 
   function closeDrawer() {
     if (!drawer) return;
+    const transition = ++drawerTransition;
     clearYoutubeHistory();
     clearHistoryRead();
     drawer.classList.remove('open');
@@ -1240,7 +1246,7 @@
     document.body.classList.remove('chat-notification-drawer-open');
     window.dispatchEvent(new CustomEvent('vp3:activity-center-view',{detail:{tab:activeTab,open:false,topOfMindHost:null}}));
     window.setTimeout(() => {
-      if (!drawer?.classList.contains('open')) {
+      if (transition === drawerTransition && !drawer?.classList.contains('open')) {
         drawer.hidden = true;
         backdrop.hidden = true;
       }

@@ -98,12 +98,15 @@
         const receipt=testResult(result,expected);
         if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','location','chat','requests','agent','owner','editor','reminder'].includes(result.target.tab))throw Error('Notification source unavailable');
         const target={tab:result.target.tab};
-        const fields=target.tab==='reminder'?['tab','reminder_ref']:target.tab==='editor'?(result.target.assignment_ref?['tab','assignment_ref']:['tab','media_review_ref']):target.tab==='owner'?['tab','notice_ref']:target.tab==='chat'?['tab','request_id']:target.tab==='requests'?(Object.hasOwn(result.target,'shared_list_ref')?['tab','shared_list_ref','shared_task_id']:['tab','exchange_id']):target.tab==='agent'?(result.target.item_refs?['tab','item_refs']:['tab','item_ref']):['tab'];
+        const fields=target.tab==='reminder'?['tab','reminder_ref']:target.tab==='editor'?(result.target.assignment_ref?['tab','assignment_ref']:['tab','media_review_ref']):target.tab==='owner'?['tab','notice_ref']:target.tab==='chat'?['tab','request_id']:target.tab==='requests'?(Object.hasOwn(result.target,'mix_ref')?['tab','mix_ref']:Object.hasOwn(result.target,'shared_list_ref')?['tab','shared_list_ref','shared_task_id']:['tab','exchange_id']):target.tab==='agent'?(result.target.item_refs?['tab','item_refs']:['tab','item_ref']):['tab'];
         if(Object.keys(result.target).some(key=>!fields.includes(key)))throw Error('Invalid notification source');
         if(target.tab==='owner'){if(!reference(result.target.notice_ref))throw Error('Invalid notification source');target.notice_ref=result.target.notice_ref;}
         if(target.tab==='chat'){if(typeof result.target.request_id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(result.target.request_id))throw Error('Invalid notification source');target.request_id=result.target.request_id;}
         if(target.tab==='requests'){
-          if(Object.hasOwn(result.target,'shared_list_ref')){
+          if(Object.hasOwn(result.target,'mix_ref')){
+            if(!reference(result.target.mix_ref))throw Error('Invalid mix review');
+            target.mix_ref=result.target.mix_ref;
+          }else if(Object.hasOwn(result.target,'shared_list_ref')){
             if(!reference(result.target.shared_list_ref))throw Error('Invalid list');
             target.shared_list_ref=result.target.shared_list_ref;
             if(Object.hasOwn(result.target,'shared_task_id')){

@@ -21,6 +21,11 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
         require_once __DIR__.'/task-reminder-followthrough-v2.php';
         return vp3_task_daily_push_target_v2($pdo,$d,$source,$now);
     }
+    if($type==='mix_review'){
+        require_once __DIR__.'/phone-agent-workspace-v1.php';
+        require_once __DIR__.'/stem-mastering.php';
+        return stem_master_target($pdo,$d,$source,$now);
+    }
     if($type==='capture_task'){
         if(!vp3_production_ready_v1($pdo)||!is_string($id)||preg_match('/^[a-f0-9]{32}$/D',$id)!==1||!is_int($revision))return null;
         try{$t=vp3_production_row_v1($pdo,(int)$d['owner_user_id'],'task',$id);vp3_production_task_grant_v1($pdo,$d,$t,false);return (int)$t['revision']===$revision?['tab'=>'editor','assignment_ref'=>$id]:null;}
@@ -277,6 +282,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             'owner_trip_dest'=>[$ownerName.' changed the trip destination'],
             'owner_trip_here'=>[$ownerName.' says “I’m here”'],
             'shared_list'=>vp3_phone_push_list_caption_v1($pdo,$current,$id,$target,$now,$mode),
+            'mix_review'=>['Three private mixes are ready. Tap to compare A, B and C'],
             'capture_task'=>['You have a production assignment',
                 $mode==='preview'?vp3_production_row_v1($pdo,$owner,'task',$id)['title']:''],
             default=>null,

@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
 
+// Keep the paired credential confined to its original path, including for
+// temporary audio and votes. Studio has a separate owner-only endpoint.
+if($_GET===['mix_review'=>'1']){
+    define('VP3_STEM_MASTER_HOLDER',true);
+    require __DIR__.'/stem-mastering.php';
+    exit;
+}
+
 if(($_GET['companion_remote']??null)==='1'){
     define('VP3_COMPANION_REMOTE_HOLDER',true);
     require __DIR__.'/companion-tools-v1.php';

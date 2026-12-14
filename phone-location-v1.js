@@ -244,6 +244,7 @@
   const productionTasks=window.VP3PhoneProductionTasksV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const transcriptions=window.VP3PhoneTranscriptList?.(el('transcriptions'),request);
   const sharedTaskLists=window.VP3PhoneTaskListsV3?.({request});
+  const mixReviews=window.VP3MixReviews?.();
   const mediaReviews=window.VP3PhoneMediaReviewsHolderV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
   const ownerLocation = window.VP3PhoneOwnerLocationV1?.(request);
@@ -352,6 +353,10 @@
     else if(target.tab==='chat')chat?.openNotification(target.request_id);
     else if(target.tab==='agent')await agentWorkspace?.openNotification(target.item_refs||target.item_ref);
     else if(target.tab==='editor'){if(target.assignment_ref)await productionTasks?.openNotification(target.assignment_ref);else await mediaReviews?.openNotification(target.media_review_ref);}
+    else if(target.tab==='requests'&&target.mix_ref){
+      if(await chat?.openRequests?.()===false||dead||pending||notification.device_id!==device?.id)return;
+      await mixReviews?.open(target.mix_ref);
+    }
     else if(target.tab==='requests'&&target.shared_list_ref){
       if(await chat?.openLists?.()===false||dead||pending||notification.device_id!==device?.id)return;
       await sharedTaskLists?.openNotification(target.shared_list_ref,target.shared_task_id);
@@ -586,6 +591,7 @@
       else remoteLink.removeAttribute('href');
     }
     shortcuts?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
+    mixReviews?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     mediaReviews?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     health?.bind({
       key:phoneKey(),phone:device?.id.slice(0,8),status:device?.status,online:navigator.onLine!==false,

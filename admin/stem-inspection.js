@@ -129,6 +129,9 @@
       closeReport=window.VP3StudioReport.open(id,stale,{add,button,api,engine,types,kinds,states,time,assessment,reasons,scoreText});
     }
     const history=button(actions,'Saved reports',()=>work(showHistory));
+    const mastering=assets.revision&&window.VP3MasterStudio&&button(actions,'Master & review',()=>{
+      if(!job){stopPreview();window.VP3MasterStudio.open();}
+    },'vi-primary');
     const timeline=button(actions,'Production history',()=>work(productionHistory));
     if(assets.revision&&assets.soundbase){
       const library=add(actions,'a','My Soundbase','vi-library');
@@ -170,6 +173,7 @@
     box.oncancel=e=>{e.preventDefault();dismiss();};
     function updateActions(){
       run.disabled=target.disabled=!!job;
+      if(mastering)mastering.disabled=!!job;
       if(originSwitch)originSwitch.disabled=!!job;
       if(play)play.disabled=!!job;
       save.disabled=!!job||!!savedId;save.textContent=savedId?'Saved':'Save report';
@@ -667,6 +671,12 @@
       });
     }
     window.VP3InspectionCommand=async message=>{
+      if(/\b(?:master (?:my |the |this )?(?:song|track|recording|mix)|master (?:and|&) review|finish mixing|prepare (?:three |3 )?masters?|check release readiness|send (?:me )?(?:three|3) (?:versions|mixes) to (?:my )?phone)\b/i.test(message)){
+        if(!mastering)return 'Only the artist owner can prepare a private master.';
+        if(job)return 'Finish the current inspection first.';
+        stopPreview();window.VP3MasterStudio.open(message);
+        return 'Choose the recording and build your production plan. You decide whether to share a comparison or approve a WAV.';
+      }
       if(/^(?:show (?:me )?(?:my )?(?:production recommendations|mix suggestions)|what should I (?:fix|improve) in (?:this|my) mix)[?.!]?$/i.test(message)){
         if(!correction)return 'Private production suggestions are available to the artist owner.';
         if(job)return 'Finish the current inspection first.';

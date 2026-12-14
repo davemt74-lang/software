@@ -216,8 +216,12 @@ if(!empty($canProduceTrack)){
     try{$inspectionRevision=stem_inspection_context($pdo,$studioUser,$trackId)['revision'];}
     catch(Throwable){ /* Local inspection remains available with existing production access. */ }
     $mediaLoader.='<link rel="stylesheet" href="'.$analysisAsset('stem-inspection.css').'">'
+        .($inspectionRevision!==''?'<link rel="stylesheet" href="'.$analysisAsset('stem-master-studio.css').'">':'')
         .'<script src="'.$analysisAsset('stem-inspection-audio.js').'"></script>'
         .'<script src="'.$analysisAsset('stem-adaptive.js').'"></script>'
+        .($inspectionRevision!==''?'<script data-worker="'.$analysisAsset('stem-master-engine.js').'" data-revision="'.e($inspectionRevision).'"'
+            .' data-master="'.e(url('/media.php?track='.$trackId.'&type=audio')).'" data-endpoint="'.e(url('/api/stem-mastering.php')).'"'
+            .' src="'.$analysisAsset('stem-master-studio.js').'"></script>':'')
         .'<script src="'.$analysisAsset('stem-corrections.js').'"></script>'
         .'<script src="'.$analysisAsset('stem-report.js').'"></script>'
         .'<script data-worker="'.$analysisAsset('stem-analysis-worker.js').'" data-revision="'.e($inspectionRevision).'"'
