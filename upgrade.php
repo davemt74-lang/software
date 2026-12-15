@@ -227,6 +227,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('vp3_try_on_pairs')
         && table_exists('vp3_shopping_preferences')
         && table_exists('vp3_ad_considering_archives')
+        && table_exists('vp3_ad_variants') && table_exists('vp3_ad_price_history')
+        && table_exists('vp3_try_on_options') && table_exists('vp3_shopping_watches')
         && table_exists('vp3_participant_creative_photos_v1')
         && studio_voice_profile_schema_ready()
         && user_agent_system_schema_ready_v236()

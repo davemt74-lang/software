@@ -7,6 +7,8 @@
   const sampleTest=!campaignKey&&new URL(location.href).searchParams.get('vp3_ppr_test')==='1';
   const offerId=Number(new URL(location.href).searchParams.get('vp3_offer'));
   const linkedOffer=!campaignKey&&!sampleTest&&Number.isSafeInteger(offerId)&&offerId>0;
+  const watchRef=new URL(location.href).searchParams.get('vp3_watch');
+  const linkedWatch=!campaignKey&&!sampleTest&&!linkedOffer&&/^[a-f0-9]{32}$/.test(watchRef||'');
   const dialog=document.createElement('dialog');dialog.className='vp3-try-on';dialog.setAttribute('aria-labelledby','vp3-try-title');
   dialog.innerHTML=`<header><h2 id="vp3-try-title">Try this on</h2><button data-close aria-label="Close try-on">×</button></header>
     <details data-looks>
@@ -16,6 +18,17 @@
         <label><input type="checkbox" data-favorites> Favorites only</label></div>
       <p role="status" data-looks-status></p><div data-gallery></div>
       <button data-older hidden>Load older looks</button>
+    </details>
+    <details data-shopping>
+      <summary>Shopping agent &amp; alerts</summary>
+      <h3>Watching</h3><div data-watch-list></div>
+      <p>Alerts use merchant updates. Enable notifications on your approved phone for push alerts.</p>
+      <h3>Find a product</h3>
+      <p>Search products already shared in this private Chat. Your favorites, previous looks and preferences help rank the results. You can also type /shop blue jacket under $75 in Chat.</p>
+      <div class="shop-filter"><label>Product, color or size<input data-shop-query type="search" maxlength="120" placeholder="Blue jacket"></label>
+      <label>Budget (USD)<input data-shop-budget type="text" maxlength="12" inputmode="decimal" placeholder="Any price"></label></div>
+      <button data-find-picks>Find alternatives</button> <button data-watch-picks>Find options to watch</button>
+      <p role="status" data-shopping-status></p><div data-picks></div>
     </details>
     <details data-compare>
       <summary>Compare private previews</summary>
@@ -39,6 +52,10 @@
       </div>
       <p role="status" data-pref-status></p>
     </details>
+    <section data-option-panel hidden><strong data-option-title></strong>
+      <label>Size, color &amp; style<select data-variant></select></label>
+      <div data-option-control></div><p role="status" data-option-status></p>
+    </section>
     <div class="try-pair"><section><h3>Product</h3><img data-product alt="Product to try on" hidden>
     <div><button data-camera>Take product photo</button> <button data-upload>Upload product photo</button> <button data-screen>Use shared screen</button></div>
     <input data-file type="file" accept="image/*" hidden><input data-native type="file" accept="image/*" capture="environment" hidden></section>
@@ -198,6 +215,175 @@
     });
   };
   el('older-pair').onclick=()=>void compare(session,true);
+  const money=cents=>'$'+(cents/100).toFixed(2);
+  const optionKey=(message,o)=>({message,option:o.id,option_version:o.version});
+  const optionLine=o=>o.label+' · '+money(o.price)+(o.available?'':' · Out of stock');
+  const changedAt=stamp=>new Date(stamp*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  function buyButton(s,root,status,option,actionName,fields){
+    if(option&&!option.available)return;
+    action(root,option?'Buy Now':'Shop the Look',()=>transact(s,status,async()=>{
+      const {destination}=await api(s,actionName,fields);
+      if(!/^https?:\/\//i.test(destination))throw Error('Destination unavailable.');
+      const url=new URL(destination);
+      if(url.username||url.password)throw Error('Destination unavailable.');
+      status.textContent='Opening store…';location.assign(url.href);
+    }));
+  }
+  function priceControls(s,root,message,o,asset=0,initial=''){
+    const wrap=node(root,'section');wrap.className='shop-price';
+    node(wrap,'strong',optionLine(o));
+    if(o.price<o.regular)node(wrap,'small','On promotion · Usually '+money(o.regular));
+    node(wrap,'small',(o.available?'In stock':'Out of stock')+' · Updated '+changedAt(o.updated));
+    const history=node(wrap,'details');
+    node(history,'summary','Price history');
+    for(const snap of o.history||[])node(history,'small',changedAt(snap.updated)+' · '+money(snap.price)+(snap.available?'':' · Sold out'));
+    node(history,'small','Last 12 merchant updates. Confirm the final price and fit at the store.');
+    if(!o.direct)node(wrap,'small','Select this option again at the store.');
+    const form=node(wrap,'div');
+    function render(){
+      form.replaceChildren();
+      const watch=o.watch,active=watch?.active;
+      if(active)node(form,'strong',watch.target?'Watching at '+money(watch.target)+' or less':'Watching for restock');
+      const label=node(form,'label','Alert price (USD, optional)');
+      const target=node(label,'input');target.inputMode='decimal';target.maxLength=12;target.placeholder='Any restock';
+      target.value=active?(watch.target?(watch.target/100).toFixed(2):''):initial;
+      node(form,'small','Alert me when this option becomes available at or below my price. Leave blank for the next restock.');
+      const status=node(form,'span');status.setAttribute('role','status');
+      action(form,active?'Update alert':'Watch this option',()=>transact(s,status,async()=>{
+        const result=await api(s,'try_on_watch',{...optionKey(message,o),asset,target:target.value.trim(),version:watch?.version||''});
+        o.watch=result.watch;render();
+        const qualifies=o.available&&(!o.watch.target||o.price<=o.watch.target);
+        node(form,'small',qualifies?'Available now. You’ll get an alert the next time it qualifies.':'Alert saved to this Chat.');
+        if(el('shopping').open)await watches(s);
+      }));
+      if(active)action(form,'Stop watching',()=>transact(s,status,async()=>{
+        o.watch=(await api(s,'try_on_unwatch',{ref:watch.ref,version:watch.version})).watch;
+        render();if(el('shopping').open)await watches(s);
+      }));
+    }
+    render();
+  }
+  function clearOptions(s){
+    s.option=null;s.offeredProduct=null;
+    el('option-panel').hidden=true;el('option-control').replaceChildren();el('variant').replaceChildren();
+    el('option-status').textContent='';el('option-title').textContent='';
+  }
+  async function selectOption(s,offer,id,version,initial=''){
+    const selected=(offer.options||[]).find(item=>item.id===id);
+    if(id&&!selected)throw Error('This option changed. Select a current option.');
+    const message=s.offerId;
+    const data=selected?await api(s,'try_on_option',optionKey(message,selected)):offer;
+    const product=await getMedia(s,data.product_asset);
+    if(version!==s.productVersion||s.offerId!==message)return;
+    s.offeredProduct=product;s.option=data.option||null;
+    showChoice(s,'product',product);
+    const box=el('option-control');box.replaceChildren();
+    el('variant').value=id;
+    el('option-status').textContent='';
+    if(s.option){
+      node(box,'small',s.option.photo?'Fitting uses the option photo.':'Fitting uses the original photo with the selected color and style. Fit is approximate.');
+      priceControls(s,box,message,s.option,0,initial);
+      buyButton(s,box,el('option-status'),s.option,'try_on_option_shop',optionKey(message,s.option));
+    }
+  }
+  async function loadOffer(s,message,id='',initial=''){
+    const version=++s.productVersion;
+    s.offerId=message;s.product=null;s.request=null;clearOptions(s);changeMatch();clearMatch();
+    el('output').hidden=true;el('testing').hidden=true;el('testing').open=false;el('details').value='';
+    el('provider-note').textContent='Choose a portrait and generate a private preview. Both references go to your configured image provider.';
+    update(s);
+    const offer=await api(s,'try_on_offer',{message});
+    if(version!==s.productVersion)return;
+    const picker=el('variant'),status=el('option-status');
+    if(offer.options?.length){
+      el('option-title').textContent=offer.brand+' · '+offer.product;
+      picker.add(new Option('Original product', ''));
+      for(const o of offer.options)picker.add(new Option(optionLine(o),o.id));
+      el('option-panel').hidden=false;
+      picker.onchange=()=>{
+        const selected=picker.value;
+        void transact(s,status,async()=>{
+          try{await selectOption(s,offer,selected,++s.productVersion,initial);}
+          catch(error){picker.value=s.option?.id||'';throw error;}
+        });
+      };
+    }
+    await selectOption(s,offer,id,version,initial);
+  }
+  function fittingButton(s,box,status,row,target=''){
+    action(box,'Try another option',()=>transact(s,status,async()=>{
+      await loadOffer(s,row.message,row.option?.id||'',target);
+      el('shopping').open=el('looks').open=el('compare').open=false;
+      status.textContent='';el('variant').focus();
+    }));
+  }
+  async function watches(s,ref=''){
+    const seq=s.watchSeq=(s.watchSeq||0)+1;
+    const host=el('watch-list');host.replaceChildren();
+    const {watches:items}=await api(s,'try_on_watches');
+    if(seq!==s.watchSeq)return;
+    const rows=items.filter(row=>!ref||row.watch.ref===ref);
+    if(!rows.length)node(host,'p',ref?'This alert is no longer active.':'No active alerts in this Chat.');
+    for(const row of rows){
+      const card=node(host,'article'),{watch,option,look}=row;
+      const status=node(card,'span');status.setAttribute('role','status');
+      if(row.unavailable)node(card,'strong','Product unavailable · Alert paused');
+      else{
+        if(look){const img=node(card,'img');img.src=look.url;img.alt=look.name||row.product;img.loading='lazy';}
+        node(card,'strong',row.brand+' · '+row.product);
+        node(card,'p',optionLine(option));
+        node(card,'small',(watch.met?'Matched · ':'')+(watch.target?'Target '+money(watch.target):'Restock alert'));
+        buyButton(s,card,status,option,'try_on_option_shop',optionKey(row.message,option));
+        if(look)action(card,'Compare',()=>transact(s,status,async()=>{
+          const {previews}=await library(s);
+          const other=previews.find(item=>item.id!==look.id);
+          if(!other){status.textContent='Save another fitting to compare with this one.';return;}
+          s.requestedLooks=[{...look,offer:{...row,look:undefined}}];s.requestedPair=[look.id,other.id];
+          el('shopping').open=false;
+          if(el('compare').open)await compare(s);else el('compare').open=true;
+          status.textContent='';el('compare').scrollIntoView({block:'start'});
+        }));
+        action(card,'Keep watching',()=>{status.textContent='Still watching. Your next alert will arrive when this option qualifies again.';});
+        fittingButton(s,card,status,row);
+      }
+      action(card,'Stop watching',()=>transact(s,status,async()=>{
+        await api(s,'try_on_unwatch',{ref:watch.ref,version:watch.version});
+        await watches(s);
+        if(s.option?.id===option?.id&&s.option)await loadOffer(s,s.offerId,option.id);
+      }));
+    }
+    if(ref)action(host,'View all alerts',()=>transact(s,el('shopping-status'),async()=>{
+      await watches(s);el('shopping-status').textContent='';
+    }));
+  }
+  function shopSearch(s,watch=false){
+    const status=el('shopping-status');
+    return transact(s,status,async()=>{
+      const query=el('shop-query').value.trim(),budget=el('shop-budget').value.trim();
+      const host=el('picks');host.replaceChildren();
+      const {picks}=await api(s,'try_on_picks',{query,budget,watch});
+      status.textContent=!picks.length?'No matching options from products in this Chat. Try fewer words or a higher budget.':
+        watch?'Select the exact option, then confirm your alert.':'Available options from this Chat';
+      for(const row of picks){
+        const card=node(host,'article');
+        const image=node(card,'img');image.src=row.thumbnail;image.alt=row.product;image.loading='lazy';
+        node(card,'strong',row.brand+' · '+row.product);
+        node(card,'p',optionLine(row.option));node(card,'small',row.why);
+        action(card,watch?'Review alert':'Try this option',()=>transact(s,status,async()=>{
+          await loadOffer(s,row.message,row.option.id,budget);
+          status.textContent='';el('shopping').open=false;el('variant').focus();
+        }));
+      }
+    });
+  }
+  el('find-picks').onclick=()=>void shopSearch(session);
+  el('watch-picks').onclick=()=>void shopSearch(session,true);
+  el('shopping').ontoggle=()=>{
+    const s=session;
+    if(!s||!el('shopping').open||!current(s))return;
+    void watches(s,s.alertRef).catch(error=>{if(current(s))el('watch-list').textContent=error.message;});
+    s.alertRef='';
+  };
   function offerControls(s,item,container,photo){
     const offer=item.offer;
     if(!offer){
@@ -209,11 +395,11 @@
       const image=node(container,'img');image.alt=offer.product;image.loading='lazy';image.src=offer.thumbnail;
     }
     node(container,'strong',offer.brand+' · '+offer.product);
-    action(container,'Shop the Look',()=>transact(s,status,async()=>{
-      const {destination}=await api(s,'try_on_shop',{id:item.id});
-      if(!/^https?:\/\//i.test(destination))throw Error('Destination unavailable.');
-      status.textContent='Opening store…';location.assign(destination);
-    }));
+    if(offer.unavailable){node(container,'small','Option unavailable');return;}
+    if(offer.option&&photo)priceControls(s,container,offer.message,offer.option,item.id);
+    if(offer.option&&!photo)node(container,'small',optionLine(offer.option));
+    buyButton(s,container,status,offer.option,'try_on_shop',{id:item.id,option_version:offer.option?.version});
+    if(offer.message&&photo)fittingButton(s,container,status,offer);
     if(offer.saved)node(container,'small',offer.saved);
     else action(container,'Save offer',()=>transact(s,status,async()=>{
       const result=await api(s,'try_on_save_offer',{id:item.id});
@@ -223,7 +409,7 @@
     }));
   }
   function lookText(item){
-    return [item.name,item.notes,item.offer?.product,item.offer?.brand].join(' ').toLocaleLowerCase();
+    return [item.name,item.notes,item.offer?.product,item.offer?.brand,item.offer?.option?.label].join(' ').toLocaleLowerCase();
   }
   function renderGallery(s){
     const gallery=el('gallery'),search=el('look-search').value.toLocaleLowerCase().trim().split(/\s+/);
@@ -313,6 +499,14 @@
   // These commands run inside the active Chat. Search phrases and private notes stay out of model prompts.
   function lookupCommand(value){
     const text=value.trim();
+    const watchText=text.replace(/^i like (?:that |the )?(.+?) in my saved looks[.!]?\s+(?:let me know|notify me) when /i,'let me know when $1 ');
+    const shopping=/^(\/shop|\/watch|watch for|let me know when|notify me when)\b\s*(.*)$/i.exec(watchText);
+    if(shopping){
+      const terms=shopping[2].replace(/[.!?]+$/,'');
+      const price=/\b(?:under|below|up to|at most)\s*\$?(\d{1,6}(?:\.\d{1,2})?)$/i.exec(terms);
+      const query=terms.slice(0,price?.index??terms.length).replace(/\b(?:is|are|available|back in stock|in stock|the|my|a|for|in|size|that|saved looks)\b/gi,' ').replace(/\s+/g,' ').trim();
+      return {shopping:true,watch:shopping[1].toLowerCase()!=='/shop',query,budget:price?.[1]||''};
+    }
     const list=/^(?:\/looks|show (?:me )?my (favorite )?looks)\b\s*(.*)$/i.exec(text);
     if(list)return {favorites:!!list[1],query:list[2].replace(/[.!?]+$/,'')};
     const pair=/^(?:\/compare|compare my looks|show me (?:the )?(?=.+\bi tried on\b))\s+(.+?)\s+(?:vs\.?|and|alongside|with)\s+([^.!?]+)/i.exec(text.replace(/^show me (?:the )?(.+?) i tried on\b/i,'/compare $1 i tried on'));
@@ -323,6 +517,10 @@
     }))};
   }
   async function lookup(s,command){
+    if(command.shopping){
+      el('shopping').open=true;el('shop-query').value=command.query;el('shop-budget').value=command.budget;
+      return shopSearch(s,command.watch);
+    }
     if(!command.terms){
       el('look-search').value=command.query;el('favorites').checked=command.favorites;el('looks').open=true;return;
     }
@@ -396,6 +594,8 @@
     el('grants').replaceChildren(new Option('Choose a portrait',''));el('details').value='';el('remember').checked=false;say('');
     el('compare').open=el('looks').open=el('preferences').open=false;clearComparison();
     el('gallery').replaceChildren();el('dismissed').replaceChildren();
+    el('shopping').open=false;el('shop-query').value=el('shop-budget').value=el('shopping-status').textContent='';
+    el('watch-list').replaceChildren();el('picks').replaceChildren();clearOptions(s);el('variant').onchange=null;
     el('favorites').checked=false;
     for(const field of ['look-search','brands','styles','categories'])el(field).value='';
     for(const field of ['looks-status','pref-status'])el(field).textContent='';
@@ -418,7 +618,7 @@
   function showChoice(s,name,value){
     check(s);
     if(name==='product'&&s.offerId&&s.offeredProduct&&s.offeredProduct!==value){
-      s.offeredProduct=null;
+      clearOptions(s);
       el('provider-note').textContent='This replacement product will make a private preview without a shopping link.';
     }
     if(name==='product'){changeMatch();s.testId=null;s.brandAsset=null;el('marketing').hidden=true;el('retest-note').hidden=true;el('trace').hidden=true;}s[name]=value;s.request=null;el('output').hidden=true;update(s);
@@ -478,7 +678,7 @@
     if(offer&&(!Number.isSafeInteger(offer)||offer<1||options.cid!==cid||campaignKey||sampleTest))throw Error('Open this offer in its original private Chat.');
     reset();const s={cid,offerId:offer,controller:new AbortController(),urls:[],cameraVersion:0,productVersion:0,portraitVersion:0,busy:false,fitting:false};
     el('testing').hidden=!!offer||sampleTest;
-    el('compare').hidden=el('looks').hidden=el('preferences').hidden=!!campaignKey||sampleTest;
+    el('shopping').hidden=el('compare').hidden=el('looks').hidden=el('preferences').hidden=!!campaignKey||sampleTest;
     el('provider-note').textContent=defaultProviderNote;
     session=s;dialog.showModal();update(s);
     if(s.offerId){
@@ -510,13 +710,8 @@
       const {portraits,likeness,sponsored,self_participant_id}=await api(s,'try_on_portraits');
       s.likeness=likeness;s.sponsored=sponsored;s.self=Number(self_participant_id);update(s);s.grants=portraits.map(p=>({kind:'portrait',id:Number(p.id),revision:p.revision}));
       portraits.forEach((p,i)=>el('grants').add(new Option(p.display_name,String(i))));
-      if(s.offerId){
-        const {product_asset}=await api(s,'try_on_offer',{message:s.offerId});
-        if(!s.productVersion){
-          const offered=await getMedia(s,product_asset);
-          if(!s.productVersion){s.offeredProduct=offered;showChoice(s,'product',offered);}
-        }
-      }
+      if(offer&&!s.productVersion)await loadOffer(s,offer);
+      if(options?.watchRef){s.alertRef=options.watchRef;el('shopping').open=true;}
       let saved;try{saved=JSON.parse(localStorage.getItem(savedKey(s)));}catch{}
       const remembered=!!saved;
       if(!saved&&!campaignKey&&!s.offerId&&sponsored?.enabled&&sponsored.available)saved=likeness?.portrait;
@@ -776,7 +971,7 @@
       // Upload already handled live matching. A private fitting never requests another placement.
       const test=!sampleTest&&!s.offerId&&el('testing').open&&el('scenario').value!=='photo'&&el('placement').checked
         ?{test_ad:{scenario:el('scenario').value,likeness:el('personal').checked}}:{};
-      const link=s.offerId&&s.product===s.offeredProduct?{offer_message:s.offerId}:{};
+      const link=s.offerId&&s.product===s.offeredProduct?{offer_message:s.offerId,option:s.option?.id,option_version:s.option?.version}:{};
       let {generation}=await api(s,'try_on_generate',{portrait,product,...link,request:s.request,confirmed:true,details:el('details').value.trim(),...test});
       while(['queued','generating','approved','executing'].includes(generation.status)){
         say('Creating your preview. It will also appear in this Chat.');await new Promise(r=>setTimeout(r,1800));
@@ -806,18 +1001,18 @@
       }
     }finally{if(current(s)){s.fitting=false;update(s);}}
   });
-  if(campaignKey||sampleTest||linkedOffer){
+  if(campaignKey||sampleTest||linkedOffer||linkedWatch){
     let launched=false;
     const start=()=>{
       if(launched||!privateChat())return;
-      if(linkedOffer){
+      if(linkedOffer||linkedWatch){
         const url=new URL(location.href),requested=Number(url.searchParams.get('conversation_id'));
         if(!chat()||(requested&&requested!==chat()))return;
-        url.searchParams.delete('vp3_offer');
+        url.searchParams.delete('vp3_offer');url.searchParams.delete('vp3_watch');
         history.replaceState(history.state,'',url);
       }
       launched=true;
-      void act(()=>open(linkedOffer?{offerMessage:offerId,cid:chat()}:null))();
+      void act(()=>open(linkedOffer?{offerMessage:offerId,cid:chat()}:linkedWatch?{watchRef}:null))();
     };
     window.addEventListener('vp3:chat-context-ready',start);queueMicrotask(start);
   }

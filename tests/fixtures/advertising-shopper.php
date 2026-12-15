@@ -108,6 +108,7 @@ expectTry(str_contains($original['why'],'espresso')&&str_contains($original['why
     &&!str_contains($original['why'],'sits on')&&!str_contains($original['why'],'http'),'why this ad uses winning keywords and personalization without raw observations or links');
 $pdo->exec('CREATE TABLE IF NOT EXISTS vp3_phone_agent_receipts_v1(owner_user_id INTEGER,device_id TEXT,grant_id TEXT,item_ref TEXT,source_revision TEXT,revision INTEGER,seen_epoch INTEGER,read_epoch INTEGER,acknowledged_epoch INTEGER,snoozed_until INTEGER)');
 require __DIR__.'/advertising-looks.php';
+require __DIR__.'/advertising-shopping.php';
 $receiptKey=ad_id();
 ad_query($pdo,'INSERT INTO vp3_phone_agent_receipts_v1(owner_user_id,device_id,grant_id,item_ref,source_revision,revision,seen_epoch,read_epoch,acknowledged_epoch) VALUES(?,?,?,?,?,2,100,101,102)',
     [1,'device','grant',$receiptKey,$beforeSave['source_revision']]);

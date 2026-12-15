@@ -11,7 +11,7 @@ function ad_workspace_open(string $memberHeaderTitle,array $links):void
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?=e($memberHeaderTitle)?> · VP3</title>
     <link rel="stylesheet" href="<?=e(url('/chat.css?v=82'))?>">
-    <link rel="stylesheet" href="<?=e(url('/advertising-workspace.css?v=1'))?>">
+    <link rel="stylesheet" href="<?=e(url('/advertising-workspace.css?v=1-shopping'))?>">
 </head>
 <body>
 <div class="chat-app">

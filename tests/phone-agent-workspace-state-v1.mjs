@@ -19,6 +19,11 @@ const row={item_ref:'1'.repeat(32),revision:1,state_version:1,source_kind:'gmail
   title:'Review the proposal',summary:'The saved email is ready for your review.',state:'needs_review',needs_action:true,priority:'important',
   occurred_at:'2026-11-27T10:00:00Z',updated_at:'2026-11-27T10:00:00Z',receipt,
   target:{kind:'gmail_draft',agent_id:0,conversation_id:7,draft_id:'2'.repeat(32)}};
+const alert={...row,source_kind:'shopping_watch',state:'ready',needs_action:false,
+  target:{kind:'shopping_watch',agent_id:0,conversation_id:7,watch_ref:'a'.repeat(32)}};
+equal(contract.item(alert,0).target,alert.target,'Shopping alert opens the exact watch in its owner Chat.');
+rejects(()=>contract.item({...alert,target:{...alert.target,watch_ref:'bad'}},0),'Watch reference validation');
+rejects(()=>contract.item({...alert,target:{...alert.target,destination:'https://example.org/'}},0),'Pushed data cannot choose a store URL');
 const envelope={ok:true,...scope};
 delete envelope.agent_id;
 const page={...envelope,items:[row],counts:{unread:1,needs_action:1,complete:true},has_more:false,next_cursor:null};

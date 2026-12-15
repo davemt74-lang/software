@@ -10,7 +10,7 @@ require_once __DIR__.'/agent-activity-scope-v1.php';
  */
 function vp3_phone_agent_source_kinds_v1(): array
 {
-    return ['gmail_draft','gmail_attention','gmail_arrival','agent_result','sponsored_ad','image','canvas'];
+    return ['shopping_watch','gmail_draft','gmail_attention','gmail_arrival','agent_result','sponsored_ad','image','canvas'];
 }
 
 function vp3_phone_agent_source_text_v1(mixed $value,int $limit): string
@@ -37,7 +37,7 @@ function vp3_phone_agent_source_scope_v1(PDO $pdo,array $user,int $agent,int $co
 function vp3_phone_agent_source_id_v1(string $kind,string $id): bool
 {
     return match($kind){
-        'gmail_draft'=>preg_match('/\A[a-f0-9]{32}\z/D',$id)===1,
+        'shopping_watch','gmail_draft'=>preg_match('/\A[a-f0-9]{32}\z/D',$id)===1,
         'gmail_attention'=>preg_match('/\A[a-f0-9]{64}\z/D',$id)===1,
         'gmail_arrival','agent_result','sponsored_ad'=>preg_match('/\A[1-9][0-9]{0,15}\z/D',$id)===1,
         'image','canvas'=>preg_match('/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/D',$id)===1,
@@ -338,7 +338,12 @@ function vp3_phone_agent_source_resolve_v1(PDO $pdo,array $user,int $agent,strin
     if($now<1||!vp3_phone_agent_source_id_v1($kind,$id))throw new InvalidArgumentException('Choose a valid Agent item.',422);
     $scope=vp3_phone_agent_source_scope_v1($pdo,$user,$agent);
     try{
+        if($kind==='shopping_watch'){
+            require_once __DIR__.'/advertising-campaigns-v1.php';
+            require_once __DIR__.'/media-studio-v86.php';
+        }
         $item=match($kind){
+            'shopping_watch'=>vp3_watch_phone_source($pdo,$user,$agent,$id,$now),
             'gmail_draft'=>vp3_phone_agent_source_gmail_draft_v1($pdo,$scope,$id,$now),
             'gmail_attention'=>vp3_phone_agent_source_gmail_attention_v1($pdo,$scope,$id,$now),
             'image'=>vp3_phone_agent_source_image_v1($pdo,$scope,$id,$now),
@@ -392,6 +397,10 @@ function vp3_phone_agent_sources_discover_v1(PDO $pdo,array $user,int $agent,int
             ORDER BY m.id DESC LIMIT $count",
     ];
     $queries['gmail_attention']='';
+    if(!$canvasOnly&&function_exists('table_exists')&&table_exists('vp3_shopping_watches')){
+        $queries['shopping_watch']="SELECT watch_ref AS source_id FROM vp3_shopping_watches
+            WHERE shopper=? AND agent_id=? AND active=1 AND alert_epoch>0 ORDER BY alert_epoch DESC,watch_ref LIMIT $count";
+    }
     if($canvasOnly)$queries=['canvas'=>$queries['canvas']];
     $items=[];$coverage=[];$more=false;
     foreach($queries as $kind=>$sql){
@@ -447,7 +456,7 @@ function vp3_phone_agent_source_detail_v1(PDO $pdo,array $user,int $agent,string
         $offer=vp3_ad_message_offer($pdo,(int)$user['id'],$item['conversation_id'],(int)$id);
         if($offer)$detail['offer']=vp3_ad_offer_controls($offer);
     }
-    if($kind==='gmail_arrival'){
+    if($kind==='gmail_arrival'||$kind==='shopping_watch'){
         $detail['text']=$item['summary'];
         $detail['truncated']=false;
     }

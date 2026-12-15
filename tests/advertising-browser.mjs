@@ -82,6 +82,22 @@ try{
   const statusPanel=page.getByRole('region',{name:'Campaign delivery status'});
   await statusPanel.getByText('Ready to show on a matching try-on.').waitFor();
   assert.match(await statusPanel.getByRole('link',{name:'Test this campaign'}).getAttribute('href'),/vp3_campaign_test=/);
+  const options=page.locator('#options');
+  await options.locator('summary').first().click();
+  await options.getByText('+ Add a product option').click();
+  const add=options.locator('.option-grid').last();
+  for(const [key,value] of Object.entries({sku:'BLUE-L',color_label:'Blue',size_label:'Large',style_label:'Classic',
+    regular:'89.99',stock:'0',store_variant:'blue-l'}))await add.locator('[name='+key+']').fill(value);
+  await add.locator('[name=option_photo]').setInputFiles(photo);
+  await add.getByRole('button',{name:'Add option'}).click();
+  await options.getByText(/BLUE-L.*89.99.*0 in stock/).click();
+  const variant=options.locator('.option-grid').first();
+  await variant.locator('[name=promo]').fill('72.50');
+  await variant.locator('[name=stock]').fill('3');
+  await variant.getByRole('button',{name:'Update option'}).click();
+  await options.getByText(/BLUE-L.*72.50.*3 in stock/).waitFor();
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  console.log('PASS merchant option, photo, inventory, promotion and store ID');
   await page.locator('[name=test_photo]').setInputFiles(photo);await page.getByRole('button',{name:'Test match'}).click();
   await page.getByText('This campaign won.').waitFor();assert.match(await page.locator('ol').innerText(),/Studio Cafe/);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

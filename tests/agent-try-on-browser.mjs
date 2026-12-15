@@ -11,6 +11,11 @@ function barrier(){
   return {waiting,release};
 }
 let slow=null;let previews=[];
+const sku={id:'a'.repeat(32),label:'Blue · Classic · Large',version:1,regular:8999,price:7299,updated:1788000000,available:false,photo:true,
+  history:[{price:7299,available:false,updated:1788000000}]};
+const option2={...sku,id:'b'.repeat(32),label:'Red · Classic · Medium',available:true};
+const productOffer={message:75,product:'Jacket',brand:'Mesa Field',thumbnail:'/photo'};
+let alert=null;
 let pair={ids:[],version:''};
 let shopping={version:'',preferences:{styles:[],brands:[],categories:[]},dismissed:[{campaign:'test',label:'Old offer',dismissed_at:1}]};
 const server=http.createServer(async(req,res)=>{
@@ -49,7 +54,17 @@ const server=http.createServer(async(req,res)=>{
       if(b.action==='try_on_sample_info')out={sample:{brand:'Sol Arcade',product:'Amber lens frames',ppr_cents:50,artwork:'/photo'},recent_photos:[{id:81,label:'Try-on result · Last outfit'}]};
       if(b.action==='try_on_product_interest')out=b.samples_only?{match:{reason:'Matched eyewear.'},generation:{id:'sample',status:'queued'}}:{match:{reason:'No live match.',description:'An olive overshirt with chest pockets.',advertising_keywords:['overshirt','olive','chest pockets']}};
       if(b.action==='try_on_sponsored'){assert.equal(b.version,sponsored.version);sponsored={...sponsored,enabled:b.enabled,version:b.enabled?'on':'off'};out={sponsored};}
-      if(b.action==='try_on_offer'){assert.equal(b.message,75);out={product_asset:82};}
+      if(b.action==='try_on_offer'){assert.equal(b.message,75);out={...productOffer,product_asset:82,options:[sku,option2]};}
+      if(b.action==='try_on_option'){
+        assert.equal(b.option_version,1);out=b.option===sku.id?{option:{...sku,watch:alert},product_asset:90}:{option:option2,product_asset:91};
+      }
+      if(b.action==='try_on_watch'){
+        assert.equal(b.option,sku.id);assert.equal(b.target,'75');
+        alert={ref:'c'.repeat(32),version:'watch1',active:true,target:7500,asset:2};out={watch:alert};
+      }
+      if(b.action==='try_on_unwatch'){assert.equal(b.ref,alert.ref);alert=null;out={watch:{active:false}};}
+      if(b.action==='try_on_watches')out={watches:alert?[{...productOffer,option:{...sku,available:true},watch:alert,look:previews[0]}]:[]};
+      if(b.action==='try_on_picks')out={picks:[{...productOffer,option:b.watch?sku:option2,why:'Similar to a favorite'}]};
       if(b.action==='try_on_portraits')out={likeness,sponsored,self_participant_id:5,portraits:[{id:5,revision:'r',display_name:'David'},{id:7,revision:'q',display_name:'Guest'}]};
       if(b.action==='try_on_likeness'){likeness={version:'v',portrait:b.enabled?b.portrait:null};out={likeness};}
       if(b.action==='try_on_portrait')out={image:data};
@@ -327,5 +342,39 @@ try{
   assert(!calls.slice(lookMarker).some(row=>['try_on_shop','try_on_generate','try_on_sponsored','try_on_product_interest'].includes(row.action)));
   await get('close').click();assert.deepEqual(errors,[]);
   console.log('PASS private gallery, favorite search, natural-language recall, pair resume after reload, preferences and safe removal');
+  await page.setViewportSize({width:390,height:780});
+  const marker=calls.length;
+  await command('let me know when the blue jacket is available for under $75');
+  await get('picks').getByText('Review alert').click();
+  assert.deepEqual(calls.slice(marker).filter(c=>c.action==='try_on_picks').map(c=>[c.query,c.budget,c.watch]),[['blue jacket','75',true]]);
+  const panel=get('option-panel');
+  await panel.getByText('Price history').click();
+  assert.equal(await panel.getByText('Buy Now').count(),0);
+  assert.equal(await panel.getByLabel(/Alert price/).inputValue(),'75');
+  await panel.getByText('Watch this option').click();
+  await panel.getByText(/Watching at/).waitFor();
+  await get('grants').selectOption('0');await get('portrait').waitFor();
+  await get('generate').click();await get('output').waitFor();
+  await get('variant').selectOption(option2.id);
+  await panel.getByText('Buy Now').waitFor();
+  await get('generate').click();await get('output').waitFor();
+  const fittings=calls.slice(marker).filter(c=>c.action==='try_on_generate');
+  assert.deepEqual(fittings.map(f=>[f.option,f.product.id,f.portrait.id]),[[sku.id,90,5],[option2.id,91,5]]);
+  assert.notEqual(fittings[0].request,fittings[1].request);
+  assert(await d.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await get('close').click();
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?conversation_id=11&vp3_watch='+alert.ref);
+  await get('watch-list').getByText('Keep watching').click();
+  assert(!new URL(page.url()).searchParams.has('vp3_watch'));
+  await get('watch-list').getByText('Compare').click();
+  await get('look-left').waitFor();
+  await get('close').click();
+  await command('/shop jacket under $80');
+  await get('picks').getByText('Similar to a favorite').waitFor();
+  await get('watch-list').getByText('Stop watching').click();
+  await get('watch-list').getByText(/No active alerts/).waitFor();
+  assert(!calls.slice(marker).some(c=>['try_on_option_shop','try_on_shop','try_on_product_interest'].includes(c.action)));
+  await get('close').click();assert.deepEqual(errors,[]);
+  console.log('PASS mobile shopping commands, watch, two variant fittings, deep link, comparison and cancellation');
   console.log('Passed upload, approved and reused portraits, two-reference generation, one-time screen crop, camera and extension handoff journeys.');
 }finally{await browser.close();server.close();}

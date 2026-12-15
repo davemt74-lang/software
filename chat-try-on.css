@@ -53,3 +53,15 @@ dialog.vp3-try-on{color:#17232b;background:#fff;color-scheme:light;width:min(42r
 .vp3-try-on .looks-filter input[type=search]{flex:1 1 12rem;min-width:0}
 .vp3-try-on :is([data-looks],[data-preferences]) :is(input:not([type=checkbox]),textarea){font:inherit;font-size:1rem;padding:.5rem;width:100%;border:1px solid #798994;background:white;color:#17232b;border-radius:.4rem;box-sizing:border-box}
 .vp3-try-on :is([data-looks],[data-compare],[data-preferences]) button{min-height:44px}
+
+.vp3-try-on :is([data-shopping],[data-option-panel],.shop-price){margin:.65rem 0;overflow-wrap:anywhere}
+.vp3-try-on [data-option-panel]{background:#f0f7f6;border:1px solid #cadeda;border-radius:.75rem;padding:.8rem}
+.vp3-try-on :is([data-shopping],[data-option-panel],.shop-price) :is(small,strong,[role=status]){display:block;line-height:1.45;margin:.35rem 0}
+.vp3-try-on :is([data-shopping],.shop-price) article{display:flow-root;padding:.8rem 0;border-top:1px solid #cadeda}
+.vp3-try-on [data-shopping] article img{float:left;width:clamp(64px,21%,118px);height:auto;max-height:155px;object-fit:contain;margin:0 .8rem .5rem 0;border-radius:.55rem}
+.vp3-try-on .shop-filter{display:grid;gap:.6rem;grid-template-columns:minmax(0,2fr) minmax(6rem,1fr)}
+.vp3-try-on :is(.shop-filter,.shop-price,[data-option-panel]) :is(input,select,button){min-width:0;max-width:100%;min-height:42px;font-size:1rem}
+.vp3-try-on .shop-price details{padding-block:.25rem}
+.vp3-try-on .shop-price summary{cursor:pointer}
+.vp3-try-on :is(.shop-price,[data-option-panel]) [role=status]:empty{display:none}
+@media(max-width:410px){.vp3-try-on .shop-filter{grid-template-columns:1fr;gap:0}}

@@ -59,6 +59,15 @@ $campaign = [
 ];
 vp3_ad_save($db,17,$campaign,$photo);
 $key = 'ad-'.$campaign['id'].'-1';
+$input=['revision'=>'1','sku'=>'BLUE-S','color_label'=>'Blue','size_label'=>'Small','regular'=>'90','stock'=>'0','availability'=>'listed'];
+$variant=vp3_option_save($db,17,$campaign['id'],$input,$photo);
+$watch=ad_id();
+ad_query($db,'INSERT INTO vp3_shopping_watches(watch_ref,shopper,agent_id,conversation_id,message_id,asset_id,variant_id,target_cents,active,version)
+    VALUES(?,18,7,11,444,0,?,7500,1,?)',[$watch,$variant,ad_id()]);
+vp3_option_save($db,17,$campaign['id'],['option_id'=>$variant,'option_version'=>'1','stock'=>'1','promo'=>'74.99']+$input);
+$ready=ad_row($db,'SELECT alert_epoch,alert_revision FROM vp3_shopping_watches WHERE watch_ref=?',[$watch]);
+verify($ready['alert_epoch']>0&&(int)$ready['alert_revision']===2&&vp3_option_history($db,$variant)[0]['price']===7499,
+    'MySQL atomically records variant price, stock and a qualifying alert');
 $ranked = vp3_ad_rank($db,['analysis'=>'complete','advertising_keywords'=>['brown espresso cup']]);
 verify($ranked['winner']===$key && $ranked['campaign']['affiliate_url']===$campaign['affiliate_url'], 'MySQL matches product keywords and preserves affiliate parameters');
 $db->beginTransaction();

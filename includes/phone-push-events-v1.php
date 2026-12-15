@@ -166,6 +166,7 @@ function vp3_phone_action_caption_v1(string $kind,string $actor): array
         'question'=>[$actor.' asked a question'],
         'availability'=>[$actor.' asked about your availability'],
         'task'=>[$actor.' sent a task request'],
+        'shopping_watch'=>[$actor.' has a shopping update'],
         'gmail_arrival'=>['New email in Gmail'],
         'gmail_draft'=>[$actor.' prepared an email draft'],
         'gmail_attention'=>[$actor.' flagged an email'],
