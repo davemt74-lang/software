@@ -65,3 +65,6 @@ dialog.vp3-try-on{color:#17232b;background:#fff;color-scheme:light;width:min(42r
 .vp3-try-on .shop-price summary{cursor:pointer}
 .vp3-try-on :is(.shop-price,[data-option-panel]) [role=status]:empty{display:none}
 @media(max-width:410px){.vp3-try-on .shop-filter{grid-template-columns:1fr;gap:0}}
+.vp3-try-on :is([data-watch-list],[data-picks],[data-option-panel],.shop-price) button{min-height:42px;margin:.2rem .3rem .2rem 0;max-width:100%}
+.vp3-try-on button.shop-buy{background:#136456;border-color:#136456;color:white;font-weight:600}
+.vp3-try-on [data-watch-list] article p{margin:.35rem 0}

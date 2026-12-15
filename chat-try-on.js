@@ -221,17 +221,18 @@
   const changedAt=stamp=>new Date(stamp*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
   function buyButton(s,root,status,option,actionName,fields){
     if(option&&!option.available)return;
-    action(root,option?'Buy Now':'Shop the Look',()=>transact(s,status,async()=>{
+    const buy=action(root,option?'Buy Now':'Shop the Look',()=>transact(s,status,async()=>{
       const {destination}=await api(s,actionName,fields);
       if(!/^https?:\/\//i.test(destination))throw Error('Destination unavailable.');
       const url=new URL(destination);
       if(url.username||url.password)throw Error('Destination unavailable.');
       status.textContent='Opening store…';location.assign(url.href);
     }));
+    if(option)buy.className='shop-buy';
   }
   function priceControls(s,root,message,o,asset=0,initial=''){
     const wrap=node(root,'section');wrap.className='shop-price';
-    node(wrap,'strong',optionLine(o));
+    node(wrap,'strong',o.label+' · '+money(o.price));
     if(o.price<o.regular)node(wrap,'small','On promotion · Usually '+money(o.regular));
     node(wrap,'small',(o.available?'In stock':'Out of stock')+' · Updated '+changedAt(o.updated));
     const history=node(wrap,'details');
@@ -266,7 +267,7 @@
   function clearOptions(s){
     s.option=null;s.offeredProduct=null;
     el('option-panel').hidden=true;el('option-control').replaceChildren();el('variant').replaceChildren();
-    el('option-status').textContent='';el('option-title').textContent='';
+    el('option-status').textContent='';el('option-title').textContent='';el('variant').onchange=null;
   }
   async function selectOption(s,offer,id,version,initial=''){
     const selected=(offer.options||[]).find(item=>item.id===id);
@@ -501,11 +502,13 @@
     const text=value.trim();
     const watchText=text.replace(/^i like (?:that |the )?(.+?) in my saved looks[.!]?\s+(?:let me know|notify me) when /i,'let me know when $1 ');
     const shopping=/^(\/shop|\/watch|watch for|let me know when|notify me when)\b\s*(.*)$/i.exec(watchText);
-    if(shopping){
+    if(shopping&&(shopping[1].startsWith('/')||/\b(?:in stock|restock(?:ed|s)?|price|on sale)\b|\b(?:under|below|up to|at most)\s*\$\s*\d/i.test(shopping[2]))){
       const terms=shopping[2].replace(/[.!?]+$/,'');
-      const price=/\b(?:under|below|up to|at most)\s*\$?(\d{1,6}(?:\.\d{1,2})?)$/i.exec(terms);
-      const query=terms.slice(0,price?.index??terms.length).replace(/\b(?:is|are|available|back in stock|in stock|the|my|a|for|in|size|that|saved looks)\b/gi,' ').replace(/\s+/g,' ').trim();
-      return {shopping:true,watch:shopping[1].toLowerCase()!=='/shop',query,budget:price?.[1]||''};
+      const price=/\b(under|below|up to|at most)\s*\$?\s*(\d{1,6}(?:\.\d{1,2})?)$/i.exec(terms);
+      let budget=price?.[2]||'';
+      if(price&&/^(under|below)$/i.test(price[1]))budget=((Math.round(Number(budget)*100)-1)/100).toFixed(2);
+      const query=terms.slice(0,price?.index??terms.length).replace(/\b(?:is|are|available|back in stock|in stock|restocked|restocks|on sale|price|drops|falls|the|my|a|for|in|size|that|saved looks)\b/gi,' ').replace(/\s+/g,' ').trim();
+      return {shopping:true,watch:shopping[1].toLowerCase()!=='/shop',query,budget};
     }
     const list=/^(?:\/looks|show (?:me )?my (favorite )?looks)\b\s*(.*)$/i.exec(text);
     if(list)return {favorites:!!list[1],query:list[2].replace(/[.!?]+$/,'')};
@@ -595,7 +598,7 @@
     el('compare').open=el('looks').open=el('preferences').open=false;clearComparison();
     el('gallery').replaceChildren();el('dismissed').replaceChildren();
     el('shopping').open=false;el('shop-query').value=el('shop-budget').value=el('shopping-status').textContent='';
-    el('watch-list').replaceChildren();el('picks').replaceChildren();clearOptions(s);el('variant').onchange=null;
+    el('watch-list').replaceChildren();el('picks').replaceChildren();clearOptions(s);
     el('favorites').checked=false;
     for(const field of ['look-search','brands','styles','categories'])el(field).value='';
     for(const field of ['looks-status','pref-status'])el(field).textContent='';

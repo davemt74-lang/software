@@ -59,8 +59,8 @@ const server=http.createServer(async(req,res)=>{
         assert.equal(b.option_version,1);out=b.option===sku.id?{option:{...sku,watch:alert},product_asset:90}:{option:option2,product_asset:91};
       }
       if(b.action==='try_on_watch'){
-        assert.equal(b.option,sku.id);assert.equal(b.target,'75');
-        alert={ref:'c'.repeat(32),version:'watch1',active:true,target:7500,asset:2};out={watch:alert};
+        assert.equal(b.option,sku.id);assert.equal(b.target,'74.99');
+        alert={ref:'c'.repeat(32),version:'watch1',active:true,target:7499,asset:2};out={watch:alert};
       }
       if(b.action==='try_on_unwatch'){assert.equal(b.ref,alert.ref);alert=null;out={watch:{active:false}};}
       if(b.action==='try_on_watches')out={watches:alert?[{...productOffer,option:{...sku,available:true},watch:alert,look:previews[0]}]:[]};
@@ -344,13 +344,20 @@ try{
   console.log('PASS private gallery, favorite search, natural-language recall, pair resume after reload, preferences and safe removal');
   await page.setViewportSize({width:390,height:780});
   const marker=calls.length;
-  await command('let me know when the blue jacket is available for under $75');
+  for(const phrase of ['let me know when my report is ready','watch for a message from Mike','notify me when my meeting starts']){
+    const accepted=await page.evaluate(text=>{
+      document.querySelector('#chatInput').value=text;
+      return document.querySelector('#chatForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+    },phrase);
+    assert(accepted,'ordinary requests must go to Chat');
+  }
+  await command('I like that blue jacket in my saved looks. Let me know when the large is available for under $75.');
   await get('picks').getByText('Review alert').click();
-  assert.deepEqual(calls.slice(marker).filter(c=>c.action==='try_on_picks').map(c=>[c.query,c.budget,c.watch]),[['blue jacket','75',true]]);
+  assert.deepEqual(calls.slice(marker).filter(c=>c.action==='try_on_picks').map(c=>[c.query,c.budget,c.watch]),[['blue jacket large','74.99',true]]);
   const panel=get('option-panel');
   await panel.getByText('Price history').click();
   assert.equal(await panel.getByText('Buy Now').count(),0);
-  assert.equal(await panel.getByLabel(/Alert price/).inputValue(),'75');
+  assert.equal(await panel.getByLabel(/Alert price/).inputValue(),'74.99');
   await panel.getByText('Watch this option').click();
   await panel.getByText(/Watching at/).waitFor();
   await get('grants').selectOption('0');await get('portrait').waitFor();
