@@ -20,7 +20,7 @@ export async function testDispatch({browser,root,tmp,artifact,check}){
   const btn=(s,t)=>s.getByRole('button',{name:t,exact:true});
   const fit=async s=>s.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1&&e.getBoundingClientRect().right<=innerWidth+1);
   const url=origin+'/fixture/hardware-store?owner=1&hardware_store=1&hardware_store_tab=admin-orders&hardware_order_id='+id;
-  const idle=async()=>page.waitForFunction(()=>!document.querySelector('#vp3HardwareStoreCanvas[aria-busy=true],#vp3-hardware-owned[aria-busy=true]'));
+  const idle=async()=>page.waitForFunction(()=>!document.querySelector('#vp3-hardware-store[aria-busy=true],#vp3-hardware-owned[aria-busy=true]'));
   const visit=async url=>{await page.waitForLoadState('networkidle');await page.goto(url);};
   const board=page.locator('[data-packing]'),units=board.locator('[data-packing-unit]');
   const click=async b=>{await b.click();await idle();};
@@ -36,6 +36,11 @@ export async function testDispatch({browser,root,tmp,artifact,check}){
   };
   try{
     for(let i=0;i<60;i++){try{const r=await fetch(url);if(r.ok)break;}catch{}await new Promise(r=>setTimeout(r,40));}
+    // Exercise slow writes and searches. The next step waits on the live Store root.
+    await page.route('**/api/hardware-store-v1.php',async route=>{
+      if(['dispatch_change','serial_stock'].includes(route.request().postDataJSON()?.action))await new Promise(resolve=>setTimeout(resolve,225));
+      await route.continue();
+    });
     await page.goto(url);await board.waitFor();await idle();
     check(await units.count()===2,'Two separate verified purchase units reach the packing bench');
     for(let i=0;i<2;i++){
@@ -88,9 +93,11 @@ export async function testDispatch({browser,root,tmp,artifact,check}){
     await visit(url);await board.waitFor();await idle();
     const service=units.first();
     for(const title of ['Authorize return','Confirm returned unit']){
+      await btn(service,title).waitFor();
       await service.locator('[name=note]').fill('Returned pilot unit');
       await click(btn(service,title));
     }
+    await service.locator('select option[value="replace"]').waitFor({state:'attached'});
     await service.getByLabel('Service action').selectOption('replace');
     await service.locator('[name=note]').fill('Inspected return, sending new unit');
     await service.getByLabel('Replacement serial').fill('MAT-3');
@@ -113,6 +120,7 @@ export async function testDispatch({browser,root,tmp,artifact,check}){
     await click(btn(stats,'Save reorder levels'));await stats.getByText(/Plan 4 more/).waitFor();
     await page.setViewportSize({width:1360,height:930});
     await stats.locator('[name=serial]').fill('MAT-1');await click(btn(stats,'Show inventory'));
+    await stats.locator('.vpd-stock-line').getByText('MAT-1',{exact:true}).waitFor();
     check(await stats.locator('.vpd-stock-line').count()===1&&await stats.getByText('Replaced',{exact:true}).isVisible(),'Find the retired serial and its service outcome');
     await stats.evaluate(e=>e.scrollIntoView({block:'center'}));
     await page.screenshot({path:artifact+'/dispatch-insights.png'});
