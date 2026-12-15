@@ -31,7 +31,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
       - 'includes/schema-metadata.php'
-      - 'upgrade.php'
       - 'setup.php'
       - '.htaccess'
   push:
@@ -43,6 +42,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   acceptance:
+    concurrency:
+      group: vp3-cloud-test-11
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -117,6 +119,9 @@ jobs:
           node --check browser-companion/project-knowledge-r5.js
 
   selected_page_native:
+    concurrency:
+      group: vp3-cloud-test-17
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:

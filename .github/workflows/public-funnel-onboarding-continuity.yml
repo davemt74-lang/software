@@ -25,7 +25,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
       - 'includes/schema-metadata.php'
-      - 'upgrade.php'
       - 'setup.php'
       - '.htaccess'
   push:
@@ -36,6 +35,9 @@ permissions:
 
 jobs:
   visual_scope:
+    concurrency:
+      group: vp3-cloud-test-6
+      queue: max
     runs-on: ubuntu-latest
     outputs:
       needed: ${{ steps.paths.outputs.needed }}
@@ -63,6 +65,9 @@ jobs:
           fi
 
   ordered-status-mysql:
+    concurrency:
+      group: vp3-cloud-test-6
+      queue: max
     needs: visual_scope
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.visual_scope.outputs.needed == 'true'
     runs-on: ubuntu-latest
@@ -102,6 +107,9 @@ jobs:
           php tests/tracky-visual-order-mysql-v1f6.php
           php tests/tracky-shared-scene-mysql-v1g3d.php
   owner-health-mysql:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '15' || '17' }}
+      queue: max
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -135,6 +143,9 @@ jobs:
           php tests/profile-webmcp-discovery-v110.php
 
   contract:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '11' || '16' }}
+      queue: max
     runs-on: ubuntu-latest
     strategy:
       matrix:

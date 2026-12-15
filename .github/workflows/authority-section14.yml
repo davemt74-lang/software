@@ -61,6 +61,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   authority:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '4' || '5' }}
+      queue: max
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -657,6 +660,9 @@ jobs:
           php tests/profile-order-announcement-pa5.php
           node tests/profile-conversation-checkout-pa5-api.mjs
   profile_owner_browser:
+    concurrency:
+      group: vp3-cloud-test-12
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -883,6 +889,9 @@ jobs:
             artifacts/profile-owner-draft-specialist/
           if-no-files-found: ignore
   worker-authority:
+    concurrency:
+      group: vp3-cloud-test-8
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 8
     services:
@@ -942,6 +951,9 @@ jobs:
           python3 -B tests/operator-worker-interop-8a4.py
 
   owner-phone-preferences:
+    concurrency:
+      group: vp3-cloud-test-9
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 8
     services:

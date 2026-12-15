@@ -214,6 +214,7 @@ function music_chat_http_page_v1(): void
     </main></div><div id="chatQueueDrawer" hidden><div id="chatQueueList"></div></div>
     <script>window.STONEFELLOW_CHAT=<?= json_encode($config,JSON_HEX_TAG|JSON_HEX_AMP) ?>;window.STONEFELLOW_PLAYER={tracks:{},albums:{},playlists:{}};
     window.VP3_MUSIC_CHAT_CONFIG_V1=<?= json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP) ?>;window.VP3_YOUTUBE_PLAYBACK_V1=<?= json_encode($youtube,JSON_HEX_TAG|JSON_HEX_AMP) ?>;</script>
+    <script src="/page-navigation-v1.js"></script>
     <script src="/assets/js/music-listening-v1.js"></script><script src="/chat-youtube-v1.js"></script><script src="/assets/js/music-chat-v1.js"></script><script src="/chat.js"></script>
     </body></html><?php
 }

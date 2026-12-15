@@ -20,7 +20,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
       - 'includes/schema-metadata.php'
-      - 'upgrade.php'
       - 'setup.php'
       - '.htaccess'
   push:
@@ -31,6 +30,9 @@ permissions:
 
 jobs:
   contract:
+    concurrency:
+      group: vp3-cloud-test-9
+      queue: max
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -66,6 +68,9 @@ jobs:
           php -l profile-commerce-delivery.php
           php -l profile-commerce-order.php
   payment_recovery:
+    concurrency:
+      group: vp3-cloud-test-12
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:

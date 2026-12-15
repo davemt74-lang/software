@@ -26,7 +26,6 @@ on:
       - 'api/homeserver-release.php'
       - 'homeserver-download.php'
       - 'chrome-extension-download.php'
-      - 'upgrade.php'
       - 'tools/run_recovery_baseline.py'
       - 'tests/client-release-controlled-rollouts-v110.mjs'
       - 'tests/client-release-health-v120.mjs'
@@ -64,6 +63,9 @@ permissions:
 
 jobs:
   contract:
+    concurrency:
+      group: vp3-cloud-test-14
+      queue: max
     name: Client Release Operations · PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
     timeout-minutes: 12

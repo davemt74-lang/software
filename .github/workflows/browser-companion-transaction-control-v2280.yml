@@ -19,7 +19,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
       - 'includes/schema-metadata.php'
-      - 'upgrade.php'
       - 'setup.php'
       - '.htaccess'
   push:
@@ -32,6 +31,9 @@ permissions:
 
 jobs:
   contract:
+    concurrency:
+      group: vp3-cloud-test-10
+      queue: max
     name: Transaction Trust, Control & Production Hardening · PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
     timeout-minutes: 20

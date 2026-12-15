@@ -7,7 +7,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
       - 'includes/schema-metadata.php'
-      - 'upgrade.php'
       - 'setup.php'
       - '.htaccess'
   push:
@@ -19,6 +18,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   recovery:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '11' || '17' }}
+      queue: max
     runs-on: ubuntu-latest
     strategy:
       matrix:

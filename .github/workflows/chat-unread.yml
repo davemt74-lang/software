@@ -2,6 +2,24 @@ name: Chat unread badges
 on:
   pull_request:
     paths:
+      - 'page-navigation-v1.js'
+      - 'chat.php'
+      - 'chat.js'
+      - 'phone-location.php'
+      - 'phone-location-v1.js'
+      - 'phone-camera-holder-v1.js'
+      - 'agent-activity-v94.js'
+      - 'agent-phone-shell-v1.js'
+      - 'chat-notifications-drawer-v240.js'
+      - 'chat-phone-tools.js'
+      - 'team-chat-v109.js'
+      - 'chat-phone-projects-v1.js'
+      - 'includes/phone-project-*.php'
+      - 'tests/page-navigation-v1.mjs'
+      - 'tests/phone-work-browser-v1.mjs'
+      - 'tests/fixtures/phone-site-v1.mjs'
+      - 'tests/fixtures/phone-recovery*.mjs'
+      - 'tests/fixtures/phone-routines*.mjs'
       - 'chat-sidebar-unread-v1.css'
       - 'chat-sidebar-unread-v1.js'
       - 'chat-message-unread-v1.css'
@@ -23,20 +41,80 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   badges:
+    concurrency:
+      group: vp3-cloud-test-18
+      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Allow for a slow package mirror if the hosted WebKit libraries are missing.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: scope
+        name: Keep a CSS-only badge edit on Chromium
+        shell: bash
+        run: |
+          # The first parent of GitHub's test merge is the base. Uncertain diffs run both browsers.
+          nav=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] && changed=$(git diff --no-renames --name-only HEAD^ HEAD) && [[ -n "$changed" ]]; then
+            nav=false
+            while IFS= read -r file; do
+              case "$file" in
+                chat-sidebar-unread-v1.css|chat-message-unread-v1.css) ;;
+                *) nav=true; break ;;
+              esac
+            done <<< "$changed"
+          fi
+          echo "navigation=$nav" >> "$GITHUB_OUTPUT"
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_sqlite, mbstring
+          extensions: pdo_sqlite, mbstring, curl, dom, sodium, fileinfo
           coverage: none
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npm install --no-save --ignore-scripts playwright@1.62.1
       - run: bash tools/install-ci-chromium.sh
+      - name: Install and check WebKit for navigation
+        if: steps.scope.outputs.navigation == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reuse the hosted libraries when possible. Retry only a stalled
+          # runtime download, never an application assertion.
+          if ! timeout --kill-after=15s 4m ./node_modules/.bin/playwright install webkit; then
+            sleep 15
+            timeout --kill-after=15s 4m ./node_modules/.bin/playwright install webkit
+          fi
+          check_webkit_launch() {
+            node --input-type=module <<'JS'
+          import { webkit } from 'playwright';
+          const browser = await webkit.launch({headless: true, timeout: 30000});
+          try {
+            const page = await browser.newPage();
+            await page.goto('about:blank');
+          } finally {
+            await browser.close();
+          }
+          JS
+          }
+          if ! check_webkit_launch; then
+            ./node_modules/.bin/playwright install-deps webkit
+            check_webkit_launch
+          fi
+      - name: Test sidebar departure, cancellation and restoration
+        if: steps.scope.outputs.navigation == 'true'
+        run: |
+          node tests/page-navigation-v1.mjs
+          VP3_REPLY_WEBKIT=1 node tests/page-navigation-v1.mjs
+      - name: Exercise owner and phone recovery in mobile WebKit
+        if: steps.scope.outputs.navigation == 'true'
+        env:
+          VP3_REPLY_WEBKIT: '1'
+          VP3_PROJECT_OWNER_WEBKIT: '1'
+        run: node tests/phone-work-browser-v1.mjs --recovery
       - name: Read receipts, sidebar badges and incoming calls
         run: |
           node tests/agent-chat-read-api.mjs

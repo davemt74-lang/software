@@ -149,6 +149,9 @@ permissions:
 
 jobs:
   hosting:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '12' || '13' }}
+      queue: max
     name: Cloud Hosting · PHP ${{ matrix.php }}
     strategy:
       fail-fast: false

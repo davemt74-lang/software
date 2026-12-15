@@ -5,7 +5,6 @@ on:
     paths:
       - 'includes/schema-metadata.php'
       - 'includes/permissions*.php'
-      - 'upgrade.php'
       - 'music-workspace.php'
       - 'includes/music-*.php'
       - 'api/music-*.php'
@@ -36,6 +35,9 @@ concurrency:
 
 jobs:
   analytics-runtime:
+    concurrency:
+      group: vp3-cloud-test-8
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -87,6 +89,9 @@ jobs:
         run: php tests/music-listening-totals-mysql-v1.php
 
   analytics-browser:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.browser == 'chromium' && '6' || '7' }}
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

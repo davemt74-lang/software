@@ -234,6 +234,8 @@ try{
   // Renewed policy consent does not silently re-enable playback capture after
   // revocation cleanup. This fixture explicitly opts in through its real helper.
   fixture.run("vp3_youtube_history_change_v1(db(),11,'enable_history');");
+  // Mirror production's navigation guard when a Chat poll overlaps this reload.
+  equal(await page.evaluate(()=>window.VP3PageLeavingV1?.()),false,'Chat uses the production navigation guard');
   await page.reload();
   await page.waitForFunction(()=>window.VP3_MUSIC_PREFERENCES_V1&&window.STONEFELLOW_CHAT_CONTINUITY?.conversationId?.()===43);
   await historyCard(page).locator('.vp3-music-history-items').waitFor();

@@ -21,7 +21,6 @@ on:
       - 'assets/css/music-*.css'
       - 'assets/js/music-*.js'
       - 'setup.php'
-      - 'upgrade.php'
       - 'schema.sql'
       - 'includes/bootstrap.php'
       - 'includes/functions.php'
@@ -54,6 +53,9 @@ concurrency:
 
 jobs:
   metadata:
+    concurrency:
+      group: vp3-cloud-test-15
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     services:
@@ -176,6 +178,9 @@ jobs:
           if-no-files-found: ignore
 
   catalog-review-php81:
+    concurrency:
+      group: vp3-cloud-test-8
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -236,6 +241,9 @@ jobs:
           php tests/music-intake-authority-mysql-v1.php
 
   intake:
+    concurrency:
+      group: vp3-cloud-test-17
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     services:

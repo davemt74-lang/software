@@ -71,11 +71,11 @@ on:
       - 'includes/agent-connection-youtube*.php'
       - 'api/chat-stream-v121.php'
       - 'chat.php'
+      - 'page-navigation-v1.js'
       - 'chat.js'
       - 'chat-youtube-v1.js'
       - 'chat-voice.js'
       - 'setup.php'
-      - 'upgrade.php'
       - 'tests/music-chat-*'
       - 'tests/chat-fast-voice-v144.mjs'
       - 'tests/fixtures/music-chat-*'
@@ -93,6 +93,9 @@ concurrency:
 
 jobs:
   music-chat-runtime:
+    concurrency:
+      group: vp3-cloud-test-11
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -243,6 +246,9 @@ jobs:
           node --check chat-voice.js
 
   music-chat-php81:
+    concurrency:
+      group: vp3-cloud-test-12
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -308,6 +314,9 @@ jobs:
           node tests/music-discovery-api-v1.mjs
 
   music-chat-browser:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.browser == 'chromium' && '13' || '14' }}
+      queue: max
     runs-on: ubuntu-latest
     # Include cold OS dependency provisioning before all native browser acceptance steps.
     timeout-minutes: 45

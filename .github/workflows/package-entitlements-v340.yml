@@ -75,6 +75,9 @@ permissions:
 
 jobs:
   entitlement-architecture:
+    concurrency:
+      group: vp3-cloud-test-4
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -274,6 +277,9 @@ jobs:
         run: node tests/system-apps-v200-contract.mjs
 
   phone-runtime:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '13' || '14' }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -289,6 +295,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Prove learning privacy and recover phone projects on SQLite
+        run: |
+          php tests/phone-learning-privacy-v1.php
+          php tests/phone-work-v1.php --learning
+          php tests/phone-work-v1.php --learning --decisions
+          php tests/phone-work-v1.php --recovery
       - name: Assignment, signed callbacks, Chat integration and private recordings
         run: |
           php tests/phone-assignment-isolation-v111.php
@@ -410,6 +422,9 @@ jobs:
           node --check chat.js
 
   phone-mysql:
+    concurrency:
+      group: vp3-cloud-test-7
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -499,6 +514,9 @@ jobs:
           VP3_TEST_MYSQL_USER: root
           VP3_TEST_MYSQL_PASS: fixture_password
         run: |
+          php tests/phone-work-v1.php --learning
+          php tests/phone-work-v1.php --learning --decisions
+          php tests/phone-work-v1.php --recovery
           php tests/phone-transcriptions.php
           php tests/phone-push-delivery-v1.php
           php tests/phone-notification-audit-v1.php
@@ -533,6 +551,9 @@ jobs:
           node tests/chat-phone-http-v1.mjs
 
   phone-browser:
+    concurrency:
+      group: vp3-cloud-test-8
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -547,6 +568,10 @@ jobs:
           coverage: none
       - run: npm install --no-save --ignore-scripts playwright@1.62.1
       - run: bash tools/install-ci-chromium.sh
+      - name: Confirm private comparisons and project recovery in Chromium
+        run: |
+          node tests/phone-project-decisions-browser-v1.mjs
+          node tests/phone-work-browser-v1.mjs --recovery
       - name: Actual PHP projection, browser call controls and bundled SDK
         env:
           PHP_BIN: php
@@ -597,6 +622,9 @@ jobs:
           if-no-files-found: error
 
   phone-media-editor:
+    concurrency:
+      group: vp3-cloud-test-5
+      queue: max
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

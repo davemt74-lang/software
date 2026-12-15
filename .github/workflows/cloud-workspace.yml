@@ -155,6 +155,9 @@ permissions:
 
 jobs:
   workspace-scope:
+    concurrency:
+      group: vp3-cloud-test-18
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -203,6 +206,9 @@ jobs:
               output.write('connection=' + str(connection).lower() + '\n')
           PY_SCOPE
   card-qr-import:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.browser == 'chromium' && '11' || '13' }}
+      queue: max
     needs: workspace-scope
     if: github.event_name != 'pull_request' || needs.workspace-scope.outputs.qr == 'true'
     runs-on: ubuntu-latest
@@ -235,6 +241,9 @@ jobs:
         env:
           QR_BROWSER: ${{ matrix.browser }}
   workspace-browser:
+    concurrency:
+      group: vp3-cloud-test-1
+      queue: max
     needs: workspace-scope
     if: github.event_name != 'pull_request' || needs.workspace-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
@@ -592,6 +601,9 @@ jobs:
       - name: A4 reviewed cognitive staffing browser acceptance
         run: node tests/agent-missions-cloud-a4-browser.mjs
   workspace-mysql:
+    concurrency:
+      group: vp3-cloud-test-2
+      queue: max
     needs: workspace-scope
     if: github.event_name != 'pull_request' || needs.workspace-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
@@ -765,6 +777,9 @@ jobs:
           php tests/agent-activity-hub-v1.php
           php tests/agent-chat-source-v380.php
   image-chat:
+    concurrency:
+      group: vp3-cloud-test-14
+      queue: max
     needs: workspace-scope
     if: github.event_name != 'pull_request' || needs.workspace-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
@@ -840,6 +855,9 @@ jobs:
           retention-days: 14
 
   chat-history-native:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '8' || '7' }}
+      queue: max
     needs: workspace-scope
     if: github.event_name != 'pull_request' || needs.workspace-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
@@ -890,6 +908,9 @@ jobs:
           php tests/phone-test-mode-image-mysql-v1.php
           node tests/chat-phone-http-v1.mjs
   chat-history-progress-browser:
+    concurrency:
+      group: vp3-cloud-test-9
+      queue: max
     needs: workspace-scope
     if: github.event_name != 'pull_request' || needs.workspace-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
@@ -926,6 +947,9 @@ jobs:
           if-no-files-found: warn
 
   canvas-browser:
+    concurrency:
+      group: vp3-cloud-test-15
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1000,6 +1024,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   canvas-mysql:
+    concurrency:
+      group: vp3-cloud-test-16
+      queue: max
     runs-on: ubuntu-latest
     # Native Canvas and Curiosity lifecycle fixtures exceed the former 12-minute limit.
     timeout-minutes: 30

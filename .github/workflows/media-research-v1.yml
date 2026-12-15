@@ -25,7 +25,6 @@ on:
       - 'chat-specialist-rail-v1.js'
       - 'team-chat-v109.css'
       - 'setup.php'
-      - 'upgrade.php'
       - 'tests/media-research*'
       - 'tests/fixtures/media-research*'
       - '.github/workflows/media-research-v1.yml'
@@ -42,6 +41,9 @@ concurrency:
 
 jobs:
   research-runtime:
+    concurrency:
+      group: vp3-cloud-test-12
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -98,6 +100,9 @@ jobs:
           php tests/agent-reminders-v1.php
 
   research-browser:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.browser == 'chromium' && '14' || '15' }}
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
