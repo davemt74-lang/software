@@ -25,6 +25,17 @@ function vp3_work_live_v1(array $r,int $now):bool
     return in_array($r['state'],['pending','accepted'],true)&&(int)$r['expires_epoch']>$now;
 }
 
+// A proposal belongs to this exchange and disappears with its permission or retention.
+function vp3_work_extension_v1(array $r,int $now):?array
+{
+    if(!vp3_work_live_v1($r,$now)||$r['state']!=='accepted')return null;
+    foreach(array_reverse(vp3_work_log_v1($r)) as $event){
+        if(in_array($event['type'],['extended','refused','reschedule'],true))return null;
+        if($event['type']==='extension')return ($event['until']??0)>max($now,(int)$r['work_due'])?$event:null;
+    }
+    return null;
+}
+
 function vp3_work_advice_v1(array $r,int $now):string
 {
     if($r['work_question'])return 'Answer the phone holder’s question before requesting another update.';
@@ -47,6 +58,7 @@ function vp3_work_view_v1(array $r,array $p,int $now):?array
         ||(!vp3_work_live_v1($r,$now)&&($r['state']!=='completed'||!$r['work_revision'])))return null;
     return ['revision'=>(int)$r['work_revision'],'task'=>(int)$r['work_id'],'stage'=>$r['work_stage'],
         'question'=>(bool)$r['work_question'],'events'=>vp3_work_log_v1($r),'due'=>(int)$r['work_due'],
+        'extension'=>vp3_work_extension_v1($r,$now),'limit'=>(int)$r['created_epoch']+28*86400,
         'next'=>(int)$r['work_next'],'advice'=>vp3_work_advice_v1($r,$now)];
 }
 
@@ -59,17 +71,17 @@ function vp3_work_row_v1(PDO $pdo,array $scope):array
 
 // A work update never changes the request version used by draft recovery,
 // acceptance receipts and chunk retries. Serialize changes separately.
-function vp3_work_write_v1(PDO $pdo,array $r,array $changes,string $event,int $now,string $text=''):array
+function vp3_work_write_v1(PDO $pdo,array $r,array $changes,string $event,int $now,string $text='',?int $until=null):array
 {
     if(isset($r['work_watch'])){
         if(in_array($changes['work_stage']??'',['review','approved','changes','declined','canceled'],true)||$event==='stalled')
             $changes['work_watch']=0;
-        elseif(in_array($event,['assigned','offered','started','claimed','in_progress','ask','answer','snooze','reschedule','blocked','photo','file'],true))
+        elseif(in_array($event,['assigned','offered','started','claimed','in_progress','ask','answer','snooze','reschedule','extended','blocked','photo','file'],true))
             $changes['work_watch']=($changes['work_due']??$r['work_due'])>$now+86400?$now+86400:0;
     }
     if($event!==''){
         $log=vp3_work_log_v1($r);
-        $log[]=['revision'=>1+(int)$r['work_revision'],'type'=>$event,'at'=>$now,'note'=>$text];
+        $log[]=['revision'=>1+(int)$r['work_revision'],'type'=>$event,'at'=>$now,'note'=>$text]+($until===null?[]:['until'=>$until]);
         $changes['work_log']=json_encode(array_slice($log,-100),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     }
     $changes['work_revision']=1+(int)$r['work_revision'];
@@ -193,7 +205,7 @@ function vp3_work_notify_v1(PDO $pdo,array $d,array $r,int $now):void
 function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int $now,bool $holder,bool $mainFeed=false):?string
 {
     $action=$input['work_action']??'';
-    $valid=$holder?['ask','started','in_progress','blocked','snooze','photo','file']:['answer','reschedule','approve'];
+    $valid=$holder?['ask','started','in_progress','blocked','snooze','photo','file','extension']:['answer','reschedule','approve','extended','refused'];
     vp3_phone_information_need_v1(in_array($action,$valid,true),403);
     vp3_phone_information_need_v1(vp3_dispatch_current_v1($pdo,$r),409);
     if(($r['work_stage']??'')==='offered')vp3_phone_information_need_v1(in_array($action,['ask','answer'],true),409);
@@ -224,7 +236,26 @@ function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int
             $changes=['work_question'=>$holder?1:0];
         }else{
             vp3_phone_information_need_v1($view['task']>0,409);
-            if($action==='reschedule'){
+            if(in_array($action,['extension','extended','refused'],true)){
+                vp3_phone_information_need_v1($r['state']==='accepted'&&vp3_work_task_open_v1($pdo,$r),409);
+                $pending=vp3_work_extension_v1($r,$now);
+                if($holder){
+                    vp3_phone_information_need_v1(!$pending,409);
+                    $until=vp3_work_schedule_v1(['due'=>$input['due']??null],$now,(int)$r['created_epoch'])['work_due'];
+                    vp3_phone_information_need_v1($until>$view['due']);
+                    if(($input['note']??'')!=='')$note=vp3_phone_information_text_v1($input['note']);
+                }else{
+                    vp3_phone_information_need_v1($mainFeed&&($input['confirmed']??null)===true,403);
+                    vp3_phone_information_need_v1($pending&&$pending['revision']===($input['proposal']??null),409);
+                    $until=$pending['until'];
+                    if($action==='extended'){
+                        // Keep any earlier explicit check-in. Never trust a client-supplied deadline.
+                        $next=$view['next']>$now&&$view['next']<$view['due']?$view['next']:0;
+                        $changes=vp3_work_schedule_v1(['due'=>$until,'next'=>$next],$now,(int)$r['created_epoch']);
+                        vp3_work_task_v1($pdo,$changes+$r,$input,'reschedule');
+                    }
+                }
+            }elseif($action==='reschedule'){
                 $changes=vp3_work_schedule_v1($input,$now,(int)$r['created_epoch']);
                 vp3_work_task_v1($pdo,$changes+$r,$input,'reschedule');
             }elseif($action==='snooze'){
@@ -240,7 +271,7 @@ function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int
             }
         }
     }
-    $row=vp3_work_write_v1($pdo,$r,$changes,$action,$now,$note);
+    $row=vp3_work_write_v1($pdo,$r,$changes,$action,$now,$note,in_array($action,['extension','extended','refused'],true)?$until:null);
     if($holder)vp3_work_publish_v1($pdo,$d,$row,$now);
     else vp3_work_notify_v1($pdo,$d,$row,$now);
     if($action==='approved'&&$step)vp3_project_approved_v1($pdo,$step,$check['outcome'],$now);
@@ -290,6 +321,7 @@ function vp3_work_transition_v1(PDO $pdo,array $r,string $next,int $now):void
 function vp3_work_event_label_v1(string $type):string
 {
     return match($type){
+        'extension'=>'requested more time','extended'=>'approved the new deadline','refused'=>'kept the original deadline',
         'stalled'=>'has no progress update after a day','assigned'=>'was assigned a task','offered'=>'was offered a shared task',
         'declined'=>'declined the task','check'=>'requested a progress update','claimed'=>'claimed the task',
         'ask'=>'asked a question','answer'=>'answered your question','started'=>'started work','in_progress'=>'reported progress',
@@ -347,11 +379,16 @@ function vp3_work_card_v1(PDO $pdo,array $record,int $now):array
     if(!$data)return $none;
     [$r,$event]=$data;
     $text=$r['device_name'].' '.vp3_work_event_label_v1($event['type']).' · '.$r['message'];
+    if($event['type']==='extension'){
+        $open=vp3_work_extension_v1($r,$now);
+        if(!$open||$open['revision']!==$event['revision'])return ['message'=>'This request for more time is closed.','actions'=>[]];
+        $text.="\nRequested deadline · ".gmdate('M j, Y H:i',$open['until']).' UTC';
+    }
     if($event['type']==='declined')$text.="\nCheck the remaining offers or reassign this task in Phone tasks.";
     if($event['type']==='stalled')$text.="\nOpen Phone tasks to check in or choose another phone.";
     if($event['note']!=='')$text.="\n".$event['note'];
     if($event['type']!=='stalled'&&$r['work_revision']==$event['revision']&&vp3_work_live_v1($r,$now))$text.="\n".vp3_work_advice_v1($r,$now);
-    return ['message'=>$text,'actions'=>[['type'=>'open_url','label'=>$r['work_question']?'Answer question':'View progress','url'=>url(str_replace('#','&response=thread&version='.(int)$r['version'].'#',vp3_work_target_v1($r)))]]];
+    return ['message'=>$text,'actions'=>[['type'=>'open_url','label'=>$r['work_question']?'Answer question':($event['type']==='extension'?'Review deadline':'View progress'),'url'=>url(str_replace('#','&response=thread&version='.(int)$r['version'].'#',vp3_work_target_v1($r)))]]];
 }
 
 // A manual close, archive or removal in Tasks & Lists also stops reminders.

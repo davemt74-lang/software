@@ -104,7 +104,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
                 'approved'=>$row['work_stage']==='approved',
                 'answer'=>!$row['work_question']&&vp3_work_live_v1($row,$now),
                 'check'=>vp3_work_live_v1($row,$now)&&vp3_dispatch_current_v1($pdo,$row)&&(int)$row['work_revision']===$event['revision'],
-                'reminder','overdue','reschedule'=>(int)$row['work_revision']===$event['revision']&&vp3_work_live_v1($row,$now)&&vp3_work_task_open_v1($pdo,$row),
+                'reminder','overdue','reschedule','extended','refused'=>(int)$row['work_revision']===$event['revision']&&vp3_work_live_v1($row,$now)&&vp3_work_task_open_v1($pdo,$row),
                 default=>false
             };
             return $opening||$valid?['tab'=>'requests','exchange_id'=>$id]:null;
@@ -378,6 +378,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 $data=vp3_work_event_v1($pdo,$owner,$notice['device_id'],substr($notice['source_ref'],5),$now);
                 if(!$data)return $empty;
                 [$row,$event]=$data;
+                if($event['type']==='extension'&&(vp3_work_extension_v1($row,$now)['revision']??null)!==$event['revision'])return $empty;
                 $caption=[$phoneName.' '.vp3_work_event_label_v1($event['type']).' · #'.substr($row['exchange_id'],0,8),
                     $mode==='preview'?($event['note']?:$row['message']):''];
             } elseif ($notice['kind']==='response' && preg_match('/^[a-f0-9]{32}:/D',$notice['source_ref'])) {

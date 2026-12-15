@@ -138,7 +138,7 @@
     }
     function showWork(card,i){
       const w=i.work,live=['pending','accepted'].includes(i.state);
-      const labels={check:'Owner asked for an update',claimed:'Task claimed',offered:'Shared offer',assigned:'Assigned',started:'Started',in_progress:'In progress',blocked:'Blocked',review:'Awaiting approval',
+      const labels={extension:'More time requested',extended:'New deadline approved',refused:'Deadline request declined',check:'Owner asked for an update',claimed:'Task claimed',offered:'Shared offer',assigned:'Assigned',started:'Started',in_progress:'In progress',blocked:'Blocked',review:'Awaiting approval',
         approved:'Approved',changes:'Changes requested',ask:'Phone asked',answer:'Owner answered',snooze:'Reminder snoozed',
         reminder:'Check-in due',overdue:'Overdue',reschedule:'Schedule updated'};
       const date=t=>new Date(t*1000).toLocaleString();
@@ -161,6 +161,7 @@
         const entry=e=>{
           const row=make('div');
           row.append(make('small',labels[e.type]+' · '+date(e.at)));
+          if(e.until&&['extension','extended','refused'].includes(e.type))row.append(make('small','Proposed deadline · '+date(e.until)));
           if(e.note)row.append(make('p',e.note,'phone-information-text'));
           return row;
         };
@@ -207,6 +208,22 @@
         if(filesReady&&['photo','file'].includes(w.project?.need)){
           if(!w.project.attached)submit('Add required '+w.project.need,w.project.need,()=>({}),panel);
         }else if(filesReady)submit('Add progress photo','photo',()=>({}));
+      }
+      if(canReport&&w.extension)panel.append(make('small','Waiting for approval to extend to '+date(w.extension.until)+'. Your current deadline still applies.'));
+      else if(canReport&&w.limit>Math.max(w.due,Date.now()/1000)+60){
+        const more=make('details'),label=make('label','Requested deadline'),time=make('input');
+        const local=t=>{const d=new Date(t*1000);return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
+        const start=Math.max(w.due,Date.now()/1000);
+        time.type='datetime-local';time.required=true;time.min=local(start+60);time.max=local(w.limit);
+        time.value=local(Math.min(start+3600,w.limit));time.setAttribute('aria-label','Requested deadline');
+        label.append(time);more.append(make('summary','Request more time'),label,make('small','Your deadline stays the same until the owner approves. Any progress note above goes with the request.'));
+        submit('Send deadline request','extension',()=>{
+          if(!time.reportValidity())return;
+          const due=Math.floor(+new Date(time.value)/1000);
+          if(!Number.isFinite(due)||!window.confirm('Request until '+date(due)+'?'))return;
+          return {due,note:note.value.trim()};
+        },more);
+        panel.append(more);
       }
       if(canAsk||canAnswer||canReport){edit.append(note,actions);panel.append(toggle,edit);}
       const afterCheck=w.next===w.due&&w.events.at(-1)?.type==='reminder';
@@ -419,7 +436,7 @@
         const result=await request(action,{...bound(d),...fields});
         if(current(op,k)){
           if(action==='information_work'){
-            if(['ask','answer','started','in_progress','blocked'].includes(fields.work_action))workNotes.delete(fields.exchange_id);
+            if(['ask','answer','started','in_progress','blocked','extension'].includes(fields.work_action))workNotes.delete(fields.exchange_id);
             const photo=result.information.items.find(x=>x.evidence_for===fields.exchange_id&&x.state==='accepted');
             notificationExchange=['photo','file'].includes(fields.work_action)&&photo?photo.exchange_id:fields.exchange_id;
           }

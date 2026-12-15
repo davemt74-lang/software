@@ -88,6 +88,8 @@ function vp3_lesson_missing_v1(string $request):array
 function vp3_lesson_case_v1(PDO $pdo,array $ctx,array $project,int $now):?array
 {
     if($project['state']!=='complete'||[(int)$project['owner_user_id'],(int)$project['agent_id'],(int)$project['conversation_id']]!==$ctx)return null;
+    // A separated branch is not a comparable completion of the original strategy.
+    if(vp3_recovery_links_v1($pdo,$ctx[0],$project['project_id']))return null;
     $steps=vp3_project_steps_v1($pdo,$ctx[0],$project['project_id']);
     if(count($steps)<2||count($steps)>8)return null;
     $facts=[];$phones=[];$start=$now;$end=0;$skipped=0;

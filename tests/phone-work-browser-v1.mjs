@@ -83,7 +83,12 @@ try{
     return thread;
   };
   const before=count('agent_memory_items'),chats=count('chat_conversations');
-  if(process.argv.includes('--routines')){
+  if(process.argv.includes('--recovery')){
+    const {testRecovery}=await import('./fixtures/phone-recovery-browser-v1.mjs');
+    symlinkSync(path.join(repo,'vendor'),path.join(site,'vendor'),'dir');
+    const run=()=>JSON.parse(execFileSync(php,[path.join(site,'phone-push-worker-v1.php')],{encoding:'utf8',cwd:site,timeout:20000}));
+    await testRecovery({mobile,baseURL,mainAction,ok,post,endpoint,ownerPage,holder,button,sql,open,errors,count,chats,before,run});
+  }else if(process.argv.includes('--routines')){
     const {testRoutines}=await import('./fixtures/phone-routines-browser-v1.mjs');
     symlinkSync(path.join(repo,'vendor'),path.join(site,'vendor'),'dir');
     const run=()=>JSON.parse(execFileSync(php,[path.join(site,'phone-push-worker-v1.php')],{encoding:'utf8',cwd:site,timeout:20000}));

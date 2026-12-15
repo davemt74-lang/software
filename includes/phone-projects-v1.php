@@ -204,7 +204,7 @@ function vp3_project_advance_v1(PDO $pdo,array $ctx,string $id,int $now,bool $in
                 $steps[$n]['state']=$state;
             }
         }
-        if(!in_array($state,['approved','skipped'],true))$closed=false;
+        if(!in_array($state,['approved','skipped','moved'],true))$closed=false;
     }
     $state=$closed?'complete':'active';
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_projects_v1 SET revision=revision+1,state=?,updated_epoch=? WHERE owner_user_id=? AND project_id=?',[$state,$now,$uid,$id]);
@@ -225,7 +225,7 @@ function vp3_project_post_v1(PDO $pdo,array $ctx,string $id):void
         default=>(int)$project['revision']===1?'Project started':'Project update'
     };
     $summary=$label.' · '.($counts['approved']??0).' of '.count($steps).' approved';
-    foreach(['assigned'=>'in progress','ready'=>'awaiting your decision','attention'=>'need a recipient','skipped'=>'skipped'] as $state=>$text)
+    foreach(['moved'=>'moved to follow-up','assigned'=>'in progress','ready'=>'awaiting your decision','attention'=>'need a recipient','skipped'=>'skipped'] as $state=>$text)
         if(!empty($counts[$state]))$summary.=' · '.$counts[$state].' '.$text;
     vp3_phone_chat_store_v1($pdo,$ctx[0],$ctx[1],$ctx[2],'',$summary,'project',null,$id);
 }
@@ -241,7 +241,7 @@ function vp3_project_decide_v1(PDO $pdo,array $ctx,array $input,int $now):array
     $uid=$ctx[0];
     if($input['operation']==='project_stop'){
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_steps_v1 SET state='skipped',payload=NULL,recipient=NULL
-            WHERE owner_user_id=? AND project_id=? AND task_id IS NULL",[$uid,$id]);
+            WHERE owner_user_id=? AND project_id=? AND task_id IS NULL AND state<>'moved'",[$uid,$id]);
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_projects_v1 SET state='stopped',revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND project_id=?",[$now,$uid,$id]);
         vp3_project_monitor_v1($pdo,$ctx,$id,$now,false);
         vp3_project_post_v1($pdo,$ctx,$id);
@@ -301,10 +301,19 @@ function vp3_project_board_v1(PDO $pdo,array $ctx,int $now,?string $focus=null,b
 {
     $projects=$single?array_filter([vp3_project_get_v1($pdo,$ctx,$focus)]):vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_projects_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
         ORDER BY CASE WHEN project_id=? THEN 0 WHEN state IN ('active','paused') THEN 1 ELSE 2 END,updated_epoch DESC,project_id LIMIT 20",[...$ctx,$focus])->fetchAll(PDO::FETCH_ASSOC);
-    $result=[];
+    $result=[];$people=null;$recovery=vp3_recovery_ready_v1($pdo);
     foreach($projects as $project){
+        $id=$project['project_id'];$parent=null;$links=[];
+        foreach(vp3_recovery_links_v1($pdo,$ctx[0],$id) as $link){
+            if($link['child_id']===$id)$parent=$link['parent_id'];
+            else $links[$link['ordinal']]=$link['child_id'];
+        }
+        $next=$recovery?(int)vp3_phone_sql_v1($pdo,"SELECT fire_at FROM vp3_phone_routines_v1 WHERE owner_user_id=?
+            AND last_project=? AND state='scheduled'",[$ctx[0],$id])->fetchColumn():0;
         $steps=[];$approved=$skipped=$attention=0;
-        foreach(vp3_project_steps_v1($pdo,$ctx[0],$project['project_id']) as $n=>$s){
+        $raw=vp3_project_steps_v1($pdo,$ctx[0],$id);
+        foreach($raw as $n=>$s){
+            $card=null;$extra=[];
             $state=$s['state'];$task=(int)$s['task_id'];$phone=null;$advice='';$reply='';$due=0;$missing=false;
             $body=$s['payload']?json_decode($s['payload'],true,8,JSON_THROW_ON_ERROR):null;
             if($state==='approved')$approved++;
@@ -340,13 +349,25 @@ function vp3_project_board_v1(PDO $pdo,array $ctx,int $now,?string $focus=null,b
                     if($state==='assigned'){$state='closed';$advice='Task closed outside review. Reopen it in Tasks & Lists or stop this project.';}
                 }
             }
-            if($missing||in_array($state,['attention','ready','closed','blocked','question','stalled','overdue','review','recovery'],true))$attention++;
-            $steps[]=['number'=>$n,'label'=>$s['label'],'after'=>(int)$s['prerequisite'],'when'=>$s['trigger_on'],
+            if($card&&$project['state']==='active'&&$state!=='closed'){
+                $risk=vp3_recovery_risk_v1($card,$now,$next,(int)$s['hours_due'],$missing);
+                $extra=['risk'=>$risk,'extension'=>$card['extension'],'stamp'=>$card['stamp']];
+                if($recovery&&$state!=='review'){
+                    $branch=vp3_recovery_branch_v1($raw,$n);
+                    $extra['branch']=count($branch)<count($raw)?array_keys($branch):[];
+                    $people??=vp3_dispatch_people_v1($pdo,$ctx,$now);
+                    $eligible=vp3_recovery_backups_v1($pdo,$ctx,$route,$people);
+                    $extra['backups']=array_column(array_column($eligible,'binding'),'device_id');
+                }
+            }
+            if(isset($links[$n]))$extra['followup']=$links[$n];
+            if($missing||!empty($extra['risk'])||!empty($extra['extension'])||in_array($state,['attention','ready','closed','blocked','question','stalled','overdue','review','recovery'],true))$attention++;
+            $steps[]=$extra+['number'=>$n,'label'=>$s['label'],'after'=>(int)$s['prerequisite'],'when'=>$s['trigger_on'],
                 'need'=>$s['requirement'],'hours'=>(int)$s['hours_due'],'hold'=>(bool)$s['hold'],'status'=>$state,
                 'task'=>$task,'phone'=>$phone,'advice'=>$advice,'reply'=>$reply,'recipient'=>$s['recipient'],
                 'due'=>$due,'missing'=>$missing,'message'=>!$task&&in_array($state,['ready','waiting'],true)?($body['message']??''):''];
         }
-        $result[]=['id'=>$project['project_id'],'title'=>$project['title'],'state'=>$project['state'],'revision'=>(int)$project['revision'],
+        $result[]=['parent'=>$parent,'next'=>$next,'id'=>$project['project_id'],'title'=>$project['title'],'state'=>$project['state'],'revision'=>(int)$project['revision'],
             'approved'=>$approved,'skipped'=>$skipped,'attention'=>$attention,'steps'=>$steps];
     }
     return $result;
@@ -363,5 +384,29 @@ function vp3_project_card_v1(PDO $pdo,array $record):array
         [$uid,$feed['agent_id'],$feed['conversation_id'],$id])->fetch(PDO::FETCH_ASSOC);
     if(!$project)return $none;
     $url='chat.php?agent='.($feed['agent_id']?:'system').'&conversation_id='.$feed['conversation_id'].'&phone_project='.$id;
-    return ['message'=>$project['title']."\n".$record['answer'],'actions'=>[['type'=>'open_url','label'=>'Open project','url'=>url($url)]]];
+    $message=$project['title']."\n".$record['answer'];
+    $actions=[['type'=>'open_url','label'=>'Open project','url'=>url($url)]];
+    // A feed entry is a view, never an authorization. Resolve the live problem
+    // and offer an exact step preview. Reading a card cannot send work.
+    if(str_starts_with($record['answer'],'Project review')){
+        if($project['state']!=='active')return ['message'=>$project['title']."\nThis project is ".$project['state'].'.','actions'=>$actions];
+        // An old card must never switch to a different step or a new issue.
+        $posted=explode("\n",substr($record['answer'],strlen('Project review · ')));
+        $ctx=[$uid,$feed['agent_id'],$feed['conversation_id']];
+        $current=vp3_project_board_v1($pdo,$ctx,time(),$id,true)[0]??null;
+        $message=$project['title']."\nNo intervention needed now.";
+        foreach($current?vp3_project_issues_v1($current):[] as $n=>$issues){
+            $issues=array_filter($issues,static fn($code)=>in_array('Step '.$n.' · '.VP3_PROJECT_SIGNALS_V1[$code],$posted,true),ARRAY_FILTER_USE_KEY);
+            if(!$issues)continue;
+            $s=reset($issues);$target=vp3_project_url_v1($ctx,$id,$n);
+            $code=array_key_first($issues);
+            $reason=$code==='risk'?$s['risk']:VP3_PROJECT_SIGNALS_V1[$code];
+            $message=$project['title'].' · Step '.$n.' · '.$s['label']."\n".$reason."\n".vp3_recovery_advice_v1($s);
+            $actions=[['type'=>'open_url','label'=>'Review step','url'=>url($target)]];
+            if(!empty($s['branch']))$actions[]=['type'=>'open_url','label'=>'Separate follow-up','url'=>url($target.'&phone_review=separate')];
+            if(!empty($s['backups']))$actions[]=['type'=>'open_url','label'=>'Review backup','url'=>url($target.'&phone_review=backup')];
+            break;
+        }
+    }
+    return compact('message','actions');
 }

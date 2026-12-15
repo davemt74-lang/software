@@ -172,7 +172,7 @@ function vp3_dispatch_card_v1(PDO $pdo,array $route,int $now):array
     }
     $last=(int)$route['changed_epoch'];$ping=0;
     if($r)foreach(vp3_work_log_v1($r) as $event){
-        if(in_array($event['type'],['started','in_progress','blocked','claimed','ask','answer','snooze','reschedule','photo','file'],true))$last=max($last,(int)$event['at']);
+        if(in_array($event['type'],['started','in_progress','blocked','claimed','ask','answer','snooze','reschedule','extended','photo','file'],true))$last=max($last,(int)$event['at']);
         if($event['type']==='check')$ping=(int)$event['at'];
     }
     $last=max($last,(int)($r['accepted_epoch']??0));
@@ -196,7 +196,7 @@ function vp3_dispatch_card_v1(PDO $pdo,array $route,int $now):array
     }
     usort($history,static fn($a,$b)=>$b['at']<=>$a['at']);
     return ['task'=>(int)$route['work_id'],'title'=>$route['subject'],'status'=>$state,'advice'=>$advice,'due'=>$due,
-        'stage'=>$r['work_stage']??'','phones'=>$current,'history'=>array_slice($history,0,20),'shared'=>$shared,'last'=>$last,
+        'extension'=>$r?vp3_work_extension_v1($r,$now):null,'stage'=>$r['work_stage']??'','phones'=>$current,'history'=>array_slice($history,0,20),'shared'=>$shared,'last'=>$last,
         'can_check'=>$r&&!$shared&&!$question&&$state!=='review'&&$ping+1800<=$now,
         'stamp'=>hash('sha256',json_encode($stamp,JSON_THROW_ON_ERROR))];
 }
