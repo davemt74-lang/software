@@ -1,3 +1,4 @@
+import {testProduction} from './hardware-store-production-browser-v3.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -393,7 +394,7 @@ try{
   const create=pricing.locator('#vpc-create');
   check(await create.isDisabled(),'Unreviewed estimate cannot become a Store listing');
   for(const part of await pricing.locator('[data-part]').all()){
-    await part.locator('summary').click();
+    await part.locator(':scope > summary').click();
     await part.getByRole('button',{name:'Add quote',exact:true}).click();
     await part.locator('input[name=supplier]').fill('Private quote');
     await part.locator('input[name=price]').fill('5');
@@ -401,7 +402,7 @@ try{
     await part.locator('select option[value="quote-0"]').waitFor({state:'attached'});
     await part.locator('select').selectOption('quote-0');
     check(await pricing.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Open quote fits mobile width');
-    await part.locator('summary').click();
+    await part.locator(':scope > summary').click();
   }
   await pricing.locator('.vpc-metrics').getByText('$94.38',{exact:true}).waitFor();
   check(await pricing.locator('.vpc-metrics').getByText('$50.00',{exact:true}).isVisible(),'Batch math and payment fees update from live input');
@@ -423,6 +424,7 @@ try{
   await panel.locator('#vps-product-form').waitFor();
   check(await panel.locator('#vps-product-form [name=title]').first().inputValue()==='Assembly trial'&&
     await panel.locator('#vps-product-form [name=status]').inputValue()==='draft','Pricing opens the exact new unpublished product in the catalog');
+  await testProduction({page,panel,builder,storeUrl,check,artifact});
   await page.goto(storeUrl(2)+'&disabled=1');
   check(await page.locator('#vp3HardwareStoreTemplate').count()===0&&await page.locator('#chatComposerShell').isVisible(),'Feature-disabled pages preserve ordinary Chat without a store workspace');
   check(errors.length===0,'No JavaScript runtime errors: '+errors.join('; '));

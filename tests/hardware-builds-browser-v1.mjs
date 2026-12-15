@@ -92,8 +92,11 @@ try{
   await page.evaluate(()=>VP3HardwareBuildsV1.open());await panel.waitFor();
   await page.evaluate(()=>{window.VP3ParticipantContinuity={selectedContext:()=>({participant_id:8})};window.dispatchEvent(new Event('vp3:participant-selection-changed'));});
   await panel.waitFor({state:'detached'});check(await page.locator('#chatComposerShell').isVisible(),'Switching into a participant context clears private build content and preserves Chat');
+  // Finish the outgoing Chat reads before navigating to a different owner in WebKit.
+  await page.waitForLoadState('networkidle');
   await page.goto(origin+'/fixture/hardware?owner=2');
   const forbidden=await page.request.post(origin+'/api/hardware-builds-v1.php',{data:{action:'get',id,csrf_token:'fixture-token-2'}});check(forbidden.status()===404,'A second signed-in account cannot retrieve the first owner’s build');
+  await page.waitForLoadState('networkidle');
   await page.goto(origin+'/fixture/hardware?owner=1');
   const {workbenches}=await import('../agent-discovery-tools-v1.js');
   const planned=workbenches.hardware.run(['Screen for kitchen orders, no camera','Match my description','Custom SDK',130]);

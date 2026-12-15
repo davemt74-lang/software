@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/hardware-builds-config-v1.php';
+require_once __DIR__.'/hardware-builds-production-schema-v3.php';
 
 /** Shared HTTP boundary used by the real endpoint and end-to-end fixtures. */
 function vp3_hardware_http_request_v1(?PDO $pdo,?array $user,string $method,string $raw,string $expectedCsrf,bool $pageBound=true): array
@@ -58,6 +59,7 @@ function vp3_hardware_builds_install_v1(PDO $pdo): void
         updated_at BIGINT NOT NULL,
         FOREIGN KEY (build_id,owner_user_id) REFERENCES vp3_hardware_builds_v1(id,owner_user_id) ON DELETE CASCADE
     )".$options);
+    vp3_production_schema_v3($pdo,$options);
     if (!$mysql) {
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_hardware_owner_v1 ON vp3_hardware_builds_v1(owner_user_id,archived,updated_at)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_hardware_events_v1 ON vp3_hardware_sdk_events_v1(build_id,owner_user_id,build_revision)');
@@ -72,12 +74,13 @@ function vp3_hardware_builds_install_v1(PDO $pdo): void
     }
 }
 
-function vp3_hardware_builds_ready_v1(PDO $pdo,bool $estimates=true): bool
+function vp3_hardware_builds_ready_v1(PDO $pdo,bool $estimates=true,bool $production=true): bool
 {
     try {
         if ($pdo->query('SELECT id,owner_user_id,title,data_json,data_sha256,revision,archived,reported_sdk_version,created_at,updated_at FROM vp3_hardware_builds_v1 WHERE 1=0')===false) return false;
         if ($pdo->query('SELECT id,build_id,owner_user_id,build_revision,event_json,event_sha256,created_at FROM vp3_hardware_sdk_events_v1 WHERE 1=0')===false) return false;
         if ($estimates && $pdo->query('SELECT build_id,owner_user_id,build_revision,revision,assumptions_json,review_hash,product_id,updated_at FROM vp3_hardware_plans_v2 WHERE 1=0')===false) return false;
+        if ($estimates && $production && !vp3_production_ready_v3($pdo)) return false;
         return true;
     } catch (PDOException) { return false; }
 }
@@ -290,6 +293,10 @@ function vp3_hardware_sdk_event_v1(PDO $pdo,array $user,string $buildId,int $exp
 function vp3_hardware_request_v1(PDO $pdo,array $user,array $input): array
 {
     $live=vp3_hardware_scope_v1($pdo,$user);$owner=(int)$live['id'];$action=$input['action']??null;
+    if(is_string($action)&&str_starts_with($action,'prod_')){
+        require_once __DIR__.'/hardware-builds-production-v3.php';
+        return vp3_production_request_v3($pdo,$live,$input);
+    }
     if(in_array($action,['cost_load','cost_review','cost_save','cost_draft'],true)){
         require_once __DIR__.'/hardware-builds-cost-v2.php';
         return ['plan'=>vp3_cost_request_v2($pdo,$live,$input)];

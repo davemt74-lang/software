@@ -75,8 +75,23 @@ function vp3_store_launch_v1(PDO $pdo,array $catalog):array
     if(trim($settings['terms'])==='')$global[]='Add purchase terms';
     if(!function_exists('vp3_hardware_store_payment_ready_v1')||!vp3_hardware_store_payment_ready_v1()
         ||(function_exists('vp3_hardware_store_payment_ready_schema_v1')&&!vp3_hardware_store_payment_ready_schema_v1($pdo)))$global[]='Configure payment and webhook verification';
-    $checks=[];$profiles=vp3_hardware_catalog_v1();
+    $checks=[];$manufactured=[];$profiles=vp3_hardware_catalog_v1();
     foreach($catalog as $p){
+        if($p['kind']==='manufactured'&&$p['status']!=='archived'){
+            $needs=[];
+            if($p['status']!=='published')$needs[]='Review visibility';
+            if(!$p['ready']||$p['availability']!=='in_stock')$needs[]='Review sale status';
+            if(!$p['bom'])$needs[]='List the included parts';
+            if(!trim($p['hardware_revision']))$needs[]='Identify hardware revision';
+            if(!trim($p['description']))$needs[]='Add product description';
+            if(!$p['image_url'])$needs[]='Add product photo';
+            if(!$p['price_cents'])$needs[]='Set retail price';
+            if(!$p['available_quantity'])$needs[]='Check finished stock';
+            if(isset($p['production_count'])&&(!$p['production_count']||$p['stock_on_hand']>$p['production_count']))$needs[]='Review production and transfer inspected units';
+            $manufactured[]=['id'=>$p['id'],'title'=>$p['title'],'needs'=>$needs,'stock'=>$p['available_quantity'],
+                'released'=>$p['production_count']??null,'revision'=>$p['hardware_revision']];
+            continue;
+        }
         if($p['kind']!=='kit'||$p['status']==='archived')continue;
         $needs=[];
         if($p['status']!=='published')$needs[]='Review visibility';
@@ -96,7 +111,7 @@ function vp3_store_launch_v1(PDO $pdo,array $catalog):array
         $proof=$pdo->query("SELECT MAX(e.created_at) FROM vp3_hardware_store_events_v1 e JOIN vp3_hardware_store_payments_v1 p ON p.order_id=e.order_id WHERE e.event_type='payment_verified' AND p.livemode=0")->fetchColumn();
     }
     $overdue=(int)$pdo->query("SELECT COUNT(*) FROM vp3_hardware_store_orders_v1 WHERE ".vp3_store_hold_filter_v1())->fetchColumn();
-    return ['settings'=>$global,'kits'=>$checks,'overdue'=>$overdue,'test_receipt'=>$proof?gmdate('c',(int)$proof):null];
+    return ['settings'=>$global,'kits'=>$checks,'manufactured'=>$manufactured,'overdue'=>$overdue,'test_receipt'=>$proof?gmdate('c',(int)$proof):null];
 }
 
 function vp3_store_hold_filter_v1():string

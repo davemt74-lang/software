@@ -1,0 +1,54 @@
+VP3 Cloud · Hardware Specialist · Production
+
+Install
+Extract the complete Cloud package and run Admin → Database Upgrade.
+The upgrade adds private batch, inspection, event and supplier lookup tables.
+Existing cost estimates and orders stay in place. Enable Hardware Specialist
+in Agent Chat → Specialists → Manage specialists if necessary. No new
+scheduled worker, hardware command or payment provider is required.
+
+Try a design
+1. Open Hardware Specialist → Design a device → Try example. Check the
+   proposed board and extra parts. Preview in 3D and choose Save & price build.
+2. Expand a component and choose Find suppliers & check prices. Search links
+   share that part name with the destination when clicked. A page check reads
+   the public product URL on demand. Confirm part, quantity, price tier, stock,
+   date and inbound freight before saving a quote.
+3. Save the estimate, then choose Plan production. Compare the material
+   requirements at 1, 10, 100 and 1,000 units. Choosing another size updates
+   the estimate. Save again before starting that run. The saved design,
+   checked offers, prices, assumptions and instructions are copied at start.
+4. In Production → Purchases, download the purchase CSV. Approve only the
+   needed lines. VP3 does not place an order. Log the external order reference
+   and amount actually paid per line, including inbound freight. Record the
+   cumulative quantity received for each line. Assembly opens after receipt.
+5. Follow approved manufacturing drawings and procedures. The component
+   diagram groups parts by purpose and does not specify wiring. Record each
+   completed step. A changed design requires a separately reviewed run.
+6. Enter inspection results for each serial. Hold defects for retest or
+   permanently scrap the unit. A pass records a person's observations.
+   Hardware verification and certification are separate from these records.
+7. Record total batch costs. Potential profit assumes each passed device
+   sells at the planned price with the estimated processing fees. Costs
+   include scrapped units. Verify any remaining expenses and actual sales.
+8. A Store administrator can create the private product draft from the
+   matching estimate. Reload the batch, review Inventory and explicitly
+   approve the transfer. Transfer adds passed units only. A published,
+   in-stock listing may immediately sell new inventory. Drafts remain drafts.
+9. Open VP3 Store → Manage catalog → Launch checklist. Add photos, review
+   price and terms, confirm stock and approve publication separately.
+   The original listing is tied to its design revision and component list.
+   Use a separate build for a materially different manufactured product.
+
+Supplier coverage
+Direct lookups use cURL and DOM with a public HTTPS connection to supported
+DigiKey, Mouser, Adafruit or Voltaic V-series product paths. The reader uses
+structured USD offers only. Redirects, blocked pages, absent stock counts and
+unsupported sites require manual confirmation. Enter other suppliers as
+dated quotes. The lookup budget is 60 checks per owner per hour.
+
+Resume and recovery
+Open Hardware Builds → Production → Open batch to resume on another device.
+Reload before repeating an uncertain action. Use Export batch for private
+JSON records, including all revisions. Keep exports private. Cancelling a run
+preserves its history and leaves external orders and payments unchanged.
