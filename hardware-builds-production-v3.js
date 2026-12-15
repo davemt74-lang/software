@@ -3,7 +3,7 @@
   const money=n=>n==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n/100);
   const cents=n=>Math.round(Number(n)*100);
   const stages={purchasing:'Purchasing',assembly:'Assembly',inspection:'Inspection',costs:'Confirm costs',ready:'Ready to transfer',closed:'Complete',cancelled:'Cancelled'};
-  const labels={start:'Plan approved',approve:'Line approved',order:'Order recorded',receive:'Delivery recorded',step:'Assembly step',quality:'Inspection',costs:'Costs recorded',release:'Stock transferred',cancel:'Run cancelled'};
+  const labels={reserve:'Store parts reserved',unreserve:'Store reservation released',start:'Plan approved',approve:'Line approved',order:'Order recorded',receive:'Delivery recorded',step:'Assembly step',quality:'Inspection',costs:'Costs recorded',release:'Stock transferred',cancel:'Run cancelled'};
   function el(tag,cls,...items){
     const e=document.createElement(tag);if(cls)e.className=cls;
     e.append(...items.filter(x=>x!=null));return e;
@@ -172,7 +172,7 @@
     }
     function purchases(b){
       const section=el('div','vpr-group',row(title('Purchase list'),button('Export purchase CSV',()=>shoppingList(b))),
-        note('Approve one line at a time. Place any order yourself on the supplier site, then log its reference and total here. Stock is never reserved by this list.'));
+        note('Approve one line at a time. Place any order yourself on the supplier site, then log its reference and total here. Store reservations use the same stock as checkout. The first assembly step consumes reserved parts.'));
       const groups=new Map();
       for(const [key,part] of Object.entries(b.spec.items)){
         const order=b.work.purchases[key]||{},received=order.received||0,remaining=part.count-received;
@@ -186,6 +186,14 @@
           part.url?link(part.url,'Open supplier page'):null);
         card.dataset.purchase=key;
         if(order.reference)card.append(note('Order '+order.reference+' · '+money(order.paid)+' actual · '+money(order.paid-part.total)+' vs estimate'));
+        const stock=b.stock?.[key];
+        if(order.inventory==='reserved')card.append(note('Store stock reserved until assembly starts.'),form('Release reservation',v=>change('unreserve',{key,approved:!!v.approved},key),check('Return unused parts to available inventory.')));
+        if(order.inventory==='consumed')card.append(note('Store stock consumed at assembly.'));
+        if(stock&&!order.approved_at&&b.stage==='purchasing'){
+          card.append(note(stock.sku+' · '+stock.free+' available · '+part.count+' needed'));
+          if(stock.free>=part.count)card.append(form('Reserve Store parts',v=>change('reserve',{key,revision:stock.revision,cost:cents(v.cost),approved:!!v.approved},key),
+            amount('Total cost of these parts ($)','cost'),check('Set aside '+part.count+' from Store stock for this run.')));
+        }
         if(b.stage==='purchasing'&&remaining){
           if(!order.approved_at){
             card.append(form('Approve line',v=>change('approve',{key,approved:!!v.approved},key),check('I checked this part, price and quantity with the supplier.')));

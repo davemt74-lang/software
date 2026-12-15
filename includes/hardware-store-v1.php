@@ -8,6 +8,8 @@ require_once __DIR__.'/hardware-store-operations-v1.php';
 require_once __DIR__.'/hardware-store-offers-v1.php';
 require_once __DIR__.'/hardware-store-fulfillment-v4.php';
 require_once __DIR__.'/hardware-store-insights-v4.php';
+require_once __DIR__.'/hardware-store-service-v6.php';
+require_once __DIR__.'/hardware-store-notices-v6.php';
 
 const VP3_HARDWARE_STORE_MAX_TOTAL_V1=99999999;
 const VP3_HARDWARE_STORE_MAX_LINES_V1=30;
@@ -114,6 +116,7 @@ function vp3_hardware_store_install_v1(PDO $pdo): void
             ->execute([$id,$sku,$key,'VP3 '.$kit['title'],'A hardware kit based on the saved Hardware Builds configuration. Availability and fulfillment require review. SDK installation is not included.',vp3_hardware_store_json_v1($bom),time(),time()]);
     }
     vp3_dispatch_install_v4($pdo,$options);
+    vp3_store_service_install_v6($pdo,$options);
     vp3_hardware_store_seed_catalog_v2($pdo);
 }
 
@@ -121,6 +124,12 @@ function vp3_hardware_store_ready_v1(PDO $pdo): bool
 {
     try{
         foreach([
+            'vp3_store_bags_v6'=>'transfer_id,owner_user_id,digest,created_at',
+            'vp3_store_packages_v6'=>'id,order_id,tracking,tracking_url,contents_json,shipped_at,delivered_at',
+            'vp3_store_cases_v6'=>'order_id,dispute_id,dispute_status,approved_cents,updated_at',
+            'vp3_store_refunds_v6'=>'id,order_id,unit_id,actor_id,amount,reason,state,reference_id,created_at,updated_at',
+            'vp3_hardware_notices_v6'=>'owner_user_id,source_kind,source_seq,phone_result,created_at',
+            'vp3_store_preferences_v6'=>'owner_user_id,revision,phone_key,enabled,after_seq',
             'vp3_hardware_dispatch_v4'=>'id,unit_id,serial,order_id,current_slot,service,stage,registered_at',
             'vp3_hardware_dispatch_log_v4'=>'order_id,unit_id,order_revision,note',
             'vp3_hardware_reorder_v4'=>'product_id,revision,target_qty,minimum_qty',
@@ -175,7 +184,7 @@ function vp3_hardware_store_settings_save_v1(PDO $pdo,array $user,array $input):
     vp3_hardware_store_fields_v1($input,['expected_revision','settings']);
     $expected=vp3_hardware_store_int_v1($input['expected_revision']??null,1,PHP_INT_MAX,'settings revision');$s=$input['settings']??null;
     if(!is_array($s)||array_is_list($s))throw new InvalidArgumentException('Enter Hardware Store settings.');
-    vp3_hardware_store_fields_v1($s,['checkout_enabled','currency','allowed_countries','shipping_cents','tax_mode','terms']);
+    vp3_hardware_store_fields_v1($s,['checkout_enabled','currency','allowed_countries','shipping_cents','tax_mode','terms','rates','public_shop']);
     if(!is_bool($s['checkout_enabled']??null)||($s['currency']??'')!=='usd'||!in_array($s['tax_mode']??null,['unconfigured','stripe_automatic','no_tax'],true))throw new InvalidArgumentException('Choose valid checkout, currency, and tax settings.');
     $countries=$s['allowed_countries']??null;
     if(!is_array($countries)||!array_is_list($countries)||count($countries)<1||count($countries)>30)throw new InvalidArgumentException('Choose supported shipping countries.');
@@ -185,6 +194,7 @@ function vp3_hardware_store_settings_save_v1(PDO $pdo,array $user,array $input):
     $terms=vp3_hardware_text_v1($s['terms']??'',4000);
     if($s['checkout_enabled']&&($shipping===null||$s['tax_mode']==='unconfigured'||$terms===''))throw new InvalidArgumentException('Set shipping, tax handling, and purchase terms before enabling checkout.');
     $clean=['checkout_enabled'=>$s['checkout_enabled'],'currency'=>'usd','allowed_countries'=>$countries,'shipping_cents'=>$shipping,'tax_mode'=>$s['tax_mode'],'terms'=>$terms];
+    if(isset($s['rates'])||isset($s['public_shop']))$clean+=['rates'=>vp3_store_rates_v6($s),'public_shop'=>$s['public_shop']??false];
     return vp3_hardware_store_atomic_v1($pdo,function()use($pdo,$user,$expected,$clean):array{
         $live=vp3_hardware_store_scope_v1($pdo,$user,true);$current=vp3_hardware_store_settings_v1($pdo,true);
         if($current['revision']!==$expected)throw new RuntimeException('Store settings changed. Reload before saving.',409);
@@ -404,8 +414,9 @@ function vp3_hardware_store_review_v1(PDO $pdo,array $user,array $input,bool $lo
     if(!in_array($shipping['country'],$settings['allowed_countries'],true))$reasons[]='This shipping destination requires a quote.';
     if(!function_exists('vp3_hardware_store_payment_ready_v1')||!vp3_hardware_store_payment_ready_v1()
         ||(function_exists('vp3_hardware_store_payment_ready_schema_v1')&&!vp3_hardware_store_payment_ready_schema_v1($pdo)))$reasons[]='Secure payment is not configured yet.';
-    $ship=(int)($settings['shipping_cents']??0);if($subtotal>VP3_HARDWARE_STORE_MAX_TOTAL_V1-$ship)throw new RuntimeException('This cart is too large for online checkout.',409);
-    $review=['cart_revision'=>(int)$cart['revision'],'items'=>$items,'subtotal_cents'=>$subtotal,'shipping_cents'=>$settings['shipping_cents'],'tax_cents'=>0,
+    $freight=vp3_store_freight_v6($settings,$shipping['country'],$items,$subtotal);
+    $ship=(int)$freight;if($subtotal>VP3_HARDWARE_STORE_MAX_TOTAL_V1-$ship)throw new RuntimeException('This cart is too large for online checkout.',409);
+    $review=['cart_revision'=>(int)$cart['revision'],'items'=>$items,'subtotal_cents'=>$subtotal,'shipping_cents'=>$freight,'tax_cents'=>0,
         'total_cents'=>$subtotal+$ship,'currency'=>$settings['currency'],'tax_mode'=>$settings['tax_mode'],'settings_revision'=>$settings['revision'],
         'terms'=>$settings['terms'],'settings'=>$settings,'can_checkout'=>!$reasons,'reasons'=>array_values(array_unique($reasons))];
     $reviewJson=vp3_hardware_store_json_v1([(int)$user['id'],$review,$shipping,$email]);
@@ -435,6 +446,11 @@ function vp3_hardware_store_order_view_v1(PDO $pdo,array $row): array
     $out['paid_at']=$row['paid_at']===null?null:gmdate('c',(int)$row['paid_at']);$out['hold_expires_at']=$row['hold_expires_at']?(int)$row['hold_expires_at']:null;
     $q=$pdo->prepare('SELECT event_type,detail_json,created_at FROM vp3_hardware_store_events_v1 WHERE order_id=? ORDER BY event_sequence LIMIT 100');$q->execute([$row['id']]);$out['timeline']=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $event)$out['timeline'][]=['type'=>$event['event_type'],'detail'=>json_decode($event['detail_json'],true,16,JSON_THROW_ON_ERROR),'at'=>gmdate('c',(int)$event['created_at'])];
+    if($row['kind']==='purchase'){
+        $out['packages']=vp3_store_packages_v6($pdo,$row['id']);
+        if($row['paid_at'])$out['pieces']=vp3_store_pieces_v6($row);
+        if($row['paid_at']&&function_exists('vp3_store_finances_v6'))$out['finance']=vp3_store_finances_v6($pdo,$row['id']);
+    }
     if($row['kind']==='quote')$out['offer']=vp3_store_current_offer_v1($pdo,$row);
     return $out;
 }
@@ -510,6 +526,8 @@ function vp3_hardware_store_quote_v1(PDO $pdo,array $user,array $input): array
     $digest=hash('sha256',vp3_hardware_store_json_v1(['quote',$buildId,$buildRevision,$cartRevision,$email,$shipping,$note]));
     return vp3_hardware_store_atomic_v1($pdo,function()use($pdo,$user,$request,$email,$note,$shipping,$buildId,$buildRevision,$cartRevision,$digest):array{
         $live=vp3_hardware_store_scope_v1($pdo,$user);$owner=(int)$live['id'];$prior=vp3_hardware_store_prior_order_v1($pdo,$owner,$request,$digest);if($prior)return $prior;
+        $rules=vp3_hardware_store_settings_v1($pdo);
+        if(!empty($rules['rates'])&&!in_array($shipping['country']??null,$rules['allowed_countries'],true))throw new InvalidArgumentException('Include a supported delivery address for this quote.');
         $q=$pdo->prepare("SELECT COUNT(*) FROM vp3_hardware_store_orders_v1 WHERE owner_user_id=? AND kind='quote' AND fulfillment_status IN ('requested','reviewing')");$q->execute([$owner]);
         if((int)$q->fetchColumn()>=100)throw new RuntimeException('Your account has too many open quote requests. Review the existing requests first.',409);
         $snapshot=['items'=>[],'build'=>null,'note'=>$note,'quote_only'=>true,'sdk_installation_available'=>false];
@@ -563,12 +581,12 @@ function vp3_hardware_store_consume_stock_v1(PDO $pdo,array $row): void
 
 function vp3_hardware_store_order_update_v1(PDO $pdo,array $user,array $input): array
 {
-    vp3_hardware_store_fields_v1($input,['id','expected_revision','fulfillment_status','note','tracking_number','tracking_url']);
+    vp3_hardware_store_fields_v1($input,['id','expected_revision','fulfillment_status','note','tracking_number','tracking_url','packages']);
     $id=vp3_hardware_id_v1($input['id']??null);$expected=vp3_hardware_store_int_v1($input['expected_revision']??null,1,PHP_INT_MAX,'order revision');
     $status=vp3_hardware_text_v1($input['fulfillment_status']??null,24,true);$note=vp3_hardware_text_v1($input['note']??'',2000);
     $tracking=vp3_hardware_text_v1($input['tracking_number']??'',100);$url=vp3_hardware_text_v1($input['tracking_url']??'',1000);
     if($url!==''){$parts=parse_url($url);if(!is_array($parts)||($parts['scheme']??'')!=='https'||empty($parts['host'])||isset($parts['user'])||isset($parts['pass'])||preg_match('/[\x00-\x20\x7f]/',$url))throw new InvalidArgumentException('Use an HTTPS shipment tracking link.');}
-    return vp3_hardware_store_atomic_v1($pdo,function()use($pdo,$user,$id,$expected,$status,$note,$tracking,$url):array{
+    return vp3_hardware_store_atomic_v1($pdo,function()use($pdo,$user,$id,$expected,$status,$note,$tracking,$url,$input):array{
         $live=vp3_hardware_store_scope_v1($pdo,$user,true);$row=vp3_hardware_store_order_row_v1($pdo,$id,true);
         if((int)$row['revision']!==$expected)throw new RuntimeException('This order changed. Reload before updating.',409);
         $from=$row['fulfillment_status'];
@@ -581,10 +599,16 @@ function vp3_hardware_store_order_update_v1(PDO $pdo,array $user,array $input): 
             if($row['payment_status']!=='paid')throw new RuntimeException('Only a verified paid order can enter fulfillment.',409);
             $allowed=['awaiting_payment'=>['processing'],'queued'=>['processing'],'processing'=>['ready','shipped'],'ready'=>['shipped','completed'],'shipped'=>['completed'],'completed'=>[]];
             if(!in_array($status,$allowed[$from]??[],true))throw new RuntimeException('Choose the next valid fulfillment step.',409);
+            if(vp3_dispatch_rows_v4($pdo,"SELECT id FROM vp3_store_refunds_v6 WHERE order_id=? AND state IN ('requested','pending')",[$id]))throw new RuntimeException('Review the pending refund before shipping.',409);
+            if(isset($input['packages'])){
+                if($status!=='shipped'||!is_array($input['packages']))throw new InvalidArgumentException('Review the package list.');
+                [$tracking,$url]=vp3_store_ship_v6($pdo,$row,(int)$live['id'],$input['packages']);
+            }
+            if($status==='completed'&&vp3_store_packages_v6($pdo,$id))throw new RuntimeException('Confirm each package separately.',409);
             if($status==='shipped'&&$tracking==='')throw new InvalidArgumentException('Enter the actual shipment tracking number.');
             if($from==='shipped'&&(($tracking!==''&&$tracking!==$row['tracking_number'])||($url!==''&&$url!==$row['tracking_url'])))
                 throw new InvalidArgumentException('Keep the original shipment details when confirming delivery.');
-            vp3_dispatch_ship_v4($pdo,$row,(int)$live['id'],$status,$tracking);
+            if(!isset($input['packages']))vp3_dispatch_ship_v4($pdo,$row,(int)$live['id'],$status,$tracking);
         }
         $pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET fulfillment_status=?,revision=revision+1,tracking_number=?,tracking_url=?,updated_at=? WHERE id=?')
             ->execute([$status,$tracking!==''?$tracking:$row['tracking_number'],$url!==''?$url:$row['tracking_url'],time(),$id]);
@@ -599,6 +623,14 @@ function vp3_hardware_store_request_v1(PDO $pdo,array $user,array $input): array
     if(!is_int($input['owner_id']??null)||$input['owner_id']!==$owner)throw new RuntimeException('The workspace account changed. Reload this page.',403);
     $action=$input['action']??null;if(!is_string($action))throw new InvalidArgumentException('Choose a Hardware Store action.');unset($input['owner_id'],$input['action']);
     switch($action){
+        case 'refund_issue':case 'refund_check':case 'credit_review':
+            require_once __DIR__.'/hardware-store-payments-v1.php';
+            return vp3_store_money_v6($pdo,$user,$action,$input);
+        case 'bag_merge':
+            require_once __DIR__.'/hardware-storefront-v6.php';
+            return vp3_shop_merge_v6($pdo,$user,$input);
+        case 'store_prefs':case 'store_prefs_save':return vp3_store_notifications_v6($pdo,$user,$input,$action==='store_prefs_save');
+        case 'package_delivered':return vp3_store_delivered_v6($pdo,$user,$input);
         case 'dispatch_get':return vp3_dispatch_admin_v4($pdo,$user,$input);
         case 'dispatch_change':return vp3_dispatch_change_v4($pdo,$user,$input,true);
         case 'serial_stock':return vp3_dispatch_stock_v4($pdo,$user,$input);

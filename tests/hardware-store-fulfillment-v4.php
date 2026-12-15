@@ -91,6 +91,16 @@ declare(strict_types=1);
     hs_check($owner(1)['dispatch']['stage']==='delivered'&&!$owner(1)['dispatch']['registered_at'],'Delivery is separate from owner registration');
     $change(1,'register',$otherPick+$confirm);
     $originalDevice=require __DIR__.'/hardware-device-products-v5.php';
+    $provider->sessions[$sid]['_refunded']=500;
+    hsp_deliver($pdo,hsp_event($provider->payment($sid)['latest_charge'],'two_devices_credit','charge.refunded'),$provider);
+    $service=new Vp3DeviceServiceV1($pdo);
+    foreach([$a,$b] as $i=>$label){
+        $status=$service->owner($buyer,(object)['owner_id'=>$buyer['id'],'action'=>'product_status','unit_id'=>$units[$i]['unit_id'],'label_id'=>$label['id']]);
+        hs_check(isset($status['profile']),'A partial credit retains access to registered device '.($i+1));
+    }
+    vp3_store_money_v6($pdo,$admin,'credit_review',['id'=>$id,'credit'=>500,'confirmed'=>true,
+        'reason'=>'Verified price adjustment','expected_revision'=>(int)vp3_hardware_store_order_row_v1($pdo,$id)['revision']],$provider);
+    hs_check(vp3_hardware_store_order_row_v1($pdo,$id)['payment_status']==='paid','Review restores ordinary order operations');
     $change(0,'setup',['setup'=>'installed']+$confirm);
     hs_check($owner(0)['setup']['installation_status']==='installed','Guided setup stored');
     $note=['note'=>'Housing issue'];

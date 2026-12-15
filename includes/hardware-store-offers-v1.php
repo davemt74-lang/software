@@ -53,6 +53,9 @@ function vp3_store_offer_review_v1(PDO $pdo,array $quote,array $terms):array
         $item['line_total_cents']=$item['unit_price_cents']*$qty;
         $subtotal+=$item['line_total_cents'];$items[]=$item;
     }
+    $dest=json_decode($quote['shipping_json'],true,16,JSON_THROW_ON_ERROR)['country']??'';
+    if(!empty($settings['rates'])&&!in_array($dest,$settings['allowed_countries'],true))throw new RuntimeException('A destination is needed for a delivery quote.',409);
+    $settings['shipping_cents']=vp3_store_freight_v6($settings,$dest,$items,$subtotal);
     $total=$subtotal+(int)$settings['shipping_cents'];
     if($total>VP3_HARDWARE_STORE_MAX_TOTAL_V1)throw new RuntimeException('This order exceeds the Store limit.',409);
     $review=['items'=>$items,'settings'=>$settings,'settings_revision'=>$settings['revision'],'terms'=>$settings['terms'],
@@ -106,6 +109,7 @@ function vp3_store_accept_offer_v1(PDO $pdo,array $user,array $input):array
             throw new RuntimeException('Offer expired or changed. Request an updated review.',409);
         $terms=array_intersect_key($offer,array_flip(['quote_id','version','product_id','service_cents','description','expires_at']));
         $review=vp3_store_offer_review_v1($pdo,$quote,$terms);
+        if(!empty($review['settings']['rates'])&&$shipping['country']!==(json_decode($quote['shipping_json'],true,16,JSON_THROW_ON_ERROR)['country']??null))throw new RuntimeException('Request a quote for the new destination.',409);
         if(!hash_equals($review['hash'],$offer['hash'])||!in_array($shipping['country'],$review['settings']['allowed_countries'],true))
             throw new RuntimeException('Product, price, terms or delivery changed. Request a new offer.',409);
         $q=$pdo->prepare("SELECT COUNT(*) FROM vp3_hardware_store_orders_v1 WHERE owner_user_id=? AND kind='purchase' AND payment_status IN ('unpaid','pending') AND fulfillment_status<>'cancelled'");

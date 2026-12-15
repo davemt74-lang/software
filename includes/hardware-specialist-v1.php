@@ -112,19 +112,7 @@ function vp3_hardware_attention_v1(PDO $pdo,array $user,array $seen=[]):?array
     }
     if(function_exists('setting')&&(string)setting('vp3_hardware_store_enabled_v1','1')!=='1')return null;
     vp3_hardware_store_scope_v1($pdo,$user);
-    $q=$pdo->prepare("SELECT e.event_sequence,e.detail_json,o.id,o.revision FROM vp3_hardware_store_events_v1 e
-        JOIN vp3_hardware_store_orders_v1 o ON o.id=e.order_id
-        WHERE o.owner_user_id=? AND o.kind='quote' AND o.fulfillment_status='quoted' AND e.event_type='offer_sent'
-        AND e.event_sequence>? ORDER BY e.event_sequence DESC LIMIT 12");
-    $q->execute([$uid,(int)($seen['offer']??0)]);
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $event){
-        $offer=json_decode($event['detail_json'],true,24);
-        if(($offer['version']??0)!==(int)$event['revision']||($offer['expires_at']??0)<=time())continue;
-        return ['kind'=>'offer','sequence'=>(int)$event['event_sequence'],'id'=>$event['id'],
-            'text'=>'Hardware · Quote '.substr($event['id'],0,8).' is ready for review. The offer is $'.number_format($offer['total_cents']/100,2).
-              ($offer['tax_mode']==='stripe_automatic'?' before tax':'').'. Open VP3 Store → My orders to review the items and terms.'];
-    }
-    return null;
+    return vp3_store_attention_v6($pdo,$uid,$seen);
 }
 
 /** Called by the existing private initiative worker only when higher-priority work has drained. */
@@ -152,7 +140,10 @@ function vp3_hardware_pending_v1(PDO $pdo,array $user,array $policy):bool
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
             VALUES (?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)")->execute([$cid,$item['text'],json_encode($context,JSON_THROW_ON_ERROR)]);
         $pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?')->execute([$cid,$owner]);
-        $seen[$item['kind']]=$item['sequence'];
+        $delivery=vp3_store_phone_notice_v6($pdo,$owner,$item);
+        $pdo->prepare('INSERT INTO vp3_hardware_notices_v6(owner_user_id,source_kind,source_seq,phone_result,created_at) VALUES(?,?,?,?,?)')
+            ->execute([$owner,$item['kind'],$item['sequence'],$delivery,time()]);
+        if($item['kind']==='bench')$seen['bench']=$item['sequence'];
         vp3_personal_setting_store_v1($pdo,$owner,$aid,'hardware','notices',$saved['revision'],$seen);
         return true;
     });

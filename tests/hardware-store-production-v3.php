@@ -75,6 +75,22 @@ require_once dirname(__DIR__).'/includes/hardware-builds-production-v3.php';
     hs_denied(0,fn()=>$event('receive',$first+['received'=>11]),'Over-delivery blocked');
     foreach($prod['spec']['items'] as $key=>$part){
         if($key==='board')continue;
+        if($key==='battery'){
+            $partId=$part['stock_id'];
+            $stock=static fn()=>vp3_hardware_store_product_row_v1($pdo,$partId);
+            $pdo->prepare("UPDATE vp3_hardware_store_products_v1 SET stock_on_hand=?,stock_reserved=1,status='draft',revision=revision+1 WHERE id=?")->execute([$part['count'],$partId]);
+            $reserve=['key'=>$key,'cost'=>$part['total'],'approved'=>true];
+            hs_denied(409,fn()=>$event('reserve',$reserve+['revision'=>(int)$stock()['revision']]),'Manufacturing cannot use reserved checkout stock');
+            $pdo->prepare('UPDATE vp3_hardware_store_products_v1 SET stock_on_hand=stock_on_hand+1,revision=revision+1 WHERE id=?')->execute([$partId]);
+            $hold=$reserve+['revision'=>(int)$stock()['revision']];
+            $event('reserve',$hold);
+            hs_check((int)$stock()['stock_reserved']===$part['count']+1,'Manufacturing adds an inventory hold');
+            $event('unreserve',['key'=>$key]+$approve);
+            hs_check((int)$stock()['stock_reserved']===1,'Release preserves checkout reservation');
+            hs_denied(409,fn()=>$event('reserve',$hold),'A stale stock revision cannot reserve');
+            $event('reserve',$reserve+['revision'=>(int)$stock()['revision']]);
+            continue;
+        }
         $event('approve',['key'=>$key]+$approve);
         $event('order',['key'=>$key,'paid'=>$part['total']]+$log);
         $event('receive',['key'=>$key,'received'=>$part['count']]);
@@ -122,6 +138,7 @@ require_once dirname(__DIR__).'/includes/hardware-builds-production-v3.php';
     $launch=hs_call($admin,'admin_bootstrap')['launch'];
     $listing=array_column($launch['manufactured'],null,'id')[$product];
     hs_check(in_array('Check finished stock',$listing['needs'],true)&&$listing['released']===0,'Manufactured launch review includes missing stock');
+    hs_check(isset($stock)&&(int)$stock()['stock_on_hand']===1&&(int)$stock()['stock_reserved']===1,'Assembly consumes internal parts once and leaves the customer hold');
     $release=['count'=>9,'product_revision'=>$prod['destination']['revision']]+$approve;
     hs_denied(409,fn()=>$event('release',['count'=>10]+$release),'Reject wrong unit count');
     hs_denied(0,fn()=>$event('release',['approved'=>false]+$release),'Require release approval');

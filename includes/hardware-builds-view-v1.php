@@ -119,6 +119,8 @@
     <button class="hw-btn" type="button" id="vhs-order" disabled>Review saved build</button>
   </div>
   <div class="record-note hw-small hw-muted" id="vhs-save-note" aria-live="polite">New private build · save it to your VP3 account</div>
+  <div class="studio-block"><button type="button" id="vhs-versions" class="hw-btn" disabled>Design history</button>
+    <div id="vhs-history" hidden></div></div>
   <div class="storage-row studio-block"><label class="hw-label" for="vhs-saved">Your builds</label><label class="hw-check"><input id="vhs-show-archived" class="hw-check-input" type="checkbox"><span>Include archived</span></label><select class="hw-select" id="vhs-saved"><option value="">Choose a saved build…</option></select><button class="hw-btn" id="vhs-load" type="button">Load</button><button class="hw-btn" id="vhs-archive" type="button" disabled>Archive build</button><button class="hw-btn" id="vhs-discuss" type="button">Discuss with Agent</button></div>
   <div class="hw-small hw-muted studio-foot">Board, battery and speaker footprints use millimeters internally. Accessory geometry, populated heights and exploded spacing are illustrative; no enclosure fit is certified.</div>
 
