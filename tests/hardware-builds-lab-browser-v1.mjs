@@ -1,0 +1,122 @@
+export async function testLab({page,origin,check,artifact}){
+  const root=page.locator('#vp3-hardware-lab'),panel=page.locator('#vp3HardwareBuildsCanvas');
+  const q=k=>root.locator('[data-lab="'+k+'"]'),part=k=>root.locator('[data-part="'+k+'"]');
+  const tool=k=>root.locator('[data-tool="'+k+'"]').click();
+  const view=k=>root.locator('[data-view="'+k+'"]').click();
+  const wait=async (k,pattern)=>q(k).filter({hasText:pattern}).waitFor();
+  const saved=async n=>wait('notice',new RegExp('Saved privately · R'+n+'\\.'));
+  const ready=async()=>wait('checks','Modeled checks passed');
+  const fits=()=>panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1);
+  const url=origin+'/fixture/hardware?owner=1&hardware_builds=1&hardware_lab=1';
+  const sends=[];const monitor=req=>{
+    const path=new URL(req.url()).pathname;
+    if(path.includes('/api/')&&!path.includes('hardware-builds-v1.php'))sends.push(path);
+    if(path==='/fixture/chat-api'&&req.postDataJSON()?.action==='send')sends.push('chat');
+  };
+  page.on('request',monitor);
+  async function backToBuilds(){
+    const diagnostics=page.waitForRequest(r=>r.url().endsWith('/api/hardware-owned-devices-v1.php')&&r.postDataJSON()?.action==='list');
+    await q('back').click();await diagnostics;
+    check(sends.length===1&&sends[0]==='/api/hardware-owned-devices-v1.php','Only returning to Builds resumes owned diagnostics');
+    sends.length=0;
+  }
+  await page.setViewportSize({width:1360,height:1080});
+  await page.goto(url);await ready();
+  const svg=root.locator('svg');
+  await svg.locator('g[data-slot="sensor"]').waitFor({state:'attached'});
+  check(await q('name').inputValue()==='Smart Welcome Mat'&&await q('stats').innerText().then(v=>v.includes('$44.00')),'Mat opens without purchase at modeled cost');
+  check(await fits()&&await page.locator('#chatComposerShell').isVisible(),'Lab retains chat and fits desktop');
+  await page.screenshot({path:artifact+'/lab-desktop.png'});
+  const geometry=()=>svg.locator('g[data-slot="sensor"] polygon').first().getAttribute('points');
+  const initial=await geometry();await view('explode');
+  const changed=async points=>page.waitForFunction(p=>document.querySelector('#vp3-hardware-lab svg [data-slot="sensor"] polygon')?.getAttribute('points')!==p,points);
+  await changed(initial);
+  check(await root.getByRole('button',{name:'Assemble',exact:true}).isVisible(),'Exploded components use distinct elevations');
+  const spread=await geometry();await svg.press('ArrowLeft');await changed(spread);
+  const angle=await geometry();await view('in');await changed(angle);
+  await view('reset');await page.waitForFunction(p=>document.querySelector('#vp3-hardware-lab svg [data-slot="sensor"] polygon')?.getAttribute('points')===p,initial);
+  const pos=await svg.boundingBox();
+  await page.mouse.move(pos.x+pos.width*.5,pos.y+pos.height*.5);await page.mouse.down();
+  await page.mouse.move(pos.x+pos.width*.65,pos.y+pos.height*.6,{steps:5});await page.mouse.up();
+  await changed(initial);check(true,'Pointer rotation, keys, zoom and reset change real geometry');
+  await view('reset');
+  await q('slots').getByText('Supply',{exact:true}).click();
+  check((await q('inspect').innerText()).includes('2000 mAh'),'Component inspection uses selected model');
+  await part('light').selectOption('strip');await wait('checks','compatibility finding');
+  await tool('test');check(await q('sample').isDisabled(),'Simulation gated on voltage mismatch');
+  await tool('review');await q('advice').getByText('Inspect light').click();
+  check(await part('light').evaluate(n=>document.activeElement===n),'Review directs user to component');
+  await part('light').selectOption('led');await part('custom').selectOption('custom');
+  await root.locator('[data-custom="name"]').fill('<b>Sensor</b>');await root.locator('[data-custom="port"]').selectOption('ADC');
+  await wait('checks','available connections');
+  check(await root.locator('b').count()===0,'Custom part text escaped and port limit enforced');
+  await root.locator('[data-custom="port"]').selectOption('I2C');
+  await root.locator('[data-custom="ma"]').fill('1400');await wait('checks','compatibility');
+  await tool('review');check((await q('advice').innerText()).includes('capacity'),'Supply and controller overload explained');
+  await tool('design');await part('custom').selectOption('');await q('budget').fill('40');await wait('checks','$4.00 over budget');
+  await q('budget').fill('65');await q('notes').fill('PRIVATE LAB NOTE');await ready();
+  page.once('dialog',d=>d.dismiss());await q('back').click();
+  check(await root.isVisible()&&await q('notes').inputValue()==='PRIVATE LAB NOTE','Cancel keeps design edits');
+  let dropped=false;
+  const intercept=async route=>{
+    if(!dropped&&route.request().postDataJSON().action==='lab_save'){
+      dropped=true;await route.fetch();await route.fulfill({status:503,json:{ok:false,error:'Fixture lost response'}});
+    }else await route.continue();
+  };
+  await page.route('**/api/hardware-builds-v1.php',intercept);
+  await q('save').click();await wait('notice','Fixture lost response');await q('save').click();await saved(1);
+  await page.unroute('**/api/hardware-builds-v1.php',intercept);
+  const id=await q('projects').inputValue();
+  check(id.length===36&&await q('projects').locator('option').count()===2,'Lost save response retried exactly once');
+  await tool('test');await q('scenario').click();await wait('result','2 events · 2 previews');
+  check(await q('timeline').locator('li').count()===9&&await q('timeline').getByText(/A visitor stepped/).count()===2,'Two visitor previews with held step, fault, disconnect and recovery');
+  await q('record').click();await wait('recordHint','Recorded for R1');
+  check(await q('record').isDisabled(),'Record once per simulation');
+  await tool('review');
+  check((await q('advice').innerText()).includes('Battery reached')&&(await q('advice').innerText()).includes('Extended supply'),'Test findings and quantified supply alternative');
+  await tool('design');await q('threshold').fill('90');await root.locator('[data-cost="board"]').fill('19.25');await ready();
+  await q('save').click();await saved(2);await tool('history');
+  await wait('versions','$2.25 more');
+  check((await q('versions').innerText()).includes('60% → 90%'),'Revision comparison shows trigger and cost');
+  await q('versions').getByText('Replay on this design').click();await wait('result','1 event · 1 preview');
+  check(await q('timeline').locator('li').count()===9,'Replay uses changed threshold against same samples');
+  await q('record').click();await wait('recordHint','Recorded for R2');
+  await tool('history');const pick=q('versions').locator('select');
+  await pick.selectOption({index:2});await wait('versions','Saved test');
+  check((await q('versions').innerText()).includes('Current test'),'Compare current and earlier test');
+  await q('versions').getByText('Restore R1 as new revision').click();await wait('notice','Restored as R3');
+  await tool('design');check(await q('threshold').inputValue()==='60'&&await q('notes').inputValue()==='PRIVATE LAB NOTE','Non-destructive restore');
+  await tool('history');await q('archive').click();await wait('notice','Archived · R4');
+  check(await q('name').isDisabled()&&await q('save').isDisabled(),'Archived project read-only');
+  await q('archive').click();await wait('notice','Reopened · R5');
+  await q('copy').click();check((await q('name').inputValue()).endsWith('copy'),'Design copy starts independently');
+  await q('save').click();await saved(1);
+  await page.goto(url+'&hardware_prototype_id='+id);await wait('version','R5');
+  check(await q('name').inputValue()==='Smart Welcome Mat','Dashboard deep link loads exact project');
+  await backToBuilds();await page.locator('#vhs-lab').click();await ready();
+  for(const [width,profile,name,event] of [[390,'audio','VP3 Audio Assistant','Sound reached'],[320,'camera','VP3 Camera Assistant','The scene changed']]){
+    await page.setViewportSize({width,height:844});await q('picker').click();await q('profile').selectOption(profile);
+    await q('new').click();await ready();
+    check(await q('name').inputValue()===name&&await fits(),name+' mobile design fits '+width+' px');
+    await q('save').click();await saved(1);
+    await tool('test');await q('level').fill('90');await q('sample').click();await wait('timeline',event);
+    await q('battery').fill('0');await q('sample').click();await wait('timeline','Battery empty');
+    check(await fits()&&(await q('result').innerText()).includes('1 unavailable'),name+' mobile samples and empty battery');
+    await q('record').click();await wait('recordHint','Recorded for R1');await tool('review');
+    check(await fits(),name+' review stays in one page');
+    if(profile==='audio'){
+      await tool('history');check(await fits(),'History fits phone');await backToBuilds();await page.locator('#vhs-lab').click();await ready();
+      await panel.evaluate(p=>p.scrollTop=0);await page.screenshot({path:artifact+'/lab-phone.png'});
+    }
+  }
+  await page.locator('#chatInput').fill('Preserve this');await q('discuss').click();
+  const draft=await page.locator('#chatInput').inputValue();
+  check(draft.includes('Preserve this')&&draft.includes('Camera Assistant')&&draft.includes('Simulated only')&&!sends.length,'Owner review is staged with no background send or device traffic');
+  await page.goto(url.replace('owner=1','owner=2')+'&hardware_prototype_id='+id);
+  await wait('notice','Prototype unavailable');
+  check(await q('projects').locator('option').count()===1,'Other account cannot open prototype');
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:3}})));
+  check(await panel.count()===0,'Participant switch removes private lab');
+  await page.setViewportSize({width:1440,height:960});
+  page.off('request',monitor);
+}

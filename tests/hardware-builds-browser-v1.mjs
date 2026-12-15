@@ -123,6 +123,7 @@ try{
   await panel.locator('#vhs-build-name').fill('Mat revision');
   check(!await cost.isVisible(),'Editing a design invalidates the prior price view');
   await page.waitForLoadState('networkidle');
+  await (await import('./hardware-builds-lab-browser-v1.mjs')).testLab({page,origin,check,artifact});
   await page.goto(origin+'/fixture/hardware?owner=1&disabled=1');check(await page.locator('#vp3HardwareBuildsTemplate').count()===0&&await page.locator('#chatComposerShell').isVisible(),'Feature-disabled pages keep legacy Chat without injecting the hardware workspace');
   check(errors.length===0,'No JavaScript runtime errors: '+errors.join('; '));
   console.log(JSON.stringify({checks:checks.length,results:checks},null,2));
