@@ -145,7 +145,7 @@ async function boot() {
         receipt:()=>({kind:'y',id:'11111111-1111-4111-8111-111111111111'})};
       yt=active;starts.push({source:'youtube',id:result.item.source_id,resume:result.resume_ms||0});active.resume();return active;
     }}};
-  const context=vm.createContext({window,document,location:new URL('https://vp3.test/chat.php'),URL,HTMLMediaElement:Media,
+  const context=vm.createContext({window,document,CustomEvent,location:new URL('https://vp3.test/chat.php'),URL,HTMLMediaElement:Media,
     crypto:{randomUUID},sessionStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},
     fetch:server,AbortController,setTimeout,clearTimeout,setInterval(fn){const key=++intervalId;intervals.set(key,fn);return key;},clearInterval:key=>intervals.delete(key),console});
   vm.runInContext(chatCode,context);vm.runInContext(sessionCode,context);
@@ -166,11 +166,19 @@ const panel=await first.open();await settle();
 equal(mutations.length,0,'Opening an empty session is read-only');
 equal(first.starts.length,0,'Reading a session never starts playback');
 first.acknowledge(false);
-await first.attach(musicPayload([['vp3','41']],{automatic:true,intent:'play'}));await settle();
+const learningStarts=[];
+first.window.addEventListener('vp3:learning-play-start',event=>learningStarts.push(copy(event.detail)));
+const automatic=musicPayload([['vp3','41']],{automatic:true,intent:'play'});
+const originalReply=first.addHost();
+originalReply.dataset.chatMessageId='95';
+await first.music.attach(originalReply,automatic,{live:true});await settle();
+equal(learningStarts,[],'Unacknowledged playback gives no learning signal');
 equal(saved.items.length,1,'The actual selected song becomes a saved session');
 equal(saved.session.resume_available,false,'An unacknowledged start does not create a position');
 check(!mutations.at(-1).entries.some(entry=>'title'in entry||'source_id'in entry||'position_ms'in entry),'Checkpoint carries references, not provider metadata or an invented position');
 first.acknowledge(true);first.native.at(-1).emit('vp3:music-listening-receipt');await settle();
+equal(learningStarts,[{owner:11,agent:7,cid:42,reply:95,play:Number(first.native.at(-1).receiptId),action:automatic.autoplay.action_id}],
+  'A confirmed start shares only the exact owner, agent, conversation, reply and action identifiers');
 equal(saved.session.resume_available,true,'A later acknowledged receipt attaches to the exact current queue entry');
 equal(mutations.at(-1).receipt.kind,'n','Start acknowledgement checkpoints immediately without waiting for the periodic fallback');
 equal(saved.session.resume_seconds,36,'The displayed position comes from the server receipt projection');

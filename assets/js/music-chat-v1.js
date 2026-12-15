@@ -360,9 +360,11 @@
               sessionChanged('receipt');
               if (autoAction && current(record)) {
                 const receipt = selection.handle?.receipt();
-                if (receipt?.kind === 'n') window.dispatchEvent(new CustomEvent('vp3:learning-play-start', {detail:{
+                const reply = Number(record.message.dataset.chatMessageId), play = Number(receipt?.id);
+                if (receipt?.kind !== 'n' || !Number.isSafeInteger(reply) || reply < 1 || !Number.isSafeInteger(play) || play < 1) return;
+                window.dispatchEvent(new CustomEvent('vp3:learning-play-start', {detail:{
                   owner:record.payload.owner_user_id, agent:record.payload.agent_id, cid:record.payload.conversation_id,
-                  reply:Number(record.message.dataset.chatMessageId), play:Number(receipt.id), action:autoAction
+                  reply, play, action:autoAction
                 }}));
               }
             }, {signal});
