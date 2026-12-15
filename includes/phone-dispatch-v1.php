@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-delegation-v1.php';
 
 // A durable pointer to the owner's task survives a declined or expired phone
 // request. It contains no recipients, instructions, history or permissions.
@@ -35,13 +36,21 @@ function vp3_dispatch_context_v1(PDO $pdo,int $uid,array $input):array
     $feed=vp3_main_feed_v1($pdo,$uid);
     vp3_phone_information_need_v1($feed&&$feed['agent_id']===($input['agent_id']??null)
         &&$feed['conversation_id']===($input['conversation_id']??null),403);
-    $scope=vp3_private_owner_chat_scope_v1($pdo,['id'=>$uid],$feed['agent_id'],$feed['conversation_id'],true,true);
+    $ctx=[$uid,$feed['agent_id'],$feed['conversation_id']];
+    [$user,$principal]=vp3_dispatch_actor_v1($pdo,$ctx);
+    vp3_task_controls_scope_v1($pdo,$user,$principal,$feed['conversation_id']);
+    return $ctx;
+}
+
+function vp3_dispatch_actor_v1(PDO $pdo,array $ctx):array
+{
+    [$uid,$agent,$chat]=$ctx;
+    $scope=vp3_private_owner_chat_scope_v1($pdo,['id'=>$uid],$agent,$chat,true,true);
     require_once __DIR__.'/agent-task-controls-v1.php';
     if(!function_exists('knowledge_retrieval_v162_owner_session'))require_once __DIR__.'/knowledge-retrieval-v162.php';
     $principal=function_exists('user_agent_principal_v236')?user_agent_principal_v236($scope['user'],$scope['agent']):
-        ['kind'=>$feed['agent_id']?'user_agent':'system','owner_user_id'=>$feed['agent_id']?$uid:0,'agent_id'=>$feed['agent_id']];
-    vp3_task_controls_scope_v1($pdo,$scope['user'],$principal,$feed['conversation_id']);
-    return [$uid,$feed['agent_id'],$feed['conversation_id']];
+        ['kind'=>$agent?'user_agent':'system','owner_user_id'=>$agent?$uid:0,'agent_id'=>$agent,'viewer_user_id'=>$uid];
+    return [$scope['user'],$principal];
 }
 
 function vp3_dispatch_visible_v1(PDO $pdo,int $uid,array $input):bool
@@ -89,7 +98,7 @@ function vp3_dispatch_route_v1(PDO $pdo,array $context,int $id):array
     $route=vp3_phone_sql_v1($pdo,"SELECT t.owner_user_id,t.agent_id AS work_agent,t.conversation_id AS work_chat,
         t.round_id AS work_round,t.task_id AS work_id,t.changed_epoch,m.subject,m.metadata_json
         FROM vp3_phone_work_routes_v1 t JOIN agent_memory_items m ON m.user_id=t.owner_user_id AND m.id=t.task_id
-        WHERE t.owner_user_id=? AND t.agent_id=? AND t.conversation_id=? AND t.task_id=? AND m.memory_type='task'
+        WHERE t.owner_user_id=? AND t.agent_id=? AND t.conversation_id=? AND t.task_id=? AND m.memory_type IN ('task','commitment')
         AND m.is_active=1 AND COALESCE(m.user_agent_id,0)=t.agent_id",[...$context,$id])->fetch(PDO::FETCH_ASSOC);
     vp3_phone_information_need_v1((bool)$route,404);
     return $route;
@@ -109,6 +118,7 @@ function vp3_dispatch_people_v1(PDO $pdo,array $ctx,int $now):array
         FROM vp3_phone_devices_v1 d JOIN vp3_phone_communication_profiles_v1 p ON p.owner_user_id=d.owner_user_id AND p.device_id=d.id
         WHERE d.owner_user_id=? AND d.device_status='approved' AND d.expires_at>? AND p.owner_requests=1 AND p.holder_requests=1 AND p.revision>0
         ORDER BY d.device_name,d.id",[$uid,$now])->fetchAll(PDO::FETCH_ASSOC);
+    $loads=vp3_delegate_load_v1($pdo,$ctx,$now);
     $out=[];
     foreach($phones as $phone){
         $ratings=vp3_phone_sql_v1($pdo,"SELECT work_id,work_rating FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=?
@@ -123,10 +133,17 @@ function vp3_dispatch_people_v1(PDO $pdo,array $ctx,int $now):array
         }
         $votes=array_values($votes);
         $preference=$votes===['yes','yes']?'preferred':($votes===['no','no']?'avoid':'');
-        $out[]=['name'=>$phone['device_name'],'preference'=>$preference,'binding'=>[
+        $load=$loads[$phone['id']]??['open'=>0,'blocked'=>0,'overdue'=>0,'offers'=>0];
+        $cost=$load['open']+3*$load['blocked']+3*$load['overdue']+($preference==='avoid'?4:($preference==='preferred'?-1:0));
+        $out[]=['load'=>$load,'cost'=>$cost,'name'=>$phone['device_name'],'preference'=>$preference,'binding'=>[
             'device_id'=>$phone['id'],'generation'=>(int)$phone['generation'],'profile_id'=>$phone['profile_id'],'profile_revision'=>(int)$phone['revision']]];
     }
-    usort($out,static fn($a,$b)=>array_search($a['preference'],['preferred','','avoid'],true)<=>array_search($b['preference'],['preferred','','avoid'],true));
+    usort($out,static fn($a,$b)=>[$a['cost'],$a['load']['offers']]<=>[$b['cost'],$b['load']['offers']]);
+    foreach($out as $i=>$entry){
+        $out[$i]['suggested']=$i===0&&$entry['preference']!=='avoid'&&
+            ($entry['preference']==='preferred'||(isset($out[1])&&$out[1]['cost']>$entry['cost']));
+        unset($out[$i]['cost']);
+    }
     return $out;
 }
 
@@ -154,7 +171,7 @@ function vp3_dispatch_card_v1(PDO $pdo,array $route,int $now):array
     }
     $last=(int)$route['changed_epoch'];$ping=0;
     if($r)foreach(vp3_work_log_v1($r) as $event){
-        if(in_array($event['type'],['started','in_progress','blocked','claimed','ask','answer','snooze','reschedule'],true))$last=max($last,(int)$event['at']);
+        if(in_array($event['type'],['started','in_progress','blocked','claimed','ask','answer','snooze','reschedule','photo'],true))$last=max($last,(int)$event['at']);
         if($event['type']==='check')$ping=(int)$event['at'];
     }
     $last=max($last,(int)($r['accepted_epoch']??0));
@@ -196,7 +213,7 @@ function vp3_dispatch_board_v1(PDO $pdo,array $ctx,array $input,int $now):array
         catch(RuntimeException $e){if($e->getCode()===404)continue;throw $e;}
         if(vp3_work_task_open_v1($pdo,$route))$out[]=vp3_dispatch_card_v1($pdo,$route,$now);
     }
-    return ['tasks'=>$out,'people'=>vp3_dispatch_people_v1($pdo,$ctx,$now),'before'=>count($ids)>50?(int)$ids[49]:null];
+    return ['tasks'=>$out,'plans'=>vp3_delegate_plans_v1($pdo,$ctx),'people'=>vp3_dispatch_people_v1($pdo,$ctx,$now),'before'=>count($ids)>50?(int)$ids[49]:null];
 }
 
 // All contenders, including other devices, hold the same account row lock.
@@ -225,9 +242,8 @@ function vp3_dispatch_claim_v1(PDO $pdo,array $d,array $r,int $now):void
 
 // No content from the previous holder is used to prepare a new offer. Only
 // fresh owner-authored instructions and the schedule cross the device boundary.
-function vp3_dispatch_send_v1(PDO $pdo,array $ctx,array $input,int $now,?array $route=null):array
+function vp3_dispatch_recipients_v1(PDO $pdo,int $uid,array $input,int $now):array
 {
-    [$uid,$aid,$cid]=$ctx;
     $selected=$input['recipients']??null;
     vp3_phone_information_need_v1(is_array($selected)&&array_is_list($selected)&&count($selected)>=1&&count($selected)<=8);
     $phones=[];
@@ -239,6 +255,13 @@ function vp3_dispatch_send_v1(PDO $pdo,array $ctx,array $input,int $now,?array $
         $profile=vp3_phone_information_scope_v1($pdo,$d,$binding,$now,false);
         $phones[$id]=[$d,$profile];
     }
+    return $phones;
+}
+
+function vp3_dispatch_send_v1(PDO $pdo,array $ctx,array $input,int $now,?array $route=null,int $existing=0):array
+{
+    [$uid,$aid,$cid]=$ctx;
+    $phones=vp3_dispatch_recipients_v1($pdo,$uid,$input,$now);
     $shared=count($phones)>1;$round=bin2hex(random_bytes(16));
     $set=vp3_work_schedule_v1($input,$now,$now)+['work_agent'=>$aid,'work_chat'=>$cid,
         'work_round'=>$round,'work_stage'=>$shared?'offered':'assigned'];
@@ -259,8 +282,8 @@ function vp3_dispatch_send_v1(PDO $pdo,array $ctx,array $input,int $now,?array $
         $r=vp3_work_row_v1($pdo,[$uid,$device,$id]);
         if(!$ids){
             $target=$set+['device_name'=>$shared?'an open group':$d['device_name']]+$r;
-            if($route)$target['work_id']=$route['work_id'];
-            $set['work_id']=vp3_work_task_v1($pdo,$target,$input,$route?'reschedule':'save');
+            if($route||$existing)$target['work_id']=$route['work_id']??$existing;
+            $set['work_id']=vp3_work_task_v1($pdo,$target,$input,($route||$existing)?'reschedule':'save');
             vp3_dispatch_bind_v1($pdo,$route??($set+$r),$round,$now,!$route);
         }
         $row=vp3_work_write_v1($pdo,$r,$set,$set['work_stage'],$now);
@@ -274,6 +297,7 @@ function vp3_dispatch_action_v1(PDO $pdo,int $uid,array $input):array
     $now=time();$ctx=vp3_dispatch_context_v1($pdo,$uid,$input);
     vp3_phone_information_need_v1(vp3_request_thread_ready_v1($pdo),503);
     if($input['operation']==='workboard')return vp3_dispatch_board_v1($pdo,$ctx,$input,$now);
+    if(in_array($input['operation'],['delegate','stop_plan'],true))return vp3_delegate_command_v1($pdo,$ctx,$input,$now);
     $id=$input['task']??null;
     vp3_phone_information_need_v1(is_int($id)&&$id>0);
     $route=vp3_dispatch_route_v1($pdo,$ctx,$id);

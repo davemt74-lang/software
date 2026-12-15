@@ -38,7 +38,7 @@ try {
             $input = ['device_id'=>$deviceId,'before'=>$before === null ? null : (int)$before];
         }
     } elseif ($method === 'POST') {
-        $input = ($_GET['information_file']??null)==='1'?vp3_phone_file_http_json_v1(['information_create_file']):vp3_phone_http_json_v1();
+        $input = ($_GET['information_file']??null)==='1'?vp3_phone_file_http_json_v1(['information_create_file']):vp3_phone_http_json_v1([],['phone_response'=>12288]);
         if (!is_string($input['csrf_token'] ?? null) || !hash_equals(csrf_token(), $input['csrf_token'])) {
             throw new RuntimeException('Session expired.', 419);
         }

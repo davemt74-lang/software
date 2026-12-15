@@ -19,6 +19,7 @@ function vp3_request_thread_install_v1(PDO $pdo):void
         catch(PDOException $e){if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))throw $e;}
     }
     vp3_dispatch_install_v1($pdo);
+    vp3_delegate_install_v1($pdo);
     schema_metadata_ensure_index($pdo,'vp3_phone_information_v1','idx_phone_work_next_v1',['work_next','owner_user_id']);
 }
 
@@ -26,7 +27,7 @@ function vp3_request_thread_ready_v1(PDO $pdo):bool
 {
     foreach(VP3_REQUEST_THREAD_COLUMNS+VP3_WORK_COLUMNS_V1 as $column=>$_)
         if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))return false;
-    return schema_metadata_table_exists($pdo,'vp3_phone_work_routes_v1');
+    return schema_metadata_table_exists($pdo,'vp3_phone_work_routes_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_plans_v1');
 }
 
 function vp3_request_thread_rows_v1(PDO $pdo,array $source,int $now):array

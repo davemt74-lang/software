@@ -116,10 +116,10 @@ function vp3_reply_authorize_v1(PDO $pdo,int $uid,array $input):array
 function vp3_reply_action_v1(PDO $pdo,int $uid,array $input,?callable $vision=null):array
 {
     $op=$input['operation']??'';
-    vp3_phone_information_need_v1(in_array($op,['view','again','analyze','thread','thread_file','follow','receive','resolve','assign','changes','work','rate','workboard','handoff','offer','check_progress'],true));
+    vp3_phone_information_need_v1(in_array($op,['view','again','analyze','thread','thread_file','follow','receive','resolve','assign','changes','work','rate','workboard','handoff','offer','check_progress','delegate','stop_plan'],true));
     vp3_phone_information_need_v1(in_array($op,['view','thread','thread_file','workboard'],true)||($input['confirmed']??null)===true,403);
     $result=vp3_phone_transaction_v1($pdo,static function()use($pdo,$uid,$input,$op){
-        if(in_array($op,['workboard','handoff','check_progress'],true))return vp3_dispatch_action_v1($pdo,$uid,$input);
+        if(in_array($op,['workboard','handoff','check_progress','delegate','stop_plan'],true))return vp3_dispatch_action_v1($pdo,$uid,$input);
         [$user,$d,$p,$r]=vp3_reply_authorize_v1($pdo,$uid,$input);
         $now=time();$scope=vp3_phone_file_scope_v1($r);
         $base=['device_id'=>$d['id'],'exchange_id'=>$r['exchange_id']];

@@ -149,3 +149,19 @@
 .phone-request-thread .dispatch-form input[type=checkbox]{width:18px;height:18px;margin:0;padding:0;accent-color:#155d63}
 .dispatch-form span{overflow-wrap:anywhere}
 @media(max-width:480px){.phone-task-board{padding:0 10px 14px}.phone-task-board button{padding:7px 8px}.dispatch-list .dispatch-card{padding:11px}.phone-task-board .request-schedule input{width:100%;appearance:none}.phone-task-board>header{flex-wrap:wrap}}
+.phone-task-board .dispatch-start{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 12px}
+.dispatch-start>button:first-child{color:#fff;background:#155d63;border-color:#155d63;font-weight:600}
+.dispatch-start small,.dispatch-card small,.dispatch-compose small{font-size:.82rem;opacity:.84}
+.phone-task-board :is(.dispatch-plans,.dispatch-load){padding:10px 0;border-top:1px solid color-mix(in srgb,currentColor 15%,transparent);overflow-wrap:anywhere}
+.phone-task-board :is(.dispatch-plans,.dispatch-load,.dispatch-compose) summary{cursor:pointer;font-size:.94rem;font-weight:600}
+.phone-task-board .dispatch-plans article{margin-top:9px}
+.phone-task-board .dispatch-load>div{display:flex;gap:6px;flex-wrap:wrap;align-items:baseline;justify-content:space-between;margin:9px 0;font-size:.88rem}
+.phone-task-board .dispatch-compose{display:block;margin:0;padding:0;border:0}
+.phone-task-board .dispatch-compose form{margin-top:10px}
+.phone-task-board .dispatch-compose fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.phone-task-board .dispatch-compose fieldset label{padding:10px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:12px}
+.phone-task-board .dispatch-compose fieldset label:has(:checked){background:color-mix(in srgb,#1b9890 12%,transparent);border-color:#15847c}
+.phone-task-board .dispatch-compose select{font:inherit;min-height:42px;border-radius:8px;padding:8px;color:inherit;background:var(--bg,Canvas);border:1px solid color-mix(in srgb,currentColor 32%,transparent)}
+.phone-task-board .dispatch-compose :is(input,select,textarea){font-size:16px;box-sizing:border-box;width:100%}
+.phone-task-board .dispatch-compose input[type=checkbox]{width:18px}
+.phone-task-board .dispatch-compose button[type=submit]{min-height:44px;width:100%}

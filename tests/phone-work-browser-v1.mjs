@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,symlinkSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -81,6 +81,35 @@ try{
     return thread;
   };
   const before=count('agent_memory_items'),chats=count('chat_conversations');
+  if(process.argv.includes('--scheduled-worker')){
+    const at=Math.floor(Date.now()/1000)+3600;
+    const result=ok(await mainAction('phone_response',{operation:'delegate',conversation_id:8,agent_id:0,
+      confirmed:true,plan_id:randomUUID().replaceAll('-',''),title:'Test maintenance',message:'Inspect the kitchen',
+      recipients:[{device_id:d.id,generation:d.generation,profile_id:profile,profile_revision:1}],
+      start:at,due:at+3*86400,repeat:'weekly',count:4,timezone:'America/Phoenix'}));
+    assert.equal(result.state,'scheduled');
+    await phone.close();await main.close();
+    symlinkSync(path.join(repo,'vendor'),path.join(site,'vendor'),'dir');
+    const run=()=>{
+      const output=execFileSync(php,[path.join(site,'phone-push-worker-v1.php')],{encoding:'utf8',cwd:site,timeout:20000});
+      assert.equal(JSON.parse(output).attempted,0);
+    };
+    assert.equal(count('vp3_phone_push_outbox_v1'),0);
+    run();assert.equal(count('vp3_phone_information_v1'),0);
+    sql('$pdo->exec("UPDATE vp3_phone_plans_v1 SET fire_at=".$now);');
+    run();run();
+    assert.equal(count('vp3_phone_information_v1'),1);
+    assert.equal(count('agent_memory_items'),before+1);
+    assert.equal(count('vp3_phone_chat_turns_v1'),1);
+    sql('$pdo->exec("UPDATE vp3_phone_work_routes_v1 SET changed_epoch=".($now-86500));$pdo->exec("UPDATE vp3_phone_information_v1 SET work_watch=".$now);');
+    run();run();
+    assert.equal(count('vp3_phone_chat_turns_v1'),2);
+    assert.equal(count('chat_conversations'),chats);
+    console.log('PASS five real cron launches with both apps closed, no early send, one assignment, one stall notice and zero duplicates');
+  }else if(process.argv.includes('--delegation')){
+    const {testDelegation}=await import('./fixtures/phone-delegation-browser-v1.mjs');
+    await testDelegation({ownerPage,holder,button,sql,open,chat,count,chats,before,errors,mainAction});
+  }else{
   ok(await create(exchange,'question','What needs fixing?'));
   await open();
   const root=pick(exchange);
@@ -186,6 +215,7 @@ try{
   assert.equal(count('chat_conversations'),chats);
   assert.deepEqual(errors,[]);
   console.log('PASS phone task assignment, pre-acceptance question, inline reply, progress, snooze, authorized photo, rework, approval and owner review');
+  }
   }
 } catch(error){
   console.error(logs.split('\n').filter(s=>/Fatal error|Uncaught|Warning|\[4\d\d\]|\[5\d\d\]/.test(s)).slice(-8));throw error;

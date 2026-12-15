@@ -94,6 +94,13 @@
       if (item.due_at) article.append(el('small','Due: ' + item.due_at));
       if (item.reminder) { const r = item.reminder; article.append(el('small','Reminder: ' + r.status + (r.next_at ? ' · ' + new Date(r.next_at).toLocaleString(undefined,{timeZone:r.timezone}) : '') + ' · ' + r.timezone + ' · ' + r.recurrence)); }
       const act = payload => command(item,payload);
+      if (item.kind==='task'&&!item.archived_at&&!['completed','cancelled'].includes(item.status)
+          &&window.VP3PhoneDelegationV1&&!shoppingTraining&&!listAlertsOnly) {
+        actions.append(button('Assign to phone',event=>{
+          if(!event.isTrusted||!live())return;
+          if(!window.VP3PhoneDelegationV1.saved(scope,item))status.textContent='Open Tasks & Lists from your private Main Feed to delegate this task.';
+        }));
+      }
       if (item.kind === 'list') actions.append(button('Share with phones',() => shareView(item)),button('Follow-through',() => followthroughView(item)));
       if (['task','list'].includes(item.kind)&&!item.archived_at&&Number(scope.agent)===0)
         actions.append(button(item.kind==='list'?'Request list research':'Request item research',()=>act({action:'research_interest'})));
