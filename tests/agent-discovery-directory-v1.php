@@ -107,3 +107,4 @@ foreach($full['directory']['items'] as $row){
 echo 'FULL_ROSTER=PASS ('.count($full['directory']['items'])." specialists)\n";
 require __DIR__.'/agent-discovery-prompts-v1.php';
 if(!defined('VP3_DIRECTORY_BROWSER'))require __DIR__.'/agent-discovery-learning-v1.php';
+if(!defined('VP3_DIRECTORY_BROWSER'))require __DIR__.'/agent-discovery-outcomes-v1.php';
