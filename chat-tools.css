@@ -100,3 +100,17 @@
 .phone-check-result:not(:empty){margin-block:10px;overflow-wrap:anywhere;white-space:pre-wrap}
 .phone-check-result img{display:block;max-width:100%;max-height:52vh;object-fit:contain;border-radius:12px;margin-bottom:8px}
 .phone-check-result button{font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:8px;padding:8px 12px;min-height:44px}
+.phone-request-thread{display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr);padding-block:12px;border-block:1px solid color-mix(in srgb,currentColor 20%,transparent)}
+.phone-request-thread .request-choices{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.phone-request-thread strong{margin-inline-end:auto}
+.phone-request-thread ol{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.phone-request-thread li{padding-inline-start:12px;border-inline-start:3px solid color-mix(in srgb,currentColor 28%,transparent);min-width:0}
+.phone-request-thread p{margin:4px 0;line-height:1.45}
+.phone-request-thread p:empty,.phone-request-thread .request-comparison:empty{display:none}
+.phone-request-thread :is(select,textarea){box-sizing:border-box;display:block;width:100%;min-width:0;max-width:100%;font:inherit;padding:10px;border:1px solid currentColor;border-radius:8px;margin-block:6px;color:inherit;background:transparent}
+.phone-request-thread option{background:Canvas;color:CanvasText}
+.phone-request-thread button{white-space:normal;max-width:100%;cursor:pointer}
+.phone-request-thread .request-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.phone-request-thread figure{margin:0;min-width:0}
+.phone-request-thread figure img{width:100%;height:clamp(110px,24vw,310px);object-fit:contain;background:#111}
+.phone-request-thread figcaption{font-size:.92em;margin-block:6px}

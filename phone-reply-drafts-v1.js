@@ -119,6 +119,7 @@
         if(!row||row.version!==version||row.kind!==item.kind||!live())return;
         const bytes=row.bytes?new Uint8Array(row.bytes):textBytes(row.text.trim());
         const fields=describe(bytes,await sha(bytes));
+        if(row.bytes)fields.caption_digest=await sha(textBytes((row.caption||'').trim()));
         if(!live())return;
         try{
           const p=proof(await request('information_verify',fields),fields);
@@ -136,7 +137,7 @@
     }
     const form=make('form'),discard=make('button','Discard draft'),submit=make('button',picker?'Share selected file':'Send response');
     const details=make('small'),preview=make('img'),progress=make('progress');
-    const analysis=make('select'),input=picker?.input||make('textarea');
+    const caption=make('textarea'),analysis=make('select'),input=picker?.input||make('textarea');
     let draft=null,revision='',ready=false,working=false,busy=false,blocked=false,seq=0,writes=Promise.resolve();
     let durable=true;
     form.className='phone-reply-editor';discard.type='button';submit.type='submit';submit.className='phone-primary';
@@ -148,7 +149,17 @@
       hint.textContent=photo?'Large photos are resized on this phone. Review the copy before sharing. Original photos can contain location data.':
         'Choose JPEG, PNG, PDF or plain text. Documents must be under 2 MiB. Files are not scanned.';
       const approval=picker.check.closest('label');
-      approval.before(preview,details);
+      const note=make('label','Caption (optional)');
+      caption.rows=2;caption.maxLength=1000;caption.placeholder='What should the recipient know?';
+      note.append(caption);
+      approval.before(preview,details,note);
+      caption.addEventListener('input',()=>{
+        if(!current()||!draft||busy||working||blocked)return;
+        picker.check.checked=false;
+        const tooLong=textBytes(caption.value.trim()).length>1000;
+        caption.setCustomValidity(tooLong?'Shorten the caption to 1,000 bytes.':'');
+        void save({...draft,caption:caption.value});
+      });
       if(photo){
         const label=make('label','AI analysis');
         analysis.add(new Option('Share photo only','off'));
@@ -165,15 +176,16 @@
     function controls(){
       const unavailable=!ready||busy||working||blocked;
       const invalid=picker?!picker.check.checked:!input.value.trim()||textBytes(input.value.trim()).length>1000;
-      for(const node of [input,discard,analysis,picker?.check,submit]){
+      for(const node of [input,discard,analysis,caption,picker?.check,submit]){
         if(!node)continue;
-        const lock=unavailable||(node===submit&&(!draft||invalid))||(node===picker?.check&&!draft);
+        const lock=unavailable||(node===submit&&(!draft||invalid))||((node===picker?.check||node===caption)&&!draft);
         node.dataset.replyLocked=lock?'1':'0';node.disabled=lock;
       }
       discard.hidden=!draft;
     }
     function show(value){
       if(!picker){input.value=value?.text||'';return;}
+      caption.value=value?.caption||'';caption.setCustomValidity(textBytes(caption.value.trim()).length>1000?'Shorten the caption to 1,000 bytes.':'');
       preview.hidden=true;preview.removeAttribute('src');details.textContent='';
       picker.check.checked=false;analysis.value='off';
       if(!value)return;
@@ -220,7 +232,7 @@
       status.textContent='Preparing your file…';
       try{
         const value=await prepare(file,photo);
-        value.digest=await sha(value.bytes);
+        value.digest=await sha(value.bytes);value.caption=caption.value;
         if(!current())return;
         progress.hidden=true;submit.textContent='Share selected file';
         show(value);await save(value);
@@ -258,6 +270,7 @@
       draft=row;show(row);status.textContent='Draft restored. Review before sending.';
       if(picker&&row.attempted&&live()){
         const fields=describe(new Uint8Array(row.bytes),row.digest);
+        fields.caption_digest=await sha(textBytes((row.caption||'').trim()));
         try{
           const p=proof(await request('information_verify',fields),fields);
           if(!current())return;
@@ -288,6 +301,7 @@
           const digest=await sha(bytes);
           if(picker&&value.digest!==digest)throw Object.assign(Error('The saved file changed. Select the file again.'),{local:true});
           const fields=describe(bytes,digest);
+          if(picker)fields.caption_digest=await sha(textBytes((value.caption||'').trim()));
           const verify=async()=>{ensure();return proof(await request('information_verify',fields),fields);};
           status.textContent='Checking for an existing submission…';
           let p=await verify();
@@ -304,7 +318,8 @@
                 status.textContent='Uploading · '+Math.floor(100*offset/bytes.length)+'% confirmed';
                 const hash=await sha(piece);ensure();
                 const ack=await request('information_chunk',{...fields,offset,chunk:base64(piece),part_digest:hash,
-                  replace_digest:p.previous,share_confirmed:true,allow_analysis:allow});
+                  replace_digest:p.previous,share_confirmed:true,allow_analysis:allow,
+                  ...(offset+piece.length===bytes.length?{caption:(value.caption||'').trim()}:{})});
                 p=proof(ack,fields);
                 if(p.offset<=offset||p.state==='replace')throw Error('Upload stalled');
               }

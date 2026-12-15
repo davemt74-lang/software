@@ -6039,6 +6039,16 @@
     if(initiativePosts.size&&!initiativeIdentityMatchesV1()){
       clearInitiativeReplyV1(true);recoveryStatus('The account or session changed. Refresh Chat before replying to an Agent update.');return;
     }
+    if(!sourceRequest&&!gmailCaptureRequest&&!imageReference&&!historyParticipant&&!initiativeReplyTarget
+        &&!window.VP3ParticipantContinuity?.selectedContext?.()&&!window.VP3ProjectKnowledgeR6?.value?.()?.attachments?.length
+        &&typeof window.VP3PhoneFollowupDraftV1==='function'){
+      const draft=window.VP3PhoneFollowupDraftV1(message);
+      if(draft){
+        if(draft==='prepared'&&input.value===message){input.value='';autoSize();keepDraft('',conversationId);}
+        showChatTurnNotice(draft==='prepared'?'Review the instructions in the open phone conversation. Nothing has been sent.':'Your drafts are unchanged.');
+        return;
+      }
+    }
     const emailComposer = window.VP3EmailComposerV1;
     const emailScope = {owner_key:String(cfg.userId),agent_id:Number(cfg.agentId || 0),conversation_id:Number(conversationId || 0)};
     const emailInstruction = !sourceRequest && !gmailCaptureRequest && !imageReference && !historyParticipant

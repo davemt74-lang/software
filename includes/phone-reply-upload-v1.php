@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+function vp3_reply_caption_v1(array $input):string
+{
+    $value=$input['caption']??'';
+    return $value===''?'':vp3_phone_information_text_v1($value);
+}
+
 // The canonical information exchange owns the final attachment and receipt.
 // Parts are private to a holder. They cannot be viewed, announced or analyzed.
 const VP3_PHONE_REPLY_PART_V1=196608;
@@ -72,7 +78,8 @@ function vp3_reply_transfer_v1(PDO $pdo,array $d,array $p,array $r,string $actio
     if($r['state']==='completed'&&(int)$r['version']===$version+1){
         if($isFile){
             $meta=vp3_phone_file_metadata_v1($pdo,$scope);
-            $same=$meta&&(int)$meta['expires_epoch']>$now&&(int)$meta['byte_count']===$bytes&&hash_equals($meta['digest'],$digest);
+            $captionHash=$checking?($input['caption_digest']??hash('sha256','')):hash('sha256',vp3_reply_caption_v1($input));
+            $same=is_string($captionHash)&&hash_equals(hash('sha256',$r['response']),$captionHash)&&$meta&&(int)$meta['expires_epoch']>$now&&(int)$meta['byte_count']===$bytes&&hash_equals($meta['digest'],$digest);
         }else $same=strlen($r['response'])===$bytes&&hash_equals(hash('sha256',$r['response']),$digest);
         vp3_phone_information_need_v1((bool)$same,409);
         return $proof('complete',$bytes);
@@ -124,6 +131,8 @@ function vp3_reply_transfer_v1(PDO $pdo,array $d,array $p,array $r,string $actio
         $insert->execute();
         return $proof('ready',$offset+strlen($raw));
     }
+    if(isset($input['caption_digest']))vp3_phone_information_need_v1(
+        hash('sha256',vp3_reply_caption_v1($input))===$input['caption_digest'],409);
     $content='';
     foreach(vp3_phone_sql_v1($pdo,'SELECT payload'.$from,$scope) as $part){
         $payload=$part['payload'];

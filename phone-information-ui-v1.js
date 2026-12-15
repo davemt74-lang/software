@@ -144,6 +144,19 @@
         const card=make('article',undefined,'phone-information-item');
         card.dataset.exchangeId=i.exchange_id;
         card.append(make('strong',(i.call_companion===true?'Call companion':kinds[i.kind])+' · '+labels[i.state]));
+        if(i.thread_step){
+          const history=make('details');
+          history.append(make('summary','Follow-up · Request #'+i.thread_root.slice(0,8)));
+          const previous=items.filter(x=>x.thread_root===i.thread_root&&x.thread_step<i.thread_step&&x.message)
+            .sort((a,b)=>a.thread_step-b.thread_step);
+          if(!previous.length)history.append(make('small','Earlier messages are unavailable.'));
+          for(const row of previous){
+            history.append(make('p',row.message,'phone-information-text'));
+            if(row.response)history.append(make('p','You replied · '+row.response,'phone-information-text'));
+            else if(row.attachment)history.append(make('small','Attachment shared'));
+          }
+          card.append(history);
+        }
         if(i.message){
           const message=make('p',i.message,'phone-information-text');
           if(i.call_companion===true){
@@ -160,7 +173,8 @@
           }
           card.append(message);
         }
-        if(i.response)card.append(make('p','Response: '+i.response,'phone-information-text'));
+        if(i.response)card.append(make('p',(['photo_request','file_request'].includes(i.kind)?'Caption: ':'Response: ')+i.response,'phone-information-text'));
+        if(i.review)card.append(make('strong',i.review===2?'Resolved':'Receipt confirmed'));
         if(i.attachment){const f=i.attachment;card.append(make('p',f.filename+' · '+Math.ceil(f.bytes/1024)+' KiB · Unscanned file','phone-information-text'));const get=make('button','Download file');get.type='button';get.addEventListener('click',event=>{if(event.isTrusted)void download(i);});card.append(get);}
         card.append(make('small',new Date(i.created_epoch*1000).toLocaleString()));
         const actions=make('div',undefined,'phone-information-controls');
