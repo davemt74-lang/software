@@ -311,7 +311,7 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
   top.insertBefore(toolJump,top.lastChild);
   if(id==='hardware'){
     top.firstChild.textContent='Hardware Builds';
-    top.append(button('My hardware',()=>hardware('unit')),button('VP3 Store',()=>hardware('store')));
+    top.append(button('Open My hardware',()=>hardware('unit')),button('VP3 Store',()=>hardware('store')));
     const library=node('details','','vp3-hardware-parts');
     library.append(node('summary','Component library'));
     const catalog=window.VP3_HARDWARE_BUILDS_V1?.catalog;
@@ -319,7 +319,7 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
       for(const part of [...Object.values(catalog.boards),...Object.values(catalog.batteries),catalog.speaker]){
         const card=node('div','','vp3-source-card');
         card.append(node('strong',part.name),hint([part.usb,part.connector,part.kind,part.dims?part.dims.join(' × ')+' mm':'',part.note].filter(Boolean).join(' · ')));
-        if(part.ports?.length)card.append(hint(part.ports.map(p=>p.role.replaceAll('_',' ')+' · '+p.connector.replaceAll('_',' ')).join(' / ')));
+        if(part.ports?.length)card.append(hint(part.ports.map(p=>[p.role,p.connector].filter(Boolean).map(value=>value.replaceAll('_',' ')).join(' · ')).join(' / ')));
         if(part.display||part.camera)card.append(hint('Display and camera profile available.'));
         library.append(card);
       }

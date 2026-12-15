@@ -186,9 +186,18 @@ export async function testDirectory(browser,mobile=browser){
     await dialog(phone).getByText('No current activity reported in this Chat.').waitFor();
     await click(phone,'Specialist settings');assert.deepEqual(await phone.evaluate(()=>calls),['settings-gmail']);
     const small=await visit(mobile,320);
+    await small.evaluate(catalog=>{window.VP3_HARDWARE_BUILDS_V1={catalog};},
+      JSON.parse(readFileSync('assets/hardware-builds/catalog-v1.json','utf8')));
     for(const item of items.filter(i=>!['education','operator','curiosity'].includes(i.id))){
       await open(small,item.id);await verify(small,false);await fit(small);
       await dialog(small).locator('[data-tool="'+item.id+'"]').waitFor();
+      if(item.id==='hardware'){
+        const parts=dialog(small).locator('details.vp3-hardware-parts');
+        await parts.locator('summary').click();
+        await parts.getByText(/ESP32-LyraT-Mini/).first().waitFor();
+        assert.match(await parts.innerText(),/wireless network/);
+        await fit(small);
+      }
       await click(small,'Try example');
       await dialog(small).locator('.vp3-bench-copy strong').waitFor();
       await fit(small);

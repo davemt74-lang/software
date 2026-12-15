@@ -348,8 +348,17 @@
     const form=node('form',undefined,'vps-form-grid'),packageId=order.snapshot.build;
     if(packageId){
       const products=s.catalog.filter(p=>p.status==='published'&&p.ready&&(p.kind==='manufactured'||(p.kind==='kit'&&p.kit_id===packageId.kit_id)));
-      const listing=select('product_id',[['','Choose a packed product'],...products.map(p=>[p.id,p.sku+' · '+p.title+' · '+money(p.price_cents)])],offer?.product_id||'');
-      listing.required=true;form.append(label('Fulfillment product',listing,true));
+      const listing=select('product_id',[['','Choose a packed product'],...products.map(p=>[p.id,p.sku+' · '+p.title])],offer?.product_id||'');
+      const selected=node('p',undefined,'vps-muted wide');
+      const showProduct=()=>{
+        const p=products.find(p=>p.id===listing.value);
+        selected.hidden=!p;
+        selected.textContent=p?[p.sku,p.title,money(p.price_cents),'Available '+(p.available_quantity??'unknown')].join(' · '):'';
+      };
+      listing.required=true;listing.addEventListener('change',showProduct);showProduct();
+      const productField=label('Fulfillment product',listing,true);
+      productField.classList.add('vps-offer-product');
+      form.append(productField,selected);
     }
     const work=textArea('description',offer?.description||'',1200);work.required=true;
     form.append(label('Included work and conditions',work,true),label('Service fee per unit (USD)',input('service','0.00',{type:'number',min:0,step:0.01,required:true})),
