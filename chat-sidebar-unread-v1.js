@@ -32,7 +32,7 @@
   }
   async function refresh(){
     if(!current()){clear();return;}
-    if(document.hidden||navigator.onLine===false)return;
+    if(window.VP3PageLeavingV1?.()||document.hidden||navigator.onLine===false)return;
     if(request){queued=true;return;}
     const requested=ids(),key=requested.join(','),token=generation;
     if(!requested.length){clear();return;}

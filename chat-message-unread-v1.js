@@ -142,7 +142,7 @@
   }
 
   async function refresh() {
-    if (stopped) return;
+    if (stopped || window.VP3PageLeavingV1?.()) return;
     if (!configurationMatches()) { reset(true); return; }
     if (loading || acknowledging) { queued = true; return; }
     const id = currentConversation();
@@ -154,6 +154,7 @@
     loading = true;
     try {
       for (let offset = 0; offset < ids.length; offset += 100) {
+        if (window.VP3PageLeavingV1?.()) return;
         const batch = ids.slice(offset,offset + 100);
         const state = await request('GET',batch,token,id);
         if (!scoped(token,id)) return;

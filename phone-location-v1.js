@@ -184,7 +184,10 @@
     const report=(tone,title,hint)=>{
       if(name&&valid()&&serial===seen[name])health?.report(name,tone,title,hint);
     };
-    const perform=()=>transport(action,data,keepalive);
+    const perform=()=>{
+      if(name&&!keepalive&&window.VP3PageLeavingV1?.())throw new DOMException('Page closing','AbortError');
+      return transport(action,data,keepalive);
+    };
     try{
       const result=reads?await reads.read(action,perform,active,()=>report('neutral','Retrying','Waiting for VP3')):await perform();
       if(name&&!valid())throw new DOMException('Connection changed','AbortError');
@@ -198,7 +201,7 @@
       }else if(action==='camera_status')report('ok','Ready','Camera service reachable');
       return result;
     }catch(error){
-      if(name&&valid()&&serial===seen[name])health?.failed(name,error);
+      if(name&&valid()&&serial===seen[name]&&!(error.name==='AbortError'&&window.VP3PageLeavingV1?.()))health?.failed(name,error);
       // A section may lose one permission while pairing remains valid.
       // Ask the authoritative status endpoint before clearing a phone.
       if(action!=='status'&&identity&&valid()&&[401,403,419].includes(error.status)&&error.code!=='unexpected_response')schedulePoll();
@@ -906,7 +909,7 @@
     }).catch(()=>{}).finally(()=>{remoteCheck='';});
   }
   async function poll() {
-    if (!secure || dead || navigator.onLine===false) return false;
+    if (!secure || dead || window.VP3PageLeavingV1?.() || navigator.onLine===false) return false;
     const version=lifecycle;
     try {
       const sample=health?.sample?.();
@@ -1208,7 +1211,7 @@
   window.addEventListener('pageshow',() => { recover=true;dead = false; schedulePoll(true); });
   document.addEventListener('visibilitychange',() => { if (document.hidden){notificationLanding=false;hideOwnerResponse();exchange?.clear();dialer?.invalidate();managedCall?.invalidate();}else {recover=true;schedulePoll(true);if(activeNotice)void openOwnerResponse(activeNotice);} });
   setInterval(() => {
-    if (document.hidden || dead) return;
+    if (document.hidden || dead || window.VP3PageLeavingV1?.()) return;
     if (device || !available) schedulePoll();
     // A stationary device may receive no watch events. A fresh sensor read is required to keep a marker live.
     if (run?.confirmed && canCollect(run) && !run.sending && !run.next) {

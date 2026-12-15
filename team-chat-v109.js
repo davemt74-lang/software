@@ -385,6 +385,8 @@
     if (stopped || polling) return;
     polling = true;
     try {
+      // Keep the normal timer in finally if the user stays on the page.
+      if (window.VP3PageLeavingV1?.()) return;
       const data = await request(endpoint('poll', { since:cursor }));
       if (data.settings) applyRuntimeSettings(data.settings);
       renderDirectory(Array.isArray(data.users) ? data.users : []);

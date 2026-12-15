@@ -59,7 +59,7 @@
     void voiceReady.then(()=>window.STONEFELLOW_NOTIFICATION_CENTER?.announceWhen?.(row.speech,()=>foreground()&&!window.VP3PhoneWorkspaceV1?.attention?.(),{autoReply:false}));
   }
   async function poll(){
-    if(cfg.enabled!==true||!foreground()||inFlight||Date.now()<nextAttempt)return;
+    if(cfg.enabled!==true||window.VP3PageLeavingV1?.()||!foreground()||inFlight||Date.now()<nextAttempt)return;
     const controller=new AbortController();inFlight=controller;const timer=setTimeout(()=>controller.abort(),15000);
     try{const response=await fetch(endpoint.href,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Working-Attention':cfg.binding},body:JSON.stringify({action:'activity',csrf_token:cfg.csrf})});

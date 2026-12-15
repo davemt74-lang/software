@@ -1609,11 +1609,11 @@
   }
 
   async function pollAttention(bootstrap = false, scope = '', generation = attentionGeneration) {
-    if (!attentionIsCurrent(generation)) return;
+    if (window.VP3PageLeavingV1?.() || !attentionIsCurrent(generation)) return;
     const orderScope = scope === 'profile_orders';
     const connectionScope = scope === 'connection_activations';
     if (scope === 'profile' && !document.hidden) await profileAttention?.refresh();
-    if (!attentionIsCurrent(generation)) return;
+    if (window.VP3PageLeavingV1?.() || !attentionIsCurrent(generation)) return;
     if (window.VP3_COGNITIVE_PRESENTATION_V510?.ownsAttention && scope !== 'profile' && !orderScope && !connectionScope) return;
     if (!chatCanvasAvailable()) return;
     if (connectionScope && !canPresentConnectionNotice()) return;

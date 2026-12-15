@@ -731,7 +731,7 @@
     const idle=()=>active()&&!busy&&back.hidden&&!refresh.hidden&&lastData&&
       !body.querySelector('.project-gate:not(.recovery-options)[open],.recovery-options details[open],.project-library[open],.project-history[open],.dispatch-card details[open],.dispatch-compose,.dispatch-card textarea[aria-label="Progress check"]')&&!body.contains(document.activeElement);
     const poll=setInterval(async()=>{
-      if(auto||!idle())return;
+      if(auto||window.VP3PageLeavingV1?.()||!idle())return;
       const before=revision;auto=true;
       try{
         const data=await command('workboard',query()),key=JSON.stringify(data);

@@ -104,7 +104,7 @@
       agent_id:pageAgent,conversation_id:sentContext.conversation_id,working_attention_binding:pageBinding,reason}}));
   }
   async function heartbeat(reason='timer',force=false){
-    if(closed||!currentBinding())return;
+    if(closed||window.VP3PageLeavingV1?.()||!currentBinding())return;
     const state=classify();if(sending)return;if(!force&&state===lastState&&reason!=='timer')return;
     sending=true;const sentContext=context(),sentKey=contextKey(sentContext),sentAvailability=availabilityKey(sentContext);lastSentContext=sentKey;lastSentAvailability=sentAvailability;
     const controller=new AbortController();heartbeatController=controller;
