@@ -101,6 +101,7 @@ function vp3_phone_information_fence_v1(PDO $pdo,array $before,array $after,int 
     // All file grants are revision-bound, including previously completed transfers.
     vp3_phone_file_fence_v1($pdo,$before);
     if(schema_metadata_table_exists($pdo,'vp3_phone_plans_v1'))vp3_delegate_fence_v1($pdo,$before,$now);
+    vp3_project_fence_v1($pdo,$before,$now);
     vp3_reply_clear_v1($pdo,array_slice($scope,0,2));
     if(schema_metadata_column_exists($pdo,'vp3_phone_information_v1','work_log'))
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET work_log=NULL,work_rating=NULL,work_question=0,work_next=0 WHERE owner_user_id=? AND device_id=? AND profile_id=?',$scope);
@@ -162,6 +163,7 @@ function vp3_phone_information_list_v1(PDO $pdo,array $d,array $p,int $now,?stri
         $meta=$available?vp3_phone_file_metadata_v1($pdo,vp3_phone_file_scope_v1($r)):null;
         $view['attachment']=vp3_phone_file_view_v1($r,$p,$now,$meta);
         if(empty($view['call_companion'])&&($work=vp3_work_view_v1($r,$p,$now)))$view['work']=$work;
+        if(isset($view['work'])&&($check=vp3_project_review_v1($pdo,$r,$p,$now)))$view['work']['project']=$check;
         if(!empty($r['work_evidence']))$view['evidence_for']=$r['work_evidence'];
         $items[]=$view;
     }
@@ -302,6 +304,10 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
         return vp3_phone_information_list_v1($pdo,$d,$p,$now);
     }
     vp3_phone_information_need_v1((int)$r['version']===$version&&in_array($state,$from,true),409);
+    if($next==='completed'&&($step=vp3_project_step_v1($pdo,$r))){
+        $check=vp3_project_check_v1($pdo,['response'=>$response,'state'=>'completed']+$r,$p,$now,$step['requirement'],true);
+        vp3_phone_information_need_v1($check['valid'],422);
+    }
     $q=vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET state=?,version=version+1,response=?,message=?,updated_epoch=?,announced=?
         WHERE owner_user_id=? AND device_id=? AND exchange_id=? AND version=?',
         [$next,$response,$next==='canceled'?'':$r['message'],$now,$holder?0:1,...$scope,$version]);

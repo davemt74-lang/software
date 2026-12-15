@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
-import { localPort, preparePhoneSite } from './fixtures/phone-site-v1.mjs';
+import { localPort, preparePhoneSite, watchPhoneApi } from './fixtures/phone-site-v1.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -268,6 +268,7 @@ async function browserJourney(baseURL, owner, other) {
   await verifyInstalledPairing(baseURL,desktop,owner);
   const map = await desktop.newPage();
   const phone = await handset.newPage();
+  const phoneIdle = watchPhoneApi(phone);
   const errors = [];
   for (const page of [map, phone]) page.on('pageerror', error => errors.push(error.message));
   let gpsRequests = 0;
@@ -582,7 +583,11 @@ async function browserJourney(baseURL, owner, other) {
   const late = await phoneApi(handset, 'fix', { device_id: deviceId, generation: device.generation, ...gps, fix_at: Math.floor(Date.now()/1000) });
   assert.equal(late.status, 409);
   await map.locator('#phone-map .phone-map-marker').first().waitFor({ state: 'hidden' });
+  await phoneIdle();
+  const statusOnReload = phone.waitForResponse(r => new URL(r.url()).pathname === phoneEndpoint &&
+    r.request().postDataJSON()?.action === 'status' && r.ok());
   await phone.reload();
+  await statusOnReload;
   const restartPoint = { ...gps, longitude: -112.07304 };
   await startWithFreshSensorReading(phone, handset, restartPoint);
   await requireLiveFix('Phone did not resume after deliberate local restart', restartPoint);
@@ -591,7 +596,7 @@ async function browserJourney(baseURL, owner, other) {
   await phone.locator('#phone-stop').click();
   await eventually('Phone stop did not reach owner', async () =>
     check(await ownerApi(desktop, owner), 'phone stop read').devices[0]?.location_state === 'off');
-  await multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map, handset, phone, deviceId,
+  await multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map, handset, phone, phoneIdle, deviceId,
     errors, currentWatchAccuracy: () => highAccuracyWatch });
   // Disconnect the pairing immediately, even if the map last showed its previous GPS generation.
   await map.locator('#phone-detail [data-action=revoke]').click();
@@ -649,7 +654,7 @@ async function verifyPhoneTabs(phone) {
   await connection.click();
 }
 
-async function multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map, handset, phone, deviceId,
+async function multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map, handset, phone, phoneIdle, deviceId,
     errors, currentWatchAccuracy }) {
   const pixelPoint = { latitude: gps.latitude + 0.18, longitude: gps.longitude - 0.09, accuracy: 18 };
   const android = await browser.newContext({ ...devices['Pixel 7'], baseURL, permissions: ['geolocation'],
@@ -707,7 +712,7 @@ async function multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map
   assert.ok(studio);
   await verifyArrivalJourney({ ownerContext:desktop, owner, otherContext:outsider, other,
     selectedPhone:handset, guestPhone:android, selectedId:deviceId, selectedName:'Field iPhone', place:studio,
-    handsetPage:phone });
+    handsetPage:phone, phoneIdle });
   const first = (await state()).find(d => d.id === deviceId);
   assert.equal(currentWatchAccuracy(), true, 'iPhone should initially request high accuracy');
   const proposed = { device_id: deviceId, generation: first.generation, preferences_version: first.preferences_version,
@@ -1008,7 +1013,7 @@ async function historyAndPlacesJourney({ desktop, owner, map, handset, phone, an
 
 
 async function verifyArrivalJourney({ ownerContext, owner, otherContext, other, selectedPhone, guestPhone,
-  selectedId, selectedName, place, handsetPage }) {
+  selectedId, selectedName, place, handsetPage, phoneIdle }) {
   const status = async phone => check(await phoneApi(phone, 'status'), 'phone arrival status').device;
   const send = async (message, key = randomUUID()) => check(await chatApi(ownerContext, owner, 'send',
     { message, idempotency_key:key }), message);
@@ -1104,6 +1109,7 @@ async function verifyArrivalJourney({ ownerContext, owner, otherContext, other, 
   assert.deepEqual(await updates(), [], 'Reopening Chat cannot re-announce either visit');
   assert.deepEqual(check(await ownerApi(ownerContext,owner,'history',{device_id:selectedId}), 'live-only arrivals').points, []);
   if (handsetPage) {
+    await phoneIdle();
     await handsetPage.reload();
     await eventually('Reload must relinquish the interrupted live session', async () => (await status(selectedPhone)).location_state === 'off');
     await startWithFreshSensorReading(handsetPage, selectedPhone, { ...inside, latitude:place.latitude + 0.00004 });

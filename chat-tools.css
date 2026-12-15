@@ -166,3 +166,32 @@
 .phone-task-board .dispatch-compose :is(input,select,textarea){font-size:16px;box-sizing:border-box;width:100%}
 .phone-task-board .dispatch-compose input[type=checkbox]{width:18px}
 .phone-task-board .dispatch-compose button[type=submit]{min-height:44px;width:100%}
+/* Project editing and review share the Phone tasks scroll surface. */
+.phone-task-board :is(.project-list,.project-editor){overflow-wrap:anywhere;min-width:0;margin:12px 0 18px}
+.phone-task-board :is(.project-list,.project-editor) h3{font-size:1.03rem;margin:8px 0}
+.phone-task-board :is(.project-list,.project-editor) small{display:block;font-size:.84rem;line-height:1.45;opacity:.85}
+.phone-task-board :is(.project-card,.project-editor fieldset,.project-review article){box-sizing:border-box;min-width:0;border:1px solid color-mix(in srgb,currentColor 21%,transparent);border-radius:14px;padding:14px;margin:12px 0}
+.phone-task-board :is(.project-card,.project-editor) :is(p,small){margin:3px 0 7px}
+.phone-task-board .project-card summary{cursor:pointer}
+.phone-task-board .project-card>summary{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.phone-task-board .project-card>summary:after{content:'+';font-size:1.3rem}
+.phone-task-board .project-card[open]>summary:after{content:'−'}
+.phone-task-board .project-card>summary>span{flex:1;min-width:0}
+.phone-task-board .project-card>summary>b{padding:5px 7px;font-size:.8rem;color:#0e514e;background:#d5f1e8;border-radius:8px}
+.phone-task-board .project-card progress{width:100%;height:9px;accent-color:#156a63;margin:5px 0}
+.phone-task-board .project-card article,.phone-task-board .project-review article{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;font-size:.93rem;line-height:1.4}
+.phone-task-board .project-card article{border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);padding:12px 0}
+.phone-task-board .project-card article>button{justify-self:start}
+.phone-task-board .project-card article>p,.phone-task-board .project-review article>p{white-space:pre-wrap}
+.phone-task-board .project-gate{padding:10px;border-radius:10px;background:color-mix(in srgb,#388a80 10%,transparent)}
+.phone-task-board .project-gate summary{font-weight:600;padding:6px 0}
+.phone-task-board :is(.project-editor,.project-gate) label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;font-size:.92rem;margin:10px 0}
+.phone-task-board :is(.project-editor,.project-gate) :is(input,select,textarea){min-width:0;width:100%;font:inherit;font-size:16px;padding:9px;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 28%,transparent);background:var(--bg,Canvas);color:inherit;border-radius:8px;min-height:44px}
+.phone-task-board .project-editor .project-hold{grid-template-columns:24px minmax(0,1fr);align-items:center}
+.phone-task-board .project-editor input[type=checkbox]{width:20px;height:20px;min-height:0;margin:0;accent-color:#155d63}
+.phone-task-board .project-editor legend{font-size:.94rem;font-weight:650;padding:0 6px}
+.phone-task-board .project-editor :is(fieldset,.project-review){scroll-margin-top:70px}
+.phone-task-board button.project-primary{display:block;min-height:44px;width:100%;margin:10px 0;color:white;background:#155d63;border-color:#155d63;font-weight:600}
+.phone-task-board button:disabled{cursor:default;opacity:.55}
+.phone-task-board .project-editor,.phone-task-board .project-card{scroll-margin-top:76px}
+@media(max-width:410px){.phone-task-board :is(.project-card,.project-editor fieldset,.project-review article){padding:10px}.phone-task-board .project-card>summary{flex-wrap:wrap}.phone-task-board .project-card>summary>span{min-width:112px}}

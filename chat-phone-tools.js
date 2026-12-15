@@ -99,6 +99,11 @@
     const post=link?.closest('[data-chat-message-role="assistant"]');
     if(!post)return;
     const url=new URL(link.href),action=url.searchParams.get('assist'),id=url.searchParams.get('device_id');
+    const project=url.searchParams.get('phone_project');
+    if(projectsUI&&project&&url.origin===location.origin&&url.pathname===location.pathname&&link.textContent==='Open project'
+        &&/^[a-f0-9]{32}$/.test(project)&&scopeNow()?.conversation===Number(post.dataset.chatConversationId)){
+      event.preventDefault();openBoard(0,{project});return;
+    }
     if(url.origin!==location.origin||url.pathname!==new URL('phone-tracking.php',location.href).pathname
        ||!/^[a-f0-9]{32}$/.test(id||''))return;
     const reply=url.searchParams.get('response');
@@ -212,6 +217,7 @@
     return preview(kind,instruction[0].toUpperCase()+instruction.slice(1));
   };
   // Main Feed and the inline conversation share the same private task record.
+  const projectsUI=window.VP3PhoneProjectsV1;
   const boardButton=button('Phone tasks');
   quick.append(boardButton);
   const scopeNow=()=>window.STONEFELLOW_CHAT_CONTINUITY?.phoneCameraScope?.();
@@ -226,6 +232,8 @@
   const normalized=value=>String(value).normalize('NFKC').trim().toLocaleLowerCase().replace(/\s+/g,' ');
   function interpret(value){
     const line=value.trim().replace(/’/g,"'").replace(/[.?!]+$/,'').replace(/^please\s+/i,'');
+    const project=projectsUI?.interpret(line);
+    if(project)return project;
     if(/^(?:who (?:has|is doing) (?:the )?most (?:outstanding |open )?(?:work|tasks)|show (?:me )?(?:the )?(?:phone tasks|phone workload|phone assignments))$/i.test(line))
       return {workload:true};
     const status=/^(?:what is|what's) (.{1,60}?) working on$/i.exec(line);
@@ -443,7 +451,13 @@
     const close=button('Close'),refresh=button('Refresh'),back=button('All tasks');
     dialog.className='phone-task-board';dialog.setAttribute('aria-label','Phone tasks');
     head.append(title,back,refresh,close);dialog.append(head,body);document.body.append(dialog);
-    let revision=0,busy=false,filter='',snapshot=[],plans=[],lastData='',auto=false;
+    let revision=0,busy=false,filter='',snapshot=[],plans=[],lastData='',auto=false,projects=[],projectFocus=intent?.project;
+    const expandedProjects=new Set();
+    let pinnedProject=projectFocus;
+    const query=before=>({
+      ...(before?{before}:{}),
+      ...(pinnedProject?{project_focus:pinnedProject}:{})
+    });
     const active=()=>{
       const s=scopeNow();
       return dialog.open&&!document.hidden&&s?.owner===start.owner&&s.agent===start.agent&&s.conversation===start.conversation
@@ -498,6 +512,22 @@
             (result.task&&result.state==='scheduled'?' Repeats scheduled.':''));
         }finally{busy=false;}
       },draft);
+    }
+    const projectCommand=async(op,fields)=>{
+      if(busy||!active())throw Error();
+      busy=true;refresh.disabled=true;
+      try{
+        const result=await command(op,{...fields,confirmed:true});
+        pinnedProject=projectFocus=result.project_id;intent=null;filter='';
+        await load(result.replayed?'This project was already saved.':op==='project_start'?'Project started.':
+          op==='project_stop'?'Future steps stopped.':op==='project_skip'?'Step skipped.':'Step sent.');
+      }finally{busy=false;refresh.disabled=false;}
+    };
+    function buildProject(people,draft){
+      const box=el('section');
+      back.hidden=false;refresh.hidden=true;
+      body.replaceChildren(box);dialog.scrollTop=0;
+      projectsUI.compose(box,people,draft,projectCommand);
     }
     function schedules(people,plans){
       const section=el('details');
@@ -565,7 +595,13 @@
       const bar=el('div'),create=button('New assignment');
       bar.className='dispatch-start';
       create.addEventListener('click',event=>{if(event.isTrusted&&!busy)compose(people,{compose:true});});
-      bar.append(create,el('small','Live while open'));
+      bar.append(create);
+      if(projectsUI){
+        const project=button('New project');
+        project.addEventListener('click',e=>{if(e.isTrusted&&!busy)buildProject(people,{});});
+        bar.append(project);
+      }
+      bar.append(el('small','Live while open'));
       if(intent?.who||intent?.handoff){
         const clear=button('Show all tasks');
         clear.addEventListener('click',()=>{intent=null;filter='';render(people,more,'');});
@@ -573,6 +609,13 @@
       }
       if(intent?.handoff)status.textContent='Choose the task to hand off to '+intent.handoff+'. Enter fresh instructions before confirming.';
       body.replaceChildren(status,bar);
+      if(projectsUI&&projects.length){
+        body.append(projectsUI.render({projects,people,focus:projectFocus,open:expandedProjects,detail,submit:projectCommand}));
+        if(projectFocus){
+          const target=[...body.querySelectorAll('[data-project]')].find(e=>e.dataset.project===projectFocus);
+          target?.scrollIntoView({block:'nearest'});projectFocus=null;
+        }
+      }
       if(plans.length)body.append(schedules(people,plans));
       body.append(workload(people),tabs,list);
       if(!shown.length)list.append(el('p',more?'No active tasks in this group.':intent?.who?'No current tasks for this phone.':
@@ -638,8 +681,12 @@
       const id=++revision;lastData='';back.hidden=true;refresh.hidden=false;
       body.replaceChildren(el('p','Checking assignments…'));
       try{
-        const result=await command('workboard',before?{before}:{});
+        const result=await command('workboard',query(before));
         if(id!==revision)return;
+        projects=result.projects||[];
+        if(intent?.builder&&projectsUI){
+          const draft=intent.builder;intent=null;buildProject(result.people,draft);return;
+        }
         plans=result.plans||[];lastData=before?'':JSON.stringify(result);
         snapshot=before?snapshot.concat(result.tasks):result.tasks;
         if(intent?.compose){
@@ -653,15 +700,15 @@
       }catch(error){if(id===revision)fail(error);}
     }
     const idle=()=>active()&&!busy&&back.hidden&&!refresh.hidden&&lastData&&
-      !body.querySelector('.dispatch-card details[open],.dispatch-compose,.dispatch-card textarea[aria-label="Progress check"]')&&!body.contains(document.activeElement);
+      !body.querySelector('.project-gate[open],.dispatch-card details[open],.dispatch-compose,.dispatch-card textarea[aria-label="Progress check"]')&&!body.contains(document.activeElement);
     const poll=setInterval(async()=>{
       if(auto||!idle())return;
       const before=revision;auto=true;
       try{
-        const data=await command('workboard'),key=JSON.stringify(data);
+        const data=await command('workboard',query()),key=JSON.stringify(data);
         if(before!==revision||!idle()||key===lastData)return;
         const scroll=dialog.scrollTop;
-        lastData=key;plans=data.plans||[];snapshot=data.tasks;
+        lastData=key;projects=data.projects||[];plans=data.plans||[];snapshot=data.tasks;
         render(data.people,data.before,'Updated just now.');dialog.scrollTop=scroll;
       }catch(error){
         if(before===revision&&active()&&[401,403,419].includes(error.status))clear();
@@ -669,6 +716,18 @@
     },15000);
     back.addEventListener('click',()=>{if(!busy)void load();});refresh.addEventListener('click',()=>{if(!busy)void load();});
     dialog.showModal();void load();
+  }
+  const incomingProject=new URL(location.href).searchParams.get('phone_project');
+  if(projectsUI&&/^[a-f0-9]{32}$/.test(incomingProject||'')){
+    let attempts=0;
+    const wait=setInterval(()=>{
+      const scope=scopeNow();
+      if(++attempts>40){clearInterval(wait);return;}
+      if(scope&&scope.conversation===Number(cfg.mainFeedDestination?.conversation_id)&&!document.hidden){
+        clearInterval(wait);
+        if(!document.querySelector('.phone-task-board[open]'))openBoard(0,{project:incomingProject});
+      }
+    },250);
   }
   boardButton.addEventListener('click',e=>{if(e.isTrusted)openBoard();});
   async function conversation(host,binding,current,group,returnToBoard=null){
@@ -895,9 +954,12 @@
       if(data.main_feed&&data.linked_task&&!returnToBoard)add(tools,'Phone tasks',()=>openBoard(data.linked_task));
       if(task){
         const w=task.work;
+        if(w.project)box.append(el('p','Project step '+w.project.number+' · '+w.project.hint));
         if(w.advice)box.append(el('p',w.advice));
         if(w.stage==='review'){
-          add(tools,'Approve completion',()=>work(task,'approve','Approve this work, complete task #'+w.task+' and stop its reminders?',{},'Work approved. Task completed.'));
+          if(!w.project||w.project.valid)add(tools,'Approve completion',()=>work(task,'approve',w.project?
+            'Approve this step and release eligible next steps as planned? Separately held steps still require permission.':
+            'Approve this work, complete task #'+w.task+' and stop its reminders?',{},'Work approved. Task completed.'));
           schedule('changes',task);
         }else if(w.stage!=='offered')schedule('reschedule',task);
         return;

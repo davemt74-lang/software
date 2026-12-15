@@ -145,6 +145,10 @@
       const panel=make('section',undefined,'phone-work-panel');
       if(w.task){
         panel.append(make('strong','Task #'+w.task+' · '+labels[w.stage]));
+        if(w.project){
+          panel.append(make('small','Project step '+w.project.number));
+          if(live)panel.append(make('p',w.project.hint));
+        }
         if(w.stage==='offered')panel.append(make('small','The first person to claim this task gets it. Declining leaves it available to others.'));
         if(live){
           panel.append(make('small',(w.due*1000<=Date.now()?'Overdue since ':'Due ')+date(w.due)));
@@ -200,7 +204,9 @@
       if(canReport){
         if(w.stage==='assigned')submit('Started','started');
         submit('In progress','in_progress');submit('Blocked','blocked');
-        if(filesReady)submit('Add progress photo','photo',()=>({}));
+        if(filesReady&&['photo','file'].includes(w.project?.need)){
+          if(!w.project.attached)submit('Add required '+w.project.need,w.project.need,()=>({}),panel);
+        }else if(filesReady)submit('Add progress photo','photo',()=>({}));
       }
       if(canAsk||canAnswer||canReport){edit.append(note,actions);panel.append(toggle,edit);}
       const afterCheck=w.next===w.due&&w.events.at(-1)?.type==='reminder';
@@ -215,9 +221,16 @@
       }
       if(canReport){
         const open=items.some(x=>x.evidence_for===i.exchange_id&&x.state==='accepted');
-        panel.append(make('small',open?'Share or decline the progress photo before submitting.':'Finished? Send a completion note for owner approval.'));
+        if(open)panel.append(make('small','Share or decline the open attachment before submitting.'));
+        else if(!w.project)panel.append(make('small','Finished? Send a completion note for owner approval.'));
       }
       if(panel.childElementCount)card.append(panel);
+    }
+    function projectValid(rule,text){
+      if(!rule)return true;
+      if(rule.need==='confirm')return /^(yes|no)(?=[.!,:]?(?:\s|$))/i.test(text.trim());
+      if(rule.need==='estimate')return /^\$?(?:\d{1,7}|\d{1,3}(?:,\d{3}){1,2})(?:\.\d{1,2})?(?:\s|$)/.test(text.trim());
+      return !['photo','file'].includes(rule.need)||rule.attached;
     }
     function renderItems(){
       const next=JSON.stringify([items,deleteReady]);
@@ -301,7 +314,7 @@
         }
         if(holder&&window.VP3PhoneReplyDraftsV1&&device.local_media_scope){
           const k=scopeKey;
-          window.VP3PhoneReplyDraftsV1.mount({card,item:i,device,request,bound,
+          window.VP3PhoneReplyDraftsV1.mount({card,item:i,device,request,bound,projectValid,
             picker:i.state==='accepted'&&['photo_request','file_request'].includes(i.kind)?fileControls(i.kind==='photo_request'):null,
             valid:()=>k===scopeKey&&!!device&&list.contains(card),
             send:async work=>{
@@ -336,7 +349,10 @@
           input.value=replies.get(i.exchange_id)||'';input.setAttribute('aria-label','Your response');
           input.addEventListener('input',()=>replies.set(i.exchange_id,input.value));label.append(input);
           const reply=make('button',i.work?.task?'Submit for review':'Send response');reply.type='submit';responseForm.append(label,reply);
-          responseForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&goodText(input.value))void mutate('information_reply',{exchange_id:i.exchange_id,version:i.version,response:input.value.trim()});});
+          responseForm.addEventListener('submit',event=>{event.preventDefault();if(i.work?.project&&!projectValid(i.work.project,input.value)){
+            input.setCustomValidity(i.work.project.hint);input.reportValidity();input.setCustomValidity('');return;
+          }
+          if(event.isTrusted&&goodText(input.value))void mutate('information_reply',{exchange_id:i.exchange_id,version:i.version,response:input.value.trim()});});
           card.append(responseForm);actions.append(button('Decline','information_decline',i));
         }
         if(!holder&&['pending','accepted'].includes(i.state))actions.append(button('Cancel request','information_cancel',i));
@@ -405,7 +421,7 @@
           if(action==='information_work'){
             if(['ask','answer','started','in_progress','blocked'].includes(fields.work_action))workNotes.delete(fields.exchange_id);
             const photo=result.information.items.find(x=>x.evidence_for===fields.exchange_id&&x.state==='accepted');
-            notificationExchange=fields.work_action==='photo'&&photo?photo.exchange_id:fields.exchange_id;
+            notificationExchange=['photo','file'].includes(fields.work_action)&&photo?photo.exchange_id:fields.exchange_id;
           }
           accept(result,d);setStatus(action==='information_delete'?'Request permanently deleted.':'Saved.');
           if(action==='information_create'||action==='information_create_file'){message.value='';attachment.input.value='';attachment.check.checked=false;draftId=draftHash='';}
