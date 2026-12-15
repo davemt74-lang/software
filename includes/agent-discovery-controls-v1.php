@@ -149,6 +149,11 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                     if($play)return $identity+['confirmed'=>vp3_everyday_confirm_play_v1($pdo,$live,$aid,$cid,$scope,$input)];
                     return $identity+['recent'=>vp3_everyday_recent_v1($pdo,$live,$aid,$cid,$scope)];
                 }
+                if(($input['operation']??null)==='improvements'){
+                    require_once __DIR__.'/agent-discovery-improvements-v1.php';
+                    return ['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope,
+                        'improvements'=>vp3_improve_board_v1($pdo,$live,$aid,$cid,$scope,$input)];
+                }
                 if(($input['operation']??null)==='overview'){
                     if(array_diff(array_keys($input),['action','owner','agent','cid','scope','csrf_token','operation']))
                         throw new InvalidArgumentException('Unexpected dashboard field.',422);
@@ -216,17 +221,22 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 require_once __DIR__.'/agent-personal-feed-v1.php';
                 $personal=vp3_personal_notices_v1($pdo,$live,$binding,$row['body']);
             }
-            $reviews=[];$recent=[];
+            $reviews=[];$recent=[];$improvementPost=0;
             if(!$write||$notice){
                 try{
                     require_once __DIR__.'/agent-discovery-learning-v1.php';
                     $reviews=vp3_monitor_attention_v1($pdo,$live,$aid,$cid,$scope);
                     $recent=vp3_everyday_recent_v1($pdo,$live,$aid,$cid,$scope);
+                    if(table_exists('agent_personal_settings_v1')){
+                        require_once __DIR__.'/agent-discovery-improvements-v1.php';
+                        $pref=vp3_improve_state_v1($pdo,(int)$live['id'],$aid,$scope)['body'];
+                        if($pref['reports'])$improvementPost=$pref['post'];
+                    }
                 }catch(Throwable $error){
                     error_log('Specialist review refresh unavailable ['.get_class($error).'].');
                 }
             }
-            return vp3_discovery_public_v1($row,$now)+['recent'=>$recent,'learning_reviews'=>$reviews,'home'=>vp3_discovery_home_v1($pdo,$live,$aid,'curiosity'),'personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
+            return vp3_discovery_public_v1($row,$now)+['recent'=>$recent,'learning_reviews'=>$reviews,'improvement_post'=>$improvementPost,'home'=>vp3_discovery_home_v1($pdo,$live,$aid,'curiosity'),'personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
         };
         return $write?vp3_initiative_followthrough_transaction_v1($pdo,$work):$work();
     });

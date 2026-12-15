@@ -299,6 +299,14 @@
     return hits.every(matches=>matches.length===1)?new Set(hits.map(matches=>matches[0].binding.device_id)):null;
   }
   window.VP3PhoneDelegationV1=Object.freeze({
+    projectTrial(scope,draft){
+      const start=scopeNow(),feed=cfg.mainFeedDestination;
+      if(!start||document.hidden||!feed||!projectsUI||!draft?.active?.receipt||!Array.isArray(draft.steps)
+        ||Number(feed.conversation_id)!==start.conversation||Number(feed.agent_id)!==start.agent
+        ||String(start.owner)!==String(scope.owner)||start.agent!==scope.agent||start.conversation!==scope.cid
+        ||document.querySelector('.phone-task-board[open]'))return false;
+      openBoard(0,{builder:draft});return true;
+    },
     prepare(value){
       const plan=interpret(value);
       const start=scopeNow(),feed=cfg.mainFeedDestination;

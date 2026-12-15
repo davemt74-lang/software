@@ -98,7 +98,9 @@ function vp3_learning_pending_v1(PDO $pdo,array $user,array $policy): bool
         if(!empty($state['body']['paused']))return false;
         try{
             require_once __DIR__.'/agent-discovery-learning-v1.php';
-            return vp3_monitor_pending_v1($pdo,$user,$policy);
+            if(vp3_monitor_pending_v1($pdo,$user,$policy))return true;
+            require_once __DIR__.'/agent-discovery-improvements-v1.php';
+            return vp3_improve_pending_v1($pdo,$user,$policy);
         }catch(Throwable $error){
             error_log('Specialist review unavailable ['.get_class($error).'].');
             return false;

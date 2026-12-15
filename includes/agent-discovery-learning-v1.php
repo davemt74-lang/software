@@ -285,7 +285,7 @@ function vp3_response_record_v1(array &$b,string $decision,string $to,int $now,?
     $b['history']=array_slice([$event,...$b['history']],0,8);
 }
 
-function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,string $scope,array $input): array
+function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,string $scope,array $input,?array &$reviewSignals=null): array
 {
     $kind=$input['kind']??null;$op=$input['operation']??null;
     if(!is_string($kind)||!isset(vp3_specialist_catalog_v1()[$kind])||!in_array($op,
@@ -369,6 +369,7 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     if($focus!=='')$outcomes['can_share']=false;
     $decision['can_keep']=$outcomes['can_keep'];
     $signals=vp3_adapt_signals_v1($pairs,$notes,$during?$b['test']['ratings']:$b['ratings'],$outcomes);
+    if($reviewSignals!==null)$reviewSignals=$signals;
     $idea=vp3_adapt_proposal_v1($kind,$b,$signals,$outcomes);
     $monitor=$outcomes['monitor'];
     if(isset($b['recovered']))$outcomes['assessment']='The trial ended early. The saved approach is in use again.';
