@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-project-improvements-v1.php';
 
 // A private lesson references existing evidence. No messages, step labels,
 // photos, answers, assignees or contact information are copied into settings.
@@ -166,6 +167,11 @@ function vp3_lesson_instruction_v1(array $plan):string
     $fields=vp3_lesson_fields_v1();
     if($plan['kind']==='collect'){
         $items=array_map(static fn($key)=>$fields[$key],$plan['fields']);
+        if(!empty($plan['numbered'])){
+            $lines=[];
+            foreach($items as $i=>$label)$lines[]=($i+1).'. '.ucfirst($label);
+            return "Please answer each item separately. Mark unavailable items as unknown.\n".implode("\n",$lines);
+        }
         $last=array_pop($items);
         return 'Please include '.($items?implode(', ',$items).' and ':'').$last.' in your response.';
     }
@@ -279,8 +285,8 @@ function vp3_lesson_results_v1(array $saved,array $history):array
             ||($plan['kind']==='parallel'&&$case['duration']>=$baseline);
         if($problem){$bad++;$streak++;}else{$good++;$streak=0;}
     }
-    return ['baseline'=>$baseline,'actual'=>$good+$bad?(int)round($recent/($good+$bad)):null,
-        'good'=>$good,'problems'=>$bad,'streak'=>$streak];
+    return vp3_improve_project_result_v1($saved,$history,['baseline'=>$baseline,'actual'=>$good+$bad?(int)round($recent/($good+$bad)):null,
+        'good'=>$good,'problems'=>$bad,'streak'=>$streak]);
 }
 
 function vp3_lesson_report_v1(array $ctx,array $state,array $history):array
@@ -302,7 +308,13 @@ function vp3_lesson_report_v1(array $ctx,array $state,array $history):array
             $analysis=vp3_lesson_analyze_v1($cases);
             $group['issues']=$analysis['issues'];
             $group['steps']=vp3_lesson_template_v1($first);
-            if(!$group['retired'])$group['proposals']=$analysis['proposals'];
+            $failed=$state['failures'][$key]??[];
+            $group['reason']=vp3_improve_failure_reason_v1($failed,$history);
+            if(!isset($state['active'][$key])&&(!$group['retired']||$group['retired']==='regression')){
+                $choices=vp3_improve_alternatives_v1($cases,$analysis['proposals'],$failed);
+                if(!$group['retired'])$group['proposals']=$choices;
+                elseif($group['reason'])$group['replacements']=$choices;
+            }
         }
         if(isset($state['active'][$key])){
             $saved=$state['active'][$key];$group['proposals']=[];
@@ -380,16 +392,21 @@ function vp3_lesson_decide_v1(PDO $pdo,array $ctx,array $input,int $now):array
                 $access=vp3_specialist_runtime_access_v1($pdo,$user,$target);
                 vp3_phone_information_need_v1(!empty($access['ready'])&&!empty($access['allowed'])&&!empty($access['rail_visible']),403);
                 return ['prompt'=>$prompt];
-            }elseif($decision==='approve'){
+            }elseif($decision==='keep'){
+                vp3_phone_information_need_v1(!empty($group['active']['results']['can_keep']),409);
+                $state['active'][$key]['kept']=true;
+            }elseif($decision==='approve'||$decision==='refine'){
+                $choices=$decision==='refine'?($group['replacements']??[]):$group['proposals'];
                 $option=$input['option']??null;
-                vp3_phone_information_need_v1(is_int($option)&&isset($group['proposals'][$option]),409);
+                vp3_phone_information_need_v1(is_int($option)&&isset($choices[$option]),409);
                 vp3_phone_information_need_v1(count($state['active'])<8,429);
-                $plan=array_intersect_key($group['proposals'][$option],array_flip(['step','kind','hours','fields']));
+                $plan=vp3_improve_method_v1($choices[$option]);
+                unset($state['retired'][$key]);
                 $proof=[];
                 foreach($history as $id=>$case)if($case['key']===$key)$proof[$id]=vp3_lesson_digest_v1($case);
                 $state['active'][$key]=['nonce'=>bin2hex(random_bytes(16)),'plan'=>$plan,'proof'=>$proof,'trials'=>[],'finished'=>[]];
             }elseif($decision==='decline'){
-                vp3_phone_information_need_v1((bool)$group['proposals'],409);
+                vp3_phone_information_need_v1(!empty($group['proposals'])||!empty($group['replacements']),409);
                 vp3_lesson_retire_v1($state,$key,'declined');
             }elseif($decision==='undo'){
                 vp3_phone_information_need_v1(isset($state['active'][$key]),409);
@@ -438,7 +455,10 @@ function vp3_lesson_complete_v1(PDO $pdo,array $ctx,string $id,int $now):void
         if(!isset($history[$id])||!vp3_lesson_trusted_v1($saved,$history))return;
         $saved['finished']=array_slice([...$saved['finished'],$id],-24);
         $state['active'][$key]=$saved;
-        if(vp3_lesson_results_v1($saved,$history)['streak']>=2)vp3_lesson_retire_v1($state,$key,'regression');
+        if(vp3_lesson_results_v1($saved,$history)['streak']>=2){
+            vp3_improve_failure_v1($state,$key,$saved);
+            vp3_lesson_retire_v1($state,$key,'regression');
+        }
         vp3_lesson_store_v1($pdo,$ctx,$state);
         return;
     }

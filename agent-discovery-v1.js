@@ -656,6 +656,20 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
       const summary=reviews.length?reviews.length+' learning '+(reviews.length===1?'review':'reviews')+' waiting':'';
       launcher.title=summary;launcher.setAttribute('aria-description',summary);
       const keep=new Set();
+      const report=state?.improvement_post;
+      if(!participant&&scope&&cid===state?.cid&&Number.isSafeInteger(report)&&report>0){
+        const post=thread.querySelector('[data-chat-message-role="assistant"][data-chat-conversation-id="'+cid+'"][data-chat-message-id="'+report+'"]');
+        if(post){
+          let link=post.querySelector('.vp3-improvement-open');
+          if(!link){
+            link=button('Review improvements',()=>{
+              if(current()===cid&&state?.scope===scope&&state.improvement_post===report)start({improvements:true});
+            },'vp3-guided-review vp3-monitor-open vp3-improvement-open');
+            (post.querySelector('.message-body')||post).append(link);
+          }
+          keep.add(link);
+        }
+      }
       for(const r of reviews){
         if(!Number.isSafeInteger(r.message_id)||r.message_id<1)continue;
         const post=thread.querySelector('[data-chat-message-role="assistant"][data-chat-conversation-id="'+cid+'"][data-chat-message-id="'+r.message_id+'"]');
@@ -736,7 +750,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     }
     window.addEventListener('vp3:chat-message-persisted',async event=>{
       const ticket=pending,post=event.detail?.element,id=Number(post?.dataset?.chatMessageId);
-      if(reviews.some(r=>r.message_id===id))updateReviews(reviews);
+      if(state?.improvement_post===id||reviews.some(r=>r.message_id===id))updateReviews(reviews);
       // Coalesce history rendering into one bounded, read-only request.
       if(!participant&&event.detail.agentId===agent&&Number(event.detail.conversationId)===current()&&
           post?.dataset.chatMessageRole==='assistant'&&state?.scope){
@@ -815,7 +829,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         const tools=node('div','','vp3-directory-tools'),search=node('input');
         search.type='search';search.autocomplete='off';search.placeholder='Search specialists';search.value=query;
         search.setAttribute('aria-label','Search specialists');
-        tools.append(search,button('Learning dashboard',()=>void load(null,'',true)),button('Manage specialists',()=>settings()));
+        tools.append(search,button('Improvements',()=>void improvements()),button('Learning dashboard',()=>void load(null,'',true)),button('Manage specialists',()=>settings()));
         const list=node('div','','vp3-directory-list');
         body.replaceChildren(tools);
         const count=reviews.filter(r=>directory.items.some(i=>i.id===r.kind)).length;
@@ -895,6 +909,97 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           }));
         }
         if(hadFocus)(activity.querySelector('button')||activity).focus({preventScroll:true});
+      }
+      function renderImprovements(board){
+        const send=(decision,item,extra={})=>void improvements({decision,confirmed:true,revision:board.revision,
+          ...(item?{id:item.id,token:item.token}:{}),...extra});
+        const intro=node('section','','vp3-improve-head');
+        const reload=button('Refresh',()=>void improvements());
+        intro.append(node('h3','Private review'),hint('VP3 looks for repeated corrections, retries and project delays. You choose which changes to try.'));
+        if(board.feed){
+          const toggle=button('Main Feed reports '+(board.reports?'on':'off'),()=>send('reports',null,{enabled:!board.reports}));
+          toggle.setAttribute('aria-pressed',String(board.reports));
+          intro.append(row(toggle,reload),hint('When on, VP3 can post one new summary per day for proactive specialists. Only you can see it.'));
+        }else intro.append(row(reload),hint('Open Main Feed to manage reports and review phone projects.'));
+        body.replaceChildren(intro);
+        if(!board.items.length)intro.append(node('p','No recurring problems or active trials to review.'));
+        const ratio=v=>v[1]?v[0]+' of '+v[1]:'No results yet';
+        for(const item of board.items){
+          const project=item.type==='project',card=node('section','','vp3-improvement');
+          const stages={learning:'Suggested',trial:'In trial',review:'Review results',recovery:'Restored',kept:'Kept'};
+          card.append(node('small',(project?'Phone project · ':'')+(item.canKeep?'Ready to keep':stages[item.stage])),
+            node('h3',item.title),node('p',item.reason));
+          const actions=[];
+          if(project&&item.results){
+            const r=item.results;
+            card.append(hint('Projects with setbacks · Before '+ratio(r.prior)+' · Trial '+ratio(r.recent)));
+            if(r.recent[1]>=3&&r.difference!==null)card.append(hint('Average completion time '+(r.difference===0?'was unchanged.':
+              'was '+Math.abs(r.difference)+' seconds '+(r.difference>0?'faster.':'slower.'))));
+            if(r.streak===1)card.append(hint('One setback. A second in a row restores the previous workflow.'));
+            actions.push(button('Use on new project',()=>send('draft',item),'vp3-d-primary'));
+          }else if(!project){
+            const p=directory.items.find(i=>i.id===item.kind);
+            if(p)actions.push(button('Review replies',()=>openLearning(p,'',0,item.focus)));
+            if(item.stage!=='learning')card.append(hint(item.metric+' · Before '+ratio(item.before)+' · Trial '+ratio(item.during)));
+            if(item.stage==='trial')card.append(hint('Trial ends '+new Date(item.until*1000).toLocaleDateString()+'.'));
+          }
+          if(item.options.length){
+            const details=node('details'),summary=node('summary','Compare '+item.options.length+(item.options.length===1?' option':' options'));
+            details.append(summary,hint('Private replay uses past evidence. It cannot guarantee a better result.'));
+            for(const [option,p] of item.options.entries()){
+              const part=node('div','','vp3-improve-option');
+              const coverage=!project?(p.matches?p.matches+' of '+p.total+' corrections asked for this.':'Untested · No matching corrections.'):
+                p.kind==='collect'?p.matches+' of '+p.total+' projects matched. Covered all missing details in '+p.complete+'.':
+                p.kind==='timing'?p.matches+' late responses would fit this deadline across '+p.total+' projects.':
+                'Estimated overlap of '+p.seconds+' seconds across '+p.total+' projects.';
+              const approve=button(project?'Approve for new projects':'Start 7-day trial',()=>{
+                const notice=project?'Save this method for a new project? You still choose the phones and start each project.':
+                  'Try this approach for up to seven days on new replies from '+item.title+'? You can stop at any time.';
+                if(window.confirm(notice+'\n\n'+p.instruction))send('trial',item,{option});
+              });
+              part.append(node('strong',(project?'Step '+p.step+' · ':'')+p.label),node('p',p.instruction),hint(coverage),approve);
+              details.append(part);
+            }
+            card.append(details);
+          }
+          if(item.canKeep)actions.push(button('Keep improvement',()=>{
+            if(window.confirm('Keep this approach for '+item.title+'?'))send('keep',item);
+          },'vp3-d-primary'));
+          if(item.canStop)actions.push(button(item.stage==='kept'?'Undo strategy':item.stage==='recovery'?'End review':'Stop trial',()=>send('stop',item)));
+          else if(item.stage!=='kept')actions.push(button('Dismiss',()=>send('dismiss',item)));
+          if(actions.length)card.append(row(...actions));
+          body.append(card);
+        }
+      }
+      async function improvements(fields={decision:'review'}){
+        if(!visible()||request||!leave())return;
+        dashboard?.dispose();dashboard=null;activity=null;clearTimeout(timer);
+        const req=new AbortController(),limit=setTimeout(()=>req.abort(),20000);
+        request=req;title.textContent='Improvements';back.hidden=false;back.disabled=true;
+        body.inert=true;status.textContent=fields.decision==='review'?'Checking past work…':'Checking your choice…';
+        try{
+          const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',signal:req.signal,
+            headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},
+            body:JSON.stringify({owner,agent,cid,scope,csrf_token:csrf,action:'specialist_learning',operation:'improvements',...fields})});
+          const data=await response.json(),s=data.state,b=s?.improvements;
+          if(!visible()){modal.close();return;}
+          if(!response.ok||data.ok!==true||s?.owner!==owner||s.agent!==agent||s.cid!==cid||s.scope!==scope||!b)
+            throw Error('Unconfirmed');
+          status.textContent='';modal.scrollTop=0;
+          if(fields.decision==='draft'){
+            if(window.VP3PhoneDelegationV1?.projectTrial?.({owner,agent,cid},b.draft)===true)modal.close();
+            else status.textContent='Open Phone tasks in Main Feed to start a new project.';
+            return;
+          }
+          if(!Array.isArray(b.items)||!Number.isSafeInteger(b.revision)||typeof b.reports!=='boolean')throw Error('Unconfirmed');
+          renderImprovements(b);
+        }catch{
+          if(!visible())return;
+          status.textContent='This review could not be verified. Reload to check the latest evidence and saved choices.';
+          body.replaceChildren(row(button('Reload improvements',()=>void improvements())));modal.scrollTop=0;
+        }finally{
+          clearTimeout(limit);request=null;back.disabled=false;body.inert=false;
+        }
       }
       function renderOverview(items,initial){
         if(!Array.isArray(items)||!directory||items.some(r=>!directory.items.some(i=>i.id===r.kind)))throw Error('Access changed');
@@ -1647,7 +1752,8 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             if(target){
               const incoming=target;target=null;
               const selected=d.items.find(i=>i.id===incoming.kind);
-              if(selected)queueMicrotask(()=>openLearning(selected,'',incoming.reply,incoming.focus||''));
+              if(incoming.improvements)queueMicrotask(()=>void improvements());
+              else if(selected)queueMicrotask(()=>openLearning(selected,'',incoming.reply,incoming.focus||''));
             }
           }
         }catch{

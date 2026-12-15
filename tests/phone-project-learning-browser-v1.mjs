@@ -6,6 +6,7 @@ import {createRequire} from 'node:module';
 const {chromium,webkit}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const output=execFileSync(process.env.VP3_PHP_BINARY||'php',['tests/phone-work-v1.php','--learning','--samples'],{encoding:'utf8'});
 const samples=JSON.parse(output.split('\n').find(line=>line.startsWith('SAMPLES=')).slice(8));
+const revised=JSON.parse(output.split('\n').find(line=>line.startsWith('PROJECT_IMPROVE_SAMPLES=')).split('=',2)[1]);
 const browser=process.env.VP3_REPLY_WEBKIT?await webkit.launch():await chromium.launch({
   headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined
 });
@@ -43,7 +44,8 @@ try{
     const click=async what=>page.getByRole('button',{name:what,exact:true}).click();
     const fits=async()=>assert.ok(await page.locator('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
     await page.getByText(/Private replay/).first().click();
-    await page.getByText(/Time savings are unknown/).waitFor();
+    assert.equal(await page.getByText(/Time savings are unknown/).count(),3);
+    await page.getByText(/The checklist covers 6 details requested in corrections. Time savings are unknown/).waitFor();
     await fits();
     assert.equal(await page.evaluate(()=>sent.length),0);
     if(process.env.VP3_PROJECT_SCREENSHOTS)await page.screenshot({path:process.env.VP3_PROJECT_SCREENSHOTS+'/learning-'+width+'.png'});
@@ -78,6 +80,16 @@ try{
     await fits();
     await page.evaluate(()=>{window.mode='restored';panel();});
     await page.getByText(/two consecutive setbacks/).waitFor();
+    await page.evaluate(draft=>openEditor(draft),revised.draft);
+    assert.deepEqual(await names.evaluateAll(es=>es.map(e=>e.value)),['','']);
+    assert.equal(await notes.first().inputValue(),revised.draft.active.instruction);
+    await page.getByLabel('Project title').fill('Revised trial');
+    await names.first().selectOption('1'.repeat(32));await names.last().selectOption('2'.repeat(32));
+    await notes.last().fill('Confirm availability.');
+    await click('Review project');await fits();
+    assert.equal(await page.evaluate(()=>sent.length),1);
+    await click('Start project');
+    assert.deepEqual(await page.evaluate(()=>sent[1][1].lesson),revised.draft.active.receipt);
     assert.deepEqual(errors,[]);await page.close();
     console.log('PASS '+width+'px · replay, approval, specialist draft, fresh phone choices, explicit start, match, suspension and rollback');
   }

@@ -104,6 +104,43 @@ export async function testDirectory(browser,mobile=browser){
       await dialog(p).getByText('Rating saved.',{exact:true}).waitFor();
       await dialog(p).getByLabel('Rating for reply '+id,{exact:true}).locator('..').getByRole('button',{name:'Save rating',disabled:true}).waitFor();
     };
+    // Use the live discovery endpoint and two clients sharing the same test database.
+    const request={action:'read',owner:1,agent:7,cid:11,csrf_token:'fixture'};
+    const scope=(await send(request)).state.scope;
+    const learning=async(operation,extra={})=>{
+      const r=await send({...request,scope,action:'specialist_learning',kind:'production',operation,...extra});
+      assert.ok(r.ok,r.error);return r.state.learning;
+    };
+    for(let i=0;i<2;i++){
+      const {prefix}=await learning('open');
+      await send({fixture_turn:prefix+'Private shoot question '+i});
+      const {replies,revision,stamp,phase}=await learning('open');
+      const {reply,hash}=replies[0];
+      await learning('rate',{reply,hash,choice:'short',phase,stamp,learning_revision:revision});
+    }
+    await phone.setViewportSize({width:320,height:700});
+    for(const p of [desk,phone]){
+      await click(p,'Improvements');
+      await dialog(p).locator('.vp3-improvement summary').click();
+      await dialog(p).getByText('2 of 2 corrections asked for this.').waitFor();
+      await fit(p);
+      assert.equal(await dialog(p).locator('.vp3-improve-option').count(),3);
+      assert.doesNotMatch(await dialog(p).innerText(),/Private shoot question/);
+    }
+    const startTrial=p=>dialog(p).getByRole('button',{name:'Start 7-day trial',exact:true}).first().click();
+    phone.once('dialog',d=>d.dismiss());await startTrial(phone);
+    assert.equal((await learning('open')).phase,'learning');
+    phone.once('dialog',d=>d.accept());await startTrial(phone);
+    await dialog(phone).getByText('In trial',{exact:true}).waitFor();await fit(phone);
+    desk.once('dialog',d=>d.accept());await startTrial(desk);
+    await click(desk,'Reload improvements');await click(desk,'Stop trial');
+    await dialog(desk).getByText(/No recurring problems/).waitFor();
+    await click(phone,'Refresh');await click(phone,'Main Feed reports off');
+    await click(phone,'Main Feed reports on');
+    await dialog(phone).getByText('Main Feed reports off',{exact:true}).waitFor();
+    await phone.setViewportSize({width:414,height:820});
+    for(const p of [phone,desk]){await click(p,'Back');await entry(p,'brainstorm').waitFor();}
+    console.log('PASS private comparisons, responsive layout, confirmation, stale trial, restore and reports');
     await review(desk,'brainstorm');
     for(const k of ['one','two']){
       const result=await guided(desk,'Plan a project '+k);

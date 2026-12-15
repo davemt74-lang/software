@@ -4,7 +4,7 @@ if(PHP_SAPI!=='cli'||!isset($op,$pdo,$scope))exit;
 $ctx=[1,0,8];
 $learn=fn($decision='review',$snapshot=[],$args=[])=>$op('project_learn',$args+['decision'=>$decision]+array_intersect_key($snapshot,array_flip(['revision','token'])));
 $baseline=fn()=>$plan([$step($scope,'Inspection'),$step($b,'Availability','answer',1)]);
-$finish=function($data,$correct=true)use($b,$op,$acceptStep,$reply,$review,$thread,$approve){
+$finish=function($data,$correct=true)use($op,$acceptStep,$reply,$review,$thread,$approve){
     $scope=$data['steps'][0]['recipient'];
     $acceptStep($scope,$data,1);
     $reply($scope,$data,1,'Private response 47287');
@@ -14,8 +14,9 @@ $finish=function($data,$correct=true)use($b,$op,$acceptStep,$reply,$review,$thre
         $reply($scope,$data,1,'Model private 46324 tomorrow');
     }
     $approve($data,1);
-    $acceptStep($b,$data,2);
-    $reply($b,$data,2,'Private answer tomorrow');
+    $second=$data['steps'][1]['recipient'];
+    $acceptStep($second,$data,2);
+    $reply($second,$data,2,'Private answer tomorrow');
     $approve($data,2);
 };
 $pdo->exec('DROP TABLE vp3_phone_project_learning_v1');
@@ -34,6 +35,22 @@ for($i=0;$i<3;$i++){
     $snapshot=$learn();
     $snapshots[]=$snapshot;
 }
+// Reopening Main Feed performs real memory reconciliation. Exercise it with
+// multiple completed projects that reused the same two step names.
+if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
+    $pdo->sqliteCreateFunction('DATABASE',static fn()=>'main');
+    $pdo->exec("ATTACH DATABASE ':memory:' AS information_schema;
+        CREATE TABLE information_schema.statistics(table_schema TEXT,table_name TEXT,index_name TEXT);
+        INSERT INTO information_schema.statistics SELECT 'main',tbl_name,name FROM main.sqlite_master WHERE type='index'");
+}
+vp3_agent_memory_scope_set_current_v410(1,0);
+$nativeTasks=$pdo->query("SELECT id,memory_type FROM agent_memory_items WHERE user_id=1 AND memory_type='task'")->fetchAll(PDO::FETCH_ASSOC);
+$pass=agent_memory_v123_reconcile_user(['id'=>1]);
+ppd_check($pass['ready']&&$pass['examined']>=6&&$pass['superseded']===0&&$learn()===$snapshot,'Reopening Chat preserves repeated step labels as distinct assignments');
+ppd_check(count(agent_memory_v123_project_tasks($pdo,1,0,$nativeTasks))===6
+    &&!agent_memory_v123_project_tasks($pdo,2,0,$nativeTasks)&&!agent_memory_v123_project_tasks($pdo,1,9,$nativeTasks),
+    'Match project membership only within the original owner and agent');
+
 $group=$snapshot['groups'][0];$key7=$group['key'];$target=['key'=>$key7];
 $source=vp3_lesson_history_v1($pdo,$ctx,vp3_lesson_initial_v1(),time());
 $counts=[];$scores=[];
@@ -163,7 +180,8 @@ $thirdTrial=$registered($active);$op('project_start',$thirdTrial);$finish($third
 $restored=$learn();
 $check($improve,!$restored['groups'][0]['active']&&$restored['groups'][0]['retired']==='regression','Restore the standard method after two consecutive setbacks');
 $reject($improve,409,fn()=>$op('project_start',$registered($active)),'Reject pre-rollback drafts');
-$redo=$learn('reconsider',$restored,$target);
+require __DIR__.'/phone-improvements-v1.php';
+$redo=$learn('reconsider',$learn(),$target);
 $on=$learn('approve',$redo,$target+['option'=>0]);
 $undo=$learn('undo',$on,$target);
 $check($improve,$undo['groups'][0]['retired']==='undo'&&!$undo['groups'][0]['active'],'Undo an approval manually');
@@ -178,10 +196,10 @@ vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_communication_profiles_v1 SET holder_req
 $lost=$learn();
 ppd_check(!$lost['count']&&$lost['groups'][0]['suspended']&&!$lost['groups'][0]['active'],'Withdrawal hides the method and removes every affected observation');
 ppd_reject(409,fn()=>$transfer('tasks',$lost),'Cannot transfer a suspended method');
-$different=$registered($live);$different['steps'][1]['recipient']=$d;
+$different=$registered($live);$different['steps'][1]['recipient']=$scope;
 ppd_reject(409,fn()=>$op('project_start',$different),'Cannot enroll a stale draft after withdrawal');
 $cleared=$learn('forget',$lost);
-ppd_check(!$cleared['groups']&&!$cleared['count']&&$tasks()===$before+6,'Forget strategies without deleting the original work');
+ppd_check(!$cleared['groups']&&!$cleared['count']&&$tasks()===$before+12,'Forget strategies without deleting the original work');
 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_communication_profiles_v1 SET holder_requests=1,revision=1 WHERE device_id=?',[$b['device_id']]);
 ppd_check(!$learn()['count'],'No relearning from pre-reset history');
 ppd_check(count($counts)===6&&array_unique(array_values($counts))===[10],'Six suites with ten passing criteria each');

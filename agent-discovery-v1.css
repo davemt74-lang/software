@@ -267,3 +267,13 @@ button.vp3-everyday{font-size:13px;min-height:38px;max-width:100%;white-space:no
 .vp3-flow-line select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:44px;padding:8px;font-size:16px;color:#163b37;background:white;border:1px solid #adcac2;border-radius:9px}
 .vp3-flow-note{padding:10px;border-radius:9px;color:#784807;background:#fff1d6}
 @media(max-width:520px){.vp3-flow-body .vp3-d-actions>button{width:100%}}
+.vp3-specialist-homes .vp3-directory-tools{flex-wrap:wrap}
+.vp3-specialist-homes .vp3-directory-tools input{flex:1 1 170px;min-width:0}
+.vp3-specialist-homes .vp3-improve-head button[aria-pressed=true]{background:#155c51;color:white}
+.vp3-specialist-homes .vp3-improvement{border-top:1px solid #d4e3e4;overflow-wrap:anywhere}
+.vp3-improvement small{color:#146559;font-weight:700}
+.vp3-improvement summary{cursor:pointer;padding:12px 0;color:#174972;font-weight:650}
+.vp3-improvement .vp3-improve-option{padding:14px;border-radius:12px;background:#f1f6f8;margin-top:10px}
+.vp3-improvement .vp3-improve-option p{white-space:pre-line}
+.vp3-improvement button{max-width:100%;white-space:normal}
+@media(max-width:640px){.vp3-specialist-homes .vp3-directory-tools input{flex:0 1 auto}}
