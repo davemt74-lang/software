@@ -1,4 +1,15 @@
 # Decision register
+### 2026-12-14 · Bind manufactured installations to registered serials
+
+Use an opt-in `manufactured-v5` profile under the existing v1 service. This
+keeps starter kit identity separate. The server checks the verified order,
+buyer, purchased instance, current label, serial digest, profile revision and
+explicit sharing approval. A serial on its own conveys no authority. Authorizing
+a return cuts off the session, and a replacement needs new consent. The phone
+route binds to one owner-role phone and both sides of the communication grant.
+The simulator exercises the real API and the same diagram renderer. All output
+retains its provenance. See [implementation and evidence](REGISTERED-PRODUCTS-V5.md).
+
 2026-12-01, Audio Starter bench: David explicitly chose Audio Starter and
 authorized a complete local bench build. Bring forward LyraT-Mini V1.2 USB
 record/play diagnostics ahead of the planned virtual-watch reference, as a

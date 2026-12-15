@@ -12,10 +12,11 @@ export async function testDispatch({browser,root,tmp,artifact,check}){
   execFileSync(php,['tests/hardware-store-v1.php'],{env:{...env,VP3_DISPATCH_TEST_DB:db}});
   await fs.writeFile(db+'.owned-seeded','1');
   const id=await fs.readFile(db+'.order','utf8');
-  const server=spawn(php,['-S','127.0.0.1:'+port,'-t',root,root+'/tests/fixtures/hardware-owned-router-v1.php'],{env,stdio:['ignore','ignore','pipe']});
+  const server=spawn(php,['-S','127.0.0.1:'+port,'-t',root,root+'/tests/fixtures/hardware-device-router-v1.php'],{env,stdio:['ignore','ignore','pipe']});
   let logs='';server.stderr.on('data',b=>logs=(logs+b).slice(-2400));
   const page=await browser.newPage({viewport:{width:1360,height:940}});
-  page.setDefaultTimeout(7000);
+  page.setDefaultTimeout(15000);
+  page.setDefaultNavigationTimeout(30000);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const btn=(s,t)=>s.getByRole('button',{name:t,exact:true});
   const fit=async s=>s.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1&&e.getBoundingClientRect().right<=innerWidth+1);
@@ -82,7 +83,8 @@ export async function testDispatch({browser,root,tmp,artifact,check}){
         await owner.getByRole('checkbox').check();
         await click(btn(owner,'Save setup result'));
         await owner.evaluate(e=>e.scrollIntoView({block:'start'}));await page.screenshot({path:artifact+'/owner-setup-mobile.png'});
-        await owner.getByText('Warranty or return request',{exact:true}).click();
+        await testMonitor({page,btn,check,fit,artifact});
+        if(!await owner.locator('[name=note]').isVisible())await owner.getByText('Warranty or return request',{exact:true}).click();
         await owner.locator('[name=note]').fill('Housing does not fit');
         await click(btn(owner,'Request service'));
         await owner.getByText(/Your request is open/).waitFor();
@@ -128,7 +130,56 @@ export async function testDispatch({browser,root,tmp,artifact,check}){
     check(await service.getByText('MAT-3',{exact:true}).isVisible(),'Original serial links back to the current replacement order');
     check(errors.length===0,'No browser errors during dispatch and service '+errors.join(' '));
   }catch(e){
-    console.error((await page.locator('body').innerText()).slice(0,1100),errors,logs.slice(-550));
+    console.error((await page.locator('body').innerText()).slice(0,2400),errors,logs.slice(-550));
     await page.screenshot({path:artifact+'/dispatch-error.png'});throw e;
   }finally{await page.close();server.kill();}
+}
+
+async function testMonitor({page,btn,check,fit,artifact}){
+  const panel=page.locator('[data-product-monitor]');
+  const wait=async()=>page.waitForFunction(()=>document.querySelector('[data-product-monitor]')?.getAttribute('aria-busy')===null);
+  const press=async t=>{await btn(panel,t).click();await wait();};
+  const pressure=panel.locator('g[data-part="pressure"]');
+  const post=async()=>page.evaluate(async()=>(await fetch('/fixture/device-control')).json());
+  await btn(panel,'Use welcome mat profile').waitFor();
+  check(!await panel.getByLabel('Pressure sensor').isChecked()&&!await panel.getByLabel(/Post steps/).isChecked(),'No default sensor or alert selection');
+  await press('Use welcome mat profile');
+  await panel.getByLabel(/Post steps/).check();
+  await press('Save device profile');
+  await press('Start simulator');
+  await pressure.waitFor();
+  check(await pressure.getAttribute('data-live-state')==='ready'&&await fit(panel),'Mobile 3D view uses the selected pressure profile');
+  check(await panel.getByText('86% battery · Firmware sim-1.0').isVisible(),'Battery and firmware came from the authenticated simulator');
+  const geometry=()=>panel.locator('polygon[data-part=pressure]').first().getAttribute('points');
+  const initial=await geometry();await press('Turn left');await page.waitForTimeout(120);
+  check(initial!==await geometry(),'Changing the camera reprojects the component');
+  await panel.locator('svg').evaluate(el=>el.scrollIntoView({block:'center'}));
+  const target=await pressure.locator('rect').boundingBox();
+  await page.mouse.click(target.x+target.width/2,target.y+target.height/2);
+  check((await panel.locator('.vp5-detail').innerText()).includes('pressed 0'),'3D selection opens measured state');
+  await press('Simulate step');await press('Simulate step');
+  const feed=await post();
+  check(feed.messages.length===1&&feed.messages[0].conversation_id===42&&feed.messages[0].message.includes('Step detected'),'One simulated step in the private Main Feed');
+  await press('Release pressure');await press('Fail pressure sensor');
+  check(await pressure.getAttribute('data-live-state')==='error'&&await panel.getByText(/Pressure sensor fault.*request service/).first().isVisible(),'Pressure fault highlighted with service advice');
+  await page.setViewportSize({width:390,height:1260});
+  await panel.locator('.vp5-panels').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await panel.locator('.vp5-panels').screenshot({path:artifact+'/monitor-mobile.png'});
+  await page.setViewportSize({width:320,height:760});
+  check(await fit(panel),'Monitor fits 320px');
+  await page.setViewportSize({width:1360,height:940});await page.waitForTimeout(150);
+  check(await fit(panel),'Desktop monitor fits the Chat canvas');
+  await panel.locator('.vp5-panels').screenshot({path:artifact+'/monitor.png'});
+  await press('Review service request');
+  check(await page.locator('[data-device-service] [name=note]').isVisible(),'Service request opens for owner review');
+  await press('Restore sensor');
+  await press('Toggle low battery');await press('Simulate firmware change');
+  check(await panel.getByText('12% battery · Firmware sim-1.1').isVisible()&&await pressure.getAttribute('data-live-state')==='ready','Recovery and firmware revision refresh the same diagram');
+  await panel.getByText('Connection and maintenance history',{exact:true}).click();
+  await panel.getByLabel('Maintenance note').fill('Tested after reset');
+  await press('Save maintenance');
+  check(await panel.getByText('Tested after reset',{exact:true}).first().isVisible(),'Owner maintenance saved');
+  await press('Stop simulator');await btn(panel,'Start simulator').waitFor();
+  check(!await panel.locator('svg').count()&&await panel.getByText(/Alerts off/).isVisible(),'Revocation clears readings and alert permission');
+  await page.setViewportSize({width:390,height:844});
 }

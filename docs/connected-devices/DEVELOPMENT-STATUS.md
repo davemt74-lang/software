@@ -1,3 +1,19 @@
+## 2026-12-14 · Hardware Phase 5, registered products
+
+Cloud candidate based on software a706e59a15fe including Phase 4, PR #1284.
+Native main was e8f6d3d2bb95 at review. The two existing kits and native credentials
+stay compatible. No native code or HomeServer release is included. [Registered
+product guide](REGISTERED-PRODUCTS-V5.md) covers setup, tests and rollback.
+
+The paid welcome mat test runs through registration, the authenticated simulator,
+a Main Feed step, a private phone update, a pressure fault and replacement.
+Local qualification includes 448 Store checks on SQLite, 105 device checks,
+seven Python HTTPS cases and a Chromium walkthrough. Use Section 15 for hosted
+MySQL and browser evidence. This candidate needs green hosted checks, merge
+and verification of the resulting Production Deploy Package artifact
+(`software-production-deploy`). Physical firmware and live provider delivery
+remain unverified.
+
 2026-12-02 guided connection continuation: My hardware now has a Connect & Check
 Kit entry on each supported purchase. Five evidence-driven steps reuse the
 existing pairing, report and private Chat APIs; both simulators exercise the
