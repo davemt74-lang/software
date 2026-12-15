@@ -262,12 +262,28 @@ function vp3_dispatch_change_v4(PDO $pdo,array $user,array $input,bool $admin):a
             vp3_dispatch_expect_v4($r['registered_at']&&in_array($r['service'],$from,true),'Review the current return stage first.');
             $note=vp3_hardware_text_v1($input['note']??null,700,true);
             if($op==='claim')$log['claim_id']=vp3_hardware_store_uuid_v1();
+            if($op==='authorize'){
+                // Cut off the previous installation before the unit leaves its owner.
+                require_once __DIR__.'/schema-metadata.php';
+                if(schema_metadata_table_exists($pdo,'vp3_product_profiles_v5')){
+                    $old=vp3_dispatch_rows_v4($pdo,'SELECT device_id FROM vp3_product_profiles_v5 WHERE label_id=? AND owner_user_id=?'.vp3_hardware_store_lock_v1($pdo),[$r['id'],$owner]);
+                    if($device=$old[0]['device_id']??null){
+                        $pdo->prepare("UPDATE vp3_connected_devices_v1 SET state='revoked',revision=revision+1,policy_revision=policy_revision+1,
+                            active_unit_id=NULL,credential_hash=NULL,previous_hash=NULL,session_id=NULL,session_hash=NULL,session_until=NULL,
+                            last_seen_at=NULL,report_at=NULL,report_json='{}',updated_at=? WHERE id=? AND owner_user_id=? AND owned_unit_id=?")
+                            ->execute([$now,$device,$owner,$unitId]);
+                        $pdo->prepare("UPDATE vp3_device_commands_v1 SET state='cancelled' WHERE device_id=? AND state IN ('queued','delivered')")->execute([$device]);
+                    }
+                    $pdo->prepare("UPDATE vp3_product_profiles_v5 SET revision=revision+1,device_id=NULL,alerts=0,phone_binding='',signals_json='{}' WHERE label_id=? AND owner_user_id=?")
+                        ->execute([$r['id'],$owner]);
+                }
+            }
             if(in_array($op,['replace','reship','retire'],true)){
                 vp3_dispatch_expect_v4(($input['confirmed']??false)===true,'Confirm the resolution first.');
                 if($op!=='retire')$tracking=vp3_hardware_text_v1($input['tracking']??null,100,true);
                 if($op!=='reship'){
                     require_once __DIR__.'/hardware-device-schema-v1.php';
-                    if(vp3_device_ready_v1($pdo))vp3_dispatch_expect_v4(!vp3_dispatch_rows_v4($pdo,'SELECT id FROM vp3_connected_devices_v1 WHERE active_unit_id=?'.vp3_hardware_store_lock_v1($pdo),[$unitId]),'Ask the owner to disconnect the original device first.');
+                    if(vp3_device_ready_v1($pdo,true))vp3_dispatch_expect_v4(!vp3_dispatch_rows_v4($pdo,'SELECT id FROM vp3_connected_devices_v1 WHERE active_unit_id=?'.vp3_hardware_store_lock_v1($pdo),[$unitId]),'Ask the owner to disconnect the original device first.');
                     vp3_dispatch_expect_v4(!$unit['tracky_site_id'],'Ask the owner to unlink the original Tracky source first.');
                 }
                 $pdo->prepare('UPDATE vp3_hardware_owned_units_v1 SET receipt_status=?,installation_status=?,revision=revision+1,updated_at=? WHERE id=?')

@@ -50,7 +50,25 @@ function vp3_device_install_v1(PDO $pdo): void
         UNIQUE(owner_user_id,request_id),
         FOREIGN KEY(device_id,owner_user_id) REFERENCES vp3_connected_devices_v1(id,owner_user_id) ON DELETE CASCADE
     )".$options);
-    foreach([['vp3_connected_devices_v1','idx_device_owner_v1','owner_user_id,created_at'],
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_product_codes_v5 (
+        pairing_id $opaque PRIMARY KEY,serial_hash CHAR(64) NOT NULL,
+        FOREIGN KEY(pairing_id) REFERENCES vp3_device_pairings_v1(id) ON DELETE CASCADE
+    )".$options);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_product_profiles_v5 (
+        label_id CHAR(36) PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,unit_id CHAR(36) NOT NULL,
+        revision BIGINT NOT NULL,name VARCHAR(64) NOT NULL,parts_json TEXT NOT NULL,alerts SMALLINT NOT NULL,
+        phone_binding CHAR(64) NOT NULL,device_id $opaque UNIQUE,firmware VARCHAR(64),signals_json TEXT NOT NULL,
+        FOREIGN KEY(unit_id,owner_user_id) REFERENCES vp3_hardware_owned_units_v1(id,owner_user_id) ON DELETE CASCADE,
+        FOREIGN KEY(device_id) REFERENCES vp3_connected_devices_v1(id) ON DELETE SET NULL
+    )".$options);
+    $seq=$mysql?'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY':'INTEGER PRIMARY KEY AUTOINCREMENT';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_product_history_v5 (
+        seq $seq,unit_id CHAR(36) NOT NULL,owner_user_id INT UNSIGNED NOT NULL,serial VARCHAR(64) NOT NULL,
+        kind VARCHAR(16) NOT NULL,event_type VARCHAR(32) NOT NULL,summary VARCHAR(320) NOT NULL,created_epoch BIGINT NOT NULL,
+        FOREIGN KEY(unit_id,owner_user_id) REFERENCES vp3_hardware_owned_units_v1(id,owner_user_id) ON DELETE CASCADE
+    )".$options);
+    foreach([['vp3_product_history_v5','idx_product_history_v5','unit_id,seq'],
+        ['vp3_connected_devices_v1','idx_device_owner_v1','owner_user_id,created_at'],
         ['vp3_device_events_v1','idx_device_events_v1','owner_user_id,device_id,received_at'],
         ['vp3_device_pairings_v1','idx_device_expiry_v1','expires_at'],
         ['vp3_device_commands_v1','idx_device_commands_v1','device_id,state,expires_at'],
@@ -62,7 +80,7 @@ function vp3_device_install_v1(PDO $pdo): void
     }
 }
 
-function vp3_device_ready_v1(PDO $pdo): bool
+function vp3_device_ready_v1(PDO $pdo,bool $coreOnly=false): bool
 {
     // Probe every used column without DDL or row reads; partial upgrades fail closed.
     $tables=[
@@ -71,6 +89,11 @@ function vp3_device_ready_v1(PDO $pdo): bool
         'vp3_device_limits_v1'=>'bucket,window_start,attempts',
         'vp3_device_events_v1'=>'id,device_id,owner_user_id,message_id,session_id,sequence,fingerprint,event_type,summary,observed_at,received_at,receipt_json',
         'vp3_device_commands_v1'=>'id,device_id,owner_user_id,request_id,fingerprint,session_id,credential_generation,policy_revision,agent_id,conversation_id,nonce,text_value,state,created_at,expires_at,acknowledged_at,message_id',
+    ];
+    if(!$coreOnly)$tables+=[
+        'vp3_product_profiles_v5'=>'label_id,owner_user_id,unit_id,revision,name,parts_json,alerts,phone_binding,device_id,firmware,signals_json',
+        'vp3_product_codes_v5'=>'pairing_id,serial_hash',
+        'vp3_product_history_v5'=>'seq,unit_id,owner_user_id,serial,kind,event_type,summary,created_epoch'
     ];
     try{foreach($tables as $table=>$columns)if($pdo->query('SELECT '.$columns.' FROM '.$table.' WHERE 1=0')===false)return false;return true;}
     catch(PDOException){return false;}
