@@ -103,6 +103,23 @@ $one=$answer($gone,'short');$two=$answer($one,'short');$reply=$two['replies'][0]
 $pdo->exec('DELETE FROM chat_messages WHERE id='.(int)$reply);
 canvas_pipeline_check(!$learn('tasks')['recommendation'],'Deleted evidence no longer contributes');
 $reject(fn()=>$vote($two,'helpful'),409,'Cannot rate a deleted answer');
+$fresh=$step($learn('tasks'),'forget');
+$rated=$answer($fresh,'short');$old=$rated['replies'][0];
+for($i=0;$i<10;$i++)$pair($fresh['prefix'].'More questions '.$i);
+$many=$learn('tasks');
+canvas_pipeline_check(count($many['replies'])===8&&in_array($old,$many['replies'],true),'Earlier feedback stays editable when newer requests fill the list');
+$removed=$step($many,'remove',['reply'=>$old['reply'],'hash'=>$old['hash']]);
+canvas_pipeline_check($removed['comparison']['before']===[0,0],'Withdraw older feedback after later questions');
+$best=$answer($answer($answer($removed,'helpful'),'helpful'),'helpful');
+$experiment=$step($step($best,'preview',['style'=>'proof']),'start');
+foreach(['helpful','next','helpful','helpful','helpful'] as $mark)$experiment=$answer($experiment,$mark);
+canvas_pipeline_check($experiment['phase']==='review'&&$experiment['effective']==='standard'&&$experiment['comparison']===
+    ['before'=>[3,3],'during'=>[4,5],'delta'=>-20,'can_keep'=>false],'Five ratings end the trial and a majority cannot override a stronger baseline');
+$reject(fn()=>$step($experiment,'keep'),409,'A weaker change cannot replace the current approach');
+$reset=$step($experiment,'restore');
+$again=$answer($answer($reset,'example'),'example');
+canvas_pipeline_check($again['recommendation']===['style'=>'example','count'=>2]&&$again['comparison']['before']===[0,2],
+    'A subsequent cycle learns from fresh replies only');
 $planning=$learn('planning');$setPlanning(false);
 $reject(fn()=>$learn('planning'),403,'Disabled specialist inaccessible');
 $setPlanning(true);

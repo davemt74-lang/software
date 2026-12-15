@@ -340,9 +340,15 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     if($rec&&(($phase==='learning'&&($last['decision']??'')==='dismissed'&&$last['to']===$rec['style'])
         ||($during&&$rec['style']===$b['style'])))$rec=null;
     $replies=[];$map=array_column($rated,'choice','question');
+    // Reserve room for every rating that still counts so the owner can change
+    // or withdraw it even after a long series of unanswered review requests.
+    $unratedSlots=8-count($map);
     foreach($pairs as $pair){
         $choice=$map[$pair['question']]??null;
-        if($choice===null&&($phase==='review'||(count($rated)>=5&&$pair['question']<min(array_keys($map)))))continue;
+        if($choice===null){
+            if(!$unratedSlots||$phase==='review'||(count($rated)>=5&&$pair['question']<min(array_keys($map))))continue;
+            $unratedSlots--;
+        }
         unset($pair['question']);$replies[]=$pair+['choice'=>$choice];
         if(count($replies)>=8)break;
     }
