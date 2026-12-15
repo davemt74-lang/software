@@ -11,7 +11,7 @@ export async function testProjects({mobile,baseURL,mainAction,ok,post,endpoint,o
   const mike=await context.newPage();
   mike.on('pageerror',e=>errors.push(e.message));
   for(const p of [ownerPage,holder,mike])p.setDefaultTimeout(16000);
-  const phoneIdle=watchPhoneApi(holder),ownerIdle=watchPhoneApi(ownerPage,null);
+  const phoneIdle=watchPhoneApi(holder);
   const visit=async()=>{
     await mike.goto('/phone-location.php');
     await mike.getByRole('tab',{name:'Requests',exact:true}).click();
@@ -122,14 +122,24 @@ export async function testProjects({mobile,baseURL,mainAction,ok,post,endpoint,o
     await approve(3,'Seal replaced');
     await project.getByText('Complete',{exact:true}).waitFor();
     await button(board,'Close').click();
-    await ownerIdle();
-    await chat();
-    await ownerPage.getByRole('link',{name:'Open project',exact:true}).last().click();
-    await project.getByText('Seal replaced',{exact:true}).waitFor();
-    assert.equal(await button(project,'View submission').count(),3);
-    await button(project,'View submission').first().click();
-    await button(board,'Open photo').waitFor();
-    await button(board,'All tasks').click();
+    // Reopen from a fresh owner tab. This also checks the project survives
+    // without the first tab's state while its background Chat polls continue.
+    const reopened=await ownerPage.context().newPage();
+    reopened.on('pageerror',error=>errors.push(error.message));
+    await reopened.goto('/chat.php?agent=system&conversation_id=8');
+    const completion=reopened.locator('#chatThread [data-chat-message-role="assistant"]').filter({hasText:'3 of 3 approved'});
+    await completion.getByRole('link',{name:'Open project',exact:true}).click();
+    const reopenedBoard=reopened.getByRole('dialog',{name:'Phone tasks',exact:true});
+    const completed=reopenedBoard.locator('.project-card').first();
+    await completed.getByText('Seal replaced',{exact:true}).waitFor();
+    assert.equal(await button(completed,'View submission').count(),3);
+    await button(completed,'View submission').first().click();
+    await button(reopenedBoard,'Open photo').waitFor();
+    await button(reopenedBoard,'Close').click();
+    await ownerPage.bringToFront();
+    await button(ownerPage,'Chat tools').click();
+    await button(ownerPage.locator('#chatToolsPanel'),'Phone tasks').click();
+    await button(board,'New project').waitFor();
     assert.equal(count('chat_conversations'),chats);
     assert.equal(count('agent_memory_items'),before+3);
     assert.deepEqual(errors,[]);
