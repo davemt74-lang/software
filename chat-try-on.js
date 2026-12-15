@@ -6,9 +6,17 @@
   const campaignKey=/^ad-[a-f0-9]{32}-[1-9][0-9]*$/.test(requestedCampaign||'')?requestedCampaign:null;
   const sampleTest=!campaignKey&&new URL(location.href).searchParams.get('vp3_ppr_test')==='1';
   const offerId=Number(new URL(location.href).searchParams.get('vp3_offer'));
-  const offerMode=!campaignKey&&!sampleTest&&Number.isSafeInteger(offerId)&&offerId>0;
+  const linkedOffer=!campaignKey&&!sampleTest&&Number.isSafeInteger(offerId)&&offerId>0;
   const dialog=document.createElement('dialog');dialog.className='vp3-try-on';dialog.setAttribute('aria-labelledby','vp3-try-title');
   dialog.innerHTML=`<header><h2 id="vp3-try-title">Try this on</h2><button data-close aria-label="Close try-on">×</button></header>
+    <details data-compare>
+      <summary>Compare private previews</summary>
+      <p role="status" data-compare-status></p>
+      <div data-pair hidden>
+        <label>Left preview<select data-left></select><small data-when-left></small><img data-look-left alt="Left try-on preview"></label>
+        <label>Right preview<select data-right></select><small data-when-right></small><img data-look-right alt="Right try-on preview"></label>
+      </div>
+    </details>
     <div class="try-pair"><section><h3>Product</h3><img data-product alt="Product to try on" hidden>
     <div><button data-camera>Take product photo</button> <button data-upload>Upload product photo</button> <button data-screen>Use shared screen</button></div>
     <input data-file type="file" accept="image/*" hidden><input data-native type="file" accept="image/*" capture="environment" hidden></section>
@@ -61,6 +69,66 @@
     if(sampleTest){say(text);return;}
     const status=el('ad-status');status.textContent=text;status.hidden=!text;
   }
+  const defaultProviderNote=el('provider-note').textContent;
+  function clearComparison(){
+    el('pair').hidden=true;el('compare-status').textContent='';
+    for(const side of ['left','right']){
+      el(side).replaceChildren();el('when-'+side).textContent='';
+      el('look-'+side).removeAttribute('src');
+    }
+  }
+  function showComparison(s){
+    const items=s.previews;
+    for(const side of ['left','right']){
+      const pick=el(side),other=el(side==='left'?'right':'left').value;
+      for(const option of pick.options)option.disabled=option.value===other;
+      const image=el('look-'+side);
+      const selected=items[Number(pick.value)];
+      const selectedOption=pick.selectedOptions[0];
+      el('when-'+side).textContent=selectedOption.dataset.when;
+      image.alt=selectedOption.textContent+' try-on preview';
+      if(image.getAttribute('src')!==selected.url)image.src=selected.url;
+    }
+  }
+  async function compare(s){
+    const version=s.comparison=(s.comparison||0)+1;
+    clearComparison();
+    el('compare-status').textContent='Loading private previews…';
+    try{
+      const {previews}=await api(s,'try_on_history');
+      if(!current(s)||s.comparison!==version||!el('compare').open)return;
+      if(previews.length<2){
+        el('compare-status').textContent='Save two previews in this Chat to compare them here.';
+        return;
+      }
+      s.previews=previews;
+      el('compare-status').textContent='Compare saved previews from this Chat without generating new images.';
+      for(const side of ['left','right']){
+        const pick=el(side);
+        previews.forEach((item,i)=>{
+          const date=new Date(item.created_at.replace(' ','T').replace(/^(.*T\d\d:\d\d:\d\d)$/,'$1Z'));
+          const when=isNaN(date)?'':date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+          const option=new Option(i===0?'Latest':'Preview '+(i+1),String(i));
+          option.dataset.when=when;
+          pick.add(option);
+        });
+        pick.selectedIndex=side==='left'?0:1;
+      }
+      showComparison(s);el('pair').hidden=false;
+    }catch(error){
+      if(current(s)&&s.comparison===version)el('compare-status').textContent='Could not load your previews. Close and reopen Compare to try again.';
+    }
+  }
+  el('compare').ontoggle=()=>{
+    const s=session;
+    if(!s||!current(s)||el('compare').hidden)return;
+    if(el('compare').open)void compare(s);
+    else {s.previews=null;clearComparison();}
+  };
+  for(const side of ['left','right']){
+    el(side).onchange=()=>{if(session?.previews&&current(session))showComparison(session);};
+    el('look-'+side).onerror=()=>{if(session?.previews&&!el('pair').hidden)el('compare-status').textContent='A preview is no longer available. Reopen Compare to refresh.';};
+  }
   const busy=s=>s.busy||s.fitting;
   function current(s){return s===session&&dialog.open&&privateChat()&&chat()===s.cid&&!s.controller.signal.aborted;}
   function check(s){if(!current(s))throw new DOMException('Chat changed.','AbortError');}
@@ -77,12 +145,12 @@
     }
     const chosen=s.portrait?.choice,approved=s.likeness?.portrait,matches=approvedPortrait(s);
     const live=s.sponsored?.enabled&&s.sponsored.available,guest=chosen?.kind==='portrait'&&chosen.id!==s.self;
-    el('sponsor-box').hidden=sampleTest||!!campaignKey||offerMode;
+    el('sponsor-box').hidden=sampleTest||!!campaignKey||s.offerId;
     el('placement').checked=s.changingAds??!!s.sponsored?.enabled;
     el('personal').checked=s.changingLikeness??matches;el('revoke').hidden=!approved||matches;
     el('policy').textContent=!s.sponsored?'Loading preferences…':!s.sponsored.ready?'Run Database Upgrade to enable matching.':
       !s.sponsored.available?'Matching is paused. Enable the Advertising Specialist to resume.':
-      live?'Each product you select uploads immediately for matching. Your agent can post one ad per product in this Chat each day.':
+      live?'Each product you select uploads immediately for matching. Your agent can post one ad per product in this Chat each day. Each campaign can appear once every 24 hours across your Chats.':
       'Off. Turn on to upload the selected product immediately and match it against published campaigns.';
     el('portrait-policy').textContent=guest?'Guest portraits are for private try-ons only.':
       matches?(live?'Approved portrait shown above. Each personalized ad uses one additional image request.':'Your portrait permission is saved. Automatic ads are off.'):
@@ -92,7 +160,7 @@
     for(const button of dialog.querySelectorAll('button:not([data-close]):not([data-generate]),select,input'))button.disabled=busy(s);
     if(campaignKey){el('placement').disabled=true;el('scenario').disabled=true;el('match').hidden=true;}
     // A fitting locks its inputs, but the shopper can still withdraw either permission.
-    el('placement').disabled=s.busy||!s.sponsored?.ready||((s.fitting||!s.sponsored.available)&&!s.sponsored.enabled)||!!campaignKey||offerMode;
+    el('placement').disabled=s.busy||!s.sponsored?.ready||((s.fitting||!s.sponsored.available)&&!s.sponsored.enabled)||!!campaignKey||s.offerId;
     el('personal').disabled=Boolean(campaignKey)||s.busy||!s.likeness||!s.portrait||(!matches&&(s.fitting||!live||guest));
     el('revoke').disabled=s.busy;
     if(!campaignKey)el('match').disabled=busy(s)||(!live&&el('scenario').value==='photo');
@@ -108,6 +176,7 @@
     for(const url of s.urls)URL.revokeObjectURL(url);
     for(const n of ['product','portrait','output']){el(n).removeAttribute('src');el(n).hidden=true;}
     el('grants').replaceChildren(new Option('Choose a portrait',''));el('details').value='';el('remember').checked=false;say('');
+    el('compare').open=false;clearComparison();
     clearMatch();adStatus('');el('placement').checked=false;el('personal').checked=false;el('personal-label').hidden=false;el('testing').open=false;el('scenario').value='photo';
     el('trace').hidden=true;el('marketing').hidden=true;el('retest-note').hidden=true;
     if(dialog.open)dialog.close();
@@ -130,7 +199,7 @@
   function startMatching(s){
     const value=s.product;
     adStatus('');
-    if(!value||campaignKey||offerMode||(!sampleTest&&(!s.sponsored?.enabled||!s.sponsored.available||el('scenario').value!=='photo')))return;
+    if(!value||campaignKey||s.offerId||(!sampleTest&&(!s.sponsored?.enabled||!s.sponsored.available||el('scenario').value!=='photo')))return;
     const epoch=s.sponsored?.version;
     const active=()=>current(s)&&s.product===value&&(sampleTest||s.sponsored?.version===epoch);
     void observeProduct(s,value,epoch,active).catch(error=>{if(active())adStatus(error.message);});
@@ -172,14 +241,19 @@
     else {value=await getMedia(s,choice.id);if(value.choice.revision!==choice.revision)throw Error('Your saved portrait changed. Choose it again.');}
     if(token!==s.portraitVersion)return;showChoice(s,'portrait',value);
   }
-  async function open(){
+  async function open(options){
     if(!privateChat())throw Error('Open your private Agent Chat first.');
     const cid=chat()||await runtime().ensureConversation();if(!privateChat()||chat()!==cid||!cid)throw Error('Open a saved private Chat.');
     if(session&&current(session))return session;
     if(session?.awaitingShare&&session.cid===cid){session.awaitingShare=false;dialog.showModal();update(session);return session;}
-    reset();const s={cid,controller:new AbortController(),urls:[],cameraVersion:0,productVersion:0,portraitVersion:0,busy:false,fitting:false};
+    const offer=options?.offerMessage||0;
+    if(offer&&(!Number.isSafeInteger(offer)||offer<1||options.cid!==cid||campaignKey||sampleTest))throw Error('Open this offer in its original private Chat.');
+    reset();const s={cid,offerId:offer,controller:new AbortController(),urls:[],cameraVersion:0,productVersion:0,portraitVersion:0,busy:false,fitting:false};
+    el('testing').hidden=!!offer||sampleTest;
+    el('compare').hidden=!!campaignKey||sampleTest;
+    el('provider-note').textContent=defaultProviderNote;
     session=s;dialog.showModal();update(s);
-    if(offerMode){
+    if(s.offerId){
       el('testing').hidden=true;
       el('provider-note').textContent='This fitting uses the advertised product. Choose a portrait and generate a private preview. Both references go to your configured image provider.';
     }
@@ -208,13 +282,13 @@
       const {portraits,likeness,sponsored,self_participant_id}=await api(s,'try_on_portraits');
       s.likeness=likeness;s.sponsored=sponsored;s.self=Number(self_participant_id);update(s);s.grants=portraits.map(p=>({kind:'portrait',id:Number(p.id),revision:p.revision}));
       portraits.forEach((p,i)=>el('grants').add(new Option(p.display_name,String(i))));
-      if(offerMode){
-        const {product_asset}=await api(s,'try_on_offer',{message:offerId});
+      if(s.offerId){
+        const {product_asset}=await api(s,'try_on_offer',{message:s.offerId});
         if(!s.productVersion)showChoice(s,'product',await getMedia(s,product_asset));
       }
       let saved;try{saved=JSON.parse(localStorage.getItem(savedKey(s)));}catch{}
       const remembered=!!saved;
-      if(!saved&&!campaignKey&&!offerMode&&sponsored?.enabled&&sponsored.available)saved=likeness?.portrait;
+      if(!saved&&!campaignKey&&!s.offerId&&sponsored?.enabled&&sponsored.available)saved=likeness?.portrait;
       if(!sampleTest&&saved&&s.portraitVersion===initial){
         await setPortrait(s,saved);el('remember').checked=remembered;
         const index=s.grants.findIndex(g=>g.id===saved.id&&g.kind===saved.kind&&g.revision===saved.revision);
@@ -469,7 +543,7 @@
       const portrait=await upload(s,'portrait'),product=await upload(s,'product');
       if(el('remember').checked){try{localStorage.setItem(savedKey(s),JSON.stringify(portrait));}catch{}}
       // Upload already handled live matching. A private fitting never requests another placement.
-      const test=!sampleTest&&!offerMode&&el('testing').open&&el('scenario').value!=='photo'&&el('placement').checked
+      const test=!sampleTest&&!s.offerId&&el('testing').open&&el('scenario').value!=='photo'&&el('placement').checked
         ?{test_ad:{scenario:el('scenario').value,likeness:el('personal').checked}}:{};
       let {generation}=await api(s,'try_on_generate',{portrait,product,request:s.request,confirmed:true,details:el('details').value.trim(),...test});
       while(['queued','generating','approved','executing'].includes(generation.status)){
@@ -478,6 +552,7 @@
       }
       if(generation.status!=='completed'||!generation.asset?.available)throw Error(generation.message||'The preview did not complete. Check Image History.');
       el('output').src=generation.asset.url;el('output').hidden=false;say('Preview saved in this Chat. Choose another product to compare.');
+      if(el('compare').open)void compare(s);
       await runtime()?.syncConversation?.(s.cid);
       if(test.test_ad){
         try{
@@ -498,12 +573,22 @@
       }
     }finally{if(current(s)){s.fitting=false;update(s);}}
   });
-  if(campaignKey||sampleTest||offerMode){
+  if(campaignKey||sampleTest||linkedOffer){
     let launched=false;
-    const start=()=>{if(!launched&&privateChat()){launched=true;void act(open)();}};
+    const start=()=>{
+      if(launched||!privateChat())return;
+      if(linkedOffer){
+        const url=new URL(location.href),requested=Number(url.searchParams.get('conversation_id'));
+        if(!chat()||(requested&&requested!==chat()))return;
+        url.searchParams.delete('vp3_offer');
+        history.replaceState(history.state,'',url);
+      }
+      launched=true;
+      void act(()=>open(linkedOffer?{offerMessage:offerId,cid:chat()}:null))();
+    };
     window.addEventListener('vp3:chat-context-ready',start);queueMicrotask(start);
   }
-  window.VP3TryOn=Object.freeze({open,fromScreen:async()=>freeze(await open()),fromCompanion:async payload=>{
+  window.VP3TryOn=Object.freeze({open,openOffer:(message,cid)=>open({offerMessage:message,cid}),fromScreen:async()=>freeze(await open()),fromCompanion:async payload=>{
     if(!privateChat()||String(payload.owner)!==owner||Number(payload.agent)!==agent||(payload.chat&&Number(payload.chat)!==chat()))return false;
     if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(payload.image)||payload.image.length>450000)return false;
     const s=await open();if(busy(s))return false;

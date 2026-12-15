@@ -107,7 +107,7 @@ function vp3_sample_ads_card(PDO $db,array $row,array $match,bool $prepareOnly=f
         return ad_placement_tx($db,fn()=>vp3_sample_ads_card_once($db,$row,$match,$prepareOnly,$render));
     }catch(AdRenderBudgetUnavailable){
         // A different shopper can consume the last cents after ranking or while a likeness is rendering.
-        $ranked=vp3_ad_rank($db,array_replace($match,['analysis'=>'complete']),null,false,(int)$row['owner_user_id'],true);
+        $ranked=vp3_ad_rank($db,array_replace($match,['analysis'=>'complete']),null,false,(int)$row['owner_user_id'],true,isset($match['interest'])?$row['generation_id']:null);
         foreach($ranked['eligible']??[] as $candidate){
             if($candidate['id']===$match['winner'])continue;
             $alternative=$match;
@@ -137,6 +137,8 @@ function vp3_sample_ads_card_once(PDO $db,array $row,array $match,bool $prepareO
             'free_fallback'=>!empty($meta['free_fallback'])];
     }
     $id=$match['winner'];
+    if(isset($match['interest'])&&str_starts_with($id,'ad-')&&vp3_ad_recent_campaigns($db,$owner,$parent,time(),substr($id,3,32)))
+        return ['message'=>0,'creative'=>0,'winner'=>null,'limited'=>true];
     $campaign=vp3_sample_ads_catalog()[$id]??vp3_ad_live($db,$id,true,true);
     if(!$campaign)throw new DomainException('The advertising campaign changed or is paused.',409);
     if(!empty($match['free_fallback']))$match['reason']='Brand fallback. Personalized image unavailable.';
@@ -151,6 +153,12 @@ function vp3_sample_ads_card_once(PDO $db,array $row,array $match,bool $prepareO
         if($placement['id'])$actions[]=['type'=>'open_url','url'=>url('/ad-offer.php?p='.$placement['id']),'label'=>$placement['requires_checkout']?'Save to Considering':'Save offer to Inbox','offer_id'=>$placement['id']];
     }
     $meta=['actions'=>$actions,'source'=>'try_on_sample_ad','ad_brand'=>$campaign['brand'],'ad_product'=>$campaign['product'],'test_ad_parent'=>$parent,'campaign'=>$id,'creative_asset'=>$asset,'personalized'=>$render!==null,'canvas_media'=>['asset_ids'=>[$render??$asset],'generation_ids'=>[]]];
+    if($placement){
+        $observed=vp3_ad_observed_terms($match['advertising_keywords']??[]);
+        $meta['match_terms']=array_slice(array_values(array_filter($campaign['keywords'],static fn($word)=>isset($observed[$word]))),0,3);
+        $brand=vp3_ad_term($match['observed_brand']??'');
+        $meta['brand_matched']=$brand!==''&&$brand===vp3_ad_term($campaign['brand']);
+    }
     $personal=$match['sample_personal']??($render!==null);
     $meta['personalized']=$personal;
     if(!empty($match['free_fallback']))$meta['free_fallback']=true;
@@ -200,6 +208,7 @@ function vp3_ad_place_match(PDO $db,array $user,array $row,array $match,?array $
         unset($match['campaign'],$match['creative']);
         $match['winner']=$card['winner'];
         $match['reason']=$card['winner']?'Next eligible campaign selected within budget.':'No eligible campaign has room for this render.';
+        if(!empty($card['limited']))$match['reason']='You already saw this campaign in the last 24 hours.';
         if($card['winner']){
             $actual=vp3_ad_live($db,$card['winner']);
             $match['campaign']=$actual?array_intersect_key($actual,array_flip(['brand','product','affiliate_url'])):null;

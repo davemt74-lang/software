@@ -98,6 +98,9 @@ function vp3_try_on_job_sources(PDO $db,array $user,array $row,array $config,boo
     if(isset($config['ad_delivery'])){
         vp3_ad_delivery_scope($db,$user,$row,$config['ad_delivery']);
         $campaign=$config['ad_delivery']['campaign'];
+        if(isset($config['ad_delivery']['interest'])&&str_starts_with($campaign,'ad-')
+            &&vp3_ad_recent_campaigns($db,(int)$user['id'],$config['ad_delivery']['parent'],time(),substr($campaign,3,32)))
+            throw new DomainException('This campaign was already delivered in the last 24 hours.',409);
         if(str_starts_with($campaign,'ad-')&&!vp3_ad_live($db,$campaign,false,$lock))
             throw new DomainException('The advertising campaign changed or is paused.',409);
         $pref=vp3_ad_likeness($db,(int)$user['id'],$lock);
@@ -188,6 +191,34 @@ function vp3_ad_analyze_image(array $user,int $agent,int $chat,string $image,Clo
     return $match;
 }
 
+/** Only completed private fittings from this conversation. Never expose source portraits or ad images. */
+function vp3_try_on_history(PDO $db,array $user,int $agent,int $chat):array
+{
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat);
+    if(!table_exists('agent_image_generations_v1')||!table_exists('agent_workflow_runs'))return [];
+    $q=$db->prepare("SELECT g.generation_id,g.asset_id,g.created_at,r.source_key FROM agent_image_generations_v1 g
+        JOIN agent_workflow_runs r ON r.id=g.run_id AND r.owner_user_id=g.owner_user_id
+        WHERE g.owner_user_id=? AND g.agent_id=? AND g.conversation_id=? AND g.asset_id>0
+          AND r.status='completed' AND r.origin='chat' AND r.source_kind='image_generation'
+          AND JSON_EXTRACT(g.config_json,'$.mode')='try_on'
+          AND JSON_EXTRACT(g.config_json,'$.ad_delivery') IS NULL AND JSON_EXTRACT(g.config_json,'$.sample_ppr') IS NULL
+        ORDER BY g.created_at DESC,g.run_id DESC LIMIT 36");
+    $q->execute([(int)$user['id'],$agent,$chat]);
+    $history=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $id=(int)$row['asset_id'];
+        if($row['source_key']!==$row['generation_id']||isset($history[$id]))continue;
+        $asset=media_studio_asset($id,$user);
+        if(!$asset||$asset['media_type']!=='photo'||(int)$asset['user_id']!==(int)$user['id'])continue;
+        $view=media_studio_asset_payload($asset);
+        if(!$view['available'])continue;
+        $history[$id]=['id'=>$id,'url'=>$view['url'],'created_at'=>$row['created_at']];
+        if(count($history)===12)break;
+    }
+    return array_values($history);
+}
+
 function vp3_sample_ppr_recent_photos(PDO $db,array $user,int $agent,int $chat):array
 {
     if(!table_exists('agent_image_generations_v1'))return [];
@@ -254,6 +285,7 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
     if(vp3_participant_scope_v1()!==null)throw new DomainException('Open the owner’s private Chat.',403);
     $agent=(int)($principal['agent_id']??0);$chat=(int)$context['conversation_id'];
     $owner=(int)$user['id'];
+    if($in['action']==='try_on_history')return ['previews'=>vp3_try_on_history($db,$user,$agent,$chat)];
     if($in['action']==='try_on_sponsored')return vp3_ad_shopper_save($db,$user,$agent,$chat,$in);
     if($in['action']==='try_on_offer'){
         require_once __DIR__.'/private-owner-chat-v1.php';
@@ -277,16 +309,15 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
             if($useOutfit&&($in['owner_confirmed']??false)!==true)throw new InvalidArgumentException('Confirm that the selected photo shows you.');
             return vp3_sample_ppr_interest($db,$user,$principal,$context,$photo,$match,$useOutfit?$photo:$pref['portrait'],$useOutfit?null:$pref['version']);
         }
-        $match=vp3_ad_rank($db,$match,null,false,$owner);
-        if(!$match['winner'])return ['match'=>vp3_sample_ads_preview($match)];
         $interest=vp3_try_on_reference($db,$user,$agent,$chat,$photo,false);
         unset($interest['bytes']);
+        $parent=hash('sha256',implode('|',['product-ad',$owner,$agent,$chat,$interest['sha256'],gmdate('Y-m-d')]));
+        $match=vp3_ad_rank($db,$match,null,false,$owner,false,$parent);
+        if(!$match['winner'])return ['match'=>vp3_sample_ads_preview($match)];
         $match['interest']=$interest;
         $permission=$in['permission']??'';
         $portrait=$in['portrait']??[];
         $personal=is_array($portrait)&&$permission!==''&&$pref['version']===$permission&&vp3_ad_likeness_matches($pref,$portrait);
-        // One automatic placement per product and private Chat per UTC day, including retries.
-        $parent=hash('sha256',implode('|',['product-ad',$owner,$agent,$chat,$interest['sha256'],gmdate('Y-m-d')]));
         $row=['owner_user_id'=>$owner,'agent_id'=>$agent,'conversation_id'=>$chat,'generation_id'=>$parent];
         return vp3_ad_place_match($db,$user,$row,$match,$personal?$portrait:null,$personal?$permission:'',$permission!=='');
     }

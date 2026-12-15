@@ -16,6 +16,23 @@ try {
     }
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); header('Allow: POST'); exit; }
     if (!verify_csrf()) { http_response_code(403); exit; }
+    if(isset($_POST['operation'])){
+        header('Content-Type: application/json');
+        try{
+            $agent=filter_var($_POST['agent_id']??null,FILTER_VALIDATE_INT);
+            $chat=filter_var($_POST['conversation_id']??null,FILTER_VALIDATE_INT);
+            $message=filter_var($_POST['message_id']??null,FILTER_VALIDATE_INT);
+            if($agent===false||$agent<0||!$chat||$chat<1||!$message||$message<1
+                ||!is_string($_GET['p']??null)||!is_string($_POST['operation']))throw new InvalidArgumentException();
+            $result=vp3_ad_chat_action(db(),current_user(),$agent,$chat,$message,$_GET['p'],$_POST['operation']);
+            echo json_encode($result,JSON_THROW_ON_ERROR);
+        }catch(Throwable $error){
+            http_response_code($error instanceof PDOException?503:($error instanceof InvalidArgumentException?422:
+                (in_array($error->getCode(),[403,404,409],true)?$error->getCode():503)));
+            echo json_encode(['error'=>'This offer is unavailable.']);
+        }
+        exit;
+    }
     $label=ad_save_offer(db(), $shopper, (string)($_GET['p'] ?? ''));
     header('Content-Type: application/json');
     echo json_encode(['label'=>$label], JSON_THROW_ON_ERROR);

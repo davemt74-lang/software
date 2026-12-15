@@ -18,3 +18,18 @@ dialog.vp3-try-on{color:#17232b;background:#fff;color-scheme:light;width:min(42r
 .vp3-try-on [data-sponsor-box]{background:#f0f8f6;border:1px solid #accac4;border-radius:.7rem;padding:.3rem .85rem .8rem;margin:.85rem 0}
 .vp3-try-on [data-sponsor-box] p{font-size:.9rem;line-height:1.4;margin:.2rem 0 .2rem 1.6rem}
 .vp3-try-on input[type=checkbox]{width:1rem;height:1rem;vertical-align:middle;accent-color:#006857}
+
+.vp3-try-on [data-compare]{margin:.5rem 0 1rem;padding:.75rem;background:#f1f6f8;border:1px solid #bfd0d7;border-radius:.7rem}
+.vp3-try-on [data-compare] summary{font-weight:600;cursor:pointer}
+.vp3-try-on [data-compare-status]{margin:.5rem 0 0;font-size:.88rem}
+.vp3-try-on [data-pair]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}
+.vp3-try-on [data-pair] select{padding:.4rem .2rem;min-width:0;max-width:100%;font-size:.88rem}
+.vp3-try-on [data-pair] small{display:block;margin-top:.35rem;color:#40545c;font-size:.81rem;line-height:1.35;overflow-wrap:anywhere}
+.vp3-try-on [data-pair] img{width:100%;aspect-ratio:1;object-fit:contain;border-radius:.55rem;background:#fff}
+
+.chat-agent-actions [data-chat-offer]{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;max-width:100%;min-width:0}
+.chat-agent-actions [data-chat-offer] button{min-height:2.5rem;margin:0}
+[data-chat-offer] details,[data-chat-offer] [role=status]{flex-basis:100%;font-size:.92em;overflow-wrap:anywhere}
+[data-chat-offer] [role=status]:empty{display:none}
+[data-chat-offer] summary{cursor:pointer;text-decoration:underline;text-underline-offset:.15em}
+[data-chat-offer] details p{margin:.45rem 0}

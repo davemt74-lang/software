@@ -10,7 +10,7 @@ function barrier(){
   const waiting=new Promise(resolve=>{release=resolve;});
   return {waiting,release};
 }
-let slow=null;
+let slow=null;let previews=[];
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local');
   if(url.pathname==='/try.js'){res.setHeader('Content-Type','text/javascript');return res.end(fs.readFileSync('chat-try-on.js'));}
@@ -27,6 +27,7 @@ const server=http.createServer(async(req,res)=>{
     }else{
       const b=JSON.parse(raw);calls.push(b);
       assert.equal(b.conversation_id,11);assert.equal(b.agent_id,7);
+      if(b.action==='try_on_history')out={previews};
       if(b.action==='try_on_sample_info')out={sample:{brand:'Sol Arcade',product:'Amber lens frames',ppr_cents:50,artwork:'/photo'},recent_photos:[{id:81,label:'Try-on result · Last outfit'}]};
       if(b.action==='try_on_product_interest')out=b.samples_only?{match:{reason:'Matched eyewear.'},generation:{id:'sample',status:'queued'}}:{match:{reason:'No live match.',description:'An olive overshirt with chest pockets.',advertising_keywords:['overshirt','olive','chest pockets']}};
       if(b.action==='try_on_sponsored'){assert.equal(b.version,sponsored.version);sponsored={...sponsored,enabled:b.enabled,version:b.enabled?'on':'off'};out={sponsored};}
@@ -53,7 +54,7 @@ const server=http.createServer(async(req,res)=>{
     }
     res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,...out}));
   }
-  res.end(`<html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/chat-try-on.css"><body><div id="chatToolsContent"></div><form id="chatForm"><input id="chatInput"></form>
+  res.end(`<html><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/chat-try-on.css"><body><div id="chatToolsContent"></div><form id="chatForm"><input id="chatInput"></form>
   <script>window.STONEFELLOW_CHAT={userId:1,agentId:7};window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>11,isReady:()=>true,syncConversation:()=>{window.synced=true}};
   window.VP3_IMAGE_COMPOSER_V1={ownerKey:'1',agentId:7,csrf:'token',workingAttentionBinding:'bind',endpoint:'/api',uploadEndpoint:'/upload'};
   window.frame=document.createElement('canvas');frame.width=400;frame.height=200;const paint=frame.getContext('2d');paint.fillStyle='red';paint.fillRect(0,0,200,200);paint.fillStyle='blue';paint.fillRect(200,0,200,200);
@@ -178,6 +179,51 @@ try{
   assert(calls.slice(boundary).some(c=>c.action==='reference'&&c.asset_id===82));
   assert(!calls.slice(boundary).some(c=>c.action==='try_on_product_interest'));assert.deepEqual(errors,[]);
   console.log('PASS opt-in only, guest blocked, approved portrait bound, no second placement on preview or offer');
+  assert(!new URL(page.url()).searchParams.has('vp3_offer'));
+  for(const width of [390,1280]){
+    await page.setViewportSize({width,height:844});
+    if(width===1280){
+      await page.goto('http://127.0.0.1:'+server.address().port+'/?conversation_id=11&vp3_offer=75');
+      await get('product').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('conversation_id'),'11');
+    }
+    assert(await get('sponsor-box').isHidden());
+    await get('close').click();
+    const before=calls.length;
+    await open();await get('sponsor-box').waitFor();
+    await page.waitForFunction(()=>!document.querySelector('[data-placement]').disabled);
+    assert(await get('product').isHidden());assert(await get('testing').isVisible());
+    assert.doesNotMatch(await get('provider-note').innerText(),/advertised product/);
+    assert(!calls.slice(before).some(row=>row.action==='try_on_offer'));
+    const marker=calls.length;
+    previews=[];
+    await get('compare').locator('summary').click();
+    await page.waitForFunction(()=>document.querySelector('[data-compare-status]').textContent.includes('Save two'));
+    await get('compare').locator('summary').click();
+    previews=[1,2,3].map(id=>({id,url:'/photo?look='+id,created_at:'2026-12-12 09:11:00'}));
+    await get('compare').locator('summary').click();
+    await get('pair').waitFor();
+    assert.equal(await get('look-left').getAttribute('src'),'/photo?look=1');
+    assert.equal(await get('look-right').getAttribute('src'),'/photo?look=2');
+    assert(await get('left').evaluate(select=>select.options[1].disabled&&select.options[1].matches(':disabled')));
+    await get('right').selectOption('2');
+    assert.equal(await get('look-right').getAttribute('src'),'/photo?look=3');
+    assert.equal(await get('right').evaluate(e=>e.selectedOptions[0].textContent),'Preview 3');
+    assert(await get('when-right').evaluate(e=>e.textContent.length>5&&e.scrollWidth<=e.clientWidth+1));
+    const bounds=await get('pair').evaluate(row=>{
+      const [a,b]=Array.from(row.querySelectorAll('img'),img=>img.getBoundingClientRect());
+      return a.width>80&&a.right<b.left&&b.right<=innerWidth&&row.scrollWidth<=row.clientWidth+1;
+    });
+    assert(bounds,'previews stay side by side within the dialog');
+    assert(calls.slice(marker).every(c=>c.action==='try_on_history'||c.action==='try_on_portrait'||c.action==='reference'));
+    await get('close').click();assert.equal(await get('look-left').getAttribute('src'),null);
+  }
+  const fromChat=calls.length;
+  await page.evaluate(()=>VP3TryOn.openOffer(75,11));await get('product').waitFor();
+  assert(!calls.slice(fromChat).some(c=>c.action==='try_on_product_interest'));
+  await get('close').click();
+  assert.deepEqual(errors,[]);
+  console.log('PASS single-use phone and desktop offers, private comparison, no extra generation or matching at 390px and 1280px');
   const start=calls.length;
   await page.goto('http://127.0.0.1:'+server.address().port+'/?vp3_ppr_test=1');
   await d.getByRole('heading',{name:'Try products with your Agent'}).waitFor();

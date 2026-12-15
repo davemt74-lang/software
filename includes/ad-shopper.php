@@ -94,6 +94,35 @@ function vp3_ad_muted(PDO $db,int $owner,string $campaign,bool $lock=false):bool
     return table_exists('vp3_ad_muted_campaigns')&&(bool)ad_row($db,'SELECT campaign FROM vp3_ad_muted_campaigns WHERE shopper=? AND campaign=?'.($lock?ad_lock($db):''),[$owner,$campaign]);
 }
 
+/** Shopper-wide rolling limit. A retry of the original product in the same Chat resolves its existing card. */
+function vp3_ad_recent_campaigns(PDO $db,int $owner,string $parent,int $now,?string $campaign=null):array
+{
+    $args=[$owner,$now-86400,$parent];
+    $sql='SELECT p.campaign FROM vp3_ad_offers o JOIN vp3_ad_placements p ON p.id=o.placement AND p.shopper=o.shopper
+          WHERE o.shopper=? AND o.message_id IS NOT NULL AND p.created_at>? AND p.parent_key<>?';
+    if($campaign!==null){
+        $sql.=' AND p.campaign=? LIMIT 1';
+        $args[]=$campaign;
+        // Use a current read under the owner lock. Another Chat could have posted while this request waited.
+        if(ad_tx_active($db))$sql.=ad_lock($db);
+    }
+    return array_fill_keys(ad_query($db,$sql,$args)->fetchAll(PDO::FETCH_COLUMN),true);
+}
+
+/** Use only a few matched campaign terms, never the photo description or the complete observation. */
+function vp3_ad_why(array $meta):string
+{
+    $terms=[];
+    foreach((array)($meta['match_terms']??[]) as $term){
+        if(is_string($term)&&$term!==''&&mb_strlen($term)<=80&&vp3_ad_term($term)===$term)$terms[]=$term;
+        if(count($terms)===3)break;
+    }
+    $reason=$terms?'Your product photo matched the campaign terms “'.implode('”, “',$terms).'”.':'This campaign matched the type of product you selected.';
+    if(!empty($meta['brand_matched']))$reason.=' The same brand was visible in your photo.';
+    if(!empty($meta['personalized']))$reason.=' This image used your approved portrait.';
+    return $reason;
+}
+
 function vp3_ad_delivery_scope(PDO $db,array $user,array $row,array $match):array
 {
     $campaign=$match['winner']??$match['campaign']??'';
@@ -113,7 +142,7 @@ function vp3_ad_delivery_scope(PDO $db,array $user,array $row,array $match):arra
 function vp3_ad_message_offer(PDO $db,int $owner,int $chat,int $message,bool $lock=false):array
 {
     if(!table_exists('vp3_ad_offers')||!table_exists('vp3_ad_muted_campaigns'))return [];
-    $row=ad_row($db,"SELECT p.id,p.campaign,p.revision,p.parent_key,o.requires_checkout,o.saved_at,o.considered_at,m.context_json
+    $row=ad_row($db,"SELECT p.id,p.campaign,p.revision,p.parent_key,p.decision,o.requires_checkout,o.saved_at,o.considered_at,m.context_json
         FROM vp3_ad_offers o JOIN vp3_ad_placements p ON p.id=o.placement AND p.shopper=o.shopper
         JOIN chat_messages m ON m.id=o.message_id JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=o.shopper
         WHERE o.shopper=? AND m.conversation_id=? AND m.id=? AND m.role='assistant' AND m.user_id IS NULL".($lock?ad_lock($db):''),[$owner,$chat,$message]);
@@ -123,21 +152,40 @@ function vp3_ad_message_offer(PDO $db,int $owner,int $chat,int $message,bool $lo
         ||($meta['campaign']??null)!=='ad-'.$row['campaign'].'-'.$row['revision']
         ||ad_row($db,'SELECT campaign FROM vp3_ad_holds WHERE campaign=?'.($lock?ad_lock($db):''),[$row['campaign']]))return [];
     $row['creative']=(int)($meta['creative_asset']??0);
+    // Older cards predate match_terms. Recover only the exact terms from our recorded ranking sentence.
+    if(!isset($meta['match_terms'])&&preg_match('/\A(Product brand matched\. )?Matched ([a-z0-9 ,]{1,600})\. Relevance ranks first\./D',$row['decision'],$parts)){
+        $meta['match_terms']=explode(', ',$parts[2]);
+        $meta['brand_matched']=$parts[1]!=='';
+    }
+    $row['why']=vp3_ad_why($meta);
     $row['muted']=vp3_ad_muted($db,$owner,$row['campaign'],$lock);
     return $row;
 }
 
 function vp3_ad_offer_controls(array $offer):array
 {
-    return ['muted'=>$offer['muted'],'can_try'=>$offer['creative']>0,
+    return ['muted'=>$offer['muted'],'can_try'=>$offer['creative']>0,'why'=>$offer['why'],
         'saved'=>$offer['saved_at']!==null?'In Inbox':($offer['considered_at']!==null?'In Considering':'')];
 }
 
-/** The caller holds the authenticated phone account and device locks. Never accept client URLs or placement IDs. */
-function vp3_ad_offer_action(PDO $db,int $owner,int $chat,int $message,string $operation):array
+/** Re-resolve the persisted offer in the current private Chat before any desktop action. */
+function vp3_ad_chat_action(PDO $db,array $user,int $agent,int $chat,int $message,string $token,string $operation):array
+{
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    return ad_tx($db,static function()use($db,$user,$agent,$chat,$message,$token,$operation){
+        $owner=(int)$user['id'];
+        vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat,true);
+        return vp3_ad_offer_action($db,$owner,$chat,$message,$operation,$token);
+    });
+}
+
+/** The caller has authenticated and locked the owner and source. Resolve every destination from the saved message. */
+function vp3_ad_offer_action(PDO $db,int $owner,int $chat,int $message,string $operation,?string $expectedToken=null):array
 {
     $offer=vp3_ad_message_offer($db,$owner,$chat,$message,true);
-    if(!$offer||($offer['muted']&&!in_array($operation,['mute','undo'],true)))throw new RuntimeException('Offer unavailable.',404);
+    if(!$offer||($expectedToken!==null&&!hash_equals($offer['id'],$expectedToken)))throw new RuntimeException('Offer unavailable.',404);
+    if($operation==='view')return ['offer'=>vp3_ad_offer_controls($offer)];
+    if($offer['muted']&&!in_array($operation,['mute','undo'],true))throw new RuntimeException('Offer unavailable.',404);
     $result=[];
     switch($operation){
         case 'shop':
