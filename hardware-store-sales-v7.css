@@ -1,0 +1,49 @@
+#vp3-hardware-store .v7-sales{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);font-variant-numeric:tabular-nums}
+#vp3-hardware-store .v7-sales :is(p,small,.v7-caption,.v7-scale,.v7-detail){color:var(--vps-muted);font-size:13px;margin:0}
+#vp3-hardware-store .v7-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+#vp3-hardware-store .v7-mode{letter-spacing:.11em;font-weight:700;color:#155e4c}
+#vp3-hardware-store [data-sales-dashboard=test] .v7-mode{color:#915012}
+#vp3-hardware-store .v7-controls,#vp3-hardware-store .v7-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+#vp3-hardware-store .v7-controls{grid-template-columns:1fr .8fr 1fr minmax(0,1.8fr)}
+#vp3-hardware-store .v7-controls .vps-label{overflow:hidden;padding:3px;margin:0;font-weight:600}
+#vp3-hardware-store .v7-sales select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis;min-height:42px}
+#vp3-hardware-store .v7-stat{display:flex;flex-direction:column;gap:4px;padding:16px;border-radius:12px;background:#eef5f1;color:#174934;font-size:13px}
+#vp3-hardware-store .v7-stat strong{font-size:clamp(18px,2.1vw,26px);letter-spacing:-.035em;line-height:1.25}
+#vp3-hardware-store .v7-stat[data-metric=profit]{color:white;background:#155747}
+#vp3-hardware-store .v7-stat[data-metric=profit] small{color:#ceece1}
+#vp3-hardware-store .v7-stat.v7-loss{background:#8b3829;color:white}
+#vp3-hardware-store .v7-stat.v7-loss small{color:white}
+#vp3-hardware-store .v7-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:14px;align-items:start}
+#vp3-hardware-store .v7-panel{border:1px solid var(--vps-line);padding:16px;border-radius:12px;min-width:0;background:#fff;color:#172e2a}
+#vp3-hardware-store .v7-sales summary{cursor:pointer;font-weight:600;line-height:1.6;color:#164f42}
+#vp3-hardware-store .v7-sales summary>span{margin:0 8px;font-size:13px;color:var(--vps-muted);font-weight:400}
+#vp3-hardware-store .v7-sales .v7-flag{border-radius:5px;background:#fff1d4;padding:3px 7px;color:#794107}
+#vp3-hardware-store .v7-sales details[open]>summary{margin-bottom:12px}
+#vp3-hardware-store .v7-list{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:8px;row-gap:5px;margin:12px 0;font-size:13px}
+#vp3-hardware-store .v7-list dt{color:var(--vps-muted)}
+#vp3-hardware-store .v7-list dd{margin:0;text-align:right;font-weight:600}
+#vp3-hardware-store .v7-box{background:#f6f9f7;min-width:0;border-radius:9px;padding:14px}
+#vp3-hardware-store .v7-editor{border-top:1px solid var(--vps-line);margin-top:14px;padding-top:12px}
+#vp3-hardware-store .v7-feedback{padding:0 8px;display:inline-block}
+#vp3-hardware-store .v7-form input{width:100%;min-width:0}
+#vp3-hardware-store .v7-plot{display:flex;gap:2px;height:120px;margin:12px 0 4px}
+#vp3-hardware-store button.v7-col{position:relative;min-width:0;flex:1;background:#f4f7f6;cursor:pointer;border:0;border-radius:5px;padding:0}
+#vp3-hardware-store button.v7-col:is(:hover,[aria-pressed=true]){background:#daefe8;box-shadow:inset 0 0 0 1px #2a7c67}
+#vp3-hardware-store .v7-range{position:absolute;inset:0}
+#vp3-hardware-store .v7-bar{display:block;position:absolute;left:19%;right:19%;border-radius:3px;background:#24765e;min-height:2px}
+#vp3-hardware-store .v7-down{background:#b95137}
+#vp3-hardware-store .v7-zero{position:absolute;left:0;right:0;background:#86a59d;height:1px}
+#vp3-hardware-store .v7-na{background:transparent;display:flex;align-items:flex-end;justify-content:center;color:#8b3829}
+#vp3-hardware-store .v7-detail{margin-top:8px;border-top:1px solid var(--vps-line);padding-top:10px}
+#vp3-hardware-store .v7-sales :focus-visible{outline:2px solid #14725d;outline-offset:2px}
+@media(max-width:860px){
+  #vp3-hardware-store .v7-controls,#vp3-hardware-store .v7-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #vp3-hardware-store .v7-stat,#vp3-hardware-store .v7-panel{padding:12px}
+  #vp3-hardware-store .v7-sales summary>span{display:block;margin:3px 0}
+  #vp3-hardware-store .v7-form input,#vp3-hardware-store .v7-sales select{font-size:16px}
+}
+@media(max-width:440px){
+  #vp3-hardware-store .v7-form .vps-form-grid{grid-template-columns:minmax(0,1fr)}
+  #vp3-hardware-store .v7-controls .vps-label:last-child{grid-column:1/-1}
+  #vp3-hardware-store .v7-controls .vps-label:nth-child(3){grid-column:1/-1}
+}

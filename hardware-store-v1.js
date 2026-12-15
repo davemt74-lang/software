@@ -286,6 +286,7 @@
   function renderOrders(s,admin=false){
     const root=content(s);root.append(node('h3',admin?'Manage orders':'My orders'));
     if(!admin)orderPreferences(s,root);
+    else root.append(salesButton(s));
     const search=input('order_search',s.orderPage?.search||'',{type:'search',maxLength:100,placeholder:'Reference, email, tracking or status'});
     search.setAttribute('aria-label','Find orders');
     const go=(page=0,term=search.value.trim())=>void operation(s,async()=>{
@@ -380,10 +381,22 @@
     s.detail=shipment.order;tabState(s,'admin-orders');renderOrder(s,shipment.order,true,shipment);
     notify(s,'');
   }
+  function salesButton(s){return button('Sales dashboard',()=>void operation(s,()=>showSales(s)),true);}
+  function salesActions(s){
+    return {node,money,button,label,input,select,note,run:work=>void operation(s,work),request:(action,data)=>request(s,action,data),
+      notify:(message,error=false)=>notify(s,message,error),back:()=>void navigate(s,'catalog'),
+      reload:(filters,focus)=>showSales(s,filters,focus)};
+  }
+  async function showSales(s,filters={},focus=''){
+    const {report}=await request(s,'sales_report',filters);
+    tabState(s,'catalog');s.detail=null;s.productView=null;notify(s,'');
+    window.VP3StoreSalesV7.render(content(s),report,salesActions(s),focus);
+  }
   async function showInsights(s){
     const data=await request(s,'hardware_insights');
     tabState(s,'catalog');notify(s,'');
     window.VP3DispatchV4.insights(content(s),data.products,{
+      sales:()=>void operation(s,()=>showSales(s)),
       back:()=>void navigate(s,'catalog'),
       reload:()=>void operation(s,()=>showInsights(s)),
       update:data=>void operation(s,async()=>{await request(s,'reorder_set',data);await showInsights(s);notify(s,'Reorder levels saved.');}),
@@ -473,6 +486,7 @@
       if(order.payment_status==='review_required')card.append(note('The Store is reviewing this payment. Your order history is preserved.'));
       return;
     }
+    window.VP3StoreSalesV7.costs(card,order.id,salesActions(s));
     if(order.payment_status==='paid'&&items.length>1&&['processing','ready'].includes(order.fulfillment_status)){
       const editor=node('details',undefined,'vps-details'),boxes=node('div',undefined,'vps-stack'),assign=node('div',undefined,'vps-form-grid');
       const count=select('packages',Array.from({length:Math.min(30,items.length)-1},(_,i)=>[String(i+2),String(i+2)]),'2');
@@ -606,6 +620,7 @@
   }
   function renderCatalog(s){
     const root=content(s),bar=node('div',undefined,'vps-toolbar');bar.append(node('h3','Manage VP3 catalog'),button('Add product',()=>renderProductForm(s),true));root.append(bar);
+    bar.append(salesButton(s));
     bar.append(button('Production and sales',()=>void operation(s,()=>showInsights(s))));
     if(s.launch){
       const panel=node('details',undefined,'vps-card vps-launch'),data=s.launch;
@@ -710,6 +725,7 @@
     if(['shop','cart','orders'].includes(requestedTab)||s.admin&&['catalog','admin-orders','settings'].includes(requestedTab))tabState(s,requestedTab);
     if(s.kitId){tabState(s,'shop');s.filter='all';}
     if(['catalog','admin-orders','settings'].includes(s.tab))apply(s,await request(s,'admin_bootstrap'));
+    if(options.sales&&s.tab==='catalog'&&s.admin){await showSales(s,{product:options.salesProduct||''});return;}
     if(options.insights&&s.tab==='catalog'&&s.admin){await showInsights(s);return;}
     if(options.productId&&s.tab==='catalog'&&s.admin){
       const product=s.catalog.find(item=>item.id===options.productId);
@@ -739,7 +755,7 @@
   }
   document.addEventListener('click',event=>{const link=event.target.closest('[data-hardware-store-open],a[href]');if(!link)return;let target;try{target=new URL(link.href||location.href,location.href);}catch{return;}
     if(!link.hasAttribute('data-hardware-store-open')&&!(target.origin===location.origin&&target.pathname.endsWith('/chat.php')&&target.searchParams.get('hardware_store')==='1'))return;
-    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||!ownerCurrent())return;event.preventDefault();void open(link,{insights:target.searchParams.get('hardware_insights')==='1',tab:target.searchParams.get('hardware_store_tab')||'shop',kitId:target.searchParams.get('hardware_kit_id'),orderId:target.searchParams.get('hardware_order_id')});});
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||!ownerCurrent())return;event.preventDefault();void open(link,{sales:target.searchParams.get('hardware_sales')==='1',salesProduct:target.searchParams.get('hardware_product_id'),insights:target.searchParams.get('hardware_insights')==='1',tab:target.searchParams.get('hardware_store_tab')||'shop',kitId:target.searchParams.get('hardware_kit_id'),orderId:target.searchParams.get('hardware_order_id')});});
   window.addEventListener('vp3:chat-canvas-view-changed',()=>{if(current&&thread.dataset.view!=='chat')close(false);});
   window.addEventListener('vp3:participant-selection-changed',()=>{if(!ownerCurrent())close(false);});
   window.addEventListener('vp3:participant-task-context',event=>{participantActor=Number(event.detail?.participant_id)||0;if(!ownerCurrent())close(false);});
@@ -752,5 +768,5 @@
     if(!response.ok||!result.ok||!ownerCurrent())return {};
     return result.options;
   }
-  window.addEventListener('pagehide',()=>close(false));window.VP3HardwareStoreV1=Object.freeze({open,close,kitOptions});if(cfg.autoOpen)void open(null,{tab:cfg.initialTab,insights:cfg.insights,kitId:cfg.kitId,orderId:cfg.orderId});
+  window.addEventListener('pagehide',()=>close(false));window.VP3HardwareStoreV1=Object.freeze({open,close,kitOptions});if(cfg.autoOpen)void open(null,{tab:cfg.initialTab,sales:cfg.sales,salesProduct:cfg.salesProduct,insights:cfg.insights,kitId:cfg.kitId,orderId:cfg.orderId});
 })();

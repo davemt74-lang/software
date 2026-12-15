@@ -208,6 +208,7 @@
   function insights(parent,products,ops){
     const box=block('vpd-board'),top=block('vpd-actions');
     top.append(button('Manage catalog',ops.back),button('Refresh report',ops.reload));
+    if(ops.sales)top.append(button('Sales dashboard',ops.sales));
     box.append(el('h3','Production and sales'),note('Hardware Specialist · Manufactured inventory and service'),top);
     if(!products.length)box.append(note('Create a Store draft from a production estimate to review its inventory here.'));
     for(const p of products){
@@ -222,9 +223,9 @@
         line.append(el('b',incident.serial),note(words(incident.status)),button('Review case',()=>ops.order(incident.order)));
         card.append(line);
       }
-      facts(card,[['Batch spend',money(p.run_cost)],['Shipped sales',money(p.gross)],['Cost of shipped units',money(p.cost)],
+      facts(card,[['Batch spend',money(p.run_cost)],['Shipped sales',money(p.gross)],['Product credits',money(p.credits)],['Net sales',money(p.net)],['Net fulfillment cost',money(p.fulfillment)],['Cost of shipped units',money(p.cost)],
         ['Est. processing',money(p.fees)],['Est. profit',money(p.profit)],['Est. margin',p.margin==null?'—':p.margin+'%']]);
-      card.append(note('Paid shipments only. Uses recorded unit costs including scrap and replacements, plus estimated processing fees. Excludes taxes, shipping revenue, reversed sales and unrecorded service expenses.'));
+      card.append(note('All-time inventory history includes test orders. Shipped costs include scrap and replacements. Credits reduce sales. Missing postage is estimated at the original shipping charge. Open Sales dashboard to separate test and live results.'));
       const plan=el('details');plan.append(el('summary','Reorder levels'));
       const f=form(plan,()=>ops.update({product_id:p.id,revision:p.revision,minimum:low.valueAsNumber,target:goal.valueAsNumber}));
       const low=field(f,'Alert at or below','minimum',{type:'number',min:0,max:99999,required:true,value:p.minimum});

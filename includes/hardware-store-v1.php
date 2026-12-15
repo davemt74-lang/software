@@ -8,6 +8,7 @@ require_once __DIR__.'/hardware-store-operations-v1.php';
 require_once __DIR__.'/hardware-store-offers-v1.php';
 require_once __DIR__.'/hardware-store-fulfillment-v4.php';
 require_once __DIR__.'/hardware-store-insights-v4.php';
+require_once __DIR__.'/hardware-store-economics-v7.php';
 require_once __DIR__.'/hardware-store-service-v6.php';
 require_once __DIR__.'/hardware-store-notices-v6.php';
 
@@ -117,6 +118,7 @@ function vp3_hardware_store_install_v1(PDO $pdo): void
     }
     vp3_dispatch_install_v4($pdo,$options);
     vp3_store_service_install_v6($pdo,$options);
+    vp3_store_economics_install_v7($pdo,$options);
     vp3_hardware_store_seed_catalog_v2($pdo);
 }
 
@@ -124,6 +126,9 @@ function vp3_hardware_store_ready_v1(PDO $pdo): bool
 {
     try{
         foreach([
+            'vp3_store_plans_v7'=>'owner_user_id,record_id,revision,data_json,updated_at',
+            'vp3_store_expenses_v7'=>'owner_user_id,record_id,revision,data_json,updated_at',
+            'vp3_store_signals_v7'=>'owner_user_id,product_id,signal_kind,sent_at',
             'vp3_store_bags_v6'=>'transfer_id,owner_user_id,digest,created_at',
             'vp3_store_packages_v6'=>'id,order_id,tracking,tracking_url,contents_json,shipped_at,delivered_at',
             'vp3_store_cases_v6'=>'order_id,dispute_id,dispute_status,approved_cents,updated_at',
@@ -635,6 +640,11 @@ function vp3_hardware_store_request_v1(PDO $pdo,array $user,array $input): array
         case 'dispatch_change':return vp3_dispatch_change_v4($pdo,$user,$input,true);
         case 'serial_stock':return vp3_dispatch_stock_v4($pdo,$user,$input);
         case 'reorder_set':return vp3_dispatch_reorder_v4($pdo,$user,$input);
+        case 'sales_plan':case 'sales_costs':case 'sales_costs_save':
+            return ['record'=>vp3_store_accounting_v7($pdo,$user,$action,$input)];
+        case 'sales_report':
+            require_once __DIR__.'/hardware-store-report-v7.php';
+            return ['report'=>vp3_store_report_v7($pdo,$user,$input)];
         case 'hardware_insights':
             vp3_hardware_store_fields_v1($input,[]);
             return ['products'=>vp3_dispatch_insights_v4($pdo,$user)];

@@ -63,11 +63,20 @@ function vp3_dispatch_insights_v4(PDO $pdo,array $user):array
         $a['fees']+=intdiv($price*$rate+5000,10000)+$fixed;
     }
     unset($a);
+    require_once __DIR__.'/hardware-store-payments-v1.php';
+    $accounted=vp3_hardware_store_payment_ready_schema_v1($pdo)?vp3_store_lifetime_v7($pdo,(int)$user['id']):[];
     foreach($data as &$a){
         $a['unassigned']=max(0,$a['released']-$a['assigned']-$a['stock']);
         $a['profit']=$a['known']?$a['gross']-$a['cost']-$a['fees']:null;
         if(!$a['known'])$a['fees']=$a['cost']=$a['run_cost']=null;
         $a['margin']=$a['profit']!==null&&$a['gross']>0?round(100*$a['profit']/$a['gross'],1):null;
+        $r=$accounted[$a['id']]??null;
+        $a['credits']=$r['credits']??0;$a['net']=$r['net']??$a['gross'];
+        $a['fulfillment']=null;
+        if($r&&$a['known']){
+            $a['fees']=$r['fees'];$a['cost']=$r['goods'];$a['profit']=$r['profit'];$a['margin']=$r['margin'];
+            $a['fulfillment']=$r['labor']+$r['packaging']+$r['postage']+$r['service']-$r['shipping'];
+        }
         $actions=[];
         if($a['cases'])$actions[]='Review '.$a['cases'].' open service cases';
         if($a['unassigned']+$a['pending'])$actions[]='Check '.($a['unassigned']+$a['pending']).' units pending dispatch or reconciliation';

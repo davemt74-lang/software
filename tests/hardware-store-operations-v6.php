@@ -78,4 +78,16 @@ declare(strict_types=1);
     hsp_reject(fn()=>$deliver(1),'Already confirmed package rejected',409);
     $deliver(0);
     hsp_check($row($id)['fulfillment_status']==='completed','Both arrivals close the order');
+    $cost=hsp_request($pdo,$admin,'sales_costs',['id'=>$id])['record'];
+    hsp_check(isset($cost['items'][$product['id']]),'Verified shipped components accept actual unit costs');
+    $save=['id'=>$id,'revision'=>0,'source_revision'=>$cost['source_revision'],'values'=>[
+        'unit_costs'=>[$product['id']=>1100],'labor'=>300,'fees'=>150,'postage'=>600]+$cost['values']];
+    hsp_request($pdo,$admin,'sales_costs_save',$save);
+    $read=hsp_request($pdo,$admin,'sales_report',['mode'=>'test','kind'=>'accessory','product'=>$product['id']])['report'];
+    $orders=array_values(array_filter($read['orders'],static fn($o)=>$o['id']===$id));
+    hsp_check(count($orders)===1&&$orders[0]['metrics']['units']===2,'Two package deliveries count as a single order');
+    $record=$orders[0]['metrics'];
+    hsp_check($record['goods']===2200&&$record['expenses']===3250&&$record['profit']===9990+$row($id)['shipping_cents']-3250,'Component costs, shipping and fees reconcile');
+    hsp_check(!str_contains(json_encode($read),'@')&&!str_contains(json_encode($read),'tracking_number'),'Dashboard omits addresses and tracking');
+    hsp_check(!str_contains(json_encode(hsp_request($pdo,$buyer,'order_get',['id'=>$id])),'unit_costs'),'Customer receipt excludes internal costs');
 })();
