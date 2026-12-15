@@ -5,6 +5,12 @@ import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const jpeg=fs.readFileSync('tests/fixtures/eyes-creative-portrait.jpg'), data='data:image/jpeg;base64,'+jpeg.toString('base64');
 let sponsored={ready:true,available:true,enabled:false,version:''};let likeness={version:'',portrait:null};let next=50;const calls=[],uploads=[];
+function barrier(){
+  let release;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  return {waiting,release};
+}
+let slow=null;
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local');
   if(url.pathname==='/try.js'){res.setHeader('Content-Type','text/javascript');return res.end(fs.readFileSync('chat-try-on.js'));}
@@ -17,7 +23,7 @@ const server=http.createServer(async(req,res)=>{
       const body=await new Response(raw,{headers:{'Content-Type':req.headers['content-type']}}).formData();
       const action=body.get('action');if(action==='begin')out={token:'t',chunk_size:1000000};
       if(action==='chunk')uploads.push(Buffer.from(await body.get('chunk').arrayBuffer()));
-      if(action==='finish')out={asset:{id:++next}};
+      if(action==='finish'){if(slow)await slow.upload.waiting;out={asset:{id:++next}};}
     }else{
       const b=JSON.parse(raw);calls.push(b);
       assert.equal(b.conversation_id,11);assert.equal(b.agent_id,7);
@@ -36,6 +42,14 @@ const server=http.createServer(async(req,res)=>{
         if(b.action==='try_on_ad_result'&&calls.filter(c=>c.action==='try_on_generate').at(-1)?.test_ad?.likeness)out.generation={id:'ad',status:'queued'};
       }
       if(b.action==='tick')out={generation:{id:'job',status:'completed',asset:{available:true,url:'/photo'}}};
+      if(slow&&b.action==='try_on_product_interest'){
+        await slow.analysis.waiting;
+        out={match:{winner:'ad-live',reason:'Product matched.'},generation:{id:'live-ad',status:'queued'}};
+      }
+      if(slow&&b.action==='tick'&&b.generation_id==='live-ad'){
+        await slow.render.waiting;
+        out={generation:{id:'live-ad',status:'completed'}};
+      }
     }
     res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,...out}));
   }
@@ -119,10 +133,46 @@ try{
   assert.equal(calls.find(c=>c.action==='try_on_likeness').owner_confirmed,true);
   await open();await get('portrait').waitFor();assert(await get('placement').isChecked());
   await get('file').setInputFiles({name:'live.jpg',mimeType:'image/jpeg',buffer:jpeg});
-  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent==='No live match.');
+  await page.waitForFunction(()=>document.querySelector('[data-ad-status]').textContent==='No live match.');
   const live=calls.filter(c=>c.action==='try_on_product_interest').at(-1);
   assert.equal(live.permission,'v');assert.deepEqual(live.portrait,likeness.portrait);assert(!live.samples_only);
   await get('close').click();
+  // Block the shared upload, analysis and ad render separately. Each fitting must
+  // complete before the blocked step is released, with no duplicate product upload.
+  for(const during of ['analysis','render']){
+    await open();await get('portrait').waitFor();
+    const n=calls.length,priorUploads=uploads.length;
+    slow={upload:barrier(),analysis:barrier(),render:barrier()};
+    const requestFor=(action,id)=>page.waitForRequest(req=>req.url().endsWith('/api')&&req.method()==='POST'
+        &&req.postDataJSON().action===action&&(!id||req.postDataJSON().generation_id===id));
+    const finish=page.waitForRequest(req=>req.url().endsWith('/upload')&&req.postData()?.includes('finish'));
+    await get('file').setInputFiles({name:'slow.jpg',mimeType:'image/jpeg',buffer:jpeg});
+    await finish;
+    if(during==='analysis'){
+      await get('generate').click();slow.upload.release();
+      await get('output').waitFor();
+      const adTick=requestFor('tick','live-ad');slow.analysis.release();await adTick;
+      slow.render.release();await get('ad-status').getByText(/personalized ad is in Chat/).waitFor();
+    }else{
+      const adTick=requestFor('tick','live-ad');
+      slow.upload.release();slow.analysis.release();await adTick;
+      await get('generate').click();
+      assert(await get('personal').isEnabled());assert(await get('placement').isEnabled());
+      await get('placement').uncheck();
+      await get('ad-status').getByText(/matching is off/).waitFor();
+      assert(await get('generate').isDisabled());
+      await get('output').waitFor();
+      const late=page.waitForResponse(r=>r.url().endsWith('/api')&&r.request().postDataJSON()?.generation_id==='live-ad');
+      slow.render.release();await late;
+      assert.match(await get('ad-status').innerText(),/matching is off/);
+    }
+    assert.match(await get('status').innerText(),/Preview saved/);
+    assert.equal(uploads.length,priorUploads+1);
+    const fits=calls.slice(n).filter(c=>c.action==='try_on_generate'),ads=calls.slice(n).filter(c=>c.action==='try_on_product_interest');
+    assert.equal(fits.length,1);assert.equal(ads.length,1);assert.deepEqual(fits[0].product,ads[0].product);
+    await get('close').click();slow=null;
+    console.log('PASS private preview is independent of delayed '+during);
+  }
   const boundary=calls.length;
   await page.goto('http://127.0.0.1:'+server.address().port+'/?vp3_offer=75');await get('product').waitFor();
   assert(calls.slice(boundary).some(c=>c.action==='reference'&&c.asset_id===82));

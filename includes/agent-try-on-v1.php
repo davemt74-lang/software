@@ -131,9 +131,29 @@ function vp3_try_on_photo_match(PDO $db,array $user,array $principal,array $cont
     $ref=$source();$key=vp3_try_on_photo_key($user,$agent,$chat,$ref);
     $cache=$_SESSION['vp3_try_on_photo_matches']??[];
     if(isset($cache[$key])&&$cache[$key]['expires']>time())return $cache[$key]['match'];
-    $guard=static fn():bool=>hash_equals($ref['sha256'],$source()['sha256']);
+    // A slow product analysis must not hold the browser's session lock against a
+    // preview or opt-out. Recheck the same session at dispatch and before caching.
+    $resume=null;
+    if(session_status()===PHP_SESSION_ACTIVE&&$scope!==null&&!$scope['demo']){
+        $session=session_id();$csrf=$_SESSION['csrf_token']??'';$fingerprint=$_SESSION['auth_password_fingerprint']??'';
+        $resume=static function()use($session,$csrf,$fingerprint,$user){
+            if((session_status()!==PHP_SESSION_ACTIVE&&!session_start())||session_id()!==$session
+                ||(int)($_SESSION['user_id']??0)!==(int)$user['id']||$csrf===''
+                ||!hash_equals($csrf,$_SESSION['csrf_token']??'')||!hash_equals($fingerprint,$_SESSION['auth_password_fingerprint']??''))
+                throw new DomainException('Your Chat session changed. Reopen Try this on.',401);
+        };
+        session_write_close();
+    }
+    $guard=static function()use($resume,$ref,$source):bool{
+        try{
+            if($resume)$resume();
+            return hash_equals($ref['sha256'],$source()['sha256']);
+        }finally{if($resume&&session_status()===PHP_SESSION_ACTIVE)session_write_close();}
+    };
     $image='data:'.$ref['mime_type'].';base64,'.base64_encode($ref['bytes']);
     $match=vp3_ad_analyze_image($user,$agent,$chat,$image,$guard,$analyze);
+    if($resume)$resume();
+    $cache=$_SESSION['vp3_try_on_photo_matches']??[];
     $cache[$key]=['match'=>$match,'expires'=>time()+($match['analysis']==='complete'?1800:30)];
     $_SESSION['vp3_try_on_photo_matches']=array_slice($cache,-12,null,true);
     return $match;

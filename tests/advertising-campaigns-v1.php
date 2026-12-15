@@ -1,5 +1,10 @@
 <?php
 declare(strict_types=1);
+if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){
+    // The shopper fixture exercises reopening the same PHP session after vision.
+    ini_set('session.use_cookies','0');
+    session_cache_limiter('');
+}
 require __DIR__.'/agent-try-on-v1.php';
 require_once dirname(__DIR__).'/includes/agent-commerce-v800-part2.php';
 vp3_ad_install($pdo);vp3_ad_install($pdo);

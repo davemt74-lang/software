@@ -124,6 +124,7 @@ foreach(['before dispatch','during render','provider failure'] as $reason){
         &&$phone($mid,'shop')['destination']===$brand['affiliate_url']&&$balance()===$baseline-45,$reason.' keeps exactly one normal click debit on repeat taps');
     $grant=$save($choices[1]);
 }
+$privateRequest=static fn($photo)=>['product'=>$photo,'portrait'=>$choices[1],'confirmed'=>true,'details'=>'','request'=>ad_id()];
 foreach(['shopper','specialist'] as $switch){
     $baseline=$balance();$start=count($cards());$child=$observeLive($newProduct(),$grant)['generation'];
     $toggle=static function($on)use($switch,$edit,$call){
@@ -131,11 +132,13 @@ foreach(['shopper','specialist'] as $switch){
         else $call('try_on_sponsored',['enabled'=>$on,'version'=>$call('try_on_portraits')['sponsored']['version']]);
     };
     $toggle(false);
+    // Reproduce the real order: when matching is off the browser stops polling the old job.
+    $private=$run($privateRequest($product)+['test_ad'=>['scenario'=>'photo','likeness'=>true]]);
+    expectTry($tick($private,$render)['status']==='completed'&&count($cards())===$start,$switch.' Off permits a fitting before any stale ad worker runs');
     $sent=false;
     $out=$tick($child,static function()use(&$sent,$render){$sent=true;return $render();});
     expectTry(!$sent&&$out['status']!=='completed'&&$balance()===$baseline&&count($cards())===$start,$switch.' Off cancels queued ad work and prevents fallback delivery');
-    $private=$run(['product'=>$product,'portrait'=>$choices[1],'confirmed'=>true,'details'=>'','request'=>ad_id(),'test_ad'=>['scenario'=>'photo','likeness'=>true]]);
-    expectTry($tick($private,$render)['status']==='completed'&&count($cards())===$start,$switch.' Off preserves ordinary private try-ons');
+    if($switch==='shopper')expectTry($out['status']==='cancelled','shopper opt-out retires an unclaimed automatic ad');
     if($switch==='specialist'){
         $denied=false;
         try{$observeLive($newProduct(),$grant);}catch(Vp3SpecialistUnavailableV1){$denied=true;}
@@ -143,3 +146,50 @@ foreach(['shopper','specialist'] as $switch){
     }
     $toggle(true);
 }
+
+foreach(['ad first','preview first'] as $order){
+    $source=$newProduct();$request=$privateRequest($source);$baseline=$balance();$start=count($cards());
+    if($order==='preview first')$preview=$run($request);
+    $ad=$observeLive($source,$grant)['generation'];
+    if($order==='ad first')$preview=$run($request);
+    expectTry($run($request)['id']===$preview['id']&&$observeLive($source,$grant)['generation']['id']===$ad['id'],
+        $order.' retries reuse both jobs');
+    try{$run($privateRequest($source));throw new LogicException('Accepted two previews');}
+    catch(Vp3ImageActiveRequestExceptionV1 $e){
+        expectTry($e->conflict['generation_id']===$preview['id'],$order.' a second fitting still conflicts with the correct preview');
+    }
+    expectTry($tick($preview,$render)['status']==='completed'&&$balance()===$baseline&&count($cards())===$start,
+        $order.' the preview finishes before ad dispatch without an advertiser debit');
+    expectTry($tick($ad,$render)['status']==='completed'&&$balance()===$baseline-27&&count($cards())===$start+1,
+        $order.' one successful sponsored placement incurs exactly one render charge');
+}
+
+$source=$newProduct();$baseline=$balance();$start=count($cards());
+$ad=$observeLive($source,$grant)['generation'];
+$out=$tick($ad,static function()use($call,$run,$source,$privateRequest,$tick,$render){
+    $preview=$run($privateRequest($source));
+    $call('try_on_sponsored',['enabled'=>false,'version'=>$call('try_on_portraits')['sponsored']['version']]);
+    expectTry($tick($preview,$render)['status']==='completed','opt-out during ad rendering leaves a simultaneous private fitting intact');
+    return $render();
+});
+expectTry($out['status']!=='completed'&&$balance()===$baseline&&count($cards())===$start,
+    'a late ad after opt-out cannot post or bill');
+
+$call('try_on_sponsored',['enabled'=>true,'version'=>$call('try_on_portraits')['sponsored']['version']]);
+session_id('vp3-try-on-'.ad_id());session_start();
+$_SESSION=['user_id'=>1,'csrf_token'=>ad_id()];
+$sessionProbe=static function(bool $logout){
+    return static function()use($logout){
+        if(session_status()!==PHP_SESSION_NONE||!session_start())throw new LogicException('Analysis held the session lock');
+        $_SESSION['parallel_update']='retained';
+        if($logout)unset($_SESSION['user_id']);
+        session_write_close();
+        return ['ok'=>true,'answer'=>'{"description":"An umbrella.","keywords":["umbrella"]}'];
+    };
+};
+$match=$observeLive($newProduct(),null,[],$sessionProbe(false))['match'];
+expectTry($match['analysis']==='complete'&&$_SESSION['parallel_update']==='retained'&&!empty($_SESSION['vp3_try_on_photo_matches']),
+    'analysis releases the session and merges the cache with concurrent changes');
+denyTry(fn()=>$observeLive($newProduct(),null,[],$sessionProbe(true)),'a changed session cannot complete a stale product match');
+if(session_status()!==PHP_SESSION_ACTIVE)session_start();
+session_destroy();
