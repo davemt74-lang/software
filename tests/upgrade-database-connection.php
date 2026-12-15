@@ -46,7 +46,7 @@ $videoExportDdl=file_get_contents(dirname(__DIR__).'/includes/video-export-v1.ph
 $videoExportStart=strpos($videoExportDdl,'function vp3_video_export_install_v1(');
 $videoExportEnd=strpos($videoExportDdl,'function vp3_video_export_ready_v1(',$videoExportStart);
 eval(substr($videoExportDdl,$videoExportStart,$videoExportEnd-$videoExportStart));
-$deviceTables=['vp3_connected_devices_v1','vp3_device_pairings_v1','vp3_device_limits_v1','vp3_device_events_v1','vp3_device_commands_v1'];
+$deviceTables=['vp3_connected_devices_v1','vp3_device_pairings_v1','vp3_device_limits_v1','vp3_device_events_v1','vp3_device_commands_v1','vp3_product_profiles_v5','vp3_product_codes_v5','vp3_product_history_v5'];
 $newTables=array_merge($newTables,$deviceTables,['vp3_desk_tasks_v1','vp3_desk_task_history_v1','vp3_desk_video_deliveries_v1','vp3_desk_video_reviews_v1','vp3_desk_video_revision_tasks_v1','vp3_desk_video_revision_signals_v1','vp3_desk_video_review_work_v1','vp3_desk_video_review_signals_v1']);
 $partialSpeech=[
     'partial-trip-stop-queue'=>['vp3_phone_trip_stops_v1','queue_json'],

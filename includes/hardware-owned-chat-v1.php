@@ -16,6 +16,7 @@ function vp3_hardware_owned_chat_runtime_v1(array $user,int $agentId,string $pag
     catch(Vp3DeviceExceptionV1){$deviceProfiles=[];}
     $cfg=['endpoint'=>url('/api/hardware-owned-v1.php'),'buildEndpoint'=>url('/api/hardware-builds-v1.php'),
         'deviceEndpoint'=>url('/api/hardware-owned-devices-v1.php'),'deviceWireEndpoint'=>url('/api/device-link-v1.php'),
+        'connectedProducts'=>(!function_exists('setting')||(string)setting('vp3_hardware_connected_enabled_v5','1')==='1'),
         'deviceProfiles'=>$deviceProfiles,
         'csrf'=>csrf_token(),'ownerId'=>(int)$user['id'],'agentId'=>$agentId,'pageBinding'=>$pageBinding,
         'autoOpen'=>($_GET['hardware_owned']??null)==='1','id'=>$id,'trackyUrl'=>url('/tracky.php')];
@@ -25,6 +26,7 @@ function vp3_hardware_owned_chat_runtime_v1(array $user,int $agentId,string $pag
         .'<link rel="stylesheet" href="'.e(url('/hardware-owned-v1.css?v='.$version('hardware-owned-v1.css'))).'">'
         .'<link rel="stylesheet" href="'.e(url('/hardware-device-v1.css?v='.$version('hardware-device-v1.css'))).'">'
         .'<script src="'.e(url('/hardware-device-guide-v1.js?v='.$version('hardware-device-guide-v1.js'))).'" defer></script>'
+        .'<script src="'.e(url('/hardware-device-products-v5.js?v='.$version('hardware-device-products-v5.js'))).'" defer></script>'
         .'<script src="'.e(url('/hardware-device-v1.js?v='.$version('hardware-device-v1.js'))).'" defer></script>'
         .'<script>window.VP3_HARDWARE_OWNED_V1='.json_encode($cfg,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).';</script>'
         .'<link rel="stylesheet" href="'.e(url('/hardware-store-dispatch-v4.css?v='.$version('hardware-store-dispatch-v4.css'))).'">'

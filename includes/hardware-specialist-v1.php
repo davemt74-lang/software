@@ -37,14 +37,26 @@ function vp3_hardware_specialist_sources_v1(PDO $pdo,array $user,int $aid):array
     });
     $group('Diagnostics',static function()use($pdo,$user,$link,$recent):array{
         vp3_hardware_owned_scope_v1($pdo,$user);
-        if(!vp3_device_ready_v1($pdo))throw new RuntimeException('Device records unavailable.');
-        $rows=$recent('SELECT d.name,d.kind,d.state,d.report_at,d.active_unit_id FROM vp3_connected_devices_v1 d
+        if(!vp3_device_ready_v1($pdo,true))throw new RuntimeException('Device records unavailable.');
+        $rows=$recent('SELECT d.name,d.kind,d.state,d.report_at,d.active_unit_id,d.profile FROM vp3_connected_devices_v1 d
           JOIN vp3_hardware_owned_units_v1 u ON u.id=d.active_unit_id AND u.owner_user_id=d.owner_user_id
           WHERE d.owner_user_id=? AND d.owned_unit_id=d.active_unit_id ORDER BY d.updated_at DESC,d.id LIMIT 6');
-        return array_map(static fn($r)=>['title'=>$r['name'],'status'=>$r['kind']==='simulated'?'simulation':'device',
-            'detail'=>str_replace('_',' ',$r['state']).' · '.($r['report_at']?'Last component report shown below.':'No component report.').' Physical operation needs a separate check.',
-            'at'=>$r['report_at']?gmdate('c',(int)$r['report_at']):null,
-            'url'=>$link(['hardware_owned'=>1,'hardware_unit_id'=>$r['active_unit_id']])],$rows);
+        require_once __DIR__.'/hardware-device-v1.php';
+        $devices=new Vp3DeviceServiceV1($pdo);
+        $out=[];
+        foreach($rows as $r){
+            $detail=str_replace('_',' ',$r['state']).' · '.($r['report_at']?'Last component report shown below.':'No component report.').' Physical operation needs a separate check.';
+            if($r['profile']==='manufactured-v5'){
+                $current=$devices->forProductDashboard($user,$r['active_unit_id']);
+                if(!$current)continue;
+                $detail=$current['state'].' · '.implode(' ',vp3_product_specialist_v5($current));
+                $r['name']=$current['profile_label'];
+            }
+            $out[]=['title'=>$r['name'],'status'=>$r['kind']==='simulated'?'simulation':'device','detail'=>$detail,
+                'at'=>$r['report_at']?gmdate('c',(int)$r['report_at']):null,
+                'url'=>$link(['hardware_owned'=>1,'hardware_unit_id'=>$r['active_unit_id']])];
+        }
+        return $out;
     });
     $group('SDK & firmware',static function()use($pdo,$user,$link):array{
         vp3_hardware_scope_v1($pdo,$user);$catalog=vp3_hardware_catalog_v1();$rows=[];

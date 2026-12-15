@@ -11,7 +11,7 @@
     const catalog=options.catalog;
     let state={buildId:uid(),name:'VP3 audio test',board:'lyrat',battery:'lipo',speaker:true,lcd:false,camera:false,mode:'battery',unit:'in',yaw:-.36,elevation:.85,zoom:1,lift:50,selected:'part:board',records:{},customComponents:[],customName:'My board',customWidth:null,customDepth:null};
     let connections=[],partInfo={},faces=[],lines=[],objects=[],labels=[],project=null,frameRequest=0;
-    const scene=el('scene');
+    const scene=options.product?root.querySelector('svg'):el('scene');
     const sourceLink=(url,label='Manufacturer guide')=>url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>':'';
     const dim=(a,footprint=false)=>a?(a.map(n=>state.unit==='in'?(n/25.4).toFixed(2):String(n)).join(' × ')+(state.unit==='in'?' in':' mm')+(footprint?' footprint':'')):'Dimensions not recorded';
     const boardDims=()=>state.board==='custom'&&state.customWidth&&state.customDepth?[state.customWidth,state.customDepth]:catalog.boards[state.board].dims;
@@ -24,6 +24,7 @@
     const componentPart={controller:'board',microphone:'board',speaker:'speaker',power:'battery',display:'lcd',touch:'lcd',camera:'camera'};
     const liveNames={controller:'Controller',microphone:'Microphone',speaker:'Speaker',power:'Power',display:'Display',touch:'Touch',camera:'Camera'};
     function liveParts(id){
+      if(options.product)return (diagnostics?.components||[]).filter(c=>c.id===id);
       if(!diagnostics||diagnostics.profile!==({lyrat:'audio-starter-v1',s31:'screen-camera-starter-v1'})[state.board])return [];
       const now=diagnosticEpoch+performance.now()-diagnosticMono,at=Date.parse(diagnostics.last_report||''),contact=Date.parse(diagnostics.last_contact||'');
       const current=diagnostics.state==='connected'&&Number.isFinite(at)&&Number.isFinite(contact)&&at<=now&&contact<=now&&now-at<=90000&&now-contact<=90000;
@@ -126,7 +127,12 @@
       el('inspect').innerHTML='<optgroup label="Components">'+Object.entries(partInfo).map(([id,p])=>'<option value="part:'+id+'">'+esc(p.title)+'</option>').join('')+'</optgroup><optgroup label="Connections">'+connections.map(c=>'<option value="connection:'+c.id+'">'+esc(c.title)+'</option>').join('')+'</optgroup>';
       el('connections').innerHTML=connections.map(c=>'<button type="button" class="hw-btn" data-connection="'+c.id+'" aria-pressed="false">'+esc(c.title)+(c.active?'':' · unused')+'</button>').join('');
     }
-    function select(value){state.selected=value;renderInspector();scheduleDraw();}
+    function select(value){
+      state.selected=value;
+      if(options.product)options.onInspect(value.slice(5));
+      else renderInspector();
+      scheduleDraw();
+    }
     function refresh(){makeConnections();buildPartInfo();setCatalogUI();renderOptions();renderInspector();scheduleDraw();options.onChange?.();}
 
     // Object geometry is in millimeters; port positions and populated part heights are schematic.
@@ -148,8 +154,40 @@
       const p=[];for(let i=0;i<=24;i++){const t=i/24,u=1-t;p.push(a.map((v,j)=>u*u*v+2*u*t*mid[j]+t*t*b[j]));}
       lines.push({id,points:p,kind,blocked});
     }
+    // Exploded schematic. Only configured modules get geometry or a live label.
+    function productGeometry(){
+      partInfo={};
+      const parts=new Map((diagnostics?.components||[]).map(p=>[p.id,p]));
+      const title={controller:'Controller',power:'Power',contact:'Contact',pressure:'Pressure'};
+      const module=(id,x,y,z,w,d,h)=>{
+        const part=parts.get(id);
+        if(!part)return;
+        const m=part.measurements||{};
+        const active=m.pressed===1||m.open===1;
+        const fill=part.state==='error'?'#f25e52':part.state==='unavailable'?'#f7ad4c':part.state!=='ready'?'#acbcc4':
+          m.battery_percent<=20?'#f7ad4c':active?'#f0bd46':id==='controller'?'#187f76':'#51b6a8';
+        partInfo[id]={title:active?(id==='pressure'?'Pressed':'Open'):title[id]};
+        box(id,x,y,z,w,d,h,fill,true);
+      };
+      box(null,0,0,0,210,128,6,'#415566',true);
+      for(let i=-9;i<=9;i++)plate(null,i*10,0,6.1,5,118,'#58707e');
+      module('controller',-54,33,19,61,32,3);
+      if(parts.has('controller')){
+        box('controller',-62,33,22,22,19,4,'#263b48');
+        for(let i=-5;i<=5;i++)plate('controller',-54+i*5,46,22.2,2,3,'#edce81');
+        box('controller',-27,33,22,9,14,5,'#e3e9eb');
+      }
+      module('power',24,33,19,60,28,9);
+      if(parts.has('power'))box('power',54,33,23,4,10,3,'#263b48');
+      module('contact',79,33,19,19,30,8);
+      module('pressure',0,-22,31,182,58,5);
+      if(parts.has('pressure')){
+        for(let i=-5;i<=5;i++)plate('pressure',i*15,-22,36.2,10,42,'#ffffff49');
+      }
+    }
     function geometry(){
       faces=[];lines=[];objects=[];labels=[];
+      if(options.product)return productGeometry();
       const b=catalog.boards[state.board],dims=boardDims()||[77,72],w=dims[0],d=dims[1],s31=state.board==='s31';
       const bx=-w/2-75,sx=w/2+69;
       const bat=catalog.batteries[state.battery],bw=bat.dims[0],bd=bat.dims[1],bh=bat.dims[2];
@@ -269,7 +307,7 @@
     }
     function draw(){
       frameRequest=0;if(disposed)return;
-      const width=Math.max(280,el('scene').getBoundingClientRect().width||600),height=width<350?330:width<520?370:402;
+      const width=Math.max(280,scene.getBoundingClientRect().width||600),height=width<350?330:width<520?370:402;
       scene.setAttribute('viewBox','0 0 '+width+' '+height);
       geometry();
       const all=objects.flatMap(o=>o.points).concat(lines.flatMap(l=>l.points)).map(cameraTransform);
@@ -312,7 +350,7 @@
         const pp=obj.points.map(project),anchor=project(obj.center);
         const bb={left:Math.min(...pp.map(p=>p.x)),right:Math.max(...pp.map(p=>p.x)),top:Math.min(...pp.map(p=>p.y)),bottom:Math.max(...pp.map(p=>p.y))};
         const observed=liveState(obj.id);
-        const reading=observed==='ready'?(diagnostics.kind==='simulated'?'simulated ready':'reported ready'):observed;
+        const reading=options.product?observed:observed==='ready'?(diagnostics.kind==='simulated'?'simulated ready':'reported ready'):observed;
         const fullText=(info.short||info.title)+(reading?' · '+reading:''),maxChars=Math.min(34,Math.floor((width-28)/6.35));
         const text=fullText.length>maxChars?fullText.slice(0,maxChars-1)+'…':fullText,labelW=Math.min(width-16,Math.max(50,text.length*6.35+12)),labelH=23;
         const candidates=[{x:anchor.x-labelW/2,y:bb.bottom+5},{x:anchor.x-labelW/2,y:bb.top-25},{x:bb.right+7,y:anchor.y-11},{x:bb.left-labelW-7,y:anchor.y-11}];
@@ -329,7 +367,7 @@
         const color=state.selected==='part:'+obj.id?'var(--hw-accent)':'var(--hw-edge)';
         labelMarkup+='<g data-part="'+obj.id+'"'+(observed?' data-live-state="'+observed+'"':'')+'><path class="scene-leader" d="M'+pt(anchor)+' L'+(best.x+best.w/2).toFixed(2)+','+(best.y+best.h/2).toFixed(2)+'"/><rect class="scene-label-bg" x="'+best.x.toFixed(2)+'" y="'+best.y.toFixed(2)+'" width="'+best.w.toFixed(2)+'" height="23" rx="3"/><text class="scene-label" x="'+(best.x+6).toFixed(2)+'" y="'+(best.y+15).toFixed(2)+'">'+esc(text)+'</text><line x1="'+(best.x+6).toFixed(2)+'" y1="'+(best.y+21).toFixed(2)+'" x2="'+(best.x+best.w-6).toFixed(2)+'" y2="'+(best.y+21).toFixed(2)+'" stroke="'+color+'" stroke-width="'+(state.selected==='part:'+obj.id?'2':'0')+'"/></g>';
       }
-      scene.innerHTML='<title>Rotatable 3D hardware build schematic</title><desc>Physical components and active connections for '+esc(state.mode)+' mode. Labels and port locations are schematic; inspect a connection for its actual requirements.</desc><defs><clipPath id="vhs-scene-clip"><rect width="'+width+'" height="'+height+'"/></clipPath></defs><g clip-path="url(#vhs-scene-clip)">'+grid+paint.join('')+hit.join('')+labelMarkup+'</g>';
+      scene.innerHTML='<title>Rotatable 3D hardware build schematic</title><desc>Physical components and active connections for '+esc(state.mode)+' mode. Labels and port locations are schematic; inspect a connection for its actual requirements.</desc><defs><clipPath id="'+(options.product?'vp5-product-clip':'vhs-scene-clip')+'"><rect width="'+width+'" height="'+height+'"/></clipPath></defs><g clip-path="url(#'+(options.product?'vp5-product-clip':'vhs-scene-clip')+')">'+grid+paint.join('')+hit.join('')+labelMarkup+'</g>';
       root.dataset.rendered='true';
     }
     function scheduleDraw(){if(!disposed&&!frameRequest)frameRequest=requestAnimationFrame(draw);}
@@ -339,6 +377,17 @@
       const components=Object.entries(partInfo).filter(([id])=>!['pc','vp3','gap'].includes(id)).map(([id,p])=>({instance_key:id,catalog_id:id==='board'?b.id:id==='battery'?catalog.batteries[state.battery].id:id==='speaker'?catalog.speaker.id:id==='lcd'?'espressif.lcd-sub3':'kit.'+id,model:p.title,dimensions_mm:p.dims||null,ports:id==='board'?b.ports:id==='battery'?catalog.batteries[state.battery].ports:[],manual_status:manual('part:'+id),geometry_verified:false}));
       const bindings={battery:[state.battery==='v25'?'always_on_output':'cell_lead',state.battery==='lipo'&&b.rawBattery?'battery':'power_usb'],speaker:['speaker','audio_input'],power:['usb_output','power_usb'],data:['usb_data','uart_usb'],charge:['usb_output',state.battery==='v25'?'side_charge_input':'cell_lead'],lcd:['lcd','subboard_connector'],camera:['camera','module_connector'],wireless:['wifi','device_api']};
       return {schema:'vp3.hardware-build.model.v1',catalog_version:1,build_id:state.buildId,name:state.name,exported_at:new Date().toISOString(),configuration:{board:state.board,battery:state.battery,speaker:state.speaker,lcd:state.lcd,camera:state.camera},components,connections:connections.map(c=>({id:c.id,from:{component:c.from,port:bindings[c.id]?.[0]||null},to:{component:c.to,port:bindings[c.id]?.[1]||null},required_module:c.blocked&&state.board==='s31'&&state.battery==='lipo'?'regulated_5v_charger_power_module':null,active_in_view:c.active,requirements:c.fields,compatibility:c.status,blocked:c.blocked,manual_status:manual('connection:'+c.id)})),device_binding:{device_id:null,installation_id:null,pairing:'not_started'},capabilities:{planned:b.capabilities.filter(k=>(k!=='camera.capture'||state.camera)&&(!['display.text','touch.actions'].includes(k)||state.lcd)),reported:null,verified:null,authorized:[],enabled:[],active:[]},sensor_permissions:{camera_capture:false,audio_capture:false,background_microphone:false},evidence:{source:'user_reported_build',live_hardware:false,certified:false},notes:['This build manifest is not a vp3.device.v1 wire message or an authenticated capability manifest.','No device credentials, pairing secrets or account tokens are stored.']};
+    }
+    if(options.product){
+      state.mode='registered product';state.selected='part:controller';state.elevation=1;
+      const observer=new ResizeObserver(scheduleDraw);observer.observe(scene);
+      bindScene();
+      return {
+        update(device){diagnostics=device;draw();},
+        inspect(id){select('part:'+id);},
+        turn(delta){state.yaw+=delta;scheduleDraw();},
+        destroy(){disposed=true;observer.disconnect();if(frameRequest)cancelAnimationFrame(frameRequest);}
+      };
     }
     root.querySelectorAll('[data-preset]').forEach(btn=>btn.addEventListener('click',()=>{
       const screen=btn.dataset.preset==='screen';
@@ -360,6 +409,8 @@
     el('lift').addEventListener('input',e=>{state.lift=Number(e.target.value);el('lift-value').textContent=state.lift+'%';scheduleDraw();});
     el('angle').addEventListener('change',e=>{const views={oblique:[-.36,.85],top:[0,Math.PI/2-.01],front:[0,.12],rear:[Math.PI,.5]};[state.yaw,state.elevation]=views[e.target.value];scheduleDraw();});
     el('turn-left').addEventListener('click',()=>{state.yaw-=.3;scheduleDraw();});el('turn-right').addEventListener('click',()=>{state.yaw+=.3;scheduleDraw();});
+    bindScene();
+    function bindScene(){
     let drag=null,moved=false;
     scene.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag={x:e.clientX,y:e.clientY,yaw:state.yaw,elevation:state.elevation,pointer:e.pointerId};moved=false;});
     scene.addEventListener('pointermove',e=>{
@@ -371,6 +422,7 @@
     const end=e=>{if(!drag)return;drag=null;scene.classList.remove('rotating');try{scene.releasePointerCapture(e.pointerId);}catch{}};
     scene.addEventListener('pointerup',end);scene.addEventListener('pointercancel',end);scene.addEventListener('pointerleave',e=>{if(drag&&!scene.hasPointerCapture(e.pointerId))end(e);});
     scene.addEventListener('click',e=>{if(moved){moved=false;return;}const p=e.target.closest('[data-part]'),w=e.target.closest('[data-wire]');if(p&&partInfo[p.dataset.part])select('part:'+p.dataset.part);else if(w)select('connection:'+w.dataset.wire);});
+    }
     const resizeObserver=new ResizeObserver(scheduleDraw);resizeObserver.observe(el('scene'));
     function draft(){return {name:state.name,configuration:{board:state.board,battery:state.battery,speaker:state.speaker,lcd:state.lcd,camera:state.camera,custom_name:state.customName,custom_width_mm:state.customWidth,custom_depth_mm:state.customDepth,component_records:JSON.parse(JSON.stringify(state.records)),custom_components:JSON.parse(JSON.stringify(state.customComponents||[]))}};}
     const liveTimer=setInterval(()=>{if(diagnostics&&!disposed){renderInspector();scheduleDraw();}},1000);

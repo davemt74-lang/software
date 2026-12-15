@@ -12,7 +12,7 @@ $pdo=$dsn?new PDO($dsn,getenv('VP3_TEST_MYSQL_USER'),getenv('VP3_TEST_MYSQL_PASS
 $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);
 if($dsn){$pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES,false);$database='hardware_store_'.bin2hex(random_bytes(6));$pdo->exec('CREATE DATABASE '.$database.' CHARACTER SET utf8mb4 COLLATE=utf8mb4_unicode_ci');register_shutdown_function(static fn()=>$pdo->exec('DROP DATABASE '.$database));$pdo->exec('USE '.$database);}else $pdo->exec('PRAGMA foreign_keys=ON');
 $enabled=true;$participant=null;$checks=0;
-function setting(string $key,mixed $default=null):mixed{return $key==='vp3_hardware_store_enabled_v1'?($GLOBALS['enabled']?'1':'0'):$default;}
+function setting(string $key,mixed $default=null):mixed{if($key==='vp3_hardware_connected_enabled_v5')return $GLOBALS['productFlag']??$default;return $key==='vp3_hardware_store_enabled_v1'?($GLOBALS['enabled']?'1':'0'):$default;}
 function has_permission(string $key,array $user):bool{return ($user['allow']??true)&&($key!=='admin.access'||($user['role']??'')==='admin');}
 function subscription_is_internal_admin(?array $user=null):bool{return ($user['role']??'')==='admin';}
 function vp3_participant_scope_v1():?array{return $GLOBALS['participant'];}

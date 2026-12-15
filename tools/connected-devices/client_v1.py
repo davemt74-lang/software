@@ -120,13 +120,19 @@ class DeviceClient:
                 connection.close()
         raise DeviceError("OUTCOME_UNKNOWN")
 
-    def start_pairing(self, profile, *, kind="simulated"):
+    def start_pairing(self, profile, *, kind="simulated", serial=None):
+        if profile == "manufactured-v5":
+            if not isinstance(serial, str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,63}", serial):
+                raise DeviceError("INVALID_MESSAGE")
+        elif serial is not None:
+            raise DeviceError("INVALID_MESSAGE")
         if kind not in {"simulated", "physical"}:
             raise DeviceError("INVALID_MESSAGE")
         self._verifier = secrets.token_hex(32)
         self._exchange = _id()
         pairing = self._post("pair_start", {
             "profile": profile, "kind": kind, "verifier": self._verifier,
+            **({"serial": serial} if serial is not None else {}),
         }, authenticated=False)
         if (not _reference(pairing.get("pairing_id")) or not isinstance(pairing.get("code"), str)
                 or not re.fullmatch(r"[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){2}", pairing["code"])

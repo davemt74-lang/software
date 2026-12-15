@@ -1,0 +1,166 @@
+<?php
+declare(strict_types=1);
+
+// Continue the signed fixture sale. No real credentials, provider calls or live delivery.
+return (static function(PDO $pdo,string $unit,string $label,string $sibling) {
+    $before=$GLOBALS['checks'];
+    require_once dirname(__DIR__).'/includes/hardware-device-http-v1.php';
+    $tmp=sys_get_temp_dir().'/vp3-hardware-'.bin2hex(random_bytes(10));
+    mkdir($tmp.'/private',0700,true);
+    if(defined('STONEFELLOW_ROOT'))throw new LogicException('Use a disposable fixture.');
+    define('STONEFELLOW_ROOT',$tmp);
+    file_put_contents($tmp.'/private/ai-key.php','<?php return '.var_export(base64_encode(random_bytes(32)),true).';');
+    register_shutdown_function(static function()use($tmp){unlink($tmp.'/private/ai-key.php');rmdir($tmp.'/private');rmdir($tmp);});
+    require_once dirname(__DIR__).'/includes/ai-settings.php';
+    require_once dirname(__DIR__).'/includes/phone-tracking-v1.php';
+    $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+    $seq=$mysql?'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY':'INTEGER PRIMARY KEY AUTOINCREMENT';
+    $pdo->exec("ALTER TABLE users ADD display_name VARCHAR(64) DEFAULT 'Test owner'");
+    $pdo->exec("CREATE TABLE chat_conversations(id BIGINT UNSIGNED PRIMARY KEY,user_id INT UNSIGNED,user_agent_id INT,is_shared INT DEFAULT 0)");
+    $pdo->exec("INSERT INTO chat_conversations(id,user_id,is_shared) VALUES(1,2,1),(2,3,0),(3,2,0),(4,2,0)");
+    $pdo->exec("CREATE TABLE chat_messages(id $seq,conversation_id BIGINT,user_id INT,role VARCHAR(24),message TEXT,context_json TEXT)");
+    vp3_main_feed_install_v1($pdo);vp3_device_install_v1($pdo);vp3_device_install_v1($pdo);
+    vp3_phone_schema_v1($pdo);
+    $pdo->exec('CREATE TABLE user_agents(id INT PRIMARY KEY,owner_user_id INT,display_name VARCHAR(48),is_active INT,is_default INT,agent_role VARCHAR(24))');
+    $pdo->exec("INSERT INTO user_agents VALUES(1,2,'Longfellow',1,1,'personal')");
+    $now=time();$admin=['role'=>'admin'];
+    vp3_phone_push_configure_v1($pdo,$admin,true,$now);
+    vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'subject'=>'mailto:fixture@example.com','revision'=>1],$now);
+    vp3_phone_push_delivery_heartbeat_v1($pdo,$now,['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>'ready']);
+    foreach([[3,'owner'],[2,'guest'],[2,'owner']] as [$uid,$role]){
+        $id=bin2hex(random_bytes(16));$token=vp3_phone_token_v1(random_bytes(32));
+        vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_devices_v1(id,owner_user_id,token_hash,device_name,device_role,device_status,generation,location_state,created_at,expires_at,last_seen_at)
+            VALUES(?,?,?,?,?,'approved',1,'off',?,?,?)",[$id,$uid,vp3_extension_hash_v2000($token),'Test phone',$role,$now,$now+86400,$now]);
+        vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_communication_profiles_v1(owner_user_id,device_id,profile_id,revision,owner_requests,holder_requests,updated_epoch) VALUES(?,?,?,1,1,1,?)',
+            [$uid,$id,bin2hex(random_bytes(16)),$now]);
+    }
+    $d=vp3_phone_row_v1($pdo,2,$id);
+    $sub=['endpoint'=>'https://web.push.apple.com/fixture_'.$id,'expirationTime'=>null,
+        'keys'=>['p256dh'=>vp3_phone_push_keypair_v1()['public_key'],'auth'=>vp3_phone_push_b64_v1(random_bytes(16))]];
+    vp3_phone_transaction_v1($pdo,static fn()=>vp3_phone_push_holder_v1($pdo,$d,'push_register',['device_id'=>$id,'subscription_revision'=>0,
+        'confirmed'=>true,'key_id'=>hash('sha256',vp3_phone_push_config_v1($pdo)['public_key']),'subscription'=>$sub],$now));
+    $service=new Vp3DeviceServiceV1($pdo,static function()use(&$now){return $now;});
+    $scope=['unit_id'=>$unit,'label_id'=>$label];
+    $json=static fn($v)=>vp3_device_json_v1(json_encode($v,JSON_THROW_ON_ERROR));
+    $owner=static fn($action,$args=[],$who=2)=>$service->owner(['id'=>$who],$json(['owner_id'=>$who,'action'=>$action]+$args));
+    $status=static fn()=>$owner('product_status',$scope);
+    $wire=static fn($action,$args,$auth=[])=>$service->device($json(['protocol'=>'vp3.device.v1','action'=>$action]+$args),$auth['credential']??'',$auth['session_token']??'','fixture');
+    $initial=$status();
+    hs_check(!$initial['device']&&!$initial['profile']['alerts']&&!$initial['profile']['parts'],'No default capture or forwarding');
+    hs_check(count($initial['phones'])===1&&!str_contains(json_encode($initial),$id),'Only the approved owner phone is selectable by an opaque key');
+    hs_denied(403,fn()=>$owner('product_status',$scope,3),'Private owner only');
+    hs_denied(403,fn()=>$owner('product_status',['label_id'=>$sibling]+$scope),'Sibling label rejected');
+    $save=$scope+['name'=>'Welcome mat','expected_revision'=>0,'parts'=>['pressure','power'],'alerts'=>true,'phone'=>$initial['phones'][0]['key'],'confirmed'=>true];
+    hs_denied(422,fn()=>$owner('product_save',['parts'=>['camera']]+$save),'Components allowlisted');
+    hs_denied(422,fn()=>$owner('product_save',['confirmed'=>false]+$save),'Sharing must be explicit');
+    hs_denied(422,fn()=>$owner('product_save',['phone'=>'any']+$save),'Unknown destination');
+    $owner('product_save',$save);
+    hs_denied(409,fn()=>$owner('product_save',$save),'Cannot overwrite newer saved profile');
+    hs_check($status()['profile']['parts']===['controller','power','pressure'],'Saved custom profile');
+    $profile='manufactured-v5';$verifier=bin2hex(random_bytes(32));
+    $pair=static fn($serial,$kind='simulated')=>$wire('pair_start',['profile'=>$profile,'serial'=>$serial,'kind'=>$kind,'verifier'=>$verifier]);
+    $approve=static fn($pending,$extra=[])=>$owner('pair_approve',$extra+$scope+['profile'=>$profile,'name'=>'Welcome mat','code'=>$pending['code'],'pairing_id'=>$pending['pairing_id'],'kind'=>'simulated','profile_revision'=>1,'share_reports'=>true]);
+    hs_denied(409,fn()=>$approve($pair('MAT-2')),'Code bound to serial');
+    $pending=$pair('MAT-1');
+    hs_denied(409,fn()=>$approve($pending,['share_reports'=>false]),'Explicit report permission');
+    hs_denied(409,fn()=>$approve($pending,['profile_revision'=>0]),'Profile revision pinned');
+    $device=$approve($pending)['device'];
+    hs_check($device['state']==='pairing'&&!$device['physical_verified'],'Separate unverified simulation');
+    $exchange=['verifier'=>$verifier,'request_id'=>hs_id(601),'pairing_id'=>$pending['pairing_id']];
+    hs_denied(404,fn()=>$wire('pair_exchange',['verifier'=>str_repeat('1',64)]+$exchange),'Wrong verifier');
+    $auth=$wire('pair_exchange',$exchange);
+    $identity=array_intersect_key($auth,array_flip(['device_id','installation_id','policy_revision']));
+    $auth+=$wire('open',$identity+['boot_id'=>hs_id(602),'request_id'=>hs_id(603)],$auth);
+    $message=static function($seq,$payload,$type='device.state.report')use(&$now,$identity,$auth){
+        return ['message'=>$identity+['protocol'=>'vp3.device.v1','message_id'=>hs_id(700+$seq),'session_id'=>$auth['session_id'],
+            'message_type'=>$type,'sequence'=>$seq,'timestamp'=>gmdate('Y-m-d\TH:i:s\Z',$now),'payload'=>$payload]];
+    };
+    $report=static fn($pressed=0,$battery=90,$version='sim-1.0')=>['source'=>'simulation','firmware_version'=>$version,'sdk_version'=>'test-5',
+        'components'=>['controller'=>['state'=>'ready'],'power'=>['state'=>'ready','measurements'=>['battery_percent'=>$battery]],
+            'pressure'=>$pressed<0?['state'=>'error','error_code'=>'pressure_fault']:['state'=>'ready','measurements'=>['pressed'=>$pressed]]]];
+    $send=static fn($seq,$payload)=>$wire('event',$message($seq,$payload),$auth);
+    hs_denied(422,fn()=>$send(1,$report(2)),'Invalid digital reading');
+    hs_denied(422,fn()=>$send(1,$report(0,101)),'Invalid battery');
+    hs_denied(422,fn()=>$send(1,['source'=>'device_report']+$report()),'Simulator cannot report physical readings');
+    hs_denied(422,fn()=>$send(1,['components'=>['contact'=>['state'=>'ready']]]+$report()),'Unapproved sensor');
+    $GLOBALS['productFlag']='0';
+    hs_denied(403,fn()=>$send(1,$report()),'Feature switch blocks client telemetry');
+    hs_denied(403,$status,'Feature switch blocks owner controls');
+    unset($GLOBALS['productFlag']);
+    $GLOBALS['participant']=['id'=>1];
+    hs_denied(403,$status,'Participants excluded from product view');
+    $GLOBALS['participant']=null;
+    $send(1,$report());
+    $step=$message(2,$report(1));
+    $wire('event',$step,$auth);
+    hs_check(!empty($wire('event',$step,$auth)['duplicate']),'Safe retry');
+    $send(3,$report(1));
+    $feed=$pdo->query('SELECT * FROM chat_messages')->fetchAll(PDO::FETCH_ASSOC);
+    hs_check(count($feed)===1&&(int)$feed[0]['conversation_id']===3&&str_contains($feed[0]['message'],'Simulation')&&str_contains($feed[0]['message'],'Step detected'),'Only one Main Feed post per step');
+    hs_check((int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===4,'No new conversations');
+    $queue=$pdo->query("SELECT * FROM vp3_phone_push_outbox_v1 WHERE state='queued'")->fetchAll(PDO::FETCH_ASSOC);
+    hs_check(count($queue)===1&&$queue[0]['device_id']===$id&&!str_contains(json_encode($queue),'Welcome mat'),'Single private push queue receipt');
+    $info=$pdo->query('SELECT * FROM vp3_phone_information_v1')->fetch(PDO::FETCH_ASSOC);
+    hs_check($info['message']===$feed[0]['message']&&$info['exchange_id']===$queue[0]['source_id'],'Phone opens the matching update');
+    $target=vp3_phone_push_source_target_v1($pdo,$d,vp3_phone_push_delivery_event_source_v1($queue[0]),$now,true);
+    hs_check($target===['tab'=>'requests','exchange_id'=>$info['exchange_id']],'Deep link resolves to this phone update');
+    $sentPayload=[];
+    $transport=static function(array $subscription,array $vapid,string $payload,array $options)use(&$sentPayload):array{
+        $sentPayload=json_decode($payload,true,8,JSON_THROW_ON_ERROR);
+        return ['state'=>'accepted','code'=>'provider_accepted','http_status'=>201,'retry_after'=>0,'dispatched'=>true];
+    };
+    vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,time());
+    hs_check(array_keys($sentPayload)===['v','event_ref','receipt_token'],'No sensor data in the provider payload');
+    $preview=vp3_phone_device_v1($pdo,$token,'push_preview',['event_ref'=>$queue[0]['event_ref']])['activity_preview']??[];
+    hs_check(($preview['title']??null)==='Longfellow'&&str_contains($preview['body'],'Step detected')&&str_contains($preview['body'],'Simulation'),'Dynamic simulation preview · '.json_encode($preview));
+    $stale=$message(4,$report());$stale['message']['timestamp']=gmdate('Y-m-d\TH:i:s\Z',$now-91);
+    hs_denied(422,fn()=>$wire('event',$stale,$auth),'Stale report rejected before posting');
+    hs_denied(409,fn()=>$owner('product_save',['expected_revision'=>2,'parts'=>[]]+$save),'Paired components immutable');
+    $send(4,$report());
+    $send(5,$report(-1,12,'sim-1.1'));
+    $send(6,$report(-1,12,'sim-1.1'));
+    $view=$status();$advice=implode(' ',$view['advice']);
+    hs_check(str_contains($advice,'Pressure sensor fault')&&str_contains($advice,'request service')&&str_contains($advice,'Low battery'),'Hardware Specialist explains actionable faults');
+    hs_check(vp3_product_specialist_v5($service->forProductDashboard(['id'=>2],$unit))===$view['advice'],'Identical Specialist diagnosis and device advice');
+    hs_check($service->forProductDashboard(['id'=>3],$unit)===null,'Dashboard refuses other owners');
+    hs_check(count(array_filter($view['history'],fn($r)=>$r['event_type']==='firmware'))===2,'Record firmware changes only');
+    hs_check((int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===2,'Suppress persistent faults');
+    $now+=91;$wire('event',$message(7,new stdClass,'device.heartbeat'),$auth);
+    hs_check($status()['device']['state']==='connected'&&!$status()['device']['firmware_reported']&&$status()['device']['components'][2]['state']==='unknown','Heartbeat cannot revive an expired reading');
+    $now+=91;
+    hs_check($status()['device']['state']==='offline','Stale session contact');
+    vp3_phone_transaction_v1($pdo,static function()use($pdo,$d){vp3_phone_notification_choice_v1($pdo,$d,false);return [];});
+    $sent=(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE state='queued'")->fetchColumn();
+    $send(8,$report(1));
+    hs_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE state='queued'")->fetchColumn()===$sent,'Phone switch off suppresses push');
+    $pdo->exec('UPDATE vp3_phone_communication_profiles_v1 SET holder_requests=0,revision=revision+1');
+    $send(9,$report(0));$send(10,$report(1));
+    hs_check(str_contains($status()['history'][0]['summary'],'Review phone access'),'Revoked phone is skipped');
+    $owner('product_maintenance',$scope+['note'=>'Retested unloaded','expected_revision'=>2]);
+    hs_check($status()['history'][0]['summary']==='Retested unloaded','Maintenance stays with the unit');
+    $pdo->exec("UPDATE vp3_hardware_store_orders_v1 SET payment_status='refunded' WHERE id=(SELECT order_id FROM vp3_hardware_owned_units_v1 WHERE id='$unit')");
+    hs_denied(403,fn()=>$send(11,$report()),'Refund fences credentials');
+    $pdo->exec("UPDATE vp3_hardware_store_orders_v1 SET payment_status='paid' WHERE id=(SELECT order_id FROM vp3_hardware_owned_units_v1 WHERE id='$unit')");
+    $owner('revoke',['id'=>$device['id'],'expected_revision'=>$view['device']['revision']]);
+    hs_denied(401,fn()=>$send(11,$report()),'Revoked simulator cannot reconnect');
+    $p=$status()['profile'];
+    hs_check(!$p['alerts']&&!$p['phone'],'Disconnect clears phone and Main Feed authorization');
+    $owner('product_save',['expected_revision'=>$p['revision'],'parts'=>['contact'],'phone'=>'','alerts'=>false]+$save);
+    $physical=$pair('MAT-1','physical');
+    $real=$approve($physical,['kind'=>'physical','profile_revision'=>$p['revision']+1])['device'];
+    $grant=$wire('pair_exchange',['pairing_id'=>$physical['pairing_id'],'request_id'=>hs_id(999)]+$exchange);
+    $who=array_intersect_key($grant,$identity);
+    $grant+=$wire('open',$who+['boot_id'=>hs_id(901),'request_id'=>hs_id(902)],$grant);
+    hs_check($grant['components']===['controller','contact'],'Physical installation only receives allowed components');
+    $event=$message(1,['firmware_version'=>'v2','sdk_version'=>'5','components'=>['contact'=>['state'=>'ready','measurements'=>['open'=>1]]]]);
+    $event['message']=$who+['session_id'=>$grant['session_id']]+$event['message'];
+    $spoof=$event;$spoof['message']['payload']['source']='simulation';
+    hs_denied(422,fn()=>$wire('event',$spoof,$grant),'Physical profile rejects simulation sources');
+    $count=(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();
+    $wire('event',$event,$grant);
+    $realView=$service->forUnit(['id'=>2],$unit);
+    hs_check($realView['kind']==='physical'&&!$realView['physical_verified']&&$realView['components'][1]['measurements']['open']===1,'Protocol fixture is not physical acceptance');
+    hs_check((int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$count,'Alerts off preserves local diagnostics only');
+    echo 'HARDWARE_PRODUCTS_V5=PASS checks='.($GLOBALS['checks']-$before).PHP_EOL;
+    return $real['id'];
+})($pdo,$units[0]['unit_id'],$a['id'],$b['id']);

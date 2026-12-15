@@ -172,6 +172,16 @@ class ConnectedDeviceAcceptance(unittest.TestCase):
         client = DeviceClient(self.endpoint)
         self.assert_code("TLS_VERIFICATION_FAILED", lambda: client.start_pairing("audio-starter-v1"))
 
+    def test_product_serial_only_on_manufactured_profile(self):
+        client = DeviceClient(self.endpoint, ca_file=str(self.cert))
+        self.assert_code("INVALID_MESSAGE", lambda: client.start_pairing("manufactured-v5"))
+        self.assert_code("INVALID_MESSAGE", lambda: client.start_pairing("audio-starter-v1", serial="MAT-1"))
+        pair = client.start_pairing("manufactured-v5", serial="MAT-1", kind="physical")
+        review = self.owner("pair_review", code=pair["code"])["pairing"]
+        self.assertEqual(review["profile"], "manufactured-v5")
+        self.assertEqual(review["kind"], "physical")
+        self.assertNotIn("serial", review)
+
     def test_two_profiles_real_report_ack_rotation_and_revocation(self):
         a = self.paired(exchange_fault=True)
         b = self.paired("screen-camera-starter-v1")
