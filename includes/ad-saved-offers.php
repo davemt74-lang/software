@@ -62,8 +62,13 @@ function ad_save_offer(PDO $db, int $shopper, string $token): string
         $offer = ad_row($db, 'SELECT * FROM vp3_ad_offers WHERE placement=?'.ad_lock($db), [$token]);
         if (!$offer) throw new DomainException('Offer unavailable.');
         if ($offer['saved_at'] !== null) return 'In Inbox';
-        if ($offer['considered_at'] !== null) return 'In Considering';
+        if ($offer['considered_at'] !== null && !ad_offer_archived($db,$shopper,$token)) return 'In Considering';
         if (ad_row($db, 'SELECT campaign FROM vp3_ad_holds WHERE campaign=?'.ad_lock($db), [$placement['campaign']])) throw new DomainException('Offer unavailable.');
+        if ($offer['considered_at'] !== null) {
+            ad_query($db,'DELETE FROM vp3_ad_considering_archives WHERE placement=? AND shopper=?',[$token,$shopper]);
+            ad_offer_chat_label($db,(int)$offer['message_id'],$token,'In Considering');
+            return 'In Considering';
+        }
         $paid = (bool)$offer['requires_checkout'];
         if (!$paid) {
             if ($placement['product']) {
@@ -137,14 +142,21 @@ function ad_inbox_offers(PDO $db, int $shopper, string $bucket='inbox'): array
     $predicate = $considering ? 'o.considered_at IS NOT NULL AND o.saved_at IS NULL' : 'o.saved_at IS NOT NULL';
     $date = $considering ? 'considered_at' : 'saved_at';
     $refunded=table_exists('vp3_aff_orders')?"(SELECT CASE WHEN COUNT(*)>0 AND SUM(a.eligible-a.returned)=0 THEN 1 ELSE 0 END FROM vp3_aff_orders a WHERE a.placement=o.placement)":"0";
-    $rows = ad_query($db, "SELECT $refunded refunded,o.placement,o.product_name,o.brand_name,o.attachment_name,o.attachment_key,o.requires_checkout,h.campaign held
+    $rows = ad_query($db, "SELECT $refunded refunded,o.message_id,p.campaign,o.placement,o.product_name,o.brand_name,o.attachment_name,o.attachment_key,o.requires_checkout,h.campaign held
         FROM vp3_ad_offers o JOIN vp3_ad_placements p ON p.id=o.placement
         LEFT JOIN vp3_ad_holds h ON h.campaign=p.campaign
         WHERE o.shopper=? AND $predicate ORDER BY o.$date DESC,o.placement DESC", [$shopper]);
     $offers = [];
     foreach ($rows as $row) {
         $token = $row['placement'];
-        $offers[] = ['product'=>$row['product_name'],'brand'=>$row['brand_name'],'attachment'=>$row['attachment_name'],'paid'=>(bool)$row['requires_checkout'],'refunded'=>(bool)$row['refunded'],
+        $details=[];
+        if($considering&&table_exists('vp3_ad_considering_archives')){
+            if(ad_offer_archived($db,$shopper,$token))continue;
+            $details['remove_url']=url('/ad-offer.php?p='.$token);
+            if(table_exists('vp3_ad_muted_campaigns')&&ad_row($db,'SELECT campaign FROM vp3_ad_muted_campaigns WHERE shopper=? AND campaign=?',[$shopper,$row['campaign']]))$row['held']=true;
+            if(!$row['held']&&table_exists('vp3_try_on_looks'))$details+=ad_considering_photos($db,$shopper,$row);
+        }
+        $offers[] = $details+['product'=>$row['product_name'],'brand'=>$row['brand_name'],'attachment'=>$row['attachment_name'],'paid'=>(bool)$row['requires_checkout'],'refunded'=>(bool)$row['refunded'],
             'shop_url'=>$row['held'] ? null : url('/ad-visit.php?p='.$token),
             'promo_url'=>$row['refunded'] || $considering || $row['held'] || !$row['attachment_key'] ? null : url('/ad-offer.php?promo='.$token)];
     }
@@ -161,4 +173,49 @@ function ad_inbox_promotion(PDO $db, int $shopper, string $token): string
     $target = ad_offer_choices($db, (int)$offer['brand'])[$offer['attachment_key']] ?? null;
     if (!$target) throw new DomainException('This promotion has ended or is unavailable.');
     return campaigns_rewards_campaign_url_v100($target['slug']);
+}
+
+/** Removing a bookmark hides it without destroying the original save, click or purchase evidence. */
+function ad_offer_archived(PDO $db,int $owner,string $token):bool
+{
+    return table_exists('vp3_ad_considering_archives')&&(bool)ad_row($db,
+        'SELECT placement FROM vp3_ad_considering_archives WHERE placement=? AND shopper=?',[$token,$owner]);
+}
+
+function ad_remove_considering(PDO $db,int $owner,string $token):void
+{
+    if(!table_exists('vp3_ad_considering_archives')||!preg_match('/\A[a-f0-9]{32}\z/D',$token))throw new DomainException('Offer unavailable.');
+    ad_tx($db,static function()use($db,$owner,$token){
+        $row=ad_row($db,'SELECT message_id FROM vp3_ad_offers WHERE placement=? AND shopper=? AND saved_at IS NULL
+            AND considered_at IS NOT NULL'.ad_lock($db),[$token,$owner]);
+        if(!$row)throw new DomainException('Refresh Considering to see the latest offers.');
+        if(ad_offer_archived($db,$owner,$token))return;
+        ad_query($db,'INSERT INTO vp3_ad_considering_archives(placement,shopper) VALUES(?,?)',[$token,$owner]);
+        ad_offer_chat_label($db,(int)$row['message_id'],$token,'Save to Considering');
+    });
+}
+
+/** The saved-offer tray is account-wide. Check the original private Chat again before returning any photo. */
+function ad_considering_photos(PDO $db,int $owner,array $row):array
+{
+    if(!$row['message_id']||!table_exists('user_media_assets')||!table_exists('chat_conversations')||!table_exists('chat_messages'))return [];
+    require_once __DIR__.'/ad-shopper.php';
+    require_once __DIR__.'/media-studio-v86.php';
+    $source=ad_row($db,'SELECT c.id,c.user_agent_id FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+        WHERE m.id=? AND c.user_id=?',[$row['message_id'],$owner]);
+    if(!$source)return [];
+    $chat=(int)$source['id'];$agent=(int)$source['user_agent_id'];$user=['id'=>$owner];
+    try{vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat);}
+    catch(Vp3PrivateOwnerChatExceptionV1){return [];}
+    $offer=vp3_ad_message_offer($db,$owner,$chat,(int)$row['message_id']);
+    if(!$offer||$offer['muted']||$offer['id']!==$row['placement'])return [];
+    $ids=ad_query($db,'SELECT asset_id FROM vp3_try_on_looks WHERE owner_user_id=? AND placement=? AND message_id=?
+        AND product_asset=? AND agent_id=? AND conversation_id=? AND removed=0 ORDER BY finished_at DESC,asset_id DESC LIMIT 6',
+        [$owner,$offer['id'],$row['message_id'],$offer['creative'],$agent,$chat])->fetchAll(PDO::FETCH_COLUMN);
+    $fittings=[];
+    if($ids)foreach(vp3_look_rows($db,$user,$agent,$chat,$ids) as $r){
+        $view=vp3_look_view($user,$r);
+        if($view&&$r['placement']===$offer['id'])$fittings[]=$view['url'];
+    }
+    return ['thumbnail'=>vp3_look_photo($user,$offer['creative']),'fittings'=>$fittings];
 }

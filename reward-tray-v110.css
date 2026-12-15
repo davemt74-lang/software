@@ -83,3 +83,8 @@ body.reward-tray-open .chat-composer-shell{display:none!important}
   .reward-tray-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .reward-tray-count{display:block;min-width:15px;max-width:100%;height:14px;padding:0 3px;overflow:hidden;font-size:9px;line-height:14px;text-align:center;text-overflow:ellipsis}
 }
+
+.reward-cert-looks{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.5rem 0}
+.reward-cert-looks strong{flex-basis:100%}
+.reward-cert-looks img,.reward-cert>img{display:block;object-fit:contain;max-width:100%;border-radius:.5rem}
+.reward-cert-actions [data-remove-offer]{white-space:normal;min-height:44px}

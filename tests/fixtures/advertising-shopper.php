@@ -107,12 +107,17 @@ $paid=ad_row($pdo,'SELECT * FROM vp3_ad_placements WHERE id=?',[$original['id']]
 expectTry(str_contains($original['why'],'espresso')&&str_contains($original['why'],'approved portrait')
     &&!str_contains($original['why'],'sits on')&&!str_contains($original['why'],'http'),'why this ad uses winning keywords and personalization without raw observations or links');
 $pdo->exec('CREATE TABLE IF NOT EXISTS vp3_phone_agent_receipts_v1(owner_user_id INTEGER,device_id TEXT,grant_id TEXT,item_ref TEXT,source_revision TEXT,revision INTEGER,seen_epoch INTEGER,read_epoch INTEGER,acknowledged_epoch INTEGER,snoozed_until INTEGER)');
+require __DIR__.'/advertising-looks.php';
 $receiptKey=ad_id();
 ad_query($pdo,'INSERT INTO vp3_phone_agent_receipts_v1(owner_user_id,device_id,grant_id,item_ref,source_revision,revision,seen_epoch,read_epoch,acknowledged_epoch) VALUES(?,?,?,?,?,2,100,101,102)',
     [1,'device','grant',$receiptKey,$beforeSave['source_revision']]);
 $receipt=static fn($item)=>vp3_phone_agent_workspace_receipt_v1($pdo,['enrollment'=>['owner_user_id'=>1,'device_id'=>'device','grant_id'=>'grant']],['item_ref'=>$receiptKey]+$item);
 ad_tx($pdo,static fn()=>ad_record_purchase($pdo,$paid,'fixture-purchase',1));
 $afterPurchase=$readCard();
+$funnel=ad_revision_performance($pdo,2,$brand['id'],1);
+expectTry($funnel['tried_purchased']===1&&$funnel['fitting_rate']==100&&$funnel['orders']===1,
+    'a verified checkout converts the tried offer once even with multiple previews');
+denyTry(fn()=>ad_remove_considering($pdo,1,$original['id']),'a stale Considering removal cannot hide a purchased item');
 expectTry($beforeSave['source_revision']===$afterSave['source_revision']&&$beforeSave['source_revision']===$afterPurchase['source_revision']
     &&(int)$receipt($afterPurchase)['read_epoch']===101&&(int)$receipt($afterPurchase)['acknowledged_epoch']===102
     &&$phone($mid,'save')['offer']['saved']==='In Inbox','Considering and checkout keep the read receipt and promote the offer to Inbox');
@@ -138,8 +143,19 @@ unset($staleMatch['interest']['bytes']);
 $race=vp3_sample_ads_card($pdo,['owner_user_id'=>1,'agent_id'=>7,'conversation_id'=>81,'generation_id'=>ad_id()],$staleMatch);
 expectTry(!empty($race['limited'])&&!$race['message']&&$balance()===$baseline-27,'a previously ranked ad racing another Chat cannot post or debit a second time');
 $alternative=$make('Alternative cup');vp3_ad_save($pdo,2,$alternative,$design);
+$preferences=['styles'=>'Porcelain, coffee, coffee','brands'=>'Shopper test','categories'=>'cup','version'=>''];
+$prefState=$call('try_on_preferences_save',$preferences);
+$equal=['analysis'=>'complete','advertising_keywords'=>['espresso','cup']];
+expectTry($prefState['preferences']['styles']===['porcelain','coffee']
+    &&vp3_ad_rank($pdo,$equal,null,false,1)['winner']==='ad-'.$brand['id'].'-1'
+    &&vp3_ad_shopper_setting($pdo,1)['enabled'],'preferences normalize and rank matching offers without changing permissions');
+denyTry(fn()=>$call('try_on_preferences_save',$preferences),'preference conflicts preserve the newer settings');
+expectTry(!vp3_ad_rank($pdo,['analysis'=>'complete','advertising_keywords'=>['umbrella']],null,false,1)['winner'],
+    'preferences do not bypass category eligibility');
 $eligible=vp3_ad_rank($pdo,['analysis'=>'complete','advertising_keywords'=>['espresso','cup']],null,false,1,false,'different');
 expectTry($eligible['winner']==='ad-'.$alternative['id'].'-1','the next eligible brand can win without repeating yesterday’s placement');
+expectTry(!$call('try_on_preferences_save',['brands'=>'','styles'=>'','categories'=>'','version'=>$prefState['version']])['preferences']['brands'],
+    'clearing shopping preferences removes the saved brands');
 ad_query($pdo,"UPDATE vp3_ad_campaigns_v1 SET status='paused' WHERE id=?",[$alternative['id']]);
 $nextDay();
 expectTry($phone($mid,'mute')['offer']['muted']&&!$observeLive($newProduct(),$grant)['match']['winner'],'Not Interested suppresses future matching');

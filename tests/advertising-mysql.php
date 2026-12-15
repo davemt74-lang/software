@@ -130,8 +130,18 @@ sort($out);
 verify($out===['insufficient','paid']&&ad_balance($db,19)===0,'independent MySQL administrators cannot pay the same artist balance twice');
 
 
+ad_remove_considering($db,18,$query['p']);
+verify(!ad_inbox_offers($db,18,'considering')&&ad_save_offer($db,18,$query['p'])==='In Considering',
+    'MySQL re-saving an archived offer restores the bookmark');
+foreach([1,2] as $asset){
+    ad_query($db,"INSERT INTO vp3_try_on_looks(owner_user_id,asset_id,generation_id,agent_id,conversation_id,placement,finished_at,notes,version)
+        VALUES(18,?,?,7,11,?,?,'private',?)",[$asset,ad_id(),$query['p'],time(),ad_id()]);
+}
 ad_confirm_external_purchase($db,17,$query['p'],'merchant-order-229');
 $report=ad_revision_performance($db,17,$campaign['id'],5);
+verify($report['fittings']===2 && $report['tried']===1 && $report['tried_saved']===1 && $report['tried_purchased']===1
+    && $report['fitting_rate']==100 && ad_revision_performance($db,17,$campaign['id'],3)['fittings']===0,
+    'MySQL counts each tried placement once per published revision');
 verify($report['orders']===2 && $report['commission']===2778 && $report['spend']===50 &&
     $report['saves']===1 && $report['renders']===1 && $report['clicks']===1,
     'Revision reporting counts paid and settled evidence once per order, nets outside commission reversals, and preserves cent spend');

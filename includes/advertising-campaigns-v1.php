@@ -220,6 +220,8 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
     $recent=!$testCampaign&&$shopper>0&&$automaticParent!==null
         ?vp3_ad_recent_campaigns($db,$shopper,$automaticParent,time()):[];
+    $preferences=$exclude&&table_exists('vp3_shopping_preferences')&&vp3_ad_shopper_setting($db,$shopper)['enabled']
+        ?vp3_shopping_preferences($db,$shopper)['preferences']:[];
     $limited=false;
     if($testCampaign&&$replaceCandidate){
         $rows=array_filter($rows,static fn($row)=>$row['id']!==$testCampaign['id']);
@@ -235,6 +237,7 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
         $ad=json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR);
         $hits=array_values(array_filter($ad['keywords'],static fn($term)=>isset($terms[$term])));
         $eligible[]=['id'=>vp3_ad_key($row),'label'=>$ad['brand'].' · '.$ad['product'],'hits'=>$hits,
+            'preference'=>vp3_shopping_score($preferences,$ad,$row['category']),
             'priority'=>$brand!==''&&$brand===vp3_ad_term($ad['brand']),'ppr'=>(int)$row['ppr'],'ppc'=>(int)$row['ppc'],'ad'=>$ad];
     }
     if(!$eligible){
@@ -242,9 +245,9 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
         unset($match['campaign'],$match['creative']);$match['winner']=null;$match['eligible']=[];$match['reason']=$limited?'Recently shown campaigns were skipped for 24 hours. No other campaign matched.':'No available campaign matches this product within its delivery limits.';
         return $match;
     }
-    usort($eligible,static fn($a,$b)=>($b['priority']<=>$a['priority'])?:(count($b['hits'])<=>count($a['hits']))?:($b['ppr']<=>$a['ppr'])?:($b['ppc']<=>$a['ppc'])?:strcmp($a['id'],$b['id']));
+    usort($eligible,static fn($a,$b)=>($b['priority']<=>$a['priority'])?:(count($b['hits'])<=>count($a['hits']))?:($b['preference']<=>$a['preference'])?:($b['ppr']<=>$a['ppr'])?:($b['ppc']<=>$a['ppc'])?:strcmp($a['id'],$b['id']));
     $top=$eligible[0];$ad=$top['ad'];
-    $match['winner']=$top['id'];$match['reason']=($top['priority']?'Product brand matched. ':'').'Matched '.implode(', ',$top['hits']).'. Relevance ranks first. Equal matches use the render bid, then the click bid.';
+    $match['winner']=$top['id'];$match['reason']=($top['priority']?'Product brand matched. ':'').'Matched '.implode(', ',$top['hits']).'. Relevance ranks first. Equal matches use shopping preferences, then render and click bids.';
     $match['eligible']=array_map(static fn($item)=>array_intersect_key($item,array_flip(['id','label','hits'])),$all?$eligible:array_slice($eligible,0,15));
     $match['campaign']=array_intersect_key($ad,array_flip(['brand','product','affiliate_url']));
     $match['creative']=url('/advertising-image.php?creative='.rawurlencode($top['id']));

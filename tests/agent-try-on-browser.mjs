@@ -11,6 +11,8 @@ function barrier(){
   return {waiting,release};
 }
 let slow=null;let previews=[];
+let pair={ids:[],version:''};
+let shopping={version:'',preferences:{styles:[],brands:[],categories:[]},dismissed:[{campaign:'test',label:'Old offer',dismissed_at:1}]};
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local');
   if(url.pathname==='/try.js'){res.setHeader('Content-Type','text/javascript');return res.end(fs.readFileSync('chat-try-on.js'));}
@@ -27,7 +29,23 @@ const server=http.createServer(async(req,res)=>{
     }else{
       const b=JSON.parse(raw);calls.push(b);
       assert.equal(b.conversation_id,11);assert.equal(b.agent_id,7);
-      if(b.action==='try_on_history')out={previews};
+      if(b.action==='try_on_history')out={previews,pair,next:0};
+      if(b.action==='try_on_edit'){
+        const row=previews.find(x=>x.id===b.id);
+        assert.equal(b.version,row.version);
+        Object.assign(row,{name:b.name,notes:b.notes,favorite:b.favorite,version:row.version+'1'});
+        out={version:row.version};
+      }
+      if(b.action==='try_on_remove')previews=previews.filter(x=>x.id!==b.id);
+      if(b.action==='try_on_pair'){assert.equal(b.version,pair.version);pair={ids:b.ids,version:'saved'};out={pair};}
+      if(b.action==='try_on_save_offer'){previews.find(x=>x.id===b.id).offer.saved='In Considering';out={offer:{saved:'In Considering'}};}
+      if(b.action==='try_on_preferences')out=shopping;
+      if(b.action==='try_on_preferences_save'){
+        assert.equal(b.version,shopping.version);
+        for(const group of Object.keys(shopping.preferences))shopping.preferences[group]=b[group].split(', ').filter(Boolean);
+        shopping.version+='v';out=shopping;
+      }
+      if(b.action==='try_on_restore'){shopping.dismissed=[];out=shopping;}
       if(b.action==='try_on_sample_info')out={sample:{brand:'Sol Arcade',product:'Amber lens frames',ppr_cents:50,artwork:'/photo'},recent_photos:[{id:81,label:'Try-on result · Last outfit'}]};
       if(b.action==='try_on_product_interest')out=b.samples_only?{match:{reason:'Matched eyewear.'},generation:{id:'sample',status:'queued'}}:{match:{reason:'No live match.',description:'An olive overshirt with chest pockets.',advertising_keywords:['overshirt','olive','chest pockets']}};
       if(b.action==='try_on_sponsored'){assert.equal(b.version,sponsored.version);sponsored={...sponsored,enabled:b.enabled,version:b.enabled?'on':'off'};out={sponsored};}
@@ -221,6 +239,14 @@ try{
   const fromChat=calls.length;
   await page.evaluate(()=>VP3TryOn.openOffer(75,11));await get('product').waitFor();
   assert(!calls.slice(fromChat).some(c=>c.action==='try_on_product_interest'));
+  await get('grants').selectOption('0');await get('portrait').waitFor();
+  await get('generate').click();await get('output').waitFor();
+  assert.equal(calls.filter(c=>c.action==='try_on_generate').at(-1).offer_message,75);
+  await get('file').setInputFiles({name:'replacement.jpg',mimeType:'image/jpeg',buffer:jpeg});
+  await get('provider-note').getByText(/replacement product/).waitFor();
+  await get('generate').click();await get('output').waitFor();
+  assert.equal(calls.filter(c=>c.action==='try_on_generate').at(-1).offer_message,undefined);
+  assert(!calls.slice(fromChat).some(c=>c.action==='try_on_product_interest'));
   await get('close').click();
   assert.deepEqual(errors,[]);
   console.log('PASS single-use phone and desktop offers, private comparison, no extra generation or matching at 390px and 1280px');
@@ -239,5 +265,67 @@ try{
   await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('Your test ad is in Chat'));
   assert.equal(calls.filter(c=>c.action==='try_on_product_interest').at(-1).product.id,81);
   console.log('PASS the Agent responds to outfit upload and recent try-on selection with no ad generation command');
+  const base='http://127.0.0.1:'+server.address().port;
+  await page.goto(base);
+  const command=async value=>{
+    await page.locator('#chatInput').fill(value);
+    await page.locator('#chatInput').press('Enter');
+  };
+  const lookMarker=calls.length;
+  const lastWeek=new Date();lastWeek.setDate(lastWeek.getDate()-7);
+  previews=['Black jacket','Blue jacket','Olive shirt'].map((name,i)=>({id:i+1,name,notes:'',favorite:false,version:'new',
+    url:'/photo?look='+(i+1),created_at:lastWeek.toISOString(),
+    offer:{brand:'Mesa Field',product:name,thumbnail:'/photo',saved:''}}));
+  await page.setViewportSize({width:1280,height:820});
+  await command('/looks blue');
+  const gallery=get('gallery');
+  await gallery.getByRole('heading',{name:'Blue jacket'}).waitFor();
+  assert.equal(await gallery.locator('article').count(),1);
+  await gallery.getByText('Edit look').click();
+  await gallery.getByLabel('Name',{exact:true}).fill('Blue jacket for work');
+  await gallery.getByLabel('Private notes').fill('<b>Private</b>');
+  await gallery.getByText('Save changes').click();
+  await gallery.getByText('<b>Private</b>').waitFor();assert.equal(await gallery.locator('b').count(),0);
+  await gallery.getByRole('button',{name:/Favorite/}).click();
+  await gallery.locator('[aria-pressed=true]').waitFor();
+  await get('look-search').fill('');await get('favorites').check();
+  assert.equal(await gallery.locator('article').count(),1);
+  await gallery.getByText('Save offer').click();await gallery.getByText('In Considering').waitFor();
+  await get('compare').locator('summary').click();await get('pair').waitFor();
+  await get('right').selectOption('2');await get('left').selectOption('1');
+  await get('save-pair').click();await get('compare-status').getByText(/Comparison saved/).waitFor();
+  await get('close').click();
+  assert.equal(await gallery.locator('img').count(),0);
+  await page.setViewportSize({width:390,height:844});await page.reload();
+  await open();await get('compare').locator('summary').click();
+  await get('compare-status').getByText(/saved comparison/).waitFor();
+  assert.equal(await get('look-left').getAttribute('src'),'/photo?look=2');
+  assert.equal(await get('look-right').getAttribute('src'),'/photo?look=3');
+  await get('close').click();
+  await command('Show me the blue jacket I tried on last week alongside the black one. Which one did I favorite, and where can I buy it?');
+  await get('pair').waitFor();
+  assert.equal(await get('look-left').getAttribute('src'),'/photo?look=2');
+  assert.equal(await get('look-right').getAttribute('src'),'/photo?look=1');
+  assert.match(await get('left').evaluate(el=>el.selectedOptions[0].textContent),/★ Blue jacket/);
+  assert.equal(await get('pair').getByText('Shop the Look').count(),2);
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:844});
+    assert(await d.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'saved pair fits at '+width);
+  }
+  await get('preferences').locator('summary').click();
+  await get('styles').fill('striped, vintage');await get('brands').fill('Mesa');await get('categories').fill('shirt');
+  await get('pref-save').click();await get('pref-status').getByText(/preferences saved/).waitFor();
+  await get('dismissed').getByText('Restore').click();await get('dismissed').getByText('No dismissed campaigns.').waitFor();
+  await get('close').click();await open();await get('preferences').locator('summary').click();
+  await get('pref-fields').waitFor();
+  assert.equal(await get('styles').inputValue(),'striped, vintage');
+  await get('pref-clear').click();await get('pref-save').click();await get('pref-status').getByText(/preferences saved/).waitFor();
+  await get('close').click();await command('show my favorite looks');
+  await gallery.getByText('Edit look').click();page.once('dialog',popup=>popup.accept());
+  await gallery.getByText('Remove from My Looks').click();
+  await get('looks-status').getByText(/Removed/).waitFor();assert.equal(await gallery.locator('article').count(),0);
+  assert(!calls.slice(lookMarker).some(row=>['try_on_shop','try_on_generate','try_on_sponsored','try_on_product_interest'].includes(row.action)));
+  await get('close').click();assert.deepEqual(errors,[]);
+  console.log('PASS private gallery, favorite search, natural-language recall, pair resume after reload, preferences and safe removal');
   console.log('Passed upload, approved and reused portraits, two-reference generation, one-time screen crop, camera and extension handoff journeys.');
 }finally{await browser.close();server.close();}

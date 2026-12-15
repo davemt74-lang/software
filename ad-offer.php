@@ -16,6 +16,12 @@ try {
     }
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); header('Allow: POST'); exit; }
     if (!verify_csrf()) { http_response_code(403); exit; }
+    if(($_POST['remove_considering']??'')==='1'){
+        ad_remove_considering(db(),$shopper,(string)($_GET['p']??''));
+        header('Content-Type: application/json');
+        echo json_encode(['removed'=>true]);
+        exit;
+    }
     if(isset($_POST['operation'])){
         header('Content-Type: application/json');
         try{

@@ -37,7 +37,7 @@ $memberHeaderLeadingHtml='<nav id="rewardTrayTabs" class="reward-tray-tabs" aria
 <meta name="theme-color" content="#f7f7f8">
 <title>VP3 | Rewards · <?= e($labels[$bucket]) ?></title>
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>">
-<link rel="stylesheet" data-reward-tray-v113 href="<?= e(url('/reward-tray-v110.css?v=113-header-row')) ?>">
+<link rel="stylesheet" data-reward-tray-v113 href="<?= e(url('/reward-tray-v110.css?v=115-header-row-looks')) ?>">
 </head>
 <body class="reward-page reward-tray-ready" data-reward-page="<?= e($bucket) ?>">
 <div class="chat-app">
@@ -68,6 +68,6 @@ require __DIR__.'/workspace-sidebar-v82.php';
     'autoClaimPublicId'=>$autoClaimPublicId,
 ],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>;</script>
 <script data-reward-qr-v113 src="<?= e(url('/reward-qr-v110.js?v=113')) ?>"></script>
-<script data-reward-tray-v113 src="<?= e(url('/reward-tray-v110.js?v=114-voucher-foundation-header-row-offers')) ?>"></script>
+<script data-reward-tray-v113 src="<?= e(url('/reward-tray-v110.js?v=115-voucher-foundation-header-row-offers-looks')) ?>"></script>
 </body>
 </html>
