@@ -13,6 +13,10 @@ on:
       - recovery/**
   pull_request:
     paths-ignore:
+      - 'page-navigation-v1.js'
+      - 'tests/page-navigation-v1.mjs'
+      - 'tests/phone-learning-privacy-v1.php'
+      - 'tests/fixtures/phone-learning-privacy-v1.php'
       - 'chat-sidebar-unread-v1.css'
       - 'chat-sidebar-unread-v1.js'
       - 'chat-message-unread-v1.css'
@@ -29,6 +33,9 @@ permissions:
 
 jobs:
   baseline:
+    concurrency:
+      group: vp3-cloud-test-6
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -385,6 +392,9 @@ jobs:
         run: node tests/ci-workflow-consolidation.mjs
 
   connected-sites-browser:
+    concurrency:
+      group: vp3-cloud-test-3
+      queue: max
     runs-on: ubuntu-24.04
     # Slow hosted-runner package mirrors can consume over 30 minutes before tests start.
     timeout-minutes: 60

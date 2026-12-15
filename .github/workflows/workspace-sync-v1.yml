@@ -5,7 +5,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/schema-metadata.php'
       - 'includes/permissions*.php'
-      - 'upgrade.php'
       - 'includes/homeserver-workspace-sync-v1.php'
       - 'includes/vrss-v2b.php'
       - 'includes/notifications.php'
@@ -30,6 +29,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   sqlite:
+    concurrency:
+      group: vp3-cloud-test-14
+      queue: max
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -57,6 +59,9 @@ jobs:
           php tests/workspace_sync_v1.php
           php tests/workspace_native_actions.php
   mysql:
+    concurrency:
+      group: vp3-cloud-test-17
+      queue: max
     runs-on: ubuntu-latest
     services:
       mysql:

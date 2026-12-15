@@ -15,7 +15,6 @@ on:
       - 'includes/agent-image-generation-v1.php'
       - 'agent-worker-v1910.php'
       - 'setup.php'
-      - 'upgrade.php'
       - 'tests/phone-agent-workspace-*'
       - '*gmail*'
       - '*email*'
@@ -155,6 +154,9 @@ concurrency:
 
 jobs:
   gmail-runtime:
+    concurrency:
+      group: vp3-cloud-test-11
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -260,6 +262,9 @@ jobs:
             php -l "$file"
           done
   gmail-browser:
+    concurrency:
+      group: vp3-cloud-test-16
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -337,6 +342,9 @@ jobs:
           retention-days: 14
 
   source-domain:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '9' || '10' }}
+      queue: max
     name: Source authority and image references (PHP ${{ matrix.php }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -413,6 +421,9 @@ jobs:
           for file in includes/github-release-*.php includes/homeserver-linked-release-v1.php api/github-release-coordination-v1.php api/github-releases-v1.php github-release-download-v1.php includes/github-ci-*.php api/github-ci-insights-v1.php includes/github-project-dashboard-v1.php includes/admin-github-connection-status-v1.php api/github-project-dashboard-v1.php api/admin-github-connection-status-v1.php github-workspace.php admin/github-connection-status.php includes/agent-github-repair*.php includes/agent-github-retr*.php includes/agent-development-v1.php includes/agent-github-investigation-v1.php includes/agent-github-watches-v1.php includes/agent-github-specialist-v1.php includes/agent-development-github-v1.php includes/agent-connection-github-v1.php connection-github.php includes/chat-sources*.php includes/chat-github-*.php includes/private-owner-chat-v1.php api/chat-github-watches-v1.php includes/chat-image-composer-v1.php includes/agent-image-reference-v1.php includes/agent-image-provider-v1.php includes/agent-image-generation-v1.php api/chat-sources-v1.php api/chat-canvas-media-v1.php; do php -l "$file"; done
 
   source-browser:
+    concurrency:
+      group: vp3-cloud-test-13
+      queue: max
     name: Source picker, Chat recovery and reference-photo journeys
     runs-on: ubuntu-latest
     timeout-minutes: 18

@@ -3,7 +3,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'||!isset($pdo,$restored))exit;
 require_once dirname(__DIR__,2).'/includes/agent-discovery-improvements-v1.php';
 
-(static function()use($pdo,$ctx,$snapshot,$accepted,$restored,$source,$synthetic,$options,$group,$tasks,$count,$registered,$op,$finish,$d,$key7,$argv){
+(static function()use($pdo,$ctx,$snapshot,$accepted,$restored,$source,$synthetic,$options,$group,$tasks,$count,$registered,$op,$finish,$d,$key7,$argv,$privateDevices){
     $scores=[];
     $check=static function($group,$pass,$title)use(&$scores){
         ppd_check($pass,$group.' · '.$title);
@@ -38,7 +38,7 @@ require_once dirname(__DIR__,2).'/includes/agent-discovery-improvements-v1.php';
         &&array_unique(array_column($remaining,'observed'))===[3]
         &&in_array('collect',array_column($remaining,'kind'),true),
         'Keep eligible checklists while excluding an undersized parallel replay');
-    $check($g,!preg_match('/Inspection|Private|Mike|46324|1927/',json_encode([$suggestions['summary'],$cases])),'Exclude private names and answers from the replay summary');
+    $check($g,learning_fixture_private_v1([$suggestions['summary'],$cases],$privateDevices),'Exclude private names and answers from the replay summary');
 
     $g='Recursive optimization';
     $recovery=$rows($restored)[0];$choices=$recovery['options'];
@@ -49,7 +49,7 @@ require_once dirname(__DIR__,2).'/includes/agent-discovery-improvements-v1.php';
     $check($g,$numbered!==false&&str_contains($choices[$numbered]['instruction'],'2. '),'Generate a numbered checklist after the combined request failed');
     $state=vp3_lesson_read_v1($pdo,$ctx);$history=vp3_lesson_history_v1($pdo,$ctx,$state,time());
     $failed=$state['failures'][$key7];
-    $check($g,!preg_match('/Inspection|1927|Mike|46324|Private/',json_encode($failed)),'Retain only bounded failure references');
+    $check($g,learning_fixture_private_v1($failed,$privateDevices),'Retain only bounded failure references');
     unset($history[$failed[0]['last'][0]]);
     $check($g,!vp3_improve_failure_reason_v1($failed,$history),'Withdraw the explanation when a supporting result disappears');
     $pdo->exec('CREATE TABLE agent_personal_settings_v1(owner_user_id INT,agent_id INT,specialist VARCHAR(64),setting_name VARCHAR(64),revision INT,body_json TEXT,PRIMARY KEY(owner_user_id,agent_id,specialist,setting_name))');

@@ -82,6 +82,8 @@ for($i=0;$i<12;$i++){
     $current=$board9();$draft=$draft9($current);$arm=$draft['active']['receipt']['arm'];
     $order[]=$arm;$armDrafts[$arm]=$draft;
     $assignment=$assignment9($draft);
+    // Reproduce the false positive on a real, committed comparison enrollment.
+    if($i===6)$assignment['project_id']='abc1927def'.str_repeat('5',22);
     if($i<2){
         $bad=$assignment;
         $bad['steps'][0]['message']=$arm==='B'?'No change':$ready9['items'][0]['options'][0]['instruction'];
@@ -168,7 +170,7 @@ $check($g,str_contains($summary9,'interruptions')&&str_contains($summary9,'min.'
 $check($g,str_contains($summary9,'High confidence')&&str_contains($summary9,'6 of 6 settled pairs'),'Explain confidence with observed counts');
 $check($g,str_contains($summary9,'approve B or continue testing'),'Give an actionable next step');
 $check($g,str_contains($reports9($after9),'Original restored')&&str_contains($reports9($after9),'0/2 clean'),'Report automatic rollback and its supporting results');
-$check($g,!preg_match('/Inspection|Private|Mike|Dara|1927|47287|'.preg_quote($id,'/').'/',json_encode([$summary9,$state9])),'Keep private messages, recipients and labels out of reports and settings');
+$check($g,learning_fixture_private_v1($summary9,$privateDevices)&&learning_fixture_private_v1($state9,$privateDevices),'Keep private messages, recipients and labels out of reports and settings');
 $check($g,!preg_match('/"_native"|"approval"|"nonce"|"proof"|"project_id"/',json_encode($rich9)),'Strip transition data from public board rows');
 $quiet9=$act9($after9,'stop');
 $check($g,!$quiet9['items']&&!$learn()['groups'][0]['active'],'Undo the comparison and retire the recommendation');

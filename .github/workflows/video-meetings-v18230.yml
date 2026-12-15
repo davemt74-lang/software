@@ -14,7 +14,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
       - 'includes/schema-metadata.php'
-      - 'upgrade.php'
       - 'setup.php'
       - '.htaccess'
   push:
@@ -25,6 +24,9 @@ permissions:
 
 jobs:
   contract:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '12' || '16' }}
+      queue: max
     name: meeting commitment command (${{ matrix.php }})
     runs-on: ubuntu-latest
     strategy:
@@ -114,6 +116,9 @@ jobs:
         run: node tests/video-meetings-commitment-command-v18230-contract.mjs
 
   meeting-reliability-scope:
+    concurrency:
+      group: vp3-cloud-test-6
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -135,6 +140,9 @@ jobs:
               output.write('changed=' + str(changed).lower() + '\n')
           PY_SCOPE
   meeting-browser:
+    concurrency:
+      group: vp3-cloud-test-14
+      queue: max
     needs: meeting-reliability-scope
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.meeting-reliability-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest
@@ -151,6 +159,9 @@ jobs:
       - name: Real Chromium meeting controller races
         run: node tests/meetings-section6.mjs
   meeting-presence:
+    concurrency:
+      group: vp3-cloud-test-15
+      queue: max
     needs: meeting-reliability-scope
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.meeting-reliability-scope.outputs.changed == 'true'
     runs-on: ubuntu-latest

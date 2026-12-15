@@ -21,7 +21,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
       - 'includes/schema-metadata.php'
-      - 'upgrade.php'
       - 'setup.php'
       - '.htaccess'
   push:
@@ -32,6 +31,9 @@ permissions:
 
 jobs:
   contract:
+    concurrency:
+      group: vp3-cloud-test-7
+      queue: max
     name: Event infrastructure · PHP ${{ matrix.php }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

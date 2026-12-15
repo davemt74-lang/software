@@ -221,7 +221,6 @@ on:
       - 'includes/agent-worker-runtime-v1910.php'
       - 'api/agent-voice-v117.php'
       - 'tools/run_recovery_baseline.py'
-      - 'upgrade.php'
       - 'tests/cognitive-*.mjs'
       - 'tests/cognitive-*.php'
       - 'tests/browser-companion-cognitive-now-v2120.mjs'
@@ -248,8 +247,15 @@ on:
       - main
       - 'cognitive-entity-graph-v2610'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   release:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '9' || '10' }}
+      queue: max
     name: Cognitive Runtime v26.10 · PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
     strategy:

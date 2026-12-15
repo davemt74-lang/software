@@ -53,7 +53,6 @@ on:
       - 'chat.js'
       - 'chat.php'
       - 'setup.php'
-      - 'upgrade.php'
       - 'canvases.php'
       - 'includes/main-sidebar.php'
       - 'includes/member-navigation.php'
@@ -70,6 +69,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   device-approvals:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '9' || '10' }}
+      queue: max
     name: Device approval receipts · PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -91,6 +93,9 @@ jobs:
           php -d zend.assertions=1 -d assert.exception=1 tests/homeserver-v233-governed-actions-unit.php
           node tests/homeserver-v233-governed-actions-contract.mjs
   build-storage:
+    concurrency:
+      group: vp3-cloud-test-6
+      queue: max
     name: Hardware Builds storage and SDK reports
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -146,6 +151,9 @@ jobs:
           php tests/hardware-device-v1.php
           php tests/tracky-v280-federation-fleet-health-unit.php
   build-browser:
+    concurrency:
+      group: vp3-cloud-test-7
+      queue: max
     name: Hardware Builds Chat canvas browser
     runs-on: ubuntu-latest
     timeout-minutes: 12

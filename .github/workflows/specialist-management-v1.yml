@@ -3,6 +3,10 @@ name: Specialist Management, Usage and Pricing
 on:
   pull_request:
     paths:
+      - '**/ad-*'
+      - '**/agent-try-on*'
+      - '**/try-on-looks*'
+      - 'chat-try-on.*'
       - '**/specialist*'
       - '**/agent-specialist*'
       - '**/ai-usage*'
@@ -30,7 +34,6 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
       - 'includes/schema-metadata.php'
-      - 'upgrade.php'
       - 'setup.php'
       - '.htaccess'
   push:
@@ -46,6 +49,9 @@ concurrency:
 
 jobs:
   policy-and-runtime:
+    concurrency:
+      group: vp3-cloud-test-${{ matrix.php == '8.1' && '15' || '16' }}
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -103,6 +109,9 @@ jobs:
           node tests/specialist-pricing-http-v1.mjs
 
   mysql-concurrency:
+    concurrency:
+      group: vp3-cloud-test-5
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -150,6 +159,9 @@ jobs:
           node tests/specialist-pricing-http-v1.mjs mysql
 
   settings-browser:
+    concurrency:
+      group: vp3-cloud-test-17
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -210,6 +222,9 @@ jobs:
           if-no-files-found: error
 
   advertising-campaign-journey:
+    concurrency:
+      group: vp3-cloud-test-11
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -243,6 +258,9 @@ jobs:
           fi
           node tests/advertising-browser.mjs
   advertising-production-database:
+    concurrency:
+      group: vp3-cloud-test-13
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
