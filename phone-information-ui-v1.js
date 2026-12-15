@@ -67,6 +67,7 @@
     root.append(title,notice,controls);if(!holder)root.append(form);root.append(list);
     const labels={pending:'Pending',accepted:'Accepted',declined:'Declined',completed:'Completed',acknowledged:'Acknowledged',canceled:'Canceled',expired:'Expired'};
     let focusedRequest=null;
+    const workNotes=new Map();
     let device=null,scopeKey='',epoch=0,writing=false,reading=false,nextRead=0,items=[],signature='',draftId='',draftHash='',filesReady=false,deleteReady=false,replies=new Map();
     let notificationExchange=null;
     const hex=v=>typeof v==='string'&&/^[a-f0-9]{32}$/.test(v);
@@ -75,7 +76,7 @@
     const key=d=>hex(d?.id)&&hex(d?.communication?.profile_id)&&Number.isSafeInteger(d.communication.revision)?d.id+'/'+d.communication.profile_id+'/'+d.communication.revision+'/'+(d.local_media_scope||'')+'/'+d.generation:'';
     const current=(version,expected)=>epoch===version&&scopeKey===expected&&!!device;
     function clear(){
-      epoch++;device=null;scopeKey='';writing=reading=false;nextRead=0;items=[];signature='';draftId=draftHash='';replies.clear();
+      epoch++;device=null;scopeKey='';writing=reading=false;nextRead=0;items=[];signature='';draftId=draftHash='';replies.clear();workNotes.clear();
       filesReady=deleteReady=false;message.value='';kind.value='update';attachment.input.value='';attachment.check.checked=false;notice.textContent='';list.replaceChildren();
       notificationExchange=focusedRequest=null;
     }
@@ -135,6 +136,88 @@
       }catch{if(current(v,k)){setStatus('File could not be retrieved. Refresh the exchange.');onChanged();}}
       finally{if(current(v,k)){writing=false;nextRead=0;setControls();}}
     }
+    function showWork(card,i){
+      const w=i.work,live=['pending','accepted'].includes(i.state);
+      const labels={assigned:'Assigned',started:'Started',in_progress:'In progress',blocked:'Blocked',review:'Awaiting approval',
+        approved:'Approved',changes:'Changes requested',ask:'Phone asked',answer:'Owner answered',snooze:'Reminder snoozed',
+        reminder:'Check-in due',overdue:'Overdue',reschedule:'Schedule updated'};
+      const date=t=>new Date(t*1000).toLocaleString();
+      const panel=make('section',undefined,'phone-work-panel');
+      if(w.task){
+        panel.append(make('strong','Task #'+w.task+' · '+labels[w.stage]));
+        if(live){
+          panel.append(make('small',(w.due*1000<=Date.now()?'Overdue since ':'Due ')+date(w.due)));
+          if(w.next&&w.next!==w.due)panel.append(make('small','Next check-in '+date(w.next)));
+        }
+        if(!holder&&w.advice)panel.append(make('p',w.advice));
+      }
+      const log=w.events.filter(e=>labels[e.type]&&e.type!=='assigned');
+      if(log.length){
+        const entry=e=>{
+          const row=make('div');
+          row.append(make('small',labels[e.type]+' · '+date(e.at)));
+          if(e.note)row.append(make('p',e.note,'phone-information-text'));
+          return row;
+        };
+        if(log.length>2){
+          const history=make('details');
+          history.append(make('summary','Earlier updates · '+(log.length-2)),...log.slice(0,-2).map(entry));
+          panel.append(history);
+        }
+        panel.append(...log.slice(-2).map(entry));
+      }
+      if(!live){if(panel.childElementCount)card.append(panel);return;}
+      const edit=make('div'),note=make('textarea'),actions=make('div',undefined,'phone-information-controls');
+      const canReport=holder&&w.task&&i.state==='accepted';
+      const canAsk=holder&&!w.question,canAnswer=!holder&&w.question;
+      const prompt=canReport?'Report progress or ask a question':canAnswer?'Answer question':'Ask a question';
+      const toggle=make('button',prompt);toggle.type='button';
+      edit.id='work-note-'+i.exchange_id;
+      toggle.setAttribute('aria-controls',edit.id);
+      const expand=open=>{edit.hidden=!open;toggle.setAttribute('aria-expanded',String(open));};
+      toggle.addEventListener('click',()=>{expand(edit.hidden);if(!edit.hidden)note.focus();});
+      note.rows=2;note.maxLength=1000;note.placeholder=canReport?'Optional progress note or question':canAnswer?'Your answer':'What do you need to know?';
+      note.setAttribute('aria-label',canAnswer?'Answer for phone':'Progress note or question');
+      note.value=workNotes.get(i.exchange_id)||'';
+      note.addEventListener('input',()=>workNotes.set(i.exchange_id,note.value));
+      expand(!!note.value||canAnswer);
+      const submit=(label,work_action,fields=()=>({note:note.value.trim()}),parent=actions)=>{
+        const b=make('button',label);b.type='button';parent.append(b);
+        b.addEventListener('click',e=>{
+          if(!e.isTrusted||!card.isConnected||writing)return;
+          const payload=fields();
+          if(!payload)return;
+          if((payload.note||['ask','answer'].includes(work_action))&&!goodText(payload.note)){
+            note.setCustomValidity('Enter text up to 1,000 bytes.');note.reportValidity();note.setCustomValidity('');return;
+          }
+          void mutate('information_work',{exchange_id:i.exchange_id,version:i.version,work_revision:w.revision,work_action,...payload});
+        });
+      };
+      if(holder&&w.question)panel.append(make('small','Waiting for an answer. You can still respond.'));
+      if(canAsk)submit('Send question','ask');
+      if(canAnswer)submit('Send answer','answer');
+      if(canReport){
+        if(w.stage==='assigned')submit('Started','started');
+        submit('In progress','in_progress');submit('Blocked','blocked');
+        if(filesReady)submit('Add progress photo','photo',()=>({}));
+      }
+      if(canAsk||canAnswer||canReport){edit.append(note,actions);panel.append(toggle,edit);}
+      const afterCheck=w.next===w.due&&w.events.at(-1)?.type==='reminder';
+      if(holder&&w.task&&w.next&&(w.next<w.due||afterCheck)){
+        const from=afterCheck?Math.floor(Date.now()/1000):w.next;
+        const options=make('div',undefined,'phone-information-controls');
+        for(const [label,seconds] of [['Snooze 1 hour',3600],['Snooze 1 day',86400]]){
+          if(from+seconds>=w.due)continue;
+          submit(label,'snooze',()=>({next:from+seconds}),options);
+        }
+        if(options.childElementCount)panel.append(options);
+      }
+      if(canReport){
+        const open=items.some(x=>x.evidence_for===i.exchange_id&&x.state==='accepted');
+        panel.append(make('small',open?'Share or decline the progress photo before submitting.':'Finished? Send a completion note for owner approval.'));
+      }
+      if(panel.childElementCount)card.append(panel);
+    }
     function renderItems(){
       const next=JSON.stringify([items,deleteReady]);
       if(next===signature){setControls();return;}
@@ -143,7 +226,7 @@
       for(const i of items){
         const card=make('article',undefined,'phone-information-item');
         card.dataset.exchangeId=i.exchange_id;
-        card.append(make('strong',(i.call_companion===true?'Call companion':kinds[i.kind])+' · '+labels[i.state]));
+        card.append(make('strong',(i.call_companion===true?'Call companion':kinds[i.kind])+' · '+(i.work?.stage==='review'?'Awaiting approval':i.work?.stage==='changes'?'Changes requested':labels[i.state])));
         if(i.thread_step){
           const history=make('details');
           history.append(make('summary','Follow-up · Request #'+i.thread_root.slice(0,8)));
@@ -173,6 +256,7 @@
           }
           card.append(message);
         }
+        if(i.work)showWork(card,i);
         if(i.response)card.append(make('p',(['photo_request','file_request'].includes(i.kind)?'Caption: ':'Response: ')+i.response,'phone-information-text'));
         if(i.review)card.append(make('strong',i.review===2?'Resolved':'Receipt confirmed'));
         if(i.attachment){const f=i.attachment;card.append(make('p',f.filename+' · '+Math.ceil(f.bytes/1024)+' KiB · Unscanned file','phone-information-text'));const get=make('button','Download file');get.type='button';get.addEventListener('click',event=>{if(event.isTrusted)void download(i);});card.append(get);}
@@ -204,7 +288,7 @@
         if(holder&&i.state==='pending'){
           actions.append(['update','file_share'].includes(i.kind)?button(i.kind==='file_share'?'Acknowledge file':'Acknowledge update','information_ack',i):button('Accept request','information_accept',i),button('Decline','information_decline',i));
         }
-        if(holder&&i.state==='pending'&&device?.push?.state==='registered'){
+        if(holder&&!i.work?.task&&i.state==='pending'&&device?.push?.state==='registered'){
           if(i.remind_epoch>Date.now()/1000)actions.append(make('p','Reminder set for '+new Date(i.remind_epoch*1000).toLocaleString()));
           const tomorrow=()=>{const morning=new Date();morning.setDate(morning.getDate()+1);morning.setHours(9,0,0,0);return Math.floor(+morning/1000);};
           for(const [label,time] of [['In 30 minutes',()=>Math.floor(Date.now()/1000)+1800],['Tomorrow at 9 AM',tomorrow]]){
@@ -250,7 +334,7 @@
           const responseForm=make('form'),label=make('label','Your response'),input=make('textarea');input.rows=2;input.maxLength=1000;input.required=true;
           input.value=replies.get(i.exchange_id)||'';input.setAttribute('aria-label','Your response');
           input.addEventListener('input',()=>replies.set(i.exchange_id,input.value));label.append(input);
-          const reply=make('button','Send response');reply.type='submit';responseForm.append(label,reply);
+          const reply=make('button',i.work?.task?'Submit for review':'Send response');reply.type='submit';responseForm.append(label,reply);
           responseForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&goodText(input.value))void mutate('information_reply',{exchange_id:i.exchange_id,version:i.version,response:input.value.trim()});});
           card.append(responseForm);actions.append(button('Decline','information_decline',i));
         }
@@ -317,12 +401,21 @@
       try{
         const result=await request(action,{...bound(d),...fields});
         if(current(op,k)){
+          if(action==='information_work'){
+            if(['ask','answer','started','in_progress','blocked'].includes(fields.work_action))workNotes.delete(fields.exchange_id);
+            const photo=result.information.items.find(x=>x.evidence_for===fields.exchange_id&&x.state==='accepted');
+            notificationExchange=fields.work_action==='photo'&&photo?photo.exchange_id:fields.exchange_id;
+          }
           accept(result,d);setStatus(action==='information_delete'?'Request permanently deleted.':'Saved.');
           if(action==='information_create'||action==='information_create_file'){message.value='';attachment.input.value='';attachment.check.checked=false;draftId=draftHash='';}
           onChanged();
         }
-      }catch{
-        if(current(op,k)){setStatus('Delivery is unconfirmed. Refresh before retrying.');onChanged();}
+      }catch(error){
+        if(current(op,k)){
+          setStatus(error.status===429?'Request limit reached. Try again later.':error.status===409?
+            'This request changed. Refresh the exchange and finish or decline any open progress photo.':'Delivery is unconfirmed. Refresh before retrying.');
+          onChanged();
+        }
       }finally{if(current(op,k)){writing=false;nextRead=Date.now()+12000;setControls();}}
     }
     async function uploadFile(action,fields,file){

@@ -253,3 +253,8 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 .phone-reply-editor :is(input,select,textarea){min-width:0;max-width:100%;font-size:16px}
 .phone-reply-editor .phone-reply-status{line-height:1.4}
 .phone-reply-editor small:empty{display:none}
+
+.phone-work-panel{display:grid;gap:7px;grid-template-columns:minmax(0,1fr);border-inline-start:3px solid #30866c;padding:4px 0 4px 12px}
+.phone-work-panel summary{cursor:pointer;font-weight:600;padding-block:8px}
+.phone-work-panel textarea{margin-block:4px 8px}
+.phone-work-panel p{margin:0;overflow-wrap:anywhere}

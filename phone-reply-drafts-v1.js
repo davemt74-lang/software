@@ -135,7 +135,7 @@
       }).catch(()=>{});
       return;
     }
-    const form=make('form'),discard=make('button','Discard draft'),submit=make('button',picker?'Share selected file':'Send response');
+    const form=make('form'),discard=make('button','Discard draft'),submit=make('button',picker?'Share selected file':item.work?.task?'Submit for review':'Send response');
     const details=make('small'),preview=make('img'),progress=make('progress');
     const caption=make('textarea'),analysis=make('select'),input=picker?.input||make('textarea');
     let draft=null,revision='',ready=false,working=false,busy=false,blocked=false,seq=0,writes=Promise.resolve();
@@ -251,7 +251,7 @@
           partial=ack?.information?.transfer?.state!=='discarded';
         }
       }catch{partial=true;}
-      show(null);submit.textContent=picker?'Share selected file':'Send response';
+      show(null);submit.textContent=picker?'Share selected file':item.work?.task?'Submit for review':'Send response';
       progress.hidden=true;await save(null);
       if(partial&&durable)status.textContent='Local draft removed. Refresh to check the request. Unfinished uploads expire with the request.';
       working=false;controls();

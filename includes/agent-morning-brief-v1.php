@@ -343,6 +343,9 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
         $operator=vp3_operator_daily_brief_v1($pdo,$user,$agent,$cid);
         require_once __DIR__.'/phone-alert-routing-v1.php';
         $phoneDigest=$prioritySlot?[]:vp3_phone_alert_brief_v1($pdo,$user,$agent,$cid,$now->getTimestamp());
+        require_once __DIR__.'/phone-work-v1.php';
+        $phoneWork=$prioritySlot?[]:vp3_work_brief_v1($pdo,$owner,$agent,$cid,$now->getTimestamp());
+        if($phoneWork)$assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
         if($phoneDigest){
             $assessment??=['message'=>'Morning brief','links'=>[],'selected'=>[],'work'=>[],'checked'=>[],'grouped'=>0];
             $assessment['message'].="\n\nPhone notification summary";
@@ -366,6 +369,7 @@ function vp3_morning_brief_v1(PDO $pdo,array $user,array $binding,array $snapsho
             'checked'=>$assessment['checked'],'selected'=>$assessment['selected'],'work'=>$assessment['work'],'grouped'=>$assessment['grouped'],
             'payload_hash'=>vp3_morning_brief_payload_hash_v1($assessment['message'],$assessment['links'])];
         if($advertising!==null)$proof['advertising_summary']=$advertising;
+        if($phoneWork)$proof['phone_work']=array_keys($phoneWork);
         if($opportunities)$proof['opportunities']=array_column($opportunities,'revision','id');
         if($through>0)$proof['operator_through']=$through;
         if($budgets)$proof['budget_campaigns']=array_keys(array_slice($budgets,0,3,true));
@@ -467,6 +471,20 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
             $card=vp3_operator_daily_brief_v1($pdo,$user,$agent,$conversation,(int)$saved['operator_through']);
             if ($card!==null) {
                 $context['operator_brief']=['count'=>$card['count'],'items'=>$card['items']];
+                $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
+            }
+        }
+        // Phone details belong to the live owner display only. The same
+        // history reader also prepares text for the model and voice.
+        if($showActions&&$presentCards&&!empty($saved['phone_work'])){
+            require_once __DIR__.'/phone-work-v1.php';
+            $active=array_intersect_key(vp3_work_brief_v1($pdo,(int)$user['id'],$agent,$conversation,time()),array_flip($saved['phone_work']));
+            if($active){
+                $row['message'].="\n\nConnected phones · ".count($active)." awaiting follow-through";
+                foreach(array_slice($active,0,3,true) as $id=>$card){
+                    $row['message'].="\n• ".$card['title'].' — '.$card['advice'];
+                    if(count($context['sources']??[])<12)$context['sources'][]=['source'=>'phone_work:'.$id,'title'=>$card['title'],'url'=>$card['url']];
+                }
                 $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
             }
         }

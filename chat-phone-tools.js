@@ -104,7 +104,7 @@
     const reply=url.searchParams.get('response');
     const op=url.searchParams.get('follow'),exchange=url.searchParams.get('exchange_id'),version=Number(url.searchParams.get('version'));
     if(reply){
-      const labels={thread:['Conversation'],view:['View photo','Download file'],again:['Request another'],analyze:['Analyze photo']};
+      const labels={thread:['Conversation','Answer question','View progress'],view:['View photo','Download file'],again:['Request another'],analyze:['Analyze photo']};
       if(op||resume||url.hash!=='#phone-communication-profile'||!Object.hasOwn(labels,reply)||!labels[reply].includes(link.textContent)
         ||!/^[a-f0-9]{32}$/.test(exchange||'')||!Number.isSafeInteger(version)||version<1)return;
     }else if(op){
@@ -263,10 +263,20 @@
       const names={question:'Question',availability:'Availability',task:'Task',photo_request:'Photo',file_request:'File'};
       for(const row of data.items){
         const li=el('li'),view=el('div');
-        const label=row.review===2?'Resolved':row.review===1?'Receipt confirmed':row.state;
+        const w=row.work;
+        const label=w?.stage==='review'?'Awaiting approval':w?.stage==='changes'?'Changes requested':row.review===2?'Resolved':row.review===1?'Receipt confirmed':row.state;
         li.append(el('small',names[row.kind]+' · '+label+' · '+new Date(row.created_epoch*1000).toLocaleString()));
         if(row.message)li.append(el('p',row.message));
         if(row.response)li.append(el('p','Phone · '+row.response));
+        if(w?.task){
+          li.append(el('strong','Task #'+w.task+' · '+({assigned:'Assigned',started:'Started',in_progress:'In progress',blocked:'Blocked',review:'Awaiting approval',approved:'Approved',changes:'Changes requested'}[w.stage]||w.stage)));
+          li.append(el('p','Due '+new Date(w.due*1000).toLocaleString()+(w.next&&w.next<w.due?' · Check-in '+new Date(w.next*1000).toLocaleString():'')));
+        }
+        for(const event of w?.events||[]){
+          const action={ask:'Phone asked',answer:'You answered',started:'Started',in_progress:'In progress',blocked:'Blocked',approved:'Approved',changes:'Changes requested',
+            snooze:'Reminder snoozed',reminder:'Check-in due',overdue:'Overdue',reschedule:'Schedule changed'}[event.type];
+          if(action)li.append(el('p',action+' · '+new Date(event.at*1000).toLocaleString()+(event.note?' — '+event.note:'')));
+        }
         const photo=row.kind==='photo_request';
         if(row.attachment){
           if(photo)photos.push(row);
@@ -302,7 +312,6 @@
           }catch(e){gallery.replaceChildren();throw e;}
         });
       }
-      if(data.resolved)return;
       const change=async(operation,question,extra,success)=>{
         if(!window.confirm(question)||!active())return;
         status.textContent='Saving…';
@@ -310,6 +319,127 @@
         if(operation!=='receive')group.querySelector('a[href*="response=again"]')?.remove();
         await render(success);
       };
+      const task=data.items.find(row=>row.exchange_id===data.active_task);
+      const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+      const local=t=>{
+        const d=new Date(t*1000);
+        return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+      };
+      const work=(row,op,question,extra,success)=>change('work',question,{
+        work_action:op,work_revision:row.work.revision,target:row.exchange_id,...extra
+      },success);
+      const field=(parent,name,control)=>{
+        const label=el('label',name);control.setAttribute('aria-label',name);label.append(control);parent.append(label);
+        return control;
+      };
+      if(task?.work.stage==='approved'){
+        const rating=el('details'),form=el('div'),values={};
+        form.className='request-schedule';
+        rating.append(el('summary',task.rating?'Review saved preferences':'Review this assignment'),form);
+        form.append(el('small','Two matching reviews on this phone suggest settings for future assignments. Suggestions never send a request.'));
+        for(const [key,name,choices] of [
+          ['timing','Check-in timing',{early:'Early in the task',late:'Near the deadline'}],
+          ['detail','Progress reports',{brief:'Short updates',detailed:'Details and next steps'}],
+          ['intervene','When to intervene',{check:'Scheduled check-in',blocked:'Only if blocked or overdue'}]
+        ]){
+          const select=field(form,name,el('select'));values[key]=select;
+          select.add(new Option('Choose…',''));
+          for(const [id,text] of Object.entries(choices))select.add(new Option(text,id));
+          select.value=task.rating?.[key]||'';
+        }
+        add(form,'Save review',()=>{
+          const choices=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,v.value]));
+          if(Object.values(choices).some(v=>!v)){status.textContent='Choose all three preferences.';return;}
+          return change('rate','Save your review for this phone?',choices,'Review saved.');
+        });
+        if(task.rating)add(form,'Forget review',()=>change('rate','Remove this review?',{forget:true},'Review removed.'));
+        box.append(rating);
+      }
+      if(data.resolved)return;
+      for(const row of data.items.filter(r=>r.work?.question&&['pending','accepted'].includes(r.state))){
+        const panel=el('div'),answer=field(panel,'Answer for '+data.phone,el('textarea'));
+        panel.className='request-schedule';answer.maxLength=1000;
+        add(panel,'Send answer',()=>{
+          const note=answer.value.trim();
+          if(!note||new TextEncoder().encode(note).length>1000){status.textContent='Write an answer up to 1,000 bytes.';return;}
+          return work(row,'answer','Send this answer to '+data.phone+'?\n\n'+note,{note},'Answer sent. The request remains open.');
+        });
+        box.append(panel);
+      }
+      const schedule=(op,row)=>{
+        const creating=op==='assign',changing=op==='changes',editing=op==='reschedule';
+        const panel=el('details'),form=el('div');
+        const label=creating?'Assign linked task':changing?'Request changes':'Change schedule';
+        panel.append(el('summary',label),form);form.className='request-schedule';
+        const suggested=data.learning||{};
+        let title,note;
+        if(creating){
+          form.append(el('small','Create a private Tasks & Lists entry. Only the instructions and schedule go to '+data.phone+'.'));
+          title=field(form,'Task title',el('input'));title.maxLength=180;
+          title.value=data.prompts.personal_task.slice(0,180);
+        }
+        if(!editing){
+          note=field(form,changing?'Changes needed':'Instructions for '+data.phone,el('textarea'));
+          note.rows=3;note.maxLength=1000;
+          if(creating)note.value=data.prompts.task;
+        }
+        const now=Math.ceil(Date.now()/60000)*60;
+        const due=field(form,'Deadline',el('input')),next=field(form,'Check-in (optional)',el('input'));
+        due.type=next.type='datetime-local';due.min=next.min=local(now);
+        due.max=local((editing?row.created_epoch:now-60)+28*86400);
+        due.value=local(editing?row.work.due:now+86400);
+        if(editing&&row.work.next&&row.work.next<row.work.due)next.value=local(row.work.next);
+        next.max=due.value;
+        due.addEventListener('change',()=>{next.max=due.value;});
+        form.append(el('small',zone+' · Up to 28 days from assignment. Overdue alerts stop when work is submitted.'));
+        if(creating&&Object.keys(suggested).length){
+          const cues=[suggested.timing==='early'?'Early check-in':suggested.timing==='late'?'Late check-in':'',
+            suggested.detail==='brief'?'Short reports':suggested.detail==='detailed'?'Detailed reports':'',
+            suggested.intervene==='blocked'?'Intervene only if blocked or overdue':suggested.intervene==='check'?'Scheduled progress check':''].filter(Boolean);
+          form.append(el('small','From reviewed assignments · '+cues.join(' · ')));
+          add(form,'Apply suggestions',()=>{
+            const end=Date.parse(due.value)/1000;
+            if(!Number.isFinite(end)||end<=now){status.textContent='Choose a future deadline.';return;}
+            if(suggested.intervene==='blocked')next.value='';
+            else if(suggested.timing||suggested.intervene)next.value=local(now+(end-now)*(suggested.timing==='late'?0.8:0.25));
+            const cue=suggested.detail==='brief'?'Keep progress updates short.':suggested.detail==='detailed'?'Include completed steps and what remains in progress reports.':'';
+            const alert=suggested.intervene==='blocked'?'Please let me know if you get blocked.':'';
+            for(const sentence of [cue,alert])if(sentence&&!note.value.includes(sentence))note.value+=' '+sentence;
+            status.textContent='Review the suggested instructions and schedule before sending.';
+          });
+        }
+        add(form,creating?'Create and assign':changing?'Send changes':'Save schedule',()=>{
+          const end=Math.floor(Date.parse(due.value)/1000),check=next.value?Math.floor(Date.parse(next.value)/1000):0;
+          if(!due.value||!due.checkValidity()||!(end>Date.now()/1000)||next.value&&(!(check>Date.now()/1000)||check>=end)){
+            status.textContent='Choose a future deadline within 28 days and a check-in before it.';return;
+          }
+          const fields={due:end,next:check,timezone:zone};
+          if(creating){
+            if(!title.value.trim()){status.textContent='Add a private task title.';return;}
+            fields.title=title.value.trim();
+          }
+          if(!editing){
+            fields.message=note.value.trim();
+            if(!fields.message||new TextEncoder().encode(fields.message).length>1000){status.textContent='Enter instructions up to 1,000 bytes.';return;}
+          }
+          const prompt=label+' for '+data.phone+'?\nDue '+new Date(end*1000).toLocaleString()+
+            (check?'\nCheck-in '+new Date(check*1000).toLocaleString():'')+(fields.message?'\n\n'+fields.message:'');
+          if(editing)return work(row,op,prompt,fields,'Schedule updated.');
+          return change(op,prompt,fields,creating?'Task created and assigned.':'Changes requested. The same task remains open.');
+        });
+        box.append(panel);
+      };
+      if(task){
+        const w=task.work;
+        if(w.advice)box.append(el('p',w.advice));
+        if(w.stage==='review'){
+          add(tools,'Approve completion',()=>work(task,'approve','Approve this work, complete task #'+w.task+' and stop its reminders?',{},'Work approved. Task completed.'));
+          schedule('changes',task);
+        }else schedule('reschedule',task);
+        return;
+      }
+      if(data.work_marker)return;
+      if(!data.waiting)schedule('assign');
       if(!latest.review)add(tools,'Confirm receipt',()=>change('receive','Confirm receipt of the latest response to this phone?',{},'Receipt confirmed.'));
       if(!data.waiting)add(tools,'Mark resolved',()=>change('resolve','Mark this request resolved and tell the phone holder?',{},'Request resolved.'));
       const prompts=data.prompts;

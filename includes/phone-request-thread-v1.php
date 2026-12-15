@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/phone-work-v1.php';
+
 // Keep the original request and each answer in the normal information ledger.
 // No second copy of text, files or consent. Old rows are single-turn threads.
 const VP3_REQUEST_THREAD_COLUMNS = [
@@ -11,16 +13,17 @@ const VP3_REQUEST_REVIEW_WAKE = 1000000000;
 
 function vp3_request_thread_install_v1(PDO $pdo):void
 {
-    foreach(VP3_REQUEST_THREAD_COLUMNS as $column=>$definition){
+    foreach(VP3_REQUEST_THREAD_COLUMNS+VP3_WORK_COLUMNS_V1 as $column=>$definition){
         if(schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))continue;
         try{$pdo->exec("ALTER TABLE vp3_phone_information_v1 ADD COLUMN $column $definition");}
         catch(PDOException $e){if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))throw $e;}
     }
+    schema_metadata_ensure_index($pdo,'vp3_phone_information_v1','idx_phone_work_next_v1',['work_next','owner_user_id']);
 }
 
 function vp3_request_thread_ready_v1(PDO $pdo):bool
 {
-    foreach(VP3_REQUEST_THREAD_COLUMNS as $column=>$_)
+    foreach(VP3_REQUEST_THREAD_COLUMNS+VP3_WORK_COLUMNS_V1 as $column=>$_)
         if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))return false;
     return true;
 }
@@ -63,24 +66,28 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
     $uid=(int)$d['owner_user_id'];$id=$source['exchange_id'];$op=$input['operation'];
     $base=['device_id'=>$d['id'],'exchange_id'=>$id];
     vp3_phone_information_need_v1(empty($source['call_companion'])&&vp3_phone_information_test_origin_v1($pdo,$uid,$id)===null
-        &&vp3_reply_destination_v1($pdo,$uid,(int)$input['agent_id'],(int)$input['conversation_id'],$source),403);
+        &&(!empty($source['work_marker'])||vp3_reply_destination_v1($pdo,$uid,(int)$input['agent_id'],(int)$input['conversation_id'],$source)),403);
     $root=$source['thread_root']??$id;
     $rows=vp3_request_thread_rows_v1($pdo,$source,$now);
     $byId=array_column($rows,null,'exchange_id');
     vp3_phone_information_need_v1(isset($byId[$id]),409);
-    $latest=null;$waiting=false;$resolved=false;
+    $work=null;$latest=null;$waiting=false;$resolved=false;
     foreach($rows as $r){
         if($r['state']==='completed')$latest=$r;
+        if($r['work_id']&&(vp3_work_live_v1($r,$now)||in_array($r['work_stage'],['review','approved'],true)))$work=$r;
         if(in_array(vp3_phone_information_state_v1($r,$p,$now),['pending','accepted'],true))$waiting=true;
         if((int)$r['response_review']===2)$resolved=true;
     }
     $last=end($rows);
+    if(!$latest&&!empty($source['work_marker']))$latest=$source;
     vp3_phone_information_need_v1($latest!==null,409);
-    $stamp=hash('sha256',json_encode(array_map(static fn($r)=>[$r['exchange_id'],(int)$r['version'],(int)$r['response_review']],$rows)));
+    $stamp=hash('sha256',json_encode(array_map(static fn($r)=>[$r['exchange_id'],(int)$r['version'],(int)$r['response_review'],(int)$r['work_revision']],$rows)));
     if($op==='thread'){
         $items=[];
         foreach($rows as $r){
             $item=vp3_phone_information_view_v1($r,$p,$now);
+            $item['work']=vp3_work_view_v1($r,$p,$now);
+            if($r['work_stage']==='approved')$item['rating']=json_decode($r['work_rating']??'null',true);
             if(vp3_phone_file_request_kind_v1($r['kind'])&&$r['state']==='completed'){
                 $meta=vp3_phone_file_metadata_v1($pdo,vp3_phone_file_scope_v1($r));
                 $item['attachment']=vp3_phone_file_view_v1($r,$p,$now,$meta);
@@ -88,7 +95,8 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
             $items[]=$item;
         }
         return $base+['phone'=>vp3_phone_chat_label_v1(['name'=>$source['device_name']]),'items'=>$items,'root'=>$root,'stamp'=>$stamp,'resolved'=>$resolved,'waiting'=>$waiting,
-            'latest'=>$latest['exchange_id'],'prompts'=>vp3_request_prompts_v1($latest)];
+            'learning'=>vp3_work_learning_v1($pdo,$source,(int)$input['conversation_id'],$now),
+            'work_marker'=>!empty($source['work_marker']),'active_task'=>$work['exchange_id']??null,'latest'=>$latest['exchange_id'],'prompts'=>vp3_request_prompts_v1($latest)];
     }
     if($op==='thread_file'){
         $r=$byId[vp3_phone_information_id_v1($input['target']??null)]??null;
@@ -103,7 +111,19 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
         if(isset($byId[$new])&&$byId[$new]['thread_parent']===$id)return $base+['new_id'=>$new];
         vp3_phone_information_need_v1($latest['exchange_id']===$id,409);
     }else vp3_phone_information_need_v1(($input['stamp']??null)===$stamp,409);
+    if($op==='rate'&&$work){
+        vp3_work_rate_v1($pdo,$work,$input,$now);
+        return $base;
+    }
     vp3_phone_information_need_v1(!$resolved,409);
+    if($op==='work'){
+        $target=$byId[vp3_phone_information_id_v1($input['target']??null)]??null;
+        vp3_phone_information_need_v1($target&&(!$target['work_id']||$target['exchange_id']===($work['exchange_id']??null)),409);
+        vp3_work_change_v1($pdo,$d,$p,$target,['version'=>(int)$target['version']]+$input,$now,false);
+        return $base;
+    }
+    if($work)vp3_phone_information_need_v1($op==='receive'||($op==='changes'&&$work['work_stage']==='review'),409);
+    else vp3_phone_information_need_v1($op!=='changes',409);
     $scope=vp3_phone_file_scope_v1($latest);
     if(in_array($op,['receive','resolve'],true)){
         $status=$op==='resolve'?2:1;
@@ -115,8 +135,9 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
             'expires_epoch'=>min($now+VP3_PHONE_INFO_TTL_V1,(int)$latest['created_epoch']+VP3_PHONE_INFO_RETENTION_V1)],$now);
         return $base+['review'=>$status];
     }
-    vp3_phone_information_need_v1(!$waiting&&in_array($op,['again','follow'],true),409);
+    vp3_phone_information_need_v1(!$waiting&&in_array($op,['again','follow','assign','changes'],true),409);
     $kind=$op==='again'?$source['kind']:($input['kind']??null);
+    if(in_array($op,['assign','changes'],true))$kind='task';
     vp3_phone_information_need_v1(in_array($kind,['question','task','availability','photo_request','file_request'],true));
     $message=$op==='again'?$source['message']:vp3_phone_information_text_v1($input['message']??null);
     $new??=bin2hex(random_bytes(16));
@@ -129,5 +150,6 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
         WHERE owner_user_id=? AND device_id=? AND exchange_id=? AND thread_step=0 AND state=\'pending\'',
         [$root,$latest['exchange_id'],1+(int)$last['thread_step'],$uid,$d['id'],$new]);
     vp3_phone_information_need_v1($write->rowCount()===1,409);
+    if(in_array($op,['assign','changes'],true))vp3_work_assign_v1($pdo,$d,$p,$new,$input,$now,$work);
     return $base+['new_id'=>$new];
 }

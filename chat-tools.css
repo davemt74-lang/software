@@ -114,3 +114,11 @@
 .phone-request-thread figure{margin:0;min-width:0}
 .phone-request-thread figure img{width:100%;height:clamp(110px,24vw,310px);object-fit:contain;background:#111}
 .phone-request-thread figcaption{font-size:.92em;margin-block:6px}
+
+.phone-request-thread details{min-width:0;border-block-start:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.phone-request-thread summary{padding-block:12px;cursor:pointer;font-weight:600}
+.phone-request-thread .request-schedule{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding-block:4px 12px}
+.phone-request-thread .request-schedule label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;font-size:.95em}
+.phone-request-thread .request-schedule input{box-sizing:border-box;font:inherit;min-width:0;max-width:100%;padding:10px;color:inherit;border:1px solid color-mix(in srgb,currentColor 32%,transparent);border-radius:8px;background:transparent}
+.phone-request-thread .request-schedule button{justify-self:start}
+.phone-request-thread :is(p,li,small,strong){overflow-wrap:anywhere}
