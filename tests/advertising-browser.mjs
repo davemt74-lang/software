@@ -147,6 +147,13 @@ try{
     $db=db();$c=ad_row($db,'SELECT id,revision FROM vp3_ad_campaigns_v1 WHERE product_id=23');
     $live=vp3_ad_live($db,vp3_ad_key($c));
     $placement=ad_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>3,'generation_id'=>ad_id()],['advertising_keywords'=>['espresso','cup']],false));
+    $token=$placement['id'];
+    $parent=ad_row($db,'SELECT parent_key FROM vp3_ad_placements WHERE id=?',[$token])['parent_key'];
+    $meta=['source'=>'try_on_sample_ad','test_ad_parent'=>$parent,'campaign'=>vp3_ad_key($c),
+        'creative_asset'=>42,'match_terms'=>['cup','espresso'],'actions'=>[['offer_id'=>$token,'label'=>'Save to Considering']]];
+    $db->exec("INSERT INTO chat_conversations VALUES(52,3,NULL,'')");
+    ad_query($db,"INSERT INTO chat_messages(id,conversation_id,role,message,context_json) VALUES(505,52,'assistant','Sponsored cup',?)",[json_encode($meta)]);
+    ad_query($db,'UPDATE vp3_ad_offers SET message_id=505 WHERE placement=?',[$token]);
     echo $placement['url'];
   `],{cwd:root,env:{...process.env,ADVERTISING_WEB_DB:path.join(root,'test.sqlite')}}).toString().trim();
   await admin.goto(origin+'/admin/advertising.php?tab=funds');
@@ -162,11 +169,46 @@ try{
   assert.equal((await shopper.request.post(saveUrl,{form:{csrf_token:'invalid'}})).status(),403);
   await shopper.addScriptTag({url:origin+'/ad-offer-chat.js'});
   await shopper.evaluate(({csrf,saveUrl})=>{
-    const view=window.VP3AdOfferActions(csrf,()=>true);
+    const view=window.fixtureOfferView=window.VP3AdOfferActions(csrf,()=>true);
     const card=document.createElement('section');
     card.innerHTML=view(new URL(saveUrl),{label:'Save to Considering'});
     document.body.append(card);
   },{csrf,saveUrl});
+  await shopper.addStyleTag({url:origin+'/chat-try-on.css'});
+  await shopper.evaluate(({saveUrl,delivery})=>{
+    window.STONEFELLOW_CHAT={agentId:0};
+    window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>52};
+    window.VP3TryOn={openOffer:(message,cid)=>{window.testFitting=[message,cid];}};
+    const element=document.createElement('article');
+    Object.assign(element.dataset,{chatMessageId:'505',chatConversationId:'52',chatMessageRole:'assistant'});
+    element.innerHTML='<div class="chat-agent-actions"><a href="'+delivery+'">Shop</a>'+
+        window.fixtureOfferView(new URL(saveUrl),{label:'Save to Considering'})+'</div>';
+    document.body.append(element);element.scrollIntoView();
+    window.dispatchEvent(new CustomEvent('vp3:chat-message-persisted',{detail:{element,conversationId:52,agentId:0}}));
+  },{saveUrl,delivery});
+  const bar=shopper.locator('[data-chat-offer]');
+  const cmd=name=>bar.getByRole('button',{name,exact:true});
+  await cmd('Shop Now').waitFor({timeout:8000});
+  await bar.locator('summary').click();
+  assert.match(await bar.innerText(),/cup.*espresso/);
+  await cmd('Try It On').click();
+  await shopper.waitForFunction(()=>window.testFitting?.[0]===505&&window.testFitting?.[1]===52);
+  await cmd('Not Interested').click();
+  await cmd('Undo Not Interested').waitFor();
+  assert.equal(await cmd('Shop Now').count(),0);
+  const form={csrf_token:csrf,operation:'try',message_id:'505',conversation_id:'52',agent_id:'0'};
+  assert.equal((await shopper.request.post(saveUrl,{form})).status(),404);
+  await cmd('Undo Not Interested').click();
+  await cmd('Save').click();
+  await cmd('In Considering').waitFor();
+  assert(await cmd('In Considering').isDisabled());
+  assert.equal((await shopper.request.post(saveUrl,{form:{...form,conversation_id:'11'}})).status(),403);
+  assert.equal((await shopper.request.post(saveUrl,{form:{...form,message_id:'506'}})).status(),404);
+  assert.equal((await shopper.request.post(saveUrl,{form:{...form,csrf_token:'wrong'}})).status(),403);
+  assert.equal((await shopper.request.post(saveUrl,{form:{...form,operation:'unrecognized'}})).status(),422);
+  assert.equal((await shopper.request.post(saveUrl.replace(/p=[a-f0-9]+/,'p='+'0'.repeat(32)),{form})).status(),404);
+  await bar.evaluate(el=>el.remove());
+  console.log('PASS persisted Chat offer explanation, fitting handoff, mute, undo, save and private binding');
   await shopper.getByRole('button',{name:'Save to Considering'}).click();
   await shopper.getByRole('button',{name:'In Considering'}).waitFor();
   assert(await shopper.getByRole('button',{name:'In Considering'}).isDisabled());
@@ -184,6 +226,8 @@ try{
   assert.deepEqual((await Promise.all([save(),save()])).map(r=>r.status()),[200,200]);
   await admin.getByRole('link',{name:'Activity',exact:true}).click();
   await admin.getByText('Renders 1 · Saves 1 · Clicks 0 · Purchases 0').waitFor();
+  const fromChat=await shopper.request.post(saveUrl,{form:{...form,operation:'shop'}});
+  assert.equal((await fromChat.json()).destination,'https://shop.example/espresso?ref=vp3&sub=coffee%2Bcup');
   const clicked=await shopper.request.get(origin+delivery,{maxRedirects:0});
   assert.equal(clicked.status(),302);assert.equal(clicked.headers().location,'https://shop.example/espresso?ref=vp3&sub=coffee%2Bcup');
   await admin.getByRole('link',{name:'Activity',exact:true}).click();

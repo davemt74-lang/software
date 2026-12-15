@@ -86,6 +86,11 @@ $live=vp3_ad_live($db,'ad-'.$campaign['id'].'-5');
 $row=['owner_user_id'=>18,'generation_id'=>ad_id()];
 $placement=ad_tx($db,fn()=>ad_record_delivery($db,$live,$row,['advertising_keywords'=>['cup']],false));
 parse_str(parse_url($placement['url'],PHP_URL_QUERY),$query);
+ad_query($db,'UPDATE vp3_ad_offers SET message_id=42 WHERE placement=?',[$query['p']]);
+$recent=ad_tx($db,fn()=>vp3_ad_recent_campaigns($db,18,'new-product',time(),$campaign['id']));
+verify(isset($recent[$campaign['id']])&&!vp3_ad_recent_campaigns($db,18,$row['generation_id'],time())
+    &&!vp3_ad_recent_campaigns($db,19,'new-product',time()),'MySQL locks the recent campaign and preserves same-product retries and shopper isolation');
+ad_query($db,'UPDATE vp3_ad_offers SET message_id=NULL WHERE placement=?',[$query['p']]);
 ad_visit($db,18,$query['p'],true);ad_visit($db,18,$query['p'],true);
 verify((int)$db->query('SELECT COUNT(*) FROM vp3_ad_events')->fetchColumn()===2,'MySQL repeat click has a single billable receipt');
 $saving=[];

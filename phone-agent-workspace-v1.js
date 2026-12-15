@@ -84,7 +84,8 @@
   }
   function offerControls(value){
     check(isObject(value)&&typeof value.muted==='boolean'&&typeof value.can_try==='boolean'&&['','In Inbox','In Considering'].includes(value.saved));
-    return {muted:value.muted,can_try:value.can_try,saved:value.saved};
+    if(value.why!==undefined)check(text(value.why,600));
+    return {muted:value.muted,can_try:value.can_try,saved:value.saved,why:value.why||''};
   }
   function detail(raw,scope){
     scopeResponse(raw,scope);const row=item(raw.item,scope.agent_id);check(isObject(raw.detail)&&raw.detail.kind===row.source_kind);
@@ -385,6 +386,12 @@
           add('Shop Now','shop');add(offer.saved||'Save',offer.saved?null:'save',true);
           if(offer.can_try)add('Try It On','try',true);
           add('Not Interested','mute',true);
+        }
+        if(offer.why){
+          const details=make('details');
+          details.style.flexBasis='100%';
+          details.append(make('summary','Why this ad?'),make('p',offer.why));
+          bar.append(details);
         }
         bar.append(note);
       }

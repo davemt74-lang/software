@@ -292,7 +292,10 @@ function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $no
 {
     $q=$pdo->prepare("SELECT m.conversation_id,m.message,m.context_json,m.created_at FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
         WHERE m.id=? AND c.user_id=? AND COALESCE(c.user_agent_id,0)=? AND m.role='assistant' AND m.user_id IS NULL");
-    $q->execute([(int)$id,(int)$user['id'],$agent]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    $q->bindValue(1,(int)$id,PDO::PARAM_INT);
+    $q->bindValue(2,(int)$user['id'],PDO::PARAM_INT);
+    $q->bindValue(3,$agent,PDO::PARAM_INT);
+    $q->execute();$row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row)return null;
     $meta=json_decode($row['context_json'],true);
     if(!in_array($meta['source']??'',['try_on_sample_ad','private_campaign_test'],true))return null;
@@ -315,7 +318,10 @@ function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $no
             if(empty($action['offer_id']))continue;
             $original=['In Considering'=>'Save to Considering','In Inbox'=>'Save offer to Inbox'][$action['label']??'']??null;
             if($original!==null){
+                $initial=$action['initial_offer_label']??null;
+                if(in_array($initial,['Save to Considering','Save offer to Inbox'],true))$original=$initial;
                 $meta['actions'][$i]['label']=$original;
+                unset($meta['actions'][$i]['initial_offer_label']);
                 $context=json_encode($meta,JSON_THROW_ON_ERROR);
             }
         }

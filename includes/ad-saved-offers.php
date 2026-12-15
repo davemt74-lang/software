@@ -42,7 +42,13 @@ function ad_offer_chat_label(PDO $db, ?int $messageId, string $token, string $la
     if (!$message) return;
     $context = json_decode($message['context_json'], true, 32, JSON_THROW_ON_ERROR);
     foreach ($context['actions'] as &$action) {
-        if (($action['offer_id'] ?? '') === $token) $action['label'] = $label;
+        if (($action['offer_id'] ?? '') !== $token) continue;
+        // Preserve the original action for the phone receipt even after a paid offer enters Inbox.
+        $action['initial_offer_label'] ??= match ($action['label'] ?? '') {
+            'Save to Considering', 'In Considering' => 'Save to Considering',
+            default => 'Save offer to Inbox',
+        };
+        $action['label'] = $label;
     }
     unset($action);
     ad_query($db, 'UPDATE chat_messages SET context_json=? WHERE id=?', [json_encode($context, JSON_THROW_ON_ERROR),$messageId]);

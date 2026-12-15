@@ -197,7 +197,7 @@ function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?
     return $row?json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR)+$row:null;
 }
 
-function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replaceCandidate=false,int $shopper=0,bool $all=false): array
+function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replaceCandidate=false,int $shopper=0,bool $all=false,?string $automaticParent=null): array
 {
     if(!$testCampaign){
         // Never let a demonstration winner escape the live category and budget filter.
@@ -218,12 +218,16 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
     $q->execute($testCampaign?array_keys($terms):[$shopper,...array_keys($terms),...($exclude?[$shopper]:[])]);$eligible=[];
     $day=ad_utc_day(time());$brand=vp3_ad_term($match['observed_brand']??'');
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    $recent=!$testCampaign&&$shopper>0&&$automaticParent!==null
+        ?vp3_ad_recent_campaigns($db,$shopper,$automaticParent,time()):[];
+    $limited=false;
     if($testCampaign&&$replaceCandidate){
         $rows=array_filter($rows,static fn($row)=>$row['id']!==$testCampaign['id']);
     }
     if($testCampaign&&($replaceCandidate||$testCampaign['status']!=='active')&&isset($terms[$testCampaign['category']]))$rows[]=$testCampaign;
     foreach($rows as $row){
         if(!$testCampaign){
+            if(isset($recent[$row['id']])){$limited=true;continue;}
             $billable=$shopper!==(int)$row['owner_user_id'] && !$row['artist_view'];
             $cost=$billable?ad_delivery_cost((int)$row['ppr'],(int)$row['ppc']):0;
             if(!ad_budget_fits($row,$cost,$day)||($cost>0 && $cost>(int)$row['balance']))continue;
@@ -235,7 +239,7 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
     }
     if(!$eligible){
         if(!$testCampaign&&!$db->query('SELECT 1 FROM vp3_ad_campaigns_v1 LIMIT 1')->fetchColumn())return $match;
-        unset($match['campaign'],$match['creative']);$match['winner']=null;$match['eligible']=[];$match['reason']='No available campaign matches this product within its delivery limits.';
+        unset($match['campaign'],$match['creative']);$match['winner']=null;$match['eligible']=[];$match['reason']=$limited?'Recently shown campaigns were skipped for 24 hours. No other campaign matched.':'No available campaign matches this product within its delivery limits.';
         return $match;
     }
     usort($eligible,static fn($a,$b)=>($b['priority']<=>$a['priority'])?:(count($b['hits'])<=>count($a['hits']))?:($b['ppr']<=>$a['ppr'])?:($b['ppc']<=>$a['ppc'])?:strcmp($a['id'],$b['id']));

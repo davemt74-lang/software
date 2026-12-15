@@ -167,7 +167,7 @@ await page.route('https://phone-agent.test/**',async route=>{
     }
     const item=inventory().find(item=>item.item_ref===input.item_ref);
     if(!item||blockedItem===input.item_ref)return route.fulfill({status:404,json:{ok:false,error:'item_unavailable'}});
-    const offer={muted:false,saved:'',can_try:true};
+    const offer={muted:false,saved:'',can_try:true,why:'The product matched espresso and cup.'};
     if(input.action==='ad_offer'){
       assert.equal(input.source_revision,item.source_revision);assert.equal(input.expected_revision,item.revision);
       return ok({...envelope(),offer:{...offer,muted:input.operation==='mute',saved:'In Considering'}});
@@ -325,6 +325,9 @@ try{
   await page.waitForFunction(()=>document.querySelector('#phone-agent img[alt*="Harbor stripe shirt"]')?.naturalWidth===1);
   const offerButton=name=>agent().getByRole('button',{name,exact:true});
   await offerButton('Shop Now').waitFor();await offerButton('Try It On').waitFor();
+  await agent().getByText('Why this ad?',{exact:true}).click();
+  await agent().getByText('The product matched espresso and cup.',{exact:true}).waitFor();
+  await bounds();
   assert.equal(requests.filter(input=>input.action==='ad_offer').length,0);
   await offerButton('Save').click();await offerButton('In Considering').waitFor();
   assert(await offerButton('In Considering').isDisabled());
