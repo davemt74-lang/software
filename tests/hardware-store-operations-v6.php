@@ -39,6 +39,24 @@ declare(strict_types=1);
     $finance=vp3_store_finances_v6($pdo,$id);
     hsp_check(count($posts)===2&&$posts[0]===$posts[1]&&$finance['refunded']===600&&$finance['refunds'][0]['state']==='succeeded','Retries repeat one refund exactly once');
     hsp_reject(fn()=>$money('refund_issue',['amount'=>101]+$refund),'Request cannot be repurposed',409);
+    $later=['request_id'=>hsp_id(),'amount'=>50,'expected_revision'=>(int)$row($id)['revision']]+$refund;
+    $unknown=static function($method,$path,$params=[],$key='')use($provider,$partialSession,$later){
+        if($path==='refunds'){
+            $provider->sessions[$partialSession]['_refunded']+=50;
+            throw new RuntimeException('Lost provider receipt',503);
+        }
+        if(str_starts_with($path,'refunds/'))return ['id'=>substr($path,8),'object'=>'refund','status'=>'succeeded','currency'=>'usd',
+            'payment_intent'=>$provider->payment($partialSession)['id'],'amount'=>50,
+            'metadata'=>['vp3_refund_id'=>$path==='refunds/re_later'?$later['request_id']:'wrong','vp3_order_id'=>$later['id']]];
+        return $provider($method,$path,$params,$key);
+    };
+    $recover=static fn($d,$op='refund_check')=>vp3_store_money_v6($pdo,$admin,$op,$d+$later,$unknown);
+    hsp_reject(fn()=>$recover([],'refund_issue'),'Lost response for delayed refund',503);
+    $pdo->prepare('UPDATE vp3_store_refunds_v6 SET created_at=? WHERE id=?')->execute([time()-86400,$later['request_id']]);
+    hsp_reject(fn()=>$recover([]),'Expired provider key cannot resend money',409);
+    hsp_reject(fn()=>$recover(['receipt'=>'re_other']),'Wrong refund receipt rejected',409);
+    $recover(['receipt'=>'re_later']);
+    hsp_check(vp3_store_finances_v6($pdo,$id)['refunded']===650&&$provider->sessions[$partialSession]['_refunded']===650,'Late receipt recovers without a second refund');
     $rates=['rates'=>['US'=>['base'=>700,'extra'=>150,'free'=>15000]],'shipping_cents'=>950];
     $items=[['quantity'=>2]];
     hsp_check(vp3_store_freight_v6($rates,'US',$items,9990)===850&&vp3_store_freight_v6($rates,'US',$items,15000)===0

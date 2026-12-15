@@ -87,7 +87,7 @@ function vp3_store_attention_v6(PDO $pdo,int $owner,array $seen):?array
         LEFT JOIN vp3_hardware_notices_v6 n ON n.owner_user_id=o.owner_user_id AND n.source_seq=e.event_sequence AND n.source_kind IN ('order','offer')
         WHERE o.owner_user_id=? AND n.source_seq IS NULL AND (
         (o.kind='quote' AND o.fulfillment_status='quoted' AND e.event_type='offer_sent' AND e.event_sequence>?)
-        OR (e.created_at>=? AND e.event_sequence>? AND e.event_type IN ('payment_verified','payment_review','payment_refunded','payment_restored','credit_accepted','fulfillment_updated','package_delivered','warranty_update','payment_failed','late_payment_review','dispute_updated')))
+        OR (o.kind='purchase' AND e.created_at>=? AND e.event_sequence>? AND e.event_type IN ('payment_verified','payment_review','payment_refunded','payment_restored','credit_accepted','fulfillment_updated','package_delivered','warranty_update','checkout_failed','late_payment_review','dispute_updated')))
         ORDER BY CASE WHEN e.event_type='offer_sent' THEN 0 ELSE 1 END,e.event_sequence");
     $q->execute([$owner,(int)($seen['offer']??0),time()-604800,(int)($seen['order']??0)]);
     foreach($q as $r){
@@ -102,10 +102,10 @@ function vp3_store_attention_v6(PDO $pdo,int $owner,array $seen):?array
             $detail=match($r['event_type']){
                 'payment_verified'=>$r['payment_status']==='paid'?'Payment confirmed · $'.number_format(($d['total_cents']??$r['total_cents'])/100,2):'',
                 'payment_review','late_payment_review'=>$r['payment_status']==='review_required'?'Your payment is under review.':'',
-                'payment_refunded'=>'Payment refunded.',
-                'payment_restored'=>'Payment verified after review.',
+                'payment_refunded'=>$r['payment_status']==='refunded'?'Payment refunded.':'',
+                'payment_restored'=>$r['payment_status']==='paid'?'Payment verified after review.':'',
                 'credit_accepted'=>'Partial refund confirmed · $'.number_format($d['refunded_cents']/100,2),
-                'payment_failed'=>'Checkout was unsuccessful.',
+                'checkout_failed'=>$r['payment_status']==='failed'?'Checkout was unsuccessful.':'',
                 'dispute_updated'=>'Payment dispute · '.$d['status'],
                 'fulfillment_updated'=>($d['to']??'')!==$r['fulfillment_status']?'':match($d['to']){
                     'shipped'=>'Shipped · tracking '.mb_substr($d['tracking_number'],0,80),

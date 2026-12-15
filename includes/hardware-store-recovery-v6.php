@@ -112,15 +112,19 @@ function vp3_store_money_v6(PDO $pdo,array $user,string $action,array $d,?callab
     });
     if($ref&&in_array($ref['state'],['requested','pending'],true)){
         $key=$ref['id'];$payment=$order['stripe_payment_id'];
-        if($ref['reference_id'])$result=$transport('GET','refunds/'.rawurlencode($ref['reference_id']),[],'');
-        else{
+        $receipt=$ref['reference_id']?:($action==='refund_check'?($d['receipt']??''):'');
+        if($receipt!==''){
+            if(!is_string($receipt)||!preg_match('/^re_[A-Za-z0-9_]{1,157}$/D',$receipt))throw new InvalidArgumentException('Enter the original Stripe refund ID.');
+            $result=$transport('GET','refunds/'.rawurlencode($receipt),[],'');
+            if(($result['id']??null)!==$receipt)throw new RuntimeException('Unexpected refund reference.',409);
+        }else{
             // A replay is safe only inside the provider's idempotency window.
-            if(time()-(int)$ref['created_at']>=82800)throw new RuntimeException('Check this unresolved request in Stripe before retrying.',409);
+            if(time()-(int)$ref['created_at']>=82800)throw new RuntimeException('Enter the matching Stripe refund ID to verify this request. No new refund was sent.',409);
             $result=$transport('POST','refunds',['payment_intent'=>$payment,'amount'=>(int)$ref['amount'],
                 'metadata'=>['vp3_refund_id'=>$key,'vp3_order_id'=>$id]],'vp3-store-refund-'.$key);
         }
         if(($result['object']??null)!=='refund'||!preg_match('/^re_[A-Za-z0-9_]+$/D',$result['id']??'')||($result['payment_intent']??null)!==$payment||
-            ($result['metadata']['vp3_refund_id']??null)!==$key||($result['currency']??null)!==$order['currency']||
+            ($result['metadata']['vp3_order_id']??null)!==$id||($result['metadata']['vp3_refund_id']??null)!==$key||($result['currency']??null)!==$order['currency']||
             ($result['amount']??null)!==(int)$ref['amount'])throw new RuntimeException('The refund receipt needs review.',409);
         $state=match($result['status']??''){'succeeded'=>'succeeded','failed','canceled'=>'failed',default=>'pending'};
         vp3_store_refresh_charge_v6($pdo,$order,$transport);

@@ -506,7 +506,13 @@
     if(f.dispute)panel.append(note('Dispute · '+labelize(f.dispute)));
     const pending=f.refunds.find(x=>['requested','pending'].includes(x.state));
     for(const r of f.refunds)panel.append(node('p',(order.pieces[r.unit_id]?.name||'Order credit')+' · '+money(r.amount)+' · '+labelize(r.state)));
-    if(pending)panel.append(note('A refund is awaiting confirmation. Checking will retry the same request if necessary.'),button('Check refund',()=>submit('refund_check',{request_id:pending.id,confirmed:true})));
+    if(pending){
+      const receipt=input('receipt','',{maxLength:160});
+      const uncertain=pending.state==='requested';
+      panel.append(note(uncertain?'The response was interrupted. Enter the existing Stripe refund ID to verify it, or leave it blank to retry with the same reference within 23 hours.':'A refund is pending. Check its status in Stripe.'));
+      if(uncertain)panel.append(label('Stripe refund ID',receipt));
+      panel.append(button('Check refund',()=>submit('refund_check',{request_id:pending.id,confirmed:true,receipt:receipt.value.trim()})));
+    }
     else if(['lost','open'].includes(f.dispute))panel.append(note('Fulfillment is on hold. Resolve the dispute in Stripe. VP3 checks the provider’s decision.'));
     else if(f.refunded<order.total_cents){
       const choice=select('piece',[['','Order credit, shipping or tax'],...items.map(([id,v])=>[id,v.name+' · '+money(v.amount)])],'');
