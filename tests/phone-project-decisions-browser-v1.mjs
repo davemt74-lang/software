@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import {spawn,execFileSync} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {readFileSync} from 'node:fs';
+
+import {createRequire} from 'node:module';
+const {chromium,webkit}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const bin=process.env.VP3_PHP_BINARY||'php';
+const output=execFileSync(bin,['tests/phone-work-v1.php','--learning','--decisions','--samples'],{encoding:'utf8'});
+const sample=JSON.parse(output.split('\n').find(s=>s.startsWith('DECISION_SAMPLES=')).slice('DECISION_SAMPLES='.length));
+const browser=process.env.VP3_REPLY_WEBKIT?await webkit.launch():await chromium.launch({
+  headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined
+});
+async function decisions(){
+  // Launch the directory against its isolated fixture. Replay real phone
+  // board responses from the separate project suite at the API boundary.
+  let state;
+  const php=spawn(bin,['tests/agent-discovery-directory-browser-v1.php'],{stdio:['pipe','pipe','inherit']});
+  const lines=createInterface({input:php.stdout})[Symbol.asyncIterator]();
+  const next=async()=>JSON.parse((await lines.next()).value);
+  const pages=[],errors=[],writes=[];
+  let queue=Promise.resolve();
+  const send=data=>queue=queue.then(()=>{php.stdin.write(JSON.stringify(data)+'\n');return next();});
+  const dialog=p=>p.locator('dialog.vp3-specialist-homes');
+  const launch=p=>p.getByRole('button',{name:'My specialists',exact:true}).click();
+  const click=(p,name)=>dialog(p).getByRole('button',{name,exact:true}).click();
+  const entry=(p,id)=>dialog(p).locator('[data-specialist="'+id+'"]');
+  const fit=async p=>assert.equal(await dialog(p).evaluate(n=>n.scrollWidth<=n.clientWidth&&
+    document.documentElement.scrollWidth<=innerWidth&&n.getBoundingClientRect().width<=innerWidth),true);
+  async function visit(engine,width){
+    const p=await engine.newPage({viewport:{width,height:820}});
+    pages.push(p);p.setDefaultTimeout(14000);p.on('pageerror',e=>errors.push(e.message));
+    await p.route('**/*',async route=>{
+      const req=route.request(),url=new URL(req.url());
+      if(url.origin!=='https://cloud.test')return route.abort();
+      if(url.pathname==='/chat.php')return route.fulfill({contentType:'text/html',body:
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div class="chat-app"><aside class="chat-sidebar" id="chatSidebar"></aside><main class="chat-main"><div id="chatThread" class="chat-thread" data-view="chat"></div><div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer"><textarea id="chatInput"></textarea></form></div></main></div>'});
+      if(url.pathname==='/agent-discovery-tools-v1.js')return route.fulfill({path:'.'+url.pathname,contentType:'text/javascript'});
+      if(req.resourceType()==='stylesheet'&&/^\/[a-z0-9-]+\.css$/.test(url.pathname))return route.fulfill({path:'.'+url.pathname});
+      if(['font','image'].includes(req.resourceType()))return route.abort();
+      assert.equal(url.pathname,'/api/agent-discovery-v1.php');
+      assert.equal(req.headers()['x-vp3-working-attention'],'owner');
+      const data=req.postDataJSON();
+      assert.ok(['read','home_directory','personal_home','specialist_dashboard','specialist_learning','education_home'].includes(data.action));
+      if(data.operation==='improvements'){
+        if(data.decision!=='review'){
+          writes.push(data);
+          assert.equal(data.confirmed,true);
+          assert.equal(data.revision,state.revision);
+          assert.equal(data.token,state.items[0].token);
+          if(data.decision==='goal')state=data.goal==='auto'?sample.ready9:sample.personal9;
+          if(data.decision==='compare')state=sample.test9;
+          if(data.decision==='adopt')state=sample.adopted9;
+          if(data.decision==='stop')state=sample.quiet9;
+        }
+        const improvements=data.decision==='draft'?{draft:sample.armDrafts.B}:state;
+        return route.fulfill({json:{ok:true,state:{owner:data.owner,cid:data.cid,agent:data.agent,scope:data.scope,improvements}}});
+      }
+      const json=await send(data);
+      return route.fulfill({json,status:json.ok?200:json.status||500});
+    });
+    await p.goto('https://cloud.test/chat.php');
+    await p.evaluate(()=>{
+      window.STONEFELLOW_CHAT={userId:1,agentId:7,csrf:'fixture',workingAttentionBinding:'owner'};
+      window.STONEFELLOW_NOTIFICATION_DRAWER={discoveryEndpoint:'/api/agent-discovery-v1.php'};
+      window.calls=[];
+      window.VP3PhoneDelegationV1={projectTrial:(scope,draft)=>{window.draft=draft;return true;}};
+      window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>11,stageSpecialistPrompt:(text,id)=>{
+        if(id!==11||document.querySelector('#chatInput').value)return false;
+        document.querySelector('#chatInput').value=text;return true;
+      }};
+      window.VP3AgentActivityHub={openSpecialist:id=>{calls.push(id);return true;}};
+      window.VP3PhoneWorkspaceV1={openOperator:()=>{calls.push('operator');return true;}};
+      window.VP3SpecialistManagement={open:id=>{calls.push('settings-'+id);return true;}};
+    });
+    for(const name of ['chat','chat-header-ui','chat-tools','stonefellow-ui']){
+      await p.addStyleTag({content:readFileSync(name+'.css','utf8')});
+    }
+    for(const name of ['chat-specialist-rail-v1','agent-discovery-v1','agent-education-v1']){
+      if(!name.includes('rail'))await p.addStyleTag({content:readFileSync(name+'.css','utf8')});
+      await p.addScriptTag({content:readFileSync(name+'.js','utf8')});
+    }
+    await p.locator('.vp3-specialists-open').waitFor();
+    assert.equal(await p.locator('.vp3-d-bar').evaluate(n=>[...n.children].every(b=>b.scrollWidth<=b.clientWidth||
+      b.textContent.startsWith('Focus · ')||b.textContent.startsWith('Explore · '))),true,'Three visible shortcuts');
+    await launch(p);await entry(p,'tasks').waitFor();await fit(p);
+    return p;
+  }
+  try{
+    await next();
+    for(const width of [320,390,1100]){
+      state=sample.initial9;
+      const p=await visit(browser,width),box=dialog(p);
+      await click(p,'Improvements');
+      const select=box.getByLabel('Project priority');
+      await select.selectOption('speed');await click(p,'Save priority');
+      await box.getByText('Priority · Speed',{exact:true}).waitFor();
+      assert.equal(writes.at(-1).goal,'speed');
+      await select.selectOption('auto');await click(p,'Save priority');
+      await box.getByText('Priority · Accuracy',{exact:true}).waitFor();
+      await box.locator('.vp3-improvement summary').first().click();await fit(p);
+      const compare=()=>box.getByRole('button',{name:'Approve A/B test'}).first().click();
+      p.once('dialog',d=>d.dismiss());await compare();
+      assert.equal(writes.at(-1).decision,'goal');
+      p.once('dialog',d=>d.accept());await compare();
+      await box.getByText('Start routine project',{exact:true}).waitFor();
+      assert.equal(writes.at(-1).option,0);
+      assert.equal(await box.getByText('Approve strategy',{exact:true}).count(),0);
+      state=sample.rich9;await click(p,'Refresh');
+      const routine=box.locator('.vp3-decision').first();
+      await routine.locator('summary').click();
+      await routine.getByText(/6 wins for B/).waitFor();await fit(p);
+      assert.equal(await routine.locator('tr').count(),6);
+      assert.equal(await box.getByText('Approve strategy',{exact:true}).count(),1);
+      if(process.env.VP3_PROJECT_SCREENSHOTS){
+        await routine.scrollIntoViewIfNeeded();
+        await p.screenshot({path:process.env.VP3_PROJECT_SCREENSHOTS+'/decision-'+width+'.png'});
+      }
+      p.once('dialog',d=>d.accept());await click(p,'Approve strategy');
+      await click(p,'Use approved strategy');
+      await box.waitFor({state:'hidden'});
+      assert.equal(writes.at(-1).context,'routine');
+      assert.deepEqual(await p.evaluate(()=>window.draft.active.receipt),sample.armDrafts.B.active.receipt);
+      state=sample.after9;await launch(p);await click(p,'Improvements');
+      await box.getByText(/Routine · Original restored/).waitFor();await fit(p);
+      assert.equal(await routine.getByRole('button').count(),0);
+      await click(p,'Stop test and undo');
+      await box.getByText(/No recurring problems/).waitFor();
+      // The same production composer must handle a blank control and
+      // a candidate checklist. Neither may silently send or preselect a phone.
+      await p.addScriptTag({path:'chat-phone-projects-v1.js'});
+      await p.evaluate(()=>{
+        document.querySelector('dialog[open]').close();
+        const d=document.createElement('dialog');d.className='phone-task-board';
+        document.body.append(d);d.showModal();window.sent=[];
+        window.openDraft=draft=>{
+          const body=document.createElement('section');d.replaceChildren(body);
+          const people=['One','Two'].map((name,i)=>({name,load:{open:0},binding:{device_id:String(i+1).repeat(32)}}));
+          VP3PhoneProjectsV1.compose(body,people,draft,(op,data)=>sent.push(data));
+        };
+      });
+      for(const arm of ['A','B']){
+        const draft=sample.armDrafts[arm];
+        await p.evaluate(d=>openDraft(d),draft);
+        const names=p.getByLabel('Assigned phone'),notes=p.getByLabel('Instructions to send');
+        assert.deepEqual(await names.evaluateAll(es=>es.map(e=>e.value)),['','']);
+        assert.equal(await notes.first().inputValue(),arm==='A'?'':draft.active.instruction);
+        await p.getByLabel('Project title').fill('New project');
+        await names.first().selectOption('1'.repeat(32));await names.last().selectOption('2'.repeat(32));
+        if(arm==='A')await notes.first().fill('Inspect the equipment.');
+        await notes.last().fill('Confirm availability.');
+        await p.getByRole('button',{name:'Review project'}).click();
+        assert.equal(await p.evaluate(()=>sent.length),arm==='A'?0:1);
+        await p.getByRole('button',{name:'Start project',exact:true}).click();
+        assert.deepEqual(await p.evaluate(()=>sent.at(-1).lesson),draft.active.receipt);
+      }
+      assert.deepEqual(errors,[]);await p.close();
+      console.log('PASS '+width+'px · priority, comparison consent, evidence, adoption, rollback, A and B drafts');
+    }
+  }finally{php.stdin.end();await Promise.all(pages.map(p=>p.close()));}
+}
+try{await decisions();}finally{await browser.close();}

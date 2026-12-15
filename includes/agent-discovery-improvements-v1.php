@@ -197,7 +197,9 @@ function vp3_improve_projects_v1(string $scope,array $report):array
     foreach($report['groups'] as $g){
         if($g['suspended']||in_array($g['retired'],['declined','undo'],true))continue;
         $active=$g['active'];$options=$g['replacements']??$g['proposals'];
-        if(!$options&&!$active)continue;
+        $decision=$g['decision']??null;
+        $unresolved=$decision?array_sum($decision['totals'])-$decision['totals']['completed']:0;
+        if(!$options&&!$active&&$unresolved<3)continue;
         $stage=$g['retired']==='regression'?'recovery':'learning';
         $id=vp3_improve_hash_v1([$scope,'project',$g['key']]);
         $token=vp3_improve_hash_v1([$id,$report['token']]);
@@ -210,7 +212,17 @@ function vp3_improve_projects_v1(string $scope,array $report):array
             $choices[]=['label'=>$label,'step'=>$p['step'],'instruction'=>$p['instruction'],'kind'=>$p['kind'],
                 'matches'=>$p['affected'],'total'=>$p['observed'],'complete'=>$p['complete'],'hits'=>$p['hits'],'seconds'=>$p['seconds']];
         }
-        if($active){
+        if(isset($active['branches'])){
+            $stage='trial';$reason='Original workflow (A) against step '.$active['step'].' (B) · '.$active['instruction'];
+            $lines=[];
+            foreach($decision['contexts'] as $comparison){
+                if($comparison['reverted'])$stage='recovery';
+                elseif($comparison['canAdopt']&&$stage!=='recovery')$stage='review';
+                elseif($comparison['kept']&&$stage==='trial')$stage='kept';
+                if($comparison['a']['started']+$comparison['b']['started']+$comparison['missing'])$lines[]=$comparison['summary'];
+            }
+            $summary='Phone projects · '.($lines?implode(' ',$lines):'A/B comparison approved. Choose routine or unfamiliar work for the first project.');
+        }elseif($active){
             $stage=$r['kept']?'kept':($r['can_keep']?'review':'trial');
             $reason='Step '.$active['step'].' · '.$active['instruction'];
             $method=match($active['kind']){'collect'=>'a checklist','timing'=>'an adjusted deadline','parallel'=>'parallel preparation'};
@@ -223,6 +235,9 @@ function vp3_improve_projects_v1(string $scope,array $report):array
             }else $summary.=' The approved trial is waiting for its first result.';
             if($r['can_keep'])$summary.=' Ready for your decision.';
             if($r['kept'])$summary.=' You kept the change.';
+        }elseif(!$options){
+            $reason=$unresolved.' unfinished projects. Review outstanding work before proposing a change.';
+            $summary='Phone projects · '.$reason;
         }else{
             $top=$options[0];
             $reason=($stage==='recovery'?$g['reason'].' The previous workflow was restored. ':'')
@@ -233,10 +248,15 @@ function vp3_improve_projects_v1(string $scope,array $report):array
                 };
             $summary='Phone projects · '.$reason.' “'.$choices[0]['label'].'” matched '.$top['affected'].' of '.$top['observed'].' past projects in replay.';
         }
-        $rows[]=['type'=>'project','id'=>$id,'token'=>$token,'title'=>$g['title'],'stage'=>$stage,'reason'=>$reason,
+        if($decision&&!isset($active['branches'])){
+            $totals=$decision['totals'];
+            $summary.=' Priority · '.$decision['label'].'. Completed '.$totals['completed'].'/'.array_sum($totals).' starts.';
+            foreach(['pending','overdue','abandoned','rejected','unsuccessful'] as $status)if($totals[$status])$summary.=' '.$totals[$status].' '.$status.'.';
+        }
+        $rows[]=['type'=>'project','decision'=>$decision,'id'=>$id,'token'=>$token,'title'=>$g['title'],'stage'=>$stage,'reason'=>$reason,
             'summary'=>$summary,'options'=>$choices,'results'=>$r,'canKeep'=>!empty($r['can_keep']),'canStop'=>(bool)$active,
             'priority'=>$stage==='recovery'?0:($stage==='review'?1:($stage==='learning'?2:3)),
-            'impact'=>$options[0]['affected']??0,'_quiet'=>vp3_improve_hash_v1([$id,$stage,$choices,$g['observations']]),'_native'=>['revision'=>$report['revision'],'token'=>$report['token'],'key'=>$g['key']]];
+            'impact'=>$options[0]['affected']??0,'_quiet'=>vp3_improve_hash_v1([$id,$stage,$choices,$g['observations'],$decision['totals']??[]]),'_native'=>['revision'=>$report['revision'],'token'=>$report['token'],'key'=>$g['key']]];
     }
     return $rows;
 }
@@ -273,13 +293,15 @@ function vp3_improve_act_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope
 function vp3_improve_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,array $input):array
 {
     $uid=(int)$user['id'];$decision=$input['decision']??'review';
-    vp3_improve_need_v1(in_array($decision,['review','reports','trial','keep','stop','draft','dismiss'],true),422);
+    vp3_improve_need_v1(in_array($decision,['review','reports','trial','keep','stop','draft','dismiss','goal','compare','adopt'],true),422);
     $allowed=['action','operation','decision','scope','agent','cid','owner','csrf_token'];
     $write=$decision!=='review';
     if($write)array_push($allowed,'revision','confirmed');
     if($decision==='reports')$allowed[]='enabled';
-    if(in_array($decision,['trial','stop','keep','dismiss','draft'],true))array_push($allowed,'id','token');
-    if($decision==='trial')$allowed[]='option';
+    if($write&&$decision!=='reports')array_push($allowed,'id','token');
+    if(in_array($decision,['trial','compare'],true))$allowed[]='option';
+    if($decision==='goal')$allowed[]='goal';
+    if(in_array($decision,['draft','adopt'],true))$allowed[]='context';
     vp3_improve_need_v1(!array_diff(array_keys($input),$allowed),422);
     vp3_improve_need_v1(!$write||($pdo->inTransaction()&&($input['confirmed']??null)===true),403);
     vp3_improve_need_v1(schema_metadata_table_exists($pdo,'agent_personal_settings_v1'),503);
@@ -302,9 +324,18 @@ function vp3_improve_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $sco
             $report=vp3_lesson_decide_v1($pdo,[$uid,$aid,$cid],['decision'=>'review'],time());
             $active=array_column($report['groups'],null,'key')[$native['key']]['active']??null;
             vp3_improve_need_v1($active&&$native['token']===$report['token']);
+            if(isset($active['branches'])){
+                $context=$input['context']??null;
+                vp3_improve_need_v1(is_string($context)&&!empty($active['branches'][$context]));
+                $active=$active['branches'][$context];
+            }else vp3_improve_need_v1(!array_key_exists('context',$input),422);
             return ['draft'=>['steps'=>$active['steps'],'active'=>$active]];
         }
-        if($decision==='dismiss'){
+        if(in_array($decision,['goal','compare','adopt'],true)){
+            vp3_improve_need_v1($item['type']==='project',422);
+            $params=array_intersect_key($input,array_flip(['goal','option','context','decision']));
+            vp3_lesson_decide_v1($pdo,[$uid,$aid,$cid],$item['_native']+$params,time());
+        }elseif($decision==='dismiss'){
             vp3_improve_need_v1(!$item['canStop']);
             $prefs['quiet']=array_slice([...$prefs['quiet'],$item['_quiet']??$item['token']],-32);
         }else{
