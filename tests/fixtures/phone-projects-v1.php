@@ -30,6 +30,7 @@ $approve=fn($data,$n)=>$op('work',$approval($data,$n));
 $decision=fn($data,$n)=>['project_id'=>$data['project_id'],'step'=>$n,'revision'=>$project($data)['revision']];
 $tasks=fn()=>$count('agent_memory_items');
 $example=$plan([$step($scope,'Inspection','photo'),$step($b,'Estimate','estimate',1),$step($scope,'Repair','photo',2,true)]);
+if(($argv[1]??'')==='--learning'){require __DIR__.'/phone-project-learning-v1.php';return;}
 $pdo->exec('DROP TABLE vp3_phone_steps_v1');
 unset(schema_metadata_state($pdo)->tables['vp3_phone_steps_v1']); // simulate a fresh upgrade request
 ppd_check(!vp3_request_thread_ready_v1($pdo),'detect incomplete project upgrade');

@@ -144,6 +144,16 @@ export async function testProjects({mobile,baseURL,mainAction,ok,post,endpoint,o
     assert.equal(count('agent_memory_items'),before+3);
     assert.deepEqual(errors,[]);
     console.log('PASS owner release, isolated instructions, completion in Main Feed, deep link and no extra chats');
+    await button(board,'Project learning').click();
+    const lessons=board.locator('.project-learning');
+    await lessons.getByText('1 eligible project · Private to this Main Feed',{exact:true}).waitFor();
+    await fits(lessons);
+    assert.doesNotMatch(await lessons.innerText(),/Seal replaced|Behind the refrigerator|125 parts/);
+    await button(lessons,'Pause learning').click();
+    await button(lessons,'Resume learning').click();
+    await button(lessons,'Pause learning').waitFor();
+    await button(board,'All tasks').click();
+    console.log('PASS private project review, pause and resume in Main Feed');
     await button(board,'New project').click();
     await editor.getByLabel('Project title').fill('Store opening');
     await button(editor,'Add step').click();

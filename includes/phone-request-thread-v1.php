@@ -24,7 +24,14 @@ function vp3_request_thread_install_v1(PDO $pdo):void
     schema_metadata_ensure_index($pdo,'vp3_phone_information_v1','idx_phone_work_next_v1',['work_next','owner_user_id']);
 }
 
+// Database Upgrade checks all features. Existing assignments and push delivery
+// can still operate during the interval before learning storage is installed.
 function vp3_request_thread_ready_v1(PDO $pdo):bool
+{
+    return vp3_request_thread_runtime_ready_v1($pdo)&&vp3_lesson_available_v1($pdo);
+}
+
+function vp3_request_thread_runtime_ready_v1(PDO $pdo):bool
 {
     foreach(VP3_REQUEST_THREAD_COLUMNS+VP3_WORK_COLUMNS_V1 as $column=>$_)
         if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))return false;
@@ -65,7 +72,7 @@ function vp3_request_prompts_v1(array $row):array
 
 function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,array $input,int $now):array
 {
-    vp3_phone_information_need_v1(vp3_request_thread_ready_v1($pdo),503);
+    vp3_phone_information_need_v1(vp3_request_thread_runtime_ready_v1($pdo),503);
     $uid=(int)$d['owner_user_id'];$id=$source['exchange_id'];$op=$input['operation'];
     $base=['device_id'=>$d['id'],'exchange_id'=>$id];
     vp3_phone_information_need_v1(empty($source['call_companion'])&&vp3_phone_information_test_origin_v1($pdo,$uid,$id)===null
