@@ -1061,6 +1061,47 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           if(!anchor)body.replaceChildren(row(button('Reload library',()=>void strategies()),button('Improvements',()=>void improvements())));
         }finally{clearTimeout(limit);request=null;back.disabled=false;body.inert=false;}
       }
+      async function plans(fields={decision:'review'},render=null){
+        if(!visible()||request||!leave())return;
+        dashboard?.dispose();dashboard=null;activity=null;clearTimeout(timer);
+        const req=new AbortController(),limit=setTimeout(()=>req.abort(),20000);
+        request=req;title.textContent='Project planner';back.hidden=false;back.disabled=true;
+        body.inert=true;status.textContent='Checking project tasks…';
+        let message='Could not verify the project. Reload to check its current state.';
+        try{
+          const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',signal:req.signal,
+            headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},
+            body:JSON.stringify({owner,agent,cid,scope,csrf_token:csrf,action:'specialist_learning',operation:'plans',...fields})});
+          const data=await response.json(),s=data.state,b=s?.plans;
+          if(!visible()){modal.close();return;}
+          if(response.status===403)message='Check access to Tasks & Lists and open the private Main Feed.';
+          if(response.status===422)message='Check the dates, amounts and milestones. Use a future date within a year.';
+          if(response.status===409)message='Check for a duplicate goal, changed task or unavailable specialist. Reload before continuing.';
+          if(!response.ok||data.ok!==true||s?.owner!==owner||s.agent!==agent||s.cid!==cid||s.scope!==scope||!b)throw Error('Unconfirmed');
+          status.textContent='';
+          if(fields.decision==='draft'&&typeof b.draft==='string'){
+            if(chat()?.stageSpecialistPrompt?.(b.draft,cid)===true){
+              modal.close();document.getElementById('chatInput')?.focus();
+            }else{status.textContent='Finish your current Chat draft first. Your project is still here.';modal.scrollTop=0;}
+            return;
+          }
+          if(!Number.isSafeInteger(b.revision))throw Error('Unconfirmed');
+          modal.scrollTop=0;
+          if(render){render(b);return;}
+          if(!Array.isArray(b.projects)||!Array.isArray(b.history))throw Error('Unconfirmed');
+          const moduleUrl=new URL('../agent-project-planner-v1.js',url);
+          moduleUrl.searchParams.set('v',s.planner_version||'1');
+          const {mountPlanner}=await import(moduleUrl.href);
+          if(!visible()||req.signal.aborted)throw Error('Unconfirmed');
+          mountPlanner({body,modal,node,button,row,hint,board:b,send:plans,returnToReview:()=>void improvements(),
+            openList:list=>handoff(()=>window.VP3AgentActivityHub?.openTaskList?.(list)===true)});
+        }catch{
+          if(!visible()){modal.close();return;}
+          status.textContent=message;modal.scrollTop=0;
+          if(!render||!body.querySelector('.vp3-plans'))body.replaceChildren(row(button('Reload planner',()=>void plans()),button('Improvements',()=>void improvements())));
+        }finally{clearTimeout(limit);request=null;back.disabled=false;body.inert=false;}
+      }
+
       function renderImprovements(board){
         const send=(decision,item,extra={})=>void improvements({decision,confirmed:true,revision:board.revision,
           ...(item?{id:item.id,token:item.token}:{}),...extra});
@@ -1070,7 +1111,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         if(board.feed){
           const toggle=button('Main Feed reports '+(board.reports?'on':'off'),()=>send('reports',null,{enabled:!board.reports}));
           toggle.setAttribute('aria-pressed',String(board.reports));
-          intro.append(row(button('Strategy library',()=>void strategies(),'vp3-d-primary'),toggle,reload),hint('When on, VP3 can post one new summary per day for proactive specialists. Only you can see it.'));
+          intro.append(row(button('Project planner',()=>void plans(),'vp3-d-primary'),button('Strategy library',()=>void strategies()),toggle,reload),hint('When on, VP3 can post one new summary per day for proactive specialists. Only you can see it.'));
         }else intro.append(row(reload),hint('Open Main Feed to manage reports and review phone projects.'));
         body.replaceChildren(intro);
         if(!board.items.length)intro.append(node('p','No recurring problems or active trials to review.'));

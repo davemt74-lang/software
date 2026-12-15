@@ -39,6 +39,7 @@ $post10=static function($text,$flags=[],bool $generate=true)use($pdo,$owner,$pri
     $marker=$turn['strategy_v1']??null;
     return [$marker?->jsonSerialize(),$context,$answer];
 };
+if(in_array('--plans',$argv,true)){require __DIR__.'/agent-projects-v1.php';return;}
 if(in_array('--library-browser',$argv,true)){
     echo "READY\n";
     while(($line=fgets(STDIN))!==false){

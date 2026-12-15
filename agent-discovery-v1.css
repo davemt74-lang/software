@@ -321,3 +321,20 @@ button.vp3-everyday{font-size:13px;min-height:38px;max-width:100%;white-space:no
   .vp3-method-counts>div+div{padding-left:8px}
   .vp3-method-scores>div{padding:9px}
 }
+
+/* The planner shares the dialog's single scrolling surface. */
+.vp3-plans h3{margin:4px 0 8px;font-size:20px}
+.vp3-plans .vp3-plan-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+.vp3-plans .vp3-plan-field{display:grid;gap:5px;margin:10px 0;font-size:14px;font-weight:600}
+.vp3-plans .vp3-plan-field :is(input,select){display:block;width:100%;max-width:100%;min-height:44px;padding:9px 10px;color:#133f3a;font:400 16px system-ui;background:white;border:1px solid #a4bdb7;border-radius:9px}
+.vp3-plans .vp3-plan-field input[type=datetime-local]{appearance:none;min-width:0}
+.vp3-plans .vp3-plan-flag{min-height:44px;display:flex;align-items:center;gap:10px;font-size:15px;cursor:pointer}
+.vp3-plans .vp3-plan-flag input[type=checkbox]{width:20px;height:20px;min-height:0;flex:none;accent-color:#126456;margin:0}
+.vp3-plans .vp3-plan-risk{border-left:3px solid #b86520;border-radius:5px;color:#763416;background:#fff2df;padding:10px 12px;font-size:14px}
+.vp3-plans progress{width:100%;height:12px;display:block;margin:12px 0 8px;accent-color:#156551}
+.vp3-plans details[data-step]{border-top:1px solid #dce8e5;padding:3px 0}
+.vp3-plans details[data-step][open]{border-color:#6a9c93;background:#f2f8f6;border-radius:9px;padding:2px 12px 12px}
+.vp3-plans details[data-step][open]>summary{color:#126456}
+.vp3-plans summary{min-height:44px;padding:10px 0;line-height:1.45}
+.vp3-plans .vp3-method-card .vp3-d-actions{margin:10px 0}
+@media(max-width:570px){.vp3-plans .vp3-plan-grid{display:block}}
