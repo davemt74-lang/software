@@ -90,6 +90,16 @@ try{
   await panel.waitFor({state:'detached'});check(await page.locator('#chatComposerShell').isVisible(),'Switching into a participant context clears private build content and preserves Chat');
   await page.goto(origin+'/fixture/hardware?owner=2');
   const forbidden=await page.request.post(origin+'/api/hardware-builds-v1.php',{data:{action:'get',id,csrf_token:'fixture-token-2'}});check(forbidden.status()===404,'A second signed-in account cannot retrieve the first owner’s build');
+  await page.goto(origin+'/fixture/hardware?owner=1');
+  const {workbenches}=await import('../agent-discovery-tools-v1.js');
+  const planned=workbenches.hardware.run(['Screen for kitchen orders, no camera','Match my description','Custom SDK',130]);
+  const before=requests.filter(r=>r.action==='save').length;
+  check(await page.evaluate(p=>VP3HardwareBuildsV1.preview(p,null),planned.proposal),'Specialist can open the actual 3D editor');
+  await panel.locator('[data-rendered=true]').waitFor();
+  check(await panel.locator('#vhs-board').inputValue()==='s31'&&await panel.locator('#vhs-lcd').isChecked()&&!await panel.locator('#vhs-camera').isChecked(),'A display-only plan keeps camera deselected');
+  check(requests.filter(r=>r.action==='save').length===before,'Preview is unsaved until the owner chooses Save');
+  await panel.locator('#vhs-save').click();await panel.locator('#vhs-save-note').filter({hasText:'Saved privately'}).waitFor();
+  check(requests.findLast(r=>r.action==='save').draft.custom_sdk_request===planned.proposal.request,'Saving the proposal preserves the custom SDK request');
   await page.goto(origin+'/fixture/hardware?owner=1&disabled=1');check(await page.locator('#vp3HardwareBuildsTemplate').count()===0&&await page.locator('#chatComposerShell').isVisible(),'Feature-disabled pages keep legacy Chat without injecting the hardware workspace');
   check(errors.length===0,'No JavaScript runtime errors: '+errors.join('; '));
   console.log(JSON.stringify({checks:checks.length,results:checks},null,2));

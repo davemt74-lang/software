@@ -32,6 +32,7 @@ function vp3_response_styles_v1(string $kind): array
         'connected-sites'=>'Identify one observed change and the next read-only check.',
         'advertising'=>'Suggest one audience test with a success metric and a spending limit to review.',
         'marketing'=>'Recommend one audience, one message and one measure of response.',
+        'hardware'=>'For this build, separate confirmed components from substitutions, SDK requirements and the next physical check.',
         'commerce'=>'Identify one product or order issue and the next owner decision.',
         'eyes'=>'Describe one observation from explicitly shared material and a way to verify it.',
         'location'=>'Identify the relevant place or event and any missing timing or accuracy detail.',

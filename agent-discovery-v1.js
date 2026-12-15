@@ -628,6 +628,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
       'connected-sites':[['Review sites','Summarize recent activity on my connected sites.'],['Plan an update','Help me plan an update for one connected site.']],
       advertising:[['Plan an ad','Help me define an audience and budget for a product ad.'],['Review results','Which of my advertising campaigns needs attention?']],
       marketing:[['Define an audience','Help me define the audience for my next campaign.'],['Draft a brief','Draft a campaign brief for a product I choose.']],
+      hardware:[['Design a device','Help me design a device. Ask about its intended use, budget and constraints, then compare the supported kits.'],['Review a build','Help me review a hardware build. Ask for the saved revision, then separate component gaps, SDK work and physical checks.']],
       commerce:[['Review orders','Which recent orders need my attention?'],['Review a product','Help me review a product listing for missing details.']],
       eyes:[['Review a screenshot','Help me understand a screenshot I choose to share.'],['Check sharing','Explain how to share just one area of my screen.']],
       location:[['Review alerts','List my arrival alerts'],['Plan a check-in','Help me choose when to use an arrival reminder.']],
@@ -1008,7 +1009,17 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           }finally{clearTimeout(limit);lifetime.signal.removeEventListener('abort',abort);}
         }
         activity=node('section');activity.tabIndex=-1;activity.setAttribute('aria-live','polite');
+        function hardware(kind,record=null){
+          handoff(()=>{
+            const api=kind==='unit'?window.VP3HardwareOwnedV1:kind==='store'?window.VP3HardwareStoreV1:window.VP3HardwareBuildsV1;
+            if(!api?.open)return false;
+            if(kind==='proposal')return api.preview?.(record,launcher)===true;
+            void api.open(launcher,kind==='build'?record:kind==='unit'?(record?{id:record}:{}):record||{});
+            return true;
+          });
+        }
         const launch=button(id==='github'?'Open GitHub workspace ↗':'Open workspace',()=>{
+          if(id==='hardware'){hardware('build');return;}
           handoff(()=>window.VP3AgentActivityHub?.openSpecialist?.(id,launcher,{
             label:item.name,focusReturn:launcher,fullReport:reports.has(id)})===true);
         },'vp3-d-primary');
@@ -1143,7 +1154,10 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           tool.replaceChildren(hint('Loading tools…'));
           try{
             const {mountDashboard}=await import(moduleUrl.href);
-            if(live())mountDashboard({id,top,sources,tool,send,live,stage,node,hint,button,row,reveal,learn:text=>openLearning(item,text),
+            if(live())mountDashboard({id,top,sources,tool,send,live,stage,node,hint,button,row,reveal,hardware,
+              partners:id==='hardware'?Object.fromEntries(directory.items.filter(other=>['research','coding','commerce'].includes(other.id))
+                .map(other=>[other.id,text=>openLearning(other,text)])):null,
+              learn:text=>openLearning(item,text),
               save:saved.editable?(title,text)=>editPrompt({id:'',title,text}):null,
               openList:listId=>handoff(()=>window.VP3AgentActivityHub?.openTaskList?.(listId)===true)});
           }catch{

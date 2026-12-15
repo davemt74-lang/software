@@ -1,0 +1,44 @@
+VP3 Cloud Hardware Specialist
+
+Install
+1. Extract the full Cloud package over the existing Cloud installation.
+   Keep the existing config.php and private data.
+2. Run Admin > Database Upgrade once. This also indexes overdue Store orders.
+3. In Agent Chat > Specialists, enable Hardware Specialist in specialist
+   management. It is an optional Basic specialist. Start with On request.
+
+Design and installation
+Open Hardware Specialist > Design a device, describe the goal, select the
+functions and SDK service, then choose Preview in 3D. Review the components
+and use Save in Hardware Builds. Use Research, Coding and Commerce when
+enabled to review compatibility, software and sourcing. These handoffs create
+drafts. Review them before sending.
+
+A paid receipt opens the purchased unit or lets you choose among its units.
+In My hardware, mark an active unit received to record a physical check.
+The report records your observations. A simulated report, a manual report
+and a device reading are different evidence. A proposal does not install
+firmware, start sensors or place an order.
+
+Set the specialist to Proactive only if you want private Main Feed reminders
+for recent failed checks and new priced offers. The existing initiative
+worker must be running with permission to post to that Main Feed.
+Review and rate replies in the shared specialist learning controls.
+
+Store
+Review VP3 Store > Catalog > Launch checklist and use test mode to check the
+complete purchase flow before taking live orders. Configure payment keys,
+webhook verification, shipping, tax and terms separately. Offers require
+stocked, reviewed listings. Accepting the current offer reserves inventory
+and opens an order. The buyer completes payment separately.
+
+For periodic cleanup add a server cron job, for example every five minutes,
+using the correct PHP CLI and absolute Cloud path for your host.
+*/5 * * * * /usr/bin/php /path/to/cloud/hardware-store-reservations-v1.php
+
+Each run checks up to ten overdue reservations. The same check is available
+from the launch checklist when holds are overdue. A hold with no payment
+attempt can expire. An existing payment session must be confirmed by the
+provider. Investigate results marked review, as their stock remains held.
+
+This release contains Cloud files only. No HomeServer upgrade is required.

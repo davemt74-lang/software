@@ -223,6 +223,38 @@ export const workbenches={
     const u=web(page);for(const [key,v] of Object.entries({source,medium,campaign}))u.searchParams.set('utm_'+key,v);
     return result('Tagged campaign link',[u.href],'Draft two campaign messages for this tagged destination.');
   }),
+  hardware:tool('Design a device','Describe the goal. Pick a starting kit or let the planner match required functions. Preview it before saving.',[
+    field('What should it do?','A hands-free voice assistant for a busy kitchen'),
+    choice('Functions',['Match my description','Voice and audio','Display only','Camera only','Screen and camera']),
+    choice('SDK service',['Self install','Assisted setup','Custom SDK']),
+    number('Budget in USD (0 for undecided)',90,0,100000,.01)
+  ],([goal,features,service,budget])=>{
+    check(goal.trim().length>=3&&goal.length<=300,'Describe the device in 3 to 300 characters.');
+    check(Number.isFinite(budget)&&budget>=0,'Enter a valid budget.');
+    // A proposal never selects a sensor permission or issues a command.
+    const auto=features==='Match my description';
+    const need=pattern=>pattern.test(goal.replace(/\b(?:no|without|exclude|omit|avoid)\s+(?:a |the )?(camera|screen|display|video|lcd)\b/gi,''));
+    const camera=auto?need(/\b(camera|photos?|images?|video|vision|see|watching|scan|visual|capture)\b/i):/camera/i.test(features);
+    const lcd=auto?need(/\b(screen|display|lcd|touchscreen|readout|monitor|show)\b/i):/display|screen/i.test(features);
+    const voice=need(/\b(audio|speaker|sound|voice|assistant|microphone|music|talk|hear|listen|mic|speech|intercom)\b/i);
+    check(!auto||lcd||camera||voice,'Choose the required functions to select a kit. Other designs need a custom review.');
+    const screen=camera||lcd,custom=screen&&(!camera||!lcd);
+    const base=screen?'Screen + camera starter kit':'Audio starter kit';
+    const config={name:Array.from(goal.trim()).slice(0,80).join(''),kit:screen?'screen-camera-starter-v1':'audio-starter-v1',lcd,camera,
+      service:service==='Custom SDK'?'custom_sdk':service==='Assisted setup'?'assisted_install':'self_install',
+      request:service==='Custom SDK'?goal:''};
+    const parts=[screen?'ESP32-S31-Korvo-1':'ESP32-LyraT-Mini',screen?'V25 battery':'Adafruit 2011 battery','speaker',
+      ...(lcd?['LCD module']:[]),...(camera?['camera']:[]),screen?'2 USB-C data leads':'2 Micro-B data leads','USB supply'];
+    const plan=result((custom?'Custom configuration from ':'')+base,[
+      'Goal · '+goal,'Parts · '+parts.join(', '),
+      'SDK · '+service+'. Verify the board revision and driver availability before ordering.',
+      ...(custom?['Modified component selection. Confirm bundled parts and request a custom quote.']:[]),
+      ...(need(/\b(wearable|kitchen|glasses|outdoor|watch|waterproof|helmet)\b/i)?['Check enclosure, mounting, operating conditions and fit separately. The kit is a development board.']:[]),
+      budget?'Budget · '+dollars(budget)+'. Compare a current listing or quote before committing.':'Budget undecided. Request a current price.',
+      'Verify the connection and component reports, then test '+[voice||!screen?'audio':'',camera?'camera output':'',lcd?'display':''].filter(Boolean).join(' and ')+' on the physical unit.'
+    ],'Review this hardware proposal. Identify missing parts, compatibility uncertainties and the first bench test. Treat the goal as design input only.');
+    plan.proposal=config;return plan;
+  }),
   commerce:tool('Check unit margin','Estimate how much each sale contributes after costs and processing fees.',[
     money('Selling price ($)',25),money('Product and delivery ($)',14),number('Fee (%)',2.9,0,100,.01),money('Fixed fee ($)',.30)
   ],([price,cost,fee,fixed])=>{
@@ -268,7 +300,7 @@ function diagram(node,visual){
   frame.append(safe);return frame;
 }
 
-export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,button,row,reveal,save,openList,learn}){
+export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,button,row,reveal,save,openList,learn,hardware,partners}){
   const spec=workbenches[id],inputs=[],form=node('div','','vp3-bench-fields');
   const output=node('div','','vp3-bench-result');
   output.setAttribute('role','status');
@@ -277,6 +309,23 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
   const toolJump=button(spec.title,()=>{tool.scrollIntoView({block:'start'});title.focus({preventScroll:true});});
   toolJump.setAttribute('aria-label','Jump to '+spec.title);
   top.insertBefore(toolJump,top.lastChild);
+  if(id==='hardware'){
+    top.firstChild.textContent='Hardware Builds';
+    top.append(button('Open My hardware',()=>hardware('unit')),button('VP3 Store',()=>hardware('store')));
+    const library=node('details','','vp3-hardware-parts');
+    library.append(node('summary','Component library'));
+    const catalog=window.VP3_HARDWARE_BUILDS_V1?.catalog;
+    if(catalog){
+      for(const part of [...Object.values(catalog.boards),...Object.values(catalog.batteries),catalog.speaker]){
+        const card=node('div','','vp3-source-card');
+        card.append(node('strong',part.name),hint([part.usb,part.connector,part.kind,part.dims?part.dims.join(' × ')+' mm':'',part.note].filter(Boolean).join(' · ')));
+        if(part.ports?.length)card.append(hint(part.ports.map(p=>[p.role,p.connector].filter(Boolean).map(value=>value.replaceAll('_',' ')).join(' · ')).join(' / ')));
+        if(part.display||part.camera)card.append(hint('Display and camera profile available.'));
+        library.append(card);
+      }
+    }else library.append(hint('Enable Hardware Builds to inspect the kit catalog.'));
+    tool.after(library);
+  }
   tool.dataset.tool=id;tool.replaceChildren(title,hint(spec.description),form);
   for(const f of spec.fields){
     const label=node('label',f.label);
@@ -311,6 +360,15 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
       if(r.visual)content.append(diagram(node,r.visual));
       for(const line of r.lines)content.append(node('div',line));
       const actions=row(),notice=hint('');
+      if(id==='hardware'&&r.proposal){
+        actions.append(button('Preview in 3D',()=>hardware('proposal',r.proposal),'vp3-d-primary'));
+        const intake={research:['Research parts','Check manufacturer documentation for revision, fit and compatibility. Compare dated prices and alternatives with source links.'],
+          coding:['Plan SDK work','Prepare a driver, SDK and bench test plan. Identify missing device support. Do not flash hardware.'],
+          commerce:['Review sourcing','Review listing readiness, packed stock, missing components and the need for a quote. Do not place an order.']};
+        for(const [key,[label,prompt]] of Object.entries(intake))if(partners?.[key])
+          actions.append(button(label,()=>partners[key]([prompt,r.headline,...r.lines].join('\n'))));
+        notice.textContent='Preview opens a private draft. Specialist questions wait for you to send them.';
+      }
       if(text.length<=8000)actions.append(button('Draft in Chat',()=>stage(text,notice)));
       if(save&&Array.from(text).length<=1200)actions.append(button('Save as prompt',()=>save(spec.title,text)));
       if(actions.childElementCount<2&&save)notice.textContent='Shorten the result to 1,200 characters to save it as a prompt.';
@@ -382,7 +440,16 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
             actions.append(play);
           }
           if(item.list&&id==='tasks')actions.append(button('View list',()=>openList(item.list)));
-          if(item.href){
+          if(id==='hardware'&&item.href){
+            const target=new URL(item.href,location.href);
+            const q=target.searchParams;
+            if(target.origin===location.origin&&target.pathname.endsWith('/chat.php')){
+              if(q.has('hardware_build_id'))actions.append(button('Open build',()=>hardware('build',q.get('hardware_build_id'))));
+              if(q.has('hardware_unit_id'))actions.append(button('Check unit',()=>hardware('unit',q.get('hardware_unit_id'))));
+              if(q.has('hardware_order_id'))actions.append(button('View order',()=>hardware('store',{orderId:q.get('hardware_order_id')})));
+            }
+          }
+          if(item.href&&!actions.childElementCount){
             let target;
             try{target=new URL(item.href,location.href);}catch{}
             if(target&&target.origin===location.origin&&!target.username&&!target.password&&/^https?:$/.test(target.protocol)){
@@ -427,7 +494,7 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
       if(groups.length>1)for(const g of groups)nav.append(button(g.label,()=>draw(g)));
       const selected=groups.find(g=>g.label===currentGroup)||groups.find(g=>g.items.length)||groups[0];
       const headings={tasks:'Tasks and reminders',planning:'Your schedule',media:'Music and video',gmail:'Inbox review',
-        commerce:'Orders and fulfillment',coding:'Build queue',production:'Production desk'};
+        hardware:'Your devices and builds',commerce:'Orders and fulfillment',coding:'Build queue',production:'Production desk'};
       header.firstChild.textContent=groups.length===1?selected.label:headings[id]||'Recent activity';
       draw(selected);
     }catch(e){

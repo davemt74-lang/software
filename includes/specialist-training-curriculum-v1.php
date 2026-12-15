@@ -28,6 +28,7 @@ function vp3_training_curriculum_v1(): array
         'connected-sites'=>['connection'=>'Read a site connection result','scope'=>'Review which site records the Agent can access'],
         'advertising'=>['first-campaign'=>'Test your first campaign','creative'=>'Compare two private campaign creatives'],
         'marketing'=>['follow-up'=>'Draft a campaign follow-up','creative-review'=>'Review artwork for a campaign draft'],
+        'hardware'=>['design'=>'Preview a proposed device in Hardware Builds','verify'=>'Check the installation of one purchased unit'],
         'commerce'=>['refund'=>'Trace a test refund','payment'=>'Verify the payment status of a practice order'],
         'eyes'=>['sharing'=>'Start and stop a scoped sharing session','participant'=>'Review a participant recognition result'],
         'location'=>['trip'=>'End sharing on a practice trip','arrival'=>'Review a saved arrival and its destination'],

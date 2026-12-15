@@ -107,7 +107,7 @@
     clearInterval(s.scopeTimer);s.live?.dispose();s.controller.abort();s.explorer?.destroy();s.panel.remove();main.classList.remove('vp3-hardware-open');
     if(restoreFocus&&s.opener?.isConnected)s.opener.focus();
   }
-  async function open(opener=null,buildId=null){
+  async function open(opener=null,buildId=null,proposal=null){
     if(!ownerCurrent()){forgetSuspended();return false;}
     if(current){current.heading.focus();return true;}
     window.VP3HardwareStoreV1?.close?.(false);window.VP3HardwareOwnedV1?.close?.(false);
@@ -147,6 +147,14 @@
       for(const entry of checkpoint.partFields){const element=field(s,'part-form').elements.namedItem(entry.name);if(element){element.value=entry.value;if(typeof entry.checked==='boolean')element.checked=entry.checked;}}
       field(s,'archive').textContent=s.build?.archived?'Restore build':'Archive build';s.loading=false;
     }
+    if(proposal&&!checkpoint){
+      const kit=cfg.catalog.kits.find(k=>k.id===proposal.kit),draft=s.explorer.getDraft();
+      draft.name=proposal.name;
+      Object.assign(draft.configuration,{board:kit.board,battery:kit.battery,speaker:kit.speaker,lcd:proposal.lcd,camera:proposal.camera});
+      s.explorer.setDraft(draft,s.explorer.getId());
+      field(s,'service').value=proposal.service;
+      field(s,'sdk-request').value=proposal.request;
+    }
     function savedServiceDefaults(state){field(state,'service').value='self_install';field(state,'sdk-request').value='';field(state,'homeserver-required').checked=false;field(state,'homeserver-notes').value='';}
     for(const id of['service','sdk-request','homeserver-required','homeserver-notes'])field(s,id).addEventListener('input',()=>changed(s));
     field(s,'save').addEventListener('click',()=>void operation(s,async()=>{
@@ -173,6 +181,18 @@
       if(!window.VP3HardwareOwnedV1){notify(s,'My hardware is unavailable. Your build stays open.');return;}
       void window.VP3HardwareOwnedV1.open();
     });
+    const refreshKits=async()=>{
+      let options={};
+      try{options=await window.VP3HardwareStoreV1?.kitOptions?.(s.controller.signal)||{};}catch{}
+      if(!active(s))return;
+      for(const buy of s.root.querySelectorAll('[data-hardware-kit-buy]')){
+        const state=options[buy.dataset.hardwareKitBuy];
+        buy.textContent=state?.action==='buy'?'Buy this kit':state?.action==='quote'?'Request a quote':'View availability';
+        buy.title=state?.reason||(!state?'Check the Store for a current listing.':'Review the current listing in the Store.');
+      }
+    };
+    void refreshKits();
+    window.addEventListener('focus',refreshKits,{signal:s.controller.signal});
     for(const buy of s.root.querySelectorAll('[data-hardware-kit-buy]'))buy.addEventListener('click',()=>{
       if(!active(s)||s.busy)return;
       if(!window.VP3HardwareStoreV1){notify(s,'The VP3 Store is unavailable. Your build stays open.');return;}
@@ -212,6 +232,7 @@
     s.scopeTimer=setInterval(()=>{if(!ownerCurrent())close(false);},800);
     sdkSummary(s);parts(s);changed(s);heading.focus();
     try{await list(s);if(buildId){const result=await request(s,'get',{id:buildId});loadInto(s,result.build);field(s,'saved').value=result.build.id;notify(s,'Loaded your private build.');}
+      else if(proposal&&!checkpoint)notify(s,'Hardware Specialist proposal · check the schematic and save your build.');
       else if(checkpoint){if(s.savedId)field(s,'saved').value=s.savedId;notify(s,deferredBuild?'Your earlier build has unsaved changes. Save or export it, then open the linked build from My hardware.':'Restored your build'+(s.dirty?' · unsaved changes are still here.':'.'));}}
     catch(error){if(error.name!=='AbortError')notify(s,error.message);}
     return true;
@@ -227,6 +248,20 @@
   window.addEventListener('vp3:participant-selection-changed',()=>{if(!ownerCurrent())close(false);});
   window.addEventListener('vp3:participant-task-context',event=>{participantActor=Number(event.detail?.participant_id)||0;if(!ownerCurrent())close(false);});
   window.addEventListener('pagehide',()=>close(false));
-  window.VP3HardwareBuildsV1=Object.freeze({open,close});
+  function preview(value,opener){
+    if(!ownerCurrent()||!value||typeof value.name!=='string'||!value.name.trim()
+      ||!cfg.catalog.kits.some(k=>k.id===value.kit&&(!value.camera||k.camera)&&(!value.lcd||k.lcd))
+      ||!cfg.catalog.services.some(v=>v.id===value.service))return false;
+    const pending=current||suspended;
+    if(pending){
+      if(current?.busy)return false;
+      const draft=current?collect(current):pending.draft;
+      if((!pending.baseline||stable(draft)!==pending.baseline)&&pending.lastExportedDraft!==stable(draft)
+          &&!window.confirm('Replace the unsaved Hardware Builds draft with this proposal?'))return false;
+      close(false);
+    }
+    void open(opener,null,value);return true;
+  }
+  window.VP3HardwareBuildsV1=Object.freeze({open,close,preview});
   if(cfg.autoOpen)void open(null,cfg.buildId||null);
 })();

@@ -202,6 +202,10 @@ function vp3_dashboard_source_v1(PDO $pdo,array $user,int $aid,int $cid,string $
     case 'marketing':
         $read('Campaign opportunities',fn()=>vp3_agent_activity_marketing_v1($pdo,$s,$now));
         break;
+    case 'hardware':
+        require_once __DIR__.'/hardware-specialist-v1.php';
+        $groups=vp3_hardware_specialist_sources_v1($pdo,$user,$aid);
+        break;
     case 'commerce':
         if(!agent_commerce_schema_ready_v800($pdo)){$add('Recent orders',[],'unavailable');break;}
         $orders=agent_commerce_orders_for_owner_v800($pdo,$uid,6);

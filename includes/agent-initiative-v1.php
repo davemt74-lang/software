@@ -1521,7 +1521,16 @@ function vp3_initiative_deliver_pending_scoped_v1(PDO $pdo,array $user): bool
         $deferMedia=true;
     }
     $candidates=vp3_initiative_pending_results_v1($pdo,$owner,$agent,true,$deferMedia);
-    if(!$candidates)return vp3_learning_pending_v1($pdo,$live,$policy);
+    if(!$candidates){
+        if(vp3_learning_pending_v1($pdo,$live,$policy))return true;
+        try{
+            require_once __DIR__.'/hardware-specialist-v1.php';
+            return vp3_hardware_pending_v1($pdo,$live,$policy);
+        }catch(Throwable $error){
+            if(function_exists('vp3_initiative_health_diagnostic_v1'))vp3_initiative_health_diagnostic_v1($error,'hardware_delivery',$owner,$agentId,$cid);
+            return false;
+        }
+    }
     $preflights=[];
     foreach(array_slice($candidates,0,4) as $row){
         $goal=json_decode((string)$row['goal'],true);$result=json_decode((string)$row['result_json'],true);

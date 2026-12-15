@@ -121,6 +121,7 @@ try{
       await builder.locator('#vhs-build-name').fill('Unsaved private kit design');await builder.locator('#vhs-battery').selectOption('v25');
       await builder.locator('#vhs-service').selectOption('custom_sdk');await builder.locator('#vhs-sdk-request').fill('Keep my unsaved driver notes.');
     }
+    await builder.getByRole('button',{name:'Buy this kit',exact:true}).nth(1).waitFor();
     check(await builder.getByRole('button',{name:'Buy this kit',exact:true}).count()===2&&await builder.locator('#vhs-order').isDisabled(),'Both offered builder kits can be bought before saving a custom build ('+kit.kit_id+')');
     await builder.locator('[data-hardware-kit-buy="'+kit.kit_id+'"]').click();await panel.locator('#vps-kit-products').waitFor();
     const linked=panel.locator('#vps-kit-products [data-product-id="'+kit.id+'"]');await linked.waitFor();
@@ -328,6 +329,42 @@ try{
   check((await controlDetail.textContent()).includes('Prototype <b>only</b>')&&(await controlDetail.textContent()).includes('Edited notes <script>ignored</script>')&&await controlDetail.locator('script,b,img[src="x"]').count()===0,'Edited specification values and product notes stay escaped in the public detail view');
   await page.goto(storeUrl(2)+'&hardware_store_tab=orders&hardware_order_id='+quoteOrder.id);await panel.getByText('Fulfillment: Reviewing',{exact:true}).waitFor();
   check(await panel.getByText(/We are reviewing the requested SDK driver\./).isVisible(),'The buyer can read the customer-visible review note');
+  // Price a fresh request for the edited build. The original quote remains unchanged.
+  const fresh=await api(page,2,'quote_request',{request_id:crypto.randomUUID(),email:'buyer@example.test',build_id:savedBuild.id,build_revision:2});
+  assert.equal(fresh.status,200,JSON.stringify(fresh.body));
+  const pricedId=fresh.body.order.id;
+  await page.goto(storeUrl(1));await panel.getByRole('button',{name:'Manage catalog',exact:true}).waitFor();
+  await panel.locator('[data-store-tab="catalog"]').click();
+  await panel.locator('details.vps-launch>summary').click();
+  check(await panel.getByText(/Packed stock/).first().isVisible(),'Launch checklist shows stock by kit');
+  await page.setViewportSize({width:360,height:780});
+  await panel.locator('[data-store-tab="admin-orders"]').click();
+  await panel.getByLabel('Find orders').fill(pricedId);await panel.getByRole('button',{name:'Search orders'}).click();
+  await panel.getByText('Page 1',{exact:true}).waitFor();
+  check(await panel.getByRole('button',{name:'View order',exact:true}).count()===1,'Order search finds only this quote');
+  await panel.getByRole('button',{name:'View order',exact:true}).click();
+  await panel.getByLabel('Next fulfillment status',{exact:true}).selectOption('reviewing');
+  await panel.getByLabel('Customer-visible order note',{exact:true}).fill('Reviewing your edited build.');
+  await panel.getByRole('button',{name:'Save order update',exact:true}).click();
+  await panel.getByLabel('Fulfillment product').selectOption(audioProduct.id);
+  await panel.getByLabel('Included work and conditions').fill('Confirm SDK revision with the buyer.');
+  await panel.getByLabel('Service fee per unit (USD)').fill('3.45');
+  await panel.getByRole('button',{name:'Send priced offer'}).click();
+  await panel.getByRole('button',{name:'Replace offer'}).waitFor();
+  check(await page.evaluate(noOverflow),'Admin offer fits a 360 px viewport');
+  await page.goto(storeUrl(2)+'&hardware_store_tab=orders&hardware_order_id='+pricedId);
+  await panel.getByRole('button',{name:'Accept and review payment'}).waitFor();
+  check(await panel.getByLabel('Email',{exact:true}).inputValue()==='buyer@example.test','Priced quote retains the buyer email');
+  for(const [key,value]of [['Full name','Buyer'],['Street address','120 Test Lane'],['City','Phoenix'],['State / region','AZ'],['Postal code','85020']])await panel.getByLabel(key,{exact:true}).fill(value);
+  check(await page.evaluate(noOverflow),'Buyer offer fits a 360 px viewport');
+  await panel.getByRole('checkbox',{name:/I accept the quoted/}).check();
+  await panel.getByRole('button',{name:'Accept and review payment'}).click();
+  await panel.getByRole('button',{name:'Continue payment'}).waitFor();
+  check((await panel.innerText()).includes('From quote '+pricedId),'Accepted quote opens its own reserved checkout');
+  await panel.getByRole('button',{name:'Continue payment'}).click();
+  await page.getByText('Offline Stripe fixture',{exact:true}).waitFor();
+  check(requests.filter(r=>r.action==='quote_accept').length===1,'One acceptance reaches the offline payment provider');
+
   await page.goto(storeUrl(3));await panel.getByRole('heading',{name:'Shop VP3'}).waitFor();
   const denied=await api(page,3,'order_get',{id:purchaseId});check(denied.status===404,'Another signed-in account cannot inspect the buyer’s hardware order');
   const forged=await api(page,3,'orders',{owner_id:2});check(forged.status===403,'A forged owner selector cannot switch the order account');

@@ -550,7 +550,7 @@ function vp3_initiative_engagement_preparation_v1(PDO $pdo,int $owner,array $run
     };
     return ['run_id'=>$id,'action_id'=>isset($action['id'])?(int)$action['id']:null,
         'step'=>is_string($step)&&preg_match('/\A[a-z_]+(?:\.[a-z_]+){1,3}\z/D',$step)?$step:'work.prepare_private',
-        'specialist'=>in_array($specialist,['gmail','planning','tasks','media','canvas','curiosity','casual','connected-sites','transcripts','marketing','commerce','profile'],true)?$specialist:null,
+        'specialist'=>in_array($specialist,['gmail','planning','tasks','media','canvas','curiosity','casual','connected-sites','transcripts','marketing','hardware','commerce','profile'],true)?$specialist:null,
         'status'=>in_array($status,['approved','queued','executing','interrupted','completed','failed','paused','cancelled'],true)?$status:'unknown',
         'attempt'=>isset($action['attempt_count'])?(int)$action['attempt_count']:null,
         'at'=>vp3_initiative_engagement_time_v1($marked),

@@ -130,6 +130,7 @@ function vp3_hardware_store_checkout_v1(PDO $pdo,array $user,string $orderId,int
         if ((int)$order['revision']!==$expectedRevision) throw new RuntimeException('This order changed. Refresh it before checkout.',409);
         if ($order['kind']!=='purchase'||$order['payment_status']!=='unpaid'||empty($order['stock_reserved'])||!empty($order['stock_released'])
             ||$order['fulfillment_status']==='cancelled') throw new RuntimeException('This order is not ready for payment.',409);
+        if((int)$order['hold_expires_at']<=time())throw new RuntimeException('The inventory hold has expired. Review a fresh order.',409);
         $currentSettings=vp3_hardware_store_settings_v1($pdo);
         $snapshot=vp3_hardware_store_payment_json_v1($order['snapshot_json']);
         $settings=$snapshot['settings']??null;
@@ -203,6 +204,7 @@ function vp3_hardware_store_cancel_checkout_v1(PDO $pdo,array $user,string $orde
         if ((int)$order['owner_user_id']!==(int)$user['id']) throw new RuntimeException('Order not found.',404);
         if ($order['fulfillment_status']==='cancelled') return $order;
         if ((int)$order['revision']!==$expectedRevision) throw new RuntimeException('This order changed. Refresh before cancelling.',409);
+        if ($order['kind']==='quote'&&$order['fulfillment_status']==='accepted')throw new RuntimeException('Manage the linked purchase to cancel payment.',409);
         if (!in_array($order['payment_status'],['unpaid','pending','failed','expired'],true)) throw new RuntimeException('This payment needs administrator review before cancellation.',409);
         if (!vp3_hardware_store_payment_row_v1($pdo,$orderId)) {
             vp3_hardware_store_release_stock_v1($pdo,$order,'buyer_cancelled');

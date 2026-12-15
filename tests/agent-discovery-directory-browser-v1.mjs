@@ -160,7 +160,7 @@ export async function testDirectory(browser,mobile=browser){
     };
     const verify=async(p,saved)=>{
       const cards=dialog(p).locator('.vp3-home-cards');await cards.waitFor();
-      assert.deepEqual(await cards.evaluate(el=>[el.firstChild.dataset.homeSection,!!el.querySelector('details'),el.classList.contains('is-compact')]),
+      assert.deepEqual(await cards.evaluate(el=>[el.firstChild.dataset.homeSection,!!el.querySelector('details.vp3-home-fold'),el.classList.contains('is-compact')]),
         [saved?'activity':'workspace',saved,saved]);
     };
     const report=(p,key='tasks:fixture')=>p.evaluate(key=>VP3ChatSpecialists.update(key,{label:'Tasks',status:'In progress',state:'running',
@@ -186,9 +186,18 @@ export async function testDirectory(browser,mobile=browser){
     await dialog(phone).getByText('No current activity reported in this Chat.').waitFor();
     await click(phone,'Specialist settings');assert.deepEqual(await phone.evaluate(()=>calls),['settings-gmail']);
     const small=await visit(mobile,320);
+    await small.evaluate(catalog=>{window.VP3_HARDWARE_BUILDS_V1={catalog};},
+      JSON.parse(readFileSync('assets/hardware-builds/catalog-v1.json','utf8')));
     for(const item of items.filter(i=>!['education','operator','curiosity'].includes(i.id))){
       await open(small,item.id);await verify(small,false);await fit(small);
       await dialog(small).locator('[data-tool="'+item.id+'"]').waitFor();
+      if(item.id==='hardware'){
+        const parts=dialog(small).locator('details.vp3-hardware-parts');
+        await parts.locator('summary').click();
+        await parts.getByText(/ESP32-LyraT-Mini/).first().waitFor();
+        assert.match(await parts.innerText(),/wireless network/);
+        await fit(small);
+      }
       await click(small,'Try example');
       await dialog(small).locator('.vp3-bench-copy strong').waitFor();
       await fit(small);
@@ -259,7 +268,7 @@ export async function testDirectory(browser,mobile=browser){
     await launch(small);await open(small,'education');await small.locator('dialog.vp3-education[open]').waitFor();
     await small.locator('dialog.vp3-education').getByRole('button',{name:'Close',exact:true}).click();
     await launch(small);await open(small,'curiosity');await small.locator('dialog.vp3-discovery:not(.vp3-specialist-homes)[open]').waitFor();
-    console.log('PASS Gmail activity, settings, 24 narrow dashboards, 48 prompt controls, protected draft, native app routing');
+    console.log('PASS Gmail activity, settings, 25 narrow dashboards, 50 prompt controls, protected draft, native app routing');
     wrongOwner=true;await launch(desk);await dialog(desk).getByText(/Could not verify/).waitFor();
     assert.equal(await dialog(desk).locator('[data-specialist]').count(),0);
     wrongOwner=false;await click(desk,'Reload list');await entry(desk,'tasks').waitFor();

@@ -299,4 +299,5 @@ hsp_check(count($ownedKits)===2&&$ownedKits[0]['id']!==$ownedKits[1]['id']&&(int
 hsp_check(json_decode($ownedKits[0]['snapshot_json'],true,40,JSON_THROW_ON_ERROR)===$kitLine&&json_decode($ownedKits[1]['snapshot_json'],true,40,JSON_THROW_ON_ERROR)===$kitLine,'Both paid kit instances retain the exact frozen component and Builder purchase snapshot');
 $lateUnits=$pdo->prepare('SELECT COUNT(*) FROM vp3_hardware_owned_units_v1 WHERE order_id=?');$lateUnits->execute([$expired['id']]);
 hsp_check((int)$lateUnits->fetchColumn()===0,'A late payment awaiting commercial review cannot create purchase-backed installed hardware');
+require __DIR__.'/hardware-store-specialist-v1.php';
 echo 'Hardware Store Payments: '.$checks.' checks passed ('.($dsn?'MySQL':'SQLite').").\n";
