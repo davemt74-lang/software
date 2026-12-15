@@ -10,9 +10,31 @@ ob_end_clean();
 echo json_encode($full['directory']['items'],JSON_THROW_ON_ERROR)."\n";
 while(($raw=fgets(STDIN))!==false){
     $params=json_decode($raw,true,10,JSON_THROW_ON_ERROR);
+    if(isset($params['fixture_task'])){
+        $meta=json_encode(['conversation_id'=>11,'task_status'=>$params['fixture_task']]);
+        if(isset($params['id'])){
+            $pdo->prepare("UPDATE agent_memory_items SET metadata_json=? WHERE id=?")->execute([$meta,$params['id']]);
+            echo "{}\n";
+        }else{
+            $pdo->prepare("INSERT INTO agent_memory_items(user_id,user_agent_id,memory_type,subject,memory_text,memory_hash,metadata_json,is_active,first_seen_at,last_seen_at)
+                VALUES(1,7,'task','Check garden lighting','Local task',?,?,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+                ->execute([bin2hex(random_bytes(22)),$meta]);
+            echo json_encode(['id'=>(int)$pdo->lastInsertId()])."\n";
+        }
+        continue;
+    }
+    if(isset($params['fixture_result'])){
+        require_once dirname(__DIR__).'/includes/agent-discovery-learning-v1.php';
+        $params['fixture_turn']=vp3_response_prefix_v1('planning',$params['style']).'Schedule an appointment';
+    }
     if(isset($params['fixture_turn'])){
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(11,1,'user',?)")->execute([$params['fixture_turn']]);
         $context=['chat_user_message_id'=>(int)$pdo->lastInsertId()];
+        if(isset($params['fixture_result'])){
+            $ok=$params['fixture_result']==='completed';
+            $context['tool_receipt']=vp3_tool_receipt_v1('calendar.manage','create',$ok?'completed':'failed',
+                $ok?'':'execution_failed',$ok?$context['chat_user_message_id']:0,1);
+        }
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(11,NULL,'assistant','Test response',?)")
             ->execute([json_encode($context)]);
         echo json_encode(['id'=>(int)$pdo->lastInsertId()])."\n";
