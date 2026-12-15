@@ -231,6 +231,8 @@ function vp3_response_pairs_v1(PDO $pdo,int $owner,int $agent,int $cid,string $k
             ||trim($row['message'])===''||!vp3_everyday_clean_v1($ctx,$input))continue;
         $marker=$ctx['everyday_learning_v1']??null;
         if($marker!==null){
+            // A transferred comparison has its own ratings and control group.
+            if(isset($marker['strategy_v1']))continue;
             if(!is_array($marker)||!isset($b['stamp'])||($marker['stamp']??null)!==$b['stamp']
                 ||($marker['kind']??null)!==$kind||($marker['style']??null)!==$style||($marker['floor']??null)!==$after
                 ||!vp3_adapt_matches_v1($b,$marker)
@@ -573,6 +575,10 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
                 if($a['follow']&&!$a['test'])$a['style']=$b['style'];
                 $b['activities'][$key]=$a;
             }
+        }
+        if($focus===''&&($op==='forget'||(!empty($root['progress']['shared'])&&empty($b['progress']['shared'])))){
+            require_once __DIR__.'/agent-strategy-library-v1.php';
+            vp3_strategy_detach_v1($pdo,$owner,$agent,$scope,$kind,$root,$op==='forget');
         }
         if($b!==$row['body'])vp3_personal_setting_store_v1($pdo,$owner,$agent,$kind,'response_learning',$revision,$b);
         return vp3_response_learning_v1($pdo,$user,$agent,$cid,$scope,['kind'=>$kind,'operation'=>'open','focus'=>$focus]);

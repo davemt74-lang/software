@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 const {chromium,webkit}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const bin=process.env.VP3_PHP_BINARY||'php';
+const library=process.argv.includes('--strategies');
 const output=execFileSync(bin,['tests/phone-work-v1.php','--learning','--decisions','--samples'],{encoding:'utf8'});
 const sample=JSON.parse(output.split('\n').find(s=>s.startsWith('DECISION_SAMPLES=')).slice('DECISION_SAMPLES='.length));
 const browser=process.env.VP3_REPLY_WEBKIT?await webkit.launch():await chromium.launch({
@@ -15,6 +16,13 @@ async function decisions(){
   // Launch the directory against its isolated fixture. Replay real phone
   // board responses from the separate project suite at the API boundary.
   let state;
+  const live=library?spawn(bin,['tests/phone-work-v1.php','--learning','--decisions','--strategies','--library-browser'],{stdio:['pipe','pipe','inherit']}):null;
+  const events=live?createInterface({input:live.stdout})[Symbol.asyncIterator]():null;
+  const exchange=async payload=>{
+    live.stdin.write(JSON.stringify(payload)+'\n');
+    const answer=JSON.parse((await events.next()).value);
+    assert.equal(answer.ok,true,JSON.stringify(answer));return answer.result;
+  };
   const php=spawn(bin,['tests/agent-discovery-directory-browser-v1.php'],{stdio:['pipe','pipe','inherit']});
   const lines=createInterface({input:php.stdout})[Symbol.asyncIterator]();
   const next=async()=>JSON.parse((await lines.next()).value);
@@ -42,6 +50,10 @@ async function decisions(){
       assert.equal(req.headers()['x-vp3-working-attention'],'owner');
       const data=req.postDataJSON();
       assert.ok(['read','home_directory','personal_home','specialist_dashboard','specialist_learning','education_home'].includes(data.action));
+      if(library&&data.operation==='strategies'){
+        const strategies=await exchange(data);
+        return route.fulfill({json:{ok:true,state:{owner:data.owner,cid:data.cid,agent:data.agent,scope:data.scope,strategies}}});
+      }
       if(data.operation==='improvements'){
         if(data.decision!=='review'){
           writes.push(data);
@@ -88,10 +100,61 @@ async function decisions(){
   }
   try{
     await next();
+    if(live)for(;;){const line=await events.next();assert.ok(!line.done,'Could not seed the project comparison');if(line.value==='READY')break;}
     for(const width of [320,390,1100]){
       state=sample.initial9;
       const p=await visit(browser,width),box=dialog(p);
       await click(p,'Improvements');
+      if(library){
+        p.on('dialog',d=>d.accept());
+        const show=async()=>{await click(p,'Strategy library');await box.getByText('Proven methods',{exact:true}).waitFor();await fit(p);};
+        const shot=async name=>{if(process.env.VP3_PROJECT_SCREENSHOTS)await p.screenshot({path:process.env.VP3_PROJECT_SCREENSHOTS+'/'+name+'-'+width+'.png'});};
+        await show();await click(p,'Save method');
+        await box.getByLabel('Tasks & Lists',{exact:true}).check();
+        await box.getByLabel('Planning & Scheduling',{exact:true}).check();
+        await box.getByText('Preview adaptation',{exact:true}).last().click();
+        await box.getByText(/Check availability, dependencies/).waitFor();await fit(p);await shot('adapt');
+        await click(p,'Approve 2 trials');
+        const planning=box.locator('[data-role=planning]'),tasks=box.locator('[data-role=tasks]');
+        await planning.getByText('Testing',{exact:true}).waitFor();await fit(p);await shot('trials');
+        await planning.getByText('Try in Chat',{exact:true}).click();
+        const input=planning.getByRole('textbox');
+        await input.fill('Review my dates.');
+        await p.evaluate(()=>{document.querySelector('#chatInput').value='Existing draft';});
+        await planning.getByRole('button',{name:'Prepare Chat draft'}).click();
+        await box.getByText(/Finish your current Chat draft/).waitFor();
+        assert.equal(await input.inputValue(),'Review my dates.');
+        assert.equal(await p.locator('#chatInput').inputValue(),'Existing draft');
+        await p.evaluate(()=>{document.querySelector('#chatInput').value='';});
+        await planning.getByRole('button',{name:'Prepare Chat draft'}).click();
+        await box.waitFor({state:'detached'});
+        assert.equal(await p.locator('#chatInput').inputValue(),'Planning & Scheduling: Routine project. Review my dates.');
+        const first=await exchange({simulate:1});
+        await launch(p);await click(p,'Improvements');await show();
+        await click(p,'Read reply');
+        await box.getByText('Private reply 54321',{exact:true}).waitFor();
+        await click(p,first.arm==='B'?'Helpful':'Needs changes');
+        await planning.getByText('Testing',{exact:true}).waitFor();
+        await exchange({simulate:11,rate:true});await click(p,'Refresh');
+        await planning.getByText('Ready for review',{exact:true}).waitFor();
+        await planning.getByText('Review evidence',{exact:true}).click();
+        await planning.getByText(/6 wins for B/).waitFor();
+        assert.equal(await tasks.getByText('Approve strategy').count(),0);
+        await fit(p);await shot('results');await click(p,'Approve strategy');
+        await planning.getByText('Approved',{exact:true}).waitFor();
+        for(let i=0;i<2;i++){
+          assert.equal((await exchange({simulate:1})).arm,'B');await click(p,'Refresh');
+          await click(p,'Needs changes');
+          await planning.getByText(new RegExp('Since approval .*0/'+(i+1))).waitFor();
+        }
+        await planning.getByText('Original restored',{exact:true}).waitFor();
+        await tasks.getByText('Testing',{exact:true}).waitFor();
+        await fit(p);await shot('restored');await click(p,'Clear library');
+        await box.getByText('Save method',{exact:true}).waitFor();
+        assert.deepEqual(errors,[]);await p.close();
+        console.log('PASS '+width+'px · scoped drafts, batch approval, private reply, evidence, adoption, rollback and removal');
+        continue;
+      }
       const select=box.getByLabel('Project priority');
       await select.selectOption('speed');await click(p,'Save priority');
       await box.getByText('Priority · Speed',{exact:true}).waitFor();
@@ -157,6 +220,6 @@ async function decisions(){
       assert.deepEqual(errors,[]);await p.close();
       console.log('PASS '+width+'px · priority, comparison consent, evidence, adoption, rollback, A and B drafts');
     }
-  }finally{php.stdin.end();await Promise.all(pages.map(p=>p.close()));}
+  }finally{live?.stdin.end();php.stdin.end();await Promise.all(pages.map(p=>p.close()));}
 }
 try{await decisions();}finally{await browser.close();}
