@@ -104,7 +104,7 @@
       throw Error('Unverified receipt');
     return p;
   }
-  function mount({card,item,device,picker,send,request,bound,valid}){
+  function mount({card,item,device,picker,send,request,bound,valid,projectValid}){
     const scope=sync(device);
     if(!scope)return;
     const key=scope+item.exchange_id,photo=item.kind==='photo_request';
@@ -289,6 +289,9 @@
     form.addEventListener('submit',async event=>{
       event.preventDefault();
       if(!event.isTrusted||!live()||!ready||busy||working||!draft||blocked||submit.disabled)return;
+      if(item.work?.project&&!projectValid?.(item.work.project,input.value)){
+        status.textContent=item.work.project.hint;input.focus();return;
+      }
       busy=true;controls();
       const value=draft,allow=photo&&analysis.value==='on';
       try{

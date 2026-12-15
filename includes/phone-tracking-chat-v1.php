@@ -828,7 +828,7 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
         AND (t.assistant_message_id IN ($marks) OR t.user_message_id IN ($marks))",[...$params,(int)$user['id'],$aid,$cid,...$ids,...$ids]);
     foreach ($records->fetchAll(PDO::FETCH_ASSOC) as $record) {
         $assistant=(int)$record['assistant_message_id']; $author=(int)$record['user_message_id'];
-        if(in_array($record['map_link'],['health','healthpush','followup','followalert'],true)){
+        if(in_array($record['map_link'],['health','healthpush','followup','followalert','project'],true)){
             try{vp3_private_owner_chat_scope_v1($pdo,$user,$aid,$cid,false,true);}
             catch(Vp3PrivateOwnerChatExceptionV1){continue;}
         }
@@ -925,6 +925,10 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 $rows[$i]['message']=$result['speech']??'This production video review is no longer available.';
                 $context['actions']=$result['actions']??[];
                 $context['specialist']='video';
+            }elseif($record['map_link']==='project'){
+                $project=vp3_project_card_v1($pdo,$record);
+                $rows[$i]['message']=$project['message'];
+                $context['actions']=$project['actions'];
             }elseif($record['map_link']==='phone_plan'){
                 $rows[$i]['message']=match($record['query_hash']){
                     'open'=>'Skipped a scheduled assignment because the previous task is still open. Review it in Phone tasks.',

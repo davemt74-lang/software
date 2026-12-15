@@ -64,7 +64,7 @@ function vp3_work_write_v1(PDO $pdo,array $r,array $changes,string $event,int $n
     if(isset($r['work_watch'])){
         if(in_array($changes['work_stage']??'',['review','approved','changes','declined','canceled'],true)||$event==='stalled')
             $changes['work_watch']=0;
-        elseif(in_array($event,['assigned','offered','started','claimed','in_progress','ask','answer','snooze','reschedule','blocked','photo'],true))
+        elseif(in_array($event,['assigned','offered','started','claimed','in_progress','ask','answer','snooze','reschedule','blocked','photo','file'],true))
             $changes['work_watch']=($changes['work_due']??$r['work_due'])>$now+86400?$now+86400:0;
     }
     if($event!==''){
@@ -190,10 +190,10 @@ function vp3_work_notify_v1(PDO $pdo,array $d,array $r,int $now):void
         'expires_epoch'=>min($now+VP3_PHONE_INFO_TTL_V1,(int)$r['expires_epoch'])],$now);
 }
 
-function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int $now,bool $holder):?string
+function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int $now,bool $holder,bool $mainFeed=false):?string
 {
     $action=$input['work_action']??'';
-    $valid=$holder?['ask','started','in_progress','blocked','snooze','photo']:['answer','reschedule','approve'];
+    $valid=$holder?['ask','started','in_progress','blocked','snooze','photo','file']:['answer','reschedule','approve'];
     vp3_phone_information_need_v1(in_array($action,$valid,true),403);
     vp3_phone_information_need_v1(vp3_dispatch_current_v1($pdo,$r),409);
     if(($r['work_stage']??'')==='offered')vp3_phone_information_need_v1(in_array($action,['ask','answer'],true),409);
@@ -207,6 +207,12 @@ function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int
     $note='';$changes=[];
     if($action==='approve'){
         vp3_phone_information_need_v1($view['task']&&$r['state']==='completed'&&$view['stage']==='review',409);
+        $step=vp3_project_step_v1($pdo,$r);
+        if($step){
+            vp3_phone_information_need_v1($mainFeed&&($input['confirmed']??null)===true,403);
+            $check=vp3_project_check_v1($pdo,$r,$p,$now,$step['requirement'],true);
+            vp3_phone_information_need_v1($check['valid'],409);
+        }
         vp3_work_task_v1($pdo,$r,$input,'status');
         $changes=['work_stage'=>'approved','work_next'=>0,'response_review'=>2];
         $action='approved';
@@ -227,7 +233,7 @@ function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int
                 $changes=['work_next'=>$until];
             }else{
                 vp3_phone_information_need_v1($r['state']==='accepted',409);
-                if($action==='photo')return vp3_work_photo_v1($pdo,$d,$p,$r,$now);
+                if(in_array($action,['photo','file'],true))return vp3_work_photo_v1($pdo,$d,$p,$r,$now,$action);
                 vp3_phone_information_need_v1($action!=='started'||$view['stage']==='assigned',409);
                 if(($input['note']??'')!=='')$note=vp3_phone_information_text_v1($input['note']);
                 $changes=['work_stage'=>$action];
@@ -237,24 +243,27 @@ function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int
     $row=vp3_work_write_v1($pdo,$r,$changes,$action,$now,$note);
     if($holder)vp3_work_publish_v1($pdo,$d,$row,$now);
     else vp3_work_notify_v1($pdo,$d,$row,$now);
+    if($action==='approved'&&$step)vp3_project_approved_v1($pdo,$step,$check['outcome'],$now);
     return null;
 }
 
 // Reuse the normal file request budget, explicit share step, resumable upload,
 // file expiry and per-file AI grant. Nothing is uploaded by opening the form.
-function vp3_work_photo_v1(PDO $pdo,array $d,array $p,array $r,int $now):string
+function vp3_work_photo_v1(PDO $pdo,array $d,array $p,array $r,int $now,string $kind='photo'):string
 {
+    $requirement=vp3_project_step_v1($pdo,$r)['requirement']??'';
+    vp3_phone_information_need_v1($kind===($requirement==='file'?'file':'photo'),403);
     $rows=vp3_request_thread_rows_v1($pdo,$r,$now);
     foreach($rows as $child)
         if($child['work_evidence']===$r['exchange_id']&&vp3_work_live_v1($child,$now))return $child['exchange_id'];
     $id=bin2hex(random_bytes(16));$last=end($rows);
     $input=['device_id'=>$d['id'],'generation'=>(int)$d['generation'],'profile_id'=>$p['profile_id'],'profile_revision'=>(int)$p['revision'],
-        'exchange_id'=>$id,'message'=>'Optional progress photo for task #'.substr($r['exchange_id'],0,8),'kind'=>'photo_request'];
+        'exchange_id'=>$id,'message'=>($requirement===$kind?'Required ':'Optional progress ').$kind.' for task #'.substr($r['exchange_id'],0,8),'kind'=>$kind.'_request'];
     vp3_phone_information_action_v1($pdo,$d,'information_create',$input,$now,false,true);
     vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_information_v1 SET thread_root=?,thread_parent=?,thread_step=?,work_evidence=?,
         state='accepted',version=2,announced=1,accepted_epoch=? WHERE owner_user_id=? AND device_id=? AND exchange_id=?",
         [$r['thread_root']??$r['exchange_id'],$r['exchange_id'],1+(int)$last['thread_step'],$r['exchange_id'],$now,$d['owner_user_id'],$d['id'],$id]);
-    vp3_work_write_v1($pdo,$r,[],'photo',$now);
+    vp3_work_write_v1($pdo,$r,[],$kind,$now);
     return $id;
 }
 

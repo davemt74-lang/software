@@ -56,7 +56,7 @@ async function fixture(options={}){
     window.setTimeout=(fn,ms,...args)=>original(fn,[10000,12000,15000].includes(ms)?500:ms,...args);
   },{storageKey,cid,permission:options.permission||'granted',holdConnect:options.holdConnect||false});
   page.on('pageerror',error=>errors.push(error.message));
-  const state=()=>{const timestamp=Date.now();return {ok:true,contract,conversation_id:cid,server_now_ms:timestamp,valid_until_ms:timestamp+leaseMs,call:record?{...record}:null};};
+  const state=()=>{const timestamp=Date.now();return {ok:true,contract,conversation_id:cid,server_now_ms:timestamp,valid_until_ms:timestamp+(record?.answered?leaseMs:30000),call:record?{...record}:null};};
   const chat=()=>chatChoice({mode:options.ownerJoined?'auto':'agent',live_text_available:false,media_call_active:false,phone_call_active:Boolean(record&&!record.terminal)});
   await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
@@ -102,7 +102,7 @@ async function fixture(options={}){
     async refresh(){await page.evaluate(()=>window.dispatchEvent(new Event('focus')));},
     setRecord(patch){Object.assign(record,patch);},
     setPublished(value){published=value;},setBrowser(value){browserEnabled=value;},setNumber(value){phone=value;},
-    setAuthorized(value){authorized=value;},setLease(value){leaseMs=value;},setStateUnavailable(value){unavailableState=value;},
+    setAuthorized(value){authorized=value;},setAnsweredLease(value){leaseMs=value;},setStateUnavailable(value){unavailableState=value;},
     async close(){check(errors.length===0,'production Profile and phone scripts emit no runtime errors: '+errors.join('; '));check(foreign.length===0,'browser fixture never contacts Twilio or another external service');await context.close();}
   };
   return f;
@@ -223,9 +223,13 @@ try{
     await f.close();
   }
   {
-    const f=await fixture();await f.connected();f.setLease(650);
-    const renewed=f.page.waitForResponse(response=>response.url().includes('/api/profile-phone-browser-v1.php')&&new URL(response.url()).searchParams.get('action')==='state');
-    await f.refresh();await renewed;f.setStateUnavailable(true);
+    // Accept can start a status read before focus. Give every answered
+    // response the short lease, then require an actual failed renewal.
+    const f=await fixture();f.setAnsweredLease(2200);await f.connected();
+    f.setStateUnavailable(true);
+    const failed=f.page.waitForResponse(response=>response.url().includes('/api/profile-phone-browser-v1.php')
+      &&new URL(response.url()).searchParams.get('action')==='state'&&response.status()===503);
+    await f.refresh();await failed;
     await f.page.getByText('Call access could not be renewed. Your microphone is off.',{exact:true}).waitFor();
     check(await f.page.evaluate(()=>phoneFixture.tracks.every(t=>t.readyState==='ended')),'expired server authorization stops capture instead of keeping a call alive through failed status reads');
     await f.close();

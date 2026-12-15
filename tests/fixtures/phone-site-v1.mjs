@@ -28,3 +28,24 @@ export function preparePhoneSite(repo, site, sessions, php) {
   const fixture = path.join(repo, 'tests/phone-tracking-e2e-fixture.php');
   return JSON.parse(execFileSync(php, ['-d', 'session.save_path=' + sessions, fixture, site], { encoding: 'utf8' }));
 }
+
+// WebKit can report a canceled, same-origin fetch as an access-control error
+// during navigation. Finish active API reads before a deliberate test reload.
+// Page errors and actual network failures remain visible to each suite.
+export function watchPhoneApi(page) {
+  const pending = new Set();
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/phone-location-v1.php') pending.add(request);
+  });
+  for (const event of ['requestfinished', 'requestfailed']) page.on(event, request => pending.delete(request));
+  return async () => {
+    const deadline = Date.now() + 10000;
+    do {
+      await new Promise(resolve => setTimeout(resolve, 60));
+      if (pending.size && Date.now() > deadline) {
+        const paths = [...pending].map(request => new URL(request.url()).pathname);
+        throw Error('API requests still pending before navigation ' + paths.join(', '));
+      }
+    } while (pending.size);
+  };
+}

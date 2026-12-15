@@ -23,7 +23,7 @@ try{
   for(let i=0;i<60;i++){try{if((await ready.get('/health.txt')).ok())break;}catch{}await delay(100);}
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
   mobile=process.env.VP3_REPLY_WEBKIT?await webkit.launch():browser;
-  const main=await browser.newContext({baseURL}),phone=await mobile.newContext({baseURL,isMobile:true,hasTouch:true,viewport:{width:390,height:740}});
+  const main=await (process.env.VP3_PROJECT_OWNER_WEBKIT?mobile:browser).newContext({baseURL}),phone=await mobile.newContext({baseURL,isMobile:true,hasTouch:true,viewport:{width:390,height:740}});
   await main.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);
   const mainHeaders={'X-VP3-Working-Attention':owner.binding};
   async function post(api,url,data,headers={}){const r=await api.post(url,{headers,data});const j=await r.json();return {status:r.status(),...j};}
@@ -81,7 +81,10 @@ try{
     return thread;
   };
   const before=count('agent_memory_items'),chats=count('chat_conversations');
-  if(process.argv.includes('--scheduled-worker')){
+  if(process.argv.includes('--projects')){
+    const {testProjects}=await import('./fixtures/phone-projects-browser-v1.mjs');
+    await testProjects({mobile,baseURL,mainAction,ok,post,endpoint,ownerPage,holder,button,sql,open,chat,errors,count,chats,before});
+  }else if(process.argv.includes('--scheduled-worker')){
     const at=Math.floor(Date.now()/1000)+3600;
     const result=ok(await mainAction('phone_response',{operation:'delegate',conversation_id:8,agent_id:0,
       confirmed:true,plan_id:randomUUID().replaceAll('-',''),title:'Test maintenance',message:'Inspect the kitchen',

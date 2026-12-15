@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/phone-delegation-v1.php';
+require_once __DIR__.'/phone-projects-v1.php';
 
 // A durable pointer to the owner's task survives a declined or expired phone
 // request. It contains no recipients, instructions, history or permissions.
@@ -171,7 +172,7 @@ function vp3_dispatch_card_v1(PDO $pdo,array $route,int $now):array
     }
     $last=(int)$route['changed_epoch'];$ping=0;
     if($r)foreach(vp3_work_log_v1($r) as $event){
-        if(in_array($event['type'],['started','in_progress','blocked','claimed','ask','answer','snooze','reschedule','photo'],true))$last=max($last,(int)$event['at']);
+        if(in_array($event['type'],['started','in_progress','blocked','claimed','ask','answer','snooze','reschedule','photo','file'],true))$last=max($last,(int)$event['at']);
         if($event['type']==='check')$ping=(int)$event['at'];
     }
     $last=max($last,(int)($r['accepted_epoch']??0));
@@ -213,7 +214,7 @@ function vp3_dispatch_board_v1(PDO $pdo,array $ctx,array $input,int $now):array
         catch(RuntimeException $e){if($e->getCode()===404)continue;throw $e;}
         if(vp3_work_task_open_v1($pdo,$route))$out[]=vp3_dispatch_card_v1($pdo,$route,$now);
     }
-    return ['tasks'=>$out,'plans'=>vp3_delegate_plans_v1($pdo,$ctx),'people'=>vp3_dispatch_people_v1($pdo,$ctx,$now),'before'=>count($ids)>50?(int)$ids[49]:null];
+    return ['tasks'=>$out,'projects'=>vp3_project_board_v1($pdo,$ctx,$now,isset($input['project_focus'])?vp3_phone_information_id_v1($input['project_focus']):null),'plans'=>vp3_delegate_plans_v1($pdo,$ctx),'people'=>vp3_dispatch_people_v1($pdo,$ctx,$now),'before'=>count($ids)>50?(int)$ids[49]:null];
 }
 
 // All contenders, including other devices, hold the same account row lock.
@@ -296,6 +297,7 @@ function vp3_dispatch_action_v1(PDO $pdo,int $uid,array $input):array
 {
     $now=time();$ctx=vp3_dispatch_context_v1($pdo,$uid,$input);
     vp3_phone_information_need_v1(vp3_request_thread_ready_v1($pdo),503);
+    if(str_starts_with($input['operation'],'project_'))return vp3_project_decide_v1($pdo,$ctx,$input,$now);
     if($input['operation']==='workboard')return vp3_dispatch_board_v1($pdo,$ctx,$input,$now);
     if(in_array($input['operation'],['delegate','stop_plan'],true))return vp3_delegate_command_v1($pdo,$ctx,$input,$now);
     $id=$input['task']??null;

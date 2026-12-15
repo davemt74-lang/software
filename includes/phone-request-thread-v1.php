@@ -20,6 +20,7 @@ function vp3_request_thread_install_v1(PDO $pdo):void
     }
     vp3_dispatch_install_v1($pdo);
     vp3_delegate_install_v1($pdo);
+    vp3_project_install_v1($pdo);
     schema_metadata_ensure_index($pdo,'vp3_phone_information_v1','idx_phone_work_next_v1',['work_next','owner_user_id']);
 }
 
@@ -27,7 +28,7 @@ function vp3_request_thread_ready_v1(PDO $pdo):bool
 {
     foreach(VP3_REQUEST_THREAD_COLUMNS+VP3_WORK_COLUMNS_V1 as $column=>$_)
         if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))return false;
-    return schema_metadata_table_exists($pdo,'vp3_phone_work_routes_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_plans_v1');
+    return schema_metadata_table_exists($pdo,'vp3_phone_work_routes_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_plans_v1')&&vp3_project_ready_v1($pdo);
 }
 
 function vp3_request_thread_rows_v1(PDO $pdo,array $source,int $now):array
@@ -104,6 +105,7 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
         foreach($rows as $r){
             $item=vp3_phone_information_view_v1($r,$p,$now);
             $item['work']=vp3_work_view_v1($r,$p,$now);
+            if($item['work']&&($check=vp3_project_review_v1($pdo,$r,$p,$now)))$item['work']['project']=$check;
             if($r['work_stage']==='approved')$item['rating']=json_decode($r['work_rating']??'null',true);
             if(vp3_phone_file_request_kind_v1($r['kind'])&&$r['state']==='completed'){
                 $meta=vp3_phone_file_metadata_v1($pdo,vp3_phone_file_scope_v1($r));
@@ -139,7 +141,7 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
     if($op==='work'){
         $target=$byId[vp3_phone_information_id_v1($input['target']??null)]??null;
         vp3_phone_information_need_v1($target&&(!$target['work_id']||$target['exchange_id']===($work['exchange_id']??null)),409);
-        vp3_work_change_v1($pdo,$d,$p,$target,['version'=>(int)$target['version']]+$input,$now,false);
+        vp3_work_change_v1($pdo,$d,$p,$target,['version'=>(int)$target['version']]+$input,$now,false,(bool)$main);
         return $base;
     }
     if($op==='offer'||($op==='assign'&&$link)){
