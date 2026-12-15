@@ -50,6 +50,7 @@ const trialFixture=state=>({state,token:'token-'+state,goal:'Who will attend?',i
   before:{rated:3,achieved:1,missed:2,partial:0},after:{rated:2,achieved:1,missed:0,partial:1},version:'trial-a'});
 let learning;
 let contactDetail=null,contactSchedules=[],contactHistory=[],briefGate=null,briefAgenda=null;
+let heldState=null;
 let state=fixture(),authorized=true,apiCalls=[],apiMethods=[],stateFailure=null,tokenGate=null,tokenStarted=false,contactGate=null,contactStarted=false,scriptLoads=0,captionCalls=[],captionStartGate=null;
 const wav=Buffer.alloc(44+16000*2*4);wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
 const server=http.createServer((req,res)=>{
@@ -153,7 +154,10 @@ const server=http.createServer((req,res)=>{
    let result={};
    if(values.action==='state'&&stateFailure){res.statusCode=stateFailure.status;return res.end(JSON.stringify({ok:false,error:stateFailure.code,message:stateFailure.message}));}
    if(values.action==='select_number')state.selected_number_id=Number(values.number_id);
-   if(values.action==='state')result={state:structuredClone(state)};
+   if(values.action==='state'){
+    result={state:structuredClone(state)};
+    if(heldState){const gate=heldState;heldState=null;gate.started();await gate.wait;}
+   }
    if(values.action==='set_browser_calling'){
     assert.equal(typeof values.enabled,'boolean');assert.equal(values.revision,state.browser_calling.revision);
     state.browser_calling={...state.browser_calling,enabled:values.enabled,revision:values.revision+1};
@@ -530,6 +534,24 @@ try{
  await check('late token refresh cannot reauthorize a disposed browser connection',async()=>{let release;tokenGate=new Promise(r=>release=r);tokenStarted=false;await page.evaluate(()=>phoneFixture.devices.at(-1).emit('tokenWillExpire'));for(let i=0;!tokenStarted;i++){if(i>100)throw Error('Token refresh not requested');await new Promise(r=>setTimeout(r,10));}await page.evaluate(()=>VP3PhoneWorkspaceV1.contextChanged({conversation_id:11,agent_id:2,ready:true}));release();await page.waitForTimeout(60);assert.equal(await page.evaluate(()=>phoneFixture.updates),0);tokenGate=null;});
  await fresh();await enable();await call();
  await check('assignment loss destroys the SDK, ends owned media and clears private cards',async()=>{authorized=false;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await page.getByRole('button',{name:'Phone',exact:true}).isVisible(),false);assert.equal(await page.evaluate(()=>phoneFixture.devices.every(d=>d.destroyed)),true);assert.equal(await page.evaluate(()=>phoneFixture.calls.every(c=>c.stream.getTracks().every(t=>t.readyState==='ended'))),true);assert.equal(await page.locator('.vp3-phone-section').allTextContents().then(x=>x.join('')),'');});
+ await fresh();await enable();await call();
+ await check('an explicit permission refresh after an in-flight authorized response checks the assignment again',async()=>{
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  let release,started;
+  const seen=new Promise(resolve=>{started=resolve;});
+  heldState={started,wait:new Promise(resolve=>{release=resolve;})};
+  await page.evaluate(()=>{window.oldRead=VP3PhoneWorkspaceV1.refresh();});
+  try{
+   await Promise.race([seen,new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('No Phone state read')),5000);timer.unref();})]);
+   authorized=false;
+   await page.evaluate(()=>{window.afterChange=VP3PhoneWorkspaceV1.refresh();});
+  }finally{release();heldState=null;}
+  await page.evaluate(()=>Promise.all([window.oldRead,window.afterChange]));
+  assert.equal(await page.getByRole('button',{name:'Phone',exact:true}).isVisible(),false);
+  assert.equal(await page.evaluate(()=>phoneFixture.devices.every(d=>d.destroyed)),true);
+  assert.equal(await page.evaluate(()=>phoneFixture.calls.every(c=>c.stream.getTracks().every(t=>t.readyState==='ended'))),true);
+  assert.equal((await page.locator('.vp3-phone-section').allTextContents()).join(''),'');
+ });
  await fresh('?new=1');
  await check('a new Chat initializes through its canonical conversation before phone credentials',async()=>{await enable();assert.equal(apiCalls.find(c=>c.action==='token').conversation_id,12);});
  await check('mobile drawer has one body scroll and unclipped controls',async()=>{await page.setViewportSize({width:320,height:740});const bounds=await page.locator('.vp3-phone-panel').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=321);const layout=await page.locator('.vp3-phone-panel').evaluate(panel=>({width:panel.clientWidth,scroll:panel.scrollWidth,body:getComputedStyle(panel.querySelector('.vp3-phone-body')).overflowY}));assert.ok(layout.scroll<=layout.width+1);assert.equal(layout.body,'auto');const labels=await page.locator('.vp3-phone-tabs button').evaluateAll(buttons=>buttons.map(button=>{const range=document.createRange();range.selectNodeContents(button);return {width:range.getBoundingClientRect().width,available:button.clientWidth-4,lines:range.getClientRects().length,height:button.clientHeight};}));assert.ok(labels.every(label=>label.lines===1&&label.width<=label.available+1&&label.height>=44),'Mobile tab labels fit on one line with touch-sized buttons');await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-mobile.png')});await page.setViewportSize({width:1360,height:900});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-desktop.png')});});
