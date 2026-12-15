@@ -106,6 +106,19 @@ foreach(['before dispatch','during render','provider failure'] as $reason){
         &&!empty($meta['free_fallback'])&&!$meta['personalized']&&$meta['canvas_media']['asset_ids']===[$meta['creative_asset']]
         &&$balance()===$baseline,$reason.' leaves one approved brand image with zero advertiser render cost');
     $offer=vp3_ad_message_offer($pdo,1,11,$mid);
+    if($reason==='before dispatch'){
+        $aborted=false;
+        try{
+            vp3_phone_transaction_v1($pdo,static function()use($pdo,$offer,$baseline,$balance){
+                ad_visit($pdo,1,$offer['id'],true);
+                expectTry($balance()===$baseline-45,'a pending click is visible inside the phone transaction');
+                throw new RuntimeException('simulate stale workspace',409);
+            });
+        }catch(RuntimeException $e){if($e->getCode()!==409)throw $e;$aborted=true;}
+        expectTry($aborted&&!ad_tx_active($pdo)&&$balance()===$baseline
+            &&!ad_row($pdo,"SELECT id FROM vp3_ad_events WHERE kind='click' AND placement=?",[$offer['id']]),
+            'phone rollback removes both the pending click and wallet deduction');
+    }
     $bill=ad_row($pdo,'SELECT ppr,ppc FROM vp3_ad_placements WHERE id=?',[$offer['id']]);
     expectTry((int)$bill['ppr']===0&&(int)$bill['ppc']===45&&$phone($mid,'shop')['destination']===$brand['affiliate_url']
         &&$phone($mid,'shop')['destination']===$brand['affiliate_url']&&$balance()===$baseline-45,$reason.' keeps exactly one normal click debit on repeat taps');

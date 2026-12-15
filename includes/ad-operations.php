@@ -48,9 +48,14 @@ function ad_row(PDO $db,string $sql,array $args=[]): array
     return ad_query($db,$sql,$args)->fetch(PDO::FETCH_ASSOC)?:[];
 }
 function ad_lock(PDO $db): string {return $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';}
+/** Older SQLite drivers only expose BEGIN IMMEDIATE through the phone transaction coordinator. */
+function ad_tx_active(PDO $db): bool
+{
+    return $db->inTransaction()||(function_exists('vp3_phone_transaction_active_v1')&&vp3_phone_transaction_active_v1($db));
+}
 function ad_tx(PDO $db,callable $action): mixed
 {
-    if($db->inTransaction()||(function_exists('vp3_phone_transaction_active_v1')&&vp3_phone_transaction_active_v1($db)))return $action();
+    if(ad_tx_active($db))return $action();
     $db->beginTransaction();
     try{$result=$action();$db->commit();return $result;}
     catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}

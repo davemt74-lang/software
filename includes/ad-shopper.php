@@ -50,7 +50,7 @@ function vp3_ad_owner_portrait(PDO $db,int $owner,array $photo,bool $lock=false)
 function vp3_ad_shopper_scope(PDO $db,array $user,int $agent,int $chat,?array $expected=null,bool $demo=false):array
 {
     require_once __DIR__.'/private-owner-chat-v1.php';
-    $lock=$db->inTransaction();
+    $lock=ad_tx_active($db);
     vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat,$lock);
     $state=vp3_specialist_runtime_assert_v1($db,$user,'advertising');
     $setting=vp3_ad_shopper_setting($db,(int)$user['id'],$lock);
@@ -71,10 +71,10 @@ function vp3_ad_delivery_scope(PDO $db,array $user,array $row,array $match):arra
     $live=str_starts_with($campaign,'ad-');
     if(!isset($match['ad_scope']))throw new DomainException('Review the new advertising settings.',409);
     $scope=vp3_ad_shopper_scope($db,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$match['ad_scope'],!$live);
-    if($live&&vp3_ad_muted($db,(int)$user['id'],substr($campaign,3,32),$db->inTransaction()))
+    if($live&&vp3_ad_muted($db,(int)$user['id'],substr($campaign,3,32),ad_tx_active($db)))
         throw new DomainException('This campaign was dismissed.',409);
     if(isset($match['interest'])){
-        $product=vp3_try_on_reference($db,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$match['interest'],false,$db->inTransaction());
+        $product=vp3_try_on_reference($db,$user,(int)$row['agent_id'],(int)$row['conversation_id'],$match['interest'],false,ad_tx_active($db));
         if(!hash_equals($match['interest']['sha256'],$product['sha256']))throw new DomainException('The selected product changed.',409);
     }
     return $scope;

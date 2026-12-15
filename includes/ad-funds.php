@@ -27,7 +27,7 @@ function ad_funds_ensure(PDO $db,int $brand): void
 /** Call inside the same transaction as the funded delivery or Stripe receipt. */
 function ad_funds_entry(PDO $db,int $brand,string $kind,int $delta,string $reference,bool $post=true): bool
 {
-    if(!$db->inTransaction())throw new LogicException('Advertising funds require a transaction.');
+    if(!ad_tx_active($db))throw new LogicException('Advertising funds require a transaction.');
     $wallet=ad_row($db,'SELECT balance,entries FROM vp3_ad_wallets WHERE brand=?'.ad_lock($db),[$brand]);
     if(!$wallet)return false;
     $next=(int)$wallet['balance']+$delta;
