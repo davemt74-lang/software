@@ -4,6 +4,7 @@ declare(strict_types=1);
 const VP3_AGENT_CHAT_RUNTIME_V2160='agent-chat-runtime-v2160-20260920';
 
 require_once __DIR__.'/chat-execution-v019.php';
+require_once __DIR__.'/agent-discovery-everyday-v1.php';
 require_once __DIR__.'/phone-tracking-chat-v1.php';
 require_once __DIR__.'/homeserver-agent-v025.php';
 require_once __DIR__.'/agent-chat-boundary-v380.php';
@@ -1213,7 +1214,11 @@ $serviceContext=['service'=>'conversation','agent_id'=>$activeAgentId,'conversat
 $previousServiceContext=ai_v100_service_context();
 ai_v100_service_context($serviceContext);
 try{
-$imageTurn=vp3_agent_chat_image_turn_v2160($pdo,$user,$principal,$input,$query,$conversationId,$userMessageId,$imageContext);
+$learnable=$brainAllowed&&!$ephemeralProtocol&&$allowConnectedSites&&!$archiveRecall&&!$initiativeStatusRead&&$gmailCapture===null
+    &&$participantActor===null&&!isset($input['working_context_ref'])&&empty($r6Packet['active'])&&!$emailRequest&&!$musicPerformanceRequest;
+$correction=$learnable&&vp3_everyday_correction_v1($query)
+    ?vp3_everyday_turn_v1($pdo,$user,$principal,$activeAgentId,$conversationId,$userMessageId,$query):null;
+$imageTurn=$correction?null:vp3_agent_chat_image_turn_v2160($pdo,$user,$principal,$input,$query,$conversationId,$userMessageId,$imageContext);
 $publicResearchPlan=$allowConnectedSites&&!$ephemeralProtocol&&$initiativeReply===null?vp3_public_research_plan_v1($query):null;
 $meetingResearchPlan=!$ephemeralProtocol&&$initiativeReply===null?vp3_meeting_research_plan_v1($query):null;
 $youtubeFollowup=$allowConnectedSites&&!$ephemeralProtocol&&$initiativeReply===null&&!$youtubeHistoryRequest
@@ -1221,7 +1226,7 @@ $youtubeFollowup=$allowConnectedSites&&!$ephemeralProtocol&&$initiativeReply===n
 $youtubeQuery=$allowConnectedSites&&!$ephemeralProtocol&&!$youtubeHistoryRequest&&$youtubeFollowup===null
     ?agent_connection_youtube_chat_plan_v1($query):null;
 $mediaCommand=$allowConnectedSites&&!$ephemeralProtocol&&($musicSessionRequest||$musicPreferencesRequest||$musicHistoryRequest||vp3_media_chat_command_v2160($query));
-if(!$archiveRecall&&$imageTurn===null&&empty($imageReferenceContext['image_reference_asset_id'])&&!$ephemeralProtocol&&!$mediaCommand&&!$musicPerformanceRequest&&!$initiativeStatusRead&&!$emailRequest&&!$youtubeHistoryRequest&&$youtubeFollowup===null&&$youtubeQuery===null&&$publicResearchPlan===null&&$meetingResearchPlan===null&&$connectedSitePlan===null){
+if(!$correction&&!$archiveRecall&&$imageTurn===null&&empty($imageReferenceContext['image_reference_asset_id'])&&!$ephemeralProtocol&&!$mediaCommand&&!$musicPerformanceRequest&&!$initiativeStatusRead&&!$emailRequest&&!$youtubeHistoryRequest&&$youtubeFollowup===null&&$youtubeQuery===null&&$publicResearchPlan===null&&$meetingResearchPlan===null&&$connectedSitePlan===null){
     $priorAuthority=$currentAuthority;
     $followthroughAuthority=static function()use($pdo,$user,$input,$priorAuthority):void{
         if($priorAuthority)$priorAuthority();
@@ -1244,7 +1249,11 @@ $connectionAuthority=static function()use($pdo,$user,$input,$currentAuthority):v
     vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input);
 };
 $capabilityTool=null;
-if($archiveRecall){
+if($correction){
+    $capabilityTool=vp3_agent_tool_empty_v400();
+    $capabilityTool['handled']=true;
+    $capabilityTool['answer']=vp3_everyday_ack_v1($correction);
+}elseif($archiveRecall){
     if(!$brainAllowed||!knowledge_retrieval_v162_owner_session($user,$principal))throw new RuntimeException('Private Brain access is required.',403);
     $connectionAuthority();
     require_once __DIR__.'/chat-archive-recall-v1.php';
@@ -1382,6 +1391,8 @@ if($transcriptTool===null&&$capabilityTool===null&&!$ephemeralProtocol&&knowledg
 $toolResult=$capabilityTool??$transcriptTool??$reminderTool??$knowledgeTool??$researchRecall??vp3_agent_chat_tool_query_v1($query,$user,$conversationId,$agentContext);
 if(!empty($toolResult['handled']))$toolResult=vp3_agent_tool_authorize_result_v400($toolResult,$user,$query,$agentContext,$principal);
 if(!empty($r6Packet['active'])&&knowledge_r6_unscoped_read($toolResult))$toolResult=vp3_agent_tool_empty_v400();
+$everyday=$correction??($learnable&&($imageTurn===null||isset($toolResult['tool_receipt']))
+    ?vp3_everyday_turn_v1($pdo,$user,$principal,$activeAgentId,$conversationId,$userMessageId,$query,$toolResult):null);
 $homeAttempted=false;$homeResult=null;$responseActions=[];$turnPrepared=null;$turn=[];$knowledgeContext=['scope'=>knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null),'citations'=>[],'provenance'=>[],'homeserver_local_knowledge'=>'not_queried'];
 if(!empty($toolResult['handled'])){
     $runtimePlan=vp3_agent_runtime_tool_plan_v420($userId,$activeAgentId,'chat');$answer=(string)$toolResult['answer'];$context=[];$execution=vp3_agent_runtime_finalize_v420($runtimePlan,chat_execution_v019_tool(),'vp3_tool');$capabilityRoute=['version'=>'v4.20','capability'=>'tools','planned_source'=>'vp3_tool','actual_source'=>'vp3_tool','supported'=>true,'ready'=>true,'fallback_used'=>false,'reason'=>'vp3_tool_handled'];
@@ -1409,9 +1420,9 @@ if(!empty($toolResult['handled'])){
         throw new RuntimeException(vp3_agent_runtime_block_message_v420($runtimePlan));
     }else{
         chat_ai_response_outcome([]);
-        $result=ai_v100_with_service_context($serviceContext,static function()use($query,$history,$user,$principal,$agentContext,$input,$conversationId,$r6Packet,$knowledgeContext,$gmailCapture,$currentAuthority):array{
+        $result=ai_v100_with_service_context($serviceContext,static function()use($query,$history,$user,$principal,$agentContext,$input,$conversationId,$r6Packet,$knowledgeContext,$gmailCapture,$currentAuthority,$everyday):array{
             if($gmailCapture!==null&&$currentAuthority)$currentAuthority();
-            $result=knowledge_retrieval_v162_generate_answer($query,$history,$user,$principal,$agentContext,$input['knowledge_scope']??null,$conversationId,$r6Packet);
+            $result=knowledge_retrieval_v162_generate_answer($query,$history,$user,$principal,$agentContext,$input['knowledge_scope']??null,$conversationId,$r6Packet,$everyday);
             if(!is_array($result)||!array_key_exists('answer',$result)||!isset($result['context'])||!is_array($result['context'])){
                 if($gmailCapture!==null&&$currentAuthority)$currentAuthority();
                 $result=chat_generate_answer_policy_v236($query,$history,$user,$principal,$agentContext,$conversationId);
@@ -1550,6 +1561,9 @@ if($archiveRecall){
     $storedAnswer='A private Chat archive search was requested.';
     $messageContext['sources']=[];$messageContext['actions']=[];$messageContext['skip_brain_archive']=true;
 }
+if($everyday&&!$homeResult&&empty($messageContext['skip_brain_archive'])&&($everyday['request']??'')===hash('sha256',vp3_agent_chat_public_prompt_v2160($query))){
+    $messageContext['everyday_learning_v1']=$everyday;
+}
 $contextJson=json_encode($messageContext,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 $assistantMessageId=0;$verifiedEmailReceipt=null;
 if(!$ephemeralProtocol&&!empty($toolResult['email_outcome_chat_message_id'])){
@@ -1581,7 +1595,11 @@ if($assistantMessageId===0){
             // Only a bound stored assistant turn can confirm a saved playlist or issue a one-use play action.
             $connectionAuthority();
             $toolResult=vp3_music_chat_bind_reply_v1($pdo,$user,$principal,$conversationId,$assistantMessageId,$toolResult);
-            $answer=(string)$toolResult['answer'];$storedAnswer=$answer;
+            $payload=$toolResult['music_chat_v1'];
+            $answer=vp3_everyday_player_answer_v1((string)$toolResult['answer'],$everyday,$payload);
+            if(($everyday['source']??null)==='player'&&!empty($payload['autoplay'])&&!isset($payload['history_operation']))
+                $messageContext['everyday_learning_v1']=$everyday;
+            $storedAnswer=$answer;
             if(isset($toolResult['music_chat_v1']['history_operation']))$storedAnswer='The selected history entry is available in this Chat.';
             $messageContext['music_chat_v1']=vp3_music_chat_result_reference_v1($toolResult['music_chat_v1']);
             $toolReceipt=vp3_tool_receipt_normalize_v1($toolResult['tool_receipt']??null);

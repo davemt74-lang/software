@@ -210,6 +210,52 @@ export async function testDirectory(browser,mobile=browser){
     await click(desk,'Undo last change');await dialog(desk).getByText('Last change undone.',{exact:true}).waitFor();
     await click(desk,'Back');await entry(desk,'tasks').waitFor();
     console.log('PASS live task completion, receipt-only trial, comparison, shared style, revocation and dashboard');
+    // A plain Chat turn has no guided draft ticket. Approval is shared, but
+    // evidence belongs to this private conversation and rechecks on every read.
+    const everyday=async(p,text)=>{
+      const result=await send({fixture_turn:text,everyday:true});
+      await p.evaluate(id=>{
+        const el=document.createElement('div');
+        Object.assign(el.dataset,{chatMessageId:String(id),chatMessageRole:'assistant',chatConversationId:'11'});
+        document.querySelector('#chatThread').append(el);
+        window.dispatchEvent(new CustomEvent('vp3:chat-message-persisted',{detail:{element:el,conversationId:11,agentId:7}}));
+      },result.id);
+      return result;
+    };
+    await click(phone,'Close');
+    const normal=await everyday(phone,'Find sources about community gardens');
+    const chip=(p,id)=>p.locator('[data-chat-message-id="'+id+'"] .vp3-everyday');
+    assert.equal(normal.approach,'standard');
+    await chip(phone,normal.id).click();
+    await dialog(phone).getByText(/One clear topic in your request/).waitFor();
+    await fit(phone);await click(phone,'Close');
+    const correction=await everyday(phone,'Please keep it short.');
+    await chip(phone,correction.id).click();
+    await dialog(phone).getByText('You asked for a change').waitFor();
+    await fit(phone);
+    await click(phone,'Preview my change');
+    await dialog(phone).getByText('Preview ready. Your current approach is unchanged.',{exact:true}).waitFor();
+    await review(desk,'research');
+    await click(desk,'Start 7-day trial');
+    await dialog(desk).getByText('Trial started.').waitFor();
+    await click(phone,'Start 7-day trial');await click(phone,'Reload learning');
+    await dialog(phone).getByText('Seven-day trial',{exact:true}).waitFor();
+    for(let i=0;i<3;i++){
+      await click(phone,'Close');
+      const x=await everyday(phone,'Find sources for garden project '+i);
+      assert.equal(x.approach,'short');await chip(phone,x.id).click();
+      await rate(phone,x.id,'helpful');
+    }
+    await fit(phone);await click(phone,'Keep this approach');
+    await dialog(phone).getByText('Change saved.',{exact:true}).waitFor();
+    await click(desk,'Refresh');await dialog(desk).getByText('Shorter answers',{exact:true}).first().waitFor();
+    await click(desk,'Undo last change');await dialog(desk).getByText('Last change undone.',{exact:true}).waitFor();
+    await click(phone,'Refresh');await dialog(phone).getByText('Approaches VP3 will avoid suggesting').click();
+    await dialog(phone).getByText(/You undid this change/).waitFor();await fit(phone);
+    const restored=await send({fixture_turn:'Find sources on composting',everyday:true});
+    assert.equal(restored.approach,'standard');
+    await click(desk,'Back');await click(phone,'Back');await entry(phone,'tasks').waitFor();
+    console.log('PASS everyday Chat, exact turn, feedback, preview, stale decision, cross-device keep, undo and avoidance');
     await search(phone).fill('my wEeK');assert.equal(await entry(phone,'planning').count(),1);
     await search(phone).fill('planning');assert.equal(await entry(phone,'planning').count(),1);
     await search(phone).fill('nonexistent');await dialog(phone).getByText('No matches.',{exact:false}).waitFor();

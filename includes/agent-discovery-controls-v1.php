@@ -122,7 +122,7 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
     if($cid<1||$aid<0||vp3_participant_scope_v1()!==null||!has_permission('chat.access',$user))throw new RuntimeException('Private Chat required.',403);
     return vp3_initiative_in_scope_v1($user,$aid,static function()use($pdo,$user,$aid,$cid,$input):array{
         $write=!in_array($input['action']??null,['read','education_home','education_open','education_status','education_sources','education_create','education_workshop'],true);
-        if(($input['action']??null)==='specialist_learning'&&in_array($input['operation']??null,['open','check','overview','tasks','offers'],true))$write=false;
+        if(($input['action']??null)==='specialist_learning'&&in_array($input['operation']??null,['open','check','overview','tasks','offers','recent'],true))$write=false;
         if(($input['action']??null)==='specialist_dashboard'&&in_array($input['operation']??null,['open','source','prompts'],true))$write=false;
         if((($input['action']??null)==='home_directory'&&($input['operation']??null)==='list')
             ||(($input['action']??null)==='personal_home'&&($input['operation']??null)==='load'))$write=false;
@@ -140,6 +140,15 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
             if(($input['action']??null)==='specialist_learning'){
                 if(($input['scope']??null)!==$scope)throw new RuntimeException('This Chat changed.',409);
                 require_once __DIR__.'/agent-discovery-learning-v1.php';
+                if(in_array($input['operation']??null,['recent','playback'],true)){
+                    $play=$input['operation']==='playback';
+                    $keys=['action','owner','agent','cid','scope','csrf_token','operation'];
+                    if($play)array_push($keys,'reply','play','play_action');
+                    if(array_diff(array_keys($input),$keys))throw new InvalidArgumentException('Unexpected feedback field.',422);
+                    $identity=['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope];
+                    if($play)return $identity+['confirmed'=>vp3_everyday_confirm_play_v1($pdo,$live,$aid,$cid,$scope,$input)];
+                    return $identity+['recent'=>vp3_everyday_recent_v1($pdo,$live,$aid,$cid,$scope)];
+                }
                 if(($input['operation']??null)==='overview'){
                     if(array_diff(array_keys($input),['action','owner','agent','cid','scope','csrf_token','operation']))
                         throw new InvalidArgumentException('Unexpected dashboard field.',422);
@@ -207,16 +216,17 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 require_once __DIR__.'/agent-personal-feed-v1.php';
                 $personal=vp3_personal_notices_v1($pdo,$live,$binding,$row['body']);
             }
-            $reviews=[];
+            $reviews=[];$recent=[];
             if(!$write||$notice){
                 try{
                     require_once __DIR__.'/agent-discovery-learning-v1.php';
                     $reviews=vp3_monitor_attention_v1($pdo,$live,$aid,$cid,$scope);
+                    $recent=vp3_everyday_recent_v1($pdo,$live,$aid,$cid,$scope);
                 }catch(Throwable $error){
                     error_log('Specialist review refresh unavailable ['.get_class($error).'].');
                 }
             }
-            return vp3_discovery_public_v1($row,$now)+['learning_reviews'=>$reviews,'home'=>vp3_discovery_home_v1($pdo,$live,$aid,'curiosity'),'personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
+            return vp3_discovery_public_v1($row,$now)+['recent'=>$recent,'learning_reviews'=>$reviews,'home'=>vp3_discovery_home_v1($pdo,$live,$aid,'curiosity'),'personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
         };
         return $write?vp3_initiative_followthrough_transaction_v1($pdo,$work):$work();
     });
