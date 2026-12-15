@@ -222,7 +222,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
       const serverTime=Date.parse(response.headers.get('Date'));
       if(Number.isFinite(serverTime))clockOffset=serverTime-Date.now();
       if(state&&state.scope!==s.scope)closeDirectory();
-      state=s;updateBar();
+      state=s;updateBar();updateReviews(Array.isArray(s.learning_reviews)?s.learning_reviews:[]);
       if(change)saving('');
       fillPosts();
       if(panel.open){
@@ -606,6 +606,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
   }
   // Each example prepares a draft through Chat's existing composer guard.
   // Never interpret a display name, activity or saved layout as a command.
+  let updateReviews=()=>{};
   function installDirectory(){
     const examples={
       production:[['Plan a shoot','Outline a shot list for a one-minute product demo.'],['Check production needs','Help me identify missing assets for my next production.']],
@@ -643,16 +644,48 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     const launcher=button('Specialists',start,'vp3-specialists-open');
     launcher.setAttribute('aria-haspopup','dialog');launcher.setAttribute('aria-label','My specialists');
     bar.append(launcher);
-    let active=null,participant=0;
+    let active=null,participant=0,reviews=[];
+    const number=node('span','','vp3-monitor-count');
+    launcher.append(number);
+    updateReviews=items=>{
+      const cid=current(),scope=state?.scope;
+      reviews=!participant&&scope&&cid===state?.cid?items.filter(r=>r&&typeof r.kind==='string'&&
+        (Object.hasOwn(examples,r.kind)||Object.hasOwn(native,r.kind))):[];
+      number.textContent=reviews.length?String(reviews.length):'';
+      const summary=reviews.length?reviews.length+' learning '+(reviews.length===1?'review':'reviews')+' waiting':'';
+      launcher.title=summary;launcher.setAttribute('aria-description',summary);
+      const keep=new Set();
+      for(const r of reviews){
+        if(!Number.isSafeInteger(r.message_id)||r.message_id<1)continue;
+        const post=thread.querySelector('[data-chat-message-role="assistant"][data-chat-conversation-id="'+cid+'"][data-chat-message-id="'+r.message_id+'"]');
+        if(!post)continue;
+        let link=post.querySelector('.vp3-monitor-open');
+        if(!link){
+          link=button('Review suggested change',()=>{
+            if(current()===cid&&state?.scope===scope&&reviews.some(n=>n.kind===r.kind&&n.message_id===r.message_id))
+              start({kind:r.kind,reply:0});
+          },'vp3-guided-review vp3-monitor-open');
+          (post.querySelector('.message-body')||post).append(link);
+        }
+        keep.add(link);
+      }
+      thread.querySelectorAll('.vp3-monitor-open').forEach(n=>{if(!keep.has(n))n.remove();});
+    };
+    function reviewChanged(kind,outcomes,phase){
+      const next=reviews.filter(r=>r.kind!==kind);
+      if(phase==='learning'&&outcomes.monitor?.attention)next.push({kind,message_id:outcomes.monitor.post});
+      updateReviews(next);
+    }
     // Listen only after an explicit guided draft. A generic update or an adjacent
     // message cannot receive the control unless the server verifies the pair.
     let pending=null;
     function clearReview(){
-      pending=null;
+      pending=null;updateReviews([]);
       thread.querySelectorAll('.vp3-guided-review').forEach(n=>n.remove());
     }
     window.addEventListener('vp3:chat-message-persisted',async event=>{
       const ticket=pending,post=event.detail?.element,id=Number(post?.dataset?.chatMessageId);
+      if(reviews.some(r=>r.message_id===id))updateReviews(reviews);
       if(!ticket||ticket.expires<Date.now()||ticket.cid!==current()||ticket.scope!==state?.scope||
         participant||event.detail.agentId!==agent||Number(event.detail.conversationId)!==ticket.cid||
         !Number.isSafeInteger(id)||id<=ticket.floor||post.dataset.chatMessageRole!=='assistant'||
@@ -668,7 +701,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         if(!data.ok||pending!==ticket||!thread.contains(post)||participant||current()!==ticket.cid||s?.cid!==ticket.cid||
           s.scope!==state?.scope||s.scope!==ticket.scope||s.owner!==owner||s.agent!==agent||l?.stamp!==ticket.stamp||
           l.kind!==ticket.kind||l.prefix!==ticket.prefix||!l.replies.some(r=>r.reply===id&&!r.choice))return;
-        pending=null;
+        pending=null;reviewChanged(l.kind,l.outcomes,l.phase);
         const b=button('Rate this reply',()=>{
           if(ticket.cid===current()&&ticket.scope===state?.scope)start({kind:ticket.kind,reply:id});
         },'vp3-guided-review');
@@ -683,7 +716,9 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     });
     window.addEventListener('vp3:chat-specialists-changed',()=>active?.refresh());
     window.addEventListener('vp3:specialist-management-updated',event=>{
-      if(event.detail?.ownerBinding===window.STONEFELLOW_SPECIALIST_MANAGEMENT?.ownerBinding)active?.check(event.detail?.state);
+      if(event.detail?.ownerBinding===window.STONEFELLOW_SPECIALIST_MANAGEMENT?.ownerBinding){
+        updateReviews([]);active?.check(event.detail?.state);
+      }
     });
     function start(target=null){
       const cid=current(),scope=state?.scope;
@@ -725,7 +760,11 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         search.setAttribute('aria-label','Search specialists');
         tools.append(search,button('Learning dashboard',()=>void load(null,'',true)),button('Manage specialists',()=>settings()));
         const list=node('div','','vp3-directory-list');
-        body.replaceChildren(tools,list);
+        body.replaceChildren(tools);
+        const count=reviews.filter(r=>directory.items.some(i=>i.id===r.kind)).length;
+        if(count)body.append(button(count+(count===1?' approach needs review':' approaches need review'),
+          ()=>void load(null,'','decline'),'vp3-monitor-jump'));
+        body.append(list);
         if(!directory.editable)status.textContent='Update VP3 to change your pins.';
         const draw=()=>{
           list.replaceChildren();
@@ -800,25 +839,30 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         }
         if(hadFocus)(activity.querySelector('button')||activity).focus({preventScroll:true});
       }
-      function renderOverview(items){
+      function renderOverview(items,initial){
         if(!Array.isArray(items)||!directory||items.some(r=>!directory.items.some(i=>i.id===r.kind)))throw Error('Access changed');
+        updateReviews(items.filter(r=>r.monitor?.attention).map(r=>({kind:r.kind,message_id:reviews.find(n=>n.kind===r.kind)?.message_id||0})));
         const root=node('section','','vp3-outcome-overview'),list=node('div'),top=node('div','','vp3-learn-tag');
         top.append(node('span','Private to this agent'),button('Refresh',()=>void load(null,'',true)));
         const stats=node('div','','vp3-outcome-stats');
-        for(const [label,test] of [['In trial',r=>r.phase==='trial'],['To review',r=>r.phase==='review'],['Shared',r=>r.shared]]){
+        for(const [label,test] of [['In trial',r=>r.phase==='trial'],['To review',r=>r.phase==='review'||r.monitor?.attention],['Shared',r=>r.shared]]){
           const box=node('div');box.append(node('strong',String(items.filter(test).length)),node('small',label));stats.append(box);
         }
         const filter=node('select');filter.setAttribute('aria-label','Filter learning dashboard');
-        for(const [key,label] of [['all','All specialists'],['trial','In trial'],['review','To review'],['shared','Shared approaches'],['tracked','Linked tasks'],['paused','Paused']]){
+        for(const [key,label] of [['all','All specialists'],['decline','Results slipped'],['monitor','Kept approaches'],['trial','In trial'],['review','To review'],['shared','Shared approaches'],['tracked','Linked tasks'],['paused','Paused']]){
           filter.append(new Option(label,key));
         }
+        if(initial==='decline')filter.value='decline';
         const priority={review:0,trial:1,preview:2,learning:3,paused:4};
+        const rank=r=>r.monitor?.attention?-1:priority[r.phase];
         const phases={review:'Review now',trial:'Trial',preview:'Preview',learning:'Learning',paused:'Paused'};
         function draw(){
           list.replaceChildren();
           const rows=items.filter(r=>filter.value==='all'||r.phase===filter.value||
+            filter.value==='monitor'&&r.monitor||filter.value==='decline'&&r.monitor?.level==='decline'||
+            filter.value==='review'&&r.monitor?.attention||
             filter.value==='shared'&&r.shared||filter.value==='tracked'&&r.tracked);
-          rows.sort((a,b)=>priority[a.phase]-priority[b.phase]||(b.when||0)-(a.when||0));
+          rows.sort((a,b)=>rank(a)-rank(b)||(b.when||0)-(a.when||0));
           for(const r of rows){
             const item=directory.items.find(i=>i.id===r.kind);
             const entry=button('',()=>{returnToOverview=true;openLearning(item);},'vp3-outcome-entry');
@@ -827,6 +871,16 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             entry.dataset.phase=r.phase;entry.setAttribute('aria-label','Review learning for '+item.name);
             entry.append(node('small',[r.style,r.shared?'Shared':'',r.tracked?r.tracked+' linked':'',
               r.phase==='trial'?'Ends '+new Date(r.until*1000).toLocaleDateString():''].filter(Boolean).join(' · ')));
+            if(r.monitor){
+              const m=r.monitor;
+              if(m.attention){tag.textContent='Review results';entry.dataset.phase='review';}
+              const label=m.level==='decline'?(m.attention?'Results slipped':'Watching quietly'):
+                m.level==='collecting'?'Collecting results':m.level==='watching'?'Watching':'Holding steady';
+              const note=node('small',label+' · '+m.label+' · '+m.benchmark.join('/')+' kept → '+
+                (m.recent[1]?m.recent.join('/')+' recent':'no new results'));
+              if(m.attention)note.className='vp3-monitor-warning';
+              entry.append(note);
+            }
             if(r.decision){
               const m=r.saved_measure;
               entry.append(node('small','Last decision · '+r.decision+' · '+new Date(r.when*1000).toLocaleDateString()+
@@ -882,13 +936,56 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             return;
           }
           head.append(node('h3',style(l.candidate||l.current)));
+          const m=results.monitor,repair=results.repair;
+          if(m&&l.phase==='learning'){
+            const card=node('section','','vp3-monitor');
+            const slipping=m.level==='decline';
+            card.dataset.level=m.level;
+            const heading={collecting:'Checking your saved approach',steady:'Holding steady',watching:'Watching recent results',
+              decline:m.attention?'Results slipped':'Watching quietly'}[m.level];
+            card.append(node('strong',heading),hint('Compared with the trial you kept on '+new Date(m.at*1000).toLocaleDateString()+'.'));
+            for(const g of m.metrics){
+              const group=node('div','','vp3-monitor-group');
+              group.append(node('strong',g.label));
+              for(const [label,score] of [['Kept',g.benchmark],['Recent',g.recent]]){
+                const line=node('div'),bar=node('progress');bar.max=score[1]||1;bar.value=score[0];
+                bar.setAttribute('aria-label',label+' '+g.label);
+                line.append(node('small',label),bar,node('small',score[1]?score.join('/'):'—'));group.append(line);
+              }
+              if(g.delta!==null)group.append(node('small',g.delta===0?'No change':Math.abs(g.delta)+' percentage points '+(g.delta>0?'higher':'lower')));
+              else group.append(node('small',(3-g.recent[1])+' more '+(g.recent[1]===2?'result':'results')+' needed for comparison'));
+              card.append(group);
+            }
+            if(slipping){
+              card.append(hint(results.shared?'Your saved approach is still active. Sharing is on hold until results improve.':
+                'Your saved approach stays active until you approve a trial.'),
+                node('strong','Suggested correction · '+style(m.suggested)),node('p',cue(m.suggested),'vp3-learn-cue'),
+                row(act('Preview correction','correct',{token:m.token},true),
+                  act(m.attention?'Keep watching':'Show review again',m.attention?'acknowledge':'revisit',{token:m.token})),
+                hint('Keep watching clears the alert until these results change.'));
+            }
+            const how=node('details');how.append(node('summary','When VP3 flags a change'),
+              hint('VP3 checks up to five recent results of the same kind. A review needs at least three results, two misses and a drop of 20 percentage points or more. A new trial needs your approval.'));
+            card.append(how);head.append(card);
+          }
+          if(repair){
+            const card=node('section','','vp3-monitor');
+            card.dataset.level=!repair.valid?'decline':repair.reached?'steady':'watching';
+            card.append(node('strong','Recovery goal · '+repair.label),
+              hint('Match the saved '+repair.target.join('/')+' rate over at least three new results. '+(repair.during[1]?'Trial so far · '+repair.during.join('/')+'.':'')));
+            if(!repair.valid)card.append(hint('The original results changed. Close this proposal or stop the trial and review the latest evidence.'));
+            else if(repair.reached)card.append(hint('Recovery goal reached. Other review checks still apply.'));
+            head.append(card);
+          }
           if(paused){
             head.append(hint('Your saved approach is on hold. New guided trials and ratings are paused.'),row(act('Resume learning','resume',{},true)));
           }else if(preview){
             if(results.from)head.append(hint('Adapted from '+specialistName(results.from)+'. This trial uses your own results.'));
             head.append(hint('Current approach · '+style(l.current)),node('p',cue(l.candidate),'vp3-learn-cue'),
-              hint('This changes guided Chat requests and eligible private planning for this specialist. Only your explicit ratings count. Two consecutive corrections or five ratings end the trial early.'),
-              row(act('Start 7-day trial','start',{},true),act('Dismiss','dismiss')));
+              hint('This changes guided Chat requests and eligible private planning. VP3 checks work results and your ratings separately. Two consecutive corrections or five ratings end the trial early.'));
+            const approval=row();
+            if(!repair||repair.valid)approval.append(act('Start 7-day trial','start',{},true));
+            approval.append(act('Dismiss','dismiss'));head.append(approval);
           }else{
             if(l.candidate||l.current!=='standard')head.append(node('p',cue(l.candidate||l.current),'vp3-learn-cue'));
             if(trial)head.append(hint('Active until '+new Date(l.until*1000).toLocaleString()+'. You can stop at any time.'));
@@ -932,6 +1029,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
                 'Helpful replies went '+(d>0?'up ':'down ')+Math.abs(d)+' percentage points.'));
               const actions=row();
               if(l.comparison.can_keep)actions.append(act('Keep this approach','keep',{},true));
+              else if(repair&&!repair.reached)head.append(hint('Keep becomes available only after the recovery goal and the regular trial checks pass.'));
               else head.append(hint('Keep a change after three helpfulness ratings or three comparable results in each period. It needs a majority of successes and an improvement wherever a comparison is available.'));
               actions.append(act(trial?'Stop trial':'Restore original','restore'));head.append(actions);
             }
@@ -953,7 +1051,8 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             if(!during){
               const share=node('div','','vp3-outcome-share');
               if(results.shared||results.can_share){
-                share.append(hint('Offer only the approved response style to your other specialists. Each needs a separate trial.'),
+                share.append(hint(results.shared&&m?.level==='decline'?'New trials from this offer are blocked until results recover. You can also stop sharing.':
+                  'Offer only the approved response style to your other specialists. Each needs a separate trial.'),
                   act(results.shared?'Stop sharing':'Share this approach','share',{shared:!results.shared}));
               }
               if(!results.offers)share.append(act('See shared approaches','offers'));
@@ -1019,13 +1118,18 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             controls.append(details);
           }
           const actions=row();
+          if(m&&l.phase==='learning'&&(m.can_notify||m.notify)){
+            controls.append(node('h3','Private review alerts'),
+              hint('Optional Main Feed notice for this specialist. At most once a day when results slip. No task titles or message text.'),
+              row(act(m.notify?'Stop Main Feed alerts':'Notify me in Main Feed','notify',{enabled:!m.notify})));
+          }
           if(l.undo&&l.phase==='learning')actions.append(act('Undo last change','undo'));
           if(!paused)actions.append(act('Pause learning','pause'));
           const forget=button('Forget learning',()=>{
             if(window.confirm('Clear this specialist’s ratings, trials and learned preferences for this agent? Your Chat messages and saved prompts stay in place.'))void update('forget');
           });
           actions.append(forget);
-          controls.append(hint('Private to this agent and specialist. Learning stores ratings and message references. It cannot send messages or change permissions.'),actions);
+          controls.append(hint('Private to this agent and specialist. Learning uses ratings, result counts and references to saved replies. Only approved private alerts can be posted.'),actions);
           root.append(controls);
         }
         async function update(operation,extra={}){
@@ -1057,7 +1161,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
               }
               status.textContent='Chat is busy or has a draft. Your question is still here.';modal.scrollTop=0;return;
             }
-            currentReview=l;render(l);modal.scrollTop=0;clearTimeout(expiry);
+            currentReview=l;reviewChanged(l.kind,l.outcomes,l.phase);render(l);modal.scrollTop=0;clearTimeout(expiry);
             if(operation==='tasks'||operation==='offers'){
               const destination=root.querySelector(operation==='tasks'?'[data-picker="active"]':'.vp3-outcome-share');
               if(destination)requestAnimationFrame(()=>{if(active())destination.scrollIntoView({block:'center'});});
@@ -1069,6 +1173,8 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             }
             if(l.phase==='trial')expiry=setTimeout(()=>{if(active())void update('open');},Math.max(3000,l.remaining*1000+1000));
             status.textContent=({rate:'Rating saved.',remove:'Rating removed.',start:'Trial started.',keep:'Change saved.',restore:'Original approach restored.',
+              notify:l.outcomes.monitor?.notify?'Main Feed alerts on.':'Main Feed alerts off.',
+              acknowledge:'Watching for new results.',revisit:'Review restored.',
               track:'Task linked.',untrack:'Tracking stopped.',share:l.outcomes.shared?'Approach shared.':'Sharing stopped.',
               undo:'Last change undone.',forget:'Learning cleared.',resume:'Learning resumed.',pause:'Learning paused.'})[operation]||'';
           }catch{
@@ -1291,7 +1397,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           if(!response.ok||data.ok!==true||result?.owner!==owner||result.agent!==agent||result.cid!==cid||result.scope!==scope)
             throw Error('Unconfirmed');
           status.textContent='';body.inert=false;back.disabled=false;modal.scrollTop=0;
-          if(overview){renderOverview(result.overview);return;}
+          if(overview){renderOverview(result.overview,overview);return;}
           if(item){
             if(!Object.hasOwn(examples,item.id)||result.home?.kind!==item.id||!result.home.stamp||
               result.kind!==item.id||result.stamp!==result.home.stamp||!Array.isArray(result.prompts?.items)||

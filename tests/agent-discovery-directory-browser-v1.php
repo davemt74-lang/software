@@ -10,6 +10,12 @@ ob_end_clean();
 echo json_encode($full['directory']['items'],JSON_THROW_ON_ERROR)."\n";
 while(($raw=fgets(STDIN))!==false){
     $params=json_decode($raw,true,10,JSON_THROW_ON_ERROR);
+    if(isset($params['fixture_monitor_delivery'])){
+        $posted=vp3_learning_pending_v1($pdo,$owner,vp3_initiative_policy_v1($owner,7));
+        $id=$pdo->query("SELECT MAX(id) FROM chat_messages WHERE conversation_id=11 AND context_json LIKE '%specialist_review_v1%'")->fetchColumn();
+        echo json_encode(['posted'=>$posted,'id'=>(int)$id])."\n";
+        continue;
+    }
     if(isset($params['fixture_task'])){
         $meta=json_encode(['conversation_id'=>11,'task_status'=>$params['fixture_task']]);
         if(isset($params['id'])){

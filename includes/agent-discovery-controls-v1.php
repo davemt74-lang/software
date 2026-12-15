@@ -144,7 +144,7 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                     if(array_diff(array_keys($input),['action','owner','agent','cid','scope','csrf_token','operation']))
                         throw new InvalidArgumentException('Unexpected dashboard field.',422);
                     return ['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope,
-                        'overview'=>array_values(vp3_outcome_roster_v1($pdo,$live,$aid,$scope))];
+                        'overview'=>array_values(vp3_outcome_roster_v1($pdo,$live,$aid,$scope,$cid))];
                 }
                 return ['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope,
                     'learning'=>vp3_response_learning_v1($pdo,$live,$aid,$cid,$scope,$input)];
@@ -207,7 +207,16 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 require_once __DIR__.'/agent-personal-feed-v1.php';
                 $personal=vp3_personal_notices_v1($pdo,$live,$binding,$row['body']);
             }
-            return vp3_discovery_public_v1($row,$now)+['home'=>vp3_discovery_home_v1($pdo,$live,$aid,'curiosity'),'personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
+            $reviews=[];
+            if(!$write||$notice){
+                try{
+                    require_once __DIR__.'/agent-discovery-learning-v1.php';
+                    $reviews=vp3_monitor_attention_v1($pdo,$live,$aid,$cid,$scope);
+                }catch(Throwable $error){
+                    error_log('Specialist review refresh unavailable ['.get_class($error).'].');
+                }
+            }
+            return vp3_discovery_public_v1($row,$now)+['learning_reviews'=>$reviews,'home'=>vp3_discovery_home_v1($pdo,$live,$aid,'curiosity'),'personal'=>$personal,'filing'=>vp3_learning_can_file_v1($pdo,$live),'scope'=>$scope,'owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid];
         };
         return $write?vp3_initiative_followthrough_transaction_v1($pdo,$work):$work();
     });

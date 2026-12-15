@@ -210,7 +210,7 @@ function vp3_outcome_positive_v1(array $b): bool
 
 /** One permission-filtered settings lookup. Only a proven, explicitly shared
  * style key crosses roles. Review notes and raw evidence stay with the owner. */
-function vp3_outcome_roster_v1(PDO $pdo,array $user,int $agent,string $scope,bool $offersOnly=false): array
+function vp3_outcome_roster_v1(PDO $pdo,array $user,int $agent,string $scope,int $cid,bool $offersOnly=false): array
 {
     $management=vp3_specialist_management_state_v1($pdo,$user);
     if(!$management['ready'])throw new RuntimeException('Specialist access changed.',403);
@@ -225,6 +225,9 @@ function vp3_outcome_roster_v1(PDO $pdo,array $user,int $agent,string $scope,boo
         $b=$record?json_decode($record['body_json'],true,12):vp3_response_initial_v1($stamp);
         if(!vp3_response_valid_v1($kind,$b)||$b['stamp']!==$stamp)continue;
         $shared=!empty($b['progress']['shared'])&&vp3_outcome_positive_v1($b);
+        if($offersOnly&&!$shared)continue;
+        $monitor=vp3_monitor_live_v1($pdo,$user,$agent,$cid,$kind,$b);
+        if(!empty($monitor['token']))$shared=false;
         if($offersOnly){
             if($shared)$items[$kind]=['kind'=>$kind,'style'=>$b['style'],'token'=>hash('sha256',
                 json_encode([$stamp,(int)$record['revision'],$b['style']],JSON_THROW_ON_ERROR))];
@@ -234,16 +237,16 @@ function vp3_outcome_roster_v1(PDO $pdo,array $user,int $agent,string $scope,boo
         $items[$kind]=['kind'=>$kind,'phase'=>vp3_response_phase_v1($b,$now),
             'style'=>vp3_response_styles_v1($kind)[vp3_response_effective_v1($b,$now)]['label'],
             'decision'=>$last['decision']??null,'when'=>$last['at']??null,'shared'=>$shared,
-            'saved_measure'=>$last['measure']??null,'tracked'=>$b['paused']?0:count($b['progress']['links']??[]),
+            'monitor'=>vp3_monitor_summary_v1($monitor),'saved_measure'=>$last['measure']??null,'tracked'=>$b['paused']?0:count($b['progress']['links']??[]),
             'until'=>$b['test']['until']??0];
     }
     return $items;
 }
 
-function vp3_outcome_offer_v1(PDO $pdo,array $user,int $agent,string $scope,string $kind,mixed $from,mixed $token): array
+function vp3_outcome_offer_v1(PDO $pdo,array $user,int $agent,string $scope,int $cid,string $kind,mixed $from,mixed $token): array
 {
     if(!is_string($from)||$from===$kind||!is_string($token))throw new InvalidArgumentException('Choose another specialist.',422);
-    $offer=vp3_outcome_roster_v1($pdo,$user,$agent,$scope,true)[$from]??null;
+    $offer=vp3_outcome_roster_v1($pdo,$user,$agent,$scope,$cid,true)[$from]??null;
     if(!$offer||!hash_equals($offer['token'],$token))throw new RuntimeException('Shared approach has changed.',409);
     return $offer;
 }
@@ -279,7 +282,12 @@ function vp3_outcome_snapshot_v1(PDO $pdo,array $user,int $aid,int $cid,array $b
         $r=$byReply[$link['reply']]??null;
         $ev['tracked'][]=['reply'=>$link['reply'],'title'=>$r['title']??null,'state'=>$r['state']??'unavailable'];
     }
-    $ev['shared']=$progress['shared'];$ev['can_share']=vp3_outcome_positive_v1($b);
+    $saved=vp3_monitor_saved_v1($b);
+    $ev['monitor']=$saved?vp3_monitor_compare_v1($saved,$prior,$b['ratings']):null;
+    $ev['repair']=$saved?vp3_monitor_recovery_v1($saved,$ev['monitor'],$after,$b['test']['ratings']??[]):null;
+    if($ev['repair']&&!$ev['repair']['reached'])$ev['can_keep']=false;
+    $ev['shared']=$progress['shared'];
+    $ev['can_share']=empty($ev['monitor']['token'])&&vp3_outcome_positive_v1($b);
     $ev['from']=$progress['from']['kind']??null;
     return $ev;
 }

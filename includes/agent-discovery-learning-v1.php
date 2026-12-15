@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-customization-v1.php';
 require_once __DIR__.'/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/agent-discovery-outcomes-v1.php';
+require_once __DIR__.'/agent-discovery-monitor-v1.php';
 
 /** Only these versioned instructions can enter a private plan. No model text, owner
  * content, ratings, question IDs or history are forwarded to the planner. */
@@ -69,6 +70,10 @@ function vp3_response_initial_v1(string $stamp,int $after=0): array
 
 function vp3_response_valid_v1(string $kind,mixed $b): bool
 {
+    if(is_array($b)&&array_key_exists('monitor',$b)){
+        if(!vp3_monitor_valid_v1($b['monitor'],$b))return false;
+        unset($b['monitor']);
+    }
     if(is_array($b)&&array_key_exists('progress',$b)){
         if(!vp3_outcome_progress_valid_v1($b['progress']))return false;
         unset($b['progress']);
@@ -238,7 +243,7 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     $kind=$input['kind']??null;$op=$input['operation']??null;
     if(!is_string($kind)||!isset(vp3_specialist_catalog_v1()[$kind])||!in_array($op,
         ['open','check','rate','remove','preview','start','dismiss','keep','restore','revise','pause','resume','undo','forget',
-            'tasks','track','untrack','share','offers','borrow'],true))
+            'tasks','track','untrack','share','offers','borrow','correct','acknowledge','revisit','notify'],true))
         throw new InvalidArgumentException('Choose a specialist and action.',422);
     $mutate=!in_array($op,['open','check','tasks','offers'],true);
     $keys=['action','owner','agent','cid','scope','csrf_token','operation','kind'];
@@ -247,6 +252,8 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     if($op==='track')array_push($keys,'reply','hash','task','key');
     if($op==='untrack')$keys[]='reply';
     if($op==='share')$keys[]='shared';
+    if($op==='notify')$keys[]='enabled';
+    if(in_array($op,['correct','acknowledge','revisit'],true))$keys[]='token';
     if($op==='borrow')array_push($keys,'donor','token');
     if(in_array($op,['preview','revise','start','keep','track'],true))$keys[]='outcome_revision';
     if($op==='rate')$keys[]='choice';
@@ -289,6 +296,11 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     $outcomes=vp3_outcome_snapshot_v1($pdo,$user,$agent,$cid,$during?$original:$pairs,$during?$pairs:[],
         $phase==='paused'?vp3_response_initial_v1($stamp):$b,$during,$decision);
     $decision['can_keep']=$outcomes['can_keep'];
+    $monitor=$outcomes['monitor'];
+    if($monitor){
+        $monitor['can_notify']=$access['activity_mode']==='proactive'&&vp3_monitor_feed_v1($pdo,$owner,$agent,$cid);
+        $outcomes['monitor']=$monitor;
+    }
     if(in_array($op,['tasks','offers','track','untrack','share','borrow'],true))$require(!$rebound&&$phase!=='paused');
     if($op==='tasks'){
         $require(in_array($phase,['learning','trial'],true));
@@ -298,20 +310,37 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     }
     if($op==='offers'){
         $require($phase==='learning');
-        $outcomes['offers']=array_values(array_filter(vp3_outcome_roster_v1($pdo,$user,$agent,$scope,true),
+        $outcomes['offers']=array_values(array_filter(vp3_outcome_roster_v1($pdo,$user,$agent,$scope,$cid,true),
             static fn($offer)=>$offer['kind']!==$kind&&$offer['style']!==$b['style']));
     }
     if($mutate){
         $require(!$rebound||$op==='forget');
         $t=$b['test'];$wanted=$input['style']??null;
+        // Promote the prior release's benchmark on the first explicit change.
+        // A read never updates settings, and history rollover cannot erase a saved benchmark.
+        if(!isset($b['monitor'])&&($legacy=vp3_monitor_saved_v1($b)))$b['monitor']=$legacy;
         if(isset($input['outcome_revision'])||($op==='keep'&&($outcomes['groups']||$links))||$op==='track')
             $require(($input['outcome_revision']??null)===$outcomes['revision']);
+        if(in_array($op,['correct','acknowledge','revisit','notify'],true)){
+            $require($phase==='learning'&&$monitor!==null);
+            if($op==='notify'){
+                $require(is_bool($input['enabled']??null)&&(!$input['enabled']||$monitor['can_notify']));
+            }else{
+                $require($monitor['token']!==null&&$monitor['token']===($input['token']??null));
+                if($op==='correct')$wanted=$monitor['suggested'];
+            }
+        }
         if($op==='borrow'){
             $require($phase==='learning');
-            $offer=vp3_outcome_offer_v1($pdo,$user,$agent,$scope,$kind,$input['donor']??null,$input['token']??null);
+            $offer=vp3_outcome_offer_v1($pdo,$user,$agent,$scope,$cid,$kind,$input['donor']??null,$input['token']??null);
             $wanted=$offer['style'];$progress['from']=['kind'=>$offer['kind'],'token'=>$offer['token']];
         }
         switch($op){
+            case 'notify':
+                $b['monitor']['notify']=$input['enabled'];break;
+            case 'acknowledge':case 'revisit':
+                $require($monitor['attention']===($op==='acknowledge'));
+                $b['monitor']['quiet']=$op==='acknowledge'?$monitor['token']:null;break;
             case 'track':
                 $require(in_array($phase,['learning','trial'],true)&&count($outcomes['tracked'])<5);
                 $id=$input['task']??null;$reply=$input['reply']??null;
@@ -360,18 +389,23 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
                     $b['test']['ended']=$phase==='review'||vp3_response_phase_v1($b,$now)==='review';
                 }else $b['ratings']=$ratings;
                 break;
-            case 'preview':case 'revise':case 'borrow':
+            case 'correct':case 'preview':case 'revise':case 'borrow':
                 $require($op==='revise'?$during:$phase==='learning');
                 if(!is_string($wanted)||!isset($styles[$wanted])||$wanted===$b['style']||$wanted===($t['style']??null))
                     throw new InvalidArgumentException('Choose a different approach.',422);
                 if($during)vp3_response_record_v1($b,'revised',$t['style'],$now,$outcomes['basis']);
+                if($monitor&&$monitor['token']){
+                    $b['monitor']['repair']=['metric'=>$monitor['metric'],'token'=>$monitor['token']];
+                }elseif(isset($b['monitor']))$b['monitor']['repair']=null;
                 $b['test']=['style'=>$wanted,'after'=>vp3_response_fence_v1($pdo,$cid),'started'=>0,'until'=>0,'ended'=>false,'ratings'=>[]];
                 break;
             case 'start':
                 $require($phase==='preview');
+                // A preview cannot silently turn into a repair or start after the concern has gone away.
+                $require(($b['monitor']['repair']['token']??null)===($monitor['token']??null));
                 if($progress['from']){
                     $from=$progress['from'];
-                    $offer=vp3_outcome_offer_v1($pdo,$user,$agent,$scope,$kind,$from['kind'],$from['token']);
+                    $offer=vp3_outcome_offer_v1($pdo,$user,$agent,$scope,$cid,$kind,$from['kind'],$from['token']);
                     $require($offer['style']===$t['style']);$progress['from']=null;
                 }
                 $b['test']['after']=vp3_response_fence_v1($pdo,$cid);
@@ -380,16 +414,30 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
             case 'dismiss':
                 $require($phase==='preview');
                 vp3_response_record_v1($b,'dismissed',$t['style'],$now);
+                if(isset($b['monitor']['repair']))$b['monitor']['quiet']=$b['monitor']['repair']['token'];
                 $b['test']=null;break;
             case 'restore':case 'keep':
                 $require($during&&($op==='restore'||$decision['can_keep']));
                 vp3_response_record_v1($b,$op==='keep'?'kept':'restored',$t['style'],$now,$outcomes['basis']);
-                if($op==='keep'){$b['previous']=$b['style'];$b['style']=$t['style'];}
+                if($op==='keep'){
+                    $b['previous']=$b['style'];$b['style']=$t['style'];
+                    $next=vp3_monitor_benchmark_v1($b['history'][0],$outcomes['groups']);
+                    if($next){
+                        if(isset($b['monitor']))$next['previous']=array_intersect_key($b['monitor'],array_flip(['at','style','bench']));
+                        $next['notify']=$b['monitor']['notify']??false;
+                        $next['sent']=$b['monitor']['sent']??null;
+                        $b['monitor']=$next;
+                    }else unset($b['monitor']);
+                }
                 $b['test']=null;$b['ratings']=[];$b['after']=vp3_response_fence_v1($pdo,$cid);
                 break;
             case 'undo':
                 $require($phase==='learning'&&$b['previous']!==null);
                 vp3_response_record_v1($b,'undo',$b['previous'],$now);
+                $prior=$b['monitor']['previous']??null;
+                if($prior){
+                    $b['monitor']=$prior+['quiet'=>null,'notify'=>false,'sent'=>null,'repair'=>null,'previous'=>null];
+                }else unset($b['monitor']);
                 $b['style']=$b['previous'];$b['previous']=null;$b['ratings']=[];$b['after']=vp3_response_fence_v1($pdo,$cid);
                 break;
             case 'pause':case 'resume':
@@ -404,7 +452,11 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
             $progress['from']=null;
             $progress['links']=array_values(array_filter($progress['links'],static fn($l)=>$l['period']==='before'));
         }
-        if($op==='pause')$progress['shared']=false;
+        if(isset($b['monitor'])&&in_array($op,['pause','dismiss','restore'],true))$b['monitor']['repair']=null;
+        if($op==='pause'){
+            $progress['shared']=false;
+            if(isset($b['monitor']))$b['monitor']['notify']=false;
+        }
         if($progress!==vp3_outcome_empty_v1())$b['progress']=$progress;
         else unset($b['progress']);
         if($b!==$row['body'])vp3_personal_setting_store_v1($pdo,$owner,$agent,$kind,'response_learning',$revision,$b);
@@ -418,6 +470,7 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     $last=$b['history'][0]??null;
     if($rec&&(($phase==='learning'&&($last['decision']??'')==='dismissed'&&$last['to']===$rec['style'])
         ||($during&&$rec['style']===$b['style'])))$rec=null;
+    if(!$during&&!empty($monitor['token']))$rec=null;
     $replies=[];$map=array_column($rated,'choice','question');
     // Reserve room for every rating that still counts so the owner can change
     // or withdraw it even after a long series of unanswered review requests.
