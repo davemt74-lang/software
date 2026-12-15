@@ -910,6 +910,157 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         }
         if(hadFocus)(activity.querySelector('button')||activity).focus({preventScroll:true});
       }
+      function showStrategies(data,focus){
+        const host=node('div','','vp3-methods');
+        const send=(decision,item,extra={},anchor=null)=>void strategies({decision,revision:data.revision,
+          ...(!['inspect','draft'].includes(decision)?{confirmed:true}:{}),
+          ...(item?{token:item.token,...(item.id?{id:item.id}:{kind:item.kind})}:{}),...extra},anchor);
+        const reload=button('Refresh',()=>void strategies());
+        const intro=node('section','','vp3-method-intro');
+        const summary=node('div','','vp3-method-counts');
+        const saved=data.methods.filter(m=>m.saved).length;
+        for(const [n,label] of [[saved,'Saved'],[data.trials.filter(t=>['trial','rate','review'].includes(t.stage)).length,'Testing'],
+          [data.trials.filter(t=>t.stage==='kept').length,'In use']]){
+          const cell=node('div');cell.append(node('strong',String(n)),node('span',label));summary.append(cell);
+        }
+        intro.append(node('small','PRIVATE TO THIS AGENT'),summary,
+          hint('Share a method without sharing messages or phone details. Each specialist tests its own version.'),
+          row(button('Improvements',()=>void improvements()),reload));
+        host.append(intro);body.replaceChildren(host);
+        const card=()=>node('section','','vp3-method-card');
+        const label=(text)=>node('small',text,'vp3-method-label');
+        if(data.trials.length)host.append(node('h3','Specialist comparisons'));
+        const stages={trial:'Testing',rate:'Needs your rating',review:'Ready for review',kept:'Approved',restored:'Original restored',
+          ended:'Test complete',suspended:'On hold'};
+        for(const t of data.trials){
+          const part=card();part.dataset.role=t.kind;part.dataset.stage=t.stage;
+          part.append(label(stages[t.stage]),node('h4',t.name));
+          if(t.title)part.append(hint(t.from+' · '+t.title));
+          part.append(node('p',t.next));
+          if(t.counts){
+            const scores=node('div','','vp3-method-scores');
+            for(const [arm,caption] of [['A','Original'],['B','Adapted']]){
+              const [ok,total]=t.counts[arm],box=node('div');
+              box.append(node('small',arm+' · '+caption),node('strong',ok+' / '+total),node('span','helpful'));scores.append(box);
+            }
+            part.append(scores);
+            if(t.watch[1])part.append(node('p','Since approval · '+t.watch.join('/')+' helpful'));
+            const evidence=node('details');evidence.append(node('summary','Review evidence'),
+              node('p','A · '+t.baseline),node('p','B · '+t.cue),node('p',t.wins+' wins for B · '+t.losses+' for A · '+t.ties+' ties'),
+              hint(t.confidence+' confidence from '+t.pairs+' pairs. '+(t.pairs?'95% Wilson range for B wins · '+t.interval.join('–')+'%. ':'')+
+                'Keeping B requires at least six complete pairs and a lower bound above 50%. Two consecutive negative B ratings restore A.'));
+            if(['review','trial','rate'].includes(t.stage))evidence.append(hint('Comparison ends '+new Date(t.until*1000).toLocaleDateString()+' or after 12 pairs.'));
+            part.append(evidence);
+          }
+          if(t.pending&&['kept','rate'].includes(t.stage)){
+            const answer=node('div','','vp3-method-answer');answer.hidden=true;
+            const read=button('Read reply',()=>send('inspect',t,{},answer));
+            part.append(hint('Reply · '+new Date(t.pending.at).toLocaleString()),read,answer,
+              row(button('Helpful',()=>send('rate',t,{helpful:true}),'vp3-d-primary'),
+                button('Needs changes',()=>send('rate',t,{helpful:false}))));
+          }
+          const actions=[];
+          if(t.stage==='review')actions.push(button('Approve strategy',()=>{
+            if(window.confirm('Keep this approach for matching '+t.name+' requests? Other specialists will stay unchanged.'))send('keep',t);
+          },'vp3-d-primary'));
+          if(t.available){
+            const draft=node('details'),input=node('textarea');
+            draft.append(node('summary',t.stage==='kept'?'Use in Chat':t.stage==='review'?'Continue testing':'Try in Chat'),
+              hint('Start a matching request with “'+t.prefix.trim()+'”. Review your draft in Chat before sending.'));
+            input.rows=3;input.placeholder='What do you need help with?';input.setAttribute('aria-label','Request for '+t.name);
+            input.maxLength=1400;
+            const prepare=button('Prepare Chat draft',()=>send('draft',t,{},input),'vp3-d-primary');
+            prepare.disabled=true;input.addEventListener('input',()=>{prepare.disabled=!input.value.trim();});
+            draft.append(input,row(prepare));part.append(draft);
+          }
+          actions.push(button(['restored','ended','suspended'].includes(t.stage)?'Clear comparison':'Stop and restore',()=>{
+            if(window.confirm('Remove this comparison and its ratings for '+t.name+'? Your original approach will stay in use.'))send('stop',t);
+          }));
+          part.append(row(...actions));host.append(part);
+        }
+        if(data.methods.length)host.append(node('h3','Proven methods'));
+        else host.append(node('h3','No methods available yet'),hint('Approve a project strategy after a successful A/B test or share a proven response preference from a specialist’s learning review.'));
+        for(const m of data.methods){
+          const block=card();block.dataset.method=m.id;
+          const remove=button('Remove method',()=>{
+            if(window.confirm('Remove the saved method and end its comparisons? The original approval will stay unchanged.'))send('remove',m);
+          });
+          if(m.unavailable){
+            block.append(label('On hold'),node('h4','Source unavailable'),hint('Check specialist access and the original approval.'),row(remove));
+            host.append(block);continue;
+          }
+          block.append(label((m.saved?'Saved · ':'Suggested · ')+m.from),node('h4',m.title),node('p',m.cue),hint(m.evidence));
+          if(!m.saved){
+            block.append(row(button('Save method',()=>send('save',m),'vp3-d-primary'),button('Dismiss',()=>send('dismiss',m))));
+          }else if(m.targets.length){
+            const list=node('div','','vp3-method-picks'),inputs=[];
+            const approve=button('Approve trials',()=>{
+              const chosen=inputs.filter(x=>x.checked).map(x=>x.value);
+              const roles=m.targets.filter(o=>chosen.includes(o.kind)).map(o=>o.name);
+              if(chosen.length&&chosen.length<=3&&window.confirm('Compare the original and adapted approaches for '+roles.join(', ')+'? Each test lasts up to 14 days. Nothing will be sent.'))send('start',m,{targets:chosen});
+            },'vp3-d-primary');
+            approve.disabled=true;
+            block.append(node('h5','Choose up to three specialists'),hint('Each pair uses A and B once, in random order. Rate each reply in this library. '+(m.project?
+              'Use “'+(m.context==='routine'?'Routine':'Unfamiliar')+' project.” after the specialist’s name to match this context.':
+              'Applies to matching private Chat replies without an activity override.')));
+            for(const o of m.targets){
+              const pick=node('div'),check=node('input'),choice=node('label'),details=node('details');
+              check.type='checkbox';check.value=o.kind;inputs.push(check);
+              choice.append(check,node('strong',o.name));
+              details.append(node('summary','Preview adaptation'),hint('Original · '+o.baseline),node('p',o.cue));
+              pick.append(choice,hint(o.why),details);
+              check.addEventListener('change',()=>{
+                const n=inputs.filter(x=>x.checked).length;
+                approve.disabled=!n;approve.textContent=n?'Approve '+n+(n===1?' trial':' trials'):'Approve trials';
+                for(const input of inputs)input.disabled=!input.checked&&n>=3;
+              });
+              list.append(pick);
+            }
+            block.append(list,row(approve,remove));
+          }else block.append(hint('No other eligible specialist is free for this method.'),row(remove));
+          host.append(block);
+        }
+        const last=[];
+        if(data.dismissed)last.push(button('Restore dismissed',()=>send('restore')));
+        if(data.dismissed||saved||data.trials.length)last.push(button('Clear library',()=>{
+          if(window.confirm('Clear all saved methods, comparisons and ratings in this library? Original approvals will be preserved.'))send('forget');
+        }));
+        if(last.length)host.append(row(...last));
+        const matched=[...host.querySelectorAll('section')].find(n=>(focus?.kind&&n.dataset.role===focus.kind)||(focus?.id&&n.dataset.method===focus.id&&focus.decision==='save'));
+        if(matched){matched.tabIndex=-1;matched.focus({preventScroll:true});matched.scrollIntoView({block:'nearest'});}
+      }
+      async function strategies(fields={decision:'review'},anchor=null){
+        if(!visible()||request||!leave())return;
+        dashboard?.dispose();dashboard=null;activity=null;clearTimeout(timer);
+        const req=new AbortController(),limit=setTimeout(()=>req.abort(),20000);
+        request=req;title.textContent='Strategy library';back.hidden=false;back.disabled=true;
+        body.inert=true;status.textContent='Checking strategy evidence…';
+        try{
+          const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',signal:req.signal,
+            headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},
+            body:JSON.stringify({owner,agent,cid,scope,csrf_token:csrf,action:'specialist_learning',operation:'strategies',...fields})});
+          const data=await response.json(),s=data.state,b=s?.strategies;
+          if(!visible()){modal.close();return;}
+          if(!response.ok||data.ok!==true||s?.owner!==owner||s.agent!==agent||s.cid!==cid||s.scope!==scope||!b)throw Error('Unconfirmed');
+          status.textContent='';
+          if(fields.decision==='inspect'&&typeof b.answer==='string'){
+            anchor.textContent=b.answer;anchor.hidden=false;return;
+          }
+          if(fields.decision==='draft'&&typeof b.prefix==='string'){
+            const text=anchor.value.trim();
+            if(text&&chat()?.stageSpecialistPrompt?.(b.prefix+text,cid)===true){
+              modal.close();document.getElementById('chatInput')?.focus();
+            }else{status.textContent='Finish your current Chat draft first. Your request is still here.';modal.scrollTop=0;}
+            return;
+          }
+          if(!Array.isArray(b.methods)||!Array.isArray(b.trials)||!Number.isSafeInteger(b.revision))throw Error('Unconfirmed');
+          modal.scrollTop=0;showStrategies(b,fields);
+        }catch{
+          if(!visible()){modal.close();return;}
+          status.textContent='Could not verify this choice. Reload before trying again.';modal.scrollTop=0;
+          if(!anchor)body.replaceChildren(row(button('Reload library',()=>void strategies()),button('Improvements',()=>void improvements())));
+        }finally{clearTimeout(limit);request=null;back.disabled=false;body.inert=false;}
+      }
       function renderImprovements(board){
         const send=(decision,item,extra={})=>void improvements({decision,confirmed:true,revision:board.revision,
           ...(item?{id:item.id,token:item.token}:{}),...extra});
@@ -919,7 +1070,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         if(board.feed){
           const toggle=button('Main Feed reports '+(board.reports?'on':'off'),()=>send('reports',null,{enabled:!board.reports}));
           toggle.setAttribute('aria-pressed',String(board.reports));
-          intro.append(row(toggle,reload),hint('When on, VP3 can post one new summary per day for proactive specialists. Only you can see it.'));
+          intro.append(row(button('Strategy library',()=>void strategies(),'vp3-d-primary'),toggle,reload),hint('When on, VP3 can post one new summary per day for proactive specialists. Only you can see it.'));
         }else intro.append(row(reload),hint('Open Main Feed to manage reports and review phone projects.'));
         body.replaceChildren(intro);
         if(!board.items.length)intro.append(node('p','No recurring problems or active trials to review.'));

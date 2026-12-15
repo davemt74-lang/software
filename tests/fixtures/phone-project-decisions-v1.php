@@ -147,6 +147,7 @@ $reject($g,409,fn()=>$act9($rich9,'draft'),'Require a context before assigning a
 $reject($g,409,fn()=>$act9($rich9,'draft',['context'=>'unknown']),'Deny unknown context values');
 $adopted9=$act9($rich9,'adopt',['context'=>'routine']);
 $check($g,$context9($adopted9)['kept']&&!$context9($adopted9,'unfamiliar')['kept'],'Apply explicit approval only to the selected context');
+if(in_array('--strategies',$argv,true)){require __DIR__.'/agent-strategies-v1.php';return;}
 $selected=$draft9($adopted9);
 $check($g,$selected['active']['kind']==='collect'&&$selected['active']['receipt']['arm']==='B','Select the approved candidate for matching new work');
 $undoDraft=$assignment9($selected);$undoDraft['steps'][0]['hold']=true;

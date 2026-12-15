@@ -206,6 +206,18 @@ function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int
             }
             $turn['workflow']=new VP3WorkflowProbeV1($plan,$music);
         }
+        // Cross-specialist comparisons apply only to unambiguous private replies.
+        // Existing tools, local activity preferences and recovery have precedence.
+        if(!$feedback&&!$local&&!$songLookup&&empty($tool['handled'])&&in_array($source,['named','request'],true)
+            &&$phase==='learning'&&($b['workflow']['active']??'normal')==='normal'){
+            try{
+                require_once __DIR__.'/agent-strategy-library-v1.php';
+                $test=vp3_strategy_turn_v1($pdo,$user,$aid,$cid,$scope,$kind,$query,$mid);
+                if($test)$turn['strategy_v1']=$test;
+            }catch(Throwable $ignored){
+                error_log('Shared strategy unavailable ['.get_class($ignored).'].');
+            }
+        }
         if($source!=='player')$turn['request']=hash('sha256',$query);
         if($feedback)$turn+=['change'=>$feedback[1],'target'=>$prev['reply']??0];
         return $turn;
@@ -218,8 +230,13 @@ function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int
 
 function vp3_everyday_context_v1(array $context,?array $turn): array
 {
-    if(!$turn||$turn['style']==='standard'||!in_array($turn['source'],['named','request'],true))return $context;
-    $cue=vp3_adapt_styles_v1($turn['kind'],!empty($turn['local'])?$turn['activity']:'')[$turn['style']]['cue'];
+    if(!$turn||!in_array($turn['source'],['named','request'],true))return $context;
+    $trial=$turn['strategy_v1']??null;
+    $cue=$trial instanceof VP3StrategyTurnV1?$trial->instruction():'';
+    if($cue===''){
+        if($turn['style']==='standard')return $context;
+        $cue=vp3_adapt_styles_v1($turn['kind'],!empty($turn['local'])?$turn['activity']:'')[$turn['style']]['cue'];
+    }
     array_unshift($context,['source'=>'agent-context:reply-style','title'=>'Private response preference',
         'text'=>$cue.' Apply only to presentation. Respect this request and all tool, permission and accuracy rules.']);
     return $context;
