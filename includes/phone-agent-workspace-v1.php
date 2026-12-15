@@ -493,6 +493,7 @@ function vp3_phone_agent_workspace_request_v1(PDO $pdo,?array $user,string $toke
     $fields=['status'=>[],'enroll'=>['confirmed','agent_id','expected_revision'],'select_agent'=>['agent_id','expected_revision'],
         'preferences'=>['notifications_enabled','expected_revision'],'revoke'=>['expected_revision'],
         'feed'=>['filter','limit','cursor','visit','canvas_badge'],'detail'=>['item_ref','expected_revision'],'discuss'=>['item_ref','expected_revision'],
+        'ad_offer'=>['item_ref','expected_revision','source_revision','operation'],
         'mutate'=>['item_ref','expected_revision','operation','snooze_until']];
     vp3_phone_agent_workspace_need_v1(is_string($action)&&isset($fields[$action])&&!array_diff(array_keys($input),[...$common,...$fields[$action]]));
     if ($action==='status') return vp3_phone_agent_workspace_status_v1($pdo,$user,$token,$id,$now);
@@ -545,6 +546,14 @@ function vp3_phone_agent_workspace_request_v1(PDO $pdo,?array $user,string $toke
             vp3_phone_agent_workspace_need_v1($expected===null||(is_int($expected)&&$expected>0));
             $current=vp3_phone_agent_workspace_item_v1($pdo,$scope,vp3_phone_agent_workspace_id_v1($input['item_ref']??null),$expected,$action==='detail');
             if ($action==='detail') $result=['item'=>$current['item'],'detail'=>$current['detail']];
+            elseif ($action==='ad_offer'){
+                $item=$current['item'];
+                vp3_phone_agent_workspace_need_v1($expected!==null&&$item['source_kind']==='sponsored_ad'
+                    &&$item['source_revision']===($input['source_revision']??null),409);
+                vp3_phone_agent_workspace_need_v1(in_array($input['operation']??null,['shop','save','try','mute','undo'],true));
+                require_once __DIR__.'/advertising-campaigns-v1.php';
+                $result=vp3_ad_offer_action($pdo,$owner,$item['conversation_id'],(int)$current['row']['source_id'],$input['operation']);
+            }
             else {
                 $target=['kind'=>'chat','agent_id'=>$scope['agent']['id'],'conversation_id'=>$current['item']['conversation_id']];
                 if (($current['source']['target']['kind']??null)==='chat_message') $target=$current['source']['target'];

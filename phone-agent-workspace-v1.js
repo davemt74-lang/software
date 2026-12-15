@@ -82,11 +82,19 @@
     const missing=isObject(raw.coverage)&&Object.values(raw.coverage).some(state=>state==='unavailable'||state==='forbidden');
     return {items,counts:counts(raw.counts),next_cursor:raw.next_cursor,has_more:raw.has_more,...(missing?{missing:true}:{})};
   }
+  function offerControls(value){
+    check(isObject(value)&&typeof value.muted==='boolean'&&typeof value.can_try==='boolean'&&['','In Inbox','In Considering'].includes(value.saved));
+    return {muted:value.muted,can_try:value.can_try,saved:value.saved};
+  }
   function detail(raw,scope){
     scopeResponse(raw,scope);const row=item(raw.item,scope.agent_id);check(isObject(raw.detail)&&raw.detail.kind===row.source_kind);
     let content;
     if(row.source_kind==='gmail_arrival'||row.source_kind==='agent_result'){check(text(raw.detail.text,24000)&&typeof raw.detail.truncated==='boolean');content={kind:row.source_kind,text:raw.detail.text,truncated:raw.detail.truncated};}
-    else if(row.source_kind==='sponsored_ad'){check(text(raw.detail.text,24000)&&integer(raw.detail.asset_id,1));content={kind:row.source_kind,text:raw.detail.text,asset_id:raw.detail.asset_id};}
+    else if(row.source_kind==='sponsored_ad'){
+      check(text(raw.detail.text,24000)&&integer(raw.detail.asset_id,1));
+      content={kind:row.source_kind,text:raw.detail.text,asset_id:raw.detail.asset_id};
+      if(raw.detail.offer)content.offer=offerControls(raw.detail.offer);
+    }
     else{const value=target(raw.detail.target,row.source_kind,scope.agent_id);check(JSON.stringify(value)===JSON.stringify(row.target));content={kind:row.source_kind,target:value};}
     return {item:row,detail:content};
   }
@@ -362,6 +370,49 @@
       if(!filters.includes(filter)||selected===filter||!await canClose())return;
       if(opened)resetDetail();listSerial++;loading=false;selected=filter;rows=[];nextCursor=null;hasMore=false;renderFeed();panel.scrollTop=0;void loadFeed();
     }
+    function offerBar(value){
+      const bar=make('div','','phone-agent-actions'),ref=value.item.item_ref;
+      const note=make('p');note.setAttribute('role','status');
+      function render(){
+        const offer=value.detail.offer;
+        bar.replaceChildren();
+        const add=(label,op,secondary=false)=>{
+          const control=button(label,()=>act(op),secondary?'secondary':'');
+          control.disabled=!op;bar.append(control);
+        };
+        if(offer.muted)add('Undo Not Interested','undo',true);
+        else{
+          add('Shop Now','shop');add(offer.saved||'Save',offer.saved?null:'save',true);
+          if(offer.can_try)add('Try It On','try',true);
+          add('Not Interested','mute',true);
+        }
+        bar.append(note);
+      }
+      async function act(operation){
+        if(!operation||!live()||writing||opened!==value)return;
+        const capture=captured(),row=value.item;
+        writing=true;controls();updateDetailRow(row);note.textContent='Working…';
+        for(const b of bar.querySelectorAll('button'))b.disabled=true;
+        try{
+          const result=await sendRequest('ad_offer',{item_ref:ref,expected_revision:row.revision,source_revision:row.source_revision,operation},capture);
+          scopeResponse(result,capture.scope);
+          if(!current(capture)||opened!==value||!live())return;
+          value.detail.offer=offerControls(result.offer);note.textContent='';
+          if(operation==='shop'){
+            check(text(result.destination,4096)&&/^https?:\/\//i.test(result.destination));
+            const dest=new URL(result.destination);check(!dest.username&&!dest.password);
+            const link=make('a');link.href=dest.href;link.referrerPolicy='no-referrer';link.click();
+          }else if(operation==='try'){
+            check(result.message===row.target.message_id);
+            const url=new URL('chat.php',location.href);
+            url.search=new URLSearchParams({agent:row.agent_id||'system',conversation_id:row.conversation_id,vp3_offer:result.message});
+            location.assign(url.href);
+          }else note.textContent=operation==='save'?value.detail.offer.saved+'.':operation==='mute'?'You won’t see new ads from this campaign.':'Matching restored for this campaign.';
+        }catch(error){note.textContent='Refresh this offer to try again.';failure(error,capture);}
+        finally{if(current(capture)){writing=false;controls();if(opened===value){render();updateDetailRow(value.item);}}}
+      }
+      render();return bar;
+    }
     function detailActions(row){
       const actions=make('div','','phone-agent-actions');actions.dataset.agentActions='true';
       if(!row.receipt.read_at)actions.append(button('Mark read',()=>mutate('read',row.item_ref),'secondary'));
@@ -429,6 +480,7 @@
               scope_revision:capture.scope.scope_revision,source_revision:row.source_revision});
             img.referrerPolicy='no-referrer';img.src=imageUrl.href;
             title.after(img);
+            if(value.detail.offer)img.after(offerBar(value));
           }
           title.focus({preventScroll:true});
         }else{

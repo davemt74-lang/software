@@ -4,7 +4,7 @@ import http from 'node:http';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const jpeg=fs.readFileSync('tests/fixtures/eyes-creative-portrait.jpg'), data='data:image/jpeg;base64,'+jpeg.toString('base64');
-let likeness={version:'',portrait:null};let next=50;const calls=[],uploads=[];
+let sponsored={ready:true,available:true,enabled:false,version:''};let likeness={version:'',portrait:null};let next=50;const calls=[],uploads=[];
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local');
   if(url.pathname==='/try.js'){res.setHeader('Content-Type','text/javascript');return res.end(fs.readFileSync('chat-try-on.js'));}
@@ -22,8 +22,10 @@ const server=http.createServer(async(req,res)=>{
       const b=JSON.parse(raw);calls.push(b);
       assert.equal(b.conversation_id,11);assert.equal(b.agent_id,7);
       if(b.action==='try_on_sample_info')out={sample:{brand:'Sol Arcade',product:'Amber lens frames',ppr_cents:50,artwork:'/photo'},recent_photos:[{id:81,label:'Try-on result · Last outfit'}]};
-      if(b.action==='try_on_product_interest')out=b.samples_only?{match:{reason:'Matched eyewear.'},generation:{id:'sample',status:'queued'}}:{match:{reason:'No sample match.'}};
-      if(b.action==='try_on_portraits')out={likeness,portraits:[{id:5,revision:'r',display_name:'David'}]};
+      if(b.action==='try_on_product_interest')out=b.samples_only?{match:{reason:'Matched eyewear.'},generation:{id:'sample',status:'queued'}}:{match:{reason:'No live match.',description:'An olive overshirt with chest pockets.',advertising_keywords:['overshirt','olive','chest pockets']}};
+      if(b.action==='try_on_sponsored'){assert.equal(b.version,sponsored.version);sponsored={...sponsored,enabled:b.enabled,version:b.enabled?'on':'off'};out={sponsored};}
+      if(b.action==='try_on_offer'){assert.equal(b.message,75);out={product_asset:82};}
+      if(b.action==='try_on_portraits')out={likeness,sponsored,self_participant_id:5,portraits:[{id:5,revision:'r',display_name:'David'},{id:7,revision:'q',display_name:'Guest'}]};
       if(b.action==='try_on_likeness'){likeness={version:'v',portrait:b.enabled?b.portrait:null};out={likeness};}
       if(b.action==='try_on_portrait')out={image:data};
       if(b.action==='reference')out={reference:{revision:'rev'+b.asset_id},asset:{id:b.asset_id,url:'/photo'}};
@@ -71,13 +73,17 @@ try{
   }
   await page.setViewportSize({width:390,height:844});
   await get('file').setInputFiles({name:'product.jpg',mimeType:'image/jpeg',buffer:jpeg});await get('product').waitFor();
+  assert.equal(await get('placement').isChecked(),false);assert.equal(uploads.length,0);
+  assert(!calls.find(c=>c.action==='try_on_product_interest'));
+  await get('placement').check();await page.waitForFunction(()=>document.querySelector('[data-placement]').checked);
+  await get('grants').selectOption('1');await get('portrait').waitFor();assert(await get('personal').isDisabled());
   await get('grants').selectOption('0');await get('portrait').waitFor();await get('remember').check();
   assert.equal(await get('load').innerText(),'Add photo');
   assert.equal(await get('details').inputValue(),'');assert.equal(calls.filter(c=>c.action==='try_on_generate').length,0);
   await get('generate').click();await get('output').waitFor();assert.equal(calls.find(c=>c.action==='try_on_generate').details,'');
   assert.equal(await get('observation').textContent(),'What the agent sees: An olive overshirt with chest pockets.');
   assert.equal(await get('keywords').textContent(),'Advertising keywords: overshirt, olive, chest pockets');
-  const analysis=calls.find(c=>c.action==='try_on_ad_preview');assert.equal(analysis.scenario,'photo');assert.deepEqual(analysis.product,calls.find(c=>c.action==='try_on_generate').product);assert(!('portrait' in analysis));
+  const analysis=calls.find(c=>c.action==='try_on_product_interest');assert.equal(analysis.sponsored_version,'on');assert(!calls.find(c=>c.action==='try_on_generate').test_ad);assert.deepEqual(analysis.product,calls.find(c=>c.action==='try_on_generate').product);assert(!('portrait' in analysis));
   await get('close').click();await open();await get('portrait').waitFor();assert(await get('remember').isChecked());
   await get('screen').click();const range=d.locator('[data-edges] input').first();
   await range.fill('50');await get('use').click();await get('product').waitFor();
@@ -110,6 +116,18 @@ try{
   assert.equal(await get('personal').isChecked(),true);
   await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));await d.waitFor({state:'hidden'});
   assert.equal(await get('product').getAttribute('src'),null);assert.deepEqual(errors,[]);
+  assert.equal(calls.find(c=>c.action==='try_on_likeness').owner_confirmed,true);
+  await open();await get('portrait').waitFor();assert(await get('placement').isChecked());
+  await get('file').setInputFiles({name:'live.jpg',mimeType:'image/jpeg',buffer:jpeg});
+  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent==='No live match.');
+  const live=calls.filter(c=>c.action==='try_on_product_interest').at(-1);
+  assert.equal(live.permission,'v');assert.deepEqual(live.portrait,likeness.portrait);assert(!live.samples_only);
+  await get('close').click();
+  const boundary=calls.length;
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?vp3_offer=75');await get('product').waitFor();
+  assert(calls.slice(boundary).some(c=>c.action==='reference'&&c.asset_id===82));
+  assert(!calls.slice(boundary).some(c=>c.action==='try_on_product_interest'));assert.deepEqual(errors,[]);
+  console.log('PASS opt-in only, guest blocked, approved portrait bound, no second placement on preview or offer');
   const start=calls.length;
   await page.goto('http://127.0.0.1:'+server.address().port+'/?vp3_ppr_test=1');
   await d.getByRole('heading',{name:'Try products with your Agent'}).waitFor();

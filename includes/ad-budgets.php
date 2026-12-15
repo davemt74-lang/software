@@ -6,7 +6,7 @@ final class AdRenderBudgetUnavailable extends DomainException {}
 /** Replay only local placement or click work when the database rolls back a competing writer. */
 function ad_placement_tx(PDO $db,callable $action): mixed
 {
-    if($db->inTransaction())return $action();
+    if(ad_tx_active($db))return $action();
     for($attempt=1;;$attempt++){
         try{return ad_tx($db,$action);}
         catch(PDOException $e){
@@ -88,7 +88,7 @@ function ad_budget_fits(array $b,int $cost,int $day): bool
 /** The caller holds the delivery/click transaction. A locking read sees charges committed by competing shoppers. */
 function ad_budget_authorize(PDO $db,string $id,int $cost,bool $post,int &$now,int $brand,string $kind,string $placement): bool
 {
-    if(!$db->inTransaction())throw new LogicException('Budget authorization requires a transaction.');
+    if(!ad_tx_active($db))throw new LogicException('Budget authorization requires a transaction.');
     $budget=ad_budget_read($db,$id,true);
     $now=time();$day=ad_utc_day($now);
     if(!ad_budget_fits($budget,$cost,$day))return false;

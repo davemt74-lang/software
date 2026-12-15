@@ -78,6 +78,7 @@ function ad_delivery_report(PDO $db,int $brand,array $row): array
     $observed=vp3_ad_observed_terms(json_decode($row['matched'],true)?:[]);
     $keywords=array_values(array_filter($brief['keywords']??[],static fn($term)=>isset($observed[$term])));
     $reason=match(true){
+        str_starts_with($row['decision'],'Brand fallback')=>'Personalized image unavailable. Brand artwork delivered at no render charge. Click billing still applies.',
         str_starts_with($row['decision'],'Product brand matched.')=>'The photographed brand matched this campaign.',
         str_starts_with($row['decision'],'Next eligible campaign')=>'This campaign was the next eligible match within budget.',
         (bool)$keywords || str_starts_with($row['decision'],'Matched ')=>'The product photo matched this revision’s campaign keywords.',

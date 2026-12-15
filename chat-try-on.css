@@ -15,3 +15,6 @@ dialog.vp3-try-on{color:#17232b;background:#fff;color-scheme:light;width:min(42r
 .vp3-try-on button[data-generate]{color:#102322;background:#a0eed1}
 .vp3-try-on :is(button,input,select):disabled{color:#495660;background:#e5e9ed;opacity:1;cursor:default}
 .vp3-try-on :focus-visible{outline:2px solid #006a8a;outline-offset:2px}
+.vp3-try-on [data-sponsor-box]{background:#f0f8f6;border:1px solid #accac4;border-radius:.7rem;padding:.3rem .85rem .8rem;margin:.85rem 0}
+.vp3-try-on [data-sponsor-box] p{font-size:.9rem;line-height:1.4;margin:.2rem 0 .2rem 1.6rem}
+.vp3-try-on input[type=checkbox]{width:1rem;height:1rem;vertical-align:middle;accent-color:#006857}

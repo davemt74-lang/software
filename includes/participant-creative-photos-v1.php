@@ -5,6 +5,8 @@ const VP3_PARTICIPANT_IMAGE_STYLES = ['surprise', 'funny', 'serious', 'relevant'
 
 function vp3_participant_creative_install(PDO $pdo): void
 {
+    require_once __DIR__.'/ad-shopper.php';
+    vp3_ad_shopper_install($pdo);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_ad_likeness_v1 (
         owner_user_id INT UNSIGNED PRIMARY KEY, kind VARCHAR(12) NOT NULL,
         portrait_id BIGINT NOT NULL, portrait_revision VARCHAR(96) NOT NULL, version CHAR(32) NOT NULL

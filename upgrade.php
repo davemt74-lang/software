@@ -221,6 +221,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && studio_participants_local_consent_ready()
         && table_exists('vp3_ad_campaigns_v1')
         && table_exists('vp3_ad_likeness_v1')
+        && table_exists('vp3_ad_shoppers')
+        && table_exists('vp3_ad_muted_campaigns')
         && table_exists('vp3_participant_creative_photos_v1')
         && studio_voice_profile_schema_ready()
         && user_agent_system_schema_ready_v236()

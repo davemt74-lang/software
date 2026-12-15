@@ -48,9 +48,14 @@ function ad_row(PDO $db,string $sql,array $args=[]): array
     return ad_query($db,$sql,$args)->fetch(PDO::FETCH_ASSOC)?:[];
 }
 function ad_lock(PDO $db): string {return $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';}
+/** Older SQLite drivers only expose BEGIN IMMEDIATE through the phone transaction coordinator. */
+function ad_tx_active(PDO $db): bool
+{
+    return $db->inTransaction()||(function_exists('vp3_phone_transaction_active_v1')&&vp3_phone_transaction_active_v1($db));
+}
 function ad_tx(PDO $db,callable $action): mixed
 {
-    if($db->inTransaction())return $action();
+    if(ad_tx_active($db))return $action();
     $db->beginTransaction();
     try{$result=$action();$db->commit();return $result;}
     catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
@@ -101,10 +106,10 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
     $deal=ad_row($db,"SELECT id,artist,render_bp,affiliate_bp,title FROM vp3_ad_deals WHERE campaign=? AND status='accepted'".ad_lock($db),[$cid]);
     $token=ad_id();$p=['id'=>$token,'campaign'=>$cid,'artist'=>(int)($deal['artist']??0)];
     $charge=$owner!==$brand&&$owner!==$p['artist'];
-    $ppr=$charge&&!$publicLink?(int)$campaign['ppr']:0;$ppc=$charge&&!$publicLink?(int)$campaign['ppc']:0;
+    $ppr=$charge&&!$publicLink&&empty($match['free_fallback'])?(int)$campaign['ppr']:0;$ppc=$charge&&!$publicLink?(int)$campaign['ppc']:0;
     $now=time();
     // A PPC-only placement needs enough funds for a click before it can enter Chat.
-    $required=ad_delivery_cost($ppr,$ppc);
+    $required=!empty($match['free_fallback'])?0:ad_delivery_cost($ppr,$ppc);
     if(!$publicLink&&!ad_budget_authorize($db,$cid,$required,!$prepareOnly&&$ppr>0,$now,$brand,'render',$token))throw new AdRenderBudgetUnavailable('Campaign delivery is paused or the render exceeds available funds or the campaign budget.');
     if($prepareOnly)return [];
     ad_query($db,'INSERT INTO vp3_ad_placements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[

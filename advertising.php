@@ -181,6 +181,7 @@ $value=$budgetValues[$field]??($cap===null?'':number_format($cap/100,2,'.',''));
 <label>Additional keywords<input name="keywords" maxlength="600" placeholder="ceramic, saucer, espresso" value="<?=$v('keywords')?>"></label>
 <div class="pair"><label>Pay per render bid (USD)<input name="ppr" type="number" min="0" max="999999.99" step=".01" required value="<?=$v('ppr')?>"></label>
 <label>Pay per click bid (USD)<input name="ppc" type="number" min="0" max="999999.99" step=".01" required value="<?=$v('ppc')?>"></label></div>
+<small>Each delivered ad normally costs your render bid, including standard brand artwork. If personalization fails or likeness permission is withdrawn, the replacement artwork has a $0 render charge. A shopping click still uses your click bid.</small>
 <small>Matching the product category qualifies a campaign. A visible brand match gets first opportunity within budget, then keyword relevance, PPR and PPC determine placement.</small></fieldset>
 <div class="save"><label>Campaign status<select id="publication-status" name="status"><?php foreach(['draft'=>'Draft','active'=>'Published','paused'=>'Paused'] as $k=>$name):?><option value="<?=$k?>" <?=$k===$form['status']?'selected':''?>><?=$name?></option><?php endforeach;?></select></label>
 <button>Save campaign</button></div></form>
