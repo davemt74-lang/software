@@ -110,7 +110,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
             return $opening||$valid?['tab'=>'requests','exchange_id'=>$id]:null;
         }
         if(in_array($wake,[VP3_REQUEST_REVIEW_WAKE+1,VP3_REQUEST_REVIEW_WAKE+2],true)){
-            if(!vp3_request_thread_ready_v1($pdo))return null;
+            if(!vp3_request_thread_runtime_ready_v1($pdo))return null;
             $review=vp3_phone_sql_v1($pdo,"SELECT response_review FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=?
                 AND exchange_id=? AND profile_id=? AND profile_revision=? AND state='completed' AND created_epoch>?",
                 [$d['owner_user_id'],$d['id'],$id,$p['profile_id'],$revision,$now-VP3_PHONE_INFO_RETENTION_V1])->fetchColumn();
