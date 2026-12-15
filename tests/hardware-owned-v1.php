@@ -149,12 +149,15 @@ ho_check($failed['timeline'][0]['source']==='user_report'&&$failed['timeline'][0
 ho_check(ho_call($pdo,$a,'bench_report',$report)['item']['revision']===$failed['revision'],'Lost bench receipt does not duplicate a test');
 $signal=vp3_hardware_attention_v1($pdo,$a);
 ho_check($signal['kind']==='bench'&&!str_contains($signal['text'],$report['observation']),'Failed test asks for follow-up without private notes');
-ho_check(vp3_hardware_attention_v1($pdo,$a,['bench'=>$signal['sequence']])===null,'Do not ask twice about the same check');
+$nextSignal=vp3_hardware_attention_v1($pdo,$a,['bench'=>$signal['sequence']]);
+ho_check($nextSignal['kind']==='order'&&str_contains($nextSignal['text'],'Order '),'After a bench check the next alert is a separate customer order');
+$ordersSeen=['order'=>(int)$pdo->query('SELECT MAX(event_sequence) FROM vp3_hardware_store_events_v1')->fetchColumn()];
+ho_check(vp3_hardware_attention_v1($pdo,$a,$ordersSeen+['bench'=>$signal['sequence']])===null,'Do not ask twice about the same check');
 ho_reject(409,fn()=>ho_call($pdo,$a,'bench_report',['result'=>'passed']+$report),'Stale tab cannot change the result');
 $otherCheck=ho_call($pdo,$a,'bench_report',['expected_revision'=>$failed['revision'],'test'=>'power','result'=>'passed']+$report)['item'];
 ho_check(vp3_hardware_attention_v1($pdo,$a)['sequence']===$signal['sequence'],'A passing power check does not resolve an audio failure');
 $recovered=ho_call($pdo,$a,'bench_report',['expected_revision'=>$otherCheck['revision'],'result'=>'passed','observation'=>'Sound returned']+$report)['item'];
-ho_check(vp3_hardware_attention_v1($pdo,$a)===null&&$recovered['setup']===$unit['setup'],'Retest clears the alert without changing the installation');
+ho_check(vp3_hardware_attention_v1($pdo,$a,$ordersSeen)===null&&$recovered['setup']===$unit['setup'],'Retest clears the alert without changing the installation');
 // A malformed commercial source must roll back every unit and registration marker.
 $invalidLine=ho_line('manufactured',1);$broken=ho_order($pdo,1,[$invalidLine,ho_line('manufactured',1)]);$brokenSnapshot=json_decode($broken['snapshot_json'],true);$brokenSnapshot['items'][1]['quantity']=0;
 $pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET snapshot_json=? WHERE id=?')->execute([vp3_hardware_store_json_v1($brokenSnapshot),$broken['id']]);

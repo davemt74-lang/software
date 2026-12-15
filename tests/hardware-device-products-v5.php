@@ -113,6 +113,26 @@ return (static function(PDO $pdo,string $unit,string $label,string $sibling) {
     hs_check(array_keys($sentPayload)===['v','event_ref','receipt_token'],'No sensor data in the provider payload');
     $preview=vp3_phone_device_v1($pdo,$token,'push_preview',['event_ref'=>$queue[0]['event_ref']])['activity_preview']??[];
     hs_check(($preview['title']??null)==='Longfellow'&&str_contains($preview['body'],'Step detected')&&str_contains($preview['body'],'Simulation'),'Dynamic simulation preview · '.json_encode($preview));
+    $storeOwner=['id'=>2,'role'=>'user','is_active'=>1];
+    $pref=hs_call($storeOwner,'store_prefs');
+    hs_check(count($pref['phones'])===1&&!str_contains(json_encode($pref),$id),'Only eligible Store phone with opaque reference');
+    $prefs=['revision'=>0,'phone'=>$pref['phones'][0]['key'],'enabled'=>true];
+    hs_denied(0,fn()=>hs_call($storeOwner,'store_prefs_save',['phone'=>str_repeat('0',64)]+$prefs),'Forged phone rejected');
+    $savedPrefs=hs_call($storeOwner,'store_prefs_save',$prefs);
+    hs_check($savedPrefs['revision']===1&&$savedPrefs['phone']===$prefs['phone'],'Phone selected for future Store updates');
+    hs_denied(409,fn()=>hs_call($storeOwner,'store_prefs_save',$prefs),'Stale phone preferences refused');
+    $sentinel=(int)$pdo->query('SELECT MAX(event_sequence) FROM vp3_hardware_store_events_v1')->fetchColumn();
+    $storeNotice=static fn($n)=>vp3_hardware_store_atomic_v1($pdo,static fn()=>vp3_store_phone_notice_v6($pdo,2,[
+        'kind'=>'order','sequence'=>$sentinel+$n,'text'=>'VP3 Store · Order 001 · Package A delivered.']));
+    hs_check($storeNotice(0)==='Main Feed','No backfill to newly selected phone');
+    hs_check($storeNotice(1)==='Phone push queued','One approved phone push');
+    $notices=$pdo->query("SELECT * FROM vp3_phone_push_outbox_v1 WHERE state='queued'")->fetchAll(PDO::FETCH_ASSOC);
+    hs_check(count($notices)===1&&$notices[0]['device_id']===$id,'Only selected phone gets Store push');
+    $orderUpdate=$pdo->query("SELECT * FROM vp3_phone_information_v1 WHERE message LIKE 'VP3 Store%'")->fetch(PDO::FETCH_ASSOC);
+    hs_check($orderUpdate['exchange_id']===$notices[0]['source_id'],'Push opens the matching Store update');
+    vp3_phone_transaction_v1($pdo,static function()use($pdo,$d){vp3_phone_notification_choice_v1($pdo,$d,false);return [];});
+    hs_check($storeNotice(2)==='Phone update saved without push','Phone opt-out suppresses Store push');
+    vp3_phone_transaction_v1($pdo,static function()use($pdo,$d){vp3_phone_notification_choice_v1($pdo,$d,true);return [];});
     $stale=$message(4,$report());$stale['message']['timestamp']=gmdate('Y-m-d\TH:i:s\Z',$now-91);
     hs_denied(422,fn()=>$wire('event',$stale,$auth),'Stale report rejected before posting');
     hs_denied(409,fn()=>$owner('product_save',['expected_revision'=>2,'parts'=>[]]+$save),'Paired components immutable');
@@ -134,6 +154,9 @@ return (static function(PDO $pdo,string $unit,string $label,string $sibling) {
     $send(8,$report(1));
     hs_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE state='queued'")->fetchColumn()===$sent,'Phone switch off suppresses push');
     $pdo->exec('UPDATE vp3_phone_communication_profiles_v1 SET holder_requests=0,revision=revision+1');
+    hs_check($storeNotice(3)==='Review phone access','Revoked consent blocks phone updates');
+    $off=hs_call($storeOwner,'store_prefs_save',['enabled'=>false,'phone'=>'','revision'=>1]);
+    hs_check(!$off['enabled']&&vp3_store_attention_v6($pdo,2,[])===null,'Disabled preferences suppress notices');
     $send(9,$report(0));$send(10,$report(1));
     hs_check(str_contains($status()['history'][0]['summary'],'Review phone access'),'Revoked phone is skipped');
     $owner('product_maintenance',$scope+['note'=>'Retested unloaded','expected_revision'=>2]);

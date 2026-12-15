@@ -1,18 +1,20 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/hardware-builds-cost-v2.php';
+require_once __DIR__.'/hardware-builds-stock-v6.php';
 
 /** A run keeps its approved design, commercial assumptions and line quantities independent of future edits. */
 function vp3_production_spec_v3(array $build,array $plan):array
 {
     $d=$build['draft'];$c=$d['configuration'];$items=[];$bom=[];$steps=[];$privateCatalog=false;
+    [$canonical]=vp3_cost_components_v2($build);
     foreach($plan['bom'] as $part){
         $bom[]=['name'=>$part['name'],'quantity'=>$part['quantity']];
         if($part['included'])continue;
         $source=array_column($part['offers'],null,'key')[$part['selected']]??null;
         if(!$source||$part['reason']!==''||$part['cost']===null)throw new RuntimeException('Check every supplier price and stock level first.',409);
         if(str_starts_with($source['key'],'catalog-'))$privateCatalog=true;
-        $items[$part['key']]=['name'=>$part['name'],'quantity'=>$part['quantity'],'count'=>$part['count'],
+        $items[$part['key']]=['stock_id'=>$canonical[$part['key']]['product_id']??null,'name'=>$part['name'],'quantity'=>$part['quantity'],'count'=>$part['count'],
             'supplier'=>$source['supplier'],'sku'=>$source['sku'],'url'=>$source['url'],'date'=>$source['date'],
             'unit_price'=>$source['price'],'freight'=>$source['freight'],'total'=>$part['cost']];
     }
@@ -178,6 +180,7 @@ function vp3_production_view_v3(PDO $pdo,array $user,array $r):array
     return ['id'=>$r['id'],'name'=>$r['name'],'revision'=>(int)$r['revision'],'stage'=>$r['stage'],
         'build_id'=>$r['build_id'],'build_revision'=>(int)$r['build_revision'],'plan_revision'=>(int)$r['plan_revision'],
         'spec'=>$spec,'work'=>$work,'units'=>$units,'history'=>$history,'cost'=>vp3_production_financials_v3($spec,$work),
+        'stock'=>vp3_batch_stock_v6($pdo,$user,$spec),
         'destination'=>vp3_production_destination_v3($pdo,$user,$r,$spec)];
 }
 
@@ -277,15 +280,25 @@ function vp3_production_change_v3(PDO $pdo,array $user,array $r,array $input):ar
     if(in_array($r['stage'],['closed','cancelled'],true))throw new RuntimeException('This run is closed.',409);
     $spec=json_decode($r['specification_json'],true,24,JSON_THROW_ON_ERROR);
     $work=json_decode($r['work_json'],true,24,JSON_THROW_ON_ERROR);
-    if($spec['private_catalog'])vp3_hardware_store_scope_v1($pdo,$user,true);
+    if($spec['private_catalog']||in_array('reserved',array_column($work['purchases'],'inventory'),true))vp3_hardware_store_scope_v1($pdo,$user,true);
     $op=$input['operation']??null;$d=$input['detail']??null;
     if(!is_array($d))throw new InvalidArgumentException('Enter the production details.');
-    if(in_array($op,['approve','order','receive'],true)){
+    if(in_array($op,['reserve','unreserve'],true)){
+        vp3_hardware_store_scope_v1($pdo,$user,true);
+        if($op==='reserve'){
+            if($r['stage']!=='purchasing')throw new RuntimeException('Purchasing is finished.',409);
+            vp3_batch_reserve_v6($pdo,$spec,$work,$d);
+        }else{
+            vp3_hardware_fields_v1($d,['key','approved']);vp3_production_approval_v3($d);
+            vp3_batch_stock_finish_v6($pdo,$work,false,vp3_hardware_text_v1($d['key']??null,100,true));
+        }
+    }elseif(in_array($op,['approve','order','receive'],true)){
         if($r['stage']!=='purchasing')throw new RuntimeException('Receiving is complete.',409);
         vp3_production_purchase_v3($spec,$work,$op,$d);
     }elseif($op==='step'){
         vp3_hardware_fields_v1($d,['index','note']);
         if($r['stage']!=='assembly'||count($work['steps'])!==($d['index']??null))throw new RuntimeException('Receive all components and complete the steps in order.',409);
+        if(!$work['steps'])vp3_batch_stock_finish_v6($pdo,$work,true);
         $work['steps'][]=['note'=>vp3_hardware_text_v1($d['note']??null,600,true),'at'=>gmdate('c')];
     }elseif($op==='quality'){
         if(!in_array($r['stage'],['inspection','costs','ready'],true))throw new RuntimeException('Finish all assembly steps first.',409);
@@ -298,6 +311,7 @@ function vp3_production_change_v3(PDO $pdo,array $user,array $r,array $input):ar
         vp3_production_release_v3($pdo,$user,$r,$spec,$work,$d);
     }elseif($op==='cancel'){
         vp3_hardware_fields_v1($d,['reason','approved']);vp3_production_approval_v3($d);
+        vp3_batch_stock_finish_v6($pdo,$work,false);
         $work['cancelled']=vp3_hardware_text_v1($d['reason']??null,300,true);
     }else throw new InvalidArgumentException('Unknown production action.');
     $stage=$op==='cancel'?'cancelled':vp3_production_stage_v3($spec,$work);

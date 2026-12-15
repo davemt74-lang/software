@@ -161,7 +161,7 @@
       b.textContent=choice.selectedOptions[0].textContent;
     }
     choice.addEventListener('change',sync);sync();
-    box.append(note('A replacement uses one unreserved unit. Returns stay out of saleable stock. Handle refunds separately.'));
+    box.append(note('A replacement uses one unreserved unit. Returns stay out of saleable stock. Use Refunds & payment review on the order for any credit.'));
   }
 
   function packing(parent,{order,units,choices},chatUrl,send){

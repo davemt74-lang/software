@@ -28,9 +28,13 @@ canvas_pipeline_check(!vp3_hardware_pending_v1($pdo,$owner,$policy),'Read-only m
 $permission=vp3_specialist_management_state_v1($pdo,$owner);
 vp3_specialist_management_update_v1($pdo,$owner,'hardware',$permission['revision'],['activity_mode'=>'proactive']);
 canvas_pipeline_check(!vp3_hardware_pending_v1($pdo,$owner,['enabled'=>false]+$policy),'Disabled initiative cannot deliver');
+$second=vp3_hardware_store_quote_v1($pdo,$owner,['request_id'=>vp3_hardware_store_uuid_v1(),'email'=>'owner@example.test','build_id'=>$build['id'],'build_revision'=>1,'note'=>'Second design']);
+$pdo->prepare("UPDATE vp3_hardware_store_orders_v1 SET revision=2,fulfillment_status='quoted' WHERE id=?")->execute([$second['id']]);
+vp3_hardware_store_event_v1($pdo,$second['id'],1,'offer_sent',['total_cents'=>3500]+$offer);
 $chats=$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn();
 canvas_pipeline_check(vp3_hardware_pending_v1($pdo,$owner,$policy),'One actionable Main Feed delivery');
+canvas_pipeline_check(vp3_hardware_pending_v1($pdo,$owner,$policy),'A second pending offer also reaches Main Feed');
 canvas_pipeline_check(!vp3_hardware_pending_v1($pdo,$owner,$policy),'Replay never duplicates the offer');
-$post=$pdo->query("SELECT conversation_id,message FROM chat_messages WHERE context_json LIKE '%hardware_specialist_v1%'")->fetchAll(PDO::FETCH_ASSOC);
-canvas_pipeline_check(count($post)===1&&(int)$post[0]['conversation_id']===11&&str_contains($post[0]['message'],'$23.00')&&$chats===$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn(),'No second conversation or repeated offer');
+$post=$pdo->query("SELECT conversation_id,message FROM chat_messages WHERE context_json LIKE '%hardware_specialist_v1%' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+canvas_pipeline_check(count($post)===2&&str_contains($post[1]['message'],'$35.00')&&(int)$post[0]['conversation_id']===11&&str_contains($post[0]['message'],'$23.00')&&$chats===$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn(),'No second conversation or repeated offer');
 echo 'HARDWARE_SPECIALIST=PASS checks='.($checks-$start).PHP_EOL;

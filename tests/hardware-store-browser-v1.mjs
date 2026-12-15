@@ -436,3 +436,4 @@ try{
   console.error(logs.slice(-2500));throw error;
 }
 finally{await browser?.close();privacyServer?.kill();server.kill();await fs.rm(tmp,{recursive:true,force:true});}
+await import('./hardware-storefront-browser-v6.mjs');
