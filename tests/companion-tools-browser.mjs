@@ -118,7 +118,10 @@ try {
   assert.equal(await host.locator('#chatQueueList strong').allTextContents().then(t=>t.includes('Desert Rain')),true);
   await rain.getByRole('button',{name:'Add to end'}).click();
   await remote.waitForFunction(()=>document.querySelector('#upcoming li:last-child')?.textContent==='Desert Rain');
+  const floatingAgent=host.locator('.vp3-orb-root > .vp3-orb-ball');
+  await floatingAgent.waitFor({state:'visible'});
   await host.getByRole('button',{name:'Open Up Next queue'}).click();
+  await floatingAgent.waitFor({state:'hidden'});
   await host.locator('#chatQueueList article').filter({hasText:'Desert Rain'}).getByRole('button',{name:'Move up'}).click();
   await remote.waitForFunction(()=>document.querySelector('#upcoming li')?.textContent==='Desert Rain');
   await remote.getByRole('button',{name:'Next',exact:true}).click();
@@ -127,6 +130,8 @@ try {
   console.log('PASS published catalog search, Play next, Add to end, desktop reordering and native playback');
   assert.match(await remote.locator('#art').getAttribute('src'),/^data:image\/jpeg/);
   await host.keyboard.press('Escape');
+  await floatingAgent.waitFor({state:'visible'});
+  console.log('PASS queue controls stay reachable and closing the drawer restores the floating agent');
   await host.getByRole('button',{name:'Chat tools',exact:true}).click();
   await actions.getByRole('button',{name:'Turn off phone remote',exact:true}).click();
   await remote.getByText(/open Chat tools/).waitFor();
