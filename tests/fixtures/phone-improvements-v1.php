@@ -25,8 +25,19 @@ require_once dirname(__DIR__,2).'/includes/agent-discovery-improvements-v1.php';
     ppd_check(array_column(array_filter($s,static fn($p)=>$p['kind']==='timing'),'hours')===[27,36],'Compare the observed deadline with the next half-day boundary');
     $check($g,$by['parallel']['seconds']===6000,'Estimate independent preparation using the observed dependency graph');
     $check($g,!vp3_improve_alternatives_v1(array_slice($source,0,2),$group['proposals']),'Reject an undersized replay');
+    // A slower run can produce a separate parallel option for step 2. Test
+    // the minimum sample for the affected step, regardless of elapsed time.
+    $firstStep=array_values(array_filter($group['proposals'],static fn($p)=>$p['step']===1));
     $some=array_values($source);$some[1]['steps'][1]['skip']=true;
-    $check($g,!vp3_improve_alternatives_v1($some,$group['proposals']),'Exclude a skipped step from the required sample');
+    $check($g,$firstStep&&!vp3_improve_alternatives_v1($some,$firstStep),'Exclude a skipped step from the required sample');
+    // Force measurable overlap, then skip one preparation. Step 1 still has
+    // three observations. Only the step 2 preparation must disappear.
+    $mixed=$synthetic;$mixed[1]['steps'][2]['skip']=true;
+    $remaining=vp3_improve_alternatives_v1($mixed,array_values($options));
+    ppd_check(array_values(array_unique(array_column($remaining,'step')))===[1]
+        &&array_unique(array_column($remaining,'observed'))===[3]
+        &&in_array('collect',array_column($remaining,'kind'),true),
+        'Keep eligible checklists while excluding an undersized parallel replay');
     $check($g,!preg_match('/Inspection|Private|Mike|46324|1927/',json_encode([$suggestions['summary'],$cases])),'Exclude private names and answers from the replay summary');
 
     $g='Recursive optimization';
