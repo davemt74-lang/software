@@ -298,16 +298,23 @@ function vp3_music_chat_native_items_v1(PDO $pdo,array $user,array $principal,bo
 }
 
 // An explicit title can refer to an older catalog entry outside the discovery list.
-function vp3_music_chat_named_items_v1(PDO $pdo,array $user,array $principal,array $plan): array
+function vp3_music_chat_named_items_v1(PDO $pdo,array $user,array $principal,array $plan,bool $variants=false): array
 {
     $titles=array_values(array_unique(array_filter([$plan['public_title']??'', $plan['query']??''], 'strlen')));
     if(!$titles)return [];
+    $column='LOWER(TRIM(title))';
+    if($variants){
+        // A miss may refer to an older public recording outside discovery.
+        // Check the canonical item and its permissions before final matching.
+        $column="REPLACE(REPLACE(REPLACE($column,'&','and'),' ',''),'-','')";
+        $titles=array_map(static fn($s)=>str_replace(['&',' ','-'],['and','',''],trim($s)),$titles);
+    }
     $params=implode(',',array_fill(0,count($titles),'LOWER(?)'));
     $ids=[];
     $queries=['tracks'=>'id', 'artist_catalog_tracks_v181'=>'CASE WHEN source_track_id>0 THEN source_track_id ELSE 1000000000+id END'];
     foreach($queries as $table=>$identity){
         if(!table_exists($table))continue;
-        $q=$pdo->prepare("SELECT $identity FROM $table WHERE is_published=1 AND LOWER(TRIM(title)) IN ($params) ORDER BY id");
+        $q=$pdo->prepare("SELECT $identity FROM $table WHERE is_published=1 AND $column IN ($params) ORDER BY id");
         $q->execute($titles);
         foreach($q->fetchAll(PDO::FETCH_COLUMN) as $id)$ids[(int)$id]=true;
     }
@@ -315,8 +322,12 @@ function vp3_music_chat_named_items_v1(PDO $pdo,array $user,array $principal,arr
     $items=[];
     $keys=array_map('vp3_music_chat_words_v1',$titles);
     foreach(array_keys($ids) as $id){
+        if($variants&&!empty($plan['public_only'])){
+            $track=vp3_media_playable_track_v1($pdo,$user,(int)$id,true);
+            if(!$track||!vp3_media_public_recording_v1($track))continue;
+        }
         $item=vp3_music_chat_native_item_v1($pdo,$scope,(string)$id);
-        if($item && in_array(vp3_music_chat_words_v1($item['title']),$keys,true))$items[]=$item;
+        if($item && ($variants||in_array(vp3_music_chat_words_v1($item['title']),$keys,true)))$items[]=$item;
     }
     return $items;
 }
@@ -439,7 +450,7 @@ function vp3_music_chat_selection_context_v1(PDO $pdo,int $owner,int $agent,int 
 
 /** Current private-owner turn; the saved result is the only source for later selection and execution. */
 function vp3_music_chat_execute_v1(PDO $pdo,array $user,array $principal,int $cid,int $userMessageId,string $query,
-    array $input=[],?callable $authority=null,?callable $http=null): ?array
+    array $input=[],?callable $authority=null,?callable $http=null,?VP3WorkflowProbeV1 $workflow=null): ?array
 {
     $plan=vp3_music_chat_plan_v1($query);
     if($plan===null)return null;
@@ -576,6 +587,15 @@ function vp3_music_chat_execute_v1(PDO $pdo,array $user,array $principal,int $ci
                 // Different artist/version labels must not be resolved by source order.
                 if($candidate['source']!==$topSource&&$candidateTitle===$topTitle&&$topArtist!==''&&$candidateArtist===$topArtist)continue;
                 $ambiguous=true;break;
+            }
+        }
+        if($workflow&&vp3_flow_song_v1($plan)){
+            try{
+                if(!$ranked&&!$ambiguous)$items=array_merge($items,vp3_music_chat_named_items_v1($pdo,$live,$current,$plan,true));
+                $ranked=$workflow->catalog($plan,$items,$ranked,$ambiguous);
+            }catch(Throwable $e){
+                // An incomplete lookup cannot establish uniqueness. Keep the original result.
+                error_log('Workflow title comparison unavailable ['.get_class($e).'].');
             }
         }
         $items=$ambiguous?[]:array_slice($ranked,0,(int)$plan['requested_count']);

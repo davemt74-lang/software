@@ -120,7 +120,7 @@ function knowledge_retrieval_v162_strip_legacy_personal(PDO $pdo,int $userId,arr
     return array_values(array_filter($context,static function($entry)use($personal):bool{if(!is_array($entry))return true;$source=(string)($entry['source']??'');if(!preg_match('/^knowledge:(\d+)$/',$source,$m))return true;return !isset($personal[(int)$m[1]]);}));
 }
 
-function knowledge_retrieval_v162_for_chat(PDO $pdo,array $user,array $principal,string $query,$rawScope,array $baseContext,int $conversationId=0): array
+function knowledge_retrieval_v162_for_chat(PDO $pdo,array $user,array $principal,string $query,$rawScope,array $baseContext,int $conversationId=0,?VP3WorkflowProbeV1 $workflow=null): array
 {
     $scope=knowledge_retrieval_v162_normalize_scope($rawScope);$uid=(int)($user['id']??0);$empty=['scope'=>$scope,'context'=>$baseContext,'citations'=>[],'provenance'=>[],'homeserver_local_knowledge'=>'not_queried'];
     if($uid<1||!knowledge_retrieval_v162_owner_session($user,$principal))return $empty;
@@ -146,7 +146,17 @@ function knowledge_retrieval_v162_for_chat(PDO $pdo,array $user,array $principal
       ?homeserver_knowledge_v242_merge_retrieval($cloud,$home,8)
       :array_slice(array_merge($cloud,$home),0,8);
 
-    $item=knowledge_retrieval_v162_context_item($results);if($item!==null){$results=array_slice($results,0,$item['result_count']);unset($item['result_count']);$context[]=$item;}
+    $item=knowledge_retrieval_v162_context_item($results);
+    if($item!==null){
+        $results=array_slice($results,0,$item['result_count']);
+        // Preserve pinned annotations, the authorized set, the prompt budget
+        // and citation numbering. Never interpret a persisted marker as input.
+        if($workflow&&!$annotations&&$results){
+            $results=$workflow->knowledge($query,$results);
+            $item=knowledge_retrieval_v162_context_item($results);
+        }
+        unset($item['result_count']);$context[]=$item;
+    }
     if(function_exists('user_data_usage_log_v236')){
         foreach($results as $r){
             $source=(string)($r['source']??'cloud');$resource=$source==='homeserver'?(string)($r['canonical_id']??''):(string)(int)($r['item_id']??0);
@@ -168,7 +178,7 @@ function knowledge_retrieval_v162_generate_answer(string $query,array $history,a
         $context=$pdo?knowledge_retrieval_v162_strip_legacy_personal($pdo,(int)$user['id'],$context):$context;
         if($projectKnowledge['context_text']!=='')$context[]=['source'=>'project-knowledge-r6','title'=>'Project Knowledge','text'=>$projectKnowledge['context_text']];
         $knowledge=['scope'=>$projectKnowledge['state']['scope'],'context'=>$context,'citations'=>$projectKnowledge['sources'],'provenance'=>['cloud'],'homeserver_local_knowledge'=>'excluded_by_project_context'];
-    }elseif($pdo)$knowledge=knowledge_retrieval_v162_for_chat($pdo,$user,$principal,$query,$rawScope,$context,$conversationId);
+    }elseif($pdo)$knowledge=knowledge_retrieval_v162_for_chat($pdo,$user,$principal,$query,$rawScope,$context,$conversationId,$everyday['workflow']??null);
     $context=$knowledge['context'];if($agentContext&&function_exists('agent_surface_v131_context_items'))array_unshift($context,...agent_surface_v131_context_items($agentContext));
     $turnPrepared=null;
     if($pdo&&function_exists('vp3_cognitive_turn_prepare_v2430')){

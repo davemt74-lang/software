@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/agent-discovery-workflows-v1.php';
 
 /**
  * A task is a bounded presentation scope, never a new tool or a saved prompt.
@@ -165,6 +166,10 @@ function vp3_adapt_styles_v1(string $kind,string $focus): array
  * Old profiles have no optional keys and remain valid without a migration. */
 function vp3_adapt_valid_v1(string $kind,array &$b,bool $child): bool
 {
+    if(array_key_exists('workflow',$b)){
+        if(!vp3_flow_valid_v1($b['workflow'],$kind==='media'&&($b['focus']??null)==='play'))return false;
+        unset($b['workflow']);
+    }
     if($child){
         if(!is_string($b['focus']??null)||!isset(vp3_adapt_activities_v1($kind)[$b['focus']])
             ||!is_bool($b['follow']??null)||!is_bool($b['undo_follow']??null)

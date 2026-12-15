@@ -137,7 +137,7 @@ function vp3_everyday_private_pair_v1(array $ctx,array $input): bool
         &&!array_intersect(['participant_tasks_v1','participant_id','paired_phone_turn','participant_context'],array_keys($ctx+$input));
 }
 
-function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int $cid,int $mid,string $query,array $tool=[]): ?array
+function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int $cid,int $mid,string $query,array $tool=[],bool $songLookup=false): ?array
 {
     try{
         if($mid<=0||$cid<=0||(int)($principal['agent_id']??0)!==$aid||vp3_participant_scope_v1()!==null
@@ -150,7 +150,7 @@ function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int
             if($prev&&(($feedback[0]&&$feedback[0]!==$prev['kind'])
                 ||(isset($feedback[2])&&$feedback[2]!==($prev['activity']??''))))$prev=null;
             $route=[$feedback[0]??$prev['kind'],'correction'];
-        }else $route=vp3_everyday_route_v1($query,$tool);
+        }else $route=$songLookup?['media','player']:vp3_everyday_route_v1($query,$tool);
         if(!$route||!table_exists('agent_personal_settings_v1'))return null;
         require_once __DIR__.'/agent-discovery-learning-v1.php';
         $policy=vp3_initiative_policy_v1($user,$aid);
@@ -161,7 +161,7 @@ function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int
         [$kind,$source]=$route;
         $b=vp3_everyday_profile_v1($pdo,$user,$aid,$scope,$kind);
         if(!$b)return null;
-        $activity=$feedback?($feedback[2]??$prev['activity']??''):vp3_adapt_task_v1($kind,$query,$tool);
+        $activity=$feedback?($feedback[2]??$prev['activity']??''):($songLookup?'play':vp3_adapt_task_v1($kind,$query,$tool));
         $local=$activity!==''&&isset($b['activities'][$activity]);
         if($local)$b=$b['activities'][$activity];
         if($b['paused']||$mid<=$b['after'])return null;
@@ -187,6 +187,25 @@ function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int
         }
         $explicit=isset($feedback[2])||($feedback&&$kind==='media'&&$activity!==''&&$phase==='learning');
         $turn=['activity'=>$activity,'local'=>$local,'explicit'=>$explicit,'kind'=>$kind,'source'=>$source,'style'=>$style,'stamp'=>$b['stamp'],'floor'=>$floor];
+        if(!$feedback&&($songLookup||(in_array($source,['named','request'],true)&&!($kind==='media'&&$activity==='play')))){
+            $music=$source==='player';
+            $state=($local||$activity==='')?($b['workflow']??null):null;
+            $plan=$state['active']??'normal';
+            if(isset($state['previous'])){
+                $view=vp3_flow_view_v1($pdo,$user,$aid,$cid,$kind,$b);
+                if($view['regressed']){
+                    $plan=$state['previous'];
+                    if(!$pdo->inTransaction()){
+                        require_once __DIR__.'/agent-discovery-controls-v1.php';
+                        $row=vp3_personal_setting_read_v1($pdo,(int)$user['id'],$aid,$kind,'response_learning');
+                        vp3_discovery_controls_v1($pdo,$user,$aid,$cid,['action'=>'specialist_learning','kind'=>$kind,
+                            'operation'=>'workflow','decision'=>'recover','token'=>$view['token'],'scope'=>$scope,'focus'=>$activity,
+                            'stamp'=>vp3_adapt_stamp_v1($b['stamp'],$activity),'learning_revision'=>$row['revision'],'phase'=>$phase]);
+                    }
+                }
+            }
+            $turn['workflow']=new VP3WorkflowProbeV1($plan,$music);
+        }
         if($source!=='player')$turn['request']=hash('sha256',$query);
         if($feedback)$turn+=['change'=>$feedback[1],'target'=>$prev['reply']??0];
         return $turn;

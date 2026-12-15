@@ -1281,7 +1281,9 @@ if($correction){
     if($capabilityTool===null&&$musicPlan!==null){
         // Prepare the existing native-player session proof before releasing its lock.
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-        $capabilityTool=vp3_music_chat_execute_v1($pdo,$user,$principal,$conversationId,$userMessageId,$query,$input,$connectionAuthority);
+        $songTurn=$learnable&&vp3_flow_song_v1($musicPlan)
+            ?vp3_everyday_turn_v1($pdo,$user,$principal,$activeAgentId,$conversationId,$userMessageId,$query,[],true):null;
+        $capabilityTool=vp3_music_chat_execute_v1($pdo,$user,$principal,$conversationId,$userMessageId,$query,$input,$connectionAuthority,null,$songTurn['workflow']??null);
     }
     if($capabilityTool===null)$capabilityTool=vp3_media_dj_chat_v1($pdo,$user,$principal,$conversationId,$query);
 }
@@ -1392,7 +1394,8 @@ if($transcriptTool===null&&$capabilityTool===null&&!$ephemeralProtocol&&knowledg
 $toolResult=$capabilityTool??$transcriptTool??$reminderTool??$knowledgeTool??$researchRecall??vp3_agent_chat_tool_query_v1($query,$user,$conversationId,$agentContext);
 if(!empty($toolResult['handled']))$toolResult=vp3_agent_tool_authorize_result_v400($toolResult,$user,$query,$agentContext,$principal);
 if(!empty($r6Packet['active'])&&knowledge_r6_unscoped_read($toolResult))$toolResult=vp3_agent_tool_empty_v400();
-$everyday=$correction??($learnable&&($imageTurn===null||isset($toolResult['tool_receipt']))
+$measuredSong=isset($songTurn['workflow'],$toolResult['music_chat_v1'])&&$songTurn['workflow']->jsonSerialize()!==null;
+$everyday=$correction??($measuredSong?$songTurn:null)??($learnable&&($imageTurn===null||isset($toolResult['tool_receipt']))
     ?vp3_everyday_turn_v1($pdo,$user,$principal,$activeAgentId,$conversationId,$userMessageId,$query,$toolResult):null);
 $homeAttempted=false;$homeResult=null;$responseActions=[];$turnPrepared=null;$turn=[];$knowledgeContext=['scope'=>knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null),'citations'=>[],'provenance'=>[],'homeserver_local_knowledge'=>'not_queried'];
 if(!empty($toolResult['handled'])){
@@ -1598,7 +1601,7 @@ if($assistantMessageId===0){
             $toolResult=vp3_music_chat_bind_reply_v1($pdo,$user,$principal,$conversationId,$assistantMessageId,$toolResult);
             $payload=$toolResult['music_chat_v1'];
             $answer=vp3_everyday_player_answer_v1((string)$toolResult['answer'],$everyday,$payload);
-            if(($everyday['source']??null)==='player'&&!empty($payload['autoplay'])&&!isset($payload['history_operation']))
+            if(($everyday['source']??null)==='player'&&($measuredSong||!empty($payload['autoplay']))&&!isset($payload['history_operation']))
                 $messageContext['everyday_learning_v1']=$everyday;
             $storedAnswer=$answer;
             if(isset($toolResult['music_chat_v1']['history_operation']))$storedAnswer='The selected history entry is available in this Chat.';

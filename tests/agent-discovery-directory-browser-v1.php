@@ -35,11 +35,19 @@ while(($raw=fgets(STDIN))!==false){
     }
     if(isset($params['fixture_turn'])){
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(11,1,'user',?)")->execute([$params['fixture_turn']]);
+        $first=null;
         $context=['chat_user_message_id'=>(int)$pdo->lastInsertId()];
         if(isset($params['everyday'])){
             require_once dirname(__DIR__).'/includes/agent-discovery-learning-v1.php';
             $turn=vp3_everyday_turn_v1($pdo,$owner,vp3_initiative_principal_v1($pdo,$owner,7),7,11,
                 $context['chat_user_message_id'],$params['fixture_turn']);
+            if(!empty($params['fixture_lookup'])){
+                $items=$turn['workflow']->knowledge($params['fixture_turn'],[
+                    ['source'=>'cloud','item_id'=>1,'title'=>'First','excerpt'=>'notes'],
+                    ['source'=>'cloud','item_id'=>2,'title'=>'Cobalt','excerpt'=>'notes']
+                ]);
+                $first=$items[0]['item_id'];
+            }
             if($turn)$context['everyday_learning_v1']=$turn;
         }
         if(isset($params['fixture_result'])){
@@ -49,7 +57,7 @@ while(($raw=fgets(STDIN))!==false){
         }
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(11,NULL,'assistant','Test response',?)")
             ->execute([json_encode($context)]);
-        echo json_encode(['id'=>(int)$pdo->lastInsertId(),'approach'=>$context['everyday_learning_v1']['style']??null])."\n";
+        echo json_encode(['id'=>(int)$pdo->lastInsertId(),'first'=>$first,'approach'=>$context['everyday_learning_v1']['style']??null])."\n";
         continue;
     }
     try{

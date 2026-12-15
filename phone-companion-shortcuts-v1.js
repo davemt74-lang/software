@@ -4,12 +4,12 @@
     const host=document.getElementById('phone-companion-shortcuts');
     const landing=document.getElementById('phone-chat');
     if(!host||!landing||!lists)return null;
-    let device=null,identity='',sequence=0,loading=false,last=0,signature='',result=null;
+    let device=null,identity='',sequence=0,loading=false,recheck=false,last=0,signature='',result=null;
     const visible=()=>!!identity&&!landing.hidden&&!document.hidden;
     const skipKey=()=>'vp3:seen-skip:'+location.pathname+':'+identity;
     function seenSkip(){try{return Number(localStorage.getItem(skipKey()))||0;}catch{return 0;}}
     function reset(){
-      ++sequence;loading=false;last=0;result=null;signature='';
+      ++sequence;loading=false;recheck=false;last=0;result=null;signature='';
       host.hidden=true;host.replaceChildren();
     }
     function render(){
@@ -45,15 +45,23 @@
     }
     async function refresh(force=false){
       if(!visible()){reset();return;}
+      // A wake can race a poll that was authorized before a share was revoked.
+      if(force){result=null;if(loading)recheck=true;}
       render();
       if(loading||(!force&&Date.now()-last<14000))return;
       const token=++sequence;
       loading=true;last=Date.now();
       try{
         const data=await request('task_list_resume',{device_id:device.id,generation:device.generation,share_ref:lists.lastList(),seen_skip:seenSkip()});
-        if(token===sequence&&visible())result=data;
+        if(token===sequence&&!recheck&&visible())result=data;
       }catch{if(token===sequence)result=null;}
-      finally{if(token===sequence){loading=false;render();}}
+      finally{
+        if(token===sequence){
+          loading=false;
+          if(recheck){recheck=false;void refresh(true);}
+          else render();
+        }
+      }
     }
     const wake=()=>void refresh(true);
     const timer=setInterval(()=>{if(visible())void refresh();},15000);
