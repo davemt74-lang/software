@@ -247,6 +247,15 @@
   function idlePhone(){
     return !opened&&!cards.size&&!pending.size&&!active&&!callBusy&&!setupPending&&!voiceArm;
   }
+  // An explicit access check cannot rely on a read started before the assignment changed.
+  // Invalidate its pending render and coalesce callers into the next same-context read.
+  async function refreshAccess(idle=false){
+    if(!fetching||idle)return refresh(idle);
+    const original=generation;
+    ++requestSequence;
+    await fetching;
+    if(current(original))return refresh();
+  }
   let fetchingIdle=false;
   async function refresh(idle=false){
     if(!authorized||disposed||!context.ready||viewScopeUnavailable)return;
@@ -4626,7 +4635,7 @@
     open();selectTab('connections');say('Review the destination and choose Call in this window.');render();return true;
   }
   const publicAccept=id=>remoteView()?continuity.control('answer',id):acceptCall(id),publicDecline=id=>remoteView()?continuity.control('decline',id):declineCall(id);
-  window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:Number(config.owner_id),attention,acceptCall:publicAccept,declineCall:publicDecline,endCall:id=>{if(remoteView())return continuity.control('hangup',id);if(active?.info.public_id===id)endActive('Call ended.');},operatorDiagnostics,presentVoicemailReadout,open,openOperator,openHistory,openRecordings,openOwnerSetup,openConnectedPhone,openBriefCallback,openPlaceDialer,close,bindMessage,contextChanged,refresh,dispose,continuitySnapshot,continuityControl,continuityReview});
+  window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:Number(config.owner_id),attention,acceptCall:publicAccept,declineCall:publicDecline,endCall:id=>{if(remoteView())return continuity.control('hangup',id);if(active?.info.public_id===id)endActive('Call ended.');},operatorDiagnostics,presentVoicemailReadout,open,openOperator,openHistory,openRecordings,openOwnerSetup,openConnectedPhone,openBriefCallback,openPlaceDialer,close,bindMessage,contextChanged,refresh:refreshAccess,dispose,continuitySnapshot,continuityControl,continuityReview});
   layer.id='vp3PhoneWorkspace';
   continuity?.attach(window.VP3PhoneWorkspaceV1);
   window.addEventListener('vp3:phone-continuity-changed',()=>{if(!disposed){render();window.dispatchEvent(new CustomEvent('vp3:phone-call-state',{detail:{busy:Boolean(remoteState().attention),source:'phone-window'}}));}});
