@@ -268,7 +268,7 @@ function diagram(node,visual){
   frame.append(safe);return frame;
 }
 
-export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,button,row,reveal,save,openList}){
+export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,button,row,reveal,save,openList,learn}){
   const spec=workbenches[id],inputs=[],form=node('div','','vp3-bench-fields');
   const output=node('div','','vp3-bench-result');
   output.setAttribute('role','status');
@@ -314,6 +314,7 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
       if(text.length<=8000)actions.append(button('Draft in Chat',()=>stage(text,notice)));
       if(save&&Array.from(text).length<=1200)actions.append(button('Save as prompt',()=>save(spec.title,text)));
       if(actions.childElementCount<2&&save)notice.textContent='Shorten the result to 1,200 characters to save it as a prompt.';
+      if(learn&&text.length<=5000)actions.append(button('Try with feedback',()=>learn(text)));
       output.append(content,actions,notice);
     }catch(e){output.append(hint(e instanceof RangeError?e.message:'Check the values and try again.'));}
     reveal(output);

@@ -174,3 +174,30 @@
   .vp3-specialist-homes .vp3-source-tabs button{flex:1 1 auto}
   .vp3-specialist-homes .vp3-source-head h3{font-size:16px}
 }
+.vp3-specialist-homes .vp3-directory-learn{background:#f2f8f6;color:#165948;border-color:#d4e6df;flex:none}
+.vp3-learn .vp3-learn-head{background:linear-gradient(150deg,#f1f8f6,#fbfdfc 80%)}
+.vp3-learn-tag,.vp3-learn-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.vp3-learn-tag span{font-size:12px;font-weight:750;color:#246351;letter-spacing:.05em;text-transform:uppercase}
+.vp3-learn .vp3-learn-tag button,.vp3-learn article>button{border:0;background:transparent;color:#165f75;font-size:13px;padding:6px}
+.vp3-learn .vp3-learn-cue{border-left:3px solid #439782;padding:8px 12px;background:#f0f6f5;font-size:14px;white-space:pre-wrap}
+.vp3-learn-scores{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));margin:15px 0 10px}
+.vp3-learn-scores>div,.vp3-learn-suggestion{padding:13px;background:white;border-radius:11px;border:1px solid #d3e4df}
+.vp3-learn-scores strong,.vp3-learn-choice small{display:block;margin-top:4px}
+.vp3-learn-scores small,.vp3-learn-line small,.vp3-learn-choice small{font-weight:450;color:#475f69}
+.vp3-learn-scores progress{display:block;width:100%;height:8px;accent-color:#157961;margin-top:8px}
+.vp3-learn-suggestion{margin-top:14px;color:#144f44}
+.vp3-learn .vp3-learn-choice{width:100%;text-align:left;margin-top:6px;padding:12px 14px}
+.vp3-learn-choice small{font-size:13px;line-height:1.45}
+.vp3-learn textarea{display:block;width:100%;min-height:88px;resize:vertical;border:1px solid #b5c8d0;padding:12px;border-radius:9px;font:16px/1.4 system-ui;background:white;color:#142f43}
+.vp3-learn .vp3-learn-privacy{background:#f8fafb}
+.vp3-learn-event{padding-top:10px;border-top:1px solid #d9e6e4;font-size:14px}
+.vp3-learn .vp3-learn-line a{font-weight:650;color:#13675a}
+.vp3-learn .vp3-d-actions select{flex:2 1 150px}
+@media(max-width:420px){
+  .vp3-specialist-homes .vp3-directory-entry{gap:5px}
+  .vp3-specialist-homes .vp3-directory-entry button{font-size:13px;padding-inline:8px}
+  .vp3-specialist-homes .vp3-directory-entry button.vp3-directory-go{padding-inline:1px;font-size:14px}
+  .vp3-learn .vp3-d-actions select{flex-basis:100%}
+}
+button.vp3-guided-review{display:block;padding:7px 13px;margin-top:10px;min-height:40px;border:1px solid #b8d6ca;border-radius:10px;background:#eff9f5;color:#165948;font:600 14px/1.4 system-ui;cursor:pointer}
+button.vp3-guided-review:is(:hover,:focus-visible){color:white;background:#175949}

@@ -177,12 +177,15 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
     require_once __DIR__.'/agent-specialist-operating-outline-v1.php';
     require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
     $permissions=vp3_specialist_cycle_access_v1($pdo,$user);
+    require_once __DIR__.'/agent-discovery-learning-v1.php';
+    $guidance=vp3_response_planner_v1($pdo,$user,$binding,$permissions,time());
     foreach(vp3_specialist_catalog_v1() as $id=>$definition){
         $access=$permissions[$id];
         if(!$access['allowed']){unset($catalog[$id]);continue;}
         $catalog[$id]??=['label'=>$definition['label'],'state'=>'no_ready_tool','ready_tools'=>[],'report_sources'=>[]];
         $outline=vp3_specialist_operating_outline_v1($id);
         $catalog[$id]['operating_outline']=array_intersect_key($outline,array_flip(['objective','onboarding','sequence','budget']));
+        if(isset($guidance[$id]))$catalog[$id]['operating_outline']['private_response_style']=$guidance[$id];
         $catalog[$id]['idle_review_due']=in_array($id,$idleReviews,true);
         $catalog[$id]['cooperation']=$outline['cooperation'];
         if($access['ready']){
