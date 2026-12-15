@@ -12,8 +12,8 @@ function fixture_owned_provider(string $method,string $path,array $params=[],str
         $state=json_decode((string)file_get_contents($GLOBALS['dbPath'].'.provider.json'),true,32,JSON_THROW_ON_ERROR);
         foreach($state['sessions'] as $session)if($session['payment_intent']===substr($path,strlen('payment_intents/'))){
             $id=$session['payment_intent'];$total=$session['amount_total'];
-            return ['id'=>$id,'object'=>'payment_intent','status'=>'succeeded','amount'=>$total,'amount_received'=>$total,'currency'=>$session['currency'],'livemode'=>false,'metadata'=>$session['metadata'],
-                'latest_charge'=>['id'=>'ch_'.substr(hash('sha256',$id),0,24),'object'=>'charge','payment_intent'=>$id,'amount'=>$total,'currency'=>$session['currency'],'livemode'=>false,'paid'=>true,'captured'=>true,'amount_refunded'=>0,'disputed'=>false,'metadata'=>$session['metadata']]];
+            return ['id'=>$id,'object'=>'payment_intent','status'=>'succeeded','amount'=>$total,'amount_received'=>$total,'currency'=>$session['currency'],'livemode'=>$session['livemode'],'metadata'=>$session['metadata'],
+                'latest_charge'=>['id'=>'ch_'.substr(hash('sha256',$id),0,24),'object'=>'charge','payment_intent'=>$id,'amount'=>$total,'currency'=>$session['currency'],'livemode'=>$session['livemode'],'paid'=>true,'captured'=>true,'amount_refunded'=>0,'disputed'=>false,'metadata'=>$session['metadata']]];
         }
         throw new RuntimeException('Fixture payment intent missing.');
     }
