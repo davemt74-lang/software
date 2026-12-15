@@ -167,16 +167,20 @@
         panel.append(...log.slice(-2).map(entry));
       }
       if(!live){if(panel.childElementCount)card.append(panel);return;}
-      const edit=make('details'),note=make('textarea'),actions=make('div',undefined,'phone-information-controls');
+      const edit=make('div'),note=make('textarea'),actions=make('div',undefined,'phone-information-controls');
       const canReport=holder&&w.task&&i.state==='accepted';
       const canAsk=holder&&!w.question,canAnswer=!holder&&w.question;
       const prompt=canReport?'Report progress or ask a question':canAnswer?'Answer question':'Ask a question';
-      edit.append(make('summary',prompt));
+      const toggle=make('button',prompt);toggle.type='button';
+      edit.id='work-note-'+i.exchange_id;
+      toggle.setAttribute('aria-controls',edit.id);
+      const expand=open=>{edit.hidden=!open;toggle.setAttribute('aria-expanded',String(open));};
+      toggle.addEventListener('click',()=>{expand(edit.hidden);if(!edit.hidden)note.focus();});
       note.rows=2;note.maxLength=1000;note.placeholder=canReport?'Optional progress note or question':canAnswer?'Your answer':'What do you need to know?';
       note.setAttribute('aria-label',canAnswer?'Answer for phone':'Progress note or question');
       note.value=workNotes.get(i.exchange_id)||'';
       note.addEventListener('input',()=>workNotes.set(i.exchange_id,note.value));
-      edit.open=!!note.value||canAnswer;
+      expand(!!note.value||canAnswer);
       const submit=(label,work_action,fields=()=>({note:note.value.trim()}),parent=actions)=>{
         const b=make('button',label);b.type='button';parent.append(b);
         b.addEventListener('click',e=>{
@@ -197,7 +201,7 @@
         submit('In progress','in_progress');submit('Blocked','blocked');
         if(filesReady)submit('Add progress photo','photo',()=>({}));
       }
-      if(canAsk||canAnswer||canReport){edit.append(note,actions);panel.append(edit);}
+      if(canAsk||canAnswer||canReport){edit.append(note,actions);panel.append(toggle,edit);}
       const afterCheck=w.next===w.due&&w.events.at(-1)?.type==='reminder';
       if(holder&&w.task&&w.next&&(w.next<w.due||afterCheck)){
         const from=afterCheck?Math.floor(Date.now()/1000):w.next;

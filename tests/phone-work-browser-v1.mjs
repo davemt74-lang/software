@@ -57,7 +57,18 @@ try{
     await holder.locator('#phone-information > summary').waitFor();
   };
   const count=table=>Number(sql('echo $pdo->query("SELECT COUNT(*) FROM '+table+'")->fetchColumn();'));
-  const publish=()=>Number(sql("require_once $argv[2].'/includes/phone-tracking-chat-v1.php';echo vp3_reply_publish_v1($pdo,$now);"));
+  // A live Chat poll can win the race with the closed-Chat publisher. Check
+  // the actual receipts for this phone after both paths have had a chance.
+  const receipts=expected=>{
+    const counts=sql(`require_once $argv[2].'/includes/phone-tracking-chat-v1.php';
+      vp3_reply_publish_v1($pdo,$now);
+      $more=vp3_reply_publish_v1($pdo,$now);
+      $q=$pdo->prepare("SELECT COUNT(*),COUNT(DISTINCT query_hash) FROM vp3_phone_chat_turns_v1
+        WHERE map_link='information' AND query_hash IS NOT NULL AND conversation_id=8 AND map_device_id=?");
+      $q->execute([$id]);
+      echo json_encode([$more,...$q->fetch(PDO::FETCH_NUM)]);`);
+    assert.deepEqual(JSON.parse(counts).map(Number),[0,expected,expected]);
+  };
   sql("require_once $argv[2].'/includes/agent-task-controls-v1.php';reminder_schema_v1($pdo);vp3_task_controls_schema_v1($pdo);vp3_task_daily_schema_v2($pdo);");
   ownerPage.on('dialog',dialog=>dialog.accept());
   const chat=()=>ownerPage.goto('/chat.php?agent=system&conversation_id=8');
@@ -89,7 +100,7 @@ try{
   await root.getByText(/Draft saved on this phone/).waitFor();
   await button(root,'Send response').click();
   await root.getByText('Response: Leaking pipe').waitFor();
-  assert.equal(publish(),1);
+  receipts(1);
   await chat();
   const thread=await show('Leaking pipe');
   await thread.getByText('Assign linked task',{exact:true}).click();
@@ -135,7 +146,7 @@ try{
     await card.getByText('Response: '+text,{exact:true}).waitFor();
   };
   await finish(task,'First repair complete');
-  assert.equal(publish(),2);
+  receipts(3);
   await chat();
   const review=await show('First repair complete');
   await review.getByText(/Thursday appointment/).waitFor();
@@ -151,7 +162,7 @@ try{
   const again=pick(taskId());
   await button(again,'Accept request').click();
   await finish(again,'Dry and confirmed');
-  assert.equal(publish(),1);
+  receipts(4);
   await ownerPage.setViewportSize({width:360,height:740});
   await chat();
   const final=await show('Dry and confirmed');
