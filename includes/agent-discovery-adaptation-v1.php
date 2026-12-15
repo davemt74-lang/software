@@ -60,6 +60,13 @@ function vp3_adapt_task_v1(string $kind,string $query,array $tool=[]): string
         if(isset(vp3_adapt_activities_v1($kind)[$task]))return $task;
     }
     if(strlen($query)>650||str_contains($query,"\n"))return '';
+    // A role name is an address. In "Brainstorm, test this idea", neither
+    // "Brainstorm" nor the object of "test" is a second request for ideas.
+    $label=vp3_specialist_catalog_v1()[$kind]['label']??$kind;
+    $query=preg_replace('~\A\s*(?:ask\s+|@)?(?:'.preg_quote($label,'~').'|'.preg_quote($kind,'~').')\s*[:,]\s*~iu','',$query);
+    if(in_array($kind,['brainstorm','app-suggestions'],true)){
+        $query=preg_replace('~\b(test|evaluate|validate) (?:(?:this|the|my|an?|that|these) )?(?:app )?ideas?\b~iu','$1',$query);
+    }
     $rules=match($kind){
         'media'=>['play'=>'play(?!list)|playback|song requests?|start the song','discover'=>'discover|recommend|similar|like this|playlist|find|search|suggest|more like','mix'=>'mix(?:es|ing)?|mixdown|mastering|stems?|audio production|eq|vocals?'],
         'tasks'=>['create'=>'(?:add|create|save|make|new) (?:.+ )?(?:tasks?|to-do)|add to my tasks','list'=>'lists?|tasks? (?:are|remain)|review|show my tasks|open tasks','remind'=>'remind(?:ers?| me)'],

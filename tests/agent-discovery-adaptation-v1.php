@@ -43,6 +43,49 @@ declare(strict_types=1);
     $s='tasks';
     $all=vp3_specialist_catalog_v1();
     $check($s,count($all)===28&&!array_filter(array_keys($all),static fn($k)=>count(vp3_adapt_activities_v1($k))<2),'Every specialist has named task choices');
+    $examples=[
+        'media'=>['Play Earth Girl','Recommend similar songs','Review this mix'],
+        'tasks'=>['Create a task','Show my lists','Remind me tomorrow'],
+        'planning'=>['Book a meeting','Show my agenda'],
+        'research'=>['Verify this claim','Compare these materials'],
+        'brainstorm'=>['Give me ideas','Test feasibility'],
+        'education'=>['Quiz me on dates','Teach me the alphabet'],
+        'curiosity'=>['Explore local history','Ask me about sports'],
+        'operator'=>['Which calls need a callback','Summarize my voicemail'],
+        'gmail'=>['Read my inbox','Draft an email'],
+        'github'=>['Review my changes','Which checks failed'],
+        'coding'=>['Debug the payment logic','Write a loop'],
+        'production'=>['Which shots are ready','Outline the schedule'],
+        'profile'=>['How is my bio','Answer a visitor question'],
+        'app-suggestions'=>['Give me app ideas','Evaluate this project'],
+        'transcripts'=>['Summarize this transcript','What decisions came out of the meeting'],
+        'video'=>['Trim this video','Export at 1080p'],
+        'image-generator'=>['Generate an image of a lake','Remove the blue lines'],
+        'annotation'=>['Highlight the first line','What is the meaning of this text'],
+        'canvas'=>['Build me a dashboard','Update my page'],
+        'mission'=>['Plan project stages','Check our progress'],
+        'connected-sites'=>['Link my blog','Review the changes'],
+        'advertising'=>['Plan the budget','Show creative concepts'],
+        'marketing'=>['Define the target audience','Improve my messaging'],
+        'hardware'=>['What components are needed', 'Test the new board'],
+        'commerce'=>['Review my orders','Review the catalog'],
+        'eyes'=>['What is on my screen','Check the camera'],
+        'location'=>['Create an arrival alert','Share my position'],
+        'development'=>['Diagnose the issue','Propose changes'],
+    ];
+    foreach($all as $kind=>$specialist){
+        $keys=array_keys(vp3_adapt_activities_v1($kind));
+        $actual=array_map(static fn($text)=>vp3_adapt_task_v1($kind,$kind.', '.$text),$examples[$kind]??[]);
+        canvas_pipeline_check($keys===$actual,'Named request for each type of work in '.$kind);
+    }
+    foreach(['brainstorm','app-suggestions'] as $role){
+        foreach([$role,$all[$role]['label']] as $address){
+            canvas_pipeline_check(vp3_adapt_task_v1($role,$address.', test feasibility')==='test'
+                &&vp3_adapt_task_v1($role,'@'.$address.': evaluate this idea')==='test'
+                &&vp3_adapt_task_v1($role,'Ask '.$address.', suggest ideas and test one')==='',
+                'Address is separate from the task for '.$address);
+        }
+    }
     $l=$fresh('media');
     $check($s,count($l['activities'])===3&&$scope('play')['stamp']!==$scope('mix')['stamp'],'Media separates play, discovery and mixing');
     $check($s,$blocked(fn()=>$read('media','book'),422)&&$blocked(fn()=>$step($scope('play'),'pause',['focus'=>'mix'])),'Reject forged and crossed task scopes');
