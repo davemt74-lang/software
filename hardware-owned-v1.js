@@ -57,7 +57,7 @@
   function apply(s,result){if(result.tracky_sources)s.sources=result.tracky_sources;if(result.item)s.item=result.item;}
   function content(s){s.kitConnections?.dispose();s.kitConnections=null;s.installForm=null;s.baseline=null;s.logOlder=false;s.logEvents=[];const e=field(s,'content');e.replaceChildren();s.panel.scrollTop=0;return e;}
   function kitConnections(s,root,unitId=null){
-    if(cfg.deviceEndpoint&&cfg.deviceWireEndpoint&&window.VP3KitConnectionsV1)s.kitConnections=window.VP3KitConnectionsV1.mount(root,{endpoint:cfg.deviceEndpoint,deviceEndpoint:cfg.deviceWireEndpoint,ownerId:cfg.ownerId,agentId:cfg.agentId,csrf:cfg.csrf,pageBinding:cfg.pageBinding,unitId,isActive:()=>active(s)});
+    if(cfg.deviceEndpoint&&cfg.deviceWireEndpoint&&window.VP3KitConnectionsV1)s.kitConnections=window.VP3KitConnectionsV1.mount(root,{endpoint:cfg.deviceEndpoint,deviceEndpoint:cfg.deviceWireEndpoint,ownerId:cfg.ownerId,agentId:cfg.agentId,csrf:cfg.csrf,pageBinding:cfg.pageBinding,unitId,product:unitId&&s.item?.dispatch&&cfg.connectedProducts?s.item:null,isActive:()=>active(s)});
   }
   function facts(rows){const dl=node('dl',undefined,'vho-specs');for(const [name,value]of rows)if(value!==undefined&&value!==null&&value!=='')dl.append(node('dt',name),node('dd',value));return dl;}
   function sourceLink(value,text){const href=safeLocalUrl(value);if(!href)return null;const a=node('a',text,'vho-button');a.href=href;return a;}
@@ -124,7 +124,8 @@
         await loadItem(s,item.id);
         notify(s,'Device record updated.');
       });
-    });kitConnections(s,root,item.id);
+    });
+    if(!item.dispatch||(cfg.connectedProducts&&item.dispatch.registered_at&&['','requested','declined','repaired'].includes(item.dispatch.service)))kitConnections(s,root,item.id);
     const c=item.commercial||{};if(c.payment_status!=='paid')root.append(note('This purchase is '+labelize(c.payment_status).toLowerCase()+'. Its recorded installation history is retained.',true));
     if(c.tracking_number){const tracking=node('div',undefined,'vho-note');tracking.append(node('strong','Shipment tracking: '),document.createTextNode(c.tracking_number));const href=safeReference(c.tracking_url);if(href){const a=node('a','View carrier tracking');a.href=href;a.target='_blank';a.rel='noopener noreferrer';tracking.append(document.createTextNode(' · '),a);}root.append(tracking);}
     const form=node('form',undefined,'vho-card');form.id='vho-install-form';form.append(node('h3','Installation record'));const grid=node('div',undefined,'vho-form-grid');

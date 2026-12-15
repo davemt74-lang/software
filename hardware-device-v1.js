@@ -23,7 +23,7 @@
     const serverNow=()=>serverEpoch+performance.now()-serverMono,simButtons=new Map();
     const controller=new AbortController(),simulators=new Map(),testRequests=new Map();
     const active=()=>!disposed&&section.isConnected&&cfg.isActive();
-    const guide=cfg.unitId?window.VP3KitGuideV1?.mount(section,{unitId:cfg.unitId,agentId:cfg.agentId,deviceEndpoint,
+    const guide=cfg.unitId&&!cfg.product?window.VP3KitGuideV1?.mount(section,{unitId:cfg.unitId,agentId:cfg.agentId,deviceEndpoint,
       profiles:Object.fromEntries(Object.entries(profiles).map(([id,p])=>[id,{components:p.parts}])),now:serverNow,conversationId:chat,isActive:active,
       onRefresh:()=>void work(()=>refresh()),onPair:()=>{pairBox.scrollIntoView({block:'start'});code.focus();},
       onSimulate:profile=>void work(()=>startSimulator(profile)),onTest:id=>void work(async()=>{const row=devices.find(r=>r.id===id);if(!row)throw new Error('Refresh and select this installation again.');await runTest(row);}),
@@ -49,6 +49,11 @@
     }
     const owner=(action,data={})=>{if(!active())return Promise.reject(new Error('Your workspace changed. Reopen My hardware.'));return http(ownerEndpoint,{action,...data});};
     const device=(action,data={},grant=null,signal=controller.signal)=>http(deviceEndpoint,{action,...data},{grant,signal});
+    if(cfg.product){
+      section.replaceChildren();
+      return window.VP3ProductDevicesV5.mount(section,{cfg,owner,device,active,controller,uuid,verifier,protocol,n,b,label,stamp,chat,
+        end:(id,expected_revision)=>http(ownerEndpoint,{action:'revoke',id,expected_revision},{keepalive:true,signal:null})});
+    }
     async function work(run){
       if(!active()||busy)return;busy=true;controls.inert=true;guide?.setBusy(true);
       try{await run();}catch(error){if(error.name!=='AbortError')status(error.message,true);}

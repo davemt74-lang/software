@@ -18,3 +18,32 @@
 .vkg-reader{margin-top:14px;padding-top:12px;border-top:1px solid var(--line,#d4dfe3)}.vkg-reader>summary{cursor:pointer;font-weight:600}.vkg-reader .vho-label{margin:12px 0}.vkg-reader textarea{font-family:monospace;resize:vertical;min-height:5em;overflow-wrap:anywhere}
 @media(max-width:600px){.vkg-progress{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.vkd-pair{grid-template-columns:1fr}.vkd-pair h4,.vkd-pair p{grid-column:auto}.vkd-components{grid-template-columns:minmax(80px,.6fr) minmax(0,1fr)}}
+
+.vp5-product{overflow-wrap:anywhere;container-type:inline-size}
+.vp5-product .vho-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.vp5-product .vho-button{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+.vp5-product .vho-label{margin-block:12px;max-width:100%}
+.vp5-product [hidden]{display:none}
+.vp5-product .vho-actions>h3{margin:0 auto 0 0}
+.vp5-heading{font-weight:650}
+.vp5-panels{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:20px;align-items:start}
+.vp5-panels>*{min-width:0}
+.vp5-model{--hw-bg:#f3faf8;--hw-text:#142c3c;--hw-edge:#415569;--hw-accent:#00665b;--hw-rule:#cfe0df;color:var(--hw-text);background:var(--hw-bg);border:1px solid #cddfdb;border-radius:14px;overflow:hidden}
+.vp5-model svg{display:block;width:100%;touch-action:none;cursor:grab}
+.vp5-model [data-part]{cursor:pointer}
+.vp5-model .scene-leader{fill:none;stroke:var(--hw-edge);stroke-width:.8}
+.vp5-model .scene-label-bg{fill:white;stroke:#99adba}
+.vp5-model [data-live-state=ready] rect{stroke:#12826e}
+.vp5-model [data-live-state=error] rect{stroke:#b02822;stroke-width:2}
+.vp5-model .scene-label{fill:var(--hw-text);font:500 11px system-ui,sans-serif}
+.vp5-model .vho-actions{justify-content:center}
+.vp5-state{font-weight:700;font-size:1.1rem}
+.vp5-summary,.vp5-advice{margin:12px 0;font-size:.9rem}
+.vp5-summary p,.vp5-advice p{margin:5px 0}
+.vp5-metrics{display:flex;gap:6px;flex-wrap:wrap}
+.vp5-metrics button[aria-pressed=true]{box-shadow:inset 0 0 0 2px #105f56}
+.vp5-metrics button[data-state=error]{background:#fff3ef;color:#97251c;border-color:#c43724}
+.vp5-detail{font-size:.875rem;font-variant-numeric:tabular-nums}
+.vp5-advice{padding:14px;background:#eef6f6;color:#173a38;border-left:3px solid #117a68;border-radius:4px 12px 12px 4px}
+.vp5-advice .vho-button{margin-top:6px}
+@container (max-width:680px){.vp5-panels{grid-template-columns:minmax(0,1fr);gap:12px}.vp5-product .vho-button{font-size:13px;padding-inline:10px}}
