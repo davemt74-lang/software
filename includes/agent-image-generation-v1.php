@@ -546,8 +546,10 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         if (defined('VP3_PHONE_AGENT_NATIVE_V1')) vp3_phone_agent_native_execution_current_v1($pdo);
         $q=$pdo->prepare("UPDATE agent_image_generations_v1 SET provider_started_at=? WHERE generation_id=? AND owner_user_id=? AND provider_started_at=''");$q->execute([gmdate('Y-m-d H:i:s'),$row['generation_id'],(int)$user['id']]);if($q->rowCount()!==1)throw new RuntimeException('provider_outcome_unconfirmed');
         $pdo->commit();
-        $sent=true;$startedAt=microtime(true);
+        $startedAt=microtime(true);
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
+        if($tryOn&&(isset($config['ad_delivery'])||isset($config['sample_ppr'])))$resolveSource($pdo,$user,$row,$config);
+        $sent=true;
         $output=vp3_image_provider_v1($providerConfig,$user,$transport,vp3_image_take_source_v1($sourceImage),$route['api_key'],static function(array $usage)use(&$reportedUsage):void{$reportedUsage=$usage;},vp3_image_take_styles_v1($referenceImages));
         $confirmedImages=count($output['images']);
         // Record actual paid usage even if the owner cancels while the provider runs.
@@ -600,7 +602,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         }
         $pdo->prepare('UPDATE agent_image_generations_v1 SET asset_id=?,error_code=\'\' WHERE generation_id=? AND owner_user_id=?')->execute([$assets[0],$row['generation_id'],(int)$user['id']]);
         if($tryOn){
-            if(isset($config['sample_ppr']))vp3_sample_ads_card($pdo,$row,['winner'=>$config['sample_ppr'],'sample_ppr'=>true,'sample_personal'=>$config['sample_personal'],'hits'=>$config['sample_hits']],false,$assets[0]);
+            if(isset($config['sample_ppr']))vp3_sample_ads_card($pdo,$row,['winner'=>$config['sample_ppr'],'ad_scope'=>$config['ad_scope']??[],'sample_ppr'=>true,'sample_personal'=>$config['sample_personal'],'hits'=>$config['sample_hits']],false,$assets[0]);
             elseif(isset($config['ad_delivery']))vp3_sample_ads_deliver($pdo,$row,$config['ad_delivery'],$assets[0]);
             else vp3_try_on_deliver($pdo,$row,$assets[0]);
         }
@@ -654,9 +656,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $receipt=null;if(agent_worker_cloud_active_row_v1910($pdo,$user,$claim))$receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,'Image result was not confirmed; no automatic provider replay.',['effect_state'=>'unconfirmed'],$code,false);
         if(isset($config['ad_delivery'])){
             try{
-                $parent=vp3_image_row_v1($pdo,$user,$config['ad_delivery']['parent']);
-                vp3_image_authority_v1($pdo,$user,$parent);
-                vp3_sample_ads_card($pdo,$parent,['winner'=>$config['ad_delivery']['campaign']]+$config['ad_delivery']);
+                require_once __DIR__.'/agent-try-on-v1.php';
+                vp3_ad_brand_fallback($pdo,$user,$row,$config['ad_delivery']);
             }catch(Throwable){/* The parent result can recover the brand card. */}
         }
         if($callImage){try{vp3_call_image_reconcile_v1($pdo,$user,$row);}catch(Throwable){}}

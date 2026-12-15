@@ -82,7 +82,9 @@ expectTry($result($job)['match']['winner']===null&&$cards()===[]&&$jobs()===$bef
 $job=$sample('brand',false);$tick($job,$render);
 expectTry(count($cards())===1&&!isset($result($job)['generation'])&&count($cards())===1&&$jobs()===$before+2,'static placement is posted automatically once without a likeness render');
 denyTry(fn()=>vp3_try_on_action($pdo,$user,$principal,['conversation_id'=>12],['action'=>'try_on_ad_result','parent'=>$job['id']]),'only the original Chat can reconcile its ad');
-$permission=$call('try_on_likeness',['enabled'=>true,'version'=>'','portrait'=>$choices[1]])['likeness'];
+$advertising=$call('try_on_sponsored',['enabled'=>true,'version'=>''])['sponsored'];
+expectTry($advertising['enabled']&&$advertising['version']!=='','shopper explicitly enables sponsored matching');
+$permission=$call('try_on_likeness',['owner_confirmed'=>true,'enabled'=>true,'version'=>'','portrait'=>$choices[1]])['likeness'];
 expectTry($call('try_on_portraits')['likeness']===$permission,'reopening Try This On restores saved likeness permission');
 expectTry(!vp3_ad_likeness_matches($permission,$choices[0]),'likeness permission is limited to the selected portrait');
 denyTry(fn()=>$call('try_on_likeness',['enabled'=>false,'version'=>'']),'stale settings cannot overwrite a newer decision');
@@ -111,17 +113,14 @@ $look=static function($photo)use(&$requests,$photos){
 };
 $analyze=static fn($product,$model)=>vp3_try_on_action($pdo,$user,$principal,$ctx,['action'=>'try_on_ad_preview','scenario'=>'photo','product'=>$product],$model)['match'];
 $visual=$analyze($choices[0],$look);
-expectTry($visual['winner']==='northline'&&$visual['brand_evidence']==='none'&&$visual['analysis']==='complete','visual tags match the campaign without a typed description');
+expectTry($visual['winner']===null&&$visual['analysis']==='complete','no live inventory never falls back to a demonstration shirt');
 expectTry($visual['description']==='A navy shirt with thin white stripes and long sleeves.'&&$visual['advertising_keywords']===['shirt','striped','navy','long sleeves'],'preview preserves the observation and the selected advertising phrases');
 $again=$analyze($choices[0],$look);
 expectTry($again===$visual&&$requests===1,'preview and generation can reuse exact product analysis');
 $photoInput=array_replace($input,['details'=>'','request'=>bin2hex(random_bytes(16)),'test_ad'=>['scenario'=>'photo','likeness'=>false]]);
 $job=$run($photoInput);$tick($job,$render);
 expectTry($result($job)['match']['description']===$visual['description']&&$requests===1,'one analysis supplies both the preview and the saved placement');
-expectTry($result($job)['match']['campaign']['affiliate_url']===$visual['campaign']['affiliate_url'],'real-photo mode delivers the winning affiliate link');
-$automatic=$result($job)['generation'];
-$automaticResult=$tick($automatic,$render);
-expectTry($automaticResult['status']==='completed','the Agent renders a matched ad from a completed try-on without another owner approval');
+expectTry(!isset($result($job)['generation'])&&$result($job)['match']['winner']===null,'no live match means no second image job or sample ad');
 $_SESSION['vp3_try_on_photo_matches']=[];
 expectTry($run($photoInput)['id']===$job['id'],'generation replay retains its frozen match when the session cache expires');
 $unclear=$analyze($choices[0],static fn()=>['ok'=>true,'answer'=>'{"description":"The product is too blurry to identify.","keywords":[]}']);
@@ -144,7 +143,7 @@ $allCards=$cards();$last=json_decode(end($allCards)['context_json'],true);
 expectTry(!$called&&$blocked['status']==='failed'&&$last['canvas_media']['asset_ids']===[$last['creative_asset']],'turning likeness off before dispatch leaves one brand image');
 $manual=$sample('competing',true);$tick($manual,$render);
 expectTry(!isset($result($manual)['generation'])&&!$off['portrait'],'a client flag alone cannot generate a personalized ad');
-$back=$call('try_on_likeness',['enabled'=>true,'version'=>$off['version'],'portrait'=>$choices[1]])['likeness'];
+$back=$call('try_on_likeness',['owner_confirmed'=>true,'enabled'=>true,'version'=>$off['version'],'portrait'=>$choices[1]])['likeness'];
 $mid=$sample('competing',true);$tick($mid,$render);$ad=$result($mid)['generation'];
 $priorCount=count($cards());
 $late=$tick($ad,static function()use($call,$back,$render){
@@ -167,11 +166,11 @@ $_SESSION['vp3_try_on_photo_matches']=[];
 $object=$observe('ceramic');
 expectTry(!$object['match']['winner']&&!isset($object['generation']),'uploading an unmatched product does not queue an image');
 $pref=$call('try_on_portraits')['likeness'];
-$call('try_on_likeness',['enabled'=>true,'version'=>$pref['version'],'portrait'=>$choices[0]]);
+$call('try_on_likeness',['owner_confirmed'=>true,'enabled'=>true,'version'=>$pref['version'],'portrait'=>$choices[0]]);
 foreach(['navy'=>['northline',35],'eyewear'=>['sol',50]] as $term=>[$key,$price]){
     $_SESSION['vp3_try_on_photo_matches']=[];$outfit=$key==='sol';
     $before=count($cards());$requests=0;
-    $decision=$observe($term,['own_outfit'=>$outfit]);
+    $decision=$observe($term,['own_outfit'=>$outfit,'owner_confirmed'=>$outfit]);
     expectTry($decision['match']['winner']===$key,'Agent selects the sample from the uploaded photo');
     $job=$decision['generation'];
     $out=$tick($job,static function($url,$body)use(&$requests,$key,$photos,$outfit){
@@ -180,7 +179,7 @@ foreach(['navy'=>['northline',35],'eyewear'=>['sol',50]] as $term=>[$key,$price]
         expectTry($body['images'][1]['image_url']==='data:image/jpeg;base64,'.base64_encode(file_get_contents(dirname(__DIR__).'/assets/try-on-samples/'.$key.'.jpg')),'matching campaign product is reference two');
         return image_fixture_response_v1();
     });
-    expectTry($out['status']==='completed'&&$requests===1&&$observe($term,['own_outfit'=>$outfit])['generation']['id']===$job['id'],'the Agent renders once for repeated activity');
+    expectTry($out['status']==='completed'&&$requests===1&&$observe($term,['own_outfit'=>$outfit,'owner_confirmed'=>$outfit])['generation']['id']===$job['id'],'the Agent renders once for repeated activity');
     $all=$cards();$card=end($all);$meta=json_decode($card['context_json'],true);
     expectTry(count($all)===$before+1&&$meta['campaign']===$key&&$meta['simulated_ppr_cents']===$price
         &&$meta['match_terms']&&$meta['canvas_media']['asset_ids']===[$out['asset']['id']]&&$meta['personalized'],'one sponsored Chat image and simulated PPR receipt');

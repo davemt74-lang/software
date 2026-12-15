@@ -60,7 +60,7 @@ $beforeCards=count($cards());$j=$campaignJob(false);$tick($j,$render);$result($j
 $list=$cards();$content=json_decode(end($list)['context_json'],true);
 expectTry(count($list)===$beforeCards+1&&$content['canvas_media']['asset_ids']===[$content['creative_asset']]&&ad_visit($pdo,1,basename(explode('?p=',$content['actions'][0]['url'])[1]),true)===$ext['affiliate_url'],'one brand artwork and affiliate link are delivered once across retries');
 $grant=$call('try_on_portraits')['likeness'];
-$call('try_on_likeness',['enabled'=>true,'version'=>$grant['version'],'portrait'=>$choices[1]]);
+$call('try_on_likeness',['owner_confirmed'=>true,'enabled'=>true,'version'=>$grant['version'],'portrait'=>$choices[1]]);
 $j=$campaignJob(true);$tick($j,$render);$child=$result($j)['generation'];
 $personal=$tick($child,static function($url,$body)use($photos,$design,$render){
     expectTry($body['images'][0]['image_url']==='data:image/png;base64,'.$photos[1]['b64_json']&&$body['images'][1]['image_url']==='data:image/jpeg;base64,'.base64_encode($design),'personalized worker receives approved shopper portrait and winning advertiser artwork');
@@ -105,7 +105,7 @@ $metadata=json_decode(ad_row($pdo,'SELECT context_json FROM chat_messages WHERE 
 expectTry($metadata['personalized']&&$metadata['canvas_media']['asset_ids']===[$choices[0]['id']]&&$privateCard($test,$pref['version'])['message']===$card['message'],'authorized private composite is the only image, retry returns original message');
 $test=$begin();
 $disabled=$call('try_on_likeness',['enabled'=>false,'version'=>$pref['version']])['likeness'];
-$renewed=$call('try_on_likeness',['enabled'=>true,'version'=>$disabled['version'],'portrait'=>$choices[1]])['likeness'];
+$renewed=$call('try_on_likeness',['owner_confirmed'=>true,'enabled'=>true,'version'=>$disabled['version'],'portrait'=>$choices[1]])['likeness'];
 $card=$privateCard($test,$renewed['version']);
 expectTry(!$card['personalized']&&$jobs()===$trialJobs,'revocation and regrant fall back to brand image without a provider job');
 $lost=ad_test_begin($pdo,1,$campaign,array_replace($trialMatch,['winner'=>null]),ad_id(),11,7);
@@ -146,7 +146,7 @@ expectTry($jobs()===$trialJobs,'retest and design handoff create zero provider j
 
 // The observation can outlive the quote while the user's try-on is being prepared.
 $preferred=array_replace($raw,['observed_brand'=>'Cafe Studio']);
-$primary=vp3_ad_rank($pdo,$preferred,null,false,1);
+$primary=vp3_ad_rank($pdo,$preferred,null,false,1);$primary['ad_scope']=vp3_ad_shopper_scope($pdo,$user,7,11);
 expectTry($primary['winner']==='ad-'.$ext['id'].'-3','visible product brand has first opportunity before bid tie-breaks');
 ad_budget_save($pdo,2,$ext['id'],['daily_cap'=>'0.00','lifetime_cap'=>'','budget_version'=>'0']);
 $runner='ad-'.$tie['id'].'-2';
@@ -160,3 +160,6 @@ expectTry(vp3_sample_ads_card($pdo,$synthetic,$primary)['message']===$late['mess
 ad_budget_save($pdo,2,$tie['id'],['daily_cap'=>'','lifetime_cap'=>'','budget_paused'=>1,'budget_version'=>0]);
 $synthetic['generation_id']=ad_id();
 expectTry(vp3_sample_ads_card($pdo,$synthetic,$primary)['winner']===null&&count($cards())===$beforeCards+1,'exhausted inventory leaves the try-on intact without a billable ad');
+
+// Keep the real specialist settings fixture out of suites that borrow the baseline database.
+if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__)require __DIR__.'/fixtures/advertising-shopper.php';

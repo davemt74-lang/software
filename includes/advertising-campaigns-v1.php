@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/ad-operations.php';
+require_once __DIR__.'/ad-shopper.php';
 
 /** Brand-submitted creatives live separately from private shopper portraits. */
 function vp3_ad_install(PDO $db): void
@@ -11,6 +12,7 @@ function vp3_ad_install(PDO $db): void
         status VARCHAR(12) NOT NULL, category VARCHAR(80) NOT NULL, product_id BIGINT NULL,
         brief TEXT NOT NULL, ppr INT NOT NULL, ppc INT NOT NULL, mime VARCHAR(32) NOT NULL,
         artwork MEDIUMBLOB NOT NULL, updated_at DATETIME NOT NULL $index)");
+    vp3_ad_shopper_install($db);
     ad_ops_install($db);
 }
 
@@ -197,6 +199,12 @@ function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?
 
 function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replaceCandidate=false,int $shopper=0,bool $all=false): array
 {
+    if(!$testCampaign){
+        // Never let a demonstration winner escape the live category and budget filter.
+        unset($match['campaign'],$match['creative']);
+        $match['winner']=null;$match['eligible']=[];
+        if(($match['analysis']??'')==='complete')$match['reason']='No available campaign matches this product.';
+    }
     if(($match['analysis']??'')!=='complete'||!table_exists('vp3_ad_campaigns_v1'))return $match;
     if(!table_exists('vp3_ad_holds')||(!$testCampaign&&!table_exists('vp3_ad_wallets')))return array_replace($match,['winner'=>null,'eligible'=>[],'reason'=>'Advertising is awaiting Database Upgrade.']);
     $terms=vp3_ad_observed_terms($match['advertising_keywords']??[]);
@@ -204,8 +212,10 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
     $budgetJoin=$testCampaign?'':' LEFT JOIN vp3_ad_budgets b ON b.campaign=c.id LEFT JOIN vp3_ad_wallets w ON w.brand=c.owner_user_id';
     $fields=$testCampaign?'':',w.balance,b.paused,b.daily_cap,b.lifetime_cap,b.spent,b.day_start,b.day_spent,
         EXISTS(SELECT 1 FROM vp3_ad_deals d WHERE d.campaign=c.id AND d.status=\'accepted\' AND d.artist=?) artist_view';
-    $q=$db->prepare('SELECT c.id,c.owner_user_id,c.revision,c.brief,c.category,c.ppr,c.ppc'.$fields.vp3_ad_live_sql($budgetJoin).' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')');
-    $q->execute($testCampaign?array_keys($terms):[$shopper,...array_keys($terms)]);$eligible=[];
+    $exclude=!$testCampaign&&$shopper>0&&table_exists('vp3_ad_muted_campaigns');
+    $q=$db->prepare('SELECT c.id,c.owner_user_id,c.revision,c.brief,c.category,c.ppr,c.ppc'.$fields.vp3_ad_live_sql($budgetJoin).' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')'
+        .($exclude?' AND NOT EXISTS (SELECT 1 FROM vp3_ad_muted_campaigns muted WHERE muted.campaign=c.id AND muted.shopper=?)':''));
+    $q->execute($testCampaign?array_keys($terms):[$shopper,...array_keys($terms),...($exclude?[$shopper]:[])]);$eligible=[];
     $day=ad_utc_day(time());$brand=vp3_ad_term($match['observed_brand']??'');
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
     if($testCampaign&&$replaceCandidate){

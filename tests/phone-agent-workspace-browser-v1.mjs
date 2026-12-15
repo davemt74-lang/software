@@ -167,7 +167,12 @@ await page.route('https://phone-agent.test/**',async route=>{
     }
     const item=inventory().find(item=>item.item_ref===input.item_ref);
     if(!item||blockedItem===input.item_ref)return route.fulfill({status:404,json:{ok:false,error:'item_unavailable'}});
-    if(input.action==='detail')return ok({...envelope(),item,detail:item.source_kind==='sponsored_ad'?{kind:'sponsored_ad',asset_id:55,text:'Sample PPR $0.35'}:item.source_kind==='agent_result'?{kind:'agent_result',text:'A useful result from the Agent.\n\n'+('This saved project update stays in its original private Chat.\n\n').repeat(25),truncated:false}:{kind:item.source_kind,target:item.target}});
+    const offer={muted:false,saved:'',can_try:true};
+    if(input.action==='ad_offer'){
+      assert.equal(input.source_revision,item.source_revision);assert.equal(input.expected_revision,item.revision);
+      return ok({...envelope(),offer:{...offer,muted:input.operation==='mute',saved:'In Considering'}});
+    }
+    if(input.action==='detail')return ok({...envelope(),item,detail:item.source_kind==='sponsored_ad'?{kind:'sponsored_ad',asset_id:55,text:'Sponsored shirt',offer}:item.source_kind==='agent_result'?{kind:'agent_result',text:'A useful result from the Agent.\n\n'+('This saved project update stays in its original private Chat.\n\n').repeat(25),truncated:false}:{kind:item.source_kind,target:item.target}});
     if(input.action==='mutate'){
       assert.equal(input.expected_revision,item.revision);assert.ok(['read','ack'].includes(input.operation));item.revision++;item.state_version++;
       item.receipt[input.operation==='read'?'read_at':'acknowledged_at']='2026-11-27T10:05:00Z';return ok({...envelope(),item});
@@ -318,6 +323,15 @@ try{
   await card(id(6)).getByRole('button',{name:'View ad'}).click();
   await agent().getByRole('heading',{name:rows[5].title}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#phone-agent img[alt*="Harbor stripe shirt"]')?.naturalWidth===1);
+  const offerButton=name=>agent().getByRole('button',{name,exact:true});
+  await offerButton('Shop Now').waitFor();await offerButton('Try It On').waitFor();
+  assert.equal(requests.filter(input=>input.action==='ad_offer').length,0);
+  await offerButton('Save').click();await offerButton('In Considering').waitFor();
+  assert(await offerButton('In Considering').isDisabled());
+  await offerButton('Not Interested').click();await offerButton('Undo Not Interested').click();
+  await offerButton('Shop Now').waitFor();await bounds();
+  assert.deepEqual(requests.filter(input=>input.action==='ad_offer').map(input=>input.operation),['save','mute','undo']);
+  console.log('PASS phone offer controls, explicit save, campaign mute and undo with no implicit click');
   await back().click();
   await agent().getByRole('button',{name:'Needs you',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#phone-agent article').length===2);assert.equal(await agent().locator('article').count(),2);
   await card(id(1)).getByRole('button',{name:'Review email'}).waitFor();

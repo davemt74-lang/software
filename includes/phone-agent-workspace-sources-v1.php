@@ -308,7 +308,19 @@ function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $no
     $when=vp3_phone_agent_source_epoch_v1($row['created_at'],$now);
     $parts=explode("\n",$row['message'],3);$title=$meta['ad_brand']??$parts[0];$product=$meta['ad_product']??($parts[1]??'Sponsored product');
     $test=($meta['source']==='private_campaign_test'||!str_starts_with((string)($meta['campaign']??''),'ad-'));
-    $item=vp3_phone_agent_source_item_v1($scope,'sponsored_ad',$id,[hash('sha256',$row['context_json']),$row['message'],$ids[0]],
+    // Saving an offer only relabels the Chat button. It is still the same notification and receipt.
+    $context=$row['context_json'];
+    if(!$test&&is_array($meta['actions']??null)){
+        foreach($meta['actions'] as $i=>$action){
+            if(empty($action['offer_id']))continue;
+            $original=['In Considering'=>'Save to Considering','In Inbox'=>'Save offer to Inbox'][$action['label']??'']??null;
+            if($original!==null){
+                $meta['actions'][$i]['label']=$original;
+                $context=json_encode($meta,JSON_THROW_ON_ERROR);
+            }
+        }
+    }
+    $item=vp3_phone_agent_source_item_v1($scope,'sponsored_ad',$id,[hash('sha256',$context),$row['message'],$ids[0]],
         $title.' · '.$product,$test?'Test ad from your product activity.':'Sponsored ad from your product activity.',
         'ready',false,'normal',$when,$when,['kind'=>'chat_message','message_id'=>(int)$id]);
     return ['item'=>$item,'text'=>$row['message'],'asset_id'=>$ids[0]];
@@ -425,6 +437,9 @@ function vp3_phone_agent_source_detail_v1(PDO $pdo,array $user,int $agent,string
         $ad=vp3_phone_ad_card_v1($pdo,$user,$agent,$id,$now);
         if(!$ad||$ad['item']['source_revision']!==$expectedRevision)throw new RuntimeException('Ad changed.',409);
         $detail['text']=$ad['text'];$detail['asset_id']=$ad['asset_id'];
+        require_once __DIR__.'/advertising-campaigns-v1.php';
+        $offer=vp3_ad_message_offer($pdo,(int)$user['id'],$item['conversation_id'],(int)$id);
+        if($offer)$detail['offer']=vp3_ad_offer_controls($offer);
     }
     if($kind==='gmail_arrival'){
         $detail['text']=$item['summary'];

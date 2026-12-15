@@ -1,0 +1,132 @@
+<?php
+declare(strict_types=1);
+
+// Extend the live campaign fixture with real account permissions and a stubbed provider.
+require_once dirname(__DIR__,2).'/includes/subscription-entitlements-v340.php';
+
+function subscription_schema_ready(?PDO $pdo=null):bool{return table_exists('subscription_packages');}
+function subscription_is_internal_admin(?array $user=null):bool{return ($user['role']??'')==='admin';}
+function subscription_current_for_user_id(int $owner,?PDO $pdo=null,bool $lock=false):?array{
+    $q=($pdo??db())->prepare("SELECT s.*,p.name package_name FROM user_subscriptions s JOIN subscription_packages p ON p.id=s.package_id WHERE user_id=? AND status='active' AND starts_at<=CURRENT_TIMESTAMP AND (ends_at IS NULL OR ends_at>CURRENT_TIMESTAMP) ORDER BY s.id DESC LIMIT 1");$q->execute([$owner]);return $q->fetch()?:null;
+}
+function subscription_current(?array $user=null):?array{return $user?subscription_current_for_user_id((int)$user['id']):null;}
+function subscription_entitlement_row(int $package,string $key):?array{$q=db()->prepare('SELECT is_enabled,limit_value,metadata_json FROM package_entitlements WHERE package_id=? AND capability_key=?');$q->execute([$package,$key]);return $q->fetch()?:null;}
+
+$user=['id'=>1,'is_active'=>1];$GLOBALS['initiativeScreenAccess']=true;
+$pdo->exec('CREATE TABLE settings(setting_key TEXT PRIMARY KEY,setting_value TEXT)');
+$pdo->exec('CREATE TABLE subscription_packages(id INTEGER PRIMARY KEY,name TEXT)');
+$pdo->exec("INSERT INTO subscription_packages VALUES(1,'Native worker fixture')");
+$pdo->exec('CREATE TABLE package_entitlements(package_id INTEGER,capability_key TEXT,is_enabled INTEGER,limit_value INTEGER,metadata_json TEXT,PRIMARY KEY(package_id,capability_key))');
+$pdo->exec('CREATE TABLE user_subscriptions(id INTEGER PRIMARY KEY,user_id INTEGER,package_id INTEGER,status TEXT,starts_at TEXT,ends_at TEXT)');
+$pdo->exec("INSERT INTO user_subscriptions VALUES(1,1,1,'active','2020-01-01',NULL)");
+$pdo->exec('CREATE TABLE user_entitlement_grants(id INTEGER PRIMARY KEY,user_id INTEGER,capability_key TEXT,is_enabled INTEGER,limit_value INTEGER,status TEXT,starts_at TEXT,ends_at TEXT)');
+$keys=['main_ai.access'=>true,'specialists.extra_slots'=>true,'profile_agent.access'=>true,'transcription.access'=>true];
+foreach(vp3_specialist_catalog_v1() as $definition)if($definition['capability_key']!==null)$keys[$definition['capability_key']]=true;
+foreach(array_keys($keys) as $key)$pdo->prepare('INSERT INTO package_entitlements VALUES(1,?,1,?,NULL)')->execute([$key,$key==='specialists.extra_slots'?30:null]);
+vp3_specialist_management_ensure_schema_v1($pdo);
+require_once dirname(__DIR__,2).'/includes/phone-transactions-v1.php';
+$edit=static function($id,$enabled)use($user,$pdo){
+    $state=vp3_specialist_management_state_v1($pdo,$user);
+    vp3_specialist_management_update_v1($pdo,$user,$id,$state['revision'],['enabled'=>$enabled]);
+};
+$edit('image-generator',true);$edit('advertising',true);
+$brand=$make('Shopper test');vp3_ad_save($pdo,2,$brand,$design);
+$balance=static fn()=>(int)$pdo->query('SELECT balance FROM vp3_ad_wallets WHERE brand=2')->fetchColumn();
+$newProduct=static function()use($pdo,$user,$photo){
+    // Distinct JPEG comment bytes model separate shopper uploads with the same classification.
+    $name=ad_id().'.jpg';
+    $bytes=substr($photo,0,2)."\xff\xfe\x00\x22".ad_id().substr($photo,2);
+    file_put_contents(media_studio_ensure_user_root(1).'/'.$name,$bytes);
+    ad_query($pdo,"INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,source,metadata_json)
+        VALUES(1,'photo','New product','image/jpeg',?,?,'upload','{}')",['private/user-media/1/'.$name,strlen($bytes)]);
+    $id=(int)$pdo->lastInsertId();
+    return ['kind'=>'media','id'=>$id,'revision'=>vp3_image_reference_source_v1($pdo,$user,$id)['revision']];
+};
+$save=static function($photo=null,$confirmed=true)use($call){
+    $grant=$call('try_on_portraits')['likeness'];
+    return $call('try_on_likeness',['owner_confirmed'=>$confirmed,'enabled'=>$photo!==null,'portrait'=>$photo,'version'=>$grant['version']])['likeness'];
+};
+$observeLive=static function($photo,$grant=null,$extra=[],?Closure $analysis=null)use($pdo,$user,$principal,$ctx,$call,$observed){
+    $scope=$call('try_on_portraits')['sponsored'];
+    return vp3_try_on_action($pdo,$user,$principal,$ctx,$extra+['action'=>'try_on_product_interest','product'=>$photo,'sponsored_version'=>$scope['version'],
+        'portrait'=>$grant['portrait']??[],'permission'=>$grant['version']??''],$analysis??static fn()=>['ok'=>true,'answer'=>$observed]);
+};
+$lastCard=static function()use($cards){$list=$cards();$last=end($list);return [(int)$last['id'],json_decode($last['context_json'],true)];};
+$phone=static fn($mid,$operation)=>vp3_phone_transaction_v1($pdo,fn()=>vp3_ad_offer_action($pdo,1,11,$mid,$operation));
+$state=$call('try_on_portraits')['sponsored'];
+expectTry($state['available']&&$state['enabled'],'shopper sees live advertising permission and own saved preference');
+$old=$state['version'];
+$off=$call('try_on_sponsored',['enabled'=>false,'version'=>$old])['sponsored'];
+denyTry(fn()=>$observeLive($product),'shopper opt-out blocks product observation');
+denyTry(fn()=>$call('try_on_sponsored',['enabled'=>true,'version'=>$old]),'stale tabs cannot turn matching back on');
+$call('try_on_sponsored',['enabled'=>true,'version'=>$off['version']]);
+denyTry(fn()=>$observeLive($product,null,['sponsored_version'=>$old]),'queued uploads cannot cross a change of mind');
+$pdo->exec("UPDATE studio_participants SET local_visual_consent=1,display_name='Guest' WHERE id=3");
+$guest=['kind'=>'portrait','id'=>3,'revision'=>'saved'];
+expectTry(!empty($call('try_on_portrait',['portrait'=>$guest])['image']),'guest creative access still works for private fitting');
+denyTry(fn()=>$save($guest),'guest approval does not authorize advertising');
+denyTry(fn()=>$save($choices[1],false),'media portraits require explicit self confirmation');
+$pdo->exec('UPDATE agent_participant_settings_v1 SET self_participant_id=3');
+expectTry($save($guest)['portrait']===$guest,'owner can approve their own Agent Eyes portrait');
+$pdo->exec('UPDATE agent_participant_settings_v1 SET self_participant_id=0');
+expectTry(!$call('try_on_portraits')['likeness']['portrait'],'removing the self designation blocks reuse of the portrait');
+$grant=$save($choices[1]);
+$start=count($cards());$baseline=$balance();
+$umbrella=$observeLive($newProduct(),$grant,[],static fn()=>['ok'=>true,'answer'=>'{"description":"A navy umbrella.","keywords":["navy","umbrella"]}']);
+expectTry(!$umbrella['match']['winner']&&empty($umbrella['generation'])&&count($cards())===$start,'navy umbrella never selects the sample shirt during live matching');
+$source=$newProduct();
+$live=$observeLive($source,$grant);$job=$live['generation'];
+expectTry($live['match']['winner']==='ad-'.$brand['id'].'-1'&&!isset($live['match']['ad_scope'])&&$balance()===$baseline,'upload alone queues the correct funded campaign without a render charge');
+expectTry($observeLive($source,$grant)['generation']['id']===$job['id'],'duplicate uploads reuse the queued image request');
+$out=$tick($job,static function($url,$body)use($photos,$design,$render){
+    expectTry($body['images'][0]['image_url']==='data:image/png;base64,'.$photos[1]['b64_json']&&$body['images'][1]['image_url']==='data:image/jpeg;base64,'.base64_encode($design),'agent uses the exact approved likeness and the winning artwork');
+    return $render();
+});
+[$mid,$meta]=$lastCard();
+expectTry($out['status']==='completed'&&$meta['personalized']&&$balance()===$baseline-27&&count($cards())===$start+1,'one automatic ad reaches private Chat and debits exactly 27 cents');
+expectTry(!empty($observeLive($source,$grant)['existing'])&&$balance()===$baseline-27&&count($cards())===$start+1,'a repeat of the same product does not bill or deliver twice');
+expectTry(!vp3_ad_message_offer($pdo,2,11,$mid)&&!vp3_ad_message_offer($pdo,1,12,$mid),'other owners and Chats cannot resolve a private offer');
+expectTry($phone($mid,'try')['message']===$mid&&$call('try_on_offer',['message'=>$mid])['product_asset']===$meta['creative_asset'],'Try It On hands the brand asset to the correct private Chat');
+expectTry($phone($mid,'save')['offer']['saved']==='In Considering'&&$phone($mid,'save')['offer']['saved']==='In Considering'&&$balance()===$baseline-27,'saving a paid product is idempotent and never records a click');
+expectTry($phone($mid,'mute')['offer']['muted']&&!$observeLive($newProduct(),$grant)['match']['winner'],'Not Interested suppresses future matching');
+denyTry(fn()=>$call('try_on_offer',['message'=>$mid]),'a muted offer cannot start a fitting');
+expectTry(!$phone($mid,'undo')['offer']['muted'],'Undo restores campaign eligibility');
+foreach(['before dispatch','during render','provider failure'] as $reason){
+    $baseline=$balance();$start=count($cards());$source=$newProduct();
+    $child=$observeLive($source,$grant)['generation'];$called=false;
+    if($reason==='before dispatch')$save();
+    $out=$tick($child,static function()use(&$called,$reason,$save,$render){
+        $called=true;
+        if($reason==='during render')$save();
+        if($reason==='provider failure')throw new RuntimeException('provider_request_rejected');
+        return $render();
+    });
+    [$mid,$meta]=$lastCard();
+    expectTry($called===($reason!=='before dispatch')&&$out['status']!=='completed'&&count($cards())===$start+1
+        &&!empty($meta['free_fallback'])&&!$meta['personalized']&&$meta['canvas_media']['asset_ids']===[$meta['creative_asset']]
+        &&$balance()===$baseline,$reason.' leaves one approved brand image with zero advertiser render cost');
+    $offer=vp3_ad_message_offer($pdo,1,11,$mid);
+    $bill=ad_row($pdo,'SELECT ppr,ppc FROM vp3_ad_placements WHERE id=?',[$offer['id']]);
+    expectTry((int)$bill['ppr']===0&&(int)$bill['ppc']===45&&$phone($mid,'shop')['destination']===$brand['affiliate_url']
+        &&$phone($mid,'shop')['destination']===$brand['affiliate_url']&&$balance()===$baseline-45,$reason.' keeps exactly one normal click debit on repeat taps');
+    $grant=$save($choices[1]);
+}
+foreach(['shopper','specialist'] as $switch){
+    $baseline=$balance();$start=count($cards());$child=$observeLive($newProduct(),$grant)['generation'];
+    $toggle=static function($on)use($switch,$edit,$call){
+        if($switch==='specialist')$edit('advertising',$on);
+        else $call('try_on_sponsored',['enabled'=>$on,'version'=>$call('try_on_portraits')['sponsored']['version']]);
+    };
+    $toggle(false);
+    $sent=false;
+    $out=$tick($child,static function()use(&$sent,$render){$sent=true;return $render();});
+    expectTry(!$sent&&$out['status']!=='completed'&&$balance()===$baseline&&count($cards())===$start,$switch.' Off cancels queued ad work and prevents fallback delivery');
+    $private=$run(['product'=>$product,'portrait'=>$choices[1],'confirmed'=>true,'details'=>'','request'=>ad_id(),'test_ad'=>['scenario'=>'photo','likeness'=>true]]);
+    expectTry($tick($private,$render)['status']==='completed'&&count($cards())===$start,$switch.' Off preserves ordinary private try-ons');
+    if($switch==='specialist'){
+        $denied=false;
+        try{$observeLive($newProduct(),$grant);}catch(Vp3SpecialistUnavailableV1){$denied=true;}
+        expectTry($denied&&!$call('try_on_portraits')['sponsored']['available'],'Advertising Specialist Off denies observation at entry');
+    }
+    $toggle(true);
+}
