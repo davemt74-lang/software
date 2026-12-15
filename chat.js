@@ -6043,6 +6043,15 @@
         &&!window.VP3ParticipantContinuity?.selectedContext?.()&&!window.VP3ProjectKnowledgeR6?.value?.()?.attachments?.length
         &&typeof window.VP3PhoneFollowupDraftV1==='function'){
       const draft=window.VP3PhoneFollowupDraftV1(message);
+      if(!draft&&window.VP3PhoneDelegationV1?.prepare(message)){
+        if(input.value===message){input.value='';autoSize();keepDraft('',conversationId);}
+        if(voiceSubmission){
+          const id='phone-review-'+crypto.randomUUID();
+          for(const state of ['started','handled'])window.dispatchEvent(new CustomEvent('vp3:chat-route',{detail:{id,state,voiceTurn:true}}));
+        }
+        showChatTurnNotice('Phone tasks opened. Review any assignment before sending.');
+        return;
+      }
       if(draft){
         if(draft==='prepared'&&input.value===message){input.value='';autoSize();keepDraft('',conversationId);}
         showChatTurnNotice(draft==='prepared'?'Review the instructions in the open phone conversation. Nothing has been sent.':'Your drafts are unchanged.');

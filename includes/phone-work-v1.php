@@ -6,6 +6,7 @@ declare(strict_types=1);
 require_once __DIR__.'/phone-dispatch-v1.php';
 const VP3_WORK_WAKE_V1=2000000000;
 const VP3_WORK_COLUMNS_V1=[
+    'work_watch'=>'BIGINT NOT NULL DEFAULT -1',
     'work_round'=>"CHAR(32) NOT NULL DEFAULT ''",'work_link'=>'BIGINT NOT NULL DEFAULT 0',
     'work_id'=>'BIGINT NOT NULL DEFAULT 0','work_agent'=>'BIGINT NOT NULL DEFAULT 0',
     'work_chat'=>'BIGINT NOT NULL DEFAULT 0','work_revision'=>'INT NOT NULL DEFAULT 0',
@@ -60,6 +61,12 @@ function vp3_work_row_v1(PDO $pdo,array $scope):array
 // acceptance receipts and chunk retries. Serialize changes separately.
 function vp3_work_write_v1(PDO $pdo,array $r,array $changes,string $event,int $now,string $text=''):array
 {
+    if(isset($r['work_watch'])){
+        if(in_array($changes['work_stage']??'',['review','approved','changes','declined','canceled'],true)||$event==='stalled')
+            $changes['work_watch']=0;
+        elseif(in_array($event,['assigned','offered','started','claimed','in_progress','ask','answer','snooze','reschedule','blocked','photo'],true))
+            $changes['work_watch']=($changes['work_due']??$r['work_due'])>$now+86400?$now+86400:0;
+    }
     if($event!==''){
         $log=vp3_work_log_v1($r);
         $log[]=['revision'=>1+(int)$r['work_revision'],'type'=>$event,'at'=>$now,'note'=>$text];
@@ -274,6 +281,7 @@ function vp3_work_transition_v1(PDO $pdo,array $r,string $next,int $now):void
 function vp3_work_event_label_v1(string $type):string
 {
     return match($type){
+        'stalled'=>'has no progress update after a day','assigned'=>'was assigned a task','offered'=>'was offered a shared task',
         'declined'=>'declined the task','check'=>'requested a progress update','claimed'=>'claimed the task',
         'ask'=>'asked a question','answer'=>'answered your question','started'=>'started work','in_progress'=>'reported progress',
         'blocked'=>'is blocked','snooze'=>'snoozed the reminder','reschedule'=>'changed the schedule','approved'=>'approved your work',
@@ -286,7 +294,7 @@ function vp3_work_target_v1(array $r):string
     return '/phone-tracking.php?device_id='.$r['device_id'].'&profile=information&exchange_id='.$r['exchange_id'].'#phone-communication-profile';
 }
 
-function vp3_work_publish_v1(PDO $pdo,array $d,array $r,int $now):void
+function vp3_work_publish_v1(PDO $pdo,array $d,array $r,int $now,bool $notify=true):void
 {
     if(!schema_metadata_table_exists($pdo,'agent_main_feeds_v1')||!schema_metadata_table_exists($pdo,'vp3_phone_chat_turns_v1'))return;
     require_once __DIR__.'/phone-tracking-chat-v1.php';
@@ -297,6 +305,7 @@ function vp3_work_publish_v1(PDO $pdo,array $d,array $r,int $now):void
     catch(Vp3PrivateOwnerChatExceptionV1){return;}
     $ref=$r['exchange_id'].':'.$r['work_revision'];
     $turn=vp3_phone_chat_store_v1($pdo,$uid,$aid,$cid,'','Private phone update.','phone_work',null,$ref,$d['id']);
+    if(!$notify)return;
     $target='chat.php?agent='.($aid?:'system').'&conversation_id='.$cid.'&message_id='.$turn['assistant_message_id'];
     vp3_phone_owner_activity_notice_v1($pdo,$uid,$d['id'],'response','work:'.$ref,$target,$now);
 }
@@ -330,8 +339,9 @@ function vp3_work_card_v1(PDO $pdo,array $record,int $now):array
     [$r,$event]=$data;
     $text=$r['device_name'].' '.vp3_work_event_label_v1($event['type']).' · '.$r['message'];
     if($event['type']==='declined')$text.="\nCheck the remaining offers or reassign this task in Phone tasks.";
+    if($event['type']==='stalled')$text.="\nOpen Phone tasks to check in or choose another phone.";
     if($event['note']!=='')$text.="\n".$event['note'];
-    if($r['work_revision']==$event['revision']&&vp3_work_live_v1($r,$now))$text.="\n".vp3_work_advice_v1($r,$now);
+    if($event['type']!=='stalled'&&$r['work_revision']==$event['revision']&&vp3_work_live_v1($r,$now))$text.="\n".vp3_work_advice_v1($r,$now);
     return ['message'=>$text,'actions'=>[['type'=>'open_url','label'=>$r['work_question']?'Answer question':'View progress','url'=>url(str_replace('#','&response=thread&version='.(int)$r['version'].'#',vp3_work_target_v1($r)))]]];
 }
 
@@ -342,7 +352,7 @@ function vp3_work_task_open_v1(PDO $pdo,array $r):bool
     $agent=(int)$r['work_agent'];$owner=(int)$r['owner_user_id'];$id=(int)$r['work_id'];
     $q=$pdo->prepare("SELECT m.metadata_json FROM agent_memory_items m
         LEFT JOIN agent_task_controls_v1 c ON c.record_id=m.id AND c.owner_user_id=m.user_id AND c.kind='task' AND c.agent_scope_id=?
-        WHERE m.id=? AND m.user_id=? AND m.is_active=1 AND m.memory_type='task' AND c.archived_at IS NULL AND ".
+        WHERE m.id=? AND m.user_id=? AND m.is_active=1 AND m.memory_type IN ('task','commitment') AND c.archived_at IS NULL AND ".
         ($agent?'m.user_agent_id=?':'m.user_agent_id IS NULL'));
     $q->execute($agent?[$agent,$id,$owner,$agent]:[0,$id,$owner]);
     $metadata=json_decode((string)$q->fetchColumn(),true);

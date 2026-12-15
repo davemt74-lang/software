@@ -1,0 +1,58 @@
+VP3 Cloud • Direct phone delegation
+
+After extracting the complete release, run Admin → Database Upgrade. Refresh
+Chat and connected phones. Keep the existing phone-push-worker-v1.php cron
+job running once a minute. It checks scheduled work even when Chat is closed.
+An open board refreshes idle views every 15 seconds. It leaves edits alone.
+
+Open Main Feed → Chat tools (+) → Phone tasks → New assignment. Select one
+phone or offer a task to up to eight. Both sides must have enabled requests.
+The first claim closes other offers. To assign a saved task, open Tasks &
+Lists in Main Feed and choose Assign to phone. Review the deadline and enter
+fresh instructions. The original private notes, priority and lists stay put.
+The new deadline updates the same task. Use Hand off task for existing work.
+
+Examples for typed Chat and supported voice input
+  Ask Dave to check the refrigerator tomorrow at 9 AM and send a photo.
+  Have Dave check the lights every Friday at 9 AM.
+  What is Dave working on?
+  Who has the most outstanding work?
+  Give this assignment to Bea.
+
+These are local command patterns. Review the phone, instructions, time and
+repeat count. A command never sends on its own. Unclear names require manual
+selection. A handoff starts with empty instructions. Photo sharing and AI
+analysis still require their own permissions.
+
+Workload and reviewed preferences help order the choices. Open assignments,
+blockers and overdue work count against availability. Unclaimed offers are
+listed separately. The owner can override the suggestion. After a day without
+progress, eligible work can generate one private Main Feed alert. Open
+questions, blockers, submissions and overdue work have their own follow-up.
+
+Leave Send at empty to start now or choose a time up to 366 days ahead.
+Each deadline must fall within 28 days of dispatch. An optional check-in
+falls between dispatch and the deadline. Daily, weekly and monthly schedules
+use the selected local time zone with 2 to 52 occurrences in total. The form
+starts at four when repeating. Future check-ins and deadlines use the same
+elapsed intervals. Months with fewer days use the last available day.
+Missing local times move forward for that occurrence only.
+
+Each new occurrence gets its own task after the previous task closes. A
+saved task is reused for the first occurrence. Open work skips a slot,
+including work awaiting approval. The worker combines missed slots into at
+most one current occurrence and skips expired deadlines. Stop schedule
+cancels future sends and keeps current work. Changed permissions, a changed
+saved task or request limits can stop scheduled sends. Review Phone tasks
+before creating a replacement. Each owner can have 64 active schedules.
+The existing per-phone and account request limits apply when sending.
+
+Run focused checks from the repository root with disposable fixture data
+  php tests/phone-work-v1.php --delegation
+  php tests/phone-work-v1.php --coordination
+  node tests/phone-work-browser-v1.mjs --delegation
+  VP3_REPLY_WEBKIT=1 node tests/phone-work-browser-v1.mjs --delegation
+  node tests/phone-work-browser-v1.mjs --scheduled-worker
+
+After installation, use a real paired phone to verify microphone recognition,
+live notification delivery and opening the right request with both apps closed.

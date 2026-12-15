@@ -100,6 +100,7 @@ function vp3_phone_information_fence_v1(PDO $pdo,array $before,array $after,int 
     $scope=[(int)$before['owner_user_id'],$before['device_id'],$before['profile_id']];
     // All file grants are revision-bound, including previously completed transfers.
     vp3_phone_file_fence_v1($pdo,$before);
+    if(schema_metadata_table_exists($pdo,'vp3_phone_plans_v1'))vp3_delegate_fence_v1($pdo,$before,$now);
     vp3_reply_clear_v1($pdo,array_slice($scope,0,2));
     if(schema_metadata_column_exists($pdo,'vp3_phone_information_v1','work_log'))
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET work_log=NULL,work_rating=NULL,work_question=0,work_next=0 WHERE owner_user_id=? AND device_id=? AND profile_id=?',$scope);

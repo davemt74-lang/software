@@ -221,22 +221,119 @@
     const date=new Date(ms);
     return new Date(ms-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
   };
-  function routeForm(parent,people,task,send){
+  // Both the typed and speech paths arrive here before Chat can send content.
+  // A phrase may open a review. It can never invoke the send operation.
+  const normalized=value=>String(value).normalize('NFKC').trim().toLocaleLowerCase().replace(/\s+/g,' ');
+  function interpret(value){
+    const line=value.trim().replace(/’/g,"'").replace(/[.?!]+$/,'').replace(/^please\s+/i,'');
+    if(/^(?:who (?:has|is doing) (?:the )?most (?:outstanding |open )?(?:work|tasks)|show (?:me )?(?:the )?(?:phone tasks|phone workload|phone assignments))$/i.test(line))
+      return {workload:true};
+    const status=/^(?:what is|what's) (.{1,60}?) working on$/i.exec(line);
+    if(status)return {who:status[1]};
+    const transfer=/^(?:give|hand off|transfer|reassign) (?:this |the )?(?:assignment|task)(?: #?(\d+))? to (.{1,60})$/i.exec(line);
+    if(transfer)return {handoff:transfer[2],task:Number(transfer[1]||0)};
+    let match=/^(?:ask|tell) (.{1,74}?) to (.+)$/i.exec(line);
+    if(!match)match=/^have (.{1,74}?) ((?:check|take|send|call|book|pick up|inspect|review|finish|confirm|report|visit|arrange|bring|do|fix|collect|deliver|contact|clean|verify|look at|update)\b.+)$/i.exec(line);
+    if(!match){
+      const assign=/^(?:assign|delegate|offer) (?:the task )?(.+?) to (.{1,65}?)(?= (?:tomorrow|today|every|at|by|weekly|daily|monthly)\b|$)(.*)$/i.exec(line);
+      if(assign)match=[line,assign[2],assign[1]+assign[3]];
+    }
+    if(!match||/^(?:him|her|them|me|my agent|the agent|yourself|us|you|someone)$/i.test(match[1]))return null;
+    const draft={compose:true,names:match[1],original:value,repeat:'once'};
+    let text=match[2],now=new Date();
+    const weekdays=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+    const dayPattern=/\b(?:(every|next|on) (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|today|tomorrow|every (?:day|week|month)|daily|weekly|monthly)\b/i;
+    const day=dayPattern.exec(text);
+    const clock=/\b(at|by) (\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)?(?=[\s,.!?]|$)/i.exec(text);
+    let hour=9,minute=0;
+    if(clock){
+      hour=Number(clock[2]);minute=Number(clock[3]||0);
+      const half=clock[4]?.toLowerCase()[0];
+      if(hour>23||(half&&(hour<1||hour>12))||(!half&&!clock[3]&&hour<=12)){
+        draft.warning='Choose the exact time before sending.';draft.requireTime=true;
+      }else if(half)hour=hour%12+(half==='p'?12:0);
+    }
+    if(day||clock){
+      const date=new Date(now),word=day?.[0].toLowerCase()||'';
+      if(day?.[2]){
+        const days=(weekdays.indexOf(day[2].toLowerCase())-now.getDay()+7)%7;
+        date.setDate(date.getDate()+(days||(day[1].toLowerCase()==='next'?7:0)));
+        if(day[1].toLowerCase()==='every')draft.repeat='weekly';
+      }else if(word==='tomorrow')date.setDate(date.getDate()+1);
+      else if(word.startsWith('every ')||/^(daily|weekly|monthly)$/.test(word))
+        draft.repeat=word.includes('month')?'monthly':word.includes('week')?'weekly':'daily';
+      date.setHours(hour,minute,0,0);
+      if(date<=now&&draft.repeat!=='once'){
+        if(day?.[2])date.setDate(date.getDate()+7);
+        else date.setDate(date.getDate()+1);
+      }
+      if(date<=now||date.getHours()!==hour||draft.requireTime){
+        draft.warning='Choose a future time before sending.';draft.requireTime=true;
+      }else{
+        if(clock?.[1].toLowerCase()==='by')draft.deadline=date.getTime();
+        else draft.start=date.getTime();
+        if(day)text=text.replace(day[0],'');
+        if(clock)text=text.replace(clock[0],'');
+      }
+    }
+    text=text.replace(/\s+([,.;])/g,'$1').replace(/\s+/g,' ').replace(/^[ ,]+|[ ,]+$/g,'');
+    draft.message=text?text[0].toUpperCase()+text.slice(1):'';
+    draft.title=Array.from(draft.message.split(/[,.;]/)[0]).slice(0,150).join('');
+    if(/\b(this|that|it)\b/i.test(draft.message)&&draft.message.split(' ').length<=4){
+      draft.warning='Describe the task so the phone holder knows what to do.';draft.message='';draft.title='';
+    }
+    return draft;
+  }
+  function chooseNames(people,names){
+    const find=name=>people.filter(person=>normalized(person.name)===normalized(name));
+    const targets=find(names).length?[names]:names.split(/, *|\s+(?:and|&)\s+/i);
+    const hits=targets.map(find);
+    return hits.every(matches=>matches.length===1)?new Set(hits.map(matches=>matches[0].binding.device_id)):null;
+  }
+  window.VP3PhoneDelegationV1=Object.freeze({
+    prepare(value){
+      const plan=interpret(value);
+      const start=scopeNow(),feed=cfg.mainFeedDestination;
+      if(!plan||!start||document.hidden||!feed||Number(feed.conversation_id)!==start.conversation
+        ||Number(feed.agent_id)!==start.agent||document.querySelector('.phone-task-board[open]'))return false;
+      openBoard(plan.task||0,plan);
+      return true;
+    },
+    saved(scope,item){
+      const start=scopeNow();
+      if(!start||Number(cfg.mainFeedDestination?.conversation_id)!==start.conversation||String(start.owner)!==String(scope.owner)||Number(scope.agent)!==start.agent||Number(scope.cid)!==start.conversation)return false;
+      openBoard(item.id,{compose:true,saved:{id:item.id,title:item.title,revision:item.revision,due:item.due_at}});
+      return true;
+    }
+  });
+
+  function routeForm(parent,people,task,send,draft=null){
+    const direct=draft?.compose===true;
+    const picked=draft?.names||draft?.handoff;
+    const selection=picked?chooseNames(people,picked):null;
     const details=el('details'),form=el('form'),status=el('p');
     const fresh=!task;
-    const heading=fresh?'Choose phones or make a shared offer':task.status==='recovery'?'Reassign task':'Hand off task';
+    const heading=direct?(draft.saved?'Assign saved task #'+draft.saved.id:'New assignment'):fresh?'Choose phones or make a shared offer':task.status==='recovery'?'Reassign task':'Hand off task';
     details.append(el('summary',heading),form);
     form.className='request-schedule dispatch-form';
+    if(draft?.original)form.append(el('p',draft.original));
+    if(draft?.warning)form.append(el('small',draft.warning));
+    if(picked&&!selection)form.append(el('p','No unique match for “'+picked+'”. Choose the intended phone below.'));
     const list=el('fieldset');
     list.append(el('legend','Choose recipients'));
     const choices=people.map(person=>{
       const label=el('label'),box=el('input');
       box.type='checkbox';box.value=person.binding.device_id;
+      box.checked=!!selection?.has(box.value);
       const same=task?.phones.some(p=>p.device_id===box.value);
       const name=person.name+(people.filter(p=>p.name===person.name).length>1?' · '+box.value.slice(0,6):'');
+      box.setAttribute('aria-label',name);
       const detail=person.preference==='preferred'?'Recommended from two reviews':person.preference==='avoid'?'Two reviews suggest another phone':'';
       label.append(box,el('span',name));
-      if(detail||same)label.append(el('small',[same?'Current recipient':'',detail].filter(Boolean).join(' · ')));
+      const load=person.load;
+      const reasons=[same?'Current recipient':'',person.suggested?'Suggested':'',load?load.open+' open':'',
+        load?.overdue?load.overdue+' overdue':'',load?.blocked?load.blocked+' blocked':'',load?.offers?load.offers+' available offers':'',detail];
+      if(reasons.some(Boolean))label.append(el('small',reasons.filter(Boolean).join(' · ')));
       list.append(label);
       return {person,name,box};
     });
@@ -246,19 +343,57 @@
       const row=el('label',label);element.setAttribute('aria-label',label);row.append(element);form.append(row);return element;
     };
     const title=fresh?addField('Private task title',el('input')):null;
-    if(title){title.maxLength=180;title.required=true;}
+    if(title){
+      title.maxLength=180;title.required=true;
+      if(direct){title.value=draft.saved?.title||draft.title||'';title.readOnly=!!draft.saved;}
+    }
     const text=addField('Instructions for selected phones',el('textarea'));
     text.required=true;text.rows=3;text.maxLength=1000;
+    if(direct)text.value=draft.message||'';
     form.append(el('small','Only these instructions and the schedule go to the selected phones. Prior messages and files stay private.'));
+    let start,repeat,times;
+    const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
     const due=addField('New deadline',el('input')),next=addField('Optional check-in',el('input'));
     const now=Date.now();
-    due.type=next.type='datetime-local';due.required=true;due.min=next.min=localMinute(now+60000);
-    due.max=localMinute(now+28*86400000);
-    due.value=localMinute(task?.due*1000>now+60000?task.due*1000:now+86400000);
-    next.max=due.value;due.addEventListener('change',()=>{next.max=due.value;});
-    const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    due.type=next.type='datetime-local';due.required=true;
+    let defaultDue=task?.due*1000;
+    if(draft?.saved?.due)defaultDue=Date.parse(draft.saved.due.slice(0,10)+'T17:00');
+    if(draft?.deadline)defaultDue=draft.deadline;
+    if(direct){
+      start=addField('Send at',el('input'));start.type='datetime-local';start.min=localMinute(now+60000);
+      if(draft.start)start.value=localMinute(draft.start);
+      if(draft.requireTime)start.required=true;
+      form.insertBefore(start.parentElement,due.parentElement);
+      form.insertBefore(el('small','Leave blank to send now · '+timezone),due.parentElement);
+      repeat=addField('Repeat',el('select'));
+      for(const value of ['once','daily','weekly','monthly']){
+        const option=el('option',value==='once'?'Once':value[0].toUpperCase()+value.slice(1));
+        option.value=value;repeat.append(option);
+      }
+      repeat.value=draft.repeat||'once';
+      times=addField('Total occurrences',el('input'));times.type='number';times.min='2';times.max='52';times.value='4';
+      const explain=el('small','Each repeat creates a new task after the last one closes. Open work skips that occurrence. Times follow '+timezone+'.');
+      form.append(explain);
+      const syncRepeat=()=>{
+        times.parentElement.hidden=explain.hidden=times.disabled=repeat.value==='once';
+        times.required=!times.disabled;
+      };
+      repeat.addEventListener('change',syncRepeat);syncRepeat();
+    }
+    const adjust=()=>{
+      const base=start?.value?Date.parse(start.value):Date.now();
+      if(!Number.isFinite(base))return;
+      due.min=next.min=localMinute(base+60000);
+      due.max=localMinute(base+28*86400000);
+      const target=defaultDue>base&&defaultDue<=base+28*86400000?defaultDue:base+86400000;
+      if(!due.value||Date.parse(due.value)<=base||Date.parse(due.value)>base+28*86400000)due.value=localMinute(target);
+      next.max=due.value;
+    };
+    start?.addEventListener('change',()=>{due.value='';adjust();});
+    adjust();due.addEventListener('change',()=>{next.max=due.value;});
     const submit=button('Review and send');submit.type='submit';status.setAttribute('role','status');
-    form.append(el('small',timezone+' · Up to 28 days'),submit,status);
+    form.append(el('small','Deadline within 28 days of sending · '+timezone),submit,status);
+    const planId=crypto.randomUUID().replaceAll('-','');
     form.addEventListener('submit',async event=>{
       event.preventDefault();
       if(!event.isTrusted||submit.disabled||!details.isConnected)return;
@@ -266,26 +401,41 @@
       if(!selected.length||selected.length>8){status.textContent='Choose between 1 and 8 phones.';return;}
       const fields={recipients:selected.map(item=>item.person.binding),timezone,message:text.value.trim(),
         due:Date.parse(due.value)/1000,next:next.value?Date.parse(next.value)/1000:0};
-      if(title)fields.title=title.value.trim();
-      if(!fields.message||new TextEncoder().encode(fields.message).length>1000||title&&!fields.title){
+      if(title&&!draft?.saved)fields.title=title.value.trim();
+      if(!fields.message||new TextEncoder().encode(fields.message).length>1000||title&&!title.value.trim()){
         status.textContent='Complete the fields. Instructions can use up to 1,000 bytes.';return;
       }
-      if(fields.due*1000<=Date.now()||fields.next&&(fields.next*1000<=Date.now()||fields.next>=fields.due)){
-        status.textContent='Use a future deadline and an earlier check-in.';return;
+      if(direct){
+        fields.plan_id=planId;
+        fields.start=start.value?Date.parse(start.value)/1000:0;
+        fields.repeat=repeat.value;fields.count=times.disabled?1:Number(times.value);
+        if(draft.saved){fields.source=draft.saved.id;fields.source_revision=draft.saved.revision;}
+        if(fields.start&&(fields.start*1000<=Date.now()||localMinute(fields.start*1000)!==start.value)){
+          status.textContent='Choose a valid future send time.';return;
+        }
+      }
+      const when=fields.start||Date.now()/1000;
+      if(fields.due<=when||fields.next&&(fields.next<=when||fields.next>=fields.due)||localMinute(fields.due*1000)!==due.value){
+        status.textContent='Set the deadline after sending and place any check-in between them.';return;
       }
       const prompt=(selected.length>1?'Offer this task to ':'Assign this task to ')+selected.map(item=>item.name).join(', ')+'?'+
         (task?.phones.length?'\nCurrent assignments and unfinished uploads will close.':'')+
+        (fields.source?'\nUse saved task #'+fields.source+' and update its deadline.':'')+
+        (direct?'\nSend '+(fields.start?new Date(fields.start*1000).toLocaleString():'now')+' · '+timezone:'')+
+        (fields.count>1?'\nRepeat '+fields.repeat+' · '+fields.count+' occurrences in total. Skip if still open.':'')+
         '\nDue '+new Date(fields.due*1000).toLocaleString()+(fields.next?'\nCheck-in '+new Date(fields.next*1000).toLocaleString():'')+'\n\n'+fields.message;
       if(!window.confirm(prompt))return;
-      submit.disabled=true;status.textContent='Sending…';
+      submit.disabled=true;status.textContent='Saving…';
       try{await send(fields);}
       catch(error){status.textContent=error.status===429?'Request limit reached. Try again later.':
+        error.status===409?'This assignment changed or already exists. Check Phone tasks before trying again.':
         'Could not verify this assignment. Refresh and check the current recipients before retrying.';}
       finally{submit.disabled=false;}
     });
     parent.append(details);
+    if(direct||draft?.handoff)details.open=true;
   }
-  function openBoard(focusId=0){
+  function openBoard(focusId=0,intent=null){
     const start=scopeNow(),token=cfg.workingAttentionBinding,csrf=cfg.csrf;
     if(!start||document.hidden)return;
     if(!panel.hidden)panel.querySelector('.chat-tools-header button')?.click();
@@ -293,7 +443,7 @@
     const close=button('Close'),refresh=button('Refresh'),back=button('All tasks');
     dialog.className='phone-task-board';dialog.setAttribute('aria-label','Phone tasks');
     head.append(title,back,refresh,close);dialog.append(head,body);document.body.append(dialog);
-    let revision=0,busy=false,filter='',snapshot=[];
+    let revision=0,busy=false,filter='',snapshot=[],plans=[],lastData='',auto=false;
     const active=()=>{
       const s=scopeNow();
       return dialog.open&&!document.hidden&&s?.owner===start.owner&&s.agent===start.agent&&s.conversation===start.conversation
@@ -306,7 +456,7 @@
     window.addEventListener('vp3:participant-task-context',clear);
     window.addEventListener('pagehide',clear);
     dialog.addEventListener('close',()=>{
-      clearInterval(guard);document.removeEventListener('visibilitychange',clean);
+      clearInterval(guard);clearInterval(poll);document.removeEventListener('visibilitychange',clean);
       window.removeEventListener('vp3:participant-task-context',clear);window.removeEventListener('pagehide',clear);
       dialog.remove();
     },{once:true});
@@ -332,21 +482,103 @@
           exchange_id:phone.exchange_id,version:phone.version},()=>active()&&id===revision,body,()=>load());
       }catch(error){if(id===revision)fail(error);}
     };
+    function compose(people,draft){
+      const box=el('section');box.className='phone-request-thread dispatch-compose';
+      back.hidden=false;refresh.hidden=true;
+      body.replaceChildren(box);
+      if(!people.length){box.append(el('p','Connect a phone and enable requests on both sides before assigning work.'));return;}
+      routeForm(box,people,null,async fields=>{
+        if(busy||!box.isConnected)throw Error();
+        busy=true;
+        try{
+          const result=await command('delegate',{...fields,confirmed:true});
+          focusId=result.task;filter='';intent=null;
+          const what=result.task?'Assigned task #'+result.task+'.':'Assignment scheduled.';
+          await load(result.replayed?'This request was already saved. Check the current status.':what+
+            (result.task&&result.state==='scheduled'?' Repeats scheduled.':''));
+        }finally{busy=false;}
+      },draft);
+    }
+    function schedules(people,plans){
+      const section=el('details');
+      section.className='dispatch-plans';
+      const attention=plans.filter(plan=>plan.state==='attention').length;
+      section.open=attention>0;
+      section.append(el('summary','Schedules · '+plans.length+(attention?' · '+attention+' need review':'')));
+      for(const plan of plans){
+        const row=el('article');row.className='dispatch-card';
+        const stopped=plan.state==='attention';
+        row.append(el('strong',plan.title));
+        if(stopped)row.append(el('p','Sending stopped. Check the deadline, task, permissions and request limits before creating a replacement.'));
+        else{
+          const names=plan.recipients.map(id=>people.find(p=>p.binding.device_id===id)?.name||'Unavailable phone');
+          const when=new Date(plan.at*1000).toLocaleString(undefined,{timeZone:plan.timezone,dateStyle:'medium',timeStyle:'short'});
+          row.append(el('span',names.join(', ')),el('small',when+' · '+plan.timezone),
+            el('small',plan.repeat==='once'?'One time':plan.repeat+' · '+plan.remaining+' remaining'));
+        }
+        const stop=button(stopped?'Dismiss':'Stop schedule');
+        stop.addEventListener('click',async event=>{
+          if(!event.isTrusted||busy||!active()||!row.isConnected)return;
+          if(!stopped&&!window.confirm('Stop future sends for “'+plan.title+'”? Current assignments will stay open.'))return;
+          busy=true;stop.disabled=true;
+          try{
+            await command('stop_plan',{confirmed:true,plan_id:plan.id,plan_version:plan.version});
+            await load(stopped?'Notice dismissed.':'Schedule stopped. Current assignments are unchanged.');
+          }catch(error){fail(error);}finally{busy=false;}
+        });
+        row.append(stop);section.append(row);
+      }
+      return section;
+    }
+    function workload(people){
+      const details=el('details');details.className='dispatch-load';
+      details.append(el('summary','Workload by phone'));
+      details.open=!!intent?.workload;
+      for(const person of [...people].sort((a,b)=>b.load.open-a.load.open)){
+        const row=el('div'),load=person.load;
+        row.append(el('strong',person.name),el('span',load.open+' open · '+load.blocked+' blocked · '+load.overdue+' overdue'));
+        details.append(row);
+      }
+      if(!people.length)details.append(el('p','No phones currently have two-way request permission.'));
+      return details;
+    }
     function render(people,more,message){
       const tabs=el('div'),list=el('div'),status=el('p',message);
       tabs.className='dispatch-filters';list.className='dispatch-list';status.setAttribute('role','status');
       const rank=Object.keys(stateNames);
       snapshot.sort((a,b)=>rank.indexOf(a.status)-rank.indexOf(b.status)||a.due-b.due);
-      if(!snapshot.some(t=>t.status===filter))filter='';
+      let shown=snapshot;
+      if(intent?.who){
+        const matches=people.filter(p=>normalized(p.name)===normalized(intent.who));
+        if(matches.length===1){
+          shown=snapshot.filter(t=>t.phones.some(p=>p.device_id===matches[0].binding.device_id));
+          status.textContent=matches[0].name+' · '+matches[0].load.open+' open assignments';
+        }else status.textContent='No unique phone named “'+intent.who+'”. Showing all assignments.';
+      }
+      if(!shown.some(t=>t.status===filter))filter='';
       for(const type of ['',...rank]){
-        const count=snapshot.filter(t=>!type||t.status===type).length;
+        const count=shown.filter(t=>!type||t.status===type).length;
         if(!count&&type)continue;
         const pill=button((stateNames[type]||'All')+' · '+count);pill.setAttribute('aria-pressed',String(type===filter));
         pill.addEventListener('click',()=>{if(!busy){filter=type;render(people,more,message);}});tabs.append(pill);
       }
-      body.replaceChildren(status,tabs,list);
-      if(!snapshot.length)list.append(el('p',more?'No active tasks in this group.':'No open phone tasks. Open a completed response in Main Feed and choose Conversation to get started.'));
-      for(const t of snapshot){
+      const bar=el('div'),create=button('New assignment');
+      bar.className='dispatch-start';
+      create.addEventListener('click',event=>{if(event.isTrusted&&!busy)compose(people,{compose:true});});
+      bar.append(create,el('small','Live while open'));
+      if(intent?.who||intent?.handoff){
+        const clear=button('Show all tasks');
+        clear.addEventListener('click',()=>{intent=null;filter='';render(people,more,'');});
+        bar.append(clear);
+      }
+      if(intent?.handoff)status.textContent='Choose the task to hand off to '+intent.handoff+'. Enter fresh instructions before confirming.';
+      body.replaceChildren(status,bar);
+      if(plans.length)body.append(schedules(people,plans));
+      body.append(workload(people),tabs,list);
+      if(!shown.length)list.append(el('p',more?'No active tasks in this group.':intent?.who?'No current tasks for this phone.':
+        'No open phone tasks. Start a new assignment or assign a task from Tasks & Lists.'));
+      for(const t of shown){
+
         if(filter&&t.status!==filter)continue;
         const row=el('article'),heading=el('div'),tools=el('div'),slot=el('div');
         row.className='phone-request-thread dispatch-card';row.dataset.status=t.status;
@@ -368,7 +600,7 @@
           try{
             const result=await command(operation,{task:t.task,stamp:t.stamp,confirmed:true,...fields});
             if(result.task!==t.task)throw Error();
-            focusId=t.task;filter='';
+            focusId=t.task;filter='';intent=null;
             await load(operation==='handoff'?'Assignment sent. Task #'+t.task+' kept its history.':'Progress check sent.');
           }finally{busy=false;refresh.disabled=false;}
         };
@@ -391,7 +623,8 @@
             });
           });
         }
-        if(t.status!=='review'&&people.length)routeForm(row,people,t,fields=>apply('handoff',fields));
+        if(t.status!=='review'&&people.length)routeForm(row,people,t,fields=>apply('handoff',fields),
+          intent?.handoff&&(intent.task?intent.task===t.task:shown.length===1)?intent:null);
         else if(!people.length)row.append(el('small','Connect a phone and enable requests to reassign.'));
         list.append(row);
         if(t.task===focusId){row.tabIndex=-1;row.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});focusId=0;}
@@ -402,16 +635,39 @@
       }
     }
     async function load(message='',before=null){
-      const id=++revision;back.hidden=true;refresh.hidden=false;
+      const id=++revision;lastData='';back.hidden=true;refresh.hidden=false;
       body.replaceChildren(el('p','Checking assignments…'));
       try{
         const result=await command('workboard',before?{before}:{});
         if(id!==revision)return;
+        plans=result.plans||[];lastData=before?'':JSON.stringify(result);
         snapshot=before?snapshot.concat(result.tasks):result.tasks;
+        if(intent?.compose){
+          const draft=intent;intent=null;
+          const exists=focusId&&snapshot.some(t=>t.task===focusId);
+          const queued=draft.saved&&plans.some(plan=>plan.source===draft.saved.id&&plan.state==='scheduled');
+          if(!exists&&!queued){compose(result.people,draft);return;}
+          message=exists?'This task already has an assignment.':'This task is already scheduled.';
+        }
         render(result.people,result.before,message);
       }catch(error){if(id===revision)fail(error);}
     }
-    back.addEventListener('click',()=>load());refresh.addEventListener('click',()=>load());
+    const idle=()=>active()&&!busy&&back.hidden&&!refresh.hidden&&lastData&&
+      !body.querySelector('.dispatch-card details[open],.dispatch-compose,.dispatch-card textarea[aria-label="Progress check"]')&&!body.contains(document.activeElement);
+    const poll=setInterval(async()=>{
+      if(auto||!idle())return;
+      const before=revision;auto=true;
+      try{
+        const data=await command('workboard'),key=JSON.stringify(data);
+        if(before!==revision||!idle()||key===lastData)return;
+        const scroll=dialog.scrollTop;
+        lastData=key;plans=data.plans||[];snapshot=data.tasks;
+        render(data.people,data.before,'Updated just now.');dialog.scrollTop=scroll;
+      }catch(error){
+        if(before===revision&&active()&&[401,403,419].includes(error.status))clear();
+      }finally{auto=false;}
+    },15000);
+    back.addEventListener('click',()=>{if(!busy)void load();});refresh.addEventListener('click',()=>{if(!busy)void load();});
     dialog.showModal();void load();
   }
   boardButton.addEventListener('click',e=>{if(e.isTrusted)openBoard();});
