@@ -48,6 +48,9 @@ body.vp3-hardware-owned-view .vp3-orb-panel{inset:auto auto var(--vp3-owned-popu
 .vho-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin:14px 0}
 .vho-label{display:flex;flex-direction:column;gap:6px;font-size:.875rem;font-weight:600}
 .vho-label.wide{grid-column:1/-1}
+/* Native menus in WebKit can include off-screen option text in the workspace width. */
+#vp3-hardware-owned .vho-label:has(select){min-width:0;overflow:hidden;padding:4px;margin:-4px}
+#vp3-hardware-owned .vho-label select{max-width:100%;min-width:0;text-overflow:ellipsis}
 .vho-label textarea{font-weight:400}
 .vho-details{border-top:1px solid #d4dfe3;padding-top:12px;margin-top:12px}
 .vho-details summary{cursor:pointer;font-weight:600;padding:4px 0}
