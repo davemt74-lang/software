@@ -101,6 +101,21 @@ function agent_memory_v123_recent_user_messages(int $uid,int $limit=80,?int $age
     try{$s=$pdo->prepare('SELECT message_text,created_at FROM agent_chat_archive WHERE user_id=? AND role=\'user\' ORDER BY id DESC LIMIT '.max(1,min(200,$limit)));$s->execute([$uid]);return $s->fetchAll()?:[];}catch(Throwable $e){return [];}
 }
 
+// Opening Chat reconciles Brain memories by subject. Repeated project steps
+// have the same label but independent assignment IDs and a native approval
+// state. Check only the current owner's scoped task IDs, in one bounded read.
+function agent_memory_v123_project_tasks(PDO $pdo,int $owner,int $agent,array $rows): array
+{
+    $ids=[];
+    foreach($rows as $row)if(($row['memory_type']??'')==='task')$ids[]=(int)$row['id'];
+    if(!$ids||!table_exists('vp3_phone_steps_v1')||!table_exists('vp3_phone_projects_v1'))return [];
+    $q=$pdo->prepare('SELECT s.task_id FROM vp3_phone_steps_v1 s
+        JOIN vp3_phone_projects_v1 p ON p.owner_user_id=s.owner_user_id AND p.project_id=s.project_id
+        WHERE s.owner_user_id=? AND p.agent_id=? AND s.task_id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+    $q->execute([$owner,$agent,...$ids]);
+    return array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN),true);
+}
+
 function agent_memory_v123_reconcile_user(array $user): array
 {
     $uid=(int)($user['id']??0);$pdo=db();
@@ -124,6 +139,7 @@ function agent_memory_v123_reconcile_user(array $user): array
             $s->execute([$uid]);
         }
         $rows=$s->fetchAll()?:[];
+        $projectTasks=agent_memory_v123_project_tasks($pdo,$uid,$agentId,$rows);
     }catch(Throwable $e){return $result;}
 
     $result['ready']=true;$result['examined']=count($rows);$seen=[];$messages=agent_memory_v123_recent_user_messages($uid,80,$scopeSql!==''?$agentId:null);
@@ -131,6 +147,7 @@ function agent_memory_v123_reconcile_user(array $user): array
     $activityTask=(string)($activity['task_title']??'');
 
     foreach($rows as $row){
+        if(isset($projectTasks[(int)$row['id']]))continue;
         if(in_array($row['memory_type']??'',['task','commitment'],true)&&function_exists('vp3_task_controls_active_v1')&&!vp3_task_controls_active_v1($pdo,$uid,(int)($row['user_agent_id']??0),'task',(int)$row['id']))continue;
         $id=(int)$row['id'];$type=(string)$row['memory_type'];$subject=(string)$row['subject'];$text=(string)$row['memory_text'];$meta=agent_memory_v123_metadata($row);
         $identity=$type.'|'.agent_brain_normalize($subject!==''?$subject:$text);

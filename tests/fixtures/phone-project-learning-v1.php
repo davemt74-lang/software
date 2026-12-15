@@ -35,6 +35,22 @@ for($i=0;$i<3;$i++){
     $snapshot=$learn();
     $snapshots[]=$snapshot;
 }
+// Reopening Main Feed performs real memory reconciliation. Exercise it with
+// multiple completed projects that reused the same two step names.
+if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
+    $pdo->sqliteCreateFunction('DATABASE',static fn()=>'main');
+    $pdo->exec("ATTACH DATABASE ':memory:' AS information_schema;
+        CREATE TABLE information_schema.statistics(table_schema TEXT,table_name TEXT,index_name TEXT);
+        INSERT INTO information_schema.statistics SELECT 'main',tbl_name,name FROM main.sqlite_master WHERE type='index'");
+}
+vp3_agent_memory_scope_set_current_v410(1,0);
+$nativeTasks=$pdo->query("SELECT id,memory_type FROM agent_memory_items WHERE user_id=1 AND memory_type='task'")->fetchAll(PDO::FETCH_ASSOC);
+$pass=agent_memory_v123_reconcile_user(['id'=>1]);
+ppd_check($pass['ready']&&$pass['examined']>=6&&$pass['superseded']===0&&$learn()===$snapshot,'Reopening Chat preserves repeated step labels as distinct assignments');
+ppd_check(count(agent_memory_v123_project_tasks($pdo,1,0,$nativeTasks))===6
+    &&!agent_memory_v123_project_tasks($pdo,2,0,$nativeTasks)&&!agent_memory_v123_project_tasks($pdo,1,9,$nativeTasks),
+    'Match project membership only within the original owner and agent');
+
 $group=$snapshot['groups'][0];$key7=$group['key'];$target=['key'=>$key7];
 $source=vp3_lesson_history_v1($pdo,$ctx,vp3_lesson_initial_v1(),time());
 $counts=[];$scores=[];
