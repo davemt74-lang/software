@@ -51,6 +51,10 @@ export async function testDelegation({ownerPage,holder,button,sql,open,chat,coun
     assert.equal(count('vp3_phone_information_v1'),0);
     await board.getByText('Schedules · 1',{exact:true}).click();
     await wait('weekly · 5 remaining');await fits(board);
+    const lines=await board.locator('.dispatch-plans article > *').evaluateAll(items=>
+      items.map(el=>{const {top,bottom}=el.getBoundingClientRect();return {top,bottom};}));
+    assert.equal(lines.length,5);
+    assert.ok(lines.every((line,i)=>!i||line.top>lines[i-1].bottom),'separate title, phone, time, repeat and schedule action');
     await button(board,'Stop schedule').click();
     await wait('Schedule stopped. Current assignments are unchanged.');
     await close();

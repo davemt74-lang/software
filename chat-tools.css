@@ -154,7 +154,8 @@
 .dispatch-start small,.dispatch-card small,.dispatch-compose small{font-size:.82rem;opacity:.84}
 .phone-task-board :is(.dispatch-plans,.dispatch-load){padding:10px 0;border-top:1px solid color-mix(in srgb,currentColor 15%,transparent);overflow-wrap:anywhere}
 .phone-task-board :is(.dispatch-plans,.dispatch-load,.dispatch-compose) summary{cursor:pointer;font-size:.94rem;font-weight:600}
-.phone-task-board .dispatch-plans article{margin-top:9px}
+.phone-task-board .dispatch-plans article{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;margin-top:9px;padding:12px;border:1px solid color-mix(in srgb,currentColor 19%,transparent);border-radius:14px}
+.phone-task-board .dispatch-plans article :is(p,button){margin:4px 0 0;justify-self:start}
 .phone-task-board .dispatch-load>div{display:flex;gap:6px;flex-wrap:wrap;align-items:baseline;justify-content:space-between;margin:9px 0;font-size:.88rem}
 .phone-task-board .dispatch-compose{display:block;margin:0;padding:0;border:0}
 .phone-task-board .dispatch-compose form{margin-top:10px}
