@@ -106,6 +106,7 @@ try{
     ppd_reject(422,fn()=>$op('assign',['next'=>$send['due']]+$send),'check-in must be before deadline');
     ppd_reject(422,fn()=>$op('assign',['title'=>'']+$send),'invalid native task rolls back request');
     ppd_check($count('vp3_phone_information_v1')===1&&$count('agent_memory_items')===0,'no partial assignment');
+    if(($argv[1]??'')==='--coordination'){require __DIR__.'/fixtures/phone-dispatch-v1.php';return;}
     $task=$op('assign',$send)['new_id'];$tid=(int)$row($task)['work_id'];
     $native=fn()=>vp3_task_controls_record_v1($pdo,['id'=>1],['kind'=>'system'],'task',$tid);
     ppd_check($tid>0&&$native()['title']==='Arrange repair'&&str_contains($native()['notes'],'Dave'),'assigned canonical owner task');

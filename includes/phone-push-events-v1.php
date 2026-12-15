@@ -103,6 +103,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
             $valid=match($event['type']){
                 'approved'=>$row['work_stage']==='approved',
                 'answer'=>!$row['work_question']&&vp3_work_live_v1($row,$now),
+                'check'=>vp3_work_live_v1($row,$now)&&vp3_dispatch_current_v1($pdo,$row)&&(int)$row['work_revision']===$event['revision'],
                 'reminder','overdue','reschedule'=>(int)$row['work_revision']===$event['revision']&&vp3_work_live_v1($row,$now)&&vp3_work_task_open_v1($pdo,$row),
                 default=>false
             };
@@ -115,11 +116,12 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
                 [$d['owner_user_id'],$d['id'],$id,$p['profile_id'],$revision,$now-VP3_PHONE_INFO_RETENTION_V1])->fetchColumn();
             return $review&&($opening||(int)$review===$wake-VP3_REQUEST_REVIEW_WAKE)?['tab'=>'requests','exchange_id'=>$id]:null;
         }
-        $q=vp3_phone_sql_v1($pdo,"SELECT state,version FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?
+        $q=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?
             AND profile_id=? AND profile_revision=? AND expires_epoch>?",
             [(int)$d['owner_user_id'],$d['id'],$id,$p['profile_id'],$revision,$now]);
         $request=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-        if (!$request) return null;
+        if (!$request||($request['work_stage']??'')==='withdrawn') return null;
+        if(!empty($request['work_id'])&&in_array($request['state'],['pending','accepted'],true)&&!vp3_dispatch_current_v1($pdo,$request))return null;
         if ($request['state']==='pending' && (int)$request['version']===(int)($source['wake_revision']??1)) return ['tab'=>'requests','exchange_id'=>$id];
         // Opening the exact request shows its current status. Only a pending request can generate an alert.
         return $opening && in_array($request['state'],['pending','accepted','completed','acknowledged','declined','canceled'],true)
@@ -325,9 +327,13 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                     'overdue'=>'Task overdue · Please send an update','reminder'=>'Task check-in · Please report your progress',
                     default=>$ownerName.' '.vp3_work_event_label_v1($event['type'])
                 };
+                if($request['work_stage']==='offered'&&in_array($event['type'],['reminder','overdue'],true))
+                    $caption[0]=$event['type']==='overdue'?'Open offer overdue · Claim it if available':'Task still available · Claim it if you can help';
                 if($event['note']!=='')$request['message']=$event['note'];
             }elseif(!empty($request['response_review']))$caption[0]=$ownerName.((int)$request['response_review']===2?' marked your request resolved':' confirmed receipt of your response');
             elseif(!empty($source['wake_revision']))$caption[0]='Reminder · '.$caption[0];
+            elseif(($request['work_stage']??'')==='offered')$caption[0]=$ownerName.' offered a shared task · Claim it if available';
+            elseif(!empty($request['work_id']))$caption[0]=$ownerName.' assigned you a task';
             elseif(!empty($request['thread_root']))$caption[0]='Follow-up · '.$caption[0];
             if ($mode==='preview' && trim($request['message'])!=='') $caption[1]=$request['message'];
         } elseif ($type==='private_chat') {

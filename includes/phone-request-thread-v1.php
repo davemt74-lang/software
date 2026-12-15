@@ -18,6 +18,7 @@ function vp3_request_thread_install_v1(PDO $pdo):void
         try{$pdo->exec("ALTER TABLE vp3_phone_information_v1 ADD COLUMN $column $definition");}
         catch(PDOException $e){if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))throw $e;}
     }
+    vp3_dispatch_install_v1($pdo);
     schema_metadata_ensure_index($pdo,'vp3_phone_information_v1','idx_phone_work_next_v1',['work_next','owner_user_id']);
 }
 
@@ -25,7 +26,7 @@ function vp3_request_thread_ready_v1(PDO $pdo):bool
 {
     foreach(VP3_REQUEST_THREAD_COLUMNS+VP3_WORK_COLUMNS_V1 as $column=>$_)
         if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1',$column))return false;
-    return true;
+    return schema_metadata_table_exists($pdo,'vp3_phone_work_routes_v1');
 }
 
 function vp3_request_thread_rows_v1(PDO $pdo,array $source,int $now):array
@@ -71,9 +72,10 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
     $rows=vp3_request_thread_rows_v1($pdo,$source,$now);
     $byId=array_column($rows,null,'exchange_id');
     vp3_phone_information_need_v1(isset($byId[$id]),409);
-    $work=null;$latest=null;$waiting=false;$resolved=false;
+    $link=0;$work=null;$latest=null;$waiting=false;$resolved=false;
     foreach($rows as $r){
         if($r['state']==='completed')$latest=$r;
+        if($r['work_link']||$r['work_id'])$link=(int)($r['work_link']?:$r['work_id']);
         if($r['work_id']&&(vp3_work_live_v1($r,$now)||in_array($r['work_stage'],['review','approved'],true)))$work=$r;
         if(in_array(vp3_phone_information_state_v1($r,$p,$now),['pending','accepted'],true))$waiting=true;
         if((int)$r['response_review']===2)$resolved=true;
@@ -82,6 +84,20 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
     if(!$latest&&!empty($source['work_marker']))$latest=$source;
     vp3_phone_information_need_v1($latest!==null,409);
     $stamp=hash('sha256',json_encode(array_map(static fn($r)=>[$r['exchange_id'],(int)$r['version'],(int)$r['response_review'],(int)$r['work_revision']],$rows)));
+    $feed=vp3_main_feed_v1($pdo,$uid);
+    $main=$feed&&$feed['agent_id']===(int)$input['agent_id']&&$feed['conversation_id']===(int)$input['conversation_id'];
+    $canDispatch=$main&&vp3_dispatch_visible_v1($pdo,$uid,$input);
+    $route=null;$card=null;$recover=false;
+    if($link&&$canDispatch){
+        $ctx=[$uid,$feed['agent_id'],$feed['conversation_id']];
+        try{$route=vp3_dispatch_route_v1($pdo,$ctx,$link);}
+        catch(RuntimeException $e){if($e->getCode()!==404)throw $e;}
+        if($route&&vp3_work_task_open_v1($pdo,$route)){
+            $card=vp3_dispatch_card_v1($pdo,$route,$now);
+            $recover=$card['status']==='recovery';
+            $stamp=hash('sha256',$stamp.$card['stamp']);
+        }
+    }
     if($op==='thread'){
         $items=[];
         foreach($rows as $r){
@@ -95,6 +111,8 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
             $items[]=$item;
         }
         return $base+['phone'=>vp3_phone_chat_label_v1(['name'=>$source['device_name']]),'items'=>$items,'root'=>$root,'stamp'=>$stamp,'resolved'=>$resolved,'waiting'=>$waiting,
+            'linked_task'=>$link,'recover'=>$recover,'coordination'=>$card,'main_feed'=>$main,
+            'people'=>$canDispatch&&(!$link||$recover)&&!$waiting&&!$resolved?vp3_dispatch_people_v1($pdo,[$uid,$feed['agent_id'],$feed['conversation_id']],$now):[],
             'learning'=>vp3_work_learning_v1($pdo,$source,(int)$input['conversation_id'],$now),
             'work_marker'=>!empty($source['work_marker']),'active_task'=>$work['exchange_id']??null,'latest'=>$latest['exchange_id'],'prompts'=>vp3_request_prompts_v1($latest)];
     }
@@ -112,6 +130,7 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
         vp3_phone_information_need_v1($latest['exchange_id']===$id,409);
     }else vp3_phone_information_need_v1(($input['stamp']??null)===$stamp,409);
     if($op==='rate'&&$work){
+        vp3_phone_information_need_v1($canDispatch,403);
         vp3_work_rate_v1($pdo,$work,$input,$now);
         return $base;
     }
@@ -122,6 +141,17 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
         vp3_work_change_v1($pdo,$d,$p,$target,['version'=>(int)$target['version']]+$input,$now,false);
         return $base;
     }
+    if($op==='offer'||($op==='assign'&&$link)){
+        vp3_phone_information_need_v1(!$waiting&&!$work&&(!$link||$recover)&&$main,409);
+        $ctx=vp3_dispatch_context_v1($pdo,$uid,$input);
+        if($op==='assign')$input['recipients']=[['device_id'=>$d['id'],'generation'=>(int)$d['generation'],
+            'profile_id'=>$p['profile_id'],'profile_revision'=>(int)$p['revision']]];
+        $sent=vp3_dispatch_send_v1($pdo,$ctx,$input,$now,$route);
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET work_link=? WHERE owner_user_id=? AND device_id=? AND exchange_id=?',
+            [$sent['task'],...vp3_phone_file_scope_v1($latest)]);
+        return $base+$sent;
+    }
+    if($link&&!$work)vp3_phone_information_need_v1($op==='receive',409);
     if($work)vp3_phone_information_need_v1($op==='receive'||($op==='changes'&&$work['work_stage']==='review'),409);
     else vp3_phone_information_need_v1($op!=='changes',409);
     $scope=vp3_phone_file_scope_v1($latest);
@@ -151,5 +181,10 @@ function vp3_request_thread_action_v1(PDO $pdo,array $d,array $p,array $source,a
         [$root,$latest['exchange_id'],1+(int)$last['thread_step'],$uid,$d['id'],$new]);
     vp3_phone_information_need_v1($write->rowCount()===1,409);
     if(in_array($op,['assign','changes'],true))vp3_work_assign_v1($pdo,$d,$p,$new,$input,$now,$work);
+    if($op==='assign'){
+        $assigned=vp3_work_row_v1($pdo,[$uid,$d['id'],$new]);
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET work_link=? WHERE owner_user_id=? AND device_id=? AND exchange_id=?',
+            [$assigned['work_id'],...vp3_phone_file_scope_v1($latest)]);
+    }
     return $base+['new_id'=>$new];
 }

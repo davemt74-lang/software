@@ -211,7 +211,211 @@
     const instruction=verb==='to'?'Please '+body:verb==='if'?'Can you confirm whether '+body:verb+' '+body;
     return preview(kind,instruction[0].toUpperCase()+instruction.slice(1));
   };
-  async function conversation(host,binding,current,group){
+  // Main Feed and the inline conversation share the same private task record.
+  const boardButton=button('Phone tasks');
+  quick.append(boardButton);
+  const scopeNow=()=>window.STONEFELLOW_CHAT_CONTINUITY?.phoneCameraScope?.();
+  const stateNames={recovery:'Needs reassignment',question:'Needs an answer',review:'Ready for review',blocked:'Blocked',
+    overdue:'Overdue',stalled:'No recent progress',offered:'Open offer',waiting:'Awaiting acceptance',active:'In progress'};
+  const localMinute=ms=>{
+    const date=new Date(ms);
+    return new Date(ms-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  };
+  function routeForm(parent,people,task,send){
+    const details=el('details'),form=el('form'),status=el('p');
+    const fresh=!task;
+    const heading=fresh?'Choose phones or make a shared offer':task.status==='recovery'?'Reassign task':'Hand off task';
+    details.append(el('summary',heading),form);
+    form.className='request-schedule dispatch-form';
+    const list=el('fieldset');
+    list.append(el('legend','Choose recipients'));
+    const choices=people.map(person=>{
+      const label=el('label'),box=el('input');
+      box.type='checkbox';box.value=person.binding.device_id;
+      const same=task?.phones.some(p=>p.device_id===box.value);
+      const name=person.name+(people.filter(p=>p.name===person.name).length>1?' · '+box.value.slice(0,6):'');
+      const detail=person.preference==='preferred'?'Recommended from two reviews':person.preference==='avoid'?'Two reviews suggest another phone':'';
+      label.append(box,el('span',name));
+      if(detail||same)label.append(el('small',[same?'Current recipient':'',detail].filter(Boolean).join(' · ')));
+      list.append(label);
+      return {person,name,box};
+    });
+    const explanation=el('small','Choose one phone to assign directly or several for a shared offer. The first person to claim it gets the task.');
+    form.append(list,explanation);
+    const addField=(label,element)=>{
+      const row=el('label',label);element.setAttribute('aria-label',label);row.append(element);form.append(row);return element;
+    };
+    const title=fresh?addField('Private task title',el('input')):null;
+    if(title){title.maxLength=180;title.required=true;}
+    const text=addField('Instructions for selected phones',el('textarea'));
+    text.required=true;text.rows=3;text.maxLength=1000;
+    form.append(el('small','Only these instructions and the schedule go to the selected phones. Prior messages and files stay private.'));
+    const due=addField('New deadline',el('input')),next=addField('Optional check-in',el('input'));
+    const now=Date.now();
+    due.type=next.type='datetime-local';due.required=true;due.min=next.min=localMinute(now+60000);
+    due.max=localMinute(now+28*86400000);
+    due.value=localMinute(task?.due*1000>now+60000?task.due*1000:now+86400000);
+    next.max=due.value;due.addEventListener('change',()=>{next.max=due.value;});
+    const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const submit=button('Review and send');submit.type='submit';status.setAttribute('role','status');
+    form.append(el('small',timezone+' · Up to 28 days'),submit,status);
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      if(!event.isTrusted||submit.disabled||!details.isConnected)return;
+      const selected=choices.filter(item=>item.box.checked);
+      if(!selected.length||selected.length>8){status.textContent='Choose between 1 and 8 phones.';return;}
+      const fields={recipients:selected.map(item=>item.person.binding),timezone,message:text.value.trim(),
+        due:Date.parse(due.value)/1000,next:next.value?Date.parse(next.value)/1000:0};
+      if(title)fields.title=title.value.trim();
+      if(!fields.message||new TextEncoder().encode(fields.message).length>1000||title&&!fields.title){
+        status.textContent='Complete the fields. Instructions can use up to 1,000 bytes.';return;
+      }
+      if(fields.due*1000<=Date.now()||fields.next&&(fields.next*1000<=Date.now()||fields.next>=fields.due)){
+        status.textContent='Use a future deadline and an earlier check-in.';return;
+      }
+      const prompt=(selected.length>1?'Offer this task to ':'Assign this task to ')+selected.map(item=>item.name).join(', ')+'?'+
+        (task?.phones.length?'\nCurrent assignments and unfinished uploads will close.':'')+
+        '\nDue '+new Date(fields.due*1000).toLocaleString()+(fields.next?'\nCheck-in '+new Date(fields.next*1000).toLocaleString():'')+'\n\n'+fields.message;
+      if(!window.confirm(prompt))return;
+      submit.disabled=true;status.textContent='Sending…';
+      try{await send(fields);}
+      catch(error){status.textContent=error.status===429?'Request limit reached. Try again later.':
+        'Could not verify this assignment. Refresh and check the current recipients before retrying.';}
+      finally{submit.disabled=false;}
+    });
+    parent.append(details);
+  }
+  function openBoard(focusId=0){
+    const start=scopeNow(),token=cfg.workingAttentionBinding,csrf=cfg.csrf;
+    if(!start||document.hidden)return;
+    if(!panel.hidden)panel.querySelector('.chat-tools-header button')?.click();
+    const dialog=el('dialog'),head=el('header'),title=el('h2','Phone tasks'),body=el('div');
+    const close=button('Close'),refresh=button('Refresh'),back=button('All tasks');
+    dialog.className='phone-task-board';dialog.setAttribute('aria-label','Phone tasks');
+    head.append(title,back,refresh,close);dialog.append(head,body);document.body.append(dialog);
+    let revision=0,busy=false,filter='',snapshot=[];
+    const active=()=>{
+      const s=scopeNow();
+      return dialog.open&&!document.hidden&&s?.owner===start.owner&&s.agent===start.agent&&s.conversation===start.conversation
+        &&cfg.workingAttentionBinding===token&&cfg.csrf===csrf;
+    };
+    const clean=()=>{if(!active())dialog.close();};
+    const clear=()=>dialog.close();
+    const guard=setInterval(clean,600);
+    document.addEventListener('visibilitychange',clean);
+    window.addEventListener('vp3:participant-task-context',clear);
+    window.addEventListener('pagehide',clear);
+    dialog.addEventListener('close',()=>{
+      clearInterval(guard);document.removeEventListener('visibilitychange',clean);
+      window.removeEventListener('vp3:participant-task-context',clear);window.removeEventListener('pagehide',clear);
+      dialog.remove();
+    },{once:true});
+    close.addEventListener('click',clear);
+    const binding={conversation_id:start.conversation,agent_id:start.agent};
+    const command=async(operation,fields={})=>{
+      if(!active())throw Error();
+      const result=await request('phone_response',{...binding,operation,...fields});
+      if(!active())throw Error();
+      return result;
+    };
+    const fail=error=>{
+      if(!active())return;
+      body.replaceChildren(el('p',error.status===403?'Open Phone tasks from your private Main Feed.':
+        'This assignment changed or is unavailable. Refresh to check its current status.'));
+    };
+    const detail=async(task,phone)=>{
+      const id=++revision;
+      back.hidden=false;refresh.hidden=true;
+      body.replaceChildren();
+      try{
+        await conversation(body,{...binding,board_task:task.task,device_id:phone.device_id,
+          exchange_id:phone.exchange_id,version:phone.version},()=>active()&&id===revision,body,()=>load());
+      }catch(error){if(id===revision)fail(error);}
+    };
+    function render(people,more,message){
+      const tabs=el('div'),list=el('div'),status=el('p',message);
+      tabs.className='dispatch-filters';list.className='dispatch-list';status.setAttribute('role','status');
+      const rank=Object.keys(stateNames);
+      snapshot.sort((a,b)=>rank.indexOf(a.status)-rank.indexOf(b.status)||a.due-b.due);
+      if(!snapshot.some(t=>t.status===filter))filter='';
+      for(const type of ['',...rank]){
+        const count=snapshot.filter(t=>!type||t.status===type).length;
+        if(!count&&type)continue;
+        const pill=button((stateNames[type]||'All')+' · '+count);pill.setAttribute('aria-pressed',String(type===filter));
+        pill.addEventListener('click',()=>{if(!busy){filter=type;render(people,more,message);}});tabs.append(pill);
+      }
+      body.replaceChildren(status,tabs,list);
+      if(!snapshot.length)list.append(el('p',more?'No active tasks in this group.':'No open phone tasks. Open a completed response in Main Feed and choose Conversation to get started.'));
+      for(const t of snapshot){
+        if(filter&&t.status!==filter)continue;
+        const row=el('article'),heading=el('div'),tools=el('div'),slot=el('div');
+        row.className='phone-request-thread dispatch-card';row.dataset.status=t.status;
+        heading.className='dispatch-heading';tools.className='request-choices';
+        heading.append(el('small','Task #'+t.task),el('b',stateNames[t.status]));
+        row.append(heading,el('strong',t.title),el('span',[t.phones.map(p=>p.phone).join(', ')||'Unassigned',
+          t.due?'Due '+new Date(t.due*1000).toLocaleString():''].filter(Boolean).join(' · ')),el('p',t.advice),tools,slot);
+        if(t.history.length){
+          const history=el('details');history.append(el('summary','Assignment history'));
+          for(const item of t.history){
+            const change={declined:'Declined',withdrawn:'Offer closed',changes:'Changes requested',expired:'Expired',canceled:'Canceled'}[item.state]||'Earlier assignment';
+            history.append(el('p',item.phone+' · '+change+' · '+new Date(item.at*1000).toLocaleString()));
+          }
+          row.append(history);
+        }
+        const apply=async(operation,fields)=>{
+          if(!active()||busy||!row.isConnected)throw Error();
+          busy=true;refresh.disabled=true;
+          try{
+            const result=await command(operation,{task:t.task,stamp:t.stamp,confirmed:true,...fields});
+            if(result.task!==t.task)throw Error();
+            focusId=t.task;filter='';
+            await load(operation==='handoff'?'Assignment sent. Task #'+t.task+' kept its history.':'Progress check sent.');
+          }finally{busy=false;refresh.disabled=false;}
+        };
+        for(const phone of t.phones){
+          const action=button((phone.question?'Answer question':t.status==='review'?'Review work':'View progress')+
+            (t.phones.length>1?' · '+phone.phone:''));
+          action.addEventListener('click',e=>{if(e.isTrusted&&!busy)void detail(t,phone);});tools.append(action);
+        }
+        if(t.can_check){
+          const check=button('Ask for update');tools.append(check);
+          check.addEventListener('click',e=>{
+            if(!e.isTrusted||busy)return;
+            const note=el('textarea');note.setAttribute('aria-label','Progress check');note.rows=2;note.maxLength=1000;
+            note.value=t.status==='blocked'?'What would help you continue?':t.status==='overdue'?'What remains and when can you finish?':'How is the task going?';
+            const send=button('Send check-in'),cancel=button('Cancel');
+            slot.replaceChildren(note,send,cancel);note.focus();cancel.addEventListener('click',()=>slot.replaceChildren());
+            send.addEventListener('click',async ev=>{
+              if(!ev.isTrusted||busy||!note.value.trim()||!window.confirm('Send to '+t.phones[0].phone+'?\n\n'+note.value.trim()))return;
+              try{await apply('check_progress',{note:note.value.trim()});}catch(error){fail(error);}
+            });
+          });
+        }
+        if(t.status!=='review'&&people.length)routeForm(row,people,t,fields=>apply('handoff',fields));
+        else if(!people.length)row.append(el('small','Connect a phone and enable requests to reassign.'));
+        list.append(row);
+        if(t.task===focusId){row.tabIndex=-1;row.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});focusId=0;}
+      }
+      if(more){
+        const older=button('Load older tasks');
+        older.addEventListener('click',()=>{if(!busy)void load('',more);});list.append(older);
+      }
+    }
+    async function load(message='',before=null){
+      const id=++revision;back.hidden=true;refresh.hidden=false;
+      body.replaceChildren(el('p','Checking assignments…'));
+      try{
+        const result=await command('workboard',before?{before}:{});
+        if(id!==revision)return;
+        snapshot=before?snapshot.concat(result.tasks):result.tasks;
+        render(result.people,result.before,message);
+      }catch(error){if(id===revision)fail(error);}
+    }
+    back.addEventListener('click',()=>load());refresh.addEventListener('click',()=>load());
+    dialog.showModal();void load();
+  }
+  boardButton.addEventListener('click',e=>{if(e.isTrusted)openBoard();});
+  async function conversation(host,binding,current,group,returnToBoard=null){
     const box=el('section');
     box.className='phone-request-thread';
     box.setAttribute('aria-label','Request conversation');
@@ -252,7 +456,7 @@
       const head=el('div');head.className='request-choices';
       head.append(el('strong',data.phone+' · Request #'+data.root.slice(0,8)+(data.resolved?' · Resolved':'')));
       add(head,'Refresh',()=>render());
-      add(head,'Close',()=>box.remove());
+      if(!returnToBoard)add(head,'Close',()=>box.remove());
       box.replaceChildren(head,timeline,gallery,status,tools);
       const photos=[];
       const show=async(row,target)=>{
@@ -269,11 +473,11 @@
         if(row.message)li.append(el('p',row.message));
         if(row.response)li.append(el('p','Phone · '+row.response));
         if(w?.task){
-          li.append(el('strong','Task #'+w.task+' · '+({assigned:'Assigned',started:'Started',in_progress:'In progress',blocked:'Blocked',review:'Awaiting approval',approved:'Approved',changes:'Changes requested'}[w.stage]||w.stage)));
+          li.append(el('strong','Task #'+w.task+' · '+({offered:'Open offer',withdrawn:'Withdrawn',assigned:'Assigned',started:'Started',in_progress:'In progress',blocked:'Blocked',review:'Awaiting approval',approved:'Approved',changes:'Changes requested'}[w.stage]||w.stage)));
           li.append(el('p','Due '+new Date(w.due*1000).toLocaleString()+(w.next&&w.next<w.due?' · Check-in '+new Date(w.next*1000).toLocaleString():'')));
         }
         for(const event of w?.events||[]){
-          const action={ask:'Phone asked',answer:'You answered',started:'Started',in_progress:'In progress',blocked:'Blocked',approved:'Approved',changes:'Changes requested',
+          const action={declined:'Declined',check:'You asked for progress',claimed:'Task claimed',ask:'Phone asked',answer:'You answered',started:'Started',in_progress:'In progress',blocked:'Blocked',approved:'Approved',changes:'Changes requested',
             snooze:'Reminder snoozed',reminder:'Check-in due',overdue:'Overdue',reschedule:'Schedule changed'}[event.type];
           if(action)li.append(el('p',action+' · '+new Date(event.at*1000).toLocaleString()+(event.note?' — '+event.note:'')));
         }
@@ -347,10 +551,13 @@
           for(const [id,text] of Object.entries(choices))select.add(new Option(text,id));
           select.value=task.rating?.[key]||'';
         }
+        const recommend=field(form,'Recommend this phone for future tasks',el('select'));
+        for(const [key,label] of [['','No preference'],['yes','Yes, suggest this phone'],['no','Suggest a different phone']])recommend.add(new Option(label,key));
+        recommend.value=task.rating?.recommend||'';
         add(form,'Save review',()=>{
           const choices=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,v.value]));
           if(Object.values(choices).some(v=>!v)){status.textContent='Choose all three preferences.';return;}
-          return change('rate','Save your review for this phone?',choices,'Review saved.');
+          return change('rate','Save your review for this phone?',{...choices,recommend:recommend.value},'Review saved.');
         });
         if(task.rating)add(form,'Forget review',()=>change('rate','Remove this review?',{forget:true},'Review removed.'));
         box.append(rating);
@@ -429,17 +636,33 @@
         });
         box.append(panel);
       };
+      if(data.main_feed&&data.linked_task&&!returnToBoard)add(tools,'Phone tasks',()=>openBoard(data.linked_task));
       if(task){
         const w=task.work;
         if(w.advice)box.append(el('p',w.advice));
         if(w.stage==='review'){
           add(tools,'Approve completion',()=>work(task,'approve','Approve this work, complete task #'+w.task+' and stop its reminders?',{},'Work approved. Task completed.'));
           schedule('changes',task);
-        }else schedule('reschedule',task);
+        }else if(w.stage!=='offered')schedule('reschedule',task);
+        return;
+      }
+      if(data.linked_task){
+        box.append(el('p',data.coordination?.advice||'This task is no longer open.'));
+        if(data.recover&&!data.work_marker&&data.people?.length)routeForm(box,data.people,data.coordination,async fields=>{
+          await call('handoff',{confirmed:true,task:data.linked_task,stamp:data.coordination.stamp,...fields});
+          await render('Reassigned. The same task remains open.');
+        });
         return;
       }
       if(data.work_marker)return;
-      if(!data.waiting)schedule('assign');
+      if(!data.waiting&&data.main_feed){
+        schedule('assign');
+        if(data.people?.length>1)routeForm(box,data.people,null,async fields=>{
+          await call('offer',{stamp:data.stamp,confirmed:true,...fields});
+          group.querySelector('a[href*="response=again"]')?.remove();
+          await render('Task sent. Track it in Phone tasks.');
+        });
+      }
       if(!latest.review)add(tools,'Confirm receipt',()=>change('receive','Confirm receipt of the latest response to this phone?',{},'Receipt confirmed.'));
       if(!data.waiting)add(tools,'Mark resolved',()=>change('resolve','Mark this request resolved and tell the phone holder?',{},'Request resolved.'));
       const prompts=data.prompts;

@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 // Timers live on the owning exchange. Deletion, retention and removal
 // of a pairing cannot leave a second copy of progress or a detached timer.
+require_once __DIR__.'/phone-dispatch-v1.php';
 const VP3_WORK_WAKE_V1=2000000000;
 const VP3_WORK_COLUMNS_V1=[
+    'work_round'=>"CHAR(32) NOT NULL DEFAULT ''",'work_link'=>'BIGINT NOT NULL DEFAULT 0',
     'work_id'=>'BIGINT NOT NULL DEFAULT 0','work_agent'=>'BIGINT NOT NULL DEFAULT 0',
     'work_chat'=>'BIGINT NOT NULL DEFAULT 0','work_revision'=>'INT NOT NULL DEFAULT 0',
     'work_due'=>'BIGINT NOT NULL DEFAULT 0','work_next'=>'BIGINT NOT NULL DEFAULT 0',
@@ -29,6 +31,7 @@ function vp3_work_advice_v1(array $r,int $now):string
     if($r['work_stage']==='approved')return 'Approved and closed.';
     if($r['work_stage']==='changes')return 'Additional work requested. See the next request.';
     if(!$r['work_id'])return '';
+    if($r['work_stage']==='offered')return $r['work_due']<=$now?'Unclaimed and overdue. Choose another phone.':'The first phone to claim this task will take it.';
     if($r['work_stage']==='blocked')return 'Ask what would unblock the work or adjust the deadline.';
     if($r['work_due']<=$now)return 'Overdue. Check what remains and agree on a new deadline.';
     if($r['state']==='pending')return 'Awaiting acceptance. Check in if the phone holder cannot take it.';
@@ -97,7 +100,7 @@ function vp3_work_task_v1(PDO $pdo,array $r,array $input,string $action):int
     if($action==='save'){
         $title=vp3_phone_information_text_v1($input['title']??'');
         vp3_phone_information_need_v1(mb_strlen($title)<=180&&!preg_match('/\R/u',$title));
-        $data+=['title'=>$title,'notes'=>'Assigned to '.$r['device_name'].' · Phone request #'.substr($r['exchange_id'],0,8)];
+        $data+=['title'=>$title,'notes'=>'Initially assigned to '.$r['device_name'].' · Phone request #'.substr($r['exchange_id'],0,8)];
     }else{
         vp3_task_controls_scope_v1($pdo,$u,$principal,$cid);
         $record=vp3_task_controls_record_v1($pdo,$u,$principal,'task',(int)$r['work_id']);
@@ -128,7 +131,13 @@ function vp3_work_assign_v1(PDO $pdo,array $d,array $p,string $id,array $input,i
         vp3_phone_information_need_v1((int)$previous['work_chat']===$feed['conversation_id']&&$previous['work_stage']==='review',409);
         $set['work_id']=vp3_work_task_v1($pdo,['work_due'=>$set['work_due']]+$previous,$input,'reschedule');
         vp3_work_write_v1($pdo,$previous,['work_stage'=>'changes','work_next'=>0],'changes',$now);
-    }else $set['work_id']=vp3_work_task_v1($pdo,$set+['device_name'=>$d['device_name']]+$row,$input,'save');
+        $set['work_round']=bin2hex(random_bytes(16));
+        vp3_dispatch_bind_v1($pdo,$previous,$set['work_round'],$now,false);
+    }else{
+        $set['work_id']=vp3_work_task_v1($pdo,$set+['device_name'=>$d['device_name']]+$row,$input,'save');
+        $set['work_round']=bin2hex(random_bytes(16));
+        vp3_dispatch_bind_v1($pdo,$set+$row,$set['work_round'],$now,true);
+    }
     vp3_work_write_v1($pdo,$row,$set,'assigned',$now);
 }
 
@@ -158,6 +167,10 @@ function vp3_work_rate_v1(PDO $pdo,array $r,array $input,int $now):void
             vp3_phone_information_need_v1(in_array($input[$k]??null,$options,true));
             $rating[$k]=$input[$k];
         }
+        if(isset($input['recommend'])&&$input['recommend']!==''){
+            vp3_phone_information_need_v1(in_array($input['recommend'],['yes','no'],true));
+            $rating['recommend']=$input['recommend'];
+        }
         $rating=json_encode($rating,JSON_THROW_ON_ERROR);
     }
     vp3_work_write_v1($pdo,$r,['work_rating'=>$rating],'',$now);
@@ -175,6 +188,8 @@ function vp3_work_change_v1(PDO $pdo,array $d,array $p,array $r,array $input,int
     $action=$input['work_action']??'';
     $valid=$holder?['ask','started','in_progress','blocked','snooze','photo']:['answer','reschedule','approve'];
     vp3_phone_information_need_v1(in_array($action,$valid,true),403);
+    vp3_phone_information_need_v1(vp3_dispatch_current_v1($pdo,$r),409);
+    if(($r['work_stage']??'')==='offered')vp3_phone_information_need_v1(in_array($action,['ask','answer'],true),409);
     $view=vp3_work_view_v1($r,$p,$now);
     vp3_phone_information_need_v1($view&&$view['revision']===($input['work_revision']??null)&&($input['version']??null)===(int)$r['version']
         &&$r['created_epoch']>$now-VP3_PHONE_INFO_RETENTION_V1,409);
@@ -253,12 +268,13 @@ function vp3_work_transition_v1(PDO $pdo,array $r,string $next,int $now):void
         $changes['work_stage']=$next==='completed'?'review':$next;
     }
     if($next==='canceled')$changes['work_log']=null;
-    vp3_work_write_v1($pdo,$r,$changes,'',$now);
+    vp3_work_write_v1($pdo,$r,$changes,$next==='declined'&&!empty($r['work_id'])?'declined':'',$now);
 }
 
 function vp3_work_event_label_v1(string $type):string
 {
     return match($type){
+        'declined'=>'declined the task','check'=>'requested a progress update','claimed'=>'claimed the task',
         'ask'=>'asked a question','answer'=>'answered your question','started'=>'started work','in_progress'=>'reported progress',
         'blocked'=>'is blocked','snooze'=>'snoozed the reminder','reschedule'=>'changed the schedule','approved'=>'approved your work',
         'overdue'=>'has an overdue task','reminder'=>'has a scheduled check-in',default=>'updated the request'
@@ -296,7 +312,10 @@ function vp3_work_event_v1(PDO $pdo,int $uid,string $device,string $ref,int $now
         AND p.profile_id=i.profile_id AND p.revision=i.profile_revision AND p.owner_requests=1 AND p.holder_requests=1
         WHERE i.owner_user_id=? AND i.device_id=? AND i.exchange_id=? AND i.created_epoch>?",
         [$now,$uid,$device,$m[1],$now-VP3_PHONE_INFO_RETENTION_V1])->fetch(PDO::FETCH_ASSOC);
-    if(!$r||(!vp3_work_live_v1($r,$now)&&$r['state']!=='completed'))return null;
+    if(!$r)return null;
+    if($r['state']==='declined'){
+        if($r['work_stage']!=='declined'||(int)$r['work_revision']!==(int)$m[2]||!vp3_dispatch_current_v1($pdo,$r))return null;
+    }elseif(!vp3_work_live_v1($r,$now)&&$r['state']!=='completed')return null;
     foreach(vp3_work_log_v1($r) as $event)if($event['revision']===(int)$m[2])return [$r,$event];
     return null;
 }
@@ -310,6 +329,7 @@ function vp3_work_card_v1(PDO $pdo,array $record,int $now):array
     if(!$data)return $none;
     [$r,$event]=$data;
     $text=$r['device_name'].' '.vp3_work_event_label_v1($event['type']).' · '.$r['message'];
+    if($event['type']==='declined')$text.="\nCheck the remaining offers or reassign this task in Phone tasks.";
     if($event['note']!=='')$text.="\n".$event['note'];
     if($r['work_revision']==$event['revision']&&vp3_work_live_v1($r,$now))$text.="\n".vp3_work_advice_v1($r,$now);
     return ['message'=>$text,'actions'=>[['type'=>'open_url','label'=>$r['work_question']?'Answer question':'View progress','url'=>url(str_replace('#','&response=thread&version='.(int)$r['version'].'#',vp3_work_target_v1($r)))]]];
@@ -345,13 +365,22 @@ function vp3_work_sweep_v1(PDO $pdo,int $now):int
                 $d=vp3_phone_row_v1($pdo,$uid,$candidate['device_id']);$p=vp3_phone_communication_row_v1($pdo,$d,true);
                 $r=vp3_work_row_v1($pdo,array_values($candidate));
                 if(!$r['work_next']||$r['work_next']>$now||!vp3_work_live_v1($r,$now))return [];
-                if(!vp3_phone_communication_active_v1($d,$now)||!vp3_phone_information_allowed_v1($p)||!vp3_work_view_v1($r,$p,$now)||!vp3_work_task_open_v1($pdo,$r)){
+                if(!vp3_phone_communication_active_v1($d,$now)||!vp3_phone_information_allowed_v1($p)||!vp3_work_view_v1($r,$p,$now)||!vp3_dispatch_current_v1($pdo,$r)){
                     vp3_work_write_v1($pdo,$r,['work_next'=>0],'',$now);
                     return [];
                 }
                 $late=$now>=(int)$r['work_due'];
                 $row=vp3_work_write_v1($pdo,$r,['work_next'=>$late?0:(int)$r['work_due']],$late?'overdue':'reminder',$now);
-                vp3_work_publish_v1($pdo,$d,$row,$now);
+                // Each offered phone gets its own wake. Publish one owner
+                // reminder for this round, even when multiple workers run.
+                $publish=true;
+                if($row['work_stage']==='offered'){
+                    foreach(vp3_dispatch_rows_v1($pdo,$row,$now) as $peer){
+                        if(!vp3_work_live_v1($peer,$now))continue;
+                        $publish=$peer['device_id']===$d['id'];break;
+                    }
+                }
+                if($publish)vp3_work_publish_v1($pdo,$d,$row,$now);
                 if(!$row['work_question'])vp3_work_notify_v1($pdo,$d,$row,$now);
                 return ['sent'=>true];
             });
@@ -375,9 +404,13 @@ function vp3_work_brief_v1(PDO $pdo,int $owner,int $agent,int $cid,int $now):arr
         AND ((i.state IN ('pending','accepted') AND i.expires_epoch>?) OR (i.state='completed' AND i.work_stage='review'))
         ORDER BY i.work_question DESC, CASE i.work_stage WHEN 'blocked' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,i.work_due LIMIT 12");
     $q->execute([$now,$owner,$cid,$now-2592000,$now]);
-    $out=[];
+    $out=[];$seen=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
         if(!vp3_work_task_open_v1($pdo,$r))continue;
+        if(!empty($r['work_id'])){
+            if(isset($seen[$r['work_id']])&&!$r['work_question'])continue;
+            $seen[$r['work_id']]=true;
+        }
         $title=mb_substr($r['device_name'],0,48).' · '.mb_substr($r['message'],0,80);
         $out[$r['exchange_id']]=['title'=>$title,'url'=>url(vp3_work_target_v1($r)),'advice'=>vp3_work_advice_v1($r,$now)];
     }

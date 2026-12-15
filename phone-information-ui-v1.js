@@ -138,13 +138,14 @@
     }
     function showWork(card,i){
       const w=i.work,live=['pending','accepted'].includes(i.state);
-      const labels={assigned:'Assigned',started:'Started',in_progress:'In progress',blocked:'Blocked',review:'Awaiting approval',
+      const labels={check:'Owner asked for an update',claimed:'Task claimed',offered:'Shared offer',assigned:'Assigned',started:'Started',in_progress:'In progress',blocked:'Blocked',review:'Awaiting approval',
         approved:'Approved',changes:'Changes requested',ask:'Phone asked',answer:'Owner answered',snooze:'Reminder snoozed',
         reminder:'Check-in due',overdue:'Overdue',reschedule:'Schedule updated'};
       const date=t=>new Date(t*1000).toLocaleString();
       const panel=make('section',undefined,'phone-work-panel');
       if(w.task){
         panel.append(make('strong','Task #'+w.task+' · '+labels[w.stage]));
+        if(w.stage==='offered')panel.append(make('small','The first person to claim this task gets it. Declining leaves it available to others.'));
         if(live){
           panel.append(make('small',(w.due*1000<=Date.now()?'Overdue since ':'Due ')+date(w.due)));
           if(w.next&&w.next!==w.due)panel.append(make('small','Next check-in '+date(w.next)));
@@ -203,7 +204,7 @@
       }
       if(canAsk||canAnswer||canReport){edit.append(note,actions);panel.append(toggle,edit);}
       const afterCheck=w.next===w.due&&w.events.at(-1)?.type==='reminder';
-      if(holder&&w.task&&w.next&&(w.next<w.due||afterCheck)){
+      if(holder&&w.stage!=='offered'&&w.task&&w.next&&(w.next<w.due||afterCheck)){
         const from=afterCheck?Math.floor(Date.now()/1000):w.next;
         const options=make('div',undefined,'phone-information-controls');
         for(const [label,seconds] of [['Snooze 1 hour',3600],['Snooze 1 day',86400]]){
@@ -286,7 +287,7 @@
           }
         }
         if(holder&&i.state==='pending'){
-          actions.append(['update','file_share'].includes(i.kind)?button(i.kind==='file_share'?'Acknowledge file':'Acknowledge update','information_ack',i):button('Accept request','information_accept',i),button('Decline','information_decline',i));
+          actions.append(['update','file_share'].includes(i.kind)?button(i.kind==='file_share'?'Acknowledge file':'Acknowledge update','information_ack',i):button(i.work?.stage==='offered'?'Claim task':'Accept request','information_accept',i),button('Decline','information_decline',i));
         }
         if(holder&&!i.work?.task&&i.state==='pending'&&device?.push?.state==='registered'){
           if(i.remind_epoch>Date.now()/1000)actions.append(make('p','Reminder set for '+new Date(i.remind_epoch*1000).toLocaleString()));
@@ -412,6 +413,11 @@
         }
       }catch(error){
         if(current(op,k)){
+          if(action==='information_accept'&&error.status===409){
+            writing=false;nextRead=0;await read();
+            if(k===scopeKey)setStatus('This request changed or another phone claimed the task. Check the latest status.');
+            return;
+          }
           setStatus(error.status===429?'Request limit reached. Try again later.':error.status===409?
             'This request changed. Refresh the exchange and finish or decline any open progress photo.':'Delivery is unconfirmed. Refresh before retrying.');
           onChanged();

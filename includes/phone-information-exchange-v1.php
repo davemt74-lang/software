@@ -243,6 +243,8 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
         return vp3_phone_information_list_v1($pdo,$d,$p,$now);
     }
     vp3_phone_information_need_v1($r!==false&&$r['profile_id']===$p['profile_id'],404);
+    if(!empty($r['work_id'])&&in_array($action,['information_accept','information_reply','information_remind'],true))
+        vp3_phone_information_need_v1(vp3_dispatch_current_v1($pdo,$r),409);
     if($action==='information_work'){
         $focus=vp3_work_change_v1($pdo,$d,$p,$r,$input,$now,$holder);
         return vp3_phone_information_list_v1($pdo,$d,$p,$now,$focus??$id);
@@ -303,11 +305,17 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
         WHERE owner_user_id=? AND device_id=? AND exchange_id=? AND version=?',
         [$next,$response,$next==='canceled'?'':$r['message'],$now,$holder?0:1,...$scope,$version]);
     vp3_phone_information_need_v1($q->rowCount()===1,409);
+    $claim=$next==='accepted'&&($r['work_stage']??'')==='offered';
+    $declined=$next==='declined'&&!empty($r['work_id']);
+    if($claim)vp3_dispatch_claim_v1($pdo,$d,$r,$now);
     vp3_work_transition_v1($pdo,$r,$next,$now);
     if(in_array($next,['canceled','declined','completed'],true))vp3_reply_clear_v1($pdo,$scope);
     if($next==='accepted'&&array_key_exists('accepted_epoch',$r))vp3_phone_sql_v1($pdo,
         'UPDATE vp3_phone_information_v1 SET accepted_epoch=? WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$now,...$scope]);
-    if($holder&&in_array($next,['accepted','declined','acknowledged','completed'],true))vp3_phone_owner_activity_notice_v1($pdo,(int)$d['owner_user_id'],$d['id'],'response',$r['exchange_id'].':'.($version+1),'phone-tracking.php?device_id='.$d['id'].'&profile=information',$now);
+    if($claim||$declined){
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET announced=1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',$scope);
+        if($declined)vp3_work_publish_v1($pdo,$d,vp3_work_row_v1($pdo,$scope),$now);
+    }elseif($holder&&in_array($next,['accepted','declined','acknowledged','completed'],true))vp3_phone_owner_activity_notice_v1($pdo,(int)$d['owner_user_id'],$d['id'],'response',$r['exchange_id'].':'.($version+1),'phone-tracking.php?device_id='.$d['id'].'&profile=information',$now);
     if($file!==null)vp3_phone_file_store_v1($pdo,$scope,$file,$now);
     if(in_array($next,['canceled','declined'],true))vp3_phone_file_drop_v1($pdo,$scope);
     return vp3_phone_information_list_v1($pdo,$d,$p,$now);

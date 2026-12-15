@@ -80,6 +80,20 @@ function vp3_reply_authorize_v1(PDO $pdo,int $uid,array $input):array
     $aid=(int)($input['agent_id']??-1);$cid=(int)($input['conversation_id']??0);$mid=(int)($input['message_id']??0);
     vp3_phone_account_v1($pdo,$uid,true);
     $user=vp3_private_owner_chat_scope_v1($pdo,['id'=>$uid],$aid,$cid,true,true)['user'];
+    if(isset($input['board_task'])){
+        vp3_phone_information_need_v1(is_int($input['board_task'])&&in_array($input['operation'],['thread','thread_file','work','changes','rate'],true),403);
+        $ctx=vp3_dispatch_context_v1($pdo,$uid,$input);
+        $route=vp3_dispatch_route_v1($pdo,$ctx,$input['board_task']);
+        $d=vp3_phone_row_v1($pdo,$uid,$device);
+        $p=vp3_phone_communication_row_v1($pdo,$d,true);
+        $r=vp3_work_row_v1($pdo,[$uid,$device,$id]);
+        vp3_phone_information_need_v1(vp3_phone_communication_active_v1($d,time())&&vp3_phone_information_allowed_v1($p)
+            &&$p['profile_id']===$r['profile_id']&&(int)$p['revision']===(int)$r['profile_revision']
+            &&(int)$r['work_id']===$input['board_task']&&(int)$r['work_agent']===$aid&&(int)$r['work_chat']===$cid,403);
+        vp3_phone_information_need_v1($r['work_round']===$route['work_round']&&($input['version']??null)===(int)$r['version']
+            &&(vp3_dispatch_live_v1($r,time())||$r['work_stage']==='approved'),409);
+        return [$user,$d,$p,['work_marker'=>true,'device_name'=>$d['device_name']]+$r];
+    }
     $match=vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_phone_chat_turns_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
         AND assistant_message_id=? AND map_link='information' AND map_device_id=? AND query_hash=?",[$uid,$aid,$cid,$mid,$device,$id])->fetchColumn();
     $work=null;
@@ -102,9 +116,10 @@ function vp3_reply_authorize_v1(PDO $pdo,int $uid,array $input):array
 function vp3_reply_action_v1(PDO $pdo,int $uid,array $input,?callable $vision=null):array
 {
     $op=$input['operation']??'';
-    vp3_phone_information_need_v1(in_array($op,['view','again','analyze','thread','thread_file','follow','receive','resolve','assign','changes','work','rate'],true));
-    vp3_phone_information_need_v1(in_array($op,['view','thread','thread_file'],true)||($input['confirmed']??null)===true,403);
+    vp3_phone_information_need_v1(in_array($op,['view','again','analyze','thread','thread_file','follow','receive','resolve','assign','changes','work','rate','workboard','handoff','offer','check_progress'],true));
+    vp3_phone_information_need_v1(in_array($op,['view','thread','thread_file','workboard'],true)||($input['confirmed']??null)===true,403);
     $result=vp3_phone_transaction_v1($pdo,static function()use($pdo,$uid,$input,$op){
+        if(in_array($op,['workboard','handoff','check_progress'],true))return vp3_dispatch_action_v1($pdo,$uid,$input);
         [$user,$d,$p,$r]=vp3_reply_authorize_v1($pdo,$uid,$input);
         $now=time();$scope=vp3_phone_file_scope_v1($r);
         $base=['device_id'=>$d['id'],'exchange_id'=>$r['exchange_id']];
