@@ -162,6 +162,7 @@ $registered=static function($active)use($baseline,$c){
     $data['steps'][0]['message'].=' '.$active['instruction'];
     return $data;
 };
+if(in_array('--decisions',$argv,true)){require __DIR__.'/phone-project-decisions-v1.php';return;}
 $raw=$pdo->query('SELECT preferences FROM vp3_phone_project_learning_v1')->fetchColumn();
 $check($improve,!preg_match('/Inspection|Private|Mike|Availability|47287|1927|'.preg_quote($id,'/').'/',$raw),'Store only bounded codes, references and digests');
 $firstTrial=$registered($active);$wrong=$firstTrial;$wrong['steps'][0]['hold']=true;

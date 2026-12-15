@@ -924,12 +924,60 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         body.replaceChildren(intro);
         if(!board.items.length)intro.append(node('p','No recurring problems or active trials to review.'));
         const ratio=v=>v[1]?v[0]+' of '+v[1]:'No results yet';
+        const outcomes=totals=>Object.entries(totals).filter(([,n])=>n).map(([key,n])=>n+' '+key).join(' · ')||'No starts yet';
+        function comparison(card,item,r){
+          const part=node('article','','vp3-decision');
+          part.append(node('strong',r.label+' · '+(r.reverted?'Original restored':r.kept?'Approved':r.confidence+' confidence')),
+            hint('A '+r.a.totals.completed+'/'+r.a.started+' complete · B '+r.b.totals.completed+'/'+r.b.started+' complete'),
+            node('p',r.next));
+          const details=node('details'),table=node('table'),head=node('tr');
+          details.append(node('summary','Review evidence'));
+          head.append(node('th','Measure'),node('th','A'),node('th','B'));table.append(head);
+          for(const [name,read] of [
+            ['Started',m=>m.started],['Clean finishes',m=>m.clean],['Corrections',m=>m.accuracy],
+            ['Interruptions',m=>m.interruptions],['Minutes',m=>m.speed===null?null:Math.round(m.speed/6)/10]
+          ]){
+            const tr=node('tr');tr.append(node('th',name),...[r.a,r.b].map(m=>node('td',String(read(m)??'—'))));table.append(tr);
+          }
+          details.append(table,hint('A · '+outcomes(r.a.totals)),hint('B · '+outcomes(r.b.totals)),
+            hint('Corrections, interruptions and time are averages per completion. A clean finish is on time without corrections, questions or blockers.'),
+            hint(r.wins+' wins for B · '+r.losses+' for A · '+r.ties+' ties. '+(r.pairs?
+              'Estimated range for B wins '+r.interval.join('–')+'% (95% Wilson interval).':'No settled pairs yet.')),
+            hint('Approval needs at least six settled pairs, a lower bound above 50% and no loss in average performance, completions or clean finishes. Two consecutive setbacks with B restore the original.'));
+          if(r.missing)details.append(hint(r.missing+' unavailable. These results cannot support adoption.'));
+          if(r.monitor.started)details.append(hint('After approval · '+outcomes(r.monitor.totals)+' · '+r.monitor.clean+' clean.'));
+          part.append(details);
+          const actions=[];
+          if(r.canAdopt)actions.push(button('Approve strategy',()=>{
+            if(window.confirm('Use B on '+r.label.toLowerCase()+' projects with matching steps? You still review each new project.'))
+              send('adopt',item,{context:r.context});
+          },'vp3-d-primary'));
+          if(r.arm)actions.push(button(r.kept?'Use approved strategy':r.a.started+r.b.started?'Continue testing':'Start '+r.label.toLowerCase()+' project',
+            ()=>send('draft',item,{context:r.context})));
+          if(actions.length)part.append(row(...actions));
+          card.append(part);
+        }
+        function projectDecision(card,item){
+          const d=item.decision;
+          card.append(hint('Recent projects · '+outcomes(d.totals)),node('strong','Priority · '+d.label),hint(d.why));
+          if(!item.canStop){
+            const select=node('select');select.setAttribute('aria-label','Project priority');
+            for(const [value,label] of [['auto','Suggest from history'],['accuracy','Accuracy'],['interruptions','Fewer interruptions'],
+              ['speed','Speed'],['quality','First-pass quality']])select.add(new Option(label,value,false,value===(d.manual?d.goal:'auto')));
+            card.append(row(select,button('Save priority',()=>send('goal',item,{goal:select.value}))));
+          }
+          if(d.contexts){
+            card.append(hint('Choose the context before drafting. VP3 pairs A and B in random order. You choose recipients and review every message.'));
+            for(const r of Object.values(d.contexts))comparison(card,item,r);
+          }
+        }
         for(const item of board.items){
           const project=item.type==='project',card=node('section','','vp3-improvement');
           const stages={learning:'Suggested',trial:'In trial',review:'Review results',recovery:'Restored',kept:'Kept'};
           card.append(node('small',(project?'Phone project · ':'')+(item.canKeep?'Ready to keep':stages[item.stage])),
             node('h3',item.title),node('p',item.reason));
           const actions=[];
+          if(project&&item.decision)projectDecision(card,item);
           if(project&&item.results){
             const r=item.results;
             card.append(hint('Projects with setbacks · Before '+ratio(r.prior)+' · Trial '+ratio(r.recent)));
@@ -958,6 +1006,10 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
                 if(window.confirm(notice+'\n\n'+p.instruction))send('trial',item,{option});
               });
               part.append(node('strong',(project?'Step '+p.step+' · ':'')+p.label),node('p',p.instruction),hint(coverage),approve);
+              if(project&&item.decision)part.append(button('Approve A/B test',()=>{
+                if(window.confirm('Compare the original with this change on matching projects? Priority · '+item.decision.label+
+                  '. You choose the context and start each project. No messages will be sent now.\n\n'+p.instruction))send('compare',item,{option});
+              },'vp3-d-primary'));
               details.append(part);
             }
             card.append(details);
@@ -965,7 +1017,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           if(item.canKeep)actions.push(button('Keep improvement',()=>{
             if(window.confirm('Keep this approach for '+item.title+'?'))send('keep',item);
           },'vp3-d-primary'));
-          if(item.canStop)actions.push(button(item.stage==='kept'?'Undo strategy':item.stage==='recovery'?'End review':'Stop trial',()=>send('stop',item)));
+          if(item.canStop)actions.push(button(item.decision?.contexts?'Stop test and undo':item.stage==='kept'?'Undo strategy':item.stage==='recovery'?'End review':'Stop trial',()=>send('stop',item)));
           else if(item.stage!=='kept')actions.push(button('Dismiss',()=>send('dismiss',item)));
           if(actions.length)card.append(row(...actions));
           body.append(card);

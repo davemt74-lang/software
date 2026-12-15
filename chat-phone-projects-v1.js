@@ -160,7 +160,7 @@
       if(state.paused){
         note(list,'Projects worked on while paused are excluded when you resume.');return;
       }
-      note(list,'VP3 checks the latest 24 completed projects with current permissions. Suggestions need three matching projects and at least two affected examples.');
+      note(list,'VP3 reviews up to 48 recent starts plus active evidence with current permissions. Suggestions need three matching projects and at least two affected examples.');
       if(!state.groups.length){
         list.append(node('p','Finish a project and approve its steps to see the first review.'));return;
       }
@@ -173,9 +173,22 @@
         note(name,observations.length+' completed · '+issues.reduce((n,x)=>n+x.corrections,0)+' corrections');
         heading.append(name,node('b',active?'Approved':g.suspended?'Suspended':g.retired?'Original':proposals.length?'Review':'Observing'));
         card.append(heading);list.append(card);
+        if(g.decision){
+          const totals=Object.entries(g.decision.totals).filter(([,n])=>n).map(([k,v])=>v+' '+k).join(' · ');
+          if(totals)note(card,g.decision.label+' · '+totals);
+        }
         if(g.suspended){
           card.append(node('p','Some evidence expired or is no longer available. This strategy cannot be reused.'),
             button('Undo strategy',()=>act('undo',{key})));
+        }else if(active?.branches){
+          note(card,'A/B comparison · '+active.instruction);
+          for(const r of Object.values(g.decision.contexts)){
+            const plan=active.branches[r.context];
+            note(card,r.summary);
+            if(plan)card.append(button('Draft '+r.label.toLowerCase()+' project',()=>{if(!busy)open({steps:plan.steps,active:plan});}));
+          }
+          note(card,'Open Specialists → Improvements to review the evidence or approve a strategy.');
+          card.append(button('Stop test and undo',()=>act('undo',{key})));
         }else if(active){
           const a=node('article',null,'lesson-plan'),r=active.results;
           a.append(node('strong',changes[active.kind]+' · Step '+active.step),node('p',active.instruction));
@@ -322,7 +335,7 @@
       suggestion.hidden=mode.value!=='start';
       if(suggestion.hidden)return;
       if(active){
-        suggestion.append(node('strong','Approved strategy · Step '+active.step),node('p',active.instruction));
+        suggestion.append(node('strong',(active.comparison||'Approved strategy')+' · Step '+active.step),node('p',active.instruction));
         note(suggestion,'Keep the steps and the suggested change intact to measure this project.');
         suggestion.append(button('Stop tracking this draft',()=>{
           active=null;showChoice();status.textContent='Tracking removed. Review or edit your current steps before starting.';
@@ -335,8 +348,7 @@
             if(!check.isConnected||mode.value!=='start')return;
             const g=state.groups.find(g=>g.active&&matches(shape(),g.steps));
             if(!g){status.textContent=state.paused?'Project learning is paused.':'No approved strategy matches these steps.';return;}
-            const a=g.active;
-            suggestion.replaceChildren(node('p','Step '+a.step+' · '+a.instruction),button('Apply to this draft',()=>{
+            const offer=a=>suggestion.replaceChildren(node('p',(a.comparison?a.comparison+' · ':'')+'Step '+a.step+' · '+a.instruction),button('Apply to this draft',()=>{
               if(!matches(shape(),g.steps)){showChoice();return;}
               const r=rows[a.step-1],s=a.steps[a.step-1];
               if(s.message&&!r.message.value.includes(s.message)){
@@ -345,6 +357,14 @@
               }
               r.after.value=String(s.after);r.hours.value=String(s.hours);active=a;showChoice();status.textContent='';
             }));
+            if(g.active.branches){
+              suggestion.replaceChildren(node('strong','Which context fits this project?'));
+              for(const r of Object.values(g.decision.contexts)){
+                const a=g.active.branches[r.context];
+                if(a)suggestion.append(button(r.label+(r.kept?' · Approved':' · Test'),()=>offer(a)));
+                else note(suggestion,r.label+' · '+r.next);
+              }
+            }else offer(g.active);
           }catch(e){issue(status,e);}finally{check.disabled=false;}
         });
         suggestion.append(check);
@@ -392,7 +412,7 @@
         }
         payload.lesson=active.receipt;
       }
-      if(active)review.append(node('strong','Tracked trial · Step '+active.step+' · '+active.instruction));
+      if(active)review.append(node('strong',(active.comparison||'Tracked trial')+' · Step '+active.step+' · '+active.instruction));
       steps.forEach((s,i)=>{
         const row=node('article');
         row.append(node('strong',(i+1)+' · '+s.label),node('span',personName(people,find(people,rows[i].person))+' · '+requirements[s.need]+' · '+s.hours+'h'),
