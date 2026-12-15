@@ -280,6 +280,11 @@ function vp3_cost_request_v2(PDO $pdo,array $user,array $input):array
             }
             $version++;$matches=$current=true;
         }
+        if($action==='cost_save'){
+            vp3_version_record_v6($pdo,$row);
+            $pdo->prepare('UPDATE vp3_hardware_versions_v6 SET unit_cents=?,lot_size=? WHERE build_id=? AND owner_user_id=? AND revision=?')
+                ->execute([$plan['totals']['unit'],$plan['inputs']['units'],$id,$owner,$expected]);
+        }
         if($action==='cost_draft'){
             if(($input['approved']??null)!==true)throw new InvalidArgumentException('Approve the displayed product details before creating a draft.');
             if(!$matches||$plan['totals']['missing']||!$plan['inputs']['retail'])throw new RuntimeException('Save an up-to-date, fully priced estimate and a retail price first.',409);

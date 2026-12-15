@@ -24,6 +24,8 @@
     field(s,'homeserver-note-field').hidden=!field(s,'homeserver-required').checked;
     field(s,'sdk-record').disabled=s.busy||s.dirty||!s.build||s.savedId!==s.explorer.getId()||s.build.archived;
     field(s,'sdk-help').textContent=s.dirty?'Save the current build before recording an SDK result.':'User reports are stored separately from device verification.';
+    field(s,'versions').disabled=s.busy||s.dirty||!s.build||s.build.archived;
+    if(s.dirty||s.build?.archived)field(s,'history').hidden=true;
     field(s,'archive').disabled=s.busy||s.dirty||!s.build||s.savedId!==s.explorer.getId();
     field(s,'save').disabled=s.busy||Boolean(s.build?.archived&&s.savedId===s.explorer.getId());
     s.cost?.sync(!s.dirty&&s.build&&!s.build.archived?s.build:null,s.busy);
@@ -74,6 +76,7 @@
     }
   }
   function loadInto(s,build){
+    field(s,'history').hidden=true;
     s.loading=true;s.build=build;s.savedId=build.id;s.draftId=build.id;s.pendingReport=null;
     field(s,'service').value=build.draft.service_mode;field(s,'sdk-request').value=build.draft.custom_sdk_request;
     field(s,'homeserver-required').checked=build.draft.homeserver_required;field(s,'homeserver-notes').value=build.draft.homeserver_notes;
@@ -200,6 +203,52 @@
       const result=await request(s,'get',{id});loadInto(s,result.build);notify(s,'Loaded your private build · revision '+result.build.revision);
     }));
     field(s,'show-archived').addEventListener('change',()=>void operation(s,()=>list(s)));
+    const versions=field(s,'history');
+    function compare(before=null,latest=null){
+      void operation(s,async()=>{
+        const ref={id:s.build.id,expected_revision:s.build.revision};
+        const res=await request(s,'versions',before?{...ref,before}:ref);
+        if(!active(s)||s.dirty||s.build?.id!==ref.id)return;
+        versions.hidden=false;versions.replaceChildren();
+        const rows=res.versions,current=latest||rows[0],select=node('select'),info=node('div');
+        const act=(text,fn)=>{const btn=node('button',text);btn.type='button';btn.className='hw-btn';btn.onclick=fn;return btn;};
+        select.className='hw-select';select.setAttribute('aria-label','Saved design revision');
+        rows.forEach((v,i)=>select.add(new Option('Revision '+v.revision+' · '+new Date(v.at).toLocaleString(),i)));
+        if(!before&&rows.length>1)select.selectedIndex=1;
+        const usd=value=>value==null?'No complete estimate':'$'+(value/100).toFixed(2);
+        const cost=v=>usd(v.unit)+(v.unit==null?'':' each for '+v.units);
+        const refresh=()=>{
+          const v=rows[select.selectedIndex],copy=node('input');copy.value=('Copy of '+v.draft.name).slice(0,80);
+          copy.maxLength=80;copy.className='hw-input';copy.setAttribute('aria-label','Copy name');
+          info.replaceChildren(node('strong',v.draft.name),node('p','Saved cost · '+cost(v)+' → current · '+cost(current)));
+          const list=node('ul');
+          const diff=(a,b,path='')=>{
+            if(stable(a)===stable(b))return;
+            if(a&&b&&typeof a==='object'&&typeof b==='object'){
+              for(const k of new Set([...Object.keys(a),...Object.keys(b)]))diff(a[k],b[k],(path+' '+k.replaceAll('_',' ')).trim());
+            }else list.append(node('li',path+' · '+(a==null?'—':JSON.stringify(a))+' → '+(b==null?'—':JSON.stringify(b))));
+          };
+          diff(v.draft,current.draft);
+          info.append(list.children.length?list:node('p','Matches the current design.'),node('p','Copies and restores use design settings only. Review pricing again after changes.'),copy);
+          const apply=(duplicate)=>void operation(s,async()=>{
+            if(s.dirty||ref.id!==s.build?.id||ref.expected_revision!==s.build.revision)throw new Error('Save and reopen history first.');
+            const params={...ref,source:v.revision};
+            if(duplicate)Object.assign(params,{name:copy.value.trim(),new_id:crypto.randomUUID()});
+            const result=await request(s,duplicate?'version_copy':'version_restore',params);
+            if(!active(s))return;
+            loadInto(s,result.build);await listBuilds();field(s,'saved').value=result.build.id;
+            notify(s,duplicate?'Saved an independent copy.':'Saved the restored design as a new revision.');
+          });
+          info.append(act('Duplicate design',()=>apply(true)));
+          if(list.children.length)info.append(act('Restore revision '+v.revision,()=>apply(false)));
+        };
+        const listBuilds=()=>list(s);
+        select.onchange=refresh;versions.append(select,info);refresh();
+        if(res.more)versions.append(act('Older revisions',()=>compare(rows.at(-1).revision,current)));
+        if(before)versions.append(act('Latest revisions',()=>compare()));
+      });
+    }
+    field(s,'versions').onclick=()=>{if(versions.hidden)compare();else versions.hidden=true;};
     field(s,'archive').addEventListener('click',()=>void operation(s,async()=>{
       if(!s.build||s.dirty)throw new Error('Save or reload the current build first.');
       const result=await request(s,'archive',{id:s.build.id,expected_revision:s.build.revision,archived:!s.build.archived});loadInto(s,result.build);await list(s);notify(s,result.build.archived?'Build archived. Include archived builds to restore it.':'Build restored.');

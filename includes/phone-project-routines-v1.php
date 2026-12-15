@@ -57,6 +57,7 @@ function vp3_routine_map_v1(array $row):array
 
 function vp3_routine_list_v1(PDO $pdo,array $ctx):array
 {
+    if(!vp3_routine_ready_v1($pdo))return [];
     $rows=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_routines_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
         AND state<>'removed' ORDER BY CASE WHEN state='finished' THEN 1 ELSE 0 END,updated_epoch DESC,routine_id LIMIT 48",$ctx);
     return array_map('vp3_routine_map_v1',$rows->fetchAll(PDO::FETCH_ASSOC));
@@ -102,6 +103,8 @@ function vp3_routine_fence_v1(PDO $pdo,array $before,int $now):void
 
 function vp3_routine_command_v1(PDO $pdo,array $ctx,array $input,int $now):array
 {
+    vp3_phone_information_need_v1(vp3_routine_ready_v1($pdo),503);
+    vp3_phone_information_need_v1(!array_key_exists('lesson',$input));
     $op=$input['operation'];$uid=$ctx[0];
     if($op==='project_history')return vp3_routine_history_v1($pdo,$ctx,$input,$now);
     if($op==='project_copy')return vp3_routine_copy_v1($pdo,$ctx,vp3_phone_information_id_v1($input['project_id']??null),$now);
@@ -352,6 +355,7 @@ function vp3_project_issues_v1(array $project):array
 
 function vp3_project_monitor_v1(PDO $pdo,array $ctx,string $id,int $now,bool $publish):int
 {
+    if(!vp3_routine_ready_v1($pdo))return 0;
     $uid=$ctx[0];$project=vp3_project_board_v1($pdo,$ctx,$now,$id,true)[0]??null;
     if(!$project)return 0;
     $open=vp3_project_issues_v1($project);

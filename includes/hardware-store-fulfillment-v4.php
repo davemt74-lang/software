@@ -166,7 +166,7 @@ function vp3_dispatch_pick_v4(PDO $pdo,array $unit,array $order,string $serial,?
 }
 
 /** The existing order transaction enforces this for every client, including older ones. */
-function vp3_dispatch_ship_v4(PDO $pdo,array $order,int $actor,string $next,string $tracking):void
+function vp3_dispatch_ship_v4(PDO $pdo,array $order,int $actor,string $next,string $tracking,array $numbers=[],?array $delivered=null):void
 {
     if(!in_array($next,['ready','shipped','completed'],true))return;
     require_once __DIR__.'/hardware-owned-v1.php';
@@ -175,6 +175,8 @@ function vp3_dispatch_ship_v4(PDO $pdo,array $order,int $actor,string $next,stri
     $now=time();
     if($next==='completed')vp3_dispatch_expect_v4($order['fulfillment_status']==='shipped','Ship the verified package before confirming delivery.');
     foreach($items as $id=>$item){
+        if($delivered!==null&&!in_array($id,$delivered,true))continue;
+        if($numbers)$tracking=$numbers[$id]??throw new RuntimeException('Missing shipment assignment.',409);
         $r=vp3_dispatch_current_v4($pdo,$id,true);
         vp3_dispatch_expect_v4($r&&$r['order_id']===$order['id']&&$r['product_id']===$item['product_id'],'Pick each required serial before shipping.');
         if($next==='completed'){
@@ -303,6 +305,11 @@ function vp3_dispatch_change_v4(PDO $pdo,array $user,array $input,bool $admin):a
                     ->execute([$status,$log['claim_id'],$now,$r['id']]);
             }
         }
+        if(isset($routes[$op]))vp3_hardware_store_event_v1($pdo,$orderId,$actor,'warranty_update',[
+            'unit_id'=>$unitId,'outcome'=>match($op){
+                'claim'=>'request received','authorize'=>'return approved','receive_return'=>'return received','decline'=>'request declined',
+                'repair'=>'repair started','replace'=>'replacement shipped','reship'=>'repaired device shipped','retire'=>'device retired'
+            }]);
         vp3_dispatch_log_v4($pdo,$order,$log,$actor,$op,$note);
         $q=$pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET revision=revision+1,updated_at=? WHERE id=? AND revision=?');
         $q->execute([$now,$orderId,$order['revision']]);

@@ -18,7 +18,7 @@ function vp3_hardware_store_chat_runtime_v1(array $user, int $agentId, string $p
         'agentId'=>$agentId, 'pageBinding'=>$pageBinding, 'autoOpen'=>($_GET['hardware_store'] ?? null) === '1',
         'buildId'=>$buildId, 'orderId'=>$orderId, 'kitId'=>$kitId,
         'kits'=>array_map(static fn(array $kit):array=>['id'=>$kit['id'],'title'=>$kit['title']],vp3_hardware_catalog_v1()['kits']),
-        'insights'=>($_GET['hardware_insights']??null)==='1','chatUrl'=>url('/chat.php'),'initialTab'=>is_string($_GET['hardware_store_tab']??null)?$_GET['hardware_store_tab']:'shop',
+        'insights'=>($_GET['hardware_insights']??null)==='1','chatUrl'=>url('/chat.php'),'shopUrl'=>url('/shop.php'),'initialTab'=>is_string($_GET['hardware_store_tab']??null)?$_GET['hardware_store_tab']:'shop',
         'admin'=>function_exists('user_has_role') && user_has_role('admin', $user)];
     ob_start();
     require __DIR__.'/hardware-store-view-v1.php';

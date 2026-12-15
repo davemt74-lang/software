@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/hardware-store-v1.php';
 require_once __DIR__.'/hardware-owned-v1.php';
+require_once __DIR__.'/hardware-store-recovery-v6.php';
 if (!function_exists('billing_stripe_request')) require_once __DIR__.'/billing-stripe.php';
 
 /** Hardware purchases share the platform Stripe transport, never subscription records. */
@@ -83,7 +84,7 @@ function vp3_hardware_store_checkout_parameters_v1(array $order,array $settings,
     $params=['mode'=>'payment','payment_method_types'=>['card'],'client_reference_id'=>$order['id'],
         'success_url'=>$return.'&checkout=returned','cancel_url'=>$return.'&checkout=cancelled',
         'expires_at'=>$expires,'customer_email'=>$order['email'],
-        'billing_address_collection'=>'required','shipping_address_collection'=>['allowed_countries'=>$settings['allowed_countries']],
+        'billing_address_collection'=>'required','shipping_address_collection'=>['allowed_countries'=>empty($settings['rates'])?$settings['allowed_countries']:[json_decode($order['shipping_json'],true,16,JSON_THROW_ON_ERROR)['country']]],
         'automatic_tax'=>['enabled'=>$settings['tax_mode']==='stripe_automatic'],
         'metadata'=>['vp3_purpose'=>'hardware_store_v1','vp3_order_id'=>$order['id'],
             'vp3_owner_id'=>(string)$order['owner_user_id'],'vp3_snapshot_sha256'=>hash('sha256',$order['snapshot_json'])],
@@ -352,6 +353,8 @@ function vp3_hardware_store_reconcile_session_v1(PDO $pdo,array $order,array $at
         }
         if ($proof) {
             if (!empty($live['stripe_payment_id'])&&!hash_equals($live['stripe_payment_id'],$proof['payment_id'])) throw new RuntimeException('A different payment is already attached to this order.',409);
+            [$blocked,$cleared,$credited]=vp3_store_case_state_v6($pdo,$live,$stored,$proof,$event);
+            $proof['disputed']=$blocked;
             if (!in_array($live['payment_status'],['paid','refunded','review_required'],true)) {
                 $late=!empty($live['stock_released'])||empty($live['stock_reserved'])||$live['fulfillment_status']==='cancelled'
                     ||in_array($live['payment_status'],['expired','failed'],true);
@@ -367,7 +370,10 @@ function vp3_hardware_store_reconcile_session_v1(PDO $pdo,array $order,array $at
                     ->execute([$status,$fulfillment,$proof['payment_id'],$proof['tax_cents'],$proof['total_cents'],json_encode($proof['shipping'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),time(),time(),$live['id']]);
                 vp3_hardware_store_event_v1($pdo,$live['id'],0,$fullyRefunded?'payment_refunded':($reversed?'payment_review':($late?'late_payment_review':'payment_verified')),
                     ['total_cents'=>$proof['total_cents'],'currency'=>$live['currency'],'refunded_cents'=>$proof['refunded_cents'],'disputed'=>$proof['disputed']]);
-            } elseif ($proof['refunded_cents']>0||$proof['disputed']) {
+            } elseif ($cleared&&$live['payment_status']==='review_required'){
+                $pdo->prepare("UPDATE vp3_hardware_store_orders_v1 SET payment_status='paid',revision=revision+1,updated_at=? WHERE id=?")->execute([time(),$live['id']]);
+                vp3_hardware_store_event_v1($pdo,$live['id'],0,'payment_restored',['refunded_cents'=>$credited]);
+            } elseif (!$cleared&&($proof['refunded_cents']>0||$proof['disputed'])) {
                 $refunded=max((int)$stored['refunded_cents'],$proof['refunded_cents']);
                 $status=$refunded===$proof['total_cents']?'refunded':'review_required';
                 if ($live['payment_status']!==$status||$refunded!==(int)$stored['refunded_cents']) {
@@ -467,6 +473,20 @@ function vp3_hardware_store_reversal_event_v1(PDO $pdo,array $event,string $hash
     }
     $sessionPayment=is_array($session['payment_intent']??null)?($session['payment_intent']['id']??null):($session['payment_intent']??null);
     if ($sessionPayment!==$paymentId) throw new RuntimeException('The reversal does not match this checkout.',409);
-    vp3_hardware_store_reconcile_session_v1($pdo,$order,$attempt,$session,$transport,['id'=>$event['id'],'type'=>$event['type'],'hash'=>$hash]);
+    $receipt=['id'=>$event['id'],'type'=>$event['type'],'hash'=>$hash];
+    if(str_starts_with($event['type'],'charge.dispute.')){
+        $did=$object['id']??'';
+        if(!is_string($did)||!preg_match('/^dp_[a-zA-Z0-9_]{1,150}$/D',$did))throw new RuntimeException('Invalid dispute reference.',400);
+        $state='open';
+        if($event['type']==='charge.dispute.closed'){
+            $fresh=$transport('GET','disputes/'.rawurlencode($did),[],'');
+            if(($fresh['object']??null)!=='dispute'||($fresh['id']??null)!==$did||($fresh['payment_intent']??null)!==$paymentId||
+                ($fresh['charge']??null)!==($intent['latest_charge']['id']??null)||($fresh['currency']??null)!==$order['currency']||
+                ($fresh['livemode']??null)!==(bool)$attempt['livemode'])throw new RuntimeException('Recheck the original dispute.',409);
+            $state=match($fresh['status']??''){'won'=>'won','lost'=>'lost',default=>'open'};
+        }
+        $receipt['dispute']=['id'=>$did,'status'=>$state];
+    }
+    vp3_hardware_store_reconcile_session_v1($pdo,$order,$attempt,$session,$transport,$receipt);
     return ['received'=>true];
 }

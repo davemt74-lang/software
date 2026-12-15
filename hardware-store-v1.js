@@ -223,7 +223,7 @@
       captureShipping(s,form);if(!form.reportValidity())return;
       const result=await request(s,'cart_review',{shipping:s.shipping,email:s.email});apply(s,result);s.review=result.review;renderCart(s);notify(s,'Review your current items, prices and delivery details below.');
     }),true);reviewButton.id='vps-review-order';
-    const quoteButton=button('Request a quote',()=>void operation(s,async()=>{captureShipping(s,form);const email=form.elements.namedItem('email');if(!email.reportValidity())return;await quote(s,{cart_revision:s.cart.revision,email:s.email,note:s.quoteNote,...(s.shipping.name&&s.shipping.line1&&s.shipping.country?{shipping:s.shipping}:{})});}));quoteButton.id='vps-cart-quote';
+    const quoteButton=button('Request a quote',()=>void operation(s,async()=>{captureShipping(s,form);const email=form.elements.namedItem('email');if(!email.reportValidity()||(Object.keys(s.settings?.rates||{}).length&&!form.reportValidity()))return;await quote(s,{cart_revision:s.cart.revision,email:s.email,note:s.quoteNote,...(s.shipping.name&&s.shipping.line1&&s.shipping.country?{shipping:s.shipping}:{})});}));quoteButton.id='vps-cart-quote';
     const actions=node('div',undefined,'vps-actions');actions.append(reviewButton,quoteButton);form.append(actions);
     form.addEventListener('submit',e=>{e.preventDefault();reviewButton.click();});const review=node('div');review.id='vps-review-box';details.append(review);split.append(items,details);root.append(split);if(s.review)renderReview(s);
   }
@@ -275,8 +275,9 @@
     if(p&&!preview.requires_quote){card.append(button('Add this build to cart',()=>void operation(s,async()=>{await addCart(s,p.id,1,{id:build.id,revision:build.revision});tabState(s,'cart');renderCart(s);notify(s,'Saved configuration attached to your cart.');}),true));}
     else {
       card.append(node('p','Request a review of this configuration, its included parts, SDK work and availability.','vps-muted'));
-      const form=node('form'),grid=node('div',undefined,'vps-form-grid');grid.append(label('Email',input('email',s.email||'',{type:'email',maxLength:254,required:true})),label('What would you like us to review?',textArea('note',s.quoteNote||'',2000),true));form.append(grid);
-      const submit=button('Request build quote',()=>void operation(s,async()=>{if(!form.reportValidity())return;const values=new FormData(form);s.email=String(values.get('email')||'').trim();s.quoteNote=String(values.get('note')||'').trim();await quote(s,{build_id:build.id,build_revision:build.revision,email:s.email,note:s.quoteNote});}),true);submit.id='vps-build-quote';form.append(submit);form.addEventListener('submit',e=>{e.preventDefault();submit.click();});card.append(form);
+      const needsAddress=Object.keys(s.settings?.rates||{}).length>0,form=needsAddress?shippingForm(s,true):node('form');
+      if(!needsAddress){const grid=node('div',undefined,'vps-form-grid');grid.append(label('Email',input('email',s.email||'',{type:'email',maxLength:254,required:true})),label('What would you like us to review?',textArea('note',s.quoteNote||'',2000),true));form.append(grid);}
+      const submit=button('Request build quote',()=>void operation(s,async()=>{if(!form.reportValidity())return;const values=new FormData(form);s.email=String(values.get('email')||'').trim();s.quoteNote=String(values.get('note')||'').trim();if(needsAddress)captureShipping(s,form);await quote(s,{build_id:build.id,build_revision:build.revision,email:s.email,note:s.quoteNote,...(needsAddress?{shipping:s.shipping}:{})});}),true);submit.id='vps-build-quote';form.append(submit);form.addEventListener('submit',e=>{e.preventDefault();submit.click();});card.append(form);
     }
     card.append(node('p','Your order or quote keeps a copy of this saved revision. Later build edits do not change it.','vps-muted'));root.append(card);
   }
@@ -284,6 +285,7 @@
   function quoteSummary(order){return order.fulfillment_status==='accepted'?'Offer accepted':order.fulfillment_status==='cancelled'?'Request cancelled':order.fulfillment_status==='quoted'?'Quote details available':'Quote pending';}
   function renderOrders(s,admin=false){
     const root=content(s);root.append(node('h3',admin?'Manage orders':'My orders'));
+    if(!admin)orderPreferences(s,root);
     const search=input('order_search',s.orderPage?.search||'',{type:'search',maxLength:100,placeholder:'Reference, email, tracking or status'});
     search.setAttribute('aria-label','Find orders');
     const go=(page=0,term=search.value.trim())=>void operation(s,async()=>{
@@ -393,6 +395,154 @@
       })
     });
   }
+  function orderPreferences(s,root){
+    const panel=node('div',undefined,'vps-card vps-stack');
+    const open=button('Order notifications',()=>void operation(s,async()=>{
+      const p=await request(s,'store_prefs');
+      const flag=checkbox('store-notices','Send order and service updates to my Main Feed',p.enabled);
+      const toggle=flag.querySelector('input'),phone=select('store-phone',[['','No phone updates'],...p.phones.map(x=>[x.key,x.name])],p.phone);
+      if(!phone.value)phone.value='';
+      const sync=()=>{phone.disabled=!toggle.checked;if(phone.disabled)phone.value='';};
+      toggle.onchange=sync;sync();
+      const save=button('Save notifications',()=>void operation(s,async()=>{
+        await request(s,'store_prefs_save',{revision:p.revision,enabled:toggle.checked,phone:phone.value});
+        panel.hidden=true;notify(s,'Order notification settings saved.');
+      }),true);
+      panel.hidden=false;
+      panel.replaceChildren(flag,note('Requires proactive Hardware Specialist updates and an existing private Main Feed. Phone delivery follows the selected phone’s sharing and notification settings.'),
+        label('Also notify an owner phone',phone),save);
+      if(p.phone&&!phone.value)panel.append(note('Phone access changed. Choose an approved phone again.',true));
+      if(p.latest)panel.append(note('Last update · '+p.latest));
+    }));
+    panel.hidden=true;root.append(open,panel);
+  }
+
+  function rateEditor(settings,form){
+    const editor=node('details',undefined,'vps-details'),body=node('div',undefined,'vps-stack');
+    editor.append(node('summary','Shipping rates by country'),note('Use the flat shipping amount for other supported countries. Rates are in USD. A zero threshold disables free shipping.'),body);
+    function row(country='',v={base:0,extra:0,free:0}){
+      const line=node('div',undefined,'vps-form-grid vps-card');
+      line.append(label('Country code',input('country',country,{maxLength:2,required:true})));
+      for(const [key,title] of Object.entries({base:'First item',extra:'Each additional item',free:'Free above subtotal'})){
+        line.append(label(title,input(key,amount(v[key]),{required:true,inputMode:'decimal'})));
+      }
+      line.append(button('Remove rate',()=>line.remove()));body.append(line);
+    }
+    for(const [code,rate] of Object.entries(settings.rates||{}))row(code,rate);
+    editor.append(button('Add shipping rate',()=>row()));
+    const url=node('a','Open public storefront');url.href=cfg.shopUrl;url.target='_blank';url.rel='noopener';
+    form.append(editor,checkbox('public_shop','Show published Store products on the public storefront',!!settings.public_shop),
+      note('Visitors can browse and fill a cart. Sign-in is required before paying.'),url);
+    return ()=>{
+      const rates={};
+      for(const line of body.children){
+        const value=k=>line.querySelector('[name="'+k+'"]').value.trim();
+        const key=value('country').toUpperCase();
+        if(!/^[A-Z]{2}$/.test(key)||rates[key])throw new Error('Use a distinct two-letter delivery country for each rate.');
+        rates[key]={base:cents(value('base')),extra:cents(value('extra')),free:cents(value('free'))};
+      }
+      return rates;
+    };
+  }
+
+  function serviceControls(s,order,admin,card){
+    if(order.kind!=='purchase'||!order.paid_at)return;
+    const ref={id:order.id,expected_revision:order.revision},items=Object.entries(order.pieces||{});
+    const submit=(action,data)=>void operation(s,async()=>{
+      const result=await request(s,action,{...ref,...data});
+      s.detail=result.order;renderOrder(s,result.order,admin);notify(s,'Order record refreshed.');
+    });
+    for(const [index,box] of (order.packages||[]).entries()){
+      const part=node('section',undefined,'vps-card vps-stack');
+      part.append(node('strong','Package '+(index+1)+' · '+(box.delivered_at?'Delivered '+timestamp(Number(box.delivered_at)):'In transit')),
+        node('p',Object.values(box.items).join(' · ')),node('p','Tracking '+box.tracking));
+      if(referenceUrl(box.tracking_url)){
+        const a=node('a','Track package');a.href=box.tracking_url;a.target='_blank';a.rel='noopener noreferrer';part.append(a);
+      }
+      if(admin&&!box.delivered_at&&order.payment_status==='paid'){
+        const confirm=checkbox('delivered','Delivery verified for '+box.tracking);
+        part.append(confirm,button('Confirm package delivery',()=>{
+          if(!confirm.querySelector('input').checked)return notify(s,'Verify delivery for this package first.',true);
+          submit('package_delivered',{package:box.id,confirmed:true});
+        }));
+      }
+      card.append(part);
+    }
+    if(!admin){
+      if(order.finance?.refunded)card.append(note('Refunded · '+money(order.finance.refunded)));
+      if(order.payment_status==='review_required')card.append(note('The Store is reviewing this payment. Your order history is preserved.'));
+      return;
+    }
+    if(order.payment_status==='paid'&&items.length>1&&['processing','ready'].includes(order.fulfillment_status)){
+      const editor=node('details',undefined,'vps-details'),boxes=node('div',undefined,'vps-stack'),assign=node('div',undefined,'vps-form-grid');
+      const count=select('packages',Array.from({length:Math.min(30,items.length)-1},(_,i)=>[String(i+2),String(i+2)]),'2');
+      const display=()=>{
+        const choices=Array.from({length:Number(count.value)},(_,i)=>[String(i),'Package '+(i+1)]);
+        const existing=Array.from(boxes.children,x=>[...x.querySelectorAll('input')].map(y=>y.value));
+        const selection=[...assign.querySelectorAll('select')].map(e=>e.value);
+        boxes.replaceChildren();assign.replaceChildren();
+        choices.forEach(([key,title],i)=>{
+          const row=node('div',undefined,'vps-form-grid');
+          row.append(label(title+' tracking number',input('tracking',existing[i]?.[0]||'',{maxLength:100})),label(title+' tracking URL',input('url',existing[i]?.[1]||'',{type:'url'})));
+          boxes.append(row);
+        });
+        items.forEach(([id,item],i)=>assign.append(label(item.name,select(id,choices,selection[i]<choices.length?selection[i]:String(i%choices.length)))));
+      };
+      count.onchange=display;display();
+      const confirmed=checkbox('packed','I checked every item, serial and tracking number.');
+      editor.append(node('summary','Ship in multiple packages'),label('Package count',count),boxes,assign,confirmed,button('Ship packages',()=>{
+        if(!confirmed.querySelector('input').checked)return notify(s,'Check the packing details before shipping.',true);
+        const packages=Array.from(boxes.children,x=>({tracking:x.querySelector('[name=tracking]').value.trim(),url:x.querySelector('[name=url]').value.trim(),units:[]}));
+        for(const input of assign.querySelectorAll('select'))packages[Number(input.value)].units.push(input.name);
+        submit('order_update',{fulfillment_status:'shipped',packages});
+      },true));
+      card.append(editor);
+    }
+    const f=order.finance;
+    if(!f)return;
+    const panel=node('details',undefined,'vps-details');
+    panel.open=order.payment_status==='review_required';
+    panel.append(node('summary','Refunds & payment review'),node('p','Refunded '+money(f.refunded)+' · Remaining '+money(order.total_cents-f.refunded)));
+    if(f.dispute)panel.append(note('Dispute · '+labelize(f.dispute)));
+    const pending=f.refunds.find(x=>['requested','pending'].includes(x.state));
+    for(const r of f.refunds)panel.append(node('p',(order.pieces[r.unit_id]?.name||'Order credit')+' · '+money(r.amount)+' · '+labelize(r.state)));
+    if(pending){
+      const receipt=input('receipt','',{maxLength:160});
+      const uncertain=pending.state==='requested';
+      panel.append(note(uncertain?'The response was interrupted. Enter the existing Stripe refund ID to verify it, or leave it blank to retry with the same reference within 23 hours.':'A refund is pending. Check its status in Stripe.'));
+      if(uncertain)panel.append(label('Stripe refund ID',receipt));
+      panel.append(button('Check refund',()=>submit('refund_check',{request_id:pending.id,confirmed:true,receipt:receipt.value.trim()})));
+    }
+    else if(['lost','open'].includes(f.dispute))panel.append(note('Fulfillment is on hold. Resolve the dispute in Stripe. VP3 checks the provider’s decision.'));
+    else if(f.refunded<order.total_cents){
+      const choice=select('piece',[['','Order credit, shipping or tax'],...items.map(([id,v])=>[id,v.name+' · '+money(v.amount)])],'');
+      const sum=input('amount','',{inputMode:'decimal'}),why=input('reason','',{maxLength:300});
+      const approval=checkbox('approval','I have reviewed this payment and authorize the selected action.');
+      const grid=node('div',undefined,'vps-form-grid'),review=node('div',undefined,'vps-actions');
+      grid.append(label('Item to refund',choice),label('Refund amount in USD',sum),label('Reason visible on the order',why,true));
+      const reset=()=>{review.replaceChildren();approval.querySelector('input').checked=false;};
+      grid.addEventListener('input',reset);choice.onchange=reset;
+      const approve=(action,amount)=>{
+        if(!why.value.trim())return notify(s,'Enter the reason first.',true);
+        const data={reason:why.value.trim(),confirmed:true};
+        const refund=action==='refund_issue';
+        if(refund)Object.assign(data,{unit_id:choice.value||null,amount,request_id:crypto.randomUUID()});
+        else data.credit=f.refunded;
+        reset();
+        review.append(note(refund?'Return '+money(amount)+' to the original payment for '+choice.selectedOptions[0].text+'? This cannot be undone.':'Accept the verified credit and allow normal order processing. No additional refund is issued.',true),
+          approval,button(refund?'Issue refund':'Accept verified credit',()=>{
+            if(!approval.querySelector('input').checked)return notify(s,'Confirm your review first.',true);
+            submit(action,data);
+          },true));
+      };
+      panel.append(note('Refunds do not restock goods. Record returns and replacements separately.'),grid,
+        button('Review refund',()=>{try{const n=cents(sum.value);if(!n||n>order.total_cents-f.refunded)throw new Error('Review the remaining balance.');approve('refund_issue',n);}catch(e){notify(s,e.message,true);}}));
+      if(order.payment_status==='review_required'&&f.refunded>0&&order.fulfillment_status!=='cancelled')panel.append(button('Review partial credit',()=>approve('credit_review',0)));
+      panel.append(review);
+    }
+    card.append(panel);
+  }
+
   function renderOrder(s,order,admin=s.tab==='admin-orders',shipment=null){
     if(!order)return;const root=content(s),bar=node('div',undefined,'vps-toolbar');bar.append(node('h3',orderLabel(order)),button('Back to orders',()=>void navigate(s,admin?'admin-orders':'orders')));root.append(bar);
     const card=node('section',undefined,'vps-card'),head=node('div',undefined,'vps-actions');head.append(node('span',labelize(order.kind),'vps-badge'),node('span','Payment: '+labelize(order.payment_status),'vps-badge'),node('span','Fulfillment: '+labelize(order.fulfillment_status),'vps-badge muted'));card.append(head,node('p','Reference '+order.id,'vps-sku'),node('p','Created '+timestamp(order.created_at),'vps-muted'));
@@ -409,7 +559,7 @@
     else card.append(totals(s,order,false));if(order.snapshot?.tax_mode==='stripe_automatic'&&order.payment_status!=='paid')card.append(note('The saved amount excludes tax until Stripe confirms the final payment total.'));
     if(order.shipping?.name){const address=node('div',undefined,'vps-details');address.append(node('h4','Delivery'),node('p',[order.shipping.name,order.shipping.line1,order.shipping.line2,[order.shipping.city,order.shipping.region,order.shipping.postal_code].filter(Boolean).join(', '),order.shipping.country].filter(Boolean).join(' · ')));card.append(address);}
     if(order.email)card.append(node('p',order.email,'vps-muted'));
-    if(order.tracking_number){const tracking=node('p','Tracking: '+order.tracking_number);if(order.tracking_url){try{const u=new URL(order.tracking_url);if(u.protocol==='https:'){const a=node('a','Open tracking');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';tracking.append(document.createTextNode(' · '),a);}}catch{}}card.append(tracking);}
+    if(order.tracking_number&&!order.packages?.length){const tracking=node('p','Tracking: '+order.tracking_number);if(order.tracking_url){try{const u=new URL(order.tracking_url);if(u.protocol==='https:'){const a=node('a','Open tracking');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';tracking.append(document.createTextNode(' · '),a);}}catch{}}card.append(tracking);}
     const actions=node('div',undefined,'vps-actions');actions.append(button('Refresh status',()=>void operation(s,async()=>{const result=await request(s,'order_get',{id:order.id});s.detail=result.order;renderOrder(s,result.order,admin);notify(s,'Order status refreshed.');})));
     if(!admin&&order.kind==='purchase'&&order.payment_status==='paid'&&window.VP3HardwareOwnedV1)actions.append(button('View purchased hardware',()=>showUnits(s,order,card)));
     if(!admin&&order.kind!=='quote'&&['unpaid','pending'].includes(order.payment_status)&&order.fulfillment_status==='awaiting_payment'){
@@ -422,10 +572,12 @@
     if(order.kind==='quote')renderOffer(s,order,card,admin);
     if(order.snapshot?.offer)card.append(note('From quote '+order.snapshot.offer.quote_id+' · '+order.snapshot.offer.description));
     if(order.timeline?.length){const details=node('details',undefined,'vps-details');details.open=order.kind==='quote';details.append(node('summary','Order history'));const list=node('ol');for(const entry of order.timeline){const detail=entry.detail||{},eventNote=detail.note||entry.note;const li=node('li',labelize(entry.status||entry.fulfillment_status||entry.type||entry.event||'Update')+(detail.to?' · '+labelize(detail.to):'')+(eventNote?' · '+eventNote:''));const at=timestamp(entry.created_at||entry.at);if(at)li.append(node('div',at,'vps-muted'));list.append(li);}details.append(list);card.append(details);}
+    serviceControls(s,order,admin,card);
     const transitions=order.kind==='quote'?{requested:['reviewing','cancelled'],reviewing:['quoted','cancelled'],quoted:['reviewing','cancelled']}:{awaiting_payment:['processing'],queued:['processing'],processing:['ready','shipped'],ready:['shipped','completed'],shipped:['completed']};
     const nextSteps=transitions[order.fulfillment_status]||[];
+    if(order.packages?.length)nextSteps.length=0;
     if(shipment?.units?.length&&order.fulfillment_status==='ready')nextSteps.splice(1);
-    if(shipment?.units?.length&&order.fulfillment_status==='shipped')card.append(note('Choose Completed after confirming delivery. The buyer can also confirm each device on receipt.'));
+    if(!order.packages?.length&&shipment?.units?.length&&order.fulfillment_status==='shipped')card.append(note('Choose Completed after confirming delivery. The buyer can also confirm each device on receipt.'));
     if(admin&&nextSteps.length&&(order.kind==='quote'||order.payment_status==='paid')){const form=node('form'),grid=node('div',undefined,'vps-form-grid');grid.append(label('Next fulfillment status',select('fulfillment_status',nextSteps.map(v=>[v,labelize(v)]),nextSteps[0])));
       if(order.kind!=='quote')grid.append(label('Tracking number',input('tracking_number',order.tracking_number||'',{maxLength:100})),label('Tracking URL',input('tracking_url',order.tracking_url||'',{type:'url',maxLength:1000})));
       grid.append(label('Customer-visible order note',textArea('note','',2000),true));form.append(node('h4','Update fulfillment'),grid);
@@ -537,8 +689,9 @@
     const root=content(s),settings=s.settings||{};root.append(node('h3','Store settings'));const form=node('form',undefined,'vps-card'),grid=node('div',undefined,'vps-form-grid');
     grid.append(label('Currency',select('currency',[['usd','USD · US dollar']],String(settings.currency||'usd').toLowerCase())),label('Delivery countries (two-letter codes, separated by commas)',input('allowed_countries',(settings.allowed_countries||[]).join(', '),{maxLength:400})),label('Flat shipping amount',input('shipping',amount(settings.shipping_cents),{inputMode:'decimal',placeholder:'Enter an amount; 0 means free shipping'})),label('Tax setup',select('tax_mode',[['unconfigured','Choose tax setup'],['stripe_automatic','Calculate tax in Stripe Checkout'],['no_tax','No tax collected']],settings.tax_mode||'unconfigured')),label('Order terms',textArea('terms',settings.terms||'',4000),true));
     form.append(grid,checkbox('checkout_enabled','Enable paid checkout for published, available products.',Boolean(settings.checkout_enabled)),note('Checkout uses the configured Stripe account. Keep checkout disabled while prices, stock, delivery and order terms are being prepared.'));
+    const readRates=rateEditor(settings,form);
     const save=button('Save store settings',()=>void operation(s,async()=>{if(!form.reportValidity())return;const v=new FormData(form),countries=String(v.get('allowed_countries')||'').split(',').map(c=>c.trim().toUpperCase()).filter(Boolean);if(countries.some(c=>!/^[A-Z]{2}$/.test(c)))throw new Error('Use two-letter country codes, such as US.');
-      const result=await request(s,'settings_save',{expected_revision:settings.revision||0,settings:{currency:String(v.get('currency')),allowed_countries:[...new Set(countries)],shipping_cents:cents(v.get('shipping'),true),tax_mode:String(v.get('tax_mode')),terms:String(v.get('terms')||'').trim(),checkout_enabled:v.has('checkout_enabled')}});apply(s,result);renderSettings(s);notify(s,'Store settings saved.');}),true);save.id='vps-save-settings';form.append(save);form.addEventListener('submit',e=>{e.preventDefault();save.click();});root.append(form);
+      const result=await request(s,'settings_save',{expected_revision:settings.revision||0,settings:{currency:String(v.get('currency')),public_shop:v.has('public_shop'),rates:readRates(),allowed_countries:[...new Set(countries)],shipping_cents:cents(v.get('shipping'),true),tax_mode:String(v.get('tax_mode')),terms:String(v.get('terms')||'').trim(),checkout_enabled:v.has('checkout_enabled')}});apply(s,result);renderSettings(s);notify(s,'Store settings saved.');}),true);save.id='vps-save-settings';form.append(save);form.addEventListener('submit',e=>{e.preventDefault();save.click();});root.append(form);
   }
   function render(s){if(!active(s))return;if(s.productView){const {id,back,build}=s.productView,p=(s.catalog||[]).find(item=>item.id===id&&item.status==='published');if(p){renderProductDetail(s,p,back,build);return;}s.productView=null;}switch(s.tab){case 'cart':renderCart(s);break;case 'orders':renderOrders(s);break;case 'catalog':renderCatalog(s);break;case 'admin-orders':renderOrders(s,true);break;case 'settings':renderSettings(s);break;default:renderShop(s);}}
   function openBuilder(s){if(s.busy||!active(s))return;close(false);window.VP3HardwareBuildsV1?.open?.();}

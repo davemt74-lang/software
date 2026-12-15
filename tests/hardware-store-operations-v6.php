@@ -1,0 +1,81 @@
+<?php
+declare(strict_types=1);
+
+// Reuse signed checkout fixtures. Never contact a payment provider.
+(static function()use($pdo,$admin,$buyer,$provider,$disputed,$disputedSession,$dispute,$partial,$partialSession,$product){
+    $provider->sessions[$disputedSession]['_disputed']=false;
+    $fetch=static function($method,$path,$params=[],$key='')use($provider,$dispute){
+        if($path==='disputes/dp_fixture')return ['status'=>'won']+$dispute;
+        return $provider($method,$path,$params,$key);
+    };
+    hsp_deliver($pdo,hsp_event($dispute+['status'=>'won'],'dispute_won','charge.dispute.closed'),$fetch);
+    $row=static fn($id)=>vp3_hardware_store_order_row_v1($pdo,$id);
+    hsp_check($row($disputed['id'])['payment_status']==='paid','A verified win reopens the paid order');
+    hsp_deliver($pdo,hsp_event($dispute,'delayed_dispute','charge.dispute.created'),$fetch);
+    hsp_check($row($disputed['id'])['payment_status']==='paid','A late opening event cannot undo a win');
+    $id=$partial['id'];$posts=[];
+    $gateway=static function($method,$path,$params=[],$key='')use(&$posts,$provider,$partialSession){
+        if($method!=='POST'||$path!=='refunds')return $provider($method,$path,$params,$key);
+        $posts[]=[$params,$key];
+        if(count($posts)===1){
+            $provider->sessions[$partialSession]['_refunded']+=$params['amount'];
+            throw new RuntimeException('Connection interrupted',503);
+        }
+        return $params+['id'=>'re_fixture','object'=>'refund','status'=>'succeeded','currency'=>'usd'];
+    };
+    $info=['id'=>$id,'confirmed'=>true,'expected_revision'=>(int)$row($id)['revision'],'reason'=>'Price adjustment'];
+    $money=static fn($op,$d,$who=null)=>vp3_store_money_v6($pdo,$who??$admin,$op,$d,$gateway);
+    hsp_reject(fn()=>$money('credit_review',$info+['credit'=>500],$buyer),'Buyer cannot approve a credit',403);
+    hsp_reject(fn()=>$money('credit_review',$info+['credit'=>100]),'Stale provider balance denied',409);
+    $money('credit_review',$info+['credit'=>500]);
+    $unit=array_key_first(vp3_store_pieces_v6($row($id)));
+    $refund=['amount'=>100,'unit_id'=>$unit,'request_id'=>hsp_id()]+$info;
+    hsp_reject(fn()=>$money('refund_issue',$refund),'Stale revision rejected',409);
+    $refund['expected_revision']=(int)$row($id)['revision'];
+    hsp_reject(fn()=>$money('refund_issue',['amount'=>5000]+$refund),'Reject refund over item price');
+    hsp_reject(fn()=>$money('refund_issue',$refund),'Interrupted refund preserves intent',503);
+    $money('refund_check',$refund);
+    $money('refund_check',$refund);
+    $finance=vp3_store_finances_v6($pdo,$id);
+    hsp_check(count($posts)===2&&$posts[0]===$posts[1]&&$finance['refunded']===600&&$finance['refunds'][0]['state']==='succeeded','Retries repeat one refund exactly once');
+    hsp_reject(fn()=>$money('refund_issue',['amount'=>101]+$refund),'Request cannot be repurposed',409);
+    $later=['request_id'=>hsp_id(),'amount'=>50,'expected_revision'=>(int)$row($id)['revision']]+$refund;
+    $unknown=static function($method,$path,$params=[],$key='')use($provider,$partialSession,$later){
+        if($path==='refunds'){
+            $provider->sessions[$partialSession]['_refunded']+=50;
+            throw new RuntimeException('Lost provider receipt',503);
+        }
+        if(str_starts_with($path,'refunds/'))return ['id'=>substr($path,8),'object'=>'refund','status'=>'succeeded','currency'=>'usd',
+            'payment_intent'=>$provider->payment($partialSession)['id'],'amount'=>50,
+            'metadata'=>['vp3_refund_id'=>$path==='refunds/re_later'?$later['request_id']:'wrong','vp3_order_id'=>$later['id']]];
+        return $provider($method,$path,$params,$key);
+    };
+    $recover=static fn($d,$op='refund_check')=>vp3_store_money_v6($pdo,$admin,$op,$d+$later,$unknown);
+    hsp_reject(fn()=>$recover([],'refund_issue'),'Lost response for delayed refund',503);
+    $pdo->prepare('UPDATE vp3_store_refunds_v6 SET created_at=? WHERE id=?')->execute([time()-86400,$later['request_id']]);
+    hsp_reject(fn()=>$recover([]),'Expired provider key cannot resend money',409);
+    hsp_reject(fn()=>$recover(['receipt'=>'re_other']),'Wrong refund receipt rejected',409);
+    $recover(['receipt'=>'re_later']);
+    hsp_check(vp3_store_finances_v6($pdo,$id)['refunded']===650&&$provider->sessions[$partialSession]['_refunded']===650,'Late receipt recovers without a second refund');
+    $rates=['rates'=>['US'=>['base'=>700,'extra'=>150,'free'=>15000]],'shipping_cents'=>950];
+    $items=[['quantity'=>2]];
+    hsp_check(vp3_store_freight_v6($rates,'US',$items,9990)===850&&vp3_store_freight_v6($rates,'US',$items,15000)===0
+        &&vp3_store_freight_v6($rates,'CA',$items,9990)===950,'Country rate, extra piece, threshold and fallback');
+    $sale=hsp_order($pdo,$buyer,$product['id'],2);$id=$sale['id'];
+    vp3_hardware_store_checkout_v1($pdo,$buyer,$id,1,$provider);
+    $sid=vp3_hardware_store_payment_row_v1($pdo,$id)['session_id'];$provider->paid($sid);
+    hsp_deliver($pdo,hsp_event($provider->sessions[$sid],'split_shipment'),$provider);
+    $pieces=array_keys(vp3_store_pieces_v6($row($id)));
+    $boxes=[['units'=>[$pieces[0]],'tracking'=>'A1'],['units'=>[$pieces[1]],'tracking'=>'A2']];
+    $ship=static fn($parts)=>hsp_request($pdo,$admin,'order_update',['id'=>$id,'fulfillment_status'=>'shipped','expected_revision'=>(int)$row($id)['revision'],'packages'=>$parts]);
+    hsp_reject(fn()=>$ship([$boxes[0]]),'Missing unit rejected');
+    hsp_reject(fn()=>$ship([$boxes[0],['tracking'=>'A2']+$boxes[0]]),'Duplicate item rejected');
+    hsp_check(!vp3_store_packages_v6($pdo,$id),'Incomplete shipments roll back');
+    $ship($boxes);$packages=vp3_store_packages_v6($pdo,$id);
+    $deliver=static fn($n)=>hsp_request($pdo,$admin,'package_delivered',['id'=>$id,'package'=>$packages[$n]['id'],'confirmed'=>true,'expected_revision'=>(int)$row($id)['revision']]);
+    $deliver(1);
+    hsp_check($row($id)['fulfillment_status']==='shipped','One arrival cannot close the order');
+    hsp_reject(fn()=>$deliver(1),'Already confirmed package rejected',409);
+    $deliver(0);
+    hsp_check($row($id)['fulfillment_status']==='completed','Both arrivals close the order');
+})();

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/hardware-builds-config-v1.php';
+require_once __DIR__.'/hardware-builds-versions-v6.php';
 require_once __DIR__.'/hardware-builds-production-schema-v3.php';
 
 /** Shared HTTP boundary used by the real endpoint and end-to-end fixtures. */
@@ -59,6 +60,11 @@ function vp3_hardware_builds_install_v1(PDO $pdo): void
         updated_at BIGINT NOT NULL,
         FOREIGN KEY (build_id,owner_user_id) REFERENCES vp3_hardware_builds_v1(id,owner_user_id) ON DELETE CASCADE
     )".$options);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_hardware_versions_v6 (
+        build_id CHAR(36) NOT NULL,owner_user_id INT UNSIGNED NOT NULL,revision BIGINT NOT NULL,
+        draft_json LONGTEXT NOT NULL,saved_at BIGINT NOT NULL,unit_cents BIGINT NULL,lot_size INT NULL,
+        PRIMARY KEY(build_id,revision),FOREIGN KEY(build_id,owner_user_id) REFERENCES vp3_hardware_builds_v1(id,owner_user_id) ON DELETE CASCADE
+    )".$options);
     vp3_production_schema_v3($pdo,$options);
     if (!$mysql) {
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_hardware_owner_v1 ON vp3_hardware_builds_v1(owner_user_id,archived,updated_at)');
@@ -79,6 +85,7 @@ function vp3_hardware_builds_ready_v1(PDO $pdo,bool $estimates=true,bool $produc
     try {
         if ($pdo->query('SELECT id,owner_user_id,title,data_json,data_sha256,revision,archived,reported_sdk_version,created_at,updated_at FROM vp3_hardware_builds_v1 WHERE 1=0')===false) return false;
         if ($pdo->query('SELECT id,build_id,owner_user_id,build_revision,event_json,event_sha256,created_at FROM vp3_hardware_sdk_events_v1 WHERE 1=0')===false) return false;
+        if ($pdo->query('SELECT build_id,owner_user_id,revision,draft_json,saved_at,unit_cents,lot_size FROM vp3_hardware_versions_v6 WHERE 1=0')===false)return false;
         if ($estimates && $pdo->query('SELECT build_id,owner_user_id,build_revision,revision,assumptions_json,review_hash,product_id,updated_at FROM vp3_hardware_plans_v2 WHERE 1=0')===false) return false;
         if ($estimates && $production && !vp3_production_ready_v3($pdo)) return false;
         return true;
@@ -249,13 +256,16 @@ function vp3_hardware_save_v1(PDO $pdo,array $user,string $id,int $expected,arra
             $revision=(int)$row['revision'];
             if (hash_equals($row['data_sha256'],$hash) && in_array($expected,[$revision,$revision-1],true)) return vp3_hardware_view_v1($pdo,$row);
             if ($expected!==$revision) throw new RuntimeException('This build changed. Reload it before saving your edits.',409);
+            vp3_version_record_v6($pdo,$row);
             $previous=json_decode($row['data_json'],true,24,JSON_THROW_ON_ERROR);
             $reported=hash_equals(vp3_hardware_fingerprint_v1($previous),vp3_hardware_fingerprint_v1($draft))?$row['reported_sdk_version']:null;
             $q=$pdo->prepare('UPDATE vp3_hardware_builds_v1 SET title=?,data_json=?,data_sha256=?,reported_sdk_version=?,revision=revision+1,updated_at=? WHERE id=? AND owner_user_id=? AND revision=?');
             $q->execute([$draft['name'],$json,$hash,$reported,time(),$id,$owner,$expected]);
             if ($q->rowCount()!==1) throw new RuntimeException('This build changed. Reload it before saving your edits.',409);
         }
-        $view=vp3_hardware_view_v1($pdo,vp3_hardware_row_v1($pdo,$owner,$id));
+        $savedRow=vp3_hardware_row_v1($pdo,$owner,$id);
+        vp3_version_record_v6($pdo,$savedRow);
+        $view=vp3_hardware_view_v1($pdo,$savedRow);
         // Preserve the configuration history of a purchased unit when its
         // existing Builder is edited. Unlinked planning builds stay independent.
         require_once __DIR__.'/hardware-owned-v1.php';
@@ -293,6 +303,7 @@ function vp3_hardware_sdk_event_v1(PDO $pdo,array $user,string $buildId,int $exp
 function vp3_hardware_request_v1(PDO $pdo,array $user,array $input): array
 {
     $live=vp3_hardware_scope_v1($pdo,$user);$owner=(int)$live['id'];$action=$input['action']??null;
+    if(in_array($action,['versions','version_copy','version_restore'],true))return vp3_versions_v6($pdo,$live,$input);
     if(is_string($action)&&str_starts_with($action,'prod_')){
         require_once __DIR__.'/hardware-builds-production-v3.php';
         return vp3_production_request_v3($pdo,$live,$input);

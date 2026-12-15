@@ -20,7 +20,10 @@ trait Vp3ProductDevicesV5
             JOIN vp3_hardware_dispatch_v4 r ON r.unit_id=u.id AND r.order_id=u.order_id
             WHERE u.owner_user_id=? AND u.id=? AND r.current_slot=1 AND r.registered_at IS NOT NULL
             AND r.stage='delivered' AND r.service IN ('','requested','declined','repaired')
-            AND o.kind='purchase' AND o.payment_status='paid' AND o.paid_at>0 AND o.stripe_payment_id<>''
+            AND o.kind='purchase' AND (o.payment_status='paid' OR (o.payment_status='review_required'
+              AND EXISTS (SELECT 1 FROM vp3_store_cases_v6 c JOIN vp3_hardware_store_payments_v1 pay ON pay.order_id=c.order_id
+                WHERE c.order_id=o.id AND c.dispute_status IN ('','won') AND pay.refunded_cents>0 AND pay.refunded_cents<o.total_cents)))
+            AND o.paid_at>0 AND o.stripe_payment_id<>''
             AND EXISTS (SELECT 1 FROM vp3_hardware_store_events_v1 e WHERE e.order_id=o.id AND e.event_type='payment_verified')";
         $scope=$this->query($sql.($lock?$this->lock():''),[$owner,$unit])->fetch(PDO::FETCH_ASSOC);
         if(!$scope)return null;

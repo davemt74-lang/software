@@ -106,7 +106,134 @@
     return {builder:{title:steps[0].label,steps,original:line}};
   }
 
-  function compose(box,people,draft,submit){
+  const duration=seconds=>{
+    if(seconds<60)return seconds+'s';
+    const minutes=Math.round(seconds/60);
+    return minutes<60?minutes+' min':Math.floor(minutes/60)+'h '+minutes%60+'m';
+  };
+  const changes={collect:'Ask for details up front',timing:'Adjust the deadline',parallel:'Start preparation earlier'};
+  const reasons={undo:'You restored the original workflow.',declined:'You dismissed this suggestion.',
+    regression:'VP3 restored the original workflow after two consecutive setbacks.'};
+  const note=(box,text)=>box.append(node('small',text));
+  const actions=box=>{const row=node('div',null,'lesson-actions');box.append(row);return row;};
+  function learn(box,request,open,stage){
+    box.className='project-learning project-list';
+    const status=node('p','Reviewing completed work…');
+    status.setAttribute('role','status');
+    const list=node('div');
+    box.append(node('h3','Project learning'),status,list);
+    let state,busy=false;
+    const act=async(decision,args={})=>{
+      if(busy||!box.isConnected)return;
+      busy=true;box.setAttribute('aria-busy','true');
+      try{
+        const result=await request(decision,{revision:state?.revision,token:state?.token,...args});
+        if(!box.isConnected)return;
+        if(decision==='transfer'){
+          if(!stage(result.prompt))status.textContent='Your Chat draft is safe. Finish it and try again.';
+          else return;
+        }else{
+          state=result;
+          paint(args.key);
+          status.textContent=state.paused?'Learning is paused. Your assignments continue as scheduled.':
+            state.count+' eligible '+(state.count===1?'project':'projects')+' · Private to this Main Feed';
+        }
+      }catch(error){
+        if(!box.isConnected)return;
+        if(error.status===503)status.textContent='Learning is unavailable. Check Admin → Database Upgrade.';
+        else if(decision==='transfer'&&error.status===403)status.textContent='This specialist is unavailable. Check your specialist settings.';
+        else if(error.status===429)status.textContent='Undo an active strategy before approving another.';
+        else{
+          list.replaceChildren(button('Review again',()=>act('review')));
+          status.textContent=error.status===409?'Your evidence or settings changed. Review the latest results.':'Could not load this review. Try again.';
+        }
+      }finally{busy=false;box.removeAttribute('aria-busy');}
+      if(box.isConnected)status.scrollIntoView({block:'nearest'});
+    };
+    function paint(focus){
+      list.replaceChildren();
+      const top=actions(list);
+      top.append(button(state.paused?'Resume learning':'Pause learning',()=>act(state.paused?'resume':'pause')),
+        button('Forget learning',()=>{
+          if(window.confirm('Clear strategies and exclude past projects from learning? Your projects and tasks will stay intact.'))void act('forget');
+        }));
+      if(state.paused){
+        note(list,'Projects worked on while paused are excluded when you resume.');return;
+      }
+      note(list,'VP3 checks the latest 24 completed projects with current permissions. Suggestions need three matching projects and at least two affected examples.');
+      if(!state.groups.length){
+        list.append(node('p','Finish a project and approve its steps to see the first review.'));return;
+      }
+      for(const g of state.groups){
+        const {key,active,proposals,issues,observations}=g;
+        const card=node('details',null,'project-card');
+        card.open=focus?focus===key:state.groups.length===1;
+        const heading=node('summary'),name=node('span');
+        name.append(node('strong',g.title));
+        note(name,observations.length+' completed · '+issues.reduce((n,x)=>n+x.corrections,0)+' corrections');
+        heading.append(name,node('b',active?'Approved':g.suspended?'Suspended':g.retired?'Original':proposals.length?'Review':'Observing'));
+        card.append(heading);list.append(card);
+        if(g.suspended){
+          card.append(node('p','Some evidence expired or is no longer available. This strategy cannot be reused.'),
+            button('Undo strategy',()=>act('undo',{key})));
+        }else if(active){
+          const a=node('article',null,'lesson-plan'),r=active.results;
+          a.append(node('strong',changes[active.kind]+' · Step '+active.step),node('p',active.instruction));
+          note(a,'Original average '+duration(r.baseline)+' · '+(r.actual===null?'No completed trials':'Trial average '+duration(r.actual)));
+          note(a,r.good+' clean trials · '+r.problems+' setbacks. Two consecutive setbacks restore the original workflow.');
+          note(a,'A correction, blocker, question or late answer counts as a setback. Parallel work also needs to finish faster.');
+          const use=button('Use approved plan',()=>{if(!busy)open({steps:active.steps,active});});
+          use.className='project-primary';a.append(use);
+          note(a,'Choose phones and review each message before starting.');
+          a.append(button('Undo strategy',()=>act('undo',{key})));
+          const share=node('details',null,'lesson-transfer');
+          share.append(node('summary','Adapt for another specialist'));
+          note(share,'Open an editable Chat draft with the method only. Project details stay private.');
+          const targets=actions(share);
+          for(const [target,label] of [['tasks','Tasks & Lists'],['planning','Planning & Scheduling'],['operator','Operator']]){
+            targets.append(button(label,()=>act('transfer',{key,target})));
+          }
+          a.append(share);card.append(a);
+        }else if(g.retired){
+          card.append(node('p',reasons[g.retired]),button('Review suggestions again',()=>act('reconsider',{key})));
+        }else if(proposals.length){
+          proposals.forEach((p,option)=>{
+            const a=node('article',null,'lesson-plan');
+            a.append(node('strong',changes[p.kind]+' · '+p.label),node('p',p.instruction));
+            const replay=node('details',null,'lesson-transfer');
+            replay.append(node('summary','Private replay · '+p.affected+' of '+p.observed+' projects'));
+            note(replay,p.kind==='collect'?'The checklist covers '+p.hits+' details requested in corrections. Time savings are unknown.':
+              p.kind==='timing'?'The longer deadline would have covered '+p.affected+' late submissions. This does not speed up the work.':
+              'Estimated total saving of '+duration(p.seconds)+' if these steps were independent. Check that both can safely start together.');
+            note(replay,'Estimate from previous work. Approval saves an option for future drafts. Nothing is sent.');
+            const accept=button('Approve strategy',()=>act('approve',{key,option}));
+            accept.className='project-primary';replay.append(accept);a.append(replay);card.append(a);
+          });
+          card.append(button('Dismiss suggestions',()=>act('decline',{key})));
+        }else if(observations.length<3){
+          note(card,'Complete '+(3-observations.length)+' more with the same steps and rules for a comparison.');
+        }else note(card,'No repeated issue has a supported change yet.');
+        for(const i of issues){
+          const row=node('article');
+          row.append(node('strong',i.step+' · '+i.label));
+          note(row,i.observed+' observed · '+i.corrections+' corrections · '+i.questions+' questions · '+i.blocks+' blockers · '+i.late+' late');
+          note(row,'Average time · '+duration(i.work)+' to submit · '+duration(i.review)+' in review');
+          card.append(row);
+        }
+        if(observations.length){
+          const examples=node('details',null,'lesson-transfer');
+          examples.append(node('summary','Completed projects'));
+          for(const item of observations){
+            note(examples,item.title+' · '+new Date(item.finish*1000).toLocaleDateString()+' · '+duration(item.duration)+(item.skipped?' · '+item.skipped+' skipped':''));
+          }
+          card.append(examples);
+        }
+      }
+    }
+    void act('review');
+  }
+
+  function compose(box,people,draft,submit,request){
     box.className='project-editor';
     if(!people.length){box.append(node('p','Connect a phone with request permission before starting a project.'));return;}
     const form=node('form'),entries=node('div',null,'project-steps'),review=node('section',null,'project-review');
@@ -155,7 +282,7 @@
       for(let i=1;i<n;i++)rules.push([String(i),'After step '+i+' is approved']);
       const after=field(box,'Start',options(rules),String(data.after??(n-1)));
       const when=field(box,'Which answer',options([['always','Either answer'],['yes','Yes only'],['no','No only']]),data.when||'always');
-      const hours=field(box,'Hours to finish',Object.assign(node('input'),{type:'number',min:'1',max:'672'}),data.hours||24);
+      const hours=field(box,'Hours to finish',Object.assign(node('input'),{type:'number',min:'1',max:'672'}),String(data.hours||24));
       const hold=node('input');hold.type='checkbox';hold.checked=!!data.hold;
       const prompt=node('label',null,'project-hold');
       prompt.append(hold,node('span','Ask me again before sending this step'));box.append(prompt);
@@ -171,6 +298,50 @@
       entries.append(box);sync();buttons();
     }
     for(const data of draft.steps||[{},{}])append(data);
+    const suggestion=node('section',null,'lesson-editor');
+    let active=draft.active||null;
+    const shape=()=>rows.map(r=>({label:r.label.value.trim(),after:Number(r.after.value),need:r.need.value,
+      when:r.when.value,hold:r.hold.checked,hours:Number(r.hours.value)}));
+    const matches=(a,b)=>a.length===b.length&&a.every((step,i)=>step.label.toLowerCase()===b[i].label.toLowerCase()
+      &&['need','when','after','hold','hours'].every(k=>step[k]===b[i][k]));
+    function showChoice(){
+      // A learning receipt authorizes one reviewed trial, never a schedule.
+      mode.disabled=!!draft.edit||!!active;
+      suggestion.replaceChildren();
+      suggestion.hidden=mode.value!=='start';
+      if(suggestion.hidden)return;
+      if(active){
+        suggestion.append(node('strong','Approved strategy · Step '+active.step),node('p',active.instruction));
+        note(suggestion,'Keep the steps and the suggested change intact to measure this project.');
+        suggestion.append(button('Stop tracking this draft',()=>{
+          active=null;showChoice();status.textContent='Tracking removed. Review or edit your current steps before starting.';
+        }));
+      }else if(request){
+        const check=button('Check approved strategies',async()=>{
+          check.disabled=true;
+          try{
+            const state=await request('review');
+            if(!check.isConnected||mode.value!=='start')return;
+            const g=state.groups.find(g=>g.active&&matches(shape(),g.steps));
+            if(!g){status.textContent=state.paused?'Project learning is paused.':'No approved strategy matches these steps.';return;}
+            const a=g.active;
+            suggestion.replaceChildren(node('p','Step '+a.step+' · '+a.instruction),button('Apply to this draft',()=>{
+              if(!matches(shape(),g.steps)){showChoice();return;}
+              const r=rows[a.step-1],s=a.steps[a.step-1];
+              if(s.message&&!r.message.value.includes(s.message)){
+                if(r.message.value.length+s.message.length+1>r.message.maxLength){status.textContent='Shorten the instructions before applying the checklist.';return;}
+                r.message.value=(r.message.value.trim()+' '+s.message).trim();
+              }
+              r.after.value=String(s.after);r.hours.value=String(s.hours);active=a;showChoice();status.textContent='';
+            }));
+          }catch(e){issue(status,e);}finally{check.disabled=false;}
+        });
+        suggestion.append(check);
+      }
+    }
+    mode.addEventListener('change',showChoice);
+    form.insertBefore(suggestion,entries);showChoice();
+
     const controls=node('div',null,'request-choices');
     controls.append(add,remove);
     const preview=node('button','Review project','project-primary');preview.type='submit';
@@ -199,6 +370,17 @@
       }
       review.append(node('p',action==='template'?'Only instructions and assignments are saved. No work will be sent.':
         'Later steps wait for the required approvals. No replies or files are forwarded. Approving a step never authorizes payment.'));
+      if(active){
+        if(!matches(steps,active.steps)||(active.kind==='collect'&&!steps[active.step-1].message.includes(active.instruction))){
+          status.textContent='The steps or checklist changed. Restore them or stop tracking this draft.';
+          suggestion.scrollIntoView({block:'center'});return;
+        }
+        if(active.kind==='parallel'&&steps[0].recipient.device_id===steps[1].recipient.device_id){
+          status.textContent='Choose different phones for the parallel steps.';status.scrollIntoView({block:'nearest'});return;
+        }
+        payload.lesson=active.receipt;
+      }
+      if(active)review.append(node('strong','Tracked trial · Step '+active.step+' · '+active.instruction));
       steps.forEach((s,i)=>{
         const row=node('article');
         row.append(node('strong',(i+1)+' · '+s.label),node('span',personName(people,find(people,rows[i].person))+' · '+requirements[s.need]+' · '+s.hours+'h'),
@@ -388,5 +570,5 @@
     }
     return list;
   }
-  window.VP3PhoneProjectsV1=Object.freeze({interpret,compose,render,repair});
+  window.VP3PhoneProjectsV1=Object.freeze({interpret,compose,render,repair,learn});
 })();

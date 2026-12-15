@@ -40,6 +40,7 @@ ppd_check(!vp3_routine_get_v1($pdo,[2,0,9],$template['routine_id']),'other owner
 $daily=$createSchedule();
 foreach([['repeat'=>'hourly'],['count'=>53],['count'=>1],['start'=>$now],['start'=>$now+370*86400],['timezone'=>'bad']] as $bad)
     ppd_reject(422,fn()=>$op('project_schedule',$bad+$daily),'invalid '.key($bad).' rejected');
+ppd_reject(422,fn()=>$op('project_schedule',['lesson'=>['key'=>'old trial']]+$daily),'a single learning trial cannot be scheduled for reuse');
 ppd_check($op('project_schedule',$daily)['state']==='scheduled','save schedule');
 ppd_check($op('project_schedule',$daily)['replayed'],'schedule replay returns saved result');
 ppd_check(!$tick(time())['started']&&$tasks()===0,'no early run');

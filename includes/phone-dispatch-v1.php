@@ -296,7 +296,7 @@ function vp3_dispatch_send_v1(PDO $pdo,array $ctx,array $input,int $now,?array $
 function vp3_dispatch_action_v1(PDO $pdo,int $uid,array $input):array
 {
     $now=time();$ctx=vp3_dispatch_context_v1($pdo,$uid,$input);
-    vp3_phone_information_need_v1(vp3_request_thread_ready_v1($pdo),503);
+    vp3_phone_information_need_v1(vp3_request_thread_runtime_ready_v1($pdo),503);
     if(str_starts_with($input['operation'],'project_'))return vp3_project_decide_v1($pdo,$ctx,$input,$now);
     if($input['operation']==='workboard')return vp3_dispatch_board_v1($pdo,$ctx,$input,$now);
     if(in_array($input['operation'],['delegate','stop_plan'],true))return vp3_delegate_command_v1($pdo,$ctx,$input,$now);

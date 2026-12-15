@@ -1,11 +1,13 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/phone-project-routines-v1.php';
+require_once __DIR__.'/phone-project-learning-v1.php';
 
 // Phone projects store the owner's plan and links to canonical Tasks & Lists
 // records. Replies, uploads and their permissions stay in their original thread.
 function vp3_project_install_v1(PDO $pdo):void
 {
+    vp3_lesson_install_v1($pdo);
     $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4':'';
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_projects_v1(
         owner_user_id INT UNSIGNED NOT NULL, project_id CHAR(32) NOT NULL, agent_id BIGINT NOT NULL,
@@ -26,7 +28,7 @@ function vp3_project_install_v1(PDO $pdo):void
 
 function vp3_project_ready_v1(PDO $pdo):bool
 {
-    return schema_metadata_table_exists($pdo,'vp3_phone_projects_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_steps_v1')&&vp3_routine_ready_v1($pdo);
+    return schema_metadata_table_exists($pdo,'vp3_phone_projects_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_steps_v1');
 }
 
 function vp3_project_step_v1(PDO $pdo,array $r):?array
@@ -114,7 +116,9 @@ function vp3_project_create_v1(PDO $pdo,array $ctx,array $input,int $now,?string
     $zone=$input['timezone']??'UTC';
     vp3_phone_information_need_v1(is_array($list)&&array_is_list($list)&&count($list)>=2&&count($list)<=8
         &&is_string($zone)&&in_array($zone,DateTimeZone::listIdentifiers(),true));
-    $hash=hash('sha256',json_encode([$list,$title,$zone],JSON_THROW_ON_ERROR));
+    $fingerprint=[$list,$title,$zone];
+    if(array_key_exists('lesson',$input))$fingerprint[]=$input['lesson'];
+    $hash=hash('sha256',json_encode($fingerprint,JSON_THROW_ON_ERROR));
     $old=vp3_project_get_v1($pdo,$ctx,$id);
     if($old){
         vp3_phone_information_need_v1(hash_equals($old['fingerprint'],$hash),409);
@@ -125,7 +129,7 @@ function vp3_project_create_v1(PDO $pdo,array $ctx,array $input,int $now,?string
     vp3_phone_information_need_v1((int)vp3_phone_sql_v1($pdo,"SELECT COUNT(*) FROM vp3_phone_projects_v1 WHERE owner_user_id=? AND state IN ('active','paused')",[$uid])->fetchColumn()<12,429);
     vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_projects_v1(owner_user_id,agent_id,conversation_id,project_id,title,zone,fingerprint,state,revision,updated_epoch)
         VALUES(?,?,?,?,?,?,?,'active',0,?)",[...$ctx,$id,$title,$zone,$hash,$now]);
-    vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_project_runs_v1(owner_user_id,project_id,routine_id,started_epoch,finished_epoch,check_epoch)
+    if(vp3_routine_ready_v1($pdo))vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_project_runs_v1(owner_user_id,project_id,routine_id,started_epoch,finished_epoch,check_epoch)
         VALUES(?,?,?,?,0,?)',[$uid,$id,$routine,$now,$now]);
     foreach(vp3_project_steps_input_v1($pdo,$uid,$list,$now) as $i=>$item){
         ['label'=>$name,'after'=>$after,'when'=>$when,'need'=>$need,'hold'=>$hold,'hours'=>$hours,'recipient'=>$recipient,'message'=>$message]=$item;
@@ -133,6 +137,7 @@ function vp3_project_create_v1(PDO $pdo,array $ctx,array $input,int $now,?string
             VALUES(?,?,?,?,?,?,?,?,?,?,?,'waiting')",[$uid,$id,$i+1,$name,$after,$when,$need,(int)$hold,$hours,$recipient['device_id'],
                 json_encode(compact('recipient','message'),JSON_THROW_ON_ERROR)]);
     }
+    if(array_key_exists('lesson',$input))vp3_lesson_register_v1($pdo,$ctx,$input,$now);
     return vp3_project_advance_v1($pdo,$ctx,$id,$now,true);
 }
 
@@ -204,6 +209,7 @@ function vp3_project_advance_v1(PDO $pdo,array $ctx,string $id,int $now,bool $in
     $state=$closed?'complete':'active';
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_projects_v1 SET revision=revision+1,state=?,updated_epoch=? WHERE owner_user_id=? AND project_id=?',[$state,$now,$uid,$id]);
     vp3_project_monitor_v1($pdo,$ctx,$id,$now,false);
+    if($closed)vp3_lesson_complete_v1($pdo,$ctx,$id,$now);
     vp3_project_post_v1($pdo,$ctx,$id);
     return ['project_id'=>$id,'state'=>$state,'sent'=>$sent];
 }
@@ -227,6 +233,7 @@ function vp3_project_post_v1(PDO $pdo,array $ctx,string $id):void
 function vp3_project_decide_v1(PDO $pdo,array $ctx,array $input,int $now):array
 {
     if(in_array($input['operation'],VP3_ROUTINE_OPS_V1,true))return vp3_routine_command_v1($pdo,$ctx,$input,$now);
+    if($input['operation']==='project_learn')return vp3_lesson_decide_v1($pdo,$ctx,$input,$now);
     if($input['operation']==='project_start')return vp3_project_create_v1($pdo,$ctx,$input,$now);
     $id=vp3_phone_information_id_v1($input['project_id']??null);
     $project=vp3_project_get_v1($pdo,$ctx,$id);
@@ -279,7 +286,7 @@ function vp3_project_approved_v1(PDO $pdo,array $step,?string $outcome,int $now)
 function vp3_project_fence_v1(PDO $pdo,array $before,int $now):void
 {
     if(!vp3_project_ready_v1($pdo))return;
-    vp3_routine_fence_v1($pdo,$before,$now);
+    if(vp3_routine_ready_v1($pdo))vp3_routine_fence_v1($pdo,$before,$now);
     $uid=(int)$before['owner_user_id'];$device=$before['device_id'];
     $ids=vp3_phone_sql_v1($pdo,'SELECT DISTINCT project_id FROM vp3_phone_steps_v1 WHERE owner_user_id=? AND recipient=?',[$uid,$device])->fetchAll(PDO::FETCH_COLUMN);
     foreach($ids as $id){

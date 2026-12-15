@@ -527,11 +527,22 @@
         await load(result.replayed?'This project was already saved.':saved[op]);
       }finally{busy=false;refresh.disabled=false;}
     };
+    const lessonCommand=(decision,fields={})=>command('project_learn',{...fields,decision,confirmed:true});
+    function showLearning(people){
+      if(busy||!active())return;
+      const box=el('section');
+      ++revision;back.hidden=false;refresh.hidden=true;
+      body.replaceChildren(box);dialog.scrollTop=0;
+      projectsUI.learn(box,lessonCommand,draft=>buildProject(people,draft),prompt=>{
+        if(!box.isConnected||!active()||window.STONEFELLOW_CHAT_CONTINUITY_V87?.stageSpecialistPrompt?.(prompt,start.conversation)!==true)return false;
+        dialog.close();return true;
+      });
+    }
     function buildProject(people,draft){
       const box=el('section');
       back.hidden=false;refresh.hidden=true;
       body.replaceChildren(box);dialog.scrollTop=0;
-      projectsUI.compose(box,people,draft,projectCommand);
+      projectsUI.compose(box,people,draft,projectCommand,lessonCommand);
     }
     function schedules(people,plans){
       const section=el('details');
@@ -603,7 +614,9 @@
       if(projectsUI){
         const project=button('New project');
         project.addEventListener('click',e=>{if(e.isTrusted&&!busy)buildProject(people,{});});
-        bar.append(project);
+        const learn=button('Project learning');
+        learn.addEventListener('click',e=>{if(e.isTrusted)showLearning(people);});
+        bar.append(project,learn);
       }
       bar.append(el('small','Live while open'));
       if(intent?.who||intent?.handoff){

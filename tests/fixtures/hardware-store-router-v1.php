@@ -115,6 +115,11 @@ if(!vp3_hardware_store_ready_v1($pdo)){
     }
 }
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
+if($path==='/shop.php'){
+    require_once $root.'/includes/hardware-storefront-v6.php';
+    vp3_shop_page_v6($pdo,fixture_store_user((int)($_COOKIE['hardware_store_owner']??0)));return true;
+}
+
 if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')){
     fixture_owned_initialize($pdo);
     if($path==='/fixture/hardware-owned-control'){fixture_owned_control($pdo);return;}

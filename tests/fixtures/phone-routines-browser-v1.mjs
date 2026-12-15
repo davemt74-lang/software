@@ -42,6 +42,7 @@ export async function testRoutines({mobile,baseURL,mainAction,ok,post,endpoint,o
     await editor.waitFor();
     assert.equal(await fields.count(),4);
     assert.equal(await action.inputValue(),'schedule');
+    assert.equal(await button(editor,'Check approved strategies').count(),0);
     assert.equal(await editor.getByLabel('Repeat project').inputValue(),'weekly');
     const date=new Date(await editor.getByLabel('First run').inputValue());
     assert.equal(date.getDay(),5);assert.equal(date.getHours(),17);
@@ -114,6 +115,7 @@ export async function testRoutines({mobile,baseURL,mainAction,ok,post,endpoint,o
     await fits(task(holder,'Complete the restaurant closing inspection'));
     console.log('PASS closed-app worker starts once, future edit, history, pause and resume, removing schedule preserves pending phone task');
     await button(board,'New project').click();
+    await button(editor,'Check approved strategies').waitFor();
     await editor.getByLabel('Project title').fill('Maintenance approval');
     for(const [n,label] of ['Approve inspection','Follow up'].entries()){
       const row=fields.nth(n);
