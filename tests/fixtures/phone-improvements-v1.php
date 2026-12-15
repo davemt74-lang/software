@@ -12,7 +12,9 @@ require_once dirname(__DIR__,2).'/includes/agent-discovery-improvements-v1.php';
     $private=str_repeat('a',64);
     $rows=static fn($b)=>vp3_improve_projects_v1($private,$b);
     $g='Private simulations';$suggestions=$rows($snapshot)[0];
-    $cases=$suggestions['options'];
+    // On a slower database both steps can cross the clock resolution,
+    // adding an independent parallel-preparation offer alongside the checklists.
+    $cases=array_values(array_filter($suggestions['options'],static fn($p)=>$p['kind']==='collect'));
     $check($g,count($cases)===3,'Compare a combined checklist and two narrower requests');
     $check($g,$cases[0]['matches']===3&&$cases[0]['total']===3,'Use only eligible completed projects');
     $check($g,$cases[0]['complete']===3&&$cases[0]['hits']===6,'Distinguish complete coverage from individual details');
@@ -32,7 +34,8 @@ require_once dirname(__DIR__,2).'/includes/agent-discovery-improvements-v1.php';
     $check($g,$recovery['stage']==='recovery'&&!$recovery['canStop'],'Restore the original workflow after two setbacks');
     $check($g,str_contains($recovery['reason'],'Both trials needed corrections'),'Explain which setback recurred');
     $check($g,!in_array($cases[0]['instruction'],array_column($choices,'instruction'),true),'Do not repeat the unsuccessful method');
-    $check($g,$choices[0]['label']==='Numbered checklist'&&str_contains($choices[0]['instruction'],'2. '),'Generate a numbered checklist after the combined request failed');
+    $numbered=array_search('Numbered checklist',array_column($choices,'label'),true);
+    $check($g,$numbered!==false&&str_contains($choices[$numbered]['instruction'],'2. '),'Generate a numbered checklist after the combined request failed');
     $state=vp3_lesson_read_v1($pdo,$ctx);$history=vp3_lesson_history_v1($pdo,$ctx,$state,time());
     $failed=$state['failures'][$key7];
     $check($g,!preg_match('/Inspection|1927|Mike|46324|Private/',json_encode($failed)),'Retain only bounded failure references');
@@ -50,10 +53,10 @@ require_once dirname(__DIR__,2).'/includes/agent-discovery-improvements-v1.php';
     $before=$tasks();$requests=$count('vp3_phone_information_v1');
     $b=$board();
     ppd_check($b['feed']&&($b['items'][0]['stage']??null)==='recovery','Private review includes authorized Main Feed projects');
-    $enrolled=$act($b,'trial',['option'=>0]);
+    $enrolled=$act($b,'trial',['option'=>$numbered]);
     $draft=$act($enrolled,'draft')['draft'];$active=$draft['active'];
     $check($g,$before===$tasks()&&$requests===$count('vp3_phone_information_v1')&&!isset($draft['steps'][0]['recipient'])
-        &&$active['instruction']===$choices[0]['instruction'],'Require approval and a fresh unassigned project before sending');
+        &&$active['instruction']===$choices[$numbered]['instruction'],'Require approval and a fresh unassigned project before sending');
     ppd_reject(409,fn()=>$act($b,'trial',['option'=>1]),'Do not enroll from a stale board');
     $complete=static function()use($registered,$active,$op,$finish,$d){
         $assignment=$registered($active);$assignment['steps'][1]['recipient']=$d;$op('project_start',$assignment);$finish($assignment,false);
