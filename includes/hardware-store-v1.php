@@ -274,7 +274,7 @@ function vp3_hardware_store_product_save_v1(PDO $pdo,array $user,array $input): 
 
 function vp3_hardware_store_build_v1(PDO $pdo,array $user,string $id,int $revision,bool $lock=false): array
 {
-    if(!vp3_hardware_builds_ready_v1($pdo))throw new RuntimeException('Hardware Builds storage is unavailable.',503);
+    if(!vp3_hardware_builds_ready_v1($pdo,false))throw new RuntimeException('Hardware Builds storage is unavailable.',503);
     $row=vp3_hardware_row_v1($pdo,(int)$user['id'],$id,$lock);
     if((int)$row['revision']!==$revision||!empty($row['archived']))throw new RuntimeException('This hardware build changed or was archived. Open its current version.',409);
     $view=vp3_hardware_view_v1($pdo,$row);$draft=$view['draft'];

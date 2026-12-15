@@ -35,6 +35,15 @@ assert.equal(plan('Audio only without a camera').kit,'audio-starter-v1');
 assert.equal(plan('Camera plus a display').lcd,true);
 assert.equal(plan('Screen and camera','Voice and audio').camera,false);
 assert.equal(plan('Voice '.repeat(30)).name.length,80);
+const matGoal='Design a VP3 smart welcome mat that I can manufacture for under $75 and sell for $149.';
+const mat=tools.hardware.run([matGoal,'Match my description','Self install',0,0]).proposal;
+assert.deepEqual([mat.budget_cents,mat.retail_cents,mat.camera,mat.lcd],[7500,14900,false,false]);
+assert.deepEqual(mat.components.map(p=>p.sdk_change_required),[true,false]);
+assert.equal(plan(matGoal).budget_cents,6000);
+assert.equal(plan('Temperature monitor with no camera').camera,false);
+assert.equal(plan('Outdoor voice and motion alerts').components.length,2);
+assert.equal(plan('Presence detector without a camera').components[0].category,'sensor');
+assert.throws(()=>tools.hardware.run(['Audio','Match my description','Self install',20,-10]));
 assert.equal(Object.keys(tools).length,25);
 for(const [id,{fields,run}] of Object.entries(tools)){
   const [inputs,expected,invalid]=cases[id];

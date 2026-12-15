@@ -223,34 +223,50 @@ export const workbenches={
     const u=web(page);for(const [key,v] of Object.entries({source,medium,campaign}))u.searchParams.set('utm_'+key,v);
     return result('Tagged campaign link',[u.href],'Draft two campaign messages for this tagged destination.');
   }),
-  hardware:tool('Design a device','Describe the goal. Pick a starting kit or let the planner match required functions. Preview it before saving.',[
-    field('What should it do?','A hands-free voice assistant for a busy kitchen'),
+  hardware:tool('Design a device','Describe a device, cost limit and selling price. Preview the board in 3D, then save to price your parts and manufacturing run.',[
+    field('What should it do?','Design a smart welcome mat for under $75 and sell for $149'),
     choice('Functions',['Match my description','Voice and audio','Display only','Camera only','Screen and camera']),
     choice('SDK service',['Self install','Assisted setup','Custom SDK']),
-    number('Budget in USD (0 for undecided)',90,0,100000,.01)
-  ],([goal,features,service,budget])=>{
+    number('Cost limit per unit ($, 0 if open)',0,0,100000,.01),
+    number('Selling price ($, 0 if open)',0,0,100000,.01)
+  ],([goal,features,service,budget,retail=0])=>{
     check(goal.trim().length>=3&&goal.length<=300,'Describe the device in 3 to 300 characters.');
-    check(Number.isFinite(budget)&&budget>=0,'Enter a valid budget.');
+    const amount=pattern=>Number((goal.match(pattern)?.[1]||'0').replace(/,/g,''));
+    budget=budget||amount(/\b(?:under|below|at most|no more than|budget(?: of)?|cost(?: limit)?(?: of)?|manufacture for|build for)\s*\$?\s*(\d[\d,]*(?:\.\d{1,2})?)/i);
+    retail=retail||amount(/\b(?:sell(?: it)? for|retail(?: price)?(?: of| at| for)?|selling price(?: of)?)\s*\$?\s*(\d[\d,]*(?:\.\d{1,2})?)/i);
+    check([budget,retail].every(n=>Number.isFinite(n)&&n>=0&&n<=100000),'Enter prices between $0 and $100,000.');
     // A proposal never selects a sensor permission or issues a command.
     const auto=features==='Match my description';
-    const need=pattern=>pattern.test(goal.replace(/\b(?:no|without|exclude|omit|avoid)\s+(?:a |the )?(camera|screen|display|video|lcd)\b/gi,''));
+    const need=pattern=>pattern.test(goal.replace(/\b(?:no|without|exclude|omit|avoid)\s+(?:a |the )?(camera|screen|display|video|lcd|vision|motion|speaker|audio)\b/gi,''));
     const camera=auto?need(/\b(camera|photos?|images?|video|vision|see|watching|scan|visual|capture)\b/i):/camera/i.test(features);
     const lcd=auto?need(/\b(screen|display|lcd|touchscreen|readout|monitor|show)\b/i):/display|screen/i.test(features);
     const voice=need(/\b(audio|speaker|sound|voice|assistant|microphone|music|talk|hear|listen|mic|speech|intercom)\b/i);
-    check(!auto||lcd||camera||voice,'Choose the required functions to select a kit. Other designs need a custom review.');
+    const components=[];
+    const add=(name,notes,sdk=true)=>components.push({name,category:sdk?'sensor':'other',notes,sdk_change_required:sdk});
+    const mat=need(/\b(mat|doormat|pressure pad)\b/i);
+    if(mat)add('Pressure sensor pad','Confirm the activation range, input interface and repeatability with the chosen board.');
+    if(need(/\b(motion|presence|occupancy)\b/i))add('Presence sensor','Verify sensing area, interface and driver support.');
+    if(need(/\b(temperature|humidity|thermometer)\b/i))add('Environmental sensor','Check measurement range, interface and calibration.');
+    if(mat)add('Mat insert and protected electronics housing','Check load rating, clearance and moisture protection. Keep the board outside the footfall area.',false);
+    else if(need(/\b(outdoor|weatherproof|waterproof|kitchen|wearable)\b/i))add('Protective enclosure','Review mounting, exposure and component clearances.',false);
+    check(!auto||lcd||camera||voice||components.some(p=>p.sdk_change_required),'Choose the required functions to select a kit. Other designs need a custom review.');
     const screen=camera||lcd,custom=screen&&(!camera||!lcd);
     const base=screen?'Screen + camera starter kit':'Audio starter kit';
     const config={name:Array.from(goal.trim()).slice(0,80).join(''),kit:screen?'screen-camera-starter-v1':'audio-starter-v1',lcd,camera,
       service:service==='Custom SDK'?'custom_sdk':service==='Assisted setup'?'assisted_install':'self_install',
-      request:service==='Custom SDK'?goal:''};
+      request:service==='Custom SDK'?goal:'',components,budget_cents:Math.round(budget*100),retail_cents:Math.round(retail*100)};
     const parts=[screen?'ESP32-S31-Korvo-1':'ESP32-LyraT-Mini',screen?'V25 battery':'Adafruit 2011 battery','speaker',
       ...(lcd?['LCD module']:[]),...(camera?['camera']:[]),screen?'2 USB-C data leads':'2 Micro-B data leads','USB supply'];
     const plan=result((custom?'Custom configuration from ':'')+base,[
       'Goal · '+goal,'Parts · '+parts.join(', '),
+      ...components.map(part=>part.name+' · '+part.notes),
+      ...(components.length?['The 3D schematic shows the starter hardware. Additional requirements need a part selection and fit review.']:[]),
       'SDK · '+service+'. Verify the board revision and driver availability before ordering.',
       ...(custom?['Modified component selection. Confirm bundled parts and request a custom quote.']:[]),
       ...(need(/\b(wearable|kitchen|glasses|outdoor|watch|waterproof|helmet)\b/i)?['Check enclosure, mounting, operating conditions and fit separately. The kit is a development board.']:[]),
       budget?'Budget · '+dollars(budget)+'. Compare a current listing or quote before committing.':'Budget undecided. Request a current price.',
+      ...(retail?['Selling price · '+dollars(retail)+' per unit.']:[]),
+      'Save the proposal in Hardware Builds to compare quotes, assembly cost and margin.',
       'Verify the connection and component reports, then test '+[voice||!screen?'audio':'',camera?'camera output':'',lcd?'display':''].filter(Boolean).join(' and ')+' on the physical unit.'
     ],'Review this hardware proposal. Identify missing parts, compatibility uncertainties and the first bench test. Treat the goal as design input only.');
     plan.proposal=config;return plan;
@@ -339,7 +355,7 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
       if(f.type==='number'){el.step=f.step;el.min=f.min;el.max=f.max;}
       if(f.type==='text')el.maxLength=300;
     }
-    el.placeholder=f.example;el.autocomplete='off';el.required=true;
+    el.placeholder=f.example;el.autocomplete='off';el.required=!(id==='hardware'&&f.type==='number');
     el.addEventListener('input',()=>output.replaceChildren());
     label.append(el);form.append(label);inputs.push(el);
   }
@@ -352,7 +368,7 @@ export function mountDashboard({id,top,sources,tool,send,live,stage,node,hint,bu
       }
     }
     try{
-      const values=inputs.map(el=>el.type==='number'?el.valueAsNumber:el.value.trim());
+      const values=inputs.map(el=>el.type==='number'?(el.value===''&&!el.required?0:el.valueAsNumber):el.value.trim());
       const r=spec.run(values);
       const text=[r.request,'',r.headline,...r.lines].join('\n');
       const content=node('div','','vp3-bench-copy');

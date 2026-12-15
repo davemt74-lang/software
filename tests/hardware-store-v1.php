@@ -281,4 +281,5 @@ $savedSeed=vp3_hardware_store_product_row_v1($pdo,$seed['id']);
 $seedAsset['components'][0]['title']='Changed upstream title';vp3_hardware_store_seed_catalog_v2($pdo,$seedAsset);vp3_hardware_store_install_v1($pdo);
 hs_check(vp3_hardware_store_product_row_v1($pdo,$seed['id'])===$savedSeed,'Reinstall and changed research imports preserve all administrator-owned fields, revision, price, and stock');
 hs_check(vp3_hardware_store_order_row_v1($pdo,$paid['id'])['snapshot_json']===$paidSnapshot,'Schema upgrades and seed imports preserve paid purchase snapshots exactly');
+require __DIR__.'/hardware-store-cost-v2.php';
 echo 'HARDWARE_STORE_V1=PASS checks='.$checks.PHP_EOL;
