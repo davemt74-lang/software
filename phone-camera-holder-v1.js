@@ -484,6 +484,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true, chatVideo
     polling = true;
     try {
       if (pendingStop?.deviceId === deviceId) await flushStop();
+      if (window.VP3PageLeavingV1?.()) return;
       const live=run?.granted && sourceLive(run);
       const heartbeat=run?.granted ? {session_id:run.id,heartbeat:true,map_source_live:live} : {};
       const {camera,ice_servers} = await request('camera_status',heartbeat);

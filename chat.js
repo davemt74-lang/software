@@ -1233,7 +1233,7 @@
   }
 
   async function pollAgentActivity(force = false) {
-    if (initialRestorePending || navigator.onLine === false || (document.hidden && !force)) return;
+    if (window.VP3PageLeavingV1?.() || initialRestorePending || navigator.onLine === false || (document.hidden && !force)) return;
     if (activityRequest) {
       if (force && activityRequest.signal.aborted) activityWakePending = true;
       return;
@@ -5292,7 +5292,7 @@
   input.addEventListener('input', autoSize);
 
   async function refreshHistory() {
-    if (navigator.onLine === false) return;
+    if (window.VP3PageLeavingV1?.() || navigator.onLine === false) return;
     historyListRequest?.abort();
     const controller = new AbortController();
     historyListRequest = controller;
@@ -5682,6 +5682,7 @@
   }
 
   function syncConversationMessagesV101(id, signal, coordinationRefresh=[], gmailRefresh=[]) {
+    if (window.VP3PageLeavingV1?.()) return;
     const revision=chatRevision;
     const targetId=Number(id||0);
     const historyAtRequest=historyAuthority;
@@ -8024,6 +8025,7 @@
     if (atEnd && (!thread.dataset.view || thread.dataset.view === 'chat')) thread.scrollTop = thread.scrollHeight;
   }
   async function refreshRecentPlayerHistory(){
+    if (window.VP3PageLeavingV1?.()) return;
     if(!activityPlayerAllowed()){
       activityPlayerHistory=[];
       const privateHost=document.getElementById('chatListeningContinuation');

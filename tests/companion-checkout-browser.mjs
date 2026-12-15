@@ -2,7 +2,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {chromium} from 'playwright';
-import {taskControlsServer} from './fixtures/task-controls-http-v1.mjs';
+import {copyCompanionApp,taskControlsServer} from './fixtures/task-controls-http-v1.mjs';
 
 // A focus event during a poll must not resurrect a revoked shortcut.
 {
@@ -60,8 +60,7 @@ const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
 const tab=(p,name)=>p.getByRole('tab',{name,exact:true}).click();
 const item=(p,id)=>p.locator('[data-shared-task="'+id+'"]');
 try{
-  // Serve the deployed companion entry point with its actual scripts and styles.
-  for(const file of fs.readdirSync('.').filter(f=>f==='phone-location.php'||/^(phone-|voice-lease-|task-controls-voice-|agent-email-call-settings-).*\.(js|css)$/.test(f)))fs.copyFileSync(file,server.tmp+'/'+file);
+  copyCompanionApp(server.tmp);
   const list=await save('list','Grocery list');
   for(let n=1;n<=50;n++)await save('task','Shelf item '+n,list.id);
   const milk=await save('task','Milk',list.id),bread=await save('task','Bread',list.id);

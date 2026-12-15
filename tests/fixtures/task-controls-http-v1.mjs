@@ -4,6 +4,15 @@ import path from 'node:path';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
 
+// Both shopping journeys need the actual phone entry point and its shared scripts.
+export function copyCompanionApp(tmp) {
+  const assets = new Set(['phone-location.php','phone-app.webmanifest','phone-offline-shopping.html','page-navigation-v1.js']);
+  for (const file of fs.readdirSync('.')) {
+    if (/^(phone-|voice-lease-|task-controls-voice-|agent-email-call-settings-).*\.(js|css)$/.test(file)) assets.add(file);
+  }
+  for (const file of assets) fs.copyFileSync(file,path.join(tmp,file));
+}
+
 export async function taskControlsServer({phone=false,followthrough=false}={}) {
   if(followthrough)phone=true;
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-task-controls-'));

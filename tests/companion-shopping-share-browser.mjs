@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright';
-import {taskControlsServer} from './fixtures/task-controls-http-v1.mjs';
+import {copyCompanionApp,taskControlsServer} from './fixtures/task-controls-http-v1.mjs';
 
 const server=await taskControlsServer({followthrough:true});
 const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
@@ -38,8 +38,7 @@ const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
 const tab=(p,name)=>p.getByRole('tab',{name,exact:true}).click();
 const item=(p,id)=>p.locator('[data-shared-task="'+id+'"]');
 try{
-  // Serve the deployed companion entry point with its actual scripts and styles.
-  for(const file of fs.readdirSync('.').filter(f=>['phone-location.php','phone-app.webmanifest','phone-offline-shopping.html'].includes(f)||/^(phone-|voice-lease-|task-controls-voice-|agent-email-call-settings-).*\.(js|css)$/.test(f)))fs.copyFileSync(file,server.tmp+'/'+file);
+  copyCompanionApp(server.tmp);
   const list=await save('list','Groceries');await save('list','Private list');
   const bread=await save('task','Bread',list.id),milk=await save('task','Milk',list.id);
   await share(list.id,true);

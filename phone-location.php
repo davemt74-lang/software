@@ -37,6 +37,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <meta name="apple-mobile-web-app-title" content="VP3 Phone">
   <link rel="manifest" href="phone-app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/phone-pwa/icon-180.png">
+  <script src="page-navigation-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/page-navigation-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-pwa-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-pwa-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="assets/phone-map/leaflet.css">
   <script src="assets/phone-map/leaflet.js" defer></script>
