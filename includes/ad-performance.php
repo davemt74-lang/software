@@ -55,6 +55,18 @@ function ad_revision_performance(PDO $db,int $owner,string $campaign,int $revisi
         SUM(o.returned) returned, SUM(o.commission) network_commission
         FROM vp3_ad_placements p JOIN vp3_aff_orders o ON o.placement=p.id WHERE $filter",$args);
     $m=array_map('intval',$events+$saves+$orders);
+    // Compare converted offers once per placement. Repeat fittings never multiply click or order revenue.
+    // Keep all fitting metrics out of individual delivery reports.
+    if($placement===null&&table_exists('vp3_try_on_looks')){
+        $key=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'CAST(l.placement AS BINARY)':'l.placement';
+        $funnel=ad_row($db,"SELECT COUNT(*) fittings, COUNT(DISTINCT p.id) tried,
+            COUNT(DISTINCT CASE WHEN EXISTS(SELECT 1 FROM vp3_ad_events e WHERE e.placement=p.id AND e.kind='save') THEN p.id END) tried_saved,
+            COUNT(DISTINCT CASE WHEN EXISTS(SELECT 1 FROM vp3_ad_events e WHERE e.placement=p.id AND e.kind IN ('purchase','sale')) THEN p.id END) tried_purchased
+            FROM vp3_ad_placements p JOIN vp3_try_on_looks l ON $key=p.id AND l.owner_user_id=p.shopper
+            WHERE $filter AND l.finished_at>0",$args);
+        $m+=array_map('intval',$funnel);
+        $m['fitting_rate']=$m['tried']?100*$m['tried_purchased']/$m['tried']:null;
+    }
     $m['commission']=$m['outside_commission']+$m['network_commission'];
     $m['ctr']=$m['renders'] ? 100*$m['ad_clicks']/$m['renders'] : null;
     $m['purchase_rate']=$m['clicks'] ? 100*$m['converted']/$m['clicks'] : null;
@@ -65,7 +77,10 @@ function ad_performance_display(array $m): array
 {
     $money=static fn(int $cents):string=>'$'.number_format($cents/100,2);
     $rate=static fn(?float $pct):string=>$pct===null?'—':number_format($pct,1).'%';
-    return ['Ad renders'=>$m['renders'],'Clicks'=>$m['clicks'],'Saved to Considering'=>$m['saves'],
+    $funnel=isset($m['fittings'])?['Completed try-ons'=>$m['fittings'],'Distinct offers tried'=>$m['tried'],
+        'Tried and saved'=>$m['tried_saved'],'Tried and purchased'=>$m['tried_purchased'],
+        'Purchase rate per tried offer'=>$rate($m['fitting_rate'])]:[];
+    return $funnel+['Ad renders'=>$m['renders'],'Clicks'=>$m['clicks'],'Saved to Considering'=>$m['saves'],
         'Paid orders'=>$m['orders'],'Orders with a reported refund'=>$m['refunded_orders'],
         'Merchandise refunded (USD)'=>$money($m['returned']),'Ad spend (USD)'=>$money($m['spend']),
         'Net affiliate commission (USD)'=>$money($m['commission']),'Ad click-through rate'=>$rate($m['ctr']),

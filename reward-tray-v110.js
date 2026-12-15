@@ -69,7 +69,11 @@ function card(row,bucket){
     const label=(row.private_test?'Private test · ':'')+(bucket==='considering'?'Considering':row.refunded?'Refunded':row.paid?'Purchased':'Free offer');
     const shop=row.shop_url?'<a href="'+esc(row.shop_url)+'">'+(row.private_test?'View test':'Shop now')+'</a>':'<span>Offer unavailable</span>';
     const promo=row.promo_url?'<a href="'+esc(row.promo_url)+'">'+esc(row.attachment)+'</a>':'';
-    return '<article class="reward-cert"><div class="reward-cert-kicker">'+label+' · '+esc(row.brand)+'</div><h3>'+esc(row.product)+'</h3><div class="reward-cert-actions">'+shop+promo+'</div></article>';
+    const product=row.thumbnail?'<img width="96" height="96" loading="lazy" alt="'+esc(row.product)+'" src="'+esc(row.thumbnail)+'">':'';
+    const photos=(row.fittings||[]).map((url,i)=>'<a href="'+esc(url)+'"><img loading="lazy" width="80" height="80" alt="Open private fitting '+(i+1)+'" src="'+esc(url)+'"></a>').join('');
+    const history=photos?'<div class="reward-cert-looks"><strong>Recent fittings</strong>'+photos+'</div>':'';
+    const remove=bucket==='considering'&&row.remove_url?'<button type="button" data-remove-offer="'+esc(row.remove_url)+'">Remove from Considering</button>':'';
+    return '<article class="reward-cert"><div class="reward-cert-kicker">'+label+' · '+esc(row.brand)+'</div><h3>'+esc(row.product)+'</h3>'+product+history+'<div class="reward-cert-actions">'+shop+promo+remove+'</div></article>';
   }
   const exp=row.expires_at?'<span>Expires '+esc(fmtDate(row.expires_at))+'</span>':'';
   const sent=row.sent_at?'<span>Sent '+esc(fmtDate(row.sent_at))+'</span>':'';
@@ -230,12 +234,25 @@ async function prepareClaim(id){
   }catch(err){showError(err);}
 }
 
+async function removeOffer(button){
+  if(button.disabled||!confirm('Remove this item from Considering? Your private fittings will stay in My Looks.'))return;
+  button.disabled=true;
+  try{
+    const response=await fetch(button.dataset.removeOffer,{method:'POST',credentials:'same-origin',cache:'no-store',
+      body:new URLSearchParams({csrf_token:cfg.csrf,remove_considering:'1'})});
+    if(!response.ok||!(await response.json()).removed)throw Error('Could not remove the item. Refresh Considering to check its status.');
+    await getState();
+  }catch(error){showError(error);button.disabled=false;}
+}
+
 function wire(){
   ensureHeaderTabs();
   installModals();
   window.addEventListener('vp3-ad-offer-saved',()=>getState().catch(showError));
 
   document.addEventListener('click',e=>{
+    const remove=e.target.closest('[data-remove-offer]');
+    if(remove){void removeOffer(remove);return;}
     const send=e.target.closest('[data-reward-send]');
     if(send&&!send.disabled){startSend(Number(send.dataset.rewardSend));return;}
     const claim=e.target.closest('[data-reward-claim]');

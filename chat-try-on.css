@@ -33,3 +33,23 @@ dialog.vp3-try-on{color:#17232b;background:#fff;color-scheme:light;width:min(42r
 [data-chat-offer] [role=status]:empty{display:none}
 [data-chat-offer] summary{cursor:pointer;text-decoration:underline;text-underline-offset:.15em}
 [data-chat-offer] details p{margin:.45rem 0}
+
+.vp3-try-on :is([data-looks],[data-preferences]){margin:.5rem 0;padding:.75rem;border:1px solid #aacdc6;border-radius:.7rem;background:#f2f9f7}
+.vp3-try-on [data-preferences]{margin-bottom:1rem;background:#f7f8fc;border-color:#c8d1e0}
+.vp3-try-on :is([data-looks],[data-preferences]) summary{cursor:pointer;font-weight:600}
+.vp3-try-on [data-gallery]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:.75rem}
+.vp3-try-on [data-gallery] article{min-width:0;padding:.75rem;border-radius:.7rem;border:1px solid #cfdfdb;background:white}
+.vp3-try-on :is([data-gallery],[data-pair],[data-dismissed]){overflow-wrap:anywhere}
+.vp3-try-on [data-gallery] article>img{width:100%;max-height:32vh;aspect-ratio:1;object-fit:contain;background:#f6f8fa;border-radius:.55rem}
+.vp3-try-on :is(.look-product,[data-shop-left],[data-shop-right]){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}
+.vp3-try-on .look-product img{width:3rem;height:3rem;object-fit:contain;margin:.25rem 0}
+.vp3-try-on .look-product strong{flex:1 1 8rem}
+.vp3-try-on [data-pair] :is(strong,button){font-size:.88rem;max-width:100%;white-space:normal}
+.vp3-try-on :is([data-gallery],[data-pair],[data-preferences],[data-looks]) p{font-size:.9rem;line-height:1.45;margin:.5rem 0}
+.vp3-try-on [role=status]:empty{display:none}
+.vp3-try-on [data-gallery] [aria-pressed=true],.vp3-try-on button:is([data-save-pair],[data-pref-save]){background:#006857;color:white}
+.vp3-try-on [data-gallery] summary{padding-block:.6rem}
+.vp3-try-on .looks-filter{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.vp3-try-on .looks-filter input[type=search]{flex:1 1 12rem;min-width:0}
+.vp3-try-on :is([data-looks],[data-preferences]) :is(input:not([type=checkbox]),textarea){font:inherit;font-size:1rem;padding:.5rem;width:100%;border:1px solid #798994;background:white;color:#17232b;border-radius:.4rem;box-sizing:border-box}
+.vp3-try-on :is([data-looks],[data-compare],[data-preferences]) button{min-height:44px}

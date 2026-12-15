@@ -212,16 +212,22 @@ try{
   await shopper.getByRole('button',{name:'Save to Considering'}).click();
   await shopper.getByRole('button',{name:'In Considering'}).waitFor();
   assert(await shopper.getByRole('button',{name:'In Considering'}).isDisabled());
-  await shopper.evaluate(()=>{
+  await shopper.evaluate(csrf=>{
     document.body.innerHTML='<header class="chat-topbar"></header><div id="rewardTrayList"></div>';
-    window.VP3_REWARD_TRAY_V110={endpoint:'tray-test.php',pageBucket:'considering'};
-  });
+    window.VP3_REWARD_TRAY_V110={endpoint:'tray-test.php',pageBucket:'considering',csrf};
+  },csrf);
   await shopper.addScriptTag({url:origin+'/reward-tray-v110.js'});
   await shopper.getByRole('heading',{name:'Studio Espresso Cup'}).waitFor();
   assert.equal(await shopper.locator('[data-reward-count=inbox]').textContent(),'0');
   assert.equal(await shopper.locator('[data-reward-count=considering]').textContent(),'1');
   assert.equal(await shopper.getByRole('link',{name:'Shop now'}).getAttribute('href'),delivery);
   assert.equal(await shopper.locator('[data-reward-send],[data-reward-claim]').count(),0);
+  assert.equal((await shopper.request.post(saveUrl,{form:{remove_considering:'1'}})).status(),403);
+  shopper.once('dialog',dialog=>dialog.accept());
+  await shopper.getByRole('button',{name:'Remove from Considering'}).click();
+  await shopper.getByText('No considering offers').waitFor();
+  assert.equal(await shopper.locator('[data-reward-count=considering]').textContent(),'0');
+  console.log('PASS Considering removal with CSRF, refreshed badge and no click charge');
   const save=()=>shopper.request.post(saveUrl,{form:{csrf_token:csrf}});
   assert.deepEqual((await Promise.all([save(),save()])).map(r=>r.status()),[200,200]);
   await admin.getByRole('link',{name:'Activity',exact:true}).click();

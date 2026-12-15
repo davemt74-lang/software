@@ -1,9 +1,11 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/try-on-looks-v1.php';
 
 /** The shopper's preference is separate from a brand's campaign and the creative portrait grant. */
 function vp3_ad_shopper_install(PDO $db):void
 {
+    vp3_looks_install($db);
     $db->exec("CREATE TABLE IF NOT EXISTS vp3_ad_shoppers (
         owner_user_id INT UNSIGNED PRIMARY KEY, enabled INT NOT NULL DEFAULT 0,
         version CHAR(32) NOT NULL)");
@@ -142,7 +144,7 @@ function vp3_ad_delivery_scope(PDO $db,array $user,array $row,array $match):arra
 function vp3_ad_message_offer(PDO $db,int $owner,int $chat,int $message,bool $lock=false):array
 {
     if(!table_exists('vp3_ad_offers')||!table_exists('vp3_ad_muted_campaigns'))return [];
-    $row=ad_row($db,"SELECT p.id,p.campaign,p.revision,p.parent_key,p.decision,o.requires_checkout,o.saved_at,o.considered_at,m.context_json
+    $row=ad_row($db,"SELECT p.id,p.campaign,p.revision,p.parent_key,p.decision,o.brand_name,o.product_name,o.requires_checkout,o.saved_at,o.considered_at,m.context_json
         FROM vp3_ad_offers o JOIN vp3_ad_placements p ON p.id=o.placement AND p.shopper=o.shopper
         JOIN chat_messages m ON m.id=o.message_id JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=o.shopper
         WHERE o.shopper=? AND m.conversation_id=? AND m.id=? AND m.role='assistant' AND m.user_id IS NULL".($lock?ad_lock($db):''),[$owner,$chat,$message]);
@@ -151,6 +153,7 @@ function vp3_ad_message_offer(PDO $db,int $owner,int $chat,int $message,bool $lo
     if(($meta['source']??null)!=='try_on_sample_ad'||($meta['test_ad_parent']??null)!==$row['parent_key']
         ||($meta['campaign']??null)!=='ad-'.$row['campaign'].'-'.$row['revision']
         ||ad_row($db,'SELECT campaign FROM vp3_ad_holds WHERE campaign=?'.($lock?ad_lock($db):''),[$row['campaign']]))return [];
+    if($row['considered_at']!==null&&$row['saved_at']===null&&ad_offer_archived($db,$owner,$row['id']))$row['considered_at']=null;
     $row['creative']=(int)($meta['creative_asset']??0);
     // Older cards predate match_terms. Recover only the exact terms from our recorded ranking sentence.
     if(!isset($meta['match_terms'])&&preg_match('/\A(Product brand matched\. )?Matched ([a-z0-9 ,]{1,600})\. Relevance ranks first\./D',$row['decision'],$parts)){

@@ -9,13 +9,35 @@
   const linkedOffer=!campaignKey&&!sampleTest&&Number.isSafeInteger(offerId)&&offerId>0;
   const dialog=document.createElement('dialog');dialog.className='vp3-try-on';dialog.setAttribute('aria-labelledby','vp3-try-title');
   dialog.innerHTML=`<header><h2 id="vp3-try-title">Try this on</h2><button data-close aria-label="Close try-on">×</button></header>
+    <details data-looks>
+      <summary>My Looks</summary>
+      <p>Private to this Chat. Search names, products and notes, or type /looks in Chat.</p>
+      <div class="looks-filter"><input data-look-search type="search" aria-label="Search My Looks" placeholder="Find a look">
+        <label><input type="checkbox" data-favorites> Favorites only</label></div>
+      <p role="status" data-looks-status></p><div data-gallery></div>
+      <button data-older hidden>Load older looks</button>
+    </details>
     <details data-compare>
       <summary>Compare private previews</summary>
       <p role="status" data-compare-status></p>
       <div data-pair hidden>
-        <label>Left preview<select data-left></select><small data-when-left></small><img data-look-left alt="Left try-on preview"></label>
-        <label>Right preview<select data-right></select><small data-when-right></small><img data-look-right alt="Right try-on preview"></label>
+        <div><label>Left preview<select data-left></select><small data-when-left></small><img data-look-left alt="Left try-on preview"></label><div data-shop-left></div></div>
+        <div><label>Right preview<select data-right></select><small data-when-right></small><img data-look-right alt="Right try-on preview"></label><div data-shop-right></div></div>
       </div>
+      <button data-save-pair hidden>Save comparison</button>
+      <button data-older-pair hidden>Load older looks</button>
+    </details>
+    <details data-preferences>
+      <summary>Shopping preferences</summary>
+      <p>Use commas to separate up to 12 terms per list. These break ties between equally relevant sponsored products when matching is on. Saving leaves ad and portrait permissions unchanged.</p>
+      <div data-pref-fields hidden>
+        <label>Styles<input data-styles maxlength="240" placeholder="striped, vintage"></label>
+        <label>Brands<input data-brands maxlength="240" placeholder="Favorite brands"></label>
+        <label>Categories<input data-categories maxlength="240" placeholder="shirt, sunglasses"></label>
+        <button data-pref-save>Save preferences</button> <button data-pref-clear>Clear fields</button>
+        <h3>Dismissed campaigns</h3><div data-dismissed></div>
+      </div>
+      <p role="status" data-pref-status></p>
     </details>
     <div class="try-pair"><section><h3>Product</h3><img data-product alt="Product to try on" hidden>
     <div><button data-camera>Take product photo</button> <button data-upload>Upload product photo</button> <button data-screen>Use shared screen</button></div>
@@ -71,10 +93,12 @@
   }
   const defaultProviderNote=el('provider-note').textContent;
   function clearComparison(){
+    el('save-pair').hidden=el('older-pair').hidden=true;
     el('pair').hidden=true;el('compare-status').textContent='';
     for(const side of ['left','right']){
       el(side).replaceChildren();el('when-'+side).textContent='';
       el('look-'+side).removeAttribute('src');
+      el('shop-'+side).replaceChildren();
     }
   }
   function showComparison(s){
@@ -86,35 +110,46 @@
       const selected=items[Number(pick.value)];
       const selectedOption=pick.selectedOptions[0];
       el('when-'+side).textContent=selectedOption.dataset.when;
+      const shop=el('shop-'+side);shop.replaceChildren();
+      offerControls(s,selected,shop,false);
       image.alt=selectedOption.textContent+' try-on preview';
       if(image.getAttribute('src')!==selected.url)image.src=selected.url;
     }
   }
-  async function compare(s){
+  async function compare(s,older=false){
     const version=s.comparison=(s.comparison||0)+1;
+    const previous=older?pairIds(s):null;
     clearComparison();
     el('compare-status').textContent='Loading private previews…';
     try{
-      const {previews}=await api(s,'try_on_history');
+      const result=await library(s,older?s.pairPage:0);
+      const previews=combine(older?s.previews:result.previews,older?result.previews:(s.requestedLooks||[]));
       if(!current(s)||s.comparison!==version||!el('compare').open)return;
+      s.pairPage=result.next;
+      s.previews=previews;
+      el('older-pair').hidden=!result.next;
+      if(!older)s.pair=result.pair;
+      const selection=previous||s.requestedPair||s.pair?.ids||[];
+      s.requestedPair=null;s.requestedLooks=null;
+      const indexes=selection.map(id=>previews.findIndex(item=>item.id===id));
+      const resume=indexes.length===2&&indexes.every(i=>i>=0);
       if(previews.length<2){
         el('compare-status').textContent='Save two previews in this Chat to compare them here.';
         return;
       }
-      s.previews=previews;
-      el('compare-status').textContent='Compare saved previews from this Chat without generating new images.';
+      el('compare-status').textContent=resume&&selection===s.pair?.ids?'Your saved comparison from this Chat.':'Compare saved previews from this Chat without generating new images.';
       for(const side of ['left','right']){
         const pick=el(side);
         previews.forEach((item,i)=>{
-          const date=new Date(item.created_at.replace(' ','T').replace(/^(.*T\d\d:\d\d:\d\d)$/,'$1Z'));
-          const when=isNaN(date)?'':date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-          const option=new Option(i===0?'Latest':'Preview '+(i+1),String(i));
+          const when=lookDate(item);
+          const option=new Option(lookTitle(item,i),String(i));
           option.dataset.when=when;
           pick.add(option);
         });
-        pick.selectedIndex=side==='left'?0:1;
+        const index=side==='left'?0:1;
+        pick.selectedIndex=resume?indexes[index]:index;
       }
-      showComparison(s);el('pair').hidden=false;
+      showComparison(s);el('pair').hidden=el('save-pair').hidden=false;
     }catch(error){
       if(current(s)&&s.comparison===version)el('compare-status').textContent='Could not load your previews. Close and reopen Compare to try again.';
     }
@@ -122,12 +157,195 @@
   el('compare').ontoggle=()=>{
     const s=session;
     if(!s||!current(s)||el('compare').hidden)return;
-    if(el('compare').open)void compare(s);
+    if(el('compare').open){el('looks').open=false;void compare(s);}
     else {s.previews=null;clearComparison();}
   };
   for(const side of ['left','right']){
     el(side).onchange=()=>{if(session?.previews&&current(session))showComparison(session);};
     el('look-'+side).onerror=()=>{if(session?.previews&&!el('pair').hidden)el('compare-status').textContent='A preview is no longer available. Reopen Compare to refresh.';};
+  }
+  function lookDate(item){
+    const date=new Date(item.created_at.replace(' ','T').replace(/^(.*T\d\d:\d\d:\d\d)$/,'$1Z'));
+    return isNaN(date)?'':date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  }
+  function lookTitle(item,index){
+    return (item.favorite?'★ ':'')+(item.name||item.offer?.product||(index===0?'Latest':'Preview '+(index+1)));
+  }
+  function library(s,before=0){return api(s,'try_on_history',{library:true,before});}
+  function combine(previous,items){return Array.from(new Map([...previous,...items].map(item=>[item.id,item])).values());}
+  function pairIds(s){return el('pair').hidden?null:['left','right'].map(side=>s.previews[Number(el(side).value)].id);}
+  function node(parent,tag,text){
+    const child=document.createElement(tag);
+    if(text!=null)child.textContent=text;
+    parent.append(child);return child;
+  }
+  function action(parent,label,onClick){
+    const b=node(parent,'button',label);b.type='button';b.onclick=onClick;return b;
+  }
+  async function transact(s,status,work){
+    if(!current(s)||busy(s))return;
+    s.busy=true;update(s);status.textContent='Working…';
+    try{await work();}
+    catch(error){if(current(s))status.textContent=error.message;}
+    finally{s.busy=false;update(s);}
+  }
+  el('save-pair').onclick=()=>{
+    const s=session,status=el('compare-status'),ids=pairIds(s);
+    if(!ids)return;
+    void transact(s,status,async()=>{
+      const {pair}=await api(s,'try_on_pair',{ids,version:s.pair?.version||''});
+      s.pair=pair;status.textContent='Comparison saved. Open Compare in this Chat on your other device.';
+    });
+  };
+  el('older-pair').onclick=()=>void compare(session,true);
+  function offerControls(s,item,container,photo){
+    const offer=item.offer;
+    if(!offer){
+      if(item.linked)node(container,'small','Offer unavailable');
+      return;
+    }
+    const status=node(container,'span');status.setAttribute('role','status');
+    if(photo&&offer.thumbnail){
+      const image=node(container,'img');image.alt=offer.product;image.loading='lazy';image.src=offer.thumbnail;
+    }
+    node(container,'strong',offer.brand+' · '+offer.product);
+    action(container,'Shop the Look',()=>transact(s,status,async()=>{
+      const {destination}=await api(s,'try_on_shop',{id:item.id});
+      if(!/^https?:\/\//i.test(destination))throw Error('Destination unavailable.');
+      status.textContent='Opening store…';location.assign(destination);
+    }));
+    if(offer.saved)node(container,'small',offer.saved);
+    else action(container,'Save offer',()=>transact(s,status,async()=>{
+      const result=await api(s,'try_on_save_offer',{id:item.id});
+      offer.saved=result.offer.saved;
+      container.replaceChildren();offerControls(s,item,container,photo);
+      window.dispatchEvent(new Event('vp3-ad-offer-saved'));
+    }));
+  }
+  function lookText(item){
+    return [item.name,item.notes,item.offer?.product,item.offer?.brand].join(' ').toLocaleLowerCase();
+  }
+  function renderGallery(s){
+    const gallery=el('gallery'),search=el('look-search').value.toLocaleLowerCase().trim().split(/\s+/);
+    gallery.replaceChildren();
+    s.looks.forEach((item,i)=>{
+      if(el('favorites').checked&&!item.favorite||!search.every(term=>lookText(item).includes(term)))return;
+      const card=node(gallery,'article');
+      const title=node(card,'h3',lookTitle(item,i));
+      node(card,'small',lookDate(item));
+      const image=node(card,'img');image.loading='lazy';image.alt=title.textContent;image.src=item.url;
+      const product=node(card,'div');product.className='look-product';
+      offerControls(s,item,product,true);
+      if(item.notes)node(card,'p',item.notes);
+      const status=node(card,'p');status.setAttribute('role','status');
+      function save(change){
+        void transact(s,status,async()=>{
+          const fields={name:item.name||'',notes:item.notes||'',favorite:!!item.favorite,...change};
+          const result=await api(s,'try_on_edit',{id:item.id,version:item.version||'',...fields});
+          Object.assign(item,fields,{version:result.version});renderGallery(s);
+          el('looks-status').textContent='Look saved.';
+        });
+      }
+      const star=action(card,item.favorite?'★ Favorite':'☆ Favorite',()=>save({favorite:!item.favorite}));
+      star.setAttribute('aria-pressed',String(!!item.favorite));
+      const edit=node(card,'details');node(edit,'summary','Edit look');
+      const name=node(node(edit,'label','Name'),'input');name.maxLength=80;name.value=item.name||'';
+      const notes=node(node(edit,'label','Private notes'),'textarea');notes.maxLength=500;notes.value=item.notes||'';
+      action(edit,'Save changes',()=>save({name:name.value.trim(),notes:notes.value.trim()}));
+      action(edit,'Remove from My Looks',()=>{
+        if(!confirm('Remove this look and its notes from My Looks? Its original Chat image and any saved offer will remain.'))return;
+        void transact(s,status,async()=>{
+          await api(s,'try_on_remove',{id:item.id,version:item.version||''});
+          s.looks=s.looks.filter(row=>row!==item);renderGallery(s);
+          el('looks-status').textContent='Removed from My Looks. The original image remains in Chat.';
+        });
+      });
+    });
+    el('looks-status').textContent=gallery.childElementCount?'':(s.looks.length?'No matching looks on this page.':'Your completed private previews will appear here.');
+  }
+  async function gallery(s,older=false){
+    const epoch=s.galleryEpoch=(s.galleryEpoch||0)+1;
+    const status=el('looks-status');
+    status.textContent='Loading private looks…';el('older').hidden=true;
+    if(!older){s.looks=[];el('gallery').replaceChildren();}
+    try{
+      const result=await library(s,older?s.galleryPage:0);
+      if(!el('looks').open||s.galleryEpoch!==epoch)return;
+      s.galleryPage=result.next;s.looks=combine(s.looks,result.previews);
+      el('older').hidden=!result.next;renderGallery(s);
+    }catch(error){if(current(s)&&s.galleryEpoch===epoch)status.textContent=error.message;}
+  }
+  el('look-search').oninput=el('favorites').onchange=()=>{if(session?.looks)renderGallery(session);};
+  el('older').onclick=()=>void gallery(session,true);
+  el('looks').ontoggle=()=>{
+    const s=session;if(!s||!current(s)||el('looks').hidden)return;
+    if(el('looks').open){el('compare').open=false;void gallery(s);}
+    else{el('gallery').replaceChildren();s.looks=[];}
+  };
+  const prefFields=['brands','styles','categories'];
+  async function preferences(s,operation,extra={}){
+    const status=el('pref-status');
+    await transact(s,status,async()=>{
+      const data=await api(s,operation,extra);
+      s.prefVersion=data.version;
+      if(operation!=='try_on_restore')for(const key of prefFields)el(key).value=data.preferences[key].join(', ');
+      const list=el('dismissed');list.replaceChildren();
+      if(!data.dismissed.length)node(list,'small','No dismissed campaigns.');
+      for(const {label,campaign,dismissed_at} of data.dismissed){
+        const row=node(list,'div',label+' ');
+        action(row,'Restore',()=>preferences(s,'try_on_restore',{campaign,dismissed_at}));
+      }
+      el('pref-fields').hidden=false;
+      status.textContent=operation==='try_on_preferences'?'':operation==='try_on_restore'?'Campaign restored.':'Shopping preferences saved.';
+    });
+  }
+  el('preferences').ontoggle=()=>{
+    const s=session;if(!s||!current(s)||!el('preferences').open||el('preferences').hidden)return;
+    if(busy(s)){el('preferences').open=false;return;}
+    el('pref-fields').hidden=true;void preferences(s,'try_on_preferences');
+  };
+  el('pref-clear').onclick=()=>{
+    for(const key of prefFields)el(key).value='';
+    el('pref-status').textContent='Save preferences to clear your lists on all devices.';
+  };
+  el('pref-save').onclick=()=>preferences(session,'try_on_preferences_save',{
+    version:session.prefVersion,...Object.fromEntries(prefFields.map(key=>[key,el(key).value]))});
+  // These commands run inside the active Chat. Search phrases and private notes stay out of model prompts.
+  function lookupCommand(value){
+    const text=value.trim();
+    const list=/^(?:\/looks|show (?:me )?my (favorite )?looks)\b\s*(.*)$/i.exec(text);
+    if(list)return {favorites:!!list[1],query:list[2].replace(/[.!?]+$/,'')};
+    const pair=/^(?:\/compare|compare my looks|show me (?:the )?(?=.+\bi tried on\b))\s+(.+?)\s+(?:vs\.?|and|alongside|with)\s+([^.!?]+)/i.exec(text.replace(/^show me (?:the )?(.+?) i tried on\b/i,'/compare $1 i tried on'));
+    if(!pair)return null;
+    return {terms:pair.slice(1).map(term=>({
+      query:term.replace(/\b(?:the|one|i tried on|last week)\b/gi,' ').trim().toLocaleLowerCase().split(/\s+/),
+      lastWeek:/\blast week\b/i.test(term)
+    }))};
+  }
+  async function lookup(s,command){
+    if(!command.terms){
+      el('look-search').value=command.query;el('favorites').checked=command.favorites;el('looks').open=true;return;
+    }
+    const end=new Date();end.setHours(0,0,0,0);end.setDate(end.getDate()-(end.getDay()+6)%7);
+    const start=new Date(end);start.setDate(start.getDate()-7);
+    let before=0,items=[],ids=[];
+    do{
+      const result=await library(s,before);
+      items=combine(items,result.previews);before=result.next;ids=[];
+      for(const term of command.terms){
+        const found=items.find(item=>{
+          const date=new Date(item.created_at.replace(' ','T').replace(/^(.*T\d\d:\d\d:\d\d)$/,'$1Z'));
+          return !ids.includes(item.id)&&(!term.lastWeek||date>=start&&date<end)
+            &&term.query.every(word=>word&&lookText(item).includes(word));
+        });
+        if(found)ids.push(found.id);
+      }
+    }while(before&&ids.length<2);
+    if(ids.length<2){
+      el('looks').open=true;
+      say('I couldn’t find both looks in this Chat. Check the names or try a shorter search.');return;
+    }
+    s.requestedPair=ids;s.requestedLooks=items;el('compare').open=true;
   }
   const busy=s=>s.busy||s.fitting;
   function current(s){return s===session&&dialog.open&&privateChat()&&chat()===s.cid&&!s.controller.signal.aborted;}
@@ -157,7 +375,7 @@
       'Choose and approve your own portrait before selecting a product. Otherwise any match uses brand artwork.';
 
     el('generate').disabled=(campaignKey&&!s.campaignReady)||!s.product||!s.portrait||busy(s)||!!s.frame||!!s.stream;
-    for(const button of dialog.querySelectorAll('button:not([data-close]):not([data-generate]),select,input'))button.disabled=busy(s);
+    for(const button of dialog.querySelectorAll('button:not([data-close]):not([data-generate]),select,input,textarea'))button.disabled=busy(s);
     if(campaignKey){el('placement').disabled=true;el('scenario').disabled=true;el('match').hidden=true;}
     // A fitting locks its inputs, but the shopper can still withdraw either permission.
     el('placement').disabled=s.busy||!s.sponsored?.ready||((s.fitting||!s.sponsored.available)&&!s.sponsored.enabled)||!!campaignKey||s.offerId;
@@ -176,7 +394,12 @@
     for(const url of s.urls)URL.revokeObjectURL(url);
     for(const n of ['product','portrait','output']){el(n).removeAttribute('src');el(n).hidden=true;}
     el('grants').replaceChildren(new Option('Choose a portrait',''));el('details').value='';el('remember').checked=false;say('');
-    el('compare').open=false;clearComparison();
+    el('compare').open=el('looks').open=el('preferences').open=false;clearComparison();
+    el('gallery').replaceChildren();el('dismissed').replaceChildren();
+    el('favorites').checked=false;
+    for(const field of ['look-search','brands','styles','categories'])el(field).value='';
+    for(const field of ['looks-status','pref-status'])el(field).textContent='';
+    el('pref-fields').hidden=el('older').hidden=true;
     clearMatch();adStatus('');el('placement').checked=false;el('personal').checked=false;el('personal-label').hidden=false;el('testing').open=false;el('scenario').value='photo';
     el('trace').hidden=true;el('marketing').hidden=true;el('retest-note').hidden=true;
     if(dialog.open)dialog.close();
@@ -193,7 +416,12 @@
     return {choice:{kind:'media',id,revision:r.reference.revision},preview:r.asset.url};
   }
   function showChoice(s,name,value){
-    check(s);if(name==='product'){changeMatch();s.testId=null;s.brandAsset=null;el('marketing').hidden=true;el('retest-note').hidden=true;el('trace').hidden=true;}s[name]=value;s.request=null;el('output').hidden=true;update(s);
+    check(s);
+    if(name==='product'&&s.offerId&&s.offeredProduct&&s.offeredProduct!==value){
+      s.offeredProduct=null;
+      el('provider-note').textContent='This replacement product will make a private preview without a shopping link.';
+    }
+    if(name==='product'){changeMatch();s.testId=null;s.brandAsset=null;el('marketing').hidden=true;el('retest-note').hidden=true;el('trace').hidden=true;}s[name]=value;s.request=null;el('output').hidden=true;update(s);
     if(name==='product')startMatching(s);
   }
   function startMatching(s){
@@ -250,7 +478,7 @@
     if(offer&&(!Number.isSafeInteger(offer)||offer<1||options.cid!==cid||campaignKey||sampleTest))throw Error('Open this offer in its original private Chat.');
     reset();const s={cid,offerId:offer,controller:new AbortController(),urls:[],cameraVersion:0,productVersion:0,portraitVersion:0,busy:false,fitting:false};
     el('testing').hidden=!!offer||sampleTest;
-    el('compare').hidden=!!campaignKey||sampleTest;
+    el('compare').hidden=el('looks').hidden=el('preferences').hidden=!!campaignKey||sampleTest;
     el('provider-note').textContent=defaultProviderNote;
     session=s;dialog.showModal();update(s);
     if(s.offerId){
@@ -284,7 +512,10 @@
       portraits.forEach((p,i)=>el('grants').add(new Option(p.display_name,String(i))));
       if(s.offerId){
         const {product_asset}=await api(s,'try_on_offer',{message:s.offerId});
-        if(!s.productVersion)showChoice(s,'product',await getMedia(s,product_asset));
+        if(!s.productVersion){
+          const offered=await getMedia(s,product_asset);
+          if(!s.productVersion){s.offeredProduct=offered;showChoice(s,'product',offered);}
+        }
       }
       let saved;try{saved=JSON.parse(localStorage.getItem(savedKey(s)));}catch{}
       const remembered=!!saved;
@@ -545,7 +776,8 @@
       // Upload already handled live matching. A private fitting never requests another placement.
       const test=!sampleTest&&!s.offerId&&el('testing').open&&el('scenario').value!=='photo'&&el('placement').checked
         ?{test_ad:{scenario:el('scenario').value,likeness:el('personal').checked}}:{};
-      let {generation}=await api(s,'try_on_generate',{portrait,product,request:s.request,confirmed:true,details:el('details').value.trim(),...test});
+      const link=s.offerId&&s.product===s.offeredProduct?{offer_message:s.offerId}:{};
+      let {generation}=await api(s,'try_on_generate',{portrait,product,...link,request:s.request,confirmed:true,details:el('details').value.trim(),...test});
       while(['queued','generating','approved','executing'].includes(generation.status)){
         say('Creating your preview. It will also appear in this Chat.');await new Promise(r=>setTimeout(r,1800));
         generation=(await api(s,'tick',{generation_id:generation.id})).generation;
@@ -553,6 +785,7 @@
       if(generation.status!=='completed'||!generation.asset?.available)throw Error(generation.message||'The preview did not complete. Check Image History.');
       el('output').src=generation.asset.url;el('output').hidden=false;say('Preview saved in this Chat. Choose another product to compare.');
       if(el('compare').open)void compare(s);
+      if(el('looks').open)void gallery(s);
       await runtime()?.syncConversation?.(s.cid);
       if(test.test_ad){
         try{
@@ -596,7 +829,10 @@
     el('details').value=String(payload.details||'').slice(0,500);return true;
   }});
   document.addEventListener('submit',e=>{
-    const input=document.querySelector('#chatInput');if(e.target.id!=='chatForm'||!/^\s*(?:\/tryon|try this on)[.!?]?\s*$/i.test(input?.value||''))return;
-    e.preventDefault();e.stopImmediatePropagation();input.value='';void act(open)();
+    const input=document.querySelector('#chatInput');if(e.target.id!=='chatForm'||!input)return;
+    const command=privateChat()&&!campaignKey&&!sampleTest&&lookupCommand(input.value);
+    if(!command&&!/^\s*(?:\/tryon|try this on)[.!?]?\s*$/i.test(input.value))return;
+    e.preventDefault();e.stopImmediatePropagation();input.value='';
+    void act(async()=>{const s=await open();if(command)await lookup(s,command);})();
   },true);
 })();
