@@ -474,7 +474,9 @@ function vp3_morning_brief_history_v1(PDO $pdo,array $user,int $agent,int $conve
                 $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
             }
         }
-        if($presentCards&&!empty($saved['phone_work'])){
+        // Phone details belong to the live owner display only. The same
+        // history reader also prepares text for the model and voice.
+        if($showActions&&$presentCards&&!empty($saved['phone_work'])){
             require_once __DIR__.'/phone-work-v1.php';
             $active=array_intersect_key(vp3_work_brief_v1($pdo,(int)$user['id'],$agent,$conversation,time()),array_flip($saved['phone_work']));
             if($active){
