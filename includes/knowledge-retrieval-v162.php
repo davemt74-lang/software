@@ -184,10 +184,12 @@ function knowledge_retrieval_v162_generate_answer(string $query,array $history,a
     }
     $turnControl=is_array($turnPrepared['control']??null)?$turnPrepared['control']:null;
     // Only the fixed cue reaches this generation. Leave stored sources, history and tool input alone.
-    $replyContext=$everyday?vp3_everyday_context_v1($context,$everyday):$context;
-    $answer=chat_remote_answer($query,$history,$replyContext,$user,$turnControl);if($answer===null)$answer=chat_local_answer($query,$context);
+    $sourceContext=$context;
+    if($everyday)$context=vp3_everyday_context_v1($context,$everyday);
+    $answer=chat_remote_answer($query,$history,$context,$user,$turnControl);
+    if($answer===null)$answer=chat_local_answer($query,$sourceContext);
     $turn=$turnPrepared&&function_exists('vp3_cognitive_turn_finalize_v2430')
         ?vp3_cognitive_turn_finalize_v2430($turnPrepared,$answer,[],[],false,['conversation_id'=>$conversationId])
         :[];
-    return ['answer'=>$answer,'context'=>$context,'knowledge'=>['scope'=>$knowledge['scope'],'citations'=>$knowledge['citations'],'provenance'=>$knowledge['provenance'],'homeserver_local_knowledge'=>$knowledge['homeserver_local_knowledge']],'turn'=>$turn,'_turn_prepared'=>$turnPrepared];
+    return ['answer'=>$answer,'context'=>$sourceContext,'knowledge'=>['scope'=>$knowledge['scope'],'citations'=>$knowledge['citations'],'provenance'=>$knowledge['provenance'],'homeserver_local_knowledge'=>$knowledge['homeserver_local_knowledge']],'turn'=>$turn,'_turn_prepared'=>$turnPrepared];
 }
