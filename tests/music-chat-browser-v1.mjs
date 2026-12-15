@@ -401,8 +401,15 @@ try {
   // resume position at 59.75s, so it can finish before WebKit observes startup.
   // An accepted automatic action can start only once; history restoration is read-only.
   const automatic = await fixture.seed({items:[{source:'vp3',source_id:'70'}],autoplay:true});
+  const beforeAutomatic = nativeCount();
+  const historyRefresh = page.waitForResponse(response => response.url().endsWith('/api/player-library-v76.php')
+    && response.request().postDataJSON()?.action === 'recent_history' && nativeCount() === beforeAutomatic + 1);
   const autoCard = await attach(page, automatic, true);
   await nativeStarted(page, autoCard);
+  // The audio can be playing before its receipt commits. Let the associated
+  // history request finish before taking the baseline and unloading the page.
+  await waitUntil(() => nativeCount() === beforeAutomatic + 1, 'Automatic play did not record its start');
+  await (await historyRefresh).finished();
   const afterAuto = requestCount('resolve');
   await page.evaluate(() => window.VP3_MUSIC_CHAT_V1.runCommand('stop'));
   await attach(page, {...automatic,assistant_message_id:automatic.assistant_message_id + 100000}, true);

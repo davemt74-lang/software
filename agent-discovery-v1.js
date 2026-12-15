@@ -223,6 +223,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
       if(Number.isFinite(serverTime))clockOffset=serverTime-Date.now();
       if(state&&state.scope!==s.scope)closeDirectory();
       state=s;updateBar();updateReviews(Array.isArray(s.learning_reviews)?s.learning_reviews:[]);
+      updateEveryday(s.recent);
       if(change)saving('');
       fillPosts();
       if(panel.open){
@@ -606,7 +607,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
   }
   // Each example prepares a draft through Chat's existing composer guard.
   // Never interpret a display name, activity or saved layout as a command.
-  let updateReviews=()=>{};
+  let updateReviews=()=>{},updateEveryday=()=>{};
   function installDirectory(){
     const examples={
       production:[['Plan a shoot','Outline a shot list for a one-minute product demo.'],['Check production needs','Help me identify missing assets for my next production.']],
@@ -678,14 +679,70 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     }
     // Listen only after an explicit guided draft. A generic update or an adjacent
     // message cannot receive the control unless the server verifies the pair.
+    let recentSerial=0,recentTimer=0;
+    const everydayName=kind=>kind.split('-').map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
+    updateEveryday=rows=>{
+      ++recentSerial;
+      const cid=current(),scope=state?.scope;
+      const keep=new Set();
+      if(Array.isArray(rows)&&!participant&&scope&&cid===state?.cid){
+        for(const r of rows){
+          if(!r||!Number.isSafeInteger(r.reply)||r.reply<1||
+              !(Object.hasOwn(examples,r.kind)||Object.hasOwn(native,r.kind)))continue;
+          const post=thread.querySelector('[data-chat-message-role="assistant"][data-chat-conversation-id="'+cid+'"][data-chat-message-id="'+r.reply+'"]');
+          if(!post)continue;
+          let b=post.querySelector('.vp3-everyday');
+          if(!b){
+            b=button('',()=>{
+              if(!participant&&current()===cid&&state?.scope===scope&&post.contains(b))
+                start({kind:r.kind,reply:r.change?0:r.reply});
+            },'vp3-guided-review vp3-everyday');
+            (post.querySelector('.message-body')||post).append(b);
+          }
+          b.textContent=(r.change?'Review change':'Why this reply?')+' · '+everydayName(r.kind);
+          keep.add(b);
+        }
+      }
+      thread.querySelectorAll('.vp3-everyday').forEach(b=>{if(!keep.has(b))b.remove();});
+    };
+    async function everyday(operation='recent',fields={}){
+      const cid=current(),scope=state?.scope;
+      if(!cid||participant||state?.cid!==cid||!scope)return;
+      const seq=operation==='recent'?++recentSerial:0;
+      const ctl=new AbortController(),limit=setTimeout(()=>ctl.abort(),10000);
+      try{
+        const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:ctl.signal,
+          headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},
+          body:JSON.stringify({owner,agent,cid,scope,csrf_token:csrf,action:'specialist_learning',operation,...fields})});
+        if(!seq||seq!==recentSerial)return;
+        if(!response.ok){updateEveryday([]);return;}
+        const {ok,state:s}=await response.json();
+        if(seq===recentSerial&&ok&&s?.cid===cid&&current()===cid&&s.agent===agent&&s.owner===owner&&
+            s.scope===scope&&state?.scope===scope)updateEveryday(s.recent);
+      }catch{/* The learning screen can reload the same evidence. */}
+      finally{clearTimeout(limit);}
+    }
+    window.addEventListener('vp3:learning-play-start',event=>{
+      const d=event.detail;
+      if(d?.cid!==current()||d.agent!==agent||d.owner!==owner||participant||!Number.isSafeInteger(d.reply)||
+          !Number.isSafeInteger(d.play)||!/^[0-9a-f]{32}$/.test(d.action))return;
+      void everyday('playback',{play:d.play,reply:d.reply,play_action:d.action});
+    });
     let pending=null;
     function clearReview(){
+      clearTimeout(recentTimer);updateEveryday([]);
       pending=null;updateReviews([]);
       thread.querySelectorAll('.vp3-guided-review').forEach(n=>n.remove());
     }
     window.addEventListener('vp3:chat-message-persisted',async event=>{
       const ticket=pending,post=event.detail?.element,id=Number(post?.dataset?.chatMessageId);
       if(reviews.some(r=>r.message_id===id))updateReviews(reviews);
+      // Coalesce history rendering into one bounded, read-only request.
+      if(!participant&&event.detail.agentId===agent&&Number(event.detail.conversationId)===current()&&
+          post?.dataset.chatMessageRole==='assistant'&&state?.scope){
+        clearTimeout(recentTimer);
+        recentTimer=setTimeout(()=>void everyday(),240);
+      }
       if(!ticket||ticket.expires<Date.now()||ticket.cid!==current()||ticket.scope!==state?.scope||
         participant||event.detail.agentId!==agent||Number(event.detail.conversationId)!==ticket.cid||
         !Number.isSafeInteger(id)||id<=ticket.floor||post.dataset.chatMessageRole!=='assistant'||
@@ -717,7 +774,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     window.addEventListener('vp3:chat-specialists-changed',()=>active?.refresh());
     window.addEventListener('vp3:specialist-management-updated',event=>{
       if(event.detail?.ownerBinding===window.STONEFELLOW_SPECIALIST_MANAGEMENT?.ownerBinding){
-        updateReviews([]);active?.check(event.detail?.state);
+        updateEveryday([]);updateReviews([]);active?.check(event.detail?.state);
       }
     });
     function start(target=null){
@@ -936,6 +993,30 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             return;
           }
           head.append(node('h3',style(l.candidate||l.current)));
+          if(!paused){
+            const note=node('section','','vp3-everyday-note');
+            if(l.feedback){
+              const f=l.feedback,ref={feedback:f.reply};
+              note.append(node('strong','You asked for a change'),hint(style(f.change)+' · '+cue(f.change)),
+                hint('This came from your correction in private Chat. Preview it before starting a trial.'),feedbackLink(f),
+                row(act('Preview my change','accept_feedback',ref,true),act('Skip this change','skip_feedback',ref)));
+              if(l.avoid?.[f.change])note.append(hint('You previously stopped this approach. This would be a new trial.'));
+            }else{
+              const detail=node('details');
+              detail.append(node('summary','How everyday Chat learns'),
+                hint('A saved tool result, a named specialist or one clear topic can link a reply. Unclear requests and background posts are left out.'),
+                hint('Say “Keep it short” after a reply, or name the specialist, such as “Planning, show me the evidence.” A change needs your approval.'),
+                hint('Private ratings and work results stay separate. Confirmed VP3 playback starts count only with listening access. A request alone never counts as playback.'));
+              note.append(detail);
+            }
+            if(l.avoid&&Object.keys(l.avoid).length){
+              const prior=node('details');prior.append(node('summary','Approaches VP3 will avoid suggesting'));
+              for(const [id,why] of Object.entries(l.avoid))prior.append(hint(style(id)+' · '+(why==='undo'?'You undid this change.':'The earlier trial did not improve results.')));
+              prior.append(hint('You can still request a fresh trial. Forget learning clears this history.'));
+              note.append(prior);
+            }
+            head.append(note);
+          }
           const m=results.monitor,repair=results.repair;
           if(m&&l.phase==='learning'){
             const card=node('section','','vp3-monitor');
@@ -959,8 +1040,9 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             if(slipping){
               card.append(hint(results.shared?'Your saved approach is still active. Sharing is on hold until results improve.':
                 'Your saved approach stays active until you approve a trial.'),
-                node('strong','Suggested correction · '+style(m.suggested)),node('p',cue(m.suggested),'vp3-learn-cue'),
-                row(act('Preview correction','correct',{token:m.token},true),
+                ...(m.suggested?[node('strong','Suggested correction · '+style(m.suggested)),node('p',cue(m.suggested),'vp3-learn-cue')]:
+                  [hint('Earlier trials covered the available approaches. Choose a change below to retry one yourself.')]),
+                row(...(m.suggested?[act('Preview correction','correct',{token:m.token},true)]:[]),
                   act(m.attention?'Keep watching':'Show review again',m.attention?'acknowledge':'revisit',{token:m.token})),
                 hint('Keep watching clears the alert until these results change.'));
             }
@@ -982,7 +1064,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           }else if(preview){
             if(results.from)head.append(hint('Adapted from '+specialistName(results.from)+'. This trial uses your own results.'));
             head.append(hint('Current approach · '+style(l.current)),node('p',cue(l.candidate),'vp3-learn-cue'),
-              hint('This changes guided Chat requests and eligible private planning. VP3 checks work results and your ratings separately. Two consecutive corrections or five ratings end the trial early.'));
+              hint('This changes eligible everyday Chat replies, guided requests and private planning. VP3 checks work results and your ratings separately. Two consecutive corrections or five ratings end the trial early.'));
             const approval=row();
             if(!repair||repair.valid)approval.append(act('Start 7-day trial','start',{},true));
             approval.append(act('Dismiss','dismiss'));head.append(approval);
@@ -1015,7 +1097,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             }
             const info=node('details');
             info.append(node('summary','How results are measured'),
-              hint('Each result comes from a saved guided reply. Tasks count when completed or cancelled. A cancellation counts as closed without completion. Open tasks, reads, drafts and queued work stay out of the rate.'),
+              hint('Results come from verified actions on eligible Chat replies. Tasks count when completed or cancelled. A cancellation counts as closed without completion. Open tasks, reads, drafts and queued work stay out of the rate.'),
               hint('VP3 checks the last five decided results per action in the recent Chat history and the tasks linked here. Refresh to check again.'));
             for(const record of results.rows){
               const line=node('div','','vp3-learn-line');
@@ -1065,12 +1147,18 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
               head.append(share);
             }
             feedback.replaceChildren();
-            const section=node('section');section.append(node('h3','Rate guided replies'),
+            const section=node('section');section.append(node('h3','Rate replies'),
               hint('Choose Helpful or the change you wanted. Changing a rating replaces it. Open a reply to review it in Chat.'));
             const choices={helpful:'Helpful',short:'Too long',next:'Need a next step',proof:'Need evidence',example:'Need an example'};
             for(const r of l.replies){
               const card=node('article'),label=node('div','','vp3-learn-line');
               label.append(feedbackLink(r),node('small',new Date(r.at).toLocaleString()));
+              if(r.source){
+                const why={receipt:'Verified tool result',request:'One clear topic in your request',named:'You named this specialist'};
+                card.append(node('strong',item.name+' · '+(why[r.source]||'Everyday Chat')),
+                  hint(r.source==='receipt'?'VP3 kept the original tool result. Your rating is separate.':
+                    'Reply approach · '+style(l.candidate&&during?l.candidate:l.current)));
+              }
               const select=node('select');select.dataset.reply=r.reply;select.setAttribute('aria-label','Rating for reply '+r.reply);
               select.append(new Option('Choose a rating',''));
               for(const [key,name] of Object.entries(choices))select.append(new Option(name,key));
@@ -1100,7 +1188,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             }
             if(l.replies.length){feedback.append(section);root.append(feedback);}
             if(!review){
-              resume.textContent='The line below goes into your draft. Keep it when sending, then return here to rate the reply. Only you can send it.';
+              resume.textContent='You can also use ordinary Chat. This guided draft explicitly selects the specialist and approach.';
               const note=node('p',l.prefix.trim(),'vp3-learn-cue');compose.querySelector('.vp3-learn-cue')?.remove();question.before(note);
               root.append(compose);
             }
@@ -1161,7 +1249,8 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
               }
               status.textContent='Chat is busy or has a draft. Your question is still here.';modal.scrollTop=0;return;
             }
-            currentReview=l;reviewChanged(l.kind,l.outcomes,l.phase);render(l);modal.scrollTop=0;clearTimeout(expiry);
+            currentReview=l;reviewChanged(l.kind,l.outcomes,l.phase);render(l);
+            if(!['open','tasks','offers','check'].includes(operation)){updateEveryday([]);void everyday();}modal.scrollTop=0;clearTimeout(expiry);
             if(operation==='tasks'||operation==='offers'){
               const destination=root.querySelector(operation==='tasks'?'[data-picker="active"]':'.vp3-outcome-share');
               if(destination)requestAnimationFrame(()=>{if(active())destination.scrollIntoView({block:'center'});});
@@ -1174,6 +1263,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             if(l.phase==='trial')expiry=setTimeout(()=>{if(active())void update('open');},Math.max(3000,l.remaining*1000+1000));
             status.textContent=({rate:'Rating saved.',remove:'Rating removed.',start:'Trial started.',keep:'Change saved.',restore:'Original approach restored.',
               notify:l.outcomes.monitor?.notify?'Main Feed alerts on.':'Main Feed alerts off.',
+              accept_feedback:'Preview ready. Your current approach is unchanged.',skip_feedback:'Change skipped.',
               acknowledge:'Watching for new results.',revisit:'Review restored.',
               track:'Task linked.',untrack:'Tracking stopped.',share:l.outcomes.shared?'Approach shared.':'Sharing stopped.',
               undo:'Last change undone.',forget:'Learning cleared.',resume:'Learning resumed.',pause:'Learning paused.'})[operation]||'';

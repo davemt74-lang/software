@@ -117,7 +117,7 @@ function vp3_monitor_live_v1(PDO $pdo,array $user,int $agent,int $cid,string $ki
 {
     if($b['paused']||$b['test']||!($saved=vp3_monitor_saved_v1($b)))return null;
     $links=$b['progress']['links']??[];
-    $pairs=vp3_response_pairs_v1($pdo,(int)$user['id'],$agent,$cid,$kind,$b['style'],$b['after'],[...$b['ratings'],...$links]);
+    $pairs=vp3_response_pairs_v1($pdo,(int)$user['id'],$agent,$cid,$kind,$b['style'],$b['after'],[...$b['ratings'],...$links],0,0,$b,$user);
     $ratings=array_filter($b['ratings'],static fn($r)=>($pairs[$r['question']]['hash']??null)===$r['hash']);
     $tasks=vp3_outcome_tasks_v1($pdo,$user,$agent,$cid,array_column($links,'task'));
     $seen=[];$prior=vp3_outcome_summary_v1($pairs,$links,$tasks,$seen);

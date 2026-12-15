@@ -46,7 +46,7 @@ function vp3_outcome_operations_v1(): array
         'music.sessions:save_playlist'=>'Saved sessions','transcripts.analyze:run_analysis'=>'Transcript analyses',
         'transcripts.analyze:run_research'=>'Transcript research','transcripts.highlight:highlight'=>'Transcript highlights',
         'workflows.manage:reschedule'=>'Workflow rescheduling','workflows.manage:resume'=>'Workflow resumes',
-        'task'=>'Linked tasks',
+        'task'=>'Linked tasks','playback'=>'Confirmed playback starts',
     ];
 }
 
@@ -284,6 +284,8 @@ function vp3_outcome_snapshot_v1(PDO $pdo,array $user,int $aid,int $cid,array $b
     }
     $saved=vp3_monitor_saved_v1($b);
     $ev['monitor']=$saved?vp3_monitor_compare_v1($saved,$prior,$b['ratings']):null;
+    if(!empty($ev['monitor']['suggested']))
+        $ev['monitor']['suggested']=vp3_everyday_suggestion_v1($b,$ev['monitor']['suggested']);
     $ev['repair']=$saved?vp3_monitor_recovery_v1($saved,$ev['monitor'],$after,$b['test']['ratings']??[]):null;
     if($ev['repair']&&!$ev['repair']['reached'])$ev['can_keep']=false;
     $ev['shared']=$progress['shared'];

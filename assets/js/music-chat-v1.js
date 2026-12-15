@@ -356,7 +356,17 @@
             audio.dataset.musicChatToken = selection.token;
             const signal = selection.cancel.signal;
             audio.addEventListener('vp3:music-listening-receipt', () => {
-              if (active === selection) sessionChanged('receipt');
+              if (active !== selection) return;
+              sessionChanged('receipt');
+              if (autoAction && current(record)) {
+                const receipt = selection.handle?.receipt();
+                const reply = Number(record.message.dataset.chatMessageId), play = Number(receipt?.id);
+                if (receipt?.kind !== 'n' || !Number.isSafeInteger(reply) || reply < 1 || !Number.isSafeInteger(play) || play < 1) return;
+                window.dispatchEvent(new CustomEvent('vp3:learning-play-start', {detail:{
+                  owner:record.payload.owner_user_id, agent:record.payload.agent_id, cid:record.payload.conversation_id,
+                  reply, play, action:autoAction
+                }}));
+              }
             }, {signal});
             for (const event of ['playing', 'pause', 'ended', 'error']) audio.addEventListener(event, () => {
               observedPlaybackState(selection, event === 'pause' ? 'paused' : event === 'error' ? 'unavailable' : event);
