@@ -170,13 +170,31 @@ function vp3_image_reconcile_expired_v1(PDO $pdo,array $user): void
     }
 }
 
-/** Minimal owner-wide conflict metadata; source navigation still needs its own current authority. */
-function vp3_image_active_conflict_v1(PDO $pdo,array $user): ?array
+/** Only a server-created live product placement may overlap a private fitting. */
+function vp3_image_try_on_role_v1(array $config): string
+{
+    if(($config['mode']??'')!=='try_on'||isset($config['sample_ppr'])||isset($config['test_ad']))return '';
+    if(!isset($config['ad_delivery']))return 'preview';
+    $ad=$config['ad_delivery'];
+    return is_array($ad['interest']??null)&&($ad['ad_scope']['demo']??null)===false
+        &&str_starts_with($ad['campaign']??'','ad-')?'automatic_ad':'';
+}
+
+/** The owner lock serializes admission. A compatible job cannot hide a second, conflicting one. */
+function vp3_image_active_conflict_v1(PDO $pdo,array $user,array $incoming=[]): ?array
 {
     $q=$pdo->prepare("SELECT g.*,r.status AS active_status FROM agent_image_generations_v1 g
         JOIN agent_workflow_runs r ON r.id=g.run_id AND r.owner_user_id=g.owner_user_id
-        WHERE g.owner_user_id=? AND r.status IN ('approved','executing','paused') ORDER BY r.id LIMIT 1");
-    $q->execute([(int)$user['id']]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        WHERE g.owner_user_id=? AND r.status IN ('approved','executing','paused') ORDER BY r.id LIMIT 2");
+    $q->execute([(int)$user['id']]);
+    $compatible=match(vp3_image_try_on_role_v1($incoming)){
+        'preview'=>'automatic_ad','automatic_ad'=>'preview',default=>null
+    };
+    while($row=$q->fetch(PDO::FETCH_ASSOC)){
+        if($compatible===null||vp3_image_try_on_role_v1(json_decode($row['config_json'],true)?:[])!==$compatible)break;
+        $compatible=null; // At most one automatic ad and one preview per owner.
+    }
+    $q->closeCursor();
     if(!$row)return null;
     $run=vp3_image_run_v1($pdo,$user,$row);
     $workspace=vp3_image_workspace_row_v1($row);$source=null;
@@ -396,7 +414,7 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
         $creative=($config['mode']??null)==='participant_creative';if($callImage||$creative||in_array($config['mode']??'',['try_on','initiative_concept'],true))$edit=false;
         $hash=hash('sha256',json_encode([$cid,$aid,$config],JSON_THROW_ON_ERROR));
         if($old){if(!hash_equals($old['request_hash'],$hash))throw new RuntimeException($turn===null?'This approval already has a different image request.':'This user turn already has a different image request.',409);$pdo->commit();return vp3_image_view_v1($pdo,$user,$old);}
-        $conflict=vp3_image_active_conflict_v1($pdo,$user);
+        $conflict=vp3_image_active_conflict_v1($pdo,$user,$config);
         if($conflict!==null){
             $error=new Vp3ImageActiveRequestExceptionV1($conflict);
             throw $edit?new DomainException($error->getMessage(),409,$error):$error;

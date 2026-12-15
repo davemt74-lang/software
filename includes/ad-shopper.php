@@ -19,6 +19,34 @@ function vp3_ad_shopper_setting(PDO $db,int $owner,bool $lock=false):array
     return ['ready'=>$ready,'enabled'=>!empty($r['enabled']),'version'=>$r['version']??''];
 }
 
+/** The preference transaction already holds the owner lock. Leave claimed jobs to the
+ *  worker's dispatch and delivery guards so any provider usage is still accounted for. */
+function vp3_ad_cancel_pending_placements(PDO $db,int $owner):void
+{
+    if(!table_exists('agent_image_generations_v1')||!table_exists('agent_workflow_runs'))return;
+    require_once __DIR__.'/agent-image-generation-v1.php';
+    require_once __DIR__.'/agent-job-engine-v1900.php';
+    $jobs=ad_query($db,"SELECT g.config_json,g.run_id,g.generation_id,r.status,r.source_key FROM agent_image_generations_v1 g
+        JOIN agent_workflow_runs r ON r.id=g.run_id AND r.owner_user_id=g.owner_user_id
+        WHERE g.owner_user_id=? AND g.provider_started_at='' AND r.source_kind='image_generation'
+        AND r.status IN ('approved','paused') AND r.current_action_id IS NULL",[$owner])->fetchAll(PDO::FETCH_ASSOC);
+    foreach($jobs as $job){
+        // These identifier columns can inherit different collations on existing installations.
+        if($job['generation_id']!==$job['source_key'])continue;
+        if(vp3_image_try_on_role_v1(json_decode($job['config_json'],true)?:[])!=='automatic_ad')continue;
+        $id=(int)$job['run_id'];
+        $updated=ad_query($db,"UPDATE agent_workflow_runs SET status='cancelled',cancelled_at=UTC_TIMESTAMP(),
+            next_attempt_at=NULL,progress_message='Sponsored matching turned off'
+            WHERE id=? AND owner_user_id=? AND source_key=? AND status=? AND current_action_id IS NULL",
+            [$id,$owner,$job['generation_id'],$job['status']]);
+        if(!$updated->rowCount())continue;
+        ad_query($db,"UPDATE agent_workflow_actions SET status='cancelled',completed_at=UTC_TIMESTAMP()
+            WHERE run_id=? AND owner_user_id=? AND status='queued'",[$id,$owner]);
+        agent_job_clear_control_state_v1900($db,$owner,$id);
+        agent_workflow_event_v1400($db,$owner,$id,'cancelled',$job['status'],'cancelled','user','Sponsored matching turned off before dispatch.');
+    }
+}
+
 function vp3_ad_shopper_save(PDO $db,array $user,int $agent,int $chat,array $input):array
 {
     if(!is_bool($input['enabled']??null)||!is_string($input['version']??null))throw new InvalidArgumentException('Review sponsored ads.');
@@ -33,6 +61,7 @@ function vp3_ad_shopper_save(PDO $db,array $user,int $agent,int $chat,array $inp
         if($prior['enabled']!==$input['enabled']){
             ad_query($db,'DELETE FROM vp3_ad_shoppers WHERE owner_user_id=?',[$owner]);
             ad_query($db,'INSERT INTO vp3_ad_shoppers(owner_user_id,enabled,version) VALUES(?,?,?)',[$owner,(int)$input['enabled'],ad_id()]);
+            if(!$input['enabled'])vp3_ad_cancel_pending_placements($db,$owner);
         }
         return ['sponsored'=>vp3_ad_shopper_setting($db,$owner,true)];
     });
