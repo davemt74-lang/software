@@ -108,12 +108,13 @@
       if(view&&view!=='chat'){thread.dataset.view=view;for(const item of views)item.node.hidden=item.hidden;}}
     s.footerObserver?.disconnect();window.removeEventListener('resize',s.positionPopup);s.form?.removeEventListener('submit',s.showChat,true);document.body.classList.remove('vp3-hardware-view');
     for(const key of ['center','bottom','height','width','footer-space'])document.body.style.removeProperty('--vp3-hardware-popup-'+key);
+    s.lab?.dispose();
     clearInterval(s.scopeTimer);s.live?.dispose();s.controller.abort();s.explorer?.destroy();s.panel.remove();main.classList.remove('vp3-hardware-open');
     if(restoreFocus&&s.opener?.isConnected)s.opener.focus();
   }
-  async function open(opener=null,buildId=null,proposal=null){
+  async function open(opener=null,buildId=null,proposal=null,lab=null){
     if(!ownerCurrent()){forgetSuspended();return false;}
-    if(current){current.heading.focus();return true;}
+    if(current){if(lab!==null)await current.lab?.show(lab);else current.heading.focus();return true;}
     window.VP3HardwareStoreV1?.close?.(false);window.VP3HardwareOwnedV1?.close?.(false);
     window.STONEFELLOW_CHAT_CONTINUITY_V87?.showChatView?.();
     if(thread.dataset.view&&thread.dataset.view!=='chat')return false;
@@ -126,7 +127,7 @@
     forgetSuspended();
     const panel=node('section');panel.id='vp3HardwareBuildsCanvas';panel.className='vp3-hardware-canvas';panel.setAttribute('aria-labelledby','vp3HardwareBuildsTitle');
     const header=node('header');header.className='vp3-hardware-canvas-head';const heading=node('h1','Hardware Builds');heading.id='vp3HardwareBuildsTitle';heading.tabIndex=-1;
-    const dismiss=node('button','Close');dismiss.type='button';dismiss.setAttribute('aria-label','Close Hardware Builds');dismiss.addEventListener('click',()=>close());
+    const dismiss=node('button','Close');dismiss.type='button';dismiss.setAttribute('aria-label','Close Hardware Builds');dismiss.addEventListener('click',()=>{if(!s.lab||s.lab.canLeave())close();});
     header.append(heading,dismiss);panel.append(header,template.content.cloneNode(true));main.insertBefore(panel,thread);main.classList.add('vp3-hardware-open');
     const s={panel,heading,root:panel.querySelector('#vp3-hardware-studio'),opener,controller:new AbortController(),loading:true,busy:false,dirty:true,baseline:null,build:null,savedId:null,draftId:null,pendingReport:null};current=s;
     document.body.classList.add('vp3-hardware-view');
@@ -135,13 +136,24 @@
       style.setProperty('--vp3-hardware-popup-bottom',Math.max(8,innerHeight-r.top+8)+'px');
       style.setProperty('--vp3-hardware-popup-height',Math.max(80,r.top-76)+'px');style.setProperty('--vp3-hardware-popup-width',Math.max(100,r.width-24)+'px');};
     s.showChat=()=>{if(active(s)){s.positionPopup();window.VP3AgentOrb?.open?.();}};
+    s.lab=window.VP3HardwareLabV1?.mount({
+      root:panel.querySelector('#vp3-hardware-lab'),studio:s.root,trigger:field(s,'lab'),panel,active:()=>active(s),resumeBuilds:()=>s.live?.refresh(),
+      send:(action,data)=>request(s,action,{owner_id:cfg.ownerId,...data}),
+      discuss:summary=>{
+        const input=document.getElementById('chatInput');
+        if(!input||!active(s))throw new Error('Open an owner chat to discuss this prototype.');
+        input.value=[input.value.trim(),summary].filter(Boolean).join('\n\n');
+        input.dispatchEvent(new Event('input',{bubbles:true}));s.showChat();input.focus();
+      }
+    });
     s.form=document.getElementById('chatForm');s.form?.addEventListener('submit',s.showChat,true);
     if('ResizeObserver' in window){s.footerObserver=new ResizeObserver(s.positionPopup);const footer=document.getElementById('chatComposerShell');if(footer)s.footerObserver.observe(footer);}
     window.addEventListener('resize',s.positionPopup);s.positionPopup();
     s.explorer=window.VP3HardwareExplorerV1.mount(s.root,{catalog:cfg.catalog,onChange:()=>{
       if(!s.loading&&s.explorer){if(s.draftId!==s.explorer.getId()){s.draftId=s.explorer.getId();s.savedId=null;s.build=null;s.baseline=null;s.pendingReport=null;savedServiceDefaults(s);sdkSummary(s);}changed(s);}
     }});s.draftId=s.explorer.getId();s.loading=false;
-    s.live=window.VP3HardwareLiveV1?.mount(s.root,{...cfg,explorer:s.explorer,isActive:()=>active(s)});
+    if(lab!==null&&s.lab)s.root.hidden=true;
+    s.live=window.VP3HardwareLiveV1?.mount(s.root,{...cfg,explorer:s.explorer,isActive:()=>active(s)&&!s.root.hidden});
     s.production=window.VP3HardwareProductionV3?.mount({
       root:field(s,'production-panel'),trigger:field(s,'production'),active:()=>active(s),
       send:(action,data)=>request(s,action,{owner_id:cfg.ownerId,...data}),
@@ -317,6 +329,7 @@
       else if(proposal&&!checkpoint)notify(s,'Hardware Specialist proposal · review the schematic, then save to compare prices.');
       else if(checkpoint){if(s.savedId)field(s,'saved').value=s.savedId;notify(s,deferredBuild?'Your earlier build has unsaved changes. Save or export it, then open the linked build from My hardware.':'Restored your build'+(s.dirty?' · unsaved changes are still here.':'.'));}}
     catch(error){if(error.name!=='AbortError')notify(s,error.message);}
+    if(lab!==null&&active(s))await s.lab?.show(lab);
     return true;
   }
   document.addEventListener('click',event=>{
@@ -324,7 +337,7 @@
     let target;try{target=new URL(link.href||location.href,location.href);}catch{return;}
     if(!link.hasAttribute('data-hardware-builds-open')&&!(target.origin===location.origin&&target.pathname.endsWith('/chat.php')&&target.searchParams.get('hardware_builds')==='1'))return;
     if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||!ownerCurrent())return;
-    event.preventDefault();void open(link,target.searchParams.get('hardware_build_id'));
+    event.preventDefault();void open(link,target.searchParams.get('hardware_build_id'),null,target.searchParams.get('hardware_lab')==='1'?(target.searchParams.get('hardware_prototype_id')||''):null);
   });
   window.addEventListener('vp3:chat-canvas-view-changed',()=>{if(current&&thread.dataset.view!=='chat')close(false);});
   window.addEventListener('vp3:participant-selection-changed',()=>{if(!ownerCurrent())close(false);});
@@ -336,7 +349,7 @@
       ||!cfg.catalog.services.some(v=>v.id===value.service))return false;
     const pending=current||suspended;
     if(pending){
-      if(current?.busy)return false;
+      if(current?.busy||(current?.lab&&!current.lab.canLeave()))return false;
       const draft=current?collect(current):pending.draft;
       if((!pending.baseline||stable(draft)!==pending.baseline)&&pending.lastExportedDraft!==stable(draft)
           &&!window.confirm('Replace the unsaved Hardware Builds draft with this proposal?'))return false;
@@ -345,5 +358,5 @@
     void open(opener,null,value);return true;
   }
   window.VP3HardwareBuildsV1=Object.freeze({open,close,preview});
-  if(cfg.autoOpen)void open(null,cfg.buildId||null);
+  if(cfg.autoOpen)void open(null,cfg.buildId||null,null,cfg.lab?(cfg.prototypeId||''):null);
 })();

@@ -89,4 +89,5 @@ denied(0,fn()=>vp3_hardware_request_v1($pdo,$a,['action'=>'list','owner_user_id'
 $tables=(int)$pdo->query('SELECT COUNT(*) FROM vp3_hardware_sdk_events_v1')->fetchColumn();
 vp3_hardware_request_v1($pdo,$a,['action'=>'get','id'=>$id]);
 check((int)$pdo->query('SELECT COUNT(*) FROM vp3_hardware_sdk_events_v1')->fetchColumn()===$tables,'Reads never create install reports');
+require __DIR__.'/hardware-builds-lab-v1.php';
 echo 'Hardware Builds: '.$checks.' checks passed ('.($dsn?'MySQL':'SQLite').").\n";

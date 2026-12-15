@@ -1,5 +1,5 @@
 <div id="vp3-hardware-studio">
-  <div class="studio-head"><h2>Configure your build</h2><button class="hw-btn" type="button" id="vhs-cost" aria-controls="vhs-cost-panel" aria-expanded="false" hidden>Cost &amp; pricing</button><button class="hw-btn" type="button" id="vhs-production" aria-controls="vhs-production-panel" aria-expanded="false" hidden>Production</button><button class="hw-btn" type="button" id="vhs-owned">My hardware</button></div>
+  <div class="studio-head"><h2>Configure your build</h2><button class="hw-btn" type="button" id="vhs-lab" aria-controls="vp3-hardware-lab">Prototype Lab</button><button class="hw-btn" type="button" id="vhs-cost" aria-controls="vhs-cost-panel" aria-expanded="false" hidden>Cost &amp; pricing</button><button class="hw-btn" type="button" id="vhs-production" aria-controls="vhs-production-panel" aria-expanded="false" hidden>Production</button><button class="hw-btn" type="button" id="vhs-owned">My hardware</button></div>
   <section id="vhs-production-panel" class="vpr" aria-label="Hardware production" hidden></section>
   <section id="vhs-cost-panel" aria-label="Build cost and pricing" hidden></section>
   <div class="studio-kit-choices studio-block" role="group" aria-label="Starter builds">
@@ -126,3 +126,4 @@
 
   </div>
 
+<?php require __DIR__.'/hardware-builds-lab-view-v1.php'; ?>

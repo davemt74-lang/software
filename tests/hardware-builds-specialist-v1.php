@@ -11,9 +11,16 @@ vp3_device_install_v1($pdo);
 $draft=['name'=>'Test kitchen display','configuration'=>['board'=>'s31','battery'=>'v25','speaker'=>true,'camera'=>false,'lcd'=>true],
     'service_mode'=>'custom_sdk','custom_sdk_request'=>'Never surface these private test notes','homeserver_required'=>false];
 $build=vp3_hardware_request_v1($pdo,$owner,['action'=>'save','id'=>vp3_hardware_store_uuid_v1(),'expected_revision'=>0,'draft'=>$draft])['build'];
+$prototype=vp3_lab_catalog_v1()['profiles']['mat']['draft'];
+$prototype['notes']='private test notes for mat';
+$prototypeId=vp3_hardware_store_uuid_v1();
+vp3_hardware_request_v1($pdo,$owner,['action'=>'lab_save','owner_id'=>(int)$owner['id'],'id'=>$prototypeId,
+    'expected_revision'=>0,'request_id'=>vp3_hardware_store_uuid_v1(),'draft'=>$prototype]);
 $home=$dashboard('hardware');
 $fetch=static fn()=>array_column($dashboard('hardware',['operation'=>'source','stamp'=>$home['stamp']])['source']['groups'],null,'label');
 $data=$fetch();
+canvas_pipeline_check(str_contains($data['Prototype Lab']['items'][0]['href'],'hardware_lab=1')&&
+    str_contains($data['Prototype Lab']['items'][1]['href'],$prototypeId),'Prototype Lab links reach new and owner-scoped projects');
 canvas_pipeline_check($data['My builds']['items'][0]['title']===$draft['name']&&str_contains($data['My builds']['items'][0]['href'],$build['id']),'Saved build opens through the private dashboard');
 canvas_pipeline_check(!str_contains(json_encode($data),'private test notes')&&count($data['SDK & firmware']['items'])===2,'SDK profiles without private requirements');
 canvas_pipeline_check($data['Diagnostics']['coverage']==='ready'&&$data['My hardware']['items']===[],'Unpaired devices have no fabricated readings');

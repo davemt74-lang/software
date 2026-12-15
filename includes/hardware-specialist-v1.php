@@ -92,6 +92,18 @@ function vp3_hardware_specialist_sources_v1(PDO $pdo,array $user,int $aid):array
                 'url'=>$link(['hardware_store'=>1,'hardware_store_tab'=>'catalog','hardware_insights'=>1])],$rows);
         });
     }
+    $group('Prototype Lab',static function()use($pdo,$user,$link,$recent):array{
+        vp3_hardware_scope_v1($pdo,$user);
+        if(!vp3_lab_ready_v1($pdo))throw new RuntimeException('Prototype Lab needs Database Upgrade.');
+        $args=['hardware_builds'=>1,'hardware_lab'=>1];
+        $items=[['title'=>'New prototype','detail'=>'Design and test a private virtual prototype.','url'=>$link($args)]];
+        foreach($recent('SELECT id,name,revision,updated_at FROM vp3_hardware_prototypes_v1
+            WHERE owner_user_id=? AND archived=0 ORDER BY updated_at DESC,id LIMIT 5') as $r){
+            $items[]=['title'=>$r['name'],'detail'=>'Prototype · Revision '.$r['revision'],'at'=>gmdate('c',(int)$r['updated_at']),
+                'url'=>$link($args+['hardware_prototype_id'=>$r['id']])];
+        }
+        return $items;
+    });
     return $groups;
 }
 

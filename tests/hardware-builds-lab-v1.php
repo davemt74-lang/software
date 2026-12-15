@@ -1,0 +1,94 @@
+<?php
+declare(strict_types=1);
+// Reuse the owner access and transactional fixtures from hardware-builds-v1.php.
+(static function(PDO $pdo,array $owner,array $other):void{
+    $start=$GLOBALS['checks'];$id=uuid(500);
+    $request=static fn(array $body)=>vp3_hardware_request_v1($pdo,$owner,$body+['owner_id'=>1]);
+    $write=static fn(string $kind,int $revision,int $n,array $extra)=>['action'=>'lab_'.$kind,'id'=>$id,'expected_revision'=>$revision,'request_id'=>uuid($n)]+$extra;
+    $list=['action'=>'lab_list'];$get=['action'=>'lab_get','id'=>$id];
+    $before=(int)$pdo->query('SELECT COUNT(*) FROM vp3_hardware_builds_v1')->fetchColumn();
+    $pdo->exec('DROP TABLE vp3_hardware_lab_records_v1');
+    check(!vp3_hardware_builds_ready_v1($pdo)&&vp3_hardware_builds_ready_v1($pdo,false),'Missing lab records prompt upgrade without blocking build reads');
+    denied(503,fn()=>$request($list),'No implicit install');
+    vp3_hardware_builds_install_v1($pdo);
+    check(vp3_lab_ready_v1($pdo)&&$request($list)['projects']===[],'Prototype storage starts empty');
+    $profiles=$request($list)['catalog']['profiles'];$mat=$profiles['mat']['draft'];
+    $save=$write('save',0,501,['draft'=>$mat]);
+    $raw=json_encode($save+['owner_id'=>1,'csrf_token'=>'token'],JSON_THROW_ON_ERROR);
+    denied(419,fn()=>vp3_hardware_http_request_v1($pdo,$owner,'POST',$raw,'other'),'Lab CSRF');
+    denied(403,fn()=>vp3_hardware_http_request_v1($pdo,$owner,'POST',$raw,'token',false),'Stale page');
+    denied(403,fn()=>$request($save+['owner_id'=>2]),'Owner mismatch');
+    $GLOBALS['participant']=['id'=>40];
+    denied(403,fn()=>$request($save),'Participant blocked');
+    $GLOBALS['participant']=null;$GLOBALS['enabled']=false;
+    denied(403,fn()=>$request($list),'Disabled builds');
+    $GLOBALS['enabled']=true;
+    $preview=static fn(array $draft)=>$request(['action'=>'lab_preview','draft'=>$draft])['review'];
+    $sample=static fn(int $level,int $battery=70,string $fault='',bool $online=true)=>compact('level','battery','fault','online');
+    $simulate=static fn(array $draft,array $steps)=>$request(['action'=>'lab_preview','draft'=>$draft,'steps'=>$steps])['run'];
+    foreach($profiles as $key=>$p){
+        $d=$p['draft'];$t=$p['threshold'];$r=$preview($d);
+        check(!$r['issues']&&$r['margin']>0&&$r['hours']>0,$key.' compatible');
+        $s=$simulate($d,[$sample($t-1),$sample($t),$sample(100),$sample($t-4),$sample($t-5),$sample($t)]);
+        check($s['events']===2&&$s['alerts']===2&&$s['timeline'][1]['trigger']&&!$s['timeline'][3]['trigger']&&!$s['timeline'][4]['held'],$key.' edge rearm');
+        check(str_contains($s['timeline'][1]['preview'],$p['name'])&&$s['output']===($key==='mat'?0:2),$key.' local outputs and preview');
+    }
+    $r=$preview($mat);
+    check($r['draw']===112&&$r['margin']===788&&$r['hours']===17.9&&$r['cents']===4400,'Continuous supply model and exact cost');
+    $m=$mat;$m['parts']['sensor']['cents']=3501;$m['budget']=100;
+    check($preview($m)['cents']===6726&&str_contains(implode(' ',$preview($m)['advice']),'$66.26 over budget. Review Pressure layer'),'Editable budget with cost driver');
+    $m=$mat;$m['parts']['custom']=['name'=>'Range module','mv'=>5000,'ma'=>1000,'port'=>'ADC','cents'=>510];
+    $codes=static fn($d)=>array_column($preview($d)['issues'],'code');
+    check($codes($m)===['voltage','connector','rail','capacity']&&$preview($m)['hours']===null,'Voltage, port exhaustion and both current limits');
+    denied(0,fn()=>$simulate($m,[$sample(60)]),'Incompatible design test');
+    $m['parts']['custom']['mv']=3300;$m['parts']['custom']['ma']=473;$m['parts']['custom']['port']='I2C';
+    check($codes($m)===[]&&$preview($m)['module_ma']===500,'Exact rail limit');
+    $m['parts']['board']['model']='mini';
+    check(in_array('input',$codes($m),true),'Supply mismatch');
+    $m['parts']['custom']['port']='USB';
+    denied(0,fn()=>$preview($m),'Unknown interface');
+    $m=$profiles['camera']['draft'];unset($m['parts']['output']);
+    check(in_array('output',$codes($m),true),'Missing display');
+    $m['parts']['sensor']['model']='mic';
+    denied(0,fn()=>$preview($m),'Wrong sensor type');
+    foreach([['threshold'=>9],['threshold'=>50.5],['budget'=>-1],['name'=>' '],['notes'=>str_repeat('a',1201)],['order'=>1],['parts'=>[]]] as $wrong)
+        denied(0,fn()=>$preview($wrong+$mat),'Reject invalid design');
+    $s=$simulate($mat,[$sample(80,15,'',false),$sample(80,15),$sample(0,0),$sample(80,100,'sensor'),$sample(80),$sample(0),$sample(80)]);
+    check($s['events']===2&&$s['alerts']===1&&$s['offline']===1&&$s['blocked']===2&&$s['low']===3&&$s['failures']===1,'Offline crossings, loss, recovery and low battery');
+    check(!$s['timeline'][0]['preview']&&!$s['timeline'][4]['trigger']&&count($s['advice'])>=3,'Recovery does not duplicate a held reading');
+    $s=$simulate($profiles['audio']['draft'],[$sample(80,80,'output')]);
+    check($s['output']===0&&$s['alerts']===1&&str_contains(implode(' ',$s['advice']),'local response'),'Failed output independent from virtual alert');
+    foreach(['board','power','sensor'] as $fault)check($simulate($mat,[$sample(80,50,$fault)])['events']===0,'Unavailable '.$fault);
+    foreach([[],array_fill(0,33,$sample(1)),[$sample(101)],[$sample(0,-1)],[$sample(1,80,'extra')],[['online'=>1]+$sample(0)],[['trigger'=>true]+$sample(0)]] as $bad)
+        denied(0,fn()=>$simulate($mat,$bad),'Reject invalid samples or forged events');
+    check($request($list)['projects']===[],'Previews never create projects');
+    $first=$request($save);
+    check($first['project']['revision']===1&&$first['project']['draft']===$mat,'First revision without purchase');
+    check($request($save)['replayed']&&count($request($get)['history'])===1,'Retry is idempotent');
+    denied(409,fn()=>$request(['draft'=>['name'=>'Changed']+$mat]+$save),'Reused request ID');
+    denied(409,fn()=>$request($write('save',0,502,['draft'=>$mat])),'Stale save');
+    check(!vp3_hardware_request_v1($pdo,$other,['action'=>'lab_list','owner_id'=>2])['projects'],'Different owner sees no prototypes');
+    foreach([$get,$write('save',1,502,['draft'=>$mat]),$write('run',1,503,['steps'=>[$sample(80)]]),$write('archive',1,504,['archived'=>true]),$write('restore',1,505,['source_revision'=>1])] as $cross)
+        denied(404,fn()=>vp3_hardware_request_v1($pdo,$other,$cross+['owner_id'=>2]),'Owner-scoped project access');
+    $test=$write('run',1,506,['steps'=>[$sample(70),$sample(100)]]);
+    denied(0,fn()=>$request($test+['review'=>[]]),'Do not accept client test results');
+    $event=$request($test);
+    check($event['project']['revision']===1&&$event['history'][0]['run']['alerts']===1,'Test binds to exact saved revision');
+    check($request($test)['replayed']&&count($request($get)['history'])===2,'Run retry deduplicated');
+    $alter=$mat;$alter['threshold']=81;$alter['parts']['power']['cents']=1401;
+    $second=$request($write('save',1,507,['draft'=>$alter]));
+    check($second['project']['review']['cents']===4401&&$second['history'][1]['review']['cents']===4400,'Immutable estimates');
+    denied(409,fn()=>$request(['request_id'=>uuid(508)]+$test),'Stale run');
+    denied(0,fn()=>$request($write('save',2,509,['draft'=>$profiles['camera']['draft']])),'Template cannot change');
+    $restored=$request($write('restore',2,510,['source_revision'=>1]));
+    check($restored['project']['draft']===$mat&&$restored['project']['revision']===3&&$restored['history'][1]['draft']===$alter,'Restore creates new revision');
+    check($request($write('archive',3,511,['archived'=>true]))['project']['archived'],'Archive');
+    denied(409,fn()=>$request($write('save',4,512,['draft'=>$mat])),'Archived editing blocked');
+    check(!$request($write('archive',4,513,['archived'=>false]))['project']['archived'],'Reopen');
+    for($i=0;$i<6;$i++)$last=$request($write('run',5,514+$i,['steps'=>[$sample($i)]]));
+    $older=$request($get+['before'=>$last['history'][9]['seq']]);
+    check($last['more']&&!$older['more']&&count($older['history'])===2&&$older['history'][1]['draft']===$mat,'History pagination without gaps');
+    vp3_hardware_builds_install_v1($pdo);
+    check(count($request($list)['projects'])===1&&$before===(int)$pdo->query('SELECT COUNT(*) FROM vp3_hardware_builds_v1')->fetchColumn(),'Independent storage and repeat upgrade');
+    echo 'Prototype Lab: '.($GLOBALS['checks']-$start)." checks passed.\n";
+})($pdo,$a,$b);
