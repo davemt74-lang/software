@@ -242,4 +242,35 @@ for(const name of archived){
   assert.ok(!active.includes(name),`historical workflow ${name} must not be both active and archived`);
 }
 
+// Every Cloud acceptance job shares one of 18 repository-wide groups. A
+// single-pending concurrency group would discard proofs across unrelated SHAs.
+const groups=new Set();
+const upgradeReview=[];
+for(const file of acceptance){
+  const source=fs.readFileSync(path.join(workflowDir,file),'utf8');
+  const jobs=source.split(/^jobs:\s*$/m)[1].split(/^  [\w-]+:\s*$/m).slice(1);
+  assert.ok(jobs.length,file+' has no Cloud jobs');
+  for(const job of jobs){
+    const group=job.match(/^    concurrency:\n      group: vp3-cloud-test-(.+)\n      queue: max$/m)?.[1];
+    assert.ok(group,file+' must queue every acceptance job without canceling pending releases');
+    const slots=/^\d+$/.test(group)?[group]:[...group.matchAll(/(?:&&|\|\|) '(\d+)'/g)].map(m=>m[1]);
+    assert.ok(slots.length && slots.every(id=>Number(id)>=1 && Number(id)<=18),file+' exceeds the Cloud runner budget');
+    slots.forEach(id=>groups.add(id));
+  }
+  const filter=source.match(/^  pull_request:\s*\n((?:    .*\n)+)/m)?.[1]||'';
+  if(/- ["']upgrade\.php["']/.test(filter) || filter.includes('paths-ignore:'))upgradeReview.push(file);
+}
+assert.equal(groups.size,18);
+assert.deepEqual(upgradeReview.sort(),['authority-section14.yml','cloud-hosting-v100.yml','cloud-workspace.yml',
+  'package-entitlements-v340.yml','recovery-baseline.yml']);
+assert.doesNotMatch(deploy,/vp3-cloud-test-|^    needs:/m);
+for(const token of ['include-hidden-files: true','steps.cloud.outputs.artifact-id','steps.cloud.outputs.artifact-digest',
+  'python3 tools/verify-cloud-archive-v1.py'])assert.ok(deploy.includes(token),'Missing Cloud archive check '+token);
+for(const token of ['page-navigation-v1.js','VP3_REPLY_WEBKIT=1 node tests/page-navigation-v1.mjs',
+  'VP3_PROJECT_OWNER_WEBKIT','node tests/phone-work-browser-v1.mjs --recovery'])assert.ok(badges.includes(token),'Missing WebKit coverage '+token);
+assert.ok(phoneEditor.includes('php tests/phone-learning-privacy-v1.php'));
+for(const flag of ['--learning','--learning --decisions','--recovery']){
+  assert.equal(phoneEditor.split('php tests/phone-work-v1.php '+flag+'\n').length-1,2,'Retain SQLite and MySQL for '+flag);
+}
+
 console.log(`CI_WORKFLOW_CONSOLIDATION=PASS active=${active.length} archived=${archived.length}`);

@@ -89,7 +89,7 @@ export async function startMusicHistoryVoiceBrowserFixture(playerFixture) {
 window.STONEFELLOW_CHAT_VOICE_BOOT={button:document.getElementById('chatVoiceButtonLegacyDormant'),legacyDormant:true};
 window.StonefellowAgentContext={refresh:async()=>({surface:'chat',user_agent_id:7}),snapshot:()=>({surface:'chat',user_agent_id:7}),setConversationId(){}};
 </script><script src="/chat.js"></script><script src="/chat-voice.js"></script>`);
-    const files = ['chat.js','chat.css','chat-voice.js','chat-youtube-v1.js','chat-youtube-v1.css',
+    const files = ['page-navigation-v1.js','chat.js','chat.css','chat-voice.js','chat-youtube-v1.js','chat-youtube-v1.css',
       'assets/js/music-listening-v1.js','assets/js/music-chat-v1.js','assets/js/music-history-v1.js',
       'assets/css/music-chat-v1.css','assets/css/music-history-v1.css'];
     for (const file of files) {

@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   package:
@@ -29,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          rm -rf _deploy software-deploy.zip
+          rm -rf _deploy
           mkdir _deploy
 
           rsync -a ./ _deploy/ \
@@ -1164,16 +1165,8 @@ jobs:
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
           python3 -m json.tool _deploy/VP3_RELEASE_MANIFEST.json >/dev/null
 
-          (
-            cd _deploy
-            zip -q -r ../software-deploy.zip .
-          )
-
-          unzip -t software-deploy.zip
-          echo "Deploy archive size: $(du -h software-deploy.zip | cut -f1)"
-          echo "Deploy file count: $(find _deploy -type f | wc -l)"
-
       - name: Upload directly extractable production deploy
+        id: cloud
         uses: actions/upload-artifact@v4
         with:
           name: software-production-deploy
@@ -1181,6 +1174,29 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
+
+      - name: Download the exact published Cloud ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.cloud.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+            --max-time 120 --proto '=https' --proto-redir '=https' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --output "$RUNNER_TEMP/production.zip" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip"
+
+      - name: Extract and verify the uploaded bytes against this revision
+        env:
+          SHA256: ${{ steps.cloud.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          python3 tools/verify-cloud-archive-v1.py --archive "$RUNNER_TEMP/production.zip" \
+            --sha256 "$SHA256" --staged _deploy --source . \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload directly extractable Chrome extension
         uses: actions/upload-artifact@v4

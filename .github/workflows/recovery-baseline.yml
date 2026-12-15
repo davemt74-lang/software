@@ -389,7 +389,9 @@ jobs:
         run: python3 tools/run_recovery_baseline.py
 
       - name: CI workflow governance
-        run: node tests/ci-workflow-consolidation.mjs
+        run: |
+          node tests/ci-workflow-consolidation.mjs
+          python3 tests/verify-cloud-archive-v1.py
 
   connected-sites-browser:
     concurrency:

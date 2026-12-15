@@ -71,6 +71,7 @@ on:
       - 'includes/agent-connection-youtube*.php'
       - 'api/chat-stream-v121.php'
       - 'chat.php'
+      - 'page-navigation-v1.js'
       - 'chat.js'
       - 'chat-youtube-v1.js'
       - 'chat-voice.js'
