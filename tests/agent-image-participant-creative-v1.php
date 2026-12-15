@@ -42,18 +42,28 @@ $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
 $tick=static fn()=>vp3_initiative_schedule_media_images_v1($pdo,$one,$policy,$now);
 $pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message,created_at) VALUES(170,1,'user','An old film project','2000-01-01 00:00:00')");
 scope_check(vp3_participant_creative_schedule($pdo,$one,$policy,$now)==='no_opportunity','Relevant waits for current activity and ignores old Chat topics');
-$pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(171,1,'user','Pizza in another conversation'),(170,1,'user','Plan a film shoot with PRIVATE-NOTE-4192')");
+// The scheduler takes a snapshot. SQLite's default clock can move into the
+// next second between that snapshot and these inserts on a busy runner.
+$at=$now->format('Y-m-d H:i:s');
+$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,created_at) VALUES
+    (171,1,'user','Pizza in another conversation',?),(170,1,'user','Plan a film shoot with PRIVATE-NOTE-4192',?)")
+    ->execute([$at,$at]);
 $mid=(int)$pdo->lastInsertId();
+scope_check(vp3_participant_creative_inspiration($pdo,$one,$policy,now:$now->modify('-1 second'))===null,
+    'a tick before the message cannot use a future idea');
+scope_check((vp3_participant_creative_inspiration($pdo,$one,$policy,now:$now)['ref']??null)===(string)$mid,
+    'the scheduled second includes the exact authorized Chat message');
 $jobs=static fn()=>$pdo->query('SELECT * FROM agent_image_generations_v1 ORDER BY run_id DESC')->fetchAll();
 $counters=static fn()=>[(int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn(),
     (int)$pdo->query("SELECT COUNT(*) FROM chat_messages WHERE role='assistant' AND context_json LIKE '%canvas_media%'")->fetchColumn()];
 $question=['source'=>'agent_initiative','initiative_output'=>['type'=>'initiative_coordination','state'=>'needs_owner',
     'question'=>'Which location?','situation_id'=>hash('sha256','shoot location')],'initiative_work'=>['followthrough'=>['state'=>'open']]];
-$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(170,NULL,'assistant','Which location?',?)")
-    ->execute([json_encode($question,JSON_THROW_ON_ERROR)]);
+$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(170,NULL,'assistant','Which location?',?,?)")
+    ->execute([json_encode($question,JSON_THROW_ON_ERROR),$at]);
 scope_check(vp3_participant_creative_schedule($pdo,$one,$policy,$now)==='no_opportunity'&&$counters()===[0,0],
     'an unanswered specialist question pauses a new portrait before any image is queued or purchased');
-$pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(170,1,'user','Confirmed')");
+$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,created_at) VALUES(170,1,'user','Confirmed',?)")
+    ->execute([$at]);
 scope_check($tick()==='queued'&&count($jobs())===1,'a scheduled tick queues a portrait in the permitted Chat');
 $row=$jobs()[0];$config=json_decode($row['config_json'],true,32,JSON_THROW_ON_ERROR);
 scope_check($row['user_message_id']===null&&$config['creative']['inspiration']['family']==='chat'
