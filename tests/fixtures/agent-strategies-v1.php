@@ -113,7 +113,12 @@ $check($g,str_contains(vp3_strategy_adapt_v1($method,'operator',$mock10)['cue'],
 $check($g,str_contains(vp3_strategy_adapt_v1(['method'=>'timing','cue'=>'Allow 36 hours.']+$method,'planning',$mock10)['cue'],'without changing a deadline'),'Treat timing changes as suggestions');
 $check($g,str_contains(vp3_strategy_adapt_v1(['method'=>'parallel']+$method,'mission',$mock10)['cue'],'preserving dependencies'),'Keep approval gates for parallel preparation');
 $check($g,str_contains($shared10['planning']['cue'],'verified facts')&&str_contains($shared10['planning']['cue'],'time window'),'Adapt a response preference to the receiving role');
-$check($g,!preg_match('/Mike|Private Way|Inspection|47287|1927|46324|nonce|recipient|project_id/',json_encode($styles10)),'Exclude people, project labels, answers and internal proof');
+// Fixture numbers can occur by chance inside a digest or a timestamp.
+$private10=static fn($data)=>preg_match('/Mike|Private|Inspection|\b(?:47287|1927|46324|54321)\b|nonce|project_id/i',json_encode($data,JSON_THROW_ON_ERROR));
+ppd_check(!$private10([str_repeat('a',30).'1927'.str_repeat('e',30),1797192730])
+    &&$private10('1927 Private Way')&&$private10('Client 54321')&&$private10(['raw'=>47287])&&$private10('46324'),
+    'Distinguish private values from coincidental digits inside a digest or timestamp');
+$check($g,!$private10($styles10)&&!str_contains(json_encode($styles10),'recipient'),'Exclude people, project labels, answers and internal proof');
 $reject($g,422,fn()=>$action10($styles10,'start',$method,['targets'=>['planning'],'cue'=>'injected']),'Reject instructions supplied by the client');
 $fake=$method;$fake['token']=str_repeat('0',64);
 $reject($g,409,fn()=>$action10($styles10,'start',$fake,['targets'=>['planning']]),'Bind approval to the reviewed adaptations');
@@ -152,7 +157,7 @@ for($i=0;$i<12;$i++){
     if(!$i){
         $rate10=$view10;
         $answer10=$action10($view10,'inspect',$pending);
-        $check($g,$answer10['answer']==='Private reply 54321'&&!str_contains(json_encode($view10),'54321'),'Reveal a reply only on explicit owner inspection');
+        $check($g,$answer10['answer']==='Private reply 54321'&&!$private10($view10),'Reveal a reply only on explicit owner inspection');
         $check($g,!$post10($ask10)[0],'Wait for a rating before advancing a trial');
         $reject($g,422,fn()=>$action10($view10,'rate',$pending,['helpful'=>'false']),'Require a real boolean rating');
     }
@@ -173,7 +178,7 @@ $check($g,!$pref10['body']['reports']&&!vp3_improve_pending_v1($pdo,$owner,$poli
 $check($g,str_contains($line,'Phone projects · Routine → Planning & Scheduling'),'Name the original method context and destination');
 $check($g,str_contains($line,'A 0/6, B 6/6')&&str_contains($line,'+100 percentage points'),'Explain the measured change with both denominators');
 $check($g,str_contains($line,'High confidence from 6 pairs')&&str_contains($line,'Review the evidence'),'Give the sample size, confidence and next decision');
-$check($g,!preg_match('/Private|Mike|47287|54321|1927|time zones|nonce|inspection/i',json_encode([$line,$read10()])),'Leave messages, prompts, project names and people out of reports and storage');
+$check($g,!$private10([$line,$read10()])&&!str_contains(json_encode([$line,$read10()]),'time zones'),'Leave messages, prompts, project names and people out of reports and storage');
 $pdo->beginTransaction();
 $notice10=vp3_improve_board_v1($pdo,$owner,0,8,$scope10,['decision'=>'reports','enabled'=>true,'confirmed'=>true,'revision'=>$pref10['revision']]);
 $pdo->commit();
