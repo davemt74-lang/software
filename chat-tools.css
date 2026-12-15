@@ -122,3 +122,30 @@
 .phone-request-thread .request-schedule input{box-sizing:border-box;font:inherit;min-width:0;max-width:100%;padding:10px;color:inherit;border:1px solid color-mix(in srgb,currentColor 32%,transparent);border-radius:8px;background:transparent}
 .phone-request-thread .request-schedule button{justify-self:start}
 .phone-request-thread :is(p,li,small,strong){overflow-wrap:anywhere}
+
+/* One scroll surface, including the opened request and any evidence. */
+.phone-task-board{box-sizing:border-box;width:min(620px,calc(100% - 20px));max-width:none;max-height:88dvh;padding:0 18px 18px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:18px;color:var(--text,CanvasText);background:var(--bg,Canvas);overscroll-behavior:contain}
+.phone-task-board::backdrop{background:rgb(12 25 38 / 42%)}
+.phone-task-board>header{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:2;padding:14px 0;background:var(--bg,Canvas)}
+.phone-task-board h2{font-size:1.16rem;line-height:1.2;margin:0 auto 0 0}
+.phone-task-board button,.dispatch-form button{background:transparent;color:inherit;font:inherit;font-size:.9rem;padding:8px 11px;border:1px solid color-mix(in srgb,currentColor 27%,transparent);border-radius:10px;min-height:40px;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+.phone-task-board :is(button:hover,button[aria-pressed=true]),.dispatch-form button[type=submit]{background:#155d63;color:white;border-color:#155d63}
+.phone-task-board [hidden]{display:none!important}
+.phone-task-board .dispatch-filters,.dispatch-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.phone-task-board .dispatch-filters button{border-radius:24px;font-size:.84rem;min-height:36px}
+.dispatch-list{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:14px}
+.dispatch-list .dispatch-card{border:1px solid color-mix(in srgb,currentColor 19%,transparent);border-radius:14px;padding:15px;gap:9px}
+.dispatch-heading{justify-content:space-between;font-size:.9rem}
+.dispatch-heading b{color:#0e6961;background:#def5ee;border-radius:7px;padding:3px 8px}
+.dispatch-card:is([data-status=blocked],[data-status=overdue],[data-status=recovery]) .dispatch-heading b{color:#863808;background:#fff0dc}
+.dispatch-card>strong{font-size:1.08rem}
+.dispatch-card>span{font-size:.9em;overflow-wrap:anywhere}
+.phone-task-board :is(p,div,article):empty{display:none}
+.phone-task-board .phone-request-thread img{max-width:100%;height:auto}
+.dispatch-form fieldset{border:0;padding:0;margin:0;min-width:0}
+.dispatch-form legend{font-size:.95rem;font-weight:600}
+.phone-request-thread .dispatch-form fieldset label{display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;gap:3px;padding:9px 0;cursor:pointer}
+.dispatch-form label small{grid-column:2}
+.phone-request-thread .dispatch-form input[type=checkbox]{width:18px;height:18px;margin:0;padding:0;accent-color:#155d63}
+.dispatch-form span{overflow-wrap:anywhere}
+@media(max-width:480px){.phone-task-board{padding:0 10px 14px}.phone-task-board button{padding:7px 8px}.dispatch-list .dispatch-card{padding:11px}.phone-task-board .request-schedule input{width:100%;appearance:none}.phone-task-board>header{flex-wrap:wrap}}

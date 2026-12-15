@@ -1,0 +1,43 @@
+VP3 Cloud • Phone assignments
+
+Run Admin → Database Upgrade after extracting the Cloud release. The existing
+phone-push-worker-v1.php schedule handles reminders. Keep the once-per-minute
+job. No additional worker or provider setting is required.
+
+In Main Feed, open Conversation on a completed phone response. Assign directly
+or choose phones and write fresh instructions. Phones need an active pairing
+and current, two-way request permission. Up to eight phones can receive an
+offer, subject to the existing request limits. The first claim closes the
+other offers. A decline leaves the remaining offers available.
+
+Open Main Feed → Chat tools (+) → Phone tasks to review current assignments.
+A task stays in Tasks & Lists if the phone declines, the request expires,
+or permission is lost. Reassign the same task or hand off unfinished work.
+Only confirmed instructions and schedule go to the new recipients. Incomplete
+uploads close during a handoff. The prior phone cannot finish the task.
+Previously shared files keep their original access and expiry rules. Owners
+can review the last 20 visible earlier assignments within the retention window.
+Existing Phase 9 task IDs are preserved. The upgrade never automatically merges
+pre-existing duplicates or deletes a task.
+
+A task with no recent progress for 24 hours can be flagged for follow-up.
+Check-ins are owner-confirmed and limited to one manual check per 30 minutes
+on the same assignment. Review submitted work before transferring it. Request
+changes to continue, or approve completion and optionally review the phone.
+Matching recommendations on two different approved tasks for the same phone,
+grant and Main Feed affect the order of eligible phones. No recommendation
+selects a recipient, sends a request or changes permissions. Forgetting a
+review removes its influence. Permission changes invalidate old choices.
+
+Focused tests use disposable data. From the repository root run
+
+  php tests/phone-work-v1.php --coordination
+  php tests/phone-work-v1.php
+  php tests/phone-work-brief-v1.php
+  node tests/phone-work-browser-v1.mjs --coordination
+  VP3_REPLY_WEBKIT=1 node tests/phone-work-browser-v1.mjs --coordination
+
+Use an isolated database server for the MySQL variant of the PHP tests.
+Run a separate physical-device check after installation. With the phones
+closed, check that a notification opens the correct request and that a
+withdrawn offer cannot be claimed from a previously delivered alert.

@@ -103,6 +103,10 @@ try{
   receipts(1);
   await chat();
   const thread=await show('Leaking pipe');
+  if(process.argv.includes('--coordination')){
+    const {testDispatch}=await import('./fixtures/phone-dispatch-browser-v1.mjs');
+    await testDispatch({thread,mobile,baseURL,mainAction,ok,post,endpoint,ownerPage,holder,button,sql,open,chat,receipts,errors,count,chats,before});
+  }else{
   await thread.getByText('Assign linked task',{exact:true}).click();
   await thread.getByLabel('Task title').fill('Arrange repairs');
   await thread.getByLabel('Instructions for Dave').fill('Please arrange a plumber');
@@ -182,6 +186,7 @@ try{
   assert.equal(count('chat_conversations'),chats);
   assert.deepEqual(errors,[]);
   console.log('PASS phone task assignment, pre-acceptance question, inline reply, progress, snooze, authorized photo, rework, approval and owner review');
+  }
 } catch(error){
   console.error(logs.split('\n').filter(s=>/Fatal error|Uncaught|Warning|\[4\d\d\]|\[5\d\d\]/.test(s)).slice(-8));throw error;
 } finally{
