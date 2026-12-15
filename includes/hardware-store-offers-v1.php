@@ -61,6 +61,7 @@ function vp3_store_offer_review_v1(PDO $pdo,array $quote,array $terms):array
     $review=['items'=>$items,'settings'=>$settings,'settings_revision'=>$settings['revision'],'terms'=>$settings['terms'],
         'tax_mode'=>$settings['tax_mode'],'currency'=>$settings['currency'],'subtotal_cents'=>$subtotal,
         'shipping_cents'=>$settings['shipping_cents'],'total_cents'=>$total,'offer'=>$terms];
+    $review['checkout_kind']=vp3_store_checkout_kind_v1();
     $review['hash']=hash('sha256',vp3_hardware_store_json_v1([$quote['id'],$quote['request_sha256'],$review]));
     return $review;
 }
@@ -80,7 +81,7 @@ function vp3_store_issue_offer_v1(PDO $pdo,array $user,array $input):array
             'expires_at'=>time()+86400*vp3_hardware_store_int_v1($input['days']??7,1,90,'validity in days')];
         $review=vp3_store_offer_review_v1($pdo,$row,$terms);
         $brief=array_map(static fn($line)=>array_intersect_key($line,array_flip(['sku','title','quantity','base_price_cents','service_cents','line_total_cents','hardware_revision'])),$review['items']);
-        $offer=$terms+['items'=>$brief,'total_cents'=>$review['total_cents'],'shipping_cents'=>$review['shipping_cents'],
+        $offer=$terms+['checkout_kind'=>$review['checkout_kind'],'items'=>$brief,'total_cents'=>$review['total_cents'],'shipping_cents'=>$review['shipping_cents'],
             'tax_mode'=>$review['tax_mode'],'terms'=>$review['terms'],'hash'=>$review['hash']];
         $pdo->prepare("UPDATE vp3_hardware_store_orders_v1 SET fulfillment_status='quoted',revision=?,updated_at=? WHERE id=?")->execute([$version,time(),$row['id']]);
         vp3_hardware_store_event_v1($pdo,$row['id'],(int)$admin['id'],'offer_sent',$offer);
@@ -112,9 +113,18 @@ function vp3_store_accept_offer_v1(PDO $pdo,array $user,array $input):array
         if(!empty($review['settings']['rates'])&&$shipping['country']!==(json_decode($quote['shipping_json'],true,16,JSON_THROW_ON_ERROR)['country']??null))throw new RuntimeException('Request a quote for the new destination.',409);
         if(!hash_equals($review['hash'],$offer['hash'])||!in_array($shipping['country'],$review['settings']['allowed_countries'],true))
             throw new RuntimeException('Product, price, terms or delivery changed. Request a new offer.',409);
-        $q=$pdo->prepare("SELECT COUNT(*) FROM vp3_hardware_store_orders_v1 WHERE owner_user_id=? AND kind='purchase' AND payment_status IN ('unpaid','pending') AND fulfillment_status<>'cancelled'");
-        $q->execute([$owner]);if((int)$q->fetchColumn()>=3)throw new RuntimeException('Finish an existing checkout first.',409);
+        if($review['checkout_kind']==='test'){
+            // A rehearsal cannot spend a customer's real offer, even on a lost response.
+            $prior=vp3_hardware_store_prior_order_v1($pdo,$owner,vp3_hardware_store_uuid_v1(),$review['hash']);
+            if($prior){
+                if($prior['shipping_json']!==vp3_hardware_store_json_v1($shipping))throw new RuntimeException('Cancel the earlier test first.',409);
+                return $prior;
+            }
+        }
+        $q=$pdo->prepare("SELECT COUNT(*) FROM vp3_hardware_store_orders_v1 WHERE owner_user_id=? AND kind=? AND payment_status IN ('unpaid','pending') AND fulfillment_status<>'cancelled'");
+        $q->execute([$owner,vp3_store_checkout_kind_v1()]);if((int)$q->fetchColumn()>=3)throw new RuntimeException('Finish an existing checkout first.',409);
         $purchase=vp3_store_reserve_v1($pdo,$owner,vp3_hardware_store_uuid_v1(),$review['hash'],$review,$shipping,$quote['email']);
+        if($purchase['kind']==='test')return $purchase;
         $pdo->prepare("UPDATE vp3_hardware_store_orders_v1 SET fulfillment_status='accepted',revision=revision+1,updated_at=? WHERE id=?")->execute([time(),$quote['id']]);
         vp3_hardware_store_event_v1($pdo,$quote['id'],$owner,'offer_accepted',['purchase_id'=>$purchase['id'],'hash'=>$review['hash'],'version'=>$offer['version']+1]);
         return $purchase;

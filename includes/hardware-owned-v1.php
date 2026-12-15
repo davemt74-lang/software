@@ -86,7 +86,7 @@ function vp3_hardware_owned_register_order_v1(PDO $pdo,string $orderId): int
         // A paid label alone is insufficient. This event is written only after
         // server-side provider verification and successful stock allocation.
         $q=$pdo->prepare("SELECT 1 FROM vp3_hardware_store_events_v1 WHERE order_id=? AND event_type='payment_verified' LIMIT 1");$q->execute([$orderId]);
-        if ($order['kind']!=='purchase'||empty($order['paid_at'])||empty($order['stripe_payment_id'])||!$q->fetchColumn()) return 0;
+        if ($order['kind']!=='purchase'||vp3_store_test_order_v1($pdo,$order)||empty($order['paid_at'])||empty($order['stripe_payment_id'])||!$q->fetchColumn()) return 0;
         $hash=hash('sha256',$order['snapshot_json']);
         $q=$pdo->prepare('SELECT snapshot_sha256,owner_user_id FROM vp3_hardware_owned_orders_v1 WHERE order_id=?');$q->execute([$orderId]);$registered=$q->fetch(PDO::FETCH_ASSOC);
         if ($registered) {
@@ -126,7 +126,7 @@ function vp3_hardware_owned_register_order_v1(PDO $pdo,string $orderId): int
 function vp3_hardware_owned_pending_orders_v1(PDO $pdo,int $owner,int $limit): array
 {
     $limit=max(1,min(11,$limit));
-    $q=$pdo->prepare("SELECT o.id FROM vp3_hardware_store_orders_v1 o WHERE o.owner_user_id=? AND o.kind='purchase' AND o.paid_at IS NOT NULL AND o.stripe_payment_id IS NOT NULL
+    $q=$pdo->prepare("SELECT o.id FROM vp3_hardware_store_orders_v1 o WHERE o.owner_user_id=? AND o.kind='purchase' AND ".vp3_store_history_filter_v1($pdo)." AND o.paid_at IS NOT NULL AND o.stripe_payment_id IS NOT NULL
         AND EXISTS(SELECT 1 FROM vp3_hardware_store_events_v1 e WHERE e.order_id=o.id AND e.event_type='payment_verified')
         AND NOT EXISTS(SELECT 1 FROM vp3_hardware_owned_orders_v1 r WHERE r.order_id=o.id) ORDER BY o.created_at,o.id LIMIT ".$limit);
     $q->execute([$owner]);return $q->fetchAll(PDO::FETCH_COLUMN);

@@ -60,7 +60,7 @@ function vp3_store_money_v6(PDO $pdo,array $user,string $action,array $d,?callab
     if($pdo->inTransaction())throw new LogicException('Payment review must run outside a transaction.');
     $live=vp3_hardware_store_scope_v1($pdo,$user,true);
     $id=vp3_hardware_id_v1($d['id']??null);$order=vp3_hardware_store_order_row_v1($pdo,$id);
-    if($order['kind']!=='purchase'||!$order['stripe_payment_id']||!$order['paid_at'])throw new RuntimeException('No verified charge for this order.',409);
+    if($order['kind']!=='purchase'||vp3_store_test_order_v1($pdo,$order)||!$order['stripe_payment_id']||!$order['paid_at'])throw new RuntimeException('No verified charge for this order.',409);
     $transport??='billing_stripe_request';
     if(($d['confirmed']??false)!==true)throw new InvalidArgumentException('Confirm this payment action.');
     vp3_store_refresh_charge_v6($pdo,$order,$transport);

@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__).'/includes/hardware-store-payments-v1.php';
-$config=['site'=>['base_url'=>'https://vp3.example.test'],'billing'=>['stripe'=>['secret_key'=>'sk_test_hardware_unit']],
+// Simulate sellable inventory using a dummy mode prefix. All payment traffic uses the local fixture.
+$config=['site'=>['base_url'=>'https://vp3.example.test'],'billing'=>['stripe'=>['secret_key'=>'rk_live_mock_only']],
     'hardware_store'=>['stripe_webhook_secret'=>'whsec_hardware_unit']];
 putenv('STRIPE_SECRET_KEY');putenv('VP3_HARDWARE_STRIPE_WEBHOOK_SECRET');
 $sequence=1;
@@ -95,7 +96,7 @@ $review=hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['revie
 hs_check($review['can_checkout']&&$review['subtotal_cents']===25000&&$review['shipping_cents']===900&&$review['total_cents']===25900,'Totals are exact integer amounts from server catalog');
 hs_check($review['items'][0]['kit_contents'][1]['included_with_product_id']===$component['id']&&$review['items'][0]['kit_contents'][1]['quantity_total']===4,'Review preserves included-child identity without adding a second retail charge');
 hs_check(!isset($review['items'][0]['order_line_id'])&&$review['hash']===hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['review']['hash'],'Review hashes are deterministic before order-line IDs are assigned');
-$config['billing']['stripe']['secret_key']='';hs_check(!hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['review']['can_checkout'],'Missing provider disables checkout');$config['billing']['stripe']['secret_key']='sk_test_hardware_unit';
+$config['billing']['stripe']['secret_key']='';hs_check(!hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['review']['can_checkout'],'Missing provider disables checkout');$config['billing']['stripe']['secret_key']='rk_live_mock_only';
 hs_check(!hs_call($buyer,'cart_review',['shipping'=>array_replace($ship,['country'=>'CA']),'email'=>$email])['review']['can_checkout'],'Unsupported shipping destination needs quote');
 $input=['request_id'=>hs_id(100),'cart_revision'=>1,'review_hash'=>$review['hash'],'shipping'=>$ship,'email'=>$email,'terms_accepted'=>true];
 $p=hs_call($admin,'product_save',['expected_revision'=>2,'product'=>hs_product($p,['price_cents'=>12600])])['product'];

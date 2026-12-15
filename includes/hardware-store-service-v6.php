@@ -80,12 +80,11 @@ function vp3_store_packages_v6(PDO $pdo,string $id,bool $lock=false):array
     return $out;
 }
 
-function vp3_store_ship_v6(PDO $pdo,array $order,int $actor,array $packages):array
+/** The readiness test uses this exact packing check without creating shipments. */
+function vp3_store_pack_v6(array $order,array $packages):array
 {
     if(!array_is_list($packages)||!$packages||count($packages)>30)throw new InvalidArgumentException('Use 1 to 30 packages.');
-    if(!in_array($order['fulfillment_status'],['processing','ready'],true)||vp3_store_packages_v6($pdo,$order['id'],true))
-        throw new RuntimeException('Cannot replace a shipment.',409);
-    $remaining=vp3_store_pieces_v6($order);$tracking=[];$urls=[];$taken=[];
+    $remaining=vp3_store_pieces_v6($order);$tracking=[];$boxes=[];$taken=[];
     foreach($packages as $box){
         if(!is_array($box)||!is_array($box['units']??null)||!array_is_list($box['units'])||!$box['units'])throw new InvalidArgumentException('Every package needs items.');
         vp3_hardware_store_fields_v1($box,['tracking','url','units']);
@@ -94,18 +93,29 @@ function vp3_store_ship_v6(PDO $pdo,array $order,int $actor,array $packages):arr
         $parsed=parse_url($url);
         if($url!==''&&(!is_array($parsed)||($parsed['scheme']??'')!=='https'||empty($parsed['host'])||isset($parsed['user'])||isset($parsed['pass'])||preg_match('/[\x00-\x20\x7f\\\\]/',$url)))throw new InvalidArgumentException('Use a valid HTTPS tracking link.');
         if(isset($taken[strtolower($number)]))throw new InvalidArgumentException('Use distinct tracking numbers.');
-        $taken[strtolower($number)]=true;$urls[]=$url;$contents=[];
+        $taken[strtolower($number)]=true;$contents=[];
         foreach($box['units'] as $id){
             if(!is_string($id)||!isset($remaining[$id]))throw new InvalidArgumentException('Pack each purchased item exactly once.');
             $tracking[$id]=$number;$contents[$id]=$remaining[$id]['name'];unset($remaining[$id]);
         }
-        $pdo->prepare('INSERT INTO vp3_store_packages_v6(id,order_id,tracking,tracking_url,contents_json,shipped_at) VALUES(?,?,?,?,?,?)')
-            ->execute([vp3_hardware_store_uuid_v1(),$order['id'],$number,$url,vp3_hardware_store_json_v1($contents),time()]);
+        $boxes[]=compact('number','url','contents');
     }
     if($remaining)throw new InvalidArgumentException('Assign every item to a package.');
+    return [$tracking,$boxes];
+}
+
+function vp3_store_ship_v6(PDO $pdo,array $order,int $actor,array $packages):array
+{
+    if(!in_array($order['fulfillment_status'],['processing','ready'],true)||vp3_store_packages_v6($pdo,$order['id'],true))
+        throw new RuntimeException('Cannot replace a shipment.',409);
+    [$tracking,$boxes]=vp3_store_pack_v6($order,$packages);
+    foreach($boxes as $box){
+        $pdo->prepare('INSERT INTO vp3_store_packages_v6(id,order_id,tracking,tracking_url,contents_json,shipped_at) VALUES(?,?,?,?,?,?)')
+            ->execute([vp3_hardware_store_uuid_v1(),$order['id'],$box['number'],$box['url'],vp3_hardware_store_json_v1($box['contents']),time()]);
+    }
     $first=reset($tracking);
     vp3_dispatch_ship_v4($pdo,$order,$actor,'shipped',$first,$tracking);
-    return [$first,$urls[0]];
+    return [$first,$boxes[0]['url']];
 }
 
 function vp3_store_delivered_v6(PDO $pdo,array $user,array $input):array
@@ -113,7 +123,7 @@ function vp3_store_delivered_v6(PDO $pdo,array $user,array $input):array
     return vp3_hardware_store_atomic_v1($pdo,static function()use($pdo,$user,$input){
         $actor=(int)vp3_hardware_store_scope_v1($pdo,$user,true)['id'];
         $row=vp3_hardware_store_order_row_v1($pdo,vp3_hardware_id_v1($input['id']??null),true);
-        if($row['payment_status']!=='paid'||$row['fulfillment_status']!=='shipped'||($input['expected_revision']??null)!==(int)$row['revision']||($input['confirmed']??false)!==true)
+        if(vp3_store_test_order_v1($pdo,$row)||$row['payment_status']!=='paid'||$row['fulfillment_status']!=='shipped'||($input['expected_revision']??null)!==(int)$row['revision']||($input['confirmed']??false)!==true)
             throw new RuntimeException('Review the shipped order and confirm delivery.',409);
         $pending=[];$target=null;
         foreach(vp3_store_packages_v6($pdo,$row['id'],true) as $p){

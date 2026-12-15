@@ -87,19 +87,23 @@ function vp3_store_attention_v6(PDO $pdo,int $owner,array $seen):?array
         LEFT JOIN vp3_hardware_notices_v6 n ON n.owner_user_id=o.owner_user_id AND n.source_seq=e.event_sequence AND n.source_kind IN ('order','offer')
         WHERE o.owner_user_id=? AND n.source_seq IS NULL AND (
         (o.kind='quote' AND o.fulfillment_status='quoted' AND e.event_type='offer_sent' AND e.event_sequence>?)
-        OR (o.kind='purchase' AND e.created_at>=? AND e.event_sequence>? AND e.event_type IN ('payment_verified','payment_review','payment_refunded','payment_restored','credit_accepted','fulfillment_updated','package_delivered','warranty_update','checkout_failed','late_payment_review','dispute_updated')))
+        OR (o.kind='purchase' AND e.created_at>=? AND e.event_sequence>? AND e.event_type IN ('payment_verified','payment_review','payment_refunded','payment_restored','credit_accepted','fulfillment_updated','package_delivered','warranty_update','checkout_failed','late_payment_review','dispute_updated','delivery_resolved')))
         ORDER BY CASE WHEN e.event_type='offer_sent' THEN 0 ELSE 1 END,e.event_sequence");
     $q->execute([$owner,(int)($seen['offer']??0),time()-604800,(int)($seen['order']??0)]);
     foreach($q as $r){
         $d=json_decode($r['detail_json'],true,24,JSON_THROW_ON_ERROR);
         $id=$r['id'];$short=substr($id,0,8);$kind='order';
         if($r['event_type']==='offer_sent'){
+            if(($d['checkout_kind']??null)==='test')continue;
             if(($d['version']??0)!==(int)$r['revision']||($d['expires_at']??0)<=time())continue;
             $kind='offer';
             $text='Hardware · Quote '.$short.' is ready for review. The offer is $'.number_format($d['total_cents']/100,2).
                 ($d['tax_mode']==='stripe_automatic'?' before tax':'').'. Open VP3 Store → My orders to review the items and terms.';
         }else{
+            $order=vp3_hardware_store_order_row_v1($pdo,$id);
+            if(vp3_store_test_order_v1($pdo,$order))continue;
             $detail=match($r['event_type']){
+                'delivery_resolved'=>'The store reviewed your delivery report. Open this order to see the resolution.',
                 'payment_verified'=>$r['payment_status']==='paid'?'Payment confirmed · $'.number_format(($d['total_cents']??$r['total_cents'])/100,2):'',
                 'payment_review','late_payment_review'=>$r['payment_status']==='review_required'?'Your payment is under review.':'',
                 'payment_refunded'=>$r['payment_status']==='refunded'?'Payment refunded.':'',

@@ -7,7 +7,9 @@ function setting(string $key,mixed $default=null):mixed{return $default;}
 function has_permission(string $key,?array $user=null,bool $currentRead=false):bool{return in_array($key,['account.access','chat.access'],true)||($key==='admin.access'&&($user['role']??'')==='admin');}
 function subscription_is_internal_admin(?array $user=null):bool{return ($user['role']??'')==='admin';}
 function vp3_participant_scope_v1():?array{return null;}
+// No provider transport is present. Both child processes must exercise the physical reservation path.
 function vp3_hardware_store_payment_ready_v1():bool{return true;}
+function vp3_hardware_store_payment_config_v1():array{return ['live'=>true];}
 function race_connect(string $dsn):PDO
 {
     $pdo=new PDO($dsn,getenv('VP3_TEST_MYSQL_USER')?:'root',getenv('VP3_TEST_MYSQL_PASS')?:'',[
@@ -47,6 +49,7 @@ try{
     foreach([2,3] as $owner){
         race_call($pdo,$owner,'cart_set',['expected_revision'=>0,'items'=>[['product_id'=>$product['id'],'quantity'=>1]]]);
         $email='buyer'.$owner.'@example.test';$review=race_call($pdo,$owner,'cart_review',['shipping'=>$shipping,'email'=>$email])['review'];
+        if($review['checkout_kind']!=='purchase')throw new RuntimeException('The last-unit race requires a physical reservation.');
         $inputs[$owner]=['request_id'=>vp3_hardware_store_uuid_v1(),'cart_revision'=>1,'review_hash'=>$review['hash'],'shipping'=>$shipping,'email'=>$email,'terms_accepted'=>true];
     }
     // Hold the winning reservation open while both other connections reach their writes.
