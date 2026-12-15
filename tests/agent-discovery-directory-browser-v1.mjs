@@ -33,8 +33,8 @@ export async function testDirectory(browser,mobile=browser){
       assert.equal(url.pathname,'/api/agent-discovery-v1.php');
       assert.equal(req.headers()['x-vp3-working-attention'],'owner');
       const data=req.postDataJSON();
-      assert.ok(['read','home_directory','personal_home','specialist_dashboard','education_home'].includes(data.action));
-      if(['pin','save','undo','reset'].includes(data.operation))writes.push([data.operation,data.kind]);
+      assert.ok(['read','home_directory','personal_home','specialist_dashboard','specialist_learning','education_home'].includes(data.action));
+      if(data.action!=='specialist_learning'&&['pin','save','undo','reset'].includes(data.operation))writes.push([data.operation,data.kind]);
       const json=await send(data);
       assert.ok(json.ok||[403,409,422,503].includes(json.status),json.error);
       if(hold&&data.operation==='list')await hold;
@@ -70,6 +70,74 @@ export async function testDirectory(browser,mobile=browser){
   try{
     const items=await next();
     const desk=await visit(browser,1360),phone=await visit(mobile,414);
+    // Exercise the guided composer with the production controller and one shared DB.
+    const review=async(p,id)=>{
+      await entry(p,id).locator('.vp3-directory-learn').click();
+      await dialog(p).locator('.vp3-learn-tag').waitFor();await fit(p);
+    };
+    const guided=async(p,question)=>{
+      const q=dialog(p).locator('.vp3-learn textarea');
+      await q.fill(question);await click(p,'Draft in Chat');await dialog(p).waitFor({state:'detached'});
+      const prompt=await p.locator('#chatInput').inputValue();
+      assert.ok(prompt.endsWith(question));
+      await p.locator('#chatInput').fill('');
+      const result=await send({fixture_turn:prompt});assert.ok(result.id);
+      if(question.endsWith('one')){
+        const other=await send({fixture_turn:'Unrelated private question'});
+        await p.evaluate(ids=>{
+          for(const id of ids){
+            const el=document.createElement('div');el.dataset.chatMessageId=id;el.dataset.chatMessageRole='assistant';
+            el.dataset.chatConversationId='11';document.querySelector('#chatThread').append(el);
+            window.dispatchEvent(new CustomEvent('vp3:chat-message-persisted',{detail:{element:el,conversationId:11,agentId:7}}));
+          }
+        },[other.id,result.id]);
+        await p.locator('[data-chat-message-id="'+result.id+'"] .vp3-guided-review').click();
+        assert.equal(await p.locator('[data-chat-message-id="'+other.id+'"] .vp3-guided-review').count(),0);
+        await dialog(p).getByLabel('Rating for reply '+result.id,{exact:true}).waitFor();
+      }else{await launch(p);await review(p,'brainstorm');}
+      return {prompt,id:result.id};
+    };
+    const rate=async(p,id,choice)=>{
+      const select=dialog(p).getByLabel('Rating for reply '+id,{exact:true});
+      await select.selectOption(choice);
+      await select.locator('..').getByRole('button',{name:'Save rating'}).click();
+      await dialog(p).getByText('Rating saved.',{exact:true}).waitFor();
+      await dialog(p).getByLabel('Rating for reply '+id,{exact:true}).locator('..').getByRole('button',{name:'Save rating',disabled:true}).waitFor();
+    };
+    await review(desk,'brainstorm');
+    for(const k of ['one','two']){
+      const result=await guided(desk,'Plan a project '+k);
+      assert.match(result.prompt,/Help me with Brainstorm\. Use your usual approach/);
+      await rate(desk,result.id,'next');
+    }
+    await review(phone,'brainstorm');await click(desk,'Preview suggestion');
+    await dialog(desk).getByText('Start 7-day trial',{exact:true}).waitFor();
+    await click(phone,'Preview suggestion');await click(phone,'Reload learning');
+    await click(phone,'Start 7-day trial');await dialog(phone).getByText('Trial started.').waitFor();
+    await click(desk,'Refresh');await dialog(desk).getByText('Seven-day trial',{exact:true}).waitFor();
+    await fit(desk);await fit(phone);
+    await phone.evaluate(()=>document.querySelector('#chatInput').value='Existing text');
+    await dialog(phone).locator('.vp3-learn textarea').fill('Try this');
+    await click(phone,'Draft in Chat');await dialog(phone).getByText(/Your question is still here/).waitFor();
+    assert.equal(await phone.locator('#chatInput').inputValue(),'Existing text');
+    await phone.evaluate(()=>document.querySelector('#chatInput').value='');
+    for(const k of ['three','four','five']){
+      const result=await guided(phone,'Plan a project '+k);
+      assert.match(result.prompt,/one inexpensive test with a success criterion/);
+      await rate(phone,result.id,'helpful');
+    }
+    await click(phone,'Keep this approach');await dialog(phone).getByText('Change saved.').waitFor();
+    await click(desk,'Refresh');await click(desk,'Undo last change');await dialog(desk).getByText('Last change undone.').waitFor();
+    await click(phone,'Back');await click(desk,'Back');
+    for(const kind of ['operator','education','curiosity']){
+      await review(phone,kind);await click(phone,'Pause learning');await click(phone,'Resume learning');
+      await dialog(phone).getByText('Learning resumed.').waitFor();await click(phone,'Back');
+    }
+    await open(phone,'tasks');await click(phone,'Try example');await click(phone,'Try with feedback');
+    const toolQuestion=dialog(phone).locator('.vp3-learn textarea');
+    await toolQuestion.waitFor();assert.match(await toolQuestion.inputValue(),/prioritize this work block/);
+    await click(phone,'Back');await entry(phone,'tasks').waitFor();
+    console.log('PASS cross-device learning, guided replies, stale approval, trial, keep, undo and tool handoff');
     await search(phone).fill('my wEeK');assert.equal(await entry(phone,'planning').count(),1);
     await search(phone).fill('planning');assert.equal(await entry(phone,'planning').count(),1);
     await search(phone).fill('nonexistent');await dialog(phone).getByText('No matches.',{exact:false}).waitFor();

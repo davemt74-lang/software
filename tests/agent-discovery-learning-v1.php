@@ -1,0 +1,115 @@
+<?php
+declare(strict_types=1);
+
+// Runs after the private owner, feature permissions and complete roster are installed.
+$lessonStart=$checks;
+$learn=static fn($kind)=>$write($full,['action'=>'specialist_learning','kind'=>$kind,'operation'=>'open'])['learning'];
+$step=static fn($l,$op,$more=[])=>$write($full,$more+['action'=>'specialist_learning','operation'=>$op,
+    'kind'=>$l['kind'],'stamp'=>$l['stamp'],'learning_revision'=>$l['revision'],'phase'=>$l['phase']])['learning'];
+$pair=static function(string $question,int $cid=11,array $extras=[],int $uid=1)use($pdo){
+    $u=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,created_at) VALUES(?,?,'user',?,CURRENT_TIMESTAMP)");
+    $u->execute([$cid,$uid,$question]);$mid=(int)$pdo->lastInsertId();
+    $a=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)");
+    $a->execute([$cid,'Private reply with content withheld from reviews',json_encode($extras+['chat_user_message_id'=>$mid])]);
+    return (int)$pdo->lastInsertId();
+};
+$vote=static function(array $l,string $choice)use($step){
+    $r=$l['replies'][0];
+    return $step($l,'rate',['reply'=>$r['reply'],'hash'=>$r['hash'],'choice'=>$choice]);
+};
+$answer=static function(array $l,string $choice)use($learn,$pair,$vote){
+    $pair($l['prefix'].'PRIVATE QUESTION '.bin2hex(random_bytes(5)));
+    return $vote($learn($l['kind']),$choice);
+};
+$stored=static fn($kind)=>vp3_personal_setting_read_v1($pdo,1,7,$kind,'response_learning');
+$catalog=static fn()=>vp3_initiative_specialist_plan_context_v1($pdo,$owner,vp3_initiative_policy_v1($owner,7),[],[]);
+$unique=[];
+foreach($full['directory']['items'] as $item){
+    $id=$item['id'];$l=$learn($id);
+    canvas_pipeline_check($l['kind']===$id&&$l['phase']==='learning'&&$l['effective']==='standard'&&$l['replies']===[]&&!$l['revision'],'Learning starts privately for '.$id);
+    $unique[$l['styles']['next']['cue']]=1;
+    $preview=$step($l,'preview',['style'=>'next']);
+    canvas_pipeline_check($preview['phase']==='preview'&&$preview['prefix']===$l['prefix']&&$learn($id)===$preview,'Preview is inert and persistent for '.$id);
+    $testing=$step($preview,'start');
+    canvas_pipeline_check($testing['phase']==='trial'&&$testing['until']>time()+604720&&str_contains($testing['prefix'],$l['styles']['next']['cue']),'Approved specialist-specific draft for '.$id);
+    $stop=$step($testing,'restore');
+    canvas_pipeline_check($stop['prefix']===$l['prefix']&&$stop['history'][0]['decision']==='restored','Reverted for '.$id);
+}
+canvas_pipeline_check(count($unique)===27,'Every specialist has a distinct next-step proposal');
+$tasks=$learn('tasks');$text=$tasks['prefix'].'PRIVATE QUESTION';
+$pair($text,12);$pair($text,11,['participant_tasks_v1'=>['participant_id'=>3]]);$pair($text,11,['chat_user_message_id'=>0]);
+$pair($text,11,['skip_brain_archive'=>true]);$pair($text,11,[],2);$pair('Unrelated question');
+canvas_pipeline_check($learn('tasks')['replies']===[],'Other Chats, participant posts, unlinked, protected and foreign replies cannot be scored');
+$reject(fn()=>$learn('ob1'),422,'No arbitrary specialist');
+$reject(fn()=>$step($tasks,'start'),409,'Approval requires a preview');
+$reject(fn()=>$step($tasks,'preview',['style'=>'next','scope'=>'other']),409,'Private scope');
+$reject(fn()=>$step($tasks,'preview',['style'=>'next','stamp'=>'wrong']),409,'Stale permission');
+$reject(fn()=>$step($tasks,'preview',['style'=>'next','execute'=>true]),422,'A decision cannot run a tool');
+$reject(fn()=>$step($tasks,'preview',['style'=>'script']),422,'No user supplied instruction');
+$reject(fn()=>$step($tasks,'preview',['style'=>'next','learning_revision'=>(string)$tasks['revision']]),409,'Strict revision types');
+$first=$pair($text);$l=$learn('tasks');
+canvas_pipeline_check(count($l['replies'])===1&&$l['replies'][0]['reply']===$first&&!str_contains(json_encode($l),'PRIVATE QUESTION'),'One exact verified reply, no content');
+$reject(fn()=>$step($l,'rate',['reply'=>$first,'hash'=>'obsolete','choice'=>'helpful']),409,'Changed reply refused');
+$reject(fn()=>$vote($l,'other'),422,'No free text as feedback');
+$one=$vote($l,'next');
+$reject(fn()=>$vote($l,'next'),409,'Concurrent second vote rejected');
+canvas_pipeline_check(!$one['recommendation']&&$vote($one,'next')===$one,'Duplicate votes and reads do not count');
+$correct=$vote($one,'helpful');
+canvas_pipeline_check($correct['comparison']['before']===[1,1],'Correction replaces a vote');
+$removed=$step($correct,'remove',['reply'=>$first,'hash'=>$correct['replies'][0]['hash']]);
+canvas_pipeline_check($removed['comparison']['before']===[0,0],'Withdraw feedback');
+$one=$vote($removed,'next');$two=$answer($one,'next');
+canvas_pipeline_check($two['recommendation']===['style'=>'next','count'=>2]&&$two['effective']==='standard','Repeated need proposes a change without applying it');
+$three=$answer($two,'helpful');
+$preview=$step($three,'preview',['style'=>'next']);
+$reject(fn()=>$step($three,'preview',['style'=>'short']),409,'Another device cannot replace preview');
+$trial=$step($preview,'start');
+$reject(fn()=>$step($preview,'start'),409,'Single-use confirmation');
+canvas_pipeline_check($trial['replies']===[]&&$trial['comparison']['before']===[1,3],'Historical replies never count as trial results');
+$plan=$catalog();
+canvas_pipeline_check(($plan['tasks']['operating_outline']['private_response_style']??null)===$trial['styles']['next']['cue']
+    &&!isset($plan['planning']['operating_outline']['private_response_style']),'Private planner uses only the scoped active guidance');
+$one=$answer($trial,'helpful');$two=$answer($one,'helpful');
+$reject(fn()=>$step($two,'keep'),409,'No premature keep');
+$three=$answer($two,'helpful');
+canvas_pipeline_check($three['comparison']['during']===[3,3]&&$three['comparison']['delta']===67&&$three['comparison']['can_keep'],'Before and trial evidence compared');
+$kept=$step($three,'keep');
+canvas_pipeline_check($kept['current']==='next'&&$learn('tasks')===$kept&&$kept['replies']===[]&&$kept['undo']==='standard','Kept across devices, fresh observation window');
+canvas_pipeline_check(!str_contains(json_encode($stored('tasks')),'PRIVATE QUESTION')&&!str_contains(json_encode($stored('tasks')),'Private reply'),'No source content retained');
+$paused=$step($kept,'pause');
+canvas_pipeline_check($paused['phase']==='paused'&&$paused['effective']==='standard'&&!isset($catalog()['tasks']['operating_outline']['private_response_style']),'Pause removes learned guidance from planning');
+$reject(fn()=>$step($paused,'preview',['style'=>'example']),409,'Paused rejects experiments');
+$back=$step($paused,'resume');
+$undo=$step($back,'undo');
+canvas_pipeline_check($undo['prefix']===$tasks['prefix']&&!$undo['undo'],'Undo restores prior preference');
+$bad=$step($step($undo,'preview',['style'=>'short']),'start');
+$bad=$answer($answer($bad,'example'),'example');
+canvas_pipeline_check($bad['phase']==='review'&&$bad['recommendation']['style']==='example'&&$bad['effective']==='standard','Two corrections stop the trial and suggest a revision');
+$reject(fn()=>$step($bad,'keep'),409,'Weak result cannot become permanent');
+$unrated=$step($bad,'remove',['reply'=>$bad['replies'][0]['reply'],'hash'=>$bad['replies'][0]['hash']]);
+canvas_pipeline_check($unrated['phase']==='review'&&$unrated['effective']==='standard','Removing feedback never silently restarts a stopped trial');
+$rev=$step($unrated,'revise',['style'=>'example']);
+canvas_pipeline_check($rev['candidate']==='example'&&$rev['phase']==='preview'&&$rev['comparison']['during']===[0,0],'Revised trial starts with clean metrics and fresh approval');
+$rev=$step($rev,'start');$row=$stored('tasks');$past=$row['body'];
+$past['test']['started']=time()-604801;$past['test']['until']=$past['test']['started']+604800;
+$update=$pdo->prepare("UPDATE agent_personal_settings_v1 SET body_json=? WHERE owner_user_id=1 AND agent_id=7 AND specialist='tasks' AND setting_name='response_learning'");
+$update->execute([json_encode($past)]);
+$expired=$learn('tasks');
+canvas_pipeline_check($expired['phase']==='review'&&$expired['effective']==='standard'&&!isset($catalog()['tasks']['operating_outline']['private_response_style']),'Seven-day overlay expires on the server with no worker');
+$reject(fn()=>$step($rev,'keep'),409,'A pre-expiry tab must refresh');
+$gone=$step($expired,'forget');
+canvas_pipeline_check(!$gone['history']&&!$gone['replies']&&!$gone['undo']&&$gone['revision']>$rev['revision'],'Forget prevents stale replay and leaves Chat untouched');
+$one=$answer($gone,'short');$two=$answer($one,'short');$reply=$two['replies'][0]['reply'];
+$pdo->exec('DELETE FROM chat_messages WHERE id='.(int)$reply);
+canvas_pipeline_check(!$learn('tasks')['recommendation'],'Deleted evidence no longer contributes');
+$reject(fn()=>$vote($two,'helpful'),409,'Cannot rate a deleted answer');
+$planning=$learn('planning');$setPlanning(false);
+$reject(fn()=>$learn('planning'),403,'Disabled specialist inaccessible');
+$setPlanning(true);
+$reject(fn()=>$step($planning,'preview',['style'=>'next']),409,'Stale settings cannot resume after reactivation');
+canvas_pipeline_check($learn('planning')['rebound']&&!$learn('planning')['history'],'New access period hides old work');
+canvas_pipeline_check(!vp3_personal_setting_read_v1($pdo,2,7,'tasks','response_learning')['revision']&&!vp3_personal_setting_read_v1($pdo,1,8,'tasks','response_learning')['revision'],'Per-owner and per-agent isolation');
+$update->execute(['{"format":2}']);
+$reject(fn()=>$learn('tasks'),409,'Future learning formats are not overwritten');
+$pdo->exec("DELETE FROM agent_personal_settings_v1 WHERE setting_name='response_learning'");
+echo 'SPECIALIST_LEARNING=PASS ('.($checks-$lessonStart)." checks)\n";

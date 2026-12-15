@@ -643,15 +643,48 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
     launcher.setAttribute('aria-haspopup','dialog');launcher.setAttribute('aria-label','My specialists');
     bar.append(launcher);
     let active=null,participant=0;
+    // Listen only after an explicit guided draft. A generic update or an adjacent
+    // message cannot receive the control unless the server verifies the pair.
+    let pending=null;
+    function clearReview(){
+      pending=null;
+      thread.querySelectorAll('.vp3-guided-review').forEach(n=>n.remove());
+    }
+    window.addEventListener('vp3:chat-message-persisted',async event=>{
+      const ticket=pending,post=event.detail?.element,id=Number(post?.dataset?.chatMessageId);
+      if(!ticket||ticket.expires<Date.now()||ticket.cid!==current()||ticket.scope!==state?.scope||
+        participant||event.detail.agentId!==agent||Number(event.detail.conversationId)!==ticket.cid||
+        !Number.isSafeInteger(id)||id<=ticket.floor||post.dataset.chatMessageRole!=='assistant'||
+        Number(post.dataset.chatConversationId)!==ticket.cid||ticket.seen.has(id)||ticket.seen.size>=4)return;
+      ticket.seen.add(id);
+      const ctl=new AbortController(),limit=setTimeout(()=>ctl.abort(),10000);
+      try{
+        const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:ctl.signal,
+          headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},
+          body:JSON.stringify({owner,agent,cid:ticket.cid,scope:ticket.scope,csrf_token:csrf,action:'specialist_learning',operation:'open',kind:ticket.kind})});
+        if(!response.ok)return;
+        const data=await response.json(),s=data.state,l=s?.learning;
+        if(!data.ok||pending!==ticket||!thread.contains(post)||participant||current()!==ticket.cid||s?.cid!==ticket.cid||
+          s.scope!==state?.scope||s.scope!==ticket.scope||s.owner!==owner||s.agent!==agent||l?.stamp!==ticket.stamp||
+          l.kind!==ticket.kind||l.prefix!==ticket.prefix||!l.replies.some(r=>r.reply===id&&!r.choice))return;
+        pending=null;
+        const b=button('Rate this reply',()=>{
+          if(ticket.cid===current()&&ticket.scope===state?.scope)start({kind:ticket.kind,reply:id});
+        },'vp3-guided-review');
+        (post.querySelector('.message-body')||post).append(b);
+      }catch{/* The same rating is always available from Specialists. */}
+      finally{clearTimeout(limit);}
+    });
+
     window.addEventListener('vp3:participant-task-context',event=>{
       participant=Number(event.detail?.participant_id)||0;
-      launcher.hidden=!!participant;if(participant)active?.close();
+      launcher.hidden=!!participant;if(participant){clearReview();active?.close();}
     });
     window.addEventListener('vp3:chat-specialists-changed',()=>active?.refresh());
     window.addEventListener('vp3:specialist-management-updated',event=>{
       if(event.detail?.ownerBinding===window.STONEFELLOW_SPECIALIST_MANAGEMENT?.ownerBinding)active?.check(event.detail?.state);
     });
-    function start(){
+    function start(target=null){
       const cid=current(),scope=state?.scope;
       if(active||participant||!cid||cid!==state?.cid||!scope||bar.hidden)return;
       const modal=node('dialog','','vp3-discovery vp3-specialist-homes'),head=node('header'),title=node('h2','My specialists');
@@ -717,7 +750,9 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
               go.append(node('strong',name),node('small',mode(item)));
               const pin=button(on?'Unpin':'Pin',()=>void load(null,id),'vp3-directory-pin');
               pin.setAttribute('aria-label',(on?'Unpin ':'Pin ')+name);pin.setAttribute('aria-pressed',String(on));
-              pin.disabled=!directory.editable;entry.dataset.specialist=id;entry.append(go,pin);list.append(entry);
+              const learning=button('Learning',()=>openLearning(item),'vp3-directory-learn');
+              learning.setAttribute('aria-label','Learning for '+name);
+              pin.disabled=!directory.editable;entry.dataset.specialist=id;entry.append(go,learning,pin);list.append(entry);
               if(id===focusId)(chosen?go:pin).focus();
             }
           }
@@ -762,6 +797,183 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           }));
         }
         if(hadFocus)(activity.querySelector('button')||activity).focus({preventScroll:true});
+      }
+      function openLearning(item,seed='',targetReply=0){
+        if(!visible()||request||!leave())return;
+        dashboard?.dispose();activity=null;clearTimeout(timer);chosen=item.id;
+        const root=node('div','','vp3-learn'),feedback=node('div','','vp3-learn-feedback');
+        const question=node('textarea'),compose=node('section'),resume=node('p','','vp3-d-hint');
+        question.rows=3;question.maxLength=5000;question.placeholder='What would you like to work on?';
+        question.value=seed;question.setAttribute('aria-label','Question for '+item.name);
+        const draft=button('Draft in Chat',()=>void update('check'),'vp3-d-primary');
+        const composeTitle=node('h3','Ask in private Chat');
+        compose.append(composeTitle,resume,question,row(draft));
+        let currentReview=null,waiting=false,changed=false,expiry=0;
+        const active=()=>visible()&&root.isConnected&&chosen===item.id;
+        dashboard={leave:()=>!waiting&&(!changed||window.confirm('Discard this unsent question?')),
+          dispose:()=>clearTimeout(expiry)};
+        question.addEventListener('input',()=>{changed=!!question.value.trim();});
+        back.hidden=false;title.textContent=item.name+' · Learning';body.replaceChildren(root);
+        modal.scrollTop=0;status.textContent='';void update('open');
+        function feedbackLink(r){
+          const a=node('a','Reply #'+r.reply);
+          const target=new URL('chat.php',location.href);
+          target.searchParams.set('agent',agent||'system');target.searchParams.set('conversation_id',cid);
+          target.searchParams.set('message_id',r.reply);
+          a.href=target.href;a.target='_blank';a.rel='noopener';
+          return a;
+        }
+        function render(l){
+          const style=id=>l.styles[id].label,cue=id=>l.styles[id].cue;
+          const trial=l.phase==='trial',review=l.phase==='review',preview=l.phase==='preview';
+          const during=trial||review,paused=l.phase==='paused';
+          const act=(title,op,data={},primary=false)=>button(title,()=>void update(op,data),primary?'vp3-d-primary':'');
+          const head=node('section','','vp3-learn-head');
+          const tag=node('div','','vp3-learn-tag');
+          tag.append(node('span',({learning:'Current approach',preview:'Preview',trial:'Seven-day trial',review:'Ready for review',paused:'Learning paused'})[l.phase]));
+          tag.append(act('Refresh','open'));head.append(tag);
+          root.replaceChildren(head);
+          if(l.rebound){
+            head.append(node('h3','Access changed'),hint('Earlier feedback is no longer in use. Clear the old learning record to start again.'),row(act('Clear old learning','forget')));
+            return;
+          }
+          head.append(node('h3',style(l.candidate||l.current)));
+          if(paused){
+            head.append(hint('Your saved approach is on hold. New guided trials and ratings are paused.'),row(act('Resume learning','resume',{},true)));
+          }else if(preview){
+            head.append(hint('Current approach · '+style(l.current)),node('p',cue(l.candidate),'vp3-learn-cue'),
+              hint('This changes guided Chat requests and eligible private planning for this specialist. Only your explicit ratings count. Two consecutive corrections or five ratings end the trial early.'),
+              row(act('Start 7-day trial','start',{},true),act('Dismiss','dismiss')));
+          }else{
+            if(l.candidate||l.current!=='standard')head.append(node('p',cue(l.candidate||l.current),'vp3-learn-cue'));
+            if(trial)head.append(hint('Active until '+new Date(l.until*1000).toLocaleString()+'. You can stop at any time.'));
+            if(review)head.append(hint('Trial ended. '+style(l.current)+' is back in use until you decide.'));
+            const scores=node('div','','vp3-learn-scores');
+            const metric=(name,[hits,total])=>{
+              const stat=node('div');stat.append(node('small',name),node('strong',hits+' of '+total+' helpful'));
+              const meter=node('progress');meter.max=total||1;meter.value=hits;meter.setAttribute('aria-label',name+' helpful replies');
+              stat.append(meter);scores.append(stat);
+            };
+            metric(during?'Before':'Last five ratings',l.comparison.before);
+            if(during)metric('Trial',l.comparison.during);
+            head.append(scores);
+            if(during){
+              const d=l.comparison.delta;
+              head.append(hint(d===null?'A comparison needs three ratings in each period.':d===0?'The helpful rates were equal.':
+                'Helpful replies went '+(d>0?'up ':'down ')+Math.abs(d)+' percentage points.'));
+              const actions=row();
+              if(l.comparison.can_keep)actions.append(act('Keep this approach','keep',{},true));
+              else head.append(hint('Keeping requires at least three trial ratings, a helpful majority and a higher rate when there is enough history to compare.'));
+              actions.append(act(trial?'Stop trial':'Restore original','restore'));head.append(actions);
+            }
+            if(l.recommendation){
+              const r=l.recommendation,card=node('div','','vp3-learn-suggestion');
+              card.append(node('strong','Suggested change · '+style(r.style)),hint('You requested this change on '+r.count+' separate replies.'),
+                node('p',cue(r.style)),act('Preview suggestion',during?'revise':'preview',{style:r.style},true));
+              head.append(card);
+            }
+            const choose=node('details');choose.append(node('summary',during?'Try another approach':'Choose a change to try'));
+            if(during)choose.append(hint('Choosing a revision ends this trial. The new approach needs your approval.'));
+            for(const [key,s] of Object.entries(l.styles)){
+              if(key===l.current||key===l.candidate)continue;
+              const b=act(s.label,during?'revise':'preview',{style:key});
+              b.classList.add('vp3-learn-choice');b.setAttribute('aria-label','Preview '+s.label);
+              b.append(node('small',s.cue));choose.append(b);
+            }
+            head.append(choose);
+            feedback.replaceChildren();
+            const section=node('section');section.append(node('h3','Rate guided replies'),
+              hint('Choose Helpful or the change you wanted. Changing a rating replaces it. Open a reply to review it in Chat.'));
+            const choices={helpful:'Helpful',short:'Too long',next:'Need a next step',proof:'Need evidence',example:'Need an example'};
+            for(const r of l.replies){
+              const card=node('article'),label=node('div','','vp3-learn-line');
+              label.append(feedbackLink(r),node('small',new Date(r.at).toLocaleString()));
+              const select=node('select');select.dataset.reply=r.reply;select.setAttribute('aria-label','Rating for reply '+r.reply);
+              select.append(new Option('Choose a rating',''));
+              for(const [key,name] of Object.entries(choices))select.append(new Option(name,key));
+              select.value=r.choice||'';
+              const ref={reply:r.reply,hash:r.hash};
+              const save=button('Save rating',()=>void update('rate',{...ref,choice:select.value}),'vp3-d-primary');
+              select.addEventListener('change',()=>{save.disabled=!select.value||select.value===r.choice;});
+              save.disabled=true;
+              card.append(label,row(select,save));
+              if(r.choice)card.append(act('Remove rating','remove',ref));
+              section.append(card);
+            }
+            if(l.replies.length){feedback.append(section);root.append(feedback);}
+            if(!review){
+              resume.textContent='The line below goes into your draft. Keep it when sending, then return here to rate the reply. Only you can send it.';
+              const note=node('p',l.prefix.trim(),'vp3-learn-cue');compose.querySelector('.vp3-learn-cue')?.remove();question.before(note);
+              root.append(compose);
+            }
+          }
+          const controls=node('section','','vp3-learn-privacy');
+          if(l.history.length){
+            const details=node('details');details.append(node('summary','Review history ('+l.history.length+')'));
+            for(const h of l.history){
+              const entry=node('div','','vp3-learn-event');
+              entry.append(node('strong',style(h.to)+' · '+h.decision),
+                hint(new Date(h.at*1000).toLocaleDateString()+' · Before '+h.before.join('/')+' helpful · Trial '+h.during.join('/')+' helpful'));
+              details.append(entry);
+            }
+            controls.append(details);
+          }
+          const actions=row();
+          if(l.undo&&l.phase==='learning')actions.append(act('Undo last change','undo'));
+          if(!paused)actions.append(act('Pause learning','pause'));
+          const forget=button('Forget learning',()=>{
+            if(window.confirm('Clear this specialist’s ratings, trials and learned preferences for this agent? Your Chat messages and saved prompts stay in place.'))void update('forget');
+          });
+          actions.append(forget);
+          controls.append(hint('Private to this agent and specialist. Learning stores ratings and message references. It cannot send messages or change permissions.'),actions);
+          root.append(controls);
+        }
+        async function update(operation,extra={}){
+          if(!active()||request||waiting)return;
+          const q=question.value.trim(),check=operation==='check';
+          if(check&&!q){question.focus();status.textContent='Enter a question first.';return;}
+          const old=currentReview;
+          const req=new AbortController(),limit=setTimeout(()=>req.abort(),15000);
+          request=req;waiting=true;root.inert=true;back.disabled=true;status.textContent=operation==='open'?'Loading…':check?'Checking…':'Saving…';
+          try{
+            const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:req.signal,
+              headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},
+              body:JSON.stringify({owner,agent,cid,scope,csrf_token:csrf,action:'specialist_learning',operation,kind:item.id,
+                ...(operation==='open'?{}:{stamp:old.stamp,learning_revision:old.revision,phase:old.phase}),...extra})});
+            if(!active())return;
+            if([401,403].includes(response.status)){modal.close();return;}
+            const data=await response.json(),s=data.state,l=s?.learning;
+            if(!active())return;
+            if(!response.ok||!data.ok)throw Error('refresh');
+            if(s.owner!==owner||s.agent!==agent||s.cid!==current()||s.scope!==scope||l?.kind!==item.id||
+              !Number.isSafeInteger(l.revision)||!l.stamp||!l.styles?.[l.effective]||!Array.isArray(l.replies)||
+              typeof l.prefix!=='string'||(operation!=='open'&&(old.stamp!==l.stamp||l.revision<old.revision))){modal.close();return;}
+            if(check){
+              if(l.prefix!==old.prefix||l.rebound||l.revision!==old.revision)throw Error('refresh');
+              if(chat()?.stageSpecialistPrompt?.(l.prefix+q,cid)===true){
+                pending={kind:item.id,cid,scope,stamp:l.stamp,prefix:l.prefix,floor:l.floor,expires:Date.now()+900000,seen:new Set()};
+                changed=false;modal.close();document.getElementById('chatInput')?.focus();return;
+              }
+              status.textContent='Chat is busy or has a draft. Your question is still here.';modal.scrollTop=0;return;
+            }
+            currentReview=l;render(l);modal.scrollTop=0;clearTimeout(expiry);
+            if(targetReply){
+              const select=root.querySelector('select[data-reply="'+targetReply+'"]');
+              targetReply=0;
+              if(select)requestAnimationFrame(()=>{if(active()){select.focus({preventScroll:true});select.scrollIntoView({block:'center'});}});
+            }
+            if(l.phase==='trial')expiry=setTimeout(()=>{if(active())void update('open');},Math.max(3000,l.remaining*1000+1000));
+            status.textContent=({rate:'Rating saved.',remove:'Rating removed.',start:'Trial started.',keep:'Change saved.',restore:'Original approach restored.',
+              undo:'Last change undone.',forget:'Learning cleared.',resume:'Learning resumed.',pause:'Learning paused.'})[operation]||'';
+          }catch{
+            if(!active())return;
+            status.replaceChildren(node('span','Could not confirm this version. '),button('Reload learning',()=>void update('open')));
+            modal.scrollTop=0;
+          }finally{
+            clearTimeout(limit);waiting=false;root.inert=false;
+            if(request===req){request=null;back.disabled=false;}
+          }
+        }
       }
       function renderHome(item,result){
         const id=item.id,stamp=result.home.stamp;
@@ -921,7 +1133,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         drawPrompts();
         preferences.append(node('h3','Preferences'),hint(item.mode==='proactive'?
           'Proactive · Can look for work within your permissions.':'On request · Works when you ask.'),
-          button('Specialist settings',()=>settings(id)));
+          row(button('Improve replies',()=>openLearning(item)),button('Specialist settings',()=>settings(id))));
         result.title=item.name;mountHome(body,result,id,{workspace,activity,drafts,preferences});
         if(!workspace.isConnected)throw Error('Invalid layout');
         back.focus({preventScroll:true});
@@ -931,7 +1143,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           tool.replaceChildren(hint('Loading tools…'));
           try{
             const {mountDashboard}=await import(moduleUrl.href);
-            if(live())mountDashboard({id,top,sources,tool,send,live,stage,node,hint,button,row,reveal,
+            if(live())mountDashboard({id,top,sources,tool,send,live,stage,node,hint,button,row,reveal,learn:text=>openLearning(item,text),
               save:saved.editable?(title,text)=>editPrompt({id:'',title,text}):null,
               openList:listId=>handoff(()=>window.VP3AgentActivityHub?.openTaskList?.(listId)===true)});
           }catch{
@@ -974,6 +1186,11 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
                 pin&&(d.revision!==directory.revision+1||d.stamp!==directory.stamp||d.pins.includes(pin)!==change.pinned))
               throw Error('Unconfirmed list');
             directory=d;renderList(pin||chosen);chosen='';
+            if(target){
+              const incoming=target;target=null;
+              const selected=d.items.find(i=>i.id===incoming.kind);
+              if(selected)queueMicrotask(()=>openLearning(selected,'',incoming.reply));
+            }
           }
         }catch{
           if(!visible())return;
@@ -987,7 +1204,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         }
       }
     }
-    return ()=>active?.close();
+    return ()=>{clearReview();active?.close();};
   }
   const closeDirectory=installDirectory();
   window.VP3Discovery=Object.freeze({open,imageControls,mountHome,refresh:()=>sync(),practiceCard:(lesson,save)=>trialCard({activity:lesson.activity,lesson,from:lesson.from},save),ready:()=>!!state?.trial&&state.cid===current()});
