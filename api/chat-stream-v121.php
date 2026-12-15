@@ -641,7 +641,9 @@ if(!empty($toolResult['handled'])){
     }else{
         $baseContext=agent_runtime_v125_span('chat.context',static fn():array=>chat_v121_context($query,$user,$principal,$agentContext,$conversationId),['conversation_id'=>$conversationId,'user_id'=>$userId,'agent_id'=>$agentScopeId]);$knowledgeBundle=knowledge_retrieval_v162_for_chat($pdo,$user,$principal,$query,$input['knowledge_scope']??null,$baseContext,$conversationId);$context=$knowledgeBundle['context'];$knowledgeContext=['scope'=>$knowledgeBundle['scope'],'citations'=>$knowledgeBundle['citations'],'provenance'=>$knowledgeBundle['provenance'],'homeserver_local_knowledge'=>$knowledgeBundle['homeserver_local_knowledge']];
         $streamResult=agent_runtime_v125_span('chat.ai_stream',static function()use($query,$history,$context,$user,$serviceContext,$emitText,$everyday):array{
-            return ai_v121_stream_chat_response($query,$history,vp3_everyday_context_v1($context,$everyday),$user,$emitText,$serviceContext);
+            // The closure owns this copy. Persist the original sources outside the stream.
+            $context=vp3_everyday_context_v1($context,$everyday);
+            return ai_v121_stream_chat_response($query,$history,$context,$user,$emitText,$serviceContext);
         },['conversation_id'=>$conversationId,'user_id'=>$userId,'agent_id'=>$agentScopeId]);
         $answer=trim((string)($streamResult['answer']??''));
         $streamPartial=!empty($streamResult['partial'])||connection_aborted();

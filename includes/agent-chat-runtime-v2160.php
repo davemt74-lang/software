@@ -1218,7 +1218,8 @@ $learnable=$brainAllowed&&!$ephemeralProtocol&&$allowConnectedSites&&!$archiveRe
     &&$participantActor===null&&!isset($input['working_context_ref'])&&empty($r6Packet['active'])&&!$emailRequest&&!$musicPerformanceRequest;
 $correction=$learnable&&vp3_everyday_correction_v1($query)
     ?vp3_everyday_turn_v1($pdo,$user,$principal,$activeAgentId,$conversationId,$userMessageId,$query):null;
-$imageTurn=$correction?null:vp3_agent_chat_image_turn_v2160($pdo,$user,$principal,$input,$query,$conversationId,$userMessageId,$imageContext);
+$imageTurn=null;
+if(!$correction)$imageTurn=vp3_agent_chat_image_turn_v2160($pdo,$user,$principal,$input,$query,$conversationId,$userMessageId,$imageContext);
 $publicResearchPlan=$allowConnectedSites&&!$ephemeralProtocol&&$initiativeReply===null?vp3_public_research_plan_v1($query):null;
 $meetingResearchPlan=!$ephemeralProtocol&&$initiativeReply===null?vp3_meeting_research_plan_v1($query):null;
 $youtubeFollowup=$allowConnectedSites&&!$ephemeralProtocol&&$initiativeReply===null&&!$youtubeHistoryRequest
