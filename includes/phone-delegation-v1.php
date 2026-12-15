@@ -14,7 +14,7 @@ function vp3_delegate_install_v1(PDO $pdo):void
     schema_metadata_ensure_index($pdo,'vp3_phone_plans_v1','idx_phone_plan_tick',['state','fire_at','owner_user_id']);
     schema_metadata_ensure_index($pdo,'vp3_phone_information_v1','idx_phone_work_watch',['work_watch','owner_user_id']);
     $pdo->exec("UPDATE vp3_phone_information_v1 SET work_watch=CASE WHEN work_id>0 AND work_next>0 AND work_due>updated_epoch+86400
-        THEN updated_epoch+86400 ELSE 0 END WHERE work_watch=-1");
+        THEN updated_epoch+86400 ELSE 0 END WHERE work_watch=-1 AND work_id>0");
 }
 
 // A new grant must never reactivate the old schedule, even before the next tick.
