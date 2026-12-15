@@ -139,7 +139,13 @@
       if(!s.loading&&s.explorer){if(s.draftId!==s.explorer.getId()){s.draftId=s.explorer.getId();s.savedId=null;s.build=null;s.baseline=null;s.pendingReport=null;savedServiceDefaults(s);sdkSummary(s);}changed(s);}
     }});s.draftId=s.explorer.getId();s.loading=false;
     s.live=window.VP3HardwareLiveV1?.mount(s.root,{...cfg,explorer:s.explorer,isActive:()=>active(s)});
+    s.production=window.VP3HardwareProductionV3?.mount({
+      root:field(s,'production-panel'),trigger:field(s,'production'),active:()=>active(s),
+      send:(action,data)=>request(s,action,{owner_id:cfg.ownerId,...data}),
+      pricing:()=>{if(!s.busy&&!s.dirty&&s.build&&!s.build.archived)s.cost?.show();else field(s,'cost').focus();}
+    });
     s.cost=window.VP3HardwareCostV2?.mount({
+      production:s.production,
       root:field(s,'cost-panel'),trigger:field(s,'cost'),active:()=>active(s),
       send:(action,data)=>request(s,action,{owner_id:cfg.ownerId,...data}),
       research:part=>{

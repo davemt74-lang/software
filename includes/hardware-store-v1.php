@@ -214,6 +214,7 @@ function vp3_hardware_store_product_view_v1(array $row,bool $admin=false,?PDO $p
     $out['kit_contents']=$contents['items'];$out['kit_contents_ready']=$contents['ready'];$out['kit_contents_issues']=$contents['issues'];
     $out['kit_items']=$admin?vp3_hardware_store_kit_items_v2($row):array_map(static fn(array $part):array=>['product_id'=>$part['product_id'],'quantity'=>$part['quantity_per_kit'],'included_with_product_id'=>$part['included_with_product_id']],$contents['items']);
     $out['purchase']=vp3_store_purchase_state_v1($out);
+    if($admin&&isset($row['production_count']))$out['production_count']=$row['production_count'];
     if($admin){$out['stock_on_hand']=$row['stock_on_hand']===null?null:(int)$row['stock_on_hand'];$out['stock_reserved']=(int)$row['stock_reserved'];}
     return $out;
 }
@@ -222,6 +223,10 @@ function vp3_hardware_store_catalog_v1(PDO $pdo,bool $admin=false): array
 {
     $q=$pdo->query('SELECT * FROM vp3_hardware_store_products_v1'.($admin?'':" WHERE status='published'").' ORDER BY kind,title,id LIMIT 300');
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);$components=vp3_hardware_store_product_graph_v2($pdo,array_column($rows,'id'));
+    if($admin){
+        $managed=vp3_production_inventory_v3($pdo,array_column(array_filter($rows,static fn($row)=>$row['kind']==='manufactured'),'id'));
+        foreach($rows as $i=>$r)if(isset($managed[$r['id']]))$rows[$i]['production_count']=$managed[$r['id']];
+    }
     return array_map(static fn(array $row):array=>vp3_hardware_store_product_view_v1($row,$admin,$pdo,1,$components),$rows);
 }
 
@@ -247,6 +252,17 @@ function vp3_hardware_store_product_save_v1(PDO $pdo,array $user,array $input): 
     return vp3_hardware_store_atomic_v1($pdo,function()use($pdo,$user,$p,$id,$expected,$sku,$title,$description,$lead,$kit,$price,$stock,$parts,$hardwareRevision,$image,$details,$kitItems):array{
         $live=vp3_hardware_store_scope_v1($pdo,$user,true);$row=vp3_hardware_store_product_row_v1($pdo,$id,true);
         if(($row?(int)$row['revision']:0)!==$expected)throw new RuntimeException('This product changed. Reload before saving.',409);
+        if($row&&$row['kind']==='manufactured'){
+            $managed=vp3_production_inventory_v3($pdo,[$id]);
+            if(isset($managed[$id])){
+                $currentStock=$row['stock_on_hand']===null?null:(int)$row['stock_on_hand'];
+                if($stock!==$currentStock||$hardwareRevision!==$row['hardware_revision']||$p['kind']!==$row['kind']
+                    ||$parts!==json_decode($row['bom_json'],true,16,JSON_THROW_ON_ERROR))
+                    throw new RuntimeException('The linked design controls its parts, revision and type. Transfer inspected units in Production to increase stock.',409);
+                if($p['status']==='published'&&$p['availability']==='in_stock'&&(!$image||!$description||!$managed[$id]||$stock>$managed[$id]))
+                    throw new RuntimeException('Add a photo and description and confirm inspected stock before offering this product for sale.',409);
+            }
+        }
         $details??=$row?vp3_hardware_store_details_view_v2($row,true):vp3_hardware_store_details_normalize_v2([]);
         $kitItems??=$row?vp3_hardware_store_kit_items_v2($row):[];
         $kitItems=vp3_hardware_store_kit_items_normalize_v2($kitItems,$id,$p['kind']);

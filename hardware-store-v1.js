@@ -437,6 +437,15 @@
         info.append(node('strong',kit.title),node('p',kit.sdk+' · Packed stock '+(kit.stock??'unknown')),node('p',kit.needs.join(' · ')||'Listing checks passed. Verify the physical kit separately.'));
         item.append(info,button('Review kit',()=>renderProductForm(s,s.catalog.find(p=>p.id===kit.id))));panel.append(item);
       }
+      for(const product of data.manufactured||[]){
+        const row=node('div',undefined,'vps-line'),info=node('div');
+        row.dataset.manufacturedProduct=product.id;
+        const source=product.released==null?'Manual inventory':product.released+' passed and transferred';
+        info.append(node('strong',product.title),node('p',[product.revision,source,'Available '+(product.stock??'unknown')].filter(Boolean).join(' · ')),
+          node('p',product.needs.join(' · ')||'Manufactured product checks passed.'));
+        row.append(info,button('Review product',()=>renderProductForm(s,s.catalog.find(p=>p.id===product.id))));
+        panel.append(row);
+      }
       if(data.overdue)panel.append(button('Check overdue reservations',()=>void operation(s,async()=>{
         const {outcomes}=await request(s,'review_reservations');
         apply(s,await request(s,'admin_bootstrap'));renderCatalog(s);
@@ -480,9 +489,15 @@
     saleGrid.append(label('Visibility',select('status',[['draft','Draft'],['published','Published'],['archived','Archived']],p.status)),label('Availability',select('availability',[['quote','Quote required'],['in_stock','In stock'],['coming_soon','Coming soon']],p.availability)),label('Price ('+(s.settings?.currency||'USD')+')',input('price',amount(p.price_cents),{inputMode:'decimal',placeholder:'Leave blank until priced'})),label('Stock on hand',input('stock_on_hand',p.stock_on_hand??'',{type:'number',min:'0',step:'1',placeholder:'Leave blank if not set'})));
     sale.append(saleGrid,inventoryNote,checkbox('ready','Approved for sale: the product, included parts and advertised service are ready to fulfill.',Boolean(p.ready)),note('Publishing makes the product visible. Checkout also requires a price, sufficient stock, a configured store and any required hardware review.'));form.append(sale);
     const syncKind=()=>{const isKit=kind.value==='kit';kit.root.hidden=!isKit;for(const control of kit.root.querySelectorAll('input,select,textarea,button'))control.disabled=!isKit;if(isKit)kit.root.querySelector('[data-repeat-add]').disabled=kit.rows.length>=80;descriptive.hidden=isKit;bomInput.disabled=isKit;linkedKit.disabled=!isKit;if(!isKit)linkedKit.value='';inventoryNote.textContent=isKit?'Inventory policy: completed, prepacked kits. Stock on hand counts finished kits ready to fulfill. Ordering a kit reserves that kit stock; loose component inventory is managed separately.':'Inventory policy: individual product. Stock on hand counts the physical units VP3 owns and can fulfill.';};kind.addEventListener('change',syncKind);syncKind();
+    if(p.production_count!=null){
+      kind.disabled=true;bomInput.readOnly=true;
+      form.elements.namedItem('hardware_revision').readOnly=true;
+      form.elements.namedItem('stock_on_hand').readOnly=true;
+      inventoryNote.textContent='Production controls stock, revision and components for this design. '+p.production_count+' inspected units transferred so far.';
+    }
     const save=button('Save product',()=>void operation(s,async()=>{
       if(!form.reportValidity())return;const v=new FormData(form),isKit=kind.value==='kit';
-      const bom=isKit?p.bom||[]:String(v.get('bom')||'').split('\n').map(row=>row.trim()).filter(Boolean).map(row=>{const parts=row.split('|');if(parts.length!==2||!parts[0].trim()||!/^\d+$/.test(parts[1].trim())||Number(parts[1].trim())<1)throw new Error('Write each included part as name | quantity.');return {name:parts[0].trim(),quantity:Number(parts[1].trim())};});
+      const bom=(isKit||p.production_count!=null)?p.bom||[]:String(v.get('bom')||'').split('\n').map(row=>row.trim()).filter(Boolean).map(row=>{const parts=row.split('|');if(parts.length!==2||!parts[0].trim()||!/^\d+$/.test(parts[1].trim())||Number(parts[1].trim())<1)throw new Error('Write each included part as name | quantity.');return {name:parts[0].trim(),quantity:Number(parts[1].trim())};});
       const kitItems=isKit?kit.read():[],parents=new Map();for(const item of kitItems){if(parents.has(item.product_id))throw new Error('Each component product can appear only once. Combine its quantities into one row.');parents.set(item.product_id,item.included_with_product_id);}for(const item of kitItems){const seen=new Set([item.product_id]);let parent=item.included_with_product_id;while(parent){if(!parents.has(parent))throw new Error('Choose an included-with parent that is present in this kit.');if(seen.has(parent))throw new Error('Included-with relationships cannot refer back to the same component.');seen.add(parent);parent=parents.get(parent);}}
       const imageUrl=String(v.get('image_url')||'').trim();if(imageUrl)checkedReference(imageUrl,'Product image');
       const next={id:p.id,sku:String(v.get('sku')).trim(),kind:kind.value,kit_id:isKit?linkedKit.value:'',title:String(v.get('title')).trim(),description:String(v.get('description')||'').trim(),status:String(v.get('status')),availability:String(v.get('availability')),price_cents:cents(v.get('price'),true),stock_on_hand:wholeNumber(v.get('stock_on_hand'),'stock quantity',true),bom,lead_time:String(v.get('lead_time')||'').trim(),hardware_revision:String(v.get('hardware_revision')||'').trim(),image_url:imageUrl,ready:v.has('ready'),kit_items:kitItems,details:{manufacturer:String(v.get('manufacturer')||'').trim(),mpn:String(v.get('mpn')||'').trim(),hardware_catalog_ref:String(v.get('hardware_catalog_ref')||'').trim(),notes:String(v.get('product_notes')||'').trim(),specs:specs.read(),sources:sources.read(),supplier_offers:offers.read()}};

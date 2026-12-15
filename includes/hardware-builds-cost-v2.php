@@ -225,7 +225,7 @@ function vp3_cost_review_v2(PDO $pdo,array $user,array $build,array $raw,bool $l
 
 function vp3_cost_request_v2(PDO $pdo,array $user,array $input):array
 {
-    if(!vp3_hardware_builds_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to enable hardware estimates.',503);
+    if(!vp3_hardware_builds_ready_v1($pdo,true,false))throw new RuntimeException('Run Database Upgrade to enable hardware estimates.',503);
     $action=$input['action'];
     $allowed=['action','id','owner_id','expected_revision'];
     if($action!=='cost_load')$allowed[]='plan_revision';

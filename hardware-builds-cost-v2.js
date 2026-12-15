@@ -34,9 +34,9 @@
     ['packaging','Packaging / unit ($)'],['shipping','Shipping / unit ($)'],['fee_bps','Processing (%)'],
     ['fixed_fee','Fixed fee / sale ($)'],['margin_bps','Target margin (%)']
   ];
-  function mount({root,trigger,active,send,research}){
+  function mount({root,trigger,active,send,research,production}){
     let build=null,plan=null,inputs=null,stamp=0,timer,busy=false,shellBusy=false,reviewed=false;
-    let notice,metrics,save,create,stage,refresh,exportButton,listing,approve,checks,editor;
+    let notice,metrics,save,create,stage,refresh,exportButton,listing,approve,checks,editor,compare;
     const rows=new Map();
     function sync(next,locked){
       shellBusy=locked;
@@ -53,11 +53,18 @@
       const saved=reviewed&&plan.matches,allow=saved&&!plan.totals.missing&&plan.inputs.retail>0&&!plan.checks.some(c=>c.severity==='block');
       save.disabled=busy||shellBusy||!reviewed||saved;
       exportButton.disabled=busy||!reviewed;
+      compare.disabled=busy||shellBusy||!saved;compare.title=saved?'Compare production quantities':'Save this estimate before comparing batches';
       refresh.disabled=busy;editor.disabled=busy;
       listing.hidden=!plan.can_create||!!plan.product_id;
       create.disabled=busy||shellBusy||!allow||!approve.checked;
       stage.textContent=!saved?'Save this estimate first.':!allow?'Resolve unpriced items, missing retail price or blocking checks.':'Review the fields below before creating the draft.';
       trigger.disabled=busy||shellBusy;
+    }
+    function show(){
+      if(!build||busy)return;
+      if(!plan)return void open();
+      root.hidden=false;sync(build,shellBusy);
+      root.scrollIntoView({block:'start'});
     }
     function toggle(){
       if(!build||busy)return;
@@ -168,8 +175,14 @@
         quoteFields(part,row);row.quotes.lastChild.querySelector('input').focus();queue(0);
       });
       const ask=button('Research in Chat',()=>research({...part,count:line.quantity*inputs.units}));
+      const sources=production?.sources(build,part,offer=>{
+        if(!active()||busy||!details.isConnected||line.quotes.length>=4)return false;
+        line.quotes.push(offer);quoteFields(part,row);queue(0);
+        row.quotes.lastChild.querySelector('input[name=stock]').focus();return true;
+      });
       details.append(group('vpc-fields',quantity,label('Source',row.source)),row.offers,
         group('vpc-row',...part.references.map(reference)),row.quotes,group('vpc-row',row.add,ask));
+      if(sources)details.append(sources);
       quoteFields(part,row);return details;
     }
     function render(){
@@ -189,6 +202,16 @@
       save=button('Save estimate',()=>write('cost_save'),true);save.id='vpc-save';
       refresh=button('Check prices',()=>queue(0));
       exportButton=button('Export estimate',download);
+      compare=button('Plan production',()=>{
+        if(!active()||busy||!reviewed||!plan.matches)return;
+        const currentBuild=build,approved=plan.review;
+        production?.plan(build,plan,units=>{
+          if(!active()||build!==currentBuild||!reviewed||plan.review!==approved||!plan.matches)return false;
+          const input=editor.querySelector('[name=units]');input.value=units;
+          input.dispatchEvent(new Event('input',{bubbles:true}));show();return true;
+        });
+      });
+      compare.id='vpc-production';compare.hidden=!production;
       const reload=button('Reload saved',()=>{if(!busy&&(reviewed&&plan.matches||window.confirm('Discard edits and load the saved estimate?')))void open();});
       listing=element('form',null,'vpc-listing');listing.id='vpc-listing';
       const description=element('textarea',null,'hw-input');Object.assign(description,{name:'description',required:true,maxLength:2000,rows:3});
@@ -200,7 +223,7 @@
         element('p',null,'vpc-transfer'),label('I approve these fields for a private Store draft.',approve),create);
       listing.querySelector('input[type=checkbox]').parentElement.className='hw-check';
       root.replaceChildren(group('vpc-row',element('h3','Cost & pricing'),hint(build.draft.name+' · revision '+build.revision)),metrics,
-        notice,group('vpc-row',save,refresh,exportButton,reload),editor,listing,group('vpc-link'));
+        notice,group('vpc-row',save,compare,refresh,exportButton,reload),editor,listing,group('vpc-link'));
     }
     function paint(){
       reviewed=true;controls();metrics.removeAttribute('aria-busy');
@@ -252,7 +275,7 @@
       const a=element('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));
       a.download='vp3-private-estimate-'+build.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
     }
-    return {sync,toggle,open};
+    return {sync,toggle,open,show};
   }
   window.VP3HardwareCostV2=Object.freeze({mount});
 })();
