@@ -111,8 +111,11 @@ function vp3_hardware_attention_v1(PDO $pdo,array $user,array $seen=[]):?array
             'text'=>'Hardware · You reported a failed '.$test['test'].' check on unit '.substr($event['id'],0,8).'. Open My hardware → Connect & Check to review the latest device readings and record a retest.'];
     }
     if(function_exists('setting')&&(string)setting('vp3_hardware_store_enabled_v1','1')!=='1')return null;
-    vp3_hardware_store_scope_v1($pdo,$user);
-    return vp3_store_attention_v6($pdo,$uid,$seen);
+    $live=vp3_hardware_store_scope_v1($pdo,$user);
+    $item=vp3_store_attention_v6($pdo,$uid,$seen);
+    if($item||!vp3_hardware_store_is_admin_v1($live))return $item;
+    require_once __DIR__.'/hardware-store-report-v7.php';
+    return vp3_store_signal_v7($pdo,$live);
 }
 
 /** Called by the existing private initiative worker only when higher-priority work has drained. */
@@ -140,6 +143,10 @@ function vp3_hardware_pending_v1(PDO $pdo,array $user,array $policy):bool
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
             VALUES (?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)")->execute([$cid,$item['text'],json_encode($context,JSON_THROW_ON_ERROR)]);
         $pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?')->execute([$cid,$owner]);
+        if($item['kind']==='business'){
+            vp3_store_signal_record_v7($pdo,$owner,$item);
+            return true;
+        }
         $delivery=vp3_store_phone_notice_v6($pdo,$owner,$item);
         $pdo->prepare('INSERT INTO vp3_hardware_notices_v6(owner_user_id,source_kind,source_seq,phone_result,created_at) VALUES(?,?,?,?,?)')
             ->execute([$owner,$item['kind'],$item['sequence'],$delivery,time()]);
