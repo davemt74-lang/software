@@ -104,7 +104,7 @@
     const reply=url.searchParams.get('response');
     const op=url.searchParams.get('follow'),exchange=url.searchParams.get('exchange_id'),version=Number(url.searchParams.get('version'));
     if(reply){
-      const labels={view:['View photo','Download file'],again:['Request another'],analyze:['Analyze photo']};
+      const labels={thread:['Conversation'],view:['View photo','Download file'],again:['Request another'],analyze:['Analyze photo']};
       if(op||resume||url.hash!=='#phone-communication-profile'||!Object.hasOwn(labels,reply)||!labels[reply].includes(link.textContent)
         ||!/^[a-f0-9]{32}$/.test(exchange||'')||!Number.isSafeInteger(version)||version<1)return;
     }else if(op){
@@ -143,6 +143,11 @@
     try{
       if(reply){
         if(!current()||document.hidden)return;
+        if(reply==='thread'){
+          await conversation(host,{message_id:mid,agent_id:initial.agent,conversation_id:cid,
+            device_id:id,exchange_id:exchange,version},current,group);
+          return;
+        }
         const confirmation=reply==='again'?'Send the same request to this phone again?':
           reply==='analyze'?'Send this photo to your configured AI provider for analysis? This may use account credits.':'';
         if(confirmation&&(!window.confirm(confirmation)||!current()))return;
@@ -186,9 +191,167 @@
         scope:{message_id:mid,agent_id:initial.agent,conversation_id:cid}});
     }catch(_error){if(current())host.textContent=reply?
       (_error.status===403||_error.status===404?'This response or permission is no longer available.':
+       reply==='thread'?'Could not load this conversation. Reopen the response to try again.':
        reply==='analyze'?'Analysis is unavailable or still in progress. Reopen the response to check.':
        reply==='again'?'Could not confirm a new request. Reopen the original response to check.':'This attachment could not be verified. Open the request to check.'):op?'Refresh the request to confirm its current status.':'Open Phone Tracking to check this connection.';}
     finally{inFlight.delete(key);link.removeAttribute('aria-busy');}
+  }
+  // Interpret a directed instruction only while the user has one explicit
+  // request open. The editable preview still needs a separate confirmation.
+  const previews=new WeakMap();
+  window.VP3PhoneFollowupDraftV1=message=>{
+    const match=/^\s*ask (?:him|her|them) (to|if|when|where|what|how|why)\s+(.+)$/i.exec(message);
+    const open=thread?.querySelectorAll('.phone-request-thread');
+    if(!match||open?.length!==1)return false;
+    const preview=previews.get(open[0]);
+    if(!preview)return false;
+    const verb=match[1].toLowerCase(),body=match[2].trim();
+    const kind=verb!=='to'?'question':/\b(?:image|photo|picture|snapshot|retake)\b/i.test(body)?'photo_request':
+      /\b(?:document|file|pdf)\b/i.test(body)?'file_request':'task';
+    const instruction=verb==='to'?'Please '+body:verb==='if'?'Can you confirm whether '+body:verb+' '+body;
+    return preview(kind,instruction[0].toUpperCase()+instruction.slice(1));
+  };
+  async function conversation(host,binding,current,group){
+    const box=el('section');
+    box.className='phone-request-thread';
+    box.setAttribute('aria-label','Request conversation');
+    host.replaceChildren(box);
+    const active=()=>box.isConnected&&current()&&!document.hidden;
+    const call=async(operation,extra={})=>{
+      if(!active())throw Error();
+      const result=await request('phone_response',{...binding,operation,...extra});
+      if(!active()||result.device_id!==binding.device_id||result.exchange_id!==binding.exchange_id)throw Error();
+      return result;
+    };
+    let busy=false;
+    async function render(feedback=''){
+      previews.delete(box);
+      const data=await call('thread');
+      const latest=data.items.find(row=>row.exchange_id===data.latest);
+      if(!latest)throw Error();
+      const status=el('p',feedback),timeline=el('ol'),tools=el('div'),gallery=el('div');
+      status.setAttribute('role','status');
+      tools.className='request-choices';
+      gallery.className='request-comparison';
+      const add=(node,label,run)=>{
+        const b=button(label);node.append(b);
+        b.addEventListener('click',async e=>{
+          if(!e.isTrusted||busy||!active())return;
+          busy=true;b.disabled=true;
+          try{await run();}
+          catch(error){
+            if(!active())return;
+            if([403,404].includes(error.status)){box.textContent='Access to this request has changed.';return;}
+            status.textContent=error.status===429?'Request limit reached. Try again later.':
+              error.status===409?'This conversation changed. Refresh before continuing.':
+              'Could not verify the result. Refresh the conversation before retrying.';
+          }finally{busy=false;b.disabled=false;}
+        });
+        return b;
+      };
+      const head=el('div');head.className='request-choices';
+      head.append(el('strong',data.phone+' · Request #'+data.root.slice(0,8)+(data.resolved?' · Resolved':'')));
+      add(head,'Refresh',()=>render());
+      add(head,'Close',()=>box.remove());
+      box.replaceChildren(head,timeline,gallery,status,tools);
+      const photos=[];
+      const show=async(row,target)=>{
+        const file=await call('thread_file',{target:row.exchange_id});
+        if(file.target!==row.exchange_id||file.photo!==(row.kind==='photo_request'))throw Error();
+        await displayFile(file,target,row.exchange_id,active);
+      };
+      const names={question:'Question',availability:'Availability',task:'Task',photo_request:'Photo',file_request:'File'};
+      for(const row of data.items){
+        const li=el('li'),view=el('div');
+        const label=row.review===2?'Resolved':row.review===1?'Receipt confirmed':row.state;
+        li.append(el('small',names[row.kind]+' · '+label+' · '+new Date(row.created_epoch*1000).toLocaleString()));
+        if(row.message)li.append(el('p',row.message));
+        if(row.response)li.append(el('p','Phone · '+row.response));
+        const photo=row.kind==='photo_request';
+        if(row.attachment){
+          if(photo)photos.push(row);
+          add(li,photo?'Open photo':'Download attachment',()=>show(row,view));
+        }else if(row.state==='completed'&&(photo||row.kind==='file_request'))li.append(el('small','Attachment unavailable'));
+        li.append(view);timeline.append(li);
+      }
+      if(photos.length>=2){
+        const choose=index=>{
+          const select=el('select');
+          select.setAttribute('aria-label',index?'Right photo':'Left photo');
+          photos.forEach((row,i)=>select.add(new Option('Photo '+(i+1)+' · '+(row.response||row.message).slice(0,42),String(i))));
+          select.selectedIndex=photos.length-2+index;
+          select.addEventListener('change',()=>gallery.replaceChildren());
+          tools.append(select);return select;
+        };
+        const left=choose(0),right=choose(1);
+        add(tools,'Compare photos',async()=>{
+          if(left.value===right.value){status.textContent='Choose two different photos.';return;}
+          const pair=[photos[left.value],photos[right.value]];
+          gallery.replaceChildren();
+          const figures=pair.map(row=>{
+            const figure=el('figure'),image=el('div');
+            figure.append(image,el('figcaption',row.response||row.message));
+            return {figure,image};
+          });
+          try{
+            await Promise.all(pair.map((row,i)=>show(row,figures[i].image)));
+            if(active()&&photos[left.value]===pair[0]&&photos[right.value]===pair[1]){
+              gallery.replaceChildren(...figures.map(x=>x.figure));
+              gallery.scrollIntoView({block:'nearest'});
+            }
+          }catch(e){gallery.replaceChildren();throw e;}
+        });
+      }
+      if(data.resolved)return;
+      const change=async(operation,question,extra,success)=>{
+        if(!window.confirm(question)||!active())return;
+        status.textContent='Saving…';
+        await call(operation,{stamp:data.stamp,confirmed:true,...extra});
+        if(operation!=='receive')group.querySelector('a[href*="response=again"]')?.remove();
+        await render(success);
+      };
+      if(!latest.review)add(tools,'Confirm receipt',()=>change('receive','Confirm receipt of the latest response to this phone?',{},'Receipt confirmed.'));
+      if(!data.waiting)add(tools,'Mark resolved',()=>change('resolve','Mark this request resolved and tell the phone holder?',{},'Request resolved.'));
+      const prompts=data.prompts;
+      const draft=message=>{
+        const input=document.getElementById('chatInput');
+        if(!input||input.value.trim()){status.textContent='Finish your current Chat draft first.';return;}
+        input.value=message;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+        status.textContent='Draft placed in Chat for review. Nothing has been sent.';
+      };
+      add(tools,'Draft my task',()=>draft('Create a task to '+prompts.personal_task));
+      add(tools,'Draft reminder',()=>draft('Remind me tomorrow at 9 AM to follow up on phone request #'+data.root.slice(0,8)+' — '+latest.message));
+      if(data.waiting){box.append(el('p','Waiting for the phone to respond.'));return;}
+      const form=el('div'),type=el('select'),message=el('textarea');
+      type.setAttribute('aria-label','Follow-up type');
+      message.setAttribute('aria-label','Follow-up instructions');
+      message.rows=3;message.maxLength=1000;
+      const options={question:'Ask for clarification',photo_request:photos.length?'Request a retake':'Request a photo',file_request:'Request a file',task:'Request a task'};
+      for(const [key,name] of Object.entries(options))type.add(new Option(name,key));
+      let suggested='';
+      const suggest=()=>{
+        if(!message.value.trim()||message.value===suggested)message.value=prompts[type.value];
+        suggested=prompts[type.value];
+      };
+      type.addEventListener('change',suggest);suggest();
+      form.append(el('strong','Follow up on the latest response'),type,message);
+      add(form,'Use suggestion',()=>{message.value=prompts[type.value];message.focus();});
+      add(form,'Send follow-up',()=>{
+        const text=message.value.trim();
+        if(!text||new TextEncoder().encode(text).length>1000){status.textContent='Enter instructions up to 1,000 bytes.';return;}
+        return change('follow',options[type.value]+' for '+data.phone+'?\n\n'+text,{kind:type.value,message:text},'Follow-up sent.');
+      });
+      box.append(form);
+      previews.set(box,(kind,text)=>{
+        if(!active()||busy||text.length>1000)return false;
+        if(message.value!==suggested&&message.value.trim()&&!window.confirm('Replace your edited follow-up draft?'))return 'kept';
+        type.value=kind;message.value=text;
+        status.textContent='Review this follow-up for '+data.phone+' before sending.';
+        message.focus();message.scrollIntoView({block:'center'});
+        return 'prepared';
+      });
+    }
+    await render();
   }
   async function displayFile(value,host,exchange,current){
     const f=value.file,extensions={'image/jpeg':'jpg','image/png':'png','application/pdf':'pdf','text/plain':'txt'};

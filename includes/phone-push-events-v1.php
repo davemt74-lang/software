@@ -95,6 +95,14 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
             ||!vp3_phone_communication_ready_v1($pdo)||!vp3_phone_information_ready_v1($pdo))return null;
         $p=vp3_phone_communication_row_v1($pdo,$d);
         if(!vp3_phone_information_allowed_v1($p)||(int)$p['revision']!==$revision)return null;
+        $wake=(int)($source['wake_revision']??0);
+        if(in_array($wake,[VP3_REQUEST_REVIEW_WAKE+1,VP3_REQUEST_REVIEW_WAKE+2],true)){
+            if(!vp3_request_thread_ready_v1($pdo))return null;
+            $review=vp3_phone_sql_v1($pdo,"SELECT response_review FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=?
+                AND exchange_id=? AND profile_id=? AND profile_revision=? AND state='completed' AND created_epoch>?",
+                [$d['owner_user_id'],$d['id'],$id,$p['profile_id'],$revision,$now-VP3_PHONE_INFO_RETENTION_V1])->fetchColumn();
+            return $review&&($opening||(int)$review===$wake-VP3_REQUEST_REVIEW_WAKE)?['tab'=>'requests','exchange_id'=>$id]:null;
+        }
         $q=vp3_phone_sql_v1($pdo,"SELECT state,version FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?
             AND profile_id=? AND profile_revision=? AND expires_epoch>?",
             [(int)$d['owner_user_id'],$d['id'],$id,$p['profile_id'],$revision,$now]);
@@ -295,10 +303,12 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             $count=count($target['item_refs']);
             $caption=[$count.' email '.($count===1?'draft':'drafts').' ready'];
         } elseif ($type==='agent_request') {
-            $request=vp3_phone_sql_v1($pdo,'SELECT kind,message FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$owner,$current['id'],$id])->fetch(PDO::FETCH_ASSOC);
+            $request=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$owner,$current['id'],$id])->fetch(PDO::FETCH_ASSOC);
             if (!$request) return $empty;
             $caption=vp3_phone_action_caption_v1($request['kind'],$ownerName);
-            if(!empty($source['wake_revision']))$caption[0]='Reminder · '.$caption[0];
+            if(!empty($request['response_review']))$caption[0]=$ownerName.((int)$request['response_review']===2?' marked your request resolved':' confirmed receipt of your response');
+            elseif(!empty($source['wake_revision']))$caption[0]='Reminder · '.$caption[0];
+            elseif(!empty($request['thread_root']))$caption[0]='Follow-up · '.$caption[0];
             if ($mode==='preview' && trim($request['message'])!=='') $caption[1]=$request['message'];
         } elseif ($type==='private_chat') {
             $caption=vp3_phone_action_caption_v1('private_chat',$ownerName);

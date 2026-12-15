@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/phone-transactions-v1.php';
 require_once __DIR__.'/phone-information-files-v1.php';
 require_once __DIR__.'/phone-followup-v1.php';
+require_once __DIR__.'/phone-request-thread-v1.php';
 
 /** PS5A: bounded, explicit text exchange. No device sensor, file or model access. */
 const VP3_PHONE_INFO_TTL_V1=86400;
@@ -25,6 +26,7 @@ function vp3_phone_information_install_v1(PDO $pdo,string $options):void
         catch(PDOException $error){if(!schema_metadata_column_exists($pdo,'vp3_phone_information_v1','remind_epoch'))throw $error;}
     }
     vp3_followup_install_v1($pdo);
+    vp3_request_thread_install_v1($pdo);
     // Content-free deletion receipts fence delayed retries and preserve send budgets.
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_information_deleted_v1(
         owner_user_id INT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,exchange_id CHAR(32) NOT NULL,
@@ -129,7 +131,8 @@ function vp3_phone_information_view_v1(array $r,array $p,int $now):array
     $state=vp3_phone_information_state_v1($r,$p,$now);
     $hidden=in_array($state,['expired','canceled'],true);
     return ['exchange_id'=>$r['exchange_id'],'version'=>(int)$r['version'],'kind'=>$r['kind'],'state'=>$state,
-        'remind_epoch'=>$state==='pending'?(int)($r['remind_epoch']??0):0,'message'=>$hidden?'':$r['message'],'response'=>$hidden?'':$r['response'],'created_epoch'=>(int)$r['created_epoch'],
+        'thread_root'=>$r['thread_root']??$r['exchange_id'],'thread_step'=>(int)($r['thread_step']??0),
+        'review'=>(int)($r['response_review']??0),'remind_epoch'=>$state==='pending'?(int)($r['remind_epoch']??0):0,'message'=>$hidden?'':$r['message'],'response'=>$hidden?'':$r['response'],'created_epoch'=>(int)$r['created_epoch'],
         'updated_epoch'=>(int)$r['updated_epoch'],'expires_epoch'=>(int)$r['expires_epoch']];
 }
 function vp3_phone_information_list_v1(PDO $pdo,array $d,array $p,int $now,?string $focus=null):array
@@ -278,6 +281,7 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
             vp3_phone_information_need_v1($holder&&vp3_phone_file_request_kind_v1($r['kind'])&&($input['share_confirmed']??null)===true,403);
             vp3_phone_information_need_v1(vp3_phone_file_available_v1($pdo),503);
             $file=vp3_phone_file_parse_v1($input['file_base64']??null,$r['kind']==='photo_request');
+            $response=vp3_reply_caption_v1($input);
             $next='completed';$from=['accepted'];break;
         default:throw new RuntimeException('Unknown information action.',422);
     }

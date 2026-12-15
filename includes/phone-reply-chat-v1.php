@@ -40,6 +40,9 @@ function vp3_reply_card_v1(PDO $pdo,int $uid,int $aid,int $cid,string $device,st
     $file=vp3_phone_file_request_kind_v1($r['kind']);
     $verb=$file?($photo?' submitted a photo':' submitted a file'):' replied';
     $text=$name.$verb.($file?' for “':' to “').$r['message'].'”'.($file?'.':"\n".$r['response']);
+    if($file&&$r['response']!=='')$text.="\n".$r['response'];
+    if(!empty($r['thread_root']))$text.="\nFollow-up · Request #".substr($r['thread_root'],0,8);
+    if(!empty($r['response_review']))$text.="\n".((int)$r['response_review']===2?'Resolved':'Receipt confirmed');
     $meta=$file?vp3_phone_file_metadata_v1($pdo,$scope):null;
     $available=$file&&vp3_phone_file_view_v1($r,['revision'=>$r['profile_revision']],$now,$meta)!==null;
     $base='/phone-tracking.php?device_id='.$device.'&profile=information&exchange_id=';
@@ -49,10 +52,13 @@ function vp3_reply_card_v1(PDO $pdo,int $uid,int $aid,int $cid,string $device,st
     if($available)$actions[]=$action($photo?'View photo':'Download file','view');
     elseif($file)$text.="\nThe attachment is no longer available.";
     if(vp3_phone_information_test_origin_v1($pdo,$uid,$exchange)===null&&empty($r['call_companion'])){
+        $thread=isset($r['response_review'])&&vp3_reply_destination_v1($pdo,$uid,$aid,$cid,$r);
+        if($thread)$actions[]=$action('Conversation','thread');
         $another=vp3_reply_another_id_v1($r);
         $child=vp3_phone_sql_v1($pdo,'SELECT state FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$uid,$device,$another])->fetchColumn();
+        $continued=$thread&&vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND thread_parent=?',[$uid,$device,$exchange])->fetchColumn();
         if($child)$actions[]=$action('View new request','',$another);
-        elseif(!vp3_phone_information_delete_ready_v1($pdo)||!vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_information_deleted_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$uid,$device,$another])->fetchColumn())
+        elseif(!$continued&&empty($r['response_review'])&&(!vp3_phone_information_delete_ready_v1($pdo)||!vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_information_deleted_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$uid,$device,$another])->fetchColumn()))
             $actions[]=$action('Request another','again');
     }
     if($available&&$photo&&($review=vp3_reply_review_v1($pdo,$scope,$now))&&hash_equals($review['digest'],$meta['digest'])){
@@ -87,12 +93,14 @@ function vp3_reply_authorize_v1(PDO $pdo,int $uid,array $input):array
 function vp3_reply_action_v1(PDO $pdo,int $uid,array $input,?callable $vision=null):array
 {
     $op=$input['operation']??'';
-    vp3_phone_information_need_v1(in_array($op,['view','again','analyze'],true));
-    vp3_phone_information_need_v1($op==='view'||($input['confirmed']??null)===true,403);
+    vp3_phone_information_need_v1(in_array($op,['view','again','analyze','thread','thread_file','follow','receive','resolve'],true));
+    vp3_phone_information_need_v1(in_array($op,['view','thread','thread_file'],true)||($input['confirmed']??null)===true,403);
     $result=vp3_phone_transaction_v1($pdo,static function()use($pdo,$uid,$input,$op){
         [$user,$d,$p,$r]=vp3_reply_authorize_v1($pdo,$uid,$input);
         $now=time();$scope=vp3_phone_file_scope_v1($r);
         $base=['device_id'=>$d['id'],'exchange_id'=>$r['exchange_id']];
+        if(!in_array($op,['view','analyze'],true)&&($op!=='again'||isset($r['response_review'])))
+            return vp3_request_thread_action_v1($pdo,$d,$p,$r,$input,$now);
         if($op==='again'){
             vp3_phone_information_need_v1(vp3_phone_information_test_origin_v1($pdo,$uid,$r['exchange_id'])===null&&empty($r['call_companion']),403);
             $id=vp3_reply_another_id_v1($r);

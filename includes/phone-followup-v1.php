@@ -34,7 +34,7 @@ function vp3_followup_events_v1(PDO $pdo,array $d,array $p,array $ids):array
     $sql="SELECT source_id,source_wake_revision,state,created_epoch,updated_epoch,expires_epoch,available_epoch,
         client_observed_epoch,opened_epoch,provider_accepted_epoch,last_code,$preview
         FROM vp3_phone_push_outbox_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=?
-        AND source_type='agent_request' AND source_revision=? AND source_id IN ($marks)
+        AND source_type='agent_request' AND source_wake_revision<1000000000 AND source_revision=? AND source_id IN ($marks)
         ORDER BY source_wake_revision DESC,created_epoch DESC,event_ref DESC";
     $events=[];
     foreach(vp3_phone_sql_v1($pdo,$sql,[$d['owner_user_id'],$d['id'],$d['token_hash'],$p['revision'],...$ids])->fetchAll(PDO::FETCH_ASSOC) as $event)
