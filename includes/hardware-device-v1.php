@@ -4,10 +4,13 @@ require_once __DIR__.'/hardware-owned-v1.php';
 require_once __DIR__.'/hardware-device-contract-v1.php';
 require_once __DIR__.'/hardware-device-schema-v1.php';
 require_once __DIR__.'/private-owner-chat-v1.php';
+require_once __DIR__.'/hardware-device-products-v5.php';
 
 /** Owner actions and per-installation device authority share storage, never credentials. */
 final class Vp3DeviceServiceV1
 {
+    use Vp3ProductDevicesV5;
+
     private Closure $clock;
     private ?int $transactionOwner=null;
     public function __construct(private PDO $pdo,?callable $clock=null)
@@ -29,7 +32,7 @@ final class Vp3DeviceServiceV1
     private function fail(string $code,string $message,int $status=409): never
     {throw new Vp3DeviceExceptionV1($code,$message,$status);}
     private function ready(): void
-    {if(!vp3_device_ready_v1($this->pdo))$this->fail('UNAVAILABLE','Run Database Upgrade to enable device connections.',503);}
+    {if(!vp3_device_ready_v1($this->pdo,true))$this->fail('UNAVAILABLE','Run Database Upgrade to enable device connections.',503);}
     private function ownerScope(array $actor,bool $lock=false): array
     {
         $owner=(int)($actor['id']??0);
@@ -66,6 +69,7 @@ final class Vp3DeviceServiceV1
     }
     private function profile(mixed $value): string
     {
+        if($value==='manufactured-v5'&&$this->productEnabled())return $value;
         if(!is_string($value)||!isset(vp3_device_contract_v1()['profiles'][$value]))$this->fail('CAPABILITY_UNAVAILABLE','Choose a supported kit profile.',422);
         return $value;
     }
@@ -109,7 +113,7 @@ final class Vp3DeviceServiceV1
             foreach($ids as $id)$this->query('DELETE FROM '.$table.' WHERE '.$key.'=?',[$id]);
         }
     }
-    private function report(array $row,mixed $payload): array
+    private function report(array $row,mixed $payload,?array $product): array
     {
         $data=vp3_device_fields_v1($payload,['firmware_version','sdk_version','components'],['source','board_link']);
         $out=['firmware_version'=>vp3_device_text_v1($data['firmware_version'],64),'sdk_version'=>vp3_device_text_v1($data['sdk_version'],64),'components'=>[]];
@@ -120,7 +124,7 @@ final class Vp3DeviceServiceV1
             ||($row['kind']==='simulated'&&$source!=='simulation')||($row['kind']==='physical'&&$source==='simulation')
             ||($source==='simulation'&&$link!=='unverified'))$this->fail('INVALID_MESSAGE','Use a recognized report source and board link.',422);
         $out['source']=$source;$out['board_link']=$link;
-        $allowed=vp3_device_contract_v1()['profiles'][$row['profile']]['components'];
+        $allowed=$product['parts']??vp3_device_contract_v1()['profiles'][$row['profile']]['components'];
         $parts=vp3_device_fields_v1($data['components'],[],$allowed);
         foreach($parts as $id=>$part){
             $item=vp3_device_fields_v1($part,['state'],['error_code','measurements']);
@@ -132,7 +136,7 @@ final class Vp3DeviceServiceV1
                 $clean['error_code']=$item['error_code'];
             }
             if(isset($item['measurements'])){
-                $ranges=vp3_device_contract_v1()['measurements'][$id]??[];
+                $ranges=vp3_device_contract_v1()['measurements'][$id]??($product?vp3_device_contract_v1()['manufactured']['measurements'][$id]??[]:[]);
                 $metrics=vp3_device_fields_v1($item['measurements'],[],array_keys($ranges));
                 foreach($metrics as $key=>$value)$clean['measurements']->$key=vp3_device_integer_v1($value,$ranges[$key][0],$ranges[$key][1]);
             }
@@ -147,10 +151,13 @@ final class Vp3DeviceServiceV1
             &&(int)$row['session_until']>$now&&$row['last_seen_at']!==null&&(int)$row['last_seen_at']<=$now&&$now-(int)$row['last_seen_at']<=$this->seconds('stale');
         $state=$row['state']==='active'?($fresh?'connected':'offline'):$row['state'];
         if($row['state']==='active'&&($permissions['device.connect']??false)!==true)$state='disabled';
+        $custom=$row['profile']==='manufactured-v5';
+        $product=$this->productLink($row);
+        if($custom&&!$product&&$row['state']!=='revoked'){$state='disabled';$fresh=false;}
         $report=json_decode($row['report_json'],true,16,JSON_THROW_ON_ERROR);
         $reportFresh=$fresh&&$row['report_at']!==null&&$now-(int)$row['report_at']<=$this->seconds('stale');
         $parts=[];
-        foreach(vp3_device_contract_v1()['profiles'][$row['profile']]['components'] as $id){
+        foreach(($custom?($product['parts']??[]):vp3_device_contract_v1()['profiles'][$row['profile']]['components']) as $id){
             $part=$reportFresh?($report['components'][$id]??[]):[];
             $parts[]=['id'=>$id,'state'=>$part['state']??'unknown','error_code'=>$part['error_code']??null,
                 'measurements'=>$part['measurements']??new stdClass,'fresh'=>$reportFresh,'physical_verified'=>false];
@@ -159,7 +166,7 @@ final class Vp3DeviceServiceV1
         if($test){$test['state']=in_array($test['state'],['queued','delivered'],true)&&(int)$test['expires_at']<=$now?'expired':$test['state'];
             $test['current_session']=$fresh&&$test['session_id']===$row['session_id'];unset($test['session_id']);}
         return ['id'=>$row['id'],'installation_id'=>$row['installation_id'],'owned_unit_id'=>$row['owned_unit_id'],'name'=>$row['name'],
-            'profile'=>$row['profile'],'profile_label'=>vp3_device_contract_v1()['profiles'][$row['profile']]['label'],'kind'=>$row['kind'],
+            'profile'=>$row['profile'],'profile_label'=>$custom?($product['name']??'Registered product'):vp3_device_contract_v1()['profiles'][$row['profile']]['label'],'kind'=>$row['kind'],
             'state'=>$state,'revision'=>(int)$row['revision'],'policy_revision'=>(int)$row['policy_revision'],'credential_generation'=>(int)$row['credential_generation'],
             'last_contact'=>$row['last_seen_at']===null?null:gmdate('c',(int)$row['last_seen_at']),
             'last_report'=>$row['report_at']===null?null:gmdate('c',(int)$row['report_at']),
@@ -170,7 +177,7 @@ final class Vp3DeviceServiceV1
     }
     public function forUnit(array $actor,string $unit): array
     {
-        if(!vp3_device_ready_v1($this->pdo))return ['available'=>false,'state'=>'unavailable'];
+        if(!vp3_device_ready_v1($this->pdo,true))return ['available'=>false,'state'=>'unavailable'];
         try{vp3_device_contract_v1();}
         catch(Vp3DeviceExceptionV1 $error){if($error->reason==='UNAVAILABLE')return ['available'=>false,'state'=>'unavailable'];throw $error;}
         $user=$this->ownerScope($actor);$row=$this->query("SELECT * FROM vp3_connected_devices_v1 WHERE owner_user_id=? AND owned_unit_id=? AND kind='physical' ORDER BY created_at DESC,id DESC LIMIT 1",[(int)$user['id'],$unit])->fetch(PDO::FETCH_ASSOC);
@@ -180,7 +187,11 @@ final class Vp3DeviceServiceV1
     public function owner(array $actor,stdClass $input): array
     {
         $this->ready();$data=(array)$input;$action=$data['action']??null;
-        $fields=match($action){'list'=>['unit_id'],'pair_review'=>['code'],'pair_approve'=>['code','name','unit_id','pairing_id','profile','kind'],
+        $fields=match($action){'list'=>['unit_id'],'pair_review'=>['code'],'pair_approve'=>['code','name','unit_id','pairing_id','profile','kind',
+                ...(($data['profile']??null)==='manufactured-v5'?['label_id','profile_revision','share_reports']:[])],
+            'product_status'=>['unit_id','label_id'],
+            'product_save'=>['unit_id','label_id','expected_revision','name','parts','alerts','phone','confirmed'],
+            'product_maintenance'=>['unit_id','label_id','expected_revision','note'],
             'test'=>['id','request_id','agent_id','conversation_id'],'permissions'=>['id','expected_revision','permissions'],
             'suspend','resume','revoke'=>['id','expected_revision'],'events'=>['id'],default=>$this->fail('INVALID_MESSAGE','Choose a device connection action.',422)};
         $data=vp3_device_fields_v1($input,['action','owner_id'], $fields);
@@ -189,6 +200,9 @@ final class Vp3DeviceServiceV1
         if($action==='pair_review'||$action==='pair_approve')$this->atomic(function()use($actor,$owner):void{
             $this->ownerScope($actor,true);$this->rate('owner-pair:'.$owner,20,60);
         });
+        if($action==='product_status'){
+            $out=$this->productAction($owner,$action,$data);$this->ownerScope($actor);return $out;
+        }
         if($action==='list'){
             $unit=$data['unit_id']??null;if($unit!==null)$unit=vp3_hardware_id_v1($unit);
             $rows=$this->query('SELECT * FROM vp3_connected_devices_v1 WHERE owner_user_id=?'.($unit===null?'':' AND owned_unit_id=?').' ORDER BY created_at DESC,id DESC LIMIT 100',[$owner,...($unit===null?[]:[$unit])])->fetchAll(PDO::FETCH_ASSOC);
@@ -207,26 +221,34 @@ final class Vp3DeviceServiceV1
         }
         return $this->atomic(function()use($actor,$action,$data,$owner):array{
             $user=$this->ownerScope($actor,true);$now=$this->now();
+            if(in_array($action,['product_save','product_maintenance'],true))return $this->productAction($owner,$action,$data);
             if($action==='pair_review'||$action==='pair_approve'){
                 $pair=$this->query('SELECT * FROM vp3_device_pairings_v1 WHERE code_hash=?'.$this->lock(),[$this->code($data['code']??null)])->fetch(PDO::FETCH_ASSOC);
                 if(!$pair||(int)$pair['expires_at']<=$now||$pair['state']!=='pending')$this->fail('PAIRING_UNAVAILABLE','This pairing code is unavailable.',404);
                 if($action==='pair_review')return ['pairing'=>['id'=>$pair['id'],'profile'=>$pair['profile'],'kind'=>$pair['kind'],'expires_at'=>gmdate('c',(int)$pair['expires_at'])]];
                 if(($data['pairing_id']??null)!==$pair['id']||($data['profile']??null)!==$pair['profile']||($data['kind']??null)!==$pair['kind'])$this->fail('REVIEW_CHANGED','Review this device pairing again.');
+                $custom=$pair['profile']==='manufactured-v5';$product=null;
+                if($custom)$product=$this->productApproval($pair,$data,$owner,vp3_hardware_id_v1($data['unit_id']??null));
                 $unit=$data['unit_id']??null;
                 if($unit!==null){$unit=vp3_hardware_id_v1($unit);$owned=vp3_hardware_owned_row_v1($this->pdo,$owner,$unit,true);
                     $line=json_decode($owned['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
-                    if(($line['kit_id']??$line['build']['kit_id']??null)!==$pair['profile'])$this->fail('REVIEW_CHANGED','The purchased kit and device profile differ.');
+                    if(!$custom&&($line['kit_id']??$line['build']['kit_id']??null)!==$pair['profile'])$this->fail('REVIEW_CHANGED','The purchased kit and device profile differ.');
                     if($this->query('SELECT 1 FROM vp3_connected_devices_v1 WHERE active_unit_id=?',[$unit])->fetchColumn())$this->fail('ALREADY_PAIRED','Revoke the previous connection before replacing this kit.');
                 }elseif($pair['kind']!=='simulated')$this->fail('PURCHASE_REQUIRED','Choose the purchased kit for this physical device.',422);
                 $count=(int)$this->query("SELECT COUNT(*) FROM vp3_connected_devices_v1 WHERE owner_user_id=? AND state<>'revoked'",[$owner])->fetchColumn();
                 if($count>=100)$this->fail('RESOURCE_LIMIT','Keep at most 100 active device connections.',429);
                 $id=$this->id();$installation=$this->id();$permissions=array_fill_keys(vp3_device_contract_v1()['permissions'],true);
                 $this->query("INSERT INTO vp3_connected_devices_v1(id,installation_id,owner_user_id,owned_unit_id,active_unit_id,name,profile,kind,state,permissions_json,report_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'pairing',?,'{}',?,?)",
-                    [$id,$installation,$owner,$unit,$pair['kind']==='physical'?$unit:null,vp3_device_text_v1($data['name']??null),$pair['profile'],$pair['kind'],$this->json((object)$permissions),$now,$now]);
+                    [$id,$installation,$owner,$unit,($custom||$pair['kind']==='physical')?$unit:null,vp3_device_text_v1($data['name']??null),$pair['profile'],$pair['kind'],$this->json((object)$permissions),$now,$now]);
+                if($product){
+                    $this->query("UPDATE vp3_product_profiles_v5 SET device_id=?,revision=revision+1,signals_json='{}',firmware=NULL WHERE label_id=?",[$id,$product['label_id']]);
+                    $this->productLog($product,$pair['kind'],'pair','Pairing approved for this serial.');
+                }
                 $this->query("UPDATE vp3_device_pairings_v1 SET state='approved',owner_user_id=?,device_id=? WHERE id=?",[$owner,$id,$pair['id']]);
                 return ['device'=>$this->view($this->row($id,$owner))];
             }
             $row=$this->row(vp3_device_id_v1($data['id']??null),$owner,true);
+            $product=$this->productLink($row,$action!=='revoke');
             if($action==='test'){
                 $request=vp3_device_id_v1($data['request_id']??null);$agent=vp3_device_integer_v1($data['agent_id']??null,0,PHP_INT_MAX);$conversation=vp3_device_integer_v1($data['conversation_id']??null,1,PHP_INT_MAX);
                 vp3_private_owner_chat_scope_v1($this->pdo,$user,$agent,$conversation,true);
@@ -253,6 +275,14 @@ final class Vp3DeviceServiceV1
                 $this->query('UPDATE vp3_connected_devices_v1 SET state=?,revision=revision+1,policy_revision=policy_revision+1,updated_at=? WHERE id=?',[$state,$now,$row['id']]);
                 if($state==='revoked')$this->query('UPDATE vp3_connected_devices_v1 SET credential_hash=NULL,previous_hash=NULL,rotation_id=NULL,active_unit_id=NULL,credential_generation=credential_generation+1 WHERE id=?',[$row['id']]);
             }
+            if($product){
+                $this->productLog($product,$row['kind'],$action,match($action){
+                    'suspend'=>'Connection suspended.','revoke'=>'Connection revoked.','resume'=>'Connection resumed.',default=>'Permissions changed.'
+                });
+            }
+            if($row['profile']==='manufactured-v5'&&$action==='revoke'&&vp3_device_ready_v1($this->pdo)){
+                $this->query("UPDATE vp3_product_profiles_v5 SET device_id=NULL,revision=revision+1,signals_json='{}',alerts=0,phone_binding='' WHERE device_id=?",[$row['id']]);
+            }
             $this->clearSession($row['id']);return ['device'=>$this->view($this->row($row['id'],$owner))];
         });
     }
@@ -261,7 +291,7 @@ final class Vp3DeviceServiceV1
         $this->ready();$data=(array)$input;
         if(($data['protocol']??null)!==vp3_device_contract_v1()['protocol'])$this->fail('UNSUPPORTED_PROTOCOL','Use the supported device protocol.',422);
         $action=$data['action']??null;
-        $fields=match($action){'pair_start'=>['verifier','profile','kind'],'pair_exchange'=>['pairing_id','verifier','request_id'],
+        $fields=match($action){'pair_start'=>['verifier','profile','kind',...(($data['profile']??null)==='manufactured-v5'?['serial']:[])],'pair_exchange'=>['pairing_id','verifier','request_id'],
             'open'=>['device_id','installation_id','request_id','boot_id','policy_revision'],
             'policy'=>['device_id','installation_id'],
             'report_authority'=>['device_id','installation_id','session_id','policy_revision'],
@@ -277,6 +307,10 @@ final class Vp3DeviceServiceV1
             $code='';$alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';foreach(str_split(random_bytes(12)) as $byte)$code.=$alphabet[ord($byte)&31];$id=$this->id();$now=$this->now();
             $until=$now+$this->seconds('pairing');
             $this->query("INSERT INTO vp3_device_pairings_v1(id,code_hash,verifier_hash,profile,kind,state,created_at,expires_at) VALUES(?,?,?,?,?,'pending',?,?)",[$id,hash('sha256',$code),hash('sha256',$verifier),$profile,$data['kind'],$now,$until]);
+            if($profile==='manufactured-v5'){
+                $serial=vp3_dispatch_serial_v4($data);
+                $this->query('INSERT INTO vp3_product_codes_v5(pairing_id,serial_hash) VALUES(?,?)',[$id,hash('sha256',$id.'|'.$serial)]);
+            }
             return ['pairing_id'=>$id,'code'=>implode('-',str_split($code,4)),'expires_at'=>gmdate('c',$until)];
         });
         if($action==='pair_exchange'){
@@ -288,12 +322,14 @@ final class Vp3DeviceServiceV1
                 $this->ownerScope(['id'=>(int)$pair['owner_user_id']],true);
                 $current=$this->query('SELECT * FROM vp3_device_pairings_v1 WHERE id=?'.$this->lock(),[$pair['id']])->fetch(PDO::FETCH_ASSOC);
                 $row=$this->row($pair['device_id'],(int)$pair['owner_user_id'],true);
+                $product=$this->productLink($row,true);
                 if((int)$current['expires_at']<=$this->now()||!in_array($current['state'],['approved','exchanged'],true)||!hash_equals($current['verifier_hash'],hash('sha256',$verifier)))$this->fail('PAIRING_UNAVAILABLE','This pairing expired. Start a new pairing.',404);
                 $token='vp3kit_'.hash_hmac('sha256','pair|'.$row['id'].'|'.$pair['id'],$verifier);
                 if($current['state']==='exchanged'){
                     if($current['exchange_id']!==$request||$row['state']!=='active'||(int)$row['credential_generation']!==1||!is_string($row['credential_hash'])||!hash_equals($row['credential_hash'],hash('sha256',$token)))$this->fail('REPLAY_REJECTED','This pairing was already consumed.');
                 }else{
                     if($row['state']!=='pairing')$this->fail('DEVICE_REVOKED','This device pairing is unavailable.',403);
+                    if($product)$this->productLog($product,$row['kind'],'activate','Verifier accepted. Installation activated.');
                     $this->query("UPDATE vp3_connected_devices_v1 SET credential_hash=?,state='active',revision=revision+1,updated_at=? WHERE id=?",[hash('sha256',$token),$this->now(),$row['id']]);
                     $this->query("UPDATE vp3_device_pairings_v1 SET state='exchanged',exchange_id=? WHERE id=?",[$request,$pair['id']]);
                 }
@@ -306,6 +342,7 @@ final class Vp3DeviceServiceV1
         if(!$grant)$this->fail('AUTHENTICATION_REQUIRED','The device credential is unavailable.',401);
         return $this->atomic(function()use($grant,$credential,$sessionSecret,$action,$data):array{
             $this->ownerScope(['id'=>(int)$grant['owner_user_id']],true);$row=$this->row($grant['id'],(int)$grant['owner_user_id'],true);$now=$this->now();
+            $product=$this->productLink($row,true);
             if($action==='rotate'&&$row['previous_hash']!==null&&hash_equals($row['previous_hash'],hash('sha256',$credential))){
                 $verifier=$this->verifier($data['verifier']);$fingerprint=hash('sha256',$this->json((object)$data));$token='vp3kit_'.hash_hmac('sha256','rotate|'.$row['id'].'|'.$data['request_id'].'|'.$row['credential_generation'],$verifier);
                 if($row['state']!=='active'||$data['policy_revision']!==(int)$row['policy_revision']||(int)$row['rotation_until']<=$now||$data['request_id']!==$row['rotation_id']||$fingerprint!==$row['rotation_fingerprint']||!is_string($row['credential_hash'])||!hash_equals($row['credential_hash'],hash('sha256',$token)))$this->fail('REPLAY_REJECTED','This credential rotation cannot be replayed.');
@@ -318,7 +355,8 @@ final class Vp3DeviceServiceV1
                     if($data['policy_revision']!==(int)$row['policy_revision'])$this->fail('POLICY_CHANGED','Device permissions changed. Open a fresh session.',409);
                     $this->session($row,$data,$sessionSecret);$this->permission($row,'device.state.report');
                 }
-                return ['policy_revision'=>(int)$row['policy_revision'],'permissions'=>json_decode($row['permissions_json'],true,16,JSON_THROW_ON_ERROR)];
+                return ['policy_revision'=>(int)$row['policy_revision'],'permissions'=>json_decode($row['permissions_json'],true,16,JSON_THROW_ON_ERROR)]
+                    +($product?['components'=>$product['parts']]:[]);
             }
             if($action==='open'){
                 if($data['device_id']!==$row['id']||$data['installation_id']!==$row['installation_id'])$this->fail('PERMISSION_DENIED','The credential belongs to another installation.',403);
@@ -326,11 +364,13 @@ final class Vp3DeviceServiceV1
                 $request=vp3_device_id_v1($data['request_id']);vp3_device_id_v1($data['boot_id']);$fingerprint=hash('sha256',$this->json((object)$data));
                 if($row['session_request_id']===$request){if($row['session_fingerprint']!==$fingerprint||(int)$row['session_until']<=$now)$this->fail('REPLAY_REJECTED','Use a new device session request.');$session=$row['session_id'];$until=(int)$row['session_until'];}
                 else{$session=$this->id();$until=$now+$this->seconds('session');$this->clearSession($row['id']);
+                    if($product)$this->productLog($product,$row['kind'],'open','Authenticated session opened.');
                     $secret='vp3sess_'.hash_hmac('sha256','session|'.$row['id'].'|'.$session,$credential);
                     $this->query('UPDATE vp3_connected_devices_v1 SET session_id=?,session_hash=?,session_until=?,session_request_id=?,session_fingerprint=?,last_sequence=0,last_seen_at=?,updated_at=? WHERE id=?',[$session,hash('sha256',$secret),$until,$request,$fingerprint,$now,$now,$row['id']]);}
                 return ['device_id'=>$row['id'],'installation_id'=>$row['installation_id'],'session_id'=>$session,
                     'session_token'=>'vp3sess_'.hash_hmac('sha256','session|'.$row['id'].'|'.$session,$credential),'session_expires_at'=>gmdate('c',$until),
-                    'policy_revision'=>(int)$row['policy_revision'],'permissions'=>json_decode($row['permissions_json'],true,16,JSON_THROW_ON_ERROR),'heartbeat_seconds'=>$this->seconds('heartbeat'),'server_time'=>gmdate('c',$now),'next_sequence'=>(int)($row['session_request_id']===$request?$row['last_sequence']:0)+1];
+                    'policy_revision'=>(int)$row['policy_revision'],'permissions'=>json_decode($row['permissions_json'],true,16,JSON_THROW_ON_ERROR),'heartbeat_seconds'=>$this->seconds('heartbeat'),'server_time'=>gmdate('c',$now),'next_sequence'=>(int)($row['session_request_id']===$request?$row['last_sequence']:0)+1]
+                    +($product?['components'=>$product['parts']]:[]);
             }
             if($action==='event'){
                 $message=vp3_device_fields_v1($data['message'],['protocol','message_id','device_id','installation_id','session_id','message_type','sequence','timestamp','policy_revision','payload'],['correlation_id']);
@@ -347,7 +387,10 @@ final class Vp3DeviceServiceV1
                 $observed=vp3_device_stamp_v1($message['timestamp'],$now);$type=$message['message_type'];
                 if(!is_string($type)||!in_array($type,vp3_device_contract_v1()['event_types'],true))$this->fail('UNSUPPORTED_PROTOCOL','This device message type is unavailable.',422);
                 $summary=match($type){'device.heartbeat'=>'Authenticated device contact received.','device.state.report'=>'Component readiness report received.','device.session.close'=>'Device session closed.','announcement.acknowledge'=>'Connection test acknowledged by this device.'};
-                if($type==='device.state.report'){$report=$this->report($row,$message['payload']);$this->query('UPDATE vp3_connected_devices_v1 SET report_json=?,report_at=? WHERE id=?',[$this->json((object)$report),$observed,$row['id']]);}
+                if($type==='device.state.report'){
+                    $report=$this->report($row,$message['payload'],$product);
+                    if($product)$this->productReport($product,$row,$report,$observed);
+                    $this->query('UPDATE vp3_connected_devices_v1 SET report_json=?,report_at=? WHERE id=?',[$this->json((object)$report),$observed,$row['id']]);}
                 elseif($type==='announcement.acknowledge'){
                     $this->permission($row,'announcement.acknowledge');$this->permission($row,'announcement.receive');
                     $payload=vp3_device_fields_v1($message['payload'],['command_id','nonce','result']);
@@ -362,7 +405,10 @@ final class Vp3DeviceServiceV1
                 $event=$this->id();$receipt=['message_id'=>$id,'event_id'=>$event,'sequence'=>$sequence,'received_at'=>gmdate('c',$now)];
                 $this->query('INSERT INTO vp3_device_events_v1(id,device_id,owner_user_id,message_id,session_id,sequence,fingerprint,event_type,summary,observed_at,received_at,receipt_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[$event,$row['id'],$row['owner_user_id'],$id,$row['session_id'],$sequence,$fingerprint,$type,$summary,$observed,$now,$this->json((object)$receipt)]);
                 $this->query('UPDATE vp3_connected_devices_v1 SET last_sequence=?,last_seen_at=?,updated_at=? WHERE id=?',[$sequence,$observed,$now,$row['id']]);
-                if($type==='device.session.close')$this->clearSession($row['id']);
+                if($type==='device.session.close'){
+                    $this->clearSession($row['id']);
+                    if($product)$this->productLog($product,$row['kind'],'close','Session closed.');
+                }
                 return $receipt;
             }
             $this->session($row,$data,$sessionSecret);
