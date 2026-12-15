@@ -1,17 +1,21 @@
 <?php
 declare(strict_types=1);
-require_once dirname(__DIR__).'/includes/hardware-store-v1.php';
+require_once dirname(__DIR__).'/includes/hardware-store-payments-v1.php';
+$config=['site'=>['base_url'=>'https://vp3.example.test'],'billing'=>['stripe'=>['secret_key'=>'sk_test_hardware_unit']],
+    'hardware_store'=>['stripe_webhook_secret'=>'whsec_hardware_unit']];
+putenv('STRIPE_SECRET_KEY');putenv('VP3_HARDWARE_STRIPE_WEBHOOK_SECRET');
+$sequence=1;
+require __DIR__.'/fixtures/hardware-store-stripe-v4.php';
 
 $dsn=getenv('VP3_TEST_MYSQL_DSN');
 $pdo=$dsn?new PDO($dsn,getenv('VP3_TEST_MYSQL_USER'),getenv('VP3_TEST_MYSQL_PASS'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]):new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);
 if($dsn){$pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES,false);$database='hardware_store_'.bin2hex(random_bytes(6));$pdo->exec('CREATE DATABASE '.$database.' CHARACTER SET utf8mb4 COLLATE=utf8mb4_unicode_ci');register_shutdown_function(static fn()=>$pdo->exec('DROP DATABASE '.$database));$pdo->exec('USE '.$database);}else $pdo->exec('PRAGMA foreign_keys=ON');
-$enabled=true;$participant=null;$provider=true;$checks=0;
+$enabled=true;$participant=null;$checks=0;
 function setting(string $key,mixed $default=null):mixed{return $key==='vp3_hardware_store_enabled_v1'?($GLOBALS['enabled']?'1':'0'):$default;}
 function has_permission(string $key,array $user):bool{return ($user['allow']??true)&&($key!=='admin.access'||($user['role']??'')==='admin');}
 function subscription_is_internal_admin(?array $user=null):bool{return ($user['role']??'')==='admin';}
 function vp3_participant_scope_v1():?array{return $GLOBALS['participant'];}
-function vp3_hardware_store_payment_ready_v1():bool{return $GLOBALS['provider'];}
 function hs_check(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);$GLOBALS['checks']++;}
 function hs_denied(int $code,callable $work,string $message):void{try{$work();}catch(Throwable $error){hs_check($error->getCode()===$code,$message.' ('.get_class($error).': '.$error->getMessage().')');return;}throw new RuntimeException($message.' was allowed.');}
 function hs_id(int $n):string{return 'ab000000-0000-4000-8000-'.str_pad((string)$n,12,'0',STR_PAD_LEFT);}
@@ -29,7 +33,7 @@ $pdo->exec('CREATE TABLE users(id INT UNSIGNED PRIMARY KEY,is_active SMALLINT NO
 $admin=['id'=>1,'is_active'=>1,'role'=>'admin'];$buyer=['id'=>2,'is_active'=>1,'role'=>'user'];$other=['id'=>3,'is_active'=>1,'role'=>'user'];
 hs_check(!vp3_hardware_store_ready_v1($pdo),'Missing schema is unavailable');
 hs_denied(503,fn()=>hs_call($buyer,'bootstrap'),'Reads do not install schema');
-vp3_hardware_store_install_v1($pdo);vp3_hardware_store_install_v1($pdo);vp3_hardware_builds_install_v1($pdo);
+vp3_hardware_store_install_v1($pdo);vp3_hardware_store_install_v1($pdo);vp3_hardware_builds_install_v1($pdo);vp3_hardware_store_payment_install_v1($pdo);
 hs_check(vp3_hardware_store_ready_v1($pdo),'Repeatable install succeeds');
 hs_check((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn()===3,'Upgrade preserves users');
 $boot=hs_call($buyer,'bootstrap');hs_check($boot['catalog']===[]&&$boot['cart']['revision']===0&&$boot['orders']===[],'Seeds remain private drafts with empty customer cart');
@@ -91,7 +95,7 @@ $review=hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['revie
 hs_check($review['can_checkout']&&$review['subtotal_cents']===25000&&$review['shipping_cents']===900&&$review['total_cents']===25900,'Totals are exact integer amounts from server catalog');
 hs_check($review['items'][0]['kit_contents'][1]['included_with_product_id']===$component['id']&&$review['items'][0]['kit_contents'][1]['quantity_total']===4,'Review preserves included-child identity without adding a second retail charge');
 hs_check(!isset($review['items'][0]['order_line_id'])&&$review['hash']===hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['review']['hash'],'Review hashes are deterministic before order-line IDs are assigned');
-$provider=false;hs_check(!hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['review']['can_checkout'],'Missing provider disables checkout');$provider=true;
+$config['billing']['stripe']['secret_key']='';hs_check(!hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['review']['can_checkout'],'Missing provider disables checkout');$config['billing']['stripe']['secret_key']='sk_test_hardware_unit';
 hs_check(!hs_call($buyer,'cart_review',['shipping'=>array_replace($ship,['country'=>'CA']),'email'=>$email])['review']['can_checkout'],'Unsupported shipping destination needs quote');
 $input=['request_id'=>hs_id(100),'cart_revision'=>1,'review_hash'=>$review['hash'],'shipping'=>$ship,'email'=>$email,'terms_accepted'=>true];
 $p=hs_call($admin,'product_save',['expected_revision'=>2,'product'=>hs_product($p,['price_cents'=>12600])])['product'];

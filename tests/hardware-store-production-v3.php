@@ -171,4 +171,5 @@ require_once dirname(__DIR__).'/includes/hardware-builds-production-v3.php';
     hs_check($api('get',['batch_id'=>$batch])['batch']['spec']===$old['spec'],'Design revision cannot rewrite production records');
     require __DIR__.'/hardware-store-supplier-v3.php';
     echo 'HARDWARE_PRODUCTION_V3=PASS checks='.($GLOBALS['checks']-$before).PHP_EOL;
+    require __DIR__.'/hardware-store-fulfillment-v4.php';
 })($pdo,$admin,$buyer);

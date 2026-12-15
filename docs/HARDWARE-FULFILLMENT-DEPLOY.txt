@@ -1,0 +1,57 @@
+VP3 Cloud · Hardware Specialist · Phase 4
+
+Install the complete Cloud ZIP and run Admin → Database Upgrade. The upgrade
+adds a serial register, a service history and reorder settings. It preserves
+existing sales, payments, production runs and My hardware records.
+No new scheduler, external QR service or HomeServer release is needed.
+
+Packing a manufactured product
+1. Use a manufactured listing linked to an approved estimate. Release passed
+   stock from Production. Complete the existing Store launch checklist.
+2. Open VP3 Store → Manage orders. Open a verified paid purchase and choose
+   Pack & service devices. If necessary, move the order into Processing.
+3. For each unit, assign its exact released serial. Read the label again at
+   packing. Enter the coverage period from the published terms in days from
+   shipment. Leave zero for manual review. This entry does not change terms.
+   A packing correction before shipment reopens the package for verification.
+4. Preview the packing slip and print the labels. Each QR opens a private
+   My hardware record. Keep the label with the correct device. Print another
+   copy if a correction or replacement changed a serial.
+5. Record the actual tracking number and optional HTTPS tracking link.
+   Choose Shipped. Choose Completed after confirming the original delivery.
+   VP3 records these updates manually. It does not contact the carrier.
+   Older untracked shipments are never assigned guessed serials.
+
+Owner setup
+1. Sign in as the purchaser and scan the QR with the phone camera. Alternatively,
+   open My hardware → Manage installation. A scan never transfers ownership.
+2. Match the serial on the unit, confirm receipt, then register the device.
+3. Review the purchase and installation guide. Record the setup result.
+   Device pairing, software installation and physical testing are separate.
+4. Use Warranty or return request for help. Follow the Store instructions in
+   Device history. Keep payment details and credentials out of service notes.
+
+Returns and replacements
+1. From Production and sales use Review case to open the order. Service notes
+   are visible to the owner. Review coverage and authorize or decline the return.
+2. On receipt, record the return and choose repair, replacement or retirement.
+   Keep the returned device out of sellable stock. Refunds are separate.
+3. For replacement or retirement, have the owner disconnect the old device and
+   unlink any Tracky association. A replacement requires a different passed
+   serial for the same product and one unreserved unit. It retains the original
+   warranty date. Enter its tracking number and issue the new QR. A repaired
+   device uses the original serial. The customer confirms the new delivery.
+4. Review the current unit and its earlier serials in Device history.
+
+Production and sales
+Open VP3 Store → Manage catalog → Production and sales, or the administrator's
+Hardware Specialist dashboard. Search inventory by serial to open the matching
+order. Set the reorder point and target. Suggestions never place purchases.
+Available quantity is on-hand stock less outstanding reservations. A verified
+sale consumes stock once. Serial selection does not consume it again.
+Estimated margin covers shipped, paid merchandise. It uses the sale price,
+rounded-up production cost per passed device including scrap, replacement
+units, and the plan's percentage and fixed fee per sold unit. It excludes
+shipping revenue, taxes, reversed transactions and unrecorded expenses such
+as repair time or additional postage. Reconcile disputes separately. Only
+the original producer can see private costs. Figures are planning estimates.

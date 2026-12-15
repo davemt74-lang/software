@@ -18,7 +18,7 @@ function vp3_hardware_store_chat_runtime_v1(array $user, int $agentId, string $p
         'agentId'=>$agentId, 'pageBinding'=>$pageBinding, 'autoOpen'=>($_GET['hardware_store'] ?? null) === '1',
         'buildId'=>$buildId, 'orderId'=>$orderId, 'kitId'=>$kitId,
         'kits'=>array_map(static fn(array $kit):array=>['id'=>$kit['id'],'title'=>$kit['title']],vp3_hardware_catalog_v1()['kits']),
-        'initialTab'=>is_string($_GET['hardware_store_tab']??null)?$_GET['hardware_store_tab']:'shop',
+        'insights'=>($_GET['hardware_insights']??null)==='1','chatUrl'=>url('/chat.php'),'initialTab'=>is_string($_GET['hardware_store_tab']??null)?$_GET['hardware_store_tab']:'shop',
         'admin'=>function_exists('user_has_role') && user_has_role('admin', $user)];
     ob_start();
     require __DIR__.'/hardware-store-view-v1.php';
@@ -27,5 +27,8 @@ function vp3_hardware_store_chat_runtime_v1(array $user, int $agentId, string $p
     return '<template id="vp3HardwareStoreTemplate">'.$view.'</template>'
         .'<link rel="stylesheet" href="'.e(url('/hardware-store-v1.css?v='.$version('hardware-store-v1.css'))).'">'
         .'<script>window.VP3_HARDWARE_STORE_V1='.json_encode($cfg, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).';</script>'
+        .'<link rel="stylesheet" href="'.e(url('/hardware-store-dispatch-v4.css?v='.$version('hardware-store-dispatch-v4.css'))).'">'
+        .'<script src="'.e(url('/hardware-store-dispatch-v4.js?v='.$version('hardware-store-dispatch-v4.js'))).'" defer></script>'
+        .'<script src="'.e(url('/assets/vendor/qrcode-generator-2.0.4.js?v='.$version('assets/vendor/qrcode-generator-2.0.4.js'))).'" defer></script>'
         .'<script src="'.e(url('/hardware-store-v1.js?v='.$version('hardware-store-v1.js'))).'" defer></script>';
 }
