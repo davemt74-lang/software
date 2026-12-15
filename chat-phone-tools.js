@@ -100,16 +100,16 @@
     if(!post)return;
     const url=new URL(link.href),action=url.searchParams.get('assist'),id=url.searchParams.get('device_id');
     const project=url.searchParams.get('phone_project');
-    if(projectsUI&&project&&url.origin===location.origin&&url.pathname===location.pathname&&link.textContent==='Open project'
+    if(projectsUI&&project&&url.origin===location.origin&&url.pathname===location.pathname&&['Open project','Review step','Review backup','Separate follow-up'].includes(link.textContent)
         &&/^[a-f0-9]{32}$/.test(project)&&scopeNow()?.conversation===Number(post.dataset.chatConversationId)){
-      event.preventDefault();openBoard(0,{project,step:Number(url.searchParams.get('phone_step'))});return;
+      event.preventDefault();openBoard(0,{project,review:url.searchParams.get('phone_review'),step:Number(url.searchParams.get('phone_step'))});return;
     }
     if(url.origin!==location.origin||url.pathname!==new URL('phone-tracking.php',location.href).pathname
        ||!/^[a-f0-9]{32}$/.test(id||''))return;
     const reply=url.searchParams.get('response');
     const op=url.searchParams.get('follow'),exchange=url.searchParams.get('exchange_id'),version=Number(url.searchParams.get('version'));
     if(reply){
-      const labels={thread:['Conversation','Answer question','View progress'],view:['View photo','Download file'],again:['Request another'],analyze:['Analyze photo']};
+      const labels={thread:['Conversation','Answer question','View progress','Review deadline'],view:['View photo','Download file'],again:['Request another'],analyze:['Analyze photo']};
       if(op||resume||url.hash!=='#phone-communication-profile'||!Object.hasOwn(labels,reply)||!labels[reply].includes(link.textContent)
         ||!/^[a-f0-9]{32}$/.test(exchange||'')||!Number.isSafeInteger(version)||version<1)return;
     }else if(op){
@@ -529,7 +529,9 @@
         const result=await command(op,{...fields,confirmed:true});
         pinnedProject=projectFocus=result.project_id;intent=null;filter='';
         showLibrary=!!result.routine_id;
-        const saved={project_start:'Project started.',project_stop:'Future steps stopped.',project_skip:'Step skipped.',project_release:'Step sent.',
+        const saved={project_separate:'Follow-up created. The original task and approval holds are intact.',
+          project_backup:'Backup assigned. The original task number is unchanged.',project_retry:'Replacement scheduled.',
+          project_retry_cancel:'Replacement cancelled.',project_start:'Project started.',project_stop:'Future steps stopped.',project_skip:'Step skipped.',project_release:'Step sent.',
           project_pause:'Project paused.',project_resume:'Project resumed.',project_edit:'Step updated.',project_schedule:'Schedule saved.',
           project_template:'Template saved.',project_suspend:'Schedule paused.',project_continue:'Schedule resumed.',project_remove:'Removed.'};
         await load(result.replayed?'This project was already saved.':saved[op]);
@@ -635,7 +637,7 @@
       if(intent?.handoff)status.textContent='Choose the task to hand off to '+intent.handoff+'. Enter fresh instructions before confirming.';
       body.replaceChildren(status,bar);
       if(projectsUI){
-        body.append(projectsUI.render({projects,routines,people,focus:projectFocus,stepFocus,showLibrary,visit,
+        body.append(projectsUI.render({projects,routines,people,focus:projectFocus,stepFocus,review:intent?.review,showLibrary,visit,
           open:expandedProjects,detail,submit:projectCommand,read:command,build:draft=>buildProject(people,draft)}));
         if(projectFocus){
           const target=[...body.querySelectorAll('[data-project]')].find(e=>e.dataset.project===projectFocus);
@@ -727,7 +729,7 @@
       }catch(error){if(id===revision)fail(error);}
     }
     const idle=()=>active()&&!busy&&back.hidden&&!refresh.hidden&&lastData&&
-      !body.querySelector('.project-gate[open],.project-library[open],.project-history[open],.dispatch-card details[open],.dispatch-compose,.dispatch-card textarea[aria-label="Progress check"]')&&!body.contains(document.activeElement);
+      !body.querySelector('.project-gate:not(.recovery-options)[open],.recovery-options details[open],.project-library[open],.project-history[open],.dispatch-card details[open],.dispatch-compose,.dispatch-card textarea[aria-label="Progress check"]')&&!body.contains(document.activeElement);
     const poll=setInterval(async()=>{
       if(auto||!idle())return;
       const before=revision;auto=true;
@@ -753,7 +755,7 @@
       if(++attempts>40){clearInterval(wait);return;}
       if(scope&&scope.conversation===Number(cfg.mainFeedDestination?.conversation_id)&&!document.hidden){
         clearInterval(wait);
-        if(!document.querySelector('.phone-task-board[open]'))openBoard(0,{project:incomingLibrary?null:incomingProject,library:incomingLibrary,step:Number(new URL(location.href).searchParams.get('phone_step'))});
+        if(!document.querySelector('.phone-task-board[open]'))openBoard(0,{project:incomingLibrary?null:incomingProject,library:incomingLibrary,review:new URL(location.href).searchParams.get('phone_review'),step:Number(new URL(location.href).searchParams.get('phone_step'))});
       }
     },250);
   }
@@ -915,6 +917,17 @@
           return work(row,'answer','Send this answer to '+data.phone+'?\n\n'+note,{note},'Answer sent. The request remains open.');
         });
         box.append(panel);
+      }
+      if(task?.work.extension){
+        const pending=task.work.extension,form=el('section'),date=t=>new Date(t*1000).toLocaleString();
+        form.className='request-schedule';
+        form.append(el('strong',data.phone+' requested more time'),el('p','Current deadline · '+date(task.work.due)),
+          el('p','Requested deadline · '+date(pending.until)));
+        if(pending.note)form.append(el('p',pending.note));
+        const proposal={proposal:pending.revision,timezone:zone};
+        add(form,'Approve extension',()=>work(task,'extended','Extend to '+date(pending.until)+' and notify '+data.phone+'?',proposal,'New deadline approved.'));
+        add(form,'Decline extension',()=>work(task,'refused','Keep the original deadline and notify '+data.phone+'?',proposal,'Original deadline kept.'));
+        box.append(form);
       }
       const schedule=(op,row)=>{
         const creating=op==='assign',changing=op==='changes',editing=op==='reschedule';

@@ -28,7 +28,7 @@ function vp3_request_thread_install_v1(PDO $pdo):void
 // can still operate during the interval before learning storage is installed.
 function vp3_request_thread_ready_v1(PDO $pdo):bool
 {
-    return vp3_request_thread_runtime_ready_v1($pdo)&&vp3_lesson_available_v1($pdo)&&vp3_routine_ready_v1($pdo);
+    return vp3_request_thread_runtime_ready_v1($pdo)&&vp3_lesson_available_v1($pdo)&&vp3_routine_ready_v1($pdo)&&vp3_recovery_ready_v1($pdo);
 }
 
 function vp3_request_thread_runtime_ready_v1(PDO $pdo):bool

@@ -1,0 +1,53 @@
+VP3 Cloud · Phone Phase 14
+
+Extract the full release, run Admin → Database Upgrade, then refresh Chat and
+the connected phones. Keep the existing phone-push-worker-v1.php cron job
+running once per minute. The upgrade adds the missed run and follow-up records.
+No additional scheduler is needed.
+
+Open Main Feed → Chat tools (+) → Phone tasks. A review card also opens the
+affected step. Opening a card alone sends no instructions.
+
+1. Deadline warnings
+   Unaccepted work and accepted work with no recent progress can trigger a
+   warning in the last quarter of the assignment window, capped at six hours.
+   An upcoming run within 24 hours also raises a warning when a deadline
+   reaches or passes its start. A more specific issue can replace the warning.
+
+2. Backup phones
+   Review backup suggests an eligible phone based on availability and workload.
+   Choose the recipient, write fresh instructions, check the hours and confirm.
+   The task stays the same. The old assignment closes. The new recipient
+   receives only the new instructions.
+
+3. Deadline requests
+   On an accepted task, open Request more time on the connected phone. Pick a
+   later date and optionally add a note. In Main Feed, open Review deadline.
+   Approve the exact requested time or decline to keep the current deadline.
+   The 28-day limit still applies.
+
+4. Missed runs
+   In the schedule list, open Missed runs and select Reschedule missed run.
+   Review the recipients and steps and confirm a single replacement. The
+   regular calendar stays in place. Only one replacement per schedule can be
+   pending. Use Cancel replacement to withdraw it. Pausing, editing or removing
+   the schedule cancels it too. If another run is due or still open when the
+   replacement would start, review the message and choose another time.
+
+5. Separate follow-up
+   Review the listed steps before choosing Move to follow-up. A delayed
+   estimate and any dependent repair can continue in a linked project while
+   routine inspections resume. Existing tasks, evidence and approval holds
+   stay with the work. A split is unavailable when it would bypass a
+   dependency or move the entire project.
+
+6. Main Feed actions
+   Review step opens the live issue. Separate follow-up and Review backup
+   appear only when available. Project actions remain private to the owner.
+   No payment is authorized by these steps.
+
+Checks from the source tree
+  php tests/phone-work-v1.php --recovery
+  php tests/phone-work-v1.php --routines
+  node tests/phone-work-browser-v1.mjs --recovery
+  VP3_REPLY_WEBKIT=1 VP3_PROJECT_OWNER_WEBKIT=1 node tests/phone-work-browser-v1.mjs --recovery

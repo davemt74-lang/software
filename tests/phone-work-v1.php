@@ -75,6 +75,7 @@ try{
     vp3_task_lists_schema_v1($pdo);reminder_schema_v1($pdo);vp3_task_controls_schema_v1($pdo);vp3_task_daily_schema_v2($pdo);
     vp3_request_thread_install_v1($pdo);
     ppd_check(vp3_request_thread_ready_v1($pdo),'repeated schema upgrade');
+    if(($argv[1]??'')==='--recovery'){require __DIR__.'/fixtures/phone-recovery-v1.php';return;}
     if(($argv[1]??'')==='--routines'){require __DIR__.'/fixtures/phone-routines-v1.php';return;}
     if(in_array($argv[1]??'',['--projects','--learning'],true)){require __DIR__.'/fixtures/phone-projects-v1.php';return;}
     if(($argv[1]??'')==='--delegation'){require __DIR__.'/fixtures/phone-delegation-v1.php';return;}

@@ -27,7 +27,7 @@
     return select;
   };
   const requirements={answer:'Written answer',photo:'Photo and note',file:'File and note',confirm:'Yes or No',estimate:'Estimate in USD'};
-  const statuses={waiting:'Waiting for earlier work',assigned:'Assigned',ready:'Your approval needed',attention:'Choose a phone',
+  const statuses={moved:'Moved to follow-up',waiting:'Waiting for earlier work',assigned:'Assigned',ready:'Your approval needed',attention:'Choose a phone',
     active:'In progress',question:'Question',blocked:'Blocked',stalled:'No recent progress',overdue:'Overdue',review:'Ready for review',
     approved:'Approved',offered:'Open offer',recovery:'Reassign in Phone tasks',closed:'Closed outside review',skipped:'Skipped'};
   const personName=(people,p)=>p.name+(people.filter(x=>x.name===p.name).length>1?' · '+p.binding.device_id.slice(0,6):'');
@@ -238,7 +238,7 @@
     if(!people.length){box.append(node('p','Connect a phone with request permission before starting a project.'));return;}
     const form=node('form'),entries=node('div',null,'project-steps'),review=node('section',null,'project-review');
     const status=node('p');status.setAttribute('role','status');
-    box.append(node('h3',draft.edit?'Edit '+draft.edit.kind:'New project'),form,review,status);
+    box.append(node('h3',draft.recovery?'Reschedule missed run':draft.edit?'Edit '+draft.edit.kind:'New project'),form,review,status);
     if(draft.original)form.append(node('p',draft.original));
     form.append(node('small','The title and step names stay private. Each phone receives its own instructions, requirements and deadline.'));
     const title=field(form,'Project title',input(160),draft.title||'');
@@ -258,6 +258,10 @@
       count.disabled=count.parentElement.hidden=schedule.hidden||repeat.value==='once';
     };
     mode.addEventListener('change',syncSchedule);repeat.addEventListener('change',syncSchedule);syncSchedule();
+    if(draft.recovery){
+      repeat.disabled=true;
+      schedule.append(node('p','Review this one replacement. Your regular dates stay the same. Requirements and existing approval holds stay in place.'));
+    }
     at.addEventListener('input',()=>at.setCustomValidity(''));
     form.append(schedule,entries);
     const rows=[];
@@ -298,6 +302,13 @@
       entries.append(box);sync();buttons();
     }
     for(const data of draft.steps||[{},{}])append(data);
+    if(draft.recovery){
+      add.hidden=remove.hidden=true;
+      for(const r of rows){
+        r.need.disabled=r.after.disabled=r.when.disabled=true;
+        if(r.hold.checked)r.hold.disabled=true;
+      }
+    }
     const suggestion=node('section',null,'lesson-editor');
     let active=draft.active||null;
     const shape=()=>rows.map(r=>({label:r.label.value.trim(),after:Number(r.after.value),need:r.need.value,
@@ -306,7 +317,7 @@
       &&['need','when','after','hold','hours'].every(k=>step[k]===b[i][k]));
     function showChoice(){
       // A learning receipt authorizes one reviewed trial, never a schedule.
-      mode.disabled=!!draft.edit||!!active;
+      mode.disabled=!!draft.recovery||!!draft.edit||!!active;
       suggestion.replaceChildren();
       suggestion.hidden=mode.value!=='start';
       if(suggestion.hidden)return;
@@ -355,9 +366,10 @@
         after:Number(r.after.value),need:r.need.value,when:r.when.value,hold:r.hold.checked,hours:Number(r.hours.value)}));
       const action=mode.value,id=crypto.randomUUID().replaceAll('-','');
       const payload={steps,title:title.value.trim(),timezone:zone};
-      const verb=action==='start'?'Start project':action==='template'?'Save template':draft.edit?'Update schedule':'Schedule project';
+      const verb=draft.recovery?'Schedule replacement':action==='start'?'Start project':action==='template'?'Save template':draft.edit?'Update schedule':'Schedule project';
       if(action==='start')payload.project_id=id;
       else Object.assign(payload,{routine_id:draft.edit?.id||id,revision:draft.edit?.revision||0});
+      if(draft.recovery)Object.assign(payload,draft.recovery);
       review.replaceChildren(node('h3',payload.title));
       if(action==='schedule'){
         const start=new Date(at.value);
@@ -366,7 +378,7 @@
         }
         Object.assign(payload,{start:Math.floor(+start/1000),repeat:repeat.value,count:repeat.value==='once'?1:Number(count.value)});
         review.append(node('strong',start.toLocaleString()+' · '+zone+' · '+payload.repeat+' · '+payload.count+' run'+(payload.count===1?'':'s')),
-          node('p',(draft.edit?'This replaces remaining dates and resumes this schedule. ':'')+'Each run starts automatically. Open work prevents overlapping runs.'));
+          node('p',(draft.edit?'This replaces remaining dates and resumes this schedule. '+(draft.edit.misses?.some(m=>m.retry)?'It also cancels the scheduled replacement. ':''):'')+'Each run starts automatically. Open work prevents overlapping runs.'));
       }
       review.append(node('p',action==='template'?'Only instructions and assignments are saved. No work will be sent.':
         'Later steps wait for the required approvals. No replies or files are forwarded. Approving a step never authorizes payment.'));
@@ -390,7 +402,7 @@
       const confirm=button(verb,async()=>{
         if(confirm.disabled)return;
         edit.disabled=confirm.disabled=true;
-        try{await submit('project_'+action,payload);}
+        try{await submit(draft.recovery?'project_retry':'project_'+action,payload);}
         catch(e){issue(status,e);}finally{edit.disabled=confirm.disabled=false;}
       });
       confirm.className='project-primary';
@@ -403,7 +415,7 @@
   function library(list,{routines,submit,read,build,showLibrary,visit}){
     const library=node('details',null,'project-library'),history=node('details',null,'project-history');
     library.open=!!showLibrary;
-    const live=routines.filter(r=>r.state!=='finished');
+    const live=routines.filter(r=>r.state!=='finished'||r.misses?.length);
     library.append(node('summary','Templates & schedules · '+live.length));
     if(!live.length)library.append(node('p','Choose New project to save instructions or schedule future runs.'));
     const historyBody=node('div'),feedback=node('p');
@@ -438,7 +450,7 @@
     history.addEventListener('toggle',()=>{if(history.open)void showHistory(filter);});
     for(const r of routines){
       const item=node('article'),keys={routine_id:r.id,revision:r.revision},controls=node('div',null,'request-choices');
-      const template=r.kind==='template';
+      const template=r.kind==='template',cancelNote=r.misses?.some(m=>m.retry)?' This also cancels the scheduled replacement.':'';
       item.append(node('strong',r.title),node('small',template?'Template · '+r.state:'Schedule · '+r.state+(r.repeat?' · '+r.repeat:'')));
       if(r.next)item.append(node('span','Next in local time · '+stamp(r.next)),node('small','Schedule zone · '+r.zone));
       if(!template)item.append(node('small',(r.cycle-r.missed)+' started · '+r.missed+' skipped · '+(r.count-r.cycle)+' remaining'));
@@ -451,7 +463,7 @@
         }catch(error){issue(feedback,error);}
       };
       const action=async(op,prompt)=>{
-        if(!window.confirm(prompt))return;
+        if(!window.confirm(prompt+cancelNote))return;
         try{await submit(op,keys);}catch(error){issue(feedback,error);}
       };
       if(['saved','scheduled','paused'].includes(r.state)){
@@ -462,6 +474,36 @@
           if(r.next*1000>Date.now())controls.append(button('Resume schedule',()=>action('project_continue','Resume runs from '+stamp(r.next)+'?')));
           else item.append(node('small','Edit the schedule to choose a new first run.'));
         }
+      }
+      if(r.misses?.length){
+        const box=node('details',null,'recovery-options'),queued=r.misses.find(m=>m.retry);
+        box.append(node('summary',queued?'Replacement scheduled':'Missed runs · '+r.misses.length));
+        box.open=!!queued||!!showLibrary;
+        if(r.state==='paused')box.append(node('small','Resume this schedule before arranging a replacement.'));
+        for(const m of r.misses){
+          const key={...keys,miss_id:m.id,miss_revision:m.revision};
+          const why={overlap:'Earlier work still open',expired:'Start window passed',backlog:'A later date was due'};
+          const line=node('div',null,'recovery-slot');
+          line.append(node('span',stamp(m.at)+' · '+why[m.reason]));
+          if(m.retry){
+            line.append(node('strong','New start · '+stamp(m.retry)),button('Cancel replacement',async()=>{
+              if(!window.confirm('Cancel only this replacement run?'))return;
+              try{await submit('project_retry_cancel',key);}catch(e){issue(feedback,e);}
+            }));
+          }else if(!queued&&r.state!=='paused')line.append(button('Reschedule missed run',async()=>{
+            try{
+              const plan=r.state==='scheduled'?(await read('project_design',keys)).design:null;
+              const steps=m.steps.map((shape,i)=>{
+                const saved=plan?.steps[i];
+                return saved&&['after','need','when','hold'].every(k=>shape[k]===saved[k])?{...saved,...shape}:shape;
+              });
+              if(item.isConnected)build({steps,recovery:key,title:r.title,action:'schedule',repeat:'once',
+                original:'Missed '+stamp(m.at)+'. Confirm each phone and its instructions. Cleared instructions need fresh entries.'});
+            }catch(e){issue(feedback,e);}
+          }));
+          box.append(line);
+        }
+        item.append(box);
       }
       if(!template)controls.append(button('Compare runs',()=>{
         if(history.open)void showHistory(r);else{filter=r;history.open=true;}
@@ -503,10 +545,10 @@
       const row=node('details',null,'project-card');
       row.dataset.project=project.id;
       const title=node('summary'),heading=node('span');
-      const total=project.steps.length,done=project.approved+project.skipped;
+      const moved=project.steps.filter(s=>s.followup).length,total=project.steps.length,done=project.approved+project.skipped+moved;
       const paused=project.state==='paused';
       const state=paused?'Paused':project.state==='complete'?'Complete':project.state==='stopped'?'Stopped':project.attention?project.attention+(project.attention===1?' needs review':' need review'):'In progress';
-      heading.append(node('strong',project.title),node('small',project.approved+' of '+total+' approved'+(project.skipped?' · '+project.skipped+' skipped':'')));
+      heading.append(node('strong',project.title),node('small',project.approved+' of '+total+' approved'+(project.skipped?' · '+project.skipped+' skipped':'')+(moved?' · '+moved+' moved':'')));
       title.append(heading,node('b',state));row.append(title);
       const progress=node('progress');progress.max=total;progress.value=done;
       progress.setAttribute('aria-label','Steps finished');row.append(progress);
@@ -518,6 +560,8 @@
         try{await submit(op,{project_id:project.id,revision:project.revision,step:s?.number,...extra});}
         catch(error){issue(status,error);}
       };
+      if(project.parent)row.append(button('View original project',()=>props.visit(project.parent)));
+      if(project.next)row.append(node('small','Next scheduled run · '+new Date(project.next*1000).toLocaleString()));
       if(paused)row.append(node('p','Future steps are paused. Sent assignments and their deadlines stay open.'));
       for(const s of project.steps){
         const item=node('article');
@@ -528,11 +572,48 @@
         const name=s.phone?.phone||people.find(p=>p.binding.device_id===s.recipient)?.name;
         item.append(node('strong',s.number+' · '+s.label),node('span',label+(name?' · '+name:'')),
           node('small',requirements[s.need]+' · '+s.hours+'h'+(s.task?' · Task #'+s.task:' · '+startLabel(s))));
+        if(s.followup)item.append(button('View follow-up',()=>props.visit(s.followup)));
+        if(s.risk)item.append(node('strong',s.risk,'project-warning'));
+        if(s.extension)item.append(node('strong','More time requested · '+new Date(s.extension.until*1000).toLocaleString(),'project-warning'));
         if(s.missing)item.append(node('strong','Missing required '+s.need,'project-warning'));
         if(s.due)item.append(node('small','Due '+new Date(s.due*1000).toLocaleString()));
         if(s.reply)item.append(node('p',s.reply));
         if(s.advice)item.append(node('small',s.advice));
-        if(s.phone)item.append(button(s.status==='review'?'Review submission':s.status==='approved'?'View submission':'Open task',()=>detail({task:s.task},s.phone)));
+        if(s.phone)item.append(button(s.extension?'Review deadline':s.status==='review'?'Review submission':s.status==='approved'?'View submission':'Open task',()=>detail({task:s.task},s.phone)));
+        if(s.stamp&&s.status!=='review'){
+          const alert=s.risk||s.extension||s.missing||['stalled','overdue','blocked','question','recovery'].includes(s.status);
+          const choices=node('details',null,'project-gate recovery-options');
+          choices.append(node('summary',alert?'Review options':'Change assignment'));
+          choices.open=!!(targeted||alert);
+          const backups=(s.backups||[]).map(id=>people.find(p=>p.binding.device_id===id)).filter(Boolean);
+          if(s.branch?.length){
+            const steps=s.branch.map(n=>project.steps[n-1].label).join(' → ');
+            const box=node('details',null,'recovery-separate');
+            box.open=targeted&&props.review==='separate';
+            box.append(node('summary','Separate follow-up'),node('p',steps),
+              node('small','Keep task #'+s.task+', its evidence, deadline and approval holds. No new request will be sent.'),
+              button('Move to follow-up',()=>decide('project_separate',s,'Move '+steps+' into a separate follow-up? All approval holds stay in place.',{stamp:s.stamp})));
+            choices.append(box);
+          }
+          if(backups.length){
+            const best=backups[0],box=node('details',null,'recovery-backup');
+            box.open=targeted&&props.review==='backup';
+            box.append(node('summary','Review backup'),node('p','Suggested · '+personName(people,best)+' · '+best.load.open+' open, none blocked or overdue.'),
+              node('small','The previous request will close. Only your new instructions go to the backup.'));
+            const select=field(box,'Backup phone',choose(backups));
+            const message=field(box,'New instructions for backup',area());
+            select.addEventListener('change',()=>{message.value='';});
+            const hours=field(box,'Backup hours',Object.assign(node('input'),{type:'number',min:1,max:672}),s.hours);
+            box.append(button('Confirm handoff',()=>{
+              const p=find(backups,select);
+              if(!select.reportValidity()||!p||!valid(message)||!hours.reportValidity())return;
+              void decide('project_backup',s,'Transfer task #'+s.task+' to '+personName(people,p)+' for '+hours.value+' hours?\n'+message.value.trim(),
+                {stamp:s.stamp,recipient:p.binding,message:message.value.trim(),hours:Number(hours.value)});
+            }));
+            choices.append(box);
+          }else choices.append(node('small','No other phone with current permission and no blocked or overdue work is available.'));
+          item.append(choices);
+        }
         if(!s.task&&s.status==='waiting'&&['active','paused'].includes(project.state))editFuture(item,s,people,decide);
         if(!paused&&['ready','attention'].includes(s.status)){
           const gate=node('details',null,'project-gate');
@@ -555,7 +636,7 @@
         row.append(item);
       }
       const controls=node('div',null,'request-choices');
-      controls.append(button('Reuse project',async()=>{
+      if(total>=2&&!moved)controls.append(button('Reuse project',async()=>{
         try{
           const result=await read('project_copy',{project_id:project.id});
           if(row.isConnected)build({...result.design,action:'template'});
