@@ -342,7 +342,7 @@ function vp3_phone_request_receipt_v1(PDO $pdo,array $notice,int $now):?array
     $description=match($state){
         'accepted','declined','acknowledged'=>$state.' your '.$label,
         default=>match($kind){'photo_request'=>'submitted a photo','file_request'=>'submitted a file','question'=>'answered your question',
-            'availability'=>'replied with availability','task'=>'completed your task',default=>'sent a reply'},
+            'availability'=>'replied with availability','task'=>!empty($row['work_id'])?'submitted work for review':'completed your task',default=>'sent a reply'},
     };
     $meta=$state==='completed' && vp3_phone_file_request_kind_v1($kind)?vp3_phone_file_metadata_v1($pdo,$scope):null;
     $attachment=$meta?vp3_phone_file_view_v1($row,['revision'=>(int)$row['profile_revision']],$now,$meta):null;
@@ -357,6 +357,8 @@ function vp3_phone_request_receipt_v1(PDO $pdo,array $notice,int $now):?array
 function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n,?int $now=null):bool
 {
     $scope=[(int)$n['owner_user_id'],$n['device_id']];$ref=$n['source_ref'];
+    if($n['kind']==='response'&&str_starts_with($ref,'work:'))
+        return vp3_work_event_v1($pdo,$scope[0],$scope[1],substr($ref,5),$now??time())!==null;
     if($n['kind']==='response'&&preg_match('/^capture:([a-f0-9]{32})$/D',$ref,$m))
         return vp3_production_ready_v1($pdo)&&(bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_production_events_v1 WHERE id=? AND owner_user_id=? AND device_id=?',[$m[1],...$scope])->fetchColumn();
     if($n['kind']==='response'&&preg_match('/^chat:([1-9][0-9]*)$/D',$ref,$m))

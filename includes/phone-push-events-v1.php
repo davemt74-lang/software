@@ -96,6 +96,18 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
         $p=vp3_phone_communication_row_v1($pdo,$d);
         if(!vp3_phone_information_allowed_v1($p)||(int)$p['revision']!==$revision)return null;
         $wake=(int)($source['wake_revision']??0);
+        if($wake>VP3_WORK_WAKE_V1){
+            $data=vp3_work_event_v1($pdo,(int)$d['owner_user_id'],$d['id'],$id.':'.($wake-VP3_WORK_WAKE_V1),$now);
+            if(!$data)return null;
+            [$row,$event]=$data;
+            $valid=match($event['type']){
+                'approved'=>$row['work_stage']==='approved',
+                'answer'=>!$row['work_question']&&vp3_work_live_v1($row,$now),
+                'reminder','overdue','reschedule'=>(int)$row['work_revision']===$event['revision']&&vp3_work_live_v1($row,$now)&&vp3_work_task_open_v1($pdo,$row),
+                default=>false
+            };
+            return $opening||$valid?['tab'=>'requests','exchange_id'=>$id]:null;
+        }
         if(in_array($wake,[VP3_REQUEST_REVIEW_WAKE+1,VP3_REQUEST_REVIEW_WAKE+2],true)){
             if(!vp3_request_thread_ready_v1($pdo))return null;
             $review=vp3_phone_sql_v1($pdo,"SELECT response_review FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=?
@@ -306,7 +318,15 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             $request=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_information_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$owner,$current['id'],$id])->fetch(PDO::FETCH_ASSOC);
             if (!$request) return $empty;
             $caption=vp3_phone_action_caption_v1($request['kind'],$ownerName);
-            if(!empty($request['response_review']))$caption[0]=$ownerName.((int)$request['response_review']===2?' marked your request resolved':' confirmed receipt of your response');
+            if(($source['wake_revision']??0)>VP3_WORK_WAKE_V1){
+                $event=vp3_work_event_v1($pdo,$owner,$current['id'],$id.':'.($source['wake_revision']-VP3_WORK_WAKE_V1),$now)[1]??null;
+                if(!$event)return $empty;
+                $caption[0]=match($event['type']){
+                    'overdue'=>'Task overdue · Please send an update','reminder'=>'Task check-in · Please report your progress',
+                    default=>$ownerName.' '.vp3_work_event_label_v1($event['type'])
+                };
+                if($event['note']!=='')$request['message']=$event['note'];
+            }elseif(!empty($request['response_review']))$caption[0]=$ownerName.((int)$request['response_review']===2?' marked your request resolved':' confirmed receipt of your response');
             elseif(!empty($source['wake_revision']))$caption[0]='Reminder · '.$caption[0];
             elseif(!empty($request['thread_root']))$caption[0]='Follow-up · '.$caption[0];
             if ($mode==='preview' && trim($request['message'])!=='') $caption[1]=$request['message'];
@@ -344,6 +364,12 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 $media=$take['media_type']==='photo'?'a photo':'a video';
                 $task=$mode==='preview'?'“'.vp3_phone_push_caption_v1($take['title'],50).'”':'your production assignment';
                 $caption=[$phoneName.' submitted '.$media.' for '.$task];
+            } elseif ($notice['kind']==='response' && str_starts_with($notice['source_ref'],'work:')){
+                $data=vp3_work_event_v1($pdo,$owner,$notice['device_id'],substr($notice['source_ref'],5),$now);
+                if(!$data)return $empty;
+                [$row,$event]=$data;
+                $caption=[$phoneName.' '.vp3_work_event_label_v1($event['type']).' · #'.substr($row['exchange_id'],0,8),
+                    $mode==='preview'?($event['note']?:$row['message']):''];
             } elseif ($notice['kind']==='response' && preg_match('/^[a-f0-9]{32}:/D',$notice['source_ref'])) {
                 $receipt=vp3_phone_request_receipt_v1($pdo,$notice,$now);
                 if (!$receipt) return $empty+['preview_result'=>'unavailable'];

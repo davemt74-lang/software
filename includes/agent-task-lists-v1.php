@@ -202,7 +202,19 @@ function vp3_task_list_save_task_v1(PDO $pdo,array $u,array $p,string $title,?ar
     try{
         // The canonical Brain upsert key is an immutable action identity, independent of task title.
         $subject='task-list-action:'.$identity;
-        $id=agent_brain_v122_upsert_system_memory($u,'task',$subject,$title,['task_status'=>'open','task_kind'=>'task','conversation_id'=>$cid,'source_kind'=>'task_list_v1','task_title'=>$title],.99);
+        $meta=['task_status'=>'open','task_kind'=>'task','conversation_id'=>$cid,'source_kind'=>'task_list_v1','task_title'=>$title];
+        if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
+            // The canonical Brain upsert uses MySQL LAST_INSERT_ID. The owning
+            // task transaction already deduplicates this immutable request.
+            $agent=vp3_task_list_agent_v1($p);
+            $hash=vp3_agent_memory_scope_hash_v410($agent,agent_brain_v122_memory_hash('task',$subject));
+            $meta=vp3_agent_memory_scope_provenance_v410($meta,$agent,$cid,0);
+            $pdo->prepare("INSERT INTO agent_memory_items
+                (user_id,user_agent_id,memory_type,subject,memory_text,memory_hash,memory_scope_version,confidence,occurrence_count,first_seen_at,last_seen_at,is_active,metadata_json)
+                VALUES (?,?,'task',?,?,?,410,0.99,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,?)")
+                ->execute([(int)$u['id'],$agent?:null,$subject,$title,$hash,json_encode($meta,JSON_THROW_ON_ERROR)]);
+            $id=(int)$pdo->lastInsertId();
+        }else $id=agent_brain_v122_upsert_system_memory($u,'task',$subject,$title,$meta,.99);
         if($id<1)throw new RuntimeException('Task save was not verified.');
         $q=$pdo->prepare("UPDATE agent_memory_items SET subject=? WHERE id=? AND user_id=? AND memory_type='task'");$q->execute([$title,$id,(int)$u['id']]);
         $q=$pdo->prepare('SELECT subject FROM agent_memory_items WHERE id=? AND user_id=?');$q->execute([$id,(int)$u['id']]);if($q->fetchColumn()!==$title)throw new RuntimeException('Task title was not verified.');

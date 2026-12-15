@@ -101,6 +101,8 @@ function vp3_phone_information_fence_v1(PDO $pdo,array $before,array $after,int 
     // All file grants are revision-bound, including previously completed transfers.
     vp3_phone_file_fence_v1($pdo,$before);
     vp3_reply_clear_v1($pdo,array_slice($scope,0,2));
+    if(schema_metadata_column_exists($pdo,'vp3_phone_information_v1','work_log'))
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET work_log=NULL,work_rating=NULL,work_question=0,work_next=0 WHERE owner_user_id=? AND device_id=? AND profile_id=?',$scope);
     // Every changed revision invalidates unfinished work, even if consent is
     // subsequently restored. Keep only metadata on canceled work.
     vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_information_v1 SET state='canceled',version=version+1,message='',response='',updated_epoch=?,announced=1
@@ -158,6 +160,8 @@ function vp3_phone_information_list_v1(PDO $pdo,array $d,array $p,int $now,?stri
         if(isset($companion[$r['exchange_id']]))$view['call_companion']=true;
         $meta=$available?vp3_phone_file_metadata_v1($pdo,vp3_phone_file_scope_v1($r)):null;
         $view['attachment']=vp3_phone_file_view_v1($r,$p,$now,$meta);
+        if(empty($view['call_companion'])&&($work=vp3_work_view_v1($r,$p,$now)))$view['work']=$work;
+        if(!empty($r['work_evidence']))$view['evidence_for']=$r['work_evidence'];
         $items[]=$view;
     }
     return ['profile_id'=>$p['profile_id'],'profile_revision'=>(int)$p['revision'],'files_ready'=>$available,'delete_ready'=>vp3_phone_information_delete_ready_v1($pdo),'items'=>$items];
@@ -181,11 +185,11 @@ function vp3_phone_information_scope_v1(PDO $pdo,array $d,array $input,int $now,
     return $p;
 }
 /** No network, capture, upload, model request or automatic task execution. */
-function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array $input,int $now,bool $holder):array
+function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array $input,int $now,bool $holder,bool $evidence=false):array
 {
     $list=$action==='information_list';
     // Never trust an unlisted action even if a direct internal caller bypasses HTTP.
-    $allowed=$holder?['information_list','information_accept','information_remind','information_decline','information_ack','information_reply','information_verify','information_discard','information_chunk','information_attach_file','information_download']:['information_list','information_create','information_cancel','information_remind','information_create_file','information_download','information_delete'];
+    $allowed=$holder?['information_list','information_accept','information_work','information_remind','information_decline','information_ack','information_reply','information_verify','information_discard','information_chunk','information_attach_file','information_download']:['information_list','information_create','information_work','information_cancel','information_remind','information_create_file','information_download','information_delete'];
     vp3_phone_information_need_v1(in_array($action,$allowed,true),403);
     if($action==='information_delete')return vp3_phone_information_delete_v1($pdo,$d,$input,$now);
     $p=vp3_phone_information_scope_v1($pdo,$d,$input,$now,$list);
@@ -234,11 +238,15 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
         vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_information_v1(owner_user_id,device_id,exchange_id,profile_id,profile_revision,version,kind,state,message,response,created_epoch,updated_epoch,expires_epoch,announced)
             VALUES(?,?,?,?,?,1,?,'pending',?,'',?,?,?,0)",[...$scope,$p['profile_id'],(int)$p['revision'],$kind,$text,$now,$now,$now+VP3_PHONE_INFO_TTL_V1]);
         if($file!==null)vp3_phone_file_store_v1($pdo,$scope,$file,$now);
-        vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'agent_request','id'=>$id,'revision'=>(int)$p['revision'],
+        if(!$evidence)vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'agent_request','id'=>$id,'revision'=>(int)$p['revision'],
             'expires_epoch'=>$now+VP3_PHONE_INFO_TTL_V1],$now);
         return vp3_phone_information_list_v1($pdo,$d,$p,$now);
     }
     vp3_phone_information_need_v1($r!==false&&$r['profile_id']===$p['profile_id'],404);
+    if($action==='information_work'){
+        $focus=vp3_work_change_v1($pdo,$d,$p,$r,$input,$now,$holder);
+        return vp3_phone_information_list_v1($pdo,$d,$p,$now,$focus??$id);
+    }
     if($holder&&in_array($action,['information_verify','information_discard','information_chunk'],true))
         return vp3_reply_transfer_v1($pdo,$d,$p,$r,$action,$input,$now);
     if($action==='information_download'){
@@ -295,6 +303,7 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
         WHERE owner_user_id=? AND device_id=? AND exchange_id=? AND version=?',
         [$next,$response,$next==='canceled'?'':$r['message'],$now,$holder?0:1,...$scope,$version]);
     vp3_phone_information_need_v1($q->rowCount()===1,409);
+    vp3_work_transition_v1($pdo,$r,$next,$now);
     if(in_array($next,['canceled','declined','completed'],true))vp3_reply_clear_v1($pdo,$scope);
     if($next==='accepted'&&array_key_exists('accepted_epoch',$r))vp3_phone_sql_v1($pdo,
         'UPDATE vp3_phone_information_v1 SET accepted_epoch=? WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$now,...$scope]);
@@ -306,7 +315,7 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
 function vp3_phone_information_owner_v1(PDO $pdo,int $owner,string $action,array $input):array
 {
     vp3_phone_information_need_v1($owner>0&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),403);
-    vp3_phone_information_need_v1(in_array($action,['information_list','information_create','information_cancel','information_remind','information_create_file','information_download','information_delete'],true),422);
+    vp3_phone_information_need_v1(in_array($action,['information_list','information_create','information_work','information_cancel','information_remind','information_create_file','information_download','information_delete'],true),422);
     $device=vp3_phone_information_id_v1($input['device_id']??null);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$action,$input,$device){
         vp3_phone_account_v1($pdo,$owner,true);$d=vp3_phone_row_v1($pdo,$owner,$device);

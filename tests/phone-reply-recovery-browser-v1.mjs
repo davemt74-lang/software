@@ -227,7 +227,7 @@ try{
   await photo.getByText('Receipt confirmed').waitFor();
   const follow=pick(child);
   await follow.getByText('Show the connection up close').waitFor();
-  await follow.locator('summary').click();
+  await follow.locator('summary').filter({hasText:'Follow-up · Request'}).click();
   await follow.getByText(/You replied · Behind the refrigerator/).waitFor();
   await button(follow,'Accept request').click();
   const closeup=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64');

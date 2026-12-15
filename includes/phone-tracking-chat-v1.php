@@ -925,6 +925,10 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 $rows[$i]['message']=$result['speech']??'This production video review is no longer available.';
                 $context['actions']=$result['actions']??[];
                 $context['specialist']='video';
+            }elseif($record['map_link']==='phone_work'){
+                $reply=vp3_work_card_v1($pdo,$record,time());
+                $rows[$i]['message']=$reply['message'];
+                $context['actions']=$reply['actions'];
             }elseif($record['map_link']==='information'&&preg_match('/\A[a-f0-9]{32}\z/D',(string)$record['query_hash'])){
                 $reply=vp3_reply_card_v1($pdo,(int)$user['id'],$aid,$cid,(string)$record['map_device_id'],$record['query_hash']);
                 $rows[$i]['message']=$reply['message'];
