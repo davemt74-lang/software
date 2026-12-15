@@ -176,6 +176,14 @@
 }
 .vp3-specialist-homes .vp3-directory-learn{background:#f2f8f6;color:#165948;border-color:#d4e6df;flex:none}
 .vp3-learn .vp3-learn-head{background:linear-gradient(150deg,#f1f8f6,#fbfdfc 80%)}
+.vp3-learn-focus{display:grid;gap:6px;margin:8px 0 12px;font-size:13px;color:#294b46}
+.vp3-learn-focus select,.vp3-learn-suggestion select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:44px;font-size:16px;padding:8px;color:#163b37;background:white;border:1px solid #adcac2;border-radius:9px}
+.vp3-learn-signals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:12px 0}
+.vp3-learn-signals>div{background:#e9f4f0;border-radius:8px;text-align:center;padding:9px 3px;color:#1a564c}
+.vp3-learn-signals strong{display:block;font-size:19px;line-height:1.25}
+.vp3-learn-signals small{font-size:12px}
+.vp3-learn-stopped{background:#fff4dd;color:#734508;border-left:3px solid #ce8a2a;padding:12px;margin-top:10px;border-radius:4px 10px 10px 4px}
+@media(max-width:540px){.vp3-learn-signals{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .vp3-learn-tag,.vp3-learn-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .vp3-learn-tag span{font-size:12px;font-weight:750;color:#246351;letter-spacing:.05em;text-transform:uppercase}
 .vp3-learn .vp3-learn-tag button,.vp3-learn article>button{border:0;background:transparent;color:#165f75;font-size:13px;padding:6px}

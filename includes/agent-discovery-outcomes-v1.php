@@ -147,10 +147,10 @@ function vp3_outcome_summary_v1(array $pairs,array $links,array $tasks,array &$s
 }
 
 /** Compare like with like. A helpful reply and an executed action are distinct
- * measurements. An adverse or tied comparable result vetoes automatic evidence. */
+ * measurements. Stable results protect a ratings improvement. Ties alone prove nothing. */
 function vp3_outcome_evaluate_v1(array $before,array $during,array $ratings,string $style,bool $trial): array
 {
-    $basis=null;$veto=false;$groups=[];$proposal=null;$worst=1;
+    $basis=null;$veto=false;$actionWin=false;$groups=[];$proposal=null;$worst=1;
     $current=$trial?$during:$before;
     foreach(array_unique([...array_keys($current['series']),...array_keys($before['series'])]) as $key){
         [$a,$n]=$before['series'][$key]??[0,0];[$b,$m]=$during['series'][$key]??[0,0];
@@ -159,8 +159,12 @@ function vp3_outcome_evaluate_v1(array $before,array $during,array $ratings,stri
             'before'=>[$a,$n],'during'=>[$b,$m],'delta'=>$delta];
         $groups[]=$group;
         if($delta!==null){
-            if($delta<=0||$b*2<=$m)$veto=true;
-            if($basis===null||$delta<$basis['delta'])$basis=$group;
+            $bad=$delta<0||$b*2<=$m;
+            if($bad){
+                if(!$veto||$delta<$basis['delta'])$basis=$group;
+                $veto=true;
+            }elseif(!$veto&&(!$basis||$delta>$basis['delta']))$basis=$group;
+            if(!$bad&&$delta>0)$actionWin=true;
         }
         [$done,$count]=$current['series'][$key]??[0,0];
         $miss=$count-$done;
@@ -178,13 +182,15 @@ function vp3_outcome_evaluate_v1(array $before,array $during,array $ratings,stri
             'reason'=>'Several actions needed clarification. Try an example that makes the goal easier to check.'];
     }
     [$hits,$votes]=$ratings['during'];
-    $conflict=$votes>0&&($hits*2<=$votes||($ratings['delta']!==null&&$ratings['delta']<=0));
-    // A before/after comparison may not reverse an explicit unfavorable rating.
-    $canKeep=!$veto&&($ratings['can_keep']||($basis!==null&&!$conflict));
+    $conflict=$votes>0&&($hits*2<=$votes||($ratings['delta']!==null&&$ratings['delta']<0));
+    $ratingsWin=$ratings['can_keep']&&(!$basis||($ratings['delta']??0)>0);
+    $canKeep=!$veto&&!$conflict&&($actionWin||$ratingsWin);
     $assessment=match(true){
-        $veto=>'A measured completion rate did not improve. Keep the original approach or try a revision.',
-        $basis!==null&&$conflict=>'More actions succeeded, but your ratings do not support keeping the change.',
-        $basis!==null=>'The measured completion rate improved. Review the results before keeping this approach.',
+        $veto=>'A completion rate fell or too few actions succeeded. Keep the original approach or try a revision.',
+        $basis!==null&&$conflict=>'Your ratings do not support keeping the change.',
+        $actionWin=>'More actions succeeded. Review the results before keeping this approach.',
+        $basis!==null&&$ratingsWin=>'Your ratings improved and completion rates held steady. You can keep this change.',
+        $basis!==null=>'Completion rates held steady. An improvement in ratings or results is still needed.',
         $proposal!==null=>$proposal['reason'],
         $current['pending']>0=>'Linked work is still open. It stays out of the completion rate.',
         $current['series']!==[]=>'Completed actions are recorded separately from your helpful ratings.',
@@ -233,12 +239,13 @@ function vp3_outcome_roster_v1(PDO $pdo,array $user,int $agent,string $scope,int
                 json_encode([$stamp,(int)$record['revision'],$b['style']],JSON_THROW_ON_ERROR))];
             continue;
         }
+        $b=vp3_adapt_guard_v1($pdo,$user,$agent,$cid,$kind,$b,$now);
         $last=$b['history'][0]??null;
         $items[$kind]=['kind'=>$kind,'phase'=>vp3_response_phase_v1($b,$now),
             'style'=>vp3_response_styles_v1($kind)[vp3_response_effective_v1($b,$now)]['label'],
             'decision'=>$last['decision']??null,'when'=>$last['at']??null,'shared'=>$shared,
             'monitor'=>vp3_monitor_summary_v1($monitor),'saved_measure'=>$last['measure']??null,'tracked'=>$b['paused']?0:count($b['progress']['links']??[]),
-            'until'=>$b['test']['until']??0];
+            'until'=>$b['test']['until']??0,'activities'=>$b['paused']?[]:vp3_adapt_options_v1($kind,$b,$now)];
     }
     return $items;
 }

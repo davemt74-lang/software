@@ -9,7 +9,7 @@ function vp3_monitor_benchmark_v1(array $event,array $groups=[]): ?array
 {
     $bench=[];
     if(isset($event['measure']))$bench[$event['measure']['metric']]=$event['measure']['during'];
-    foreach($groups as $g)if(($g['delta']??0)>0)$bench[$g['metric']]=$g['during'];
+    foreach($groups as $g)if(isset($g['delta'])&&$g['delta']>=0&&$g['during'][0]*2>$g['during'][1])$bench[$g['metric']]=$g['during'];
     [$hits,$n]=$event['during'];
     if($n>=3&&$hits*2>$n)$bench['ratings']=[$hits,$n];
     if(!$bench)return null;

@@ -59,6 +59,10 @@ html[data-vp3-orb-embed] .sidebar,html[data-vp3-orb-embed] .topbar,html[data-vp3
 }
 .vp3-orb-root[data-popup-open=true] > :is(.vp3-orb-ball,.vp3-orb-bubble){pointer-events:auto}
 .vp3-orb-root{pointer-events:none}
+/* The Up Next dialog owns the screen while open. Restore the floating
+   controls at their saved position as soon as the drawer closes. */
+body:has(#chatQueueDrawer:not([hidden])) .vp3-orb-root{display:none}
+
 .vp3-orb-root > :is(.vp3-orb-ball,.vp3-orb-bubble){pointer-events:auto}
 .vp3-orb-root[data-popup-open=true] .vp3-orb-ball{width:46px;height:46px!important}
 .vp3-orb-root[data-popup-open=true] .vp3-orb-controls [data-orb-eyes]{display:none}
