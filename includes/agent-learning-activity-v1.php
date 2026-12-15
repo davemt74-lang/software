@@ -94,7 +94,15 @@ function vp3_learning_pending_v1(PDO $pdo,array $user,array $policy): bool
     if(!$state)return false;
     if(!$pending($state['body'])){
         require_once __DIR__.'/agent-personal-feed-v1.php';
-        return vp3_personal_pending_v1($pdo,$user,$policy,$state);
+        if(vp3_personal_pending_v1($pdo,$user,$policy,$state))return true;
+        if(!empty($state['body']['paused']))return false;
+        try{
+            require_once __DIR__.'/agent-discovery-learning-v1.php';
+            return vp3_monitor_pending_v1($pdo,$user,$policy);
+        }catch(Throwable $error){
+            error_log('Specialist review unavailable ['.get_class($error).'].');
+            return false;
+        }
     }
     return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$policy,$pending){
         vp3_initiative_owner_lock_v1($pdo,$user);
