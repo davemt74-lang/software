@@ -4,6 +4,8 @@ declare(strict_types=1);
 /** VP3-owned physical catalog and order records. Payments have a separate provider adapter. */
 require_once __DIR__.'/hardware-builds-v1.php';
 require_once __DIR__.'/hardware-store-catalog-v2.php';
+require_once __DIR__.'/hardware-store-operations-v1.php';
+require_once __DIR__.'/hardware-store-offers-v1.php';
 
 const VP3_HARDWARE_STORE_MAX_TOTAL_V1=99999999;
 const VP3_HARDWARE_STORE_MAX_LINES_V1=30;
@@ -90,6 +92,7 @@ function vp3_hardware_store_install_v1(PDO $pdo): void
     }
     foreach([
         ['vp3_hardware_store_products_v1','idx_hardware_store_catalog_v1','status,kind,updated_at'],
+        ['vp3_hardware_store_orders_v1','idx_hardware_store_due_v1','stock_reserved,stock_released,hold_expires_at'],
         ['vp3_hardware_store_orders_v1','idx_hardware_store_owner_v1','owner_user_id,created_at'],
         ['vp3_hardware_store_events_v1','idx_hardware_store_events_v1','order_id,event_sequence'],
     ] as [$table,$index,$columns]){
@@ -210,6 +213,7 @@ function vp3_hardware_store_product_view_v1(array $row,bool $admin=false,?PDO $p
     $contents=$pdo?vp3_hardware_store_kit_contents_v2($pdo,$row,$quantity,$admin,$componentRows):['items'=>[],'ready'=>$row['kind']!=='kit','issues'=>$row['kind']==='kit'?['Canonical kit components need administrator review.']:[]];
     $out['kit_contents']=$contents['items'];$out['kit_contents_ready']=$contents['ready'];$out['kit_contents_issues']=$contents['issues'];
     $out['kit_items']=$admin?vp3_hardware_store_kit_items_v2($row):array_map(static fn(array $part):array=>['product_id'=>$part['product_id'],'quantity'=>$part['quantity_per_kit'],'included_with_product_id'=>$part['included_with_product_id']],$contents['items']);
+    $out['purchase']=vp3_store_purchase_state_v1($out);
     if($admin){$out['stock_on_hand']=$row['stock_on_hand']===null?null:(int)$row['stock_on_hand'];$out['stock_reserved']=(int)$row['stock_reserved'];}
     return $out;
 }
@@ -289,8 +293,9 @@ function vp3_hardware_store_build_preview_v1(PDO $pdo,array $user,array $input):
         $products=array_map(static fn(array $row):array=>vp3_hardware_store_product_view_v1($row,false,$pdo),$q->fetchAll(PDO::FETCH_ASSOC));
     }
     $product=count($products)===1?$products[0]:null;
-    $choose=!$build['requires_quote']&&count($products)>1;
-    $requires=$build['requires_quote']||!$products||(!$choose&&($product['availability']!=='in_stock'||!$product['ready']||!$product['kit_contents_ready']));
+    $buyable=array_filter($products,static fn($p)=>$p['purchase']['action']==='buy');
+    $requires=$build['requires_quote']||!$buyable;
+    $choose=!$requires&&count($products)>1;
     $reason=$requires?'This configuration needs VP3 availability and compatibility review before payment.':($choose
         ?'Several VP3 products match this kit. Choose the exact SKU and hardware revision before adding it to your cart.'
         :'The saved configuration matches this catalog kit. Review the bill of materials before checkout.');
@@ -408,6 +413,7 @@ function vp3_hardware_store_order_view_v1(PDO $pdo,array $row): array
     $out['paid_at']=$row['paid_at']===null?null:gmdate('c',(int)$row['paid_at']);$out['hold_expires_at']=$row['hold_expires_at']?(int)$row['hold_expires_at']:null;
     $q=$pdo->prepare('SELECT event_type,detail_json,created_at FROM vp3_hardware_store_events_v1 WHERE order_id=? ORDER BY event_sequence LIMIT 100');$q->execute([$row['id']]);$out['timeline']=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $event)$out['timeline'][]=['type'=>$event['event_type'],'detail'=>json_decode($event['detail_json'],true,16,JSON_THROW_ON_ERROR),'at'=>gmdate('c',(int)$event['created_at'])];
+    if($row['kind']==='quote')$out['offer']=vp3_store_current_offer_v1($pdo,$row);
     return $out;
 }
 
@@ -443,6 +449,15 @@ function vp3_hardware_store_prepare_order_v1(PDO $pdo,array $user,array $input):
         $review=vp3_hardware_store_review_v1($pdo,$live,['shipping'=>$shipping,'email'=>$email],true);
         if($review['cart_revision']!==$revision||!hash_equals($review['hash'],$hash))throw new RuntimeException('Your cart, product terms, or availability changed. Review the order again.',409);
         if(!$review['can_checkout'])throw new RuntimeException(implode(' ',$review['reasons']),409);
+        return vp3_store_reserve_v1($pdo,$owner,$request,$digest,$review,$shipping,$email);
+    });
+}
+
+/** The cart and an accepted, versioned quote both reserve the exact reviewed products. */
+function vp3_store_reserve_v1(PDO $pdo,int $owner,string $request,string $digest,array $review,array $shipping,string $email):array
+{
+        if(!$pdo->inTransaction())throw new LogicException('Order transaction required.');
+        $hash=$review['hash'];
         $totals=[];foreach($review['items'] as $item)$totals[$item['product_id']]=($totals[$item['product_id']]??0)+$item['quantity'];ksort($totals,SORT_STRING);
         foreach($totals as $id=>$quantity){
             $q=$pdo->prepare('UPDATE vp3_hardware_store_products_v1 SET stock_reserved=stock_reserved+?,revision=revision+1,updated_at=? WHERE id=? AND stock_on_hand-stock_reserved>=?');
@@ -452,13 +467,13 @@ function vp3_hardware_store_prepare_order_v1(PDO $pdo,array $user,array $input):
         $id=vp3_hardware_store_uuid_v1();$items=$review['items'];
         foreach($items as $index=>&$item)$item['order_line_id']=vp3_hardware_store_order_line_id_v2($id,$index);unset($item);
         $snapshot=['items'=>$items,'settings_revision'=>$review['settings_revision'],'settings'=>$review['settings'],'terms'=>$review['terms'],'tax_mode'=>$review['tax_mode'],'review_hash'=>$hash,'terms_accepted_at'=>gmdate('c')];
+        if(isset($review['offer']))$snapshot['offer']=$review['offer'];
         $pdo->prepare("INSERT INTO vp3_hardware_store_orders_v1
             (id,owner_user_id,kind,revision,request_id,request_sha256,payment_status,fulfillment_status,currency,subtotal_cents,shipping_cents,tax_cents,total_cents,snapshot_json,shipping_json,email,stock_reserved,stock_released,hold_expires_at,created_at,updated_at)
             VALUES(?,?,'purchase',1,?,?,'unpaid','awaiting_payment',?,?,?,?,?,?,?, ?,1,0,?,?,?)")
             ->execute([$id,$owner,$request,$digest,$review['currency'],$review['subtotal_cents'],$review['shipping_cents'],0,$review['total_cents'],vp3_hardware_store_json_v1($snapshot),vp3_hardware_store_json_v1($shipping),$email,time()+3600,time(),time()]);
         vp3_hardware_store_event_v1($pdo,$id,$owner,'order_created',['payment_status'=>'unpaid','fulfillment_status'=>'awaiting_payment']);
         return vp3_hardware_store_order_row_v1($pdo,$id);
-    });
 }
 
 function vp3_hardware_store_quote_v1(PDO $pdo,array $user,array $input): array
@@ -559,13 +574,25 @@ function vp3_hardware_store_request_v1(PDO $pdo,array $user,array $input): array
     if(!is_int($input['owner_id']??null)||$input['owner_id']!==$owner)throw new RuntimeException('The workspace account changed. Reload this page.',403);
     $action=$input['action']??null;if(!is_string($action))throw new InvalidArgumentException('Choose a Hardware Store action.');unset($input['owner_id'],$input['action']);
     switch($action){
+        case 'kit_options':
+            vp3_hardware_store_fields_v1($input,[]);
+            return ['options'=>vp3_store_kit_options_v1($pdo)];
+        case 'order_units':
+            vp3_hardware_store_fields_v1($input,['id']);
+            return ['units'=>vp3_store_order_units_v1($pdo,$user,vp3_hardware_id_v1($input['id']??null))];
+        case 'order_page':return vp3_store_order_page_v1($pdo,$user,$input);
+        case 'review_reservations':
+            vp3_hardware_store_fields_v1($input,[]);vp3_hardware_store_scope_v1($pdo,$user,true);
+            return ['outcomes'=>vp3_store_reservations_v1($pdo,null,3)];
+        case 'quote_offer':return ['order'=>vp3_store_issue_offer_v1($pdo,$user,$input)];
+        case 'quote_accept':return ['order'=>vp3_hardware_store_order_view_v1($pdo,vp3_store_accept_offer_v1($pdo,$user,$input))];
         case 'cart_summary':
             vp3_hardware_store_fields_v1($input,[]);
             return ['owner_id'=>$owner,'cart'=>vp3_hardware_store_cart_v1($pdo,$owner),'currency'=>vp3_hardware_store_settings_v1($pdo)['currency']];
         case 'bootstrap':
             vp3_hardware_store_fields_v1($input,[]);return ['catalog'=>vp3_hardware_store_catalog_v1($pdo),'cart'=>vp3_hardware_store_cart_v1($pdo,$owner),'orders'=>vp3_hardware_store_orders_v1($pdo,$owner),'settings'=>vp3_hardware_store_settings_v1($pdo),'admin'=>vp3_hardware_store_is_admin_v1($user)];
         case 'admin_bootstrap':
-            vp3_hardware_store_fields_v1($input,[]);vp3_hardware_store_scope_v1($pdo,$user,true);return ['catalog'=>vp3_hardware_store_catalog_v1($pdo,true),'orders'=>vp3_hardware_store_orders_v1($pdo,$owner,true),'settings'=>vp3_hardware_store_settings_v1($pdo),'admin'=>true];
+            vp3_hardware_store_fields_v1($input,[]);vp3_hardware_store_scope_v1($pdo,$user,true);$catalog=vp3_hardware_store_catalog_v1($pdo,true);return ['catalog'=>$catalog,'launch'=>vp3_store_launch_v1($pdo,$catalog),'orders'=>vp3_hardware_store_orders_v1($pdo,$owner,true),'settings'=>vp3_hardware_store_settings_v1($pdo),'admin'=>true];
         case 'cart_set':return ['cart'=>vp3_hardware_store_cart_set_v1($pdo,$user,$input)];
         case 'build_preview':return vp3_hardware_store_build_preview_v1($pdo,$user,$input);
         case 'cart_review':return ['review'=>vp3_hardware_store_review_v1($pdo,$user,$input),'cart'=>vp3_hardware_store_cart_v1($pdo,$owner)];

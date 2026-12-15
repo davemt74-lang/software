@@ -30,6 +30,7 @@ function vp3_education_tracks_v1(): array
         'connected-sites'=>['Interpreting site activity','Model a small illustrative funnel and distinguish a visit from an outcome.'],
         'advertising'=>['Comparing ad creative','Use fictional figures to compare two ads. No pitches, tracking, endorsements or budget changes.'],
         'marketing'=>['Testing an audience hypothesis','Design a comparison with one changed variable and one measurable outcome.'],
+        'hardware'=>['Testing a prototype','Compare a 3D schematic, simulated check, device report and real bench test. Explain what each can establish using a sample audio kit.'],
         'commerce'=>['Product setup and use','Distinguish an owner listing, a confirmed purchase and a saved offer. For a purchase teach a safe first-use or feature comparison. Do not invent specifications. Never promote a seller.'],
         'eyes'=>['Visual observation','Illustrate framing and lighting with abstract shapes. Do not identify a person.'],
         'location'=>['Planning a route','Use fictional destinations to compare distance, time and detours.'],

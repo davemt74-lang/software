@@ -23,12 +23,19 @@ const cases={
   'connected-sites':[['https://example.org/?a=1','http://example.org/'],'Removed parameters · a',['https://example.org','file:///tmp']],
   advertising:[[10,12,3,2],'$2.00 over budget'],
   marketing:[['https://example.org/?key=7#p','list','email','big win'],'?key=7&utm_source=list&utm_medium=email&utm_campaign=big+win#p',['javascript:bad','a','b','c']],
+  hardware:[['A voice assistant','Match my description','Self install',40],'Audio starter kit',['A box','Match my description','Self install',0]],
   commerce:[[10,7,3,.30],'$2.40 per sale · 24% margin',[0,1,2,3]],
   eyes:[[800,600,25,10],'400 × 480 px visible',[1,1,49,49]],
   location:[['Hotel','00:15',30,5],'23:40 (-1d)'],
   development:[['Save\nLoad\nSave','Desktop\nMobile'],'4 acceptance cases',['A','']]
 };
-assert.equal(Object.keys(tools).length,24);
+const plan=(goal,mode='Match my description')=>tools.hardware.run([goal,mode,'Self install',60]).proposal;
+assert.equal(plan('See and hear my kitchen').camera,true);
+assert.equal(plan('Audio only without a camera').kit,'audio-starter-v1');
+assert.equal(plan('Camera plus a display').lcd,true);
+assert.equal(plan('Screen and camera','Voice and audio').camera,false);
+assert.equal(plan('Voice '.repeat(30)).name.length,80);
+assert.equal(Object.keys(tools).length,25);
 for(const [id,{fields,run}] of Object.entries(tools)){
   const [inputs,expected,invalid]=cases[id];
   const sample=run(fields.map(f=>f.example));

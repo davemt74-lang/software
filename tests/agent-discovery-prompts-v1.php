@@ -41,7 +41,7 @@ foreach($full['directory']['items'] as $row){
     canvas_pipeline_check(!$empty['prompts']['items']&&$first['home']===$dashboard($key)['home'],'Remove custom prompt without touching layout '.$key);
     ++$dashCount;
 }
-canvas_pipeline_check($dashCount===24,'Exactly 24 independent prompt sets');
+canvas_pipeline_check($dashCount===25,'Exactly 25 independent prompt sets');
 $stateDash=$dashboard('tasks');
 $reject(fn()=>$dashboard('tasks',['scope'=>'wrong']),409,'Foreign chat scope');
 $reject(fn()=>$changePrompt($stateDash,'',['kind'=>'gmail']),409,'Foreign specialist stamp');

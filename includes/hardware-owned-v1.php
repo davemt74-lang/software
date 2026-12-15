@@ -303,12 +303,43 @@ function vp3_hardware_owned_tracky_link_v1(PDO $pdo,array $user,string $id,int $
     });
 }
 
+// Owner evidence is recorded against the purchased unit and current revision only.
+// It never updates a device report, permission, verified SDK or installation state.
+function vp3_hardware_bench_v1(PDO $pdo,array $user,string $id,int $revision,array $input):array
+{
+    $result=$input['result']??null;$test=$input['test']??null;
+    if(!in_array($result,['passed','failed'],true)||!in_array($test,['audio','camera','display','power','reconnect'],true))
+        throw new InvalidArgumentException('Choose the physical test and observed result.');
+    $fields=['test'=>$test,'result'=>$result];
+    foreach(['board'=>80,'sdk'=>64,'observation'=>600] as $key=>$size)
+        $fields[$key]=vp3_hardware_text_v1($input[$key]??null,$size,true);
+    return vp3_hardware_atomic_v1($pdo,$user,static function($live)use($pdo,$revision,$id,$fields){
+        $live=vp3_hardware_owned_scope_v1($pdo,$live);$owner=(int)$live['id'];
+        $row=vp3_hardware_owned_row_v1($pdo,$owner,$id,true);
+        if($row['receipt_status']!=='received'||$row['installation_status']==='retired')
+            throw new RuntimeException('Record receipt of an active unit before adding a bench result.',409);
+        if((int)$row['revision']===$revision+1){
+            $last=vp3_hardware_owned_history_v1($pdo,$row)['timeline'][0]??[];
+            if(($last['type']??null)==='bench_report'&&$last['detail']===$fields)
+                return vp3_hardware_owned_view_v1($pdo,$live,$row);
+        }
+        if((int)$row['revision']!==$revision)throw new RuntimeException('Reload the current unit before recording a test.',409);
+        $q=$pdo->prepare('UPDATE vp3_hardware_owned_units_v1 SET revision=revision+1,updated_at=? WHERE id=? AND owner_user_id=? AND revision=?');
+        $q->execute([time(),$id,$owner,$revision]);
+        if($q->rowCount()!==1)throw new RuntimeException('The unit changed. Reload before recording a test.',409);
+        $row=vp3_hardware_owned_row_v1($pdo,$owner,$id);
+        vp3_hardware_owned_event_v1($pdo,$row,'bench_report','Owner reported '.$fields['test'].' test '.$fields['result'].'.',$fields);
+        return vp3_hardware_owned_view_v1($pdo,$live,$row);
+    });
+}
+
 function vp3_hardware_owned_request_v1(PDO $pdo,array $user,array $input): array
 {
     $live=vp3_hardware_owned_scope_v1($pdo,$user);$owner=(int)$live['id'];
     if (!is_int($input['owner_id']??null)||$input['owner_id']!==$owner) throw new RuntimeException('The workspace account changed. Refresh the page.',403);
     $action=$input['action']??null;
     $allowed=match($action){'list'=>['cursor','limit'],'get'=>['id'],'save'=>['id','expected_revision','draft'],
+        'bench_report'=>['id','expected_revision','test','result','board','sdk','observation'],
         'open_build'=>['id','expected_revision'],'link_build'=>['id','expected_revision','build_id','build_revision'],
         'tracky_link'=>['id','expected_revision','site_id','source_id'],'tracky_unlink'=>['id','expected_revision'],
         'tracky_log','history'=>['id','before'],default=>throw new InvalidArgumentException('Unknown My hardware operation.')};
@@ -337,6 +368,7 @@ function vp3_hardware_owned_request_v1(PDO $pdo,array $user,array $input): array
         return $action==='history'?vp3_hardware_owned_history_v1($pdo,$row,$before):['tracky'=>vp3_hardware_owned_tracky_view_v1($pdo,$live,$row,$before)];
     }
     $expected=vp3_hardware_revision_v1($input['expected_revision']??null);
+    if ($action==='bench_report')return ['item'=>vp3_hardware_bench_v1($pdo,$live,$id,$expected,$input)];
     if ($action==='save') {
         if (!is_array($input['draft']??null)) throw new InvalidArgumentException('Review the installation details before saving.');
         return ['item'=>vp3_hardware_owned_save_v1($pdo,$live,$id,$expected,$input['draft'])];

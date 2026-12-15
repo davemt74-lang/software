@@ -121,6 +121,7 @@ try{
       await builder.locator('#vhs-build-name').fill('Unsaved private kit design');await builder.locator('#vhs-battery').selectOption('v25');
       await builder.locator('#vhs-service').selectOption('custom_sdk');await builder.locator('#vhs-sdk-request').fill('Keep my unsaved driver notes.');
     }
+    await builder.getByRole('button',{name:'Buy this kit',exact:true}).nth(1).waitFor();
     check(await builder.getByRole('button',{name:'Buy this kit',exact:true}).count()===2&&await builder.locator('#vhs-order').isDisabled(),'Both offered builder kits can be bought before saving a custom build ('+kit.kit_id+')');
     await builder.locator('[data-hardware-kit-buy="'+kit.kit_id+'"]').click();await panel.locator('#vps-kit-products').waitFor();
     const linked=panel.locator('#vps-kit-products [data-product-id="'+kit.id+'"]');await linked.waitFor();

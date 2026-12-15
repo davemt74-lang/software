@@ -242,6 +242,11 @@ hs_check(json_decode($paidSnapshot,true)['items'][0]['kit_contents'][0]['hardwar
 
 foreach(['draft','archived'] as $hiddenStatus){
     $included=hs_call($admin,'product_save',['expected_revision'=>$included['revision'],'product'=>hs_product($included,['status'=>$hiddenStatus])])['product'];
+    $unavailable=hs_call($buyer,'kit_options')['options'];
+    $views=array_column(hs_call($buyer,'bootstrap')['catalog'],null,'id');
+    hs_check($views[$p['id']]['purchase']['action']==='unavailable','Product card blocks a hidden component');
+    hs_check(hs_call($buyer,'bootstrap')['cart']['items'][0]['product']['purchase']['action']==='unavailable','Cart also blocks the hidden component');
+    hs_check(!str_contains(json_encode($unavailable),$included['id']),'Builder status never reveals the hidden component');
     $hiddenReview=hs_call($buyer,'cart_review',['shipping'=>$ship,'email'=>$email])['review'];
     hs_check(!$hiddenReview['can_checkout']&&!in_array($included['id'],array_column($hiddenReview['items'][0]['kit_contents'],'product_id'),true),'Private or archived kit components block checkout and are not exposed in buyer itemization');
     hs_denied(0,fn()=>hs_call($admin,'product_save',['expected_revision'=>$variant['revision'],'product'=>hs_product($variant)]),'A kit with an unpublished component cannot be republished as in stock');

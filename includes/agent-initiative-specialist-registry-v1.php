@@ -99,7 +99,7 @@ function vp3_initiative_specialist_catalog_v1(array $tools): array
     $labels = [
         'eyes'=>'Agent Eyes', 'app-suggestions'=>'App Suggestions',
         'research' => 'Research', 'image-generator' => 'Image Generator', 'coding' => 'Coding', 'mission' => 'Missions',
-        'location' => 'Location Specialist', 'operator' => 'Operator Specialist', 'transcripts' => 'Transcripts', 'commerce' => 'Commerce', 'ob1' => 'OB1', 'brainstorm' => 'Brainstorming', 'development' => 'Agent Development',
+        'location' => 'Location Specialist', 'operator' => 'Operator Specialist', 'transcripts' => 'Transcripts', 'hardware' => 'Hardware Specialist', 'commerce' => 'Commerce', 'ob1' => 'OB1', 'brainstorm' => 'Brainstorming', 'development' => 'Agent Development',
     ];
     foreach ($labels as $id => $label) {
         $catalog[$id] ??= ['label' => $label, 'state' => match ($id) {

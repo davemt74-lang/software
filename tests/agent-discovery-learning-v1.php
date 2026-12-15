@@ -35,7 +35,7 @@ foreach($full['directory']['items'] as $item){
     $stop=$step($testing,'restore');
     canvas_pipeline_check($stop['prefix']===$l['prefix']&&$stop['history'][0]['decision']==='restored','Reverted for '.$id);
 }
-canvas_pipeline_check(count($unique)===27,'Every specialist has a distinct next-step proposal');
+canvas_pipeline_check(count($unique)===28,'Every specialist has a distinct next-step proposal');
 $tasks=$learn('tasks');$text=$tasks['prefix'].'PRIVATE QUESTION';
 $pair($text,12);$pair($text,11,['participant_tasks_v1'=>['participant_id'=>3]]);$pair($text,11,['chat_user_message_id'=>0]);
 $pair($text,11,['skip_brain_archive'=>true]);$pair($text,11,[],2);$pair('Unrelated question');

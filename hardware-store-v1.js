@@ -53,7 +53,7 @@
     finally{if(active(s)){for(const[e,value]of disabled)if(e.isConnected)e.disabled=value;s.root.inert=false;s.root.removeAttribute('aria-busy');s.busy=false;}}
   }
   function apply(s,result){
-    for(const key of['catalog','cart','orders','settings'])if(result[key]!==undefined)s[key]=result[key];
+    for(const key of['catalog','cart','orders','settings','launch'])if(result[key]!==undefined)s[key]=result[key];
     if(typeof result.admin==='boolean')s.admin=result.admin;
     for(const tab of s.root.querySelectorAll('[data-store-admin]'))tab.hidden=!s.admin;
     field(s,'cart-count').textContent=String((s.cart?.items||[]).reduce((n,item)=>n+item.quantity,0));
@@ -64,6 +64,7 @@
   async function navigate(s,tab){
     if(['catalog','admin-orders','settings'].includes(tab)&&!s.admin)return;
     await operation(s,async()=>{
+      s.orderPage=null;
       if(tab==='orders')apply(s,await request(s,'orders'));
       if(['catalog','admin-orders','settings'].includes(tab))apply(s,await request(s,'admin_bootstrap'));
       if(tab==='shop')s.kitId=null;
@@ -135,7 +136,9 @@
   function productCard(s,p,options={}){
     const card=node('article',undefined,'vps-card vps-product-card');card.dataset.productId=p.id;
     const soldOut=p.availability==='in_stock'&&p.available_quantity===0;
-    const mark=node('div',undefined,'vps-product-mark');mark.append(node('span',p.kind==='kit'?'KIT':p.kind==='manufactured'?'VP3 PRODUCT':'COMPONENT'),node('span',soldOut?'Out of stock':labelize(p.availability),'vps-badge'+(p.availability==='in_stock'&&!soldOut?'':' warning')));
+    const offer=p.purchase?.action||'unavailable',blocked=offer==='unavailable';
+    const availability=p.availability==='coming_soon'?'Coming soon':blocked?'Unavailable':soldOut?'Out of stock':offer==='quote'?'Quote required':'In stock';
+    const mark=node('div',undefined,'vps-product-mark');mark.append(node('span',p.kind==='kit'?'KIT':p.kind==='manufactured'?'VP3 PRODUCT':'COMPONENT'),node('span',availability,'vps-badge'+(offer==='buy'?'':' warning')));
     card.append(mark,node('div',p.sku,'vps-sku'),node('h3',p.title),node('p',p.description,'vps-description'),node('div',money(p.price_cents,s.settings?.currency),'vps-price'));
     const picture=productImage(p);if(picture)card.insertBefore(picture,mark);
     if(p.hardware_revision)card.append(node('p','Hardware revision '+p.hardware_revision,'vps-muted'));
@@ -149,13 +152,15 @@
     if(options.expanded){const facts=technicalDetails(p.details,{open:true});if(facts)card.append(facts);}
     else {const view=button('View product',()=>showProduct(s,p.id,returnTo,options.build));view.dataset.viewProduct=p.id;card.append(view);}
     const actions=node('div',undefined,'vps-actions');const qty=input('quantity','1',{type:'number',min:'1',max:'99',step:'1'});qty.className='vps-quantity';qty.setAttribute('aria-label','Quantity for '+p.title);
-    const add=button(options.build?'Add this build to cart':p.availability==='quote'||soldOut?'Add for quote':'Add to cart',()=>void operation(s,async()=>{
+    const add=button(offer==='quote'?'Add for quote':options.build?'Add this build to cart':'Add to cart',()=>void operation(s,async()=>{
       const quantity=Number(qty.value);if(!Number.isInteger(quantity)||quantity<1||quantity>99)throw new Error('Choose a quantity from 1 to 99.');
       await addCart(s,p.id,quantity,options.build||null);
       if(options.build){tabState(s,'cart');renderCart(s);notify(s,'Your selected product and saved build are attached to the cart.');}
       else notify(s,p.title+' added to your cart.');
     }),true);add.dataset.storeAdd=p.id;
-    if(p.availability==='coming_soon'){add.disabled=true;add.textContent='Coming soon';qty.disabled=true;}
+    if(blocked){add.disabled=true;add.textContent=availability;qty.disabled=true;}
+    if(p.purchase?.reason&&p.kit_contents_ready)card.append(note(p.purchase.reason,true));
+    if(p.kind==='kit')card.append(node('p','Development kit · confirm the hardware revision and SDK support before installation.','vps-muted'));
     actions.append(qty,add);card.append(actions);return card;
   }
   async function addCart(s,productId,quantity,build=null){
@@ -202,6 +207,8 @@
     s.cart.items.forEach((item,index)=>{
       const p=item.product||(s.catalog||[]).find(p=>p.id===item.product_id),line=node('div',undefined,'vps-line'),info=node('div');
       info.append(node('h4',p?.title||'Unavailable product'),node('p',p?.sku||item.product_id,'vps-sku'),node('p',money(p?.price_cents,s.settings?.currency)+' each','vps-muted'));
+      if(!p||p.purchase?.action!=='buy')info.append(note(p?.purchase?.reason||'Unavailable. Remove this item or refresh the cart.',true));
+      else if(item.quantity>p.available_quantity)info.append(note('Only '+p.available_quantity+' available. Reduce the quantity.',true));
       const contents=kitContents(s,p?.kit_contents,{total:true,back:()=>renderCart(s)});if(contents)info.append(contents);
       const build=buildDetails(item.build);if(build)info.append(build);
       const actions=node('div',undefined,'vps-actions'),qty=input('quantity',item.quantity,{type:'number',min:'1',max:'99',step:'1'});qty.className='vps-quantity';qty.setAttribute('aria-label','Quantity for '+(p?.title||'cart item'));
@@ -274,14 +281,88 @@
     card.append(node('p','Your order or quote keeps a copy of this saved revision. Later build edits do not change it.','vps-muted'));root.append(card);
   }
   function orderLabel(order){return order.order_number||order.reference||'VP3 '+String(order.id).slice(0,8).toUpperCase();}
-  function quoteSummary(order){return order.fulfillment_status==='cancelled'?'Request cancelled':order.fulfillment_status==='quoted'?'Quote details available':'Quote pending';}
+  function quoteSummary(order){return order.fulfillment_status==='accepted'?'Offer accepted':order.fulfillment_status==='cancelled'?'Request cancelled':order.fulfillment_status==='quoted'?'Quote details available':'Quote pending';}
   function renderOrders(s,admin=false){
-    const root=content(s);root.append(node('h3',admin?'Manage orders':'My orders'),node('p','Most recent 100 orders','vps-muted'));
+    const root=content(s);root.append(node('h3',admin?'Manage orders':'My orders'));
+    const search=input('order_search',s.orderPage?.search||'',{type:'search',maxLength:100,placeholder:'Reference, email, tracking or status'});
+    search.setAttribute('aria-label','Find orders');
+    const go=(page=0,term=search.value.trim())=>void operation(s,async()=>{
+      const result=await request(s,'order_page',{admin,page,search:term});
+      s.orders=result.orders;s.orderPage={page,search:term,more:result.more};renderOrders(s,admin);
+    });
+    const tools=node('div',undefined,'vps-toolbar');tools.append(search,button('Search orders',()=>go()));
+    search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
+    if(s.orderPage){
+      const p=s.orderPage;
+      if(p.page>0)tools.append(button('Previous page',()=>go(p.page-1,p.search)));
+      tools.append(node('span','Page '+(p.page+1)));
+      if(p.more)tools.append(button('Next page',()=>go(p.page+1,p.search)));
+    }else if(s.orders.length>=100)tools.append(button('Older orders',()=>go(4,'')));
+    root.append(tools);
     if(!admin&&window.VP3HardwareOwnedV1)root.append(button('Manage purchased hardware',()=>openOwned(s)));
     if(!s.orders?.length){root.append(empty('No orders yet','Orders and quote requests will appear here with payment and fulfillment updates.',button('Browse products',()=>void navigate(s,'shop'))));return;}
     const list=node('div',undefined,'vps-order-list');for(const order of s.orders){const card=node('article',undefined,'vps-card'),head=node('div',undefined,'vps-order-head'),left=node('div');left.append(node('h4',orderLabel(order)),node('p',timestamp(order.created_at),'vps-muted'));
       const right=node('div',undefined,'vps-actions');right.append(node('span',labelize(order.kind),'vps-badge'),node('span',labelize(order.fulfillment_status),'vps-badge muted'),node('span','Payment: '+labelize(order.payment_status),'vps-badge'+(order.payment_status==='paid'?'':' warning')));head.append(left,right);card.append(head);
       const actions=node('div',undefined,'vps-actions');actions.append(node('strong',order.kind==='quote'?quoteSummary(order):money(order.total_cents,order.currency)),button('View order',()=>void operation(s,async()=>{const result=await request(s,'order_get',{id:order.id});s.detail=result.order;renderOrder(s,result.order,admin);notify(s,'');})));card.append(actions);list.append(card);}root.append(list);
+  }
+  function showUnits(s,order,card){
+    void operation(s,async()=>{
+      const {units}=await request(s,'order_units',{id:order.id});
+      const choose=id=>{if(!active(s))return;close(false);void window.VP3HardwareOwnedV1.open(null,{id});};
+      if(units.length===1){choose(units[0].id);return;}
+      card.querySelector('[data-unit-picker]')?.remove();
+      const picker=node('div',undefined,'vps-stack');picker.dataset.unitPicker=order.id;
+      picker.append(node('h4',units.length?'Choose hardware from this order':'Registration pending for this order. Check again shortly.'));
+      for(const unit of units)picker.append(button(unit.name+' · Unit '+unit.unit_ordinal+' · '+unit.id.slice(0,8),()=>choose(unit.id)));
+      card.append(picker);picker.scrollIntoView({block:'nearest'});
+    });
+  }
+  function renderOffer(s,order,card,admin){
+    const offer=order.offer,ref={id:order.id,expected_revision:order.revision};
+    if(offer?.purchase_id){
+      card.append(button('View linked purchase',()=>void operation(s,async()=>{
+        const result=await request(s,'order_get',{id:offer.purchase_id});s.detail=result.order;renderOrder(s,result.order,admin);
+      })));return;
+    }
+    if(offer){
+      const panel=node('section',undefined,'vps-card vps-stack');
+      panel.append(node('h4','Offer '+offer.version+' · valid until '+timestamp(offer.expires_at)),node('p',offer.description));
+      for(const line of offer.items)panel.append(node('p',line.title+' · '+line.sku+' · '+line.quantity+' × ('+money(line.base_price_cents)+' + '+money(line.service_cents)+' service) = '+money(line.line_total_cents)));
+      panel.append(node('p','Shipping '+money(offer.shipping_cents)),node('strong','Total '+money(offer.total_cents)+(offer.tax_mode==='stripe_automatic'?' before tax':'')),node('p',offer.terms));
+      if(offer.expires_at<=Date.now()/1000)panel.append(note('This offer has expired. Request another review.',true));
+      else if(!admin){
+        const data={...s,email:order.email,shipping:order.shipping};
+        const form=shippingForm(data);form.elements.email.readOnly=true;
+        const accepted=checkbox('terms','I accept the quoted items, services and terms.');accepted.querySelector('input').required=true;
+        const accept=button('Accept and review payment',()=>void operation(s,async()=>{
+          if(!form.reportValidity())return;
+          captureShipping(data,form);
+          const result=await request(s,'quote_accept',{...ref,offer_hash:offer.hash,shipping:data.shipping,terms_accepted:true});
+          s.detail=result.order;renderOrder(s,result.order,false);notify(s,'Stock reserved. Choose Continue payment to open secure checkout.');
+        }),true);
+        form.append(accepted,accept);form.addEventListener('submit',e=>e.preventDefault());panel.append(form);
+      }
+      card.append(panel);
+    }
+    if(!admin||!['reviewing','quoted'].includes(order.fulfillment_status))return;
+    const form=node('form',undefined,'vps-form-grid'),packageId=order.snapshot.build;
+    if(packageId){
+      const products=s.catalog.filter(p=>p.status==='published'&&p.ready&&(p.kind==='manufactured'||(p.kind==='kit'&&p.kit_id===packageId.kit_id)));
+      const listing=select('product_id',[['','Choose a packed product'],...products.map(p=>[p.id,p.sku+' · '+p.title+' · '+money(p.price_cents)])],offer?.product_id||'');
+      listing.required=true;form.append(label('Fulfillment product',listing,true));
+    }
+    const work=textArea('description',offer?.description||'',1200);work.required=true;
+    form.append(label('Included work and conditions',work,true),label('Service fee per unit (USD)',input('service','0.00',{type:'number',min:0,step:0.01,required:true})),
+      label('Valid for days',input('days','7',{type:'number',min:1,max:90,required:true})));
+    form.append(button(offer?'Replace offer':'Send priced offer',()=>void operation(s,async()=>{
+      if(!form.reportValidity())return;
+      const data=new FormData(form);
+      const result=await request(s,'quote_offer',{...ref,product_id:data.get('product_id'),description:data.get('description'),days:Number(data.get('days')),service_cents:cents(data.get('service'))});
+      s.detail=result.order;renderOrder(s,result.order,true);notify(s,'The buyer can review this offer in My orders.');
+    })));
+    form.addEventListener('submit',e=>e.preventDefault());
+    card.append(node('h4','Price this request'),hintOffer(),form);
+    function hintOffer(){return note('Uses current listing prices plus the service fee for every unit. Shipping and Store terms apply. A new offer replaces the previous one.');}
   }
   function renderOrder(s,order,admin=s.tab==='admin-orders'){
     if(!order)return;const root=content(s),bar=node('div',undefined,'vps-toolbar');bar.append(node('h3',orderLabel(order)),button('Back to orders',()=>void navigate(s,admin?'admin-orders':'orders')));root.append(bar);
@@ -295,14 +376,16 @@
     if(order.email)card.append(node('p',order.email,'vps-muted'));
     if(order.tracking_number){const tracking=node('p','Tracking: '+order.tracking_number);if(order.tracking_url){try{const u=new URL(order.tracking_url);if(u.protocol==='https:'){const a=node('a','Open tracking');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';tracking.append(document.createTextNode(' · '),a);}}catch{}}card.append(tracking);}
     const actions=node('div',undefined,'vps-actions');actions.append(button('Refresh status',()=>void operation(s,async()=>{const result=await request(s,'order_get',{id:order.id});s.detail=result.order;renderOrder(s,result.order,admin);notify(s,'Order status refreshed.');})));
-    if(!admin&&order.kind==='purchase'&&order.payment_status==='paid'&&window.VP3HardwareOwnedV1)actions.append(button('View purchased hardware',()=>openOwned(s)));
+    if(!admin&&order.kind==='purchase'&&order.payment_status==='paid'&&window.VP3HardwareOwnedV1)actions.append(button('View purchased hardware',()=>showUnits(s,order,card)));
     if(!admin&&order.kind!=='quote'&&['unpaid','pending'].includes(order.payment_status)&&order.fulfillment_status==='awaiting_payment'){
       actions.append(button('Refresh payment status',()=>void operation(s,async()=>{const result=await request(s,'resume_checkout',{order_id:order.id,expected_revision:order.revision});s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.payment_status==='paid'?'Payment confirmed. Your order is ready for fulfillment.':'The current payment status is '+labelize(result.order.payment_status)+'.');})),button('Continue payment',()=>void operation(s,async()=>{const result=await request(s,'resume_checkout',{order_id:order.id,expected_revision:order.revision});redirectToCheckout(s,result);}),true));
       const cancel=button('Cancel unpaid order',()=>void operation(s,async()=>{const result=await request(s,'cancel_checkout',{order_id:order.id,expected_revision:order.revision});s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.fulfillment_status==='cancelled'?'Unpaid order cancelled. The server confirmed the order status.':'The order status changed. Review the current payment and fulfillment status above.');}));cancel.classList.add('danger');actions.append(cancel);
     }
-    if(!admin&&order.kind==='quote'&&order.fulfillment_status!=='cancelled'&&order.payment_status==='unpaid'){
+    if(!admin&&order.kind==='quote'&&!['cancelled','accepted'].includes(order.fulfillment_status)&&order.payment_status==='unpaid'){
       const withdraw=button('Withdraw request',()=>void operation(s,async()=>{const result=await request(s,'cancel_checkout',{order_id:order.id,expected_revision:order.revision});s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.fulfillment_status==='cancelled'?'Quote request withdrawn.':'Review the updated request status.');}));withdraw.classList.add('danger');actions.append(withdraw);
     }card.append(actions);
+    if(order.kind==='quote')renderOffer(s,order,card,admin);
+    if(order.snapshot?.offer)card.append(note('From quote '+order.snapshot.offer.quote_id+' · '+order.snapshot.offer.description));
     if(order.timeline?.length){const details=node('details',undefined,'vps-details');details.open=order.kind==='quote';details.append(node('summary','Order history'));const list=node('ol');for(const entry of order.timeline){const detail=entry.detail||{},eventNote=detail.note||entry.note;const li=node('li',labelize(entry.status||entry.fulfillment_status||entry.type||entry.event||'Update')+(detail.to?' · '+labelize(detail.to):'')+(eventNote?' · '+eventNote:''));const at=timestamp(entry.created_at||entry.at);if(at)li.append(node('div',at,'vps-muted'));list.append(li);}details.append(list);card.append(details);}
     const transitions=order.kind==='quote'?{requested:['reviewing','cancelled'],reviewing:['quoted','cancelled'],quoted:['reviewing','cancelled']}:{awaiting_payment:['processing'],queued:['processing'],processing:['ready','shipped'],ready:['shipped','completed'],shipped:['completed']};
     const nextSteps=transitions[order.fulfillment_status]||[];
@@ -334,6 +417,25 @@
   }
   function renderCatalog(s){
     const root=content(s),bar=node('div',undefined,'vps-toolbar');bar.append(node('h3','Manage VP3 catalog'),button('Add product',()=>renderProductForm(s),true));root.append(bar);
+    if(s.launch){
+      const panel=node('details',undefined,'vps-card vps-launch'),data=s.launch;
+      panel.append(node('summary','Launch checklist · '+data.overdue+' overdue reservations'),
+        node('p',data.settings.join(' · ')||'Store settings configured.'),
+        node('p',data.test_receipt?'Most recent Store test payment · '+timestamp(data.test_receipt):'No verified test payment recorded.'),
+        button('Review settings',()=>void navigate(s,'settings')));
+      for(const kit of data.kits){
+        const item=node('div',undefined,'vps-line'),info=node('div');
+        info.append(node('strong',kit.title),node('p',kit.sdk+' · Packed stock '+(kit.stock??'unknown')),node('p',kit.needs.join(' · ')||'Listing checks passed. Verify the physical kit separately.'));
+        item.append(info,button('Review kit',()=>renderProductForm(s,s.catalog.find(p=>p.id===kit.id))));panel.append(item);
+      }
+      if(data.overdue)panel.append(button('Check overdue reservations',()=>void operation(s,async()=>{
+        const {outcomes}=await request(s,'review_reservations');
+        apply(s,await request(s,'admin_bootstrap'));renderCatalog(s);
+        const results=Object.entries(outcomes).map(([id,state])=>id+' · '+(state==='review'?'Payment uncertain. Stock retained for review.':state));
+        notify(s,results.join(' / ')||'No overdue reservations.');
+      })));
+      root.append(panel);
+    }
     if(!s.catalog?.length){root.append(empty('Create your catalog','Add a kit, component or manufactured VP3 product. Draft products are visible only to administrators.',button('Add product',()=>renderProductForm(s),true)));return;}
     const list=node('div',undefined,'vps-stack');for(const p of s.catalog){const card=node('article',undefined,'vps-card'),line=node('div',undefined,'vps-line'),info=node('div');card.dataset.catalogProductId=p.id;info.append(node('h4',p.title),node('p',p.sku+' · '+labelize(p.kind),'vps-muted'));if(p.details?.mpn)info.append(node('p',[p.details.manufacturer,p.details.mpn].filter(Boolean).join(' · '),'vps-muted'));const actions=node('div',undefined,'vps-actions');actions.append(node('span',labelize(p.status),'vps-badge'),node('span','VP3 price: '+money(p.price_cents,s.settings?.currency)),button('Edit product',()=>renderProductForm(s,p)));line.append(info,actions);card.append(line,node('p',(p.kind==='kit'?'Completed kits on hand: ':'Stock on hand: ')+(p.stock_on_hand??'Not set')+' · Reserved: '+(p.stock_reserved||0)+' · '+labelize(p.availability),'vps-muted'));if(p.kind==='kit'&&p.kit_contents_ready===false)card.append(note((p.kit_contents_issues||['Kit contents need review.']).join(' '),true));list.append(card);}root.append(list);
   }
@@ -428,5 +530,14 @@
   window.addEventListener('vp3:chat-canvas-view-changed',()=>{if(current&&thread.dataset.view!=='chat')close(false);});
   window.addEventListener('vp3:participant-selection-changed',()=>{if(!ownerCurrent())close(false);});
   window.addEventListener('vp3:participant-task-context',event=>{participantActor=Number(event.detail?.participant_id)||0;if(!ownerCurrent())close(false);});
-  window.addEventListener('pagehide',()=>close(false));window.VP3HardwareStoreV1=Object.freeze({open,close});if(cfg.autoOpen)void open(null,{tab:cfg.initialTab,kitId:cfg.kitId,orderId:cfg.orderId});
+  async function kitOptions(signal){
+    if(!ownerCurrent())return {};
+    const response=await fetch(cfg.endpoint,{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal,
+      headers:{'Content-Type':'application/json','X-VP3-Working-Attention':cfg.pageBinding||''},
+      body:JSON.stringify({action:'kit_options',csrf_token:cfg.csrf,owner_id:Number(cfg.ownerId)})});
+    const result=await response.json();
+    if(!response.ok||!result.ok||!ownerCurrent())return {};
+    return result.options;
+  }
+  window.addEventListener('pagehide',()=>close(false));window.VP3HardwareStoreV1=Object.freeze({open,close,kitOptions});if(cfg.autoOpen)void open(null,{tab:cfg.initialTab,kitId:cfg.kitId,orderId:cfg.orderId});
 })();

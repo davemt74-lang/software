@@ -14,7 +14,7 @@
   const specialistNames={production:'Production Specialist',advertising:'Advertising Specialist','app-suggestions':'App Suggestions',annotation:'Annotation',gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
     media:'Media & Entertainment',curiosity:'Curiosity',transcripts:'Transcriptions',canvas:'Canvas Apps',casual:'Casual check-ins',research:'Research',ob1:'OB1',brainstorm:'Brainstorming','image-generator':'Image Generator',
     coding:'Coding Agent',development:'Agent Development',github:'GitHub',eyes:'Agent Eyes',mission:'Missions','connected-sites':'Connected Sites',
-    marketing:'Marketing',commerce:'Commerce',profile:'Profile',location:'Location Specialist',operator:'Operator Specialist',video:'Video Specialist'};
+    marketing:'Marketing',hardware:'Hardware Specialist',commerce:'Commerce',profile:'Profile',location:'Location Specialist',operator:'Operator Specialist',video:'Video Specialist'};
   const handoffNames={...specialistNames,ob1:'OB1',transcripts:'Transcripts',commerce:'Commerce'};
   function handoffLabel(handoff){
     const known=id=>typeof id==='string'&&Object.hasOwn(handoffNames,id);

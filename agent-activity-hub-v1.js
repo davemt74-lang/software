@@ -83,6 +83,7 @@
     transcripts:{actions:[['Explore transcript notes','Explain how to turn an approved recording into notes and follow-ups.']]},
     annotation:{actions:[['Try an annotation','Help me save a useful passage or approved page as an annotation.']]},
     marketing:{actions:[['Describe my audience','Help me define the audience and goal for a marketing idea.']]},
+    hardware:{actions:[['Plan a device','Help me choose a hardware kit and identify which components and tests I need.']]},
     commerce:{actions:[['Set business priorities','Help me choose the first product or store priority to review.']]},
     eyes:{actions:[['Learn about Agent Eyes','Explain Agent Eyes sharing and camera controls before I enable capture.']]},
     operator:{actions:[['Prepare a call agenda','Help me prepare a call agenda and explain phone connection permissions.']]}

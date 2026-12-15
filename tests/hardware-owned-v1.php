@@ -140,6 +140,21 @@ ho_reject(404,fn()=>ho_call($pdo,$b,'tracky_log',['id'=>$first['id']]),'Cross-ow
 ho_reject(404,fn()=>ho_call($pdo,$b,'history',['id'=>$first['id']]),'Cross-owner setup history is denied');
 ho_check(ho_call($pdo,$a,'history',['id'=>$first['id']])['timeline'][0]['type']==='configuration_reported','Manual installation history is separately retrievable');
 
+require_once dirname(__DIR__).'/includes/hardware-specialist-v1.php';
+$unit=ho_call($pdo,$a,'get',['id'=>$first['id']])['item'];
+$report=['id'=>$unit['id'],'expected_revision'=>$unit['revision'],'test'=>'audio','result'=>'failed','board'=>'Rev 2','sdk'=>'v0.7','observation'=>'No output on the first check'];
+ho_reject(404,fn()=>ho_call($pdo,$b,'bench_report',$report),'No foreign test record');
+$failed=ho_call($pdo,$a,'bench_report',$report)['item'];
+ho_check($failed['timeline'][0]['source']==='user_report'&&$failed['timeline'][0]['detail']['result']==='failed','Manual physical check has its own evidence source');
+ho_check(ho_call($pdo,$a,'bench_report',$report)['item']['revision']===$failed['revision'],'Lost bench receipt does not duplicate a test');
+$signal=vp3_hardware_attention_v1($pdo,$a);
+ho_check($signal['kind']==='bench'&&!str_contains($signal['text'],$report['observation']),'Failed test asks for follow-up without private notes');
+ho_check(vp3_hardware_attention_v1($pdo,$a,['bench'=>$signal['sequence']])===null,'Do not ask twice about the same check');
+ho_reject(409,fn()=>ho_call($pdo,$a,'bench_report',['result'=>'passed']+$report),'Stale tab cannot change the result');
+$otherCheck=ho_call($pdo,$a,'bench_report',['expected_revision'=>$failed['revision'],'test'=>'power','result'=>'passed']+$report)['item'];
+ho_check(vp3_hardware_attention_v1($pdo,$a)['sequence']===$signal['sequence'],'A passing power check does not resolve an audio failure');
+$recovered=ho_call($pdo,$a,'bench_report',['expected_revision'=>$otherCheck['revision'],'result'=>'passed','observation'=>'Sound returned']+$report)['item'];
+ho_check(vp3_hardware_attention_v1($pdo,$a)===null&&$recovered['setup']===$unit['setup'],'Retest clears the alert without changing the installation');
 // A malformed commercial source must roll back every unit and registration marker.
 $invalidLine=ho_line('manufactured',1);$broken=ho_order($pdo,1,[$invalidLine,ho_line('manufactured',1)]);$brokenSnapshot=json_decode($broken['snapshot_json'],true);$brokenSnapshot['items'][1]['quantity']=0;
 $pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET snapshot_json=? WHERE id=?')->execute([vp3_hardware_store_json_v1($brokenSnapshot),$broken['id']]);

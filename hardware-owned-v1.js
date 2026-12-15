@@ -142,12 +142,30 @@
       const choice=select('build_id',[['','Choose a saved build…'],...result.builds.filter(b=>!b.archived).map(b=>[b.id,b.name||b.draft?.name||b.id])],'');const row=node('div',undefined,'vho-select-row');
       row.append(label('Saved build',choice),button('Link selected build',()=>{if(!canLeave(s))return;void operation(s,async()=>{const selected=result.builds.find(b=>b.id===choice.value);if(!selected)throw new Error('Choose a saved build first.');apply(s,await request(s,'link_build',{id:item.id,expected_revision:s.item.revision,build_id:selected.id,build_revision:selected.revision}));renderItem(s);notify(s,'Saved build linked to this hardware unit.');});}));linkArea.append(row);
     });});if(!item.build_id)builder.append(pick);root.append(builder);
+    if(item.setup?.receipt_status==='received'&&item.setup.installation_status!=='retired'){
+      const box=node('details',undefined,'vho-card vho-details'),bench=node('form',undefined,'vho-form-grid');
+      box.append(node('summary','Record a physical test'),note('For a test you performed on this unit. A manual report stays separate from simulated and device readings.'));
+      const test=select('test',['audio','display','camera','power','reconnect'].map(id=>[id,labelize(id)]),'audio');
+      const result=select('result',[['','Choose a result'],['passed','Passed'],['failed','Failed']],'');
+      const board=input('board',item.purchase.hardware_revision||''),sdk=input('sdk',item.build?.sdk?.reported_version||'',64),observation=area('observation','',600);
+      for(const field of [result,board,sdk,observation])field.required=true;
+      sdk.placeholder='Version, unknown, or none';
+      bench.append(label('Physical check',test),label('What happened?',result),label('Tested board revision',board),label('Tested SDK version',sdk),label('What you observed',observation,true));
+      const record=button('Save test result',()=>void operation(s,async()=>{
+        if(!bench.reportValidity())return;
+        if(dirty(s))throw new Error('Save installation edits before recording this result.');
+        apply(s,await request(s,'bench_report',{id:item.id,expected_revision:item.revision,...Object.fromEntries(new FormData(bench))}));
+        renderItem(s);field(s,'history').open=true;notify(s,'Your physical test is in this unit’s history.');
+      }),true);
+      bench.addEventListener('submit',e=>e.preventDefault());bench.append(record);box.append(bench);root.append(box);
+    }
     root.append(renderTracky(s),purchaseDetails(item),renderHistory(s));
   }
   function renderHistory(s){
     const item=s.item,box=node('details',undefined,'vho-card vho-details');box.id='vho-history';box.append(node('summary','Installation history'));const list=node('ol',undefined,'vho-history');
     for(const event of item.timeline||[]){const li=node('li');li.append(node('strong',event.summary||labelize(event.type)),node('p',time(event.created_at)+' · '+(event.source==='purchase_record'?'purchase record':'your report'),'vho-reference'));
       const detail=event.detail||{},rows=[['Hardware name',detail.name],['Location',detail.location],['Receipt',detail.receipt_status?labelize(detail.receipt_status):null],['Installation',detail.installation_status?labelize(detail.installation_status):null],['Installation notes',detail.notes],['Substitutions',detail.substitutions],['Build revision',detail.build_revision]];
+      if(event.type==='bench_report')rows.push(['Tested board',detail.board],['SDK during test',detail.sdk],['Observation',detail.observation]);
       const configuration=detail.configuration?.configuration;
       if(configuration){rows.push(['Build name',detail.configuration.name],['Board',configuration.board],['Battery',configuration.battery],['Components',['speaker','lcd','camera'].filter(key=>configuration[key]).map(labelize).join(', ')||'None selected'],['SDK service',detail.configuration.service_mode],['SDK requirements',detail.configuration.custom_sdk_request],['HomeServer requirements',detail.configuration.homeserver_notes]);
         for(const part of configuration.custom_components||[])rows.push(['Added component',part.name+(part.connector?' · '+part.connector:'')+(part.notes?' · '+part.notes:'')]);

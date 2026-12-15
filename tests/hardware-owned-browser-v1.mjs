@@ -47,6 +47,14 @@ try{
   check(!(await panel.locator('img').count()),'Owner-supplied installation text is rendered without creating HTML');
   await panel.locator('#vho-history>summary').click();await panel.locator('#vho-history').getByText('Saved record at this change',{exact:true}).first().click();
   check((await panel.locator('#vho-history').textContent()).includes('Reviewed replacement USB cable.'),'History exposes the actual saved substitution details');
+  await panel.getByText('Record a physical test',{exact:true}).click();
+  await panel.getByLabel('What happened?',{exact:true}).selectOption('failed');
+  await panel.getByLabel('Tested board revision').fill('B1');
+  await panel.getByLabel('Tested SDK version').fill('0.1');
+  await panel.getByLabel('What you observed').fill('No sound on startup.');
+  await panel.getByRole('button',{name:'Save test result'}).click();
+  await panel.getByText('Owner reported audio test failed.',{exact:true}).waitFor();await waitIdle();
+  check((await panel.locator('#vho-history').textContent()).includes('No sound on startup.'),'Physical check saved as an owner report on the selected unit');
   await panel.getByLabel('Location',{exact:true}).fill('Unsaved desk location');await panel.getByRole('button',{name:'Close My hardware'}).click();
   await page.evaluate(()=>window.VP3HardwareOwnedV1.open());await panel.getByLabel('Location',{exact:true}).waitFor();await waitIdle();
   check(await panel.getByLabel('Location',{exact:true}).inputValue()==='Unsaved desk location','Closing and reopening restores owner-bound unsaved installation edits');

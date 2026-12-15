@@ -194,7 +194,7 @@ function vp3_top_of_mind_prefer_work_v1(?array $current,array $candidate): array
 }
 
 const VP3_TOP_OF_MIND_ENGAGEMENT_SPECIALISTS_V1=['gmail','planning','tasks','media','canvas','curiosity','research',
-    'image-generator','coding','mission','connected-sites','ob1','brainstorm','development','transcripts','marketing','commerce','profile'];
+    'image-generator','coding','mission','connected-sites','ob1','brainstorm','development','transcripts','marketing','hardware','commerce','profile'];
 const VP3_TOP_OF_MIND_ENGAGEMENT_PAGE_SIZE_V1=8;
 
 /** These exact source names retain the originating specialist for casual or starter questions. */
@@ -643,6 +643,19 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
         vp3_top_of_mind_curiosity_status_v1($pdo,$user,$agentId,$cid)];
     if ($privateChat) {
         try{require_once __DIR__.'/agent-annotation-workspace-v1.php';$out[]=vp3_annotation_status_v1($pdo,['user'=>$user,'agent_id'=>$agentId,'conversation_id'=>$cid]);}catch(RuntimeException|PDOException $e){}
+        if($focusedSpecialist===null||$focusedSpecialist==='hardware'){
+            try{
+                $access=vp3_specialist_runtime_access_v1($pdo,$user,'hardware');
+                if($access['allowed']&&$access['ready']){
+                    require_once __DIR__.'/hardware-specialist-v1.php';
+                    $signal=$access['activity_mode']==='proactive'?vp3_hardware_attention_v1($pdo,$user):null;
+                    $out[]=['id'=>'hardware','state'=>$signal?'waiting_owner':'idle','progress'=>null,
+                        'detail'=>$signal['text']??'Review builds, Store offers and device checks in Hardware Specialist.'];
+                }
+            }catch(Throwable $error){
+                if(function_exists('vp3_initiative_health_diagnostic_v1'))vp3_initiative_health_diagnostic_v1($error,'hardware_status',(int)$user['id'],$agentId,$cid);
+            }
+        }
         $location = vp3_location_specialist_status_v1($pdo,$user,$principal,$agentId,$cid,$now);
         if ($location !== null) $out[] = $location;
         $operator = vp3_operator_specialist_status_v1($pdo,$user,$principal,$agentId,$cid,$now);
