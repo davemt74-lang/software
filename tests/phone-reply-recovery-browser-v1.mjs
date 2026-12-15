@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {localPort,preparePhoneSite} from './fixtures/phone-site-v1.mjs';
+import {localPort,preparePhoneSite,watchPhoneApi} from './fixtures/phone-site-v1.mjs';
 
 const {chromium,webkit,request}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const repo=fileURLToPath(new URL('..',import.meta.url)),temp=mkdtempSync(path.join(tmpdir(),'vp3-phone-reply-'));
@@ -63,10 +63,12 @@ try{
     profile_revision:1,exchange_id:ref,kind,message,request_id:randomUUID()});
   const pick=id=>holder.locator('[data-exchange-id="'+id+'"]');
   const button=(card,name)=>card.getByRole('button',{name,exact:true});
+  const phoneIdle=watchPhoneApi(holder);
   const open=async()=>{
+    await phoneIdle();
     await holder.goto('/phone-location.php');
     await holder.getByRole('tab',{name:'Requests',exact:true}).click();
-    await holder.locator('#phone-information summary').waitFor();
+    await holder.locator('#phone-information > summary').waitFor();
   };
   const count=table=>Number(sql('echo $pdo->query("SELECT COUNT(*) FROM '+table+'")->fetchColumn();'));
   const publish=()=>Number(sql("require_once $argv[2].'/includes/phone-tracking-chat-v1.php';echo vp3_reply_publish_v1($pdo,$now);"));
@@ -125,7 +127,9 @@ try{
   });
   const source=Buffer.from(image,'base64');
   assert.ok(source.length>2097152);
-  await choose.setInputFiles({name:'garden.png',mimeType:'image/png',buffer:source});
+  const photoPath=path.join(temp,'garden.png');
+  writeFileSync(photoPath,source);
+  await choose.setInputFiles(photoPath);
   await photo.getByText(/Draft saved on this phone/).waitFor();
   await photo.getByText(/Prepared JPEG/).waitFor();
   await photo.getByLabel('Caption (optional)').fill('Behind the refrigerator');

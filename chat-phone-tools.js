@@ -102,7 +102,7 @@
     const project=url.searchParams.get('phone_project');
     if(projectsUI&&project&&url.origin===location.origin&&url.pathname===location.pathname&&link.textContent==='Open project'
         &&/^[a-f0-9]{32}$/.test(project)&&scopeNow()?.conversation===Number(post.dataset.chatConversationId)){
-      event.preventDefault();openBoard(0,{project});return;
+      event.preventDefault();openBoard(0,{project,step:Number(url.searchParams.get('phone_step'))});return;
     }
     if(url.origin!==location.origin||url.pathname!==new URL('phone-tracking.php',location.href).pathname
        ||!/^[a-f0-9]{32}$/.test(id||''))return;
@@ -453,7 +453,8 @@
     head.append(title,back,refresh,close);dialog.append(head,body);document.body.append(dialog);
     let revision=0,busy=false,filter='',snapshot=[],plans=[],lastData='',auto=false,projects=[],projectFocus=intent?.project;
     const expandedProjects=new Set();
-    let pinnedProject=projectFocus;
+    let pinnedProject=projectFocus,routines=[],stepFocus=intent?.step,showLibrary=intent?.library;
+    const visit=id=>{pinnedProject=projectFocus=id;intent=null;showLibrary=false;void load();};
     const query=before=>({
       ...(before?{before}:{}),
       ...(pinnedProject?{project_focus:pinnedProject}:{})
@@ -519,8 +520,11 @@
       try{
         const result=await command(op,{...fields,confirmed:true});
         pinnedProject=projectFocus=result.project_id;intent=null;filter='';
-        await load(result.replayed?'This project was already saved.':op==='project_start'?'Project started.':
-          op==='project_stop'?'Future steps stopped.':op==='project_skip'?'Step skipped.':'Step sent.');
+        showLibrary=!!result.routine_id;
+        const saved={project_start:'Project started.',project_stop:'Future steps stopped.',project_skip:'Step skipped.',project_release:'Step sent.',
+          project_pause:'Project paused.',project_resume:'Project resumed.',project_edit:'Step updated.',project_schedule:'Schedule saved.',
+          project_template:'Template saved.',project_suspend:'Schedule paused.',project_continue:'Schedule resumed.',project_remove:'Removed.'};
+        await load(result.replayed?'This project was already saved.':saved[op]);
       }finally{busy=false;refresh.disabled=false;}
     };
     const lessonCommand=(decision,fields={})=>command('project_learn',{...fields,decision,confirmed:true});
@@ -622,11 +626,13 @@
       }
       if(intent?.handoff)status.textContent='Choose the task to hand off to '+intent.handoff+'. Enter fresh instructions before confirming.';
       body.replaceChildren(status,bar);
-      if(projectsUI&&projects.length){
-        body.append(projectsUI.render({projects,people,focus:projectFocus,open:expandedProjects,detail,submit:projectCommand}));
+      if(projectsUI){
+        body.append(projectsUI.render({projects,routines,people,focus:projectFocus,stepFocus,showLibrary,visit,
+          open:expandedProjects,detail,submit:projectCommand,read:command,build:draft=>buildProject(people,draft)}));
         if(projectFocus){
           const target=[...body.querySelectorAll('[data-project]')].find(e=>e.dataset.project===projectFocus);
-          target?.scrollIntoView({block:'nearest'});projectFocus=null;
+          const step=target?.querySelector('.project-target');
+          (step||target)?.scrollIntoView({block:'start'});projectFocus=null;stepFocus=null;
         }
       }
       if(plans.length)body.append(schedules(people,plans));
@@ -696,7 +702,7 @@
       try{
         const result=await command('workboard',query(before));
         if(id!==revision)return;
-        projects=result.projects||[];
+        projects=result.projects||[];routines=result.routines||[];
         if(intent?.builder&&projectsUI){
           const draft=intent.builder;intent=null;buildProject(result.people,draft);return;
         }
@@ -713,7 +719,7 @@
       }catch(error){if(id===revision)fail(error);}
     }
     const idle=()=>active()&&!busy&&back.hidden&&!refresh.hidden&&lastData&&
-      !body.querySelector('.project-gate[open],.dispatch-card details[open],.dispatch-compose,.dispatch-card textarea[aria-label="Progress check"]')&&!body.contains(document.activeElement);
+      !body.querySelector('.project-gate[open],.project-library[open],.project-history[open],.dispatch-card details[open],.dispatch-compose,.dispatch-card textarea[aria-label="Progress check"]')&&!body.contains(document.activeElement);
     const poll=setInterval(async()=>{
       if(auto||!idle())return;
       const before=revision;auto=true;
@@ -721,7 +727,7 @@
         const data=await command('workboard',query()),key=JSON.stringify(data);
         if(before!==revision||!idle()||key===lastData)return;
         const scroll=dialog.scrollTop;
-        lastData=key;projects=data.projects||[];plans=data.plans||[];snapshot=data.tasks;
+        lastData=key;projects=data.projects||[];routines=data.routines||[];plans=data.plans||[];snapshot=data.tasks;
         render(data.people,data.before,'Updated just now.');dialog.scrollTop=scroll;
       }catch(error){
         if(before===revision&&active()&&[401,403,419].includes(error.status))clear();
@@ -731,14 +737,15 @@
     dialog.showModal();void load();
   }
   const incomingProject=new URL(location.href).searchParams.get('phone_project');
-  if(projectsUI&&/^[a-f0-9]{32}$/.test(incomingProject||'')){
+  const incomingLibrary=new URL(location.href).searchParams.get('phone_routines')==='1';
+  if(projectsUI&&(incomingLibrary||/^[a-f0-9]{32}$/.test(incomingProject||''))){
     let attempts=0;
     const wait=setInterval(()=>{
       const scope=scopeNow();
       if(++attempts>40){clearInterval(wait);return;}
       if(scope&&scope.conversation===Number(cfg.mainFeedDestination?.conversation_id)&&!document.hidden){
         clearInterval(wait);
-        if(!document.querySelector('.phone-task-board[open]'))openBoard(0,{project:incomingProject});
+        if(!document.querySelector('.phone-task-board[open]'))openBoard(0,{project:incomingLibrary?null:incomingProject,library:incomingLibrary,step:Number(new URL(location.href).searchParams.get('phone_step'))});
       }
     },250);
   }

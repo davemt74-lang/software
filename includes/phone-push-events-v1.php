@@ -370,6 +370,10 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
                 $media=$take['media_type']==='photo'?'a photo':'a video';
                 $task=$mode==='preview'?'“'.vp3_phone_push_caption_v1($take['title'],50).'”':'your production assignment';
                 $caption=[$phoneName.' submitted '.$media.' for '.$task];
+            } elseif ($notice['kind']==='response' && str_starts_with($notice['source_ref'],'project:')){
+                $data=vp3_project_signal_source_v1($pdo,$owner,$notice['device_id'],substr($notice['source_ref'],8),$now);
+                if(!$data)return $empty;
+                $caption=[$data['action'].' for '.$phoneName,$mode==='preview'?$data['summary']:''];
             } elseif ($notice['kind']==='response' && str_starts_with($notice['source_ref'],'work:')){
                 $data=vp3_work_event_v1($pdo,$owner,$notice['device_id'],substr($notice['source_ref'],5),$now);
                 if(!$data)return $empty;

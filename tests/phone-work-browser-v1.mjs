@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {localPort,preparePhoneSite} from './fixtures/phone-site-v1.mjs';
+import {localPort,preparePhoneSite,watchPhoneApi} from './fixtures/phone-site-v1.mjs';
 
 const {chromium,webkit,request}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const repo=fileURLToPath(new URL('..',import.meta.url)),temp=mkdtempSync(path.join(tmpdir(),'vp3-phone-work-'));
@@ -51,7 +51,9 @@ try{
     profile_revision:1,exchange_id:ref,kind,message,request_id:randomUUID()});
   const pick=id=>holder.locator('[data-exchange-id="'+id+'"]');
   const button=(card,name)=>card.getByRole('button',{name,exact:true});
+  const phoneIdle=watchPhoneApi(holder);
   const open=async()=>{
+    await phoneIdle();
     await holder.goto('/phone-location.php');
     await holder.getByRole('tab',{name:'Requests',exact:true}).click();
     await holder.locator('#phone-information > summary').waitFor();
@@ -81,7 +83,12 @@ try{
     return thread;
   };
   const before=count('agent_memory_items'),chats=count('chat_conversations');
-  if(process.argv.includes('--projects')){
+  if(process.argv.includes('--routines')){
+    const {testRoutines}=await import('./fixtures/phone-routines-browser-v1.mjs');
+    symlinkSync(path.join(repo,'vendor'),path.join(site,'vendor'),'dir');
+    const run=()=>JSON.parse(execFileSync(php,[path.join(site,'phone-push-worker-v1.php')],{encoding:'utf8',cwd:site,timeout:20000}));
+    await testRoutines({mobile,baseURL,mainAction,ok,post,endpoint,ownerPage,holder,button,sql,open,chat,errors,count,chats,before,run});
+  }else if(process.argv.includes('--projects')){
     const {testProjects}=await import('./fixtures/phone-projects-browser-v1.mjs');
     await testProjects({mobile,baseURL,mainAction,ok,post,endpoint,ownerPage,holder,button,sql,open,chat,errors,count,chats,before});
   }else if(process.argv.includes('--scheduled-worker')){

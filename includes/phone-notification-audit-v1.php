@@ -195,6 +195,7 @@ function vp3_phone_owner_activity_notice_v1(PDO $pdo,int $owner,string $device,s
         ||!schema_metadata_table_exists($pdo,'vp3_phone_owner_notices_v1'))return;
     if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Phone notices must share the native source transaction.');
     $titles=['response'=>'Connected phone responded','stream'=>'Connected phone started streaming','editor'=>'Connected phone submitted an editor update'];
+    if($kind==='response'&&str_starts_with($source,'project:'))$titles['response']='Phone project needs attention';
     if(!isset($titles[$kind])||$source===''||strlen($source)>190||!preg_match('~^(?:chat|phone-tracking|video-editor)\.php(?:\?[^#\r\n]*)?$~D',$target))return;
     $now??=time();$d=vp3_phone_row_v1($pdo,$owner,$device);
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now)return;
@@ -357,6 +358,8 @@ function vp3_phone_request_receipt_v1(PDO $pdo,array $notice,int $now):?array
 function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n,?int $now=null):bool
 {
     $scope=[(int)$n['owner_user_id'],$n['device_id']];$ref=$n['source_ref'];
+    if($n['kind']==='response'&&str_starts_with($ref,'project:'))
+        return vp3_project_signal_source_v1($pdo,$scope[0],$scope[1],substr($ref,8),$now??time())!==null;
     if($n['kind']==='response'&&str_starts_with($ref,'work:'))
         return vp3_work_event_v1($pdo,$scope[0],$scope[1],substr($ref,5),$now??time())!==null;
     if($n['kind']==='response'&&preg_match('/^capture:([a-f0-9]{32})$/D',$ref,$m))

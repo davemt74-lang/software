@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-project-routines-v1.php';
 require_once __DIR__.'/phone-project-learning-v1.php';
 
 // Phone projects store the owner's plan and links to canonical Tasks & Lists
@@ -22,6 +23,7 @@ function vp3_project_install_v1(PDO $pdo):void
         PRIMARY KEY(owner_user_id,project_id,ordinal), UNIQUE(owner_user_id,task_id))".$suffix);
     schema_metadata_ensure_index($pdo,'vp3_phone_projects_v1','idx_phone_projects_scope',
         ['owner_user_id','agent_id','conversation_id','state','updated_epoch']);
+    vp3_routine_install_v1($pdo);
 }
 
 function vp3_project_ready_v1(PDO $pdo):bool
@@ -106,7 +108,7 @@ function vp3_project_get_v1(PDO $pdo,array $ctx,string $id):?array
         .vp3_phone_lock_v1($pdo),[...$ctx,$id])->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
-function vp3_project_create_v1(PDO $pdo,array $ctx,array $input,int $now):array
+function vp3_project_create_v1(PDO $pdo,array $ctx,array $input,int $now,?string $routine=null):array
 {
     $id=vp3_phone_information_id_v1($input['project_id']??null);
     $list=$input['steps']??null;
@@ -124,21 +126,13 @@ function vp3_project_create_v1(PDO $pdo,array $ctx,array $input,int $now):array
     }
     $uid=$ctx[0];
     vp3_phone_information_need_v1(!(bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_projects_v1 WHERE owner_user_id=? AND project_id=?',[$uid,$id])->fetchColumn(),409);
-    vp3_phone_information_need_v1((int)vp3_phone_sql_v1($pdo,"SELECT COUNT(*) FROM vp3_phone_projects_v1 WHERE owner_user_id=? AND state='active'",[$uid])->fetchColumn()<12,429);
+    vp3_phone_information_need_v1((int)vp3_phone_sql_v1($pdo,"SELECT COUNT(*) FROM vp3_phone_projects_v1 WHERE owner_user_id=? AND state IN ('active','paused')",[$uid])->fetchColumn()<12,429);
     vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_projects_v1(owner_user_id,agent_id,conversation_id,project_id,title,zone,fingerprint,state,revision,updated_epoch)
         VALUES(?,?,?,?,?,?,?,'active',0,?)",[...$ctx,$id,$title,$zone,$hash,$now]);
-    foreach($list as $i=>$item){
-        vp3_phone_information_need_v1(is_array($item));
-        $name=vp3_project_label_v1($item['label']??null,90);
-        $after=$item['after']??null;$need=$item['need']??null;$when=$item['when']??'always';
-        $hours=$item['hours']??null;$hold=$item['hold']??null;
-        vp3_phone_information_need_v1(is_int($after)&&$after>=($i?-1:0)&&$after<=$i
-            &&in_array($need,['answer','photo','file','confirm','estimate'],true)
-            &&is_int($hours)&&$hours>=1&&$hours<=672&&is_bool($hold)
-            &&($when==='always'||($after>0&&$list[$after-1]['need']==='confirm'&&in_array($when,['yes','no'],true))));
-        if(in_array($need,['photo','file'],true))vp3_phone_information_need_v1(vp3_phone_file_available_v1($pdo),503);
-        $recipient=vp3_project_binding_v1($pdo,$uid,$item['recipient']??null,$now);
-        $message=vp3_phone_information_text_v1($item['message']??null);
+    if(vp3_routine_ready_v1($pdo))vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_project_runs_v1(owner_user_id,project_id,routine_id,started_epoch,finished_epoch,check_epoch)
+        VALUES(?,?,?,?,0,?)',[$uid,$id,$routine,$now,$now]);
+    foreach(vp3_project_steps_input_v1($pdo,$uid,$list,$now) as $i=>$item){
+        ['label'=>$name,'after'=>$after,'when'=>$when,'need'=>$need,'hold'=>$hold,'hours'=>$hours,'recipient'=>$recipient,'message'=>$message]=$item;
         vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_steps_v1(owner_user_id,project_id,ordinal,label,prerequisite,trigger_on,requirement,hold,hours_due,recipient,payload,state)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,'waiting')",[$uid,$id,$i+1,$name,$after,$when,$need,(int)$hold,$hours,$recipient['device_id'],
                 json_encode(compact('recipient','message'),JSON_THROW_ON_ERROR)]);
@@ -214,6 +208,7 @@ function vp3_project_advance_v1(PDO $pdo,array $ctx,string $id,int $now,bool $in
     }
     $state=$closed?'complete':'active';
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_projects_v1 SET revision=revision+1,state=?,updated_epoch=? WHERE owner_user_id=? AND project_id=?',[$state,$now,$uid,$id]);
+    vp3_project_monitor_v1($pdo,$ctx,$id,$now,false);
     if($closed)vp3_lesson_complete_v1($pdo,$ctx,$id,$now);
     vp3_project_post_v1($pdo,$ctx,$id);
     return ['project_id'=>$id,'state'=>$state,'sent'=>$sent];
@@ -226,7 +221,7 @@ function vp3_project_post_v1(PDO $pdo,array $ctx,string $id):void
     $steps=vp3_project_steps_v1($pdo,$ctx[0],$id);
     $counts=array_count_values(array_column($steps,'state'));
     $label=match($project['state']){
-        'complete'=>'Project complete','stopped'=>'Future steps stopped',
+        'complete'=>'Project complete','paused'=>'Project paused','stopped'=>'Future steps stopped',
         default=>(int)$project['revision']===1?'Project started':'Project update'
     };
     $summary=$label.' · '.($counts['approved']??0).' of '.count($steps).' approved';
@@ -237,16 +232,18 @@ function vp3_project_post_v1(PDO $pdo,array $ctx,string $id):void
 
 function vp3_project_decide_v1(PDO $pdo,array $ctx,array $input,int $now):array
 {
+    if(in_array($input['operation'],VP3_ROUTINE_OPS_V1,true))return vp3_routine_command_v1($pdo,$ctx,$input,$now);
     if($input['operation']==='project_learn')return vp3_lesson_decide_v1($pdo,$ctx,$input,$now);
     if($input['operation']==='project_start')return vp3_project_create_v1($pdo,$ctx,$input,$now);
     $id=vp3_phone_information_id_v1($input['project_id']??null);
     $project=vp3_project_get_v1($pdo,$ctx,$id);
-    vp3_phone_information_need_v1($project&&$project['state']==='active'&&($input['revision']??null)===(int)$project['revision'],409);
+    vp3_phone_information_need_v1($project&&($project['state']==='active'||($project['state']==='paused'&&$input['operation']==='project_stop'))&&($input['revision']??null)===(int)$project['revision'],409);
     $uid=$ctx[0];
     if($input['operation']==='project_stop'){
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_steps_v1 SET state='skipped',payload=NULL,recipient=NULL
             WHERE owner_user_id=? AND project_id=? AND task_id IS NULL",[$uid,$id]);
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_projects_v1 SET state='stopped',revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND project_id=?",[$now,$uid,$id]);
+        vp3_project_monitor_v1($pdo,$ctx,$id,$now,false);
         vp3_project_post_v1($pdo,$ctx,$id);
         return ['project_id'=>$id,'state'=>'stopped'];
     }
@@ -278,6 +275,10 @@ function vp3_project_approved_v1(PDO $pdo,array $step,?string $outcome,int $now)
         WHERE owner_user_id=? AND project_id=? AND ordinal=? AND state='assigned'",[$outcome,$ctx[0],$id,$step['ordinal']]);
     vp3_phone_information_need_v1($q->rowCount()===1,409);
     if($step['project_state']==='active')vp3_project_advance_v1($pdo,$ctx,$id,$now);
+    elseif($step['project_state']==='paused'){
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_projects_v1 SET revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND project_id=?',[$now,$ctx[0],$id]);
+        vp3_project_post_v1($pdo,$ctx,$id);
+    }
 }
 
 // Invalidate unsent instructions as soon as their original grant changes.
@@ -285,6 +286,7 @@ function vp3_project_approved_v1(PDO $pdo,array $step,?string $outcome,int $now)
 function vp3_project_fence_v1(PDO $pdo,array $before,int $now):void
 {
     if(!vp3_project_ready_v1($pdo))return;
+    if(vp3_routine_ready_v1($pdo))vp3_routine_fence_v1($pdo,$before,$now);
     $uid=(int)$before['owner_user_id'];$device=$before['device_id'];
     $ids=vp3_phone_sql_v1($pdo,'SELECT DISTINCT project_id FROM vp3_phone_steps_v1 WHERE owner_user_id=? AND recipient=?',[$uid,$device])->fetchAll(PDO::FETCH_COLUMN);
     foreach($ids as $id){
@@ -295,25 +297,33 @@ function vp3_project_fence_v1(PDO $pdo,array $before,int $now):void
 }
 
 
-function vp3_project_board_v1(PDO $pdo,array $ctx,int $now,?string $focus=null):array
+function vp3_project_board_v1(PDO $pdo,array $ctx,int $now,?string $focus=null,bool $single=false):array
 {
-    $projects=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_projects_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
-        ORDER BY CASE WHEN project_id=? THEN 0 WHEN state='active' THEN 1 ELSE 2 END,updated_epoch DESC,project_id LIMIT 20",[...$ctx,$focus])->fetchAll(PDO::FETCH_ASSOC);
+    $projects=$single?array_filter([vp3_project_get_v1($pdo,$ctx,$focus)]):vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_projects_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
+        ORDER BY CASE WHEN project_id=? THEN 0 WHEN state IN ('active','paused') THEN 1 ELSE 2 END,updated_epoch DESC,project_id LIMIT 20",[...$ctx,$focus])->fetchAll(PDO::FETCH_ASSOC);
     $result=[];
     foreach($projects as $project){
         $steps=[];$approved=$skipped=$attention=0;
         foreach(vp3_project_steps_v1($pdo,$ctx[0],$project['project_id']) as $n=>$s){
-            $state=$s['state'];$task=(int)$s['task_id'];$phone=null;$advice='';$reply='';
+            $state=$s['state'];$task=(int)$s['task_id'];$phone=null;$advice='';$reply='';$due=0;$missing=false;
             $body=$s['payload']?json_decode($s['payload'],true,8,JSON_THROW_ON_ERROR):null;
             if($state==='approved')$approved++;
             if($state==='skipped')$skipped++;
-            if($task&&($project['state']==='active'||$state==='approved')){
+            if($task&&(in_array($project['state'],['active','paused'],true)||$state==='approved')){
                 try{
                     $route=vp3_dispatch_route_v1($pdo,$ctx,$task);
                     if($state==='assigned'){
                         if(!vp3_work_task_open_v1($pdo,$route))throw new RuntimeException('Closed task',404);
                         $card=vp3_dispatch_card_v1($pdo,$route,$now);
-                        $state=$card['status'];$advice=$card['advice'];$phone=$card['phones'][0]??null;
+                        $due=$card['due'];$state=$card['status'];$advice=$card['advice'];$phone=$card['phones'][0]??null;
+                    }
+                    if($due&&in_array($s['requirement'],['photo','file'],true)&&($state==='review'||$due-$now<=min(3600,$s['hours_due']*900))){
+                        $missing=true;
+                        foreach(vp3_dispatch_rows_v1($pdo,$route,$now) as $r){
+                            if(!vp3_dispatch_live_v1($r,$now))continue;
+                            $proof=vp3_project_check_v1($pdo,$r,['revision'=>(int)$r['profile_revision']],$now,$s['requirement']);
+                            if($proof['attached']){$missing=false;break;}
+                        }
                     }
                     // Retrieve the answer only from the current grant and round.
                     if(in_array($state,['review','approved'],true)){
@@ -330,11 +340,11 @@ function vp3_project_board_v1(PDO $pdo,array $ctx,int $now,?string $focus=null):
                     if($state==='assigned'){$state='closed';$advice='Task closed outside review. Reopen it in Tasks & Lists or stop this project.';}
                 }
             }
-            if(in_array($state,['attention','ready','closed','blocked','question','stalled','overdue','review','recovery'],true))$attention++;
+            if($missing||in_array($state,['attention','ready','closed','blocked','question','stalled','overdue','review','recovery'],true))$attention++;
             $steps[]=['number'=>$n,'label'=>$s['label'],'after'=>(int)$s['prerequisite'],'when'=>$s['trigger_on'],
                 'need'=>$s['requirement'],'hours'=>(int)$s['hours_due'],'hold'=>(bool)$s['hold'],'status'=>$state,
                 'task'=>$task,'phone'=>$phone,'advice'=>$advice,'reply'=>$reply,'recipient'=>$s['recipient'],
-                'message'=>$state==='ready'?($body['message']??''):''];
+                'due'=>$due,'missing'=>$missing,'message'=>!$task&&in_array($state,['ready','waiting'],true)?($body['message']??''):''];
         }
         $result[]=['id'=>$project['project_id'],'title'=>$project['title'],'state'=>$project['state'],'revision'=>(int)$project['revision'],
             'approved'=>$approved,'skipped'=>$skipped,'attention'=>$attention,'steps'=>$steps];

@@ -196,6 +196,14 @@
 .phone-task-board .project-editor,.phone-task-board .project-card{scroll-margin-top:76px}
 @media(max-width:410px){.phone-task-board :is(.project-card,.project-editor fieldset,.project-review article){padding:10px}.phone-task-board .project-card>summary{flex-wrap:wrap}.phone-task-board .project-card>summary>span{min-width:112px}}
 
+.phone-task-board :is(.project-library,.project-history,.project-schedule){border:1px solid color-mix(in srgb,currentColor 19%,transparent);border-radius:12px;padding:10px 12px;margin:8px 0;scroll-margin-top:95px}
+.phone-task-board :is(.project-library,.project-history)>summary{font-weight:600;padding:5px 0;cursor:pointer}
+.phone-task-board :is(.project-library,.project-history) article{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;border-top:1px solid color-mix(in srgb,currentColor 15%,transparent);gap:5px;padding:12px 0}
+.phone-task-board .project-list .request-choices{display:flex;gap:6px;flex-wrap:wrap;max-width:100%}
+.phone-task-board .project-list .request-choices button{min-height:40px;white-space:normal}
+.phone-task-board .project-warning{font-weight:600;color:light-dark(#924200,#ffbe82)}
+.phone-task-board article.project-target{scroll-margin-top:96px;outline:2px solid #278477;outline-offset:4px;border-radius:6px}
+.phone-task-board .project-editor [hidden],.phone-task-board .project-list [hidden]{display:none!important}
 .phone-task-board .lesson-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
 .phone-task-board :is(.project-learning,.lesson-editor) button{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .phone-task-board :is(.lesson-plan,.lesson-editor){padding:12px;border-radius:12px;background:color-mix(in srgb,#388a80 10%,transparent);margin:12px 0}

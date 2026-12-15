@@ -214,7 +214,7 @@ function vp3_dispatch_board_v1(PDO $pdo,array $ctx,array $input,int $now):array
         catch(RuntimeException $e){if($e->getCode()===404)continue;throw $e;}
         if(vp3_work_task_open_v1($pdo,$route))$out[]=vp3_dispatch_card_v1($pdo,$route,$now);
     }
-    return ['tasks'=>$out,'projects'=>vp3_project_board_v1($pdo,$ctx,$now,isset($input['project_focus'])?vp3_phone_information_id_v1($input['project_focus']):null),'plans'=>vp3_delegate_plans_v1($pdo,$ctx),'people'=>vp3_dispatch_people_v1($pdo,$ctx,$now),'before'=>count($ids)>50?(int)$ids[49]:null];
+    return ['tasks'=>$out,'routines'=>vp3_routine_list_v1($pdo,$ctx),'projects'=>vp3_project_board_v1($pdo,$ctx,$now,isset($input['project_focus'])?vp3_phone_information_id_v1($input['project_focus']):null),'plans'=>vp3_delegate_plans_v1($pdo,$ctx),'people'=>vp3_dispatch_people_v1($pdo,$ctx,$now),'before'=>count($ids)>50?(int)$ids[49]:null];
 }
 
 // All contenders, including other devices, hold the same account row lock.

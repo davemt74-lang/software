@@ -63,6 +63,10 @@ try{
     }catch(Throwable){fwrite(STDERR,"Phone assignment scheduling was unavailable.\n");}
     try{
         require_once __DIR__.'/includes/phone-tracking-chat-v1.php';
+        vp3_routine_tick_v1($pdo,time());
+    }catch(Throwable){fwrite(STDERR,"Phone project scheduling was unavailable.\n");}
+    try{
+        require_once __DIR__.'/includes/phone-tracking-chat-v1.php';
         vp3_work_sweep_v1($pdo,time());
     }catch(Throwable){fwrite(STDERR,"Phone task reminders were unavailable.\n");}
     try{

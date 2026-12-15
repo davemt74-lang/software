@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+
+export async function testRoutines({mobile,baseURL,mainAction,ok,post,endpoint,ownerPage,holder,button,sql,open,chat,errors,count,chats,before,run}){
+  const context=await mobile.newContext({baseURL,isMobile:true,hasTouch:true,viewport:{width:375,height:740}});
+  const invitation=ok(await mainAction('invite',{request_id:randomUUID()}));
+  const second=ok(await post(context.request,endpoint,{action:'claim',invite:new URL(invitation.phone_url,baseURL).hash.slice(8),name:'Mike'},{'X-VP3-Phone':'1'})).device;
+  ok(await mainAction('approve',{device_id:second.id,generation:second.generation,allow_location:false,request_id:randomUUID()}));
+  sql("vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_communication_profiles_v1(owner_user_id,device_id,profile_id,revision,owner_requests,holder_requests,updated_epoch) VALUES(1,?,?,1,1,1,?)',[$argv[4],$argv[5],$now]);",second.id,randomUUID().replaceAll('-',''));
+  const board=ownerPage.getByRole('dialog',{name:'Phone tasks',exact:true});
+  const project=board.locator('.project-card').first(),editor=board.locator('.project-editor');
+  const wait=async text=>board.getByText(text,{exact:true}).first().waitFor();
+  const task=(page,text)=>page.locator('[data-exchange-id]').filter({hasText:text}).filter({hasText:'Project step'}).first();
+  const fits=async item=>assert.ok(await item.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'fits at phone width');
+  const screen=async(page,name)=>{
+    if(process.env.VP3_PROJECT_SCREENSHOTS)await page.screenshot({path:process.env.VP3_PROJECT_SCREENSHOTS+'/'+name+'.png'});
+  };
+  ownerPage.setDefaultTimeout(16000);
+  const library=board.locator('.project-library'),history=board.locator('.project-history');
+  const template=library.locator('article').filter({hasText:'Template · saved'});
+  const schedule=library.locator('article').filter({hasText:'Schedule ·'});
+  const fields=editor.locator('fieldset');
+  const action=editor.getByLabel('Project action');
+  const review=async name=>{await button(editor,'Review project').click();await button(editor,name).waitFor();};
+  const widths=async box=>{
+    for(const width of [320,390,1024,375]){
+      await ownerPage.setViewportSize({width,height:780});
+      await fits(board);await fits(box);
+    }
+  };
+  const enter=async line=>{
+    await chat();
+    await ownerPage.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY?.phoneCameraScope?.());
+    await ownerPage.locator('#chatInput').fill(line);
+    await ownerPage.locator('#chatInput').press('Enter');
+  };
+  const query=async()=>mainAction('phone_response',{operation:'workboard',agent_id:0,conversation_id:8});
+  const link='/chat.php?agent=system&conversation_id=8';
+  try{
+    await ownerPage.setViewportSize({width:375,height:780});
+    await enter('Every Friday at 5 PM, have Dave complete the restaurant closing inspection, submit photos and report anything that needs repair. Get estimates from Mike when necessary. Ask me before approving any expenses.');
+    await editor.waitFor();
+    assert.equal(await fields.count(),4);
+    assert.equal(await action.inputValue(),'schedule');
+    assert.equal(await button(editor,'Check approved strategies').count(),0);
+    assert.equal(await editor.getByLabel('Repeat project').inputValue(),'weekly');
+    const date=new Date(await editor.getByLabel('First run').inputValue());
+    assert.equal(date.getDay(),5);assert.equal(date.getHours(),17);
+    assert.equal(await fields.nth(2).getByLabel('Which answer').inputValue(),'yes');
+    assert.equal(await fields.nth(2).getByLabel('Assigned phone').inputValue(),second.id);
+    assert.equal(await fields.last().getByRole('checkbox').isChecked(),true);
+    await widths(editor);await screen(ownerPage,'routines-editor');
+    await review('Schedule project');
+    await editor.getByText(/weekly · 4 runs/).waitFor();
+    await screen(ownerPage,'routines-review');
+    assert.equal(count('vp3_phone_routines_v1'),0);
+    await button(editor,'Edit steps').click();
+    await action.selectOption('template');await review('Save template');
+    await button(editor,'Save template').click();await wait('Template saved.');
+    await button(template,'Edit template').click();
+    assert.equal(await action.isDisabled(),true);
+    await editor.getByLabel('Project title').fill('Friday close');
+    await review('Save template');await button(editor,'Save template').click();
+    await wait('Template saved.');
+    await button(template,'Use template').click();
+    assert.equal(await editor.getByLabel('Project title').inputValue(),'Friday close');
+    assert.equal(await fields.first().getByLabel('Hours to finish').inputValue(),'2');
+    assert.equal(await fields.nth(2).getByLabel('Which answer').inputValue(),'yes');
+    await action.selectOption('schedule');
+    await editor.getByLabel('First run').fill(date.toISOString().slice(0,16));
+    await editor.getByLabel('Number of runs').fill('6');
+    await review('Schedule project');await button(editor,'Schedule project').click();
+    await wait('Schedule saved.');
+    assert.equal(count('agent_memory_items'),before);
+    await button(schedule,'Pause schedule').click();await wait('Schedule paused.');
+    await button(schedule,'Resume schedule').click();await wait('Schedule resumed.');
+    await button(schedule,'Edit schedule').click();
+    await editor.getByLabel('Number of runs').fill('5');
+    await review('Update schedule');await button(editor,'Update schedule').click();
+    await wait('Schedule saved.');await schedule.getByText(/5 remaining/).waitFor();
+    await widths(library);await screen(ownerPage,'routines-library');
+    console.log('PASS Friday request, review before sending, template save, edit, reuse, schedule, pause, resume and reschedule at 320–1024 px');
+    await ownerPage.goto('about:blank');
+    run();assert.equal(count('agent_memory_items'),before);
+    sql('$pdo->exec("UPDATE vp3_phone_routines_v1 SET fire_at=".$now." WHERE state=\'scheduled\'");');
+    run();run();
+    assert.equal(count('agent_memory_items'),before+1);
+    assert.equal(count('vp3_phone_project_runs_v1'),1);
+    const current=ok(await query()).projects[0];
+    assert.equal(current.title,'Friday close');
+    await ownerPage.goto(link+'&phone_project='+current.id);
+    await button(project,'Pause project').click();await wait('Project paused.');
+    const edit=project.locator('.project-edit').first();
+    await edit.locator('summary').click();
+    await edit.getByLabel('New hours to finish').fill('5');
+    await edit.getByLabel('Updated instructions').fill('Confirm any reported damage.');
+    await button(edit,'Save step').click();await wait('Step updated.');
+    assert.equal(ok(await query()).projects[0].steps[1].hours,5);
+    await button(project,'Resume project').click();await wait('Project resumed.');
+    await button(project,'Reuse project').click();
+    assert.equal(await action.inputValue(),'template');
+    assert.equal(await fields.nth(1).getByLabel('Instructions to send').inputValue(),'Confirm any reported damage.');
+    await button(board,'All tasks').click();
+    await library.locator('summary').click();
+    await button(schedule,'Compare runs').click();
+    await button(history,'View run').waitFor();
+    await widths(history);await screen(ownerPage,'routines-history');
+    await button(history,'View run').click();
+    await button(project,'Stop future steps').click();await wait('Future steps stopped.');
+    await library.locator('summary').click();
+    await button(schedule,'Stop schedule').click();await wait('Removed.');
+    await button(template,'Delete template').click();await wait('Removed.');
+    assert.equal(ok(await query()).routines.length,0);
+    await open();await task(holder,'Complete the restaurant closing inspection').waitFor();
+    await fits(task(holder,'Complete the restaurant closing inspection'));
+    console.log('PASS closed-app worker starts once, future edit, history, pause and resume, removing schedule preserves pending phone task');
+    await button(board,'New project').click();
+    await button(editor,'Check approved strategies').waitFor();
+    await editor.getByLabel('Project title').fill('Maintenance approval');
+    for(const [n,label] of ['Approve inspection','Follow up'].entries()){
+      const row=fields.nth(n);
+      await row.getByLabel('Step name').fill(label);
+      await row.getByLabel('Assigned phone').selectOption(second.id);
+      await row.getByLabel('Instructions to send').fill('Please '+label.toLowerCase()+'.');
+    }
+    await fields.first().getByRole('checkbox').check();
+    await review('Start project');await button(editor,'Start project').click();
+    await wait('Project started.');
+    const gate=ok(await query()).projects.find(p=>p.title==='Maintenance approval');
+    assert.equal(count('agent_memory_items'),before+1);
+    await ownerPage.goto(link+'&phone_project='+gate.id+'&phone_step=1');
+    const target=board.locator('.project-target');
+    await button(target,'Approve and send').waitFor();
+    assert.equal(await target.getAttribute('data-step'),'1');
+    await widths(project);await screen(ownerPage,'routines-decision');
+    await button(target,'Approve and send').click();await wait('Step sent.');
+    assert.equal(count('agent_memory_items'),before+2);
+    assert.equal(count('chat_conversations'),chats);
+    assert.deepEqual(errors,[]);
+    console.log('PASS decision opens at exact step, no send before confirmation, one assignment and no extra chat');
+  }catch(error){
+    console.error((await board.innerText({timeout:500}).catch(()=>'' )).slice(0,1100));
+    throw error;
+  }finally{await context.close();}
+}

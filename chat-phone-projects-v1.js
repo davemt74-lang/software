@@ -64,7 +64,31 @@
       {label:'Complete the approved repair',who,message:'Arrange the approved repair for '+subject+'. Send a photo of the finished work and a completion note.',need:'photo',after:2,hold:true}
     ]};
   }
-  function interpret(line){
+  function recurring(line){
+    const days=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+    const m=/^every (day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday) at (1[0-2]|[1-9])(?::([0-5]\d))?\s*(am|pm),?\s+(.+)$/i.exec(line);
+    if(!m)return null;
+    const unit=m[1].toLowerCase(),day=days.indexOf(unit),date=new Date();
+    date.setHours(Number(m[2])%12+(m[4].toLowerCase()==='pm'?12:0),Number(m[3]||0),0,0);
+    if(day>=0)date.setDate(date.getDate()+(day-date.getDay()+7)%7);
+    if(date.getTime()<=Date.now())date.setDate(date.getDate()+(day>=0?7:1));
+    const plan={original:line,action:'schedule',start:date.getTime()/1000,count:4,repeat:unit==='day'?'daily':unit==='month'?'monthly':'weekly'};
+    const closing=/^(?:have|ask) (.{1,60}?) (?:to )?complete (?:the )?(.{1,78}?inspection),? submit photos? and report anything that needs repair[.,] get (?:an? )?(?:estimates?|quotes?) from (.{1,60}?) (?:when|if) (?:necessary|needed)(?:[.,] ask me before approving any expenses)?$/i.exec(m[5]);
+    if(closing){
+      const [,who,subject,estimator]=closing;
+      return {builder:{...plan,title:subject.charAt(0).toUpperCase()+subject.slice(1),steps:[
+        {label:'Closing inspection',who,message:'Complete the '+subject+'. Share a photo and report any issues in your note.',need:'photo',after:0,hours:2},
+        {label:'Check for repairs',who,message:'Does anything need repair? Start with Yes or No and describe any issues.',need:'confirm',after:1,hours:2},
+        {label:'Get a repair estimate',who:estimator,message:'Provide a repair estimate for the '+subject+'. Start with the total in USD. Ask for details if needed. Do not spend any money.',need:'estimate',when:'yes',after:2},
+        {label:'Review repair plan',who,message:'Confirm the next steps for the repair. This is not permission to spend money.',need:'answer',after:3,hold:true}
+      ]}};
+    }
+    const draft=interpret(m[5],false)?.builder;
+    return draft?.steps?{builder:{...draft,...plan}}:null;
+  }
+  function interpret(line,allowSchedule=true){
+    if(allowSchedule&&/^every /i.test(line))return recurring(line);
+    if(/^(?:show|open)(?: my)? (?:phone )?project (?:schedules|templates)$/i.test(line))return {library:true};
     if(/^(?:show|open)(?: my)? phone projects$/i.test(line))return {projects:true};
     if(/^(?:start|create|plan)(?: a)? (?:new )?phone project$/i.test(line))return {builder:{}};
     const match=/^(?:have|ask) (.{1,60}?) (?:to )?(?:inspect|check) (.{1,115}?)(?:,? (?:and |then )?)get (?:a |an )?(?:repair )?(?:estimate|quote) from (.{1,60}?)(?:,? (?:and |then )(?:let me approve|wait for my approval|ask me to approve).*)?$/i.exec(line);
@@ -214,11 +238,28 @@
     if(!people.length){box.append(node('p','Connect a phone with request permission before starting a project.'));return;}
     const form=node('form'),entries=node('div',null,'project-steps'),review=node('section',null,'project-review');
     const status=node('p');status.setAttribute('role','status');
-    box.append(node('h3','New project'),form,review,status);
+    box.append(node('h3',draft.edit?'Edit '+draft.edit.kind:'New project'),form,review,status);
     if(draft.original)form.append(node('p',draft.original));
     form.append(node('small','The title and step names stay private. Each phone receives its own instructions, requirements and deadline.'));
     const title=field(form,'Project title',input(160),draft.title||'');
-    form.append(entries);
+    const mode=field(form,'Project action',options([['start','Start now'],['template','Save as template'],['schedule','Schedule project']]),draft.edit?.kind||draft.action||'start');
+    mode.disabled=!!draft.edit;
+    const schedule=node('section',null,'project-schedule');
+    const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    schedule.append(node('strong','Run times · '+zone));
+    const date=new Date(draft.start?draft.start*1000:Date.now()+3600000);
+    const at=field(schedule,'First run',Object.assign(node('input'),{type:'datetime-local'}),
+      new Date(date-date.getTimezoneOffset()*60000).toISOString().slice(0,16));
+    const repeat=field(schedule,'Repeat project',options([['once','Once'],['daily','Daily'],['weekly','Weekly'],['monthly','Monthly']]),draft.repeat||'weekly');
+    const count=field(schedule,'Number of runs',Object.assign(node('input'),{type:'number',min:'2',max:'52'}),Math.max(2,draft.count||4));
+    schedule.append(node('small','Up to 52 runs. The next run is skipped if earlier work is still open. Pausing a run leaves its existing assignments open.'));
+    const syncSchedule=()=>{
+      at.disabled=repeat.disabled=schedule.hidden=mode.value!=='schedule';
+      count.disabled=count.parentElement.hidden=schedule.hidden||repeat.value==='once';
+    };
+    mode.addEventListener('change',syncSchedule);repeat.addEventListener('change',syncSchedule);syncSchedule();
+    at.addEventListener('input',()=>at.setCustomValidity(''));
+    form.append(schedule,entries);
     const rows=[];
     const add=button('Add step',()=>append({}));
     const remove=button('Remove last step',()=>{rows.pop().box.remove();buttons();});
@@ -228,8 +269,13 @@
       box.append(node('legend','Step '+n));
       const label=field(box,'Step name',input(90),data.label||'');
       const person=field(box,'Assigned phone',choose(people,data.who));
+      if(data.recipient){
+        const match=people.find(p=>Object.entries(data.recipient).every(([k,v])=>p.binding[k]===v));
+        person.value=match?.binding.device_id||'';
+      }
       if(data.who&&!person.value)box.append(node('small','Choose the intended phone for “'+data.who+'”.'));
-      const message=field(box,'Instructions to send',area(),data.message||'');
+      const message=field(box,'Instructions to send',area(),data.recipient&&!person.value?'':data.message||'');
+      if(data.recipient)person.addEventListener('change',()=>{message.value='';});
       const need=field(box,'Required response',options(Object.entries(requirements)),data.need||'answer');
       const rules=[['0','At project start']];
       if(n>2)rules.push(['-1','After all prior steps finish']);
@@ -259,7 +305,11 @@
     const matches=(a,b)=>a.length===b.length&&a.every((step,i)=>step.label.toLowerCase()===b[i].label.toLowerCase()
       &&['need','when','after','hold','hours'].every(k=>step[k]===b[i][k]));
     function showChoice(){
+      // A learning receipt authorizes one reviewed trial, never a schedule.
+      mode.disabled=!!draft.edit||!!active;
       suggestion.replaceChildren();
+      suggestion.hidden=mode.value!=='start';
+      if(suggestion.hidden)return;
       if(active){
         suggestion.append(node('strong','Approved strategy · Step '+active.step),node('p',active.instruction));
         note(suggestion,'Keep the steps and the suggested change intact to measure this project.');
@@ -271,7 +321,7 @@
           check.disabled=true;
           try{
             const state=await request('review');
-            if(!check.isConnected)return;
+            if(!check.isConnected||mode.value!=='start')return;
             const g=state.groups.find(g=>g.active&&matches(shape(),g.steps));
             if(!g){status.textContent=state.paused?'Project learning is paused.':'No approved strategy matches these steps.';return;}
             const a=g.active;
@@ -289,6 +339,7 @@
         suggestion.append(check);
       }
     }
+    mode.addEventListener('change',showChoice);
     form.insertBefore(suggestion,entries);showChoice();
 
     const controls=node('div',null,'request-choices');
@@ -302,7 +353,23 @@
       for(const row of rows)if(!valid(row.label)||!valid(row.message))return;
       const steps=rows.map(r=>({label:r.label.value.trim(),message:r.message.value.trim(),recipient:find(people,r.person).binding,
         after:Number(r.after.value),need:r.need.value,when:r.when.value,hold:r.hold.checked,hours:Number(r.hours.value)}));
-      const payload={steps,title:title.value.trim(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',project_id:crypto.randomUUID().replaceAll('-','')};
+      const action=mode.value,id=crypto.randomUUID().replaceAll('-','');
+      const payload={steps,title:title.value.trim(),timezone:zone};
+      const verb=action==='start'?'Start project':action==='template'?'Save template':draft.edit?'Update schedule':'Schedule project';
+      if(action==='start')payload.project_id=id;
+      else Object.assign(payload,{routine_id:draft.edit?.id||id,revision:draft.edit?.revision||0});
+      review.replaceChildren(node('h3',payload.title));
+      if(action==='schedule'){
+        const start=new Date(at.value);
+        if(!Number.isFinite(+start)||+start<=Date.now()||+start>Date.now()+366*86400000||start.getHours()!==Number(at.value.slice(11,13))){
+          at.setCustomValidity('Choose a valid local time in the next 366 days.');at.reportValidity();return;
+        }
+        Object.assign(payload,{start:Math.floor(+start/1000),repeat:repeat.value,count:repeat.value==='once'?1:Number(count.value)});
+        review.append(node('strong',start.toLocaleString()+' · '+zone+' · '+payload.repeat+' · '+payload.count+' run'+(payload.count===1?'':'s')),
+          node('p',(draft.edit?'This replaces remaining dates and resumes this schedule. ':'')+'Each run starts automatically. Open work prevents overlapping runs.'));
+      }
+      review.append(node('p',action==='template'?'Only instructions and assignments are saved. No work will be sent.':
+        'Later steps wait for the required approvals. No replies or files are forwarded. Approving a step never authorizes payment.'));
       if(active){
         if(!matches(steps,active.steps)||(active.kind==='collect'&&!steps[active.step-1].message.includes(active.instruction))){
           status.textContent='The steps or checklist changed. Restore them or stop tracking this draft.';
@@ -313,7 +380,6 @@
         }
         payload.lesson=active.receipt;
       }
-      review.replaceChildren(node('h3',payload.title),node('p','Starting confirms these instructions. Later steps wait for the required approvals. No replies or files are forwarded.'));
       if(active)review.append(node('strong','Tracked trial · Step '+active.step+' · '+active.instruction));
       steps.forEach((s,i)=>{
         const row=node('article');
@@ -321,10 +387,10 @@
           node('small',startLabel(s)+(s.hold?' · Ask again before sending':'')),node('p',s.message));review.append(row);
       });
       const edit=button('Edit steps',()=>{form.hidden=false;review.hidden=true;status.textContent='';title.focus();});
-      const confirm=button('Start project',async()=>{
+      const confirm=button(verb,async()=>{
         if(confirm.disabled)return;
         edit.disabled=confirm.disabled=true;
-        try{await submit('project_start',payload);}
+        try{await submit('project_'+action,payload);}
         catch(e){issue(status,e);}finally{edit.disabled=confirm.disabled=false;}
       });
       confirm.className='project-primary';
@@ -334,8 +400,103 @@
   }
 
 
-  function render({projects,people,focus,open,detail,submit}){
+  function library(list,{routines,submit,read,build,showLibrary,visit}){
+    const library=node('details',null,'project-library'),history=node('details',null,'project-history');
+    library.open=!!showLibrary;
+    const live=routines.filter(r=>r.state!=='finished');
+    library.append(node('summary','Templates & schedules · '+live.length));
+    if(!live.length)library.append(node('p','Choose New project to save instructions or schedule future runs.'));
+    const historyBody=node('div'),feedback=node('p');
+    const stamp=sec=>sec?new Date(sec*1000).toLocaleString():'Start unavailable';
+    history.append(node('summary','Project history'),historyBody);
+    let filter=null,ticket=0;
+    const showHistory=async routine=>{
+      filter=routine;
+      const current=++ticket;
+      historyBody.replaceChildren(node('p','Loading project history…'));
+      try{
+        const result=await read('project_history',routine?{routine_id:routine.id}:{});
+        if(current!==ticket||!historyBody.isConnected)return;
+        historyBody.replaceChildren(node('strong',routine?routine.title:'Recent projects'));
+        if(routine)historyBody.append(button('Show all projects',()=>showHistory(null)));
+        historyBody.append(node('small','Latest 50 runs. Times include pauses. Quotes are approved estimates still shared with you. No payments are made.'));
+        const patterns=Object.entries(result.patterns).map(([reason,count])=>reason+' in '+count+' runs');
+        if(patterns.length)historyBody.append(node('p',patterns.join(' · '),'project-warning'));
+        if(!result.runs.length)historyBody.append(node('p','No runs yet.'));
+        for(const run of result.runs){
+          const item=node('article');
+          const elapsed=run.seconds===null?'':run.seconds<60?run.seconds+'s':Math.floor(run.seconds/3600)+'h '+Math.floor(run.seconds/60)%60+'m';
+          item.append(node('strong',run.title+' · '+run.state),node('small',stamp(run.start)+(elapsed?' · '+elapsed:'')),
+            node('span',run.approved+' of '+run.total+' approved'+(run.skipped?' · '+run.skipped+' skipped':'')));
+          if(run.quoted_cents!==null)item.append(node('span','Quoted USD $'+(run.quoted_cents/100).toFixed(2)));
+          if(run.unavailable)item.append(node('small',run.unavailable+' estimate(s) unavailable'));
+          if(run.issues.length)item.append(node('small',run.issues.join(' · ')));
+          item.append(button('View run',()=>visit(run.id)));historyBody.append(item);
+        }
+      }catch(error){issue(historyBody,error);}
+    };
+    history.addEventListener('toggle',()=>{if(history.open)void showHistory(filter);});
+    for(const r of routines){
+      const item=node('article'),keys={routine_id:r.id,revision:r.revision},controls=node('div',null,'request-choices');
+      const template=r.kind==='template';
+      item.append(node('strong',r.title),node('small',template?'Template · '+r.state:'Schedule · '+r.state+(r.repeat?' · '+r.repeat:'')));
+      if(r.next)item.append(node('span','Next in local time · '+stamp(r.next)),node('small','Schedule zone · '+r.zone));
+      if(!template)item.append(node('small',(r.cycle-r.missed)+' started · '+r.missed+' skipped · '+(r.count-r.cycle)+' remaining'));
+      if(r.state==='attention')item.append(node('p','Instructions cleared. Check permissions or limits and create a new plan.'));
+      const load=async edit=>{
+        try{
+          const {design}=await read('project_design',keys);
+          if(item.isConnected)build({...design,edit:edit?r:null,start:r.next||null,count:r.count-r.cycle,
+            repeat:r.count-r.cycle===1?'once':r.repeat});
+        }catch(error){issue(feedback,error);}
+      };
+      const action=async(op,prompt)=>{
+        if(!window.confirm(prompt))return;
+        try{await submit(op,keys);}catch(error){issue(feedback,error);}
+      };
+      if(['saved','scheduled','paused'].includes(r.state)){
+        if(template)controls.append(button('Use template',()=>load(false)));
+        controls.append(button(template?'Edit template':'Edit schedule',()=>load(true)));
+        if(r.state==='scheduled')controls.append(button('Pause schedule',()=>action('project_suspend','Pause future runs? Existing assignments stay open.')));
+        if(r.state==='paused'){
+          if(r.next*1000>Date.now())controls.append(button('Resume schedule',()=>action('project_continue','Resume runs from '+stamp(r.next)+'?')));
+          else item.append(node('small','Edit the schedule to choose a new first run.'));
+        }
+      }
+      if(!template)controls.append(button('Compare runs',()=>{
+        if(history.open)void showHistory(r);else{filter=r;history.open=true;}
+        history.scrollIntoView({block:'start'});
+      }));
+      const label=template?'Delete template':r.state==='scheduled'||r.state==='paused'?'Stop schedule':'Remove schedule';
+      controls.append(button(label,()=>action('project_remove',label+'? Existing projects and their history stay available.')));
+      item.append(controls);library.append(item);
+    }
+    feedback.setAttribute('role','status');library.append(feedback);list.append(library,history);
+  }
+
+  function editFuture(item,s,people,decide){
+    const edit=node('details',null,'project-gate project-edit');
+    edit.append(node('summary','Edit upcoming step'));
+    const select=field(edit,'Future recipient',choose(people));
+    select.value=s.recipient||'';
+    const text=field(edit,'Updated instructions',area(),select.value?s.message:'');
+    select.addEventListener('change',()=>{text.value='';});
+    const hours=field(edit,'New hours to finish',Object.assign(node('input'),{type:'number',min:1,max:672}),s.hours);
+    const hold=field(edit,'Require approval before sending',options([['1','Yes'],['0','No']]),s.hold?'1':'0');
+    hold.disabled=s.hold;
+    edit.append(button('Save step',()=>{
+      const p=find(people,select);
+      if(!select.reportValidity()||!p||!valid(text)||!hours.reportValidity())return;
+      void decide('project_edit',s,'Save step '+s.number+' for '+personName(people,p)+'? This changes only this run.',
+        {message:text.value.trim(),recipient:p.binding,hours:Number(hours.value),hold:hold.value==='1'});
+    }));
+    item.append(edit);
+  }
+
+  function render(props){
+    const {projects,people,focus,stepFocus,open,detail,submit,read,build}=props;
     const list=node('section',null,'project-list');
+    library(list,props);
     if(!projects.length)return list;
     list.append(node('h3','Projects'));
     for(const project of projects){
@@ -343,7 +504,8 @@
       row.dataset.project=project.id;
       const title=node('summary'),heading=node('span');
       const total=project.steps.length,done=project.approved+project.skipped;
-      const state=project.state==='complete'?'Complete':project.state==='stopped'?'Stopped':project.attention?project.attention+(project.attention===1?' needs review':' need review'):'In progress';
+      const paused=project.state==='paused';
+      const state=paused?'Paused':project.state==='complete'?'Complete':project.state==='stopped'?'Stopped':project.attention?project.attention+(project.attention===1?' needs review':' need review'):'In progress';
       heading.append(node('strong',project.title),node('small',project.approved+' of '+total+' approved'+(project.skipped?' · '+project.skipped+' skipped':'')));
       title.append(heading,node('b',state));row.append(title);
       const progress=node('progress');progress.max=total;progress.value=done;
@@ -356,17 +518,25 @@
         try{await submit(op,{project_id:project.id,revision:project.revision,step:s?.number,...extra});}
         catch(error){issue(status,error);}
       };
+      if(paused)row.append(node('p','Future steps are paused. Sent assignments and their deadlines stay open.'));
       for(const s of project.steps){
         const item=node('article');
+        item.dataset.step=String(s.number);
+        const targeted=project.id===focus&&stepFocus===s.number;
+        if(targeted)item.className='project-target';
         const label=s.status==='waiting'&&s.task?'Awaiting acceptance':statuses[s.status]||s.status;
         const name=s.phone?.phone||people.find(p=>p.binding.device_id===s.recipient)?.name;
         item.append(node('strong',s.number+' · '+s.label),node('span',label+(name?' · '+name:'')),
           node('small',requirements[s.need]+' · '+s.hours+'h'+(s.task?' · Task #'+s.task:' · '+startLabel(s))));
+        if(s.missing)item.append(node('strong','Missing required '+s.need,'project-warning'));
+        if(s.due)item.append(node('small','Due '+new Date(s.due*1000).toLocaleString()));
         if(s.reply)item.append(node('p',s.reply));
         if(s.advice)item.append(node('small',s.advice));
         if(s.phone)item.append(button(s.status==='review'?'Review submission':s.status==='approved'?'View submission':'Open task',()=>detail({task:s.task},s.phone)));
-        if(['ready','attention'].includes(s.status)){
+        if(!s.task&&s.status==='waiting'&&['active','paused'].includes(project.state))editFuture(item,s,people,decide);
+        if(!paused&&['ready','attention'].includes(s.status)){
           const gate=node('details',null,'project-gate');
+          gate.open=targeted;
           gate.append(node('summary',s.status==='ready'?'Review next step':'Choose a new recipient'));
           const select=field(gate,'Send to',choose(people));
           if(s.recipient)select.value=s.recipient;
@@ -384,7 +554,18 @@
         }else if(!s.task&&s.hold&&s.status==='waiting')item.append(node('small','Your approval is required before dispatch.'));
         row.append(item);
       }
-      if(project.state==='active')row.append(button('Stop future steps',()=>decide('project_stop',null,'Stop future steps? Current phone assignments stay open.')));
+      const controls=node('div',null,'request-choices');
+      controls.append(button('Reuse project',async()=>{
+        try{
+          const result=await read('project_copy',{project_id:project.id});
+          if(row.isConnected)build({...result.design,action:'template'});
+        }catch(error){issue(status,error);}
+      }));
+      if(project.state==='active'||paused)controls.append(
+        button(paused?'Resume project':'Pause project',()=>decide(paused?'project_resume':'project_pause',null,
+          paused?'Resume this project and send any eligible next steps?':'Pause future steps? Existing assignments and deadlines stay open.')),
+        button('Stop future steps',()=>decide('project_stop',null,'Stop future steps? Current phone assignments stay open.')));
+      row.append(controls);
       row.append(status);list.append(row);
     }
     return list;
