@@ -965,6 +965,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         const draft=button('Draft in Chat',()=>void update('check'),'vp3-d-primary');
         const composeTitle=node('h3','Ask in private Chat');
         compose.append(composeTitle,resume,question,row(draft));
+        let workflowOpen=false,workflowReply=0;
         let currentReview=null,waiting=false,changed=false,expiry=0,tracking=0;
         const active=()=>visible()&&root.isConnected&&chosen===item.id;
         dashboard={leave:()=>!waiting&&(!changed||window.confirm('Discard this unsent question?')),
@@ -979,6 +980,86 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           target.searchParams.set('message_id',r.reply);
           a.href=target.href;a.target='_blank';a.rel='noopener';
           return a;
+        }
+        function workflowPanel(v){
+          const panel=node('details','','vp3-flow');
+          const updateFlow=(decision,data={})=>void update('workflow',{token:v.token,decision,...data});
+          const act=(title,decision,primary=false)=>button(title,()=>updateFlow(decision),primary?'vp3-d-primary':'');
+          const descriptions={
+            ambiguous:'Several recordings could match. Add the artist or version.',
+            missing:'No eligible recording matched. Check the title and availability.',
+            spelling:'A different spelling matched a single recording.',
+            ranking:'The useful citation appeared below the first result.',
+            unfinished:'The task was left unfinished.',wrong:'The selected result was wrong.',retry:'Another attempt was needed.'
+          };
+          const summary=node('summary','Workflow learning');
+          summary.append(node('span',v.regressed?'Restoring':v.winner?'Review change':v.previous?'Monitoring':v.cases.length+' recent'));
+          panel.append(summary);panel.open=workflowOpen;
+          panel.addEventListener('toggle',()=>{if(panel.isConnected)workflowOpen=panel.open;});
+          const body=node('div','','vp3-flow-body');
+          panel.append(body);
+          body.append(node('strong',v.plans[v.regressed?v.previous:v.active]),
+            hint(v.music?'For single VP3 song requests. Exact matches take priority. Ambiguous results still need your choice.':
+              'For private Cloud Knowledge searches with multiple results. Choose the most useful citation from each reply.'));
+          if(v.regressed||v.reason==='regression')body.append(node('p','Two problems in a row. The previous strategy is back in use.','vp3-flow-note'));
+          else if(v.previous)body.append(hint('Monitoring '+v.observations+' results since approval. Two consecutive problems restore the previous strategy.'));
+          if(v.regressed){
+            body.append(row(act('Save automatic rollback','recover')));
+            return panel;
+          }
+          if(v.previous)body.append(row(act('Undo strategy','undo')));
+          if(v.blocked)body.append(hint('Set aside · '+v.plans[v.blocked]),row(act('Reconsider strategy','reconsider')));
+          if(!v.cases.length){
+            body.append(hint('No eligible lookups yet. Select the matching type of work above to review its results.'));
+            return panel;
+          }
+          const repeated=Object.entries(v.causes).filter(([,n])=>n>=2);
+          if(repeated.length){
+            body.append(node('strong','Recurring problems'));
+            for(const [reason,n] of repeated)body.append(hint(n+' times · '+descriptions[reason]));
+          }
+          body.append(node('strong','Private replay'),hint('Same '+v.samples+' comparable lookups. No new searches, playback or token charges.'));
+          const grid=node('div','','vp3-flow-grid');
+          for(const [id,label] of Object.entries(v.plans)){
+            const m=v.stats[id],tile=node('div');
+            const score=v.samples?m.hits+' / '+v.samples+' · '+Math.round(m.hits*100/v.samples)+'%':'Awaiting evidence';
+            tile.append(node('small',id===v.active?'Current':id===v.winner?'Proposed':'Alternative'),
+              node('span',label),node('strong',score));
+            if(id===v.winner)tile.classList.add('vp3-flow-best');
+            if(m.lost)tile.append(node('small',m.lost+' earlier matches lost'));
+            grid.append(tile);
+          }
+          body.append(grid,hint(v.music?'Replay counts confirmed matches and unique title recoveries. Only a verified start or your confirmation counts as completed.':
+            'Accuracy measures how often your chosen citation would be first. Replay cannot predict task completion.'));
+          if(v.winner)body.append(node('strong','Proposed · '+v.plans[v.winner]),
+            hint('Matched '+(v.stats[v.winner].hits-v.stats[v.active].hits)+' more lookups without losing earlier matches.'),
+            row(act('Approve strategy','approve',true),act('Set aside','decline')));
+          else if(!v.regressed)body.append(hint('A proposal needs at least three comparable cases, a repeated problem and two more matches without losing a prior match.'));
+          body.append(node('strong','Observed performance'));
+          for(const [id,m] of Object.entries(v.stats)){
+            if(!m.tries)continue;
+            const line=node('div','','vp3-flow-line');
+            line.append(node('strong',v.plans[id]+' · '+m.tries+' attempts'),
+              hint((m.known?m.completed+' of '+m.known+' completed':'Completion unknown')+' · '+m.retries+' reported retries'),
+              hint((m.ms===null?'Time unreported':m.ms+' ms average ('+m.time_samples+' timed)')+' · '+
+                (m.cost===null?'Cost unreported':m.cost+' Cloud tokens ('+m.cost_samples+' metered)')));
+            body.append(line);
+          }
+          body.append(node('strong','Review recent results'));
+          for(const r of v.cases){
+            const line=node('div','','vp3-flow-line'),select=node('select');
+            select.setAttribute('aria-label','Outcome for reply '+r.reply);
+            select.append(new Option(r.confirmed?'Verified playback':'No rating',''));
+            if(r.found)select.append(new Option('Correct and completed','done'));
+            for(let i=1;i<=r.slots;i++)select.append(new Option('K'+i+' was most useful','k'+i));
+            for(const [id,label] of [['wrong','Wrong result'],['retry','Needed a retry'],['unfinished','Unfinished']])select.append(new Option(label,id));
+            select.value=r.choice;
+            select.addEventListener('change',()=>{workflowReply=r.reply;updateFlow('rate',{reply:r.reply,choice:select.value});});
+            line.append(feedbackLink(r),hint(v.plans[r.plan]));
+            if(r.cause)line.append(hint(descriptions[r.cause]));
+            line.append(select);body.append(line);
+          }
+          return panel;
         }
         function render(l){
           const style=id=>l.styles[id].label,cue=id=>l.styles[id].cue;
@@ -1010,6 +1091,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
             head.append(scopeLabel);
             if(focus)head.append(hint('Only for '+l.activities[focus].label.toLowerCase()+'. Other requests use their own settings or the specialist default.'));
           }
+          if(l.workflow)head.append(workflowPanel(l.workflow));
           const recovery=({ratings:'Two consecutive ratings were negative.',corrections:'You corrected two replies in a row.',
             failures:'Two attempts at the same operation failed in a row.',decline:'Comparable work finished less often than before.'})[l.recovered];
           if(recovery){
@@ -1308,13 +1390,18 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
               const destination=root.querySelector(operation==='tasks'?'[data-picker="active"]':'.vp3-outcome-share');
               if(destination)requestAnimationFrame(()=>{if(active())destination.scrollIntoView({block:'center'});});
             }else tracking=0;
+            if(operation==='workflow'&&workflowReply){
+              const pick=root.querySelector('[aria-label="Outcome for reply '+workflowReply+'"]');
+              workflowReply=0;
+              if(pick)requestAnimationFrame(()=>{if(active()){pick.focus({preventScroll:true});pick.scrollIntoView({block:'center'});}});
+            }
             if(targetReply){
               const select=root.querySelector('select[data-reply="'+targetReply+'"]');
               targetReply=0;
               if(select)requestAnimationFrame(()=>{if(active()){select.focus({preventScroll:true});select.scrollIntoView({block:'center'});}});
             }
             if(l.phase==='trial')expiry=setTimeout(()=>{if(active())void update('open');},Math.max(3000,l.remaining*1000+1000));
-            status.textContent=({rate:'Rating saved.',remove:'Rating removed.',start:'Trial started.',keep:'Change saved.',restore:'Original approach restored.',
+            status.textContent=({workflow:'Workflow updated.',rate:'Rating saved.',remove:'Rating removed.',start:'Trial started.',keep:'Change saved.',restore:'Original approach restored.',
               notify:l.outcomes.monitor?.notify?'Main Feed alerts on.':'Main Feed alerts off.',
               skip_idea:'Suggestion dismissed.',preview_idea:'Preview ready.',
               accept_feedback:'Preview ready. Your current approach is unchanged.',skip_feedback:'Change skipped.',

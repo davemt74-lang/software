@@ -291,7 +291,7 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     if(!is_string($kind)||!isset(vp3_specialist_catalog_v1()[$kind])||!in_array($op,
         ['open','check','rate','remove','preview','start','dismiss','keep','restore','revise','pause','resume','undo','forget',
             'tasks','track','untrack','share','offers','borrow','correct','acknowledge','revisit','notify','accept_feedback','skip_feedback',
-            'preview_idea','skip_idea','settle'],true))
+            'preview_idea','skip_idea','settle','workflow'],true))
         throw new InvalidArgumentException('Choose a specialist and action.',422);
     $mutate=!in_array($op,['open','check','tasks','offers'],true);
     $focus=$input['focus']??'';
@@ -301,6 +301,10 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     if(in_array($op,['preview_idea','skip_idea'],true))$keys[]='token';
     if($op!=='open')array_push($keys,'stamp','learning_revision','phase');
     if(in_array($op,['rate','remove'],true))array_push($keys,'reply','hash');
+    if($op==='workflow'){
+        array_push($keys,'decision','token');
+        if(($input['decision']??null)==='rate')array_push($keys,'reply','choice');
+    }
     if($op==='track')array_push($keys,'reply','hash','task','key');
     if($op==='untrack')$keys[]='reply';
     if($op==='share')$keys[]='shared';
@@ -332,6 +336,14 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     $phase=vp3_response_phase_v1($b,$now);
     $require=static function(bool $ok): void{if(!$ok)throw new RuntimeException('Refresh your learning review.',409);};
     if($op!=='open')$require(($input['learning_revision']??null)===$revision&&($input['stamp']??null)===$publicStamp&&($input['phase']??null)===$phase);
+    if($op==='workflow'){
+        $require(!$rebound&&$phase!=='paused');
+        vp3_flow_change_v1($pdo,$user,$agent,$cid,$kind,$b,$input);
+        if($focus!=='')$root['activities'][$focus]=$b;
+        else $root=$b;
+        vp3_personal_setting_store_v1($pdo,$owner,$agent,$kind,'response_learning',$revision,$root);
+        return vp3_response_learning_v1($pdo,$user,$agent,$cid,$scope,['kind'=>$kind,'operation'=>'open','focus'=>$focus]);
+    }
     $styles=vp3_adapt_styles_v1($kind,$focus);
     $during=in_array($phase,['trial','review'],true);
     $source=$during?$b['test']:$b;
@@ -593,6 +605,7 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
     }
     if($focus!=='')$root['activities'][$focus]=$b;
     return ['kind'=>$kind,'stamp'=>$publicStamp,'focus'=>$focus,'default'=>$root['style'],
+        'workflow'=>!$rebound&&$phase!=='paused'&&$op==='open'?vp3_flow_view_v1($pdo,$user,$agent,$cid,$kind,$b):null,
         'activities'=>$root['paused']?[]:vp3_adapt_options_v1($kind,$root,$now),
         'signals'=>$signals['counts'],'idea'=>$idea,'recovered'=>$b['recovered']??null,'revision'=>$revision,'phase'=>$phase,'styles'=>$styles,
         'current'=>$b['style'],'effective'=>$effective,'undo'=>$b['previous'],'candidate'=>$t['style']??null,

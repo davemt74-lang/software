@@ -111,3 +111,4 @@ if(!defined('VP3_DIRECTORY_BROWSER'))require __DIR__.'/agent-discovery-outcomes-
 if(!defined('VP3_DIRECTORY_BROWSER'))require __DIR__.'/agent-discovery-monitor-v1.php';
 if(!defined('VP3_DIRECTORY_BROWSER'))require __DIR__.'/agent-discovery-everyday-v1.php';
 if(!defined('VP3_DIRECTORY_BROWSER'))require __DIR__.'/agent-discovery-adaptation-v1.php';
+if(!defined('VP3_DIRECTORY_BROWSER'))require __DIR__.'/agent-discovery-workflows-v1.php';

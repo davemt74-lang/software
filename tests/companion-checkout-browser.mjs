@@ -1,7 +1,30 @@
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {chromium} from 'playwright';
 import {taskControlsServer} from './fixtures/task-controls-http-v1.mjs';
+
+// A focus event during a poll must not resurrect a revoked shortcut.
+{
+  const events={},pending=[],buttons=[];
+  const window={addEventListener:(k,fn)=>events[k]=fn};
+  const host={replaceChildren(){buttons.length=0;},append:b=>buttons.push(b.textContent),get childElementCount(){return buttons.length;}};
+  const document={hidden:false,getElementById:id=>id==='phone-chat'?{hidden:false}:host,createElement:()=>({addEventListener(){}}),addEventListener(){}};
+  let now=30000;
+  vm.runInNewContext(fs.readFileSync('phone-companion-shortcuts-v1.js','utf8'),{window,document,Date:{now:()=>now},setInterval:fn=>events.poll=fn});
+  const bar=window.VP3CompanionShortcuts({request:()=>new Promise(resolve=>pending.push(resolve)),lists:{lastList:()=>42}});
+  const settle=async data=>{pending.shift()(data);await new Promise(resolve=>setImmediate(resolve));};
+  const saved={list:{name:'Market',ref:42}};
+  bar.bind({status:'approved',generation:1,id:'a'},true);
+  await settle(saved);assert.deepEqual(buttons,['Open Market']);
+  now+=15000;events.poll();events.focus();events.focus();
+  assert.equal(pending.length,1);await settle(saved);
+  assert.deepEqual(buttons,[]);assert.equal(pending.length,1);
+  await settle({list:null});assert.ok(host.hidden);assert.equal(pending.length,0);
+  events.focus();events.focus();bar.bind(null,false);await settle(saved);
+  assert.ok(host.hidden);assert.equal(pending.length,0);
+  console.log('PASS overlapping focus rechecks access once, discards revoked bookmarks and respects unpairing');
+}
 
 const server=await taskControlsServer({followthrough:true});
 const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});

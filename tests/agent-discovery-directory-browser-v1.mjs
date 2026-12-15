@@ -292,6 +292,32 @@ export async function testDirectory(browser,mobile=browser){
     await click(desk,'Undo last change');await dialog(desk).getByText('Last change undone.',{exact:true}).waitFor();
     await click(phone,'Back');await click(desk,'Back');await entry(phone,'tasks').waitFor();
     console.log('PASS task-specific correction, recovery, edited proposal, cross-device approval and undo');
+    // Use the same owner on two devices. The proposed order is inert until approved.
+    const lookup=i=>send({fixture_turn:'Coding, debug cobalt '+i,everyday:true,fixture_lookup:true});
+    const ids=[];
+    for(let i=0;i<3;i++){const r=await lookup(i);assert.equal(r.first,1);ids.push(r.id);}
+    const flow=p=>dialog(p).locator('.vp3-flow');
+    const openFlow=async p=>{
+      await review(p,'coding');await taskPickerFor(p).selectOption('debug');
+      await dialog(p).getByText(/Only for debugging/).waitFor();
+      await flow(p).locator('summary').click();
+    };
+    const outcome=async(p,id,choice)=>{
+      await flow(p).getByLabel('Outcome for reply '+id,{exact:true}).selectOption(choice);
+      await dialog(p).getByText('Workflow updated.',{exact:true}).waitFor();
+    };
+    await openFlow(phone);
+    for(const id of ids)await outcome(phone,id,'k2');
+    await flow(phone).getByText('3 / 3 · 100%',{exact:true}).first().waitFor();await fit(phone);
+    await openFlow(desk);await click(desk,'Approve strategy');
+    await flow(desk).getByText('Undo strategy',{exact:true}).waitFor();await fit(desk);
+    const nextA=await lookup(4),nextB=await lookup(5);assert.equal(nextA.first,2);assert.equal(nextB.first,2);
+    await click(phone,'Refresh');await flow(phone).getByText('Undo strategy',{exact:true}).waitFor();
+    await outcome(phone,nextA.id,'wrong');await outcome(phone,nextB.id,'retry');
+    await flow(phone).getByText(/Two problems in a row/).waitFor();
+    assert.equal((await lookup(6)).first,1);await fit(phone);
+    await click(phone,'Back');await click(desk,'Back');await entry(phone,'tasks').waitFor();
+    console.log('PASS private replay, cross-device approval, live ranking and automatic rollback');
     await search(phone).fill('my wEeK');assert.equal(await entry(phone,'planning').count(),1);
     await search(phone).fill('planning');assert.equal(await entry(phone,'planning').count(),1);
     await search(phone).fill('nonexistent');await dialog(phone).getByText('No matches.',{exact:false}).waitFor();
