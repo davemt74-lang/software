@@ -1,3 +1,4 @@
+import {testDispatch} from './hardware-store-fulfillment-browser-v4.mjs';
 import {testProduction} from './hardware-store-production-browser-v3.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -428,6 +429,7 @@ try{
   await page.goto(storeUrl(2)+'&disabled=1');
   check(await page.locator('#vp3HardwareStoreTemplate').count()===0&&await page.locator('#chatComposerShell').isVisible(),'Feature-disabled pages preserve ordinary Chat without a store workspace');
   check(errors.length===0,'No JavaScript runtime errors: '+errors.join('; '));
+  await testDispatch({browser,root,tmp,artifact,check});
   console.log(JSON.stringify({checks:checks.length,results:checks},null,2));
 }catch(error){
   if(page){console.error(JSON.stringify({url:page.url(),status:await page.locator('#vps-status').textContent().catch(()=>''),visibleText:(await page.locator('body').innerText().catch(()=>'')).slice(-3500)},null,2));await page.screenshot({path:artifact+'/failure.png',fullPage:true}).catch(()=>{});}

@@ -64,6 +64,14 @@ function vp3_hardware_specialist_sources_v1(PDO $pdo,array $user,int $aid):array
             'detail'=>str_replace('_',' ',$r['fulfillment_status']),'status'=>$r['payment_status'],'at'=>gmdate('c',(int)$r['updated_at']),
             'url'=>$link(['hardware_store'=>1,'hardware_order_id'=>$r['id']])],$rows);
     });
+    if(vp3_hardware_store_is_admin_v1($user)){
+        $group('Production and sales',static function()use($pdo,$user,$link):array{
+            $rows=array_slice(vp3_dispatch_insights_v4($pdo,$user),0,6);
+            return array_map(static fn($r)=>['title'=>$r['title'],'at'=>gmdate('c',$r['updated']),
+                'detail'=>$r['free'].' available · '.$r['sold'].' shipped · '.($r['actions'][0]??($r['margin']===null?'Review production':$r['margin'].'% estimated margin')),
+                'url'=>$link(['hardware_store'=>1,'hardware_store_tab'=>'catalog','hardware_insights'=>1])],$rows);
+        });
+    }
     return $groups;
 }
 

@@ -204,6 +204,7 @@ function vp3_hardware_owned_view_v1(PDO $pdo,array $user,array $row,bool $detail
         'tracky'=>vp3_hardware_owned_tracky_view_v1($pdo,$user,$row,0,$detail),
         'created_at'=>gmdate('c',(int)$row['created_at']),'updated_at'=>gmdate('c',(int)$row['updated_at'])];
     require_once __DIR__.'/hardware-device-v1.php';
+    if($detail&&$line['kind']==='manufactured')$out['dispatch']=vp3_dispatch_owner_v4($pdo,$row,$order);
     $out['device_connection']=(new Vp3DeviceServiceV1($pdo))->forUnit($user,$row['id']);
     return $out+($detail?vp3_hardware_owned_history_v1($pdo,$row):['timeline'=>[],'timeline_more'=>false,'next_before'=>null]);
 }
@@ -338,6 +339,10 @@ function vp3_hardware_owned_request_v1(PDO $pdo,array $user,array $input): array
     $live=vp3_hardware_owned_scope_v1($pdo,$user);$owner=(int)$live['id'];
     if (!is_int($input['owner_id']??null)||$input['owner_id']!==$owner) throw new RuntimeException('The workspace account changed. Refresh the page.',403);
     $action=$input['action']??null;
+    if($action==='unit_service'){
+        unset($input['owner_id'],$input['action']);
+        return vp3_dispatch_change_v4($pdo,$live,$input,false);
+    }
     $allowed=match($action){'list'=>['cursor','limit'],'get'=>['id'],'save'=>['id','expected_revision','draft'],
         'bench_report'=>['id','expected_revision','test','result','board','sdk','observation'],
         'open_build'=>['id','expected_revision'],'link_build'=>['id','expected_revision','build_id','build_revision'],

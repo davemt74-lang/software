@@ -93,6 +93,9 @@
       notify(s,'Restored your unsaved installation edits. Save them to keep this record.',false);
     }else notify(s,'Installation notes are your reports. Tracky observations are shown with their HomeServer source.');
     field(s,'content').focus();
+    if(s.item?.dispatch&&new URLSearchParams(location.search).has('hardware_label')){
+      field(s,'content').querySelector('[data-device-service]')?.scrollIntoView({block:'start'});
+    }
   }
   function purchaseDetails(item){
     const p=item.purchase||{},line=p.line||{},box=node('details',undefined,'vho-card vho-details');box.open=true;box.append(node('summary','Purchased contents'));
@@ -113,7 +116,15 @@
     const statuses=node('dl',undefined,'vho-status-grid');for(const [key,value]of[
       ['Purchase / delivery',commercialStatus(item)],['Installation · your report',labelize(item.setup?.installation_status||'not_started')],['Direct device pairing',labelize(item.device_connection?.state||'not_paired')]]){
       const cell=node('div',undefined,'vho-status-cell');cell.append(node('dt',key),node('dd',value));statuses.append(cell);
-    }root.append(statuses);kitConnections(s,root,item.id);
+    }root.append(statuses);
+    if(item.dispatch)window.VP3DispatchV4.owner(root,item,data=>{
+      if(!canLeave(s))return;
+      void operation(s,async()=>{
+        await request(s,'unit_service',data);
+        await loadItem(s,item.id);
+        notify(s,'Device record updated.');
+      });
+    });kitConnections(s,root,item.id);
     const c=item.commercial||{};if(c.payment_status!=='paid')root.append(note('This purchase is '+labelize(c.payment_status).toLowerCase()+'. Its recorded installation history is retained.',true));
     if(c.tracking_number){const tracking=node('div',undefined,'vho-note');tracking.append(node('strong','Shipment tracking: '),document.createTextNode(c.tracking_number));const href=safeReference(c.tracking_url);if(href){const a=node('a','View carrier tracking');a.href=href;a.target='_blank';a.rel='noopener noreferrer';tracking.append(document.createTextNode(' · '),a);}root.append(tracking);}
     const form=node('form',undefined,'vho-card');form.id='vho-install-form';form.append(node('h3','Installation record'));const grid=node('div',undefined,'vho-form-grid');

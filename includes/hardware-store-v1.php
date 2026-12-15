@@ -6,6 +6,8 @@ require_once __DIR__.'/hardware-builds-v1.php';
 require_once __DIR__.'/hardware-store-catalog-v2.php';
 require_once __DIR__.'/hardware-store-operations-v1.php';
 require_once __DIR__.'/hardware-store-offers-v1.php';
+require_once __DIR__.'/hardware-store-fulfillment-v4.php';
+require_once __DIR__.'/hardware-store-insights-v4.php';
 
 const VP3_HARDWARE_STORE_MAX_TOTAL_V1=99999999;
 const VP3_HARDWARE_STORE_MAX_LINES_V1=30;
@@ -111,6 +113,7 @@ function vp3_hardware_store_install_v1(PDO $pdo): void
             VALUES(?,1,?,'kit',?,?,?,'draft','quote',NULL,'usd',NULL,0,?,'',0,?,?)")
             ->execute([$id,$sku,$key,'VP3 '.$kit['title'],'A hardware kit based on the saved Hardware Builds configuration. Availability and fulfillment require review. SDK installation is not included.',vp3_hardware_store_json_v1($bom),time(),time()]);
     }
+    vp3_dispatch_install_v4($pdo,$options);
     vp3_hardware_store_seed_catalog_v2($pdo);
 }
 
@@ -118,6 +121,9 @@ function vp3_hardware_store_ready_v1(PDO $pdo): bool
 {
     try{
         foreach([
+            'vp3_hardware_dispatch_v4'=>'id,unit_id,serial,order_id,current_slot,service,stage,registered_at',
+            'vp3_hardware_dispatch_log_v4'=>'order_id,unit_id,order_revision,note',
+            'vp3_hardware_reorder_v4'=>'product_id,revision,target_qty,minimum_qty',
             'vp3_hardware_store_settings_v1'=>'id,revision,data_json,updated_at',
             'vp3_hardware_store_products_v1'=>'id,revision,sku,kind,kit_id,title,description,status,availability,price_cents,currency,stock_on_hand,stock_reserved,bom_json,lead_time,ready,hardware_revision,image_url,details_json,kit_items_json,created_at,updated_at',
             'vp3_hardware_store_carts_v1'=>'owner_user_id,revision,items_json,updated_at',
@@ -576,6 +582,9 @@ function vp3_hardware_store_order_update_v1(PDO $pdo,array $user,array $input): 
             $allowed=['awaiting_payment'=>['processing'],'queued'=>['processing'],'processing'=>['ready','shipped'],'ready'=>['shipped','completed'],'shipped'=>['completed'],'completed'=>[]];
             if(!in_array($status,$allowed[$from]??[],true))throw new RuntimeException('Choose the next valid fulfillment step.',409);
             if($status==='shipped'&&$tracking==='')throw new InvalidArgumentException('Enter the actual shipment tracking number.');
+            if($from==='shipped'&&(($tracking!==''&&$tracking!==$row['tracking_number'])||($url!==''&&$url!==$row['tracking_url'])))
+                throw new InvalidArgumentException('Keep the original shipment details when confirming delivery.');
+            vp3_dispatch_ship_v4($pdo,$row,(int)$live['id'],$status,$tracking);
         }
         $pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET fulfillment_status=?,revision=revision+1,tracking_number=?,tracking_url=?,updated_at=? WHERE id=?')
             ->execute([$status,$tracking!==''?$tracking:$row['tracking_number'],$url!==''?$url:$row['tracking_url'],time(),$id]);
@@ -590,6 +599,13 @@ function vp3_hardware_store_request_v1(PDO $pdo,array $user,array $input): array
     if(!is_int($input['owner_id']??null)||$input['owner_id']!==$owner)throw new RuntimeException('The workspace account changed. Reload this page.',403);
     $action=$input['action']??null;if(!is_string($action))throw new InvalidArgumentException('Choose a Hardware Store action.');unset($input['owner_id'],$input['action']);
     switch($action){
+        case 'dispatch_get':return vp3_dispatch_admin_v4($pdo,$user,$input);
+        case 'dispatch_change':return vp3_dispatch_change_v4($pdo,$user,$input,true);
+        case 'serial_stock':return vp3_dispatch_stock_v4($pdo,$user,$input);
+        case 'reorder_set':return vp3_dispatch_reorder_v4($pdo,$user,$input);
+        case 'hardware_insights':
+            vp3_hardware_store_fields_v1($input,[]);
+            return ['products'=>vp3_dispatch_insights_v4($pdo,$user)];
         case 'kit_options':
             vp3_hardware_store_fields_v1($input,[]);
             return ['options'=>vp3_store_kit_options_v1($pdo)];
