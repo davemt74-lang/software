@@ -72,7 +72,7 @@
   const active = () => notifications.open && !panel.hidden && !document.hidden;
   async function request(action, fields = {}) {
     const url = new URL('api/phone-tracking-v1.php',location.href);
-    const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
+    const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(action==='phone_response'&&fields.operation==='analyze'?120000:15000),
       headers:{'X-VP3-Working-Attention':cfg.workingAttentionBinding}};
     if (action === 'state' || action === 'push_status') {
       url.search = new URLSearchParams({action,...fields});
@@ -101,8 +101,13 @@
     const url=new URL(link.href),action=url.searchParams.get('assist'),id=url.searchParams.get('device_id');
     if(url.origin!==location.origin||url.pathname!==new URL('phone-tracking.php',location.href).pathname
        ||!/^[a-f0-9]{32}$/.test(id||''))return;
+    const reply=url.searchParams.get('response');
     const op=url.searchParams.get('follow'),exchange=url.searchParams.get('exchange_id'),version=Number(url.searchParams.get('version'));
-    if(op){
+    if(reply){
+      const labels={view:['View photo','Download file'],again:['Request another'],analyze:['Analyze photo']};
+      if(op||resume||url.hash!=='#phone-communication-profile'||!Object.hasOwn(labels,reply)||!labels[reply].includes(link.textContent)
+        ||!/^[a-f0-9]{32}$/.test(exchange||'')||!Number.isSafeInteger(version)||version<1)return;
+    }else if(op){
       if(resume||url.hash!=='#phone-communication-profile'||!['remind','cancel'].includes(op)
         ||link.textContent!==(op==='remind'?'Send reminder':'Cancel request')||!/^[a-f0-9]{32}$/.test(exchange||'')
         ||!Number.isSafeInteger(version)||version<1)return;
@@ -111,13 +116,13 @@
     const initial=page(),cid=Number(post.dataset.chatConversationId),mid=Number(post.dataset.chatMessageId);
     if(!initial||cid!==initial.conversation||!Number.isSafeInteger(mid)||mid<1)return;
     event?.preventDefault();
-    const key=id+'/'+(op?exchange:action);
+    const key=id+'/'+(op||reply?exchange:action);
     const slot='vp3-phone-check-v1/'+[initial.owner,initial.agent,cid,mid,key].join('/');
     const remember=value=>{
       try{if(value)localStorage.setItem(slot,JSON.stringify(value));else localStorage.removeItem(slot);}catch{}
     };
     let saved;
-    if(!op&&action!=='history'){
+    if(!op&&!reply&&action!=='history'){
       try{saved=JSON.parse(localStorage.getItem(slot));}catch{}
       if(saved&&!(saved.until>Date.now()&&saved.until<=Date.now()+600000)){remember(null);saved=null;}
     }
@@ -136,6 +141,30 @@
     }
     inFlight.add(key);link.setAttribute('aria-busy','true');
     try{
+      if(reply){
+        if(!current()||document.hidden)return;
+        const confirmation=reply==='again'?'Send the same request to this phone again?':
+          reply==='analyze'?'Send this photo to your configured AI provider for analysis? This may use account credits.':'';
+        if(confirmation&&(!window.confirm(confirmation)||!current()))return;
+        host.setAttribute('role','status');
+        host.textContent=reply==='analyze'?'Analyzing this photo…':reply==='view'?'Opening the submission…':'Sending a new request…';
+        const value=await request('phone_response',{message_id:mid,agent_id:initial.agent,conversation_id:cid,
+          device_id:id,exchange_id:exchange,version,operation:reply,confirmed:!!confirmation});
+        if(!current()||document.hidden||value.device_id!==id||value.exchange_id!==exchange)return;
+        if(reply==='view'){
+          await displayFile(value,host,exchange,current);
+        }else if(reply==='again'&&/^[a-f0-9]{32}$/.test(value.new_id)){
+          const target=new URL(link.href);
+          target.searchParams.delete('response');target.searchParams.delete('version');
+          target.searchParams.set('exchange_id',value.new_id);
+          link.href=target.href;link.textContent='View new request';
+          host.textContent='Request #'+value.new_id.slice(0,8)+' sent. The original response is still available.';
+        }else if(reply==='analyze'&&value.analysis){
+          host.replaceChildren(el('strong','Photo analysis'),el('p',value.analysis));
+          link.remove();
+        }else throw Error('Incomplete response');
+        return;
+      }
       if(op){
         const label=op==='remind'?'Send one reminder for':'Cancel';
         if(!current()||!window.confirm(label+' request #'+exchange.slice(0,8)+'?')||!current())return;
@@ -155,8 +184,39 @@
       if(!current()||document.hidden)return;
       await window.VP3PhoneAssistanceV1({host,request,id,action,current,resume,saved,remember,
         scope:{message_id:mid,agent_id:initial.agent,conversation_id:cid}});
-    }catch(_error){if(current())host.textContent=op?'Refresh the request to confirm its current status.':'Open Phone Tracking to check this connection.';}
+    }catch(_error){if(current())host.textContent=reply?
+      (_error.status===403||_error.status===404?'This response or permission is no longer available.':
+       reply==='analyze'?'Analysis is unavailable or still in progress. Reopen the response to check.':
+       reply==='again'?'Could not confirm a new request. Reopen the original response to check.':'This attachment could not be verified. Open the request to check.'):op?'Refresh the request to confirm its current status.':'Open Phone Tracking to check this connection.';}
     finally{inFlight.delete(key);link.removeAttribute('aria-busy');}
+  }
+  async function displayFile(value,host,exchange,current){
+    const f=value.file,extensions={'image/jpeg':'jpg','image/png':'png','application/pdf':'pdf','text/plain':'txt'};
+    if(!f||!Object.hasOwn(extensions,f.mime)||f.filename!=='vp3-'+exchange.slice(0,12)+'.'+extensions[f.mime]
+      ||typeof f.base64!=='string'||f.base64.length>2796204||!Number.isSafeInteger(f.bytes)||f.bytes<1||f.bytes>2097152)
+      throw Error('Invalid file');
+    const bytes=Uint8Array.from(atob(f.base64),ch=>ch.charCodeAt(0));
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+    if(bytes.length!==f.bytes||digest!==f.sha256)throw Error('File mismatch');
+    if(!current()||document.hidden)return;
+    const photo=value.photo===true&&['image/jpeg','image/png'].includes(f.mime);
+    const url=URL.createObjectURL(new Blob([bytes],{type:photo?f.mime:'application/octet-stream'}));
+    try{
+      if(!photo){
+        const download=el('a');download.href=url;download.download=f.filename;
+        document.body.append(download);download.click();download.remove();
+        host.textContent='Download requested. Open only files you trust.';
+        return;
+      }
+      const image=el('img');image.src=url;image.alt='Submitted photo for request #'+exchange.slice(0,8);
+      await image.decode();
+      if(!current()||document.hidden)return;
+      const close=button('Close photo');
+      host.replaceChildren(image,close);
+      const hide=()=>{image.removeAttribute('src');image.remove();close.remove();document.removeEventListener('visibilitychange',hide);};
+      close.addEventListener('click',hide,{once:true});
+      document.addEventListener('visibilitychange',hide,{once:true});
+    }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
   }
   // Resume read-only checks when the original private turn is restored.
   // No test send or request action may be initiated by a page load.

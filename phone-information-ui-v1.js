@@ -33,7 +33,7 @@
     }
     receiptHost.hidden=false;receiptHost.focus();
   };
-  // One foreground panel. No local storage, background send, or automatic retry.
+  // Sharing always requires a foreground gesture. Only holder reply drafts can persist.
   window.VP3PhoneInformationV1=function({holder=false,request,onChanged=()=>{}}){
     const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
     const root=make('section',undefined,'phone-information-panel');
@@ -72,7 +72,7 @@
     const hex=v=>typeof v==='string'&&/^[a-f0-9]{32}$/.test(v);
     const randomId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
     const goodText=s=>typeof s==='string'&&s.trim()&&new TextEncoder().encode(s.trim()).length<=1000;
-    const key=d=>hex(d?.id)&&hex(d?.communication?.profile_id)&&Number.isSafeInteger(d.communication.revision)?d.id+'/'+d.communication.profile_id+'/'+d.communication.revision:'';
+    const key=d=>hex(d?.id)&&hex(d?.communication?.profile_id)&&Number.isSafeInteger(d.communication.revision)?d.id+'/'+d.communication.profile_id+'/'+d.communication.revision+'/'+(d.local_media_scope||'')+'/'+d.generation:'';
     const current=(version,expected)=>epoch===version&&scopeKey===expected&&!!device;
     function clear(){
       epoch++;device=null;scopeKey='';writing=reading=false;nextRead=0;items=[];signature='';draftId=draftHash='';replies.clear();
@@ -87,7 +87,7 @@
       for(const option of kind.options)option.disabled=isFileKind(option.value)&&!filesReady;
       send.disabled=!device||writing||!goodText(message.value)||(isFileKind(kind.value)&&!filesReady)||(share&&(!attachment.check.checked||!attachment.input.files?.[0]||attachment.input.files[0].size>fileLimit));
       kind.disabled=message.disabled=attachment.input.disabled=attachment.check.disabled=writing||!device;
-      for(const input of list.querySelectorAll('button,textarea,input'))input.disabled=writing||!device;
+      for(const input of list.querySelectorAll('button,textarea,input,select'))input.disabled=writing||!device||input.dataset.replyLocked==='1';
     }
     function bound(d){return {device_id:d.id,generation:d.generation,profile_id:d.communication.profile_id,profile_revision:d.communication.revision};}
     function decode(result,d){
@@ -200,7 +200,31 @@
             actions.append(later);
           }
         }
-        if(holder&&i.state==='accepted'&&['photo_request','file_request'].includes(i.kind)){
+        if(holder&&window.VP3PhoneReplyDraftsV1&&device.local_media_scope){
+          const k=scopeKey;
+          window.VP3PhoneReplyDraftsV1.mount({card,item:i,device,request,bound,
+            picker:i.state==='accepted'&&['photo_request','file_request'].includes(i.kind)?fileControls(i.kind==='photo_request'):null,
+            valid:()=>k===scopeKey&&!!device&&list.contains(card),
+            send:async work=>{
+              if(writing||!device||k!==scopeKey||document.hidden)return;
+              const op=++epoch;
+              writing=true;reading=false;setControls();
+              let finished=false;
+              try{finished=await work(()=>current(op,k));}
+              finally{
+                if(current(op,k)){
+                  writing=false;setControls();
+                  if(finished){
+                    nextRead=0;await read();
+                    if(current(op,k))setStatus('Submission verified. Your response was received.');
+                  }
+                  onChanged();
+                }
+              }
+            }
+          });
+          if(i.state==='accepted')actions.append(button('Decline','information_decline',i));
+        }else if(holder&&i.state==='accepted'&&['photo_request','file_request'].includes(i.kind)){
           const upload=make('form'),picker=fileControls(i.kind==='photo_request'),submit=make('button','Share selected file');submit.type='submit';
           upload.append(picker.box,submit);
           upload.addEventListener('submit',event=>{

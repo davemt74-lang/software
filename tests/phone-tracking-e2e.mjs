@@ -499,8 +499,10 @@ async function browserJourney(baseURL, owner, other) {
   await panel.getByText('Please share the synthetic review photo.',{exact:true}).waitFor();
   const photo=holderInbox.locator('.phone-information-item').filter({hasText:'Please share the synthetic review photo.'});
   await photo.getByRole('button',{name:'Accept request',exact:true}).click();
-  const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN5sAAAAASUVORK5CYII=','base64');
+  const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64');
   await photo.getByLabel('Choose attachment',{exact:true}).setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:image});
+  await photo.getByRole('img',{name:'Photo to share'}).waitFor();
+  assert.equal(await photo.getByRole('img',{name:'Photo to share'}).evaluate(i=>i.decode().then(()=>i.naturalWidth)),1,'the exact PNG decodes in the holder preview');
   await photo.getByLabel('Share this selected file with the other party.',{exact:true}).check();
   await photo.getByRole('button',{name:'Share selected file',exact:true}).click();
   await photo.getByRole('button',{name:'Download file',exact:true}).waitFor();

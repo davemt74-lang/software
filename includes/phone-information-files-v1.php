@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-transactions-v1.php';
+require_once __DIR__.'/phone-reply-upload-v1.php';
 
 /** Small private attachments in the existing information ledger. No public file URL. */
 const VP3_PHONE_FILE_MAX_V1=2097152;
@@ -18,9 +19,16 @@ function vp3_phone_file_install_v1(PDO $pdo,string $options):void
         PRIMARY KEY(owner_user_id,device_id,exchange_id),
         FOREIGN KEY(owner_user_id,device_id,exchange_id) REFERENCES vp3_phone_information_v1(owner_user_id,device_id,exchange_id) ON DELETE CASCADE
     )".$options);
+    vp3_reply_install_v1($pdo,$options);
     if(!vp3_phone_file_ready_v1($pdo))throw new RuntimeException('Phone attachment upgrade incomplete.');
 }
+/** Database Upgrade checks the complete attachment schema, including resumable replies. */
 function vp3_phone_file_ready_v1(PDO $pdo):bool
+{
+    return vp3_phone_file_storage_ready_v1($pdo)&&vp3_reply_ready_v1($pdo);
+}
+/** Existing attachments must remain readable and revocable during an upgrade. */
+function vp3_phone_file_storage_ready_v1(PDO $pdo):bool
 {
     try{$pdo->query('SELECT owner_user_id,device_id,exchange_id,mime,byte_count,digest,data,created_epoch,expires_epoch FROM vp3_phone_information_files_v1 WHERE 1=0');return true;}
     catch(PDOException){return false;}
@@ -52,7 +60,7 @@ function vp3_phone_file_parse_v1(mixed $encoded,bool $photoOnly):array
 }
 function vp3_phone_file_metadata_v1(PDO $pdo,array $scope):?array
 {
-    if(!vp3_phone_file_ready_v1($pdo))return null;
+    if(!vp3_phone_file_storage_ready_v1($pdo))return null;
     $r=vp3_phone_sql_v1($pdo,'SELECT mime,byte_count,digest,expires_epoch FROM vp3_phone_information_files_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',$scope)->fetch(PDO::FETCH_ASSOC);
     return $r===false?null:$r;
 }
@@ -69,11 +77,11 @@ function vp3_phone_file_view_v1(array $r,array $p,int $now,?array $meta):?array
 }
 function vp3_phone_file_drop_v1(PDO $pdo,array $scope):void
 {
-    if(vp3_phone_file_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_information_files_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',$scope);
+    if(vp3_phone_file_storage_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_information_files_v1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',$scope);
 }
 function vp3_phone_file_fence_v1(PDO $pdo,array $profile):void
 {
-    if(vp3_phone_file_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_information_files_v1 WHERE owner_user_id=? AND device_id=?',[(int)$profile['owner_user_id'],$profile['device_id']]);
+    if(vp3_phone_file_storage_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_information_files_v1 WHERE owner_user_id=? AND device_id=?',[(int)$profile['owner_user_id'],$profile['device_id']]);
 }
 /** Account lock held. No external storage, user-controlled paths, or overwrite. */
 function vp3_phone_file_store_v1(PDO $pdo,array $scope,array $file,int $now):void

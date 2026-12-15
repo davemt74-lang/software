@@ -245,3 +245,11 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 #phone-catchup:not([hidden]) { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.5rem; }
 #phone-location[data-tab="connection"] #phone-catchup { display:none; }
 #phone-catchup .secondary { flex:1 1 auto; min-width:0; width:auto; margin:0; min-height:44px; font-size:.85rem; overflow-wrap:anywhere; }
+
+.phone-information-item .phone-reply-editor{min-width:0;grid-template-columns:minmax(0,1fr);gap:10px}
+.phone-reply-editor img{display:block;max-width:100%;max-height:34vh;object-fit:contain;border-radius:10px;justify-self:center}
+.phone-reply-editor progress{width:100%;accent-color:#176c54}
+.phone-reply-editor .phone-information-controls button{min-height:44px;white-space:normal}
+.phone-reply-editor :is(input,select,textarea){min-width:0;max-width:100%;font-size:16px}
+.phone-reply-editor .phone-reply-status{line-height:1.4}
+.phone-reply-editor small:empty{display:none}
