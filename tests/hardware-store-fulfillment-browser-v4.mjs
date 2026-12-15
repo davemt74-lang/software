@@ -154,10 +154,13 @@ export async function testDispatch({browser,root,tmp,artifact,check}){
     const order=dash.locator('.v7-order').first();
     await order.locator('summary').click();await click(btn(order,'Record actual costs'));
     check(await fit(order)&&await fit(dash),'Cost editor fits a phone');
+    await order.locator('[name=fees]').fill('0.01');await click(btn(order,'Cancel'));
+    await click(btn(order,'Record actual costs'));
+    check(await order.locator('[name=fees]').inputValue()==='','Cancelled costs stay private and the editor opens again');
     await order.locator('[name=fees]').fill('8.00');await order.locator('[name=packaging]').fill('2.50');
     await click(btn(order,'Save order costs'));
     check(await profit.innerText()==='$55.81','Actual fees replace estimates and packaging applies once');
-    await page.reload();await dash.waitFor();await idle();
+    await page.waitForLoadState('networkidle');await page.reload();await dash.waitFor();await idle();
     check(await profit.innerText()==='$55.81'&&await fit(dash),'Actual costs survive reload');
     await dash.evaluate(e=>e.scrollIntoView({block:'start'}));
     await page.screenshot({path:artifact+'/sales-mobile.png'});

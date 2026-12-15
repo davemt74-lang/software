@@ -44,7 +44,13 @@
   function costs(parent,id,ui,refresh){
     const {node,button,request,notify}=ui;
     const box=node('section',undefined,'v7-costs');
-    const opener=button('Record actual costs',()=>ui.run(async()=>{
+    function reset(saved=false){
+      const open=button('Record actual costs',edit);
+      box.replaceChildren(open);
+      if(saved)box.append(node('span','Costs saved.','v7-feedback'));
+      if(box.isConnected)open.focus();
+    }
+    const edit=()=>ui.run(async()=>{
       const {record}=await request('sales_costs',{id});
       const definitions=Object.entries(record.items).map(([key,name])=>[key,name+' · unit cost ($)','product',true]);
       definitions.push(['postage','Actual postage ($)','money',true],['fees','Total processing fees ($)','money',true],
@@ -53,16 +59,16 @@
       const form=fields(ui,record,definitions,async values=>{
         await request('sales_costs_save',{id,source_revision:record.source_revision,revision:record.revision,values});
         if(refresh)await refresh();
-        else box.replaceChildren(opener,node('span','Costs saved.','v7-feedback'));
+        else reset(true);
         notify('Order costs saved.');
       },'Save order costs');
-      form.append(button('Cancel',()=>{box.replaceChildren(opener);opener.focus();}));
+      form.append(button('Cancel',()=>reset()));
       box.replaceChildren(node('h4','Full order · '+id.slice(0,8)),node('p','Shipping '+dollars(record.shipping)+' · Tax '+dollars(record.tax)+' · Verified credits '+dollars(record.credit)),
         node('p','Enter full order totals, even when filtering by product. Blank postage assumes the original shipping charge. Blank fees and unit costs use available estimates. Add only costs outside the batch.'),
         node('p','Only allocate the shipping and tax portions of verified, unassigned credits. Saving never issues a refund.'),form);
       form.querySelector('input')?.focus();
-    }));
-    box.append(opener);parent.append(box);
+    });
+    reset();parent.append(box);
   }
   function trend(parent,report,ui){
     const {node,button}=ui,block=node('section',undefined,'v7-panel'),bar=node('div',undefined,'v7-line');
