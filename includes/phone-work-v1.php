@@ -423,8 +423,9 @@ function vp3_work_brief_v1(PDO $pdo,int $owner,int $agent,int $cid,int $now):arr
         AND ((i.state IN ('pending','accepted') AND i.expires_epoch>?) OR (i.state='completed' AND i.work_stage='review'))
         ORDER BY i.work_question DESC, CASE i.work_stage WHEN 'blocked' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,i.work_due LIMIT 12");
     $q->execute([$now,$owner,$cid,$now-2592000,$now]);
-    $out=[];$seen=[];
+    $out=vp3_routine_brief_v1($pdo,[$owner,$agent,$cid],$now);$seen=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+        if(count($out)>=12)break;
         if(!vp3_work_task_open_v1($pdo,$r))continue;
         if(!empty($r['work_id'])){
             if(isset($seen[$r['work_id']])&&!$r['work_question'])continue;

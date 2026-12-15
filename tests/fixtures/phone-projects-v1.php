@@ -1,34 +1,7 @@
 <?php
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'||!isset($scope,$act,$pdo))exit;
-$initial=$GLOBALS['ppd_checks'];
-$member=static function($name)use($pdo,$now){
-    $d=ppd_make($pdo,1,$name);$dev=$d['device']['id'];$profile=bin2hex(random_bytes(16));
-    vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_communication_profiles_v1(owner_user_id,device_id,profile_id,revision,owner_requests,holder_requests,updated_epoch) VALUES(?,?,?,1,1,1,?)',[1,$dev,$profile,$now]);
-    return [$d['token'],['device_id'=>$dev,'generation'=>$d['device']['generation'],'profile_id'=>$profile,'profile_revision'=>1]];
-};
-[$tokenB,$b]=$member('Mike');[$tokenC,$c]=$member('Chris');[$tokenD,$d]=$member('Dara');
-$tokens=[$id=>$a['token'],$b['device_id']=>$tokenB,$c['device_id']=>$tokenC,$d['device_id']=>$tokenD];
-$op=fn($operation,$fields=[])=>vp3_reply_action_v1($pdo,1,$fields+['operation'=>$operation,'confirmed'=>true,'agent_id'=>0,'conversation_id'=>8]);
-$phone=fn($bind,$action,$fields=[])=>vp3_phone_device_v1($pdo,$tokens[$bind['device_id']],'information_'.$action,$bind+$fields)['information'];
-$step=fn($recipient,$label,$need='answer',$after=0,$hold=false,$when='always')=>compact('recipient','label','need','after','hold','when')+['message'=>'Please handle '.$label,'hours'=>24];
-$plan=fn($steps)=>['project_id'=>bin2hex(random_bytes(16)),'title'=>'Private repair budget','steps'=>$steps,'timezone'=>'America/Phoenix'];
-$board=fn()=>$op('workboard');
-$project=fn($data)=>array_column($board()['projects'],null,'id')[$data['project_id']];
-$rows=fn($data)=>vp3_project_steps_v1($pdo,1,$data['project_id']);
-$ref=fn($data,$n)=>vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_information_v1 WHERE work_id=? ORDER BY created_epoch DESC,thread_step DESC',[$rows($data)[$n]['task_id']])->fetch(PDO::FETCH_ASSOC);
-$fields=fn($data,$n)=>['exchange_id'=>$ref($data,$n)['exchange_id'],'version'=>(int)$ref($data,$n)['version']];
-$review=fn($data,$n)=>['board_task'=>(int)$rows($data)[$n]['task_id'],'device_id'=>$ref($data,$n)['device_id']]+$fields($data,$n);
-$thread=fn($data,$n)=>$op('thread',$review($data,$n));
-$acceptStep=fn($bind,$data,$n)=>$phone($bind,'accept',$fields($data,$n));
-$reply=fn($bind,$data,$n,$text)=>$phone($bind,'reply',['response'=>$text]+$fields($data,$n));
-$work=fn($bind,$data,$n,$action)=>$phone($bind,'work',$fields($data,$n)+['work_action'=>$action,'work_revision'=>(int)$ref($data,$n)['work_revision']]);
-$proof=fn($data,$n)=>vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_information_v1 WHERE work_evidence=?',[$ref($data,$n)['exchange_id']])->fetch(PDO::FETCH_ASSOC);
-$attach=fn($bind,$data,$n,$bytes,$consent=true)=>$phone($bind,'attach_file',['exchange_id'=>$proof($data,$n)['exchange_id'],'version'=>2,'file_base64'=>base64_encode($bytes),'share_confirmed'=>$consent]);
-$approval=fn($data,$n)=>$review($data,$n)+['stamp'=>$thread($data,$n)['stamp'],'target'=>$ref($data,$n)['exchange_id'],'work_action'=>'approve','work_revision'=>(int)$ref($data,$n)['work_revision']];
-$approve=fn($data,$n)=>$op('work',$approval($data,$n));
-$decision=fn($data,$n)=>['project_id'=>$data['project_id'],'step'=>$n,'revision'=>$project($data)['revision']];
-$tasks=fn()=>$count('agent_memory_items');
+require __DIR__.'/phone-project-helpers-v1.php';
 $example=$plan([$step($scope,'Inspection','photo'),$step($b,'Estimate','estimate',1),$step($scope,'Repair','photo',2,true)]);
 $pdo->exec('DROP TABLE vp3_phone_steps_v1');
 unset(schema_metadata_state($pdo)->tables['vp3_phone_steps_v1']); // simulate a fresh upgrade request

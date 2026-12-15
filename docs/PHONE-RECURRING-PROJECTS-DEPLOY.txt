@@ -1,0 +1,53 @@
+VP3 Cloud · Phone Phase 13
+
+After extracting the full release, run Admin → Database Upgrade. Refresh Chat
+and the connected phones. Keep phone-push-worker-v1.php running every minute
+with the existing Cloud cron job. There is no additional scheduler to install.
+
+In Main Feed open Chat tools (+) → Phone tasks → New project. Choose Start
+now, Save as template or Schedule project. You can also type the following
+request to open an editable review in Main Feed.
+
+Every Friday at 5 PM, have Dave complete the restaurant closing inspection,
+submit photos and report anything that needs repair. Get estimates from Mike
+when necessary. Ask me before approving any expenses.
+
+Review the matched phones, dates, run count, requirements and instructions
+before confirming. The Friday example suggests four runs. Approve the
+inspection, then review the Yes or No reply. Only an approved Yes opens
+the estimate request. After estimate review you can edit, skip or approve
+the final message. This workflow never pays a bill or authorizes a charge.
+Each recipient gets only their own instructions. No prior evidence, replies,
+file grants or analysis permissions are copied.
+
+Schedules run once or repeat daily, weekly or monthly for up to 52 dates.
+Check the displayed time zone before saving. The local hour follows daylight
+saving time. A missing day at month end uses that month's last day. After an
+outage the worker considers only the newest due date, within the shortest
+initial task window or 24 hours, whichever is sooner. It skips a date when
+the prior run still has open work. Missed dates count toward the limit.
+
+Pause project holds future steps in one run. Existing deadlines still apply.
+Pause schedule holds future runs. To resume after a missed start, edit the
+schedule and confirm a new start and remaining run count. A schedule edit
+replaces future dates only. Stopping a project leaves active assignments
+available in Phone tasks. Changed permissions can clear saved instructions.
+If a schedule stops, check phone permissions and assignment limits first.
+
+Project history shows the latest 50 runs and compares elapsed time, approvals,
+skips, available approved USD estimates and recurring problems. Elapsed time
+includes pauses. Start times unknown before the upgrade remain unavailable.
+Decision alerts use the existing owner receiving grant and Notifications
+switch. Morning Briefing and alerts resolve the activity again when opened.
+
+Repeatable checks from the source tree
+  php tests/phone-work-v1.php --routines
+  php tests/phone-work-v1.php --projects
+  node tests/phone-work-browser-v1.mjs --routines
+  VP3_REPLY_WEBKIT=1 VP3_PROJECT_OWNER_WEBKIT=1 node tests/phone-work-browser-v1.mjs --routines
+  VP3_REPLY_WEBKIT=1 node tests/phone-reply-recovery-browser-v1.mjs
+
+For acceptance on a real iPhone use a test project with no spending.
+With Notifications on and Chat closed, confirm a held step produces one
+agent alert, opens the matching decision and becomes inactive after release.
+Repeat with Notifications off and verify there is no push.
