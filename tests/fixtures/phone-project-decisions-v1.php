@@ -163,6 +163,8 @@ $check($g,$draft9($after9,'unfamiliar')['active']['receipt']['context']==='unfam
 
 $g='Main Feed intelligence reports';
 $summary9=$reports9($rich9);
+ppd_check(learning_fixture_private_v1($summary9,$privateDevices)&&learning_fixture_private_v1($state9,$privateDevices),
+    'Check comparison reports and stored proofs for embedded answers and device identifiers');
 $check($g,!$rich9['reports']&&$rich9['feed'],'Leave Main Feed reporting off until the owner opts in');
 $check($g,str_contains($summary9,'Completed A 6/6, B 6/6'),'Compare completion rates with both denominators');
 $check($g,str_contains($summary9,'1 → 0 corrections'),'Quantify observed correction savings');
@@ -170,7 +172,7 @@ $check($g,str_contains($summary9,'interruptions')&&str_contains($summary9,'min.'
 $check($g,str_contains($summary9,'High confidence')&&str_contains($summary9,'6 of 6 settled pairs'),'Explain confidence with observed counts');
 $check($g,str_contains($summary9,'approve B or continue testing'),'Give an actionable next step');
 $check($g,str_contains($reports9($after9),'Original restored')&&str_contains($reports9($after9),'0/2 clean'),'Report automatic rollback and its supporting results');
-$check($g,learning_fixture_private_v1($summary9,$privateDevices)&&learning_fixture_private_v1($state9,$privateDevices),'Keep private messages, recipients and labels out of reports and settings');
+$check($g,!preg_match('/Inspection|Private|Mike|Dara|\b(?:1927|47287)\b|'.preg_quote($id,'/').'/',json_encode([$summary9,$state9])),'Keep private messages, recipients and labels out of reports and settings');
 $check($g,!preg_match('/"_native"|"approval"|"nonce"|"proof"|"project_id"/',json_encode($rich9)),'Strip transition data from public board rows');
 $quiet9=$act9($after9,'stop');
 $check($g,!$quiet9['items']&&!$learn()['groups'][0]['active'],'Undo the comparison and retire the recommendation');

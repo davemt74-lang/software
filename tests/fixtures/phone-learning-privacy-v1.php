@@ -23,6 +23,10 @@ function learning_fixture_private_v1(mixed $value, array $devices, bool $ownerHi
             return true;
         }
         if(!preg_match('/1927|47287|46324/',(string)$node))return true;
+        // The owner sees an integer completion time. The same digits in
+        // answers, other numbers or arbitrary strings are still private.
+        if(is_int($node)&&$node>=1000000000&&$node<=4102444800
+            &&preg_match('~^/groups/\d+/observations/\d+/finish$~D',$path))return true;
         if(!is_string($node))return false;
         if(preg_match('/^[a-f0-9]{32}$/D',$node)){
             return (bool)preg_match('~^/(?:groups/\d+/observations/\d+/id|active/ref/(?:nonce|(?:trials|finished)/\d+|test/(?:watch/\w+/\d+|runs/\w+/\d+/0))|\d+/last/\d+)$~D',$path);

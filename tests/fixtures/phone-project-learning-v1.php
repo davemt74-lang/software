@@ -37,6 +37,7 @@ for($i=0;$i<3;$i++){
     $op('project_start',$data);$finish($data);
     $cases[]=$data;
     $snapshot=$learn();
+    ppd_check(learning_fixture_private_v1($snapshot,$privateDevices,true),'Check every observation for embedded answers and device identifiers');
     $snapshots[]=$snapshot;
 }
 // Reopening Main Feed performs real memory reconciliation. Exercise it with
@@ -76,7 +77,7 @@ $reject($memory,403,fn()=>$learn('review',[],['agent_id'=>2]),'Reject a differen
 $reject($memory,403,fn()=>$learn('review',[],['conversation_id'=>9]),'Reject a different feed');
 $check($memory,!vp3_lesson_history_v1($pdo,[2,0,8],vp3_lesson_initial_v1(),time()),'Separate account histories');
 $check($memory,!vp3_lesson_history_v1($pdo,$ctx,vp3_lesson_initial_v1(),time()+VP3_PHONE_INFO_RETENTION_V1+10),'Respect retention expiry');
-$check($memory,learning_fixture_private_v1($snapshot,$privateDevices,true),'Exclude raw directions, replies and recipients from observations');
+$check($memory,!preg_match('/\b(?:47287|46324|1927)\b|Mike|Private answer|'.preg_quote($id,'/').'/',json_encode($snapshot)),'Exclude raw directions, replies and recipients from observations');
 $check($memory,!$count('vp3_phone_project_learning_v1'),'Reading history does not create a private copy');
 
 $detect='Bottleneck detection';
@@ -168,8 +169,9 @@ $registered=static function($active)use($baseline,$c){
 };
 if(in_array('--decisions',$argv,true)){require __DIR__.'/phone-project-decisions-v1.php';return;}
 $raw=$pdo->query('SELECT preferences FROM vp3_phone_project_learning_v1')->fetchColumn();
-$check($improve,learning_fixture_private_v1(json_decode($raw,true,32,JSON_THROW_ON_ERROR),$privateDevices),'Store only bounded codes, references and digests');
+$check($improve,!preg_match('/Inspection|Private|Mike|Availability|\b(?:47287|1927)\b|'.preg_quote($id,'/').'/',$raw),'Store only bounded codes, references and digests');
 $firstTrial=$registered($active);$wrong=$firstTrial;$wrong['steps'][0]['hold']=true;
+ppd_check(learning_fixture_private_v1(json_decode($raw,true,32,JSON_THROW_ON_ERROR),$privateDevices),'Validate private markers in stored keys and values by field');
 $reject($improve,409,fn()=>$op('project_start',$wrong),'A changed approval gate invalidates the trial');
 $wrong=$firstTrial;$wrong['steps'][0]['message']='No checklist';
 $reject($improve,409,fn()=>$op('project_start',$wrong),'A removed checklist cannot count as a trial');
