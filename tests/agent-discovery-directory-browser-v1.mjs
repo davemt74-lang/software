@@ -256,6 +256,42 @@ export async function testDirectory(browser,mobile=browser){
     assert.equal(restored.approach,'standard');
     await click(desk,'Back');await click(phone,'Back');await entry(phone,'tasks').waitFor();
     console.log('PASS everyday Chat, exact turn, feedback, preview, stale decision, cross-device keep, undo and avoidance');
+    // Independent Media preferences, recovery and an edited suggestion on two screens.
+    await click(phone,'Close');
+    const taskPickerFor=p=>dialog(p).getByLabel('Type of work',{exact:true});
+    const playback=await everyday(phone,'When I ask you to play a song, please skip the explanation and just play it.');
+    await chip(phone,playback.id).click();
+    await dialog(phone).getByText('You asked for a change',{exact:true}).waitFor();
+    assert.equal(await taskPickerFor(phone).inputValue(),'play');
+    await fit(phone);await click(phone,'Preview my change');await click(phone,'Start 7-day trial');
+    await dialog(phone).getByText('Trial started.',{exact:true}).waitFor();await click(phone,'Close');
+    assert.equal((await everyday(phone,'Media, review my mix')).approach,'standard');
+    for(let i=0;i<2;i++){
+      assert.equal((await everyday(phone,'Media, play Earth Girl '+i)).approach,'short');
+      await everyday(phone,'Could you please give me a concrete example?');
+    }
+    assert.equal((await everyday(phone,'Media, play Earth Girl now')).approach,'standard');
+    await review(desk,'media');
+    await taskPickerFor(desk).selectOption('play');
+    await dialog(desk).getByText('Trial stopped automatically',{exact:true}).waitFor();
+    const ideaEditor=p=>dialog(p).getByLabel('Edit improvement');
+    assert.equal(await ideaEditor(desk).inputValue(),'example');
+    await fit(desk);await ideaEditor(desk).selectOption('proof');
+    await click(desk,'Preview suggestion');await dialog(desk).getByText('Start 7-day trial',{exact:true}).waitFor();
+    await click(desk,'Start 7-day trial');await dialog(desk).getByText('Trial started.',{exact:true}).waitFor();
+    for(let i=0;i<3;i++){
+      const x=await everyday(phone,'Media, play selection '+i);
+      assert.equal(x.approach,'proof');await chip(phone,x.id).click();
+      await rate(phone,x.id,'helpful');
+      if(i<2)await click(phone,'Close');
+    }
+    await fit(phone);await click(phone,'Keep this approach');
+    await dialog(phone).getByText('Change saved.',{exact:true}).waitFor();
+    await click(desk,'Refresh');await dialog(desk).getByText('Undo last change',{exact:true}).waitFor();
+    assert.equal((await send({fixture_turn:'Media, review this mix',everyday:true})).approach,'standard');
+    await click(desk,'Undo last change');await dialog(desk).getByText('Last change undone.',{exact:true}).waitFor();
+    await click(phone,'Back');await click(desk,'Back');await entry(phone,'tasks').waitFor();
+    console.log('PASS task-specific correction, recovery, edited proposal, cross-device approval and undo');
     await search(phone).fill('my wEeK');assert.equal(await entry(phone,'planning').count(),1);
     await search(phone).fill('planning');assert.equal(await entry(phone,'planning').count(),1);
     await search(phone).fill('nonexistent');await dialog(phone).getByText('No matches.',{exact:false}).waitFor();
