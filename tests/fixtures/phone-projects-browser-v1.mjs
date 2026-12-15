@@ -11,7 +11,7 @@ export async function testProjects({mobile,baseURL,mainAction,ok,post,endpoint,o
   const mike=await context.newPage();
   mike.on('pageerror',e=>errors.push(e.message));
   for(const p of [ownerPage,holder,mike])p.setDefaultTimeout(16000);
-  const phoneIdle=watchPhoneApi(holder),ownerIdle=watchPhoneApi(ownerPage);
+  const phoneIdle=watchPhoneApi(holder),ownerIdle=watchPhoneApi(ownerPage,null);
   const visit=async()=>{
     await mike.goto('/phone-location.php');
     await mike.getByRole('tab',{name:'Requests',exact:true}).click();

@@ -32,17 +32,26 @@ export function preparePhoneSite(repo, site, sessions, php) {
 // WebKit can report a canceled, same-origin fetch as an access-control error
 // during navigation. Finish active API reads before a deliberate test reload.
 // Page errors and actual network failures remain visible to each suite.
-export function watchPhoneApi(page) {
+export function watchPhoneApi(page, endpoint = '/api/phone-location-v1.php') {
   const pending = new Set();
   page.on('request', request => {
-    if (new URL(request.url()).pathname.includes('/api/')) pending.add(request);
+    const path = new URL(request.url()).pathname;
+    if (endpoint ? path === endpoint : path.includes('/api/') && ['xhr', 'fetch'].includes(request.resourceType())) pending.add(request);
+  });
+  // Some Chat integrations return a disabled response in the isolated site.
+  // Chromium may never signal body completion if the caller skips that body.
+  page.on('response', response => {
+    if (!response.ok()) pending.delete(response.request());
   });
   for (const event of ['requestfinished', 'requestfailed']) page.on(event, request => pending.delete(request));
   return async () => {
     const deadline = Date.now() + 10000;
     do {
       await new Promise(resolve => setTimeout(resolve, 60));
-      if (Date.now() > deadline) throw Error('Phone API requests did not settle before navigation');
+      if (pending.size && Date.now() > deadline) {
+        const paths = [...pending].map(request => new URL(request.url()).pathname);
+        throw Error('API requests still pending before navigation ' + paths.join(', '));
+      }
     } while (pending.size);
   };
 }
