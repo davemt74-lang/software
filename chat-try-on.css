@@ -24,6 +24,7 @@ dialog.vp3-try-on{color:#17232b;background:#fff;color-scheme:light;width:min(42r
 .vp3-try-on [data-compare-status]{margin:.5rem 0 0;font-size:.88rem}
 .vp3-try-on [data-pair]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}
 .vp3-try-on [data-pair] select{padding:.4rem .2rem;min-width:0;max-width:100%;font-size:.88rem}
+.vp3-try-on [data-pair] small{display:block;margin-top:.35rem;color:#40545c;font-size:.81rem;line-height:1.35;overflow-wrap:anywhere}
 .vp3-try-on [data-pair] img{width:100%;aspect-ratio:1;object-fit:contain;border-radius:.55rem;background:#fff}
 
 .chat-agent-actions [data-chat-offer]{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;max-width:100%;min-width:0}

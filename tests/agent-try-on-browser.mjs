@@ -208,6 +208,8 @@ try{
     assert(await get('left').evaluate(select=>select.options[1].disabled&&select.options[1].matches(':disabled')));
     await get('right').selectOption('2');
     assert.equal(await get('look-right').getAttribute('src'),'/photo?look=3');
+    assert.equal(await get('right').evaluate(e=>e.selectedOptions[0].textContent),'Preview 3');
+    assert(await get('when-right').evaluate(e=>e.textContent.length>5&&e.scrollWidth<=e.clientWidth+1));
     const bounds=await get('pair').evaluate(row=>{
       const [a,b]=Array.from(row.querySelectorAll('img'),img=>img.getBoundingClientRect());
       return a.width>80&&a.right<b.left&&b.right<=innerWidth&&row.scrollWidth<=row.clientWidth+1;

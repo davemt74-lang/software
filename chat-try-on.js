@@ -13,8 +13,8 @@
       <summary>Compare private previews</summary>
       <p role="status" data-compare-status></p>
       <div data-pair hidden>
-        <label>Left preview<select data-left></select><img data-look-left alt="Left try-on preview"></label>
-        <label>Right preview<select data-right></select><img data-look-right alt="Right try-on preview"></label>
+        <label>Left preview<select data-left></select><small data-when-left></small><img data-look-left alt="Left try-on preview"></label>
+        <label>Right preview<select data-right></select><small data-when-right></small><img data-look-right alt="Right try-on preview"></label>
       </div>
     </details>
     <div class="try-pair"><section><h3>Product</h3><img data-product alt="Product to try on" hidden>
@@ -73,7 +73,7 @@
   function clearComparison(){
     el('pair').hidden=true;el('compare-status').textContent='';
     for(const side of ['left','right']){
-      el(side).replaceChildren();
+      el(side).replaceChildren();el('when-'+side).textContent='';
       el('look-'+side).removeAttribute('src');
     }
   }
@@ -84,7 +84,9 @@
       for(const option of pick.options)option.disabled=option.value===other;
       const image=el('look-'+side);
       const selected=items[Number(pick.value)];
-      image.alt=pick.selectedOptions[0].textContent;
+      const selectedOption=pick.selectedOptions[0];
+      el('when-'+side).textContent=selectedOption.dataset.when;
+      image.alt=selectedOption.textContent+' try-on preview';
       if(image.getAttribute('src')!==selected.url)image.src=selected.url;
     }
   }
@@ -100,13 +102,15 @@
         return;
       }
       s.previews=previews;
-      el('compare-status').textContent='Only previews from this Chat. Comparing uses no image requests.';
+      el('compare-status').textContent='Compare saved previews from this Chat without generating new images.';
       for(const side of ['left','right']){
         const pick=el(side);
         previews.forEach((item,i)=>{
           const date=new Date(item.created_at.replace(' ','T').replace(/^(.*T\d\d:\d\d:\d\d)$/,'$1Z'));
           const when=isNaN(date)?'':date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-          pick.add(new Option((i===0?'Latest':'#'+(i+1))+(when?' · '+when:''),String(i)));
+          const option=new Option(i===0?'Latest':'Preview '+(i+1),String(i));
+          option.dataset.when=when;
+          pick.add(option);
         });
         pick.selectedIndex=side==='left'?0:1;
       }
