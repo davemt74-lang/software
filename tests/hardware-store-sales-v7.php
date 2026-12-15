@@ -4,7 +4,7 @@ declare(strict_types=1);
 // Runs against the same provider-verified, two-device sale with one warranty replacement.
 (static function()use($pdo,$admin,$buyer,$id,$product):void{
     $before=$GLOBALS['checks'];
-    $query=['mode'=>'test','product'=>$product];
+    $query=['mode'=>'live','product'=>$product];
     $read=static fn($filters=[])=>hs_call($admin,'sales_report',$filters+$query)['report'];
     hs_denied(403,fn()=>hs_call($buyer,'sales_report',$query),'Only administrators can see profit');
     hs_denied(403,fn()=>hs_call($buyer,'sales_costs',['id'=>$id]),'Buyer cannot view private costs');
@@ -13,7 +13,7 @@ declare(strict_types=1);
     hs_check($now['orders']===1&&$now['units']===2&&$now['sold']===2&&$now['replaced']===1,'Multiple serials count once per order');
     hs_check($now['profit']===5207&&$now['net']===29300&&$now['margin']===17.8&&$now['estimated']===1,'Dashboard includes the approved credit');
     hs_check($now['profit']===$now['revenue']-$now['expenses']&&$now['goods']===23169,'Revenue and expenses reconcile');
-    hs_check($read(['mode'=>'live'])['current']['orders']===0,'No test sales in live results');
+    hs_check($read(['mode'=>'test'])['current']['orders']===0,'No live sales in test results');
     foreach([7,30,90,365] as $period){
         $trend=$read(['days'=>$period]);
         hs_check(array_sum(array_column($trend['series'],'profit'))===5207&&$trend['previous']['orders']===0,'Trend reconciles for '.$period.' days');
@@ -67,10 +67,11 @@ declare(strict_types=1);
     hs_check($all[$a]['credits']===152&&$all[$b]['credits']===151,'Deterministic residual cent in order-wide credit');
     $mix['expense']=null;
     hs_check(vp3_store_finish_metrics_v7(vp3_store_sale_v7($mix,[],[],[],[])[$a])['profit']===null,'Incomplete costs never imply profit');
-    hs_check(vp3_store_signal_v7($pdo,$admin)===null,'No test order business notices');
     hs_check(vp3_store_signal_v7($pdo,$buyer)===null,'Never show private notices to customers');
     $pdo->beginTransaction();
     try{
+        $pdo->prepare('UPDATE vp3_hardware_store_payments_v1 SET livemode=0 WHERE order_id=?')->execute([$id]);
+        hs_check(vp3_store_signal_v7($pdo,$admin)===null,'No test order business notices');
         $pdo->prepare('UPDATE vp3_hardware_store_payments_v1 SET livemode=1 WHERE order_id=?')->execute([$id]);
         $alert=vp3_store_signal_v7($pdo,$admin);
         hs_check($alert&&$alert['reason']==='supply'&&str_contains($alert['text'],'hardware_product_id='.$product),'Published stock alert links to the product');

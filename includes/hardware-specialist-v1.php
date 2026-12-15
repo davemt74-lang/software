@@ -71,12 +71,20 @@ function vp3_hardware_specialist_sources_v1(PDO $pdo,array $user,int $aid):array
     $group('Store orders',static function()use($pdo,$user,$link,$recent):array{
         vp3_hardware_store_scope_v1($pdo,$user);
         $rows=$recent('SELECT id,kind,payment_status,fulfillment_status,updated_at FROM vp3_hardware_store_orders_v1
-          WHERE owner_user_id=? ORDER BY updated_at DESC,id LIMIT 6');
+          WHERE owner_user_id=? AND '.vp3_store_history_filter_v1($pdo).' ORDER BY updated_at DESC,id LIMIT 6');
         return array_map(static fn($r)=>['title'=>ucfirst($r['kind']).' '.substr($r['id'],0,8),
             'detail'=>str_replace('_',' ',$r['fulfillment_status']),'status'=>$r['payment_status'],'at'=>gmdate('c',(int)$r['updated_at']),
             'url'=>$link(['hardware_store'=>1,'hardware_order_id'=>$r['id']])],$rows);
     });
     if(vp3_hardware_store_is_admin_v1($user)){
+        $group('Store readiness',static function()use($pdo,$user,$link):array{
+            vp3_hardware_store_scope_v1($pdo,$user,true);
+            $issues=vp3_store_open_deliveries_v1($pdo);
+            $settings=vp3_hardware_store_settings_v1($pdo);
+            return [['title'=>'Run Store Readiness Test','detail'=>(empty($settings['public_shop'])?'Public shop closed':'Public shop open')
+                .' · '.$issues['count'].' unresolved delivery reports','at'=>gmdate('c'),
+                'url'=>$link(['hardware_store'=>1,'hardware_store_tab'=>'catalog','hardware_readiness'=>1])]];
+        });
         $group('Production and sales',static function()use($pdo,$user,$link):array{
             $rows=array_slice(vp3_dispatch_insights_v4($pdo,$user),0,6);
             return array_map(static fn($r)=>['title'=>$r['title'],'at'=>gmdate('c',$r['updated']),

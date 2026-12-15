@@ -171,7 +171,7 @@ declare(strict_types=1);
     $provider->sessions[$sid]['_refunded']=$provider->sessions[$sid]['amount_total'];
     hsp_deliver($pdo,hsp_event($provider->sessions[$sid],'pilot_refund'),$provider);
     hs_check($insights()['excluded']===3&&$insights()['gross']===0&&$stock()===6,'Reversal flags entries without inventing new stock');
-    $reversed=hs_call($admin,'sales_report',['mode'=>'test','product'=>$product])['report']['current'];
+    $reversed=hs_call($admin,'sales_report',['mode'=>'live','product'=>$product])['report']['current'];
     hs_check($reversed['revenue']===0&&$reversed['reversed']===2&&$reversed['profit']===-$reversed['expenses']&&$reversed['goods']===23169,'Verified full reversal retains all production costs');
     hs_denied(409,$get,'Reversed order blocked');
     echo 'HARDWARE_FULFILLMENT_V4=PASS checks='.($GLOBALS['checks']-$before).PHP_EOL;

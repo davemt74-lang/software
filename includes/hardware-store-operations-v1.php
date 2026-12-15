@@ -44,13 +44,14 @@ function vp3_store_order_units_v1(PDO $pdo,array $user,string $id):array
 
 function vp3_store_order_page_v1(PDO $pdo,array $user,array $input):array
 {
-    vp3_hardware_store_fields_v1($input,['admin','search','page']);
+    vp3_hardware_store_fields_v1($input,['admin','search','page','tests']);
     $admin=$input['admin']??false;
     if(!is_bool($admin))throw new InvalidArgumentException('Choose a valid view.');
     if($admin)vp3_hardware_store_scope_v1($pdo,$user,true);
     $page=vp3_hardware_store_int_v1($input['page']??0,0,100000,'page');
     $term=vp3_hardware_text_v1($input['search']??'',100);
     $where=$admin?[]:['owner_user_id=?'];$args=$admin?[]:[(int)$user['id']];
+    $where[]=vp3_store_history_filter_v1($pdo,($input['tests']??false)===true);
     if($term!==''){
         $filter=[];
         foreach(['id','email','tracking_number','payment_status','fulfillment_status','kind'] as $column){
@@ -75,8 +76,20 @@ function vp3_store_launch_v1(PDO $pdo,array $catalog):array
     if(trim($settings['terms'])==='')$global[]='Add purchase terms';
     if(!function_exists('vp3_hardware_store_payment_ready_v1')||!vp3_hardware_store_payment_ready_v1()
         ||(function_exists('vp3_hardware_store_payment_ready_schema_v1')&&!vp3_hardware_store_payment_ready_schema_v1($pdo)))$global[]='Configure payment and webhook verification';
-    $checks=[];$manufactured=[];$profiles=vp3_hardware_catalog_v1();
+    $checks=[];$manufactured=[];$components=[];$profiles=vp3_hardware_catalog_v1();
     foreach($catalog as $p){
+        if($p['status']==='archived')continue;
+        if($p['kind']==='accessory'){
+            $needs=[];
+            if($p['status']!=='published')$needs[]='Review visibility';
+            if(!$p['ready']||$p['availability']!=='in_stock')$needs[]='Review sale status';
+            if(!trim($p['description']))$needs[]='Add product description';
+            if(!$p['image_url'])$needs[]='Add product photo';
+            if(!$p['price_cents'])$needs[]='Set retail price';
+            if(!$p['available_quantity'])$needs[]='Count individual components';
+            $components[]=['id'=>$p['id'],'title'=>$p['title'],'needs'=>$needs,'stock'=>$p['available_quantity']];
+            continue;
+        }
         if($p['kind']==='manufactured'&&$p['status']!=='archived'){
             $needs=[];
             if($p['status']!=='published')$needs[]='Review visibility';
@@ -96,6 +109,7 @@ function vp3_store_launch_v1(PDO $pdo,array $catalog):array
         $needs=[];
         if($p['status']!=='published')$needs[]='Review visibility';
         if(!$p['ready']||$p['availability']!=='in_stock')$needs[]='Review sale status';
+        if(!trim($p['description']))$needs[]='Add kit description';
         if(!$p['kit_contents_ready'])$needs[]='Resolve required parts';
         if(!trim($p['hardware_revision']))$needs[]='Identify hardware revision';
         if(!$p['image_url'])$needs[]='Add product photo';
@@ -111,12 +125,13 @@ function vp3_store_launch_v1(PDO $pdo,array $catalog):array
         $proof=$pdo->query("SELECT MAX(e.created_at) FROM vp3_hardware_store_events_v1 e JOIN vp3_hardware_store_payments_v1 p ON p.order_id=e.order_id WHERE e.event_type='payment_verified' AND p.livemode=0")->fetchColumn();
     }
     $overdue=(int)$pdo->query("SELECT COUNT(*) FROM vp3_hardware_store_orders_v1 WHERE ".vp3_store_hold_filter_v1())->fetchColumn();
-    return ['settings'=>$global,'kits'=>$checks,'manufactured'=>$manufactured,'overdue'=>$overdue,'test_receipt'=>$proof?gmdate('c',(int)$proof):null];
+    return ['settings'=>$global,'kits'=>$checks,'manufactured'=>$manufactured,'components'=>$components,'overdue'=>$overdue,'test_receipt'=>$proof?gmdate('c',(int)$proof):null];
 }
 
-function vp3_store_hold_filter_v1():string
+function vp3_store_hold_filter_v1(bool $includeTests=false):string
 {
-    return "kind='purchase' AND stock_reserved=1 AND stock_released=0 AND hold_expires_at>0 AND hold_expires_at<=".time().
+    $kind=$includeTests?"(kind='test' OR (kind='purchase' AND stock_reserved=1))":"kind='purchase' AND stock_reserved=1";
+    return $kind." AND stock_released=0 AND hold_expires_at>0 AND hold_expires_at<=".time().
         " AND payment_status IN ('unpaid','pending') AND fulfillment_status='awaiting_payment'";
 }
 
@@ -126,14 +141,14 @@ function vp3_store_reservations_v1(PDO $pdo,?callable $transport=null,int $limit
     require_once __DIR__.'/hardware-store-payments-v1.php';
     if($pdo->inTransaction()||!vp3_hardware_store_payment_ready_schema_v1($pdo))throw new RuntimeException('Payment records unavailable.',503);
     $transport??='billing_stripe_request';
-    $ids=$pdo->query('SELECT id FROM vp3_hardware_store_orders_v1 WHERE '.vp3_store_hold_filter_v1().
+    $ids=$pdo->query('SELECT id FROM vp3_hardware_store_orders_v1 WHERE '.vp3_store_hold_filter_v1(true).
         ' ORDER BY updated_at,hold_expires_at,id LIMIT '.max(1,min($limit,25)))->fetchAll(PDO::FETCH_COLUMN);
     $results=[];
     foreach($ids as $id){
         try{
             $state=vp3_hardware_store_atomic_v1($pdo,static function()use($pdo,$id){
                 $row=vp3_hardware_store_order_row_v1($pdo,$id,true);
-                $q=$pdo->prepare('SELECT id FROM vp3_hardware_store_orders_v1 WHERE id=? AND '.vp3_store_hold_filter_v1());
+                $q=$pdo->prepare('SELECT id FROM vp3_hardware_store_orders_v1 WHERE id=? AND '.vp3_store_hold_filter_v1(true));
                 $q->execute([$id]);if(!$q->fetchColumn())return 'unchanged';
                 $attempt=vp3_hardware_store_payment_row_v1($pdo,$id);
                 if($attempt)return [$row,$attempt];
@@ -156,7 +171,7 @@ function vp3_store_reservations_v1(PDO $pdo,?callable $transport=null,int $limit
             $results[$id]=$state;
         }catch(Throwable){$results[$id]='review';}
         // Rotate uncertain results to the back of the queue. Never clear the reservation.
-        if($results[$id]==='review')$pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET updated_at=? WHERE id=? AND '.vp3_store_hold_filter_v1())->execute([time(),$id]);
+        if($results[$id]==='review')$pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET updated_at=? WHERE id=? AND '.vp3_store_hold_filter_v1(true))->execute([time(),$id]);
     }
     return $results;
 }

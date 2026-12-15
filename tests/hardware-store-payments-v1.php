@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__).'/includes/hardware-store-payments-v1.php';
-$config=['site'=>['base_url'=>'https://vp3.example.test'],'billing'=>['stripe'=>['secret_key'=>'sk_test_hardware_unit']],
+// Simulate sellable inventory using a dummy mode prefix. All payment traffic uses the local fixture.
+$config=['site'=>['base_url'=>'https://vp3.example.test'],'billing'=>['stripe'=>['secret_key'=>'rk_live_mock_only']],
     'hardware_store'=>['stripe_webhook_secret'=>'whsec_hardware_unit']];
 putenv('STRIPE_SECRET_KEY');putenv('VP3_HARDWARE_STRIPE_WEBHOOK_SECRET');
 $checks=0;$sequence=1;
@@ -40,7 +41,7 @@ hsp_check(str_starts_with($recovered['checkout_url'],'https://checkout.stripe.co
 $storedRequest=$posts[0]['params'];
 hsp_check($storedRequest['line_items'][0]['price_data']['unit_amount']===4995&&$storedRequest['line_items'][0]['quantity']===2&&$storedRequest['shipping_options'][0]['shipping_rate_data']['fixed_amount']['amount']===700,'Provider amounts come from the saved server-side prices and shipping');
 hsp_check($storedRequest['payment_method_types']===['card']&&$storedRequest['automatic_tax']['enabled']===true&&$storedRequest['shipping_address_collection']['allowed_countries']===['US'],'Checkout declares the supported payment method, configured tax and delivery countries');
-hsp_check(!str_contains($attempt['request_json'],'sk_test')&&!str_contains($attempt['request_json'],'whsec_'),'Frozen requests and order records do not contain payment credentials');
+hsp_check(!str_contains($attempt['request_json'],$config['billing']['stripe']['secret_key'])&&!str_contains($attempt['request_json'],'whsec_'),'Frozen requests and order records do not contain payment credentials');
 $again=vp3_hardware_store_checkout_v1($pdo,$buyer,$id,1,$provider);
 hsp_check($again['checkout_url']===$recovered['checkout_url']&&count($provider->posts())===2,'Resuming an open checkout retrieves the same session without another provider creation');
 hsp_reject(fn()=>hsp_request($pdo,$admin,'order_update',['id'=>$id,'expected_revision'=>$again['order']['revision'],'fulfillment_status'=>'shipped','note'=>'','tracking_number'=>'TRACK-1','tracking_url'=>'https://carrier.example.test/TRACK-1']),'A pending order cannot be shipped',409);
@@ -120,7 +121,7 @@ hsp_check(vp3_hardware_store_order_row_v1($pdo,$partial['id'])['payment_status']
 $disputed=hsp_order($pdo,$buyer,$product['id']);vp3_hardware_store_checkout_v1($pdo,$buyer,$disputed['id'],1,$provider);$disputedSession=vp3_hardware_store_payment_row_v1($pdo,$disputed['id'])['session_id'];
 $provider->paid($disputedSession);hsp_deliver($pdo,hsp_event($provider->sessions[$disputedSession],'dispute_initial_paid'),$provider);$beforeDispute=hsp_stock($pdo,$product['id']);
 $provider->sessions[$disputedSession]['_disputed']=true;$payment=$provider->payment($disputedSession);
-$dispute=['id'=>'dp_fixture','object'=>'dispute','payment_intent'=>$payment['id'],'charge'=>$payment['latest_charge']['id'],'amount'=>$payment['amount'],'currency'=>'usd','livemode'=>false];
+$dispute=['id'=>'dp_fixture','object'=>'dispute','payment_intent'=>$payment['id'],'charge'=>$payment['latest_charge']['id'],'amount'=>$payment['amount'],'currency'=>'usd','livemode'=>true];
 hsp_deliver($pdo,hsp_event($dispute,'dispute_open','charge.dispute.created'),$provider);
 hsp_check(vp3_hardware_store_order_row_v1($pdo,$disputed['id'])['payment_status']==='review_required'&&hsp_stock($pdo,$product['id'])===$beforeDispute,'A current charge dispute blocks fulfillment and preserves consumed inventory');
 hsp_deliver($pdo,hsp_event($provider->sessions[$disputedSession],'paid_after_dispute'),$provider);
@@ -207,4 +208,5 @@ $lateUnits=$pdo->prepare('SELECT COUNT(*) FROM vp3_hardware_owned_units_v1 WHERE
 hsp_check((int)$lateUnits->fetchColumn()===0,'A late payment awaiting commercial review cannot create purchase-backed installed hardware');
 require __DIR__.'/hardware-store-specialist-v1.php';
 require __DIR__.'/hardware-store-operations-v6.php';
+require __DIR__.'/hardware-store-readiness-v1.php';
 echo 'Hardware Store Payments: '.$checks.' checks passed ('.($dsn?'MySQL':'SQLite').").\n";

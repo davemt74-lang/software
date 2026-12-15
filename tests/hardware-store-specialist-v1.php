@@ -68,7 +68,7 @@ hsp_check(count($units)===1&&!in_array($units[0]['id'],array_column($ownedKits,'
 hsp_deliver($pdo,hsp_event($provider->sessions[$sid],'quote_after_recovery'),$provider);
 hsp_check($lookup($buyer,$purchase['id'])===$units&&hsp_stock($pdo,$kitId)===['on_hand'=>2,'reserved'=>0],'Later callback does not double-consume or register');
 $board=hsp_request($pdo,$admin,'admin_bootstrap')['launch'];
-hsp_check(!empty($board['kits'])&&$board['test_receipt']!==null,'Operator launch list reports verified test receipt');
+hsp_check(!empty($board['kits'])&&$board['test_receipt']===null,'A live receipt never counts as a test receipt');
 for($i=0;$i<102;$i++){
     $req=['request_id'=>hsp_id()]+$quoteRequest;
     $q=hsp_request($pdo,$buyer,'quote_request',$req)['order'];

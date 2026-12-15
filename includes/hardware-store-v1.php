@@ -11,6 +11,7 @@ require_once __DIR__.'/hardware-store-insights-v4.php';
 require_once __DIR__.'/hardware-store-economics-v7.php';
 require_once __DIR__.'/hardware-store-service-v6.php';
 require_once __DIR__.'/hardware-store-notices-v6.php';
+require_once __DIR__.'/hardware-store-confirmation-v1.php';
 
 const VP3_HARDWARE_STORE_MAX_TOTAL_V1=99999999;
 const VP3_HARDWARE_STORE_MAX_LINES_V1=30;
@@ -394,6 +395,36 @@ function vp3_hardware_store_email_v1(mixed $value): string
 }
 
 /** Calculates an account-bound review from current server prices and frozen build references. */
+/** Frozen into the signed-off price review. Clients cannot select a payment mode. */
+function vp3_store_checkout_kind_v1():string
+{
+    return function_exists('vp3_hardware_store_payment_config_v1') && vp3_hardware_store_payment_config_v1()['live'] ? 'purchase' : 'test';
+}
+
+/** The payment table is optional on installations with only the catalog enabled. */
+function vp3_store_history_filter_v1(PDO $pdo,bool $tests=false):string
+{
+    $test="kind='test'";
+    try{
+        if($pdo->query('SELECT order_id,livemode FROM vp3_hardware_store_payments_v1 WHERE 1=0')!==false)
+            $test.=" OR (kind='purchase' AND id IN (SELECT order_id FROM vp3_hardware_store_payments_v1 WHERE livemode=0))";
+    }catch(PDOException $e){
+        if(!in_array($e->getCode(),['42S02','HY000'],true))throw $e;
+    }
+    return ($tests?'':'NOT ')."($test)";
+}
+
+/** Old test orders predate the separate kind. Retain their history for reconciliation. */
+function vp3_store_test_order_v1(PDO $pdo,array $order):bool
+{
+    if($order['kind']!=='purchase')return $order['kind']==='test';
+    $snapshot=json_decode($order['snapshot_json'],true,40,JSON_THROW_ON_ERROR);
+    if(isset($snapshot['checkout_kind']))return $snapshot['checkout_kind']==='test';
+    $q=$pdo->prepare('SELECT 1 FROM vp3_hardware_store_orders_v1 WHERE id=? AND '.vp3_store_history_filter_v1($pdo,true));
+    $q->execute([$order['id']]);
+    return (bool)$q->fetchColumn();
+}
+
 function vp3_hardware_store_review_v1(PDO $pdo,array $user,array $input,bool $lock=false): array
 {
     vp3_hardware_store_fields_v1($input,['shipping','email']);$shipping=vp3_hardware_store_shipping_v1($input['shipping']??null);$email=vp3_hardware_store_email_v1($input['email']??null);
@@ -424,6 +455,7 @@ function vp3_hardware_store_review_v1(PDO $pdo,array $user,array $input,bool $lo
     $review=['cart_revision'=>(int)$cart['revision'],'items'=>$items,'subtotal_cents'=>$subtotal,'shipping_cents'=>$freight,'tax_cents'=>0,
         'total_cents'=>$subtotal+$ship,'currency'=>$settings['currency'],'tax_mode'=>$settings['tax_mode'],'settings_revision'=>$settings['revision'],
         'terms'=>$settings['terms'],'settings'=>$settings,'can_checkout'=>!$reasons,'reasons'=>array_values(array_unique($reasons))];
+    $review['checkout_kind']=vp3_store_checkout_kind_v1();
     $reviewJson=vp3_hardware_store_json_v1([(int)$user['id'],$review,$shipping,$email]);
     if(strlen($reviewJson)>1000000)throw new RuntimeException('This cart has too much component detail for one order. Use a smaller cart.',409);
     $review['hash']=hash('sha256',$reviewJson);
@@ -451,8 +483,12 @@ function vp3_hardware_store_order_view_v1(PDO $pdo,array $row): array
     $out['paid_at']=$row['paid_at']===null?null:gmdate('c',(int)$row['paid_at']);$out['hold_expires_at']=$row['hold_expires_at']?(int)$row['hold_expires_at']:null;
     $q=$pdo->prepare('SELECT event_type,detail_json,created_at FROM vp3_hardware_store_events_v1 WHERE order_id=? ORDER BY event_sequence LIMIT 100');$q->execute([$row['id']]);$out['timeline']=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $event)$out['timeline'][]=['type'=>$event['event_type'],'detail'=>json_decode($event['detail_json'],true,16,JSON_THROW_ON_ERROR),'at'=>gmdate('c',(int)$event['created_at'])];
-    if($row['kind']==='purchase'){
+    $out['test']=vp3_store_test_order_v1($pdo,$row);
+    if($row['kind']==='purchase'&&!$out['test']){
         $out['packages']=vp3_store_packages_v6($pdo,$row['id']);
+        if($row['paid_at']&&$row['stripe_payment_id']){
+            $out['confirmation']=vp3_store_confirmation_v1($pdo,$row,$out['packages']);
+        }
         if($row['paid_at'])$out['pieces']=vp3_store_pieces_v6($row);
         if($row['paid_at']&&function_exists('vp3_store_finances_v6'))$out['finance']=vp3_store_finances_v6($pdo,$row['id']);
     }
@@ -462,7 +498,7 @@ function vp3_hardware_store_order_view_v1(PDO $pdo,array $row): array
 
 function vp3_hardware_store_orders_v1(PDO $pdo,int $owner,bool $admin=false): array
 {
-    $q=$pdo->prepare('SELECT * FROM vp3_hardware_store_orders_v1'.($admin?'':' WHERE owner_user_id=?').' ORDER BY created_at DESC,id DESC LIMIT 100');$q->execute($admin?[]:[$owner]);
+    $q=$pdo->prepare("SELECT * FROM vp3_hardware_store_orders_v1 WHERE ".vp3_store_history_filter_v1($pdo).($admin?'':' AND owner_user_id=?').' ORDER BY created_at DESC,id DESC LIMIT 100');$q->execute($admin?[]:[$owner]);
     return array_map(static fn(array $row):array=>vp3_hardware_store_order_view_v1($pdo,$row),$q->fetchAll(PDO::FETCH_ASSOC));
 }
 
@@ -473,7 +509,7 @@ function vp3_hardware_store_prior_order_v1(PDO $pdo,int $owner,string $request,s
     if($row)return $row;
     // A page reload may replace the client request UUID after a lost response.
     // The same reviewed purchase still resumes the one existing active order.
-    $q=$pdo->prepare("SELECT * FROM vp3_hardware_store_orders_v1 WHERE owner_user_id=? AND request_sha256=? AND kind='purchase' AND payment_status IN ('unpaid','pending') AND fulfillment_status<>'cancelled' ORDER BY created_at DESC LIMIT 1".vp3_hardware_store_lock_v1($pdo));
+    $q=$pdo->prepare("SELECT * FROM vp3_hardware_store_orders_v1 WHERE owner_user_id=? AND request_sha256=? AND kind IN ('test','purchase') AND payment_status IN ('unpaid','pending') AND fulfillment_status<>'cancelled' ORDER BY created_at DESC LIMIT 1".vp3_hardware_store_lock_v1($pdo));
     $q->execute([$owner,$digest]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
@@ -487,7 +523,7 @@ function vp3_hardware_store_prepare_order_v1(PDO $pdo,array $user,array $input):
     $digest=hash('sha256',vp3_hardware_store_json_v1(['purchase',$revision,$hash,$shipping,$email,true]));
     return vp3_hardware_store_atomic_v1($pdo,function()use($pdo,$user,$request,$revision,$hash,$shipping,$email,$digest):array{
         $live=vp3_hardware_store_scope_v1($pdo,$user);$owner=(int)$live['id'];$prior=vp3_hardware_store_prior_order_v1($pdo,$owner,$request,$digest);if($prior)return $prior;
-        $q=$pdo->prepare("SELECT COUNT(*) FROM vp3_hardware_store_orders_v1 WHERE owner_user_id=? AND kind='purchase' AND payment_status IN ('unpaid','pending') AND fulfillment_status<>'cancelled'");$q->execute([$owner]);
+        $q=$pdo->prepare("SELECT COUNT(*) FROM vp3_hardware_store_orders_v1 WHERE owner_user_id=? AND kind=? AND payment_status IN ('unpaid','pending') AND fulfillment_status<>'cancelled'");$q->execute([$owner,vp3_store_checkout_kind_v1()]);
         if((int)$q->fetchColumn()>=3)throw new RuntimeException('Finish or cancel an existing checkout before starting another order.',409);
         $review=vp3_hardware_store_review_v1($pdo,$live,['shipping'=>$shipping,'email'=>$email],true);
         if($review['cart_revision']!==$revision||!hash_equals($review['hash'],$hash))throw new RuntimeException('Your cart, product terms, or availability changed. Review the order again.',409);
@@ -501,20 +537,22 @@ function vp3_store_reserve_v1(PDO $pdo,int $owner,string $request,string $digest
 {
         if(!$pdo->inTransaction())throw new LogicException('Order transaction required.');
         $hash=$review['hash'];
+        $kind=vp3_store_checkout_kind_v1();
+        if($review['checkout_kind']!==$kind)throw new RuntimeException('Payment mode changed. Review checkout again.',409);
         $totals=[];foreach($review['items'] as $item)$totals[$item['product_id']]=($totals[$item['product_id']]??0)+$item['quantity'];ksort($totals,SORT_STRING);
-        foreach($totals as $id=>$quantity){
+        if($kind==='purchase')foreach($totals as $id=>$quantity){
             $q=$pdo->prepare('UPDATE vp3_hardware_store_products_v1 SET stock_reserved=stock_reserved+?,revision=revision+1,updated_at=? WHERE id=? AND stock_on_hand-stock_reserved>=?');
             $q->bindValue(1,$quantity,PDO::PARAM_INT);$q->bindValue(2,time(),PDO::PARAM_INT);$q->bindValue(3,$id,PDO::PARAM_STR);$q->bindValue(4,$quantity,PDO::PARAM_INT);$q->execute();
             if($q->rowCount()!==1)throw new RuntimeException('Stock changed. Review the order again.',409);
         }
         $id=vp3_hardware_store_uuid_v1();$items=$review['items'];
         foreach($items as $index=>&$item)$item['order_line_id']=vp3_hardware_store_order_line_id_v2($id,$index);unset($item);
-        $snapshot=['items'=>$items,'settings_revision'=>$review['settings_revision'],'settings'=>$review['settings'],'terms'=>$review['terms'],'tax_mode'=>$review['tax_mode'],'review_hash'=>$hash,'terms_accepted_at'=>gmdate('c')];
+        $snapshot=['checkout_kind'=>$kind,'items'=>$items,'settings_revision'=>$review['settings_revision'],'settings'=>$review['settings'],'terms'=>$review['terms'],'tax_mode'=>$review['tax_mode'],'review_hash'=>$hash,'terms_accepted_at'=>gmdate('c')];
         if(isset($review['offer']))$snapshot['offer']=$review['offer'];
         $pdo->prepare("INSERT INTO vp3_hardware_store_orders_v1
             (id,owner_user_id,kind,revision,request_id,request_sha256,payment_status,fulfillment_status,currency,subtotal_cents,shipping_cents,tax_cents,total_cents,snapshot_json,shipping_json,email,stock_reserved,stock_released,hold_expires_at,created_at,updated_at)
-            VALUES(?,?,'purchase',1,?,?,'unpaid','awaiting_payment',?,?,?,?,?,?,?, ?,1,0,?,?,?)")
-            ->execute([$id,$owner,$request,$digest,$review['currency'],$review['subtotal_cents'],$review['shipping_cents'],0,$review['total_cents'],vp3_hardware_store_json_v1($snapshot),vp3_hardware_store_json_v1($shipping),$email,time()+3600,time(),time()]);
+            VALUES(?,?,?,1,?,?,'unpaid','awaiting_payment',?,?,?,?,?,?,?,?,?,0,?,?,?)")
+            ->execute([$id,$owner,$kind,$request,$digest,$review['currency'],$review['subtotal_cents'],$review['shipping_cents'],0,$review['total_cents'],vp3_hardware_store_json_v1($snapshot),vp3_hardware_store_json_v1($shipping),$email,(int)($kind==='purchase'),time()+3600,time(),time()]);
         vp3_hardware_store_event_v1($pdo,$id,$owner,'order_created',['payment_status'=>'unpaid','fulfillment_status'=>'awaiting_payment']);
         return vp3_hardware_store_order_row_v1($pdo,$id);
 }
@@ -561,6 +599,13 @@ function vp3_hardware_store_stock_v1(PDO $pdo,array $row,bool $consume,string $r
 {
     if(!$pdo->inTransaction())throw new LogicException('Stock changes require an order transaction.');
     $live=vp3_hardware_store_order_row_v1($pdo,$row['id'],true);
+    if($live['kind']==='test'){
+        if(!$live['stock_released']){
+            $pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET stock_released=1 WHERE id=?')->execute([$live['id']]);
+            vp3_hardware_store_event_v1($pdo,$live['id'],null,'test_closed',['reason'=>$reason]);
+        }
+        return;
+    }
     if(empty($live['stock_reserved'])||!empty($live['stock_released']))return;
     $snapshot=json_decode($live['snapshot_json'],true,40,JSON_THROW_ON_ERROR);$totals=[];
     // Inventory belongs to the purchased SKU. A kit is prepacked inventory;
@@ -595,6 +640,7 @@ function vp3_hardware_store_order_update_v1(PDO $pdo,array $user,array $input): 
         $live=vp3_hardware_store_scope_v1($pdo,$user,true);$row=vp3_hardware_store_order_row_v1($pdo,$id,true);
         if((int)$row['revision']!==$expected)throw new RuntimeException('This order changed. Reload before updating.',409);
         $from=$row['fulfillment_status'];
+        if(vp3_store_test_order_v1($pdo,$row))throw new RuntimeException('Test checkouts cannot be fulfilled.',409);
         if($row['kind']==='quote'){
             $allowed=['requested'=>['reviewing','cancelled'],'reviewing'=>['quoted','cancelled'],'quoted'=>['reviewing','cancelled'],'cancelled'=>[]];
             if(!in_array($status,$allowed[$from]??[],true))throw new RuntimeException('Choose a valid quote review step.',409);
@@ -635,6 +681,12 @@ function vp3_hardware_store_request_v1(PDO $pdo,array $user,array $input): array
             require_once __DIR__.'/hardware-storefront-v6.php';
             return vp3_shop_merge_v6($pdo,$user,$input);
         case 'store_prefs':case 'store_prefs_save':return vp3_store_notifications_v6($pdo,$user,$input,$action==='store_prefs_save');
+        case 'delivery_response':return vp3_store_delivery_response_v1($pdo,$user,$input);
+        case 'store_readiness':
+            vp3_hardware_store_fields_v1($input,[]);
+            vp3_hardware_store_scope_v1($pdo,$user,true);
+            require_once __DIR__.'/hardware-store-readiness-v1.php';
+            return ['readiness'=>vp3_store_readiness_v1($pdo,$user)];
         case 'package_delivered':return vp3_store_delivered_v6($pdo,$user,$input);
         case 'dispatch_get':return vp3_dispatch_admin_v4($pdo,$user,$input);
         case 'dispatch_change':return vp3_dispatch_change_v4($pdo,$user,$input,true);

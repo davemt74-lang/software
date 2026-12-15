@@ -230,13 +230,14 @@
   function renderReview(s){
     const box=field(s,'review-box');if(!box||!s.review)return;box.replaceChildren();const review=s.review;
     box.append(totals(s,review,true));
+    if(review.checkout_kind==='test')box.append(note('Test mode. No charge, inventory reservation or shipment. Use test payment details only.',true));
     for(const item of review.items||[]){const parts=kitContents(s,item.kit_contents,{total:true,back:()=>renderCart(s)});if(parts){parts.querySelector('summary').textContent='Reviewed contents: '+item.title;box.append(parts);}}
     if(review.reasons?.length){const ul=node('ul',undefined,'vps-requirements');for(const reason of review.reasons)ul.append(node('li',typeof reason==='string'?reason:reason.message||reason.code||'Review required'));box.append(ul);}
     if(review.tax_mode==='stripe_automatic')box.append(note('Stripe calculates the final tax for your delivery address before you pay.'));
     const terms=review.terms??s.settings?.terms;
     if(terms){const details=node('details',undefined,'vps-details');details.append(node('summary','Order terms'),node('p',terms,'vps-terms'));box.append(details);}
     const agree=checkbox('terms_accepted','I have reviewed my order, delivery details and the store terms.');box.append(agree);
-    const pay=button('Continue to secure payment',()=>void operation(s,async()=>{
+    const pay=button(review.checkout_kind==='test'?'Continue to test payment':'Continue to secure payment',()=>void operation(s,async()=>{
       if(!agree.querySelector('input').checked)throw new Error('Review and accept the order terms before continuing.');
       if(!s.review?.can_checkout)throw new Error('This order needs review before payment.');
       const body={cart_revision:s.review.cart_revision,review_hash:s.review.hash,shipping:s.shipping,email:s.email,terms_accepted:true};
@@ -289,11 +290,13 @@
     else root.append(salesButton(s));
     const search=input('order_search',s.orderPage?.search||'',{type:'search',maxLength:100,placeholder:'Reference, email, tracking or status'});
     search.setAttribute('aria-label','Find orders');
-    const go=(page=0,term=search.value.trim())=>void operation(s,async()=>{
-      const result=await request(s,'order_page',{admin,page,search:term});
-      s.orders=result.orders;s.orderPage={page,search:term,more:result.more};renderOrders(s,admin);
+    const go=(page=0,term=search.value.trim(),tests=!!s.orderPage?.tests)=>void operation(s,async()=>{
+      const result=await request(s,'order_page',{admin,page,search:term,tests});
+      s.orders=result.orders;s.orderPage={page,search:term,more:result.more,tests};renderOrders(s,admin);
     });
     const tools=node('div',undefined,'vps-toolbar');tools.append(search,button('Search orders',()=>go()));
+    tools.append(button(s.orderPage?.tests?'Show regular orders':'Test orders',()=>go(0,'',!s.orderPage?.tests)));
+    if(s.orderPage?.tests)root.append(note('Test history only. These checkouts do not reserve inventory or create shipments.'));
     search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
     if(s.orderPage){
       const p=s.orderPage;
@@ -332,6 +335,7 @@
       panel.append(node('h4','Offer '+offer.version+' · valid until '+timestamp(offer.expires_at)),node('p',offer.description));
       for(const line of offer.items)panel.append(node('p',line.title+' · '+line.sku+' · '+line.quantity+' × ('+money(line.base_price_cents)+' + '+money(line.service_cents)+' service) = '+money(line.line_total_cents)));
       panel.append(node('p','Shipping '+money(offer.shipping_cents)),node('strong','Total '+money(offer.total_cents)+(offer.tax_mode==='stripe_automatic'?' before tax':'')),node('p',offer.terms));
+      if(offer.checkout_kind==='test')panel.append(note('This test checkout leaves the original offer open and reserves no inventory.',true));
       if(offer.expires_at<=Date.now()/1000)panel.append(note('This offer has expired. Request another review.',true));
       else if(!admin){
         const data={...s,email:order.email,shipping:order.shipping};
@@ -341,7 +345,7 @@
           if(!form.reportValidity())return;
           captureShipping(data,form);
           const result=await request(s,'quote_accept',{...ref,offer_hash:offer.hash,shipping:data.shipping,terms_accepted:true});
-          s.detail=result.order;renderOrder(s,result.order,false);notify(s,'Stock reserved. Choose Continue payment to open secure checkout.');
+          s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.test?'Test checkout saved. No stock reserved.':'Stock reserved. Choose Continue payment to open secure checkout.');
         }),true);
         form.append(accepted,accept);form.addEventListener('submit',e=>e.preventDefault());panel.append(form);
       }
@@ -560,7 +564,8 @@
   function renderOrder(s,order,admin=s.tab==='admin-orders',shipment=null){
     if(!order)return;const root=content(s),bar=node('div',undefined,'vps-toolbar');bar.append(node('h3',orderLabel(order)),button('Back to orders',()=>void navigate(s,admin?'admin-orders':'orders')));root.append(bar);
     const card=node('section',undefined,'vps-card'),head=node('div',undefined,'vps-actions');head.append(node('span',labelize(order.kind),'vps-badge'),node('span','Payment: '+labelize(order.payment_status),'vps-badge'),node('span','Fulfillment: '+labelize(order.fulfillment_status),'vps-badge muted'));card.append(head,node('p','Reference '+order.id,'vps-sku'),node('p','Created '+timestamp(order.created_at),'vps-muted'));
-    if(admin&&order.payment_status==='paid'&&order.snapshot?.items?.some(line=>line.kind==='manufactured')){
+    if(order.test)card.append(note('Test checkout · No real payment or shipment. Test orders are excluded from fulfillment.',true));
+    if(!order.test&&admin&&order.payment_status==='paid'&&order.snapshot?.items?.some(line=>line.kind==='manufactured')){
       if(shipment)window.VP3DispatchV4.packing(card,shipment,cfg.chatUrl,data=>void operation(s,async()=>{
         await request(s,'dispatch_change',data);await showPacking(s,order.id);notify(s,'Device record updated.');
       }));
@@ -575,9 +580,9 @@
     if(order.email)card.append(node('p',order.email,'vps-muted'));
     if(order.tracking_number&&!order.packages?.length){const tracking=node('p','Tracking: '+order.tracking_number);if(order.tracking_url){try{const u=new URL(order.tracking_url);if(u.protocol==='https:'){const a=node('a','Open tracking');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';tracking.append(document.createTextNode(' · '),a);}}catch{}}card.append(tracking);}
     const actions=node('div',undefined,'vps-actions');actions.append(button('Refresh status',()=>void operation(s,async()=>{const result=await request(s,'order_get',{id:order.id});s.detail=result.order;renderOrder(s,result.order,admin);notify(s,'Order status refreshed.');})));
-    if(!admin&&order.kind==='purchase'&&order.payment_status==='paid'&&window.VP3HardwareOwnedV1)actions.append(button('View purchased hardware',()=>showUnits(s,order,card)));
+    if(!order.test&&!admin&&order.kind==='purchase'&&order.payment_status==='paid'&&window.VP3HardwareOwnedV1)actions.append(button('View purchased hardware',()=>showUnits(s,order,card)));
     if(!admin&&order.kind!=='quote'&&['unpaid','pending'].includes(order.payment_status)&&order.fulfillment_status==='awaiting_payment'){
-      actions.append(button('Refresh payment status',()=>void operation(s,async()=>{const result=await request(s,'resume_checkout',{order_id:order.id,expected_revision:order.revision});s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.payment_status==='paid'?'Payment confirmed. Your order is ready for fulfillment.':'The current payment status is '+labelize(result.order.payment_status)+'.');})),button('Continue payment',()=>void operation(s,async()=>{const result=await request(s,'resume_checkout',{order_id:order.id,expected_revision:order.revision});redirectToCheckout(s,result);}),true));
+      actions.append(button('Refresh payment status',()=>void operation(s,async()=>{const result=await request(s,'resume_checkout',{order_id:order.id,expected_revision:order.revision});s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.test?'Test checkout only. No shipment will be created.':result.order.payment_status==='paid'?'Payment confirmed. Your order is ready for fulfillment.':'The current payment status is '+labelize(result.order.payment_status)+'.');})),button('Continue payment',()=>void operation(s,async()=>{const result=await request(s,'resume_checkout',{order_id:order.id,expected_revision:order.revision});redirectToCheckout(s,result);}),true));
       const cancel=button('Cancel unpaid order',()=>void operation(s,async()=>{const result=await request(s,'cancel_checkout',{order_id:order.id,expected_revision:order.revision});s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.fulfillment_status==='cancelled'?'Unpaid order cancelled. The server confirmed the order status.':'The order status changed. Review the current payment and fulfillment status above.');}));cancel.classList.add('danger');actions.append(cancel);
     }
     if(!admin&&order.kind==='quote'&&!['cancelled','accepted'].includes(order.fulfillment_status)&&order.payment_status==='unpaid'){
@@ -586,13 +591,13 @@
     if(order.kind==='quote')renderOffer(s,order,card,admin);
     if(order.snapshot?.offer)card.append(note('From quote '+order.snapshot.offer.quote_id+' · '+order.snapshot.offer.description));
     if(order.timeline?.length){const details=node('details',undefined,'vps-details');details.open=order.kind==='quote';details.append(node('summary','Order history'));const list=node('ol');for(const entry of order.timeline){const detail=entry.detail||{},eventNote=detail.note||entry.note;const li=node('li',labelize(entry.status||entry.fulfillment_status||entry.type||entry.event||'Update')+(detail.to?' · '+labelize(detail.to):'')+(eventNote?' · '+eventNote:''));const at=timestamp(entry.created_at||entry.at);if(at)li.append(node('div',at,'vps-muted'));list.append(li);}details.append(list);card.append(details);}
-    serviceControls(s,order,admin,card);
+    if(!order.test){buyerReceipt(s,order,admin,card);serviceControls(s,order,admin,card);}
     const transitions=order.kind==='quote'?{requested:['reviewing','cancelled'],reviewing:['quoted','cancelled'],quoted:['reviewing','cancelled']}:{awaiting_payment:['processing'],queued:['processing'],processing:['ready','shipped'],ready:['shipped','completed'],shipped:['completed']};
     const nextSteps=transitions[order.fulfillment_status]||[];
     if(order.packages?.length)nextSteps.length=0;
     if(shipment?.units?.length&&order.fulfillment_status==='ready')nextSteps.splice(1);
     if(!order.packages?.length&&shipment?.units?.length&&order.fulfillment_status==='shipped')card.append(note('Choose Completed after confirming delivery. The buyer can also confirm each device on receipt.'));
-    if(admin&&nextSteps.length&&(order.kind==='quote'||order.payment_status==='paid')){const form=node('form'),grid=node('div',undefined,'vps-form-grid');grid.append(label('Next fulfillment status',select('fulfillment_status',nextSteps.map(v=>[v,labelize(v)]),nextSteps[0])));
+    if(!order.test&&admin&&nextSteps.length&&(order.kind==='quote'||order.payment_status==='paid')){const form=node('form'),grid=node('div',undefined,'vps-form-grid');grid.append(label('Next fulfillment status',select('fulfillment_status',nextSteps.map(v=>[v,labelize(v)]),nextSteps[0])));
       if(order.kind!=='quote')grid.append(label('Tracking number',input('tracking_number',order.tracking_number||'',{maxLength:100})),label('Tracking URL',input('tracking_url',order.tracking_url||'',{type:'url',maxLength:1000})));
       grid.append(label('Customer-visible order note',textArea('note','',2000),true));form.append(node('h4','Update fulfillment'),grid);
       const save=button('Save order update',()=>void operation(s,async()=>{if(!form.reportValidity())return;const v=new FormData(form),result=await request(s,'order_update',{id:order.id,expected_revision:order.revision,fulfillment_status:String(v.get('fulfillment_status')),note:String(v.get('note')||'').trim(),tracking_number:String(v.get('tracking_number')||'').trim(),tracking_url:String(v.get('tracking_url')||'').trim()});s.detail=result.order;renderOrder(s,result.order,true);notify(s,'Order update saved.');}),true);form.append(save);form.addEventListener('submit',e=>{e.preventDefault();save.click();});card.append(node('hr'),form);}
@@ -618,9 +623,118 @@
     }
     root.append(list,emptyState,add);for(const value of initial)append(value,false);update();editor.read=()=>editor.rows.map(row=>row.read());return editor;
   }
+  function readinessButton(s){
+    return button('Run Store Readiness Test',()=>void operation(s,()=>showReadiness(s)),true);
+  }
+  async function showReadiness(s){
+    notify(s,'Checking store settings, payments, inventory and delivery…');
+    const {readiness:r}=await request(s,'store_readiness');
+    const root=content(s),panel=node('section',undefined,'vps-card vps-readiness'),h=r.health;
+    panel.dataset.storeReadiness='';panel.setAttribute('aria-label','Store readiness results');
+    const bar=node('div',undefined,'vps-toolbar');
+    bar.append(node('h3','Store readiness'),button('Back to catalog',()=>void navigate(s,'catalog')),readinessButton(s));
+    const title=node('div',undefined,'vps-run-title'),state=r.blockers.length?'Review before launch':r.warnings.length?'Review next steps':'Launch checks passed';
+    title.append(node('strong',state),node('span',timestamp(r.checked_at),'vps-muted'));
+    const stats=node('div',undefined,'vps-snapshot');
+    for(const [name,value] of [['Launch blockers',r.blockers.length],['Listings ready',r.ready_listings+' / '+r.listings.length],['Payment mode',labelize(h.mode)],['Public shop',r.public?'Open':'Closed']]){
+      const cell=node('div');cell.append(node('span',name),node('strong',value));stats.append(cell);
+    }
+    panel.append(bar,title,stats);
+    for(const [heading,list] of [['Fix before launch',r.blockers],['Review',r.warnings]]){
+      if(!list.length)continue;
+      const ul=node('ul');for(const message of list)ul.append(node('li',message));
+      panel.append(node('h4',heading),ul);
+    }
+    const actions=node('div',undefined,'vps-actions');
+    actions.append(button('Store settings',()=>void navigate(s,'settings')),button('Manage orders',()=>void navigate(s,'admin-orders')));
+    if(r.public&&cfg.shopUrl){
+      const shop=node('a','Preview storefront');shop.href=cfg.shopUrl;shop.target='_blank';shop.rel='noopener';actions.append(shop);
+    }
+    panel.append(actions,node('h4','Checkout rehearsal'));
+    if(!r.rehearsals.length)panel.append(note('No sample completed. Review listing and shipping requirements, then run the test again.',true));
+    for(const item of r.rehearsals){
+      panel.append(node('p',item.sku+' · '+item.country+' · '+money(item.subtotal)+' + '+money(item.shipping)+' shipping · '+(item.tax_mode==='stripe_automatic'?'automatic tax simulated':'no tax')));
+    }
+    if(r.rehearsals.length)panel.append(node('p','Sample item, signed payment, charge, package and receipt checks passed. Altered totals and signatures were rejected.'));
+    panel.append(node('p','Local simulation only. No order, stock change, Stripe request or message was created.','vps-muted'));
+    panel.append(node('h4','Payment and webhook history'));
+    const details=node('dl',undefined,'vps-run-evidence');
+    for(const [term,value] of [['Payment configuration',h.configured?'Present':'Incomplete'],['Last verified payment',timestamp(h.payment_at)||'No evidence'],['Last signed completion',timestamp(h.webhook_at)||'No evidence'],['Test receipt across keys',timestamp(r.test_receipt)||'None'],['Overdue holds',r.overdue],['Open delivery reports',r.deliveries.count]]){
+      details.append(node('dt',term),node('dd',value));
+    }
+    panel.append(details,node('p','History reflects the current payment key unless marked otherwise. Verify the webhook endpoint in Stripe after configuration changes.','vps-muted'));
+    for(const id of r.deliveries.orders){
+      panel.append(button('Review delivery · '+id.slice(0,8),()=>void operation(s,async()=>{
+        const {order}=await request(s,'order_get',{id});tabState(s,'admin-orders');s.detail=order;renderOrder(s,order,true);
+      })));
+    }
+    panel.append(node('h4','Listing review'),node('p','In-stock products with missing details block launch. Draft, upcoming and quote-only products are listed for review.','vps-muted'));
+    for(const [kind,name] of [['manufactured','Devices'],['kit','Kits'],['accessory','Components']]){
+      const rows=r.listings.filter(p=>p.kind===kind).sort((a,b)=>Number(b.blocking)-Number(a.blocking));
+      const group=node('details',undefined,'vps-details');group.dataset.listingKind=kind;
+      group.append(node('summary',name+' · '+rows.filter(p=>!p.needs.length).length+' of '+rows.length+' ready'));
+      if(!rows.length)group.append(node('p','No active listings in this category.'));
+      for(const item of rows){
+        const row=node('div',undefined,'vps-line'),info=node('div');
+        info.append(node('strong',item.title),node('p',item.sku+' · '+labelize(item.status)+' · '+labelize(item.action)+' · '+(item.stock??'Unknown')+' available','vps-muted'),
+          node('span',item.blocking?'Fix before launch':item.needs.length?'Review':'Ready','vps-badge'+(item.needs.length?' warning':'')));
+        if(item.needs.length)info.append(node('p',item.needs.join(' · ')));
+        row.append(info,button('Edit '+item.sku,()=>void operation(s,async()=>{
+          apply(s,await request(s,'admin_bootstrap'));
+          const currentProduct=s.catalog.find(p=>p.id===item.id);
+          if(!currentProduct)throw new Error('The product changed. Run the test again.');
+          renderProductForm(s,currentProduct);
+        })));
+        group.append(row);
+      }
+      panel.append(group);
+    }
+    root.append(panel);notify(s,state+' · '+r.blockers.length+' launch blockers.');
+  }
+  function buyerReceipt(s,order,admin,card){
+    const receipt=order.confirmation;
+    if(!receipt?.verified_at)return;
+    const area=node('section',undefined,'vps-receipt');
+    area.append(node('h4','Order confirmation'),node('p','Payment verified '+timestamp(receipt.verified_at)+' · '+money(order.total_cents,order.currency)+' · Current status '+labelize(order.payment_status)));
+    if(!receipt.shipments.length)area.append(node('p','Tracking will appear here when the store records a shipment.','vps-muted'));
+    for(const box of receipt.shipments){
+      const open=['damaged','missing'].includes(box.response),row=node('div',undefined,'vps-stack');
+      row.dataset.delivery=box.package;
+      const names={awaiting:'Awaiting your response',received:'Received',missing:'Reported missing',damaged:'Reported damage',resolved:'Report resolved by store'};
+      row.append(node('strong','Shipment '+box.tracking),node('span',box.store_confirmed?'Store marked delivered':'Store marked shipped'),
+        node('span',(admin?'Buyer response · ':'')+(admin&&box.response==='awaiting'?'Awaiting buyer':names[box.response])+(box.at?' · '+timestamp(box.at):'')));
+      if(box.note)row.append(node('p',box.note));
+      if(admin?open:!open){
+        const controls=node('div',undefined,'vps-actions'),entry=node('div');
+        const respond=(response,text)=>{
+          const b=button(text,()=>{
+            const send=button(admin?'Save resolution':'Confirm response',()=>void operation(s,async()=>{
+              if(!message.reportValidity())return;
+              const {order:updated}=await request(s,'delivery_response',{id:order.id,package:box.package,response,expected_revision:order.revision,confirmed:true,note:message.value.trim()});
+              s.detail=updated;renderOrder(s,updated,admin);notify(s,'Delivery update saved.');
+            }),true);
+            const message=input('delivery_note','',{maxLength:500,required:admin});
+            const actions=node('div',undefined,'vps-actions');actions.append(send,button('Cancel',()=>{entry.replaceChildren();b.focus();}));
+            entry.replaceChildren(node('p',text+' · '+box.tracking),label(admin?'Resolution shared with buyer':'Note for the store (optional)',message),actions);
+            message.focus();
+          });
+          controls.append(b);
+        };
+        if(admin)respond('resolved','Resolve report');
+        else{
+          if(box.response!=='received'){respond('received','Confirm receipt');respond('missing','Report missing');}
+          respond('damaged','Report damage');
+        }
+        row.append(controls,entry);
+      }
+      area.append(row);
+    }
+    card.append(area);
+  }
   function renderCatalog(s){
     const root=content(s),bar=node('div',undefined,'vps-toolbar');bar.append(node('h3','Manage VP3 catalog'),button('Add product',()=>renderProductForm(s),true));root.append(bar);
     bar.append(salesButton(s));
+    bar.append(readinessButton(s));
     bar.append(button('Production and sales',()=>void operation(s,()=>showInsights(s))));
     if(s.launch){
       const panel=node('details',undefined,'vps-card vps-launch'),data=s.launch;
@@ -725,6 +839,7 @@
     if(['shop','cart','orders'].includes(requestedTab)||s.admin&&['catalog','admin-orders','settings'].includes(requestedTab))tabState(s,requestedTab);
     if(s.kitId){tabState(s,'shop');s.filter='all';}
     if(['catalog','admin-orders','settings'].includes(s.tab))apply(s,await request(s,'admin_bootstrap'));
+    if(options.readiness&&s.tab==='catalog'&&s.admin){await showReadiness(s);return;}
     if(options.sales&&s.tab==='catalog'&&s.admin){await showSales(s,{product:options.salesProduct||''});return;}
     if(options.insights&&s.tab==='catalog'&&s.admin){await showInsights(s);return;}
     if(options.productId&&s.tab==='catalog'&&s.admin){
@@ -734,7 +849,7 @@
     }
     if(options.buildId){const buildRevision=options.buildRevision;if(!Number.isSafeInteger(buildRevision)||buildRevision<1)throw new Error('Open a saved build in Hardware Builds, then choose Review saved build.');const result=await request(s,'build_preview',{build_id:options.buildId,build_revision:buildRevision});renderBuild(s,result);notify(s,'Your saved configuration is ready for review.');}
     else if(options.orderId&&requestedTab==='admin-orders'&&s.admin){await showPacking(s,options.orderId);}
-    else if(options.orderId){const result=await request(s,'order_get',{id:options.orderId});s.detail=result.order;tabState(s,'orders');renderOrder(s,result.order,false);notify(s,result.order.payment_status==='paid'?'Payment confirmed.':'Your order is saved. Payment status is shown from the server.');}
+    else if(options.orderId){const result=await request(s,'order_get',{id:options.orderId});s.detail=result.order;tabState(s,'orders');renderOrder(s,result.order,false);notify(s,result.order.test?'Test checkout only. No shipment will be created.':result.order.payment_status==='paid'?'Payment confirmed.':'Your order is saved. Payment status is shown from the server.');}
     else {render(s);notify(s,'');}
   }
   async function open(opener=null,options={}){
@@ -749,13 +864,13 @@
     if('ResizeObserver'in window){s.footerObserver=new ResizeObserver(s.positionPopup);const footer=document.getElementById('chatComposerShell');if(footer)s.footerObserver.observe(footer);}window.addEventListener('resize',s.positionPopup);s.positionPopup();
     for(const b of s.root.querySelectorAll('[data-store-tab]'))b.addEventListener('click',()=>void navigate(s,b.dataset.storeTab));field(s,'builder').addEventListener('click',()=>openBuilder(s));
     if(window.VP3_HARDWARE_OWNED_V1){const owned=button('My hardware',()=>openOwned(s));owned.id='vps-owned';field(s,'builder').parentElement.append(owned);}
-    field(s,'refresh').addEventListener('click',()=>void operation(s,async()=>{await refresh(s);if(s.admin&&['catalog','admin-orders','settings'].includes(s.tab))apply(s,await request(s,'admin_bootstrap'));s.detail=null;render(s);notify(s,'Store refreshed. Check My orders for any request whose result was uncertain.');}));
+    field(s,'refresh').addEventListener('click',()=>void operation(s,async()=>{await refresh(s);if(s.admin&&['catalog','admin-orders','settings'].includes(s.tab))apply(s,await request(s,'admin_bootstrap'));s.detail=null;s.orderPage=null;render(s);notify(s,'Store refreshed. Check My orders for any request whose result was uncertain.');}));
     s.scopeTimer=setInterval(()=>{if(!ownerCurrent())close(false);},800);heading.focus();
     await operation(s,()=>loadDestination(s,options));return true;
   }
   document.addEventListener('click',event=>{const link=event.target.closest('[data-hardware-store-open],a[href]');if(!link)return;let target;try{target=new URL(link.href||location.href,location.href);}catch{return;}
     if(!link.hasAttribute('data-hardware-store-open')&&!(target.origin===location.origin&&target.pathname.endsWith('/chat.php')&&target.searchParams.get('hardware_store')==='1'))return;
-    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||!ownerCurrent())return;event.preventDefault();void open(link,{sales:target.searchParams.get('hardware_sales')==='1',salesProduct:target.searchParams.get('hardware_product_id'),insights:target.searchParams.get('hardware_insights')==='1',tab:target.searchParams.get('hardware_store_tab')||'shop',kitId:target.searchParams.get('hardware_kit_id'),orderId:target.searchParams.get('hardware_order_id')});});
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||!ownerCurrent())return;event.preventDefault();void open(link,{readiness:target.searchParams.get('hardware_readiness')==='1',sales:target.searchParams.get('hardware_sales')==='1',salesProduct:target.searchParams.get('hardware_product_id'),insights:target.searchParams.get('hardware_insights')==='1',tab:target.searchParams.get('hardware_store_tab')||'shop',kitId:target.searchParams.get('hardware_kit_id'),orderId:target.searchParams.get('hardware_order_id')});});
   window.addEventListener('vp3:chat-canvas-view-changed',()=>{if(current&&thread.dataset.view!=='chat')close(false);});
   window.addEventListener('vp3:participant-selection-changed',()=>{if(!ownerCurrent())close(false);});
   window.addEventListener('vp3:participant-task-context',event=>{participantActor=Number(event.detail?.participant_id)||0;if(!ownerCurrent())close(false);});
@@ -768,5 +883,5 @@
     if(!response.ok||!result.ok||!ownerCurrent())return {};
     return result.options;
   }
-  window.addEventListener('pagehide',()=>close(false));window.VP3HardwareStoreV1=Object.freeze({open,close,kitOptions});if(cfg.autoOpen)void open(null,{tab:cfg.initialTab,sales:cfg.sales,salesProduct:cfg.salesProduct,insights:cfg.insights,kitId:cfg.kitId,orderId:cfg.orderId});
+  window.addEventListener('pagehide',()=>close(false));window.VP3HardwareStoreV1=Object.freeze({open,close,kitOptions});if(cfg.autoOpen)void open(null,{tab:cfg.initialTab,readiness:cfg.readiness,sales:cfg.sales,salesProduct:cfg.salesProduct,insights:cfg.insights,kitId:cfg.kitId,orderId:cfg.orderId});
 })();

@@ -116,7 +116,7 @@ function vp3_dispatch_admin_v4(PDO $pdo,array $user,array $input):array
     vp3_hardware_store_scope_v1($pdo,$user,true);
     vp3_hardware_store_fields_v1($input,['id']);
     $order=vp3_hardware_store_order_row_v1($pdo,vp3_hardware_id_v1($input['id']??null));
-    vp3_dispatch_expect_v4($order['kind']==='purchase'&&$order['payment_status']==='paid','Open a verified paid sale.');
+    vp3_dispatch_expect_v4($order['kind']==='purchase'&&!vp3_store_test_order_v1($pdo,$order)&&$order['payment_status']==='paid','Open a verified paid sale.');
     $items=vp3_dispatch_items_v4($pdo,$order);
     if($items){
         vp3_hardware_owned_register_order_v1($pdo,$order['id']);
@@ -212,7 +212,7 @@ function vp3_dispatch_change_v4(PDO $pdo,array $user,array $input,bool $admin):a
         $order=vp3_hardware_store_order_row_v1($pdo,$orderId,true);
         $owner=(int)$order['owner_user_id'];
         if(!$admin&&$owner!==$actor)throw new RuntimeException('Hardware order not found.',404);
-        vp3_dispatch_expect_v4($order['payment_status']==='paid'&&$order['kind']==='purchase'&&$order['paid_at']
+        vp3_dispatch_expect_v4($order['payment_status']==='paid'&&$order['kind']==='purchase'&&!vp3_store_test_order_v1($pdo,$order)&&$order['paid_at']
             &&$order['stripe_payment_id']&&vp3_dispatch_rows_v4($pdo,"SELECT 1 FROM vp3_hardware_store_events_v1 WHERE order_id=? AND event_type='payment_verified'",[$orderId]),
             'This sale needs payment review.');
         vp3_dispatch_expect_v4((int)$order['revision']===($input['revision']??null),'This order changed. Refresh before trying again.');

@@ -22,7 +22,7 @@ function hsp_order(PDO $pdo,array $buyer,string $product,int $quantity=1):array
 function hsp_stock(PDO $pdo,string $id):array{$row=vp3_hardware_store_product_row_v1($pdo,$id);return ['on_hand'=>(int)$row['stock_on_hand'],'reserved'=>(int)$row['stock_reserved']];}
 function hsp_event(array $session,string $id,string $type='checkout.session.completed'):string
 {
-    unset($session['_items'],$session['_refunded'],$session['_disputed']);return json_encode(['id'=>'evt_'.$id,'object'=>'event','type'=>$type,'livemode'=>false,'data'=>['object'=>$session]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+    unset($session['_items'],$session['_refunded'],$session['_disputed']);return json_encode(['id'=>'evt_'.$id,'object'=>'event','type'=>$type,'livemode'=>($session['livemode']??false),'data'=>['object'=>$session]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 }
 function hsp_signature(string $raw,?int $at=null):string{$at??=time();return 't='.$at.',v1='.hash_hmac('sha256',$at.'.'.$raw,$GLOBALS['config']['hardware_store']['stripe_webhook_secret']);}
 function hsp_deliver(PDO $pdo,string $raw,callable $transport):array{return vp3_hardware_store_webhook_v1($pdo,$raw,hsp_signature($raw),$transport);}
@@ -51,7 +51,7 @@ final class HardwareStripeFixtureV1
                             'product'=>['id'=>'prod_'.$index]+$price['product_data']]];
                 }
                 $shipping=$params['shipping_options'][0]['shipping_rate_data']['fixed_amount']['amount'];
-                $this->sessions[$id]=['id'=>$id,'object'=>'checkout.session','mode'=>'payment','status'=>'open','payment_status'=>'unpaid','livemode'=>false,
+                $this->sessions[$id]=['id'=>$id,'object'=>'checkout.session','mode'=>'payment','status'=>'open','payment_status'=>'unpaid','livemode'=>vp3_hardware_store_payment_config_v1()['live'],
                     'url'=>'https://checkout.stripe.com/c/pay/'.$id,'metadata'=>$params['metadata'],'client_reference_id'=>$params['client_reference_id'],
                     'currency'=>$items[0]['currency'],'amount_subtotal'=>$subtotal,'amount_total'=>$subtotal+$shipping,
                     'total_details'=>['amount_shipping'=>$shipping,'amount_tax'=>0,'amount_discount'=>0],
@@ -91,8 +91,8 @@ final class HardwareStripeFixtureV1
     public function payment(string $sessionId):array
     {
         $s=$this->sessions[$sessionId];$id=$s['payment_intent'];$total=$s['amount_total'];
-        return ['id'=>$id,'object'=>'payment_intent','status'=>'succeeded','amount'=>$total,'amount_received'=>$total,'currency'=>$s['currency'],'livemode'=>false,'metadata'=>$s['metadata'],
-            'latest_charge'=>['id'=>'ch_'.substr(hash('sha256',$id),0,24),'object'=>'charge','payment_intent'=>$id,'amount'=>$total,'currency'=>$s['currency'],'livemode'=>false,'paid'=>true,'captured'=>true,
+        return ['id'=>$id,'object'=>'payment_intent','status'=>'succeeded','amount'=>$total,'amount_received'=>$total,'currency'=>$s['currency'],'livemode'=>$s['livemode'],'metadata'=>$s['metadata'],
+            'latest_charge'=>['id'=>'ch_'.substr(hash('sha256',$id),0,24),'object'=>'charge','payment_intent'=>$id,'amount'=>$total,'currency'=>$s['currency'],'livemode'=>$s['livemode'],'paid'=>true,'captured'=>true,
                 'amount_refunded'=>(int)($s['_refunded']??0),'disputed'=>(bool)($s['_disputed']??false),'metadata'=>$s['metadata']]];
     }
 }

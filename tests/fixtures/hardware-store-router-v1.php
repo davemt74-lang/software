@@ -6,7 +6,7 @@ declare(strict_types=1);
 $root=dirname(__DIR__,2);
 $dbPath=(string)getenv('VP3_HARDWARE_STORE_TEST_DB');
 if($dbPath===''){http_response_code(500);exit('Missing isolated store fixture database.');}
-$config=['site'=>['base_url'=>'https://vp3.example.test'],'billing'=>['provider'=>'stripe','currency'=>'usd','stripe'=>['secret_key'=>'sk_test_vp3_hardware_fixture']],
+$config=['site'=>['base_url'=>'https://vp3.example.test'],'billing'=>['provider'=>'stripe','currency'=>'usd','stripe'=>['secret_key'=>'rk_live_mock_browser']],
     'hardware_store'=>['stripe_webhook_secret'=>'whsec_vp3_hardware_fixture']];
 function setting(string $key,mixed $default=null):mixed{return str_starts_with($key,'vp3_hardware_')&&($_COOKIE['hardware_store_disabled']??'')==='1'?'0':$default;}
 function has_permission(string $key,?array $user=null,bool $currentRead=false):bool{return in_array($key,['account.access','chat.access'],true)||($key==='admin.access'&&($user['role']??'')==='admin');}
@@ -38,7 +38,7 @@ function billing_stripe_request(string $method,string $path,array $params=[],str
                     'price'=>['id'=>'price_fixture_'.$i,'currency'=>$price['currency'],'unit_amount'=>$price['unit_amount'],'product'=>['id'=>'prod_fixture_'.$i]+$price['product_data']]];
             }
             $shipping=(int)($params['shipping_options'][0]['shipping_rate_data']['fixed_amount']['amount']??0);
-            $state['sessions'][$id]=['id'=>$id,'object'=>'checkout.session','url'=>'https://checkout.stripe.com/c/pay/'.$id,'mode'=>'payment','status'=>'open','payment_status'=>'unpaid','livemode'=>false,
+            $state['sessions'][$id]=['id'=>$id,'object'=>'checkout.session','url'=>'https://checkout.stripe.com/c/pay/'.$id,'mode'=>'payment','status'=>'open','payment_status'=>'unpaid','livemode'=>true,
                 'currency'=>$items[0]['currency']??'usd','metadata'=>$params['metadata']??[],'client_reference_id'=>$params['client_reference_id']??'',
                 'amount_subtotal'=>$subtotal,'amount_total'=>$subtotal+$shipping,'total_details'=>['amount_shipping'=>$shipping,'amount_tax'=>0,'amount_discount'=>0],
                 'shipping_cost'=>['amount_subtotal'=>$shipping,'amount_total'=>$shipping,'amount_tax'=>0,'shipping_rate'=>'shr_fixture'],

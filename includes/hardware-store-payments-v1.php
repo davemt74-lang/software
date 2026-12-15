@@ -129,7 +129,8 @@ function vp3_hardware_store_checkout_v1(PDO $pdo,array $user,string $orderId,int
             return $saved;
         }
         if ((int)$order['revision']!==$expectedRevision) throw new RuntimeException('This order changed. Refresh it before checkout.',409);
-        if ($order['kind']!=='purchase'||$order['payment_status']!=='unpaid'||empty($order['stock_reserved'])||!empty($order['stock_released'])
+        if ($order['kind']!==vp3_store_checkout_kind_v1()) throw new RuntimeException('Payment mode changed. Cancel and review this order again.',409);
+        if ($order['payment_status']!=='unpaid'||($configuration['live']&&empty($order['stock_reserved']))||!empty($order['stock_released'])
             ||$order['fulfillment_status']==='cancelled') throw new RuntimeException('This order is not ready for payment.',409);
         if((int)$order['hold_expires_at']<=time())throw new RuntimeException('The inventory hold has expired. Review a fresh order.',409);
         $currentSettings=vp3_hardware_store_settings_v1($pdo);
@@ -243,6 +244,7 @@ function vp3_hardware_store_session_binding_v1(array $order,array $attempt,array
     if (!is_string($id)||preg_match('/\Acs_(?:test_|live_)?[A-Za-z0-9_]+\z/D',$id)!==1
         ||(!empty($attempt['session_id'])&&!hash_equals($attempt['session_id'],$id))
         ||($session['object']??'')!=='checkout.session'||($session['mode']??'')!=='payment'
+        ||($order['kind']==='test'&&!empty($attempt['livemode']))
         ||!is_bool($session['livemode']??null)||(int)$session['livemode']!==(int)$attempt['livemode']
         ||($session['client_reference_id']??'')!==$order['id']||($metadata['vp3_purpose']??'')!=='hardware_store_v1'
         ||($metadata['vp3_order_id']??'')!==$order['id']||($metadata['vp3_owner_id']??'')!==(string)$order['owner_user_id']
@@ -356,16 +358,23 @@ function vp3_hardware_store_reconcile_session_v1(PDO $pdo,array $order,array $at
             [$blocked,$cleared,$credited]=vp3_store_case_state_v6($pdo,$live,$stored,$proof,$event);
             $proof['disputed']=$blocked;
             if (!in_array($live['payment_status'],['paid','refunded','review_required'],true)) {
-                $late=!empty($live['stock_released'])||empty($live['stock_reserved'])||$live['fulfillment_status']==='cancelled'
+                $test=!(bool)$stored['livemode'];
+                $late=!empty($live['stock_released'])||($live['kind']!=='test'&&empty($live['stock_reserved']))||$live['fulfillment_status']==='cancelled'
                     ||in_array($live['payment_status'],['expired','failed'],true);
                 $reversed=$proof['refunded_cents']>0||$proof['disputed'];
                 $fullyRefunded=$proof['refunded_cents']===$proof['total_cents'];
                 if (!$late) {
-                    if ($fullyRefunded) vp3_hardware_store_release_stock_v1($pdo,$live,'refunded_before_fulfillment');
+                    // Pre-upgrade sandbox checkouts held real stock. Release that hold only.
+                    if ($test) vp3_hardware_store_release_stock_v1($pdo,$live,'test_payment');
+                    elseif ($fullyRefunded) vp3_hardware_store_release_stock_v1($pdo,$live,'refunded_before_fulfillment');
                     else vp3_hardware_store_consume_stock_v1($pdo,$live);
                 }
                 $status=$fullyRefunded?'refunded':(($late||$reversed)?'review_required':'paid');
                 $fulfillment=$fullyRefunded?'cancelled':(($late||$reversed)?$live['fulfillment_status']:'processing');
+                if($test){
+                    $fulfillment='test_complete';
+                    if($live['kind']!=='test')$pdo->prepare("UPDATE vp3_hardware_store_orders_v1 SET kind='test' WHERE id=?")->execute([$live['id']]);
+                }
                 $pdo->prepare('UPDATE vp3_hardware_store_orders_v1 SET payment_status=?,fulfillment_status=?,stripe_payment_id=?,tax_cents=?,total_cents=?,shipping_json=?,paid_at=?,revision=revision+1,updated_at=? WHERE id=?')
                     ->execute([$status,$fulfillment,$proof['payment_id'],$proof['tax_cents'],$proof['total_cents'],json_encode($proof['shipping'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),time(),time(),$live['id']]);
                 vp3_hardware_store_event_v1($pdo,$live['id'],0,$fullyRefunded?'payment_refunded':($reversed?'payment_review':($late?'late_payment_review':'payment_verified')),
@@ -386,7 +395,7 @@ function vp3_hardware_store_reconcile_session_v1(PDO $pdo,array $order,array $at
             // The register consumes only the server-verified purchase snapshot.
             // Deploys awaiting Upgrade keep checkout working; owner reads backfill
             // these same verified orders after the additive storage is installed.
-            if (vp3_hardware_owned_ready_v1($pdo)) vp3_hardware_owned_register_order_v1($pdo,$live['id']);
+            if ($stored['livemode']&&vp3_hardware_owned_ready_v1($pdo)) vp3_hardware_owned_register_order_v1($pdo,$live['id']);
         } elseif ((($session['status']??'')==='expired'||(($event['type']??'')==='checkout.session.async_payment_failed'
             &&($session['status']??'')==='complete'&&($session['payment_status']??'')==='unpaid'))
             &&!in_array($live['payment_status'],['paid','refunded','review_required'],true)) {
@@ -404,7 +413,11 @@ function vp3_hardware_store_reconcile_session_v1(PDO $pdo,array $order,array $at
 
 function vp3_hardware_store_verify_signature_v1(string $raw,string $header): bool
 {
-    $secret=vp3_hardware_store_payment_config_v1()['webhook_secret'];
+    return vp3_store_signature_matches_v1($raw,$header,vp3_hardware_store_payment_config_v1()['webhook_secret']);
+}
+
+function vp3_store_signature_matches_v1(string $raw,string $header,string $secret):bool
+{
     if ($secret===''||$raw===''||strlen($header)>4096) return false;
     $timestamp=0;$signatures=[];
     foreach (explode(',',$header) as $part) {
