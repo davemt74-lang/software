@@ -513,6 +513,11 @@
     if(['shop','cart','orders'].includes(requestedTab)||s.admin&&['catalog','admin-orders','settings'].includes(requestedTab))tabState(s,requestedTab);
     if(s.kitId){tabState(s,'shop');s.filter='all';}
     if(['catalog','admin-orders','settings'].includes(s.tab))apply(s,await request(s,'admin_bootstrap'));
+    if(options.productId&&s.tab==='catalog'&&s.admin){
+      const product=s.catalog.find(item=>item.id===options.productId);
+      if(product){renderProductForm(s,product);notify(s,'Review the linked catalog product.');return;}
+      render(s);notify(s,'The linked product is unavailable. Refresh the catalog.');return;
+    }
     if(options.buildId){const buildRevision=options.buildRevision;if(!Number.isSafeInteger(buildRevision)||buildRevision<1)throw new Error('Open a saved build in Hardware Builds, then choose Review saved build.');const result=await request(s,'build_preview',{build_id:options.buildId,build_revision:buildRevision});renderBuild(s,result);notify(s,'Your saved configuration is ready for review.');}
     else if(options.orderId){const result=await request(s,'order_get',{id:options.orderId});s.detail=result.order;tabState(s,'orders');renderOrder(s,result.order,false);notify(s,result.order.payment_status==='paid'?'Payment confirmed.':'Your order is saved. Payment status is shown from the server.');}
     else {render(s);notify(s,'');}

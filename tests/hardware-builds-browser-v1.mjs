@@ -75,7 +75,11 @@ try{
   await page.getByText('Hardware chat still works.',{exact:true}).waitFor();
   check(await panel.isVisible()&&chatRequests.some(r=>r.action==='send'),'The real Chat runtime can send and receive while Hardware Builds remains open');
   for(const viewport of[{width:1440,height:960},{width:768,height:1024},{width:360,height:800}]){
-    await page.setViewportSize(viewport);await page.waitForTimeout(80);
+    await page.setViewportSize(viewport);
+    await page.waitForFunction(()=>{
+      const c=document.getElementById('chatComposerShell').getBoundingClientRect(),p=document.querySelector('.vp3-orb-panel').getBoundingClientRect();
+      return Math.abs((p.left+p.width/2)-(c.left+c.width/2))<2&&p.bottom<=c.top-6;
+    });
     const bounds=await page.evaluate(()=>{const p=document.getElementById('vp3HardwareBuildsCanvas'),c=document.getElementById('chatComposerShell'),t=document.getElementById('chatThread');return{pageWidth:document.documentElement.scrollWidth,viewport:innerWidth,panelWidth:p.scrollWidth,panelClient:p.clientWidth,composer:c.getBoundingClientRect().toJSON(),thread:t.getBoundingClientRect().toJSON(),popup:document.querySelector('.vp3-orb-panel').getBoundingClientRect().toJSON()};});
     check(bounds.pageWidth<=viewport.width+1&&bounds.panelWidth<=bounds.panelClient+1,'No horizontal overflow at '+viewport.width+' px');
     check(bounds.composer.bottom<=viewport.height+2&&bounds.thread.height>=50&&await page.locator('.vp3-orb-ball').isVisible(),'Conversation, composer and orb remain on-screen at '+viewport.width+' px');
@@ -100,6 +104,22 @@ try{
   check(requests.filter(r=>r.action==='save').length===before,'Preview is unsaved until the owner chooses Save');
   await panel.locator('#vhs-save').click();await panel.locator('#vhs-save-note').filter({hasText:'Saved privately'}).waitFor();
   check(requests.findLast(r=>r.action==='save').draft.custom_sdk_request===planned.proposal.request,'Saving the proposal preserves the custom SDK request');
+  const cost=panel.locator('#vhs-cost-panel');
+  await cost.locator('.vpc-checks').getByText(/ships with a camera/).waitFor();
+  check(await cost.locator('[name=budget]').inputValue()==='130','Proposal price target reaches the saved build review');
+  check(!await cost.locator('#vpc-create').isVisible(),'A workspace without Store cannot create drafts');
+  const mat=workbenches.hardware.run(['Design a smart welcome mat for under $75 and sell for $149','Match my description','Self install',0,0]);
+  check(await page.evaluate(p=>VP3HardwareBuildsV1.preview(p,null),mat.proposal),'Welcome mat proposal opens from the specialist');
+  await panel.locator('[data-rendered=true]').waitFor();
+  check(await panel.locator('#vhs-custom-parts li').count()===2,'Sensor and housing are editable requirements');
+  await panel.locator('#vhs-cost').click();
+  await cost.locator('.vpc-notice').getByText(/remaining line/).waitFor();
+  check(await cost.locator('[name=budget]').inputValue()==='75'&&await cost.locator('[name=retail]').inputValue()==='149','Extracted cost and retail values reach the estimate');
+  check(await cost.locator('[data-part]').count()===7&&await cost.locator('.vpc-checks').getByText(/driver and SDK support/).isVisible(),'Custom parts and SDK review reach the priced BOM');
+  await cost.locator('#vpc-save').click();await cost.locator('.vpc-notice').getByText(/saved privately/i).waitFor();
+  await panel.locator('#vhs-build-name').fill('Mat revision');
+  check(!await cost.isVisible(),'Editing a design invalidates the prior price view');
+  await page.waitForLoadState('networkidle');
   await page.goto(origin+'/fixture/hardware?owner=1&disabled=1');check(await page.locator('#vp3HardwareBuildsTemplate').count()===0&&await page.locator('#chatComposerShell').isVisible(),'Feature-disabled pages keep legacy Chat without injecting the hardware workspace');
   check(errors.length===0,'No JavaScript runtime errors: '+errors.join('; '));
   console.log(JSON.stringify({checks:checks.length,results:checks},null,2));

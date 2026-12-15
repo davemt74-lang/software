@@ -47,6 +47,17 @@ function vp3_hardware_builds_install_v1(PDO $pdo): void
         created_at BIGINT NOT NULL,
         FOREIGN KEY (build_id,owner_user_id) REFERENCES vp3_hardware_builds_v1(id,owner_user_id) ON DELETE CASCADE
     )".$options);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_hardware_plans_v2 (
+        build_id CHAR(36) NOT NULL PRIMARY KEY,
+        owner_user_id INT UNSIGNED NOT NULL,
+        build_revision BIGINT NOT NULL,
+        revision BIGINT NOT NULL,
+        assumptions_json LONGTEXT NOT NULL,
+        review_hash CHAR(64) NOT NULL,
+        product_id CHAR(36) NULL UNIQUE,
+        updated_at BIGINT NOT NULL,
+        FOREIGN KEY (build_id,owner_user_id) REFERENCES vp3_hardware_builds_v1(id,owner_user_id) ON DELETE CASCADE
+    )".$options);
     if (!$mysql) {
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_hardware_owner_v1 ON vp3_hardware_builds_v1(owner_user_id,archived,updated_at)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_hardware_events_v1 ON vp3_hardware_sdk_events_v1(build_id,owner_user_id,build_revision)');
@@ -61,11 +72,12 @@ function vp3_hardware_builds_install_v1(PDO $pdo): void
     }
 }
 
-function vp3_hardware_builds_ready_v1(PDO $pdo): bool
+function vp3_hardware_builds_ready_v1(PDO $pdo,bool $estimates=true): bool
 {
     try {
         if ($pdo->query('SELECT id,owner_user_id,title,data_json,data_sha256,revision,archived,reported_sdk_version,created_at,updated_at FROM vp3_hardware_builds_v1 WHERE 1=0')===false) return false;
         if ($pdo->query('SELECT id,build_id,owner_user_id,build_revision,event_json,event_sha256,created_at FROM vp3_hardware_sdk_events_v1 WHERE 1=0')===false) return false;
+        if ($estimates && $pdo->query('SELECT build_id,owner_user_id,build_revision,revision,assumptions_json,review_hash,product_id,updated_at FROM vp3_hardware_plans_v2 WHERE 1=0')===false) return false;
         return true;
     } catch (PDOException) { return false; }
 }
@@ -82,7 +94,7 @@ function vp3_hardware_scope_v1(PDO $pdo, array $user): array
         || (function_exists('vp3_participant_scope_v1') && vp3_participant_scope_v1()!==null)) {
         throw new RuntimeException('Use your owner workspace to manage hardware builds.',403);
     }
-    if (!vp3_hardware_builds_ready_v1($pdo)) throw new RuntimeException('Run Database Upgrade to enable Hardware Builds.',503);
+    if (!vp3_hardware_builds_ready_v1($pdo,false)) throw new RuntimeException('Run Database Upgrade to enable Hardware Builds.',503);
     return $user;
 }
 
@@ -278,6 +290,10 @@ function vp3_hardware_sdk_event_v1(PDO $pdo,array $user,string $buildId,int $exp
 function vp3_hardware_request_v1(PDO $pdo,array $user,array $input): array
 {
     $live=vp3_hardware_scope_v1($pdo,$user);$owner=(int)$live['id'];$action=$input['action']??null;
+    if(in_array($action,['cost_load','cost_review','cost_save','cost_draft'],true)){
+        require_once __DIR__.'/hardware-builds-cost-v2.php';
+        return ['plan'=>vp3_cost_request_v2($pdo,$live,$input)];
+    }
     $allowed=match($action){'list'=>['action','include_archived'],'get'=>['action','id'],'save'=>['action','id','expected_revision','draft'],
         'sdk_report'=>['action','id','expected_revision','event'],'archive'=>['action','id','expected_revision','archived'],default=>throw new InvalidArgumentException('Unknown hardware build operation.')};
     vp3_hardware_fields_v1($input,$allowed);

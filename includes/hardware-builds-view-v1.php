@@ -1,5 +1,6 @@
 <div id="vp3-hardware-studio">
-  <div class="studio-head"><h2>Configure your build</h2><button class="hw-btn" type="button" id="vhs-owned">My hardware</button></div>
+  <div class="studio-head"><h2>Configure your build</h2><button class="hw-btn" type="button" id="vhs-cost" aria-controls="vhs-cost-panel" aria-expanded="false" hidden>Cost &amp; pricing</button><button class="hw-btn" type="button" id="vhs-owned">My hardware</button></div>
+  <section id="vhs-cost-panel" aria-label="Build cost and pricing" hidden></section>
   <div class="studio-kit-choices studio-block" role="group" aria-label="Starter builds">
     <div class="studio-kit-choice" role="group" aria-label="Audio starter kit"><button class="hw-btn" type="button" data-preset="audio" aria-pressed="true">Audio starter</button><button class="hw-btn hw-kit-buy" type="button" data-hardware-kit-buy="audio-starter-v1">Check availability</button></div>
     <div class="studio-kit-choice" role="group" aria-label="Screen and camera starter kit"><button class="hw-btn" type="button" data-preset="screen" aria-pressed="false">Screen + camera starter</button><button class="hw-btn hw-kit-buy" type="button" data-hardware-kit-buy="screen-camera-starter-v1">Check availability</button></div>

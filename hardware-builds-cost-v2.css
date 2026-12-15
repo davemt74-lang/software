@@ -1,0 +1,32 @@
+#vhs-cost-panel{margin:14px 0 22px;padding:clamp(10px,2.5%,22px);background:#f4f8f7;color:#183641;border:1px solid #c5d9d5;border-radius:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#vhs-cost-panel [hidden],#vhs-cost-panel[hidden],#vhs-cost[hidden]{display:none!important}
+#vhs-cost-panel p{margin:5px 0 10px}
+#vhs-cost-panel fieldset{border:0;padding:0;margin:20px 0 0;min-width:0}
+#vhs-cost-panel legend,#vhs-cost-panel h3{font-size:16px;font-weight:650;padding:0;margin:0 0 6px;color:#173a3a}
+#vhs-cost-panel .vpc-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#vhs-cost-panel .vpc-metrics,#vhs-cost-panel .vpc-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:10px 0}
+#vhs-cost-panel .vpc-metric{display:flex;flex-flow:column;padding:10px;background:#fff;border:1px solid #d7e6e3;border-radius:8px;font-size:12px}
+#vhs-cost-panel .vpc-metric strong{font-size:18px;color:inherit}
+#vhs-cost-panel .vpc-metric:first-child{background:#104c46;color:white}
+#vhs-cost-panel .vpc-warn{color:#903d1b}
+#vp3-hardware-studio #vhs-cost-panel .vpc-primary{background:#11675c;color:white;border-color:#11675c}
+#vhs-cost-panel .vpc-notice{font-weight:600;color:#315852}
+#vhs-cost-panel details{margin:7px 0;border:1px solid #d7e6e3;border-radius:8px;background:white;padding:4px 12px}
+#vhs-cost-panel details[open]{padding-bottom:12px}
+#vhs-cost-panel summary{padding:9px 0;cursor:pointer;font-size:14px}
+#vhs-cost-panel summary span{display:inline-block;margin-left:8px;font-weight:500}
+#vhs-cost-panel .vpc-checks{margin:14px 0;background:#fffaf0}
+#vhs-cost-panel .vpc-checks summary{font-weight:600}
+#vhs-cost-panel ul{padding-left:18px;margin:0}
+#vhs-cost-panel li+li{margin-top:5px}
+#vhs-cost-panel a{color:#135f73;text-decoration:underline}
+#vhs-cost-panel .vpc-offer,#vhs-cost-panel .vpc-quote{padding:10px;background:#f4f8f7;margin:8px 0;border-radius:6px}
+#vhs-cost-panel .vpc-listing{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px;background:#fff;border:1px solid #c5d9d5;border-radius:8px}
+#vhs-cost-panel input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:#11675c}
+#vp3-hardware-studio #vhs-cost-panel :is(.hw-input,.hw-select){font-size:16px;color:#183641}
+#vhs-cost-panel :invalid:is(input,textarea){border-color:#ab5531}
+@media(max-width:520px){
+ #vhs-cost-panel .vpc-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #vhs-cost-panel .vpc-row .hw-btn{flex:1 1 118px;min-height:44px}
+ #vhs-cost-panel .vpc-part summary span{display:block;margin:4px 0 0 16px}
+}
