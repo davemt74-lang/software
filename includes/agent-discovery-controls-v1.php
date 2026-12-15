@@ -149,6 +149,12 @@ function vp3_discovery_controls_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                     if($play)return $identity+['confirmed'=>vp3_everyday_confirm_play_v1($pdo,$live,$aid,$cid,$scope,$input)];
                     return $identity+['recent'=>vp3_everyday_recent_v1($pdo,$live,$aid,$cid,$scope)];
                 }
+                if(($input['operation']??null)==='plans'){
+                    require_once __DIR__.'/agent-project-board-v1.php';
+                    return ['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope,
+                        'planner_version'=>substr(hash_file('sha256',dirname(__DIR__).'/agent-project-planner-v1.js'),0,16),
+                        'plans'=>vp3_plan_board_v1($pdo,$live,$aid,$cid,$scope,$input)];
+                }
                 if(($input['operation']??null)==='strategies'){
                     require_once __DIR__.'/agent-strategy-board-v1.php';
                     return ['owner'=>(int)$live['id'],'agent'=>$aid,'cid'=>$cid,'scope'=>$scope,

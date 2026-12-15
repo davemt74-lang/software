@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 const {chromium,webkit}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const bin=process.env.VP3_PHP_BINARY||'php';
+const plans=process.argv.includes('--plans');
 const library=process.argv.includes('--strategies');
 const output=execFileSync(bin,['tests/phone-work-v1.php','--learning','--decisions','--samples'],{encoding:'utf8'});
 const sample=JSON.parse(output.split('\n').find(s=>s.startsWith('DECISION_SAMPLES=')).slice('DECISION_SAMPLES='.length));
@@ -16,7 +17,7 @@ async function decisions(){
   // Launch the directory against its isolated fixture. Replay real phone
   // board responses from the separate project suite at the API boundary.
   let state;
-  const live=library?spawn(bin,['tests/phone-work-v1.php','--learning','--decisions','--strategies','--library-browser'],{stdio:['pipe','pipe','inherit']}):null;
+  const live=library||plans?spawn(bin,['tests/phone-work-v1.php','--learning','--decisions','--strategies',...(plans?['--plans','--plan-browser']:['--library-browser'])],{stdio:['pipe','pipe','inherit']}):null;
   const events=live?createInterface({input:live.stdout})[Symbol.asyncIterator]():null;
   const exchange=async payload=>{
     live.stdin.write(JSON.stringify(payload)+'\n');
@@ -43,13 +44,17 @@ async function decisions(){
       if(url.origin!=='https://cloud.test')return route.abort();
       if(url.pathname==='/chat.php')return route.fulfill({contentType:'text/html',body:
         '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div class="chat-app"><aside class="chat-sidebar" id="chatSidebar"></aside><main class="chat-main"><div id="chatThread" class="chat-thread" data-view="chat"></div><div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer"><textarea id="chatInput"></textarea></form></div></main></div>'});
-      if(url.pathname==='/agent-discovery-tools-v1.js')return route.fulfill({path:'.'+url.pathname,contentType:'text/javascript'});
+      if(['/agent-discovery-tools-v1.js','/agent-project-planner-v1.js'].includes(url.pathname))return route.fulfill({path:'.'+url.pathname,contentType:'text/javascript'});
       if(req.resourceType()==='stylesheet'&&/^\/[a-z0-9-]+\.css$/.test(url.pathname))return route.fulfill({path:'.'+url.pathname});
       if(['font','image'].includes(req.resourceType()))return route.abort();
       assert.equal(url.pathname,'/api/agent-discovery-v1.php');
       assert.equal(req.headers()['x-vp3-working-attention'],'owner');
       const data=req.postDataJSON();
       assert.ok(['read','home_directory','personal_home','specialist_dashboard','specialist_learning','education_home'].includes(data.action));
+      if(plans&&data.operation==='plans'){
+        const plans=await exchange(data);
+        return route.fulfill({json:{ok:true,state:{owner:data.owner,cid:data.cid,agent:data.agent,scope:data.scope,plans}}});
+      }
       if(library&&data.operation==='strategies'){
         const strategies=await exchange(data);
         return route.fulfill({json:{ok:true,state:{owner:data.owner,cid:data.cid,agent:data.agent,scope:data.scope,strategies}}});
@@ -105,6 +110,60 @@ async function decisions(){
       state=sample.initial9;
       const p=await visit(browser,width),box=dialog(p);
       await click(p,'Improvements');
+      if(plans){
+        const show=async()=>{
+          await click(p,'Project planner');
+          await box.getByText('Project workspace',{exact:true}).waitFor();await fit(p);
+        };
+        const shot=async name=>{if(process.env.VP3_PROJECT_SCREENSHOTS)await p.screenshot({path:process.env.VP3_PROJECT_SCREENSHOTS+'/'+name+'-'+width+'.png'});};
+        await show();await click(p,'New project');
+        await box.getByLabel('Project goal').fill('Launch a <private> shop '+width);
+        await box.getByLabel('Budget in USD (optional)').fill('15');
+        await box.getByLabel('Workflow',{exact:true}).selectOption('sequence');
+        await fit(p);await shot('setup');
+        await click(p,'Preview plan');
+        await box.getByLabel('Specialist for step 1',{exact:true}).selectOption('planning');
+        await click(p,'Update preview');
+        await box.getByRole('button',{name:'Approve plan'}).waitFor();
+        assert.equal(await box.getByLabel('Specialist for step 1',{exact:true}).inputValue(),'planning');
+        await fit(p);await shot('preview');
+        p.once('dialog',d=>d.dismiss());await click(p,'Approve plan');
+        assert.equal(await box.locator('progress').count(),0);
+        p.on('dialog',d=>d.accept());await click(p,'Approve plan');
+        await box.getByText('0 of 7 accepted',{exact:true}).waitFor();await fit(p);await shot('project');
+        await p.evaluate(()=>{document.querySelector('#chatInput').value='Unsent';});
+        await click(p,'Prepare Chat draft');
+        await box.getByText(/Finish your current Chat draft/).waitFor();
+        assert.equal(await p.locator('#chatInput').inputValue(),'Unsent');
+        await p.evaluate(()=>{document.querySelector('#chatInput').value='';});
+        await click(p,'Prepare Chat draft');
+        await box.waitFor({state:'detached'});
+        assert.match(await p.locator('#chatInput').inputValue(),/^Planning & Scheduling: Routine project.+<private>/);
+        await launch(p);await click(p,'Improvements');await show();
+        await box.getByText('Record result',{exact:true}).first().click();
+        await box.getByLabel('Actual cost in USD').first().fill('18.40');
+        await box.getByLabel('I used this specialist’s advice').first().check();
+        await click(p,'Accept result');
+        await box.getByText('1 of 7 accepted',{exact:true}).waitFor();
+        await box.getByText('Recorded spending exceeds the project budget.').waitFor();
+        await box.getByText('Flag a blocker',{exact:true}).first().click();
+        await box.getByLabel('Reason',{exact:true}).first().selectOption('delay');
+        await click(p,'Flag blocker');
+        await box.getByText('Waiting for work',{exact:true}).first().waitFor({state:'attached'});
+        await box.getByText('Replan unfinished work',{exact:true}).click();
+        await click(p,'Review changes');await box.getByText(/Let independent steps/).waitFor();await fit(p);await shot('changes');
+        await click(p,'Apply changes');await click(p,'Undo replan');
+        await box.getByText('Product launch · One step at a time',{exact:true}).waitFor();
+        await click(p,'Pause project');await click(p,'Resume project');
+        await box.getByText('End project early',{exact:true}).click();
+        await click(p,'End project');
+        await box.getByText(/Stopped · \$18.40/).waitFor();
+        await fit(p);await click(p,'Forget project history');
+        await box.getByText('Project history',{exact:true}).waitFor({state:'detached'});
+        assert.deepEqual(errors,[]);await p.close();
+        console.log('PASS '+width+'px · approval, draft protection, cost, blocker, replan, undo, pause and forget');
+        continue;
+      }
       if(library){
         p.on('dialog',d=>d.accept());
         const show=async()=>{await click(p,'Strategy library');await box.getByText('Proven methods',{exact:true}).waitFor();await fit(p);};

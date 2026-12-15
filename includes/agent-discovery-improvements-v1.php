@@ -370,13 +370,15 @@ function vp3_improve_pending_v1(PDO $pdo,array $user,array $policy):bool
         $row=vp3_improve_state_v1($pdo,$uid,$aid,$scope,true);$b=$row['body'];
         if(!$ready($b))return false;
         require_once __DIR__.'/agent-strategy-board-v1.php';
-        $items=[...vp3_strategy_summaries_v1($pdo,$live,$aid,$cid,$scope),...vp3_improve_scan_v1($pdo,$live,$aid,$cid,$scope,true)];
+        require_once __DIR__.'/agent-project-board-v1.php';
+        $items=[...vp3_plan_summaries_v1($pdo,$live,$aid,$cid,$scope),...vp3_strategy_summaries_v1($pdo,$live,$aid,$cid,$scope),...vp3_improve_scan_v1($pdo,$live,$aid,$cid,$scope,true)];
         usort($items,static fn($a,$b)=>$a['priority']<=>$b['priority']);
         foreach($items as $item){
             // Per-topic state changes are independent of activity in other projects.
             $fingerprint=vp3_improve_hash_v1([$item['id'],$item['stage'],$item['summary']]);
             if(in_array($fingerprint,$b['seen'],true)||in_array($item['_quiet']??$item['token'],$b['quiet'],true))continue;
-            $text=$item['summary'].(!empty($item['strategy'])?' Open Specialists → Improvements → Strategy library.':' Open Specialists → Improvements to review.');
+            $text=$item['summary'].(!empty($item['plan'])?' Open Specialists → Improvements → Project planner.':
+                (!empty($item['strategy'])?' Open Specialists → Improvements → Strategy library.':' Open Specialists → Improvements to review.'));
             $context=json_encode(['source'=>'improvement_review_v1','skip_brain_archive'=>true],JSON_THROW_ON_ERROR);
             $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
                 VALUES (?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)")->execute([$cid,$text,$context]);
