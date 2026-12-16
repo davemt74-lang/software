@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/phone-dashboard-v1.php';
 require_once __DIR__.'/phone-transcriptions.php';
 require_once __DIR__.'/phone-transactions-v1.php';
 require_once __DIR__.'/phone-agent-email-calls-schema-v1.php';
@@ -92,6 +93,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
             if (!$duplicate || !schema_metadata_column_exists($pdo,'vp3_phone_devices_v1',$column)) throw $error;
         }
     }
+    vp3_dashboard_install_v1($pdo,$options);
     vp3_phone_transcript_install($pdo,$options);
     vp3_phone_history_schema_v1($pdo,$options);
     vp3_phone_places_schema_v1($pdo);
@@ -401,6 +403,7 @@ function vp3_phone_owner_v1(PDO $pdo, int $owner, string $action, array $input):
             if ($action === 'revoke') {vp3_phone_owner_location_clear_v1($pdo,$row);vp3_phone_push_revoke_v1($pdo,$row,$now);vp3_phone_handoff_revoke_v1($pdo,$row);vp3_phone_camera_disconnect_v1($pdo,$row);vp3_phone_communication_delete_v1($pdo,$row);}
             if ($action === 'delete_history' || $action === 'revoke') {vp3_phone_history_delete_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now,true);}
             vp3_phone_save_row_v1($pdo,$row);
+            if(vp3_dashboard_ready_v1($pdo))vp3_dashboard_event_v1($pdo,$row,'Owner',$action,'Phone','confirmed',$hash);
             if($action==='approve')vp3_phone_notification_approval_v1($pdo,$row,$now,$hash);
             if($action==='deny')vp3_phone_push_revoke_v1($pdo,$row,$now);
             $expiry = $row['expires_at'];
@@ -632,7 +635,8 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
         }
         if ($action !== 'status' || $touch) {
             if ($row['device_status'] === 'approved') {
-                $row['expires_at'] = min($now + VP3_PHONE_IDLE_DAYS_V1*86400,(int)$row['created_at'] + VP3_PHONE_MAX_DAYS_V1*86400);
+                $end=vp3_dashboard_ready_v1($pdo)?vp3_dashboard_control_v1($pdo,$row)['policy']['expires']:null;
+                $row['expires_at'] = min($now + VP3_PHONE_IDLE_DAYS_V1*86400,(int)$row['created_at'] + VP3_PHONE_MAX_DAYS_V1*86400,$end??PHP_INT_MAX);
             }
             $row['last_seen_at']=$now;
             vp3_phone_save_row_v1($pdo,$row);

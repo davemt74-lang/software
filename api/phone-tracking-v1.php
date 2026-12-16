@@ -22,9 +22,9 @@ try {
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
     if ($method === 'GET') {
         $action = $_GET['action'] ?? 'state';
-        if (!in_array($action,['state','history','trip_history','location_memory','places','information_list','push_notice','push_status'],true)) throw new RuntimeException('Unknown action.',422);
+        if (!in_array($action,['dashboard','dashboard_catalog','dashboard_transcripts','state','history','trip_history','location_memory','places','information_list','push_notice','push_status'],true)) throw new RuntimeException('Unknown action.',422);
         $input = [];
-        if($action==='push_status')$input=['device_id'=>$_GET['device_id']??null];
+        if($action==='push_status'||$action==='dashboard_transcripts')$input=['device_id'=>$_GET['device_id']??null];
         if ($action === 'push_notice') $input=['notice_ref'=>$_GET['notice_ref']??null];
         if ($action === 'information_list') $input=['device_id'=>$_GET['device_id']??null,'focus_exchange_id'=>$_GET['focus_exchange_id']??null];
         if ($action === 'trip_history') $input=['device_id'=>$_GET['device_id']??null,'before'=>$_GET['before']??null];
@@ -43,7 +43,7 @@ try {
             throw new RuntimeException('Session expired.', 419);
         }
         $action = $input['action'] ?? null;
-        if (!in_array($action, ['transcript_settings','transcript_configure','media_review_get','media_review_mark','media_review_approve','media_review_retake','media_review_cancel','media_review_replace_preview','media_review_replace','phone_assist','phone_followup','phone_response','push_test_owner','invite','approve','deny','request_start','stop','revoke','set_preferences','editor_access','editor_destination','push_location','owner_trip_start','owner_trip_end','owner_trip_pause','owner_trip_resume','owner_location_fix','owner_location_stop',
+        if (!in_array($action, ['dashboard_send','dashboard_access','dashboard_budget','dashboard_approve','dashboard_notify','dashboard_revoke','transcript_settings','transcript_configure','media_review_get','media_review_mark','media_review_approve','media_review_retake','media_review_cancel','media_review_replace_preview','media_review_replace','phone_assist','phone_followup','phone_response','push_test_owner','invite','approve','deny','request_start','stop','revoke','set_preferences','editor_access','editor_destination','push_location','owner_trip_start','owner_trip_end','owner_trip_pause','owner_trip_resume','owner_location_fix','owner_location_stop',
             'owner_trip_change_destination','owner_trip_dismiss_pickup','owner_trip_save_shortcut','owner_trip_remove_shortcut','owner_trip_route_set','owner_trip_eta_alerts_set','owner_trip_eta_refresh',
             'owner_pickup_request_dismiss','owner_trip_here','owner_trip_delay','route_errands','drive_discovery_set','drive_discovery_scan','drive_discovery_search','location_memory_write','owner_trip_stop_preview','owner_trip_stop_set','owner_trip_stop_suggestion','owner_trip_guest_set','owner_trip_guest_toggle','owner_trip_stop_remember',
             'set_holder_place_access','request_history','stop_history','delete_history','save_place','delete_place','save_destination','favorite_destination','save_communication_grants','agent_access','agent_notifications','information_create','information_work','information_cancel','information_remind','information_delete','information_create_file','information_download','dialer_send','dialer_cancel','managed_prepare','managed_cancel','managed_reconcile','managed_end','managed_pilot_dispatch','managed_recording_withdraw','handoff_approve','handoff_owner_cancel'], true)) {
@@ -67,6 +67,7 @@ try {
             (($device!==null||$trip!==null)&&(!vp3_phone_trip_controls_ref_v1($device)||!vp3_phone_trip_controls_ref_v1($trip))))throw new RuntimeException('Choose an active trip.',422);
     }
     $result = match ($action) {
+        'dashboard','dashboard_catalog','dashboard_transcripts','dashboard_send','dashboard_access','dashboard_budget','dashboard_approve','dashboard_notify','dashboard_revoke'=>vp3_dashboard_owner_v1($pdo,$user,$action,$input),
         'transcript_settings','transcript_configure'=>vp3_phone_transcript_owner($pdo,$user,$action,$input),
         'route_errands'=>['errands'=>vp3_route_errand_choices_v1($pdo,$owner,$device,$trip)],
         'location_memory','location_memory_write'=>vp3_location_memory_owner_v1($pdo,$owner,$action,$input),

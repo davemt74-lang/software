@@ -575,6 +575,7 @@ async function verifyPreviews(origin,desktop,owner,outsider){
   const mapContext=await privateContext(origin,owner);
   const map=await mapContext.newPage();
   await map.goto('/phone-tracking.php');
+  await map.locator('#phone-selector').click();
   await map.locator('#phone-devices [data-focus="'+selected.device.id+'"]').click();
   assert.equal(await map.locator('.phone-map-marker').count(),0,'sharing a camera cannot reveal an unshared location');
   await openMapPreview(map,map.locator('#phone-detail [data-action="open_stream"]'));

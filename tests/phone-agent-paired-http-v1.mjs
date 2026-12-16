@@ -107,6 +107,7 @@ try{
   await sendDialog.waitFor({state:'hidden'});
 
   await refreshApprovalIfNeeded();
+  await page.getByRole('button',{name:'Add to Home',exact:true}).click();
   const card=page.locator('[data-item="'+sent.phone_delivery.item_ref+'"]');await card.getByText('Phone checklist',{exact:true}).waitFor();
   const s=ok(await pairedAction({action:'status',device_id:d.id}));assert.equal(s.authorization_mode,'paired_device');
   const detail=ok(await pairedAction({action:'detail',device_id:d.id,item_ref:sent.phone_delivery.item_ref,
@@ -129,8 +130,9 @@ try{
   assert.equal(await page.getByRole('link',{name:'Sign in to your account'}).count(),0);
   const mainPage=await main.newPage();mainPage.setDefaultTimeout(12000);mainPage.setDefaultNavigationTimeout(30000);
   await mainPage.goto('/phone-tracking.php',{waitUntil:'domcontentloaded'});
+  await mainPage.locator('#phone-selector').click();
   await mainPage.locator('[data-device-id="'+d.id+'"] .phone-device').click();
-  await mainPage.getByRole('button',{name:'Permissions',exact:true}).click();
+  await mainPage.locator('#phone-section-access').click();
   await mainPage.getByText('(#'+d.id.slice(0,8)+') · Not approved').waitFor();
   const access=mainPage.getByLabel('Allow Inbox access on this phone without signing in',{exact:true});
   assert.equal(await access.isChecked(),false);
@@ -140,6 +142,16 @@ try{
   ok(await (await grantSaved).json());
   await mainPage.getByText('(#'+d.id.slice(0,8)+') · Approved').waitFor();
   await refreshApprovalIfNeeded();
+  // New grant IDs invalidate earlier app installations. Require both parties to approve again.
+  assert.equal(await page.locator('.phone-agent-item').count(),0);
+  mainPage.on('dialog',dialog=>dialog.accept());
+  await mainPage.locator('#phone-section-apps').click();
+  await mainPage.getByRole('button',{name:'Send Canvas app',exact:true}).click();
+  await mainPage.getByRole('button',{name:'Send for approval',exact:true}).click();
+  await mainPage.getByText('Sent for approval.',{exact:true}).waitFor();
+  await page.locator('#phone-tab-home').click();
+  await page.locator('#phone-tab-agent').click();
+  await page.getByRole('button',{name:'Add to Home',exact:true}).click();
   await page.locator('.phone-agent-item').first().waitFor();
   assert.equal((await pairedAction({action:'status',device_id:d.id})).authorization_mode,'paired_device');
   if(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR){

@@ -383,9 +383,10 @@ async function browserJourney(baseURL, owner, other) {
   assert.ok(cookie?.httpOnly && cookie.sameSite === 'Strict' && cookie.path === phoneEndpoint);
   await map.locator('#phone-pending select[name=role]').selectOption('owner');
   await map.locator('#phone-pending [data-action=approve]').click();
+  await map.locator('#phone-selector').click();
   await map.locator('#phone-devices [data-device-id] button[data-focus]').first().click();
   const communication=map.locator('#phone-communication-profile');
-  await communication.getByRole('button',{name:'Permissions',exact:true}).click();
+  await map.locator('#phone-section-access').click();
   await communication.getByLabel('Allow telephone calls',{exact:true}).check();
   await communication.getByLabel('Allow information requests',{exact:true}).check();
   await communication.getByRole('button',{name:'Save permissions',exact:true}).click();
@@ -411,15 +412,16 @@ async function browserJourney(baseURL, owner, other) {
     const d=check(await ownerApi(desktop,owner),'communication consent').devices.find(d=>d.id===deviceId);
     return d?.communication?.call_permission_saved&&d.communication.proactive_permission_saved&&d.communication.request_permission_saved;
   });
-  await communication.getByRole('button',{name:'Communication',exact:true}).click();
+  await map.locator('#phone-section-calls').click();
   await eventually('Map did not show masked number and both consents',async()=>{
     const detail=await communication.innerText();return detail.includes('Ending in 0129')&&detail.includes('Both permissions saved');
   });
   assert.ok(!(await communication.innerText()).includes('+16025550129'),'map does not expose full phone number');
+  await map.locator('#phone-section-activity').click();
   await communication.getByRole('button',{name:'Activity',exact:true}).click();
   await communication.getByRole('button',{name:'Location history',exact:true}).waitFor();
   await communication.getByRole('button',{name:'Saved places',exact:true}).waitFor();
-  await communication.getByRole('button',{name:'Communication',exact:true}).click();
+  await map.locator('#phone-section-calls').click();
   await screenshot(map,'owner-connected-user-communication');
   // PS5D: choose a different synthetic destination than the holder's approved automatic number.
   // Never invoke tel: or a carrier call during automated browser coverage.
@@ -462,7 +464,7 @@ async function browserJourney(baseURL, owner, other) {
   await dialerSettings.getByRole('button',{name:'Save dialer permissions',exact:true}).click();
   await eventually('Dialer opt-out was not saved',async()=>check(await phoneApi(handset,'status'),'dialer off').device.dialer.enabled===false);
 
-  await communication.getByRole('button',{name:'Information',exact:true}).click();
+  await map.locator('#phone-section-activity').click();
   const panel=communication.locator('.phone-information-panel');
   await panel.getByLabel('Information type',{exact:true}).selectOption('question');
   await panel.getByLabel('Information message',{exact:true}).fill('What time is best for the private fixture review?');
@@ -541,7 +543,8 @@ async function browserJourney(baseURL, owner, other) {
   assert.deepEqual(check(await chatApi(desktop,owner,'activity',{phone_updates:true,conversation_id:8}),'file receipt replay').phone_updates,[]);
   await screenshot(map,'owner-connected-files');
   assert.equal(await holderInbox.evaluate(el=>el.open),true);
-  await communication.getByRole('button',{name:'Communication',exact:true}).click();
+  await map.locator('#phone-section-calls').click();
+  await map.locator('#phone-section-location').click();
   await map.locator('#phone-detail [data-action=request_start]').click();
   await eventually('Phone missed start request', async () =>
     check(await phoneApi(handset, 'status'), 'phone read').device.location_state === 'requested');
@@ -599,6 +602,7 @@ async function browserJourney(baseURL, owner, other) {
   await multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map, handset, phone, phoneIdle, deviceId,
     errors, currentWatchAccuracy: () => highAccuracyWatch });
   // Disconnect the pairing immediately, even if the map last showed its previous GPS generation.
+  await map.locator('#phone-section-access').click();
   await map.locator('#phone-detail [data-action=revoke]').click();
   const revoked = map.waitForResponse(response => new URL(response.url()).pathname === ownerEndpoint &&
     response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'revoke');
@@ -664,7 +668,7 @@ async function multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map
   const state = async () => check(await ownerApi(desktop, owner), 'two-phone map state').devices;
   const fromChat = async (message, idempotency_key = randomUUID()) =>
     check(await chatApi(desktop, owner, 'send', { message, input_mode: 'voice', idempotency_key }), message);
-  const choosePhone = id => map.locator('#phone-devices [data-focus="' + id + '"]').click();
+  const choosePhone = async id => { await map.locator('#phone-selector').click(); await map.locator('#phone-devices [data-focus="' + id + '"]').click(); };
   const preferences = map.locator('#phone-preferences');
   const interval = preferences.locator('[name=update_interval_seconds]');
   const accuracy = preferences.locator('[name=accuracy_mode]');

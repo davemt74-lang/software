@@ -104,12 +104,17 @@ function vp3_ai_service_usage_begin_v1(PDO $pdo,array $user,string $service,stri
         ||$outputLimit<1||$outputLimit>100000000){
         throw new InvalidArgumentException('Invalid AI service execution.');
     }
-    $background=($options['background']??false)===true;
+    $phoneOrigin=null;
+    if(isset($options['phone_canvas_generation'])||defined('VP3_PHONE_AGENT_NATIVE_V1')||isset($GLOBALS['VP3_PHONE_AGENT_NATIVE_EXECUTION_CONTEXT_V1'])){
+        require_once __DIR__.'/phone-account-meter-v1.php';
+        $phoneOrigin=vp3_phone_meter_origin_v1($pdo,$owner,$options['phone_canvas_generation']??null);
+    }
+    $background=($options['background']??false)===true||!empty($phoneOrigin['automatic']);
     $limitKeys=['job_tokens','daily_tokens','monthly_tokens','background_daily_tokens','background_monthly_tokens'];
     $limits=[];
     foreach($limitKeys as $key)$limits[$key]=vp3_ai_service_usage_limit_v1($options[$key]??null);
     if(!vp3_ai_service_usage_ready_v1($pdo)){
-        if(!empty($options['required'])||array_filter($limits,static fn(?int $limit):bool=>$limit!==null)){
+        if($phoneOrigin||!empty($options['required'])||array_filter($limits,static fn(?int $limit):bool=>$limit!==null)){
             throw new RuntimeException('Upgrade the database to enforce AI service rules.',503);
         }
         vp3_ai_service_usage_assert_funding_v1($pdo,$user,$credential);
@@ -178,6 +183,10 @@ function vp3_ai_service_usage_begin_v1(PDO $pdo,array $user,string $service,stri
             $query->execute($params);
             $remaining=min($remaining,max(0,$limit-(int)$query->fetchColumn()));
         }
+        if($phoneOrigin){
+            $phone=vp3_phone_meter_bound_v1($pdo,$owner,$phoneOrigin,$service,$background,$jobKey??$attemptKey);
+            $remaining=min($remaining,$phone['left']);
+        }
         $minimumOutput=min(64,$outputLimit);
         if($remaining<$inputEstimate+$minimumOutput)throw new RuntimeException('The account has reached its AI service token limit.',402);
         $maxOutput=min($outputLimit,$remaining-$inputEstimate);
@@ -198,6 +207,10 @@ function vp3_ai_service_usage_begin_v1(PDO $pdo,array $user,string $service,stri
             $service,mb_strimwidth(trim((string)($options['stage']??$service)),0,80,''),$credential,$attemptKey,$jobKey,
             $background?1:0,$inputEstimate+$maxOutput,$reservationId?:null,gmdate('Y-m-d H:i:s',$now)]);
         $id=(int)$pdo->lastInsertId();
+        if($phoneOrigin){
+            $pdo->prepare('INSERT INTO vp3_phone_usage_v1(ledger_id,owner_user_id,device_id,app_id,app_version,grant_id,generation,job_hash) VALUES(?,?,?,?,?,?,?,?)')
+                ->execute([$id,...$phone['keys']]);
+        }
         if (is_string($options['specialist_key'] ?? null) && preg_match('/\A[a-z][a-z0-9-]{0,39}\z/D', $options['specialist_key'])
             && is_string($options['specialist_soul_revision'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $options['specialist_soul_revision'])
             && is_int($options['specialist_soul_version'] ?? null) && $options['specialist_soul_version'] >= 0
@@ -206,7 +219,7 @@ function vp3_ai_service_usage_begin_v1(PDO $pdo,array $user,string $service,stri
                 ->execute([$options['specialist_key'],$options['specialist_soul_revision'],$options['specialist_soul_version'],$id]);
         }
         $pdo->commit();
-        return ['metered'=>true,'id'=>$id,'max_output_tokens'=>$maxOutput,'request_key'=>$requestKey,
+        return ['metered'=>true,'phone_origin'=>(bool)$phoneOrigin,'phone_control'=>$phone??null,'id'=>$id,'max_output_tokens'=>$maxOutput,'request_key'=>$requestKey,
             'attempt_key'=>$attemptKey,'user'=>$user,'billing_scope'=>$billingScope];
     }catch(Throwable $error){
         if($pdo->inTransaction())$pdo->rollBack();
@@ -257,13 +270,19 @@ function vp3_ai_service_usage_settle_v1(PDO $pdo,array $ticket,array $usage,stri
         $q=$pdo->prepare('SELECT * FROM ai_execution_ledger WHERE id=? AND user_id=? AND service_attempt_key=?');
         $q->execute([$id,$owner,$key]);$row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row){$pdo->commit();return ['id'=>0,'cloud_tokens_charged'=>0];}
-        if($row['service_status']!=='pending'){
+        $phone=!empty($ticket['phone_origin']);
+        // Accept one verified late result for a held phone attempt. A settled debit is immutable.
+        $late=$phone&&!(int)$row['usage_known']&&in_array($row['service_status'],['failed','unknown'],true)
+            &&vp3_ai_service_usage_tokens_v1($usage)!==null&&!empty($row['provider_request_id'])
+            &&hash_equals($row['provider_request_id'],(string)($options['provider_request_id']??''))&&$status==='completed';
+        if($row['service_status']!=='pending'&&!$late){
             $pdo->commit();
             return ['id'=>$id,'cloud_tokens_charged'=>(int)$row['cloud_tokens_charged']];
         }
         $reservation=(int)($row['service_reservation_id']??0);
         if($status==='aborted'){
             if($reservation>0)$pdo->prepare('DELETE FROM ai_token_reservations WHERE id=? AND user_id=?')->execute([$reservation,$owner]);
+            if($phone)$pdo->prepare('DELETE FROM vp3_phone_usage_v1 WHERE owner_user_id=? AND ledger_id=?')->execute([$owner,$id]);
             $pdo->prepare('DELETE FROM ai_execution_ledger WHERE id=? AND user_id=?')->execute([$id,$owner]);
             $pdo->commit();
             return ['id'=>0,'cloud_tokens_charged'=>0];
@@ -306,6 +325,10 @@ function vp3_ai_service_usage_settle_v1(PDO $pdo,array $ticket,array $usage,stri
         $q->execute([$status,$tokens!==null?1:0,!empty($tokens['split_known'])?1:0,$tokens['input_tokens']??0,$tokens['output_tokens']??0,$tokens['total_tokens']??0,
             $tokens['total_tokens']??($rejected?0:(int)$row['service_budget_tokens']),$units,$unit,$providerRequest,max(0,(int)($options['latency_ms']??0)),
             $cost['micros'],mb_strimwidth((string)$cost['rate_source'],0,40,''),$cloudId,$charged,$status==='completed'?'none':'provider_'.$status,$id,$owner]);
+        if($phone){
+            require_once __DIR__.'/phone-account-meter-v1.php';
+            vp3_phone_meter_alert_v1($pdo,$owner,$id);
+        }
         $pdo->commit();
         return ['id'=>$id,'cloud_tokens_charged'=>$charged];
     }catch(Throwable $error){

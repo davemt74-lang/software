@@ -36,6 +36,7 @@ $asset = static function (string $path): string {
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>">
 <link rel="stylesheet" href="<?= e($asset('assets/phone-map/leaflet.css')) ?>">
 <link rel="stylesheet" href="<?= e($asset('phone-tracking-v1.css')) ?>">
+<link rel="stylesheet" href="<?= e($asset('phone-dashboard-v1.css')) ?>">
 <?php if (!$chatPairing): ?><script defer src="<?= e($asset('assets/phone-map/leaflet.js')) ?>"></script><?php endif; ?>
 <script defer src="<?= e($asset('assets/phone-map/qr.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-archive-v1.js')) ?>"></script>
@@ -60,6 +61,7 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-transcript-settings.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-dashboard-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
 </head>
 <body class="phone-tracking-page<?= $chatPairing ? ' phone-chat-pairing' : '' ?>">

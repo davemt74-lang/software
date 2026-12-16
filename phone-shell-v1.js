@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  window.VP3PhoneShellV1=({chat,openCamera,refreshInbox})=>{
+  window.VP3PhoneShellV1=({chat,openCamera,refreshInbox,request,openApp})=>{
     const get=id=>document.getElementById('phone-'+id),root=get('location'),menu=get('user-menu');
     if(!root||!menu||!chat)return null;
     const summary=menu.querySelector('summary');
@@ -20,7 +20,7 @@
         const target=get('notification-switch');if(target&&!target.hidden&&!target.disabled)target.focus({preventScroll:true});
       }
     }
-    const home=window.VP3PhoneHomeV1?.({chat,open,openCamera,refreshInbox});
+    const home=window.VP3PhoneHomeV1?.({chat,open,openCamera,refreshInbox,request,openApp});
     for(const button of root.querySelectorAll('[data-phone-open]'))button.addEventListener('click',event=>{
       if(event.isTrusted)void open(button.dataset.phoneOpen);
     });

@@ -31,7 +31,7 @@
     return svg;
   }
 
-  window.VP3PhoneHomeV1 = ({chat,open,openCamera,refreshInbox}) => {
+  window.VP3PhoneHomeV1 = ({chat,open,openCamera,refreshInbox,request,openApp}) => {
     const get=id=>document.getElementById('phone-'+id);
     const grid=get('home-grid'),tabs=get('tabs'),root=get('location');
     if(!grid||!tabs)return null;
@@ -58,6 +58,7 @@
     };
 
     function save() {
+      savedOrder=order.slice();
       try {
         localStorage.setItem(storageKey,JSON.stringify({order,preferences}));
         status.textContent='';
@@ -129,6 +130,27 @@
       tile.append(art,label);
       tiles.set(key,tile);
     }
+    let lastApps='',savedOrder=[];
+    function renderApps(apps){
+      const sig=JSON.stringify(apps);
+      if(sig===lastApps)return;
+      lastApps=sig;
+      for(const [key,tile] of tiles)if(key.startsWith('canvas-')){tile.remove();tiles.delete(key);delete names[key];}
+      for(const app of apps){
+        const key='canvas-'+app.item_ref;names[key]=app.title;
+        const tile=button('',()=>{
+          if(editing){if(picked&&picked!==tile)swap(picked,tile);else select(picked?null:tile);return;}
+          if(storageKey&&tiles.get(key)===tile)void openApp(app.item_ref);
+        });
+        tile.dataset.app=key;
+        const art=document.createElement('span'),count=document.createElement('span'),label=document.createElement('span');
+        art.className='phone-tile-art';count.className='phone-tile-count';count.hidden=true;
+        label.textContent=names[key];art.append(icon('editor'),count);tile.append(art,label);tiles.set(key,tile);
+      }
+      order=[...new Set([...savedOrder,...order,...tiles.keys()])].filter(k=>tiles.has(k));
+      orderApps();sync();
+    }
+    const local=window.VP3PhoneLocalHomeV1?.({get,request,openApp,refreshInbox,renderApps});
     const observer=new MutationObserver(sync);
     observer.observe(tabs,{subtree:true,attributes:true,attributeFilter:['hidden'],childList:true,characterData:true});
     for(const key of ['app-camera','media-photo','media-record','media-choose']){
@@ -202,6 +224,14 @@
       if(over)swap(tile,over);
     });
     for(const type of ['pointercancel','lostpointercapture'])grid.addEventListener(type,e=>{if(e.pointerId===drag?.id)cancelDrag();});
+    grid.addEventListener('keydown',event=>{
+      if(!editing||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+      const visible=order.map(k=>tiles.get(k)).filter(t=>!t.hidden),i=visible.indexOf(event.target);
+      if(i<0)return;
+      const cols=getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+      const offset={ArrowLeft:-1,ArrowRight:1,ArrowUp:-cols,ArrowDown:cols}[event.key];
+      event.preventDefault();if(visible[i+offset])swap(event.target,visible[i+offset]);
+    });
     grid.addEventListener('contextmenu',e=>e.preventDefault());
     grid.addEventListener('keydown',e=>{if(e.key==='Escape'){cancelDrag();edit(false);arrange.focus();}});
 
@@ -231,12 +261,13 @@
         label.append('Wallpaper',select);
         for(const theme of themes)select.add(new Option(theme,theme));
         select.value=root.dataset.wallpaper;
-        select.addEventListener('change',()=>{preferences.theme=select.value;apply();save();});
+        select.addEventListener('change',()=>{preferences.theme=select.value;apply();save();void local?.remove();});
         options.append(label,button('Reset icon order',()=>{
-          order=defaultOrder.slice();
+          order=[...tiles.keys()];
           orderApps();edit(false);save();
           if(!status.textContent)status.textContent='Default order restored.';
         }));
+        local?.settings();
       }else if(toggles[key])option(key,toggles[key]);
       if(key!=='camera'){
         const go=(text,view)=>button(text,()=>{dialog.close();void open(view);});
@@ -270,6 +301,7 @@
       target.querySelector('summary')?.focus({preventScroll:true});
     }
     function show(view){
+      local?.show(view);
       cancelDrag();
       edit(false);
       if(dialog.open&&dialog.dataset.app!=='camera')dialog.close();
@@ -343,7 +375,9 @@
       storageKey=next;
       let saved;
       try{if(next)saved=JSON.parse(localStorage.getItem(next));}catch{}
-      const known=Array.isArray(saved?.order)?saved.order.filter(key=>tiles.has(key)):[];
+      local?.bind(id||'');
+      savedOrder=Array.isArray(saved?.order)?saved.order:[];
+      const known=savedOrder.filter(key=>tiles.has(key));
       order=[...new Set([...known,...defaultOrder])];
       preferences={};
       for(const key of ['chatFirst','large',...Object.keys(toggles)])preferences[key]=saved?.preferences?.[key]===true;
