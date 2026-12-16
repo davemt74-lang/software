@@ -485,7 +485,25 @@ try{
         'actual private Canvas delivery preserves canonical code, app state, revision and publication state');
     $anonymous=['csrf_token'=>'paired-source-csrf','phone_agent_workspace_key_v1'=>bin2hex(random_bytes(32)),
         'agent_connection_email_review_v1'=>bin2hex(random_bytes(32))];$_SESSION=$anonymous;
+    // A valid owner grant can outlive its optional discussion destination.
+    $granted=vp3_phone_agent_workspace_enrollment_v1($pdo,1,$deviceId);
+    $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET conversation_id=0 WHERE owner_user_id=1 AND device_id=?')->execute([$deviceId]);
     $paired=vp3_phone_agent_workspace_request_v1($pdo,null,$token,['action'=>'status','device_id'=>$deviceId],$clock+31);
+    pas_check($paired['state']==='ready','approved phone with no default discussion must open Inbox, received '.($paired['approval_reason']??$paired['state']));
+    $healed=vp3_phone_agent_workspace_enrollment_v1($pdo,1,$deviceId);
+    pas_check($healed['grant_id']===$granted['grant_id']&&(int)$healed['selected_agent_id']===7
+        &&(int)$healed['revision']===(int)$granted['revision']+1&&$paired['conversation_id']===11,
+        'recovery preserves the exact grant and uses the approved Agent’s private Main Feed');
+    $newDraft=pas_draft(1,7,12);
+    $inboxPage=vp3_phone_agent_workspace_request_v1($pdo,null,$token,['action'=>'feed','device_id'=>$deviceId,
+        'csrf_token'=>$paired['csrf_token'],'enrollment_revision'=>$paired['enrollment_revision'],
+        'scope_revision'=>$paired['scope_revision'],'limit'=>20],$clock+32);
+    $recoveredKinds=array_column($inboxPage['items'],'source_kind');
+    pas_check(in_array('image',$recoveredKinds,true)&&in_array('canvas',$recoveredKinds,true)
+        &&in_array($newDraft['id'],array_column(array_column($inboxPage['items'],'target'),'draft_id'),true)
+        &&array_unique(array_column($inboxPage['items'],'agent_id'))===[7],
+        'the recovered Inbox lists the generated image, Canvas and an email draft from another private discussion of the same Agent');
+
     pas_check($paired['state']==='ready'&&$paired['authorization_mode']==='paired_device'&&!isset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']),
         'actual native sources are available through approved pairing without manufacturing a main-app session');
     $adScope=vp3_phone_agent_workspace_scope_v1($pdo,null,$token,$deviceId,false,$clock+31);

@@ -58,11 +58,31 @@ function vp3_phone_agent_workspace_agent_v1(PDO $pdo,int $owner,int $agent): arr
     return ['id'=>$agent,'name'=>mb_substr((string)$row['display_name'],0,190)];
 }
 
+function vp3_phone_agent_private_chat_v1(PDO $pdo,int $owner,int $agent,int $conversation): bool
+{
+    if($conversation<1)return false;
+    $chat=vp3_agent_chat_conversation_v380($pdo,$conversation,$owner,$agent>0?['id'=>$agent]:null);
+    return $chat!==null&&empty($chat['artist_workspace_id'])&&empty($chat['team_workspace_id'])&&empty($chat['is_shared']);
+}
+
 function vp3_phone_agent_workspace_chat_v1(PDO $pdo,int $owner,int $agent,int $conversation): void
 {
     vp3_phone_agent_workspace_agent_v1($pdo,$owner,$agent);
-    vp3_phone_agent_workspace_need_v1($conversation>0
-        &&vp3_agent_chat_conversation_v380($pdo,$conversation,$owner,$agent>0?['id'=>$agent]:null)!==null,403);
+    vp3_phone_agent_workspace_need_v1(vp3_phone_agent_private_chat_v1($pdo,$owner,$agent,$conversation),403);
+}
+
+/** The owner approves an Agent. The saved Chat is a navigation preference only.
+ * Never use the old conversation to infer an owner or grant access to a different Agent. */
+function vp3_phone_agent_inbox_destination_v1(PDO $pdo,int $owner,int $agent,int $saved):int
+{
+    if(vp3_phone_agent_private_chat_v1($pdo,$owner,$agent,$saved))return $saved;
+    if(schema_metadata_table_exists($pdo,'agent_main_feeds_v1')){
+        $feed=vp3_saved_main_feed_v1($pdo,$owner);
+        if($feed&&$feed['agent_id']===$agent&&vp3_phone_agent_private_chat_v1($pdo,$owner,$agent,$feed['conversation_id']))
+            return $feed['conversation_id'];
+    }
+    $first=vp3_first_chat_v1($pdo,$owner,$agent);
+    return (int)($first['id']??0);
 }
 
 function vp3_phone_agent_workspace_enrollment_v1(PDO $pdo,int $owner,string $id,bool $lock=false): ?array
@@ -120,7 +140,8 @@ function vp3_phone_agent_workspace_scope_current_v1(PDO $pdo,array $scope,bool $
         &&hash_equals($e['owner_fingerprint'],$paired?hash('sha256',$owner.':'.(string)($live['password_hash']??'')):(string)($_SESSION['auth_password_fingerprint']??''))
         &&(!$paired||vp3_phone_agent_device_marker_v1($pdo,$e)),403);
     vp3_phone_agent_workspace_need_v1(hash_equals($scope['scope_revision'],vp3_phone_agent_workspace_binding_v1($e,vp3_phone_agent_workspace_key_v1())),409);
-    vp3_phone_agent_workspace_chat_v1($pdo,$owner,(int)$e['selected_agent_id'],(int)$e['conversation_id']);
+    if($paired)vp3_phone_agent_workspace_agent_v1($pdo,$owner,(int)$e['selected_agent_id']);
+    else vp3_phone_agent_workspace_chat_v1($pdo,$owner,(int)$e['selected_agent_id'],(int)$e['conversation_id']);
 }
 
 function vp3_phone_agent_workspace_adapter_v1(): void
@@ -144,7 +165,9 @@ function vp3_phone_agent_workspace_source_v1(PDO $pdo,array $user,int $agent,str
         &&is_int($source['updated_epoch']??null)&&$source['updated_epoch']>0&&$source['updated_epoch']<=$now
         &&is_array($source['target']??null)
         &&(!array_key_exists('notification_eligible',$source)||is_bool($source['notification_eligible'])),503);
-    vp3_phone_agent_workspace_chat_v1($pdo,(int)$user['id'],$agent,$source['conversation_id']);
+    vp3_phone_agent_workspace_agent_v1($pdo,(int)$user['id'],$agent);
+    // An archived, moved or shared source cannot hide valid items from the other private Chats.
+    if(!vp3_phone_agent_private_chat_v1($pdo,(int)$user['id'],$agent,$source['conversation_id']))return null;
     $target=$source['target'];
     $targets=['shopping_watch'=>'shopping_watch','gmail_draft'=>'gmail_draft','gmail_attention'=>'gmail_attention','gmail_arrival'=>'chat_message','agent_result'=>'chat_message','sponsored_ad'=>'chat_message','image'=>'image','canvas'=>'canvas'];
     vp3_phone_agent_workspace_need_v1(($target['kind']??null)===$targets[$kind]
@@ -590,7 +613,8 @@ function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array 
             ||!hash_equals($e['owner_fingerprint'],hash('sha256',$owner.':'.(string)($user['password_hash']??'')))) return false;
         if(isset($source['grant_id'])&&$source['grant_id']!==$e['grant_id'])return false;
         $agent=vp3_phone_agent_workspace_agent_v1($pdo,$owner,(int)$e['selected_agent_id']);
-        vp3_phone_agent_workspace_chat_v1($pdo,$owner,$agent['id'],(int)$e['conversation_id']);
+        if(!vp3_phone_agent_device_marker_v1($pdo,$e))
+            vp3_phone_agent_workspace_chat_v1($pdo,$owner,$agent['id'],(int)$e['conversation_id']);
         $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',[$owner,$agent['id'],$source['id']])->fetch(PDO::FETCH_ASSOC);
         if (!$row||(int)$row['revision']!==$source['revision']) return false;
         $category=$row['source_kind']==='gmail_draft'?'draft':'activity';

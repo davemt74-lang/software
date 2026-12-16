@@ -62,11 +62,18 @@ try{
   const after=ok(await push());
   assert.equal(after.state,'ready');assert.ok(after.worker_at>0);
   assert.equal(tick(),'covered','a second invocation skips the fresh worker');
+  execFileSync(php,['-r',`
+    require $argv[1].'/includes/bootstrap.php';
+    $code=db()->query("SELECT worker_code FROM vp3_phone_push_delivery_config_v1 WHERE id=1")->fetchColumn();
+    if($code!=='temporary_run')throw new RuntimeException('A one-off recovery cannot certify a schedule.');
+  `,site]);
   ok(await mainAction('agent_access',{device_id:d.id,generation:d.generation,expected_revision:0,enabled:true,
     confirmed:true,agent_id:0,notifications_enabled:true,request_id:randomUUID()}));
   const holder=data=>post(phone.request,endpoint,{device_id:d.id,...data},{'X-VP3-Phone':'1'});
   const first=randomUUID();
   ok(await holder({action:'chat_send',request_id:first,message:'Previous phone message'}));
+  const sql=statement=>execFileSync(php,['-r',`require $argv[1].'/includes/bootstrap.php';db()->exec($argv[2]);`,site,statement]);
+  sql('UPDATE vp3_phone_agent_enrollments_v1 SET conversation_id=0 WHERE owner_user_id=1');
   install(); // Reapply the additive upgrade without replacing the pairing.
   const page=await phone.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
   const writes=[];
@@ -87,6 +94,12 @@ try{
   assert.equal(feed.turns.length,2);assert.equal(feed.turns[1].request_id,writes[0]);
   await page.locator('#phone-tab-agent').click();
   await page.locator('.phone-agent-item').first().waitFor();
+  const status=()=>post(phone.request,endpoint+'?workspace=1',{action:'status',device_id:d.id},{'X-VP3-Phone':'1'});
+  const repaired=ok(await status());
+  assert.equal(repaired.state,'ready');
+  assert.equal(repaired.conversation_id,8);
+  assert.equal(repaired.revision,2,'opening Inbox repairs the stale route exactly once');
+  assert.equal(await page.locator('.phone-agent-approval').isVisible(),false);
   const inbox=page.locator('.phone-inbox-replies');
   assert.equal(await inbox.isVisible(),false,'outgoing requests do not become incoming messages');
   ok(await post(main.request,'/api/phone-chat-reply-v1.php',{action:'reply',agent_id:0,conversation_id:8,device_id:d.id,

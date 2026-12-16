@@ -21,22 +21,19 @@ function vp3_phone_agent_device_scope_v1(PDO $pdo,string $token,string $id,bool 
     vp3_phone_agent_workspace_need_v1((int)$e['enabled']===1&&hash_equals($e['credential_hash'],$d['token_hash'])
         &&hash_equals($e['owner_fingerprint'],hash('sha256',(int)$hint.':'.(string)($user['password_hash']??''))),403);
     $agent=vp3_phone_agent_workspace_agent_v1($pdo,(int)$hint,(int)$e['selected_agent_id']);
-    // Only an explicit status check may repair the discussion target. Approval,
-    // grant, credential, owner fingerprint and the exact active agent were all
-    // verified above. Never enable a grant or substitute a different agent.
-    if($checkApproval&&$lock&&vp3_phone_transaction_active_v1($pdo)
-        &&!vp3_agent_chat_conversation_v380($pdo,(int)$e['conversation_id'],(int)$hint,$agent['id']?$agent:null)
-        &&vp3_phone_obsolete_private_chat_v1($pdo,(int)$hint,(int)$e['conversation_id'])){
-        $replacement=vp3_first_chat_v1($pdo,(int)$hint,$agent['id']);
-        if($replacement){
+    // Repair the optional discussion on status only, under the owner/device locks.
+    // Keep the grant, receipts, notification cutoff and Agent intact. A zero destination
+    // lets an approved Inbox open even before this Agent has another private Chat.
+    if($checkApproval&&$lock&&vp3_phone_transaction_active_v1($pdo)){
+        $target=vp3_phone_agent_inbox_destination_v1($pdo,(int)$hint,$agent['id'],(int)$e['conversation_id']);
+        if($target!==(int)$e['conversation_id']){
             $updated=vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET conversation_id=?,revision=revision+1,updated_epoch=?
                 WHERE owner_user_id=? AND device_id=? AND grant_id=? AND revision=? AND enabled=1',
-                [(int)$replacement['id'],$now,(int)$hint,$id,$e['grant_id'],$e['revision']]);
+                [$target,$now,(int)$hint,$id,$e['grant_id'],$e['revision']]);
             vp3_phone_agent_workspace_need_v1($updated->rowCount()===1,409);
             $e=vp3_phone_agent_workspace_enrollment_v1($pdo,(int)$hint,$id,true);
         }
     }
-    vp3_phone_agent_workspace_chat_v1($pdo,(int)$hint,$agent['id'],(int)$e['conversation_id']);
     return ['user'=>$user,'device'=>$d,'enrollment'=>$e,'agent'=>$agent,'now'=>$now,'paired_access'=>true,
         'scope_revision'=>vp3_phone_agent_workspace_binding_v1($e,vp3_phone_agent_workspace_key_v1())];
 }
@@ -67,7 +64,7 @@ function vp3_phone_agent_approval_reason_v1(PDO $pdo,array $d,?array $e):string
         return 'agent_unavailable';
     }
     $agent=(int)$e['selected_agent_id'];
-    if(!vp3_agent_chat_conversation_v380($pdo,(int)$e['conversation_id'],$owner,$agent?['id'=>$agent]:null))return 'discussion_unavailable';
+    if(!vp3_phone_agent_inbox_destination_v1($pdo,$owner,$agent,(int)$e['conversation_id']))return 'no_private_chat';
     return 'approved';
 }
 
@@ -102,7 +99,9 @@ function vp3_phone_agent_device_grant_v1(PDO $pdo,array $user,array $d,array $in
     vp3_phone_agent_workspace_need_v1(($input['confirmed']??null)===true&&is_int($input['agent_id']??null)&&$input['agent_id']>=0
         &&is_bool($input['notifications_enabled']??null));
     $agent=$input['agent_id'];vp3_phone_agent_workspace_agent_v1($pdo,(int)$user['id'],$agent);
-    $cid=vp3_phone_agent_workspace_primary_chat_v1($pdo,$user,$agent);$grant=bin2hex(random_bytes(16));
+    $cid=vp3_phone_agent_inbox_destination_v1($pdo,(int)$user['id'],$agent,0);
+    if(!$cid)throw new RuntimeException('Choose an Agent with a private Chat or create one with + in Chats.',409);
+    $grant=bin2hex(random_bytes(16));
     $fp=hash('sha256',(int)$user['id'].':'.(string)$user['password_hash']);$notify=vp3_phone_uses_notification_switch_v1($d)?(int)vp3_phone_notification_preference_v1($pdo,$d)['enabled']:(int)$input['notifications_enabled'];
     if($e)vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET grant_id=?,credential_hash=?,owner_fingerprint=?,enabled=1,revision=revision+1,selected_agent_id=?,conversation_id=?,notifications_enabled=?,notifications_since_epoch=?,updated_epoch=? WHERE owner_user_id=? AND device_id=?',[$grant,$d['token_hash'],$fp,$agent,$cid,$notify,$notify?$now:0,$now,(int)$user['id'],$d['id']]);
     else vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_agent_enrollments_v1(owner_user_id,device_id,grant_id,credential_hash,owner_fingerprint,enabled,selected_agent_id,conversation_id,notifications_enabled,notifications_since_epoch,created_epoch,updated_epoch) VALUES(?,?,?,?,?,1,?,?,?,?,?,?)',[(int)$user['id'],$d['id'],$grant,$d['token_hash'],$fp,$agent,$cid,$notify,$notify?$now:0,$now,$now]);

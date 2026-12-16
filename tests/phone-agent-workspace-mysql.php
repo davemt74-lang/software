@@ -441,6 +441,21 @@ try{
     $existing=vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['action'=>'status','device_id'=>$c],$now);
     workspace_assert($existing['state']==='ready'&&$existing['conversation_id']===$chat,'missing Canvas storage does not invalidate an existing Inbox approval');
 }finally{$pdo->exec('RENAME TABLE temporary_canvas_storage TO vp3_phone_canvas_deliveries_v1');}
+// Losing the last private Chat cannot erase the device grant or expose a workspace.
+$prior=$newScope['enrollment'];
+$pdo->prepare('UPDATE chat_conversations SET artist_workspace_id=75 WHERE id=?')->execute([$chat]);
+$noChat=vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['action'=>'status','device_id'=>$c],$now);
+workspace_assert($noChat['state']==='ready'&&$noChat['conversation_id']===0&&$noChat['agent']['id']===0
+    &&$noChat['revision']===(int)$prior['revision']+1,'a workspace Chat cannot be selected for private Inbox recovery');
+$noItems=vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['action'=>'feed','device_id'=>$c]+$bound($noChat),$now);
+workspace_assert(!$noItems['items'],'an approved phone cannot read drafts or images that moved outside its private Chats');
+workspace_reject(409,fn()=>vp3_phone_agent_workspace_scope_current_v1($pdo,$newScope),'a repaired destination invalidates old scopes');
+$pdo->prepare('UPDATE chat_conversations SET artist_workspace_id=NULL WHERE id=?')->execute([$chat]);
+$restored=vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['action'=>'status','device_id'=>$c],$now);
+$newScope=vp3_phone_agent_workspace_scope_v1($pdo,null,$tokenC,$c,false,$now);
+workspace_assert($restored['conversation_id']===$chat&&$prior['grant_id']===$newScope['enrollment']['grant_id']
+    &&$prior['notifications_since_epoch']===$newScope['enrollment']['notifications_since_epoch'],
+    'the first available private Chat is picked up without a new grant or notification replay');
 $pdo->exec("UPDATE users SET password_hash='rotated-owner-password' WHERE id=2");
 $expired=vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['action'=>'status','device_id'=>$c],$now);
 workspace_assert($expired['state']==='approval_required'&&($expired['approval_reason']??'')==='renew_approval'

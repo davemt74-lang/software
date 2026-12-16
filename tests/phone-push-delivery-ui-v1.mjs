@@ -71,6 +71,18 @@ await test('actual PHP delivery projections preserve current blockers alongside 
  }
 });
 async function ready(options={}){const b=setup(options);b.bind(options.device||fixture(),options.available!==false);await flush();return b;}
+await test('a one-off notification worker is distinct from a working schedule',async()=>{
+ const device=fixture();device.push.delivery.worker.code='temporary_run';
+ const b=await ready({device});
+ assert.equal(b.controller.health()[1],'Temporary worker');
+ assert.equal(b.elements.get('phone-push-test').disabled,false);
+ device.push.delivery.state='worker_unavailable';device.push.delivery.ready=false;
+ b.bind(device);await flush();
+ assert.equal(b.controller.health()[1],'Worker overdue');
+ assert.match(b.controller.health()[2],/Last check-in/);
+ assert.equal(b.elements.get('phone-push-test').disabled,true);
+ await b.dispose();
+});
 await test('an On phone can grant permission and reconnect directly without toggling Off',async()=>{
  const b=await ready({permission:'default',local:false,automatic:true});
  const button=b.elements.get('phone-push-reconnect');

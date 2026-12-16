@@ -23,7 +23,10 @@ function vp3_phone_agent_workspace_worker_scope_v1(PDO $pdo,array $expected,int 
     foreach(['revision','selected_agent_id','conversation_id','notifications_since_epoch'] as $field)
         vp3_phone_agent_workspace_need_v1((int)$enrollment[$field]===(int)($expected[$field]??-1),409);
     $agent=(int)$enrollment['selected_agent_id'];
-    vp3_phone_agent_workspace_chat_v1($pdo,$owner,$agent,(int)$enrollment['conversation_id']);
+    // A worker may run before the next phone status check. Each source and tap
+    // still requires its own current private Chat within the authorized Agent.
+    if(vp3_phone_agent_device_marker_v1($pdo,$enrollment))vp3_phone_agent_workspace_agent_v1($pdo,$owner,$agent);
+    else vp3_phone_agent_workspace_chat_v1($pdo,$owner,$agent,(int)$enrollment['conversation_id']);
     vp3_phone_agent_source_scope_v1($pdo,$user,$agent);
     return ['user'=>$user,'device'=>$device,'enrollment'=>$enrollment];
 }

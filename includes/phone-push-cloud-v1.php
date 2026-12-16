@@ -18,12 +18,12 @@ function vp3_cloud_push_dispatch_v1(PDO $pdo,int $now,?callable $exchange=null):
 
 /** The general Cloud cron can carry an enabled queue when the dedicated cron is absent.
  * Never switch on administration, enroll a device or send from an HTTP request. */
-function vp3_cloud_push_backup_v1(PDO $pdo,int $now,?callable $exchange=null):string
+function vp3_cloud_push_backup_v1(PDO $pdo,int $now,?callable $exchange=null,bool $temporary=false):string
 {
     if(PHP_SAPI!=='cli'||vp3_phone_transaction_active_v1($pdo)||!vp3_phone_push_delivery_ready_v1($pdo))return 'idle';
     $cfg=vp3_phone_push_delivery_config_v1($pdo);
     if(!$cfg||!(int)$cfg['enabled'])return 'off';
-    $due=static fn(array $c):bool=>(int)$c['worker_epoch']<=$now-(($c['worker_code']??'')==='cloud_backup'?55:VP3_PHONE_PUSH_DELIVERY_WORKER_FRESH_V1);
+    $due=static fn(array $c):bool=>(int)$c['worker_epoch']<=$now-(in_array($c['worker_code']??'',['cloud_backup','temporary_run'],true)?55:VP3_PHONE_PUSH_DELIVERY_WORKER_FRESH_V1);
     if(!$due($cfg))return 'covered';
 
     $directory=STONEFELLOW_ROOT.'/private/phone-push-v1';
@@ -46,7 +46,7 @@ function vp3_cloud_push_backup_v1(PDO $pdo,int $now,?callable $exchange=null):st
             vp3_phone_agent_workspace_sweep_v1($pdo,$now,3);
         }catch(Throwable $error){error_log('VP3 Phone inbox check unavailable ('.get_class($error).').');}
         vp3_cloud_push_dispatch_v1($pdo,$now,$exchange);
-        vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>'cloud_backup']);
+        vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>$temporary?'temporary_run':'cloud_backup']);
         vp3_phone_push_delivery_prune_v1($pdo,time(),100);
         return 'checked';
     }finally{fclose($lock);}

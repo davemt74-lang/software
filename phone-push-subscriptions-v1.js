@@ -67,6 +67,7 @@
       else if(delivery.state==='transport_unavailable')problem=delivery.worker?.code==='runtime_requires_php82'
         ?'The server notification worker needs PHP 8.2 or newer. Ask the site administrator to update its cron command in Admin → Phone.'
         :'The server worker cannot send notifications yet. Check its runtime and required extensions in Admin → Phone.';
+      else if(delivery.worker?.code==='temporary_run')problem='Temporary worker active. Schedule the command in Admin → Phone every minute for alerts when the app is closed.';
       else if(!delivery.ready)problem='Finish saving the notification subscription on this phone before testing delivery.';
       const history=testNotice||(receipt?'Last test: '+testDescription(receipt):'');
       return [problem,history||(!problem?'Send a test to check this installation. A saved subscription does not confirm delivery.':'')].filter(Boolean).join(' ');
@@ -382,12 +383,17 @@
       if(!observed||!registration)return inspecting?['neutral','Checking','Checking the installed app.']:['warn','App unavailable','Reopen the installed app to verify its background worker.'];
       if(!sameLocal(p))return ['warn','Check subscription','This installation does not match the saved subscription.'];
       if(!delivery?.enabled)return ['warn','Delivery off','Ask the owner to check server delivery in Admin → Phone.'];
-      if(delivery.state==='worker_unavailable'||!delivery.ready&&delivery.worker?.state!=='observed')
-        return ['warn','Worker overdue','Check the last worker run in Admin → Phone.'];
+      if(delivery.state==='credential_unavailable')return ['warn','Server key','Check notification credentials in Admin → Phone.'];
+      if(delivery.state==='worker_unavailable'||!delivery.ready&&delivery.worker?.state!=='observed'){
+        const last=delivery.worker?.last_observed_epoch;
+        const detail=last?'Last check-in '+new Date(last*1000).toLocaleString()+'.':'No worker check-in recorded.';
+        return ['warn','Worker overdue',detail+' Check the one-minute schedule in Admin → Phone.'];
+      }
       if(!delivery.ready)return ['warn','Server setup','Check the notification service in Admin → Phone.'];
       const last=delivery.history?.items?.find(item=>item.subscription_revision===p.revision&&['not_shown','shown','opened','failed'].includes(item.stage));
       if(last?.stage==='not_shown')return ['warn','Display failed','Open Notifications to check the last alert and send a test.'];
       if(last?.stage==='failed')return ['warn','Send failed','Check notification history for the reason and send a test.'];
+      if(delivery.worker?.code==='temporary_run')return ['warn','Temporary worker','Send a test now. Check the one-minute cron in Admin → Phone for delivery when closed.'];
       return ['ok','Ready','Subscription matched. Send a test to confirm delivery.'];
     }
     consumeNavigation();render();return {bind,connectGesture,health};
