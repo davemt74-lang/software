@@ -6,7 +6,8 @@ require_login();
 header('Cache-Control: private, no-store');
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+$soundbaseNonce=base64_encode(random_bytes(18));
+header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-{$soundbaseNonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
 header('X-Robots-Tag: noindex, nofollow');
 $user=current_user();$pdo=db();
 $base=url('/my-soundbase.php');
@@ -65,10 +66,22 @@ require_once __DIR__.'/includes/stem-learning-view.php';
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>My Soundbase · VP3 Studio</title>
-<link rel="stylesheet" href="<?= e(url('/stem-learning.css?v='.substr(hash_file('sha256',__DIR__.'/stem-learning.css'),0,12))) ?>">
+<link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>">
+<link rel="stylesheet" href="<?= e(url('/assets/css/music-soundbase-v1.css?v='.filemtime(__DIR__.'/assets/css/music-soundbase-v1.css'))) ?>">
 </head><body>
-<main>
-<header><a href="<?= e(url('/profile-agent.php?tab=agent')) ?>">← Profile Agent</a><span>VP3 / Studio</span></header>
+<div class="chat-app">
+<?php
+$mainSidebarUser=$memberHeaderUser=$user;
+$mainSidebarActive='music_soundbase';
+$memberHeaderSection='Music';
+$memberHeaderTitle='My Soundbase';
+$memberHeaderSubtitle='Private artist history';
+require __DIR__.'/includes/main-sidebar.php';
+?>
+<div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
+<main class="chat-main sb-main">
+<?php require __DIR__.'/includes/member-header.php'; ?>
+<div class="sb-scroll"><div class="sb-page">
 <div class="title"><div><span class="kicker">Private artist history</span><h1>My Soundbase</h1></div>
 <?php if(!$error): ?><span class="pill">AI Listening · <?= $listening?'On':'Off' ?></span><?php endif; ?></div>
 <?php if($error): ?>
@@ -136,4 +149,4 @@ else stem_learning_passage($row,$library['parents'],$href); ?>
 <?php if($library['more']): ?><a href="<?= $href($nav+['page'=>$page+1]) ?>">Older →</a><?php endif; ?></div>
 <?php endif; ?>
 <?php endif; ?>
-</main></body></html>
+</div></div></main></div></body></html>

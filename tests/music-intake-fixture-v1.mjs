@@ -20,7 +20,8 @@ export async function startMusicIntakeFixture({install=true}={}){
   const stem=await startStemRecoveryFixture();
   try{
     for(const file of [
-      'api/music-intake-v1.php','music-intake.php','music-library.php','music-file-repair.php','music-studio.php','music-project-import.php',
+      'api/music-intake-v1.php','music-intake.php','music-library.php','music-file-repair.php',
+      'includes/music-folder-dialog-v1.php','assets/js/music-folder-v1.js','assets/css/music-folder-v1.css','music-studio.php','music-project-import.php',
       'includes/music-workspace-resources-v331.php','includes/music-song-metadata-form-v1.php','includes/music-catalog-review-v1.php',
       'assets/js/music-intake-v1.js','assets/css/music-intake-v1.css',
       'assets/js/music-song-metadata-form-v1.js','assets/css/music-song-metadata-form-v1.css',

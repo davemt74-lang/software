@@ -3700,6 +3700,56 @@
     post.coordinationRedacted=true;
   }
 
+  // Resolve song details only in the uploader's current private Main Feed.
+  function bindMusicFolderReviewV1(element) {
+    const message=Number(element.dataset.chatMessageId),conversation=conversationId;
+    const body=element.querySelector('.message-body'),text=element.querySelector('.message-text');
+    const owner=Number(cfg.userId),csrf=cfg.csrf;
+    const live=()=>conversationId===conversation&&Number(cfg.userId)===owner&&csrf===cfg.csrf&&thread.contains(element)
+      &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.();
+    if(!body||!text||!Number.isSafeInteger(message)||message<1||!live())return;
+    const card=document.createElement('section');
+    card.className='music-folder-card';
+    const add=(tag,label,parent=card)=>{
+      const node=document.createElement(tag);
+      node.textContent=label;
+      parent.append(node);
+      return node;
+    };
+    const button=(parent,label,action)=>{
+      const node=add('button',label,parent);
+      node.type='button';
+      node.onclick=()=>{node.disabled=true;void load(action);};
+    };
+    async function load(action) {
+      if(!live())return;
+      try {
+        const response=await fetch(new URL('api/music-folder-v1.php',location.href),{
+          method:'POST',credentials:'same-origin',redirect:'error',
+          body:new URLSearchParams({action,owner,csrf_token:csrf,message,conversation})});
+        const data=await response.json();
+        if(!live())return;
+        if(!response.ok||!data.ok||!Number.isSafeInteger(data.workspace_id)||!Number.isSafeInteger(data.track_id))throw new Error();
+        card.replaceChildren();
+        add('small',data.reviewed?'Music upload · Reviewed':'New music upload · Needs review');
+        add('strong',data.title);
+        add('span',data.workspace+(data.published?' · Published':' · Unpublished draft'));
+        const actions=add('div','');
+        const link=add('a',data.reviewed?'Open song':'Review song',actions);
+        link.href=new URL('music-library.php?workspace='+data.workspace_id+'&tab=tracks&edit='+data.track_id+'#editor',location.href).href;
+        if(!data.reviewed)button(actions,'Mark reviewed','reviewed');
+      } catch {
+        if(!live())return;
+        card.replaceChildren();
+        add('span','Music upload review unavailable.');
+        button(card,'Try again','review');
+      }
+      text.hidden=true;
+      text.after(card);
+    }
+    void load('review');
+  }
+
   function bindTaskControlsV1(element,context) {
     const mid=Number(element?.dataset.chatMessageId),cid=conversationId;
     if(!Number.isSafeInteger(mid)||mid<1)return;
@@ -3721,6 +3771,7 @@
   }
 
   function bindCoordinationReplyV1(element, context) {
+    if(context.source==='music_folder_review_v1')bindMusicFolderReviewV1(element);
     bindTaskControlsV1(element,context);
     const root=context.initiative_followthrough?.message_id;
     if(context.coordination_reply && Number.isSafeInteger(root) && root>0)element.dataset.coordinationReplyOrigin=String(root);

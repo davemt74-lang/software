@@ -1,0 +1,50 @@
+/* Only the artist history uses this theme. Studio and admin keep their own skins. */
+.chat-main.sb-main{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:#f5f6f7}
+.sb-scroll{flex:1 1 auto;min-height:0;overflow:auto}
+.sb-page{color-scheme:light;--ink:#191b20;--soft:#58616b;--rule:#dee2e6;--accent:#07645b;max-width:1140px;margin:auto;padding:32px clamp(16px,4vw,44px) 100px;color:var(--ink);line-height:1.55;overflow-wrap:anywhere}
+.sb-page *{box-sizing:border-box}
+.sb-page :where(.meta,.title,nav,footer,.buttons,.pages,.filter){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 18px}
+.sb-page a{color:var(--accent);text-underline-offset:4px}
+.sb-page :is(footer,nav,.pages) a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
+.sb-page a:hover{text-decoration:underline}
+.sb-page :focus-visible{outline:3px solid #27897c;outline-offset:3px}
+.sb-page .kicker{color:var(--accent);font-size:12px;letter-spacing:.09em;font-weight:750;text-transform:uppercase}
+.sb-page :is(h1,h2,h3){line-height:1.22;letter-spacing:-.025em;color:var(--ink);margin:0}
+.sb-page h1{font-size:clamp(28px,4vw,36px);margin-top:4px}
+.sb-page h2{font-size:22px;margin:8px 0}
+.sb-page h3{font-size:18px}
+.sb-page :is(time,.range,code){font-variant-numeric:tabular-nums}
+.sb-page :is(time,.pill){color:var(--soft);font-size:14px}
+.sb-page .pill{background:white;border:1px solid var(--rule);border-radius:24px;padding:7px 14px}
+.sb-page :is(p,.filter,.pages){color:var(--soft);margin:10px 0}
+.sb-page .intro{max-width:72ch}
+.sb-page nav{margin:24px 0 20px;justify-content:start;border-bottom:1px solid var(--rule);gap:6px 22px}
+.sb-page nav a{font-size:15px;font-weight:650;padding:10px 0;color:var(--soft);border-bottom:3px solid transparent}
+.sb-page nav a[aria-current]{color:var(--ink);border-color:var(--ink)}
+.sb-page article,.sb-page>section{padding:clamp(16px,3vw,24px);border-radius:16px;border:1px solid var(--rule);background:white;margin:14px 0}
+.sb-page .meta{gap:4px 16px}
+.sb-page .range{font-size:14px;color:var(--soft)}
+.sb-page .assessment{border-left:3px solid #389789;padding-left:14px;color:var(--ink);white-space:pre-line}
+.sb-page :is(.lineage,[role=status]),.sb-page .metrics>div{background:#f3f6f6;border-radius:12px;padding:16px;margin:18px 0}
+.sb-page [role=status]{color:var(--accent);border:1px solid #b3ded5}
+.sb-page .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr));gap:8px;margin:17px 0}
+.sb-page .metrics>div{color:var(--soft);font-size:14px;margin:0;padding:12px}
+.sb-page .metrics b{display:block;color:var(--ink);font-size:18px;margin-top:3px}
+.sb-page :is(details,footer){border-top:1px solid var(--rule);margin-top:12px}
+.sb-page summary{padding:13px 0;cursor:pointer;font-weight:600;font-size:15px}
+.sb-page .control>summary{color:var(--accent)}
+.sb-page .buttons{justify-content:start;margin:14px 0}
+.sb-page button{font:inherit;cursor:pointer;border:1px solid #d2d6da;border-radius:10px;font-size:14px;font-weight:650;color:var(--ink);background:white;min-height:44px;padding:8px 14px}
+.sb-page button:hover{background:#f3f4f6}
+.sb-page .danger{color:#962d19;border-color:#e6bfb9}
+.sb-page .lineage form{margin:13px 0}
+.sb-page code{display:block;color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+.sb-page footer{font-size:14px;padding-top:6px}
+@media(max-width:600px){
+  .sb-page{padding-top:18px}
+  .sb-page nav{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:20px 0 16px;border:0}
+  .sb-page nav a{justify-content:center;text-align:center;background:white;border:1px solid var(--rule);border-radius:9px;font-size:14px;padding:9px 3px}
+  .sb-page nav a[aria-current]{background:#202226;color:white}
+  .sb-page nav a:last-child{grid-column:1/-1}
+  .sb-page .buttons button{flex:auto}
+}

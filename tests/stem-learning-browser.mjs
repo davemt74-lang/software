@@ -6,11 +6,13 @@ import {createHash} from 'node:crypto';
 
 export async function learningChecks(browser,f){
   const root=path.join(f.root,'learning');
-  for(const dir of ['includes','admin'])fs.mkdirSync(path.join(root,dir),{recursive:true});
-  for(const name of ['my-soundbase.php','stem-learning.css','admin/stem-soundbase.php','includes/ai-service-usage-v1.php',
+  for(const dir of ['includes','admin','assets/css'])fs.mkdirSync(path.join(root,dir),{recursive:true});
+  for(const name of ['my-soundbase.php','chat.css','assets/css/music-soundbase-v1.css','stem-learning.css','admin/stem-soundbase.php','includes/ai-service-usage-v1.php',
     ...fs.readdirSync('includes').filter(x=>/^stem-.*\.php$/.test(x)).map(x=>'includes/'+x)]){
     fs.copyFileSync(name,path.join(root,name));
   }
+  fs.writeFileSync(path.join(root,'includes/main-sidebar.php'),'<aside class="chat-sidebar" data-active="<?= e($mainSidebarActive) ?>">VP3</aside>');
+  fs.writeFileSync(path.join(root,'includes/member-header.php'),'<header><?= e($memberHeaderTitle) ?></header>');
   for(const name of ['_header','_footer'])fs.writeFileSync(path.join(root,'admin',name+'.php'),'');
   fs.writeFileSync(path.join(root,'includes/bootstrap.php'),`<?php
     session_start();
@@ -56,6 +58,9 @@ export async function learningChecks(browser,f){
     assert.equal(resp.status(),200);assert.match(resp.headers()['cache-control'],/private, no-store/);
     assert.match(await text(),/AI Listening · Off/);
     assert.equal(await page.locator('script').count(),0);
+    assert.equal(await page.locator('.chat-sidebar').getAttribute('data-active'),'music_soundbase');
+    assert.equal(await page.locator('.chat-main header').innerText(),'My Soundbase');
+    assert.equal(await page.locator('.sb-page').evaluate(e=>getComputedStyle(e).colorScheme),'light');
     await fits();await tab('Learning');
     assert.match(await text(),/Prefer · Soften treble[\s\S]*Average strength you chose · 1.0 dB/);
     await fits();await shot('preferences');

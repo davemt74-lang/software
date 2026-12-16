@@ -54,7 +54,9 @@ function music_intake_scope_v1(PDO $pdo,array $user,int $workspaceId,bool $lock=
 {
     $id=(int)($user['id']??0);
     if($id<1||$workspaceId<1||$workspaceId>2147483647||(function_exists('db')&&db()!==$pdo))throw new RuntimeException('Choose your current Music Workspace.',403);
-    if(function_exists('current_user')){$viewer=current_user();if(!$viewer||(int)$viewer['id']!==$id)throw new RuntimeException('Your signed-in account changed.',403);}
+    $folderKey=$user['music_folder_key']??null;
+    if($folderKey instanceof MusicFolderKeyV1)$folderKey->check($pdo,$id,$workspaceId,$lock);
+    elseif(function_exists('current_user')){$viewer=current_user();if(!$viewer||(int)$viewer['id']!==$id)throw new RuntimeException('Your signed-in account changed.',403);}
     if(function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)throw new RuntimeException('Song intake requires the signed-in workspace manager.',403);
     $suffix=$lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
     $q=$pdo->prepare('SELECT * FROM users WHERE id=? AND is_active=1'.$suffix);$q->execute([$id]);$live=$q->fetch(PDO::FETCH_ASSOC);
@@ -64,6 +66,7 @@ function music_intake_scope_v1(PDO $pdo,array $user,int $workspaceId,bool $lock=
         $q=$pdo->prepare('SELECT team_role FROM artist_team_members WHERE artist_user_id=? AND member_user_id=?'.$suffix);$q->execute([(int)$workspace['artist_user_id'],$id]);$q->fetchAll();}
     music_song_metadata_v1_require_manager($pdo,$workspaceId,$live);
     if(!music_intake_ready_v1($pdo))throw new MusicIntakeUpgradeRequiredV1();
+    if($folderKey instanceof MusicFolderKeyV1)$live['music_folder_key']=$folderKey;
     return ['user'=>$live,'owner_user_id'=>$id,'workspace'=>['id'=>$workspaceId,'name'=>(string)$workspace['workspace_name']]];
 }
 
@@ -445,6 +448,8 @@ final class MusicIntakeVerifiedAssetsV1
         if(!$catalog||!$recording||(int)$catalog['source_track_id']<1||(int)$catalog['is_published']!==0||$catalog['audio_path']!==($this->copies['master']??null))throw new RuntimeException('The canonical intake song did not retain its exact verified master.',409);
         $q=$pdo->prepare('SELECT payload_hash,catalog_track_id FROM music_catalog_requests_v1 WHERE workspace_id=? AND user_id=? AND request_key=?');$q->execute([$workspaceId,$scope['owner_user_id'],$this->input['request_key']]);$canonical=$q->fetch(PDO::FETCH_ASSOC);
         if(!$canonical||!hash_equals($canonical['payload_hash'],$this->hash)||(int)$canonical['catalog_track_id']!==$catalogId)throw new RuntimeException('The canonical request receipt is unavailable.',409);
+        $folderKey=$scope['user']['music_folder_key']??null;
+        if($folderKey instanceof MusicFolderKeyV1)$folderKey->record($pdo,$row['item_id'],$this->state['master']['sha256'],$catalogId);
         $receipt=['catalog_track_id'=>$catalogId,'recording_id'=>$recording['recording_id'],'work_id'=>$recording['work_id'],'production_track_id'=>(int)$catalog['source_track_id'],
             'asset_id'=>$recording['current_asset_id'],'cover_photo_id'=>(int)($catalog['cover_photo_id']??0)?:null,'created_at'=>gmdate('c')];
         $q=$pdo->prepare("UPDATE music_intake_sessions_v1 SET status='committed',receipt_json=?,updated_at=? WHERE session_id=? AND workspace_id=? AND user_id=? AND receipt_json IS NULL");

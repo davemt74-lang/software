@@ -137,6 +137,7 @@ $musicModules=[
     ['agent-media-research-v1.php','vp3_media_research_schema_v1','vp3_media_research_fields_v1','vp3_media_research_ready_v1'],
     ['music-performance-v1.php','vp3_music_performance_schema_v1','vp3_music_performance_fields_v1','vp3_music_performance_ready_v1'],
     ['music-catalog-review-v1.php','music_catalog_review_schema_v1','music_catalog_review_fields_v1','music_catalog_review_ready_v1'],
+    ['music-folder-v1.php','music_folder_schema_v1','music_folder_row_v1','music_folder_ready_v1'],
     ['music-intake-v1.php','music_intake_schema_v1','music_intake_fields_v1','music_intake_ready_v1'],
     ['music-stem-recovery-v1.php','music_stem_recovery_schema_v1','music_stem_recovery_json_v1','music_stem_recovery_ready_v1'],
 ];
@@ -145,6 +146,7 @@ $musicTables=[
     'media_research_saved_v1'=>'provenance_json', 'media_research_requests_v1'=>'request_hash',
     'music_performance_snapshots_v1'=>'review_nonce',
     'music_catalog_review_plans_v1'=>'receipt_json',
+    'music_folder_links_v1'=>'token_hash','music_folder_files_v1'=>'message_id',
     'music_intake_sessions_v1'=>'receipt_json', 'music_stem_recovery_v1'=>'cleaned_at',
     'music_stem_recovery_operations_v1'=>'response_json',
 ];

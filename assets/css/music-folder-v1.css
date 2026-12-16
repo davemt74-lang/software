@@ -1,0 +1,18 @@
+#musicFolderOpen{gap:7px;cursor:pointer;font-family:inherit;font-size:inherit}
+#musicFolder{box-sizing:border-box;width:min(520px,calc(100vw - 28px));max-height:90dvh;overflow:auto;margin:auto;border:1px solid #e2e5e7;border-radius:18px;background:#fff;padding:clamp(16px,4vw,26px);font-size:15px;line-height:1.5;color:#30373e;box-shadow:0 18px 70px #14171c33;overflow-wrap:anywhere}
+#musicFolder::backdrop{background:#12171c60}
+#musicFolder [hidden]{display:none}
+#musicFolder .mf-head,#musicFolder .mf-footer,#musicFolder [data-pair]{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#musicFolder .mf-footer{flex-wrap:wrap;border-top:1px solid #e3e6e9;padding-top:16px}
+#musicFolder h2{margin:3px 0;font-size:22px;line-height:1.2;letter-spacing:-.02em}
+#musicFolder small,#musicFolder .mf-note{color:#59636c;font-size:13px}
+#musicFolder .ml-btn{font:inherit;font-size:14px;font-weight:650;cursor:pointer;justify-content:center;min-width:44px}
+#musicFolder ol{padding-left:20px}
+#musicFolder li{padding:3px 0 5px 4px}
+#musicFolder a{color:#07645b;font-weight:650;text-underline-offset:3px}
+#musicFolder [role=status]{font-weight:600;background:#eff6f3;border-radius:10px;padding:10px 14px;color:#175449}
+#musicFolder [role=status][data-error],#musicFolder [data-action=disconnect]{color:#9d3529}
+#musicFolder [data-pair]{margin:12px 0;align-items:end;flex-wrap:wrap}
+#musicFolder label{flex:1 1 170px;font-size:13px}
+#musicFolder input{display:block;width:100%;min-width:0;box-sizing:border-box;border:1px solid #dadde1;border-radius:9px;font-family:monospace;height:44px;margin-top:4px;padding:8px}
+#musicFolder [data-summary]{white-space:pre-line}

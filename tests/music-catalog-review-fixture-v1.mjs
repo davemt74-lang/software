@@ -20,6 +20,7 @@ export async function startMusicCatalogReviewFixture({install=true,seed=true}={}
   try{
     const files=['api/music-catalog-review-v1.php','includes/music-catalog-review-v1.php',
       'tests/fixtures/music-catalog-review-v1.php','music-library.php','music-file-repair.php',
+      'includes/music-folder-dialog-v1.php','assets/js/music-folder-v1.js','assets/css/music-folder-v1.css',
       'includes/music-song-metadata-form-v1.php','includes/music-workspace-resources-v331.php',
       'assets/js/music-song-metadata-form-v1.js','assets/css/music-song-metadata-form-v1.css',
       'chat.css','member-shell-v77.js','chat-header-ui.css','member-page-scroll.css','agent-ui-v034.css','stonefellow-ui.css'];

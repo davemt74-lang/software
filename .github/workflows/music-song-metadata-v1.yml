@@ -18,6 +18,7 @@ on:
       - 'chat-legacy-v108.php'
       - 'chat.js'
       - 'chat.css'
+      - 'assets/music/VP3-Music-Folder.ps1'
       - 'assets/css/music-*.css'
       - 'assets/js/music-*.js'
       - 'setup.php'
@@ -217,6 +218,7 @@ jobs:
           VP3_PHP_BINARY: php
         run: |
           node tests/music-intake-api-v1.mjs
+          node tests/music-folder-api-v1.mjs
           node tests/music-stem-recovery-api-v1.mjs
           node tests/music-intake-authority-api-v1.mjs
       - name: Supported PHP current catalog authority over actual HTTP
@@ -301,6 +303,7 @@ jobs:
         env:
           VP3_PHP_BINARY: php
         run: |
+          MUSIC_FOLDER_BROWSER=chromium MUSIC_FOLDER_PWSH=pwsh node tests/music-folder-api-v1.mjs
           MUSIC_INTAKE_BROWSER=chromium MUSIC_INTAKE_ARTIFACT_DIR=artifacts/music-intake-v1/chromium node tests/music-intake-browser-v1.mjs
           MUSIC_INTAKE_BROWSER=webkit MUSIC_INTAKE_ARTIFACT_DIR=artifacts/music-intake-v1/webkit node tests/music-intake-browser-v1.mjs
       - name: Save intake qualification images

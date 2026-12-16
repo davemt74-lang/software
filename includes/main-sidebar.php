@@ -149,6 +149,7 @@ if(isset($mainSidebarLinkIndex['music_workspace'])){
     $musicLinks=[
         'music_workspace'=>['Music Workspace','/music-workspace.php','♫'],
         'music_library'=>['Music Library','/music-library.php','♪'],
+        'music_soundbase'=>['My Soundbase','/my-soundbase.php','≋'],
         'music_releases'=>['Releases','/music-releases.php','◈'],
         'music_player'=>['Music Player','/player.php','▶'],
     ];
@@ -360,7 +361,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
 <script src="<?= e(url('/agent-ui-v034.js?v=compact-sidebar-20261110')) ?>" defer></script>
 <?php if ($mainSidebarCanChat): ?><script src="<?= e(url('/coding-canvas-sidebar-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-sidebar-v1.js'), 0, 12))) ?>" defer></script><?php endif; ?>
 <?php if ($mainSidebarCodingCanvas): ?>
-<script>window.VP3_CODING_CANVAS_V1=<?= json_encode([
+<script<?php if(isset($soundbaseNonce)): ?> nonce="<?= e($soundbaseNonce) ?>"<?php endif; ?>>window.VP3_CODING_CANVAS_V1=<?= json_encode([
     'endpoint' => url('/api/coding-canvas-v1.php'), 'csrf' => csrf_token(),
     'usageUrl' => url('/ai-usage.php'),
     'artworkEndpoint' => url('/api/coding-canvas-artwork-v1.php'),

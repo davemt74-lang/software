@@ -2,6 +2,10 @@
 
 ## Current state
 
+[Music folder uploads](SONG-INTAKE-RECOVERY.md#automatic-music-folder-uploads) use an opt-in Windows task and
+the existing Cloud intake and draft catalog. Run Database Upgrade once. Artist Soundbase now shares the
+member header and navigation, with a light history view. Listening permissions and Studio audio policy are unchanged.
+
 [Named mix versions](STEM-INSPECTION.md#phase-12--named-mix-versions) turns open notes into a private version of a song.
 The artist can audition coordinated automation, request blind feedback on several passages, apply one undo group
 and measure the complete mix. Run Database Upgrade to add the version and passage tables. No HomeServer change is required.

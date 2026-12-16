@@ -93,7 +93,7 @@ if (!$memberHeaderRuntimeRendered):
 <?php if ($memberHeaderRenderAgentVoiceAssets): ?><script data-member-agent-voice-menu src="<?= e(url('/member-agent-voice-menu.js?v=' . $memberAgentVoiceMenuBuild)) ?>" defer></script><?php endif; ?>
 <?php if ($memberHeaderCanChat): ?>
 <link rel="stylesheet" data-chat-notification-drawer href="<?= e(url('/chat-notifications-drawer-v240.css?v=' . $memberHeaderNotificationBuild)) ?>">
-<script data-chat-notification-drawer-config>window.VP3_NOTIFICATION_DRAWER=<?= json_encode([
+<script data-chat-notification-drawer-config<?php if(isset($soundbaseNonce)): ?> nonce="<?= e($soundbaseNonce) ?>"<?php endif; ?>>window.VP3_NOTIFICATION_DRAWER=<?= json_encode([
   'endpoint'=>url('/api/chat-notifications-brain-v240.php'),
   'csrf'=>csrf_token(),
   'build'=>$memberHeaderNotificationBuild,

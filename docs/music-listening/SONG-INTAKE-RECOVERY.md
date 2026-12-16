@@ -174,3 +174,36 @@ candidate logs are inspected; CI registration alone is not execution evidence.
 Local MariaDB results are identified separately and do not substitute for hosted
 MySQL 8 qualification on either supported PHP version. The existing browser and
 retained importer gates remain part of complete release qualification.
+
+## Automatic music folder uploads
+
+Run **Admin → Database Upgrade**, then **Music Library → Map folder on computer**. Accounts with several artist
+workspaces choose the destination first. Only track managers can enroll. One connection is available per account
+and workspace. Keep the browser open for setup. Download the Windows helper, run it with PowerShell on the
+computer with the files, create a code and paste it into the prompt. Check the HTTPS address, select one local
+folder, confirm the existing-file choice and verify the destination workspace. Codes are single-use and expire
+in ten minutes. Disconnect an incomplete setup before pairing again.
+
+The Windows task runs every minute as the signed-in user, including with the browser closed. A Cloud scheduler
+cannot inspect an unmounted PC directory. Sleeping or signed-out computers catch up on a later scan. No new
+hosting cron or HomeServer installation is needed. Windows must permit the script to run. On a managed PC
+follow the organization's signing policy. Do not relax system security settings.
+
+The task reads top-level MP3, M4A, OGG and WAV files only, excluding links, hidden files and subdirectories.
+Use a dedicated local folder. Existing files are skipped by default. It waits at least a minute after a write
+and opens each file against concurrent writers. The local index remembers successful versions. The server verifies
+chunks and the final SHA-256, then records the canonical draft and its receipt together. Identical folder uploads
+by the same user to that workspace resolve to the same draft even after renaming. Changed audio creates another
+draft. The scanner never modifies or deletes source audio. Existing manual catalog uploads are independent.
+
+**Review song** opens the exact editor. **Mark reviewed** acknowledges the card without publishing the recording
+or starting an AI listening request. The existing private Main Feed receives only a generic message. Details
+are loaded for the uploader after checking current workspace rights. The next scan retries pending posts when
+a feed is available. No background sidebar chat is created.
+
+Use **Refresh status**, **Pause uploads**, **Resume uploads** or **Disconnect** in the mapping dialog.
+Disconnect immediately invalidates the upload key. The Windows task removes itself at its next authenticated
+rejection. For an offline computer, remove the specific VP3 Music task from Windows Task Scheduler and its
+matching local setup directory under %LOCALAPPDATA%\VP3\Music. The local last-scan.log records file errors.
+No browser password or session cookie is stored in the helper. Windows protects the per-connection key for
+the current user. The local path and local index remain on the PC.
