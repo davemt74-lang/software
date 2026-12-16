@@ -280,7 +280,11 @@ try {
             throw new RuntimeException('This email-connected Canvas uses read-only app data.',403);
         }
         $result = match ($action) {
-            'list' => ['canvases'=>vp3_coding_canvas_list_v1($pdo,$user,$aid),'command_catalog'=>array_values(vp3_coding_canvas_command_library_v1())],
+            'list' => [
+                'canvases'=>vp3_coding_canvas_list_v1($pdo,$user,defined('VP3_PHONE_AGENT_NATIVE_V1') ? $aid : null),
+                'owner_id'=>(int)$user['id'],
+                'command_catalog'=>array_values(vp3_coding_canvas_command_library_v1())
+            ],
             'recover_copy' => vp3_canvas_recover_copy_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$stateRevision,
                 is_string($input->copy_id??null)?$input->copy_id:''),
             'open' => vp3_coding_canvas_read_v1($pdo, $user, $aid, $canvasId, $revision),

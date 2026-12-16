@@ -105,7 +105,7 @@ try{
   // A response collected under the previous private Chat cannot restore its summary.
   await page.goto(server.base+'/chat.php?agent=7&conversation_id=11');await ready();hubDelay=delay();const heldHub=hubDelay;
   await page.evaluate(()=>window.VP3AgentActivityHub.openSpecialist('marketing',document.getElementById('chatInput'),{label:'Marketing',fullReport:true}));await arrived(heldHub);
-  await page.evaluate(()=>document.getElementById('newChatButton').click());heldHub.release.resolve();await heldHub.finished.promise;
+  await page.locator('#newChatButton').press('Enter');heldHub.release.resolve();await heldHub.finished.promise;
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   check(await summary().count()===0&&!(await page.locator('body').innerText()).includes('Private T-shirt listing'),'late summary cannot return after the actual New Chat lifecycle');
   check(requests.filter(row=>row.path.endsWith('/marketing-followthrough-v1.php')).every(row=>row.method==='GET'),'all automatic and detail reads use the canonical query-only endpoint');

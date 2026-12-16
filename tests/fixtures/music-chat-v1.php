@@ -191,15 +191,15 @@ function music_chat_http_chat_v1(): never
         in_array($error->getCode(),[401,403,404,409,410,419,422,503],true)?$error->getCode():500);}
 }
 
-function music_chat_http_page_v1(): void
+function music_chat_http_page_v1(int $mainFeedId = 42): void
 {
     $template=(string)file_get_contents(STONEFELLOW_ROOT.'/chat-legacy-v108.php');
     $start=strpos($template,'<section'."\n".'        class="chat-now-playing"');
     $end=strpos($template,'<form class="chat-composer"');
     $nowPlaying=$start!==false&&$end!==false?substr($template,$start,$end-$start):'';
-    $cid=(int)($_GET['conversation_id']??42);$agent=(int)($_GET['agent_id']??7);$owner=(int)($_SERVER['HTTP_X_USER']??11);
+    $cid=(int)($_GET['conversation_id']??$mainFeedId);$agent=(int)($_GET['agent_id']??7);$owner=(int)($_SERVER['HTTP_X_USER']??11);
     $config=['userId'=>$owner,'agentId'=>$agent,'endpoint'=>'/api/chat.php','playbackEndpoint'=>'/api/playback.php',
-        'libraryEndpoint'=>'/api/player-library-v76.php','csrf'=>csrf_token(),'initialConversationId'=>$cid,'initialView'=>'chat'];
+        'libraryEndpoint'=>'/api/player-library-v76.php','csrf'=>csrf_token(),'initialConversationId'=>$cid,'mainFeedConversationId'=>$mainFeedId,'initialView'=>'chat'];
     $music=['endpoint'=>'/api/music-chat-v1.php','csrf'=>csrf_token(),'userId'=>$owner,'agentId'=>$agent];
     $youtube=['endpoint'=>'/api/chat-youtube-playback-v1.php','csrf'=>csrf_token(),
         'captureKey'=>vp3_youtube_capture_key_v1(db(),$owner),'resumeCapture'=>true,'watchCapture'=>true,'connections'=>'/connections.php'];

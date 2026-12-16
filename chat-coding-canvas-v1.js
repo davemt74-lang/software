@@ -79,7 +79,7 @@
   const headerActions = node('div','','vp3-coding-canvas-controls');
   headerActions.append(editor,close);
   const catalogLink=node('a','← My canvases','vp3-canvas-catalog-link');
-  catalogLink.href=sourceBasePath+'/canvases.php?agent='+encodeURIComponent(agent||'system');
+  catalogLink.href=sourceBasePath+'/canvases.php';
   const titleGroup=node('div','','vp3-canvas-title-group');titleGroup.append(catalogLink,heading);
   const revisionBadges=node('div','','vp3-canvas-revision-badges');revisionBadges.setAttribute('aria-label','Canvas revision status');
   titleGroup.append(revisionBadges);
@@ -552,7 +552,7 @@
   function phoneCurrent(capture){return capture&&capture.epoch===epoch&&matches()&&scope()===capture.conversation&&current?.canvas.id===capture.canvas&&current?.revision?.id===capture.revision;}
   function closePhoneDelivery(){phoneController?.abort();phoneController=null;phoneCapture=null;phoneTargets=[];phoneWriting=false;phoneIntent=null;if(phoneDialog.open)phoneDialog.close();}
   phoneDialog.addEventListener('cancel',()=>closePhoneDelivery());
-  phoneSelect.addEventListener('change',()=>{phoneIntent=null;const p=phoneTargets.find(p=>p.id===phoneSelect.value);phoneAgreement.checked=p?.agent_access?.enabled===true&&p.agent_access.agent_id===agent;phoneControls();});
+  phoneSelect.addEventListener('change',()=>{phoneIntent=null;const p=phoneTargets.find(p=>p.id===phoneSelect.value);phoneAgreement.checked=p?.agent_access?.enabled===true&&p.agent_access.agent_id===current?.canvas?.agent_id;phoneControls();});
   phoneAgreement.addEventListener('change',()=>{phoneControls();});
   function phoneControls(){sendPhoneConfirm.disabled=phoneWriting||!reviewPhoneVersion.hidden||!phoneCurrent(phoneCapture)||!phoneAgreement.checked||!phoneTargets.some(p=>p.id===phoneSelect.value);phoneSelect.disabled=phoneWriting||!phoneTargets.length;phoneAgreement.disabled=phoneWriting||!phoneTargets.length||!reviewPhoneVersion.hidden;}
   async function openPhoneDelivery(){
@@ -567,7 +567,7 @@
       if(!result.phones.every(p=>p&&typeof p.id==='string'&&/^[a-f0-9]{32}$/.test(p.id)&&typeof p.name==='string'&&Number.isSafeInteger(p.generation)&&Number.isSafeInteger(p.agent_access?.revision)))throw Error('Connected phone details could not be verified. Reopen Send to phone to retry.');
       phoneTargets=result.phones;
       for(const p of phoneTargets){const option=node('option',p.name);option.value=p.id;phoneSelect.append(option);}
-      const selectedPhone=phoneTargets[0];phoneAgreement.checked=selectedPhone?.agent_access?.enabled===true&&selectedPhone.agent_access.agent_id===agent;
+      const selectedPhone=phoneTargets[0];phoneAgreement.checked=selectedPhone?.agent_access?.enabled===true&&selectedPhone.agent_access.agent_id===current?.canvas?.agent_id;
       phoneStatus.textContent=phoneTargets.length?'Choose the phone that should receive this Canvas.':'No approved phones are connected. Connect and approve a phone in Phone Tracking first.';
       if(phoneTargets.length && Number.isSafeInteger(result.delivery_revision) && result.delivery_revision!==capture.revision){
         capture.deliveryRevision=result.delivery_revision;
@@ -1162,7 +1162,7 @@
       [visitorPreviewLink,'visitor',review?.revision === revision && review?.can_preview]]) {
       link.hidden = !available || !enabled;
       if (link.hidden) link.removeAttribute('href');
-      else link.href = sourceBasePath+'/canvas-app.php?'+new URLSearchParams({preview:mode,agent,canvas:current.canvas.id,revision});
+      else link.href = sourceBasePath+'/canvas-app.php?'+new URLSearchParams({preview:mode,agent:current.canvas.agent_id,canvas:current.canvas.id,revision});
     }
     reviewSummary.hidden = !review || review.revision !== revision;
     const sources = Array.isArray(review?.commands) ? review.commands.map(key => key.replace(/^public-/,'').replaceAll('-',' ')) : [];
@@ -1292,7 +1292,7 @@
     const endpoint = new URL('profile-canvases-v1.php',new URL(cfg.endpoint,location.href));
     const response = await fetch(endpoint,{
       method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},signal,
-      body:JSON.stringify({action,csrf_token:cfg.csrf,agent_id:agent,conversation_id:conversationId,...payload})
+      body:JSON.stringify({action,csrf_token:cfg.csrf,...payload,...requestScope(payload,conversationId)})
     });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'Profile visibility could not be loaded.');
@@ -1861,7 +1861,7 @@
       : settings.mode === 'select_draft' ? 'Select the current private draft to attach an image. The existing public version stays online.'
       : settings.mode === 'draft_copy' ? 'Attaching a photo creates a private draft and keeps the public version online.'
       : image ? (image.available ? 'Attached photo · ' : 'The attached original is unavailable · ') + image.title
-      : current?.canvas?.conversation_id !== scope() ? 'Open this Canvas in its original Chat to add an image.'
+      : current?.canvas?.conversation_id !== canvasScope(current?.canvas?.id).conversation_id ? 'Open this Canvas in its original Chat to add an image.'
       : 'No photo attached to this version.';
     const choice = libraryRows.get(Number(librarySelect.value));
     const editable = libraryImageEditable();
@@ -1979,6 +1979,21 @@
     }
   }
 
+  // Chat stays where the owner left it. Existing Canvas operations retain the
+  // saved storage references validated by the API, including older system apps.
+  let library = new Map(), libraryRequest = null;
+  function canvasScope(id,conversationId = scope()) {
+    const item = library.get(id);
+    return item && item.agent_id !== agent
+      ? {agent_id:item.agent_id,conversation_id:item.conversation_id}
+      : {agent_id:agent,conversation_id:conversationId};
+  }
+  function requestScope(payload,conversationId) {
+    const id = payload.canvas_id || (payload.run_id && payload.run_id === job?.run_id ? job.canvas_id :
+      payload.request_id && payload.request_id === lastIntent?.id ? lastIntent.canvasId : null);
+    return canvasScope(id,conversationId);
+  }
+
   async function api(action,payload = {},conversationId = scope(),signal) {
     if (!matches()) throw new Error('Private Canvas is available in your own Chat.');
     const controller = new AbortController();
@@ -1996,7 +2011,7 @@
       const operation = (async () => {
         const response = await fetch(cfg.endpoint,{
           method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},signal:controller.signal,
-          body:JSON.stringify({action,csrf_token:cfg.csrf,agent_id:agent,conversation_id:conversationId,...payload})
+          body:JSON.stringify({action,csrf_token:cfg.csrf,...payload,...requestScope(payload,conversationId)})
         });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.ok) throw Object.assign(new Error(typeof data?.error === 'string' ? data.error : 'Canvas request did not complete.'),{status:response.status});
@@ -2020,7 +2035,7 @@
     if (!cfg.artworkEndpoint || sourceEditor?.dirty() || frame?.localSource || frame?.workflowMode || document.hidden || suspended || !shown() || !matches() || !current?.canvas || !current?.revision) return;
     const {canvas,revision} = current;
     const binding = String(window.STONEFELLOW_CHAT?.workingAttentionBinding || '');
-    const context = {canvasId:canvas.id,revision:revision.id,conversationId:scope(),agentId:agent,ownerId:owner,binding};
+    const context = {canvasId:canvas.id,revision:revision.id,conversationId:scope(),agentId:agent,ownerId:owner,binding,storage:canvasScope(canvas.id)};
     if (!context.conversationId) return;
     if (!canvas.icon_url) window.dispatchEvent(new CustomEvent('vp3:canvas-preview-tested',{detail:context}));
     const capture = window.VP3CanvasThumbnailV1?.capture;
@@ -2060,7 +2075,7 @@
     if (!currentContext() || typeof image !== 'string' || image.length > 90000 || !/^[a-zA-Z0-9+/]+=*$/.test(image)) return;
     try {
       const response = await fetch(cfg.artworkEndpoint,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({action:'save_artwork',csrf_token:cfg.csrf,agent_id:agent,conversation_id:candidate.conversationId,
+        body:JSON.stringify({action:'save_artwork',csrf_token:cfg.csrf,...canvasScope(candidate.canvasId,candidate.conversationId),
           canvas_id:candidate.canvasId,revision:candidate.revision,kind:'thumbnail',image_base64:image})});
       const saved = await response.json().catch(() => null);
       if (!response.ok || !currentContext() || saved?.canvas?.id !== candidate.canvasId
@@ -2386,23 +2401,32 @@
     const stillCurrent = () => version === epoch && conversation === scope() && matches() && !suspended && !document.hidden;
     let data;
     try {
-      data = await api('list',{},footerOnly ? 0 : conversation);
+      libraryRequest = api('list',{},footerOnly ? 0 : conversation);
+      data = await libraryRequest;
     } catch (error) {
       if (stillCurrent() && request > commandCatalogRequest && !commandCatalog) renderCommandCatalog(null);
       throw error;
+    } finally {
+      if (request === listRequest) libraryRequest = null;
     }
     if (!stillCurrent()) return;
     if (request > commandCatalogRequest) {
       commandCatalogRequest = request;
       renderCommandCatalog(data.command_catalog);
     }
-    if (!Array.isArray(data.canvases)) throw new Error('Saved canvases could not be loaded.');
+    if (!Array.isArray(data.canvases) || (data.owner_id !== undefined && data.owner_id !== owner)) {
+      throw new Error('Saved canvases could not be loaded.');
+    }
     const canvases = data.canvases.filter(item => typeof item?.id === 'string' && canvasIdPattern.test(item.id)
-      && item.agent_id === agent && typeof item.title === 'string' && item.title.trim());
-    if (request === listRequest) renderAppIcons(canvases.filter(item => {
-      const revision = item.active_revision || item.draft_revision;
-      return item.hidden !== true && Number.isSafeInteger(revision) && revision > 0;
-    }));
+      && typeof item.title === 'string' && item.title.trim() && Number.isSafeInteger(item.agent_id) && item.agent_id >= 0
+      && (item.agent_id === agent || (data.owner_id === owner && Number.isSafeInteger(item.conversation_id) && item.conversation_id >= 0)));
+    if (request === listRequest) {
+      library = new Map(canvases.map(item => [item.id,item]));
+      renderAppIcons(canvases.filter(item => {
+        const revision = item.active_revision || item.draft_revision;
+        return item.hidden !== true && Number.isSafeInteger(revision) && revision > 0;
+      }));
+    }
     if (!editing() || footerOnly || editorRequest !== editorListRequest) return;
     emailStart.hidden = data.email_start_available !== true;
     picker.replaceChildren(option('Choose a saved canvas',''),...canvases.map(item => option(item.title + (item.hidden === true ? ' (hidden)' : ''),item.id)));
@@ -2429,9 +2453,14 @@
     const fields = {canvas_id:id};
     if (revision) fields.revision = revision;
     try {
+      if (!library.has(id)) {
+        clearTimeout(footerTimer);
+        await (libraryRequest || refreshList(version,true));
+        if (!stillSelected()) return false;
+      }
       const data = await api('open',fields,conversation,controller.signal);
       if (!stillSelected()) return false;
-      if (data.canvas?.id !== id || typeof data.canvas.title !== 'string' || !data.canvas.title.trim() ||
+      if (data.canvas?.id !== id || data.canvas.agent_id !== canvasScope(id,conversation).agent_id || typeof data.canvas.title !== 'string' || !data.canvas.title.trim() ||
         !Number.isSafeInteger(data.revision?.id) || revision !== undefined && data.revision.id !== revision ||
         !Array.isArray(data.revisions) || !data.state || !['html','css','js'].every(key => typeof data.revision.artifact?.[key] === 'string')) {
         throw new Error('This saved Canvas version could not be verified.');
@@ -2510,7 +2539,7 @@
       desktop:next.state === 'running',inline:true,
       viewLabel:ready ? 'Open draft' : 'Open Code / App Canvas',
       onView:ready || working ? () => {
-        if (!matches() || next.conversation_id !== scope()) return;
+        if (!matches() || next.conversation_id !== canvasScope(next.canvas_id).conversation_id) return;
         if (ready) void window.VP3CodingCanvasV1.open(next.canvas_id,next.revision);
         else if (job?.run_id === next.run_id) void openPanel();
       } : null,
@@ -2532,7 +2561,7 @@
   }
 
   function verifyJob(next,conversation) {
-    if (!next || !Number.isSafeInteger(next.run_id) || next.run_id < 1 || next.conversation_id !== conversation
+    if (!next || !Number.isSafeInteger(next.run_id) || next.run_id < 1 || next.conversation_id !== canvasScope(next.canvas_id,conversation).conversation_id
       || !canvasIdPattern.test(next.canvas_id) || !Object.hasOwn(jobLabels,next.state)
       || (next.state === 'ready' && (!Number.isSafeInteger(next.revision) || next.revision < 1))) {
       throw new Error('The saved Coding Agent status could not be verified.');
@@ -2652,6 +2681,7 @@
     const intent = JSON.stringify([conversation,'retry',previous.run_id]);
     if (lastIntent?.intent !== intent) lastIntent = {intent,id:crypto.randomUUID()};
     const attempt = lastIntent;
+    attempt.canvasId = previous.canvas_id;
     attempt.pending = true;
     locked = true;
     updateControls();
@@ -2773,7 +2803,7 @@
       const intent = JSON.stringify([conversation,action,fields]);
       if (lastIntent?.intent !== intent) lastIntent = {intent,id:crypto.randomUUID()};
       attempt = lastIntent;
-      Object.assign(attempt,{pending:true,text,command,composerKey,sourceContext:fields.edit_context?selectedSourceContext:null});
+      Object.assign(attempt,{pending:true,canvasId:fields.canvas_id,text,command,composerKey,sourceContext:fields.edit_context?selectedSourceContext:null});
       fields.request_id = lastIntent.id;
       const data = await api(action,fields,conversation);
       await acceptAdmission(attempt,data.job,version,conversation);
@@ -3064,6 +3094,8 @@
     renderCanvas(null);
     renderJob(null);
     picker.replaceChildren();
+    library.clear();
+    libraryRequest = null;
     renderAppIcons([]);
     report('');
   }
@@ -3134,6 +3166,7 @@
     closeArtworkFrame();
     clearTimeout(footerTimer);
     listRequest++;
+    libraryRequest = null;
     editorListRequest++;
     clearTimeout(resumeTimer);
     clearInterval(resumePoll);

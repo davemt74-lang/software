@@ -492,9 +492,7 @@ if ($pdo) {
         $stmt->execute($adminAgentSurface?[(int)$user['id'],(int)$adminSurfaceAgent['id']]:[(int)$user['id']]);
         $recent = $stmt->fetchAll();
 
-        // v101: message IDs provide a deterministic activity order even when
-        // several messages share the same second-level timestamp.
-        $chatInitialConversationId = agent_chat_v101_latest_conversation_id($pdo,(int)$user['id']);
+        $chatInitialConversationId = (int)$mainFeedId;
     }
 }
 $playerTracksPayload = [];

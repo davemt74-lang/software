@@ -287,17 +287,40 @@ function vp3_coding_canvas_read_v1(PDO $pdo, array $user, int $agentId, string $
     return vp3_coding_canvas_details_v1($pdo, $row, $version);
 }
 
-function vp3_coding_canvas_list_v1(PDO $pdo, array $user, int $agentId): array
+// The private browser library belongs to the signed-in owner. A specific
+// agent is still required by delegated clients such as the connected phone.
+function vp3_coding_canvas_list_v1(PDO $pdo, array $user, ?int $agentId = null): array
 {
-    vp3_coding_canvas_authority_v1($pdo, $user, $agentId);
-    $query = $pdo->prepare('SELECT c.* FROM vp3_coding_canvases_v1 c
+    vp3_coding_canvas_authority_v1($pdo, $user, $agentId ?? 0);
+    $args = [(int)$user['id']];
+    $scope = '';
+    if ($agentId !== null) {
+        $scope = ' AND c.agent_id=?';
+        $args[] = $agentId;
+    } elseif (schema_metadata_table_exists($pdo,'user_agents')) {
+        $scope = ' AND (c.agent_id=0 OR EXISTS (SELECT 1 FROM user_agents a
+            WHERE a.id=c.agent_id AND a.owner_user_id=c.owner_user_id AND a.is_active=1';
+        if (schema_metadata_column_exists($pdo,'user_agents','agent_role')) {
+            $scope .= " AND a.agent_role NOT IN ('profile','platform_admin')";
+        }
+        if (schema_metadata_column_exists($pdo,'user_agents','is_profile_agent')) $scope .= ' AND a.is_profile_agent=0';
+        $scope .= '))';
+    } else {
+        $scope = ' AND c.agent_id=0';
+    }
+    $query = $pdo->prepare('SELECT c.*,h.id AS saved_chat_id FROM vp3_coding_canvases_v1 c
         JOIN artist_transcript_folders_v177 f ON f.id=c.folder_id AND f.created_by_user_id=c.owner_user_id
-        WHERE c.owner_user_id=? AND c.agent_id=? ORDER BY c.updated_at DESC,c.id ASC');
-    $query->execute([(int)$user['id'], $agentId]);
+        LEFT JOIN chat_conversations h ON h.id=c.conversation_id AND h.user_id=c.owner_user_id
+        WHERE c.owner_user_id=?'.$scope.' ORDER BY c.updated_at DESC,c.id ASC');
+    $query->execute($args);
     $canvases = $query->fetchAll(PDO::FETCH_ASSOC);
     if (!$canvases) return [];
     $artwork = vp3_coding_canvas_artwork_projection_v1($pdo, (int)$user['id'], $agentId);
-    return array_map(static fn(array $row): array => vp3_coding_canvas_public_v1($row) + ($artwork[$row['id']] ?? []), $canvases);
+    return array_map(static function (array $row) use ($artwork): array {
+        // Deleting an old chat must not make the owner's saved app inaccessible.
+        $row['conversation_id'] = (int)($row['saved_chat_id'] ?? 0);
+        return vp3_coding_canvas_public_v1($row) + ($artwork[$row['id']] ?? []);
+    }, $canvases);
 }
 
 function vp3_coding_canvas_create_folder_v1(PDO $pdo, array $user, string $id, string $title): int

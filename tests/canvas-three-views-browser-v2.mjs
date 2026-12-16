@@ -37,6 +37,7 @@ let artifact=checklist;
 let state={revision:'b'.repeat(64),value:{ready:false}},requests=[],chatRequests=[],phoneRequests=[],incomingDemo=false,incomingState='running';
 let revisions=[];
 function configureFixture(mode){
+ canvas.agent_id=mode==='owner'?7:0;canvas.conversation_id=mode==='owner'?87:42;
  incomingDemo=mode==='incoming';incomingState='running';
  artifact=mode==='invaders'||incomingDemo?invaders:checklist;
  canvas.title=mode==='invaders'||incomingDemo?'Inbox Invaders':mode==='failed'?'Private Launch Checklist':'Workshop checklist';
@@ -69,7 +70,7 @@ const server=http.createServer(async(req,res)=>{
    send({conversation_id:42,agent_id:0,conversations:[],updates:[],messages:[],settings:{}});return;
   }
   requests.push(body);
-  if(body.action==='list'){send({canvases:[canvas,{...canvas,id:other,title:'Research notes',active_revision:null,draft_revision:1}],command_catalog:[]});return;}
+  if(body.action==='list'){send({owner_id:1,canvases:[canvas,{...canvas,id:other,title:'Research notes',active_revision:null,draft_revision:1}],command_catalog:[]});return;}
   if(body.action==='resume'||body.action==='job'){send({job:incomingDemo?{run_id:77,conversation_id:42,canvas_id:id,state:incomingState,revision:null,operation:'repair',can_retry:incomingState==='failed',reason:incomingState==='failed'?'The model stopped before finishing the app because it reached its output limit.':'',model:{model:'fixture-coder'},live_source_available:true}:null});return;}
   if(body.action==='received_source'){send({received_source:{run_id:77,text:JSON.stringify({title:'Inbox Invaders',html:null,css:null,js:'CanvasUI.text("#score","20");'}),terminal:incomingState==='failed',stop_reason:incomingState==='failed'?'max_tokens':'',duration_ms:18000,can_recover:false}});return;}
   if(body.action==='open'){
@@ -113,7 +114,7 @@ try{
  await catalog.getByRole('button',{name:'Drafts',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===2,'Draft filtering uses real active/draft pointers');
  await catalog.getByRole('button',{name:'Hidden',exact:true}).click();check(await catalog.getByRole('heading',{name:'Hidden app'}).isVisible(),'Hidden apps remain discoverable without inventing an archive state');
  await catalog.getByRole('button',{name:'All',exact:true}).click();await catalog.getByRole('button',{name:'Favorite Workshop checklist',exact:true}).click();await catalog.getByRole('button',{name:'Favorites',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===1,'Favorite filtering works');
- await catalog.getByRole('button',{name:'List',exact:true}).click();await page.reload();await page.locator('.vp3-orb-bar').waitFor();await catalog.getByRole('button',{name:'Favorites',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===1&&await catalog.locator('[data-catalog-list]').getAttribute('data-layout')==='list','Catalog preferences survive reload for the same owner and Agent');
+ await catalog.getByRole('button',{name:'List',exact:true}).click();await page.reload();await page.locator('.vp3-orb-bar').waitFor();await catalog.getByRole('button',{name:'Favorites',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===1&&await catalog.locator('[data-catalog-list]').getAttribute('data-layout')==='list','Catalog preferences survive reload for the same account');
  await page.goto(origin+'/canvases.php?owner=2');await page.locator('.vp3-orb-bar').waitFor();await catalog.getByRole('button',{name:'Favorites',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===0,'Other owners do not inherit favorite choices');
  await page.goto(origin+'/canvases.php');await page.locator('.vp3-orb-bar').waitFor();await catalog.getByRole('button',{name:'Grid',exact:true}).click();await catalog.getByRole('searchbox',{name:'Search canvases'}).fill('no match');check(await catalog.getByRole('heading',{name:'No matching canvases'}).isVisible(),'Catalog search has an actionable empty state');
  await catalog.getByRole('searchbox',{name:'Search canvases'}).fill('');check(await catalog.locator('img[onerror],script').count()===0,'Catalog titles remain escaped text');
@@ -122,6 +123,24 @@ try{
  await page.screenshot({path:out+'/catalog-desktop.png',fullPage:true});
  for(const width of [390,320]){await page.setViewportSize({width,height:900});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Catalog and existing footer fit '+width+'px');await page.screenshot({path:out+'/catalog-'+width+'.png',fullPage:true});}
  await page.setViewportSize({width:1440,height:1000});
+ // A single named agent saved an app before the owner returned to an older system Main Feed.
+ await page.goto(origin+'/chat.php?demo=owner');
+ const savedApp=page.getByRole('group',{name:'Saved Canvas apps'}).getByRole('button',{name:'Workshop checklist'});
+ await savedApp.waitFor();
+ await input.fill('Keep this Main Feed draft');
+ await savedApp.click();
+ await panel.frameLocator('iframe').getByRole('heading',{name:'Workshop checklist'}).waitFor();
+ const opened=requests.filter(r=>r.action==='open').at(-1);
+ check(opened.canvas_id===id&&opened.agent_id===7&&opened.conversation_id===87,'Main Feed opens the exact private app saved under the named identity');
+ check(await input.inputValue()==='Keep this Main Feed draft'&&await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY.conversationId()===42&&STONEFELLOW_CHAT.agentId===0),'Opening an app in place preserves the active Main Feed and draft');
+ check(!chatRequests.some(r=>r.action==='new')&&page.context().pages().length===1,'No chat or extra browser tab is created');
+ await panel.getByRole('button',{name:'Edit app',exact:true}).click();
+ await panel.locator('option[value="'+id+'"]').first().waitFor({state:'attached'});
+ check(await panel.locator('option[value="'+id+'"]').first().textContent()==='Workshop checklist','The saved canvas picker uses the same account library');
+ await page.goto(origin+'/chat.php?demo=owner&canvas_id='+id+'&canvas_revision=1&canvas_edit=1');
+ await panel.frameLocator('iframe').getByRole('heading',{name:'Workshop checklist'}).waitFor();
+ check(requests.filter(r=>r.action==='open').at(-1).agent_id===7,'A cold catalog edit link resolves the same app before opening it');
+ requests.length=0;chatRequests.length=0;
  await page.goto(origin+'/chat.php');await page.waitForFunction(()=>window.VP3CodingCanvasV1&&window.VP3AgentOrb&&STONEFELLOW_CHAT_CONTINUITY?.isReady());
  await page.locator('.chat-main>.chat-topbar').evaluate(el=>window.originalVp3Header=el);await page.locator('.workspace-main-sidebar').evaluate(el=>window.originalVp3Sidebar=el);
  const mainHeader=await page.locator('.chat-main>.chat-topbar').innerHTML(),mainSidebar=await page.locator('.workspace-main-sidebar').evaluate(el=>el.querySelector('strong').outerHTML),footerForm=await page.locator('#chatForm').evaluate(el=>({className:el.className,children:[...el.children].filter(c=>c.id!=='chatStopButton').map(c=>[c.tagName,c.id,c.className])}));

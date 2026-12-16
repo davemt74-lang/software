@@ -207,7 +207,7 @@ if(cloud){
  });
  await test('Conversation history timeout releases restoration and rejects late history',async()=>{
   const b=browser(),timer=clock(b),waiting=deferred();let signal,commits=0;b.document.dispatchEvent=()=>true;
-  Object.assign(b.context,{chatRevision:0,restoringConversation:0,conversationHistoryRead:null,conversationId:1,contextReady:false,lastLoadedMessageId:0,historyAuthority:0,historyParticipant:0,
+  Object.assign(b.context,{chatRevision:0,initialRestorePending:false,restoringConversation:0,conversationHistoryRead:null,conversationId:1,contextReady:false,lastLoadedMessageId:0,historyAuthority:0,historyParticipant:0,
    historyPaging:null,historyPager:null,historyNewerPager:null,historyFocusUnread:false,pendingAssistantMessages:new Map(),
    leaveChat(){b.context.chatRevision++;},api:(_payload,ownedSignal)=>{signal=ownedSignal;return waiting.promise;},
    rememberConversation(){commits++;},restoreDraft(){},recoveryStatus(){},showChatTurnNotice(){},thread:b.element('chatThread'),welcome:null,closeNav(){},setChatCanvasView(){}});
@@ -239,6 +239,7 @@ if(cloud){
   await b.window.loadHistoryForTest(7);assert.equal(retryPayloads[0].compact_history,true);
   await b.window.loadHistoryForTest(8);assert.equal(retryPayloads[1].compact_history,undefined);
   assert.equal(b.context.conversationId,8);assert.equal(b.context.contextReady,true);assert.equal(b.context.restoringConversation,0);assert.equal(commits,2);assert.equal(timer.pending.size,0);
+  assert.equal(b.events.filter(e=>e.type==='vp3:chat-context-ready').length,3,'one completion per manual history request, including the timeout');
  });
  await test('Chat bounds recognizers ending before startup and allows an explicit retry',async()=>{
   const b=browser(),timer=clock(b);let starts=0;

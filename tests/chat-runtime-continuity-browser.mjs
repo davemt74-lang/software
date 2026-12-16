@@ -18,8 +18,9 @@ function gate() {
 
 try {
   for (const {remembered,status,deepLink,expectedLoads,draft} of [
-    {remembered:99,status:400,deepLink:false,expectedLoads:[99,42]},
-    {remembered:99,status:404,deepLink:false,expectedLoads:[99,42]},
+    {remembered:99,status:200,deepLink:false,expectedLoads:[42]},
+    {remembered:99,status:400,deepLink:false,expectedLoads:[42]},
+    {remembered:99,status:404,deepLink:false,expectedLoads:[42]},
     {remembered:99,status:404,deepLink:true,expectedLoads:[42]},
     {remembered:0,status:404,deepLink:false,expectedLoads:[42]},
     {remembered:0,status:404,deepLink:false,draft:{text:'Ordinary draft'},expectedLoads:[42]},
@@ -76,7 +77,7 @@ try {
       assert.equal(await page.locator('#chatRecoveryStatus:not([hidden])').count(),0);
     } finally { await context.close(); }
   }
-  console.log('PASS missing or blank selections open saved Chat, explicit links win and unacknowledged first sends stay recoverable');
+  console.log('PASS stale, missing or blank selections open saved Chat, explicit links win and unacknowledged first sends stay recoverable');
 
   for (const agentId of [0,17]) for (const voice of ['unsupported','off','on']) {
     const context = await browser.newContext();

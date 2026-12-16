@@ -76,7 +76,7 @@ $cognitivePresentationAssetBuild .= '-' . substr(hash('sha256',
 $notificationDrawerAssetBuild = $notificationDrawerBuild . '-' . $cognitiveContextBuild . '-' . $cognitiveTurnBuild . '-' . $cognitiveContinuityBuild . '-' . $cognitiveFollowthroughBuild . '-' . $cognitiveSupervisionBuild . '-' . $cognitiveAutonomyBuild . '-' . $cognitivePortfolioBuild . '-' . $cognitiveForecastBuild . '-' . $cognitiveOptimizationBuild . '-' . $cognitiveResourceBudgetBuild . '-' . $cognitiveReplanningBuild . '-' . $cognitiveCommitmentProtectionBuild . '-' . $cognitiveEconomicsBuild . '-' . $cognitiveBudgetGovernanceBuild . '-' . $cognitiveValueRoiBuild . '-' . $cognitiveDecisionCalibrationBuild . '-' . $cognitiveCurrentStateBuild . '-mission-notices-a5c8-20261011-profile-priority-v1341-20261027-eyes-v1342-activity-v1348r2-longfellow-r3';
 $browserContextBuild = 'browser-context-v2130-20260919';
 $notificationDrawerAssetBuild .= '-pa4b-' . substr(hash('sha256',hash_file('sha256',__DIR__.'/chat-notifications-drawer-v240.js').hash_file('sha256',__DIR__.'/chat-notifications-drawer-v240.css')),0,12);
-$agentIdentityAssetBuild = $agentIdentityBuild . '-activation-v243';
+$agentIdentityAssetBuild = $agentIdentityBuild . '-activation-v243-' . substr(hash_file('sha256', __DIR__.'/chat-agent-identity-v236.js'),0,12);
 $cognitiveCardsAssetBuild = $cognitiveCardsBuild . '-memory-v570';
 $onboardingActivationAssetBuild = 'activation-v243';
 
@@ -177,61 +177,39 @@ try {
     $agentDisplayName = $systemAgentName;
     $agentFeatureReady = $pdoForAgent && user_agent_system_schema_ready_v236($pdoForAgent);
     if ($agentFeatureReady) {
-        if ($requestedAgentId > 0) {
-            $candidate = user_agent_get_v236($pdoForAgent, (int)$user['id'], $requestedAgentId);
-            if ($candidate && !empty($candidate['is_active'])) {
-                $activeUserAgent = $candidate;
-            } else {
-                $requestedAgentId = 0;
-            }
-        } elseif (!$explicitSystemAgent && $requestedAgentRaw === '') {
-            $feed=vp3_main_feed_v1($pdoForAgent,(int)$user['id']);
-            if($feed){
-                $requestedAgentId=$feed['agent_id'];
-                $activeUserAgent=$requestedAgentId?user_agent_get_v236($pdoForAgent,(int)$user['id'],$requestedAgentId):null;
-            }
-            $ownedAgents = $feed?[]:user_agents_list_v236($pdoForAgent, (int)$user['id'], true);
-            if ($ownedAgents) {
-                $preferred = null;
-                foreach ($ownedAgents as $ownedAgent) {
-                    if (!empty($ownedAgent['is_default'])) {
-                        $preferred = $ownedAgent;
-                        break;
-                    }
+        require_once __DIR__.'/includes/agent-chat-boundary-v380.php';
+        $chatOwnerId = (int)$user['id'];
+        $feed = vp3_main_feed_v1($pdoForAgent, $chatOwnerId);
+        // A saved system feed has agent ID zero. Only an account without a feed
+        // needs a default identity. Explicit Agent links keep their own history.
+        if ($requestedAgentRaw === '' && !$feed) {
+            foreach (user_agents_list_v236($pdoForAgent, $chatOwnerId, true) as $ownedAgent) {
+                if (empty($ownedAgent['is_profile_agent']) && $ownedAgent['agent_role'] !== 'profile') {
+                    $activeUserAgent = $ownedAgent;
+                    break;
                 }
-                $activeUserAgent = $preferred ?: $ownedAgents[0];
-                $requestedAgentId = (int)$activeUserAgent['id'];
+            }
+        } else {
+            if ($requestedAgentRaw === '') $requestedAgentId = $feed['agent_id'];
+            if ($requestedAgentId > 0) {
+                $candidate = user_agent_get_v236($pdoForAgent, $chatOwnerId, $requestedAgentId);
+                if ($candidate && !empty($candidate['is_active'])) $activeUserAgent = $candidate;
             }
         }
-
+        $requestedAgentId = (int)($activeUserAgent['id'] ?? 0);
         if ($activeUserAgent) {
             $agentDisplayName = trim((string)$activeUserAgent['display_name']) ?: $systemAgentName;
-            $stmt = $pdoForAgent->prepare('SELECT id FROM chat_conversations WHERE user_id=? AND user_agent_id=? ORDER BY updated_at DESC,id DESC LIMIT 1');
-            $stmt->execute([(int)$user['id'], (int)$activeUserAgent['id']]);
-        } else {
-            $stmt = $pdoForAgent->prepare('SELECT id FROM chat_conversations WHERE user_id=? AND user_agent_id IS NULL ORDER BY updated_at DESC,id DESC LIMIT 1');
-            $stmt->execute([(int)$user['id']]);
         }
-        $agentInitialConversationId = (int)$stmt->fetchColumn();
-
-        $feed=vp3_main_feed_v1($pdoForAgent,(int)$user['id']);
-        if ($feed && $feed['agent_id'] === (int)($activeUserAgent['id'] ?? 0)) {
-            $agentInitialConversationId = $feed['conversation_id'];
-            if ($profileWebmcpReturn === null) {
-                $mainFeedConversationId = $agentInitialConversationId;
-            }
+        $recent = vp3_agent_chat_history_v380($pdoForAgent, $chatOwnerId, $activeUserAgent, (int)($feed['conversation_id'] ?? 0));
+        $requestedConversation = vp3_agent_chat_conversation_v380(
+            $pdoForAgent, (int)($_GET['conversation_id'] ?? 0), $chatOwnerId, $activeUserAgent
+        );
+        if ($feed && $feed['agent_id'] === $requestedAgentId && $profileWebmcpReturn === null) {
+            $mainFeedConversationId = $feed['conversation_id'];
         }
-        $requestedConversationId=max(0,(int)($_GET['conversation_id']??0));
-        if($requestedConversationId>0){
-            if($activeUserAgent){
-                $requestedConversation=$pdoForAgent->prepare('SELECT id FROM chat_conversations WHERE id=? AND user_id=? AND user_agent_id=? LIMIT 1');
-                $requestedConversation->execute([$requestedConversationId,(int)$user['id'],(int)$activeUserAgent['id']]);
-            }else{
-                $requestedConversation=$pdoForAgent->prepare('SELECT id FROM chat_conversations WHERE id=? AND user_id=? AND user_agent_id IS NULL LIMIT 1');
-                $requestedConversation->execute([$requestedConversationId,(int)$user['id']]);
-            }
-            $validatedConversationId=(int)$requestedConversation->fetchColumn();
-            if($validatedConversationId>0)$agentInitialConversationId=$validatedConversationId;
+        $agentInitialConversationId = (int)($requestedConversation['id'] ?? $mainFeedConversationId);
+        if (!$agentInitialConversationId && $requestedAgentRaw !== '') {
+            $agentInitialConversationId = (int)($recent[0]['id'] ?? 0);
         }
         if(is_array($profileWebmcpReturn)&&(int)$profileWebmcpReturn['conversation_id']===0)$agentInitialConversationId=0;
 
@@ -263,7 +241,7 @@ $chatApiEndpoint = $agentFeatureReady
     ? url('/api/chat-v236.php') . ($activeUserAgent ? '?agent=' . (int)$activeUserAgent['id'] : '')
     : url('/api/chat.php');
 if (!$agentFeatureReady) {
-    $mainFeedConversationId = 0;
+    $mainFeedConversationId = (int)($mainFeedId ?? 0);
     $agentInitialConversationId = (int)$chatInitialConversationId;
 }
 $workingAttentionBinding = vp3_catch_up_page_binding_v1($user);
@@ -293,8 +271,6 @@ $mainFeedDestination = $agentFeatureReady && $profileWebmcpReturn === null
         && vp3_participant_scope_v1() === null && !in_array($activeUserAgent['agent_role'] ?? '', ['platform_admin','profile'], true)
         ? ($feed ?? null) : null;
 if ($agentFeatureReady) {
-    require_once __DIR__.'/includes/agent-chat-boundary-v380.php';
-    $recent = vp3_agent_chat_history_v380($pdoForAgent,(int)$user['id'],$activeUserAgent,(int)($feed['conversation_id'] ?? 0));
     // A cross-Agent Main Feed is a navigation link only. Never include the other Agent's history.
     if ($mainFeedDestination && $mainFeedDestination['agent_id'] !== (int)($activeUserAgent['id'] ?? 0)) {
         array_unshift($recent,['id'=>$mainFeedDestination['conversation_id'],'is_main_feed'=>1,'title'=>'Main Feed']);

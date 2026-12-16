@@ -127,12 +127,6 @@ if(isset($mainSidebarLinkIndex['productions'])){
 if ($mainSidebarActive === 'phone_tracking' && isset($phoneChatUrl, $mainSidebarLinkIndex['chat'])) {
     $mainSidebarLinkIndex['chat']['url'] = $phoneChatUrl;
 }
-if (($mainSidebarIsChat || $mainSidebarActive === 'canvases') && isset($mainSidebarLinkIndex['canvases'])) {
-    $mainSidebarCanvasAgent = $_GET['agent'] ?? null;
-    if (is_string($mainSidebarCanvasAgent) && preg_match('/\A(?:system|[1-9][0-9]{0,18})\z/iD',$mainSidebarCanvasAgent) === 1) {
-        $mainSidebarLinkIndex['canvases']['url'] = url('/canvases.php?agent='.rawurlencode(strtolower($mainSidebarCanvasAgent)));
-    }
-}
 if ($mainSidebarIsChat && isset($mainSidebarLinkIndex['hardware_builds'])) {
     $hardwareAgent=$_GET['agent']??null;
     if(is_string($hardwareAgent)&&preg_match('/\A(?:system|[1-9][0-9]{0,18})\z/iD',$hardwareAgent)===1){

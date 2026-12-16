@@ -2,14 +2,25 @@
   'use strict';
   const root=document.querySelector('[data-canvas-catalog]');
   if(!root)return;
-  const owner=Number(root.dataset.owner),agent=Number(root.dataset.agent);
-  if(!Number.isSafeInteger(owner)||owner<1||!Number.isSafeInteger(agent)||agent<0)return;
+  const owner=Number(root.dataset.owner);
+  if(!Number.isSafeInteger(owner)||owner<1)return;
   const cards=[...root.querySelectorAll('[data-catalog-card]')],search=root.querySelector('[data-catalog-search]');
   if(!search)return;
   const status=root.querySelector('[data-catalog-status]'),empty=root.querySelector('[data-catalog-empty]'),list=root.querySelector('[data-catalog-list]');
-  const key='vp3.canvas.catalog.v1:'+owner+':'+agent;
-  let favorites=new Set(),filter='all',layout='grid';
-  try{const saved=JSON.parse(localStorage.getItem(key)||'null');if(saved&&Array.isArray(saved.favorites))favorites=new Set(saved.favorites.filter(id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id)).slice(0,500));if(saved?.layout==='list')layout='list';}catch{}
+  const key='vp3.canvas.catalog.v1:'+owner;
+  const favorites=new Set();
+  let filter='all',layout='grid';
+  try{
+    // Bring forward the owner's existing favorites once, including older system chats.
+    const keys=localStorage.getItem(key)===null ? Object.keys(localStorage).filter(k=>k.startsWith(key+':') && /^\d+$/.test(k.slice(key.length+1))) : [key];
+    for(const savedKey of keys){
+      const saved=JSON.parse(localStorage.getItem(savedKey)||'null');
+      if(Array.isArray(saved?.favorites))for(const id of saved.favorites.slice(0,500)){
+        if(typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id))favorites.add(id);
+      }
+      if(saved?.layout==='list')layout='list';
+    }
+  }catch{}
   const persist=()=>{try{localStorage.setItem(key,JSON.stringify({favorites:[...favorites].slice(0,500),layout}));}catch{status.textContent='Favorites work for this visit. Browser storage is unavailable.';}};
   function render(){
     let visible=0;

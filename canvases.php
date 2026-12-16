@@ -16,38 +16,21 @@ if (!$pdo || !$user) {
     exit('Canvases are unavailable right now.');
 }
 
-$agents = $canvases = [];
-$agentId = 0;
-$agent = null;
+$canvases = [];
 $error = '';
 try {
-    $agents = user_agent_system_schema_ready_v236($pdo) ? user_agents_list_v236($pdo,(int)$user['id'],true) : [];
-    $selection = $_GET['agent'] ?? '';
-    if ($selection === '') {
-        $agentId = (int)($agents[0]['id'] ?? 0);
-    } elseif (!is_string($selection)) {
-        throw new InvalidArgumentException('Choose an available Agent.');
-    } elseif (strcasecmp($selection,'system') !== 0) {
-        $agentId = filter_var($selection,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        if ($agentId === false) throw new InvalidArgumentException('Choose an available Agent.');
-    }
-    $live = vp3_coding_canvas_scope_v1($pdo,$user,$agentId,0);
-    $agent = vp3_agent_chat_resolve_agent_v380($pdo,$live,$agentId);
-    $canvases = vp3_coding_canvas_list_v1($pdo,$live,$agentId);
-} catch (InvalidArgumentException) {
-    http_response_code(400);
-    $error = 'Choose an available Agent to open its canvases.';
+    $live = vp3_coding_canvas_scope_v1($pdo,$user,0,0);
+    $canvases = vp3_coding_canvas_list_v1($pdo,$live);
+    $agentId = vp3_main_feed_v1($pdo,(int)$live['id'],false)['agent_id'] ?? 0;
 } catch (RuntimeException $exception) {
     $status = $exception instanceof PDOException ? 503 : (int)$exception->getCode();
     if (!in_array($status,[403,404,503],true)) $status = 503;
     http_response_code($status);
-    $error = $status === 503 ? 'Canvases are unavailable right now.' : 'You can’t open canvases for this Agent.';
+    $error = $status === 503 ? 'Canvases are unavailable right now.' : 'You can’t open this account’s canvases.';
 }
 
-$agentKey = $agentId ?: 'system';
 $canBuild = $error === '' && personal_capability_has_v242('personal_knowledge.manage',$live);
-$originAccess = [];
-$chatUrl = static fn(array $params = []): string => url('/chat.php?'.http_build_query(['agent'=>$agentKey] + $params,'','&',PHP_QUERY_RFC3986));
+$chatUrl = static fn(array $params = []): string => url('/chat.php?'.http_build_query($params,'','&',PHP_QUERY_RFC3986));
 $artwork = static fn(mixed $value): string => is_string($value) && str_starts_with($value,'/')
     && !str_starts_with($value,'//') && !str_contains($value,'\\') && !preg_match('/[\x00-\x20\x7f]/',$value) ? $value : '';
 $vp3CanvasPageAgentId = $error === '' ? $agentId : null;
@@ -69,20 +52,10 @@ $catalogVersion = substr(hash_file('sha256',__DIR__.'/coding-canvas-catalog-v1.j
   <div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
   <main class="chat-main vp3-canvas-library-main">
     <?php $memberHeaderUser=$user;$memberHeaderActiveKey='canvases';require __DIR__.'/includes/member-header.php'; ?>
-    <section class="vp3-canvas-library" data-canvas-catalog data-owner="<?= (int)$user['id'] ?>" data-agent="<?= (int)$agentId ?>" data-new-url="<?= e($chatUrl(['canvas_new'=>1])) ?>" aria-labelledby="canvasCatalogTitle">
+    <section class="vp3-canvas-library" data-canvas-catalog data-owner="<?= (int)$user['id'] ?>" data-new-url="<?= e($chatUrl(['canvas_new'=>1])) ?>" aria-labelledby="canvasCatalogTitle">
       <header class="vp3-canvas-library-toolbar">
         <div><p class="vp3-canvas-library-eyebrow">YOUR WORKSPACE</p><h1 id="canvasCatalogTitle">My canvases</h1><p class="vp3-canvas-library-subtitle">Your apps, tools and works in progress.</p></div>
         <div class="vp3-canvas-library-tools">
-          <?php if ($agents): ?>
-            <form method="get" action="<?= e(url('/canvases.php')) ?>">
-              <label for="canvasLibraryAgent">Agent</label>
-              <select name="agent" id="canvasLibraryAgent">
-                <option value="system"<?= $agentKey === 'system' ? ' selected' : '' ?>><?= e(system_agent_name()) ?></option>
-                <?php foreach ($agents as $option): ?><option value="<?= (int)$option['id'] ?>"<?= $agentKey === (int)$option['id'] ? ' selected' : '' ?>><?= e($option['display_name']) ?></option><?php endforeach; ?>
-              </select>
-              <button class="vp3-canvas-library-action" type="submit">Show canvases</button>
-            </form>
-          <?php endif; ?>
           <?php if ($canBuild): ?><a class="vp3-canvas-library-action primary" href="<?= e($chatUrl(['canvas_new'=>1])) ?>">+ New canvas</a><?php endif; ?>
         </div>
       </header>
@@ -99,9 +72,8 @@ $catalogVersion = substr(hash_file('sha256',__DIR__.'/coding-canvas-catalog-v1.j
         <p class="vp3-canvas-library-results" data-catalog-status role="status" aria-live="polite"></p>
         <ul class="vp3-canvas-library-list" aria-label="Saved canvases" data-catalog-list>
           <?php foreach ($canvases as $canvas):
-              $id=$canvas['id'];$title=trim($canvas['title'])?:'Untitled canvas';$active=$canvas['active_revision'];$draft=$canvas['draft_revision'];$conversation=$canvas['conversation_id'];
-              $originAccess[$conversation]??=$conversation>0&&vp3_agent_chat_conversation_v380($pdo,$conversation,(int)$live['id'],$agent)!==null;
-              $openParams=['canvas_id'=>$id];if($originAccess[$conversation])$openParams['conversation_id']=$conversation;
+              $id=$canvas['id'];$title=trim($canvas['title'])?:'Untitled canvas';$active=$canvas['active_revision'];$draft=$canvas['draft_revision'];
+              $openParams=['canvas_id'=>$id];
               $icon=$artwork($canvas['icon_url']??null);$thumbnail=$artwork($canvas['thumbnail_url']??null);$editRevision=$draft??$active;
               $hidden=$canvas['hidden']===true;
           ?>
