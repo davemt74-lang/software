@@ -21,8 +21,8 @@ function vp3_task_controls_post_v1(PDO $pdo,array $u,array $p,int $cid,int $mid,
     }
     if(!empty($context['reminder']['occurrence_id'])){
         $q=$pdo->prepare('SELECT * FROM agent_reminder_occurrences_v1 WHERE id=? AND reminder_id=? AND owner_user_id=?');$q->execute([(int)$context['reminder']['occurrence_id'],(int)$context['reminder']['id'],(int)$u['id']]);$o=$q->fetch(PDO::FETCH_ASSOC);
-        if(!$o||($current&&($o['status']!=='pending'||(int)$o['message_id']!==$mid||$o['scheduled_at']!==($context['reminder']['scheduled_at']??''))))throw new RuntimeException('This reminder occurrence changed. Use its latest post.',409);
-        return ['mode'=>'reminder','record'=>vp3_task_controls_record_v1($pdo,$u,$p,'reminder',(int)$context['reminder']['id'])];
+        if(!$o||($current&&($o['status']!=='pending'||$o['notified_at']===null||(int)$o['message_id']!==$mid||$o['scheduled_at']!==($context['reminder']['scheduled_at']??''))))throw new RuntimeException('This reminder occurrence changed. Use its latest post.',409);
+        return ['mode'=>'reminder','occurrence_id'=>(int)$o['id'],'wake_at'=>$o['wake_at'],'record'=>vp3_task_controls_record_v1($pdo,$u,$p,'reminder',(int)$context['reminder']['id'])];
     }
     $receipt=$context['tool_receipt']??[];
     if(($receipt['capability']??'')==='tasks.manage'||(($receipt['capability']??'')==='tasks.lists'&&($receipt['operation']??'')==='create_task')){
@@ -42,16 +42,76 @@ function vp3_task_controls_post_request_v1(PDO $pdo,array $u,array $p,int $cid,a
         if(!in_array($choice,['confirm_list','cancel_list'],true))throw new InvalidArgumentException('Choose Create list or Cancel.');
         return vp3_task_controls_execute_v1($pdo,$u,$p,$cid,$base+['action'=>$choice,'kind'=>'list','id'=>0],$now);
     }
-    $record=$target['record'];$mapped=match($choice){
+    // Resolve relative times inside the transaction, after checking for a replay.
+    return vp3_task_controls_execute_v1($pdo,$u,$p,$cid,[
+        'action'=>'quick_response','request_id'=>$base['request_id'],'_source_message'=>$mid,
+        'revision'=>$input['revision']??'','choice'=>$choice,'minutes'=>$input['minutes']??null,
+        'days'=>$input['days']??null,'timezone'=>$input['timezone']??'UTC',
+    ],$now);
+}
+
+/** Rebuild the foreground card under the account lock. Never infer an ID from a title. */
+function vp3_task_attention_target_v1(PDO $pdo,array $u,array $p,int $cid,mixed $key,DateTimeImmutable $now): array
+{
+    if($cid<1||!is_string($key)||!preg_match('/\A[a-f0-9]{64}\z/D',$key))throw new InvalidArgumentException('Select a current Chat update.');
+    require_once __DIR__.'/agent-working-context-v1.php';
+    require_once __DIR__.'/agent-capability-chat-v1.php';
+    $agent=vp3_task_list_agent_v1($p);
+    $top=vp3_catch_up_candidates_v1($pdo,$u,'all',$agent,true,$now)['items'][0]??null;
+    if(!$top||!hash_equals(vp3_working_context_key_v1((int)$u['id'],$agent,$cid,$top),$key)
+        ||!preg_match('/\A(task|reminder):([1-9][0-9]*)\z/D',$top['id'],$match))
+        throw new RuntimeException('This update changed. Check the latest card.',409);
+    $record=vp3_task_controls_record_v1($pdo,$u,$p,$match[1],(int)$match[2]);
+    if($record['archived_at']!==null)throw new RuntimeException('This item was archived.',409);
+    if($match[1]==='task')return ['mode'=>'task','record'=>$record];
+
+    $id=$record['id'];$owner=(int)$u['id'];
+    $q=$pdo->prepare('SELECT * FROM agent_reminders_v1 WHERE id=? AND owner_user_id=?'.reminder_lock_v1($pdo));
+    $q->execute([$id,$owner]);$r=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$r||$r['status']!=='active'||$r['revision']!=$record['reminder']['revision']||!vp3_task_controls_reminder_current_v1($pdo,$r)
+        ||!empty($r['followup_action_id']))throw new RuntimeException('Review the latest reminder in Tasks & Lists.',409);
+    // Match reminder_list_rows_v1, including older reminders which have no Chat post yet.
+    $q=$pdo->prepare("SELECT id,wake_at FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=?
+        AND status='pending' ORDER BY wake_at,id LIMIT 1".reminder_lock_v1($pdo));
+    $q->execute([$owner,$id]);$o=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$o){
+        $oid=reminder_materialize_due_locked_v1($pdo,$r,$now);
+        $o=['id'=>$oid,'wake_at'=>$r['next_at']];
+        $record=vp3_task_controls_record_v1($pdo,$u,$p,'reminder',$id);
+    }
+    if($o['wake_at']>reminder_utc_v1($now))throw new RuntimeException('This reminder is no longer due.',409);
+    return ['mode'=>'reminder','record'=>$record,'occurrence_id'=>(int)$o['id'],'wake_at'=>$o['wake_at']];
+}
+
+/** One set of responses for saved messages and the live Top of Mind card. */
+function vp3_task_quick_change_v1(array $target,array $input,DateTimeImmutable $now): array
+{
+    $record=$target['record'];$kind=$record['kind'];$choice=$input['choice']??'';
+    if($choice==='done')$choice=$kind==='reminder'?'done_today':'complete_task';
+    $base=['_choice'=>$choice,'kind'=>$kind,'id'=>$record['id']];
+    if($kind==='reminder')$base+=['_occurrence'=>$target['occurrence_id'],'_wake'=>$target['wake_at']];
+    if($choice==='remind_in'){
+        $minutes=$input['minutes']??0;
+        if(!is_int($minutes)||$minutes<1||$minutes>10080)throw new InvalidArgumentException('Choose a time from 1 minute to 7 days.');
+        if($kind==='reminder')return $base+['action'=>'occurrence','operation'=>'snooze','minutes'=>$minutes];
+        if($kind!=='task')throw new InvalidArgumentException('Choose a task or reminder.');
+        $zone=reminder_zone_v1($input['timezone']??'UTC');
+        $start=$now->modify('+'.$minutes.' minutes')->setTimezone(new DateTimeZone($zone));
+        return $base+['action'=>'remind','minutes'=>$minutes,'schedule'=>['timezone'=>$zone,'start_local'=>$start->format('Y-m-d\TH:i:s')]];
+    }
+    if($choice==='still_active'&&$kind==='reminder')return $base+['action'=>'acknowledge'];
+    if((in_array($choice,['complete_task','still_active'],true)&&$kind!=='task')
+        ||(in_array($choice,['done_today','snooze','dismiss','stop_repeating'],true)&&$kind!=='reminder')
+        ||($choice==='remind_days'&&$kind==='reminder'))throw new InvalidArgumentException('That response is unavailable for this post.');
+    return $base+match($choice){
         'complete_task'=>['action'=>'status','status'=>'completed'],
+        'still_active'=>['action'=>'status','status'=>'in_progress'],
         'done_today'=>['action'=>'occurrence','operation'=>'complete'],
         'snooze'=>['action'=>'occurrence','operation'=>'snooze','minutes'=>10],
         'dismiss'=>['action'=>'occurrence','operation'=>'dismiss'],
         'stop_repeating'=>['action'=>'occurrence','operation'=>'cancel'],
         'remind_days'=>['action'=>'remind','schedule'=>['days'=>$input['days']??null,'timezone'=>$input['timezone']??'UTC','recurrence'=>'none','delivery'=>'both']],
         default=>throw new InvalidArgumentException('Unsupported quick response.')};
-    if(($choice==='complete_task'&&$record['kind']!=='task')||(in_array($choice,['done_today','snooze','dismiss','stop_repeating'],true)&&$target['mode']!=='reminder'))throw new InvalidArgumentException('That response is unavailable for this post.');
-    return vp3_task_controls_execute_v1($pdo,$u,$p,$cid,$base+$mapped+['kind'=>$record['kind'],'id'=>$record['id'],'revision'=>$input['revision']??''],$now);
 }
 
 function vp3_task_controls_ready_v1(): bool
@@ -201,18 +261,34 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
     $kind=$input['kind']??'task';$id=vp3_task_controls_id_v1($input['id']??0,true);
     if(!in_array($kind,['task','list','reminder'],true))throw new InvalidArgumentException('Invalid item type.');
     if($action==='read')return ['ok'=>true,'record'=>vp3_task_controls_record_v1($pdo,$u,$p,$kind,$id)];
-    if(!in_array($action,['save','archive','restore','status','reschedule','remind','pause','resume','occurrence','confirm_list','cancel_list'],true))throw new InvalidArgumentException('Unknown task control.');
+    $quick=$action==='attention_execute'||($action==='quick_response'&&isset($input['_source_message']));
+    if(!$quick&&!in_array($action,['save','archive','restore','status','reschedule','remind','pause','resume','occurrence','confirm_list','cancel_list'],true))throw new InvalidArgumentException('Unknown task control.');
     $key=$input['request_id']??'';if(!is_string($key)||!preg_match('/\A[A-Za-z0-9:_-]{8,80}\z/D',$key))throw new InvalidArgumentException('A unique save request is required.');
     $owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);$hash=hash('sha256',json_encode([$cid,$input],JSON_THROW_ON_ERROR));
+    if($quick)$key='feed:'.hash('sha256',$key);
     $ownTransaction=!$pdo->inTransaction()&&!(function_exists('vp3_phone_transaction_active_v1')&&vp3_phone_transaction_active_v1($pdo));if($ownTransaction)$pdo->beginTransaction();
     try{
         if(!reminder_owner_lock_v1($pdo,$owner))throw new RuntimeException('Account unavailable.',403);
         vp3_task_controls_scope_v1($pdo,$u,$p,$cid);
         $q=$pdo->prepare('SELECT payload_hash,result_json FROM agent_task_control_requests_v1 WHERE owner_user_id=? AND agent_scope_id=? AND request_key=?');$q->execute([$owner,$agent,$key]);$prior=$q->fetch(PDO::FETCH_ASSOC);
         if($prior){if(!hash_equals($prior['payload_hash'],$hash))throw new RuntimeException('This save request changed. Refresh the item.',409);$out=json_decode($prior['result_json'],true,32,JSON_THROW_ON_ERROR);if(!empty($out['record']))vp3_task_controls_record_v1($pdo,$u,$p,$out['record']['kind'],$out['record']['id']);if($ownTransaction)$pdo->commit();return $out;}
-        if(isset($input['_source_message']))vp3_task_controls_post_v1($pdo,$u,$p,$cid,(int)$input['_source_message']);
+        if($quick){
+            $live=$action==='attention_execute';
+            if($live&&!in_array($input['choice']??'',['done','still_active','remind_in'],true))throw new InvalidArgumentException('Choose a response on this update.');
+            $target=$live?vp3_task_attention_target_v1($pdo,$u,$p,$cid,$input['source_key']??null,$now)
+                :vp3_task_controls_post_v1($pdo,$u,$p,$cid,(int)$input['_source_message']);
+            if(empty($target['record']))throw new RuntimeException('Review the current Chat post.',409);
+            $input=vp3_task_quick_change_v1($target,$input,$now)+[
+                'revision'=>$live?$target['record']['revision']:$input['revision'],
+                '_source_message'=>$live?0:$input['_source_message'],
+            ];
+            $kind=$input['kind'];$id=$input['id'];$action=$input['action'];
+        }elseif(isset($input['_source_message']))vp3_task_controls_post_v1($pdo,$u,$p,$cid,(int)$input['_source_message']);
         $record=$id?vp3_task_controls_record_v1($pdo,$u,$p,$kind,$id):null;
         if($record&&(!is_string($input['revision']??null)||!hash_equals($record['revision'],$input['revision'])))throw new RuntimeException('This item changed. Reload it before saving.',409);
+        if($quick&&($record['archived_at']!==null||($kind==='task'&&in_array($record['status'],['completed','cancelled'],true))
+            ||($kind==='reminder'&&($record['status']!=='active'||!vp3_task_controls_reminder_current_v1($pdo,$record['reminder'])))))
+            throw new RuntimeException('This item is no longer active.',409);
         if(!$record&&!in_array($action,['save','confirm_list','cancel_list'],true))throw new InvalidArgumentException('Choose a saved item.');
         if(in_array($action,['confirm_list','cancel_list'],true)){
             $pending=vp3_task_list_pending_v1($pdo,$u,$p,['conversation_id'=>$cid]);if(!$pending)throw new RuntimeException('This list question changed.',409);
@@ -273,6 +349,8 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
             $pdo->prepare('UPDATE agent_memory_items SET metadata_json=? WHERE id=? AND user_id=?')
                 ->execute([json_encode($meta,JSON_THROW_ON_ERROR),$id,$owner]);
             $message='Due date changed to '.$due.'.';
+        }elseif($action==='acknowledge'){
+            $message='Reminder still active. Its schedule is unchanged.';
         }elseif($action==='status'){
             if($kind!=='task'||$record['archived_at']!==null)throw new RuntimeException('Restore the task before updating its status.',409);
             $status=$input['status']??'';if(!in_array($status,agent_task_v123_statuses(),true))throw new InvalidArgumentException('Choose a valid task status.');
@@ -281,6 +359,9 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
             if(in_array($status,['completed','cancelled'],true))vp3_task_controls_pause_v1($pdo,$owner,$agent,$kind,$id,'closed');
             $message='Task marked '.str_replace('_',' ',$status).'.';
         }elseif(in_array($action,['remind','resume'],true)){
+            if($quick&&($record['reminder']['status']??null)==='active'
+                &&!in_array($record['reminder']['recurrence'],['none','once'],true))
+                throw new RuntimeException('This task repeats. Snooze its reminder or edit the schedule in Tasks & Lists.',409);
             $schedule=$input['schedule']??null;
             if($action==='resume'){
                 $r=$record['reminder'];if(!$r)throw new RuntimeException('This item has no saved reminder.',409);
@@ -305,12 +386,38 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
                     throw new RuntimeException('This reminder changed. Review the current task.',409);
             }
             $plan=['operation'=>$op,'id'=>(int)$r['id']];if($op==='snooze')$plan['minutes']=$input['minutes']??10;
-            $out=reminder_execute_locked_v1($pdo,$owner,'controls:'.$agent,$key,json_encode($plan,JSON_THROW_ON_ERROR),$plan,[$r],$cid,$now,$r['timezone']);$message=$out['answer'];
+            $out=reminder_execute_locked_v1($pdo,$owner,'controls:'.$agent,$key,json_encode($plan,JSON_THROW_ON_ERROR),$plan,[$r],$cid,$now,$r['timezone'],occurrenceId:$input['_occurrence']??null);$message=$out['answer'];
+            // A legacy reminder can predate its Chat destination. Only an explicit snooze can attach
+            // it to the verified current private conversation. A valid earlier destination always wins.
+            if($quick&&$op==='snooze'&&$cid>0&&in_array($r['delivery'],['chat','both'],true)){
+                $pdo->prepare('UPDATE agent_reminders_v1 SET conversation_id=? WHERE owner_user_id=? AND id=?
+                    AND NOT EXISTS (SELECT 1 FROM chat_conversations WHERE user_id=? AND id=?)')
+                    ->execute([$cid,$owner,$r['id'],$owner,(int)$r['conversation_id']]);
+            }
         }
         $out=['ok'=>true,'message'=>$message,'record'=>$id?vp3_task_controls_record_v1($pdo,$u,$p,$kind,$id):null];
+        if($quick){
+            $r=$out['record'];$choice=$input['_choice'];
+            $out['feedback']=['kind'=>$kind,'id'=>$id,'choice'=>$choice,'status'=>$r['status']];
+            if($choice==='still_active'||($kind==='task'&&$action==='remind')){
+                $after=$choice==='still_active'?$now->modify('+24 hours'):new DateTimeImmutable($r['reminder']['next_at']);
+                $out['review']=['after'=>$after->getTimestamp(),'key'=>vp3_task_review_key_v1($kind,$id,$r['title'],
+                    $input['_wake']??$r['due_at'],$kind==='task'?$r['status']:$r['reminder']['recurrence'],$kind==='task'?$r['priority_rating']:0)];
+                if($choice==='still_active')$message='“'.$r['title'].'” is still active. I’ll hold this Top of Mind update for 24 hours. Scheduled reminders stay on.';
+            }
+            if($choice==='remind_in'){
+                $zone=reminder_zone_v1($record['reminder']['timezone']??$input['schedule']['timezone']??'UTC');
+                $wake=$now->modify('+'.$input['minutes'].' minutes')->setTimezone(new DateTimeZone($zone));
+                $out['feedback']['wake_at']=reminder_utc_v1($wake);
+                $message='I’ll remind you about “'.$r['title'].'” on '.$wake->format('D, M j \a\t g:i A T').'.';
+            }
+            if($choice==='complete_task')$message='Marked “'.$r['title'].'” done.';
+            if($choice==='done_today')$message='Marked “'.$r['title'].'” done.'.(in_array($r['reminder']['recurrence'],['none','once'],true)?'':' Future repeats remain scheduled.');
+            $out['message']=$message;
+        }
         if(isset($input['_source_message'])){
-            $labels=['complete_task'=>'Complete task','done_today'=>'Done today','snooze'=>'Snooze 10 minutes','dismiss'=>'Dismiss','stop_repeating'=>'Stop repeating','confirm_list'=>'Create list','cancel_list'=>'Cancel list creation','remind_days'=>'Remind in '.(int)($input['schedule']['days']??0).' days'];
-            $context=['skip_brain_archive'=>true,'task_control_reply_v1'=>['message_id'=>(int)$input['_source_message'],'choice'=>$input['_choice']]];
+            $labels=['still_active'=>'Still active','remind_in'=>'Remind me in '.(int)($input['minutes']??0).' minutes','complete_task'=>'Complete task','done_today'=>'Done today','snooze'=>'Snooze 10 minutes','dismiss'=>'Dismiss','stop_repeating'=>'Stop repeating','confirm_list'=>'Create list','cancel_list'=>'Cancel list creation','remind_days'=>'Remind in '.(int)($input['schedule']['days']??0).' days'];
+            $context=['skip_brain_archive'=>true,'task_control_reply_v1'=>['message_id'=>(int)$input['_source_message'],'choice'=>$input['_choice']]+($out['feedback']??[])];
             $q=$pdo->prepare('INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(?,?,?,?,?)');$json=json_encode($context,JSON_THROW_ON_ERROR);
             $out['reply_text']=$labels[$input['_choice']]??'Task response';$q->execute([$cid,$owner,'user',$out['reply_text'],$json]);$out['user_message_id']=(int)$pdo->lastInsertId();
             $q->execute([$cid,null,'assistant',$message,$json]);$out['message_id']=(int)$pdo->lastInsertId();

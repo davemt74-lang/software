@@ -29,7 +29,7 @@
       signal: AbortSignal.timeout(8000), keepalive
     });
     const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error('History unavailable');
+    if (!response.ok || !data.ok) throw Object.assign(new Error('History unavailable'),{status:response.status});
     return data;
   }
 
@@ -976,5 +976,138 @@
       }
     };
   }
-  window.VP3_CHAT_YOUTUBE_V1 = Object.freeze({remotePlayer,playDockSource,stopDock:()=>stopPlayer(),isOpen:()=>!!activePlayer,attach, command, runCommand, isPlaying, playMusic, pauseForMusic, settingsUrl:config.connections});
+  function mountCheckIn(post,current,stageSearch) {
+    const {owner_user_id:owner,agent_id:agent,conversation_id:chat,message_id:message}=post;
+    if(!config.ownerId||Number(config.ownerId)!==owner||!current())return;
+    const fields={owner_id:owner,agent_id:agent,conversation_id:chat,message_id:message};
+    const intro=post.element.querySelector('.message-text');
+    const original=intro?.textContent?.trim();
+    const generic=['Want to watch something on YouTube?','What do you like to watch or listen to on YouTube?',
+      'What would you like to revisit on YouTube?'].includes(original);
+    const shelf=element('section','vp3-youtube-results vp3-youtube-checkin');
+    shelf.setAttribute('aria-label','YouTube for you');
+    const live=()=>current()&&!window.VP3ParticipantContinuity?.selectedContext?.();
+    let disposed=false,busy=false;
+    function dispose(){
+      disposed=true;
+      if(generic&&shelf.isConnected)intro.hidden=false;
+      shelf.remove();
+      window.removeEventListener('vp3:youtube-history-changed',refresh);
+    }
+    function button(label,handler) {
+      const b=element('button','vp3-youtube-choice',label);
+      b.type='button';
+      b.addEventListener('click',event=>{
+        if(event.isTrusted&&!busy&&!disposed&&live())handler(b);
+      });
+      return b;
+    }
+    const notice=element('span','vp3-youtube-note');
+    notice.setAttribute('role','status');
+    function search(query){
+      notice.textContent=stageSearch(query)?'Review the search in Chat and send it when ready.':'Finish your current draft before starting a search.';
+    }
+    function time(ms) {
+      const seconds=Math.floor(ms/1000);
+      return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+    }
+    function render(card){
+      const history=card.resume.length+card.recent.length>0;
+      const title=history?'Your YouTube picks':card.interest?'Explore YouTube':'What do you like to watch or listen to on YouTube?';
+      const head=element('strong','',title);
+      shelf.replaceChildren(head);
+      const groups=[['resume','Continue watching'],['recent','Recently watched'],['suggestions','Suggested for you']];
+      for(const [key,label] of groups){
+        if(!card[key].length)continue;
+        const section=element('div','vp3-youtube-shelf');
+        section.append(element('strong','',label));
+        for(const video of card[key]){
+          const row=element('div','vp3-youtube-pick');
+          const pos=key==='resume'?video.resume_ms:0;
+          const info=element('div','');
+          info.append(element('b','',video.title),element('small','',video.channel_title));
+          if(video.reason)info.append(element('small','',video.reason));
+          const play=button(pos?'Resume '+time(pos):'Play',b=>request({},fresh=>{
+            const match=fresh[key].find(v=>v.video_id===video.video_id&&v.message_id===video.message_id&&v.playlist_id===video.playlist_id);
+            if(!match||match.expires_at*1000<=Date.now()){
+              render(fresh);notice.textContent='Your picks changed. Choose again.';return;
+            }
+            playVideo(row,b,match,match.title,match.message_id,false,{playlistId:match.playlist_id||'',
+              resumeFromHistory:false,resumeAtMs:match.resume_ms||null});
+          }));
+          play.setAttribute('aria-label',play.textContent+' · '+video.title);
+          row.append(info,play);
+          section.append(row);
+        }
+        shelf.append(section);
+      }
+      if(history&&!card.suggestions.length&&card.searches.length){
+        shelf.append(element('strong','','Explore more like your recent plays'));
+        for(const query of card.searches)shelf.append(button('Search YouTube for '+query,()=>search(query)));
+      }
+      const editor=element('div','vp3-youtube-topic');
+      const topic=element('input','');
+      topic.type='text';topic.maxLength=120;topic.value=card.interest;
+      topic.placeholder='An artist, channel or topic';
+      topic.setAttribute('aria-label','YouTube interest');
+      const save=value=>request({topic:value,revision:card.revision},fresh=>{
+        render(fresh);
+        notice.textContent=value?'Your Media specialist will use this for YouTube picks.':'YouTube interest forgotten.';
+      });
+      function useTopic(action){
+        const value=topic.value.trim();
+        if(!value||/[<>\p{C}]/u.test(value)){topic.focus();notice.textContent='Enter an artist, channel or topic.';return;}
+        action(value);
+      }
+      editor.append(topic,button('Remember',()=>useTopic(save)),button('Search YouTube',()=>useTopic(search)));
+      if(card.interest){
+        const saved=element('div','vp3-youtube-topic');
+        saved.append(button('Search YouTube for '+card.interest,()=>search(card.interest)),
+          button('Change',()=>{editor.hidden=false;topic.focus();}),button('Forget',()=>save('')));
+        shelf.append(saved);
+        editor.hidden=true;
+      }else if(!history){
+        shelf.append(element('span','vp3-youtube-note','Choose a starting point or add your own. Remember saves it for your Media specialist.'));
+        for(const example of ['Live music','Cooking','Documentaries'])editor.append(button(example,()=>{topic.value=example;topic.focus();}));
+      }
+      if(history&&!card.interest){
+        editor.hidden=true;
+        shelf.append(button('Teach me what you like',b=>{b.hidden=true;editor.hidden=false;topic.focus();}));
+      }
+      shelf.append(editor);
+      if(!card.recording){
+        const note=element('span','vp3-youtube-note','VP3 playback history is off. ');
+        if(config.connections){const link=element('a','','History settings');link.href=config.connections;note.append(link);}
+        shelf.append(note);
+      }
+      shelf.append(notice);
+      if(!shelf.isConnected){
+        if(generic)intro.hidden=true;
+        post.actions.before(shelf);
+        window.addEventListener('vp3:youtube-history-changed',refresh);
+      }
+    }
+    async function request(extra={},show=render){
+      if(disposed||busy||!live())return;
+      busy=true;
+      shelf.setAttribute('aria-busy','true');
+      notice.textContent='';
+      try{
+        const {card}=await historyRequest('topic' in extra?'checkin_interest':'checkin',{...fields,...extra});
+        if(disposed||!live()||card?.owner!==owner||card.agent!==agent||card.chat!==chat||card.message!==message)return dispose();
+        show(card);
+      }catch(error){
+        if(!live()||error.status===403||error.status===409||error.status===404)return dispose();
+        notice.textContent='Could not update your YouTube picks. Try again.';
+      }finally{busy=false;shelf.removeAttribute('aria-busy');}
+    }
+    function refresh(){
+      if(!live())return dispose();
+      if(!shelf.contains(document.activeElement)&&!shelf.contains(activePlayer?.panel||null))void request();
+    }
+    void request();
+    return dispose;
+  }
+
+  window.VP3_CHAT_YOUTUBE_V1 = Object.freeze({mountCheckIn,remotePlayer,playDockSource,stopDock:()=>stopPlayer(),isOpen:()=>!!activePlayer,attach, command, runCommand, isPlaying, playMusic, pauseForMusic, settingsUrl:config.connections});
 })();

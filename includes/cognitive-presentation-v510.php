@@ -480,6 +480,8 @@ function vp3_cognitive_presentation_live_context_v510(array $user,int $agentId,i
     if($attention!==null){
         $attention=['key'=>vp3_working_context_key_v1((int)$user['id'],$agentId,$conversationId,$top)]
             +array_intersect_key($attention,array_flip(['title','summary','href','action_label']));
+        if(preg_match('/\A(task|reminder):[1-9][0-9]*\z/D',$id,$match)
+            &&personal_capability_has_v242('agent_brain.access',$user))$attention['control_kind']=$match[1];
         $last=vp3_catch_up_timestamp_v1($row['last_meaningful_at']??null,new DateTimeZone('UTC'));
         $opening=!$working&&$last!==null&&$now->getTimestamp()-$last>=VP3_COGNITIVE_DIGEST_ATTENTION_IDLE_MINUTES_V510*60;
     }

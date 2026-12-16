@@ -7,10 +7,10 @@ require_once __DIR__.'/agent-specialist-starters-v1.php';
 require_once __DIR__.'/agent-specialist-invitations-v1.php';
 
 const VP3_CASUAL_CHECKIN_QUESTIONS_V1 = [
-    'youtube_history'=>'Want to watch something on YouTube?',
+    'youtube_history'=>'What would you like to revisit on YouTube?',
     'media'=>'Would you like to listen to music or watch a video?',
     'music'=>'Want to listen to some music?',
-    'youtube'=>'Want to watch something on YouTube?',
+    'youtube'=>'What do you like to watch or listen to on YouTube?',
     'email'=>'Want to draft an email?',
     'today'=>'Want to see what’s next today?',
     'resume'=>'Want to pick up where you left off?',
@@ -148,9 +148,10 @@ function vp3_casual_checkin_last_message_v1(PDO $pdo,int $owner,array $delivery)
     // old reply from the same owner's saved Chat.
     $query=$pdo->prepare("SELECT m.id,m.context_json FROM chat_messages m
         JOIN chat_conversations c ON c.id=m.conversation_id WHERE c.user_id=? AND m.conversation_id=?
-        AND m.role='assistant' AND m.created_at>=? AND m.created_at<=? AND m.message=? ORDER BY m.id DESC LIMIT 1");
+        AND m.role='assistant' AND m.created_at>=? AND m.created_at<=? AND m.message IN (?,?) ORDER BY m.id DESC LIMIT 1");
     $time=$delivery['delivered_at'];
-    $query->execute([$owner,$cid,gmdate('Y-m-d H:i:s',$time-5),gmdate('Y-m-d H:i:s',$time+5),VP3_CASUAL_CHECKIN_QUESTIONS_V1[$kind]]);
+    $query->execute([$owner,$cid,gmdate('Y-m-d H:i:s',$time-5),gmdate('Y-m-d H:i:s',$time+5),VP3_CASUAL_CHECKIN_QUESTIONS_V1[$kind],
+        in_array($kind,['youtube','youtube_history'],true)?'Want to watch something on YouTube?':VP3_CASUAL_CHECKIN_QUESTIONS_V1[$kind]]);
     $row=$query->fetch(PDO::FETCH_ASSOC);
     $context=json_decode((string)($row['context_json']??''),true);
     $refs=$context['initiative_output']['evidence_revisions']??null;
