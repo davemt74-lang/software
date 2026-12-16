@@ -71,6 +71,9 @@ require_once __DIR__.'/includes/stem-learning-view.php';
 </head><body>
 <div class="chat-app">
 <?php
+// Keep the shared shell's JSON configuration separate from the private history.
+// Only known, data-only assignments receive this response's script nonce.
+ob_start();
 $mainSidebarUser=$memberHeaderUser=$user;
 $mainSidebarActive='music_soundbase';
 $memberHeaderSection='Music';
@@ -80,7 +83,17 @@ require __DIR__.'/includes/main-sidebar.php';
 ?>
 <div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
 <main class="chat-main sb-main">
-<?php require __DIR__.'/includes/member-header.php'; ?>
+<?php
+require __DIR__.'/includes/member-header.php';
+$shell=(string)ob_get_clean();
+echo preg_replace_callback(
+    '~<script( data-chat-notification-drawer-config)?>(window\.VP3_(?:ORB_CONFIG|FOOTER_MEDIA_V1|PHONE_WORKSPACE_V1|PHONE_TEST_MODE_V1|CHAT_SIDEBAR_UNREAD_V1|AGENT_PHONE_SHELL_V1|RECORDINGS_V198_CONFIG|GITHUB_ADMIN_UPDATES_V1|NOTIFICATION_DRAWER))=(\{[^<]*\});(window\.STONEFELLOW_NOTIFICATION_DRAWER=window\.VP3_NOTIFICATION_DRAWER;)?</script>~',
+    static function(array $match)use($soundbaseNonce):string{
+        if(!is_object(json_decode($match[3])))return $match[0];
+        return '<script'.$match[1].' nonce="'.e($soundbaseNonce).'">'.$match[2].'='.$match[3].';'.($match[4]??'').'</script>';
+    },$shell
+);
+?>
 <div class="sb-scroll"><div class="sb-page">
 <div class="title"><div><span class="kicker">Private artist history</span><h1>My Soundbase</h1></div>
 <?php if(!$error): ?><span class="pill">AI Listening · <?= $listening?'On':'Off' ?></span><?php endif; ?></div>

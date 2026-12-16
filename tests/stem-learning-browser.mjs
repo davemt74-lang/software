@@ -11,8 +11,8 @@ export async function learningChecks(browser,f){
     ...fs.readdirSync('includes').filter(x=>/^stem-.*\.php$/.test(x)).map(x=>'includes/'+x)]){
     fs.copyFileSync(name,path.join(root,name));
   }
-  fs.writeFileSync(path.join(root,'includes/main-sidebar.php'),'<aside class="chat-sidebar" data-active="<?= e($mainSidebarActive) ?>">VP3</aside>');
-  fs.writeFileSync(path.join(root,'includes/member-header.php'),'<header><?= e($memberHeaderTitle) ?></header>');
+  fs.writeFileSync(path.join(root,'includes/main-sidebar.php'),'<aside class="chat-sidebar" data-active="<?= e($mainSidebarActive) ?>">VP3</aside><script>window.VP3_ORB_CONFIG={"ownerKey":"1"};</script>');
+  fs.writeFileSync(path.join(root,'includes/member-header.php'),'<header><?= e($memberHeaderTitle) ?></header><script>window.VP3_PHONE_WORKSPACE_V1={"owner_id":1};</script><script data-chat-notification-drawer-config>window.VP3_NOTIFICATION_DRAWER={"test":true};window.STONEFELLOW_NOTIFICATION_DRAWER=window.VP3_NOTIFICATION_DRAWER;</script>');
   for(const name of ['_header','_footer'])fs.writeFileSync(path.join(root,'admin',name+'.php'),'');
   fs.writeFileSync(path.join(root,'includes/bootstrap.php'),`<?php
     session_start();
@@ -57,7 +57,9 @@ export async function learningChecks(browser,f){
     const resp=await page.goto(url);
     assert.equal(resp.status(),200);assert.match(resp.headers()['cache-control'],/private, no-store/);
     assert.match(await text(),/AI Listening · Off/);
-    assert.equal(await page.locator('script').count(),0);
+    assert.equal(await page.locator('.sb-page script').count(),0);
+    assert.match(resp.headers()['content-security-policy'],/script-src 'self' 'nonce-[^']+'/);
+    assert.deepEqual(await page.evaluate(()=>[window.VP3_ORB_CONFIG?.ownerKey,window.VP3_PHONE_WORKSPACE_V1?.owner_id,window.STONEFELLOW_NOTIFICATION_DRAWER?.test]),['1',1,true]);
     assert.equal(await page.locator('.chat-sidebar').getAttribute('data-active'),'music_soundbase');
     assert.equal(await page.locator('.chat-main header').innerText(),'My Soundbase');
     assert.equal(await page.locator('.sb-page').evaluate(e=>getComputedStyle(e).colorScheme),'light');

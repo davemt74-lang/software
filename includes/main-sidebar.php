@@ -361,7 +361,7 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
 <script src="<?= e(url('/agent-ui-v034.js?v=compact-sidebar-20261110')) ?>" defer></script>
 <?php if ($mainSidebarCanChat): ?><script src="<?= e(url('/coding-canvas-sidebar-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-sidebar-v1.js'), 0, 12))) ?>" defer></script><?php endif; ?>
 <?php if ($mainSidebarCodingCanvas): ?>
-<script<?php if(isset($soundbaseNonce)): ?> nonce="<?= e($soundbaseNonce) ?>"<?php endif; ?>>window.VP3_CODING_CANVAS_V1=<?= json_encode([
+<script>window.VP3_CODING_CANVAS_V1=<?= json_encode([
     'endpoint' => url('/api/coding-canvas-v1.php'), 'csrf' => csrf_token(),
     'usageUrl' => url('/ai-usage.php'),
     'artworkEndpoint' => url('/api/coding-canvas-artwork-v1.php'),
