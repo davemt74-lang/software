@@ -13,14 +13,25 @@ const config=`window.PROFILE_ATTENTION_PA4B_CONFIG={endpoint:'/api/chat-notifica
 const owner=mainChatVoiceMarkup.replace('<head>','<head><meta charset="utf-8">').replace('</head>','<link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/chat-notifications-drawer-v240.css"><link rel="stylesheet" href="/profile-attention-pa4b.css"><link rel="stylesheet" href="/profile-activity-chat.css"><style>'+style+'</style></head>')
   .replace('<span id="chatVoiceStatus" hidden></span>','<span id="chatVoiceStatus" hidden></span><div id="chatNotificationMenu"><button id="chatNotificationButton" type="button">Notifications</button><div id="chatNotificationDropdown"></div></div><div id="chatProfileMenu"></div>')
   .replace('</body>',`<script>
-window.STONEFELLOW_CHAT={userId:1,agentId:7,endpoint:'/api/chat-v236.php',csrf:'FIXTURE_CSRF',initialView:'chat',initialConversationId:42};
+window.STONEFELLOW_CHAT={userId:1,agentId:7,endpoint:'/api/chat-v236.php',csrf:'FIXTURE_CSRF',initialView:'chat',mainFeedConversationId:42,initialConversationId:42};
 window.STONEFELLOW_CHAT_VOICE_BOOT={button:document.getElementById('chatVoiceButtonLegacyDormant'),intro:null,legacyDormant:true};
 window.STONEFELLOW_AGENT_IDENTITY_V236={agentId:7,agentVoiceEnabled:true,profileAgentEndpoint:'/api/profile-agent.php',csrf:'FIXTURE_CSRF'};
 window.STONEFELLOW_NOTIFICATION_DRAWER={endpoint:'/api/chat-notifications-brain-v240.php',csrf:'FIXTURE_CSRF',agentId:7};
 window.VP3_COGNITIVE_PRESENTATION_V510={ownsAttention:true,ownsBrainPresentation:true};${config}
 </script><script src="/chat.js"></script><script data-voice-capture-scope="fixture-user" src="/voice-lease-v122.js"></script><script src="/chat-voice.js"></script><script src="/profile-activity-chat.js"></script><script src="/profile-attention-pa4b.js"></script><script src="/chat-notifications-drawer-v240.js"></script></body>`);
 const portal=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/profile-agent-portal.css"><link rel="stylesheet" href="/profile-attention-pa4b.css"><style>html,body{margin:0;height:100%}.profile-agent-app{display:flex;flex-direction:column}.profile-agent-portal{flex:1;height:auto;width:100%;box-sizing:border-box;min-height:0}</style></head><body><main class="profile-agent-app"><div id="profileAgentNotice"></div><div id="profileAgentServiceStatus"></div><div id="profileAgentMetrics"></div><button id="profileAgentRefresh">Refresh</button><div class="profile-agent-portal" id="profileAgentPortal">${['inbox','visitors','radar','agent','knowledge','profile','analytics'].map(name=>`<button data-pa-tab="${name}">${name}</button>`).join('')}${Object.entries({inbox:['profileAgentAttention','profileAgentConversations','profileAgentThread'],visitors:['profileAgentVisitors'],radar:['profileAgentRadar'],agent:['profileAgentSettings'],knowledge:['profileAgentKnowledge'],profile:['profileAgentProfileSettings'],analytics:['profileAgentAnalytics']}).map(([name,ids])=>`<section class="profile-agent-view" data-pa-view="${name}">${ids.map(id=>`<div id="${id}"></div>`).join('')}</section>`).join('')}</div></main><script>${config}window.PROFILE_AGENT_PORTAL={endpoint:'/api/profile-agent.php',csrf:'FIXTURE_CSRF'};</script><script src="/profile-attention-pa4b.js"></script><script src="/profile-agent-portal.js"></script></body></html>`;
-const server=http.createServer((request,response)=>{const path=new URL(request.url,'http://localhost').pathname;if(files[path]){response.writeHead(200,{'Content-Type':(path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8'});response.end(files[path]);}else{response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});response.end(path==='/portal'?portal:owner);}});
+const server=http.createServer((request,response)=>{
+  const url=new URL(request.url,'http://localhost');
+  const path=url.pathname;
+  if(files[path]){
+    response.writeHead(200,{'Content-Type':(path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8'});
+    return response.end(files[path]);
+  }
+  response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+  // Model the two authorized destinations in this fixture as chat.php does.
+  const direct=url.searchParams.get('agent')==='7' && url.searchParams.get('conversation_id')==='55';
+  response.end(path==='/portal'?portal:direct?owner.replace('initialConversationId:42','initialConversationId:55'):owner);
+});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;
 let browser,checks=0;const check=(ok,label)=>{assert.ok(ok,label);checks++;console.log('PASS '+label);};
 const orderNote={id:701,source_type:'profile_commerce_order',source_id:7,type:'profile_commerce_order_paid',title:'New Profile order',body:'Payment verified for PA5-7.',target_url:'/profile-commerce-products.php#orders',is_read:0};
@@ -203,9 +214,17 @@ try{
   await seller.page.locator('[data-notification-drawer-close]').click();
   await seller.page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(55));
   const replay=seller.page.waitForResponse(response=>response.url().endsWith('/api/chat-notifications-brain-v240.php')&&response.request().postDataJSON()?.action==='present_attention'&&response.request().postDataJSON()?.conversation_id===55);
-  await seller.page.reload();
+  await seller.page.goto(base+'/owner?agent=7&conversation_id=55');
   await replay;
   check(await seller.page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()===55)&&await orderCanvas.count()===0&&seller.messages.filter(message=>message.id===801).length===1,'replaying the order in another Chat neither switches threads nor duplicates the announcement');
+  await seller.page.goto(base+'/owner');
+  await orderCanvas.getByText(orderAnnouncement,{exact:true}).waitFor();
+  await seller.page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(55));
+  await seller.page.reload();
+  await orderCanvas.getByText(orderAnnouncement,{exact:true}).waitFor();
+  check(await seller.page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()===42)
+    &&await orderCanvas.count()===1&&seller.messages.filter(message=>message.id===801).length===1,
+    'A regular reload returns to Main Feed with one saved order announcement');
   check(!seller.issued('mark_read').length&&seller.errors.length===0,'seller notification replay stays unread and browser error-free');
   await seller.close();
   console.log(`PROFILE_ATTENTION_PA4B_BROWSER=PASS (${checks} assertions)`);
