@@ -1165,7 +1165,7 @@ try{
  const gmailRun=(await gmailFixture('seed')).run_id;
  const gmailChat=(await post('chat-v236.php?agent=7','',{action:'new'})).data.conversation_id;
  const otherGmailChat=(await post('chat-v236.php?agent=7','',{action:'new'})).data.conversation_id;
- await gmailFixture('workspace',{conversation:gmailChat});
+ await gmailFixture('workspace',{conversation:otherGmailChat,feed:gmailChat});
  const gmailBinding=owner=>createHmac('sha256','fixture').update(`working-attention|${owner}|`).digest('hex');
  const requestGmail=async (fields,headers={})=>{
   const response=await fetch(base+'/api/gmail-inbox-initial-v1.php',{method:'POST',headers:{'Content-Type':'application/json',...headers},
@@ -1179,14 +1179,18 @@ try{
  const plainGmail=await requestGmail({action:'status'});
  check(plainGmail.data?.review?.state==='ready'&&!plainGmail.body.includes(gmailSummary)
   &&(await state()).messages===beforeGmail.messages,'an older ready Gmail report still has no Chat post after a status read');
+ const fromWorkspace=await requestGmail({...gmailDelivery,conversation_id:otherGmailChat});
+ check(fromWorkspace.data?.delivery?.state==='bound_elsewhere'&&!fromWorkspace.body.includes(gmailSubject)
+  &&!fromWorkspace.body.includes(gmailSummary)&&(await gmailFixture('stored',{conversation:otherGmailChat})).length===0
+  &&(await state()).messages===beforeGmail.messages+1,'an artist workspace triggers delivery only to Main Feed and receives no report content');
  const deliveredGmail=await requestGmail(gmailDelivery);
  const gmailMarker=deliveredGmail.data?.delivery;
  const savedGmailProjection=deliveredGmail.data?.review?.chat_result;
- check(deliveredGmail.status===200&&gmailMarker?.state==='posted'&&gmailMarker.agent_id===7
+ check(deliveredGmail.status===200&&gmailMarker?.state==='existing'&&gmailMarker.agent_id===7
   &&gmailMarker.conversation_id===gmailChat&&Number.isSafeInteger(gmailMarker.message_id)
   &&savedGmailProjection?.summary===gmailSummary&&savedGmailProjection.items?.[0]?.subject===gmailSubject
   &&/^[a-f0-9]{64}$/.test(savedGmailProjection.items[0].item_ref)
-  &&!deliveredGmail.body.includes('fixture-encrypted-provider-id'),'the existing ready Gmail report reaches the active private Agent Chat in its artist workspace once: '+deliveredGmail.body);
+  &&!deliveredGmail.body.includes('fixture-encrypted-provider-id'),'the existing ready Gmail report reaches Main Feed once: '+deliveredGmail.body);
  const savedGmail=await gmailFixture('stored',{conversation:gmailChat});
  const gmailSavedContext=JSON.parse(savedGmail[0]?.context_json||'{}');
  check(savedGmail.length===1&&Number(savedGmail[0].id)===gmailMarker.message_id
@@ -1259,7 +1263,7 @@ try{
  check(revokedGmail.status>=400&&!revokedGmail.body.includes(gmailSummary)
   &&!revokedGmailReload.body.includes(gmailSummary)&&!revokedGmailReload.body.includes(gmailSubject)
   &&!fs.existsSync(path.join(tmp,'gmail-provider-called')),'Gmail revocation removes display data without rereading or recharging the report');
- const urgentChat=(await post('chat-v236.php?agent=7','',{action:'new'})).data.conversation_id;
+ const urgentChat=gmailChat;
  const urgentFixture=path.join(tmp,'gmail-urgent-provider-calls');
  const urgentCalls=()=>fs.existsSync(urgentFixture)?fs.readFileSync(urgentFixture,'utf8').trim().split('\n'):[];
  const urgentOffer=(await gmailFixture('urgent',{conversation:urgentChat,scan:'one'})).message_id;

@@ -49,6 +49,10 @@ switch ($_GET['action'] ?? '') {
         break;
 
     case 'workspace':
+        require_once __DIR__.'/includes/main-feed-v1.php';
+        vp3_main_feed_install_v1($pdo);
+        $pdo->prepare('INSERT OR REPLACE INTO agent_main_feeds_v1(owner_user_id,conversation_id) VALUES (1,?)')
+            ->execute([(int)$_GET['feed']]);
         $pdo->prepare('UPDATE chat_conversations SET artist_workspace_id=17 WHERE id=? AND user_id=1')
             ->execute([(int)$_GET['conversation']]);
         echo '{}';

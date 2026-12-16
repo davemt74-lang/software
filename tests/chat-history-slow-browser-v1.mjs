@@ -93,7 +93,7 @@ try{
  // Starting New Chat must cancel an old load promptly, including when the
  // transport ignores cancellation and delivers a stale body later.
  {
-  const context=await browser.newContext();let release;
+  const context=await browser.newContext();let release,created=0;
   try{
    await context.route(origin+'/**',async route=>{
     const name=new URL(route.request().url()).pathname.slice(1);
@@ -101,15 +101,18 @@ try{
     if(sources[name])return route.fulfill({contentType:name.endsWith('.css')?'text/css':'text/javascript',body:sources[name]});
     const input=route.request().postDataJSON();
     if(input.action==='load'){await new Promise(resolve=>release=resolve);return route.fulfill({json:{ok:true,messages:[{id:31,role:'assistant',message:'Stale history'}]}}).catch(()=>{});}
+    if(input.action==='new'){created++;return route.fulfill({json:{ok:true,conversation_id:36}});}
     return route.fulfill({json:{ok:true,conversations:[],updates:[]}});
    });
    const page=await context.newPage();await page.clock.install();await page.goto(origin,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isRestoring());
    await page.locator('#chatInput').fill('Keep my draft when starting New Chat');
+   assert.equal(created,0,'A slow restore never starts New Chat on its own');
    await page.getByRole('button',{name:'New Chat',exact:true}).click();
-   await page.waitForFunction(()=>STONEFELLOW_CHAT_CONTINUITY_V87.isReady()&&!STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
+   await page.waitForFunction(()=>STONEFELLOW_CHAT_CONTINUITY_V87.isReady()&&!STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring()&&STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()===36);
    release();await page.clock.runFor(10020);
-   assert.equal(await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),0);
+   assert.equal(created,1,'One + click creates exactly one chat');
+   assert.equal(await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),36);
    assert.equal(await page.locator('#chatInput').inputValue(),'Keep my draft when starting New Chat');
    assert.equal(await page.locator('[data-chat-message-id="31"]').count(),0);
    assert.equal(await page.locator('#chatRecoveryStatus').isVisible(),false);

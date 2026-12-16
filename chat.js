@@ -260,7 +260,10 @@
     if (gmailReviewActionLabel(text)) return;
     const value = recoveryDrafts();
     const target=replyTarget && replyTarget.conversation_id===Number(id) && initiativeIdentityMatchesV1() ? replyTarget : null;
+    const pendingFirstSend = id === 0 && ((pendingSend?.conversationId === 0 && pendingSend.message === text)
+      || (value[0]?.pendingFirstSend === true && value[0].text === text));
     if (String(text || '').trim() || target) value[id] = {text:String(text || '').slice(0,32000), at:Date.now(),
+      ...(pendingFirstSend ? {pendingFirstSend:true} : {}),
       ...(target ? {initiative_reply:{message_id:target.message_id,reply_ref:target.reply_ref,revision:target.revision},
         initiative_binding:initiativePage.binding,initiative_stale:target.stale===true,
         initiative_retry:target.retry_message===String(text || '').trim()} : {})};
@@ -309,7 +312,9 @@
     if (feed > 0 && feed === Number(cfg.initialConversationId)) return {id:feed,remembered:false};
     try {
       const saved = JSON.parse(localStorage.getItem(selectionKey));
-      if (Number.isSafeInteger(saved?.id) && saved.id > 0 && Number.isFinite(saved.at) &&
+      // A blank selection is not a chat. Recover only a real, unacknowledged turn in this tab.
+      const retry = saved?.id === 0 && recoveryDrafts()[0]?.pendingFirstSend === true;
+      if (Number.isSafeInteger(saved?.id) && (saved.id > 0 || retry) && Number.isFinite(saved.at) &&
           saved.at <= Date.now() && Date.now()-saved.at < 2592000000) return {id:saved.id,remembered:true};
     } catch (_) {}
     return {id:Number(cfg.initialConversationId || 0),remembered:false};
@@ -4131,7 +4136,8 @@
     if(conversationId>0)return conversationId;
     if(initializingConversationPa3)return initializingConversationPa3;
     const canInitialize=()=>thread.dataset.view==='chat'||window.VP3CanvasComposerV1?.canInitializeConversation?.()===true;
-    if(!contextReady || initialRestorePending || restoringConversation || busy || !canInitialize())return 0;
+    // A + click already cancelled the old history read. Its finally may still be pending.
+    if(!contextReady || (!userRequested && (initialRestorePending || restoringConversation)) || busy || !canInitialize())return 0;
     const revision=chatRevision;
     const controller=new AbortController();let timer=0;
     initializingConversationPa3=(async()=>{
@@ -5928,11 +5934,10 @@
     return loadConversation(id);
   }
 
-  newButton.disabled = true;
   newButton.addEventListener(
     'click',
     () => {
-      if (initialRestorePending || initializingConversationPa3) return;
+      if (initializingConversationPa3) return;
       beginNewChat();
       const revision = chatRevision;
       void ensureConversationPa3(true).catch(() => {
@@ -7676,7 +7681,7 @@
         });
         document.getElementById('chatRecoveryStatus')?.append(' ',button);
       }
-    } finally { document.getElementById('chatStartupProgress')?.remove(); initialRestorePending = false; newButton.disabled = false; window.dispatchEvent(new Event('vp3:chat-context-ready')); }
+    } finally { document.getElementById('chatStartupProgress')?.remove(); initialRestorePending = false; window.dispatchEvent(new Event('vp3:chat-context-ready')); }
     presentIntroV101();
   }
   void restoreInitialConversationV101().then(startAgentActivityPolling);

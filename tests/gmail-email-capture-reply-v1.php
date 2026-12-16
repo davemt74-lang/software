@@ -706,10 +706,12 @@ $gcfReplied=agent_email_followthrough_check_v1($pdo,pec_user_v1(),$GLOBALS['gcrP
     ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfReady['revision']],$GLOBALS['gcrKey'],'gcf_http');
 $gcfRead=gcf_history_read($gcfSeed['id'],'Received reply');$gcfShown=gcf_reply_action($gcfRead['card'])['followthrough']['item'];
 gcr_check($gcfShown===array_replace($gcfReplied,['draft_target'=>null])&&$gcfShown['outcome']==='replied'&&$gcfShown['check']['result']==='reply'
-    &&$gcfShown['reply_target']['conversation_id']===11&&$gcfShown['reply_target']['agent_id']===7&&$gcfShown['reply_target']['message_id']>0,
-    'only the natively delivered exact reply supplies the source card’s Read reply target');
-$gcfOpened=agent_connection_email_followup_open_v1($pdo,1,7,11,$gcfShown['reply_target']['message_id'],'gcf_http');
-gcr_check(agent_connection_email_followup_message_v1($pdo,1,7,11,$gcfShown['reply_target']['message_id'])['message_id']===$gcfReply['id']
+    &&$gcfShown['reply_target']['conversation_id']===14&&$gcfShown['reply_target']['agent_id']===0&&$gcfShown['reply_target']['message_id']>0,
+    'the exact reply from Chat 11 is linked to its saved receipt in Main Feed 14');
+gcr_reject(static fn()=>agent_connection_email_followup_message_v1($pdo,1,7,11,$gcfShown['reply_target']['message_id']),
+    'the originating Chat cannot open a Main Feed reply in place',[404]);
+$gcfOpened=agent_connection_email_followup_open_v1($pdo,1,0,14,$gcfShown['reply_target']['message_id'],'gcf_http');
+gcr_check(agent_connection_email_followup_message_v1($pdo,1,0,14,$gcfShown['reply_target']['message_id'])['message_id']===$gcfReply['id']
     &&$gcfOpened['body']==='EXACT_CAPTURE_FOLLOWTHROUGH_REPLY_BODY','native reply navigation reopens the exact delivered provider message');
 $gcfResolved=agent_email_followthrough_update_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
     ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfShown['revision'],'operation'=>'resolve'],$GLOBALS['gcrKey']);

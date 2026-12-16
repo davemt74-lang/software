@@ -548,6 +548,11 @@ function agent_connection_email_followup_deliver_v1(PDO $pdo, array $watch, stri
         if ($posted) {
             $context = json_encode(['source'=>'agent_connection_email_followup','skip_brain_archive'=>true,'email_followup'=>[
                 'connection_id'=>(int)$watch['connection_id'],'agent_id'=>$agent,
+                // Keep same-Chat source links private to the original draft and turn.
+                ...($conversation===(int)$watch['conversation_id'] && $agent===(int)$watch['agent_id'] ? [
+                    'draft_id'=>$watch['draft_id'],
+                    'origin_user_message_id'=>$watch['origin_user_message_id']===null ? null : (int)$watch['origin_user_message_id'],
+                ] : []),
                 'received_at'=>gmdate(DATE_ATOM,intdiv((int)$reply['received_at_ms'],1000)),
                 'kind'=>$senderWatch ? 'sender' : 'thread',
             ]],JSON_THROW_ON_ERROR);

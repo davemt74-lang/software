@@ -146,6 +146,22 @@
     };
     const api = {context,current,call,stop,dispose};instances.add(api);return api;
   }
+  const inOriginalChat = (target,context) => target?.agent_id === context.agent_id && target.conversation_id === context.conversation_id;
+  function mainFeedReplyUrl(target,context) {
+    const chat = window.STONEFELLOW_CHAT,feed = chat?.mainFeedDestination;
+    if (!feed || !target || String(chat.userId) !== String(context.owner_key) || String(context.owner_key) !== noticeOwner
+      || target.agent_id !== feed.agent_id || target.conversation_id !== feed.conversation_id
+      || !Number.isSafeInteger(feed.agent_id) || feed.agent_id < 0 || !Number.isSafeInteger(feed.conversation_id) || feed.conversation_id < 1
+      || !Number.isSafeInteger(target.message_id) || target.message_id < 1) return null;
+    let url;
+    try { url = new URL(window.STONEFELLOW_AGENT_IDENTITY_V236?.chatBaseUrl || 'chat.php',location.href); } catch { return null; }
+    if (url.origin !== location.origin || url.username || url.password) return null;
+    url.hash = '';url.search = '';
+    url.searchParams.set('agent',feed.agent_id || 'system');
+    url.searchParams.set('conversation_id',feed.conversation_id);
+    url.searchParams.set('message_id',target.message_id);
+    return url.href;
+  }
   function checkedItem(value,context,expectedRevision = null) {
     if (!refs.test(value?.followthrough_ref || '') || !Number.isSafeInteger(value.revision) || value.revision < 0
       || value.state_version !== undefined && (!Number.isSafeInteger(value.state_version) || value.state_version < 1)
@@ -161,7 +177,7 @@
       throw new Error('This follow-up could not be verified. Refresh the saved status.');
     for (const [key,id] of [['draft_target','draft_id'],['reply_target','message_id']]) {
       const target = value[key];
-      if (target !== null && (!target || target.agent_id !== context.agent_id || target.conversation_id !== context.conversation_id
+      if (target !== null && (!target || (!inOriginalChat(target,context) && !(key === 'reply_target' && mainFeedReplyUrl(target,context)))
         || (id === 'draft_id' ? !refs.test(target[id] || '') : !Number.isSafeInteger(target[id]) || target[id] < 1)))
         throw new Error('This follow-up’s original Chat could not be verified.');
     }
@@ -251,9 +267,15 @@
       if (item.draft_target && !item.awaiting_new_deadline && (!preparation || preparation.state === 'ready') && typeof options.openDraft === 'function') actions.append(button('Review follow-up draft',event => {
         if (event.isTrusted && life.current() && !busy) options.openDraft({...item.draft_target},event.currentTarget,event);
       }));
-      if (item.reply_target && typeof options.openReply === 'function') actions.append(button('Read reply',event => {
-        if (event.isTrusted && life.current() && !busy) options.openReply({...item.reply_target},event.currentTarget,event);
-      }));
+      if (item.reply_target && typeof options.openReply === 'function') {
+        const target = item.reply_target,local = inOriginalChat(target,life.context);
+        actions.append(button(local ? 'Read reply' : 'Open reply in Main Feed',event => {
+          if (!event.isTrusted || !life.current() || busy || target !== item?.reply_target) return;
+          if (local) return options.openReply({...target},event.currentTarget,event);
+          const url = mainFeedReplyUrl(target,life.context);
+          if (url) location.assign(url);
+        }));
+      }
       const manage = node('details','','vp3-email-followthrough-manage');manage.append(node('summary','Manage follow-up'));
       const tools = node('div','','vp3-email-followthrough-actions');
       if (item.capabilities.check) tools.append(button('Check Gmail now',() => void act('check')));
