@@ -42,6 +42,6 @@
       const pending=device?.communication?.information_pending,known=Number.isSafeInteger(pending)&&pending>=0;
       const count=get('requests-count');count.hidden=!active||!known||pending===0;count.textContent=known&&pending>0?String(Math.min(99,pending))+(pending>99?'+':''):'';
     }
-    return {bind,show:view=>home?.show(view),launchChat:()=>home?.launchChat(),openNotifications:()=>open('notifications')};
+    return {bind,refreshApps:()=>home?.refreshApps?.(),show:view=>home?.show(view),launchChat:()=>home?.launchChat(),openNotifications:()=>open('notifications')};
   };
 })();

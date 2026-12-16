@@ -91,3 +91,20 @@
  .pd-head .pd-bar {padding-bottom:0}
  .pd-view {scroll-margin-top:100px}
 }
+
+/* Reserve a spot beside the composer for the default Agent control. Keep a
+   holder's drag position and the expanded Chat panel under the orb's control. */
+body.phone-tracking-page.vp3-orb-has-bar:has(.pd-enabled) > .vp3-orb-bar {
+ width:min(790px,calc(100% - var(--vp3-chat-sidebar-edge,0px) - 82px));
+ transform:translateX(calc(-50% - min(31px,max(0px,(872px + var(--vp3-chat-sidebar-edge,0px) - 100vw)/2 + 31px))));
+}
+body.phone-tracking-page:has(.pd-enabled) > .vp3-orb-root:not([data-popup-open=true]):not([data-dragging=true]):is(:not([style*="left:"]):not([style*="inset:"]),[style*="left: auto"],[style*="inset: auto"]) {
+ width:46px;height:46px;right:13px;bottom:calc(var(--phone-composer-bottom,12px) + 7px)!important;
+}
+body.phone-tracking-page:has(.pd-enabled) > .vp3-orb-root:not([data-popup-open=true]):not([data-dragging=true]):is(:not([style*="left:"]):not([style*="inset:"]),[style*="left: auto"],[style*="inset: auto"]) > .vp3-orb-ball {
+ width:46px;height:46px!important;
+}
+body.phone-tracking-page:has(.pd-enabled) > .vp3-orb-root:not([data-popup-open=true]):not([data-dragging=true]):is(:not([style*="left:"]):not([style*="inset:"]),[style*="left: auto"],[style*="inset: auto"]) > :is(.vp3-orb-state,.vp3-orb-controls) {
+ position:absolute;right:0;bottom:calc(100% + 7px);width:max-content;max-width:min(220px,90vw)
+}
+body.phone-tracking-page:has(.pd-enabled) > .vp3-orb-root:not([data-popup-open=true]):not([data-dragging=true]):is(:not([style*="left:"]):not([style*="inset:"]),[style*="left: auto"],[style*="inset: auto"]) > .vp3-orb-state {bottom:calc(100% + 54px)}

@@ -552,7 +552,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         if(!empty($ticket['phone_origin'])){
             $bound=$ticket['phone_control'];
             $d=vp3_phone_row_v1($pdo,(int)$user['id'],$bound['keys'][1]);
-            $current=vp3_dashboard_control_v1($pdo,$d);
+            $current=vp3_phone_dashboard_control_v1($pdo,$d);
             if($current['revision']!==$bound['revision']||$current['account_revision']!==$bound['account_revision']
                 ||(int)$d['generation']!==(int)$bound['keys'][5])throw new RuntimeException('service_policy_denied');
         }

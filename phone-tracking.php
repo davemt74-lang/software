@@ -64,7 +64,7 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-dashboard-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
 </head>
-<body class="phone-tracking-page<?= $chatPairing ? ' phone-chat-pairing' : '' ?>">
+<body class="phone-tracking-page<?= $chatPairing ? ' phone-chat-pairing' : '' ?>"<?= !$chatPairing && ($_GET['layout'] ?? '') !== 'classic' ? ' data-orb-docked="true"' : '' ?>>
 <div class="chat-app">
 <?php $mainSidebarUser=$user; $mainSidebarActive='phone_tracking'; if (!$chatPairing) require __DIR__.'/includes/main-sidebar.php'; ?>
 <div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>

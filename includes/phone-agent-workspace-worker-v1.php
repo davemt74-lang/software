@@ -70,7 +70,7 @@ function vp3_phone_agent_workspace_worker_enrollment_v1(PDO $pdo,array $expected
             if(!$row||(int)$row['revision']!==$reference['revision'])continue;
             require_once __DIR__.'/call-images-v1.php';
             if(!vp3_call_image_phone_allowed_v1($pdo,$current['user'],$row['source_kind'],$row['source_id'],$current['device'],$current['enrollment'],$now))continue;
-            try{vp3_dashboard_item_v1($pdo,$current,$row);}
+            try{vp3_phone_dashboard_item_v1($pdo,$current,$row);}
             catch(RuntimeException $e){if((int)$e->getCode()===404)continue;throw $e;}
             $candidate=$candidates[$row['source_kind'].':'.$row['source_id']]??null;
             $receipt=vp3_phone_agent_workspace_receipt_v1($pdo,['enrollment'=>$current['enrollment']],$row);

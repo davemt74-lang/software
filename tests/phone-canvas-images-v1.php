@@ -39,8 +39,8 @@ try{
     session_start();$_COOKIE['vp3_phone_device_v1']=$token;
     $scope=vp3_phone_agent_workspace_scope_v1($pdo,null,$token,$deviceId);
     denied(404,fn()=>vp3_phone_agent_workspace_item_v1($pdo,$scope,$delivery['phone_delivery']['item_ref']),'Pending app requires holder approval');
-    vp3_dashboard_holder_v1($pdo,$token,['device_id'=>$deviceId,'operation'=>'installed','item'=>$delivery['phone_delivery']['item_ref'],'version'=>2]);
-    vp3_dashboard_owner_v1($pdo,$owner,'dashboard_budget',['device_id'=>$deviceId,'revision'=>0,'generation'=>1,'mode'=>'capped','daily'=>1000000,'monthly'=>2000000,'job'=>200000,'app'=>null,'service'=>null,'shared'=>null,'background'=>1000000,'threshold'=>80,'images'=>8,'confirmed'=>true,'request_id'=>agent_event_uuid_v1920()]);
+    vp3_phone_dashboard_holder_v1($pdo,$token,['device_id'=>$deviceId,'operation'=>'installed','item'=>$delivery['phone_delivery']['item_ref'],'version'=>2]);
+    vp3_phone_dashboard_owner_v1($pdo,$owner,'dashboard_budget',['device_id'=>$deviceId,'revision'=>0,'generation'=>1,'mode'=>'capped','daily'=>1000000,'monthly'=>2000000,'job'=>200000,'app'=>null,'service'=>null,'shared'=>null,'background'=>1000000,'threshold'=>80,'images'=>8,'confirmed'=>true,'request_id'=>agent_event_uuid_v1920()]);
     $resolved=vp3_phone_agent_workspace_item_v1($pdo,$scope,$delivery['phone_delivery']['item_ref']);
     $context=vp3_phone_agent_native_context_v1($pdo,null,['device_id'=>$deviceId,'item_ref'=>$resolved['item']['item_ref'],
         'scope_revision'=>$scope['scope_revision'],'source_revision'=>$resolved['item']['source_revision']]);
@@ -102,20 +102,20 @@ try{
     $beforeRevocation=$calls;
     // Run the actual owner ledger with overlapping phone holds. Two browser sessions may share the account.
     $device=vp3_phone_row_v1($pdo,1,$deviceId);
-    $usage=vp3_dashboard_usage_v1($pdo,1);
-    $balance=vp3_dashboard_balance_v1($usage,$device,vp3_dashboard_control_v1($pdo,$device)['policy']);
+    $usage=vp3_phone_dashboard_usage_v1($pdo,1);
+    $balance=vp3_phone_dashboard_balance_v1($usage,$device,vp3_phone_dashboard_control_v1($pdo,$device)['policy']);
     check($balance['used']===660&&$balance['held']===0,'Three real provider results become three attributed receipts without charging repeated requests');
     $accountSpent=array_sum(array_column($usage,'used'));
     $setPolicy=static function(array $d,array $values)use($pdo,$owner){
-        $c=vp3_dashboard_control_v1($pdo,$d);
-        vp3_dashboard_owner_v1($pdo,$owner,'dashboard_budget',$values+['device_id'=>$d['id'],'revision'=>$c['revision'],'account_revision'=>$c['account_revision'],
+        $c=vp3_phone_dashboard_control_v1($pdo,$d);
+        vp3_phone_dashboard_owner_v1($pdo,$owner,'dashboard_budget',$values+['device_id'=>$d['id'],'revision'=>$c['revision'],'account_revision'=>$c['account_revision'],
             'generation'=>(int)$d['generation'],'confirmed'=>true,'request_id'=>agent_event_uuid_v1920()]+$c['policy']);
     };
     $attempt=static fn(string $key,int $input=10,int $output=100)=>vp3_ai_service_usage_begin_v1($pdo,$owner,'image_generation','openai','gpt-image-1','system',$input,$output,
         ['attempt_key'=>$key,'job_key'=>$key,'required'=>true]);
     $setPolicy($device,['mode'=>'off']);
     denied(403,fn()=>$attempt('paused'),'Pause stops paid execution before dispatch');
-    check(count(vp3_dashboard_holder_v1($pdo,$token,['device_id'=>$deviceId])['home_apps'])===1,'Pausing AI leaves installed tools available');
+    check(count(vp3_phone_dashboard_holder_v1($pdo,$token,['device_id'=>$deviceId])['home_apps'])===1,'Pausing AI leaves installed tools available');
     $setPolicy($device,['mode'=>'capped','shared'=>$accountSpent+150,'daily'=>800,'threshold'=>85,'background'=>0]);
     $first=$attempt('hold');
     check($first['phone_origin']&&$first['max_output_tokens']===100,'A main-account reservation carries the approved phone and app');
@@ -133,7 +133,7 @@ try{
     denied(402,fn()=>$attempt('second-while-held'),'A second phone sees the first hold and desktop use inside the account ceiling');
     $bound=$original;
     vp3_ai_service_usage_finish_v1($pdo,$first,[],'unknown',['provider_request_id'=>'late-1']);
-    $balance=vp3_dashboard_balance_v1(vp3_dashboard_usage_v1($pdo,1),$device,vp3_dashboard_control_v1($pdo,$device)['policy']);
+    $balance=vp3_phone_dashboard_balance_v1(vp3_phone_dashboard_usage_v1($pdo,1),$device,vp3_phone_dashboard_control_v1($pdo,$device)['policy']);
     check($balance['held']===110&&$balance['used']===660,'Unknown outcomes retain the conservative hold');
     $receipt=['total_tokens'=>28];
     vp3_ai_service_usage_finish_v1($pdo,$first,$receipt,'completed',['provider_request_id'=>'wrong']);
@@ -148,9 +148,9 @@ try{
     $bound=$original;
     $setPolicy($device,['mode'=>'approval','daily'=>2000,'shared'=>null]);
     denied(403,fn()=>$attempt('ask'),'Approval mode requires a fresh owner decision');
-    vp3_dashboard_holder_v1($pdo,$token,['device_id'=>$deviceId,'operation'=>'ask','app'=>$id]);
-    vp3_dashboard_owner_v1($pdo,$owner,'dashboard_approve',['device_id'=>$deviceId,'generation'=>1,'app'=>$id,'confirmed'=>true,
-        'request_id'=>agent_event_uuid_v1920(),'revision'=>vp3_dashboard_control_v1($pdo,$device)['revision']]);
+    vp3_phone_dashboard_holder_v1($pdo,$token,['device_id'=>$deviceId,'operation'=>'ask','app'=>$id]);
+    vp3_phone_dashboard_owner_v1($pdo,$owner,'dashboard_approve',['device_id'=>$deviceId,'generation'=>1,'app'=>$id,'confirmed'=>true,
+        'request_id'=>agent_event_uuid_v1920(),'revision'=>vp3_phone_dashboard_control_v1($pdo,$device)['revision']]);
     $once=$attempt('once');vp3_ai_service_usage_finish_v1($pdo,$once,['total_tokens'=>5]);
     denied(403,fn()=>$attempt('again'),'One approval cannot authorize another attempt');
     $setPolicy($device,['mode'=>'capped','app'=>0]);

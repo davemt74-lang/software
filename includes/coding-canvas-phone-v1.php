@@ -63,10 +63,10 @@ function vp3_coding_canvas_phone_v1(PDO $pdo,array $user,int $agent,int $convers
                 $e=vp3_phone_agent_workspace_enrollment_v1($pdo,$owner,$id,true);
             }
             $row=vp3_phone_agent_workspace_store_v1($pdo,$owner,$agent,$live,$now);
-            if(!empty($input['dashboard'])&&vp3_dashboard_ready_v1($pdo)){
+            if(!empty($input['dashboard'])&&vp3_phone_dashboard_ready_v1($pdo)){
                 $tested=vp3_coding_canvas_read_v1($pdo,$user,$agent,$canvas,$revision);
                 if(empty($tested['revision']['test_passed']))throw new RuntimeException('Test this saved revision before sending it to a phone.',409);
-                vp3_dashboard_deliver_v1($pdo,$d,$e,$row,$live,$request);
+                vp3_phone_dashboard_deliver_v1($pdo,$d,$e,$row,$live,$request);
             }
             // Deliver again to this phone without altering another phone's read receipt.
             vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_agent_receipts_v1 WHERE owner_user_id=? AND device_id=? AND grant_id=? AND item_ref=?',[$owner,$id,$e['grant_id'],$row['item_ref']]);

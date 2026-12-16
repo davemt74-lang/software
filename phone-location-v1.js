@@ -329,7 +329,7 @@
   el('open-shared-lists')?.addEventListener('click',()=>void chat?.openLists());
   el('camera-editor')?.addEventListener('click',()=>{camera?.close?.();void chat?.openEditor?.();});
   const shell=window.VP3PhoneShellV1?.({chat,request,openApp:ref=>agentWorkspace?.openNotification(ref),openCamera:()=>camera?.open(),refreshInbox:()=>agentWorkspace?.refreshFeed()});
-  agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat,health,
+  agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat,health,onAccessChange:()=>shell?.refreshApps?.(),
     readReplies:id=>request('chat_status',{device_id:id}),seenReplies});
   const handoff=window.VP3PhoneHandoffV1?.({request:(action,body)=>new Promise((resolve,reject)=>queue(async()=>{
     try{

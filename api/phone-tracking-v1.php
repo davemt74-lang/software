@@ -67,7 +67,7 @@ try {
             (($device!==null||$trip!==null)&&(!vp3_phone_trip_controls_ref_v1($device)||!vp3_phone_trip_controls_ref_v1($trip))))throw new RuntimeException('Choose an active trip.',422);
     }
     $result = match ($action) {
-        'dashboard','dashboard_catalog','dashboard_transcripts','dashboard_send','dashboard_access','dashboard_budget','dashboard_approve','dashboard_notify','dashboard_revoke'=>vp3_dashboard_owner_v1($pdo,$user,$action,$input),
+        'dashboard','dashboard_catalog','dashboard_transcripts','dashboard_send','dashboard_access','dashboard_budget','dashboard_approve','dashboard_notify','dashboard_revoke'=>vp3_phone_dashboard_owner_v1($pdo,$user,$action,$input),
         'transcript_settings','transcript_configure'=>vp3_phone_transcript_owner($pdo,$user,$action,$input),
         'route_errands'=>['errands'=>vp3_route_errand_choices_v1($pdo,$owner,$device,$trip)],
         'location_memory','location_memory_write'=>vp3_location_memory_owner_v1($pdo,$owner,$action,$input),

@@ -385,6 +385,6 @@
       status.textContent='';
       orderApps();apply();edit(false);
     }
-    return {bind,show,launchChat:()=>preferences.chatFirst===true};
+    return {bind,show,refreshApps:()=>local?.refresh?.(),launchChat:()=>preferences.chatFirst===true};
   };
 })();

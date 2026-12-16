@@ -29,8 +29,8 @@ try{
     const data=await response.json();assert.equal(data.ok,true,JSON.stringify(data));return data;
   }
   async function phoneAPI(context,action,values={}){const response=await context.request.post('/api/phone-location-v1.php',{headers:{'X-VP3-Phone':'1'},data:{action,...values}});const data=await response.json();assert.equal(data.ok,true,JSON.stringify(data));return data;}
-  async function pair(context,name){const invite=await ownerAPI('invite');const {device}=await phoneAPI(context,'claim',{invite:invite.invite,name});await ownerAPI('approve',{device_id:device.id,generation:device.generation,role:'guest',allow_location:true});return device.id;}
-  const page=await desktop.newPage(),one=await handset.newPage(),two=await second.newPage();
+  async function pair(context,name){const invite=await ownerAPI('invite');const {device}=await phoneAPI(context,'claim',{invite:invite.invite,name});const approved=await ownerAPI('approve',{device_id:device.id,generation:device.generation,role:'guest',allow_location:true});byId[device.id]=approved.device;return device.id;}
+  const byId={},page=await desktop.newPage(),one=await handset.newPage(),two=await second.newPage();
   const screen=process.env.VP3_PHONE_SCREENSHOTS;
   if(screen)mkdirSync(screen,{recursive:true});
   const snapshot=async(p,n)=>{if(screen)await p.screenshot({path:path.join(screen,n+'.png')});};
@@ -68,6 +68,13 @@ try{
       assert.ok(layout.overflow<=2,k+' '+width+' '+JSON.stringify(layout));assert.equal(layout.sticky,'sticky');assert.ok(layout.hero);assert.equal(layout.row,1);assert.deepEqual(layout.buttons,[],k);
       if(width===390)await snapshot(page,k+'-mobile');
     }
+    const clearance=await page.evaluate(()=>{
+      const main=document.querySelector('.phone-tracking-main').getBoundingClientRect();
+      const chat=document.querySelector('.vp3-orb-bar').getBoundingClientRect();
+      const launch=document.querySelector('.vp3-orb-ball').getBoundingClientRect();
+      return chat.top>=main.bottom&&launch.top>=main.bottom&&chat.right<=launch.left&&launch.right<=innerWidth;
+    });
+    assert.ok(clearance,'composer and Agent button clear the form at '+width);
     console.log('PASS All ten owner tabs, keyboard labels, single row, hero and width '+width);
   }
   await tab('activity').press('ArrowRight');assert.equal(await tab('overview').getAttribute('aria-selected'),'true');
@@ -111,6 +118,98 @@ try{
   await open();await one.getByRole('button',{name:'Remove photo'}).click();await one.locator('#phone-home:not(.custom-photo)').waitFor();
   assert.deepEqual(errors,[]);
   console.log('PASS Wallpaper, crop and effects, independent pairing storage, reload, reset, no uploads or AI');
+
+  // Interrupt the real dashboard transport and recheck the server state after each failure.
+  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)), get=async id=>(await dashboard()).phones[id];
+  const execute=async(action,values={})=>{
+    const response=await desktop.request.post('/api/phone-tracking-v1.php',{headers:{'X-VP3-Working-Attention':owner.binding},data:{action,csrf_token:owner.csrf,request_id:randomUUID(),...values}});
+    return [response.status(),await response.json()];
+  }
+  const dev=async(context,device_id,values={})=>{
+    const response=await context.request.post('/api/phone-location-v1.php',{headers:{'X-VP3-Phone':'1'},data:{action:'dashboard_home',device_id,...values}});
+    return [response.status(),await response.json()];
+  };
+  const body=async(id,values)=>({device_id:id,generation:byId[id].generation,revision:(await get(id)).revision,confirmed:true,assigned:false,...values});
+  const go=async(id,section)=>{
+    await page.goto('/phone-tracking.php?device_id='+id+'&section='+section);
+    await page.locator('#phone-detail[data-device-id="'+id+'"]').waitFor();
+    await page.locator('#phone-section-'+section+'[aria-selected=true]').waitFor();
+  };
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await go(a,'usage');await page.getByLabel('Daily tokens',{exact:true}).fill('4217');
+  await page.getByLabel('Daily tokens',{exact:true}).focus();
+  await phoneAPI(handset,'dashboard_home',{device_id:a,operation:'report',storage:11353,battery:71});
+  const first=await get(a);assert.equal(first.storage,11353);assert.equal(first.battery,71);
+  assert.equal((await get(b)).battery,null);assert.equal((await get(b)).storage,null);
+  assert.ok((await dev(second,a))[0]>=400);assert.equal((await dev(handset,a,{operation:'report',filename:'private.jpg',storage:2345}))[0],422);
+  await phoneAPI(handset,'dashboard_home',{device_id:a,operation:'report',storage:null,battery:null});
+  assert.equal((await get(a)).storage,null);assert.equal((await get(a)).battery,null);
+  console.log('PASS device scope, only summary values accepted, opt-in status and withdrawal');
+  await page.waitForResponse(r=>new URL(r.url()).searchParams.get('action')==='dashboard',{timeout:26000});await delay(240);
+  assert.equal(await page.getByLabel('Daily tokens',{exact:true}).inputValue(),'4217');
+  assert.equal(await page.getByLabel('Daily tokens',{exact:true}).evaluate(n=>n===document.activeElement),true);
+  console.log('PASS draft and keyboard focus survive live updates');
+  await tab('access').click();await tab('usage').click();assert.equal(await page.getByLabel('Daily tokens',{exact:true}).inputValue(),'4217');
+  await choose(b);assert.equal(await page.getByLabel('Daily tokens',{exact:true}).inputValue(),'');
+  await page.setViewportSize({width:1280,height:900});
+  await page.evaluate(()=>document.documentElement.style.zoom=2);
+  for(const [i,key] of keys.entries()){
+    await tab(key).click();
+    const r=await tab(key).evaluate(n=>[n.matches(':focus'),n.getAttribute('aria-selected'),document.getElementById(n.getAttribute('aria-controls'))?.hidden,
+      document.documentElement.scrollWidth<=innerWidth+2,getComputedStyle(n.closest('.pd-head')).position]);
+    assert.deepEqual(r,[true,'true',false,true,'sticky'],key+' '+JSON.stringify(r));
+    await tab(key).press('ArrowRight');
+    assert.equal(await tab(keys[(i+1)%keys.length]).evaluate(n=>n.matches(':focus')),true);
+  }
+  console.log('PASS 200% zoom, keyboard navigation, focus and sticky row on every panel');
+  let held,release;const arrived=new Promise(resolve=>held=resolve),ready=new Promise(resolve=>release=resolve);
+  const hold=async route=>{const res=await route.fetch();held();await ready;await route.fulfill({response:res});};
+  await page.route(/phone-tracking-v1\.php\?action=dashboard\b/,hold,{times:1});
+  await go(a,'usage');await arrived;await choose(b);release();await page.getByLabel('Daily tokens',{exact:true}).waitFor();
+  assert.ok((await selector.innerText()).includes('Second phone'));
+  assert.equal(await page.getByLabel('Daily tokens',{exact:true}).inputValue(),'');
+  console.log('PASS switched phone during delayed refresh, no stale data');
+  let missing=true;
+  await page.route(/phone-tracking-v1\.php\?action=dashboard\b/,async route=>{if(missing)await route.abort();else await route.continue();});
+  await go(b,'access');await page.locator('.pd-message button').waitFor();missing=false;
+  await page.locator('.pd-message button').click();
+  await page.getByLabel('Management role').waitFor();
+  console.log('PASS dashboard load interrupted, retry returned to Access');
+  let receipts=0;
+  await page.route('**/api/phone-tracking-v1.php*',async route=>{
+    const req=route.request();if(req.method()!=='POST'||req.postDataJSON().action!=='dashboard_access')return route.fallback();
+    receipts++;await route.fetch();await route.abort();
+  });
+  await page.getByLabel('Management role').selectOption('employee');
+  await page.getByRole('button',{name:'Review access',exact:true}).evaluate(n=>{n.click();n.click();});
+  await page.getByText(/Receipt unavailable/).first().waitFor();
+  assert.equal(receipts,1);assert.equal((await get(b)).policy.role,'employee');assert.equal((await get(b)).events.filter(e=>e.event_kind==='access').length,1);
+  await go(b,'activity');await page.getByText(/access · employee/i).waitFor();
+  console.log('PASS double click with lost response produces one dated owner event and recovery via Activity');
+  for(const role of ['owner','family','employee','custom','guest']){
+    const now=Math.floor(Date.now()/1000);
+    const args=await body(a,{role,request_id:randomUUID(),expires:role==='guest'?now+4:null});
+    assert.equal((await execute('dashboard_access',{...args,confirmed:false}))[0],422);
+    if(role==='guest')assert.equal((await execute('dashboard_access',{...args,expires:null}))[0],422);
+    const resp=await execute('dashboard_access',args);assert.equal(resp[0],200,JSON.stringify(resp));
+    assert.equal((await execute('dashboard_access',args))[0],409);
+    const c=await get(a);assert.equal(c.policy.role,role);assert.equal(c.policy.assigned,['family','guest','employee'].includes(role));
+    assert.equal(c.events.filter(e=>e.event_kind==='access'&&e.target===role).length,1);
+    if(c.policy.assigned)assert.equal(c.policy.mode,'off');
+  }
+  console.log('PASS all five roles, confirmation, revision conflicts, time-bound guest and one receipt per operation');
+  const before=await get(b);await page.goto('/phone-tracking.php?layout=classic');await page.locator('#phone-devices button').first().waitFor();
+  const after=await get(b);assert.deepEqual(before,after);
+  await delay(4900);assert.equal((await get(a)),undefined);assert.ok((await dev(handset,a))[0]>=400);assert.equal((await dev(second,b))[0],200);
+  await page.goto('/phone-tracking.php?device_id='+a+'&section=access');
+  await page.locator('[data-focus="'+b+'"]').waitFor();
+  assert.equal(await page.locator('#phone-detail').isVisible(),false);
+  await page.locator('[data-focus="'+b+'"]').click();
+  await page.locator('#phone-detail[data-device-id="'+b+'"]').waitFor();
+  assert.equal(await page.locator('[data-focus="'+a+'"]').count(),0);assert.ok((await selector.innerText()).includes('Second phone'));
+  console.log('PASS Classic preserves settings, expiry closes holder access, stale deep link cannot restore that phone');
+  assert.deepEqual(errors,[]);
 }finally{
   await browser?.close();server?.kill();rmSync(temp,{recursive:true,force:true});
 }

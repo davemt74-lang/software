@@ -153,7 +153,7 @@ function vp3_coding_canvas_images_actor_current_v1(PDO $pdo,array $ctx,array $se
     $item=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE item_ref=? AND owner_user_id=? AND agent_id=?',
         [(string)($actor['item_ref']??''),$owner,(int)$ctx['canvas']['agent_id']])->fetch(PDO::FETCH_ASSOC);
     $source=vp3_phone_agent_workspace_source_v1($pdo,$live,(int)$ctx['canvas']['agent_id'],'canvas',$ctx['canvas']['id'],time());
-    if($item&&$source)vp3_dashboard_item_v1($pdo,['device'=>$device,'enrollment'=>$enrollment],$item,$source);
+    if($item&&$source)vp3_phone_dashboard_item_v1($pdo,['device'=>$device,'enrollment'=>$enrollment],$item,$source);
     $target=$source['target']??[];
     if(!$item||$item['source_kind']!=='canvas'||$item['source_id']!==$ctx['canvas']['id']||($target['canvas_id']??null)!==$ctx['canvas']['id']
         ||($target['revision']??null)!==(int)$ctx['version']['id']||!$source

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /** An additive overlay. The underlying pairing, permission and provider ledgers remain authoritative. */
-function vp3_dashboard_install_v1(PDO $pdo,string $options):void
+function vp3_phone_dashboard_install_v1(PDO $pdo,string $options):void
 {
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_controls_v1 (
         owner_user_id INT UNSIGNED NOT NULL, device_id CHAR(32) NOT NULL, revision BIGINT NOT NULL,
@@ -37,13 +37,13 @@ function vp3_dashboard_install_v1(PDO $pdo,string $options):void
     )".$options);
 }
 
-function vp3_dashboard_ready_v1(PDO $pdo):bool
+function vp3_phone_dashboard_ready_v1(PDO $pdo):bool
 {
     return schema_metadata_table_exists($pdo,'vp3_phone_account_limit_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_controls_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_events_v1')
         &&schema_metadata_table_exists($pdo,'vp3_phone_apps_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_usage_v1');
 }
 
-function vp3_dashboard_event_v1(PDO $pdo,array $d,string $actor,string $kind,string $target,string $state,string $key):void
+function vp3_phone_dashboard_event_v1(PDO $pdo,array $d,string $actor,string $kind,string $target,string $state,string $key):void
 {
     $args=[(int)$d['owner_user_id'],$d['id'],hash('sha256',$key)];
     if(vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_events_v1 WHERE owner_user_id=? AND device_id=? AND receipt=?',$args)->fetchColumn())return;
@@ -55,25 +55,25 @@ function vp3_dashboard_event_v1(PDO $pdo,array $d,string $actor,string $kind,str
     }
 }
 
-function vp3_dashboard_defaults_v1(array $d):array
+function vp3_phone_dashboard_defaults_v1(array $d):array
 {
     return ['role'=>in_array($d['device_role'],['guest','owner'],true)?$d['device_role']:'custom','assigned'=>false,
         'expires'=>null,'mode'=>'approval','daily'=>null,'monthly'=>null,'job'=>null,'service'=>null,'app'=>null,
         'background'=>0,'threshold'=>80,'approved_until'=>0,'approved_app'=>'','shared'=>null,'images'=>0];
 }
 
-function vp3_dashboard_control_v1(PDO $pdo,array $d):array
+function vp3_phone_dashboard_control_v1(PDO $pdo,array $d):array
 {
     $r=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_controls_v1 WHERE owner_user_id=? AND device_id=?',
         [(int)$d['owner_user_id'],$d['id']])->fetch(PDO::FETCH_ASSOC);
-    $p=($r?json_decode($r['policy'],true,32,JSON_THROW_ON_ERROR):[])+vp3_dashboard_defaults_v1($d);
+    $p=($r?json_decode($r['policy'],true,32,JSON_THROW_ON_ERROR):[])+vp3_phone_dashboard_defaults_v1($d);
     $account=vp3_phone_sql_v1($pdo,'SELECT monthly_tokens,revision FROM vp3_phone_account_limit_v1 WHERE owner_user_id=?',[(int)$d['owner_user_id']])->fetch(PDO::FETCH_ASSOC);
     $p['shared']=isset($account['monthly_tokens'])?(int)$account['monthly_tokens']:null;
     return ['account_revision'=>(int)($account['revision']??0),'revision'=>(int)($r['revision']??0),'policy'=>$p,'storage'=>isset($r['storage_bytes'])?(int)$r['storage_bytes']:null,
         'battery'=>isset($r['battery'])?(int)$r['battery']:null,'reported'=>isset($r['reported_at'])?(int)$r['reported_at']:null];
 }
 
-function vp3_dashboard_save_v1(PDO $pdo,array $d,array $c):void
+function vp3_phone_dashboard_save_v1(PDO $pdo,array $d,array $c):void
 {
     unset($c['policy']['shared']);
     $args=[json_encode($c['policy'],JSON_THROW_ON_ERROR),$c['storage'],$c['battery'],$c['reported'],(int)$d['owner_user_id'],$d['id']];
@@ -85,19 +85,19 @@ function vp3_dashboard_save_v1(PDO $pdo,array $d,array $c):void
     }
 }
 
-function vp3_dashboard_number_v1(mixed $v,int $max=2000000000):?int
+function vp3_phone_dashboard_number_v1(mixed $v,int $max=2000000000):?int
 {
     if($v!==null&&(!is_int($v)||$v<0||$v>$max))throw new RuntimeException('Choose a valid limit.',422);
     return $v;
 }
 
-function vp3_dashboard_check_v1(array $d):void
+function vp3_phone_dashboard_check_v1(array $d):void
 {
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=time())throw new RuntimeException('Pair this phone again.',403);
 }
 
 /** Monthly rows include confirmed usage and holds separately. Only the parent ledger contributes amounts. */
-function vp3_dashboard_usage_v1(PDO $pdo,int $owner):array
+function vp3_phone_dashboard_usage_v1(PDO $pdo,int $owner):array
 {
     if(!schema_metadata_table_exists($pdo,'ai_execution_ledger')||!schema_metadata_column_exists($pdo,'ai_execution_ledger','service_budget_tokens'))return [];
     $rows=vp3_phone_sql_v1($pdo,"SELECT u.device_id,u.app_id,l.service_key,l.is_background,l.credential_source,
@@ -113,7 +113,7 @@ function vp3_dashboard_usage_v1(PDO $pdo,int $owner):array
     return $rows;
 }
 
-function vp3_dashboard_balance_v1(array $usage,array $d,array $p):array
+function vp3_phone_dashboard_balance_v1(array $usage,array $d,array $p):array
 {
     $day=$month=$pending=$all=0;
     foreach($usage as $r){
@@ -127,7 +127,7 @@ function vp3_dashboard_balance_v1(array $usage,array $d,array $p):array
         'max'=>$p['job'],'reset'=>strtotime('tomorrow UTC')];
 }
 
-function vp3_dashboard_apps_v1(PDO $pdo,array $d):array
+function vp3_phone_dashboard_apps_v1(PDO $pdo,array $d):array
 {
     if(!schema_metadata_table_exists($pdo,'vp3_coding_canvases_v1')||!schema_metadata_table_exists($pdo,'vp3_phone_agent_enrollments_v1'))return [];
     return vp3_phone_sql_v1($pdo,"SELECT a.canvas_id,a.item_ref,a.app_version,a.changed_at,a.previous_version,c.title,c.agent_id,c.conversation_id,
@@ -138,7 +138,7 @@ function vp3_dashboard_apps_v1(PDO $pdo,array $d):array
         WHERE a.owner_user_id=? AND a.device_id=? AND c.chat_hidden=0 ORDER BY a.changed_at DESC",[$d['token_hash'],$d['owner_user_id'],$d['id']])->fetchAll(PDO::FETCH_ASSOC);
 }
 
-function vp3_dashboard_requests_v1(PDO $pdo,array $d):array
+function vp3_phone_dashboard_requests_v1(PDO $pdo,array $d):array
 {
     try{
         $r=vp3_phone_information_owner_v1($pdo,(int)$d['owner_user_id'],'information_list',['device_id'=>$d['id']]);
@@ -147,21 +147,21 @@ function vp3_dashboard_requests_v1(PDO $pdo,array $d):array
     }catch(RuntimeException $e){if($e instanceof PDOException)throw $e;return [];}
 }
 
-function vp3_dashboard_overview_v1(PDO $pdo,array $user):array
+function vp3_phone_dashboard_overview_v1(PDO $pdo,array $user):array
 {
-    $owner=(int)$user['id'];$usage=vp3_dashboard_usage_v1($pdo,$owner);$phones=[];
+    $owner=(int)$user['id'];$usage=vp3_phone_dashboard_usage_v1($pdo,$owner);$phones=[];
     $devices=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND device_status='approved' AND expires_at>? ORDER BY created_at DESC,id LIMIT 32",[$owner,time()])->fetchAll(PDO::FETCH_ASSOC);
     foreach($devices as $d){
-        $c=vp3_dashboard_control_v1($pdo,$d);$requests=vp3_dashboard_requests_v1($pdo,$d);
-        $phones[$d['id']]=$c+['created'=>(int)$d['created_at'],'balance'=>vp3_dashboard_balance_v1($usage,$d,$c['policy']),
+        $c=vp3_phone_dashboard_control_v1($pdo,$d);$requests=vp3_phone_dashboard_requests_v1($pdo,$d);
+        $phones[$d['id']]=$c+['created'=>(int)$d['created_at'],'balance'=>vp3_phone_dashboard_balance_v1($usage,$d,$c['policy']),
             'requests'=>$requests,'open'=>count(array_filter($requests,static fn($r)=>in_array($r['state'],['accepted','pending'],true))),
-            'apps'=>vp3_dashboard_apps_v1($pdo,$d),
+            'apps'=>vp3_phone_dashboard_apps_v1($pdo,$d),
             'events'=>vp3_phone_sql_v1($pdo,'SELECT actor,event_kind,target,event_time,event_state,receipt FROM vp3_phone_events_v1 WHERE owner_user_id=? AND device_id=? ORDER BY event_time DESC LIMIT 60',[$owner,$d['id']])->fetchAll(PDO::FETCH_ASSOC)];
     }
     return ['phones'=>$phones,'usage'=>$usage,'meter'=>schema_metadata_table_exists($pdo,'ai_execution_ledger')&&schema_metadata_column_exists($pdo,'ai_execution_ledger','service_budget_tokens')];
 }
 
-function vp3_dashboard_catalog_v1(PDO $pdo,array $user):array
+function vp3_phone_dashboard_catalog_v1(PDO $pdo,array $user):array
 {
     require_once __DIR__.'/coding-canvas-phone-v1.php';
     if(!schema_metadata_table_exists($pdo,'vp3_coding_canvases_v1'))return [];
@@ -176,7 +176,7 @@ function vp3_dashboard_catalog_v1(PDO $pdo,array $user):array
     return $out;
 }
 
-function vp3_dashboard_transcripts_v1(PDO $pdo,array $user,array $d):array
+function vp3_phone_dashboard_transcripts_v1(PDO $pdo,array $user,array $d):array
 {
     if(!has_permission('artist_listening.access',$user)||!schema_metadata_table_exists($pdo,'artist_transcript_segments_v172'))return [];
     return vp3_phone_sql_v1($pdo,"SELECT s.title,s.created_at,t.transcript_text,t.started_ms,t.ended_ms,t.session_id
@@ -186,23 +186,23 @@ function vp3_dashboard_transcripts_v1(PDO $pdo,array $user,array $d):array
         ORDER BY s.id DESC,t.segment_index LIMIT 500",[(int)$user['id'],$d['id'],$d['token_hash'],'mic:'.$d['id'].'%'])->fetchAll(PDO::FETCH_ASSOC);
 }
 
-function vp3_dashboard_owner_v1(PDO $pdo,array $user,string $action,array $input):array
+function vp3_phone_dashboard_owner_v1(PDO $pdo,array $user,string $action,array $input):array
 {
     if(vp3_participant_scope_v1()!==null)throw new RuntimeException('Open the owner dashboard.',403);
-    if(!vp3_dashboard_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to manage phones.',503);
+    if(!vp3_phone_dashboard_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to manage phones.',503);
     $owner=(int)$user['id'];vp3_phone_account_v1($pdo,$owner,false);
-    if($action==='dashboard')return vp3_dashboard_overview_v1($pdo,$user);
-    if($action==='dashboard_catalog')return ['catalog'=>vp3_dashboard_catalog_v1($pdo,$user)];
+    if($action==='dashboard')return vp3_phone_dashboard_overview_v1($pdo,$user);
+    if($action==='dashboard_catalog')return ['catalog'=>vp3_phone_dashboard_catalog_v1($pdo,$user)];
     $id=vp3_phone_agent_workspace_id_v1($input['device_id']??null);
     if($action==='dashboard_transcripts'){
-        $d=vp3_phone_row_v1($pdo,$owner,$id);vp3_dashboard_check_v1($d);
-        return ['transcripts'=>vp3_dashboard_transcripts_v1($pdo,$user,$d)];
+        $d=vp3_phone_row_v1($pdo,$owner,$id);vp3_phone_dashboard_check_v1($d);
+        return ['transcripts'=>vp3_phone_dashboard_transcripts_v1($pdo,$user,$d)];
     }
     if(($input['confirmed']??false)!==true||!is_string($input['request_id']??null))throw new RuntimeException('Confirm the target phone.',422);
     if($action==='dashboard_send'){
         require_once __DIR__.'/coding-canvas-phone-v1.php';
         $app=$input['canvas']??'';
-        foreach(vp3_dashboard_catalog_v1($pdo,$user) as $r){
+        foreach(vp3_phone_dashboard_catalog_v1($pdo,$user) as $r){
             if($r['id']===$app&&(int)$r['revision']===($input['version']??null)){
                 return vp3_coding_canvas_phone_v1($pdo,$user,(int)$r['agent_id'],0,$app,(int)$r['revision'],'phone_send',$input+['dashboard'=>true]);
             }
@@ -211,14 +211,14 @@ function vp3_dashboard_owner_v1(PDO $pdo,array $user,string $action,array $input
     }
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$action,$input){
         vp3_phone_account_v1($pdo,$owner,true);
-        $d=vp3_phone_row_v1($pdo,$owner,$id);vp3_dashboard_check_v1($d);vp3_phone_generation_v1($d,$input);
-        $c=vp3_dashboard_control_v1($pdo,$d);$p=$c['policy'];
+        $d=vp3_phone_row_v1($pdo,$owner,$id);vp3_phone_dashboard_check_v1($d);vp3_phone_generation_v1($d,$input);
+        $c=vp3_phone_dashboard_control_v1($pdo,$d);$p=$c['policy'];
         if(($input['revision']??null)!==$c['revision'])throw new RuntimeException('This phone changed. Review the latest controls.',409);
         $target=$p['role'];$state='saved';$now=time();
         if($action==='dashboard_access'){
             $role=$input['role']??null;
             if(!in_array($role,['owner','family','employee','guest','custom'],true)||!is_bool($input['assigned']??null))throw new RuntimeException('Choose a role and access.',422);
-            $expiry=vp3_dashboard_number_v1($input['expires']??null,PHP_INT_MAX);
+            $expiry=vp3_phone_dashboard_number_v1($input['expires']??null,PHP_INT_MAX);
             if(($role==='guest'&&!$expiry)||($expiry&&($expiry<=$now||$expiry>(int)$d['expires_at'])))throw new RuntimeException('Choose an expiry within this session.',422);
             $p['role']=$target=$role;
             $p['assigned']=in_array($role,['guest','employee','family'],true)||$input['assigned'];
@@ -243,7 +243,7 @@ function vp3_dashboard_owner_v1(PDO $pdo,array $user,string $action,array $input
             $target=$p['mode']=$input['mode'];$p['approved_until']=0;
             foreach(['daily','monthly','job','service','app','shared','background','images','threshold'] as $key){
                 if(!array_key_exists($key,$input))throw new RuntimeException('Review the complete budget.',422);
-                $p[$key]=vp3_dashboard_number_v1($input[$key],$key==='threshold'?100:2000000000);
+                $p[$key]=vp3_phone_dashboard_number_v1($input[$key],$key==='threshold'?100:2000000000);
             }
             if(!$p['threshold']||($p['mode']!=='off'&&($p['job']===null||$p['daily']===null||$p['monthly']===null)))
                 throw new RuntimeException('Set job, daily and monthly limits and a threshold from 1 to 100.',422);
@@ -266,14 +266,14 @@ function vp3_dashboard_owner_v1(PDO $pdo,array $user,string $action,array $input
             if(!$q->rowCount())throw new RuntimeException('Review the current app version.',409);
             $p['approved_until']=0;
         }else throw new RuntimeException('Unknown dashboard action.',422);
-        $c['policy']=$p;vp3_dashboard_save_v1($pdo,$d,$c);
-        vp3_dashboard_event_v1($pdo,$d,'Owner',substr($action,10),$target,$state,$input['request_id']);
+        $c['policy']=$p;vp3_phone_dashboard_save_v1($pdo,$d,$c);
+        vp3_phone_dashboard_event_v1($pdo,$d,'Owner',substr($action,10),$target,$state,$input['request_id']);
         return ['saved'=>true];
     });
 }
 
 /** One record per phone, grant and exact source. Review the new version even if an older one was installed. */
-function vp3_dashboard_deliver_v1(PDO $pdo,array $d,array $e,array $row,array $source,string $key):void
+function vp3_phone_dashboard_deliver_v1(PDO $pdo,array $d,array $e,array $row,array $source,string $key):void
 {
     $app=$source['target']['canvas_id'];$v=$source['target']['revision'];$args=[$d['owner_user_id'],$d['id'],$app];
     $old=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_apps_v1 WHERE owner_user_id=? AND device_id=? AND canvas_id=?',$args)->fetch(PDO::FETCH_ASSOC);
@@ -281,13 +281,13 @@ function vp3_dashboard_deliver_v1(PDO $pdo,array $d,array $e,array $row,array $s
     if($old)vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_apps_v1 WHERE owner_user_id=? AND device_id=? AND canvas_id=?',$args);
     vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_apps_v1(owner_user_id,device_id,canvas_id,grant_id,item_ref,app_version,source_hash,app_state,changed_at,previous_version,previous_hash)
         VALUES(?,?,?,?,?,?,?,'sent',?,?,?)",[...$args,$e['grant_id'],$row['item_ref'],$v,$source['source_revision'],time(),$previous['app_version']??null,$previous['source_hash']??null]);
-    vp3_dashboard_event_v1($pdo,$d,'Owner','Canvas',$app.' v'.$v,'sent',$key);
+    vp3_phone_dashboard_event_v1($pdo,$d,'Owner','Canvas',$app.' v'.$v,'sent',$key);
 }
 
-function vp3_dashboard_item_v1(PDO $pdo,array $scope,array $row,?array $source=null):void
+function vp3_phone_dashboard_item_v1(PDO $pdo,array $scope,array $row,?array $source=null):void
 {
-    if(!vp3_dashboard_ready_v1($pdo))return;
-    $d=$scope['device'];$p=vp3_dashboard_control_v1($pdo,$d)['policy'];
+    if(!vp3_phone_dashboard_ready_v1($pdo))return;
+    $d=$scope['device'];$p=vp3_phone_dashboard_control_v1($pdo,$d)['policy'];
     if($row['source_kind']!=='canvas'){
         if($p['assigned'])throw new RuntimeException('Only assigned apps are available.',404);
         return;
@@ -300,29 +300,29 @@ function vp3_dashboard_item_v1(PDO $pdo,array $scope,array $row,?array $source=n
 }
 
 /** Called only on the paired cookie path, with no main-account session authority. */
-function vp3_dashboard_holder_v1(PDO $pdo,string $token,array $input):array
+function vp3_phone_dashboard_holder_v1(PDO $pdo,string $token,array $input):array
 {
-    if(!vp3_dashboard_ready_v1($pdo)||!vp3_phone_secret_valid_v1($token))throw new RuntimeException('Check your connection.',403);
+    if(!vp3_phone_dashboard_ready_v1($pdo)||!vp3_phone_secret_valid_v1($token))throw new RuntimeException('Check your connection.',403);
     $hash=vp3_extension_hash_v2000($token);$id=$input['device_id']??null;
     if(!is_string($id))throw new RuntimeException('Choose a phone.',422);
     $owner=(int)vp3_phone_sql_v1($pdo,'SELECT owner_user_id FROM vp3_phone_devices_v1 WHERE id=? AND token_hash=?',[$id,$hash])->fetchColumn();
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$hash,$input){
         vp3_phone_account_v1($pdo,$owner,true);
-        $d=vp3_phone_row_v1($pdo,$owner,$id);vp3_dashboard_check_v1($d);
+        $d=vp3_phone_row_v1($pdo,$owner,$id);vp3_phone_dashboard_check_v1($d);
         if(!hash_equals($d['token_hash'],$hash))throw new RuntimeException('Check your pairing.',403);
-        $c=vp3_dashboard_control_v1($pdo,$d);$mode=$input['operation']??'status';$now=time();
+        $c=vp3_phone_dashboard_control_v1($pdo,$d);$mode=$input['operation']??'status';$now=time();
         if($mode==='report'){
             if(array_diff(array_keys($input),['device_id','operation','storage','battery']))throw new RuntimeException('Send totals only.',422);
-            $c['storage']=vp3_dashboard_number_v1($input['storage']??null,PHP_INT_MAX);
-            $c['battery']=vp3_dashboard_number_v1($input['battery']??null,100);
+            $c['storage']=vp3_phone_dashboard_number_v1($input['storage']??null,PHP_INT_MAX);
+            $c['battery']=vp3_phone_dashboard_number_v1($input['battery']??null,100);
             $c['reported']=$c['storage']===null&&$c['battery']===null?null:$now;
-            vp3_dashboard_save_v1($pdo,$d,$c);
+            vp3_phone_dashboard_save_v1($pdo,$d,$c);
         }elseif($mode==='ask'){
             $app=$input['app']??null;
-            if($c['policy']['mode']!=='approval'||!in_array($app,array_merge(['email','documents','image'],array_column(array_filter(vp3_dashboard_apps_v1($pdo,$d),static fn($a)=>$a['app_state']==='installed'),'canvas_id')),true))throw new RuntimeException('Approval unavailable.',409);
+            if($c['policy']['mode']!=='approval'||!in_array($app,array_merge(['email','documents','image'],array_column(array_filter(vp3_phone_dashboard_apps_v1($pdo,$d),static fn($a)=>$a['app_state']==='installed'),'canvas_id')),true))throw new RuntimeException('Approval unavailable.',409);
             if(($c['policy']['ask']??null)!==$app){
-                $c['policy']['ask']=$app;vp3_dashboard_save_v1($pdo,$d,$c);
-                vp3_dashboard_event_v1($pdo,$d,'Holder','AI request',$app,'pending','ask:'.$c['revision']);
+                $c['policy']['ask']=$app;vp3_phone_dashboard_save_v1($pdo,$d,$c);
+                vp3_phone_dashboard_event_v1($pdo,$d,'Holder','AI request',$app,'pending','ask:'.$c['revision']);
             }
         }elseif(in_array($mode,['installed','declined','delivered'],true)){
             require_once __DIR__.'/phone-agent-workspace-v1.php';
@@ -339,20 +339,20 @@ function vp3_dashboard_holder_v1(PDO $pdo,string $token,array $input):array
             }
             if($a['app_state']!==$mode){
                 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_apps_v1 SET app_state=?,changed_at=? WHERE owner_user_id=? AND device_id=? AND item_ref=?',[$mode,$now,$owner,$id,$a['item_ref']]);
-                vp3_dashboard_event_v1($pdo,$d,'Holder','Canvas',$a['canvas_id'].' v'.$a['app_version'],$mode,$a['item_ref'].':'.$a['changed_at'].':'.$mode);
+                vp3_phone_dashboard_event_v1($pdo,$d,'Holder','Canvas',$a['canvas_id'].' v'.$a['app_version'],$mode,$a['item_ref'].':'.$a['changed_at'].':'.$mode);
             }
         }elseif($mode!=='status')throw new RuntimeException('Unknown operation.',422);
         $apps=[];
         if(schema_metadata_table_exists($pdo,'vp3_phone_agent_enrollments_v1')){
             require_once __DIR__.'/phone-agent-workspace-v1.php';
             $access=vp3_phone_agent_device_owner_view_v1($pdo,$d);
-            if($access['enabled'])foreach(vp3_dashboard_apps_v1($pdo,$d) as $a){
+            if($access['enabled'])foreach(vp3_phone_dashboard_apps_v1($pdo,$d) as $a){
                 if(in_array($a['app_state'],['sent','delivered','installed'],true)&&(int)$a['agent_id']===$access['agent_id']){
                     $apps[]=array_intersect_key($a,array_flip(['canvas_id','app_version','item_ref','app_state','title','latest']));
                 }
             }
         }
-        return ['home_apps'=>$apps,'allowance'=>vp3_dashboard_balance_v1(vp3_dashboard_usage_v1($pdo,$owner),$d,$c['policy']),
+        return ['home_apps'=>$apps,'allowance'=>vp3_phone_dashboard_balance_v1(vp3_phone_dashboard_usage_v1($pdo,$owner),$d,$c['policy']),
             'sharing'=>['storage'=>$c['storage']!==null,'battery'=>$c['battery']!==null]];
     });
 }

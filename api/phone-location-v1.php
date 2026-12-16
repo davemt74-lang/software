@@ -91,7 +91,7 @@ try {
     $token = (string)($_COOKIE[$name] ?? '');
     if ($action !== 'claim' && !$handoffTargetAction && $token === '') throw new RuntimeException('Pair a phone first.', 401);
     if ($action==='dashboard_home') {
-        $result=vp3_dashboard_holder_v1($pdo,$token,$input);
+        $result=vp3_phone_dashboard_holder_v1($pdo,$token,$input);
     } elseif ($action==='video_scene_frame') {
         $result=vp3_scene_accept_frame_v1($pdo,$token,$input);
     } elseif ($handoffTargetAction) {

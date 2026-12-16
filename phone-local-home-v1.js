@@ -55,7 +55,7 @@
     const home=get('home'),grid=get('home-grid'),agent=get('agent'),options=get('settings-options'),dialog=get('app-settings');
     const surface=make('canvas',null,'phone-local-wall'),inbox=make('div',null,'phone-install-list');
     surface.hidden=inbox.hidden=true;surface.setAttribute('aria-hidden','true');home.prepend(surface);agent.prepend(inbox);
-    let key='',id='',photo=null,draft=null,epoch=0,serial=0,loadRevision=0,state=null,last=0,timer=0;
+    let key='',id='',photo=null,draft=null,epoch=0,serial=0,loadRevision=0,state=null,last=0,timer=0,saving=false;
     const localStatus=make('p',null,'phone-local-status');localStatus.setAttribute('role','status');grid.after(localStatus);
     function draw(){
       home.classList.toggle('custom-photo',!!photo);
@@ -66,7 +66,7 @@
     else window.addEventListener('resize',draw);
     function bind(next){
       if(next===id)return;
-      id=next;key='home:'+location.pathname+':'+id;epoch++;serial++;last=0;state=null;
+      id=next;key='home:'+location.pathname+':'+id;epoch++;serial++;last=0;state=null;saving=false;
       clearTimeout(timer);photo=draft=null;localStatus.textContent='';inbox.hidden=true;inbox.replaceChildren();renderApps([]);draw();
       if(!id)return;
       const capture=++loadRevision,target=key;
@@ -174,10 +174,13 @@
       inbox.replaceChildren(...items);inbox.hidden=!items.length;
     }
     async function sync(fields={}){
-      if(!id)return false;
+      if(!id||saving)return false;
       if(document.hidden||navigator.onLine===false){
         clearTimeout(timer);timer=setTimeout(()=>void sync(),15000);return false;
       }
+      // A status refresh must never take precedence over a holder decision.
+      const writing=!!fields.operation&&fields.operation!=='delivered';
+      if(writing)saving=true;
       const capture=epoch,order=++serial;last=Date.now();
       try{
         const result=await request('dashboard_home',{device_id:id,...fields});
@@ -192,7 +195,11 @@
         if(fields.operation&&capture===epoch)get('settings-status').textContent='Check the connection and refresh before trying again.';
         return false;
       }finally{
-        if(capture===epoch){clearTimeout(timer);timer=setTimeout(()=>void sync(),15000);}
+        if(capture===epoch&&serial===order){
+          saving=false;
+          clearTimeout(timer);
+          timer=setTimeout(()=>void sync(),get('location').dataset.tab==='agent'?5000:15000);
+        }
       }
     }
     function settings(){
@@ -226,7 +233,7 @@
       });
       summary.append(make('p','Optional snapshot of this site’s storage and battery. Uncheck and update to withdraw.'),report);options.append(summary);
     }
-    return {bind,settings,remove:()=>save(null),show:view=>{
+    return {bind,settings,refresh:()=>void sync(),remove:()=>save(null),show:view=>{
       if(view==='home')draw();
       if(id&&(view==='agent'||Date.now()-last>15000))void sync();
     }};

@@ -269,7 +269,7 @@ function vp3_phone_agent_workspace_item_v1(PDO $pdo,array $scope,string $itemRef
     vp3_phone_agent_workspace_need_v1(vp3_call_image_phone_allowed_v1($pdo,$scope['user'],$row['source_kind'],$row['source_id'],$scope['device'],$scope['enrollment'],$scope['now']),404);
     $source=vp3_phone_agent_workspace_source_v1($pdo,$scope['user'],$agent,$row['source_kind'],$row['source_id'],$scope['now']);
     vp3_phone_agent_workspace_need_v1($source!==null&&$source['conversation_id']===(int)$row['conversation_id'],404);
-    vp3_dashboard_item_v1($pdo,$scope,$row,$source);
+    vp3_phone_dashboard_item_v1($pdo,$scope,$row,$source);
     $row=vp3_phone_agent_workspace_store_v1($pdo,$owner,$agent,$source,$scope['now']);
     $receipt=vp3_phone_agent_workspace_receipt_v1($pdo,$scope,$row);
     if (!empty($source['desktop_reviewed_epoch'])) {
