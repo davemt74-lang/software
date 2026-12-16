@@ -21,7 +21,7 @@ function vp3_task_controls_post_v1(PDO $pdo,array $u,array $p,int $cid,int $mid,
     }
     if(!empty($context['reminder']['occurrence_id'])){
         $q=$pdo->prepare('SELECT * FROM agent_reminder_occurrences_v1 WHERE id=? AND reminder_id=? AND owner_user_id=?');$q->execute([(int)$context['reminder']['occurrence_id'],(int)$context['reminder']['id'],(int)$u['id']]);$o=$q->fetch(PDO::FETCH_ASSOC);
-        if(!$o||($current&&($o['status']!=='pending'||(int)$o['message_id']!==$mid||$o['scheduled_at']!==($context['reminder']['scheduled_at']??''))))throw new RuntimeException('This reminder occurrence changed. Use its latest post.',409);
+        if(!$o||($current&&($o['status']!=='pending'||$o['notified_at']===null||(int)$o['message_id']!==$mid||$o['scheduled_at']!==($context['reminder']['scheduled_at']??''))))throw new RuntimeException('This reminder occurrence changed. Use its latest post.',409);
         return ['mode'=>'reminder','occurrence_id'=>(int)$o['id'],'wake_at'=>$o['wake_at'],'record'=>vp3_task_controls_record_v1($pdo,$u,$p,'reminder',(int)$context['reminder']['id'])];
     }
     $receipt=$context['tool_receipt']??[];
@@ -387,6 +387,13 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
             }
             $plan=['operation'=>$op,'id'=>(int)$r['id']];if($op==='snooze')$plan['minutes']=$input['minutes']??10;
             $out=reminder_execute_locked_v1($pdo,$owner,'controls:'.$agent,$key,json_encode($plan,JSON_THROW_ON_ERROR),$plan,[$r],$cid,$now,$r['timezone'],occurrenceId:$input['_occurrence']??null);$message=$out['answer'];
+            // A legacy reminder can predate its Chat destination. Only an explicit snooze can attach
+            // it to the verified current private conversation. A valid earlier destination always wins.
+            if($quick&&$op==='snooze'&&$cid>0&&in_array($r['delivery'],['chat','both'],true)){
+                $pdo->prepare('UPDATE agent_reminders_v1 SET conversation_id=? WHERE owner_user_id=? AND id=?
+                    AND NOT EXISTS (SELECT 1 FROM chat_conversations WHERE user_id=? AND id=?)')
+                    ->execute([$cid,$owner,$r['id'],$owner,(int)$r['conversation_id']]);
+            }
         }
         $out=['ok'=>true,'message'=>$message,'record'=>$id?vp3_task_controls_record_v1($pdo,$u,$p,$kind,$id):null];
         if($quick){

@@ -35,6 +35,17 @@ ck($act($answer)===$saved&&$liveCard()===null,'retry returns the saved receipt a
 rejects(fn()=>$act([...$answer,'request_id'=>'stale-payment']),'a stale update cannot override the snooze',409);
 $now=$now->modify('+60 minutes');
 ck($liveCard()['title']==='Payment due','payment resurfaces at the requested time');
+ck((int)$saved['record']['reminder']['conversation_id']===51&&reminder_tick_v1($pdo,1,$now)===1&&reminder_tick_v1($pdo,1,$now)===0,
+    'the worker delivers an unbound old Chat reminder once to the responding conversation');
+$post=(int)$pdo->query('SELECT message_id FROM agent_reminder_occurrences_v1 WHERE reminder_id=900')->fetchColumn();
+$read=fn()=> $act(['action'=>'post_read','message_id'=>$post]);
+$model=$read();
+$again=$act(['action'=>'post_execute','choice'=>'remind_in','minutes'=>10,'message_id'=>$post,
+    'revision'=>$model['record']['revision'],'request_id'=>'again-payment']);
+rejects($read,'snoozed post controls are not restored before the next delivery',409);
+$now=$now->modify('+10 minutes');
+ck(reminder_tick_v1($pdo,1,$now)===1&&$liveCard()['title']==='Payment due','the new saved post can schedule another real worker delivery');
+rejects($read,'only the new delivery has current actions',409);
 $active=$act(['action'=>'attention_execute','source_key'=>$liveCard()['key'],'choice'=>'still_active','request_id'=>'active-payment']);
 ck($active['record']['status']==='active'&&$liveCard()===null,'still active remembers the answer across refresh without closing the reminder');
 $now=$now->modify('+24 hours');

@@ -228,7 +228,7 @@ if($path==='/fixture-coordination-wake'){
     db()->exec("UPDATE agent_memory_items SET is_active=0 WHERE user_id=1 AND subject='coordination-scan'");
     // The two-phase case below explicitly needs a due assessment as well as a due scan.
     // A recent review during playback can otherwise allow immediate preparation.
-    if(($_GET['assessment']??'')==='due')db()->exec("UPDATE agent_memory_items SET last_seen_at=datetime('now','-6 minutes')
+    if(($_GET['assessment']??'')==='due')db()->exec("UPDATE agent_memory_items SET is_active=0
         WHERE user_id=1 AND user_agent_id=7 AND memory_type='initiative_sweep' AND subject='last-review'");
     // Space only independent specialist examples. Keep owner activity and Media timestamps real.
     if(($_GET['elapsed']??'')==='starters')db()->exec("UPDATE chat_messages SET created_at=datetime('now','-5 minutes')
