@@ -52,7 +52,7 @@
     const roadLegend=get('road-legend'),stats=get('route').parentElement;
     const acknowledgment=get('trip-acknowledgment'),ackButton=get('trip-acknowledge'),ackStatus=get('trip-acknowledgment-status');
     let ack=null;
-    let device=null,owner='',ready=false,map=null,viewMode='street',lastPoint='',offset=0,connection=null,roadLine=null;
+    let device=null,owner='',ready=false,map=null,viewMode='street',lastPoint='',offset=null,connection=null,roadLine=null;
     const replyButton=get('trip-reply'),replyStatus=get('trip-reply-status');
     const history=window.VP3PhoneTripHistoryV1?.({host:document.getElementById('phone-trip-history'),
       load:async(id,before)=>(await request('trip_history',before?{before}:{})).trip_history});
@@ -69,7 +69,7 @@
     }
     let pickup=null,pickupMarker=null;
     const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null},stop:{marker:null,ring:null}};
-    const now=()=>Math.floor(Date.now()/1000)+offset;
+    const now=()=>Math.floor(Date.now()/1000)+(offset??0);
     const setText=(element,text)=>{if(element.textContent!==text)element.textContent=text;};
     const pickupContext=()=>{
       const location=device?.owner_location,trip=location?.trip?.current,point=project(device,ready,now()).owner;
@@ -417,6 +417,21 @@
     }
     window.addEventListener('online',retryTiles);
     setInterval(()=>{if(!document.hidden)render();},1000);
-    return {bind(d,name,available){if(device?.id!==d?.id){clearMap();ownerShare=phoneShare='';streetSource='owner';setViewMode('street');}device=d;owner=name;ready=available;const server=d?.owner_location?.server_epoch;if(Number.isSafeInteger(server))offset=server-Math.floor(Date.now()/1000);render();},visible(){requestAnimationFrame(()=>{map?.invalidateSize();lastPoint='';render();retryTiles();});}};
+    function bind(d,name,available){
+      if(device?.id!==d?.id||device?.generation!==d?.generation){
+        clearMap();ownerShare=phoneShare='';streetSource='owner';setViewMode('street');
+        offset=null;
+      }
+      device=d;owner=name;ready=available;
+      const server=d?.owner_location?.server_epoch;
+      if(Number.isSafeInteger(server)){
+        // A reconnect or a redraw can replay a previous status. Never rewind
+        // this pairing's expiry clock and bring an expired pin back to the map.
+        const estimate=server-Math.floor(Date.now()/1000);
+        offset=offset===null?estimate:Math.max(offset,estimate);
+      }
+      render();
+    }
+    return {bind,visible(){requestAnimationFrame(()=>{map?.invalidateSize();lastPoint='';render();retryTiles();});}};
   };
 })();

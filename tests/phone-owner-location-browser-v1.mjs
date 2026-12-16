@@ -259,6 +259,14 @@ try{
   await phone.evaluate(()=>window.dispatchEvent(new Event('online')));await phone.getByText(/No location is being shared/).waitFor();
   assert.equal(await phone.locator('#phone-owner-map .phone-owner-position').count(),0,'local time limit removes owner pin without waiting for a new server payload');
   assert.equal(await phone.locator('#phone-owner-map .phone-trip-phone-position').count(),1,'local expiry keeps phone GPS independent');
+  // Offline re-renders the same status without another server response.
+  const offlineExpiry=await phone.evaluate(()=>{
+    window.dispatchEvent(new Event('offline'));
+    const count=selector=>document.querySelectorAll('#phone-owner-map '+selector).length;
+    return [count('.phone-owner-position'),count('.phone-owner-accuracy'),count('.phone-trip-phone-position'),
+      document.getElementById('phone-owner-directions').hasAttribute('href')];
+  });
+  assert.deepEqual(offlineExpiry,[0,0,1,false],'replaying the last status must not restore an expired pin or directions');
   await phone.unroute(phoneRoute);await phone.evaluate(()=>window.dispatchEvent(new Event('online')));await phone.getByText(/Live location from/).waitFor();
   await phone.evaluate(id=>{window.arrivalAnnouncements=0;new MutationObserver(()=>window.arrivalAnnouncements++).observe(document.getElementById(id),{childList:true,characterData:true,subtree:true});},tripMode?'phone-owner-trip-state':'phone-owner-arrival');
   await new Promise(r=>setTimeout(r,1100));
