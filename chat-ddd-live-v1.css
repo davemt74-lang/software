@@ -7,7 +7,7 @@
   --line:rgba(36,99,177,.23);
   --text:clamp(14px,16 * var(--u),21px);
   --sub:clamp(12px,14 * var(--u),18px);
-  --head:clamp(18px,22 * var(--u),28px);
+  --head:clamp(18px,23 * var(--u),29px);
   --pad:clamp(12px,1.55vw,34px);
   --header:max(46px,54 * var(--u));
   color:var(--ink);
@@ -62,8 +62,8 @@
   grid-template-rows:var(--strip) minmax(calc(644 * var(--u)),1fr) var(--replay) var(--stats);
   min-height:calc(100dvh - var(--header) - env(safe-area-inset-top));
   background-color:#e7f3ff;
-  background-image:radial-gradient(circle,rgba(62,144,233,.54) .8px,transparent 1.05px),
-    radial-gradient(ellipse at 50% 42%,#f0f9ffb3,transparent 67%);
+  background-image:radial-gradient(circle,rgba(42,128,226,.52) .68px,transparent .94px),
+    radial-gradient(ellipse at 50% 42%,#f7fcffff,transparent 68%);
   background-size:calc(24 * var(--u)) calc(24 * var(--u)),100% 100%;
 }
 .ddd .ddd-viz h3,.ddd .ddd-inspect h3 {font:760 var(--head)/1.16 Inter,"Segoe UI",Arial,sans-serif;letter-spacing:-.043em;display:flex;gap:.4em;align-items:center;margin:0}
@@ -107,7 +107,7 @@
 .ddd .ddd-wires {pointer-events:none;position:absolute;inset:0;width:100%;height:100%;z-index:1;stroke:currentColor;fill:none;overflow:hidden}
 .ddd .ddd-wires path {stroke-linecap:round;stroke-width:calc(2.4 * var(--u))}
 .ddd .ddd-wires .ddd-flow path {stroke-width:calc(3 * var(--u));opacity:.74}
-.ddd .ddd-wires .ddd-flow .ddd-glow {stroke-width:calc(9 * var(--u));opacity:.32;filter:blur(3px)}
+.ddd .ddd-wires .ddd-flow .ddd-glow {stroke-width:calc(10 * var(--u));opacity:.35;filter:blur(3px)}
 .ddd .ddd-wires .ddd-flow .ddd-dots {stroke:white;stroke-width:calc(5 * var(--u));stroke-dasharray:0.25 14;opacity:1;animation:ddd-particles 2.2s linear infinite}
 .ddd .ddd-wires .ddd-halo {stroke:white;stroke-width:1;fill:currentColor;opacity:.62;filter:drop-shadow(0 0 5px currentColor);transform-origin:center;transform-box:fill-box;animation:ddd-node 1.5s ease-out infinite}
 .ddd .ddd-wires .ddd-pin {fill:currentColor;stroke:white;stroke-width:2;filter:drop-shadow(0 0 4px currentColor)}
@@ -127,10 +127,12 @@
 .ddd .ddd-profile strong {font-size:clamp(18px,25 * var(--u),32px);letter-spacing:-.045em;margin-bottom:.2em}
 .ddd .ddd-avatar {border-radius:50%;position:relative;background:#cde7fd;border:1px solid #b9dbfa;width:min(34%,calc(98 * var(--u)));aspect-ratio:1;overflow:hidden;flex:none}
 .ddd .ddd-avatar img {position:absolute;width:250%;max-width:none;left:-72%;top:2%;height:auto}
+.ddd .ddd-avatar img,.ddd .ddd-person {filter:brightness(1.2) saturate(1.12) contrast(.89)}
 .ddd .ddd-fields {display:grid;grid-template-columns:56% 44%;gap:calc(9 * var(--u)) 0;padding:calc(17 * var(--u)) 0;margin:0 0 calc(22 * var(--u));border-bottom:1px solid var(--line)}
 .ddd .ddd-fields :is(dt,dd) {margin:0;line-height:1.22;font-size:var(--text);font-weight:520}
+.ddd .ddd-fields dt {font-weight:620}
 .ddd .ddd-runtime-title {padding-bottom:calc(15 * var(--u));border-bottom:1px solid var(--line)}
-.ddd .ddd-state {display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto 26%;gap:.55em;min-height:calc(41 * var(--u));border-bottom:1px solid var(--line);font-size:var(--sub)}
+.ddd .ddd-state {display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto 32%;gap:.55em;min-height:calc(41 * var(--u));border-bottom:1px solid var(--line);font-size:var(--sub)}
 .ddd .ddd-state b {font-weight:670}
 .ddd .ddd-state .ddd-icon:first-child {color:var(--tone);width:1.5em;height:1.5em}
 .ddd .ddd-state .ddd-icon:nth-of-type(2) {color:#7789a2}
@@ -154,7 +156,7 @@
 .ddd .ddd-event:not(:last-child)::before {content:"";position:absolute;width:2px;background:var(--line);top:calc(50% + 1.275em);height:calc(100% - 2.55em);left:1.275em}
 .ddd .ddd-event strong,.ddd .ddd-bubble strong {font-weight:730}
 .ddd .ddd-event time,.ddd .ddd-bubble time {font-size:var(--sub);font-weight:500;letter-spacing:-.014em}
-.ddd .ddd-event span {grid-column:2/4;font-size:var(--sub);color:#344368}
+.ddd .ddd-event span {grid-column:2/4;font-size:clamp(12px,15.5 * var(--u),19px);color:#172346}
 .ddd .ddd-empty {color:#4d6177}
 
 
@@ -205,6 +207,7 @@
 .ddd .ddd-replay [data-do=live] {display:grid;justify-items:start;gap:.18em;font-size:var(--sub)}
 .ddd .ddd-replay [data-do=live] b {display:flex;align-items:center;gap:.44em;font-size:var(--text)}
 .ddd .ddd-replay [data-do=live] time {font-size:var(--sub)}
+.ddd .ddd-replay [data-do=live][data-live=false] b::before {background:#cb8420}
 .ddd [data-history] [data-do=live] b::before {background:var(--blue)}
 .ddd .ddd-timeline {flex:1;position:relative;min-width:0}
 .ddd .ddd-timeline input {display:block;appearance:none;background:transparent;width:100%;height:30px;margin:0;cursor:pointer;position:relative;z-index:2;}
@@ -237,9 +240,21 @@
   .ddd .ddd-event {min-height:calc(77 * var(--u))}
   .ddd .ddd-objective {gap:2px;top:calc(7 * var(--u))}
 }
-@media (max-width:1290px) {
+@media (min-width:1261px) {
+  .ddd .ddd-strip .ddd-rail {margin-top:calc(18 * var(--u))}
+  .ddd .ddd-tile strong,.ddd .ddd-event strong {font-size:1.045em}
+  .ddd .ddd-state {font-size:clamp(12px,15.5 * var(--u),20px)}
+  .ddd .ddd-objective strong {font-size:clamp(19px,28 * var(--u),37px)}
+  .ddd .ddd-profile {padding-bottom:calc(20 * var(--u))}
+  .ddd .ddd-events {padding-top:calc(46 * var(--u))}
+}
+@media (pointer:coarse) {
+  .ddd .ddd-rail {scroll-snap-type:x proximity}
+  .ddd .ddd-track .ddd-tile {scroll-snap-align:start}
+}
+@media (max-width:1260px) {
   .ddd .ddd-viz {--slots:7}
-  .ddd .ddd-state {gap:.28em;grid-template-columns:auto minmax(0,1fr) auto 27%}
+  .ddd .ddd-state {gap:.28em}
   .ddd .ddd-board {grid-template-columns:21% minmax(0,1fr) 22.25%;gap:1.65%}
   .ddd .ddd-event {column-gap:.35em}
   .ddd .ddd-chats .ddd-bubble {padding:9px 10px}
@@ -302,6 +317,7 @@
   .ddd .ddd-objective {width:76%;top:5px}
   .ddd .ddd-objective strong {font-size:17px}
   .ddd .ddd-tools {top:83px}
+  .ddd .ddd-tools .ddd-controls button {background:#e9f5ffec}
   .ddd .ddd-tools h3 {font-size:15px}
   .ddd .ddd-stage .ddd-chats .ddd-bubble {grid-template-columns:auto minmax(0,1fr);font-size:12px;padding:7px;row-gap:4px;column-gap:4px;width:32.5%;border-radius:10px}
   .ddd .ddd-bubble i {font-size:10px}
@@ -334,4 +350,3 @@
 @media (prefers-reduced-motion:reduce) {
   .ddd .ddd-viz * {animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
-

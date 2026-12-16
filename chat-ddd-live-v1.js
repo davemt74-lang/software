@@ -78,9 +78,10 @@ function project(input, options, roster, previous) {
   const {conversationId:cid, agentId} = options;
   const conn = input.connection?.conversationId && input.connection.conversationId !== cid ? null : input.connection;
   const now = Date.now();
-  const failed = readFailed || stale || conn?.online === false;
+  const offline = navigator.onLine === false || conn?.online === false;
+  const failed = readFailed || stale || offline;
   const fresh = !!snapshot && !failed;
-  const status = conn?.online === false ? 'Offline' : readFailed ? 'Read failed' : stale ? 'Stale' :
+  const status = offline ? 'Offline' : readFailed ? 'Read failed' : stale ? 'Stale' :
     !cid ? 'Browser only' : !snapshot ? 'Connecting' : health?.state === 'unavailable' ? 'Unavailable' : 'Live';
   const engagement = snapshot?.engagement;
   const jobs = fresh && Array.isArray(health?.active_jobs) ?
@@ -100,7 +101,8 @@ function project(input, options, roster, previous) {
     const key = [state,label,work,job?.id,projected?.run_id].join('|');
     return {id,name,state,label,work,key,at,changed: prior?.key === key ? prior.changed : now,
       progress: Number.isInteger(job?.progress_percent) ? clamp(job.progress_percent,0,100) : null,
-      next: clean(s.details?.find(([field]) => field === 'Waiting for')?.[1]),
+      next: clean(s.details?.find(([field]) => field === 'Waiting for')?.[1] ||
+        s.details?.find(([field]) => field === 'Work destination')?.[1]),
       intensity:s.intensity};
   });
   const byId = new Map(lanes.map(item => [item.id,item]));
@@ -147,7 +149,8 @@ function project(input, options, roster, previous) {
     ['motion', !motion ? 'Unverified' : !motion.enabled ? 'Off' : nice(motion.tracking) || 'Enabled']
   ];
   const requests = (conn?.requests || []).filter(r => r && Object.hasOwn(requestStates,r.reason));
-  const last = requests.findLast(r => r.status && Number.isFinite(r.durationMs));
+  const last = requests.findLast(r => r.action !== 'initiative_diagnostics' && r.status && Number.isFinite(r.durationMs)) ||
+    requests.findLast(r => r.status && Number.isFinite(r.durationMs));
   const latency = last?.durationMs ?? (conn?.history?.conversationId === cid ? conn.history.durationMs : null);
   const usage = brief?.economics_usage;
   const cost = usage?.available !== false && Number.isFinite(usage?.known_cost_micros) && usage.known_cost_micros >= 0 ?
@@ -162,7 +165,8 @@ function project(input, options, roster, previous) {
     failed ? 'Live signals paused' : conversation,now,failed?'error':'');
   if (fresh && snapshot.observed_at !== previous?.observed) {
     const at = date(assessment?.at) || date(health?.last_assessment?.at);
-    if (at) add('a:'+at+summary[0],'assessment','Assessment',summary[0],at,assessment?.status === 'failed' ? 'error':'');
+    if (at) add('a:'+at+summary[0],'assessment','Assessment',assessment?.status === 'running' ?
+      'Checking for new activity.' : summary[0],at,assessment?.status === 'failed' ? 'error':'');
     if (delivered && date(post.at)) add('post:'+post.message_id,'delivery','Message posted',
       conversation + ' · Message ' + post.message_id,date(post.at));
   }
@@ -395,7 +399,7 @@ function slider(root, roster, onMove, reduced, signal) {
 
 // Paths live in the same coordinate space as the scrolling scene. Measure the
 // actual waveform, bubble and image boxes after scrolling, zoom and rotation.
-const anchors = [[.445,.086],[.596,.216],[.255,.405],[.731,.54],[.488,.32],[.61,.4],[.35,.215]];
+const anchors = [[.41,.08],[.596,.216],[.255,.405],[.731,.54],[.488,.32],[.61,.4],[.35,.215]];
 function drawWires(root, strip, frame) {
   if (!frame || root.hidden || !root.isConnected) return;
   const svg = root.querySelector('.ddd-wires');
@@ -439,8 +443,9 @@ function drawWires(root, strip, frame) {
     const bend = origin.width*.5 + side*margin;
     const shoulder = goal.bottom-origin.top-20;
     const apex = Math.min(32,(shoulder-y)*.35);
+    const underGoal = origin.width < 611;
     const d = ['M',x,y,'C',x,y+apex,bend,y+apex,bend,shoulder,
-      'C',bend,shoulder+32,endX+side*56,endY-5,endX,endY].join(' ');
+      'C',bend,shoulder+32,underGoal?endX:endX+side*56,underGoal?shoulder+32:endY-5,endX,endY].join(' ');
     paths.push(['energy-'+item.id,d,strip.cells.get(item.id).style.getPropertyValue('--tone'),endX,endY,true]);
   }
   for (const bubble of root.querySelectorAll('.ddd-bubble')) {
@@ -555,7 +560,8 @@ function timeline(root,frames,current,live,playing) {
   range.setAttribute('aria-valuetext',stamp(current.now));
   range.style.setProperty('--pct',(live?100:100*clamp((current.now-first)/span,0,1))+'%');
   const liveButton=root.querySelector('[data-do=live]');
-  liveButton.querySelector('b').textContent=live?'Live':'Go live';
+  liveButton.querySelector('b').textContent=live ? current.status==='Live'?'Live':'Now' : 'Go live';
+  liveButton.dataset.live=String(live && current.status==='Live');
   liveButton.querySelector('time').textContent=stamp(current.now);
   const ticks=root.querySelector('.ddd-ticks');
   const gap = ticks.clientWidth < 450 ? 4 : 8;
@@ -597,7 +603,10 @@ export function mount(panel,options) {
   const $=selector=>root.querySelector(selector);
   const action=name=>$('[data-do="'+name+'"]');
   root.innerHTML=layout();
-  root.querySelectorAll('img').forEach(img=>{img.src=portrait;});
+  root.querySelectorAll('img').forEach(img=>{
+    img.addEventListener('error',options.fallback,{signal});
+    img.src=portrait;
+  });
   const badge=el('span','ddd-status');
   const mark=el('span','ddd-logo');
   mark.innerHTML='<svg viewBox="0 0 36 32" aria-hidden="true"><path fill="#009cf6" d="M1 2h8q4 0 6 4l5 10-6 13Z"/><path fill="#006bda" d="M14 29 25 6q2-4 6-4h4L22 29Z"/></svg>VP3';
@@ -652,7 +661,16 @@ export function mount(panel,options) {
   motionChange();
   const filtered = list => filter ? list.filter(e=>filter==='specialists' ? current.byId.has(e.type) : e.level===filter) : list;
   function displayList() {
-    const items=filtered(current.events);
+    // Keep both transport transitions in the log. Only the latest state of
+    // each request belongs in the narrow sidebar and its Pending filter.
+    const seen=new Set();
+    const items=filtered(current.events.filter(item=>{
+      if (!item.key.startsWith('r:')) return true;
+      const id=item.key.split(':')[1];
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    }));
     const list=$('.ddd-list');
     list.replaceChildren(...items.slice(0,6).map(e=>renderEvent(e)));
     if (!items.length) list.append(el('p','ddd-empty',filter?'No matching events':'Waiting for events'));
@@ -817,4 +835,3 @@ export function mount(panel,options) {
   }
   return {update,destroy,diagnostics};
 }
-

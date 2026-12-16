@@ -1957,13 +1957,18 @@
     renderDebugDashboard(current,browserCanvas,browserVoice,signals);
     if (current.visual) {
       const clock = debugActivityClock(current);
-      current.visual.update({
-        signals, connection, browserCanvas, browserVoice, motion: browserEyes?.motion,
-        brief: state?.brief, snapshot: current.snapshot, clock,
-        health: current.snapshot?.initiative ?? initiativeHealth(),
-        readFailed: !!current.readFailed, stale: !!clock && clock.age >= debugSnapshotMaxAge,
-        summary: Array.from(current.summary, node => node.textContent)
-      });
+      try {
+        current.visual.update({
+          signals, connection, browserCanvas, browserVoice, motion: browserEyes?.motion,
+          brief: state?.brief, snapshot: current.snapshot, clock,
+          health: current.snapshot?.initiative ?? initiativeHealth(),
+          readFailed: !!current.readFailed, stale: !!clock && clock.age >= debugSnapshotMaxAge,
+          summary: Array.from(current.summary, node => node.textContent)
+        });
+      } catch {
+        // A rendering problem must never stop report generation or refresh.
+        fallBackToDebugReport(current);
+      }
     }
     const unsaved = connection&&connection.state!=='ready'
       ? 'Chat has not connected. These are browser observations; specialist status requires a loaded conversation.'
@@ -2099,6 +2104,14 @@
     }
   }
 
+  function fallBackToDebugReport(current) {
+    if (initiativeDebug !== current) return;
+    current.visual?.destroy();
+    current.visual = null;
+    current.panel.querySelector('[data-initiative-debug-copy-status]').textContent =
+      'Live canvas unavailable. Showing diagnostics.';
+  }
+
   // Load the scene only inside the existing, account-bound DDD dialog. The
   // original diagnostic controls and report still work if an asset is missing.
   async function attachDebugCanvas(current) {
@@ -2113,15 +2126,12 @@
       current.visual = mount(current.panel, {
         conversationId: current.conversationId, agentId: pageAgent,
         specialists: debugSpecialists, live,
+        fallback() { fallBackToDebugReport(current); },
         inspect(id) { if (live()) current.tiles.get(id)?.button.click(); }
       });
       updateInitiativeDebug();
     } catch {
-      if (!live()) return;
-      current.visual?.destroy();
-      current.visual = null;
-      current.panel.querySelector('[data-initiative-debug-copy-status]').textContent =
-        'Live canvas unavailable. Showing diagnostics.';
+      fallBackToDebugReport(current);
     }
   }
 
@@ -3535,8 +3545,16 @@
   window.addEventListener('offline', () => {
     initiativeController?.abort();
     readController?.abort();
+    if (initiativeDebug) {
+      initiativeDebug.readFailed = true;
+      initiativeDebug.request?.abort();
+      updateInitiativeDebug();
+    }
   });
-  window.addEventListener('online', () => resumeInitiativeConnection(true));
+  window.addEventListener('online', () => {
+    resumeInitiativeConnection(true);
+    if (initiativeDebug) void refreshInitiativeDebug(initiativeDebug);
+  });
 
   const observer = new MutationObserver(records => {
     if (records.some(record => record.target === document.body)) {
