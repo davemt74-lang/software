@@ -67,7 +67,7 @@ function reminder_schedule_v1(array $input,DateTimeImmutable $now): array
 /** Advance by wall-clock date, not UTC +24h. Skip nonexistent DST times; folds fire once. */
 function reminder_next_v1(array $row,DateTimeImmutable $after): ?string
 {
-    if($row['recurrence']==='none')return null;
+    if(in_array($row['recurrence'],['none','once'],true))return null;
     $zone=new DateTimeZone($row['timezone']);$anchor=new DateTimeImmutable($row['start_local'],$zone);
     $local=$after->setTimezone($zone);$day=new DateTimeImmutable(max($anchor->format('Y-m-d'),$local->format('Y-m-d')).'T12:00',$zone);
     for($i=0;$i<15;$i++,$day=$day->modify('+1 day')){
@@ -185,6 +185,21 @@ function reminder_label_v1(array $r,bool $includeTitle=true): string
 }
 function reminder_notice_text_v1(array $row): string{return 'Reminder #'.$row['id'].': '.$row['title'].'. Done, or would you like to snooze it?';}
 /** Tick is transactional with the existing notification and Chat records. No external transport in this transaction. */
+/** Share the worker's due transition when an owner answers before the next tick.
+ * Caller holds the owner and reminder locks. This never sends an alert. */
+function reminder_materialize_due_locked_v1(PDO $pdo,array $r,DateTimeImmutable $now): int
+{
+    $id=(int)$r['id'];$stamp=reminder_utc_v1($now);
+    if(!$pdo->inTransaction()||$r['status']!=='active'||!$r['next_at']||$r['next_at']>$stamp)
+        throw new RuntimeException('This reminder is no longer due.',409);
+    $pdo->prepare('INSERT INTO agent_reminder_occurrences_v1(reminder_id,owner_user_id,scheduled_at,wake_at) VALUES(?,?,?,?)')
+        ->execute([$id,$r['owner_user_id'],$r['next_at'],$r['next_at']]);
+    $oid=(int)$pdo->lastInsertId();
+    $pdo->prepare('UPDATE agent_reminders_v1 SET next_at=?,revision=revision+1,updated_at=? WHERE id=?')
+        ->execute([reminder_next_v1($r,$now),$stamp,$id]);
+    return $oid;
+}
+
 function reminder_tick_v1(PDO $pdo,?int $owner=null,?DateTimeImmutable $now=null,int $limit=50): int
 {
     $now??=reminder_now_v1();$stamp=reminder_utc_v1($now);$count=0;$limit=max(1,min(200,$limit));
@@ -197,9 +212,7 @@ function reminder_tick_v1(PDO $pdo,?int $owner=null,?DateTimeImmutable $now=null
             $q=$pdo->prepare('SELECT * FROM agent_reminders_v1 WHERE id=?'.reminder_lock_v1($pdo));$q->execute([$id]);$r=$q->fetch(PDO::FETCH_ASSOC);
             if(!$r||$r['status']!=='active'||!$r['next_at']||$r['next_at']>$stamp){$pdo->commit();continue;}
             if(!vp3_task_controls_reminder_current_v1($pdo,$r)){$pdo->prepare("UPDATE agent_reminders_v1 SET status='paused',revision=revision+1 WHERE id=?")->execute([$id]);reminder_close_occurrences_v1($pdo,(int)$r['owner_user_id'],$id);$pdo->commit();continue;}
-            $pdo->prepare('INSERT INTO agent_reminder_occurrences_v1(reminder_id,owner_user_id,scheduled_at,wake_at) VALUES(?,?,?,?)')->execute([$id,$r['owner_user_id'],$r['next_at'],$r['next_at']]);
-            $next=reminder_next_v1($r,$now);
-            $pdo->prepare('UPDATE agent_reminders_v1 SET next_at=?,revision=revision+1,updated_at=? WHERE id=?')->execute([$next,$stamp,$id]);
+            reminder_materialize_due_locked_v1($pdo,$r,$now);
             $pdo->commit();
         }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     }
@@ -288,7 +301,7 @@ function reminder_execute_v1(PDO $pdo,int $uid,string $thread,string $key,string
 }
 
 /** Canonical mutation kernel for an already owner-locked transaction; never commits its caller's work. */
-function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key,string $query,array $plan,array $snapshot,int $conversation=0,?DateTimeImmutable $now=null,string $timezone='UTC',?array $followupCondition=null): array
+function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key,string $query,array $plan,array $snapshot,int $conversation=0,?DateTimeImmutable $now=null,string $timezone='UTC',?array $followupCondition=null,?int $occurrenceId=null): array
 {
     if(!$pdo->inTransaction())throw new LogicException('Reminder mutation requires an owner transaction.');
     $now??=reminder_now_v1();$stamp=reminder_utc_v1($now);$hash=hash('sha256',$query);$op=$plan['operation']??'';
@@ -344,7 +357,11 @@ function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key
                 $result['answer']=$op==='cancel'?'Cancelled reminder #'.$id.' and its future repeats.':'Updated reminder '.reminder_label_v1([...$s,'id'=>$id,'status'=>'active']).'.';
             }else{
                 if($r['status']!=='active')throw new InvalidArgumentException('That reminder is no longer active.');
-                $q=$pdo->prepare("SELECT * FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=? AND status='pending' ORDER BY scheduled_at DESC,id DESC LIMIT 1".reminder_lock_v1($pdo));$q->execute([$uid,$id]);$o=$q->fetch(PDO::FETCH_ASSOC);
+                // A card addresses just the occurrence it displayed, even with multiple overdue repeats.
+                $where=$occurrenceId===null?'':' AND id=?';
+                $q=$pdo->prepare("SELECT * FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=? AND status='pending'$where ORDER BY scheduled_at DESC,id DESC LIMIT 1".reminder_lock_v1($pdo));
+                $q->execute($occurrenceId===null?[$uid,$id]:[$uid,$id,$occurrenceId]);$o=$q->fetch(PDO::FETCH_ASSOC);
+                if($occurrenceId!==null&&!$o)throw new RuntimeException('This reminder occurrence changed.',409);
                 if(!$o)throw new InvalidArgumentException('That reminder has no current occurrence to '.$op.'.');
                 if($op==='snooze'){
                     $minutes=$plan['minutes']??null;if(!is_int($minutes)||$minutes<1||$minutes>10080)throw new InvalidArgumentException('Snooze for 1 minute to 7 days.');
@@ -353,8 +370,9 @@ function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key
                     $result['answer']='Snoozed reminder #'.$id.' for '.$minutes.' minutes.';
                 }else{
                     $pdo->prepare("UPDATE agent_reminder_occurrences_v1 SET status=?,lease_token='',lease_until=NULL WHERE id=?")->execute([$op==='complete'?'done':'dismissed',$o['id']]);
-                    if($r['recurrence']==='none')$pdo->prepare("UPDATE agent_reminders_v1 SET status='finished' WHERE id=?")->execute([$id]);
-                    $result['answer']=($op==='complete'?'Marked reminder #'.$id.' done.':'Dismissed reminder #'.$id.'.').($r['recurrence']!=='none'?' Future repeats remain scheduled.':'');
+                    $once=in_array($r['recurrence'],['none','once'],true);
+                    if($once)$pdo->prepare("UPDATE agent_reminders_v1 SET status='finished' WHERE id=?")->execute([$id]);
+                    $result['answer']=($op==='complete'?'Marked reminder #'.$id.' done.':'Dismissed reminder #'.$id.'.').(!$once?' Future repeats remain scheduled.':'');
                 }
                 if($o['notification_id'])$pdo->prepare('UPDATE notifications SET is_read=1 WHERE id=? AND user_id=?')->execute([$o['notification_id'],$uid]);
                 $pdo->prepare('UPDATE agent_reminders_v1 SET revision=revision+1,updated_at=? WHERE id=?')->execute([$stamp,$id]);

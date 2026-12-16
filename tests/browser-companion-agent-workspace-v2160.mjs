@@ -97,6 +97,11 @@ must(compactChat.includes("$requestedConversation=vp3_agent_chat_conversation_v3
   'Chat must resolve the requested conversation for the active account and Agent');
 must(compactChat.includes("$agentInitialConversationId=(int)($requestedConversation['id']??$mainFeedConversationId);"),
   'a valid deep link must take precedence over Main Feed');
+const boundary=read('includes/agent-chat-boundary-v380.php');
+must(boundary.includes('WHERE c.id=? AND c.user_id=? AND {$scope} LIMIT 1')&&boundary.includes("vp3_agent_chat_scope_sql_v380($agent,'c')"),
+  'The conversation lookup must bind the exact conversation, owner and Agent scope');
+must(boundary.includes('{$alias}.user_agent_id=?')&&boundary.includes('{$alias}.user_agent_id IS NULL'),
+  'Named and system Agent history remain separate');
 // Exercise the shared lookup with both Agent types, including links from another account.
 const resolved=execFileSync(process.env.PHP_BIN||'php',['-r',`
   require 'includes/agent-chat-boundary-v380.php';

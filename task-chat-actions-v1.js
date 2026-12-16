@@ -128,6 +128,67 @@
     }
     return {show, reset};
   }
+  function followUpControls(make, execute, doneLabel = 'Done', doneChoice = 'done') {
+    const row = document.createElement('div');
+    row.className = 'vp3-task-followup';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label','Remind me in');
+    select.add(new Option('Remind me in…',''));
+    for (const [minutes,label] of [[10,'10 minutes'],[30,'30 minutes'],[60,'1 hour'],[180,'3 hours'],[1440,'24 hours'],[4320,'3 days'],[10080,'7 days']]) {
+      select.add(new Option(label,String(minutes)));
+    }
+    const save = make('Set reminder', () => {
+      if (select.value) execute('remind_in',{minutes:Number(select.value),
+        timezone:window.VP3_ORB_CONFIG?.taskControlsTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'});
+    });
+    save.hidden = true;
+    select.addEventListener('change', () => { save.hidden = !select.value; });
+    const active = make('Still active', () => execute('still_active'));
+    active.title = 'Keep this open and hold this Top of Mind update for 24 hours. Scheduled reminders stay on.';
+    row.append(make(doneLabel, () => execute(doneChoice)),active,select,save);
+    return row;
+  }
+
+  function bindAttention(host, {scope, key, current, saved}) {
+    if (!host || bindings.has(host) || !window.VP3TaskWorkspaceV1) return;
+    let busy = false, pending;
+    const status = document.createElement('span');
+    status.setAttribute('role','status');
+    const live = () => host.isConnected && current();
+    const make = (text, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = text;
+      b.addEventListener('click', event => { if (event.isTrusted && live() && !busy) fn(); });
+      return b;
+    };
+    const controls = followUpControls(make, async (choice, extra = {}) => {
+      const fields = {action:'attention_execute',source_key:key,choice,...extra};
+      const signature = JSON.stringify(fields);
+      if (signature !== pending?.signature) pending = {signature,payload:{...fields,request_id:crypto.randomUUID()}};
+      busy = true;
+      status.textContent = 'Saving…';
+      controls.querySelectorAll('button,select').forEach(b => b.disabled = true);
+      try {
+        const data = await window.VP3TaskWorkspaceV1.request(scope,pending.payload);
+        if (!live()) return;
+        controls.remove();
+        status.textContent = data.message;
+        saved(data);
+        window.VP3TaskNotes?.refresh?.();
+        window.dispatchEvent(new CustomEvent('vp3:task-record-changed',{detail:data.feedback}));
+      } catch (error) {
+        if (!live()) return;
+        if ([401,403,404,409,419].includes(error.status)) controls.remove();
+        status.textContent = error.message;
+      } finally {
+        busy = false;
+        controls.querySelectorAll('button,select').forEach(b => b.disabled = false);
+      }
+    });
+    bindings.set(host,{dispose:() => host.replaceChildren()});
+    host.append(controls,status);
+  }
+
   function bind(element,context,hooks) {
     if (!element || !hooks || bindings.has(element) || !window.VP3TaskWorkspaceV1) return;
     if(context.task_context?.route_errands && hooks.current() && window.VP3RouteErrandsV1){
@@ -250,8 +311,8 @@
       try {
         const data = await window.VP3TaskWorkspaceV1.request(hooks.scope,pending.payload);
         if (!hooks.current()) return; pending = null; notice(data.message); hooks.result(data);
-        box.querySelectorAll('button,select,.vp3-task-days').forEach(b => b.remove()); window.VP3TaskNotes?.refresh?.();
-        window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));
+        box.querySelectorAll('button,select,details,.vp3-task-days,.vp3-task-followup').forEach(b => b.remove()); window.VP3TaskNotes?.refresh?.();
+        window.dispatchEvent(new CustomEvent('vp3:task-record-changed',{detail:data.feedback}));
       } catch (error) {
         if (!hooks.current()) return; notice(error.message);
         if ([401,403,404,409,419].includes(error.status)) box.querySelectorAll('button,select').forEach(b => b.remove());
@@ -352,11 +413,22 @@
         if (!hooks.current()) { box.remove(); return; }
         if (model.mode === 'list_confirmation') box.prepend(make('Create list',() => execute('confirm_list')),make('Cancel',() => execute('cancel_list')));
         else if (model.mode === 'reminder') {
-          box.prepend(make(model.record.reminder.recurrence === 'none' ? 'Done' : 'Done today',() => execute('done_today')),make('Snooze 10 min',() => execute('snooze')),make('Dismiss',() => execute('dismiss')));
-          if (model.record.reminder.recurrence !== 'none') box.prepend(make('Stop repeating',() => execute('stop_repeating')));
+          const repeats = !['none','once'].includes(model.record.reminder.recurrence);
+          box.prepend(followUpControls(make,execute,repeats ? 'Done today' : 'Done','done_today'));
+          const more = document.createElement('details'), summary = document.createElement('summary');
+          summary.textContent = 'More';
+          more.append(summary,make('Snooze 10 min',() => execute('snooze')),make('Dismiss',() => execute('dismiss')));
+          if (repeats) more.append(make('Stop repeating',() => execute('stop_repeating')));
+          box.append(more);
         } else if (!model.record.archived_at) {
-          if (model.record.kind === 'task' && !['completed','cancelled'].includes(model.record.status)) box.prepend(make('Complete task',() => execute('complete_task')));
-          if (model.record.kind !== 'task' || !['completed','cancelled'].includes(model.record.status)) box.prepend(window.VP3TaskWorkspaceV1.daysControl(model.record,payload => execute('remind_days',{days:payload.schedule.days,timezone:payload.schedule.timezone})));
+          if (model.record.kind === 'task' && !['completed','cancelled'].includes(model.record.status)) box.prepend(followUpControls(make,execute,'Complete task','complete_task'));
+          if (model.record.kind !== 'task' || !['completed','cancelled'].includes(model.record.status)) {
+            const days = window.VP3TaskWorkspaceV1.daysControl(model.record,payload => execute('remind_days',{days:payload.schedule.days,timezone:payload.schedule.timezone}));
+            if (model.record.kind === 'task') {
+              const more = document.createElement('details'), summary = document.createElement('summary');
+              summary.textContent = 'Choose days'; more.append(summary,days); box.append(more);
+            } else box.prepend(days);
+          }
         }
         if (hooks.voice && !element.querySelector('[data-initiative-reply]')) {
           const reply=make('🎤 Reply',() => hooks.voice(notice,model.record));
@@ -365,7 +437,8 @@
       } catch (error) { if (hooks.current() && ![403,404,409].includes(error.status)) notice(error.message); else box.remove(); }
     })();
   }
-  window.VP3TaskChatActionsV1 = Object.freeze({bind});
+  window.VP3TaskChatActionsV1 = Object.freeze({bind,bindAttention});
+  window.dispatchEvent(new Event('vp3:task-actions-ready'));
   // Chat may restore before the deferred specialist assets finish loading.
   for (const element of document.querySelectorAll('[data-chat-message-id]')) if (element._vp3TaskControlsBinding) bind(element,...element._vp3TaskControlsBinding);
 })();

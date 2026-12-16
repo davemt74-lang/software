@@ -359,7 +359,7 @@
     pendingAssistantMessages.clear();
     if (!initialRestorePending&&!pendingSend?.parkedReply) keepDraft(pendingSend?.message ?? composerDraftValue(), pendingSend?.conversationId ?? conversationId);
     if(!options.preserveInitiativeReply){
-      clearInitiativeReplyV1();initiativeReplyCandidate=null;initiativePosts.clear();initiativeOutcomes.clear();
+      clearInitiativeReplyV1();initiativeReplyCandidate=null;initiativePosts.clear();scheduleYoutubeCheckIn();initiativeOutcomes.clear();
       thread.querySelectorAll('[data-parked-initiative-reply]').forEach(node=>node.remove());
       clearConnectedSitePlayback();
     }
@@ -3572,7 +3572,25 @@
     return {message_id:target.message_id,reply_ref:target.reply_ref,revision:target.revision};
   }
 
+  // Older invitations remain part of the transcript. Only the latest open one gets a live, private shelf.
+  let youtubeCheckInTimer, youtubeCheckInPost;
+  function scheduleYoutubeCheckIn() {
+    clearTimeout(youtubeCheckInTimer);
+    youtubeCheckInTimer=setTimeout(()=>{
+      const current=post=>!!post&&post.youtubeCheckIn&&post.state==='open'&&!post.unavailable
+        &&initiativePosts.get(post.message_id)===post&&post.conversation_id===conversationId&&thread.contains(post.element)
+        &&initiativeIdentityMatchesV1()&&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.();
+      const next=[...initiativePosts.values()].filter(current).sort((a,b)=>b.message_id-a.message_id)[0];
+      if(next===youtubeCheckInPost)return;
+      youtubeCheckInPost?.disposeShelf?.();
+      youtubeCheckInPost=next;
+      if(next)next.disposeShelf=window.VP3_CHAT_YOUTUBE_V1?.mountCheckIn?.(next,
+        ()=>youtubeCheckInPost===next&&current(next),query=>stageSpecialistPrompt('Search YouTube for '+query,next.conversation_id));
+    },0);
+  }
+
   function renderInitiativePostV1(post) {
+    if(post.youtubeCheckIn)scheduleYoutubeCheckIn();
     const labels={discussed:'Discussed',queued:'Private work queued',deferred:'Deferred',declined:'Declined',
       owner_resolved:'Marked resolved by you',completed:'Private work completed',stale:'Follow-through needs review'};
     if(post.mediaOffer)Object.assign(labels,{declined:'Skipped',owner_resolved:post.namedMediaOffer&&!post.nativeTrackOffer?'Play requested':'Response recorded',
@@ -3869,6 +3887,7 @@
       const post={message_id:messageId,owner_user_id:owner,agent_id:agent,conversation_id:cid,run_id:marker.run_id,
         reply_ref:followthrough.reply_ref,revision:followthrough.revision,state:followthrough.state,element,actions,status,coordination,coordinationQuestion,
         imageConcept:context.image_concept===true,nativeTrackOffer:coordinationQuestion&&/^media:track:[1-9][0-9]*$/.test(primary||''),
+        youtubeCheckIn:coordinationQuestion&&['casual:youtube','casual:youtube_history','casual:media'].includes(primary),
         mediaOffer,namedMediaOffer,stonewardOffer,stonewardPlayed:stonewardOffer&&context.stoneward_played===true};
       initiativePosts.set(messageId,post);renderInitiativePostV1(post);
       const outcome=initiativeOutcomes.get(messageId);if(outcome)applyInitiativeFollowthroughV1(outcome);

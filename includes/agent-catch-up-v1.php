@@ -86,8 +86,10 @@ function vp3_catch_up_reminders_v1(PDO $pdo,array $user,array $principal,DateTim
     $zone=new DateTimeZone(reminder_zone_v1($timezone));
     $rows=reminder_list_rows_v1($pdo,(int)$user['id'],'open',$zone->getName(),$now);
     $items=[];
+    $holds=$rows?vp3_task_review_holds_v1($pdo,(int)$user['id'],(int)($principal['agent_id']??0),$now):[];
     foreach($rows as $row){
         $id=(int)$row['id'];
+        if($holds&&isset($holds[vp3_task_review_key_v1('reminder',$id,$row['title'],(string)($row['list_at']??''),$row['recurrence'])]))continue;
         if(!vp3_participant_resource_v1($pdo,$user,$principal,'reminder',$id))continue;
         if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;
         if(!empty($row['followup_action_id'])||!empty($row['research_origin_json'])){if(!function_exists('reminder_initiative_agent_visible_v1'))throw new RuntimeException('Follow-up scope verification is unavailable.',503);if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;}
@@ -125,10 +127,13 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];
     $timezone=new DateTimeZone(reminder_zone_v1(user_calendar_default_timezone_v1300($pdo,$user)));
     $end=$now->setTimezone($timezone)->setTime(23,59,59)->getTimestamp();
+    $holds=$rows?vp3_task_review_holds_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],$now):[];
     foreach($rows as $row){
         $meta=json_decode((string)$row['metadata_json'],true);
         if(!is_array($meta)||!in_array($meta['task_status']??'open',['open','in_progress'],true))continue;
         $controls=vp3_task_controls_state_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],'task',(int)$row['id']);if($controls['archived_at']!==null)continue;
+        if($holds&&isset($holds[vp3_task_review_key_v1('task',(int)$row['id'],$row['subject'],
+            (string)($meta['due_at']??$meta['due_date']??''),$meta['task_status']??'open',$controls['priority_rating'])]))continue;
         $urgent=$controls['priority_rating']===10;
         $meeting=($meta['source_kind']??'')==='video_meeting_intelligence'&&($meta['review_state']??'')==='approved';
         $assigned=(int)($meta['assigned_user_id']??0);

@@ -25,6 +25,14 @@ $pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id) VALUES (42,
         (1,42,'assistant','Historical assistant post'),(2,42,'user','Historical user post'),
         (3,42,'assistant',''),(4,42,'system','Internal system note'),(5,11,'assistant','Historical named Agent post')");
 $owner=['id'=>1,'is_active'=>1];
+require_once dirname(__DIR__).'/includes/agent-chat-boundary-v380.php';
+read_check((int)vp3_agent_chat_conversation_v380($pdo,42,1,null)['id']===42
+    &&(int)vp3_agent_chat_conversation_v380($pdo,11,1,['id'=>7])['id']===11,
+    'Full Chat links can open the exact owner conversation in the requested Agent');
+foreach([[42,['id'=>7]],[11,null],[11,['id'=>8]],[43,null],[-1,null],[0,null]] as [$requested,$agent]){
+    read_check(vp3_agent_chat_conversation_v380($pdo,$requested,1,$agent)===null,
+        'Full Chat rejects a cross-Agent, foreign or invalid conversation link');
+}
 read_check(!vp3_chat_read_schema_ready_v1($pdo),'an installation without read state is explicitly unavailable');
 read_reject(static fn()=>vp3_chat_read_state_v1(db(),['id'=>1],0,42,[1]),'missing schema cannot report a historical post as new',503);
 $pdo->exec("CREATE TABLE vp3_paired_phone_turns_v1(user_message_id INTEGER PRIMARY KEY,conversation_id INTEGER, owner_user_id INT DEFAULT 1, agent_id INT DEFAULT 0,device_id INT DEFAULT 1,assistant_message_id INT NULL);

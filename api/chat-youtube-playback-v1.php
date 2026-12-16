@@ -38,6 +38,25 @@ try {
         vp3_youtube_playback_reply_v1(422, ['ok'=>false]);
     }
     switch ($action) {
+        case 'checkin':
+        case 'checkin_interest':
+            require_once dirname(__DIR__).'/includes/agent-connection-youtube-checkin-v1.php';
+            $agent=filter_var($field('agent_id'),FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+            $chat=filter_var($field('conversation_id'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $mid=filter_var($field('message_id'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if($field('owner_id')!==(string)$owner||$agent===false||!$chat||!$mid)vp3_youtube_playback_reply_v1(403,['ok'=>false]);
+            try{
+                if($action==='checkin_interest'){
+                    if(!is_string($_POST['topic']??null))vp3_youtube_playback_reply_v1(422,['ok'=>false]);
+                    vp3_youtube_checkin_save_v1($pdo,$user,$agent,$chat,$mid,$field('topic'),$field('revision'));
+                }
+                $card=vp3_youtube_checkin_v1($pdo,$user,$agent,$chat,$mid);
+                vp3_youtube_playback_reply_v1(200,['ok'=>true,'card'=>$card]);
+            }catch(InvalidArgumentException){vp3_youtube_playback_reply_v1(422,['ok'=>false]);}
+            catch(RuntimeException $error){
+                $code=(int)$error->getCode();
+                vp3_youtube_playback_reply_v1(in_array($code,[403,404,409],true)?$code:503,['ok'=>false]);
+            }
         case 'dock_source':
             require_once dirname(__DIR__).'/includes/footer-media-youtube-v1.php';
             $source=vp3_footer_media_youtube_source_v1($pdo,$user,$_POST);
