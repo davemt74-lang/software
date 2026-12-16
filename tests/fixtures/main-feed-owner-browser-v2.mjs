@@ -34,14 +34,17 @@ export async function testMainPanel(browser){
     await page.evaluate(()=>{
       window.STONEFELLOW_NOTIFICATION_DRAWER={mainPush:true,userId:7,csrf:'fixture'};
       let sub=null;
-      window.asks=0;
+      window.asks=0;window.registrations=0;
       window.Notification={permission:'default',async requestPermission(){window.asks++;return this.permission='granted';}};
       window.PushManager=class{};
       const worker={scope:location.href,active:{scriptURL:new URL('./main-feed-worker-v1.js',location.href).href},
         pushManager:{async getSubscription(){return sub;},async subscribe(){
           return sub={endpoint:'https://push.invalid/fixture',toJSON(){return {endpoint:this.endpoint};},async unsubscribe(){sub=null;}};
         }}};
-      Object.defineProperty(navigator,'serviceWorker',{value:{register:async()=>worker}});
+      Object.defineProperty(navigator,'serviceWorker',{value:{
+        getRegistration:async()=>window.registrations?worker:undefined,
+        register:async()=>{window.registrations++;return worker;}
+      }});
     });
     await page.addScriptTag({content:script});
     await page.locator('[data-main-alert-check]').waitFor();
@@ -49,11 +52,14 @@ export async function testMainPanel(browser){
     assert.equal(await page.evaluate(()=>window.asks),0);
     const open=()=>page.evaluate(()=>{const a=document.querySelector('aside');a.hidden=false;window.VP3MainPushOpenV1(a);});
     await open();
+    await page.getByText('Turn on',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.registrations),0,'loading Chat and checking status cannot install a worker');
     await page.getByText('Turn on',{exact:true}).click();
     const preview=page.getByRole('checkbox');
     await preview.waitFor();
     assert.equal(await preview.isChecked(),false);
     assert.equal(await page.evaluate(()=>window.asks),1);
+    assert.equal(await page.evaluate(()=>window.registrations),1,'only an explicit Turn on installs the worker');
     await preview.check();
     await page.waitForFunction(()=>!document.querySelector('input').disabled);
     assert.equal(state.preview,true);
@@ -69,6 +75,7 @@ export async function testMainPanel(browser){
     await page.getByText('Turn off',{exact:true}).click();
     await page.getByText('Turn on',{exact:true}).waitFor();
     assert.equal(actions.at(-1),'disable');
+    assert.equal(await page.evaluate(()=>window.registrations),1,'subsequent checks reuse the existing registration');
     assert.equal(await page.evaluate(()=>caches.keys().then(keys=>keys.filter(k=>k.startsWith('vp3-main-')).length)),0);
     assert.deepEqual(errors,[]);
     console.log('PASS Main Feed owner panel, explicit opt-in, preview privacy, test, stale worker, 360px layout, disable');

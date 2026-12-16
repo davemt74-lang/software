@@ -75,11 +75,17 @@
     if(!window.isSecureContext||!navigator.serviceWorker||!('PushManager' in window)||!window.Notification||!window.caches||!crypto.subtle){
       say('Push is unavailable in this browser. Open the installed app over HTTPS.');return;
     }
-    reg=await navigator.serviceWorker.register(worker.href,{scope:app.href,updateViaCache:'none'});
-    if(!reg.active)reg=await navigator.serviceWorker.ready;
-    if(reg.scope!==app.href||reg.active?.scriptURL!==worker.href||!reg.pushManager)throw Error('Main Feed worker unavailable.');
-    sub=await reg.pushManager.getSubscription();
-    endpointHash=sub?await hash(sub.endpoint):'';
+    // Status checks must never install a worker while Chat is starting.
+    // A fresh browser has no local endpoint until the owner chooses Turn on.
+    reg=null;sub=null;endpointHash='';
+    if(Notification.permission==='granted'){
+      const existing=await navigator.serviceWorker.getRegistration?.(app.href);
+      if(existing?.scope===app.href&&existing.active?.scriptURL===worker.href&&existing.pushManager){
+        reg=existing;
+        sub=await reg.pushManager.getSubscription();
+        endpointHash=sub?await hash(sub.endpoint):'';
+      }
+    }
     data=await send('status');
     if(data.subscribed&&Notification.permission==='granted'){
       await caches.open(marker(data.installation));
@@ -118,6 +124,10 @@
     }
     // The permission request must start inside the user's tap.
     if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')return;
+    reg=await navigator.serviceWorker.register(worker.href,{scope:app.href,updateViaCache:'none'});
+    if(!reg.active)reg=await navigator.serviceWorker.ready;
+    if(reg.scope!==app.href||reg.active?.scriptURL!==worker.href||!reg.pushManager)throw Error('Main Feed worker unavailable.');
+    sub=await reg.pushManager.getSubscription();
     const key=decode(data.application_server_key);
     const oldKey=sub?.options?.applicationServerKey;
     if(sub&&(data.result==='expired'||(oldKey&&String(new Uint8Array(oldKey))!==String(key)))){
