@@ -1,0 +1,356 @@
+(() => {
+  'use strict';
+
+  // Shared artwork for the strip, launcher and dock. Paths use a 24 x 24 view box.
+  const paths = {
+    home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
+    chat: 'M21 11.5c0 4.7-4 8.5-9 8.5a10 10 0 0 1-4.4-1L3 21l1.5-5C3.5 14.7 3 13.2 3 11.5 3 6.8 7 3 12 3s9 3.8 9 8.5ZM8 10h8m-8 4h5',
+    agent: 'M2 13 6 4h12l4 9v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Zm0 0h6l2 3h4l2-3h6M9 9h6',
+    requests: 'M8 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9ZM8 14l3 3 5-6',
+    lists: 'M4 5h.1M4 12h.1M4 19h.1M9 5h11M9 12h11M9 19h11',
+    transcriptions: 'M2 11v2m4-6v10m4-14v18m4-15v12m4-9v6m4-4v2',
+    location: 'M20 10c0 5.5-8 12-8 12S4 15.5 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    editor: 'm14 6 4 4M4 16l13-13a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20l-5 1ZM13 21h8',
+    camera: 'M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+    settings: 'M9.5 2h5l.6 2.5 2 .95 2.4-.55 2.3 4-1.8 1.8v2.6l1.8 1.8-2.3 4-2.4-.55-2 .95-.6 2.5h-5l-.6-2.5-2-.95-2.4.55-2.3-4L4 13.3v-2.6L2.2 8.9l2.3-4 2.4.55 2-.95ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+    refresh: 'M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14A8 8 0 0 1 6 17l-2-3m0 6v-6h6',
+    top: 'M5 5h14M6 14l6-6 6 6m-6-6v13',
+    photo: 'M3 4h18v16H3ZM3 17l5-5 4 4 3-3 6 6M17 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z',
+    health: 'M3 12h4l3-8 4 16 3-8h4',
+    bell: 'M4 17h16l-2-4V9a6 6 0 1 0-12 0v4ZM10 21h4M12 2v1',
+    info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 11v6m0-10v.2',
+  };
+  function icon(name) {
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg'), path=document.createElementNS(ns,'path');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    svg.classList.add('phone-glyph');
+    path.setAttribute('d',paths[name]);
+    svg.append(path);
+    return svg;
+  }
+
+  window.VP3PhoneHomeV1 = ({chat,open,openCamera,refreshInbox}) => {
+    const get=id=>document.getElementById('phone-'+id);
+    const grid=get('home-grid'),tabs=get('tabs'),root=get('location');
+    if(!grid||!tabs)return null;
+    const dock=get('app-dock'),nav=dock.querySelector('nav');
+    const dialog=get('app-settings'),options=get('settings-options'),status=get('settings-status');
+    const arrange=get('arrange'),hint=get('home-instructions');
+    const names={home:'Home',camera:'Camera',settings:'Settings',connection:'Phone',info:'Help'};
+    const buttons=new Map(), tiles=new Map();
+    for(const tab of tabs.querySelectorAll('[role="tab"]')){
+      const key=tab.id.slice('phone-tab-'.length);
+      names[key]=tab.firstChild.textContent.trim();
+      tab.setAttribute('aria-label',names[key]);
+      tab.title=names[key];
+      tab.firstChild.replaceWith(icon(key));
+      buttons.set(key,tab);
+    }
+    const defaultOrder=[...buttons.keys()].filter(key=>key!=='home').concat('camera','settings');
+    let storageKey='', order=defaultOrder.slice(), preferences={}, editing=false, picked=null, drag=null;
+    const themes=['Lagoon','Sunset','Midnight'];
+    const toggles={
+      chat:'Larger messages',agent:'Compact Inbox cards',requests:'Larger request text',
+      lists:'Larger list items',transcriptions:'Larger transcript titles',location:'Taller map',
+      editor:'Larger media previews',camera:'Show framing grid in preview',info:'Larger help text'
+    };
+
+    function save() {
+      try {
+        localStorage.setItem(storageKey,JSON.stringify({order,preferences}));
+        status.textContent='';
+      } catch {
+        status.textContent='Storage is unavailable. Changes last until you close this page.';
+        hint.textContent=status.textContent;
+        hint.hidden=false;
+      }
+    }
+    function apply() {
+      root.dataset.wallpaper=themes.includes(preferences.theme)?preferences.theme:themes[0];
+      for(const key of Object.keys(toggles))root.classList.toggle('phone-pref-'+key,preferences[key]===true);
+      grid.classList.toggle('large-icons',preferences.large===true);
+    }
+    function button(label,handler){
+      const el=document.createElement('button');
+      el.type='button';
+      el.textContent=label;
+      el.addEventListener('click',handler);
+      return el;
+    }
+    function orderApps(){
+      // Moving the original tabs keeps permissions, event handlers and keyboard order together.
+      for(const key of order){
+        grid.append(tiles.get(key));
+        if(buttons.has(key))tabs.append(buttons.get(key));
+      }
+    }
+    function syncActions(){
+      for(const item of nav.querySelectorAll('[data-source]')){
+        const source=get(item.dataset.source);
+        item.disabled=source.disabled||source.hidden;
+      }
+    }
+    function sync(){
+      syncActions();
+      for(const [key,tile] of tiles){
+        const source=buttons.get(key);
+        tile.hidden=source?.hidden||false;
+        tile.disabled=key==='camera'&&get('app-camera').disabled&&!editing;
+        const badge=source?.querySelector('.phone-agent-unread');
+        const count=tile.querySelector('.phone-tile-count');
+        count.hidden=!badge||badge.hidden;
+        count.textContent=badge?.textContent||'';
+        tile.setAttribute('aria-label',names[key]+(count.hidden?'':', '+count.textContent+' new'));
+        if(tile.hidden&&picked===tile)select(null);
+      }
+      if(dialog.open&&dialog.dataset.app==='editor'&&buttons.get('editor').hidden)dialog.close();
+    }
+    for(const key of defaultOrder){
+      const tile=button('',()=>{
+        if(!storageKey||tile.hidden||tile.disabled)return;
+        if(editing){
+          if(!picked||picked===tile)select(picked?null:tile);
+          else swap(picked,tile);
+          return;
+        }
+        if(key==='camera')openCamera();
+        else if(key==='settings')settings('home');
+        else buttons.get(key).click();
+      });
+      tile.dataset.app=key;
+      const art=document.createElement('span'),count=document.createElement('span'),label=document.createElement('span');
+      art.className='phone-tile-art';
+      count.className='phone-tile-count';
+      count.hidden=true;
+      label.textContent=key==='transcriptions'?'Transcripts':names[key];
+      art.append(icon(key),count);
+      tile.append(art,label);
+      tiles.set(key,tile);
+    }
+    const observer=new MutationObserver(sync);
+    observer.observe(tabs,{subtree:true,attributes:true,attributeFilter:['hidden'],childList:true,characterData:true});
+    for(const key of ['app-camera','media-photo','media-record','media-choose']){
+      observer.observe(get(key),{attributes:true,attributeFilter:['disabled','hidden']});
+    }
+    function select(tile){
+      picked=tile;
+      for(const item of tiles.values()){
+        if(editing)item.setAttribute('aria-pressed',String(item===tile));
+        else item.removeAttribute('aria-pressed');
+      }
+      hint.hidden=!editing;
+      hint.textContent=tile?'Tap another app to swap with '+names[tile.dataset.app]+'.':'Drag an app or tap two icons to swap them.';
+    }
+    function edit(value){
+      editing=value;
+      arrange.textContent=value?'Done':'Edit';
+      arrange.setAttribute('aria-pressed',String(value));
+      grid.classList.toggle('editing',value);
+      select(null);
+      sync();
+    }
+    arrange.addEventListener('click',()=>edit(!editing));
+    function swap(a,b){
+      if(a===b||a.hidden||b.hidden)return;
+      const first=order.indexOf(a.dataset.app),second=order.indexOf(b.dataset.app);
+      [order[first],order[second]]=[order[second],order[first]];
+      orderApps();
+      select(null);
+      a.focus({preventScroll:true});
+      if(editing)hint.textContent=names[a.dataset.app]+' and '+names[b.dataset.app]+' swapped.';
+      save();
+    }
+    function tileAt(x,y){
+      const tile=document.elementFromPoint(x,y)?.closest('[data-app]');
+      return tile&&grid.contains(tile)&&!tile.disabled?tile:null;
+    }
+    function cancelDrag(){
+      if(!drag)return;
+      drag.tile.classList.remove('moving');
+      drag.tile.style.removeProperty('transform');
+      drag.over?.classList.remove('drop-target');
+      drag=null;
+    }
+    grid.addEventListener('pointerdown',e=>{
+      const tile=e.target.closest('[data-app]');
+      if(!tile||tile.disabled||!e.isPrimary||e.button!==0||drag)return;
+      drag={tile,id:e.pointerId,x:e.clientX,y:e.clientY};
+      tile.setPointerCapture(e.pointerId);
+    });
+    grid.addEventListener('pointermove',e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+      if(!drag.moved&&Math.hypot(dx,dy)<9)return;
+      drag.moved=true;
+      drag.tile.classList.add('moving');
+      drag.tile.style.transform='translate('+dx+'px,'+dy+'px)';
+      drag.over?.classList.remove('drop-target');
+      drag.over=tileAt(e.clientX,e.clientY);
+      drag.over?.classList.add('drop-target');
+    });
+    grid.addEventListener('pointerup',e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      const {tile,moved}=drag,over=tileAt(e.clientX,e.clientY);
+      cancelDrag();
+      if(!moved)return;
+      // A pointer release can synthesize a click on the dragged app.
+      const suppress=event=>{event.preventDefault();event.stopPropagation();};
+      grid.addEventListener('click',suppress,{once:true,capture:true});
+      setTimeout(()=>grid.removeEventListener('click',suppress,true),0);
+      if(over)swap(tile,over);
+    });
+    for(const type of ['pointercancel','lostpointercapture'])grid.addEventListener(type,e=>{if(e.pointerId===drag?.id)cancelDrag();});
+    grid.addEventListener('contextmenu',e=>e.preventDefault());
+    grid.addEventListener('keydown',e=>{if(e.key==='Escape'){cancelDrag();edit(false);arrange.focus();}});
+
+    function option(key,text){
+      const label=document.createElement('label'),input=document.createElement('input');
+      input.type='checkbox';
+      input.checked=preferences[key]===true;
+      input.addEventListener('change',()=>{
+        preferences[key]=input.checked;
+        apply();
+        save();
+        if(key==='location')window.dispatchEvent(new Event('resize'));
+      });
+      label.append(text,input);
+      options.append(label);
+    }
+    function settings(key){
+      if(!storageKey||dialog.open)return;
+      dialog.dataset.app=key;
+      get('app-settings-title').textContent=names[key]+' settings';
+      options.replaceChildren();
+      status.textContent='';
+      if(key==='home'){
+        option('chatFirst','Open Chat on launch');
+        option('large','Larger app icons');
+        const label=document.createElement('label'),select=document.createElement('select');
+        label.append('Wallpaper',select);
+        for(const theme of themes)select.add(new Option(theme,theme));
+        select.value=root.dataset.wallpaper;
+        select.addEventListener('change',()=>{preferences.theme=select.value;apply();save();});
+        options.append(label,button('Reset icon order',()=>{
+          order=defaultOrder.slice();
+          orderApps();edit(false);save();
+          if(!status.textContent)status.textContent='Default order restored.';
+        }));
+      }else if(toggles[key])option(key,toggles[key]);
+      if(key!=='camera'){
+        const go=(text,view)=>button(text,()=>{dialog.close();void open(view);});
+        if(['chat','requests','agent'].includes(key))options.append(go('Notifications','notifications'));
+        options.append(go('Phone settings','connection'));
+      }
+      dialog.showModal();
+    }
+    for(const key of ['chat','camera']){
+      const control=get(key+'-settings');
+      control.hidden=false;
+      control.append(icon('settings'));
+      control.addEventListener('click',()=>settings(key));
+    }
+    get('camera').addEventListener('close',()=>{
+      if(dialog.open&&dialog.dataset.app==='camera')dialog.close();
+    });
+
+    function action(glyph,label,handler,accessible=label){
+      const item=button(label,handler);
+      item.prepend(icon(glyph));
+      item.setAttribute('aria-label',accessible);
+      nav.append(item);
+      return item;
+    }
+    function jump(id){
+      const target=get(id);
+      if(target.hidden)return;
+      if(target instanceof HTMLDetailsElement)target.open=true;
+      target.scrollIntoView({block:'start'});
+      target.querySelector('summary')?.focus({preventScroll:true});
+    }
+    function show(view){
+      cancelDrag();
+      edit(false);
+      if(dialog.open&&dialog.dataset.app!=='camera')dialog.close();
+      get('current-app').textContent=storageKey&&view!=='home'?names[view]:'Phone';
+      const tab=buttons.get(view);
+      if(tab){
+        const bounds=tab.getBoundingClientRect(),strip=tabs.getBoundingClientRect();
+        if(bounds.left<strip.left)tabs.scrollLeft+=bounds.left-strip.left-4;
+        if(bounds.right>strip.right)tabs.scrollLeft+=bounds.right-strip.right+4;
+      }
+      dock.hidden=!storageKey||view==='chat'||!root.dataset.tab;
+      nav.replaceChildren();
+      if(dock.hidden)return;
+      nav.setAttribute('aria-label',names[view]+' actions');
+      const top=()=>{(view==='location'?get('location-page'):get(view)).scrollTop=0;};
+      if(view==='home'){
+        get('home-date').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
+        action('chat','Chat',chat.openChat);
+        action('camera','Camera',openCamera).dataset.source='app-camera';
+        action('location','Location',chat.openLocation);
+      }else if(view==='connection'){
+        action('home','Home',chat.openHome);
+        action('health','Health',()=>open('health'));
+        action('bell','Alerts',()=>open('notifications'));
+        action('info','Help',chat.openInfo);
+      }else{
+        action('home','Home',chat.openHome);
+        switch(view){
+          case 'agent':
+            action('top','Top',top);
+            action('refresh','Refresh',refreshInbox,'Refresh Inbox');
+            break;
+          case 'requests':
+            action('requests','Requests',()=>get('information').hidden?top():jump('information'),'Review requests');
+            action('lists','Lists',chat.openLists);
+            break;
+          case 'lists':
+            action('refresh','Refresh',chat.openLists,'Refresh Lists');
+            action('requests','Requests',chat.openRequests);
+            break;
+          case 'transcriptions':
+            action('top','Top',top);
+            action('refresh','Refresh',()=>get('transcriptions').querySelector('[data-refresh]').click(),'Reload transcripts');
+            break;
+          case 'location':
+            action('location','Map',top);
+            action('requests','Check-ins',()=>jump('location-controls'));
+            break;
+          case 'editor':
+            for(const [id,glyph,label] of [['photo','camera','Photo'],['record','transcriptions','Video'],['choose','photo','Library']]){
+              const source=get('media-'+id);
+              action(glyph,label,()=>source.click(),'Editor '+label.toLowerCase()).dataset.source='media-'+id;
+            }
+            break;
+          case 'info':
+            action('info','Install',()=>jump('install-panel'));
+            action('bell','Alerts',()=>open('notifications'));
+            break;
+        }
+      }
+      syncActions();
+      const key=view==='connection'?'home':view;
+      action('settings','Settings',()=>settings(key),names[key]+' settings').setAttribute('aria-haspopup','dialog');
+    }
+    function bind(id){
+      // Pairing IDs survive a new GPS session. Never save content, grants or user details.
+      const next=id?'vp3:home:v1:'+location.pathname+':'+id:'';
+      if(next===storageKey)return;
+      cancelDrag();
+      if(dialog.open)dialog.close();
+      storageKey=next;
+      let saved;
+      try{if(next)saved=JSON.parse(localStorage.getItem(next));}catch{}
+      const known=Array.isArray(saved?.order)?saved.order.filter(key=>tiles.has(key)):[];
+      order=[...new Set([...known,...defaultOrder])];
+      preferences={};
+      for(const key of ['chatFirst','large',...Object.keys(toggles)])preferences[key]=saved?.preferences?.[key]===true;
+      if(themes.includes(saved?.preferences?.theme))preferences.theme=saved.preferences.theme;
+      status.textContent='';
+      orderApps();apply();edit(false);
+    }
+    return {bind,show,launchChat:()=>preferences.chatFirst===true};
+  };
+})();

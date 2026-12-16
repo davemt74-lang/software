@@ -311,8 +311,10 @@
     savePlace: () => savedPlace?.open(),
     leaveAgent: () => agentWorkspace?.leave() ?? true,
     onMessages:rememberReplies,
+    launchChat:()=>shell?.launchChat(),
     onTabChange: view => {
       clearActivity(view);
+      shell?.show(view);
       transcriptions?.visible(view==='transcriptions');
       agentWorkspace?.setVisible(view === 'agent');
       queueMicrotask(()=>shortcuts?.wake());
@@ -326,7 +328,7 @@
     openLists:()=>chat?.openLists(),openTrip:()=>chat?.openLocation()});
   el('open-shared-lists')?.addEventListener('click',()=>void chat?.openLists());
   el('camera-editor')?.addEventListener('click',()=>{camera?.close?.();void chat?.openEditor?.();});
-  const shell=window.VP3PhoneShellV1?.({chat});
+  const shell=window.VP3PhoneShellV1?.({chat,openCamera:()=>camera?.open(),refreshInbox:()=>agentWorkspace?.refreshFeed()});
   agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat,health,
     readReplies:id=>request('chat_status',{device_id:id}),seenReplies});
   const handoff=window.VP3PhoneHandoffV1?.({request:(action,body)=>new Promise((resolve,reject)=>queue(async()=>{

@@ -127,10 +127,14 @@ try {
   const invitation = page.locator('#phone-camera');
   await wake();
   await connection.waitFor();
+  await page.locator('#phone-home').waitFor();
+  assert.equal(await chat.getAttribute('aria-selected'),'false');
+  await chat.click();
   assert.equal(await chat.getAttribute('aria-selected'),'true');
   assert.equal(await page.locator('#phone-chat-form').isVisible(),true);
   await page.waitForFunction(()=>document.getElementById('phone-chat-transcript')?.textContent?.includes('No messages')||document.getElementById('phone-chat-empty')?.hidden===false);
-  assert.ok(chatReads>0,'Chat landing loads the paired phone’s own transcript.');
+  await page.waitForFunction(()=>document.querySelector('#phone-health [data-feature=chat]')?.textContent.includes('Empty'));
+  assert.ok(chatReads>0,'Opening Chat loads the paired phone’s own transcript.');
   const landingReads=chatReads;
   await page.locator('#phone-user-menu summary').click();await page.locator('#phone-tab-info').click();
   await page.locator('#phone-info-title').waitFor();
@@ -264,6 +268,8 @@ try {
   await page.setViewportSize({width:375,height:550});
   await chat.focus();
   await chat.press('Home');
+  assert.equal(await page.locator('#phone-tab-home').getAttribute('aria-selected'),'true');
+  await page.locator('#phone-tab-home').press('ArrowRight');
   assert.equal(await chat.getAttribute('aria-selected'),'true');
   assert.equal(await input.isVisible(),true);
   assert.equal(await input.inputValue(),'Unsent chat draft');

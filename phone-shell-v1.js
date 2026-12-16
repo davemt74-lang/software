@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  window.VP3PhoneShellV1=({chat})=>{
+  window.VP3PhoneShellV1=({chat,openCamera,refreshInbox})=>{
     const get=id=>document.getElementById('phone-'+id),root=get('location'),menu=get('user-menu');
     if(!root||!menu||!chat)return null;
     const summary=menu.querySelector('summary');
@@ -20,6 +20,7 @@
         const target=get('notification-switch');if(target&&!target.hidden&&!target.disabled)target.focus({preventScroll:true});
       }
     }
+    const home=window.VP3PhoneHomeV1?.({chat,open,openCamera,refreshInbox});
     for(const button of root.querySelectorAll('[data-phone-open]'))button.addEventListener('click',event=>{
       if(event.isTrusted)void open(button.dataset.phoneOpen);
     });
@@ -37,12 +38,10 @@
         openNotifications=false;
         queueMicrotask(()=>void open('notifications'));
       }
-      if(get('home-status'))get('home-status').textContent=active?(confirmed?'Connected and ready.':'Checking the connection…'):'Connect this phone to get started.';
+      home?.bind(active?device.id:'');
       const pending=device?.communication?.information_pending,known=Number.isSafeInteger(pending)&&pending>=0;
-      if(get('home-requests'))get('home-requests').textContent=active&&known&&pending>0?pending+' information request'+(pending===1?'':'s')+' to review.':'Review messages and requests when you are ready.';
       const count=get('requests-count');count.hidden=!active||!known||pending===0;count.textContent=known&&pending>0?String(Math.min(99,pending))+(pending>99?'+':''):'';
-      if(get('home-notifications'))get('home-notifications').hidden=!active||device?.push?.state==='registered'&&device?.push?.delivery?.ready===true;
     }
-    return {bind,openNotifications:()=>open('notifications')};
+    return {bind,show:view=>home?.show(view),launchChat:()=>home?.launchChat(),openNotifications:()=>open('notifications')};
   };
 })();

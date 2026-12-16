@@ -2,7 +2,7 @@
   'use strict';
   window.VP3CompanionShortcuts=({request,lists,openLists,openTrip})=>{
     const host=document.getElementById('phone-companion-shortcuts');
-    const landing=document.getElementById('phone-chat');
+    const landing=document.getElementById('phone-home');
     if(!host||!landing||!lists)return null;
     let device=null,identity='',sequence=0,loading=false,recheck=false,last=0,signature='',result=null;
     const visible=()=>!!identity&&!landing.hidden&&!document.hidden;

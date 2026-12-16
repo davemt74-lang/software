@@ -10,6 +10,7 @@
     <p id="phone-camera-status" role="status" aria-live="polite"></p>
   </div>
   <div class="camera-toolbar">
+    <button type="button" id="phone-camera-settings" aria-label="Camera settings" aria-haspopup="dialog" hidden></button>
     <button type="button" id="phone-camera-lens" hidden>Rear camera</button>
     <button type="button" id="phone-camera-local" hidden>Preview</button>
     <span id="phone-camera-scene-note">Agent Eyes samples shared video for a report in private Agent Chat.</span>

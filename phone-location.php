@@ -87,15 +87,17 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-handoff-v1.js?v=1" defer></script>
   <script src="phone-push-history-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-push-history-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-push-subscriptions-v1.js?v=<?= rawurlencode(substr(hash_file('sha256',__DIR__.'/phone-push-subscriptions-v1.js'),0,12)) ?>" defer></script>
+  <link rel="stylesheet" href="phone-home-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-home-v1.css'), 0, 12) ?>">
+  <script src="phone-home-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-home-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-shell-v1.js?v=<?= substr(hash_file('sha256',__DIR__.'/phone-shell-v1.js'),0,12) ?>" defer></script>
   <script src="phone-location-checkins-v1.js?v=1" defer></script>
   <script src="phone-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.js'), 0, 12) ?>" defer></script>
 </head>
 <body>
-<main id="phone-location" data-chat-landing="1" data-endpoint="api/phone-location-v1.php" data-email-call-settings-api="api/phone-location-v1.php?workspace_calls=1">
+<main id="phone-location" data-endpoint="api/phone-location-v1.php" data-email-call-settings-api="api/phone-location-v1.php?workspace_calls=1">
   <header class="phone-header">
     <div class="phone-header-inner">
-      <div class="phone-brand-line"><div><b class="brand">VP3</b><span>Phone</span></div>
+      <div class="phone-brand-line"><div><button type="button" class="brand" data-phone-open="home" aria-label="VP3 Home">VP3</button><span id="phone-current-app">Phone</span></div>
         <button type="button" id="phone-tab-connection" class="phone-settings-button" aria-label="Phone settings" aria-controls="phone-connection" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m10 3-.6 2-2 .9-1.9-.5-2 3.4L5 10.3v2.4l-1.5 1.5 2 3.4 1.9-.5 2 .9.6 2h4l.6-2 2-.9 1.9.5 2-3.4-1.5-1.5v-2.4l1.5-1.5-2-3.4-1.9.5-2-.9L14 3Z"/><circle cx="12" cy="11.5" r="3"/></svg></button>
         <details id="phone-user-menu" class="phone-user-menu">
           <summary aria-label="User menu"><span id="phone-menu-label">Account</span><span aria-hidden="true">▾</span></summary>
@@ -112,6 +114,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         </details>
       </div>
       <div class="phone-tabs" id="phone-tabs" role="tablist" aria-label="Connected phone" hidden>
+        <button type="button" role="tab" id="phone-tab-home" aria-controls="phone-home" aria-selected="false" tabindex="-1">Home</button>
         <button type="button" role="tab" id="phone-tab-chat" aria-controls="phone-chat" aria-selected="false" tabindex="-1">Chat</button>
         <button type="button" role="tab" id="phone-tab-agent" aria-controls="phone-agent" aria-selected="false" tabindex="-1" hidden>Inbox<span id="phone-agent-unread" class="phone-agent-unread" hidden></span></button>
         <button type="button" role="tab" aria-label="Requests" id="phone-tab-requests" aria-controls="phone-requests" aria-selected="false" tabindex="-1">Requests<span id="phone-requests-count" class="phone-agent-unread" hidden></span></button>
@@ -127,6 +130,18 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
     </div>
   </header>
   <dialog id="phone-response-dialog" aria-label="Phone response"><section id="phone-response-receipt" tabindex="-1" hidden></section><form method="dialog"><button type="submit">Close response</button></form></dialog>
+  <section id="phone-home" role="tabpanel" aria-labelledby="phone-tab-home" hidden>
+    <div class="phone-home-inner">
+      <div class="phone-home-heading">
+        <div><h1>Home</h1><time id="phone-home-date"></time></div>
+        <button type="button" id="phone-arrange" aria-pressed="false" aria-controls="phone-home-grid">Edit</button>
+      </div>
+      <p id="phone-home-instructions" role="status" hidden></p>
+      <div id="phone-home-grid" role="group" aria-label="My apps"></div>
+      <p id="phone-offline-entry" hidden><a href="?shopping=offline">Open offline shopping list</a></p>
+      <nav id="phone-companion-shortcuts" aria-label="Continue on this phone" hidden></nav>
+    </div>
+  </section>
   <section id="phone-connection" aria-labelledby="phone-label">
     <div class="phone-card">
       <p class="state" id="phone-badge">Phone Tracking</p>
@@ -313,8 +328,6 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
     <div id="phone-agent-workspace" class="phone-agent-workspace"></div>
   </section>
   <section id="phone-chat" role="tabpanel" aria-labelledby="phone-tab-chat" hidden>
-  <p id="phone-offline-entry" hidden><a href="?shopping=offline">Open offline shopping list</a></p>
-    <nav id="phone-companion-shortcuts" aria-label="Continue on this phone" hidden></nav>
     <div class="phone-chat-history" id="phone-chat-history" tabindex="0" aria-label="Chat history" role="region">
       <h1 id="phone-chat-title">Chat</h1>
       <p id="phone-chat-empty">Send a message to the account owner.</p>
@@ -374,9 +387,17 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         </div>
         <p id="phone-handoff-status" role="status"></p>
       </details>
-      <button id="phone-info-back" type="button" class="secondary">Back to Chat</button>
+      <button id="phone-info-back" type="button" class="secondary">Back to Home</button>
     </div>
   </section>
+  <footer id="phone-app-dock" hidden><nav aria-label="App actions"></nav></footer>
+  <dialog id="phone-app-settings" aria-labelledby="phone-app-settings-title">
+    <form method="dialog">
+      <header><h2 id="phone-app-settings-title"></h2><button type="submit">Done</button></header>
+      <div id="phone-settings-options"></div>
+      <p role="status" id="phone-settings-status"></p>
+    </form>
+  </dialog>
   <footer id="phone-dock" aria-label="Phone chat and apps" hidden>
     <div class="phone-dock-inner">
       <div id="phone-apps" class="phone-apps" role="group" aria-label="Phone apps" hidden>
@@ -395,8 +416,8 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <input id="clip-file" type="file" accept="video/mp4,video/webm,video/quicktime,.mov,.mp4,.webm" hidden>
         <input id="phone-chat-input" type="text" aria-label="Message the account owner" placeholder="Message the owner…" maxlength="1000" enterkeyhint="send" autocomplete="off" required>
         <button type="submit" id="phone-chat-send" aria-label="Send message" disabled><span aria-hidden="true">↑</span></button>
+        <button id="phone-chat-settings" type="button" aria-label="Chat settings" aria-haspopup="dialog"></button>
       </form>
-      <p id="phone-dock-help" class="phone-guide-footer">iPhone setup &amp; notifications? <button id="phone-footer-guide" class="phone-guide-link" type="button" aria-label="Click here for iPhone setup and notifications">Click here</button></p>
     </div>
   </footer>
 </main>
