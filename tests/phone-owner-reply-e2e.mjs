@@ -135,7 +135,22 @@ async function ownerUI(context,first,turn,action,second) {
   await ownerBubble.waitFor({timeout:20000});
   assert.equal(await ownerBubble.count(),1);
   assert.equal(await first.page.getByText(normalMessage,{exact:true}).count(),0);
-  return receipt;
+  await saved.getByRole('button',{name:'Reply',exact:true}).click();
+  await form.getByText('Reply to '+first.name,{exact:true}).waitFor();
+  await page.locator('#chatInput').fill('I am at the north entrance.');
+  const follow=page.waitForResponse(r=>new URL(r.url()).pathname===reply && r.request().method()==='POST');
+  await page.locator('#sendChatButton').click();
+  const sent=await follow;
+  assert.equal(sent.status(),200);
+  const followBody=sent.request().postDataJSON();
+  assert.equal(followBody.action,'followup');
+  assert.equal(followBody.parent_message_id,receipt.reply_message_id);
+  assert.equal(followBody.device_id,first.id);
+  await first.page.bringToFront();
+  const followRow=first.page.locator('#phone-chat-turns .phone-turn[data-request="'+followBody.request_id+'"]');
+  await followRow.getByText(followBody.message,{exact:true}).waitFor({timeout:25000});
+  assert.equal(await followRow.locator('.phone-bubble').count(),1,'no synthetic incoming bubble');
+  return {...receipt,followBody};
 }
 
 try {
@@ -223,7 +238,7 @@ try {
     await post(ownerApi,chat,chatData('send',{message:normalMessage,input_mode:'text',idempotency_key:randomUUID(),csrf_token:owner.csrf}),owner);
   }
   const updated=await post(first.api,holder,{action:'chat_status',device_id:first.id});
-  assert.equal(updated.turns.length,1);
+  assert.equal(updated.turns.length,ownerContext?2:1);
   const answered=updated.turns[0];
   assert.deepEqual([answered.request_id,answered.state,answered.reply,answered.reply_author],
     [selected.request_id,'replied',responseText,'owner']);
@@ -236,6 +251,64 @@ try {
   assert.ok(JSON.stringify(saved.find(item=>Number(item.id)===receipt.reply_message_id)).includes(responseText));
   assert.ok(saved.some(item=>item.role==='user' && item.message===normalMessage));
   assert.ok(!JSON.stringify(await history(ownerApi,owner,9)).includes(responseText));
+  const followBody=receipt.followBody || {action:'followup',...scope,device_id:first.id,request_id:randomUUID(),
+    parent_message_id:receipt.reply_message_id,message:'I am at the north entrance.'};
+  const follow=await post(ownerApi,reply,followBody,owner);
+  const replay=await post(ownerApi,reply,followBody,owner);
+  assert.equal(follow.reply_message_id,replay.reply_message_id);
+  const transcript=await post(first.api,holder,{action:'chat_status',device_id:first.id,focus_request_id:followBody.request_id});
+  assert.equal(transcript.turns.length,2);
+  assert.equal(transcript.turns[0].reply,responseText);
+  assert.equal(transcript.turns[1].reply,followBody.message);
+  assert.equal(transcript.turns[1].owner_only,true);
+  for (const [override,status] of [[{message:'Altered'},409],[{device_id:second.id},404],[{parent_message_id:action.message_id},404],[{conversation_id:9},404]]) {
+    const denied=await ownerApi.post(reply,{headers:{'X-VP3-Working-Attention':owner.binding,'X-CSRF-Token':owner.csrf},data:{...followBody,...override}});
+    assert.equal(denied.status(),status);
+  }
+  assert.ok(!JSON.stringify(await post(second.api,holder,{action:'chat_status',device_id:second.id,focus_request_id:followBody.request_id})).includes(followBody.message));
+  const continued=(await history(ownerApi,owner)).find(item=>Number(item.id)===follow.reply_message_id);
+  assert.ok(continued.message.includes(followBody.message)&&JSON.stringify(continued).includes('followup'));
+  // The production list writer is covered separately. Seed a real grant and its author
+  // here to exercise the live Chat post, owner route, delivery and revocation together.
+  const listPost=Number(execFileSync(php,['-r',`
+    require $argv[1].'/includes/phone-tracking-chat-v1.php';
+    require_once $argv[1].'/includes/agent-task-controls-state-v1.php';
+    require_once $argv[1].'/includes/task-list-phone-shares-v3.php';
+    $db=new PDO('sqlite:'.dirname($argv[1]).'/data.sqlite');
+    vp3_task_controls_schema_v1($db); vp3_task_phone_shares_schema_v3($db);
+    $phone=vp3_phone_row_v1($db,1,$argv[2]); $ref=bin2hex(random_bytes(16));
+    $db->exec("INSERT INTO agent_task_lists_v1 VALUES(901,1,0,'Shopping','shopping','today')");
+    $db->exec("INSERT INTO agent_task_list_items_v1 VALUES(901,4,'groceries','today')");
+    $db->prepare('INSERT INTO agent_task_phone_shares_v3 VALUES(?,1,0,901,?,?,1,1,1,1,?)')->execute([$ref,$phone['id'],$phone['token_hash'],time()]);
+    $db->prepare('INSERT INTO agent_task_phone_item_authors_v1 VALUES(901,4,?,?,?)')->execute([$phone['id'],$phone['token_hash'],bin2hex(random_bytes(16))]);
+    vp3_phone_list_added_v1($db,$phone,['agent_scope_id'=>0,'share_ref'=>$ref],['id'=>901,'title'=>'Shopping'],4,'Buy groceries');
+    echo $db->query("SELECT message_id FROM vp3_phone_chat_posts_v1 WHERE kind='list_add'")->fetchColumn();
+  `,site,first.id],{encoding:'utf8'}));
+  assert.ok(listPost>0);
+  if(ownerContext){
+    const page=ownerContext.pages()[0];
+    await page.bringToFront();
+    const postRow=page.locator('#chatThread .message[data-chat-message-id="'+listPost+'"]');
+    await postRow.getByRole('button',{name:'Open list',exact:true}).waitFor({timeout:30000});
+    assert.ok((await postRow.innerText()).includes('ITEM ADDED TO LIST'));
+    await postRow.getByRole('button',{name:'Reply',exact:true}).click();
+    const form=page.getByRole('region',{name:'Reply to connected phone'});
+    await form.getByText('Reply to '+first.name,{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await postRow.getByRole('button',{name:'Open list',exact:true}).click();
+    assert.equal(await postRow.getByText('List unavailable',{exact:true}).count(),0);
+  }
+  const itemReply={...followBody,parent_message_id:listPost,request_id:randomUUID(),message:'Please get milk too.'};
+  await post(ownerApi,reply,itemReply,owner);
+  const holderChat=()=>post(first.api,holder,{action:'chat_status',device_id:first.id});
+  assert.equal((await holderChat()).turns.at(-1).reply,itemReply.message);
+  schemaProbe('UPDATE agent_task_phone_shares_v3 SET enabled=0 WHERE list_id=901');
+  assert.ok(!(await holderChat()).turns.some(t=>t.request_id===itemReply.request_id));
+  const revoked=await ownerApi.post(reply,{headers:{'X-VP3-Working-Attention':owner.binding,'X-CSRF-Token':owner.csrf},
+    data:{...itemReply,request_id:randomUUID()}});
+  assert.equal(revoked.status(),404);
+  console.log('PASS shared list post, targeted reply and revoked share');
+  console.log('PASS scoped follow-up, retry, preserved first reply and rejected wrong phone, parent and conversation');
   console.log('PASS two paired phones in one owner conversation: manual delivery, scoped Reply, human attribution, restored history, and independent owner Chat.');
 } catch(error){console.error(error);console.error(logs.slice(-2400));throw error;
 } finally {

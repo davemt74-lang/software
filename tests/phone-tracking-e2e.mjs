@@ -1110,10 +1110,16 @@ async function verifyArrivalJourney({ ownerContext, owner, otherContext, other, 
   assert.deepEqual(check(await ownerApi(ownerContext,owner,'history',{device_id:selectedId}), 'live-only arrivals').points, []);
   if (handsetPage) {
     await phoneIdle();
+    const beforeReload=await status(selectedPhone);
     await handsetPage.reload();
-    await eventually('Reload must relinquish the interrupted live session', async () => (await status(selectedPhone)).location_state === 'off');
-    await startWithFreshSensorReading(handsetPage, selectedPhone, { ...inside, latitude:place.latitude + 0.00004 });
-    await eventually('Explicitly restarted handset did not resume live sharing', async () => (await status(selectedPhone)).location_state === 'live');
+    await openPhoneLocation(handsetPage);
+    await handsetPage.locator('#phone-stop').waitFor({state:'visible'});
+    await eventually('GPS clock did not advance after reopening',()=>Math.floor(Date.now()/1000)>beforeReload.fix_at);
+    await selectedPhone.setGeolocation({ ...inside, latitude:place.latitude + 0.00004 });
+    await eventually('Reopened handset did not resume the confirmed sharing session',async()=>{
+      const latest=await status(selectedPhone);
+      return latest.generation===beforeReload.generation&&latest.location_state==='live'&&latest.fix_at>beforeReload.fix_at;
+    });
     assert.deepEqual(await updates(), [], 'Reopening the phone at the same place must never manufacture another visit');
     const returned = (await reloadChat()).filter(thisVisit);
     assert.equal(returned.length, 2);

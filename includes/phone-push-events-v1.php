@@ -70,6 +70,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
             JOIN chat_messages m ON m.id=o.owner_message_id AND m.user_id=t.owner_user_id AND m.conversation_id=t.conversation_id
             WHERE o.owner_message_id=? AND t.owner_user_id=? AND t.device_id=?',[$id,(int)$d['owner_user_id'],$d['id']]);
         $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        if(!$row)$row=vp3_phone_outbound_v1($pdo,$d,(int)$id);
         if(!$row||!vp3_phone_camera_scope_v1($pdo,(int)$d['owner_user_id'],(int)$row['agent_id'],(int)$row['conversation_id']))return null;
         return ['tab'=>'chat','request_id'=>$row['request_id']];
     }
@@ -341,6 +342,7 @@ function vp3_phone_push_activity_preview_v1(PDO $pdo,array $d,array $input,int $
             $caption=vp3_phone_action_caption_v1('private_chat',$ownerName);
             if ($mode==='preview') {
                 $message=(string)vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_owner_replies_v1 WHERE owner_message_id=?',[$id])->fetchColumn();
+                if($message==='')$message=vp3_phone_outbound_v1($pdo,$d,(int)$id)['body']??'';
                 $first=preg_split('/\R/u',trim($message),2)[0]??'';
                 if (vp3_phone_push_caption_v1($first,160)!=='') $caption[1]=$first;
             }

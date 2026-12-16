@@ -65,7 +65,8 @@
     try{
       const response=await fetch(endpoint.href,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:control.signal,
         headers:{'Content-Type':'application/json','X-CSRF-Token':cfg.csrf,'X-VP3-Working-Attention':binding},
-        body:JSON.stringify({action:'reply',device_id:record.action.device_id,request_id:record.action.request_id,
+        body:JSON.stringify(record.action.followup===true ? window.VP3PhoneOwnerReply.followup(record.action,message)
+          : {action:'reply',device_id:record.action.device_id,request_id:record.action.request_id,
           agent_id:record.action.agent_id,conversation_id:record.action.conversation_id,message})});
       if(active!==record||!allowed())return;
       if([401,403,404,419].includes(response.status)){record.status='This connection changed. Your reply is kept; reopen its message to check access.';return;}

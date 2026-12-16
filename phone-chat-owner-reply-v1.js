@@ -6,6 +6,17 @@
   const drafts = new Map();
   const scope = () => window.STONEFELLOW_CHAT_CONTINUITY?.phoneCameraScope?.();
 
+  // Keep the same request id across retries, including closing and reopening an unsent draft.
+  const pending = new Map();
+  function followup(action, message) {
+    const key = action.message_id;
+    const last = pending.get(key);
+    const request_id = last?.message === message ? last.request_id : crypto.randomUUID();
+    pending.set(key,{message,request_id});
+    return {action:'followup',device_id:action.device_id,parent_message_id:key,request_id,
+      agent_id:action.agent_id,conversation_id:action.conversation_id,message};
+  }
+
   function matches(post, action) {
     const cfg = window.STONEFELLOW_CHAT, page = scope();
     return post.isConnected && thread.contains(post) && page && cfg
@@ -87,7 +98,7 @@
         const response = await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
           signal:controller.signal,headers:{'Content-Type':'application/json','X-CSRF-Token':draft.csrf,
             'X-VP3-Working-Attention':draft.binding},
-          body:JSON.stringify({action:'reply',device_id:action.device_id,request_id:action.request_id,
+          body:JSON.stringify(action.followup === true ? followup(action,message) : {action:'reply',device_id:action.device_id,request_id:action.request_id,
             agent_id:action.agent_id,conversation_id:action.conversation_id,message})});
         if (!current()) return;
         if (response.status === 409) {
@@ -99,7 +110,10 @@
           const data = await response.json();
           if (!current()) return;
           if (data.ok !== true || !Number.isSafeInteger(data.reply_message_id) || data.reply_message_id < 1) throw new Error('Missing reply');
-          retire(button,'Reply sent to '+name+'.');
+          if (action.followup === true) {
+            pending.delete(action.message_id);
+            close(draft,true);
+          } else retire(button,'Reply sent to '+name+'.');
         }
         window.VP3ChatSidebarUnreadV1?.refresh();
         // The saved reply appears as an owner message in this same private thread.
@@ -128,10 +142,23 @@
         || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(action.request_id)) return;
     const controls = post.querySelector('.chat-agent-actions');
     if (!controls || controls.querySelector('[data-phone-reply-button]')) return;
+    if (action.followup === true && Number.isSafeInteger(action.list_id) && action.list_id > 0) {
+      const list = document.createElement('button');
+      list.type = 'button';
+      list.className = 'chat-agent-action-button';
+      list.textContent = 'Open list';
+      list.addEventListener('click',() => {
+        if (!matches(post,action)) return;
+        if (!window.VP3AgentActivityHub?.openTaskList?.(action.list_id)) {
+          list.textContent = 'List unavailable';
+        }
+      });
+      controls.append(list);
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'chat-agent-action-button';
-    button.dataset.phoneReplyButton = '';
+    button.dataset.phoneReplyButton = action.followup === true ? 'followup' : '';
     button.setAttribute('aria-expanded','false');
     button.textContent = 'Reply';
     button.addEventListener('click',() => open(button,post,action,sender));
@@ -152,7 +179,12 @@
     const {message_id:mid,conversation_id:cid}=event.detail||{};
     if(!Number.isSafeInteger(mid)||!Number.isSafeInteger(cid))return;
     const post=thread.querySelector('[data-chat-conversation-id="'+cid+'"][data-chat-message-id="'+mid+'"]');
-    const button=post?.querySelector('[data-phone-reply-button]');if(button)retire(button,'Reply sent');
+    pending.delete(mid);
+    const button=post?.querySelector('[data-phone-reply-button]');
+    if(button && button.dataset.phoneReplyButton !== 'followup')retire(button,'Reply sent');
   });
-  window.VP3PhoneOwnerReply = {mount,received};
+  for (const name of ['stonefellow:logout','stonefellow:session-expired','pagehide']) {
+    window.addEventListener(name,() => pending.clear());
+  }
+  window.VP3PhoneOwnerReply = {mount,received,followup};
 })();

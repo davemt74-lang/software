@@ -72,14 +72,30 @@ ck(phoneRead('a',$la['ref'])['items'][0]['status']==='completed','the second pho
 ck(phone('b','task_list_check',$check)['replayed']&&(int)$pdo->query('SELECT COUNT(*) FROM agent_task_phone_activity_v3')->fetchColumn()===$events,'lost check acknowledgement replays without duplicate activity');
 fails(fn()=>phone('b','task_list_check',[...$check,'done'=>false]),409,'phone replay rejects a changed intended status');
 $pb=phoneRead('b',$lb['ref']);$stale=phoneCheck($lb['ref'],$pb,$pb['items'][0],false);change(fresh(['kind'=>'task','id'=>$target['id']]),'status',['status'=>'in_progress']);fails(fn()=>phone('b','task_list_check',$stale),409,'stale phone status cannot overwrite an owner edit');
+require_once dirname(__DIR__).'/includes/phone-tracking-chat-v1.php';
+vp3_paired_phone_schema_v1($pdo,'');
+$pdo->exec('CREATE TABLE agent_main_feeds_v1(owner_user_id INTEGER PRIMARY KEY,conversation_id INTEGER);INSERT INTO agent_main_feeds_v1 VALUES(1,10)');
 $add=['share_ref'=>$lb['ref'],'share_revision'=>$pb['share_revision'],'title'=>'Buy tomatoes','list_revision'=>$pb['revision'],'request_id'=>'phone-add-tomatoes'];$added=phone('b','task_list_add',$add);$count=(int)$pdo->query('SELECT COUNT(*) FROM agent_memory_items')->fetchColumn();
 ck(phone('b','task_list_add',$add)['replayed']&&(int)$pdo->query('SELECT COUNT(*) FROM agent_memory_items')->fetchColumn()===$count,'lost add acknowledgement cannot duplicate an item');
+$posts=vp3_phone_posts_v1($pdo,"p.kind='list_add'",[]);
+ck(count($posts)===1&&(int)$posts[0]['task_id']===$added['added_task_id']&&(int)$posts[0]['conversation_id']===10,'add and retry create one Main Feed item post');
+$mid=(int)$posts[0]['message_id'];
+$raw=$pdo->query("SELECT * FROM chat_messages WHERE id=$mid")->fetch(PDO::FETCH_ASSOC);
+ck(!str_contains(json_encode($raw),'tomatoes'),'raw Chat marker contains no private list details');
+$expanded=vp3_paired_phone_owner_history_v1($pdo,1,7,10,[$raw],[$mid=>0])[0];
+$action=json_decode($expanded['context_json'],true)['actions'][0]??[];
+ck(str_contains($expanded['message'],'ITEM ADDED TO LIST')&&str_contains($expanded['message'],'Shopping')&&str_contains($expanded['message'],'Buy tomatoes')
+    &&str_contains($expanded['message'],$list['title'])&&$action['list_id']===$list['id']&&$action['followup']&&$action['device_id']===str_repeat('b',32),
+    'post identifies author, item, list and exact phone recipient');
+ck(count(vp3_paired_phone_owner_updates_v1($pdo,1,7,10))===1&&!vp3_paired_phone_owner_updates_v1($pdo,1,7,10),'one foreground announcement');
+ck(vp3_paired_phone_owner_history_v1($pdo,1,8,11,[$raw],[$mid=>0])===[$raw],'separate conversation cannot resolve a list post');
 $tomato=array_values(array_filter($added['list']['items'],fn($i)=>$i['title']==='Buy tomatoes'))[0];ck($tomato['priority_rating']===8&&count(fresh(['kind'=>'task','id'=>$tomato['id']])['lists'])===1,'phone add inherits list priority and only its shared membership');
 fails(fn()=>phone('b','task_list_check',[...phoneCheck($lb['ref'],$pb,$target),'task_id'=>$secretTask['id']]),404,'guessed unshared task ID cannot be changed');
 $pb=phoneRead('b',$lb['ref']);$denied=$pb['items'][0];$GLOBALS['denied']['brain:'.$denied['id']]=true;ck(!in_array($denied['id'],array_column(phoneRead('b',$lb['ref'])['items'],'id'),true),'per-task source policy is rechecked on phone reads');fails(fn()=>phone('b','task_list_check',phoneCheck($lb['ref'],$pb,$denied)),403,'per-task source revocation prevents phone writes');unset($GLOBALS['denied']['brain:'.$denied['id']]);
 $pb=phoneRead('b',$lb['ref']);$removed=$pb['items'][0];$pdo->prepare('DELETE FROM agent_task_list_items_v1 WHERE list_id=? AND task_id=?')->execute([$list['id'],$removed['id']]);fails(fn()=>phone('b','task_list_check',phoneCheck($lb['ref'],$pb,$removed)),404,'removed membership immediately fences the old phone card');
 share($list,['b'=>[false,false]]);fails(fn()=>phone('b','task_list_add',$add),409,'reduced permission revision fences an old write receipt');
 share($list,['b'=>null]);fails(fn()=>phoneRead('b',$lb['ref']),404,'revoking a share immediately removes phone access');
+ck(!vp3_phone_posts_v1($pdo,'p.message_id=?',[$mid]),'a revoked share cannot resolve or receive replies to a list post');
 $pdo->prepare('UPDATE vp3_phone_devices_v1 SET token_hash=? WHERE id=?')->execute([vp3_extension_hash_v2000(str_repeat('z',43)),str_repeat('a',32)]);fails(fn()=>phone('a','task_lists'),403,'rotated phone credential invalidates the old holder');
 $new=vp3_task_phone_holder_v3($pdo,str_repeat('z',43),'task_lists',['device_id'=>str_repeat('a',32),'generation'=>1],$now);ck($new['lists']===[],'new credential does not inherit old list sharing');
 share($list,['a'=>[true,false]]);$new=vp3_task_phone_holder_v3($pdo,str_repeat('z',43),'task_lists',['device_id'=>str_repeat('a',32),'generation'=>1],$now);ck(count($new['lists'])===1&&$new['lists'][0]['ref']!==$la['ref'],'explicit re-share binds the new credential and rotates grant');

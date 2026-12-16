@@ -56,6 +56,10 @@ async function phone(letter,width){
   await page.goto(server.base+'/phone-location.php');
   return {page,device,errors};
 }
+async function options(row){
+  await row.locator('.list-options-button').click();
+  await row.getByRole('dialog').waitFor();
+}
 const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
 const tab=(p,name)=>p.getByRole('tab',{name,exact:true}).click();
 const item=(p,id)=>p.locator('[data-shared-task="'+id+'"]');
@@ -70,14 +74,20 @@ try{
   await click(home,'View current trip');
   check(await a.page.locator('#phone-location-page').isVisible(),'active trip shortcut opens the Location tab');
   for(const p of [a.page,b.page]){
-    await tab(p,'Lists');await click(p,'Open Grocery list');await click(p,'Load more list items');
+    await tab(p,'Lists');await click(p,'Open Grocery list');
+    const footer=p.locator('.list-footer');
+    await footer.waitFor();
+    const fixed=await footer.boundingBox();
+    check(fixed.y+fixed.height<=p.viewportSize().height+1 && fixed.y>p.viewportSize().height-140,
+      'List settings and Add item stay in view above a long list at '+p.viewportSize().width+'px');
+    await click(p,'Load more list items');
   }
-  await click(item(b.page,bread.id),'I’ll get this');
-  await click(item(a.page,milk.id),'I’ll get this');
+  await options(item(b.page,bread.id));await click(item(b.page,bread.id),'I’ll get this');
+  await options(item(a.page,milk.id));await click(item(a.page,milk.id),'I’ll get this');
   const m=item(a.page,milk.id);
-  await m.getByText('Can’t find it',{exact:true}).click();await m.getByLabel('Suggest a replacement').fill('Oat milk');await click(m,'Ask owner');
+  await options(m);await m.getByText('Can’t find it',{exact:true}).click();await m.getByLabel('Suggest a replacement').fill('Oat milk');await click(m,'Ask owner');
   await m.getByText('Waiting for owner · Oat milk').waitFor();
-  await click(a.page,'Review before checkout');
+  await a.page.getByRole('button',{name:'List settings',exact:true}).click();await click(a.page,'Review before checkout');
   await a.page.getByText('Unclaimed (50)',{exact:true}).waitFor();
   await a.page.getByText('With another shopper (1)',{exact:true}).click();
   check(await a.page.getByText('Claimed by Shopping',{exact:true}).isVisible(),'full-list counts include page two and name the other claimant');
@@ -94,16 +104,16 @@ try{
   await b.page.locator('#phone-companion-shortcuts').getByRole('button',{name:'Open Grocery list'}).waitFor();
   check(await b.page.locator('#phone-companion-shortcuts').getByRole('button',{name:'View item'}).count()===0,'the other phone does not get the decision shortcut');
   await click(home,'View item');
-  await m.getByRole('button',{name:'Mark picked up'}).waitFor();
-  check(await m.evaluate(n=>document.activeElement===n),'decision opens and focuses its exact second-page item');
-  await click(a.page,'Review before checkout');await a.page.getByText('Ready for pickup (1)',{exact:true}).click();
+  await m.waitFor();check(await m.evaluate(n=>document.activeElement===n),'decision opens and focuses its exact second-page item');
+  await options(m);await m.getByRole('button',{name:'Mark picked up'}).waitFor();await a.page.getByRole('button',{name:'Close dialog',exact:true}).click();
+  await a.page.getByRole('button',{name:'List settings',exact:true}).click();await click(a.page,'Review before checkout');await a.page.getByText('Ready for pickup (1)',{exact:true}).click();
   await click(a.page,'Mark picked up');await a.page.getByText('Picked up (1)',{exact:true}).click();
   await a.page.getByText('Oat milk',{exact:true}).waitFor();
   await click(a.page,'Finish my stop');await a.page.getByRole('status').filter({hasText:'Stop finished on this phone'}).waitFor();
   await a.page.reload();await click(home,'View current trip');await tab(a.page,'Chat');
   check(await home.getByRole('button',{name:'Open Grocery list'}).count()===0,'finishing clears that phone’s list bookmark across reopen');
   await click(b.page.locator('#phone-companion-shortcuts'),'Open Grocery list');
-  await click(b.page,'Review before checkout');await b.page.getByText('Picked up (1)',{exact:true}).click();
+  await b.page.getByRole('button',{name:'List settings',exact:true}).click();await click(b.page,'Review before checkout');await b.page.getByText('Picked up (1)',{exact:true}).click();
   await b.page.getByText('Oat milk',{exact:true}).waitFor();
   await b.page.getByText('On this phone (1)',{exact:true}).click();await click(b.page,'Mark picked up');
   await b.page.getByText('Picked up (2)',{exact:true}).waitFor();

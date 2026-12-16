@@ -34,6 +34,10 @@ async function phone(letter,width){
   await page.goto(server.base+'/phone-location.php');
   return {page,device,errors};
 }
+async function options(row){
+  await row.locator('.list-options-button').click();
+  await row.getByRole('dialog').waitFor();
+}
 const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
 const tab=(p,name)=>p.getByRole('tab',{name,exact:true}).click();
 const item=(p,id)=>p.locator('[data-shared-task="'+id+'"]');
@@ -94,10 +98,10 @@ try{
   check(await page.locator('#phone-chat-input').inputValue()==='Please check this recipe','shortcut opens a reviewable Chat draft');
   await tab(page,'Lists');await click(page,'Open Groceries');
   for(const entry of [milk,bread]){
-    await click(item(page,entry.id),'I’ll get this');await item(page,entry.id).getByRole('button',{name:'Release claim'}).waitFor();
+    await options(item(page,entry.id));await click(item(page,entry.id),'I’ll get this');await options(item(page,entry.id));await item(page,entry.id).getByRole('button',{name:'Release claim'}).waitFor();await page.getByRole('button',{name:'Close dialog',exact:true}).click();
   }
   await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
-  await click(page,'Keep for offline shopping');
+  await page.getByRole('button',{name:'List settings',exact:true}).click();await click(page,'Keep for offline shopping');
   await page.waitForURL('**/phone-location.php?shopping=offline');
   await page.getByRole('heading',{name:'Groceries'}).waitFor();
   await page.context().setOffline(true);
@@ -114,7 +118,7 @@ try{
   check(await waiting.count()===2,'two offline pickups survive closing the document and reopening');
   // Finish the same checkout from a second online session while the first holds unsynced pickups.
   const second=(await phone('a',1280)).page;
-  await tab(second,'Lists');await click(second,'Open Groceries');await click(second,'Review before checkout');
+  await tab(second,'Lists');await click(second,'Open Groceries');await second.getByRole('button',{name:'List settings',exact:true}).click();await click(second,'Review before checkout');
   const finishRequest=second.waitForRequest(r=>r.postData()?.includes('"action":"task_list_finish"'));
   await click(second,'Finish my stop');const finishBody=(await finishRequest).postDataJSON();
   await second.getByText(/Recap sent to private Agent Chat/).waitFor();

@@ -384,6 +384,25 @@
     if (id === null) return;
     try { navigator.geolocation.clearWatch(id); } catch { /* Cancelled readers also ignore late callbacks. */ }
   }
+  // Only a confirmed holder tap creates a resumable session. Persist no fixes or credentials.
+  const sameWatch=(saved,d)=>!!saved&&!!d&&saved.id===d.id&&saved.generation===d.generation
+    &&saved.scope===(d.local_media_scope||'');
+  function forgetSharing(d){
+    if(sameWatch(read('localStorage','sharing'),d))write('localStorage','sharing',null);
+  }
+  function resumeSharing(){
+    const saved=read('localStorage','sharing');
+    if(!saved||run||pending||storedEnd()||dead||document.hidden||!available||!secure||!owner||actionBusy||!device)return;
+    if(!sameWatch(saved,device)||device.status!=='approved'||!device.allow_location||!mobileActive(device)){
+      write('localStorage','sharing',null);return;
+    }
+    if(!navigator.geolocation||navigator.onLine===false||policyBlocksLocation())return;
+    const session={id:device.id,baseGeneration:device.generation,generation:device.generation,startSent:true,confirmed:true,
+      watch:null,next:null,lastTime:Number(device.fix_at)||0,lastSent:null,timer:null,sending:false,needsFresh:false,
+      interval:updateInterval(device),highAccuracy:highAccuracy(device)};
+    run=session;
+    monitor(session);
+  }
   function cancelWatch() {
     const previous = run;
     run = null;
@@ -404,6 +423,7 @@
   }
   function endDevice(message) {
     write('localStorage','seen-replies',null);clearActivity();
+    write('localStorage','sharing',null);
     lifecycle++;issue=message;missedPolls=pollAfter=rateLimitedUntil=acceptedAt=0;
     void window.VP3OfflineShopping?.clear().catch(()=>{});
     cancelWatch();
@@ -427,7 +447,7 @@
     const awaitingStart = run && !run.confirmed && next.id === run.id && next.generation === run.baseGeneration &&
       next.status === 'approved' && next.allow_location && !mobileActive(next);
     if (run && !awaitingStart && (next.id !== run.id || next.generation !== run.generation ||
-        next.status !== 'approved' || !next.allow_location || !mobileActive(next))) cancelWatch();
+        next.status !== 'approved' || !next.allow_location || !mobileActive(next))) {forgetSharing(device);cancelWatch();}
     if (gpsNotice && !gpsNotice.end && (gpsNotice.id !== next.id || gpsNotice.generation !== next.generation)) gpsNotice = null;
     if(device&&(device.id!==next.id||device.generation!==next.generation)){
       void window.VP3OfflineShopping?.clear().catch(()=>{});
@@ -629,7 +649,7 @@
     el('disconnect').hidden = !device || queued;
     el('retry').hidden = !secure || (!device && !claim && available) || (available && !queued);
     el('consent').textContent = connected && device.allow_location && owner
-      ? 'Start sharing lets ' + owner + ' see this phone’s latest location, accuracy and update time. Keep this page open for updates.' : '';
+      ? 'Start sharing lets ' + owner + ' see this phone’s latest location, accuracy and update time until you stop sharing. GPS may pause while closed or locked. Updates resume when you reopen this app.' : '';
     renderPermissions(connected && device.allow_location && !queued);
     let message = 'Scan the QR code or enter a fresh pairing code from VP3 Phone Tracking.';
     let gpsState = 'Off';
@@ -648,7 +668,7 @@
         gpsState = 'Shared at ' + new Date(device.fix_at*1000).toLocaleTimeString();
         message = 'VP3 received this phone’s location' + (Number.isFinite(device.accuracy) ? ' (±' + Math.round(device.accuracy) + ' m).' : '.');
       } else if (device.location_state === 'stale' || (device.location_state === 'live' && age > 60)) {
-        gpsState = 'Last known'; message = 'VP3 is waiting for a fresh location. Locked or suspended phones may pause updates.';
+        gpsState = device.fix_at?'Last known · '+new Date(device.fix_at*1000).toLocaleString():'Last known'; message = 'VP3 is waiting for a fresh location. Locked or suspended phones may pause updates.';
       } else if (mobileActive(device) || run) gpsState = 'Awaiting update';
       if (run?.sensorMessage) message = run.sensorMessage;
       if (!run && device.allow_location && gpsNotice?.id === device.id && gpsNotice.generation === device.generation) {
@@ -889,6 +909,7 @@
   }
   function finish(action, reason = '') {
     if (!device) return;
+    forgetSharing(device);
     const previous = cancelWatch();
     rememberEnd(action,device.id,previous?.startSent ? previous.generation : device.generation);
     gpsNotice = reason ? {end:pending,message:reason} : null;
@@ -920,11 +941,11 @@
       accept(result);
       if(!result.health_check)finishedCheck='';
       else verifyConnection(result.device.id,result.health_check);
-      // A reload does not grant new consent. Close this tab's orphaned watch at its exact generation.
+      // Retire an interrupted, unconfirmed Start. Never turn an owner's request into consent.
       const interrupted = read('sessionStorage','watch');
       if (!run && !pending && interrupted) {
         write('sessionStorage','watch',null);
-        if (interrupted.id === device?.id && interrupted.generation === device.generation && mobileActive(device)) {
+        if (interrupted.id === device?.id && interrupted.generation === device.generation && mobileActive(device) && !sameWatch(read('localStorage','sharing'),device)) {
           rememberEnd('stop',device.id,device.generation);
         }
       }
@@ -932,6 +953,7 @@
         if (pending.id !== device.id || pending.generation !== device.generation) clearPending();
         else await sendEnd();
       }
+      if(version===lifecycle)resumeSharing();
       for (const scope of scopes) await flushWithdrawal(scope);
       await flushArrivalWithdrawals();
       return version===lifecycle&&available;
@@ -1142,7 +1164,8 @@
         accept(result);
         if (run !== session) return;
         session.confirmed = true;
-        write('sessionStorage','watch',{id:session.id,generation:session.generation});
+        write('sessionStorage','watch',null);
+        write('localStorage','sharing',{id:session.id,generation:session.generation,scope:device.local_media_scope||''});
         sendLatestFix(session);
       } catch (error) {
         if (run !== session) return;
@@ -1189,6 +1212,9 @@
         render(); schedulePoll(); return;
       }
     }
+    if(event.key===prefix+'sharing'&&run?.confirmed&&!sameWatch(read('localStorage','sharing'),device)){
+      cancelWatch();schedulePoll();return;
+    }
     if (event.key !== prefix+'pending') return;
     pending = storedEnd();
     if (pending && pending.id === run?.id && pending.generation === run.generation) cancelWatch();
@@ -1204,6 +1230,9 @@
     exchange?.clear();
     if (run) {
       const old = cancelWatch();
+      // Detach the page's sensor only. A later visible page must revalidate this
+      // exact approved generation and ask the OS for a fresh reading.
+      if(old.confirmed&&sameWatch(read('localStorage','sharing'),device))return;
       rememberEnd('stop',old.id,old.generation);
       // Keep the pending marker until a confirmed reply or a later authoritative status.
       if (navigator.onLine !== false) void request('stop',{device_id:old.id,generation:old.generation},true).catch(()=>{});
