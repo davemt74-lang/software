@@ -17,17 +17,22 @@ function gate() {
 }
 
 try {
-  for (const {remembered,status,deepLink,expectedLoads} of [
+  for (const {remembered,status,deepLink,expectedLoads,draft} of [
     {remembered:99,status:400,deepLink:false,expectedLoads:[99,42]},
     {remembered:99,status:404,deepLink:false,expectedLoads:[99,42]},
     {remembered:99,status:404,deepLink:true,expectedLoads:[42]},
-    {remembered:0,status:404,deepLink:false,expectedLoads:[]},
+    {remembered:0,status:404,deepLink:false,expectedLoads:[42]},
+    {remembered:0,status:404,deepLink:false,draft:{text:'Ordinary draft'},expectedLoads:[42]},
+    {remembered:0,status:404,deepLink:false,draft:{text:'Pending first send',pendingFirstSend:true},expectedLoads:[]},
   ]) {
     const context=await browser.newContext();
-    const loads=[];
+    const loads=[],writes=[];
     const heartbeats=[];
     try {
-      await context.addInitScript(id=>localStorage.setItem('vp3:chat:active:1:17',JSON.stringify({id,at:Date.now()})),remembered);
+      await context.addInitScript(({id,draft})=>{
+        localStorage.setItem('vp3:chat:active:1:17',JSON.stringify({id,at:Date.now()}));
+        if(draft)sessionStorage.setItem('vp3:chat:drafts:1:17',JSON.stringify({0:{...draft,at:Date.now()}}));
+      },{id:remembered,draft});
       await context.route(`${origin}/**`,async route=>{
         const request=route.request(),path=new URL(request.url()).pathname;
         if(path==='/')return route.fulfill({contentType:'text/html',body:`<!doctype html>
@@ -45,6 +50,7 @@ try {
           heartbeats.push(body.context);
           return route.fulfill({json:{ok:true,owner_user_id:1,server_time_ms:Date.now()}}).catch(()=>{});
         }
+        if(['new','send'].includes(body?.action))writes.push(body.action);
         if(body?.action==='load'){
           loads.push(body.conversation_id);
           if(body.conversation_id===99)return route.fulfill({status,json:{ok:false,error:'Conversation not found for this agent.'}});
@@ -65,10 +71,12 @@ try {
         await page.evaluate(()=>window.StonefellowAgentActivity.refreshCoreContext());
         assert.ok(heartbeats.some(row=>row.conversation_id===42&&row.agent_id===17&&row.owner_user_id===1));
       }
+      assert.equal(await page.locator('#chatInput').inputValue(),draft?.pendingFirstSend ? draft.text : '');
+      assert.deepEqual(writes,[],'Restoring Chat must never create a conversation or send a draft');
       assert.equal(await page.locator('#chatRecoveryStatus:not([hidden])').count(),0);
     } finally { await context.close(); }
   }
-  console.log('PASS a missing remembered named Chat falls back once after either history status, while deep links and New Chat keep their selection');
+  console.log('PASS missing or blank selections open saved Chat, explicit links win and unacknowledged first sends stay recoverable');
 
   for (const agentId of [0,17]) for (const voice of ['unsupported','off','on']) {
     const context = await browser.newContext();
