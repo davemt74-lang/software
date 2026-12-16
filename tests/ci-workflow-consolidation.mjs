@@ -45,12 +45,20 @@ assert.deepEqual(active,[...activeExpected].sort(),'active GitHub workflow set d
 assert.equal(active.length,activeExpected.length,'normal CI should expose the reviewed active workflow definitions');
 assert.ok(archived.length>=138,'historical workflow archive unexpectedly lost phase definitions');
 
-// Same official mysql:8.0 image verified by the Cloud producer's native SQL jobs.
-// Require the exact tested digest, independent of mutable registry tags.
-const pinnedMysql=/^\s*image:\s*mirror\.gcr\.io\/library\/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b\s*$/m;
 const gmail=fs.readFileSync(path.join(workflowDir,'gmail-composer-v1.yml'),'utf8');
 assert.match(gmail,/php:\s*\['8\.1',\s*'8\.4'\]/,'Reviewed Chat sources retain supported PHP and current runtime coverage in the Gmail gate');
-assert.match(gmail,pinnedMysql,'Reviewed Chat sources retain a real MySQL service');
+// Require the MySQL 8.0 manifest used in the #1321 database checks. Check
+// service declarations, not comments or arbitrary image strings in scripts.
+const mysql8='mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b';
+function assertMySQL8(workflow,total,label){
+  const images=Array.from(workflow.matchAll(/^    services:\r?\n      mysql:\r?\n(?:        #[^\n]*\n)*        image: (\S+)\s*$/gm),m=>m[1]);
+  assert.deepEqual(images,Array(total).fill(mysql8),label+' retains every pinned native MySQL 8.0 service');
+}
+assertMySQL8(gmail,3,'Reviewed Chat and Gmail');
+for(const [file,n] of [['cloud-workspace.yml',3],['package-entitlements-v340.yml',1],['team-workspaces-v350.yml',1],
+    ['authority-section14.yml',3],['homeserver-runtime-journey.yml',2],['workspace-sync-v1.yml',1]]){
+  assertMySQL8(fs.readFileSync(path.join(workflowDir,file),'utf8'),n,file);
+}
 assert.match(gmail,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Source authority checks require a configured native MySQL DSN');
 for(const test of ['chat-sources-v1.php','chat-sources-provider-v1.php','chat-sources-homeserver-v1.php','chat-image-references-v1.php']){
   assert.ok(gmail.includes(`php tests/${test}`),`The shared Gmail gate retains native source and image coverage: ${test}`);
@@ -107,7 +115,7 @@ assert.match(browser,/browser-companion-transaction-release-gate-v2280\.mjs/,'Br
 const music=fs.readFileSync(path.join(workflowDir,'music-song-metadata-v1.yml'),'utf8');
 assert.match(music,/pull_request:\s*\n\s+paths:/,'Music integration gate must remain path-filtered');
 assert.match(music,/\n\s+workflow_dispatch:/,'Music integration gate must remain manually runnable');
-assert.match(music,pinnedMysql,'Music integration gate must retain real MySQL acceptance');
+assertMySQL8(music,3,'Music catalog');
 assert.match(music,/MUSIC_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Music MySQL acceptance must receive a configured DSN instead of silently skipping');
 assert.match(music,/run:\s*php tests\/music-song-metadata-mysql-v1\.php/,'Music native MySQL migration and transaction checks must remain');
 assert.match(music,/run:\s*node tests\/music-song-metadata-browser-v1\.mjs/,'Music desktop and phone editor acceptance must remain');
@@ -121,7 +129,7 @@ const analytics=fs.readFileSync(path.join(workflowDir,'music-analytics-v1.yml'),
 assert.match(analytics,/pull_request:\s*\n\s+paths:/,'Artist analytics acceptance must remain path-filtered');
 assert.match(analytics,/push:\s*\n\s+branches:\s*\[main\]/,'Artist analytics must verify relevant merged main changes');
 assert.match(analytics,/\n\s+workflow_dispatch:/,'Artist analytics must remain manually runnable');
-assert.match(analytics,pinnedMysql,'Artist analytics must retain real MySQL acceptance');
+assertMySQL8(analytics,1,'Artist analytics');
 assert.match(analytics,/MUSIC_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Analytics MySQL checks require a configured DSN instead of silently skipping');
 assert.match(analytics,/run:\s*php tests\/music-analytics-v1\.php/,'Artist analytics must retain service and snapshot acceptance');
 assert.match(analytics,/run:\s*node tests\/music-analytics-api-v1\.mjs/,'Artist analytics must exercise actual HTTP authority');
@@ -175,7 +183,7 @@ assert.match(specialists,/\n\s+pull_request:/,'Specialist management must verify
 assert.match(specialists,/push:\s*\n\s+branches:\s*\[main\]/,'Specialist management must verify merged main');
 assert.match(specialists,/\n\s+workflow_dispatch:/,'Specialist management must remain manually runnable');
 assert.match(specialists,/php:\s*\['8\.1',\s*'8\.4'\]/,'Specialist management must retain supported PHP and current runtime coverage');
-assert.match(specialists,pinnedMysql,'Specialist management must retain native MySQL acceptance');
+assertMySQL8(specialists,3,'Specialist management');
 assert.match(specialists,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Specialist concurrency checks require an explicit native MySQL DSN');
 for(const test of [
   'agent-specialist-management-v1.php','agent-specialist-package-v1.php','agent-brain-soul-v1.php',
@@ -205,7 +213,7 @@ assert.match(specialists,/VP3_SM2B_SCREENSHOT_DIR:\s*artifacts\/specialist-prici
 const hardware=fs.readFileSync(path.join(workflowDir,'section15-hardware-automation.yml'),'utf8');
 assert.match(hardware,/pull_request:\s*\n\s+paths:/,'Hardware acceptance remains path-filtered');
 assert.match(hardware,/push:\s*\n\s+branches:\s*\[main\]/,'Hardware acceptance must verify relevant merged main changes');
-assert.match(hardware,pinnedMysql,'Hardware Builds retains a native MySQL service');
+assertMySQL8(hardware,1,'Hardware Builds');
 assert.match(hardware,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Hardware Builds MySQL acceptance receives an explicit DSN');
 for(const command of ['php tests/hardware-builds-v1.php','node tests/hardware-builds-browser-v1.mjs',
   'php tests/hardware-store-v1.php','php tests/hardware-store-payments-v1.php',

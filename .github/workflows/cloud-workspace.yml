@@ -612,6 +612,7 @@ jobs:
     timeout-minutes: 30
     services:
       mysql:
+        # Mirror the same MySQL 8.0 image validated on #1321.
         image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: section7-fixture
@@ -869,6 +870,7 @@ jobs:
         php: ['8.1', '8.3']
     services:
       mysql:
+        # Mirror the same MySQL 8.0 image validated on #1321.
         image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: history-fixture
@@ -1033,6 +1035,7 @@ jobs:
     timeout-minutes: 30
     services:
       mysql:
+        # Mirror the same MySQL 8.0 image validated on #1321.
         image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: section7-fixture

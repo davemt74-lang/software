@@ -438,6 +438,7 @@ jobs:
     timeout-minutes: 20
     services:
       mysql:
+        # Mirror the same MySQL 8.0 image validated on #1321.
         image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: fixture_password
@@ -579,6 +580,8 @@ jobs:
           coverage: none
       - run: npm install --no-save --ignore-scripts playwright@1.62.1
       - run: bash tools/install-ci-chromium.sh
+      - name: Check local Files, pairing privacy and owner totals
+        run: node tests/phone-files-browser-v1.mjs
       - name: Confirm private comparisons and project recovery in Chromium
         run: |
           node tests/phone-project-decisions-browser-v1.mjs
