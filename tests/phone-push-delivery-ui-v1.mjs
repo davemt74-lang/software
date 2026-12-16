@@ -16,7 +16,7 @@ function fixture(){return {id:'d'.repeat(32),status:'approved',generation:8,push
 function receipt(device,overrides={}){const now=Math.floor(Date.now()/1000);return {event_ref:eventRef,device_id:device.id,subscription_revision:device.push.revision,state:'queued',attempts:0,created_epoch:now-5,expires_epoch:now+300,provider_accepted_epoch:0,client_observed_epoch:0,opened_epoch:0,retry_at:0,last_code:'',...overrides};}
 function setup(options={}){
  const location=new URL(options.url||'https://phone.test/vp3/phone-location.php'),window=new Events(),document=new Events(),elements=new Map(),calls=[],resolved=[],unavailable=[],historyCalls=[],observers=[];
- for(const id of ['phone-location','phone-info','phone-lock-screen-mode','phone-lock-screen-control','phone-push-controls','phone-guide-notification-state','phone-notification-switch','phone-notification-value','phone-push-feedback','phone-push-test','phone-push-test-state'])elements.set(id,new Element(id));
+ for(const id of ['phone-location','phone-info','phone-lock-screen-mode','phone-lock-screen-control','phone-push-controls','phone-guide-notification-state','phone-notification-switch','phone-notification-value','phone-push-feedback','phone-push-reconnect','phone-push-test','phone-push-test-state'])elements.set(id,new Element(id));
  if(options.noTestElements){elements.delete('phone-push-test');elements.delete('phone-push-test-state');}
  document.getElementById=id=>elements.get(id)||null;document.hidden=Boolean(options.hidden);elements.get('phone-info').hidden=Boolean(options.infoHidden);
  const facts={subscriptions:0,unsubscribed:0,permissionPrompts:0,inspections:0,gesture:false,order:[]};let permission=options.permission||'granted',device=fixture(),handler=options.request||null,registrationError=false,controller;
@@ -71,6 +71,20 @@ await test('actual PHP delivery projections preserve current blockers alongside 
  }
 });
 async function ready(options={}){const b=setup(options);b.bind(options.device||fixture(),options.available!==false);await flush();return b;}
+await test('an On phone can grant permission and reconnect directly without toggling Off',async()=>{
+ const b=await ready({permission:'default',local:false,automatic:true});
+ const button=b.elements.get('phone-push-reconnect');
+ assert.equal(button.hidden,false);assert.equal(button.disabled,false);
+ await b.click('phone-push-reconnect',false);assert.equal(b.facts.permissionPrompts,0);
+ await b.click('phone-push-reconnect');await flush();
+ assert.equal(b.facts.permissionPrompts,1);assert.equal(b.facts.subscriptions,1);
+ assert.deepEqual(b.calls.map(row=>row.action),['push_register']);
+ assert.equal(button.hidden,true);assert.equal(b.elements.get('phone-push-test').disabled,false);
+ await b.dispose();
+ const d=fixture();d.push.default_enabled=false;
+ const off=await ready({device:d,permission:'default',local:false,automatic:true});
+ await off.click('phone-push-reconnect');assert.equal(off.facts.permissionPrompts,0);assert.equal(off.calls.length,0);await off.dispose();
+});
 await test('the only notification preference starts On and persists Off',async()=>{
  const b=await ready();const toggle=b.elements.get('phone-notification-switch');
  assert.equal(toggle.checked,true);await b.toggle(false);assert.equal(toggle.checked,false);

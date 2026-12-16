@@ -1,0 +1,73 @@
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
+(static function():void{
+    $previous=$GLOBALS['ppd_db'];$session=$_SESSION??[];
+    $db=$GLOBALS['ppd_db']=ppd_connect('sqlite::memory:');$now=time();
+    try{
+        ppd_schema($db);vp3_phone_push_delivery_install_v1($db);vp3_phone_push_vapid_cache_install_v1($db);
+        $db->exec("ALTER TABLE users ADD COLUMN password_hash TEXT DEFAULT 'fixture';
+            CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER,is_shared INTEGER DEFAULT 0);
+            INSERT INTO chat_conversations(id,user_id) VALUES(11,1),(21,2);
+            CREATE TABLE chat_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,user_id INTEGER,role TEXT,context_json TEXT,created_at TEXT);");
+        vp3_main_feed_install_v1($db);vp3_main_feed_install_v1($db);
+        $owner=['id'=>1];$admin=['role'=>'admin'];
+        $_SESSION=['user_id'=>1,'auth_password_fingerprint'=>hash('sha256','1:fixture')];
+        $control=static fn(string $action,array $input=[])=>vp3_main_push_control_v1($db,$owner,['action'=>$action]+$input,$now);
+        $post=static fn(int $chat)=>vp3_phone_sql_v1($db,"INSERT INTO chat_messages(conversation_id,role,context_json,created_at) VALUES(?,'assistant',?,?)",
+            [$chat,'{"phone_v1":{"kind":"voicemail"}}',gmdate('Y-m-d H:i:s',$now)]);
+        ppd_check($control('status')['state']==='off'&&vp3_cloud_push_backup_v1($db,$now)==='off','both senders respect admin Off');
+        vp3_phone_push_configure_v1($db,$admin,true,$now);
+        vp3_phone_push_delivery_configure_v1($db,$admin,['enabled'=>true,'subject'=>'mailto:worker@example.test','revision'=>1],$now);
+        $status=$control('status');
+        ppd_check($status['state']==='worker_unavailable'&&!$status['subscribed'],'owner sees a missing cron before registration');
+        $sub=['endpoint'=>'https://web.push.apple.com/Qowner_'.bin2hex(random_bytes(16)),'expirationTime'=>null,
+            'keys'=>['p256dh'=>vp3_phone_push_keypair_v1()['public_key'],'auth'=>vp3_phone_push_b64_v1(random_bytes(16))]];
+        $identity=['endpoint_hash'=>hash('sha256',$sub['endpoint'])];
+        $request=$identity+['subscription'=>$sub,'key_id'=>$status['key_id']];
+        $post(11);
+        $enabled=$control('enable',$request);
+        $identity['installation']=$enabled['installation'];
+        ppd_check($enabled['subscribed']&&!str_contains($db->query('SELECT subscription_cipher FROM vp3_main_push_v1')->fetchColumn(),$sub['endpoint']),'owner enrollment is encrypted at rest');
+        $denied=false;
+        try{vp3_main_push_control_v1($db,['id'=>2],['action'=>'disable']+$identity,$now);}catch(RuntimeException $e){$denied=$e->getCode()===401;}
+        ppd_check($denied,'another owner cannot change the registration');
+        $writes=[];
+        $send=static function(array $wire)use($db,&$writes):array{
+            ppd_check(!vp3_phone_transaction_active_v1($db),'Main Feed provider communication is outside the transaction');
+            $writes[]=$wire;return ppd_accepted();
+        };
+        $post(21);
+        ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='idle'&&!$writes,'skip other accounts and pre-enrollment history');
+        $post(11);
+        ppd_check(vp3_cloud_push_backup_v1($db,$now,$send)==='checked','Cloud cron covers a missing worker');
+        $current=$control('status',$identity);
+        ppd_check($current['result']==='accepted'&&$current['observed']===0&&count($writes)===1&&!str_contains($writes[0]['body'],'voicemail'),'one encrypted alert with no display claim');
+        ppd_check(vp3_cloud_push_backup_v1($db,$now,$send)==='covered'&&vp3_cloud_push_dispatch_v1($db,$now,$send)['main_feed']==='idle'&&count($writes)===1,'a second scheduler cannot repeat the alert');
+        ppd_check($control('test',$identity)['result']==='queued'&&$control('test',$identity)['result']==='queued','double taps queue a single owner test');
+        ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='accepted'&&count($writes)===2,'owner test uses the same encrypted transport');
+        $event=$db->query('SELECT last_event FROM vp3_main_push_v1')->fetchColumn();
+        $proof=vp3_phone_push_b64_v1(random_bytes(32));
+        vp3_main_push_observed_v1($db,compact('event','proof'),$now);
+        ppd_check(!$control('status',$identity)['observed'],'a guessed display proof cannot confirm the alert');
+        vp3_phone_sql_v1($db,'UPDATE vp3_main_push_v1 SET proof_hash=?',[hash('sha256',$proof)]);
+        vp3_main_push_observed_v1($db,compact('event','proof'),$now);
+        vp3_main_push_observed_v1($db,compact('event','proof'),$now+1);
+        ppd_check($control('status',$identity)['observed']===$now,'display acknowledgement is single-use');
+        $post(11);
+        $busy=static fn()=>vp3_phone_push_transport_result_v1('retry','provider_busy',503,30,true);
+        ppd_check(vp3_main_push_tick_v1($db,$now,$busy)==='retry'&&vp3_main_push_tick_v1($db,$now+1,$send)==='idle'
+            &&vp3_main_push_tick_v1($db,$now+31,$send)==='accepted'&&count($writes)===3,'a confirmed temporary rejection retries after backoff');
+        $post(11);
+        $control('disable',$identity);
+        ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='idle'&&count($writes)===3,'Off cancels pending Main Feed notifications');
+        $control('enable',$request);$post(11);
+        $db->exec('UPDATE chat_conversations SET is_shared=1 WHERE id=11');
+        vp3_main_push_tick_v1($db,$now,$send);
+        ppd_check(count($writes)===3&&!$db->query('SELECT COUNT(*) FROM vp3_main_push_v1')->fetchColumn(),'shared conversation cannot send owner alerts');
+    }finally{
+        @unlink(STONEFELLOW_ROOT.'/private/phone-push-v1/worker.lock');
+        @rmdir(STONEFELLOW_ROOT.'/private/phone-push-v1');
+        $GLOBALS['ppd_db']=$previous;$_SESSION=$session;
+    }
+})();

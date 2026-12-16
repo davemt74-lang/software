@@ -5,6 +5,7 @@
     const controls=document.getElementById('phone-push-controls'),status=document.getElementById('phone-guide-notification-state');
     const toggle=document.getElementById('phone-notification-switch'),value=document.getElementById('phone-notification-value');
     const feedback=document.getElementById('phone-push-feedback');
+    const reconnect=document.getElementById('phone-push-reconnect');
     const test=document.getElementById('phone-push-test'),testState=document.getElementById('phone-push-test-state');
     const historyHost=document.getElementById('phone-push-history');
     const setupLink=document.getElementById('phone-push-server-setup');
@@ -170,6 +171,12 @@
       toggle.checked=pendingChoice??(p?.default_enabled!==false);
       value.textContent=toggle.checked?'On':'Off';
       toggle.disabled=!usable()||!p||p.upgrade_required===true;
+      if(reconnect){
+        reconnect.hidden=!isApproved||!p?.default_enabled||!p.enrollment_enabled||!hasKey(p)||!installed()||!supported()
+          ||perm==='denied'||(perm==='granted'&&sameLocal(p));
+        reconnect.disabled=reconnect.hidden||!usable();
+        reconnect.textContent=perm==='default'?'Allow notifications':'Reconnect notifications';
+      }
       if(test){test.hidden=d?.status!=='approved'||!supported()||!installed()||!registered(p);test.disabled=test.hidden||!canTest();}
       if(setupLink)setupLink.hidden=!isApproved||p?.enrollment_enabled===true&&p?.delivery?.ready===true;
       let label='Background notifications are not enabled yet.';
@@ -181,9 +188,11 @@
         else if(perm==='denied')label='Notifications are blocked in device settings.';
         else if(!p.enrollment_enabled&&!registered(p))label='Notification enrollment is not available yet.';
         else if(!ready)label='Connection status is unconfirmed.';
+        else if(registered(p)&&sameLocal(p)&&perm==='granted'&&!p.delivery?.ready)label='Phone permission granted. Server delivery needs attention.';
         else if(registered(p)&&sameLocal(p)&&perm==='granted')label=d.status==='pending'?'Notifications allowed · waiting for owner approval.':'Notifications allowed · subscription saved.';
+        else if(perm==='default')label='Allow notifications for VP3 Phone on this device.';
         else if(registered(p)&&observed&&!sameLocal(p))label='Saved subscription needs attention on this installation.';
-        else if(local&&!localKeyOK)label='This app has a subscription for a different server key. Ask the owner for help.';
+        else if(local&&!localKeyOK)label='The server key changed. Reconnect notifications on this device.';
         else if(!registration||!observed)label='Checking notification setup…';
         else if(local)label='Browser subscription exists. Save it for this connection.';
         else if(perm==='granted')label='Permission allowed · preparing notifications…';
@@ -311,6 +320,29 @@
         void Notification.requestPermission().then(()=>{render();void inspect(true);}).catch(()=>{});
       }
       return saveSwitch(enabled);
+    });
+    reconnect?.addEventListener('click',async event=>{
+      const p=view(),v=version;
+      if(!event.isTrusted||!usable()||reconnect.hidden||!p?.default_enabled||!p.enrollment_enabled||!hasKey(p)||!supported()||!installed())return;
+      autoAttempt='';autoAt=0;notice='';
+      if(permission()==='default'){connectGesture(event);return;}
+      if(permission()!=='granted')return;
+      if(!observed||!exact(registration)){await inspect(true);return;}
+      // Only an explicit tap may replace a stale key, and only in this app's scope.
+      if(local&&!localKeyOK){
+        const previous=local;
+        busy=true;render();
+        try{
+          const current=await registration.pushManager.getSubscription();
+          if(v!==version||view()?.default_enabled!==true||view()?.revision!==p.revision||!ready
+            ||!current||current.endpoint!==previous.endpoint||keyMatches(current,p))return;
+          if(!await current.unsubscribe())throw Error();
+          if(v!==version)return;
+          local=null;localHash='';localKeyOK=false;
+        }catch{if(v===version)notice='Could not renew notifications. Reopen VP3 Phone and retry.';return;}
+        finally{if(v===version){busy=false;render();}}
+      }
+      await reconcile();
     });
     test?.addEventListener('click',async event=>{
       if(!event.isTrusted||!canTest())return;

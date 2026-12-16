@@ -30,6 +30,8 @@ function vp3_main_feed_install_v1(PDO $pdo): void
         FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE
     )'.$suffix);
+    require_once __DIR__.'/main-feed-push-schema-v1.php';
+    vp3_main_push_install_v1($pdo);
 }
 
 /** Revalidate the saved owner and private conversation even after agent or sharing settings change. */

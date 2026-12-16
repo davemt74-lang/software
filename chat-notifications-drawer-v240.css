@@ -98,3 +98,11 @@ body.chat-notification-drawer-open{overflow:hidden}
 .chat-youtube-history p{margin:0}
 .chat-youtube-history ul{margin:8px 0;padding-inline-start:20px}
 .chat-youtube-history footer{display:flex;align-items:center;gap:12px;margin-top:5px;color:#6b7280}
+
+.main-push-panel{padding:10px 18px;border-bottom:1px solid #e5e7eb;color:#172033;background:#f8fafc}
+.main-push-panel>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.main-push-panel strong{flex:1 1 135px;font-size:.85rem}
+.main-push-panel button{min-height:36px;padding:6px 10px;font:inherit;font-size:.8rem;border-radius:9px;border:1px solid #c4d0df;color:#153762;background:white;cursor:pointer}
+.main-push-panel button[hidden]{display:none}
+.main-push-panel button:disabled{opacity:.6;cursor:default}
+.main-push-panel p{margin:4px 0 0;line-height:1.4;font-size:.8rem;color:#475569}

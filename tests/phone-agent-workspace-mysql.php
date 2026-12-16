@@ -436,7 +436,15 @@ workspace_assert($restored['state']==='ready'&&$restored['agent']['id']===0&&$re
     &&$restored['revision']===(int)$newScope['enrollment']['revision']+1,
     'Status recovers a missing discussion only for the already granted owner and agent');
 $newScope=vp3_phone_agent_workspace_scope_v1($pdo,null,$tokenC,$c,false,$now);
+$pdo->exec('RENAME TABLE vp3_phone_canvas_deliveries_v1 TO temporary_canvas_storage');
+try{
+    $existing=vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['action'=>'status','device_id'=>$c],$now);
+    workspace_assert($existing['state']==='ready'&&$existing['conversation_id']===$chat,'missing Canvas storage does not invalidate an existing Inbox approval');
+}finally{$pdo->exec('RENAME TABLE temporary_canvas_storage TO vp3_phone_canvas_deliveries_v1');}
 $pdo->exec("UPDATE users SET password_hash='rotated-owner-password' WHERE id=2");
+$expired=vp3_phone_agent_workspace_request_v1($pdo,null,$tokenC,['action'=>'status','device_id'=>$c],$now);
+workspace_assert($expired['state']==='approval_required'&&($expired['approval_reason']??'')==='renew_approval'
+    &&$expired['agent']===null&&$expired['conversation_id']===null,'a stale approval requests renewal without disclosing private scope');
 workspace_reject(403,fn()=>vp3_phone_agent_workspace_scope_current_v1($pdo,$newScope),'password rotation withdraws no-login delegated access');
 $pdo->exec("UPDATE users SET password_hash='other-password' WHERE id=2");
 $pdo->exec('UPDATE users SET workspace_access=0 WHERE id=2');

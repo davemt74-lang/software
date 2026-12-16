@@ -286,8 +286,17 @@ function vp3_phone_agent_workspace_status_v1(PDO $pdo,?array $user,string $token
     } catch (RuntimeException $error) {
         if ($error instanceof PDOException||!in_array($error->getCode(),[401,403],true)) throw $error;
         if(vp3_phone_secret_valid_v1($token)){
-            $d=vp3_phone_sql_v1($pdo,"SELECT id FROM vp3_phone_devices_v1 WHERE id=? AND token_hash=? AND device_status='approved' AND expires_at>?",[$id,vp3_extension_hash_v2000($token),$now])->fetchColumn();
-            if($d)$base['state']='approval_required';
+            $d=vp3_phone_sql_v1($pdo,"SELECT owner_user_id,id,token_hash FROM vp3_phone_devices_v1 WHERE id=? AND token_hash=? AND device_status='approved' AND expires_at>?",[$id,vp3_extension_hash_v2000($token),$now])->fetch(PDO::FETCH_ASSOC);
+            if($d){
+                if(!vp3_phone_agent_workspace_ready_v1($pdo)||!vp3_phone_agent_approval_ready_v1($pdo)){
+                    $base['state']='unavailable';
+                }else{
+                    $e=vp3_phone_agent_workspace_enrollment_v1($pdo,(int)$d['owner_user_id'],$id);
+                    $base['state']='approval_required';
+                    $reason=vp3_phone_agent_approval_reason_v1($pdo,$d,$e);
+                    if($reason!=='approval_required')$base['approval_reason']=$reason;
+                }
+            }
         }
         return $base;
     }

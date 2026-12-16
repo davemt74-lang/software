@@ -218,7 +218,11 @@ function vp3_phone_owner_activity_notice_v1(PDO $pdo,int $owner,string $device,s
     $receivers=vp3_phone_sql_v1($pdo,'SELECT device_id,grant_id FROM vp3_phone_agent_enrollments_v1 WHERE owner_user_id=? AND enabled=1 AND notifications_enabled=1 ORDER BY device_id',[$owner])->fetchAll(PDO::FETCH_ASSOC);
     foreach($receivers as $receiver){
         $receiving=vp3_phone_row_v1($pdo,$owner,$receiver['device_id']);
-        vp3_phone_push_event_enqueue_v1($pdo,$receiving,['type'=>'owner_notice','id'=>$ref,'revision'=>1,'grant_id'=>$receiver['grant_id'],'expires_epoch'=>$now+86400],$now,$testKey);
+        $event=['type'=>'owner_notice','id'=>$ref,'revision'=>1,'grant_id'=>$receiver['grant_id'],'expires_epoch'=>$now+86400];
+        // A stale receiving grant must never turn a valid sender's Chat into a 403.
+        // Validate each recipient independently. Dispatch and tap recheck the same source.
+        if(!vp3_phone_push_source_current_v1($pdo,$receiving,$event,$now))continue;
+        vp3_phone_push_event_enqueue_v1($pdo,$receiving,$event,$now,$testKey);
     }
 }
 /** Owner receiving grant and native source are rechecked at enqueue, dispatch and tap. */

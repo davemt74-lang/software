@@ -22,7 +22,7 @@ function phonePushPayload(event){
 // Keep requests on this origin, without sending the app path or query string.
 async function phonePushActivityPreview(payload){
   if(!payload)return {reason:'invalid'};
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),payload.display?750:8000);
   const read=()=>fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'strict-origin',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action:'push_preview',event_ref:payload.event_ref})});
   try{
@@ -58,15 +58,17 @@ async function phonePushActivityPreview(payload){
 }
 // The push subscription stays available to an installed PWA when a background fetch lacks its holder cookie.
 async function phonePushBackgroundAction(payload,primary){
-  if(!payload||primary.body||!['access','network','timeout','unavailable'].includes(primary.reason)
-    ||!self.registration.pushManager||!self.crypto?.subtle)return primary;
+  if(!payload||primary.body||!['access','network','timeout','unavailable'].includes(primary.reason))return primary;
+  // A missing holder cookie isn't a revoked grant. The encrypted wire caption
+  // was authorized at dispatch and never contains private message excerpts.
+  const offline={...primary,useDispatch:primary.useDispatch||(!!payload.display&&primary.reason==='access')};
+  if(!self.registration.pushManager||!self.crypto?.subtle||(primary.useDispatch&&payload.display))return offline;
   const controller=new AbortController();
   let timer;
-  const offline={...primary,useDispatch:primary.useDispatch||primary.reason==='access'};
-  const timedOut=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(offline);},3500);});
+  const timedOut=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(offline);},payload.display?500:3500);});
   const read=async()=>{
     const subscription=await self.registration.pushManager.getSubscription(),auth=subscription?.getKey('auth');
-    if(!auth||controller.signal.aborted)return primary;
+    if(!auth||controller.signal.aborted)return offline;
     const key=await self.crypto.subtle.importKey('raw',auth,{name:'HMAC',hash:'SHA-256'},false,['sign']);
     const signature=await self.crypto.subtle.sign('HMAC',key,new TextEncoder().encode('vp3-phone-action-preview-v1:'+payload.event_ref));
     const proof=btoa(String.fromCharCode(...new Uint8Array(signature))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');

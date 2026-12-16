@@ -119,7 +119,7 @@ try{
   assert.equal((await pairedAction({action:'status',device_id:d.id})).state,'approval_required');
   assert.equal(await page.getByRole('link',{name:'Sign in to your account'}).count(),0);
   const mainPage=await main.newPage();mainPage.setDefaultTimeout(12000);
-  await mainPage.goto('/phone-tracking.php');
+  await mainPage.goto('/phone-tracking.php',{waitUntil:'domcontentloaded'});
   await mainPage.locator('[data-device-id="'+d.id+'"] .phone-device').click();
   await mainPage.getByRole('button',{name:'Permissions',exact:true}).click();
   await mainPage.getByText('(#'+d.id.slice(0,8)+') · Not approved').waitFor();

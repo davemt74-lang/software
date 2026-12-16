@@ -216,7 +216,7 @@
     try {
       const response = await fetch(target, {
         method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error',
-        referrerPolicy:'no-referrer', signal:controller.signal, keepalive,
+        mode:'same-origin', referrerPolicy:'strict-origin', signal:controller.signal, keepalive,
         headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
         body:JSON.stringify({action,...data})
       });
@@ -327,7 +327,8 @@
   el('open-shared-lists')?.addEventListener('click',()=>void chat?.openLists());
   el('camera-editor')?.addEventListener('click',()=>{camera?.close?.();void chat?.openEditor?.();});
   const shell=window.VP3PhoneShellV1?.({chat});
-  agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat,health});
+  agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat,health,
+    readReplies:id=>request('chat_status',{device_id:id}),seenReplies});
   const handoff=window.VP3PhoneHandoffV1?.({request:(action,body)=>new Promise((resolve,reject)=>queue(async()=>{
     try{
       if(dead||document.hidden)throw Error('Phone page not active');

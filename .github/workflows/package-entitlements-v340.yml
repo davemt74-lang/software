@@ -57,6 +57,9 @@ on:
       - 'api/chat-v236.php'
       - 'api/chat-stream-v121.php'
       - 'includes/main-feed-v1.php'
+      - '**/main-feed-push*'
+      - 'main-feed-worker-v1.js'
+      - 'main-feed.webmanifest'
       - 'tools/install-ci-chromium.sh'
       - '.github/actions/setup-ffmpeg/**'
       - 'tests/ci-ffmpeg.sh'
@@ -383,6 +386,7 @@ jobs:
           php tests/phone-push-transport-v1.php
           node tests/phone-push-delivery-ui-v1.mjs
           node tests/phone-push-service-worker-v1.mjs
+          node tests/main-feed-push-v1.mjs
           if php -r 'exit(PHP_VERSION_ID >= 80200 ? 0 : 1);'; then
             node tests/phone-push-transport-crypto-v1.mjs
             php tests/phone-push-worker-v1.php

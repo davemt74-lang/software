@@ -14,6 +14,7 @@ require_once dirname(__DIR__).'/includes/phone-managed-pilot-v1.php';
 require_once dirname(__DIR__).'/includes/phone-push-subscriptions-v1.php';
 require_once dirname(__DIR__).'/includes/phone-push-delivery-v1.php';
 require_login();require_permission('users.manage');
+require_once dirname(__DIR__).'/includes/phone-push-cron-v1.php';
 $pdo=db();if(!$pdo)throw new RuntimeException('Database connection is unavailable.');
 $ready=vp3_phone_schema_ready_v100($pdo);$error='';$connectionTest='';$streamReadiness=null;
 
@@ -26,6 +27,11 @@ if (($_SERVER['REQUEST_METHOD']??'GET')==='POST') {
             if(in_array($action,['phone_push_enroll','phone_push_pause'],true)){
                 vp3_phone_push_configure_v1($pdo,current_user(),$action==='phone_push_enroll',time());
                 flash('notice',$action==='phone_push_enroll'?'Phone notification enrollment enabled. Configure delivery separately below.':'New notification enrollment paused. Existing subscriptions are preserved.');redirect(url('/admin/phone.php#phone-push'));
+            }
+            if($action==='phone_push_recover'){
+                vp3_phone_push_recover_v1($pdo,current_user());
+                flash('notice','Notification worker checked in. A recurring cron is still needed for future alerts.');
+                redirect(url('/admin/phone.php#phone-push'));
             }
             if($action==='phone_push_delivery'){
                 vp3_phone_push_delivery_configure_v1($pdo,current_user(),['enabled'=>($_POST['delivery_enabled']??'')==='1',
@@ -435,7 +441,21 @@ $adminTitle='Phone & Messaging';$adminActive='phone';require __DIR__.'/_header.p
       <button <?= $phonePushDelivery['state']==='upgrade_required'?'disabled':'' ?>>Save notification delivery</button>
     </form>
     <p>Add a once-per-minute cron command using your hosting account's PHP 8.2 or newer CLI with curl, json, mbstring and openssl enabled:</p>
-    <p><code>/path/to/php82 <?= e(STONEFELLOW_ROOT.'/phone-push-worker-v1.php') ?></code></p>
+    <?php $pushCron=vp3_phone_push_cron_v1(); ?>
+    <p><code style="overflow-wrap:anywhere"><?= e($pushCron['command']) ?></code></p>
+    <?php if(!$pushCron['detected']): ?><p>This is an example. Confirm the PHP CLI path with your host.</p><?php endif; ?>
+    <?php if($phonePushDelivery['worker']['last_observed_epoch']): ?>
+      <p>Last check-in <?= e(gmdate('Y-m-d H:i:s',$phonePushDelivery['worker']['last_observed_epoch'])) ?> UTC.</p>
+    <?php endif; ?>
+    <?php if($phonePushDelivery['state']==='worker_unavailable'): ?>
+      <p>The Cloud agent cron can cover an overdue notification worker. If neither runs, add the command above to Cron Jobs every minute.</p>
+      <?php if($pushCron['can_run']&&user_has_role('admin',current_user())&&vp3_participant_scope_v1()===null): ?>
+        <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="phone_push_recover">
+          <p>Process eligible Main Feed and Phone alerts once. This does not install a scheduled job.</p>
+          <button>Run notification worker once</button>
+        </form>
+      <?php endif; ?>
+    <?php endif; ?>
     <p>The web app and queue can run on PHP 8.1. A worker with an unsupported runtime leaves queued events untouched. Disabling delivery cancels queued alerts; pausing enrollment only stops new subscriptions. A phone must report a test alert before delivery to that installation is confirmed.</p>
   </section>
   <section class="phone-card" id="browser-phone">

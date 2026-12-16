@@ -13,6 +13,12 @@ $pdo=db();
 if(!$pdo instanceof PDO||!vp3_phone_push_delivery_ready_v1($pdo)){
     fwrite(STDERR,"Phone notification schema is unavailable.\n");exit(1);
 }
+if(in_array('--recover',$argv,true)){
+    require_once __DIR__.'/includes/phone-push-cloud-v1.php';
+    $status=vp3_cloud_push_backup_v1($pdo,time());
+    echo $status.PHP_EOL;
+    exit(in_array($status,['checked','covered','busy'],true)?0:1);
+}
 $directory=STONEFELLOW_ROOT.'/private/phone-push-v1';
 if(!is_dir($directory)&&!mkdir($directory,0700,true)&&!is_dir($directory)){
     fwrite(STDERR,"Private worker storage is unavailable.\n");exit(1);
@@ -25,7 +31,8 @@ try{
     $transport=vp3_phone_push_transport_ready_v1();
     $health=['runtime'=>PHP_VERSION,'transport_ready'=>$transport['available'],'code'=>$transport['code']];
     vp3_phone_push_delivery_heartbeat_v1($pdo,time(),$health);
-    $reconciled=vp3_phone_notification_reconcile_v1($pdo,time());
+    try{$reconciled=vp3_phone_notification_reconcile_v1($pdo,time());}
+    catch(Throwable){$reconciled=['state'=>'unavailable'];error_log('VP3 notification reconciliation will retry on the next tick.');}
     if(schema_metadata_table_exists($pdo,'stem_master_reviews')){
         try{
             require_once __DIR__.'/includes/stem-mastering.php';
@@ -47,8 +54,8 @@ try{
         } catch (Throwable $error) {
             $ingestion=['state'=>'unavailable'];
         }
-        $send=static fn(array $subscription,array $vapid,string $payload,array $options):array=>vp3_phone_push_worker_send_v1($pdo,$subscription,$vapid,$payload,$options);
-        $result=vp3_phone_push_delivery_run_v1($pdo,3,'vp3_phone_push_source_current_v1',$send,time());
+        require_once __DIR__.'/includes/phone-push-cloud-v1.php';
+        $result=vp3_cloud_push_dispatch_v1($pdo,time());
         $result['agent_items']=$ingestion;
         $result['reconciled']=$reconciled;
         $result['pruned']=vp3_phone_push_delivery_prune_v1($pdo,time(),100);

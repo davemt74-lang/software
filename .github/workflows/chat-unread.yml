@@ -7,6 +7,8 @@ on:
       - 'chat.js'
       - 'phone-location.php'
       - 'phone-location-v1.js'
+      - 'phone-agent-workspace-v1.js'
+      - 'tests/phone-main-feed-recovery-v1.mjs'
       - 'phone-camera-holder-v1.js'
       - 'agent-activity-v94.js'
       - 'agent-phone-shell-v1.js'
@@ -114,7 +116,9 @@ jobs:
         env:
           VP3_REPLY_WEBKIT: '1'
           VP3_PROJECT_OWNER_WEBKIT: '1'
-        run: node tests/phone-work-browser-v1.mjs --recovery
+        run: |
+          node tests/phone-work-browser-v1.mjs --recovery
+          node tests/phone-main-feed-recovery-v1.mjs
       - name: Read receipts, sidebar badges and incoming calls
         run: |
           node tests/agent-chat-read-api.mjs

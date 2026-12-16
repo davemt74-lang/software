@@ -285,7 +285,8 @@ function vp3_phone_gmail_arrival_v1(PDO $pdo,array $scope,string $id,int $now): 
     foreach ($items as $item) $lines[]=$item['from'].' · '.($item['subject']?:'(No subject)');
     $summary=count($items)===1 ? 'From '.$items[0]['from'] : implode("\n",$lines);
     return vp3_phone_agent_source_item_v1($scope,'gmail_arrival',$id,[$mailbox['generation'],$view['report_ref'],$lines],
-        $title,$summary,'ready',false,$priority?'important':'normal',$when,$when,['kind'=>'chat_message','message_id'=>(int)$id]);
+        $title,$summary,'ready',false,$priority?'important':'normal',$when,$when,['kind'=>'chat_message','message_id'=>(int)$id])
+        +['arrival_count'=>count($items)];
 }
 
 function vp3_phone_ad_card_v1(PDO $pdo,array $user,int $agent,string $id,int $now):?array

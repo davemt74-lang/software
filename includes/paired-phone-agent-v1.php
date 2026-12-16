@@ -134,13 +134,25 @@ function vp3_paired_phone_message_v1(mixed $value): string
     return $message;
 }
 
-function vp3_paired_phone_turns_v1(PDO $pdo,string $id,?string $focusRequest=null,?array $recovery=null): array
+function vp3_paired_phone_turns_v1(PDO $pdo,string $id,?string $focusRequest=null,?array $recovery=null,int $owner=0): array
 {
+    $origin=vp3_paired_phone_origin_sql_v1($pdo);
+    $args=[];
+    // Some pre-upgrade turns have no pairing-origin columns. Accept only this device’s
+    // own private marker in the same owner’s currently verified, saved Main Feed.
+    if($owner>0&&schema_metadata_column_exists($pdo,'vp3_paired_phone_turns_v1','origin_conversation_id')
+        &&schema_metadata_table_exists($pdo,'agent_main_feeds_v1')&&($feed=vp3_saved_main_feed_v1($pdo,$owner))){
+        $origin=" AND ((1=1 $origin) OR (t.origin_agent_id IS NULL AND t.origin_conversation_id IS NULL
+            AND t.owner_user_id=? AND t.agent_id=? AND t.conversation_id=? AND EXISTS(
+                SELECT 1 FROM chat_messages pm WHERE pm.id=t.user_message_id AND pm.conversation_id=t.conversation_id
+                AND pm.user_id=t.owner_user_id AND pm.role='user' AND pm.context_json=?))) ";
+        $args=[$owner,$feed['agent_id'],$feed['conversation_id'],'{"source":"paired_phone_agent"}'];
+    }
     $select="SELECT t.request_id,t.message,t.reply,t.state,t.lease_until,o.message AS owner_reply
         FROM vp3_paired_phone_turns_v1 t LEFT JOIN vp3_paired_phone_owner_replies_v1 o ON o.phone_message_id=t.user_message_id
-        JOIN vp3_paired_phone_threads_v1 b ON b.device_id=t.device_id AND b.owner_user_id=t.owner_user_id ".vp3_paired_phone_origin_sql_v1($pdo)."
+        JOIN vp3_paired_phone_threads_v1 b ON b.device_id=t.device_id AND b.owner_user_id=t.owner_user_id $origin
             JOIN chat_conversations tc ON tc.id=t.conversation_id AND tc.user_id=t.owner_user_id AND COALESCE(tc.user_agent_id,0)=t.agent_id WHERE t.device_id=?";
-    $args=[$id];
+    $args[]=$id;
     if($recovery!==null){
         // A stale origin must never reopen historical messages outside Main Feed.
         $select.=' AND t.agent_id=? AND t.conversation_id=?';
@@ -206,11 +218,11 @@ function vp3_paired_phone_chat_v1(PDO $pdo,string $token,string $action,array $i
         if (!$send && !vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_threads_v1 WHERE device_id=?',[$id])->fetchColumn()) return ['turns'=>[]];
         $route=vp3_paired_phone_route_v1($pdo,$device,true);
         $thread=$route['origin'];$recovery=$route['recovery'];
-        if (!$send) return vp3_paired_phone_turns_v1($pdo,$id,$focus,$recovery);
+        if (!$send) return vp3_paired_phone_turns_v1($pdo,$id,$focus,$recovery,$owner);
         $existing=vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_turns_v1 WHERE device_id=? AND request_id=?',[$id,$rid])->fetchColumn();
         if ($existing!==false) {
             if ($existing!==$message) throw new RuntimeException('Phone message changed.',409);
-            return vp3_paired_phone_turns_v1($pdo,$id,null,$recovery);
+            return vp3_paired_phone_turns_v1($pdo,$id,null,$recovery,$owner);
         }
         $now=time();
         if ((int)vp3_phone_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_paired_phone_turns_v1 WHERE owner_user_id=? AND attempted_at>?',[$owner,$now-60])->fetchColumn()>=20)
@@ -228,6 +240,6 @@ function vp3_paired_phone_chat_v1(PDO $pdo,string $token,string $action,array $i
             user_message_id,state,lease_until,attempted_at$originColumns) VALUES (?,?,?,?,?,?,?,'waiting',0,?$originSlots)",
             [$id,$owner,$feed['agent_id'],$cid,$rid,$message,$marker,$now,...$originValues]);
         vp3_phone_owner_activity_notice_v1($pdo,$owner,$id,'response','chat:'.$marker,'chat.php?agent='.($feed['agent_id']?:'system').'&conversation_id='.$cid.'&message_id='.$marker,$now);
-        return vp3_paired_phone_turns_v1($pdo,$id,null,$recovery);
+        return vp3_paired_phone_turns_v1($pdo,$id,null,$recovery,$owner);
     });
 }
