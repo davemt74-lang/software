@@ -1,0 +1,820 @@
+// Read-only DDD visualization. The presentation controller owns identity,
+// polling, lease expiry and exports. Nothing here starts specialist work.
+const asset = name => {
+  const url = new URL(name, import.meta.url);
+  url.search = new URL(import.meta.url).search;
+  return url.href;
+};
+const [{icons}] = await Promise.all([
+  import(asset('chat-ddd-icons-v1.js')),
+  new Promise((resolve, reject) => {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = asset('chat-ddd-live-v1.css');
+    sheet.onload = resolve;
+    sheet.onerror = reject;
+    document.head.append(sheet);
+  })
+]);
+const portrait = asset('assets/ddd-agent-v1.webp');
+const icon = name => '<svg class="ddd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  'stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  (icons[name] || icons.Activity) + '</svg>';
+const control = (key, symbol, label, text = '') => '<button type="button" data-do="' + key +
+  '" aria-label="' + label + '" title="' + label + '">' + icon(symbol) + text + '</button>';
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const clean = (value, max = 140) => typeof value === 'string' ?
+  value.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,max) : '';
+const nice = value => clean(value).replaceAll('_',' ').replace(/^\w/, c => c.toUpperCase());
+const stamp = at => new Date(at).toTimeString().slice(0,8);
+const date = value => typeof value === 'string' ? Date.parse(value) || 0 : 0;
+const ms = n => Number.isFinite(n) && n >= 0 ? Math.round(n) + ' ms' : '—';
+const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+const blue = '#0867fb', violet = '#8640f9', teal = '#009f9f', amber = '#ee7906', red = '#d03942';
+const catalog = {
+  brainstorm:['Zap','#8042ff','Brainstorm'], production:['Settings','#00a8ae','Production'],
+  tasks:['List',blue], planning:['Calendar','#fb7c0b','Planning'], research:['Search',violet],
+  education:['GraduationCap','#00b964'], media:['Play','#d831bb','Media'], gmail:['Mail','#f54c4c'],
+  curiosity:['Lightbulb','#bc30a3'], profile:['UserRound','#1583aa'], github:['GitBranch','#42559a'],
+  coding:['CodeXml','#23735f'], 'app-suggestions':['Lightbulb','#7b62db','App ideas'],
+  transcripts:['FileText','#6d56db'], video:['Camera','#a94883','Video'], 'image-generator':['Image','#ce4548','Images'],
+  annotation:['BookOpen','#9f41cb'], canvas:['Layers',violet], mission:['Target','#4d59ca'],
+  'connected-sites':['Globe','#0c999a','Sites'], advertising:['Megaphone','#a86137','Advertising'],
+  marketing:['Megaphone','#cf4752'], hardware:['Cpu','#126ba5','Hardware'], commerce:['Store','#bf7907'],
+  eyes:['Eye','#138970'], location:['MapPin','#2f95bc'], operator:['Phone','#188fb1'],
+  development:['Wrench','#6159a1','Development'], ob1:['Brain','#1376c2']
+};
+const firstRow = Object.keys(catalog).slice(0,8);
+const channels = {
+  assessment:['Assessment','ClipboardList',blue], canvas:['Chat Canvas','Layers',violet],
+  delivery:['Chat delivery','Send',teal], voice:['Voice','Mic','#137e8f'], motion:['Motion','PersonStanding','#18709e'],
+  phone:['Phone','Smartphone','#088a96'], chat:['Chat','MessagesSquare',blue],
+  history:['History','History',blue], network:['Connection','Radio',blue],
+  diagnostics:['Diagnostics','Cpu','#286ad6'], agent:['Agent','Link','#158657']
+};
+const requestStates = {pending:'Pending',complete:'Completed',http_error:'HTTP error',
+  aborted:'Cancelled',network_or_blocked:'Network failure'};
+const requestChannels = {
+  'chat.php':'chat','chat-v236.php':'chat','agent-chat-read-v1.php':'delivery',
+  'phone-workspace-v1.php':'phone','agent-phone-shell-v1.php':'phone','player-library-v76.php':'media',
+  'gmail-inbox-initial-v1.php':'gmail','cognitive-presentation-v510.php':'diagnostics',
+  'chat-notifications-brain-v240.php':'delivery','agent-github-v1.php':'github',
+  'agent-task-controls-v1.php':'tasks','agent-missions-cloud-v1.php':'mission'
+};
+const modeLabel = health => !health ? '—' : health.state === 'paused' ? 'Paused' :
+  health.state === 'linked_elsewhere' ? 'Other Chat' : health.enabled ? 'Automated' :
+    health.state === 'off' ? 'Off' : nice(health.state) || '—';
+
+// Map a verified snapshot into small presentation records. Retain neither
+// response bodies, the original snapshot nor a copy of the full report.
+function project(input, options, roster, previous) {
+  const {signals, snapshot, health, browserCanvas:canvas, browserVoice:voice, motion,
+    brief, summary, clock, stale, readFailed} = input;
+  const {conversationId:cid, agentId} = options;
+  const conn = input.connection?.conversationId && input.connection.conversationId !== cid ? null : input.connection;
+  const now = Date.now();
+  const failed = readFailed || stale || conn?.online === false;
+  const fresh = !!snapshot && !failed;
+  const status = conn?.online === false ? 'Offline' : readFailed ? 'Read failed' : stale ? 'Stale' :
+    !cid ? 'Browser only' : !snapshot ? 'Connecting' : health?.state === 'unavailable' ? 'Unavailable' : 'Live';
+  const engagement = snapshot?.engagement;
+  const jobs = fresh && Array.isArray(health?.active_jobs) ?
+    health.active_jobs.filter(j => j && Number.isSafeInteger(j.expiresAt) && j.expiresAt > clock.now) : [];
+  const lanes = roster.map(({id,name}) => {
+    const s = signals.get(id);
+    const expired = failed && s.state === 'working';
+    const projected = engagement?.specialist_jobs?.[id];
+    const job = jobs.find(j => (j.specialist || (j.kind === 'assessment' && 'ob1')) === id &&
+      (!projected?.run_id || j.id === 'workflow:' + projected.run_id));
+    const at = date(job?.at) || date(projected?.at) || date(engagement?.specialist_activity?.[id]?.at) ||
+      date(engagement?.specialist_assignments?.[id]?.at);
+    const prior = previous?.byId.get(id);
+    const state = expired ? 'stale' : s.state;
+    const label = expired ? 'Status out of date' : clean(s.label);
+    const work = expired ? '' : clean(s.work || job?.step);
+    const key = [state,label,work,job?.id,projected?.run_id].join('|');
+    return {id,name,state,label,work,key,at,changed: prior?.key === key ? prior.changed : now,
+      progress: Number.isInteger(job?.progress_percent) ? clamp(job.progress_percent,0,100) : null,
+      next: clean(s.details?.find(([field]) => field === 'Waiting for')?.[1]),
+      intensity:s.intensity};
+  });
+  const byId = new Map(lanes.map(item => [item.id,item]));
+  const active = lanes.filter(s => s.state === 'working')
+    .sort((a,b) => b.changed - a.changed || b.at - a.at);
+  const waiting = lanes.filter(s => s.state === 'waiting');
+  const errors = lanes.filter(s => s.state === 'error');
+  const focus = active[0] || waiting.find(s => s.work) || waiting[0];
+  const goal = fresh && health?.enabled && brief?.autonomy_focus;
+  let objective = {title: status === 'Live' ? 'No active work' : status, sub: '', progress:null};
+  if (focus) {
+    objective = {title:focus.work || focus.name + ' · ' + focus.label, progress:focus.progress,
+      sub:focus.next ? 'Next · ' + focus.next : focus.work ? focus.name + ' · ' + focus.label : 'Specialist activity'};
+  } else if (goal?.title && !['completed','cancelled','failed'].includes(goal.execution_state)) {
+    objective = {title:clean(goal.title), sub: goal.recommendation?.action ?
+      'Next · ' + nice(goal.recommendation.action) : 'Agent goal · ' + nice(goal.execution_state),
+      progress:Number.isFinite(goal.progress_percent) ? clamp(goal.progress_percent,0,100) : null};
+  } else if (fresh) {
+    objective.title = ({off:'Initiative off',paused:'Initiative paused',linked_elsewhere:'Linked to another Chat',
+      blocked:'Initiative blocked',failed:'Assessment failed',waiting:'Waiting for next check',
+      starting:'Starting initiative',running:'Checking current work'})[health?.state] || objective.title;
+    objective.sub = nice(health?.reason);
+  }
+  const identity = window.STONEFELLOW_AGENT_IDENTITY_V236;
+  const name = clean(brief?.agent_name || (Number(identity?.agentId) === agentId && identity?.displayName) ||
+    window.STONEFELLOW_CHAT?.agentDisplayName,80) || 'Agent';
+  const chat = window.STONEFELLOW_CHAT;
+  const main = cid > 0 && (Number(chat?.mainFeedConversationId) === cid ||
+    (chat?.mainFeedDestination?.agent_id === agentId && chat.mainFeedDestination.conversation_id === cid));
+  const conversation = main ? 'Main Feed' : !cid ? 'Unsaved' :
+    clean(document.querySelector('#chatHistory [data-conversation-id="' + cid + '"] > span')?.textContent,90) || 'Chat ' + cid;
+  const post = engagement?.recent_posts?.[0] || engagement?.last_post;
+  const delivered = Number.isSafeInteger(post?.message_id) && post.message_id > 0;
+  const rendered = delivered && canvas?.renderedMessageIds?.includes?.(post.message_id);
+  const assessment = health?.latest_assessment_run;
+  const voiceEvent = [voice?.reply,voice?.announcement,voice?.greeting,voice?.microphone]
+    .filter(Boolean).sort((a,b) => date(b.at) - date(a.at))[0];
+  const runtime = [
+    ['assessment', failed ? status : active.some(s=>s.id==='ob1') ? 'Active' :
+      nice(assessment?.status) || (health?.last_assessment?.run_id ? 'Completed' : 'Unverified')],
+    ['delivery', failed ? status : delivered ? 'Verified' : engagement?.gate === 'ready' ? 'Ready' : nice(engagement?.gate) || 'Unverified'],
+    ['canvas', canvas?.view === 'other' ? 'Other view' : canvas?.ready ? 'Ready' : canvas ? 'Loading' : 'Unverified'],
+    ['voice', nice(voiceEvent?.state) || (voice?.queue?.activeMessageId ? 'Active' : voice ? 'Idle' : 'Unverified')],
+    ['motion', !motion ? 'Unverified' : !motion.enabled ? 'Off' : nice(motion.tracking) || 'Enabled']
+  ];
+  const requests = (conn?.requests || []).filter(r => r && Object.hasOwn(requestStates,r.reason));
+  const last = requests.findLast(r => r.status && Number.isFinite(r.durationMs));
+  const latency = last?.durationMs ?? (conn?.history?.conversationId === cid ? conn.history.durationMs : null);
+  const usage = brief?.economics_usage;
+  const cost = usage?.available !== false && Number.isFinite(usage?.known_cost_micros) && usage.known_cost_micros >= 0 ?
+    '$' + (usage.known_cost_micros/1e6).toFixed(usage.known_cost_micros > 0 && usage.known_cost_micros < 10000 ? 4 : 2) +
+      (usage.unknown_cost_requests > 0 ? '+' : '') : '—';
+  const updates = [];
+  const add = (key,type,title,detail,when,level='',extra='') => {
+    const at = when || now;
+    updates.push({key,type,title:clean(title),detail:clean(detail,220),at,level,extra:clean(extra,280)});
+  };
+  if (previous?.status !== status) add('state:'+status+':'+now,'agent',status === 'Live' ? 'Agent connected' : status,
+    failed ? 'Live signals paused' : conversation,now,failed?'error':'');
+  if (fresh && snapshot.observed_at !== previous?.observed) {
+    const at = date(assessment?.at) || date(health?.last_assessment?.at);
+    if (at) add('a:'+at+summary[0],'assessment','Assessment',summary[0],at,assessment?.status === 'failed' ? 'error':'');
+    if (delivered && date(post.at)) add('post:'+post.message_id,'delivery','Message posted',
+      conversation + ' · Message ' + post.message_id,date(post.at));
+  }
+  if (conn?.history?.conversationId === cid && date(conn.history.at)) {
+    const h = conn.history;
+    add('h:'+h.at+h.state,'history','History ' + (h.state === 'ready' ? 'loaded' : h.state),
+      conversation + (Number.isFinite(h.durationMs) ? ' · ' + ms(h.durationMs) : ''),date(h.at),h.state === 'failed'?'error':'');
+  }
+  if (canvas && (previous?.canvasKey !== [canvas.view,canvas.ready,rendered,post?.message_id,canvas.lastSync?.at].join('|'))) {
+    add('canvas:'+now,'canvas', rendered ? 'Message rendered' : 'Canvas ' + runtime[2][1].toLowerCase(),
+      rendered ? 'Message ' + post.message_id + ' in ' + conversation : canvas.lastSync?.state ? nice(canvas.lastSync.state) : 'Chat Canvas',
+      date(canvas.lastSync?.at),canvas.lastSync?.state==='failed'?'error':'');
+  }
+  if (voiceEvent && date(voiceEvent.at)) add('v:'+voiceEvent.at+voiceEvent.state,'voice','Voice',
+    nice(voiceEvent.state),date(voiceEvent.at),voiceEvent.state === 'failed' ? 'error':'');
+  if (motion && (previous || motion.enabled) && previous?.runtime[4][1] !== runtime[4][1])
+    add('motion:'+now,'motion','Motion',runtime[4][1],now);
+  for (const lane of lanes) {
+    if (previous?.byId.get(lane.id)?.key === lane.key || !fresh && lane.id !== 'operator') continue;
+    if (!['working','waiting','error'].includes(lane.state) && previous?.byId.get(lane.id)?.state !== 'working') continue;
+    add('s:'+lane.id+':'+lane.changed,lane.id,lane.name,lane.work || lane.label,
+      lane.state === 'stale' ? now : lane.at || now,lane.state,lane.work ? lane.label : '');
+  }
+  for (const row of requests) {
+    const endpoint = /^[\w-]+\.php$/.test(row.endpoint) ? row.endpoint : '';
+    if (!endpoint || !Number.isSafeInteger(row.id)) continue;
+    const action = /^[\w.-]{1,50}$/.test(row.action) ? row.action : '';
+    const type = byId.has(action) ? action : requestChannels[endpoint] || 'network';
+    const title = action === 'initiative_diagnostics' ? 'Diagnostic snapshot' :
+      nice(action) || nice(endpoint.replace(/(-v\d+)?\.php$/,'').replaceAll('-',' '));
+    const detail = [requestStates[row.reason],row.status ? 'HTTP '+row.status : '',
+      Number.isFinite(row.durationMs) ? ms(row.durationMs) : ''].filter(Boolean).join(' · ');
+    add('r:'+row.id+':'+row.reason,type,title,detail,date(row.finishedAt || row.at),
+      row.reason === 'pending' ? 'waiting' : ['complete','aborted'].includes(row.reason) ? '' : 'error',
+      [row.method === 'POST' ? 'POST' : 'GET',endpoint,action].join(' '));
+  }
+  return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),
+    uptime: Math.floor(performance.now()/1000),latency,latencySource:last?.endpoint || 'Chat history',cost,
+    active,lanes,byId,waiting:waiting.length,errors:errors.length,runtime,objective,
+    canvasKey:[canvas?.view,canvas?.ready,rendered,post?.message_id,canvas?.lastSync?.at].join('|'),
+    updates};
+}
+
+
+function layout() {
+  return '<div class="ddd-strip"><div class="ddd-row"><h3>Specialist activity</h3>' +
+    '<div class="ddd-controls">' + control('prev','ChevronLeft','Previous specialists') +
+    control('next','ChevronRight','Next specialists') + control('follow','Crosshair','Follow active specialists') +
+    '<button type="button" data-do="motion" aria-pressed="true" aria-label="Animate waveforms"><span>Animate waveforms</span><i></i></button></div></div>' +
+    '<div class="ddd-rail" role="region" aria-label="Specialist activity slider"><div class="ddd-track"></div></div></div>' +
+    '<svg class="ddd-wires" aria-hidden="true"></svg>' +
+    '<div class="ddd-board"><aside class="ddd-info"><h3>Agent info</h3>' +
+    '<div class="ddd-profile"><div class="ddd-avatar"><img alt=""></div><div><strong></strong><small></small></div></div>' +
+    '<dl class="ddd-fields"></dl><h3 class="ddd-runtime-title">' + icon('Cpu') + ' Runtime</h3><div class="ddd-runtime"></div>' +
+    control('details','ClipboardList','View diagnostics','View diagnostics') + '</aside>' +
+    '<section class="ddd-stage" aria-label="Live ticker"><div class="ddd-objective"><b>' + icon('Target') +
+    'Current objective</b><strong></strong><div><progress max="100" aria-label="Workflow progress"></progress><span></span></div><small></small></div>' +
+    '<div class="ddd-tools ddd-row"><h3>' + icon('Activity') + 'Live ticker</h3><div class="ddd-controls">' +
+    control('pause','Pause','Pause live view') + control('expand','Maximize2','Expand live ticker') + '</div></div>' +
+    '<div class="ddd-body"><div class="ddd-floor"></div><img class="ddd-person" alt="Wireframe agent" draggable="false"></div>' +
+    '<div class="ddd-chats"></div></section>' +
+    '<aside class="ddd-events"><div class="ddd-row"><h3>Agent activity</h3>' +
+    '<label class="ddd-filter" title="Filter agent activity">'+icon('Funnel')+'<select aria-label="Filter agent activity">' +
+    '<option value="">All activity</option><option value="working">Working</option><option value="waiting">Pending</option>' +
+    '<option value="error">Errors</option><option value="specialists">Specialists</option></select></label></div>' +
+    '<div class="ddd-list"></div>' + control('log','History','View full log','View full log') + '</aside></div>' +
+    '<div class="ddd-replay"><h3 title="Last five minutes observed while DDD is open">'+icon('History')+'Activity replay</h3><div class="ddd-controls">' +
+    control('back','SkipBack','Previous observation')+control('play','Play','Play recorded activity')+
+    control('forward','SkipForward','Next observation')+'</div>' +
+    '<div class="ddd-timeline"><div class="ddd-ticks"></div><input type="range" min="0" max="1" value="1" aria-label="Replay activity by time">' +
+    '<div class="ddd-times"></div></div><button type="button" data-do="live" aria-label="Return to live activity"><b>Live</b><time></time></button></div>' +
+    '<div class="ddd-metrics"></div>';
+}
+
+const colorOf = (id, index) => catalog[id]?.[1] || [blue,teal,violet,amber][index%4];
+function waveform(index, state, intensity) {
+  if (state === 'inactive' || state === 'stale') return 'M0 20H170';
+  const size = state === 'working' ? 16 + Math.min(intensity || 1,3) : state === 'checked' ? 5 : 8;
+  let d = 'M0 20';
+  const n = [23,20,26,10,22,8,25,29][index%8];
+  for (let i=0; i<n; i++) {
+    const x = i*170/n, step = 170/n;
+    const k = Math.abs(Math.sin(3.2*index + i*1.7))*.42+.32+Math.cos(i*1.1+index)*.23;
+    const amp = size * (state === 'waiting' && i%5 ? .14 : k);
+    d += ' Q'+(x+step*.25).toFixed(1)+' '+(20-amp*2).toFixed(1)+' '+(x+step*.5).toFixed(1)+' 20 T'+(x+step).toFixed(1)+' 20';
+  }
+  return d;
+}
+
+// Pick a contiguous window with the most active specialists including the
+// newest one. If they cannot all fit, rotate to an uncovered group after a dwell.
+function slider(root, roster, onMove, reduced, signal) {
+  const rail = root.querySelector('.ddd-rail');
+  const track = rail.firstElementChild;
+  const button = key => root.querySelector('[data-do="'+key+'"]');
+  const cells = new Map();
+  let frame, ids = [], timeout, focus = '', manualUntil = 0, dragging = false;
+  let pointer = null, suppressClick = false;
+  const listen = (node, type, fn) => node.addEventListener(type,fn,{signal});
+  for (const item of roster) {
+    const {id,name,index} = item;
+    const tile = el('button','ddd-tile');
+    tile.type = 'button';
+    tile.dataset.id = id;
+    tile.style.setProperty('--tone',colorOf(id,index));
+    tile.innerHTML = '<strong>'+icon(catalog[id]?.[0])+'<span></span></strong>' +
+      '<svg aria-hidden="true" class="ddd-wave" viewBox="0 0 170 40" preserveAspectRatio="none"><path/><path/></svg>';
+    tile.querySelector('span').textContent = catalog[id]?.[2] || name;
+    tile.addEventListener('click', e => {
+      if (suppressClick && e.detail) { e.preventDefault(); e.stopPropagation(); }
+    });
+    cells.set(id,tile);
+    track.append(tile);
+  }
+  const step = () => track.firstElementChild?.getBoundingClientRect().width || 1;
+  const capacity = () => Math.max(1,Math.round(rail.clientWidth / step()));
+  const visible = id => {
+    const r = rail.getBoundingClientRect(), c = cells.get(id).getBoundingClientRect();
+    return c.width > 0 && c.left >= r.left-1 && c.right <= r.right+1;
+  };
+  const indexOf = id => roster.findIndex(s => s.id === id);
+  function scroll(start) {
+    rail.scrollTo({left:start*step(),behavior:reduced.matches || root.dataset.still==='true' ? 'instant' : 'smooth'});
+  }
+  function schedule(delay, fn) {
+    clearTimeout(timeout);
+    timeout = setTimeout(fn,delay);
+  }
+  function follow(id = ids[0], force = false) {
+    clearTimeout(timeout);
+    if (force) manualUntil=0;
+    if (!id || !ids.includes(id) || signal.aborted || !rail.clientWidth || root.hidden) return;
+    if (!force && (dragging || performance.now() < manualUntil || rail.matches(':focus-within') && rail.querySelector(':focus-visible'))) {
+      schedule(Math.max(800,manualUntil-performance.now()),() => follow());
+      return;
+    }
+    const width = capacity(), target = indexOf(id);
+    let best = -Infinity, start = 0;
+    for (let x=Math.max(0,target-width+1); x<=Math.min(target,Math.max(0,roster.length-width)); x++) {
+      const count = ids.filter(key => indexOf(key)>=x && indexOf(key)<x+width).length;
+      const score = count*100 - Math.abs(target-x-(width-1)/2) - Math.abs(x-rail.scrollLeft/step())*.05;
+      if (score>best) { best = score; start = x; }
+    }
+    focus = id;
+    const first=Math.round(rail.scrollLeft/step());
+    if (force || !ids.every(visible)) scroll(start);
+    else if (Math.abs(rail.scrollLeft/step()-first)>.005) scroll(first);
+    if (!reduced.matches && root.dataset.still!=='true' && !root.hasAttribute('data-history') &&
+        ids.some(key => indexOf(key)<start || indexOf(key)>=start+width)) {
+      schedule(6200,() => {
+        const ordered = ids.slice(ids.indexOf(focus)+1).concat(ids.slice(0,ids.indexOf(focus)+1));
+        follow(ordered.find(key => !visible(key)));
+      });
+    }
+  }
+  function manual() {
+    manualUntil = performance.now()+8000;
+    schedule(8100,()=>follow());
+  }
+  function nudge(direction) {
+    manual();
+    scroll(Math.round(rail.scrollLeft/step()) + direction * Math.max(1,capacity()-1));
+  }
+  listen(button('prev'),'click',()=>nudge(-1));
+  listen(button('next'),'click',()=>nudge(1));
+  listen(button('follow'),'click',()=>{manualUntil=0; follow(ids[0],true);});
+  listen(rail,'scroll',() => { controls(); onMove(); });
+  listen(rail,'wheel',manual);
+  listen(rail,'pointerdown',e=>{
+    manual(); suppressClick=false;
+    if (e.pointerType==='mouse' && e.button===0) pointer={id:e.pointerId,x:e.clientX,left:rail.scrollLeft};
+  });
+  listen(rail,'pointermove',e=>{
+    if (!pointer || e.pointerId!==pointer.id || !(e.buttons&1)) return;
+    const delta=pointer.x-e.clientX;
+    if (!dragging && Math.abs(delta)<5) return;
+    if (!dragging) rail.setPointerCapture(e.pointerId);
+    dragging=suppressClick=true;
+    rail.scrollLeft=pointer.left+delta;
+  });
+  function release() {
+    if (dragging) scroll(Math.round(rail.scrollLeft/step()));
+    dragging=false; pointer=null;
+  }
+  listen(rail,'pointerup',release);
+  listen(rail,'pointercancel',release);
+  listen(rail,'lostpointercapture',release);
+  listen(rail,'keydown',e=>{
+    const i=roster.findIndex(s=>s.id===e.target.dataset.id);
+    const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:roster.length-1}[e.key];
+    if (!Number.isInteger(to)) return;
+    e.preventDefault(); manual();
+    const t=clamp(to,0,roster.length-1);
+    cells.get(roster[t].id).focus({preventScroll:true});
+    if (!visible(roster[t].id)) scroll(t-Math.floor(capacity()/2));
+  });
+  function controls() {
+    button('prev').disabled=rail.scrollLeft<=1;
+    button('next').disabled=rail.scrollLeft+rail.clientWidth>=rail.scrollWidth-1;
+    button('follow').disabled=!ids.length;
+  }
+  function resize() {
+    controls();
+    if (ids.length && !root.hidden) follow(ids[0]);
+    onMove();
+  }
+  signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
+  return {cells,rail,resize, update(next, seek) {
+    for (const {id,index} of roster) {
+      const lane = next.byId.get(id), tile = cells.get(id);
+      const before = frame?.byId.get(id);
+      if (lane.key===before?.key && lane.intensity===before.intensity) continue;
+      tile.dataset.state = lane.state;
+      tile.title = [lane.name,lane.label,lane.work].filter(Boolean).join(' · ');
+      tile.setAttribute('aria-label',tile.title);
+      const d=waveform(index,lane.state,lane.intensity);
+      tile.querySelectorAll('.ddd-wave path').forEach(p=>p.setAttribute('d',d));
+    }
+    frame=next;
+    const keys = next.active.map(s=>s.id);
+    const changed = keys.join()!==ids.join();
+    const added = keys.find(id=>!ids.includes(id));
+    ids=keys;
+    controls();
+    if (changed || seek) follow(added || ids[0],seek);
+    onMove();
+  }};
+}
+
+
+// Paths live in the same coordinate space as the scrolling scene. Measure the
+// actual waveform, bubble and image boxes after scrolling, zoom and rotation.
+const anchors = [[.445,.086],[.596,.216],[.255,.405],[.731,.54],[.488,.32],[.61,.4],[.35,.215]];
+function drawWires(root, strip, frame) {
+  if (!frame || root.hidden || !root.isConnected) return;
+  const svg = root.querySelector('.ddd-wires');
+  const origin = svg.getBoundingClientRect(), body = root.querySelector('.ddd-person').getBoundingClientRect();
+  if (!body.height || !origin.width) return;
+  const point = n => [body.left-origin.left + body.width*anchors[n][0],body.top-origin.top+body.height*anchors[n][1]];
+  const rail = strip.rail.getBoundingClientRect();
+  const goal = root.querySelector('.ddd-objective').getBoundingClientRect();
+  const paths = [];
+  const active = frame.active.filter(({id})=>{
+    const rect = strip.cells.get(id).getBoundingClientRect();
+    const mid = rect.left+rect.width/2;
+    return mid>=rail.left+5 && mid<=rail.right-5;
+  }).sort((a,b)=>strip.cells.get(a.id).offsetLeft - strip.cells.get(b.id).offsetLeft);
+  const dock = active.length===1 ? [4] : active.length===2 ? [0,4] : [0,1,4,6,5,2,3];
+  const used = new Set();
+  function line(key,d,color,x,y,flow) {
+    used.add(key);
+    let g = svg.querySelector('[data-wire="'+key+'"]');
+    if (!g) {
+      g=document.createElementNS(svg.namespaceURI,'g');
+      g.dataset.wire=key;
+      g.setAttribute('class',flow?'ddd-flow':'ddd-lead');
+      g.innerHTML = (flow?'<path class="ddd-glow"/><path/><path pathLength="100" class="ddd-dots"/>':'<path/>')+
+        '<circle class="ddd-halo" r="'+(flow?11:7)+'"/><circle class="ddd-pin" r="'+(flow?6:4.5)+'"/>';
+      svg.append(g);
+    }
+    g.style.color=color;
+    for (const p of g.querySelectorAll('path')) if (p.getAttribute('d')!==d) p.setAttribute('d',d);
+    for (const c of g.querySelectorAll('circle')) {
+      c.setAttribute('cx',x);
+      c.setAttribute('cy',y);
+    }
+  }
+  for (const [i,item] of active.entries()) {
+    const wave = strip.cells.get(item.id).querySelector('.ddd-wave').getBoundingClientRect();
+    const x = wave.left+wave.width/2-origin.left, y = wave.top+wave.height*.65-origin.top;
+    const [endX,endY] = point(dock[i%dock.length]);
+    const side = x < origin.width/2 ? -1 : 1;
+    const margin = Math.min(origin.width*.47,goal.width*.5+14+(side<0?active.length-i-1:i)*14);
+    const bend = origin.width*.5 + side*margin;
+    const shoulder = goal.bottom-origin.top-20;
+    const apex = Math.min(32,(shoulder-y)*.35);
+    const d = ['M',x,y,'C',x,y+apex,bend,y+apex,bend,shoulder,
+      'C',bend,shoulder+32,endX+side*56,endY-5,endX,endY].join(' ');
+    paths.push(['energy-'+item.id,d,strip.cells.get(item.id).style.getPropertyValue('--tone'),endX,endY,true]);
+  }
+  for (const bubble of root.querySelectorAll('.ddd-bubble')) {
+    const slot = Number(bubble.dataset.slot);
+    const rect = bubble.getBoundingClientRect();
+    const [endX,endY]=point(slot);
+    const x = (slot%2 ? rect.left : rect.right)-origin.left, y=rect.top+rect.height*.55-origin.top;
+    const d = ['M',x,y,'H',x+(endX-x)*.25,'L',endX,endY].join(' ');
+    paths.push(['bubble-'+slot,d,bubble.style.getPropertyValue('--tone'),endX,endY,false]);
+  }
+  paths.forEach(args=>line(...args));
+  for (const item of Array.from(svg.children)) if (!used.has(item.dataset.wire)) item.remove();
+}
+
+const timeText = seconds => seconds < 60 ? seconds + 's' :
+  (seconds>=3600 ? Math.floor(seconds/3600)+'h ' : '') + Math.floor(seconds/60)%60+'m';
+const metricData = frame => [
+  ['Timer','Uptime '+timeText(frame.uptime),'Elapsed time since this Chat page opened'],
+  ['Activity','Latency '+ms(frame.latency),'Most recent response · '+frame.latencySource],
+  ['Users',frame.active.length+' active specialist'+(frame.active.length===1?'':'s'),'Verified active work'],
+  ['Hourglass',frame.waiting+' pending','Specialists waiting for a next step'],
+  ['Coins','API cost '+frame.cost,'30-day ledger estimate. + means some requests are unpriced.'],
+  ['TriangleAlert',frame.errors+' error'+(frame.errors===1?'':'s'),'Specialists reporting errors']
+];
+function theme(item) {
+  const channel = channels[item.type], row = catalog[item.type];
+  return [channel?.[0] || row?.[2] || item.title,channel?.[1] || row?.[0] || 'Activity',
+    item.level === 'error' ? red : item.level === 'waiting' ? amber : channel?.[2] || row?.[1] || blue];
+}
+
+function renderEvent(item,slot=null) {
+  const [label,symbol,color]=theme(item);
+  const chat = slot!==null;
+  const node=el('button',chat?'ddd-bubble':'ddd-event');
+  node.type='button';
+  node.dataset.event=item.key;
+  if (chat) node.dataset.slot=String(slot);
+  node.style.setProperty('--tone',color);
+  const heading=el('strong','',chat ? label : item.title);
+  const time=el('time','',stamp(item.at));
+  time.dateTime=new Date(item.at).toISOString();
+  const text=el('span','',chat && item.title!==label && !item.title.startsWith(label+' ') &&
+    !['agent','diagnostics','canvas','delivery'].includes(item.type) ? item.title+' · '+item.detail : item.detail);
+  node.title=[item.title,item.detail,item.extra].filter(Boolean).join(' · ');
+  node.innerHTML='<i>'+icon(symbol)+'</i>';
+  node.append(heading,time,text);
+  return node;
+}
+function showProfile(root, frame, cid) {
+  const $ = selector=>root.querySelector(selector);
+  const set = (where,value)=>{const node=$(where);node.textContent=value;node.title=value;};
+  set('.ddd-profile strong',frame.name);
+  set('.ddd-profile small',frame.conversation==='Main Feed'?'Main agent':'Chat agent');
+  $('.ddd-profile').dataset.live=String(frame.status==='Live');
+  const fields = [['Conversation',frame.conversation],['Chat ID',cid || '—'],['Mode',frame.mode],['Last response',ms(frame.latency)]];
+  $('.ddd-fields').replaceChildren(...fields.flatMap(([k,v])=>{
+    const value=el('dd','',v); value.title=k==='Last response'?frame.latencySource:String(v);
+    return [el('dt','',k),value];
+  }));
+  $('.ddd-runtime').replaceChildren(...frame.runtime.map(([id,value])=>{
+    const [title,symbol,color] = channels[id];
+    const row=el('div','ddd-state');
+    row.style.setProperty('--tone',color);
+    const good=/^(Ready|Verified|Succeeded|Active|Completed|Running|Tracking|Speaking|Listening)$/.test(value);
+    const bad=/^(Failed|Error|Offline|Blocked|Read failed|Stale)$/.test(value);
+    row.dataset.tone=good?'good':bad?'bad':'neutral';
+    row.innerHTML=icon(symbol)+'<b>'+title+'</b>'+icon(good?'CircleCheck':bad?'CircleAlert':'CircleDot');
+    const status=el('span','',value);status.title=value;
+    row.append(status);
+    return row;
+  }));
+  set('.ddd-objective strong',frame.objective.title);
+  set('.ddd-objective small',frame.objective.sub);
+  const progress=$('.ddd-objective progress');
+  if (frame.objective.progress===null) progress.removeAttribute('value');
+  else progress.value=frame.objective.progress;
+  progress.parentElement.hidden=frame.objective.progress===null && !frame.active.length;
+  set('.ddd-objective span',frame.objective.progress===null?'':frame.objective.progress+'%');
+  $('.ddd-metrics').replaceChildren(...metricData(frame).map(([symbol,title,tooltip])=>{
+    const label=el('span','');label.title=tooltip;label.innerHTML=icon(symbol);label.append(title);
+    return label;
+  }));
+}
+
+// One message per source. A completed HTTP request replaces its pending bubble,
+// but both transitions remain available in the time-ordered log.
+function latestChannels(events) {
+  const chosen=[], types=new Set();
+  // Keep our own successful polls from crowding out actual work.
+  const quiet = item => ['diagnostics','agent','history'].includes(item.type) && item.level!=='error';
+  for (const item of [...events.filter(e=>!quiet(e)),...events.filter(quiet)]) {
+    if (types.has(item.type)) continue;
+    types.add(item.type); chosen.push(item);
+    if (chosen.length===4) break;
+  }
+  const slots=[];
+  const reserved={assessment:0,canvas:1,delivery:2,gmail:3};
+  for (const item of chosen) if (Object.hasOwn(reserved,item.type)) slots[reserved[item.type]]=item;
+  for (const item of chosen) if (!slots.includes(item)) {
+    const open=[0,1,2,3].find(i=>!slots[i]);
+    slots[open]=item;
+  }
+  return slots;
+}
+function timeline(root,frames,current,live,playing) {
+  const first=frames[0].now, last=frames.at(-1).now, span=Math.max(1,last-first);
+  const range=root.querySelector('input');
+  range.min=first;
+  range.max=last===first?first+1:last;
+  range.value=live?range.max:current.now;
+  range.disabled=frames.length<2;
+  range.setAttribute('aria-valuetext',stamp(current.now));
+  range.style.setProperty('--pct',(live?100:100*clamp((current.now-first)/span,0,1))+'%');
+  const liveButton=root.querySelector('[data-do=live]');
+  liveButton.querySelector('b').textContent=live?'Live':'Go live';
+  liveButton.querySelector('time').textContent=stamp(current.now);
+  const ticks=root.querySelector('.ddd-ticks');
+  const gap = ticks.clientWidth < 450 ? 4 : 8;
+  let prev=-Infinity;
+  const markers=[];
+  for (const row of frames) {
+    const pct=(row.now-first)/span*100;
+    if (pct-prev<gap/2 || !row.marker) continue;
+    const marker=el('i','');
+    marker.style.left=pct+'%'; marker.style.color=theme(row.marker)[2];
+    marker.title=stamp(row.now)+' · '+row.marker.title;
+    markers.push(marker); prev=pct;
+  }
+  ticks.replaceChildren(...markers);
+  const count=Math.min(frames.length,clamp(Math.floor(ticks.clientWidth/91),2,6));
+  const labels=Array.from({length:count},(_,i)=>stamp(first+span*i/Math.max(1,count-1)).slice(0,span>300000?5:8));
+  root.querySelector('.ddd-times').replaceChildren(...labels.filter((s,i)=>s!==labels[i-1]).map(s=>el('span','',s)));
+  const btn = key=>root.querySelector('[data-do="'+key+'"]');
+  btn('back').disabled=current.now<=first;
+  btn('forward').disabled=live;
+  btn('play').disabled=frames.length<2;
+  const display = (key,play,title) => {
+    const button=btn(key);
+    if (button.title===title) return;
+    button.title=title; button.setAttribute('aria-label',title);
+    button.innerHTML=icon(play?'Play':'Pause');
+  };
+  display('pause',!live,live?'Pause live view':'Resume live view');
+  display('play',!playing,playing?'Pause replay':'Play recorded activity');
+}
+
+
+export function mount(panel,options) {
+  const scope=new AbortController(), {signal}=scope;
+  const header=panel.querySelector('.initiative-debug-header');
+  const old=panel.querySelector('.initiative-debug-content');
+  const title=header.querySelector('h2');
+  const root=el('div','ddd-viz');
+  const $=selector=>root.querySelector(selector);
+  const action=name=>$('[data-do="'+name+'"]');
+  root.innerHTML=layout();
+  root.querySelectorAll('img').forEach(img=>{img.src=portrait;});
+  const badge=el('span','ddd-status');
+  const mark=el('span','ddd-logo');
+  mark.innerHTML='<svg viewBox="0 0 36 32" aria-hidden="true"><path fill="#009cf6" d="M1 2h8q4 0 6 4l5 10-6 13Z"/><path fill="#006bda" d="M14 29 25 6q2-4 6-4h4L22 29Z"/></svg>VP3';
+  const tag=el('span','ddd-tag','DDD');
+  title.prepend(mark);
+  title.append(tag,badge);
+  const iconsAdded=[];
+  for (const [key,symbol] of Object.entries({refresh:'RefreshCw',copy:'Copy',download:'Download',close:'X'})) {
+    const btn=header.querySelector('[data-initiative-debug-'+key+']');
+    btn.setAttribute('aria-label',btn.textContent);
+    btn.title=btn.textContent;
+    btn.insertAdjacentHTML('afterbegin',icon(symbol));
+    iconsAdded.push(btn.firstChild);
+  }
+  const back=el('button','ddd-return','Back to live view');
+  back.type='button';
+  back.hidden=true;
+  header.querySelector('.initiative-debug-actions').prepend(back);
+  panel.classList.add('ddd');
+  old.hidden=true;
+  old.before(root);
+  const detail=el('dialog','ddd-inspect');
+  detail.setAttribute('aria-labelledby','ddd-inspect-title');
+  detail.innerHTML='<div class="ddd-row"><h3 id="ddd-inspect-title"></h3>'+control('dismiss','X','Close detail')+'</div><div class="ddd-inside"></div>';
+  panel.append(detail);
+  const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+  const roster=options.specialists.map(([id,name])=>({id,name})).sort((a,b)=>
+    (firstRow.includes(a.id)?firstRow.indexOf(a.id):99)-(firstRow.includes(b.id)?firstRow.indexOf(b.id):99))
+    .map((row,index)=>({...row,index}));
+  let current=null, paused=null, playing=false, timer=0, raf=0, animate=true;
+  let frames=[], events=[], known=new Set(), filter='', seq=0;
+  let lastSignature='', selection=[], logItems=[];
+  function requestDraw() {
+    if (raf || signal.aborted) return;
+    raf=requestAnimationFrame(()=>{ raf=0; drawWires(root,strip,current); });
+  }
+  const strip=slider(root,roster,requestDraw,reduced,signal);
+  const observer=new ResizeObserver(()=>{ if (!signal.aborted && !root.hidden) {
+    strip.resize(); if (current) timeline(root,frames,current,!paused,playing);
+  }});
+  for (const node of [root,strip.rail,$('.ddd-person'),$('.ddd-stage')]) observer.observe(node);
+  const on=(node,type,fn)=>node.addEventListener(type,fn,{signal});
+  function motionChange() {
+    const off=reduced.matches || !animate;
+    root.dataset.still=String(off);
+    action('motion').setAttribute('aria-pressed',String(!off));
+    action('motion').disabled=reduced.matches;
+    action('motion').title=reduced.matches?'Motion reduced in device settings':'Animate waveforms and connections';
+    strip.resize();
+  }
+  on(reduced,'change',motionChange);
+  motionChange();
+  const filtered = list => filter ? list.filter(e=>filter==='specialists' ? current.byId.has(e.type) : e.level===filter) : list;
+  function displayList() {
+    const items=filtered(current.events);
+    const list=$('.ddd-list');
+    list.replaceChildren(...items.slice(0,6).map(e=>renderEvent(e)));
+    if (!items.length) list.append(el('p','ddd-empty',filter?'No matching events':'Waiting for events'));
+    $('.ddd-filter').classList.toggle('selected',!!filter);
+  }
+  function paint(frame,seek=false) {
+    const before=current;
+    current=frame;
+    root.toggleAttribute('data-history',!!paused);
+    root.dataset.playing=String(playing);
+    badge.textContent=paused ? playing?'Replay':'Paused' : frame.status;
+    badge.dataset.live=String(!paused && frame.status==='Live');
+    strip.update(frame,seek);
+    showProfile(root,frame,options.conversationId);
+    if (seek || frame.events!==before?.events) {
+      const chats=$('.ddd-chats');
+      const bubbles=latestChannels(frame.events);
+      if (selection.join()!==bubbles.map(e=>e.key).join()) {
+        selection=bubbles.map(e=>e.key);
+        chats.replaceChildren(...bubbles.map((e,i)=>renderEvent(e,i)));
+      }
+      displayList();
+    }
+    timeline(root,frames,current,!paused,playing);
+    requestDraw();
+  }
+  // A bounded, in-memory replay of observed state changes, per open dialog.
+  // The time slider selects the last sample at or before the requested time.
+  function update(input) {
+    if (signal.aborted || !options.live()) return;
+    const prior=frames.at(-1);
+    const frame=project(input,options,roster,prior);
+    const incoming=frame.updates.filter(item=>!known.has(item.key));
+    delete frame.updates;
+    for (const item of incoming) { known.add(item.key); item.seq=++seq; }
+    if (known.size>640) known=new Set(Array.from(known).slice(-400));
+    if (incoming.length) {
+      events=incoming.concat(events).sort((a,b)=>b.at-a.at || b.seq-a.seq).slice(0,160);
+      frame.marker=events[0];
+    }
+    const signature=JSON.stringify([frame.name,frame.status,frame.conversation,frame.mode,frame.observed,frame.objective,
+      frame.runtime,frame.latency,frame.cost,frame.lanes.map(x=>[x.key,x.intensity])]);
+    if (prior && !incoming.length && signature===lastSignature) return;
+    lastSignature=signature;
+    frame.now=Math.max(frame.now,(prior?.now||0)+1);
+    frame.events=events;
+    frames.push(frame);
+    while (frames.length>180 || frames.length>1 && frame.now-frames[0].now>300000) frames.shift();
+    if (!paused) paint(frame);
+    else timeline(root,frames,current,false,playing);
+  }
+  function stopPlayback() {
+    clearTimeout(timer);playing=false;
+  }
+  function choose(frame) {
+    stopPlayback();
+    paused=frame||null;
+    paint(paused || frames.at(-1),true);
+  }
+  function next() { return frames.find(f=>f.now>current.now); }
+  function advance() {
+    const upcoming=next();
+    if (!upcoming) { choose(null); return; }
+    timer=setTimeout(()=>{
+      if (signal.aborted || !options.live()) return;
+      paused=upcoming; paint(paused,true); advance();
+    },clamp((upcoming.now-current.now)/4,240,2200));
+  }
+  function play() {
+    if (playing) { choose(current); return; }
+    if (!paused || !next()) paused=frames[0];
+    playing=true; paint(paused,true); advance();
+  }
+  function diagnostics(id) {
+    if (!options.live()) return;
+    if (detail.open) detail.close();
+    choose(null);root.hidden=true;old.hidden=false;back.hidden=false;
+    panel.classList.add('ddd-details');
+    panel.scrollTop=0;
+    back.focus({preventScroll:true});
+    if (id) {
+      options.inspect(id);
+      panel.querySelector('#initiativeDebugDetailTitle').scrollIntoView({block:'center'});
+    }
+  }
+  on(back,'click',()=>{
+    old.hidden=true;root.hidden=false;back.hidden=true;
+    panel.classList.remove('ddd-details');
+    panel.scrollTop=0;
+    choose(null);strip.resize();action('details').focus({preventScroll:true});
+  });
+  function inspect(item) {
+    const inside=detail.querySelector('.ddd-inside');
+    inside.replaceChildren();
+    const headline=detail.querySelector('h3');
+    if (item) {
+      headline.textContent=item.title;
+      inside.append(el('time','',new Date(item.at).toLocaleString()),el('p','',item.detail));
+      if (item.extra) inside.append(el('p','',item.extra));
+      if (current.byId.has(item.type)) {
+        const button=el('button','ddd-more','View current specialist diagnostics');
+        button.type='button';button.dataset.specialist=item.type;
+        inside.append(button);
+      }
+    } else {
+      headline.textContent='Agent activity';
+      logItems=filtered(current.events);
+      inside.append(el('p','',logItems.length+' events · '+stamp(current.now)));
+      inside.append(...logItems.map(e=>renderEvent(e)));
+    }
+    if (!detail.open) detail.showModal();
+    detail.scrollTop=0;
+  }
+  on(detail,'click',e=>{
+    const btn=e.target.closest('button');
+    if (btn?.dataset.do==='dismiss') detail.close();
+    if (btn?.dataset.specialist) diagnostics(btn.dataset.specialist);
+    if (btn?.dataset.event) inspect(logItems.find(v=>v.key===btn.dataset.event));
+  });
+  on(detail,'close',()=>{logItems=[];});
+  on(detail,'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
+  on($('.ddd-filter select'),'change',e=>{filter=e.target.value;displayList();});
+  on($('input'),'input',e=>choose(frames.findLast(f=>f.now<=Number(e.target.value)) || frames[0]));
+  on(root,'click',e=>{
+    const btn=e.target.closest('button');
+    if (!btn || !current) return;
+    if (btn.dataset.id) { diagnostics(btn.dataset.id);return; }
+    if (btn.dataset.event) { inspect(current.events.find(row=>row.key===btn.dataset.event));return; }
+    switch (btn.dataset.do) {
+      case 'motion': animate=!animate; motionChange(); break;
+      case 'pause': choose(paused?null:current);break;
+      case 'expand': {
+        const expanded=root.classList.toggle('ddd-expanded');
+        btn.title=expanded?'Restore sidebars':'Expand live ticker';
+        btn.setAttribute('aria-label',btn.title);
+        btn.innerHTML=icon(expanded?'Minimize2':'Maximize2');
+        break;
+      }
+      case 'back': choose(frames.findLast(f=>f.now<current.now)||frames[0]);break;
+      case 'forward': choose(next());break;
+      case 'play': play();break;
+      case 'live': choose(null);break;
+      case 'log': inspect();break;
+      case 'details': diagnostics();break;
+    }
+  });
+  const clockTimer=setInterval(()=>{
+    if (!current || paused || root.hidden || !options.live()) return;
+    const now=Date.now();
+    $('[data-do=live] time').textContent=stamp(now);
+    const uptime=$('.ddd-metrics span');
+    if (uptime) uptime.lastChild.textContent='Uptime '+timeText(Math.floor(performance.now()/1000));
+  },1000);
+  function destroy() {
+    stopPlayback();
+    clearInterval(clockTimer);scope.abort();observer.disconnect();cancelAnimationFrame(raf);
+    if (detail.open) detail.close();
+    detail.remove(); root.remove();back.remove();tag.remove();mark.remove();badge.remove();
+    iconsAdded.forEach(node=>node.remove());
+    old.hidden=false; panel.classList.remove('ddd','ddd-details');
+    frames=[]; events=[];current=paused=null;known.clear();
+  }
+  return {update,destroy,diagnostics};
+}
+

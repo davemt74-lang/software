@@ -84,7 +84,7 @@ try{
         $overlay=$release['overlay_id']??'';
         $build=is_string($overlay)&&preg_match('/^[a-f0-9]{12}$/D',$overlay)?$overlay:
             (is_string($commit)&&preg_match('/^[a-f0-9]{40}$/D',$commit)?substr($commit,0,12):'');
-        $health=vp3_initiative_worker_health_v1($pdo,$user,$agentId,$liveConversationId);
+        $health=vp3_initiative_worker_health_v1($pdo,$user,$agentId,$liveConversationId,includeProgress:true);
         try{
             require_once dirname(__DIR__).'/includes/agent-initiative-eyes-v1.php';
             $eyes=vp3_initiative_eyes_status_v1($pdo,$user,['agent_id'=>$agentId,'conversation_id'=>$liveConversationId]);

@@ -72,6 +72,9 @@ $cognitivePresentationAssetBuild = $cognitivePresentationBuild . '-' . $cognitiv
 $cognitivePresentationAssetBuild .= '-' . substr(hash('sha256',
     hash_file('sha256', __DIR__ . '/chat-cognitive-presentation-v510.js')
     . hash_file('sha256', __DIR__ . '/chat-cognitive-presentation-v510.css')
+    . hash_file('sha256', __DIR__ . '/chat-ddd-live-v1.js')
+    . hash_file('sha256', __DIR__ . '/chat-ddd-live-v1.css')
+    . hash_file('sha256', __DIR__ . '/chat-ddd-icons-v1.js')
 ), 0, 12);
 $notificationDrawerAssetBuild = $notificationDrawerBuild . '-' . $cognitiveContextBuild . '-' . $cognitiveTurnBuild . '-' . $cognitiveContinuityBuild . '-' . $cognitiveFollowthroughBuild . '-' . $cognitiveSupervisionBuild . '-' . $cognitiveAutonomyBuild . '-' . $cognitivePortfolioBuild . '-' . $cognitiveForecastBuild . '-' . $cognitiveOptimizationBuild . '-' . $cognitiveResourceBudgetBuild . '-' . $cognitiveReplanningBuild . '-' . $cognitiveCommitmentProtectionBuild . '-' . $cognitiveEconomicsBuild . '-' . $cognitiveBudgetGovernanceBuild . '-' . $cognitiveValueRoiBuild . '-' . $cognitiveDecisionCalibrationBuild . '-' . $cognitiveCurrentStateBuild . '-mission-notices-a5c8-20261011-profile-priority-v1341-20261027-eyes-v1342-activity-v1348r2-longfellow-r3';
 $browserContextBuild = 'browser-context-v2130-20260919';
@@ -831,6 +834,7 @@ $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-
         'agentId'=>(int)($activeUserAgent['id'] ?? 0),
         'workingAttentionBinding'=>$workingAttentionBinding,
         'specialistLabels'=>array_column(vp3_specialist_catalog_v1(),'label','id'),
+        'debugCanvas'=>url('/chat-ddd-live-v1.js?v=' . $cognitivePresentationAssetBuild),
         'greetingPreview'=>($_GET['greeting_preview']??'')==='1',
         'liveContext'=>true,
         'initiativeRuntime'=>true,
