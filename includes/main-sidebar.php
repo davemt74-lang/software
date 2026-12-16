@@ -149,6 +149,7 @@ if(isset($mainSidebarLinkIndex['music_workspace'])){
     $musicLinks=[
         'music_workspace'=>['Music Workspace','/music-workspace.php','♫'],
         'music_library'=>['Music Library','/music-library.php','♪'],
+        'music_soundbase'=>['My Soundbase','/my-soundbase.php','≋'],
         'music_releases'=>['Releases','/music-releases.php','◈'],
         'music_player'=>['Music Player','/player.php','▶'],
     ];

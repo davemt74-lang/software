@@ -108,6 +108,7 @@ function member_navigation_active_key(?string $scriptName = null): string
         'production-desk.php'=>'productions',
         'music-workspace.php'=>'music_workspace',
         'music-library.php'=>'music_library',
+        'my-soundbase.php'=>'music_soundbase',
         'music-releases.php'=>'music_releases',
         'player.php'=>'music_player',
     ];
@@ -121,7 +122,7 @@ function member_navigation_section_label(string $key): string
         'messages','contacts','connections','knowledge','media_library','phone_tracking','canvases','local_knowledge','memory','transcriptions','calendar'=>'Workspace',
         'meetings','scheduling','appointment_lifecycle','commerce','campaigns','advertising','rewards','claim_terminal','profile_commerce','profile_commerce_delivery','profile_commerce_refunds'=>'Business',
         'team','team_scheduling','team_workspaces'=>'Team',
-        'music_workspace','music_library','music_releases','music_player'=>'Music',
+        'music_workspace','music_library','music_soundbase','music_releases','music_player'=>'Music',
         'account','homeserver','hosting','apps','client_updates','plugins','subscription','token_packs','ai_usage'=>'Account',
         'specialist_training'=>'Build & Host',
         'admin'=>'Administration',

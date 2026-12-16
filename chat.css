@@ -6077,3 +6077,11 @@ body.chat-create-modal-open{
   .brief-item .brief-callback-actions > :is(a,button) { flex: 1 1 8rem; min-width: 0; }
   .brief-item form { padding: .5rem; }
 }
+
+.message-body .music-folder-card{display:grid;gap:5px;max-width:460px;box-sizing:border-box;padding:17px;border:1px solid #dde2e4;background:#fff;border-radius:15px;color:#1d252b;overflow-wrap:anywhere}
+.music-folder-card small{color:#096758;font-size:13px;font-weight:700}
+.music-folder-card strong{font-size:19px;line-height:1.3}
+.music-folder-card span{font-size:14px;color:#57616b}
+.music-folder-card div{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.music-folder-card :is(a,button){display:inline-flex;align-items:center;justify-content:center;padding:8px 14px;border:1px solid #d6dadd;border-radius:10px;min-height:44px;box-sizing:border-box;font:inherit;font-weight:650;font-size:14px;text-decoration:none;color:#202226;background:white;cursor:pointer}
+.music-folder-card a{color:white;background:#202226;border-color:#202226}

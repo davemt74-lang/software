@@ -6,7 +6,8 @@ require_login();
 header('Cache-Control: private, no-store');
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+$soundbaseNonce=base64_encode(random_bytes(18));
+header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-{$soundbaseNonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
 header('X-Robots-Tag: noindex, nofollow');
 $user=current_user();$pdo=db();
 $base=url('/my-soundbase.php');
@@ -27,7 +28,8 @@ try{
             if(!is_string($_POST['id']??null)||$_POST['id']==='')stem_library_invalid();
             $ref=stem_library_page($pdo,$user,['view'=>'references','item'=>$_POST['id']])['items'][0];
             $wav=stem_soundbase_asset($pdo,(int)$user['id'],(int)$ref['track_id'],$ref['asset_id'],'download');
-            header('Content-Type: audio/wav');
+            // This POST is a file download. WebKit can hand audio/wav to its media player even with attachment set.
+            header('Content-Type: application/octet-stream');
             header('Content-Disposition: attachment; filename="VP3-reference-'.(int)$ref['id'].'.wav"');
             echo $wav;exit;
         }
@@ -65,10 +67,35 @@ require_once __DIR__.'/includes/stem-learning-view.php';
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>My Soundbase · VP3 Studio</title>
-<link rel="stylesheet" href="<?= e(url('/stem-learning.css?v='.substr(hash_file('sha256',__DIR__.'/stem-learning.css'),0,12))) ?>">
+<link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>">
+<link rel="stylesheet" href="<?= e(url('/assets/css/music-soundbase-v1.css?v='.filemtime(__DIR__.'/assets/css/music-soundbase-v1.css'))) ?>">
 </head><body>
-<main>
-<header><a href="<?= e(url('/profile-agent.php?tab=agent')) ?>">← Profile Agent</a><span>VP3 / Studio</span></header>
+<div class="chat-app">
+<?php
+// Keep the shared shell's JSON configuration separate from the private history.
+// Only known, data-only assignments receive this response's script nonce.
+ob_start();
+$mainSidebarUser=$memberHeaderUser=$user;
+$mainSidebarActive='music_soundbase';
+$memberHeaderSection='Music';
+$memberHeaderTitle='My Soundbase';
+$memberHeaderSubtitle='Private artist history';
+require __DIR__.'/includes/main-sidebar.php';
+?>
+<div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
+<main class="chat-main sb-main">
+<?php
+require __DIR__.'/includes/member-header.php';
+$shell=(string)ob_get_clean();
+echo preg_replace_callback(
+    '~<script( data-chat-notification-drawer-config)?>(window\.VP3_(?:ORB_CONFIG|FOOTER_MEDIA_V1|PHONE_WORKSPACE_V1|PHONE_TEST_MODE_V1|CHAT_SIDEBAR_UNREAD_V1|AGENT_PHONE_SHELL_V1|RECORDINGS_V198_CONFIG|GITHUB_ADMIN_UPDATES_V1|NOTIFICATION_DRAWER))=(\{[^<]*\});(window\.STONEFELLOW_NOTIFICATION_DRAWER=window\.VP3_NOTIFICATION_DRAWER;)?</script>~',
+    static function(array $match)use($soundbaseNonce):string{
+        if(!is_object(json_decode($match[3])))return $match[0];
+        return '<script'.$match[1].' nonce="'.e($soundbaseNonce).'">'.$match[2].'='.$match[3].';'.($match[4]??'').'</script>';
+    },$shell
+);
+?>
+<div class="sb-scroll"><div class="sb-page">
 <div class="title"><div><span class="kicker">Private artist history</span><h1>My Soundbase</h1></div>
 <?php if(!$error): ?><span class="pill">AI Listening · <?= $listening?'On':'Off' ?></span><?php endif; ?></div>
 <?php if($error): ?>
@@ -136,4 +163,4 @@ else stem_learning_passage($row,$library['parents'],$href); ?>
 <?php if($library['more']): ?><a href="<?= $href($nav+['page'=>$page+1]) ?>">Older →</a><?php endif; ?></div>
 <?php endif; ?>
 <?php endif; ?>
-</main></body></html>
+</div></div></main></div></body></html>

@@ -118,6 +118,14 @@ define('STONEFELLOW_ROOT',sys_get_temp_dir().'/vp3-intake-native-'.bin2hex(rando
 $processes=[];$directory=null;
 try{
     music_intake_native_reset($pdo);music_intake_native_host($pdo);$suite=music_intake_test_run();$user=$suite['user'];$audio=$suite['audio'];$small=$suite['small_audio'];$portable=$GLOBALS['musicIntakeTestChecks'];
+    require_once dirname(__DIR__).'/includes/music-folder-v1.php';
+    music_folder_schema_v1($pdo);
+    music_folder_schema_v1($pdo);
+    $code=music_folder_manage_v1($pdo,$user,1,'connect')['code'];
+    $token=music_folder_scan_v1($pdo,'pair',$code,[],[])['token'];
+    music_intake_test_check(music_folder_scan_v1($pdo,'probe',$token,[],[])['chunk_bytes']>0,'folder link and scope round trip on native MySQL');
+    music_folder_manage_v1($pdo,$user,1,'disconnect');
+    music_intake_test_reject(fn()=>music_folder_scan_v1($pdo,'probe',$token,[],[]),401,'native MySQL disconnect revokes a scanner key');
     $directory=sys_get_temp_dir().'/music-intake-native-race-'.bin2hex(random_bytes(8));mkdir($directory,0700);file_put_contents($directory.'/chunk.bin',substr($audio,0,65536));
     $request=music_intake_test_request($audio);$start=music_intake_test_action($pdo,$user,'start',$request);$id=$start['session']['session_id'];$manifest=['root'=>STONEFELLOW_ROOT,'session_id'=>$id,'user_id'=>11];music_intake_native_write($directory.'/manifest.json',$manifest);
     $processes['writer']=music_intake_native_spawn('chunk-hold','chunk-writer',$directory);music_intake_native_wait(static fn():bool=>is_file($directory.'/chunk-written'),'fsynced bytes before durable acknowledgement');

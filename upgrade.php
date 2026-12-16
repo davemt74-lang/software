@@ -12,6 +12,7 @@ require_once __DIR__.'/includes/agent-media-research-v1.php';
 require_once __DIR__.'/includes/music-performance-v1.php';
 require_once __DIR__.'/includes/music-catalog-review-v1.php';
 require_once __DIR__.'/includes/music-intake-v1.php';
+require_once __DIR__.'/includes/music-folder-v1.php';
 require_once __DIR__.'/includes/music-stem-recovery-v1.php';
 require_once __DIR__.'/includes/stem-soundbase-schema.php';
 require_once __DIR__.'/includes/agent-operator-owner-phone-v1.php';
@@ -408,6 +409,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_music_performance_ready_v1($schemaConnection)
         && music_catalog_review_ready_v1($schemaConnection)
         && music_intake_ready_v1($schemaConnection)
+        && music_folder_ready_v1($schemaConnection)
         && music_stem_recovery_ready_v1($schemaConnection)
         && stem_soundbase_ready($schemaConnection)
         && vp3_phone_sms_assignment_schema_ready_v111($schemaConnection)
@@ -698,6 +700,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_music_performance_schema_v1($pdo);
             music_catalog_review_schema_v1($pdo);
             music_intake_schema_v1($pdo);
+            music_folder_schema_v1($pdo);
             music_stem_recovery_schema_v1($pdo);
             stem_soundbase_install($pdo);
             vp3_phone_ensure_schema_v100($pdo);
