@@ -64,3 +64,8 @@
 #phone-location.phone-canvas-open>.phone-header,#phone-location.phone-canvas-open>#phone-dock{display:none!important}
 #phone-location.phone-canvas-open #phone-agent{position:fixed;inset:0;z-index:100;box-sizing:border-box;width:100%;height:var(--phone-viewport-height,100dvh);max-height:none;padding:0;background:#fff}
 .phone-canvas-open .phone-agent-workspace{padding:0!important;height:100%;max-width:none;width:100%;margin:0}.phone-canvas-open .phone-agent-detail{gap:0}.phone-canvas-open .phone-agent-detail-top{padding:4px 8px;border-bottom:1px solid #d2e0d9}.phone-canvas-open .phone-agent-detail>[data-agent-actions]{display:none}.phone-canvas-open .phone-agent-feedback:empty{display:none}
+
+.phone-inbox-replies:not([hidden]){display:grid;gap:.4rem;margin-bottom:.75rem}
+.phone-inbox-replies .phone-inbox-reply{display:flex;align-items:baseline;gap:.65rem;min-width:0;min-height:44px;margin:0;padding:.65rem .85rem;text-align:left;color:#16463e;background:#edf7f3;border:1px solid #c3e2d7;border-radius:.8rem}
+.phone-inbox-reply strong{font-size:.8rem;white-space:nowrap}
+.phone-inbox-reply span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;font-size:.9rem}

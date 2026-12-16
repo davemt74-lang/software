@@ -159,7 +159,7 @@ try {
   await wake();
   await connection.click();const toggle=page.getByRole('switch',{name:'Notifications',exact:true});await toggle.waitFor();
   assert.equal(await toggle.isChecked(),false);await toggle.check();
-  await page.getByText('Notifications allowed · subscription saved.',{exact:true}).waitFor();
+  await page.getByText('Phone permission granted. Server delivery needs attention.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.phonePushFixture.calls),1);
   assert.deepEqual(pushActions,['push_switch','push_register']);
   assert.ok(await toggle.isChecked());
@@ -167,6 +167,7 @@ try {
   device.push.delivery_ready=true;
   device.push.delivery={state:'ready',enabled:true,ready:true,worker:{state:'observed',last_observed_epoch:Math.floor(Date.now()/1000),transport_ready:true},last_test:null};
   await wake();
+  await page.getByText('Notifications allowed · subscription saved.',{exact:true}).waitFor();
   const testPush=page.getByRole('button',{name:'Send test notification',exact:true});await testPush.waitFor();
   await page.waitForFunction(()=>!document.getElementById('phone-push-test').disabled);
   assert.deepEqual(pushActions,['push_switch','push_register'],'ready status never sends automatically');

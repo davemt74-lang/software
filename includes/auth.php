@@ -148,6 +148,15 @@ function logout_user(): void
 {
     $user = current_user();
     if ($user && function_exists('agent_activity_v101_logout')) agent_activity_v101_logout($user);
+    if ($user && session_id() !== '') {
+        try {
+            $pdo=db();
+            if ($pdo && table_exists('vp3_main_push_v1')) {
+                $pdo->prepare('DELETE FROM vp3_main_push_v1 WHERE owner_user_id=? AND session_hash=?')
+                    ->execute([(int)$user['id'],hash('sha256','vp3-main-push:'.session_id())]);
+            }
+        } catch (Throwable) { error_log('VP3 Main Feed subscription logout cleanup unavailable.'); }
+    }
     unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
     reset_current_user_cache();
     session_regenerate_id(true);

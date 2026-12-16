@@ -1221,6 +1221,7 @@
       drawer.querySelector('[data-agent-top-of-mind]')?.remove();
     }
     drawer.hidden = false;
+    if (cfg.mainPush) window.VP3MainPushOpenV1?.(drawer);
     backdrop.hidden = false;
     requestAnimationFrame(() => {
       if (transition !== drawerTransition) return;

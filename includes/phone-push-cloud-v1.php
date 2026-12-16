@@ -1,0 +1,53 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/main-feed-push-worker-v1.php';
+
+/** Both CLI schedulers share the same file lock, phone leases and Main Feed cursors.
+ * Reserve one of the three provider attempts for Main Feed only when there is work. */
+function vp3_cloud_push_dispatch_v1(PDO $pdo,int $now,?callable $exchange=null):array
+{
+    if(PHP_SAPI!=='cli'||vp3_phone_transaction_active_v1($pdo))throw new LogicException('CLI delivery requires a released transaction.');
+    $main='idle';
+    try{$main=vp3_main_push_tick_v1($pdo,$now,$exchange);}
+    catch(Throwable $error){$main='unavailable';error_log('VP3 Main Feed notification check failed ('.get_class($error).').');}
+    $send=static fn(array $subscription,array $vapid,string $payload,array $options):array=>
+        vp3_phone_push_worker_send_v1($pdo,$subscription,$vapid,$payload,$options,$exchange);
+    $result=vp3_phone_push_delivery_run_v1($pdo,$main==='idle'?3:2,'vp3_phone_push_source_current_v1',$send,time());
+    return $result+['main_feed'=>$main];
+}
+
+/** The general Cloud cron can carry an enabled queue when the dedicated cron is absent.
+ * Never switch on administration, enroll a device or send from an HTTP request. */
+function vp3_cloud_push_backup_v1(PDO $pdo,int $now,?callable $exchange=null):string
+{
+    if(PHP_SAPI!=='cli'||vp3_phone_transaction_active_v1($pdo)||!vp3_phone_push_delivery_ready_v1($pdo))return 'idle';
+    $cfg=vp3_phone_push_delivery_config_v1($pdo);
+    if(!$cfg||!(int)$cfg['enabled'])return 'off';
+    $due=static fn(array $c):bool=>(int)$c['worker_epoch']<=$now-(($c['worker_code']??'')==='cloud_backup'?55:VP3_PHONE_PUSH_DELIVERY_WORKER_FRESH_V1);
+    if(!$due($cfg))return 'covered';
+
+    $directory=STONEFELLOW_ROOT.'/private/phone-push-v1';
+    if(!is_dir($directory)&&!@mkdir($directory,0700,true)&&!is_dir($directory))return 'unavailable';
+    $lock=@fopen($directory.'/worker.lock','c+');
+    if(!$lock)return 'unavailable';
+    try{
+        if(!flock($lock,LOCK_EX|LOCK_NB))return 'busy';
+        $cfg=vp3_phone_push_delivery_config_v1($pdo);
+        if(!$cfg||!$cfg['enabled']||!$due($cfg))return 'covered';
+        $transport=vp3_phone_push_transport_ready_v1();
+        if(!$transport['available']){
+            vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>false,'code'=>$transport['code']]);
+            return 'transport_unavailable';
+        }
+        try{vp3_phone_notification_reconcile_v1($pdo,$now);}
+        catch(Throwable){error_log('VP3 notification reconciliation will retry on the next tick.');}
+        try{
+            require_once __DIR__.'/phone-agent-workspace-worker-v1.php';
+            vp3_phone_agent_workspace_sweep_v1($pdo,$now,3);
+        }catch(Throwable $error){error_log('VP3 Phone inbox check unavailable ('.get_class($error).').');}
+        vp3_cloud_push_dispatch_v1($pdo,$now,$exchange);
+        vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>'cloud_backup']);
+        vp3_phone_push_delivery_prune_v1($pdo,time(),100);
+        return 'checked';
+    }finally{fclose($lock);}
+}

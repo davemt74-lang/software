@@ -172,6 +172,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <p><a id="phone-push-server-setup" href="admin/phone.php#phone-push" hidden>Open server notification setup</a></p>
         <div id="phone-push-controls" hidden>
           <label class="phone-profile-check"><input type="checkbox" role="switch" id="phone-notification-switch" aria-label="Notifications" checked disabled> Notifications <strong id="phone-notification-value">On</strong></label>
+          <button id="phone-push-reconnect" type="button" class="secondary" hidden>Allow notifications</button>
           <button id="phone-push-test" type="button" class="secondary" hidden>Send test notification</button>
           <p id="phone-push-feedback" role="status"></p>
           <p id="phone-push-test-state" role="status"></p>

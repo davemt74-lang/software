@@ -73,6 +73,8 @@
       value.agent={id:raw.agent.id,name:raw.agent.name};value.conversation_id=raw.conversation_id;
       value.scope_revision=raw.scope_revision;value.counts=raw.counts===null?null:counts(raw.counts);value.preferences={notifications_enabled:raw.preferences.notifications_enabled};
     }else check(raw.scope_revision===null);
+    if(raw.state==='approval_required'&&['owner_session_only','pairing_changed','renew_approval','agent_unavailable','discussion_unavailable'].includes(raw.approval_reason))
+      value.approval_reason=raw.approval_reason;
     if(raw.authorization_mode==='paired_device')value.authorization_mode='paired_device';
     return value;
   }
@@ -115,7 +117,7 @@
   }
   window.VP3PhoneAgentWorkspaceContractV1=Object.freeze({status,item,page,detail,scopeResponse,createState});
 
-  window.VP3PhoneAgentWorkspaceV1=({shell,health})=>{
+  window.VP3PhoneAgentWorkspaceV1=({shell,health,readReplies,seenReplies})=>{
     const root=document.getElementById('phone-location'),panel=document.getElementById('phone-agent');
     const host=document.getElementById('phone-agent-workspace'),enrollment=document.getElementById('phone-agent-enrollment');
     if(!root||!panel||!host||!enrollment||!shell)return null;
@@ -144,7 +146,31 @@
     const empty=make('p','','phone-agent-empty');empty.hidden=true;
     const more=button('Load more',()=>loadFeed(true),'secondary phone-agent-more');more.hidden=true;
     const callBanner=make('aside','','phone-agent-email-call-banner');callBanner.hidden=true;callBanner.setAttribute('aria-label','Exact email call review');
-    const feed=make('div');feed.append(head,callBanner,filterBar,list,empty,more);
+    const replies=make('section','','phone-inbox-replies');replies.hidden=true;replies.setAttribute('aria-label','Incoming Chat replies');
+    const feed=make('div');feed.append(head,callBanner,filterBar,replies,list,empty,more);
+    let replySerial=0;
+    function clearReplies(){replySerial++;replies.replaceChildren();replies.hidden=true;}
+    async function refreshReplies(){
+      if(!readReplies||!visible||!live()||opened||!['all','for_you'].includes(selected))return;
+      const held=captured(),serial=++replySerial;
+      const currentView=()=>serial===replySerial&&current(held)&&visible&&live()&&!opened;
+      try{
+        // Use only this phone's existing paired transcript. Outgoing requests
+        // and general owner Chat history never become incoming Inbox cards.
+        const result=await readReplies(held.device);
+        if(!currentView())return;
+        const seen=seenReplies(held.device);
+        const incoming=result.turns.filter(t=>t.state==='replied'&&uuid(t.request_id)&&
+          typeof (t.owner_reply||t.reply)==='string'&&(t.owner_reply||t.reply).trim()).reverse().slice(0,3);
+        const nodes=incoming.map(t=>{
+          const author=t.owner_reply||t.reply_author==='owner'?'Owner':'Agent';
+          const card=button('',()=>{if(current(held)&&visible&&live())shell.openNotification(t.request_id);},'phone-inbox-reply');
+          card.append(make('strong',author+(seen.has(t.request_id)?'':' · New')),make('span',t.owner_reply||t.reply));
+          return card;
+        });
+        replies.replaceChildren(...nodes);replies.hidden=!nodes.length;
+      }catch{if(currentView())clearReplies();}
+    }
     const detailHost=make('div','','phone-agent-detail');detailHost.hidden=true;
     const gate=make('section','','phone-agent-approval');
     gate.append(make('h1','Inbox'),make('p','Email drafts, custom canvases, images and private Agent results arrive here.'));
@@ -166,7 +192,7 @@
       callSettings?.dispose();callSettings=null;callSettingsHost?.remove();callSettingsHost=null;callState?.clear();callBanner.replaceChildren();callBanner.hidden=true;
     }
     function clearPrivate(){
-      feedFailure=false;
+      feedFailure=false;clearReplies();
       model.clear();listSerial++;detailSerial++;auditSerial++;sourceRefreshes.clear();disposeCalls();closeNative();scope=null;opened=null;rows=[];nextCursor=null;hasMore=false;loading=false;writing=false;
       list.replaceChildren();detailHost.replaceChildren();detailHost.hidden=true;feed.hidden=false;empty.hidden=true;more.hidden=true;message('');
       shell.setAgent({enabled:false});
@@ -191,7 +217,7 @@
       Object.assign(input,body);let timedOut=false;
       const timer=setTimeout(()=>{timedOut=true;request.controller.abort();},15000);
       try{
-        const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
+        const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',mode:'same-origin',referrerPolicy:'strict-origin',
           headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},signal:request.controller.signal,body:JSON.stringify(input)});
         const result=await response.json().catch(()=>null);
         if(device?.id!==held||capture&&!current(capture)||request.controller.signal.aborted)throw new DOMException('Connection changed','AbortError');
@@ -330,6 +356,7 @@
       if(!live()||loading||writing||append&&!nextCursor)return false;
       const capture=captured(),serial=++listSerial,cursor=append?nextCursor:null,filter=selected;loading=true;controls();
       empty.hidden=true;
+      if(!append)void refreshReplies();
       if(!silent)message(append?'Loading more results…':'Checking your Agent’s results…');
       try{
         const result=page(await api('feed',{filter,limit:10,visit:visible&&!opened,...(cursor?{cursor}:{})},capture),capture.scope);
@@ -370,7 +397,7 @@
     }
     async function chooseFilter(filter){
       if(!filters.includes(filter)||selected===filter||!await canClose())return;
-      if(opened)resetDetail();listSerial++;loading=false;selected=filter;rows=[];nextCursor=null;hasMore=false;renderFeed();panel.scrollTop=0;void loadFeed();
+      if(opened)resetDetail();listSerial++;loading=false;clearReplies();selected=filter;rows=[];nextCursor=null;hasMore=false;renderFeed();panel.scrollTop=0;void loadFeed();
     }
     function offerBar(value){
       const bar=make('div','','phone-agent-actions'),ref=value.item.item_ref;
@@ -539,6 +566,12 @@
         location.assign(url.href);return true;
       }catch(error){failure(error,capture);return false;}
     }
+    function approvalHelp(){
+      const reason={owner_session_only:'The owner previously used a signed-in session.',pairing_changed:'The saved approval belongs to an earlier pairing.',
+        renew_approval:'The saved approval needs confirmation.',agent_unavailable:'The approved Agent is unavailable.',
+        discussion_unavailable:'The approved conversation is unavailable.'}[owner?.approval_reason];
+      return reason?reason+' In Phone Tracking, select #'+device.id.slice(0,8)+' → Permissions. Confirm the Agent and Allow Inbox access, then Save Inbox access.':'';
+    }
     function renderEnrollment(note=''){
       gate.hidden=owner?.state==='ready';
       if(!gate.hidden){
@@ -546,7 +579,7 @@
         checkApproval.disabled=statusLoading||!reachable;
         checkApproval.textContent=statusLoading?'Checking…':'Check for approval';
         gateStatus.textContent=!reachable?'Reconnect to check Inbox approval.':statusLoading?'Checking this phone’s Inbox access…':
-          checkNote||note||(owner?.state==='unavailable'?'Inbox is unavailable. Ask the owner to run Database Upgrade.':
+          approvalHelp()||checkNote||note||(owner?.state==='unavailable'?'Inbox is unavailable. Ask the owner to run Database Upgrade.':
           owner?.state==='not_enrolled'?'Open Phone settings and choose Connect my Agent to finish setup.':
           'In Phone Tracking, select '+(device?.name||'this phone')+' (#'+device?.id.slice(0,8)+'). Under Permissions, choose Allow Inbox access and Save Inbox access. No login is needed on this phone.');
       }
@@ -611,9 +644,16 @@
           sign_in_required:['Sign in','Check account sign-in in Phone settings'],
           unavailable:['Unavailable','Ask the owner to check Database Upgrade']
         };
-        health?.report('inbox','warn',...(gateText[value.state]||['Check access','Open Inbox to review access']));
+        if(approvalHelp())health?.report('inbox','warn','Review approval',approvalHelp());
+        else health?.report('inbox','warn',...(gateText[value.state]||['Check access','Open Inbox to review access']));
       }else if(changed)health?.report('inbox','neutral','Approved','Open Inbox or use Check now to verify results');
-      if(next&&visible&&!opened&&(!rows.length||changed||feedFailure))void loadFeed();
+      if(next&&visible&&!opened){
+        // Keep a populated first page live. Preserve a reader's position in
+        // older pages and never replace an open review while they are typing.
+        if(!rows.length||changed||feedFailure)void loadFeed();
+        else if(rows.length<=10&&panel.scrollTop<40)void loadFeed(false,{silent:true});
+        else void refreshReplies();
+      }
       if(next&&!visible&&!inspecting)void refreshBadge();
       else if(next&&visible&&opened)void auditOpenSource();
       if(next)void refreshCalls();
@@ -692,7 +732,7 @@
       enrollment.hidden=!device;if(!device)return;
       renderEnrollment();controls();if(reachable)void refreshStatus(!wasReachable||changed);
     }
-    function setVisible(value){visible=value===true;if(visible){void refreshStatus();if(live()&&!opened)void loadFeed(false,{silent:rows.length>0});}void refreshCalls();}
+    function setVisible(value){visible=value===true;if(!visible)clearReplies();if(visible){void refreshStatus();if(live()&&!opened)void loadFeed(false,{silent:rows.length>0});}void refreshCalls();}
     async function showNotification(ref){
       if(!Array.isArray(ref))return openItem(ref,{notification:true});
       if(ref.length===1)return openItem(ref[0],{notification:true});
@@ -716,7 +756,7 @@
       await refreshStatus(true);return false;
     }
     document.addEventListener('visibilitychange',()=>{
-      if(document.hidden){model.cancel();statusSerial++;listSerial++;detailSerial++;statusLoading=loading=false;}
+      if(document.hidden){clearReplies();model.cancel();statusSerial++;listSerial++;detailSerial++;statusLoading=loading=false;}
       else{statusAt=0;callAt=0;void refreshStatus(true);}
     });
     window.addEventListener('pagehide',()=>{statusSerial++;statusLoading=false;owner=null;clearPrivate();enrollment.replaceChildren();});

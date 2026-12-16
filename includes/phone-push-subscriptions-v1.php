@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/phone-alert-routing-v1.php';
+require_once __DIR__.'/schema-metadata.php';
 
 require_once __DIR__.'/phone-transactions-v1.php';
 
@@ -282,6 +283,8 @@ function vp3_phone_push_holder_v1(PDO $pdo,array $d,string $action,array $input,
     $keyId=hash('sha256',$c['public_key']);vp3_phone_push_need_v1(($input['key_id']??null)===$keyId,409);
     $sub=vp3_phone_push_parse_v1($input['subscription']??null,$now);
     $endpointHash=hash('sha256',$sub['endpoint']);$payloadHash=hash('sha256',json_encode($sub,JSON_THROW_ON_ERROR));
+    if(schema_metadata_table_exists($pdo,'vp3_main_push_v1'))
+        vp3_phone_push_need_v1(!vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_main_push_v1 WHERE endpoint_hash=?'.vp3_phone_lock_v1($pdo),[$endpointHash])->fetchColumn(),409);
     if($s&&$s['state']==='registered'&&$s['credential_hash']===$d['token_hash']&&$s['key_id']===$keyId&&$s['payload_hash']===$payloadHash)
         return ['push'=>vp3_phone_push_view_v1($pdo,$d,$now,true,$testKey)];
     // Endpoint ownership is global. Never silently steal another pairing's endpoint.

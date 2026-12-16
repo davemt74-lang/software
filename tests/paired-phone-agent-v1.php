@@ -62,6 +62,13 @@ vp3_paired_phone_schema_v1($db,'');
 check_phone_turn($status()['turns'][0]['reply_author']==='agent' && $status()['turns'][0]['reply']==='Old automatic answer',
     'The repeatable schema upgrade keeps existing phones, prompts, and the attributed Agent reply');
 $saved=$status();
+vp3_main_feed_install_v1($db);
+vp3_main_feed_v1($db,1);
+$db->exec("UPDATE vp3_paired_phone_turns_v1 SET origin_agent_id=NULL,origin_conversation_id=NULL");
+check_phone_turn($status()===$saved,'A pre-upgrade Main Feed turn with a private phone marker remains readable on the original device');
+$db->exec("UPDATE vp3_paired_phone_turns_v1 SET origin_conversation_id=99");
+check_phone_turn($status()===['turns'=>[]],'An explicit different pairing origin is never overridden');
+$db->exec("UPDATE vp3_paired_phone_turns_v1 SET origin_agent_id=0,origin_conversation_id=20");
 $db->exec("UPDATE chat_conversations SET user_agent_id=77 WHERE id=20");
 check_phone_turn($status()===$saved,'An obsolete pairing route keeps the replies already in this owner’s Main Feed');
 check_phone_turn(vp3_paired_phone_chat_v1($db,$token,'chat_send',$params)===$saved,'Recovery preserves idempotent retries');

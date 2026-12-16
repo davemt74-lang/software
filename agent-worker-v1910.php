@@ -114,6 +114,15 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 $counts['gmail_inbox_review']=agent_connection_gmail_inbox_sweep_v1($pdo,$ownerLimit);
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
         }
+        if(table_exists('vp3_phone_push_delivery_config_v1')){
+            try{
+                require_once __DIR__.'/includes/phone-push-cloud-v1.php';
+                $counts['notification_backup']=vp3_cloud_push_backup_v1($pdo,time());
+            }catch(Throwable $error){
+                $counts['notification_backup']='unavailable';
+                agent_runtime_v125_trace('worker.notification_backup.failed',['error_class'=>get_class($error)]);
+            }
+        }
         if(table_exists('vp3_phone_test_runs_v1')){
             require_once __DIR__.'/includes/phone-test-mode-v1.php';
             try{$counts['test_mode']=vp3_phone_test_tick_v1($pdo);}

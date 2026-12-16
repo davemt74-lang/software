@@ -62,9 +62,11 @@ function vp3_phone_push_worker_fence_v1(PDO $pdo,array $subscription,array $vapi
  * test seam; HTTP entrypoints never expose it or any route/header override.
  */
 function vp3_phone_push_worker_send_v1(PDO $pdo,#[\SensitiveParameter] array $subscription,#[\SensitiveParameter] array $vapid,
-    #[\SensitiveParameter] string $payload,array $options=[],?callable $exchange=null):array
+    #[\SensitiveParameter] string $payload,array $options=[],?callable $exchange=null,?callable $clock=null):array
 {
     if(vp3_phone_transaction_active_v1($pdo))throw new LogicException('Phone push transport cannot hold source locks.');
+    // The synthetic clock is confined to injected, no-network exchanges.
+    if($exchange===null||$clock===null)$clock='time';
     $ready=vp3_phone_push_transport_ready_v1();
     if(!$ready['available'])return vp3_phone_push_transport_result_v1('failed',$ready['code']);
     try{
@@ -80,8 +82,8 @@ function vp3_phone_push_worker_send_v1(PDO $pdo,#[\SensitiveParameter] array $su
             ||!in_array($options['urgency']??null,['very-low','low','normal','high'],true))
             return vp3_phone_push_transport_result_v1('failed','invalid_prepared_dispatch');
         $origin='https://'.parse_url($subscription['endpoint'],PHP_URL_HOST);
-        $header=vp3_phone_push_vapid_cache_get_v1($pdo,$vapid,$origin,time(),'vp3_phone_push_transport_vapid_header_v1');
-        $fenced=vp3_phone_push_worker_fence_v1($pdo,$subscription,$vapid,$data,$options,time());
+        $header=vp3_phone_push_vapid_cache_get_v1($pdo,$vapid,$origin,$clock(),'vp3_phone_push_transport_vapid_header_v1');
+        $fenced=vp3_phone_push_worker_fence_v1($pdo,$subscription,$vapid,$data,$options,$clock());
         if($fenced===null)return vp3_phone_push_transport_result_v1('failed','dispatch_authority_changed');
     }catch(PhonePushVapidCacheUnavailableV1 $error){
         return vp3_phone_push_transport_result_v1($error->retry_after>0?'retry':'failed',$error->reason,0,$error->retry_after,false);

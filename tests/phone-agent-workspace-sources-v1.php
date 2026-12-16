@@ -401,6 +401,19 @@ try{
         pas_check(vp3_phone_ad_card_v1($pdo,$owner,8,(string)$mid,$clock+31)===null,'another Agent cannot open the private placement');
     }
 
+    require_once dirname(__DIR__).'/includes/main-feed-push-worker-v1.php';
+    vp3_main_feed_install_v1($pdo);
+    $pdo->exec('INSERT INTO agent_main_feeds_v1(owner_user_id,conversation_id) VALUES(1,11)');
+    $registerMain=static fn(array $sub)=>vp3_main_push_control_v1($pdo,$owner,['action'=>'enable','subscription'=>$sub,
+        'endpoint_hash'=>hash('sha256',$sub['endpoint']),'key_id'=>hash('sha256',$pushConfig['public_key'])],$clock+30);
+    pas_reject(409,fn()=>$registerMain($subscription),'Phone subscription cannot be reused for owner notifications');
+    $mainSub=['endpoint'=>'https://web.push.apple.com/Qowner_main_fixture','expirationTime'=>null,
+        'keys'=>['p256dh'=>vp3_phone_push_keypair_v1()['public_key'],'auth'=>vp3_phone_push_b64_v1(random_bytes(16))]];
+    pas_check($registerMain($mainSub)['subscribed'],'independent owner subscription is active');
+    pas_reject(409,fn()=>vp3_phone_transaction_v1($pdo,static fn():array=>vp3_phone_push_holder_v1($pdo,$device,'push_register',[
+        'device_id'=>$deviceId,'subscription_revision'=>1,'confirmed'=>true,'key_id'=>hash('sha256',$pushConfig['public_key']),
+        'subscription'=>$mainSub],$clock+31)),'owner subscription cannot be reused by a paired phone');
+
     $arrival = ['message_id'=>'phone_arrival','from'=>'delivery@example.test','subject'=>'Delivery confirmed',
         'category'=>'new','important'=>false,'reply'=>false];
     agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$mailbox,$arrival,$clock):void {
@@ -417,6 +430,26 @@ try{
     $arrivals=$pdo->query("SELECT o.* FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_agent_items_v1 i
         ON i.item_ref=o.source_id WHERE i.source_kind='gmail_arrival'")->fetchAll();
     pas_check(count($arrivals)===1,'repeat phone sweeps enqueue one existing push event for routine Gmail');
+    $post=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id=?',[$postId])->fetch();
+    $feed=vp3_saved_main_feed_v1($pdo,1);
+    pas_check(vp3_main_push_caption_v1($pdo,$owner,$feed,$post,$clock+33)==='New email in Gmail.',
+        'Main Feed identifies routine Gmail without exposing its subject or sender');
+    if(PHP_VERSION_ID>=80200){
+        $wires=[];
+        $exchange=static function(array $wire)use(&$wires):array{
+            $wires[]=$wire;return vp3_phone_push_transport_result_v1('accepted','provider_accepted',201,0,true);
+        };
+        unset($_SESSION);
+        pas_check(vp3_main_push_tick_v1($pdo,$clock+33,$exchange)==='accepted'
+            &&vp3_main_push_tick_v1($pdo,$clock+34,$exchange)==='idle'&&count($wires)===1&&$wires[0]['endpoint']===$mainSub['endpoint'],
+            'the same import makes one encrypted Main Feed request without a browser session');
+        $deliver=static fn(array $sub,array $vapid,string $payload,array $options):array=>
+            vp3_phone_push_worker_send_v1($pdo,$sub,$vapid,$payload,$options,$exchange,static fn()=>$clock+34);
+        $result=vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$deliver,$clock+34,null,null,$arrivals[0]['event_ref']);
+        pas_check(($result['states']['accepted']??0)===1&&count($wires)===2&&$wires[1]['endpoint']===$subscription['endpoint'],
+            'the same import makes one independent encrypted paired Phone request');
+        $_SESSION=$session;
+    }
     $ref=$arrivals[0]['source_id'];
     $phoneScope=vp3_phone_agent_workspace_scope_v1($pdo,$owner,$token,$deviceId,false,$clock+33);
     $opened=vp3_phone_agent_workspace_item_v1($pdo,$phoneScope,$ref,null,true);

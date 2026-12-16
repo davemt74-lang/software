@@ -7,6 +7,8 @@ on:
       - 'includes/schema-metadata.php'
       - 'includes/permissions*.php'
       - 'includes/main-feed-v1.php'
+      - 'includes/main-feed-push*.php'
+      - 'api/main-feed-push-v1.php'
       - 'phone-agent-*'
       - 'phone-location*'
       - 'phone-push-*'
@@ -238,6 +240,7 @@ jobs:
           php tests/phone-agent-workspace-sources-v1.php alert-routing
           php tests/phone-agent-workspace-sources-v1.php draft-notification-review
           php tests/phone-agent-workspace-sources-v1.php notification-reliability
+          php tests/phone-agent-workspace-sources-v1.php
           for file in includes/phone-agent-workspace-*.php includes/phone-agent-device-grants-v1.php includes/coding-canvas-phone-v1.php api/phone-agent-workspace-v1.php api/phone-location-v1.php phone-location.php; do php -l "$file"; done
       - name: Existing Gmail send, writing, provider and inference boundaries
         run: |
@@ -282,7 +285,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_sqlite, mbstring, dom
+          extensions: pdo_sqlite, mbstring, dom, curl
           coverage: none
       - uses: actions/setup-node@v4
         with:
@@ -319,6 +322,7 @@ jobs:
           node tests/phone-agent-workspace-state-v1.mjs
           node tests/phone-agent-workspace-browser-v1.mjs
           node tests/phone-agent-paired-http-v1.mjs
+          node tests/phone-main-feed-recovery-v1.mjs
       - name: Selected email instructions and private Chat recovery
         run: |
           node tests/chat-send-recovery.mjs

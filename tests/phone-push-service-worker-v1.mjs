@@ -14,6 +14,7 @@ function setup(options={}){
   clients:{claim:async()=>{facts.claim++;},matchAll:async value=>{facts.matches++;assert.deepEqual(JSON.parse(JSON.stringify(value)),{type:'window',includeUncontrolled:true});return options.clients||[];},openWindow:async url=>{opened.push(url);return null;}},
   skipWaiting:async()=>{facts.skip++;},addEventListener:(name,fn)=>handlers.set(name,fn)};
  if(options.auth){self.crypto=webcrypto;self.registration.pushManager={getSubscription:async()=>({endpoint:'https://push.test/sub-one',getKey:name=>name==='auth'?options.auth:null})};}
+ if(['subscription','auth'].includes(options.missing)){self.crypto=webcrypto;self.registration.pushManager={getSubscription:async()=>options.missing==='subscription'?null:{getKey:()=>null}};}
  if(options.visible)self.registration.getNotifications=async({tag})=>[{tag}];
  const sandbox={self,TextEncoder,btoa,URL,JSON,Object,Array,Number,String,RegExp,Promise,AbortController,AbortSignal,
   fetch:async(url,request)=>{
@@ -83,7 +84,7 @@ await test('a current ETA appears in the authenticated preview without changing 
 });
 await test('preview timeout uses a verified dispatch action, unapproved details and missing sessions cannot invent alerts',async()=>{
  const hung=setup({preview:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
- const pending=hung.push({...payload,display:{title:'Juniper',body:'Dave sent a file.'}});await flush();hung.expire(8000);await pending.promise;
+ const pending=hung.push({...payload,display:{title:'Juniper',body:'Dave sent a file.'}});await flush();hung.expire(750);await pending.promise;
  assert.equal(JSON.parse(hung.requests[0].request.body).preview_result,'dispatch_action');assert.equal(hung.shown[0].title,'Juniper');assert.equal(hung.shown[0].body,'Dave sent a file.');assert.deepEqual(hung.shown[0].data,{v:1,event_ref:reference});
  for(const preview of [()=>({ok:false,status:401}),()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:60})})]){
   const b=setup({preview});await b.push(payload).promise;assert.equal(b.shown.length,0);assert.equal(b.requests.length,0);
@@ -120,6 +121,19 @@ await test('the configured agent and action survive failed live previews with Ch
  assert.equal(b.shown[0].title,display.title);assert.equal(b.shown[0].body,display.body);
  assert.equal(JSON.parse(b.requests[0].request.body).preview_result,'dispatch_action');
  await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
+});
+await test('a sleeping installation without a holder cookie or readable PushManager still displays its encrypted action once',async()=>{
+ const display={title:'Juniper',body:'New email in Gmail.'};
+ for(const missing of ['manager','subscription','auth']){
+   const b=setup({preview:()=>({ok:false,status:401}),missing});
+   await b.push({...payload,display}).promise;
+   await b.push({...payload,display}).promise;
+   assert.equal(b.shown.length,1,missing);
+   assert.equal(b.shown[0].body,display.body);
+   assert.equal(JSON.parse(b.requests[0].request.body).preview_result,'dispatch_action');
+   await b.click().promise;
+   assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
+ }
 });
 await test('live rename wins and private or withdrawn previews suppress the dispatch caption',async()=>{
  const display={title:'Old name',body:'Prepared an email draft.'};

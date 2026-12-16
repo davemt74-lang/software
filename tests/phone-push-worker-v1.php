@@ -130,4 +130,5 @@ $fifth=$make('Deferred subject phone');$send5=$prepare($fifth);$deferred=$dispat
 ppd_check($deferred['state']==='retry'&&!$deferred['dispatched']&&$deferred['code']==='vapid_refresh_deferred'&&$deferred['retry_after']>0&&count($wires)===2,'changed contact inside the reuse hour defers safely before network');
 $persisted=vp3_phone_push_delivery_finish_v1($pdo,$send5['claim'],$deferred,time());
 ppd_check(in_array($persisted['state'],['retry','expired'],true)&&$persisted['provider_accepted_epoch']===0,'safe authorization deferral never invents provider acceptance');
+require __DIR__.'/fixtures/main-feed-push-v1.php';
 echo 'PASS worker cache/crypto bridge '.$GLOBALS['ppd_checks']." checks; no live network.\n";

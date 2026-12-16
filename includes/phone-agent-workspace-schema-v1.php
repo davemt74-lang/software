@@ -134,8 +134,16 @@ function vp3_phone_agent_workspace_worker_ready_v1(PDO $pdo): bool
     catch(PDOException){return false;}
 }
 
+// Canvas delivery is optional. A missing delivery ledger cannot void an approved Inbox.
+function vp3_phone_agent_approval_ready_v1(PDO $pdo):bool
+{
+    try{$pdo->query('SELECT owner_user_id,device_id,grant_id,approved_epoch FROM vp3_phone_agent_device_grants_v1 WHERE 1=0');return true;}
+    catch(PDOException){return false;}
+}
+
 function vp3_phone_agent_device_grants_ready_v1(PDO $pdo):bool
 {
-    try{$pdo->query('SELECT owner_user_id,device_id,grant_id,approved_epoch FROM vp3_phone_agent_device_grants_v1 WHERE 1=0');$pdo->query('SELECT owner_user_id,device_id,request_id,signature,grant_id,item_ref,created_epoch FROM vp3_phone_canvas_deliveries_v1 WHERE 1=0');return true;}
+    if(!vp3_phone_agent_approval_ready_v1($pdo))return false;
+    try{$pdo->query('SELECT owner_user_id,device_id,request_id,signature,grant_id,item_ref,created_epoch FROM vp3_phone_canvas_deliveries_v1 WHERE 1=0');return true;}
     catch(PDOException){return false;}
 }

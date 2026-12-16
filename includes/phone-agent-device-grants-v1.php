@@ -4,14 +4,14 @@ declare(strict_types=1);
 /** Main-app approval delegates only the paired phone's native AGENT workspace. */
 function vp3_phone_agent_device_marker_v1(PDO $pdo,array $e):bool
 {
-    if(!vp3_phone_agent_device_grants_ready_v1($pdo))return false;
+    if(!vp3_phone_agent_approval_ready_v1($pdo))return false;
     $id=vp3_phone_sql_v1($pdo,'SELECT grant_id FROM vp3_phone_agent_device_grants_v1 WHERE owner_user_id=? AND device_id=?',[(int)$e['owner_user_id'],$e['device_id']])->fetchColumn();
     return is_string($id)&&hash_equals($e['grant_id'],$id);
 }
 /** No user_id or password fingerprint is written to the phone's anonymous session. */
 function vp3_phone_agent_device_scope_v1(PDO $pdo,string $token,string $id,bool $lock,int $now,bool $checkApproval=false):?array
 {
-    if(!vp3_phone_secret_valid_v1($token)||!vp3_phone_agent_workspace_ready_v1($pdo)||!vp3_phone_agent_device_grants_ready_v1($pdo))return null;
+    if(!vp3_phone_secret_valid_v1($token)||!vp3_phone_agent_workspace_ready_v1($pdo)||!vp3_phone_agent_approval_ready_v1($pdo))return null;
     $hint=vp3_phone_sql_v1($pdo,'SELECT owner_user_id FROM vp3_phone_devices_v1 WHERE id=? AND token_hash=?',[$id,vp3_extension_hash_v2000($token)])->fetchColumn();
     if(!$hint)return null;
     $user=vp3_phone_agent_workspace_user_v1($pdo,(int)$hint,$lock);
@@ -49,21 +49,46 @@ function vp3_phone_agent_device_status_v1(PDO $pdo,array $scope):array
         'agents'=>[$scope['agent']],'conversation_id'=>(int)$scope['enrollment']['conversation_id'],'csrf_token'=>$csrf,
         'preferences'=>['notifications_enabled'=>(bool)$scope['enrollment']['notifications_enabled']],'counts'=>null];
 }
+// A paired device may see a repair instruction, never another device's details,
+// a password fingerprint, a grant id or the owner's private conversations.
+function vp3_phone_agent_approval_reason_v1(PDO $pdo,array $d,?array $e):string
+{
+    if(!$e||!(int)$e['enabled'])return 'approval_required';
+    if(!hash_equals($e['credential_hash'],$d['token_hash']))return 'pairing_changed';
+    if(!vp3_phone_agent_device_marker_v1($pdo,$e))return 'owner_session_only';
+    $owner=(int)$d['owner_user_id'];
+    $password=vp3_phone_sql_v1($pdo,'SELECT password_hash FROM users WHERE id=?',[$owner])->fetchColumn();
+    if(!is_string($password)||!hash_equals($e['owner_fingerprint'],hash('sha256',$owner.':'.$password)))return 'renew_approval';
+    try{
+        vp3_phone_agent_workspace_user_v1($pdo,$owner);
+        vp3_phone_agent_workspace_agent_v1($pdo,$owner,(int)$e['selected_agent_id']);
+    }catch(RuntimeException $error){
+        if($error instanceof PDOException||$error->getCode()!==403)throw $error;
+        return 'agent_unavailable';
+    }
+    $agent=(int)$e['selected_agent_id'];
+    if(!vp3_agent_chat_conversation_v380($pdo,(int)$e['conversation_id'],$owner,$agent?['id'=>$agent]:null))return 'discussion_unavailable';
+    return 'approved';
+}
+
 function vp3_phone_agent_device_owner_view_v1(PDO $pdo,array $d):array
 {
-    $ready=vp3_phone_agent_device_grants_ready_v1($pdo)&&vp3_phone_agent_workspace_ready_v1($pdo);
+    $ready=vp3_phone_agent_approval_ready_v1($pdo)&&vp3_phone_agent_workspace_ready_v1($pdo);
     $e=$ready?vp3_phone_agent_workspace_enrollment_v1($pdo,(int)$d['owner_user_id'],$d['id']):null;
     $password=$e?vp3_phone_sql_v1($pdo,'SELECT password_hash FROM users WHERE id=?',[(int)$d['owner_user_id']])->fetchColumn():null;
     $enrolled=$e!==null&&(int)$e['enabled']===1&&hash_equals($e['credential_hash'],$d['token_hash'])
         &&is_string($password)&&hash_equals($e['owner_fingerprint'],hash('sha256',(int)$d['owner_user_id'].':'.$password));
+    $reason=$ready?vp3_phone_agent_approval_reason_v1($pdo,$d,$e):'upgrade_required';
+    $feed=$ready&&schema_metadata_table_exists($pdo,'agent_main_feeds_v1')?vp3_saved_main_feed_v1($pdo,(int)$d['owner_user_id']):null;
     return ['ready'=>$ready,'enabled'=>$enrolled&&vp3_phone_agent_device_marker_v1($pdo,$e),'notification_eligible'=>$enrolled,
+        'approval_reason'=>$reason,'main_feed_agent'=>$feed['agent_id']??null,
         'revision'=>(int)($e['revision']??0),'agent_id'=>(int)($e['selected_agent_id']??0),
         'notifications_enabled'=>$e!==null&&(bool)$e['notifications_enabled']];
 }
 /** Caller holds the owner and device locks; rotation invalidates all earlier phone views. */
 function vp3_phone_agent_device_grant_v1(PDO $pdo,array $user,array $d,array $input,int $now):array
 {
-    vp3_phone_agent_workspace_need_v1(vp3_phone_agent_device_grants_ready_v1($pdo),503);
+    vp3_phone_agent_workspace_need_v1(vp3_phone_agent_approval_ready_v1($pdo),503);
     vp3_phone_generation_v1($d,$input);
     vp3_phone_agent_workspace_need_v1((int)$user['id']===(int)$d['owner_user_id']&&($input['device_id']??null)===$d['id']&&$d['device_status']==='approved'&&(int)$d['expires_at']>$now,403);
     $e=vp3_phone_agent_workspace_enrollment_v1($pdo,(int)$user['id'],$d['id'],true);

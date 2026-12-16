@@ -1,0 +1,110 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/main-feed-v1.php';
+require_once __DIR__.'/phone-agent-workspace-v1.php';
+require_once __DIR__.'/phone-push-worker-v1.php';
+
+function vp3_main_push_session_v1():string
+{
+    return hash('sha256','vp3-main-push:'.session_id());
+}
+
+function vp3_main_push_ready_v1(PDO $pdo):bool
+{
+    return schema_metadata_table_exists($pdo,'vp3_main_push_v1') && vp3_phone_push_delivery_ready_v1($pdo);
+}
+
+function vp3_main_push_feed_v1(PDO $pdo,array $user):array
+{
+    $feed=vp3_main_feed_v1($pdo,(int)$user['id']);
+    if(!$feed)throw new RuntimeException('main_feed_required',409);
+    return $feed;
+}
+
+/** Registration belongs to the authenticated owner on this browser, never a paired holder. */
+function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):array
+{
+    $action=$input['action']??'';
+    $hash=$input['endpoint_hash']??'';
+    vp3_phone_push_need_v1(in_array($action,['status','enable','disable','test'],true)
+        &&is_string($hash)&&($hash===''||preg_match('/^[a-f0-9]{64}$/D',$hash))
+        &&!array_diff(array_keys($input),['action','endpoint_hash','subscription','key_id','installation']));
+    if(!vp3_main_push_ready_v1($pdo))return ['state'=>'upgrade_required','subscribed'=>false];
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$user,$input,$now,$hash,$action):array{
+        $user=vp3_phone_agent_workspace_owner_v1($pdo,$user,true);
+        $owner=(int)$user['id'];
+        $session=vp3_main_push_session_v1();
+        $password=hash('sha256',$owner.':'.$user['password_hash']);
+        $lookup=static function()use($pdo,$owner,$hash,$session){
+            $sql='SELECT * FROM vp3_main_push_v1 WHERE owner_user_id=? AND '.($hash!==''?'endpoint_hash=?':'session_hash=?');
+            return vp3_phone_sql_v1($pdo,$sql.vp3_phone_lock_v1($pdo),[$owner,$hash?:$session])->fetch(PDO::FETCH_ASSOC);
+        };
+        $row=$lookup();
+        if($action==='disable'){
+            if($row){
+                vp3_phone_push_need_v1($row['installation']===($input['installation']??null),409);
+                vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE installation=? AND owner_user_id=?',[$row['installation'],$owner]);
+            }
+            return ['state'=>'off','subscribed'=>false];
+        }
+        $feed=vp3_main_push_feed_v1($pdo,$user);
+        $push=vp3_phone_push_config_v1($pdo,true);
+        $delivery=vp3_phone_push_delivery_status_v1($pdo,$now);
+        $master=vp3_phone_push_master_v1();
+        $valid=vp3_phone_push_config_valid_v1($push,$master);
+        $keyId=$valid?hash('sha256',$push['public_key']):'';
+        $canEnroll=$valid&&!empty($push['enrollment_enabled']);
+        if($action==='enable'){
+            vp3_phone_push_need_v1($canEnroll&&$delivery['enabled']&&($input['key_id']??null)===$keyId,409);
+            $sub=vp3_phone_push_parse_v1($input['subscription']??null,$now);
+            vp3_phone_push_need_v1(hash_equals(hash('sha256',$sub['endpoint']),$hash));
+            // A Phone endpoint is never a Main Feed subscription, even for the same owner.
+            vp3_phone_push_need_v1(!vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_push_subscriptions_v1 WHERE endpoint_hash=?',[$hash])->fetchColumn(),409);
+            $old=vp3_phone_sql_v1($pdo,'SELECT owner_user_id FROM vp3_main_push_v1 WHERE endpoint_hash=?',[$hash])->fetchColumn();
+            vp3_phone_push_need_v1(!$old||(int)$old===$owner,409);
+            $same=$row&&$row['owner_hash']===$password&&$row['key_id']===$keyId&&$row['last_result']!=='expired'
+                &&(int)$row['conversation_id']===$feed['conversation_id']&&(int)$row['agent_id']===$feed['agent_id'];
+            $id=$same?$row['installation']:bin2hex(random_bytes(16));
+            $cipher=ai_encrypt_secret_with_key(json_encode(['owner'=>$owner,'installation'=>$id,'subscription'=>$sub],JSON_THROW_ON_ERROR),$master);
+            vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE owner_user_id=? AND session_hash=? AND endpoint_hash<>?',[$owner,$session,$hash]);
+            if($same){
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET session_hash=?,subscription_cipher=? WHERE installation=?',[$session,$cipher,$id]);
+            }else{
+                if($row)vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_push_v1 WHERE installation=?',[$row['installation']]);
+                vp3_phone_push_need_v1((int)vp3_phone_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_main_push_v1 WHERE owner_user_id=?',[$owner])->fetchColumn()<10,429);
+                $cursor=(int)vp3_phone_sql_v1($pdo,'SELECT MAX(id) FROM chat_messages WHERE conversation_id=?',[$feed['conversation_id']])->fetchColumn();
+                vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_push_v1(installation,owner_user_id,session_hash,owner_hash,endpoint_hash,key_id,
+                    subscription_cipher,agent_id,conversation_id,cursor_id,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    [$id,$owner,$session,$password,$hash,$keyId,$cipher,$feed['agent_id'],$feed['conversation_id'],$cursor,$now]);
+            }
+            $row=$lookup();
+        }
+        $active=$row&&$hash!==''&&$row['key_id']===$keyId&&$row['owner_hash']===$password&&$row['last_result']!=='expired'
+            &&(int)$row['conversation_id']===$feed['conversation_id']&&(int)$row['agent_id']===$feed['agent_id'];
+        if($active&&$row['session_hash']!==$session){
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET session_hash=? WHERE installation=?',[$session,$row['installation']]);
+        }
+        if($action==='test'){
+            vp3_phone_push_need_v1($active&&$row['installation']===($input['installation']??null)&&$delivery['ready'],409);
+            if(!$row['test_pending']){
+                vp3_phone_push_need_v1((int)$row['test_at']<=$now-60,429);
+                vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET test_pending=1,test_at=?,next_at=0 WHERE installation=?",[$now,$row['installation']]);
+                $row=$lookup();
+            }
+        }
+        return ['state'=>$delivery['state']==='ready'&&!$canEnroll&&!$active?'enrollment_off':$delivery['state'],
+            'subscribed'=>(bool)$active,'installation'=>$row['installation']??null,
+            'application_server_key'=>$canEnroll?$push['public_key']:null,'key_id'=>$keyId,
+            'result'=>!$row?null:(!empty($row['test_pending'])?'queued':$row['last_result']),
+            'observed'=>(int)($row['observed_at']??0),'worker_at'=>(int)$delivery['worker']['last_observed_epoch']];
+    });
+}
+
+/** The display proof cannot read a message, subscribe a browser or mark Chat read. */
+function vp3_main_push_observed_v1(PDO $pdo,array $in,int $now):void
+{
+    vp3_phone_push_need_v1(is_string($in['event']??null)&&preg_match('/^[a-f0-9]{32}$/D',$in['event'])
+        &&vp3_phone_push_decode_v1($in['proof']??null,32)!==null);
+    vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET observed_at=?,last_result='shown',proof_hash=NULL
+        WHERE last_event=? AND proof_hash=? AND observed_at=0",[$now,$in['event'],hash('sha256',$in['proof'])]);
+}
