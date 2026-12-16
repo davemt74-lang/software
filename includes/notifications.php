@@ -484,6 +484,15 @@ function notification_create_locked(
             ]);
         }
         $notificationId=(int)$pdo->lastInsertId();
+        if($notificationId>0&&table_exists('vp3_main_pending_v2')){
+            require_once __DIR__.'/main-feed-push-sources-v2.php';
+            // A response can be projected onto its Chat card before the
+            // worker runs. Keep the immutable phone notice as its authority.
+            $phone=in_array($type,['phone_response','phone_stream','phone_editor'],true);
+            if(!$phone||($type===$sourceType&&$sourceId>0)){
+                vp3_main_queue_v2($pdo,$userId,$type,(string)($phone?$sourceId:$notificationId),time());
+            }
+        }
         try{if($notificationId>0&&function_exists('vp3_cognitive_notification_event_v2380'))vp3_cognitive_notification_event_v2380($pdo,$userId,'notification.created',$notificationId,[
             'type'=>mb_substr($type,0,50),'source_type'=>mb_substr($sourceType,0,80),'source_id'=>$sourceId,
         ]);}catch(Throwable $e){error_log('Notification projection failed.');}

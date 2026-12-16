@@ -35,12 +35,25 @@ function vp3_delivery_status_v1(PDO $pdo,array $scope,int $now):array
             $row=$q->fetch(PDO::FETCH_ASSOC);
             if(!$row)$health['main']=['result'=>'not_subscribed'];
             else{
-                $state=in_array($row['last_result'],['subscribed','uncertain','accepted','shown','retry','failed','expired','unavailable'],true)
+                $state=in_array($row['last_result'],['subscribed','uncertain','accepted','shown','not_displayed','retry','failed','expired','unavailable'],true)
                     ? $row['last_result']:'unknown';
                 $health['main']=['result'=>$state]+vp3_delivery_timing_v1($now,(int)$row['post_epoch'],(int)$row['attempt_epoch'],
                     (int)$row['accepted_epoch'],(int)$row['observed_at']);
             }
         }else $health['main']=['result'=>'upgrade_required'];
+        if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
+            // Count elapsed opportunities even without a receipt. Never include test
+            // pings or a provider refusal that is still scheduled for retry.
+            $q=$pdo->prepare("SELECT COUNT(*) AS total,
+                SUM(CASE WHEN r.outcome='shown' AND r.observed_epoch BETWEEN r.post_epoch AND r.post_epoch+5 THEN 1 ELSE 0 END) AS prompt,
+                SUM(CASE WHEN r.outcome='not_displayed' THEN 1 ELSE 0 END) AS rejected,
+                SUM(CASE WHEN r.observed_epoch=0 THEN 1 ELSE 0 END) AS unconfirmed
+                FROM vp3_main_receipts_v2 r JOIN vp3_main_push_v1 s ON s.installation=r.installation
+                WHERE s.owner_user_id=? AND s.conversation_id=? AND s.agent_id=? AND r.attempt_epoch>=?
+                AND r.category<>'test' AND r.outcome<>'retry' AND r.post_epoch<=?");
+            $q->execute([$owner,$cid,$feed['agent_id'],$now-86400,$now-5]);
+            $health['main_day']=array_map('intval',$q->fetch(PDO::FETCH_ASSOC));
+        }
         if(schema_metadata_table_exists($pdo,'vp3_phone_push_outbox_v1')){
             $q=$pdo->prepare("SELECT o.created_epoch,o.send_started_epoch,o.provider_accepted_epoch,o.client_observed_epoch,o.state
                 FROM vp3_phone_push_outbox_v1 o JOIN vp3_phone_devices_v1 d

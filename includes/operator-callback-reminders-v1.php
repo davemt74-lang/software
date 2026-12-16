@@ -43,6 +43,8 @@ function vp3_callback_reminder_tick_v1(PDO $pdo,?array $chat=null,?int $now=null
                     $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at)
                         VALUES(?,NULL,'assistant','Operator callback reminder.',?,?)")->execute([$cid,json_encode($context,JSON_THROW_ON_ERROR),$stamp]);
                     $mid=(int)$pdo->lastInsertId();
+                    require_once __DIR__.'/cloud-alert-wake-v1.php';
+                    vp3_cloud_alert_wake_v1($pdo);
                     $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE user_id=? AND id=?')->execute([$stamp,$owner,$cid]);
                 }
                 $pdo->prepare('INSERT INTO phone_callback_reminder_receipts_v1(owner_user_id,event_id,anchor,chat_message_id) VALUES(?,?,?,?)')

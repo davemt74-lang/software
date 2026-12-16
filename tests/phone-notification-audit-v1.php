@@ -21,7 +21,7 @@ try{
     $pdo->exec("CREATE TABLE chat_conversations(id BIGINT UNSIGNED PRIMARY KEY,user_id INT UNSIGNED,user_agent_id BIGINT UNSIGNED NULL,artist_workspace_id BIGINT UNSIGNED NULL,title VARCHAR(190),updated_at DATETIME)".$o);
     $pdo->exec("INSERT INTO chat_conversations VALUES(8,1,NULL,NULL,'Phone',CURRENT_TIMESTAMP),(9,2,NULL,NULL,'Other',CURRENT_TIMESTAMP)");
     $pdo->exec("CREATE TABLE chat_messages(id $seq,conversation_id BIGINT UNSIGNED,user_id INT UNSIGNED,role VARCHAR(32),message TEXT,context_json TEXT,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)".$o);
-    $pdo->exec("CREATE TABLE notifications(id $seq,user_id INT UNSIGNED,type VARCHAR(50),title VARCHAR(190),body TEXT,target_url VARCHAR(500),source_type VARCHAR(80),source_id BIGINT UNSIGNED,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)".$o);
+    $pdo->exec("CREATE TABLE notifications(id $seq,user_id INT UNSIGNED,type VARCHAR(50),title VARCHAR(190),body TEXT,target_url VARCHAR(500),source_type VARCHAR(80),source_id BIGINT UNSIGNED,is_read SMALLINT NOT NULL DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)".$o);
     vp3_phone_chat_schema_v1($pdo);vp3_paired_phone_schema_v1($pdo,$o);
     vp3_phone_push_configure_v1($pdo,$admin,true,$now,$key);
     vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'subject'=>'mailto:fixture@example.com','revision'=>1],$now,$key);
@@ -83,6 +83,16 @@ try{
     ppd_check(count(array_filter($expiredHistory['items'],fn($r)=>$r['event_ref']===$test['event_ref']&&$r['stage']==='expired'))===1,'history marks the elapsed test window even while a notification worker is down');
     ppd_check(!str_contains(json_encode($after),'web.push.apple.com')&&!str_contains(json_encode($after),'credential_hash'),'history and health contain no endpoints or subscription credentials');
     ppd_check(!vp3_phone_notification_preference_v1($pdo,$d)['approval_ref'],'explicit Off prevents delayed old approval from replaying after re-enable');
+    require_once dirname(__DIR__).'/includes/main-feed-push-worker-v1.php';
+    vp3_main_feed_install_v1($pdo);
+    $_SESSION=['user_id'=>1,'auth_password_fingerprint'=>hash('sha256','1:')];
+    $browser=['endpoint'=>'https://web.push.apple.com/Qowner_'.bin2hex(random_bytes(16)),'expirationTime'=>null,
+        'keys'=>['p256dh'=>vp3_phone_push_keypair_v1()['public_key'],'auth'=>vp3_phone_push_b64_v1(random_bytes(16))]];
+    $ownerControl=static fn(array $params)=>vp3_main_push_control_v1($pdo,['id'=>1],$params,$now);
+    $browserId=['endpoint_hash'=>hash('sha256',$browser['endpoint'])];
+    $subscribed=$ownerControl($browserId+['action'=>'enable','subscription'=>$browser,'key_id'=>$ownerControl(['action'=>'status'])['key_id']]);
+    $ownerRow=$pdo->query('SELECT * FROM vp3_main_push_v1')->fetch(PDO::FETCH_ASSOC);
+    ppd_check($subscribed['subscribed']&&empty($ownerRow['allow_preview']),'owner Main Feed enrollment is independent of Phone enrollment');
     // Owner response/stream notices use the actual notifications writer and remain one Chat path.
     $receiver=ppd_make($pdo,1,'Owner receiving PWA');ppd_subscribe($pdo,$receiver,$now,$key);$rd=ppd_row($pdo,$receiver);$grant=bin2hex(random_bytes(16));
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_agent_enrollments_v1(owner_user_id,device_id,grant_id,credential_hash,owner_fingerprint,enabled,revision,selected_agent_id,conversation_id,notifications_enabled,notifications_since_epoch,created_epoch,updated_epoch) VALUES(?,?,?,?,?,1,1,0,8,1,?,?,?)',[1,$rd['id'],$grant,$rd['token_hash'],hash('sha256','1:'),$now,$now,$now]);
@@ -98,6 +108,9 @@ try{
     $caption=static fn(array $m)=>vp3_main_push_caption_v1($pdo,['id'=>1],['agent_id'=>0,'conversation_id'=>8],$m,$now);
     ppd_check($caption($marker)==='Your paired phone sent a message.'&&$caption(array_replace($marker,['id'=>998877]))===null,
         'Main Feed notifies only for the original paired message and never echoes the owner reply');
+    $preview=vp3_main_push_caption_v1($pdo,['id'=>1],['agent_id'=>0,'conversation_id'=>8],$marker,$now,true);
+    ppd_check(str_contains($preview,'Private response')&&str_contains($preview,'Phone A'),'only opted-in owner receives verified phone and first line');
+    ppd_check(!vp3_main_next_native_v2($pdo,$ownerRow,$now),'paired Chat is not echoed through the bell queue');
     ppd_check(count($history['turns'])===1&&$history['turns'][0]['request_id']===$chat['request_id'],'stale receiving grant cannot roll back Chat or hide its history');
     ppd_check(!(int)vp3_phone_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE device_id=?',[$stale['id']])->fetchColumn(),'no push to the stale recipient');
     ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type IN ('phone_response','connected_phone_activity')")->fetchColumn()===1,'verified phone response creates one native owner notification across retries');
@@ -115,6 +128,10 @@ try{
     vp3_phone_camera_holder_v1($pdo,$a['token'],'start',['session_id'=>$session['session_id']]);
     vp3_phone_camera_holder_v1($pdo,$a['token'],'status',['session_id'=>$session['session_id'],'heartbeat'=>true]);
     ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_stream'")->fetchColumn()===1,'native stream start notifies once while heartbeats do not notify');
+    [$streamItem,$streamAlert]=vp3_main_next_native_v2($pdo,$ownerRow,$now);
+    ppd_check(isset($streamAlert['phone'])&&str_contains($streamAlert['body'],'started streaming')
+        &&!str_contains($streamAlert['body'],'Phone A'),'stream reaches the owner with a private caption and exact reference');
+    vp3_main_pending_remove_v2($pdo,$streamItem);
     $events=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_camera_events_v1($pdo,1,0,8));
     $again=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_camera_events_v1($pdo,1,0,8));
     ppd_check(count($events)===1&&$again===[],'existing stream Chat announcement source remains single and claimable');
@@ -141,6 +158,13 @@ try{
     $postedAgain=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_information_announcements_v1($pdo,1,0,8,true));
     ppd_check(count($posted)===1&&$postedAgain===[],'existing information Chat path announces the latest verified response once');
     ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type IN ('phone_response','connected_phone_activity')")->fetchColumn()===3&&(bool)vp3_phone_sql_v1($pdo,"SELECT 1 FROM notifications WHERE user_id=1 AND type='connected_phone_activity' AND source_type='phone_chat' AND source_id=?",[$posted[0]['message_id']])->fetchColumn(),'information projection reuses the saved owner notice instead of inserting another');
+    $queue=$pdo->query("SELECT * FROM vp3_main_pending_v2 WHERE kind='phone_response' ORDER BY CAST(source_ref AS UNSIGNED)")->fetchAll(PDO::FETCH_ASSOC);
+    ppd_check(count($queue)===2,'accepted and answered requests each have exactly one Main Feed owner event');
+    $answered=vp3_main_native_v2($pdo,$ownerRow,$queue[1],$now);
+    $tap=vp3_phone_notification_owner_v1($pdo,1,'push_notice',['notice_ref'=>$answered['phone']],$now,$key);
+    ppd_check($tap['response_receipt']['exchange_id']===$exchange&&$tap['response_receipt']['answer']==='Private answer'
+        &&!str_contains(json_encode($answered),'Private answer'),'owner tap opens this reply while keeping the answer private');
+    ppd_reject(404,fn()=>vp3_phone_notification_owner_v1($pdo,2,'push_notice',['notice_ref'=>$answered['phone']],$now,$key),'another account cannot open the Main Feed response');
     $before=(int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn();
     try{vp3_phone_transaction_v1($pdo,function()use($pdo,$id,$now){vp3_phone_owner_activity_notice_v1($pdo,1,$id,'response','rollback-probe','phone-tracking.php?device_id='.$id,$now);throw new RuntimeException('Intentional source rollback');});}catch(RuntimeException){}
     ppd_check((int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===$before,'owner notification and ledger roll back with a failed primary source');
@@ -159,6 +183,26 @@ try{
     ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_editor'")->fetchColumn()===1,'closed-editor accepted submission produces one notice; uploading and replay produce none');
     ppd_check(str_contains($pdo->query("SELECT target_url FROM notifications WHERE type='phone_editor'")->fetchColumn(),'video-editor.php?asset=14'),'editor notice targets accepted private asset');
     ppd_check(vp3_phone_notification_history_v1($pdo,$d,$now+31*86400)['items']===[],'history has a defined 30-day projection window');
+    $editorItem=$pdo->query("SELECT * FROM vp3_main_pending_v2 WHERE kind='phone_editor'")->fetch(PDO::FETCH_ASSOC);
+    $editor=vp3_main_native_v2($pdo,$ownerRow,$editorItem,time());
+    $editorLink=vp3_phone_notification_owner_v1($pdo,1,'push_notice',['notice_ref'=>$editor['phone']],time(),$key);
+    ppd_check(str_contains($editorLink['target_url'],'video-editor.php?asset=14'),'Main Feed editor opens the accepted asset only');
+    $photoId=bin2hex(random_bytes(16));
+    $photo=array_replace($info,['exchange_id'=>$photoId,'kind'=>'photo_request','message'=>'Private image request']);
+    vp3_phone_information_owner_v1($pdo,1,'information_create',$photo);
+    $photoInput=array_diff_key($photo,['kind'=>1,'message'=>1]);
+    vp3_phone_device_v1($pdo,$a['token'],'information_accept',$photoInput+['version'=>1]);
+    $png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN5sAAAAASUVORK5CYII=';
+    for($attempt=0;$attempt<2;$attempt++)vp3_phone_device_v1($pdo,$a['token'],'information_attach_file',
+        $photoInput+['version'=>2,'share_confirmed'=>true,'file_base64'=>$png]);
+    $photoQueue=vp3_phone_sql_v1($pdo,"SELECT p.* FROM vp3_main_pending_v2 p JOIN vp3_phone_owner_notices_v1 n
+        ON p.source_ref=CAST(n.id AS CHAR) AND p.kind='phone_response'
+        WHERE n.owner_user_id=1 AND n.device_id=? AND n.source_ref=?",[$id,$photoId.':3'])->fetchAll(PDO::FETCH_ASSOC);
+    ppd_check(count($photoQueue)===1,'repeated photo submission queues one Main Feed completion');
+    $photoAlert=vp3_main_native_v2($pdo,array_replace($ownerRow,['allow_preview'=>1]),$photoQueue[0],time());
+    $opened=vp3_phone_notification_owner_v1($pdo,1,'push_notice',['notice_ref'=>$photoAlert['phone']],time(),$key);
+    ppd_check($photoAlert['body']==='Phone A submitted a photo.'&&$opened['response_receipt']['exchange_id']===$photoId
+        &&$opened['response_receipt']['attachment']['mime']==='image/png','photo alert identifies the right phone, opens the exact response and excludes image data');
     require __DIR__.'/fixtures/phone-request-receipts-v1.php';
     // A partial additive migration must remain visible and reads must not repair it.
     $pdo->exec('DROP TABLE vp3_phone_owner_notices_v1');

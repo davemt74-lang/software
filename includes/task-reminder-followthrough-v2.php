@@ -97,6 +97,11 @@ function vp3_task_daily_event_v2(PDO $pdo,array $r,array $o,string $kind,int $se
     $ref=bin2hex(random_bytes(16));$agent=vp3_task_daily_agent_v2($pdo,$r);
     $pdo->prepare('INSERT INTO agent_reminder_delivery_events_v2(event_ref,owner_user_id,agent_scope_id,reminder_id,occurrence_id,wake_at,kind,sequence_number,dedupe_key,reminder_revision,created_epoch,message_id,notification_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$ref,$owner,$agent,(int)$r['id'],$oid,$wake,$kind,$sequence,$key,(int)$r['revision'],$now->getTimestamp(),$mid,$nid]);
     $e=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminder_delivery_events_v2 WHERE event_ref=?',[$ref]);
+    // Chat-only and test reminders stay on their selected surfaces.
+    if($nid&&in_array($kind,['due','followup'],true)&&table_exists('vp3_main_pending_v2')){
+        require_once __DIR__.'/main-feed-push-sources-v2.php';
+        vp3_main_queue_v2($pdo,$owner,'reminder',$ref,$now->getTimestamp());
+    }
     vp3_task_daily_push_v2($pdo,$e,$now->getTimestamp());
     return $e;
 }

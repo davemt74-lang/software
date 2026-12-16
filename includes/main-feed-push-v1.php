@@ -27,9 +27,9 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
 {
     $action=$input['action']??'';
     $hash=$input['endpoint_hash']??'';
-    vp3_phone_push_need_v1(in_array($action,['status','enable','disable','test'],true)
+    vp3_phone_push_need_v1(in_array($action,['status','enable','disable','test','preview'],true)
         &&is_string($hash)&&($hash===''||preg_match('/^[a-f0-9]{64}$/D',$hash))
-        &&!array_diff(array_keys($input),['action','endpoint_hash','subscription','key_id','installation']));
+        &&!array_diff(array_keys($input),['action','endpoint_hash','subscription','key_id','installation','preview']));
     if(!vp3_main_push_ready_v1($pdo))return ['state'=>'upgrade_required','subscribed'=>false];
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$user,$input,$now,$hash,$action):array{
         $user=vp3_phone_agent_workspace_owner_v1($pdo,$user,true);
@@ -85,6 +85,15 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
         if($active&&$row['session_hash']!==$session){
             vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET session_hash=? WHERE installation=?',[$session,$row['installation']]);
         }
+        $expanded=schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')
+            &&schema_metadata_table_exists($pdo,'vp3_main_pending_v2')
+            &&schema_metadata_column_exists($pdo,'vp3_main_push_v1','allow_preview');
+        if($action==='preview'){
+            vp3_phone_push_need_v1($expanded&&$active&&$row['installation']===($input['installation']??null)&&is_bool($input['preview']??null),409);
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET allow_preview=? WHERE installation=? AND owner_user_id=?',
+                [(int)$input['preview'],$row['installation'],$owner]);
+            $row=$lookup();
+        }
         if($action==='test'){
             vp3_phone_push_need_v1($active&&$row['installation']===($input['installation']??null)&&$delivery['ready'],409);
             if(!$row['test_pending']){
@@ -96,6 +105,9 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
         }
         return ['state'=>$delivery['state']==='ready'&&!$canEnroll&&!$active?'enrollment_off':$delivery['state'],
             'subscribed'=>(bool)$active,'installation'=>$row['installation']??null,
+            'expanded'=>$expanded,'preview'=>$active&&!empty($row['allow_preview']),
+            'display_seconds'=>$row&&!empty($row['post_epoch'])&&(int)$row['observed_at']>=(int)$row['post_epoch']
+                ?(int)$row['observed_at']-(int)$row['post_epoch']:null,
             'application_server_key'=>$canEnroll?$push['public_key']:null,'key_id'=>$keyId,
             'result'=>!$row?null:(!empty($row['test_pending'])?'queued':$row['last_result']),
             'observed'=>(int)($row['observed_at']??0),'worker_at'=>(int)$delivery['worker']['last_observed_epoch']];
@@ -107,6 +119,20 @@ function vp3_main_push_observed_v1(PDO $pdo,array $in,int $now):void
 {
     vp3_phone_push_need_v1(is_string($in['event']??null)&&preg_match('/^[a-f0-9]{32}$/D',$in['event'])
         &&vp3_phone_push_decode_v1($in['proof']??null,32)!==null);
-    vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET observed_at=?,last_result='shown',proof_hash=NULL
-        WHERE last_event=? AND proof_hash=? AND observed_at=0",[$now,$in['event'],hash('sha256',$in['proof'])]);
+    $ok=($in['action']??'displayed')==='displayed';
+    $hash=hash('sha256',$in['proof']);
+    $result=$ok?'shown':'not_displayed';
+    // Update the summary only when this is still the current event. A delayed
+    // receipt is valid for its own row even after another send or a retry.
+    vp3_phone_transaction_v1($pdo,static function()use($pdo,$now,$in,$ok,$result,$hash):array{
+        vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET observed_at=?,last_result=?,proof_hash=NULL,next_at=0,attempts=0
+            WHERE last_event=? AND proof_hash=? AND observed_at=0 AND updated_at>=?",
+            [$ok?$now:0,$result,$in['event'],$hash,$now-86400]);
+        if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET observed_epoch=?,outcome=?,proof_hash=NULL
+                WHERE event_ref=? AND proof_hash=? AND observed_epoch=0 AND attempt_epoch>=?',
+                [$now,$result,$in['event'],$hash,$now-86400]);
+        }
+        return [];
+    });
 }

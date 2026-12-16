@@ -1,20 +1,29 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/main-feed-push-v1.php';
+require_once __DIR__.'/main-feed-push-sources-v2.php';
 
-/** Re-read the canonical post. Never use user-supplied URLs, HTML, senders or body text on a lock screen. */
-function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,int $now):?string
+/** Read private text only from the verified inbound turn with explicit device opt-in. */
+function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,int $now,bool $preview=false):?string
 {
     $context=json_decode((string)$post['context_json'],true,24);
     if(!is_array($context))return null;
     if(($context['source']??'')==='paired_phone_agent'){
         if($post['role']!=='user'||(int)$post['user_id']!==(int)$user['id'])return null;
         // The owner reply has the same source marker. Only an actual inbound turn qualifies.
-        $inbound=vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_paired_phone_turns_v1 t
+        $columns=$preview?'t.message,d.device_name':'1 AS active';
+        $inbound=vp3_phone_sql_v1($pdo,"SELECT $columns FROM vp3_paired_phone_turns_v1 t
             JOIN vp3_phone_devices_v1 d ON d.id=t.device_id AND d.owner_user_id=t.owner_user_id
             WHERE t.owner_user_id=? AND t.agent_id=? AND t.conversation_id=? AND t.user_message_id=?
-            AND d.device_status='approved' AND d.expires_at>?",[$user['id'],$feed['agent_id'],$feed['conversation_id'],$post['id'],$now])->fetchColumn();
-        return $inbound?'Your paired phone sent a message.':null;
+            AND d.device_status='approved' AND d.expires_at>?",[$user['id'],$feed['agent_id'],$feed['conversation_id'],$post['id'],$now])->fetch(PDO::FETCH_ASSOC);
+        if(!$inbound)return null;
+        if($preview){
+            $name=vp3_phone_push_caption_v1($inbound['device_name'],40)?:'Your connected phone';
+            $line=preg_split('/\R/u',trim($inbound['message']),2)[0]??'';
+            $summary=vp3_phone_push_caption_v1($line,112);
+            if($summary!=='')return $name.' · '.$summary;
+        }
+        return 'Your paired phone sent a message.';
     }
     if($post['role']!=='assistant'||$post['user_id']!==null)return null;
     if(($context['source']??'')==='agent_connection_gmail_inbox_update'){
@@ -31,11 +40,7 @@ function vp3_main_push_caption_v1(PDO $pdo,array $user,array $feed,array $post,i
         'scheduled_outcome'=>'A scheduled call has finished.',
         default=>null,
     };
-    return match($context['source']??''){
-        'phone_feed_reference'=>'A call update is ready.',
-        'agent_initiative'=>'A new agent result is ready in Main Feed.',
-        default=>null,
-    };
+    return vp3_main_specialist_caption_v2($pdo,$user,$feed,$post,$context,$now);
 }
 
 function vp3_main_push_identity_v1(PDO $pdo,array $row):array
@@ -60,7 +65,14 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $id=$row['installation'];
     $event=bin2hex(random_bytes(16));
     $body=null;$message=0;$posted=(int)$row['test_at'];
-    if($test){
+    $preview=!empty($row['allow_preview']);
+    $native=$test?null:vp3_main_next_native_v2($pdo,$row,$now);
+    $route=[];$category=$test?'test':'chat';
+    if($native){
+        [$pending,$route]=$native;
+        $posted=(int)$pending['created_epoch'];$category=$pending['kind'];
+        $body=$route['body'];unset($route['body']);
+    }elseif($test){
         if((int)$row['test_at']>$now-600)$body='Your Main Feed test notification arrived.';
     }else{
         $posts=vp3_phone_sql_v1($pdo,"SELECT id,role,user_id,context_json,created_at FROM chat_messages
@@ -69,7 +81,7 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         foreach($posts as $post){
             $cursor=(int)$post['id'];
             if($post['created_at']<gmdate('Y-m-d H:i:s',$now-3600))continue;
-            $body=vp3_main_push_caption_v1($pdo,$user,$feed,$post,$now);
+            $body=vp3_main_push_caption_v1($pdo,$user,$feed,$post,$now,$preview);
             if($body!==null){$message=$cursor;$posted=(int)strtotime($post['created_at'].' UTC');break;}
         }
     }
@@ -94,13 +106,20 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $vapid['authorization']=$authorization['authorization'];
     $proof=vp3_phone_push_b64_v1(random_bytes(32));
     $payload=json_encode(['v'=>1,'installation'=>$id,'event'=>$event,'proof'=>$proof,'title'=>$title,'body'=>$body,
-        'agent'=>$feed['agent_id'],'conversation'=>$feed['conversation_id'],'message'=>$message],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        'agent'=>$feed['agent_id'],'conversation'=>$feed['conversation_id'],'message'=>$message]+$route,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     $timed=isset($row['post_epoch'],$row['attempt_epoch'],$row['accepted_epoch']);
-    $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message,$posted,$timed):array{
+    $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message,$posted,$timed,$preview,$native,$category):array{
         [$user,$feed]=vp3_main_push_identity_v1($pdo,$row);
+        $liveRow=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_main_push_v1 WHERE installation=?'.vp3_phone_lock_v1($pdo),[$id])->fetch(PDO::FETCH_ASSOC);
+        if(!$liveRow||$liveRow['last_event']!==$row['last_event']||!empty($liveRow['allow_preview'])!==$preview)return [];
+        if($native){
+            $p=$native[0];
+            if(!vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_main_pending_v2 WHERE installation=? AND kind=? AND source_ref=?',
+                [$id,$p['kind'],$p['source_ref']])->fetchColumn()||vp3_main_native_v2($pdo,$liveRow,$p,$now)!==$native[1])return [];
+        }
         if($message){
             $post=vp3_phone_sql_v1($pdo,"SELECT id,role,user_id,context_json FROM chat_messages WHERE conversation_id=? AND id=?",[$feed['conversation_id'],$message])->fetch(PDO::FETCH_ASSOC);
-            if(!$post||vp3_main_push_caption_v1($pdo,$user,$feed,$post,$now)!==$body)return [];
+            if(!$post||vp3_main_push_caption_v1($pdo,$user,$feed,$post,$now,$preview)!==$body)return [];
         }
         $push=vp3_phone_push_config_v1($pdo,true);
         $live=vp3_phone_push_delivery_config_v1($pdo,true);
@@ -112,7 +131,14 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
             last_result='uncertain',test_pending=0,next_at=?,updated_at=? WHERE installation=? AND cursor_id=?
             AND next_at=? AND test_at=? AND test_pending=? AND subscription_cipher=?",
             [...($timed?[max(0,$posted),$now]:[]),$cursor,$event,hash('sha256',$proof),$now+60,$now,$id,$row['cursor_id'],$row['next_at'],$row['test_at'],$row['test_pending'],$row['subscription_cipher']]);
-        return $q->rowCount()===1?['claimed'=>true]:[];
+        if($q->rowCount()!==1)return [];
+        if($native)vp3_main_pending_remove_v2($pdo,$native[0]);
+        if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
+            vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_receipts_v2
+                (event_ref,installation,proof_hash,category,post_epoch,attempt_epoch) VALUES(?,?,?,?,?,?)',
+                [$event,$id,hash('sha256',$proof),$category,$posted,$now]);
+        }
+        return ['claimed'=>true];
     });
     if(!$claimed)return 'changed';
     $options=['topic'=>$event,'ttl'=>600,'urgency'=>'high'];
@@ -123,13 +149,32 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $retry=$state==='retry';
     $delay=$retry?max(30*(2**($attempts-1)),(int)$result['retry_after']):0;
     $finished=max(time(),$now);
-    if($timed&&$state==='accepted'){
-        vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET accepted_epoch=? WHERE installation=? AND last_event=?',
-            [$finished,$id,$event]);
-    }
-    vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET last_result=?,attempts=?,cursor_id=?,test_pending=?,next_at=?
-        WHERE installation=? AND last_event=? AND observed_at=0 AND test_at=?',
-        [$state,$retry?$attempts:0,$retry?$row['cursor_id']:$cursor,(int)($retry&&$test),$finished+$delay,$id,$event,$row['test_at']]);
+    vp3_phone_transaction_v1($pdo,static function()use($pdo,$state,$id,$event,$finished,$delay,$timed,$retry,$row,$cursor,$test,$attempts,$native):array{
+        // A very fast receipt may have already confirmed display. Always release the
+        // reservation for this event. Never overwrite that receipt or retry it.
+        $live=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_main_push_v1 WHERE installation=? AND last_event=?'.vp3_phone_lock_v1($pdo),[$id,$event])->fetch(PDO::FETCH_ASSOC);
+        if(!$live)return [];
+        $accepted=$state==='accepted'?$finished:0;
+        if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET accepted_epoch=?,
+                outcome=CASE WHEN observed_epoch=0 THEN ? ELSE outcome END WHERE event_ref=?',[$accepted,$state,$event]);
+        }
+        if($timed&&$accepted)vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET accepted_epoch=? WHERE installation=? AND last_event=?',[$accepted,$id,$event]);
+        if($live['proof_hash']===null){
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET next_at=0,attempts=0 WHERE installation=? AND last_event=?',[$id,$event]);
+            return [];
+        }
+        $testPending=(int)($live['test_pending']||($retry&&$test));
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET last_result=?,attempts=?,cursor_id=?,test_pending=?,next_at=?
+            WHERE installation=? AND last_event=?',
+            [$state,$retry?$attempts:0,$retry?$row['cursor_id']:$cursor,$testPending,$finished+$delay,$id,$event]);
+        if($native&&$retry){
+            $p=$native[0];
+            vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_pending_v2 (installation,kind,source_ref,created_epoch) VALUES(?,?,?,?)',
+                [$id,$p['kind'],$p['source_ref'],$p['created_epoch']]);
+        }
+        return [];
+    });
     return $state;
 }
 
@@ -137,8 +182,8 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
 function vp3_main_push_tick_v1(PDO $pdo,int $now,?callable $exchange=null):string
 {
     if(PHP_SAPI!=='cli'||vp3_phone_transaction_active_v1($pdo)||!vp3_main_push_ready_v1($pdo))return 'idle';
-    $rows=vp3_phone_sql_v1($pdo,"SELECT s.* FROM vp3_main_push_v1 s WHERE next_at<=? AND last_result<>'expired' AND
-        (test_pending=1 OR EXISTS(SELECT 1 FROM chat_messages m WHERE m.conversation_id=s.conversation_id AND m.id>s.cursor_id)) ORDER BY next_at,updated_at,installation LIMIT 10",[$now])->fetchAll(PDO::FETCH_ASSOC);
+    $rows=vp3_phone_sql_v1($pdo,'SELECT s.* FROM vp3_main_push_v1 s WHERE '.vp3_main_due_sql_v2($pdo)
+        .' ORDER BY next_at,updated_at,installation LIMIT 10',[$now])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rows as $row){
         try{
             $state=vp3_main_push_send_v1($pdo,$row,$now,$exchange);

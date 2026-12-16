@@ -15,7 +15,7 @@ if(!$pdo instanceof PDO||!vp3_phone_push_delivery_ready_v1($pdo)){
 }
 if (($argv[1]??'')==='--events' && count($argv)===2) {
     require_once __DIR__.'/includes/phone-push-cloud-v1.php';
-    $status=vp3_cloud_alert_run_v1($pdo,time());
+    $status=vp3_cloud_alert_drain_v2($pdo);
     echo $status.PHP_EOL;
     exit(in_array($status,['checked','idle','busy','off'],true)?0:1);
 }

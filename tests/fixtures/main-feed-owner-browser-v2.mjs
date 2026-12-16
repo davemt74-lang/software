@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+
+// Browser permissions and push service are fakes. Exercise actual trusted taps,
+// status API actions, the shipped panel and its responsive CSS in Chromium.
+export async function testMainPanel(browser){
+  const script=await readFile(new URL('../../main-feed-push-v1.js',import.meta.url),'utf8');
+  const style=await readFile(new URL('../../chat-notifications-drawer-v240.css',import.meta.url),'utf8');
+  const page=await browser.newPage({viewport:{width:360,height:640}});
+  const actions=[],errors=[];
+  const id='1'.repeat(32);
+  const state={ok:true,expanded:true,preview:false,subscribed:false,result:null,installation:null,
+    state:'ready',application_server_key:'A'.repeat(87),key_id:'test'};
+  page.on('pageerror',err=>errors.push(err.message));
+  page.setDefaultTimeout(5000);
+  await page.route('https://vp3.test/**',async route=>{
+    const request=route.request();
+    if(request.url().endsWith('/chat.php')){
+      return route.fulfill({contentType:'text/html',body:'<!DOCTYPE html><meta charset="utf-8"><style>'+style+
+        '</style><button id="chatNotificationButton">Alerts</button><aside hidden><header class="chat-notification-drawer-head"></header></aside>'});
+    }
+    if(!request.url().endsWith('/api/main-feed-push-v1.php'))return route.abort();
+    const input=request.postDataJSON();
+    actions.push(input.action);
+    assert.equal(input.owner,7);assert.equal(input.csrf,'fixture');
+    if(input.action==='enable')Object.assign(state,{subscribed:true,installation:id});
+    if(input.action==='test'){assert.equal(input.installation,id);state.result='queued';}
+    if(input.action==='preview'){assert.equal(input.installation,id);state.preview=input.preview;}
+    if(input.action==='disable')Object.assign(state,{subscribed:false,installation:null,result:null});
+    await route.fulfill({json:state});
+  });
+  try{
+    await page.goto('https://vp3.test/chat.php');
+    await page.evaluate(()=>{
+      window.STONEFELLOW_NOTIFICATION_DRAWER={mainPush:true,userId:7,csrf:'fixture'};
+      let sub=null;
+      window.asks=0;
+      window.Notification={permission:'default',async requestPermission(){window.asks++;return this.permission='granted';}};
+      window.PushManager=class{};
+      const worker={scope:location.href,active:{scriptURL:new URL('./main-feed-worker-v1.js',location.href).href},
+        pushManager:{async getSubscription(){return sub;},async subscribe(){
+          return sub={endpoint:'https://push.invalid/fixture',toJSON(){return {endpoint:this.endpoint};},async unsubscribe(){sub=null;}};
+        }}};
+      Object.defineProperty(navigator,'serviceWorker',{value:{register:async()=>worker}});
+    });
+    await page.addScriptTag({content:script});
+    await page.locator('[data-main-alert-check]').waitFor();
+    assert.deepEqual(actions,['status']);
+    assert.equal(await page.evaluate(()=>window.asks),0);
+    const open=()=>page.evaluate(()=>{const a=document.querySelector('aside');a.hidden=false;window.VP3MainPushOpenV1(a);});
+    await open();
+    await page.getByText('Turn on',{exact:true}).click();
+    const preview=page.getByRole('checkbox');
+    await preview.waitFor();
+    assert.equal(await preview.isChecked(),false);
+    assert.equal(await page.evaluate(()=>window.asks),1);
+    await preview.check();
+    await page.waitForFunction(()=>!document.querySelector('input').disabled);
+    assert.equal(state.preview,true);
+    assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
+    await page.getByText('Send test',{exact:true}).click();
+    await page.getByText(/Test queued/).waitFor();
+    assert.equal(await page.getByText('Send test',{exact:true}).isDisabled(),true);
+    Object.assign(state,{result:'shown',display_seconds:2});await open();
+    await page.getByText(/Display receipt \+2s/).waitFor();
+    state.state='worker_unavailable';await open();
+    await page.getByText(/No recent notification worker/).waitFor();
+    assert.equal(await page.getByText('Send test',{exact:true}).isDisabled(),true);
+    await page.getByText('Turn off',{exact:true}).click();
+    await page.getByText('Turn on',{exact:true}).waitFor();
+    assert.equal(actions.at(-1),'disable');
+    assert.equal(await page.evaluate(()=>caches.keys().then(keys=>keys.filter(k=>k.startsWith('vp3-main-')).length)),0);
+    assert.deepEqual(errors,[]);
+    console.log('PASS Main Feed owner panel, explicit opt-in, preview privacy, test, stale worker, 360px layout, disable');
+  }finally{await page.close();}
+}

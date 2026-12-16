@@ -37,3 +37,57 @@ self.registration.scope=base+'phone-location.php';
 await deliver({event:'f'.repeat(32)});
 assert.equal(calls.length,3);
 console.log('PASS Main Feed display, anonymous receipt, duplicate, Off, scope and exact Chat link');
+
+// Persist only the receipt, never replay an alert after a network failure or cold start.
+const records=new Map(),attempts=[],opened=[],views=[];
+let offline=true,reject=false;
+const cache={
+  match:async key=>records.get(key.url||key)?.clone(),put:async(key,value)=>records.set(key,value.clone()),
+  delete:async key=>records.delete(key.url||key),keys:async()=>Array.from(records.keys(),url=>({url}))
+};
+env.Response=Response;
+env.caches.open=async()=>cache;
+self.registration.scope=base+'chat.php';
+self.registration.showNotification=async(title,options)=>{if(reject)throw new Error('display rejected');views.push(options);};
+self.clients.openWindow=async url=>opened.push(url);
+env.fetch=async(url,opt)=>{
+  attempts.push(JSON.parse(opt.body));
+  assert.equal(opt.credentials,'omit');
+  if(offline)throw new Error('offline');
+  return {ok:true};
+};
+const restart=()=>vm.runInNewContext(readFileSync(new URL('../main-feed-worker-v1.js',import.meta.url),'utf8'),{...env});
+restart();
+const event='1'.repeat(32),phone='2'.repeat(32);
+await deliver({event,phone,message:0,body:'Private preview'});
+assert.equal(attempts.length,1);
+assert.equal(views.length,1);
+assert.doesNotMatch(await [...records.values()][0].clone().text(),/Private preview/);
+offline=false;restart();
+await emit('message',{data:{action:'flush_receipts',installation:payload.installation}});
+assert.equal(attempts.length,2);
+assert.deepEqual(attempts[1],attempts[0]);
+assert.doesNotMatch(await [...records.values()][0].clone().text(),/proof/);
+await deliver({event,phone,message:0});
+assert.equal(views.length,1);
+const tap=async options=>emit('notificationclick',{notification:{...options,close(){}}});
+await tap(views[0]);
+assert.equal(opened.pop(),base+'phone-tracking.php?notice='+phone);
+await deliver({event:'3'.repeat(32),reminder:phone,message:0});
+await tap(views.at(-1));
+assert.equal(opened.pop(),base+'task-reminder-open-v2.php?event='+phone);
+await deliver({event:'4'.repeat(32),notice:42,message:0});
+await tap(views.at(-1));
+assert.equal(opened.pop(),base+'notifications.php?open=42');
+enabled=false;
+await tap(views.at(-1));assert.equal(opened.length,0);
+enabled=true;
+await deliver({event:'5'.repeat(32),phone,notice:42,message:0});
+await deliver({event:'6'.repeat(32),phone:'https://bad.test/',message:0});
+assert.equal(views.length,3);
+reject=true;
+await deliver({event:'7'.repeat(32)});
+assert.equal(attempts.at(-1).action,'not_displayed');
+assert.equal(attempts.at(-1).event,'7'.repeat(32));
+assert.equal(views.length,3);
+console.log('PASS Main Feed cold start, receipt-only retry, redaction, native taps, revocation and display rejection');

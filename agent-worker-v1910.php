@@ -299,7 +299,8 @@ function vp3_agent_runner_push_tick_v1(?PDO $pdo,string $executor):?string
     try{
         if(!table_exists('vp3_phone_push_delivery_config_v1'))return null;
         require_once __DIR__.'/includes/phone-push-cloud-v1.php';
-        if($executor==='minute'||$executor==='event'){
+        if($executor==='event')return vp3_cloud_alert_drain_v2($pdo);
+        if($executor==='minute'){
             return vp3_cloud_alert_run_v1($pdo,time(),null,$executor);
         }
         return vp3_cloud_push_backup_v1($pdo,time());
