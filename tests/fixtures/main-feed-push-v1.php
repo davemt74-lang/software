@@ -73,8 +73,13 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check($control('status',$identity)['observed']===$now,'display acknowledgement is single-use');
         $post(11);
         $busy=static fn()=>vp3_phone_push_transport_result_v1('retry','provider_busy',503,30,true);
-        ppd_check(vp3_main_push_tick_v1($db,$now,$busy)==='retry'&&vp3_main_push_tick_v1($db,$now+1,$send)==='idle'
-            &&vp3_main_push_tick_v1($db,$now+31,$send)==='accepted'&&count($writes)===3,'a confirmed temporary rejection retries after backoff');
+        // The worker schedules from completion time. Encryption can cross a second boundary.
+        $rejectedAt=time();
+        ppd_check(vp3_main_push_tick_v1($db,$rejectedAt,$busy)==='retry','a confirmed temporary rejection schedules a retry');
+        $retryAt=(int)$db->query('SELECT next_at FROM vp3_main_push_v1')->fetchColumn();
+        ppd_check($retryAt>=$rejectedAt+30&&$retryAt<=time()+30
+            &&vp3_main_push_tick_v1($db,$retryAt-1,$send)==='idle'
+            &&vp3_main_push_tick_v1($db,$retryAt,$send)==='accepted'&&count($writes)===3,'a confirmed temporary rejection retries exactly when backoff ends');
         require_once dirname(__DIR__,2).'/includes/cloud-delivery-status-v1.php';
         $scope=['owner_user_id'=>1,'user'=>$owner,'conversation_id'=>11,'agent_id'=>0];
         $other=$scope;$other['conversation_id']=21;
