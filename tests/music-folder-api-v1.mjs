@@ -125,7 +125,11 @@ try {
       await page.getByRole('button',{name:'Create connection code'}).click();
       await page.locator('#musicFolder input').waitFor();
       await page.keyboard.press('Escape');
-      assert.equal(await page.locator('#musicFolder input').inputValue(),'');
+      // A native dialog queues its close event after Escape. Observe completion without logging the code.
+      await page.waitForFunction(()=>{
+        const dialog=document.querySelector('#musicFolder');
+        return !dialog.open&&dialog.querySelector('input').value.length===0;
+      });
       // Use the production chat renderer with a minimal history transport and the actual stored message.
       fs.copyFileSync('chat.js',path.join(f.root,'chat.js'));
       const cfg={userId:11,agentId:0,endpoint:'/api/chat.php',csrf:f.csrf,initialConversationId:2,initialView:'chat'};

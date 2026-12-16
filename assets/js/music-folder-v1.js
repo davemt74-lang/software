@@ -66,6 +66,8 @@
     dialog.showModal();
     manage('status');
   });
+  dialog.addEventListener('cancel', clearCode);
+  dialog.querySelector('form').addEventListener('submit', clearCode);
   dialog.addEventListener('close', clearCode);
   dialog.addEventListener('click', async event => {
     const action = event.target.dataset.action;
