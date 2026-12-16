@@ -19,7 +19,9 @@ if($gmailMode){
 }
 if(str_starts_with($argv[1]??'','gmail-outcome')){
     // Native watch columns; this portable fixture uses different Chat FK types.
-    $pdo->exec("DROP TABLE agent_connection_email_followups_v1;
+    $pdo->exec("CREATE TABLE agent_main_feeds_v1(owner_user_id INTEGER PRIMARY KEY,conversation_id BIGINT UNIQUE);
+        INSERT INTO agent_main_feeds_v1 VALUES(1,11);
+        DROP TABLE agent_connection_email_followups_v1;
         CREATE TABLE agent_connection_email_followups_v1(owner_user_id INTEGER,operation_key VARCHAR(190),connection_id BIGINT,
             authorization_key VARCHAR(190),agent_id BIGINT,conversation_id BIGINT,origin_user_message_id BIGINT,draft_id CHAR(32),
             account_email VARCHAR(254),recipient_email VARCHAR(254),sent_message_id VARCHAR(190),thread_id VARCHAR(190),status VARCHAR(20),

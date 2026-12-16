@@ -95,8 +95,10 @@ try{
         INSERT INTO vp3_paired_phone_turns_v1(user_message_id,conversation_id) VALUES(6,42)");
     mysql_read_check(vp3_chat_read_state_v1($pdo,['id'=>1,'is_active'=>1],0,42,[6])['unread_message_ids']===[6],
         'native MySQL recognizes canonical incoming phone posts without treating owner turns as new');
+    $pdo->prepare("INSERT INTO chat_messages(id,conversation_id,role,message,context_json) VALUES(8,42,'assistant','Incoming phone call.',?)")
+        ->execute([json_encode(['phone_v1'=>['kind'=>'call','operator_signal'=>['kind'=>'incoming']]])]);
     $counts=vp3_chat_read_sidebar_v1($pdo,['id'=>1,'is_active'=>1],[42,43]);
-    mysql_read_check($counts['conversations']===[['conversation_id'=>42,'agent_id'=>0,'phone_count'=>1,'agent_count'=>2]],
+    mysql_read_check($counts['conversations']===[['conversation_id'=>42,'agent_id'=>0,'phone_count'=>1,'agent_count'=>2,'call_count'=>1]],
         'native MySQL sidebar groups exact sparse unread posts and excludes foreign conversation metadata');
     vp3_chat_read_acknowledge_v1($pdo,['id'=>1,'is_active'=>1],0,42,[6]);
     mysql_read_check(vp3_chat_read_sidebar_v1($pdo,['id'=>1,'is_active'=>1],[42])['conversations'][0]['phone_count']===1,

@@ -28,14 +28,21 @@
 }
 .chat-history-item [data-count-kind="phone_count"] { background: #176c59; }
 .chat-history-item [data-count-kind="agent_count"] { background: #284366; }
-.chat-history-row[data-main-feed] { grid-template-columns: minmax(0, 1fr); }
-.chat-history-heading .vp3-phone-sidebar-button { margin-inline-start: auto; width: 28px; height: 28px; }
-.vp3-phone-sidebar-button.is-ringing { color: #b42318; background-color: #fff1ef; }
-@media (prefers-reduced-motion: no-preference) {
-  .vp3-phone-sidebar-button.is-ringing svg { animation: vp3-sidebar-ring 1.25s ease-in-out infinite; }
+.chat-history-item [data-count-kind="call_count"] { background: #a33124; }
+#chatHistory .chat-history-row[data-main-feed] {
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
 }
-@keyframes vp3-sidebar-ring {
-  0%, 40%, 100% { transform: rotate(0); }
-  8%, 24% { transform: rotate(-14deg); }
-  16%, 32% { transform: rotate(14deg); }
+#chatHistory [data-main-feed] .chat-history-item:has(> [data-chat-unread-count]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 4px;
+  padding-inline: 4px;
+}
+#chatHistory [data-main-feed] .chat-history-item:has(> [data-chat-unread-count]) small { display: none; }
+#chatHistory [data-main-feed] [data-chat-unread-count] { gap: 2px; }
+#chatHistory [data-main-feed] [data-count-kind] { padding: 3px 4px; line-height: 1.25; }
+@container (max-width: 270px) {
+  #chatHistory [data-main-feed] [data-count-kind] { font-size: 10px; padding-inline: 3px; }
+  #chatHistory [data-main-feed] .chat-history-item > span:first-child { font-size: 12px; }
 }

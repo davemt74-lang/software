@@ -11,18 +11,27 @@
   const current=()=>!stopped&&!suspended&&Number(window.VP3_CHAT_SIDEBAR_UNREAD_V1?.owner_id)===owner&&window.VP3_CHAT_SIDEBAR_UNREAD_V1?.binding===binding&&(!window.STONEFELLOW_CHAT||Number(window.STONEFELLOW_CHAT.userId)===owner&&window.STONEFELLOW_CHAT.workingAttentionBinding===binding)
     &&(!window.VP3_ORB_CONFIG||Number(window.VP3_ORB_CONFIG.ownerKey)===owner)&&!window.VP3ParticipantContinuity?.selectedContext?.();
   function clear(){counts.clear();host.querySelectorAll('[data-chat-unread-count]').forEach(el=>el.remove());}
+  const mainBadges=[
+    ['call_count','Calls','unread incoming calls'],
+    ['agent_count','Updates','unread updates, including email'],
+    ['phone_count','Phone','connected phone messages awaiting your reply']
+  ];
+  const otherBadges=[['agent_count','Agent','unread agent responses']];
   function paint(){
     if(!current()){clear();return;}
     for(const button of buttons()){
       const values=counts.get(Number(button.dataset.conversationId));
       let group=button.querySelector('[data-chat-unread-count]');
-      if(!values || !(values.phone_count || values.agent_count)){group?.remove();continue;}
+      const badges=button.closest('[data-main-feed]') ? mainBadges : otherBadges;
+      if(!values || !badges.some(([key])=>values[key])){group?.remove();continue;}
       if(!group){group=document.createElement('span');group.dataset.chatUnreadCount='';button.append(group);}
-      for(const [key,caption,description] of [['phone_count','Phone','unanswered phone messages'],['agent_count','Agent','unread agent responses']]){
+      let index=0;
+      for(const [key,caption,description] of badges){
         let badge=group.querySelector('[data-count-kind="'+key+'"]');
         const count=values[key];
         if(!count){badge?.remove();continue;}
-        if(!badge){badge=document.createElement('span');badge.dataset.countKind=key;group.append(badge);}
+        if(!badge){badge=document.createElement('span');badge.dataset.countKind=key;group.insertBefore(badge,group.children[index]||null);}
+        index++;
         const label=caption+' '+(count>99?'99+':count);
         if(badge.textContent!==label)badge.textContent=label;
         badge.title=count+' '+description;
@@ -46,7 +55,7 @@
         ||!current()||generation!==token||ids().join(',')!==key)return;
       const next=new Map();
       for(const row of data.conversations){
-        if(!requested.includes(row.conversation_id)||next.has(row.conversation_id)||!Number.isSafeInteger(row.agent_id)||row.agent_id<0||![row.phone_count,row.agent_count].every(n=>Number.isSafeInteger(n)&&n>=0))return;
+        if(!requested.includes(row.conversation_id)||next.has(row.conversation_id)||!Number.isSafeInteger(row.agent_id)||row.agent_id<0||![row.phone_count,row.agent_count,row.call_count??0].every(n=>Number.isSafeInteger(n)&&n>=0))return;
         next.set(row.conversation_id,row);
       }
       counts.clear();for(const [id,count]of next)counts.set(id,count);paint();
@@ -60,6 +69,12 @@
   function dispose(){stopped=true;generation++;request?.abort();clearTimeout(timer);clearInterval(poll);observer.disconnect();clear();}
   window.addEventListener('vp3:personal-phone-activity',event=>{if(event.detail?.owner_id===owner)schedule();});
   window.addEventListener('vp3:chat-messages-read',event=>{if(event.detail?.owner_id===owner)schedule();});
+  let ringingId=null;
+  window.addEventListener('vp3:phone-attention-changed',({detail})=>{
+    const id=detail?.owner_id===owner && detail.incoming ? detail.call_id : null;
+    if(id && ringingId!==id)schedule();
+    ringingId=id;
+  });
   window.addEventListener('vp3:phone-reply-sent',schedule);
   window.addEventListener('storage',event=>{if(event.key?.startsWith('vp3:chat-read:v1:'+owner+':'))schedule();});
   for(const name of ['focus','online','vp3:chat-history-updated','vp3:participant-selection-changed'])window.addEventListener(name,schedule);

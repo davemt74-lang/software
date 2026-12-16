@@ -73,6 +73,8 @@ function gmail_connection_fixture_schema_v1(PDO $pdo): void
     $pdo->exec('CREATE TABLE chat_conversations (id BIGINT UNSIGNED PRIMARY KEY, user_id INT UNSIGNED NOT NULL,
         user_agent_id BIGINT UNSIGNED NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
     $pdo->exec('INSERT INTO chat_conversations (id,user_id,user_agent_id) VALUES (11,1,7),(12,1,7),(13,1,8),(21,2,9)');
+    $pdo->exec('CREATE TABLE agent_main_feeds_v1 (owner_user_id INT UNSIGNED PRIMARY KEY,conversation_id BIGINT UNSIGNED UNIQUE)');
+    $pdo->exec('INSERT INTO agent_main_feeds_v1 VALUES(1,11)');
     $pdo->exec('CREATE TABLE chat_messages (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, conversation_id BIGINT UNSIGNED NOT NULL,
         user_id INT UNSIGNED NULL, role VARCHAR(20), message TEXT, context_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
     $pdo->exec("CREATE TABLE notifications (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id INT UNSIGNED NOT NULL,

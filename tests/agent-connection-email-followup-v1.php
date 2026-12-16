@@ -60,6 +60,8 @@ $pdo->exec("SET time_zone='+00:00';
     INSERT INTO user_agents VALUES (7,1,1),(8,1,1),(9,2,1);
     CREATE TABLE chat_conversations(id BIGINT UNSIGNED PRIMARY KEY,user_id INT UNSIGNED,user_agent_id BIGINT UNSIGNED,updated_at DATETIME);
     INSERT INTO chat_conversations VALUES (11,1,7,NULL),(12,1,7,NULL),(13,1,8,NULL),(21,2,9,NULL);
+    CREATE TABLE agent_main_feeds_v1(owner_user_id INT UNSIGNED PRIMARY KEY,conversation_id BIGINT UNSIGNED UNIQUE);
+    INSERT INTO agent_main_feeds_v1 VALUES(1,11);
     CREATE TABLE chat_messages(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,conversation_id BIGINT UNSIGNED,user_id INT UNSIGNED,
         role VARCHAR(20),message TEXT,context_json TEXT,created_at DATETIME);
     CREATE TABLE notifications(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id INT UNSIGNED,type VARCHAR(50),title VARCHAR(190),
@@ -116,13 +118,13 @@ $http = static function(string $method,string $url,array $headers,?array $payloa
     };
     return ['status'=>200,'json'=>$json];
 };
-followup_check(agent_connection_email_followup_sweep_v1($pdo,5,$http)===['processed'=>3,'delivered'=>2],
-    'thread and sender watches share one delivery per matched email in each originating Chat');
+followup_check(agent_connection_email_followup_sweep_v1($pdo,5,$http)===['processed'=>3,'delivered'=>1],
+    'thread and sender watches across Chats share one Main Feed delivery per matched email');
 followup_check(agent_connection_email_followup_sweep_v1($pdo,5,$http)===['processed'=>0,'delivered'=>0]
-    && (int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===2,
-    'worker replay leaves exactly one owner notification per Chat');
+    && (int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===1,
+    'worker replay leaves exactly one owner notification in Main Feed');
 $rows = $pdo->query('SELECT * FROM chat_messages ORDER BY conversation_id')->fetchAll();
-followup_check(count($rows)===2 && !str_contains(json_encode($rows,JSON_THROW_ON_ERROR),'received_example')
+followup_check(count($rows)===1 && (int)$rows[0]['conversation_id']===11 && !str_contains(json_encode($rows,JSON_THROW_ON_ERROR),'received_example')
     && !str_contains(json_encode($rows,JSON_THROW_ON_ERROR),'Private message body'),
     'durable Chat stores neither Gmail ID nor private body');
 $id = (int)$rows[0]['id'];
@@ -273,8 +275,9 @@ followup_check($mixedView['review']['total']===1 && $mixedView['review']['items'
 $otherEmail = $email('other_chat');
 $otherWatch = $watchFor($otherEmail,12);
 $otherBatch = $batch($otherEmail);
-followup_check($follow($otherWatch) && $post()===1 && (int)$lookupBatch($otherBatch)['conversation_id']===11,
-    'a watch notice in a different private Chat cannot cover the current Chat alert');
+followup_check($follow($otherWatch) && $post()===0 && (int)$lookupBatch($otherBatch)['message_id']===0
+    && (int)$pdo->query("SELECT COUNT(*) FROM chat_messages WHERE conversation_id=12 AND role='assistant' AND context_json LIKE '%agent_connection_email_followup%'")->fetchColumn()===0,
+    'a watch created in another private Chat alerts only in Main Feed and covers the matching Inbox notice');
 
 $groupedEmails = [$email('shared_one'),$email('shared_two')];
 $groupedWatches = array_map($watchFor,$groupedEmails);

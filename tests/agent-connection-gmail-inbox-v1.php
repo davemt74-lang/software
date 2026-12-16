@@ -762,8 +762,8 @@ try {
     inbox_check(($firstSource['trigger']??null)==='needs_attention'
         && $firstSource['question']==='Which dates can you offer?'
         && $firstSource['next_step']==='Check availability.'
-        && $sources(12)[$ref]===$firstSource && $sources(21)===[],
-        'Top of Mind sees the same exact actionable source in the Agent’s other private Chat and refuses a foreign Chat');
+        && $sources(12)===[] && $sources(21)===[],
+        'Top of Mind can surface a Gmail update only in the owner’s Main Feed, never another Chat of the same Agent or a foreign Chat');
 
     $scope = $reportScope();
     $bound = agent_email_matters_policy_scope_v1($scope['policy']);
@@ -789,7 +789,7 @@ try {
     inbox_check(agent_connection_gmail_content_legacy_post_v1($pdo,$scope,0,$firstFinding['id'],$sealed,12)===(int)$legacyPost['id']
         && agent_connection_gmail_content_legacy_post_v1($pdo,$scope,0,$firstFinding['id'],$sealed,13)===null,
         'a historical Gmail marker links only to its original Chat');
-    inbox_check($sources(13)[$ref]['legacy_delivered']===true
+    inbox_check($sources(13)===[] && $sources(11)[$ref]['legacy_delivered']===true
         && str_contains($legacyChat['message'],'Question for you: Which dates can you offer?')
         && agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,0,11,[$legacyPost])[0]['message']===VP3_GMAIL_CONTENT_CHAT_MARKER_V1,
         'Top of Mind recognizes an exact legacy delivery while only its original private Chat hydrates the text');
@@ -897,7 +897,7 @@ try {
         && (int)$pdo->query("SELECT COUNT(*) FROM chat_messages WHERE context_json LIKE '%gmail_content_chat_v1%'")->fetchColumn()===$contentPostCount,
         'manual analysis reads an already-triaged thread body, publishes a finding and keeps the catch-up quiet');
     $manualProviderCalls = $manualCalls;
-    $manualSource = array_values(array_filter($sources(13),static fn(array $item): bool => $item['trigger']==='needs_attention'));
+    $manualSource = array_values(array_filter($sources(11),static fn(array $item): bool => $item['trigger']==='needs_attention'));
     inbox_check(count($manualSource)===1 && $manualSource[0]['legacy_delivered']===false && $manualCalls===$manualProviderCalls
         && $contentPosts()===$contentPostCount,
         'the manual catch-up finding is available to Top of Mind without a new provider call or standalone Chat post');

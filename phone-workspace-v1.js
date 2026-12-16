@@ -1868,11 +1868,6 @@
   }
   function render(){
     const callAttention=attention();
-    for(const button of document.querySelectorAll('.vp3-phone-sidebar-button')){
-      const ringing=callAttention?.incoming===true;
-      button.classList.toggle('is-ringing',ringing);
-      button.setAttribute('aria-label',ringing?'Incoming call — open Phone':'Open Phone');
-    }
     window.dispatchEvent(new CustomEvent('vp3:phone-attention-changed',{detail:callAttention}));
     const focused=document.activeElement,barFocused=callbar.contains(focused),focusKey=layer.contains(focused)||barFocused?focused?.dataset?.phoneFocusKey:'',selection=focusKey&&'selectionStart' in focused?[focused.selectionStart,focused.selectionEnd]:null,scroll=body.scrollTop;
     updateNotice();
@@ -4312,6 +4307,11 @@
   }
   function announceIncoming(entry){
     const thread=document.getElementById('chatThread');
+    // Keep account-wide ringing controls available without injecting a call into another Chat.
+    const cfg=window.STONEFELLOW_CHAT;
+    const feed=cfg?.mainFeedDestination;
+    if(cfg && Object.hasOwn(cfg,'mainFeedDestination') &&
+      (!feed || feed.conversation_id!==context.conversation_id || feed.agent_id!==context.agent_id))return;
     if(thread&&positive(context.conversation_id)){
     let card=thread.querySelector('[data-phone-announcement="'+entry.info.public_id+'"]');
     if(!card){card=node('div','vp3-phone-announcement');card.dataset.phoneAnnouncement=entry.info.public_id;card.setAttribute('role','status');thread.append(card);}

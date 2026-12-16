@@ -412,14 +412,17 @@ function agent_email_matters_watch_views_v1(PDO $pdo,array $scope,array $rows): 
     if (!$operations) return [];
     require_once __DIR__.'/agent-connection-email-followup-v1.php';
     if (!agent_connection_email_followup_ready_v1($pdo)) return [];
-    $query = $pdo->prepare('SELECT operation_key,recipient_email,status,claim_key,next_check_at,expires_at,
-        agent_id,conversation_id,reply_chat_message_id FROM agent_connection_email_followups_v1
-        WHERE owner_user_id=? AND connection_id=? AND authorization_key=? AND sender_after_ms IS NULL
+    $query = $pdo->prepare('SELECT f.operation_key,f.recipient_email,f.status,f.claim_key,f.next_check_at,f.expires_at,
+        COALESCE(c.user_agent_id,0) AS agent_id,c.id AS conversation_id,m.id AS reply_chat_message_id
+        FROM agent_connection_email_followups_v1 f
+        LEFT JOIN chat_messages m ON m.id=f.reply_chat_message_id
+        LEFT JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=f.owner_user_id
+        WHERE f.owner_user_id=? AND f.connection_id=? AND f.authorization_key=? AND f.sender_after_ms IS NULL
         AND operation_key IN ('.implode(',',array_fill(0,count($operations),'?')).')');
     $query->execute([$scope['owner'],$scope['policy']['connection_id'],$scope['policy']['authorization_key'],...$operations]);
     $views = [];
     foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        if ($row['status'] === 'delivered' && (int)$row['reply_chat_message_id'] > 0) {
+        if ($row['status'] === 'delivered' && (int)$row['conversation_id'] > 0 && (int)$row['reply_chat_message_id'] > 0) {
             $views[$row['operation_key']] = ['reply_result'=>['agent_id'=>(int)$row['agent_id'],
                 'conversation_id'=>(int)$row['conversation_id'],'message_id'=>(int)$row['reply_chat_message_id']]];
             continue;
@@ -450,8 +453,8 @@ function agent_email_matters_followthrough_views_v1(PDO $pdo,array $scope,array 
             $view=agent_email_followthrough_public_v1($pdo,$row);
             if($view['outcome']==='replied'){
                 $connection=agent_connections_find_v1($pdo,(int)$scope['owner'],(int)$scope['policy']['connection_id']);
-                $reply=$view['reply_target'];$proof=$reply===null?[]:agent_connection_email_followup_delivered_v1($pdo,$connection,$agent,
-                    (int)$view['conversation_id'],[(int)$reply['message_id']]);
+                $reply=$view['reply_target'];$proof=$reply===null?[]:agent_connection_email_followup_delivered_v1($pdo,$connection,(int)$reply['agent_id'],
+                    (int)$reply['conversation_id'],[(int)$reply['message_id']]);
                 if($reply===null || !isset($proof[(int)$reply['message_id']]))continue;
             }
             $views[$row['active_operation_key'] ?? $row['operation_key']]=['response_followthrough'=>array_intersect_key($view,

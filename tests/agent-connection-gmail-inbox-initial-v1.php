@@ -295,10 +295,17 @@ try {
         && $deliveryRejected(17,170,str_repeat('c',32),409)
         && agent_connection_gmail_inbox_chat_delivery_current_v1($pdo,$users[1]) === null,
         'only an exact current ready review and an owned main Chat can claim its existing report');
+    $pdo->exec("ALTER TABLE user_agents ADD agent_role VARCHAR(24) DEFAULT 'personal', ADD is_default INT DEFAULT 0,
+        ADD is_profile_agent INT DEFAULT 0, ADD display_name VARCHAR(32) DEFAULT 'Agent';
+        UPDATE user_agents SET is_default=1 WHERE id=17;
+        UPDATE chat_conversations SET artist_workspace_id=NULL WHERE id=170");
+    first_review_check(agent_connection_gmail_inbox_chat_deliver_v1($pdo,$users[1],18,180,$run) === ['delivery'=>['state'=>'bound_elsewhere']]
+        && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id=180')->fetchColumn()===0,
+        'opening a different Agent first posts the initial review only in Main Feed');
     $delivery = agent_connection_gmail_inbox_chat_deliver_v1($pdo,$users[1],17,170,$run);
     $anchor = $delivery['delivery'];
     $post = $pdo->query('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=170')->fetch();
-    first_review_check($anchor['state'] === 'posted' && $anchor['run_id'] === $run && $anchor['message_id'] === (int)$post['id']
+    first_review_check($anchor['state'] === 'existing' && $anchor['run_id'] === $run && $anchor['message_id'] === (int)$post['id']
         && $delivery['review']['chat_result']['summary'] === 'Fixture subject theme.'
         && $delivery['review']['chat_result']['summary_status'] === 'ready'
         && $delivery['review']['chat_result']['items'][0]['item_ref'] === $ref
@@ -306,7 +313,7 @@ try {
         && !str_contains(json_encode($post,JSON_THROW_ON_ERROR),'PRIVATE_SUBJECT_SENTINEL')
         && !isset($view(1,true)['report']['chat_delivery'])
         && str_contains($noticeRows(1)[0]['target_url'],'agent=17&conversation_id=170&message_id='.$anchor['message_id']),
-        'an existing report backfills one content-free durable post in an owner workspace Chat and links its exact message');
+        'an existing report backfills one content-free durable post in the private Main Feed and links its exact message');
     $contender = new PDO($fixtureDsn,$login,$password,$options);
     $replay = agent_connection_gmail_inbox_chat_deliver_v1($contender,$users[1],17,170,$run);
     first_review_check($replay['delivery'] === array_replace($anchor,['state'=>'existing'])
@@ -450,6 +457,8 @@ try {
         };
         return agent_connection_gmail_inbox_sweep_v1($pdo,1,$provider);
     };
+    // No private destination while these updates arrive. A worker must never create a Chat.
+    $pdo->exec('UPDATE chat_conversations SET artist_workspace_id=5 WHERE user_id=1');
     first_review_check($updates('update_one','18446744073709551601') === ['processed'=>1,'reviewed'=>1]
         && $updates('update_two','18446744073709551602') === ['processed'=>1,'reviewed'=>1]
         && (int)$pdo->query('SELECT COUNT(*) FROM agent_connection_gmail_inbox_batches_v1 WHERE message_id IS NULL')->fetchColumn() === 2
@@ -484,11 +493,15 @@ try {
     first_review_check($fullView['total'] === 50 && count($fullView['items']) === 50
         && agent_connection_gmail_inbox_item_v1($pdo,$users[1],$lastSelector)['message_id'] === 'full_50',
         'the fiftieth saved row exposes an exact selector and remains actionable without another Gmail search');
-    $pdo->exec("ALTER TABLE user_agents ADD agent_role VARCHAR(24) DEFAULT 'personal', ADD is_default INT DEFAULT 0,
-        ADD is_profile_agent INT DEFAULT 0, ADD display_name VARCHAR(32) DEFAULT 'Agent';
-        UPDATE user_agents SET is_default=1 WHERE id=17;
-        UPDATE chat_conversations SET artist_workspace_id=NULL WHERE id=170");
+    $pdo->exec('UPDATE chat_conversations SET artist_workspace_id=NULL WHERE user_id=1');
     $fullDelivery = agent_connection_gmail_inbox_chat_deliver_v1($pdo,$users[1],17,170,$fullRun);
+    // A historic review still belongs to 170 after Main Feed changes. Only future updates follow the new feed.
+    $pdo->exec('UPDATE user_agents SET is_default=(id=18)');
+    $liveScope=agent_connection_gmail_inbox_bound_scope_v1($pdo,$users[1]);
+    first_review_check(agent_connection_gmail_inbox_update_destination_v1($pdo,$liveScope)===['agent_id'=>18,'conversation_id'=>180]
+        && agent_connection_gmail_inbox_chat_delivery_current_v1($pdo,$users[1])['conversation_id']===170,
+        'a verified historical inbox review cannot redirect new findings away from Main Feed');
+    $pdo->exec('UPDATE user_agents SET is_default=(id=17)');
     $backlog = agent_connection_gmail_inbox_update_deliver_v1($contender,$users[1],18,180);
     $replayedBacklog = agent_connection_gmail_inbox_update_deliver_v1($pdo,$users[1],17,170);
     first_review_check($backlog === $replayedBacklog && $backlog['inbox_updates']['pending'] === false

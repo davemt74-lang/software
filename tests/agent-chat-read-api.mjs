@@ -129,7 +129,7 @@ try{
     'the production endpoint counts canonical incoming phone turns and rejects owner replies');
   const sidebar=async(headers={})=>{const r=await fetch(base+'/api/agent-chat-read-v1.php?action=sidebar&conversation_ids=42,11,43',{headers:{'X-VP3-Working-Attention':binding(),...headers}});return {status:r.status,data:await r.json()};};
   result=await sidebar();
-  check(result.status===200&&result.data.owner_user_id===1&&JSON.stringify(result.data.conversations)==='[{"conversation_id":11,"agent_id":7,"phone_count":0,"agent_count":1},{"conversation_id":42,"agent_id":0,"phone_count":1,"agent_count":3}]',
+  check(result.status===200&&result.data.owner_user_id===1&&JSON.stringify(result.data.conversations)==='[{"conversation_id":11,"agent_id":7,"phone_count":0,"agent_count":1,"call_count":0},{"conversation_id":42,"agent_id":0,"phone_count":1,"agent_count":3,"call_count":0}]',
     'the signed sidebar endpoint returns exact own conversation counts and no foreign rows');
   check((await sidebar({'X-Fixture-Participant':'1'})).status===403&&(await sidebar({'X-Fixture-Session':'rotated'})).status===403,
     'sidebar counts reject participant and changed-session requests');
@@ -141,7 +141,7 @@ try{
     .message{min-height:210px;padding:8px}.message:last-child{min-height:80px}.message-role{height:22px}
     #cover{position:fixed;inset:0;z-index:100;background:white}[hidden]{display:none!important}
     #chatHistory{position:fixed;right:0;top:0;width:220px;background:white}.chat-history-item{display:flex;width:100%;align-items:center}
-  </style><link rel="stylesheet" href="/chat-sidebar-unread-v1.css"><nav id="chatHistory"><button class="chat-history-item" data-conversation-id="42"><span>Current Chat</span></button><button class="chat-history-item" data-conversation-id="11"><span>Other Agent Chat</span></button></nav><section id="chatThread" data-view="chat">
+  </style><link rel="stylesheet" href="/chat-sidebar-unread-v1.css"><nav id="chatHistory"><button class="chat-history-item" data-main-feed data-conversation-id="42"><span>Current Chat</span></button><button class="chat-history-item" data-conversation-id="11"><span>Other Agent Chat</span></button></nav><section id="chatThread" data-view="chat">
     <article class="message assistant" data-chat-message-id="3" data-chat-conversation-id="42" data-chat-message-role="assistant">
       <div class="message-role">Agent</div><div class="message-text">Typed reply</div></article>
     <article class="message assistant" data-chat-message-id="4" data-chat-conversation-id="42" data-chat-message-role="assistant">
@@ -164,7 +164,7 @@ try{
     await earlier.waitFor();
     await visible.waitFor();
     const count=id=>page.locator('[data-conversation-id="'+id+'"] [data-chat-unread-count]');
-    await count(42).getByText('Agent 3',{exact:true}).waitFor();await count(11).getByText('Agent 1',{exact:true}).waitFor();
+    await count(42).getByText('Updates 3',{exact:true}).waitFor();await count(11).getByText('Agent 1',{exact:true}).waitFor();
     await page.evaluate(()=>{
       const thread=document.getElementById('chatThread');
       thread.scrollTop=thread.scrollHeight;
@@ -179,7 +179,7 @@ try{
     await visible.waitFor({state:'detached'});
     check(await earlier.count()===1&&JSON.stringify((await request({ids:'3,4'})).data.unread_message_ids)==='[3]',
       'a trusted Chromium scroll acknowledges its one visible post through the production PHP API and leaves its offscreen sibling unread');
-    await count(42).getByText('Agent 2',{exact:true}).waitFor();
+    await count(42).getByText('Updates 2',{exact:true}).waitFor();
     check(await count(11).textContent()==='Agent 1','confirmed viewing updates only the matching sidebar count');
     await page.evaluate(()=>{
       const thread=document.getElementById('chatThread');thread.innerHTML='<div style="height:280px"></div><article class="message user" data-phone-incoming="true" data-chat-message-id="10" data-chat-conversation-id="42" data-chat-message-role="user"><div class="message-role">Phone</div><div class="message-text">Incoming phone chat</div></article>';
@@ -193,7 +193,7 @@ try{
     check(box&&box.x>=0&&box.x+box.width<=320,'the shared sidebar badge fits a narrow phone viewport');
     await fetch(base+'/fixture.php?action=reply');await page.evaluate(()=>VP3ChatSidebarUnreadV1.refresh());
     await count(42).getByText('Phone 1',{exact:true}).waitFor({state:'detached'});
-    check(await count(42).textContent()==='Agent 2','a confirmed reply removes only the Phone badge');
+    check(await count(42).textContent()==='Updates 2','a confirmed reply removes only the Phone badge');
     await page.setExtraHTTPHeaders({'X-Fixture-User':'2','X-Fixture-Session':'read-owner-b'});await page.evaluate(()=>VP3ChatSidebarUnreadV1.refresh());
     await count(42).waitFor({state:'detached'});await count(11).waitFor({state:'detached'});
     check(true,'an account/session change clears both old conversation counts');

@@ -349,6 +349,29 @@ try{
     assert.deepEqual(changes.map(input=>input.action),denied?['compose_save']:['compose_save','confirm'],'Only a saved snapshot authorized by the server can reach confirm.');
     assert.equal(changes[0].body,'This exact message is saved and verified before sending.');
   }
+  await installUI();
+  const beforeReply=requests.length;
+  const rejected=await page.evaluate(({record,context})=>{
+    const feed={agent_id:0,conversation_id:59};
+    window.STONEFELLOW_CHAT.mainFeedDestination=feed;
+    window.STONEFELLOW_AGENT_IDENTITY_V236={chatBaseUrl:'/vp3/chat.php?unused=1#old'};
+    const reply={...record,outcome:'replied',paused:false,check:{state:'verified',result:'reply',checked_at:new Date().toISOString()},
+      draft_target:null,reply_target:{...feed,message_id:802}};
+    const api=window.VP3EmailFollowthroughV1;
+    const invalid=(changes,scope=context)=>{try{api.summary({...reply,...changes},scope);return false;}catch{return true;}};
+    const results=[invalid({reply_target:{...reply.reply_target,conversation_id:60}}),invalid({reply_target:{...reply.reply_target,agent_id:7}}),
+      invalid({draft_target:{...feed,draft_id:'a'.repeat(32)}}),invalid({},{...context,owner_key:'2'}),invalid({reply_target:{...feed,message_id:0}})];
+    api.mount(document.getElementById('chatThread'),reply,{context,isCurrent:()=>true,mailboxRevision:reply.mailbox_revision,
+      openReply:()=>{throw new Error('A Main Feed reply cannot be read inside the source Chat.');}});
+    return results;
+  },{record:exactItem,context});
+  assert.deepEqual(rejected,[true,true,true,true,true],'Only an exact Main Feed reply may leave the original Chat.');
+  const openMain=page.getByRole('button',{name:'Open reply in Main Feed',exact:true});
+  await page.evaluate(()=>window.STONEFELLOW_CHAT.mainFeedDestination.conversation_id=61);
+  await openMain.click();assert.equal(page.url(),'https://follow.test/','Recheck the Main Feed at click time.');
+  await page.evaluate(()=>window.STONEFELLOW_CHAT.mainFeedDestination.conversation_id=59);
+  await Promise.all([page.waitForURL('https://follow.test/vp3/chat.php?agent=system&conversation_id=59&message_id=802'),openMain.click()]);
+  assert.equal(requests.length,beforeReply,'Opening the saved Main Feed post does not read Gmail from another chat.');
   assert.equal(requests.filter(input=>['compose_generate','advance_write'].includes(input.action)).length,0,'Follow-through navigation never starts model work.');
   assert.deepEqual(errors,[]);
   console.log('Gmail follow-through browser: saved deadline/timezone/priority, dirty edits, exact reviewed send, scoped Sent controls, verified outcomes, monotonic late-response protection, paginated records, exact private notification navigation, preparation explanations, reply reader, privacy and mobile single-scroll layout passed.');

@@ -125,29 +125,6 @@ $html = str_replace('chat.js?v=101', 'chat.js?v=' . $controlBuild, $html);
 $html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $controlBuild, $html);
 $html = str_replace('agent-activity-v94.js?v=101', 'agent-activity-v94.js?v=' . $activityBuild, $html);
 
-// One sidebar authority: render the shared member sidebar once and replace the
-// complete legacy sidebar as a unit. Chat contributes only its recent-history
-// rows and New Chat button behavior; navigation links come exclusively from
-// includes/main-sidebar.php.
-$mainSidebarUser = $user;
-$mainSidebarActive = 'chat';
-require_once __DIR__.'/includes/hardware-builds-config-v1.php';
-if(($_GET['hardware_builds']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has_permission('account.access',$user))$mainSidebarActive='hardware_builds';
-if(($_GET['hardware_owned']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has_permission('account.access',$user))$mainSidebarActive='hardware_builds';
-if(($_GET['hardware_store']??null)==='1'&&(string)setting('vp3_hardware_store_enabled_v1','1')==='1'&&has_permission('account.access',$user))$mainSidebarActive='hardware_store';
-$mainSidebarUseNewChatButton = true;
-$mainSidebarHistoryRows = isset($recent) && is_array($recent) ? $recent : [];
-ob_start();
-require __DIR__ . '/includes/main-sidebar.php';
-$canonicalSidebarHtml = (string)ob_get_clean();
-unset($mainSidebarUser, $mainSidebarActive, $mainSidebarUseNewChatButton, $mainSidebarHistoryRows);
-$html = preg_replace(
-    '~<aside class="chat-sidebar" id="chatSidebar">.*?</aside>~s',
-    $canonicalSidebarHtml,
-    $html,
-    1
-) ?? $html;
-
 // The Create (+) feature is retained in the legacy source for later use but is
 // not part of the current Agent Chat header. This decision is server-side so no
 // browser runtime is responsible for hiding it.
@@ -312,6 +289,42 @@ $marketingFollowthroughDestination = vp3_marketing_followthrough_destination_bin
         && personal_capability_has_v242('profile_chat.access',$user),$pdoForAgent
 );
 
+$mainFeedDestination = $agentFeatureReady && $profileWebmcpReturn === null
+        && vp3_participant_scope_v1() === null && !in_array($activeUserAgent['agent_role'] ?? '', ['platform_admin','profile'], true)
+        ? ($feed ?? null) : null;
+if ($agentFeatureReady) {
+    require_once __DIR__.'/includes/agent-chat-boundary-v380.php';
+    $recent = vp3_agent_chat_history_v380($pdoForAgent,(int)$user['id'],$activeUserAgent,(int)($feed['conversation_id'] ?? 0));
+    // A cross-Agent Main Feed is a navigation link only. Never include the other Agent's history.
+    if ($mainFeedDestination && $mainFeedDestination['agent_id'] !== (int)($activeUserAgent['id'] ?? 0)) {
+        array_unshift($recent,['id'=>$mainFeedDestination['conversation_id'],'is_main_feed'=>1,'title'=>'Main Feed']);
+        $recent = array_slice($recent,0,50);
+    }
+}
+
+// One sidebar authority: render the shared member sidebar once and replace the
+// complete legacy sidebar as a unit. Chat contributes only its recent-history
+// rows and New Chat button behavior; navigation links come exclusively from
+// includes/main-sidebar.php.
+$mainSidebarUser = $user;
+$mainSidebarActive = 'chat';
+require_once __DIR__.'/includes/hardware-builds-config-v1.php';
+if(($_GET['hardware_builds']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has_permission('account.access',$user))$mainSidebarActive='hardware_builds';
+if(($_GET['hardware_owned']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has_permission('account.access',$user))$mainSidebarActive='hardware_builds';
+if(($_GET['hardware_store']??null)==='1'&&(string)setting('vp3_hardware_store_enabled_v1','1')==='1'&&has_permission('account.access',$user))$mainSidebarActive='hardware_store';
+$mainSidebarUseNewChatButton = true;
+$mainSidebarHistoryRows = isset($recent) && is_array($recent) ? $recent : [];
+ob_start();
+require __DIR__ . '/includes/main-sidebar.php';
+$canonicalSidebarHtml = (string)ob_get_clean();
+unset($mainSidebarUser, $mainSidebarActive, $mainSidebarUseNewChatButton, $mainSidebarHistoryRows);
+$html = preg_replace(
+    '~<aside class="chat-sidebar" id="chatSidebar">.*?</aside>~s',
+    $canonicalSidebarHtml,
+    $html,
+    1
+) ?? $html;
+
 $agentChatBootstrap = '<script data-user-agent-chat-v236>(function(){"use strict";var cfg=window.STONEFELLOW_CHAT||{};cfg.endpoint='
     . json_encode($chatApiEndpoint, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
     . ';cfg.workingAttentionBinding=' . json_encode($workingAttentionBinding)
@@ -319,9 +332,7 @@ $agentChatBootstrap = '<script data-user-agent-chat-v236>(function(){"use strict
     . ';cfg.marketingFollowthroughDestination=' . json_encode($marketingFollowthroughDestination,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)
     . ';cfg.agentId=' . (int)($activeUserAgent['id'] ?? 0)
     . ';cfg.autoGreetEnabled=' . (chat_settings_agent_auto_greet_enabled_v237($pdoForAgent, $user) ? 'true' : 'false')
-    . ';cfg.mainFeedDestination=' . json_encode($agentFeatureReady && $profileWebmcpReturn === null
-        && vp3_participant_scope_v1() === null && !in_array($activeUserAgent['agent_role'] ?? '', ['platform_admin','profile'], true)
-        ? ($feed ?? null) : null)
+    . ';cfg.mainFeedDestination=' . json_encode($mainFeedDestination)
     . ';cfg.mainFeedConversationId=' . (int)$mainFeedConversationId
     . ';cfg.initialConversationId=' . (int)$agentInitialConversationId . ';window.STONEFELLOW_AGENT_IDENTITY_V236={'
     . 'displayName:' . json_encode($agentDisplayName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)

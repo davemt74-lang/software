@@ -316,8 +316,11 @@ function initiative_http_seed_gmail_v1(PDO $pdo): void
         ->execute([$thread,...$bound,$item,$received,ai_encrypt_secret(json_encode($finding,JSON_THROW_ON_ERROR)),gmdate('Y-m-d H:i:s',$now-1800)]);
     $pdo->exec('DELETE FROM agent_memory_items; DELETE FROM chat_messages');
     if (getenv('VP3_INITIATIVE_HTTP_GMAIL_LEGACY_ANCHOR')==='0') return;
-    // The Gmail connection already has a verified destination on this Agent,
-    // in an older Chat. The owner opens a different saved Chat for that Agent.
+    // An old review remains in Chat 14. New findings and their delivery checks
+    // use the same Agent's registered Main Feed, Chat 11.
+    require_once dirname(__DIR__,2).'/includes/main-feed-v1.php';
+    vp3_main_feed_install_v1($pdo);
+    $pdo->exec('INSERT INTO agent_main_feeds_v1(owner_user_id,conversation_id) VALUES(1,11)');
     $pdo->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,title) VALUES (14,1,7,'Gmail setup')");
     $scope=agent_connection_gmail_inbox_initial_scope_v1($pdo,['id'=>1,'is_active'=>1]);
     $run=str_repeat('c',32);

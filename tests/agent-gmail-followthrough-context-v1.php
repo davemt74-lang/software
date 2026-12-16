@@ -39,15 +39,17 @@ $GLOBALS['ft_mail'][$w['thread_id']][]=ft_message('real_reply',$w['thread_id'],$
     ['INBOX'],'<'.$w['sent_message_id'].'@example.test>',time()-1);
 $pdo->prepare('UPDATE agent_connection_email_followups_v1 SET claim_key=NULL WHERE operation_key=?')->execute([$w['operation_key']]);
 $reply=agent_email_followthrough_check_v1($pdo,$owner,$principal,11,['followthrough_ref'=>$replied['row']['id'],'expected_revision'=>1],'fixture','ft_http');
-ft_check($reply['outcome']==='replied' && $reply['reply_target']['message_id']>0,'context fixture uses an actual verified reply delivery receipt');
+ft_check($reply['outcome']==='replied' && $reply['reply_target']['message_id']>0
+    && $reply['reply_target']['conversation_id']===14 && $reply['reply_target']['agent_id']===0,
+    'a watch from Agent 7 in Chat 11 delivers to the existing system Main Feed in Chat 14');
 $snapshot=$read();$work=$snapshot['followthrough'];
-ft_check($work['counts']['replied']===1 && $work['counts']['resolved']===1 && $work['counts']['unverified']===1
+ft_check($snapshot['followups']['counts']['reply_observed']===1 && $work['counts']['replied']===1 && $work['counts']['resolved']===1 && $work['counts']['unverified']===1
     && count($work['items'])<=3 && $work['has_more'],'verified outcomes, missing source evidence and bounded preview coverage remain distinct');
 $json=json_encode($snapshot,JSON_THROW_ON_ERROR);
 ft_check(!str_contains($json,$foreign['row']['id']) && !str_contains($json,$peer['row']['id']) && !str_contains($json,$orphan['row']['id']),
     'another owner, another Agent and a deleted owner marker cannot enter current follow-through previews');
-$pdo->prepare('DELETE FROM chat_messages WHERE id=?')->execute([$reply['reply_target']['message_id']]);$work=$read()['followthrough'];
-ft_check($work['counts']['replied']===0 && $work['counts']['unverified']===2 && ft_row($replied['row']['id'])['outcome']==='replied',
+$pdo->prepare('DELETE FROM chat_messages WHERE id=?')->execute([$reply['reply_target']['message_id']]);$afterRemoval=$read();$work=$afterRemoval['followthrough'];
+ft_check($afterRemoval['followups']['counts']['reply_observed']===0 && $work['counts']['replied']===0 && $work['counts']['unverified']===2 && ft_row($replied['row']['id'])['outcome']==='replied',
     'deleted reply evidence withdraws a verified outcome without turning it into no-reply eligibility');
 
 $GLOBALS['vp3_capability_turn_v1']=['owner_user_id'=>1,'owner_conversation'=>true,'checked_at'=>gmdate(DATE_ATOM),

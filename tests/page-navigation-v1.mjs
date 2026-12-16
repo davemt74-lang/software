@@ -28,7 +28,7 @@ const server = createServer((request, response) => {
     return setTimeout(() => response.end('<title>Next</title>'), 300);
   }
   response.end(`<!doctype html><title>Chat</title>
-    <div id="chatHistory"><button class="chat-history-item" data-conversation-id="8">Main</button></div>
+    <div id="chatHistory"><button class="chat-history-item" data-main-feed data-conversation-id="8">Main</button></div>
     <script>window.VP3_CHAT_SIDEBAR_UNREAD_V1={owner_id:1,binding:'fixture',endpoint:'/sidebar'};</script>
     <script src="/page-navigation-v1.js"></script><script src="/chat-sidebar-unread-v1.js"></script>`);
 });

@@ -415,6 +415,10 @@ async function verifyGmail(page,writes){
   assert.equal(await post.getAttribute('data-chat-message-id'),String(saved.id));
   const finished=await state();
   assert.deepEqual(finished.reports,persisted.reports);
+  const legacyPosts=state=>state.reports.filter(row=>Number(row.conversation_id)===14);
+  assert.equal(legacyPosts(unopened).length,gmailWithoutAnchor?0:1);
+  assert.deepEqual(legacyPosts(finished),legacyPosts(unopened),
+    'The older inbox review in Chat 14 stays intact without receiving a copy of the Main Feed finding');
   assert.equal(finished.gmail.finding_revision,unopened.gmail.finding_revision);
   assert.equal(finished.gmail.provider_calls,0);
   assert.equal(finished.gmail.delivery_stage,'complete',finished.gmail.delivery_detail);
