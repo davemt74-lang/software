@@ -168,7 +168,8 @@ try {
   else await page.goto('http://chat.test/');
   await page.evaluate(({fast,savedVoice,agentVoiceEnabled,localEmailVoice}) => {
     window.VP3_YOUTUBE_PLAYBACK_V1 = {endpoint:'/api/youtube-playback',csrf:'fixture',captureKey:'fixture-key',proactive:true};
-    window.STONEFELLOW_CHAT = {userId:1,endpoint:'/api/chat-v236.php',csrf:'fixture',initialView:'chat',workingAttentionBinding:'fixture-working-attention'};
+    window.STONEFELLOW_CHAT = {userId:1,endpoint:'/api/chat-v236.php',csrf:'fixture',initialView:'chat',
+      initialConversationId:42,mainFeedConversationId:42,workingAttentionBinding:'fixture-working-attention'};
     localStorage.setItem('stonefellow:voice-mode:1',savedVoice);
     window.STONEFELLOW_AGENT_CONTEXT = {userId:1,surface:'chat',csrf:'fixture',proactiveEndpoint:'/api/context'};
     window.STONEFELLOW_AGENT_IDENTITY_V236 = {agentVoiceEnabled};
@@ -366,9 +367,12 @@ try {
   assert.equal(sends().length,failedCount,'Refresh restores the draft without replay');
   await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(43));
   await page.locator('#chatInput').fill('The other draft');
-  await boot();
-  await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()===43);
-  assert.equal(await page.locator('#chatInput').inputValue(),'The other draft','The selected conversation wins over newest history');
+  await boot(false,{reload:true});
+  await page.waitForFunction(()=>!window.STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
+  assert.equal(await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),42,'Reload returns to Main Feed');
+  assert.equal(await page.locator('#chatInput').inputValue(),'Keep this provider failure','Only the Main Feed draft appears on reload');
+  await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(43));
+  assert.equal(await page.locator('#chatInput').inputValue(),'The other draft','The other draft survives reload in its own conversation');
   await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(42));
   assert.equal(await page.locator('#chatInput').inputValue(),'Keep this provider failure');
   await page.context().setOffline(true);
