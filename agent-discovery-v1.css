@@ -338,3 +338,15 @@ button.vp3-everyday{font-size:13px;min-height:38px;max-width:100%;white-space:no
 .vp3-plans summary{min-height:44px;padding:10px 0;line-height:1.45}
 .vp3-plans .vp3-method-card .vp3-d-actions{margin:10px 0}
 @media(max-width:570px){.vp3-plans .vp3-plan-grid{display:block}}
+
+.vp3-prefs summary{padding:11px 0;cursor:pointer;color:#135778;font-size:15px;font-weight:650}
+.vp3-prefs .vp3-pref-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.vp3-pref-status{font-size:12px;font-weight:700;background:#edf4f4;color:#27555a;border-radius:14px;padding:4px 10px}
+.vp3-prefs .vp3-method-card .vp3-d-hint{margin:5px 0 10px}
+.vp3-pref-pick{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch;margin:6px 0}
+.vp3-prefs .vp3-pref-pick select{flex:1 1 145px;min-width:0;max-width:100%;font:inherit;font-size:16px;color:#153630;background:white;border:1px solid #94aba7;border-radius:9px;min-height:44px;padding:8px}
+.vp3-prefs .vp3-pref-pick button{flex:0 1 auto;min-height:44px}
+.vp3-prefs .vp3-pref-preview,.vp3-prefs .vp3-pref-suggestion{background:#e7f4ed;border-radius:10px;padding:12px 12px 5px;margin-top:6px}
+.vp3-prefs .vp3-pref-preview{padding-bottom:12px}
+.vp3-prefs .vp3-pref-warn{color:#813a0a;font-weight:600}
+.vp3-pref-log>div{padding:10px 0 0;border-top:1px solid #d6e3e1}

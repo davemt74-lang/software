@@ -250,6 +250,9 @@ function vp3_response_pairs_v1(PDO $pdo,int $owner,int $agent,int $cid,string $k
             continue;
         }
         if($marker!==null)$notes['requests'][$id]=$marker['request'];
+        if(!empty($notes['preference_review'])&&$marker!==null&&in_array($marker['source'],['named','request'],true)){
+            $notes['presentation'][$id]=vp3_pref_explicit_v1($row['prompt']);
+        }
         $out[$id]=['question'=>$id,'reply'=>(int)$row['id'],'signal'=>vp3_outcome_receipt_v1($ctx['tool_receipt']??null),
             'hash'=>hash('sha256',json_encode([$id,$row['id'],$row['prompt'],$row['message']],JSON_THROW_ON_ERROR)),
             'at'=>str_replace(' ','T',(string)$row['created_at']).'Z'];
@@ -473,6 +476,10 @@ function vp3_response_learning_v1(PDO $pdo,array $user,int $agent,int $cid,strin
                     }else $ratings[$pos]=$entry;
                     usort($ratings,static fn($a,$b)=>$b['question']<=>$a['question']);
                     $ratings=array_slice($ratings,0,5);
+                }
+                if(!$during&&$focus===''){
+                    require_once __DIR__.'/agent-preferences-v1.php';
+                    vp3_pref_rate_v1($pdo,$owner,$agent,$cid,$scope,$entry,$op==='remove'?null:$choice);
                 }
                 if($during){
                     $b['test']['ratings']=$ratings;

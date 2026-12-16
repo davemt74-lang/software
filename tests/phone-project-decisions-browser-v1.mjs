@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 const {chromium,webkit}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const bin=process.env.VP3_PHP_BINARY||'php';
+const preferences=process.argv.includes('--preferences');
 const plans=process.argv.includes('--plans');
 const library=process.argv.includes('--strategies');
 const output=execFileSync(bin,['tests/phone-work-v1.php','--learning','--decisions','--samples'],{encoding:'utf8'});
@@ -17,7 +18,7 @@ async function decisions(){
   // Launch the directory against its isolated fixture. Replay real phone
   // board responses from the separate project suite at the API boundary.
   let state;
-  const live=library||plans?spawn(bin,['tests/phone-work-v1.php','--learning','--decisions','--strategies',...(plans?['--plans','--plan-browser']:['--library-browser'])],{stdio:['pipe','pipe','inherit']}):null;
+  const live=library||plans||preferences?spawn(bin,['tests/phone-work-v1.php','--learning','--decisions','--strategies',...(preferences?['--preferences','--preference-browser']:plans?['--plans','--plan-browser']:['--library-browser'])],{stdio:['pipe','pipe','inherit']}):null;
   const events=live?createInterface({input:live.stdout})[Symbol.asyncIterator]():null;
   const exchange=async payload=>{
     live.stdin.write(JSON.stringify(payload)+'\n');
@@ -44,13 +45,17 @@ async function decisions(){
       if(url.origin!=='https://cloud.test')return route.abort();
       if(url.pathname==='/chat.php')return route.fulfill({contentType:'text/html',body:
         '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div class="chat-app"><aside class="chat-sidebar" id="chatSidebar"></aside><main class="chat-main"><div id="chatThread" class="chat-thread" data-view="chat"></div><div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer"><textarea id="chatInput"></textarea></form></div></main></div>'});
-      if(['/agent-discovery-tools-v1.js','/agent-project-planner-v1.js'].includes(url.pathname))return route.fulfill({path:'.'+url.pathname,contentType:'text/javascript'});
+      if(['/agent-discovery-tools-v1.js','/agent-project-planner-v1.js','/agent-preferences-v1.js'].includes(url.pathname))return route.fulfill({path:'.'+url.pathname,contentType:'text/javascript'});
       if(req.resourceType()==='stylesheet'&&/^\/[a-z0-9-]+\.css$/.test(url.pathname))return route.fulfill({path:'.'+url.pathname});
       if(['font','image'].includes(req.resourceType()))return route.abort();
       assert.equal(url.pathname,'/api/agent-discovery-v1.php');
       assert.equal(req.headers()['x-vp3-working-attention'],'owner');
       const data=req.postDataJSON();
       assert.ok(['read','home_directory','personal_home','specialist_dashboard','specialist_learning','education_home'].includes(data.action));
+      if(preferences&&data.operation==='preferences'){
+        const state=await exchange(data);
+        return route.fulfill({json:{ok:true,state:{owner:data.owner,cid:data.cid,agent:data.agent,scope:data.scope,preferences:state}}});
+      }
       if(plans&&data.operation==='plans'){
         const plans=await exchange(data);
         return route.fulfill({json:{ok:true,state:{owner:data.owner,cid:data.cid,agent:data.agent,scope:data.scope,plans}}});
@@ -110,6 +115,46 @@ async function decisions(){
       state=sample.initial9;
       const p=await visit(browser,width),box=dialog(p);
       await click(p,'Improvements');
+      if(preferences){
+        await exchange({seed:true});
+        const shot=async name=>{if(process.env.VP3_PROJECT_SCREENSHOTS)await p.screenshot({path:process.env.VP3_PROJECT_SCREENSHOTS+'/'+name+'-'+width+'.png'});};
+        await click(p,'What my agent has learned');
+        const card=box.locator('[data-preference="length"]'),pick=card.getByLabel('Answer length');
+        const action=name=>card.getByRole('button',{name,exact:true}).click();
+        await card.getByText('Suggested · Short answers',{exact:true}).waitFor();
+        await fit(p);await shot('suggestion');
+        await card.getByText('Review evidence',{exact:true}).click();
+        await card.getByText('Chat corrections · 2',{exact:true}).waitFor();
+        assert.doesNotMatch(await box.innerText(),/89123|88123|54321/);
+        await action('Preview');await action('Cancel');
+        assert.equal((await exchange({})).used,0);
+        await action('Preview');await card.getByText('Default → Short answers',{exact:true}).waitFor();
+        await fit(p);await shot('preview');
+        await pick.selectOption('detail');
+        assert.equal(await card.getByText('Approve preference').count(),0);
+        await action('Preview');await action('Approve preference');
+        await card.getByText('Active',{exact:true}).waitFor();
+        await card.locator('strong').filter({hasText:/^More detail$/}).waitFor();
+        p.on('dialog',d=>d.accept());
+        await action('Dismiss');await card.getByText(/Dismissed\./).waitFor();
+        await click(p,'Refresh');await box.getByText('Recent decisions (2)',{exact:true}).click();
+        await box.getByText('Dismissed · Short answers',{exact:true}).waitFor();
+        await action('Undo');await card.getByText('Default',{exact:true}).waitFor();
+        await action('Preview');await action('Approve preference');
+        await card.getByText('Active',{exact:true}).waitFor();
+        await click(p,'Pause');await card.getByText('Paused',{exact:true}).waitFor();
+        assert.equal(await card.locator('select').count(),0);
+        await click(p,'Resume');await card.getByText('Active',{exact:true}).waitFor();
+        await fit(p);await action('Forget choice');
+        await card.getByText('Default',{exact:true}).waitFor();
+        await click(p,'Forget all preferences');await click(p,'Resume');
+        await box.getByRole('button',{name:'Pause',exact:true}).waitFor();
+        assert.equal((await exchange({})).history.length,0);
+        await fit(p);await click(p,'Improvements');await box.getByText('What my agent has learned',{exact:true}).waitFor();
+        assert.deepEqual(errors,[]);await p.close();
+        console.log('PASS '+width+'px · evidence, preview, edit, approval, dismissal, undo, pause, resume and reset');
+        continue;
+      }
       if(plans){
         const show=async()=>{
           await click(p,'Project planner');
