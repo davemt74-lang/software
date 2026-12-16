@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/github-cron-setup-v1.php';
+require_once __DIR__.'/participant-updates-v1.php';
+require_once __DIR__.'/phone-tracking-v1.php';
 
 /** A command for the current installation. A detected binary still needs a real CLI preflight. */
 function vp3_phone_push_cron_v1():array

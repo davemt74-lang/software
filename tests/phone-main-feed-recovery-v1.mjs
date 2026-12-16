@@ -41,7 +41,12 @@ try{
   symlinkSync(path.join(repo,'vendor'),path.join(site,'vendor'),'dir');
   execFileSync(php,['-d','display_errors=stderr','-r',`
     require $argv[1].'/includes/bootstrap.php';
-    require_once $argv[1].'/includes/phone-tracking-v1.php';
+    require_once $argv[1].'/includes/phone-push-cron-v1.php';
+    if(vp3_participant_scope_v1()!==null)throw new RuntimeException('Unexpected participant scope.');
+    try{
+      vp3_phone_push_recover_v1(db(),['id'=>1]);
+      throw new RuntimeException('An ordinary account cannot start the worker.');
+    }catch(RuntimeException $e){if($e->getCode()!==403)throw $e;}
     ai_master_key(true);
     $admin=['role'=>'admin'];
     vp3_phone_push_configure_v1(db(),$admin,true,time());
