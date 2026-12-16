@@ -188,22 +188,29 @@ function agent_gmail_workspace_followups_v1(PDO $pdo,int $owner,int $agent,array
     if(!$connection['read']||!table_exists('agent_connection_email_followups_v1'))return $empty;
     if(empty($connection['view']['permissions']['followups']))return ['state'=>'disabled','counts'=>null,'items'=>[]];
     [$scope,$params]=agent_gmail_workspace_sql_v1($owner,$agent);$record=$connection['record'];
+    // Keep watch visibility scoped to the originating Agent. Only the delivery
+    // proof follows the reply marker to its actual owner-bound Chat.
     $where=' FROM agent_connection_email_followups_v1 f JOIN chat_conversations c ON c.id=f.conversation_id AND c.user_id=f.owner_user_id
+        LEFT JOIN chat_messages notice ON notice.id=f.reply_chat_message_id
+        LEFT JOIN chat_conversations dest ON dest.id=notice.conversation_id AND dest.user_id=f.owner_user_id
         WHERE '.$scope.' AND f.owner_user_id=? AND f.agent_id=? AND f.connection_id=? AND f.authorization_key=? AND f.account_email=?
         AND (f.origin_user_message_id IS NULL OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.id=f.origin_user_message_id
             AND m.conversation_id=f.conversation_id AND m.user_id=f.owner_user_id AND m.role=\'user\'))';
     $params=[...$params,$owner,$agent,(int)$record['id'],$record['authorization_key'],$record['account_email']];
-    $q=$pdo->prepare("SELECT status,expires_at,next_check_at,reply_chat_message_id,conversation_id,recipient_email,sent_message_id".$where.' ORDER BY expires_at DESC,operation_key DESC LIMIT 101');
+    $q=$pdo->prepare("SELECT f.status,f.expires_at,f.next_check_at,f.reply_chat_message_id,f.conversation_id,f.recipient_email,f.sent_message_id,
+        dest.id AS notice_chat,COALESCE(dest.user_agent_id,0) AS notice_agent".$where.' ORDER BY expires_at DESC,operation_key DESC LIMIT 101');
     $q->execute($params);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$more=count($rows)>100;if($more)array_pop($rows);
     $delivered=[];$ids=[];
-    foreach($rows as $row)if($row['status']==='delivered'&&(int)$row['reply_chat_message_id']>0){
-        $ids[(int)$row['conversation_id']][]=(int)$row['reply_chat_message_id'];
+    foreach($rows as $row)if($row['status']==='delivered'&&(int)$row['notice_chat']>0){
+        $ids[(int)$row['notice_agent']][(int)$row['notice_chat']][]=(int)$row['reply_chat_message_id'];
     }
-    foreach($ids as $cid=>$messageIds)$delivered[$cid]=agent_connection_email_followup_delivered_v1($pdo,$record,$agent,$cid,array_values(array_unique($messageIds)));
+    foreach($ids as $noticeAgent=>$chats)foreach($chats as $cid=>$messageIds){
+        $delivered+=agent_connection_email_followup_delivered_v1($pdo,$record,$noticeAgent,$cid,array_values(array_unique($messageIds)));
+    }
     $counts=['waiting'=>0,'reply_observed'=>0,'unverified'=>0,'expired'=>0,'stopped'=>0];$items=[];$instant=gmdate('Y-m-d H:i:s',$now);
     foreach($rows as $row){
         $status=match(true){$row['status']==='waiting' && $row['expires_at']>$instant && $row['next_check_at']!==null=>'waiting',
-            $row['status']==='delivered' && isset($delivered[(int)$row['conversation_id']][(int)$row['reply_chat_message_id']])=>'reply_observed',
+            $row['status']==='delivered' && isset($delivered[(int)$row['reply_chat_message_id']])=>'reply_observed',
             $row['status']==='delivered'=>'unverified',
             $row['expires_at']<=$instant=>'expired',default=>'stopped'};
         $counts[$status]++;
@@ -234,8 +241,8 @@ function agent_gmail_workspace_followthrough_v1(PDO $pdo,int $owner,int $agent,a
         try{
             $view=agent_email_followthrough_public_v1($pdo,$row);$outcome=$view['outcome'];
             if($outcome==='replied'){
-                $reply=$view['reply_target'];$verified=$reply===null?[]:agent_connection_email_followup_delivered_v1($pdo,$record,$agent,
-                    (int)$view['conversation_id'],[(int)$reply['message_id']]);
+                $reply=$view['reply_target'];$verified=$reply===null?[]:agent_connection_email_followup_delivered_v1($pdo,$record,(int)$reply['agent_id'],
+                    (int)$reply['conversation_id'],[(int)$reply['message_id']]);
                 if($reply===null || !isset($verified[(int)$reply['message_id']])){$counts['unverified']++;continue;}
             }
             if(!in_array($outcome,['waiting','overdue','replied','resolved'],true)){$counts['unverified']++;continue;}

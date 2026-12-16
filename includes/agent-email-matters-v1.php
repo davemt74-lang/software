@@ -453,8 +453,8 @@ function agent_email_matters_followthrough_views_v1(PDO $pdo,array $scope,array 
             $view=agent_email_followthrough_public_v1($pdo,$row);
             if($view['outcome']==='replied'){
                 $connection=agent_connections_find_v1($pdo,(int)$scope['owner'],(int)$scope['policy']['connection_id']);
-                $reply=$view['reply_target'];$proof=$reply===null?[]:agent_connection_email_followup_delivered_v1($pdo,$connection,$agent,
-                    (int)$view['conversation_id'],[(int)$reply['message_id']]);
+                $reply=$view['reply_target'];$proof=$reply===null?[]:agent_connection_email_followup_delivered_v1($pdo,$connection,(int)$reply['agent_id'],
+                    (int)$reply['conversation_id'],[(int)$reply['message_id']]);
                 if($reply===null || !isset($proof[(int)$reply['message_id']]))continue;
             }
             $views[$row['active_operation_key'] ?? $row['operation_key']]=['response_followthrough'=>array_intersect_key($view,
