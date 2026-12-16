@@ -225,9 +225,12 @@ check($replacementJob['state'] === 'queued'
     && vp3_coding_canvas_job_row_v1($pdo, $owner, $abandoned['run_id'])['status'] === 'cancelled',
     'Deleting an origin Chat does not strand queued work or prevent the next build');
 
+// The HTTP fixtures also use this saved Chat after the job suite returns.
+$pdo->beginTransaction();
 $pdo->exec('DELETE FROM chat_conversations WHERE id=11');
 check(vp3_coding_canvas_list_v1($pdo,$owner)[0]['conversation_id']===0
     && vp3_coding_canvas_read_v1($pdo,$owner,7,$canvasId)['canvas']['id']===$canvasId,
     'An app survives deletion of its original Chat without reviving the deleted conversation');
+$pdo->rollBack();
 
 echo 'CODING_CANVAS_JOBS=PASS ('.$checks." assertions)\n";
