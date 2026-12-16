@@ -286,6 +286,9 @@ inbox_check(($actual['items'][0]['received_at']??null)===gmdate('Y-m-d\TH:i:s\Z'
     'the latest mail retains its provider receipt time after an empty backup scan');
 $watch=vp3_gmail_watch_row_v1($pdo,$reviewRow(),$pushSettings);
 inbox_check((int)$watch['last_signal_at']>0 && (int)$watch['expires_at']>time(),'specialist watch health uses an observed signal and provider expiration');
+$watchStatus=$monitor();
+inbox_check(!empty($watchStatus['watch_expires_at'])&&!empty($watchStatus['watch_renew_at'])
+    &&strtotime($watchStatus['watch_renew_at'])<strtotime($watchStatus['watch_expires_at']),'debug reports an upcoming renewal before watch expiration');
 if (in_array('--emit-push-chat',$argv,true)) {
     $latest=agent_connection_gmail_inbox_update_latest_v1($pdo,$scope);
     $readPost->execute([$latest['message_id']]);

@@ -160,10 +160,16 @@ try{
  c($restricted['transcript']===''&&$restricted['transcript_url']===''&&$restricted['report_url']===''&&$restricted['transcript_session_id']===0&&$restricted['report_message_id']===0&&$restricted['recording_refs']===[]&&!$restricted['can_transcribe']&&$restricted['audio_url']!=='','revocation removes transcript and report references while keeping owner playback');
  c(!str_contains(vp3_phone_voicemail_text_v1($pdo,$job,$returnScope),'Please return'),'new Chat posts honor revoked transcription access');
  unset($GLOBALS['deny_transcript']);
+ if(!is_dir($directory.'/private/phone-recordings-v1'))mkdir($directory.'/private/phone-recordings-v1',0700,true);
+ vp3_phone_recording_worker_observe_v1('idle');
  $idle=api('GET',$returnScope+['view'=>'idle'])['state'];
+ c($idle['processing_worker']['state']==='observed'&&$idle['processing_worker']['outcome']==='idle','an idle workspace retains the true recording check-in');
+ c($idle['idle_ring_seconds']===$returnState['voicemail_settings']['ring_seconds']&&!isset($idle['voicemail_settings']),'idle timeout matches the selected line without disclosing the greeting');
  c($idle['view']==='idle'&&$idle['calls']===[]&&$idle['voicemails']===[]&&$idle['numbers']===$returnState['numbers']&&$idle['readiness']===$returnState['readiness']&&in_array('legacy-201',$idle['recent_call_ids'],true),'idle state retains routing and scoped call IDs without history');
  $GLOBALS['fixture_participant_scope']=['participant_id'=>99,'owner_user_id'=>1];
  c(api('GET',$returnScope)['state']['voicemails']===[]&&api('GET',$returnScope+['view'=>'idle'])['state']['recent_call_ids']===[],'participant view omits private recordings and call notification IDs');
+ $participantIdle=api('GET',$returnScope+['view'=>'idle'])['state'];
+ c(!isset($participantIdle['delivery_status'])&&!isset($participantIdle['idle_ring_seconds']),'participant idle view cannot see owner timing');
  bad(fn()=>vp3_phone_recording_audio_any_v1($pdo,user(),'job-'.$id),'private playback rechecks participant scope');
  unset($GLOBALS['fixture_participant_scope']);
  $timeline=$returnState['delivery_timelines']['legacy-201'];

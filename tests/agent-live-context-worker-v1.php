@@ -91,12 +91,12 @@ function live_worker_seed(string $file,bool $jobs):PDO
     }
     return $pdo;
 }
-function live_worker_run(string $script,string $database):array
+function live_worker_run(string $script,string $database,string $executor='cloud',array $extra=[]):array
 {
     $environment=array_replace(getenv(),['VP3_LIVE_WORKER_DSN'=>'sqlite:'.$database,
         'VP3_LIVE_WORKER_ROOT'=>$GLOBALS['workerRoot'],'VP3_LIVE_WORKER_PRODUCTION'=>dirname(__DIR__)]);
     $binary=getenv('VP3_PHP_BINARY')?:PHP_BINARY;
-    $process=proc_open([$binary,$GLOBALS['workerRoot'].'/'.$script,'--executor=cloud','--max-owners=20'],
+    $process=proc_open([$binary,$GLOBALS['workerRoot'].'/'.$script,'--executor='.$executor,'--max-owners=20',...$extra],
         [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,$GLOBALS['workerRoot'],$environment);
     if(!is_resource($process))throw new RuntimeException('Worker fixture process could not start.');
     fclose($pipes[0]);stream_set_blocking($pipes[1],false);stream_set_blocking($pipes[2],false);
@@ -145,6 +145,18 @@ live_worker_check($result['ok']===true&&$result['executor']==='cloud','the actua
 live_worker_verify($pdo,'actual Brain-missing CLI cycle');
 live_worker_check($pdo->query("SELECT name FROM sqlite_master WHERE name='agent_memory_items'")->fetchColumn()===false,
     'Brain-missing worker cleanup installs no memory or policy table');
+
+$minute=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
+live_worker_check($minute['exit']===0,'single-pass minute CLI exits on its own');
+$short=json_decode(trim($minute['output']),true,32,JSON_THROW_ON_ERROR);
+live_worker_check($short['executor']==='minute'&&$short['cycle']['owners']===0&&$short['cycle']['homeserver_completed']===0
+    &&!array_intersect(['test_mode','profile_calls','profile_speech','product_launch_updates','youtube_saved_playlist_maintenance'],array_keys($short['cycle'])),
+    'empty minute pass skips profile calls and broad maintenance');
+live_worker_check(live_worker_run('agent-worker-v1910.php',$brainFile,'minute',['--loop'])['exit']===2,'minute mode forbids accidental persistent loops');
+$lock=fopen($workerRoot.'/private/runtime-v125/workers/distributed-v1910.lock','c+');flock($lock,LOCK_EX);
+$busy=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
+fclose($lock);
+live_worker_check($busy['exit']===0&&str_contains($busy['output'],'runner_already_active'),'minute pass cannot overlap a full agent run');
 
 // An optional mission scheduler failure and an incomplete first-review install
 // must not prevent independent inbox and report work in the same CLI pass.

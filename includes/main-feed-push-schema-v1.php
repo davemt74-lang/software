@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/schema-metadata.php';
 
 /** One cursor per explicitly subscribed browser. Message content stays in Chat. */
 function vp3_main_push_install_v1(PDO $pdo):void
@@ -15,8 +16,15 @@ function vp3_main_push_install_v1(PDO $pdo):void
         updated_at BIGINT NOT NULL, next_at BIGINT NOT NULL DEFAULT 0,
         attempts SMALLINT NOT NULL DEFAULT 0, last_event CHAR(32) NULL, proof_hash CHAR(64) NULL,
         last_result VARCHAR(32) NOT NULL DEFAULT 'subscribed', observed_at BIGINT NOT NULL DEFAULT 0,
+        post_epoch BIGINT NOT NULL DEFAULT 0, attempt_epoch BIGINT NOT NULL DEFAULT 0, accepted_epoch BIGINT NOT NULL DEFAULT 0,
         FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY(conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE"
         .($mysql?", INDEX main_push_due(next_at,installation), INDEX main_push_session(session_hash)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin":')'));
+    foreach (['post_epoch','attempt_epoch','accepted_epoch'] as $column) {
+        if (!schema_metadata_column_exists($pdo,'vp3_main_push_v1',$column)) {
+            $pdo->exec("ALTER TABLE vp3_main_push_v1 ADD COLUMN $column BIGINT NOT NULL DEFAULT 0");
+        }
+    }
+    schema_metadata_ensure_index($pdo,'vp3_main_push_v1','main_push_owner',['owner_user_id','conversation_id','attempt_epoch']);
 }

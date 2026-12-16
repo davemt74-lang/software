@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/cloud-alert-wake-v1.php';
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/agent-specialist-runtime-v1.php';
@@ -1406,6 +1407,7 @@ function vp3_initiative_report_v1(PDO $pdo,array $user,int $cid,string $draft,ar
     $q=$pdo->prepare('SELECT goal FROM agent_workflow_runs WHERE id=? AND owner_user_id=?');$q->execute([$runId,(int)$user['id']]);$reportGoal=json_decode((string)$q->fetchColumn(),true,32,JSON_THROW_ON_ERROR);
     if(isset($reportGoal['followup'])){require_once __DIR__.'/agent-initiative-followups-v1.php';vp3_initiative_followup_delivered_v1($pdo,$user,$reportGoal,$runId,$messageId);}
     $pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=? AND user_id=?')->execute([$cid,(int)$user['id']]);
+    vp3_cloud_alert_wake_v1($pdo);
     return $messageId;
 }
 

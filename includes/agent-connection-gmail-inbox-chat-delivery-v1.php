@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/cloud-alert-wake-v1.php';
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/agent-tool-receipts-v1.php';
@@ -465,6 +466,7 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
     }
     if ($posted) $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')
         ->execute([$now,$conversationId,$scope['owner']]);
+    if ($posted) vp3_cloud_alert_wake_v1($pdo);
     return $posted;
 }
 

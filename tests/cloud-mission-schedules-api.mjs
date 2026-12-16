@@ -45,6 +45,17 @@ try{
   for(const name of ['agent-worker-cloud-v1910.php','agent-worker-health-v1.php','specialist-events-v1.php','cloud-mission-schedules-v1.php','agent-initiative-v1.php','agent-initiative-followups-v1.php','agent-connection-youtube-playback-v1.php','profile-calls-pa3c.php','profile-visitor-speech-pa4a.php','profile-speech-elevenlabs-pa4a.php','profile-attention-pa4b.php','profile-event-projection-pa4b.php','profile-visitor-replies-v1.php'])fs.writeFileSync(path.join(worker,'includes',name),'<?php require_once '+JSON.stringify(root+'/includes/'+name)+';');
   for(let i=0;i<2;i++){const r=spawnSync(php,[path.join(worker,'agent-worker-v1910.php'),'--executor=cloud'],{env,encoding:'utf8'});assert.equal(r.status,0,r.stderr+r.stdout);const result=JSON.parse(r.stdout.trim());assert.equal(result.cycle.cloud_completed,1,r.stdout);}
   const list=(await post('schedule.list')).data;assert.equal(list.cloud_scheduler_health.background_ready,true);assert.ok(list.schedules.some(s=>s.status==='active'&&s.runs[0]?.report_state==='saved'));
+  const next=spawnSync(php,['-r','require '+JSON.stringify(root+'/tests/fixtures/cloud-mission-schedules-v1.php')+'; db()->exec("UPDATE agent_cloud_mission_schedules_v1 SET next_run_at=\'2001-01-01 00:00:00\' WHERE status=\'active\'");'],{env,encoding:'utf8'});
+  assert.equal(next.status,0,next.stderr);
+  for(let i=0;i<2;i++){
+    const r=spawnSync(php,[path.join(worker,'agent-worker-v1910.php'),'--executor=minute'],{env,encoding:'utf8'});
+    assert.equal(r.status,0,r.stderr+r.stdout);
+    const result=JSON.parse(r.stdout.trim());
+    assert.equal(result.cycle.cloud_completed,1,r.stdout);assert.equal(result.cycle.homeserver_completed,0);
+    assert.equal(result.cycle.profile_calls,undefined);
+  }
+  const reports=(await post('schedule.list')).data.schedules.find(s=>s.status==='active').runs;
+  assert.equal(reports.filter(r=>r.report_state==='saved').length,2);
  });
  console.log(`CLOUD_MISSION_SCHEDULES_API=PASS (${count} cases)`);
 }catch(e){console.error(logs.slice(-2500));throw e;}finally{child.kill();await new Promise(r=>child.once('exit',r));fs.rmSync(tmp,{recursive:true,force:true});}

@@ -93,6 +93,29 @@ function agent_worker_profile_reply_maintenance_v1(PDO $pdo,int $limit): array
     }
 }
 
+function agent_worker_full_maintenance_v1910(PDO $pdo,int $ownerLimit,array &$counts):void
+{
+    if(table_exists('vp3_phone_test_runs_v1')){
+        require_once __DIR__.'/includes/phone-test-mode-v1.php';
+        try{$counts['test_mode']=vp3_phone_test_tick_v1($pdo);}
+        catch(Throwable $error){$counts['failed']++;agent_runtime_v125_trace('worker.test_mode.failed',['error_class'=>get_class($error)]);}
+    }
+    require_once __DIR__.'/includes/profile-calls-pa3c.php';
+    try{$counts['profile_calls']=vp3_profile_call_runner_pa3c($pdo,$ownerLimit);}
+    catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.profile_calls.failed',['error_class'=>get_class($e)]);}
+    if (table_exists('vp3_phone_history_points_v1')) {
+        require_once __DIR__.'/includes/phone-tracking-history-v1.php';
+        try { $counts['expired_phone_history_points']=vp3_phone_history_sweep_v1($pdo,time()); }
+        catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.phone_history.sweep_failed',['error_class'=>get_class($e)]);}
+    }
+    require_once __DIR__.'/includes/specialist-events-v1.php';
+    try{$counts['specialist_events']=vp3_specialist_events_drain_v1($pdo,$ownerLimit);}
+    catch(Throwable $error){$counts['failed']++;agent_runtime_v125_trace('worker.specialist_events.failed',['error_class'=>get_class($error)]);}
+    $counts['profile_speech']=agent_worker_profile_speech_maintenance_v1910($pdo,$ownerLimit);
+    $counts['profile_attention']=agent_worker_profile_attention_maintenance_v1910($pdo,$ownerLimit);
+    $counts['profile_reply_notifications']=agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit);
+}
+
 function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLimit): array
 {
     if($executor==='profile'){
@@ -101,6 +124,14 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         try{$calls=vp3_profile_call_runner_pa3c($pdo,$ownerLimit);}
         catch(Throwable $e){$calls=['failed'=>1,'reason'=>'call_recovery_unavailable'];agent_runtime_v125_trace('worker.profile_calls.failed',['error_class'=>get_class($e)]);}
         return vp3_profile_handoff_runner_pa3($pdo,$ownerLimit)+['calls'=>$calls,'speech'=>agent_worker_profile_speech_maintenance_v1910($pdo,$ownerLimit),'attention'=>agent_worker_profile_attention_maintenance_v1910($pdo,$ownerLimit),'reply_notifications'=>agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit),'completed_at'=>gmdate('c')];
+    }
+    $ready=false;
+    $minute=$executor==='minute';
+    if($minute){
+        // Same queue, locking and permissions as the full Cloud pass. No profile
+        // calls, test mode, publishing, retention, or HomeServer work here.
+        $ownerLimit=min(3,$ownerLimit);
+        $executor='cloud';
     }
     $counts=['owners'=>0,'cloud_completed'=>0,'homeserver_completed'=>0,'no_work'=>0,'failed'=>0];
     if($executor==='all'||$executor==='cloud'){
@@ -111,28 +142,13 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         if(table_exists('agent_connection_gmail_inbox_v1')){
             try{
                 require_once __DIR__.'/includes/agent-connection-gmail-inbox-v1.php';
-                $counts['gmail_inbox_review']=agent_connection_gmail_inbox_sweep_v1($pdo,$ownerLimit);
+                $counts['gmail_inbox_review']=agent_connection_gmail_inbox_sweep_v1($pdo,$minute?min(2,$ownerLimit):$ownerLimit);
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
         }
-        if(table_exists('vp3_phone_test_runs_v1')){
-            require_once __DIR__.'/includes/phone-test-mode-v1.php';
-            try{$counts['test_mode']=vp3_phone_test_tick_v1($pdo);}
-            catch(Throwable $error){$counts['failed']++;agent_runtime_v125_trace('worker.test_mode.failed',['error_class'=>get_class($error)]);}
+        if($minute || !empty($counts['gmail_inbox_review']['processed'])){
+            $counts['inbox_alerts']=vp3_agent_runner_push_tick_v1($pdo,'event');
         }
-        require_once __DIR__.'/includes/profile-calls-pa3c.php';
-        try{$counts['profile_calls']=vp3_profile_call_runner_pa3c($pdo,$ownerLimit);}
-        catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.profile_calls.failed',['error_class'=>get_class($e)]);}
-        if (table_exists('vp3_phone_history_points_v1')) {
-            require_once __DIR__.'/includes/phone-tracking-history-v1.php';
-            try { $counts['expired_phone_history_points']=vp3_phone_history_sweep_v1($pdo,time()); }
-            catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.phone_history.sweep_failed',['error_class'=>get_class($e)]);}
-        }
-        require_once __DIR__.'/includes/specialist-events-v1.php';
-        try{$counts['specialist_events']=vp3_specialist_events_drain_v1($pdo,$ownerLimit);}
-        catch(Throwable $error){$counts['failed']++;agent_runtime_v125_trace('worker.specialist_events.failed',['error_class'=>get_class($error)]);}
-        $counts['profile_speech']=agent_worker_profile_speech_maintenance_v1910($pdo,$ownerLimit);
-        $counts['profile_attention']=agent_worker_profile_attention_maintenance_v1910($pdo,$ownerLimit);
-        $counts['profile_reply_notifications']=agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit);
+        if(!$minute)agent_worker_full_maintenance_v1910($pdo,$ownerLimit,$counts);
         try{
             vp3_initiative_sweep_v1($pdo,$ownerLimit);
             $ready=agent_brain_schema_ready()&&agent_job_engine_schema_ready_v1900($pdo);
@@ -148,10 +164,12 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         agent_runtime_v125_trace('worker.workflow_queue.read_failed',['error_class'=>get_class($error)]);
     }
     $schedulesReady=false;
-    if($executor==='all'||$executor==='cloud'){
+    if(($executor==='all'||$executor==='cloud')&&(!$minute||table_exists('agent_cloud_mission_schedules_v1'))){
         try{
-            cloud_mission_schema_v1($pdo);
-            cloud_mission_schedules_schema_v1($pdo);
+            if(!$minute){
+                cloud_mission_schema_v1($pdo);
+                cloud_mission_schedules_schema_v1($pdo);
+            }
             cloud_mission_schedule_background_v1($pdo);
             $ownerIds=array_values(array_unique(array_merge(cloud_mission_schedule_owner_ids_v1($pdo,$ownerLimit),$ownerIds)));
             $schedulesReady=true;
@@ -160,6 +178,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
             agent_runtime_v125_trace('worker.mission_schedules.failed',['error_class'=>get_class($e)]);
         }
     }
+    if($minute)$ownerIds=array_slice($ownerIds,0,$ownerLimit);
     foreach($ownerIds as $uid){
         try {
             $user=agent_cognitive_loop_v310_user($uid);
@@ -188,6 +207,16 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 elseif(empty($result['ok']))$counts['failed']++;
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.homeserver.failed',['user_id'=>$uid,'error_class'=>get_class($e)]);}
         }
+    }
+    if($minute){
+        // Publish completed, verified autonomous results in the same pass.
+        if($counts['cloud_completed']>0&&$ready){
+            try{$counts['published']=vp3_initiative_delivery_sweep_v1($pdo,$ownerLimit);}
+            catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.delivery.failed',['error_class'=>get_class($e)]);}
+        }
+        $counts['completion_alerts']=vp3_agent_runner_push_tick_v1($pdo,'event');
+        $counts['completed_at']=gmdate('c');
+        return $counts;
     }
     if(($executor==='all'||$executor==='cloud')&&table_exists('agent_product_launches_v1')){
         try{
@@ -257,39 +286,52 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         }
         catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.youtube.retention_failed',['error_class'=>get_class($e)]);}
     }
+    if($executor==='cloud'||$executor==='all')$counts['completion_alerts']=vp3_agent_runner_push_tick_v1($pdo,'event');
     $counts['completed_at']=gmdate('c');
     return $counts;
 }
 
-$executor=strtolower(agent_worker_runner_option_v1910($argv,'executor','all'));
-if(!in_array($executor,['all','cloud','homeserver','profile'],true)){
-    fwrite(STDERR,"Invalid --executor. Use all, cloud, homeserver, or profile.\n");
-    exit(2);
-}
-$loop=in_array('--loop',$argv,true);
-$sleep=max(1,min(60,(int)agent_worker_runner_option_v1910($argv,'sleep',$executor==='profile'?'1':'5')));
-$ownerLimit=max(1,min(250,(int)agent_worker_runner_option_v1910($argv,'max-owners','50')));
 // Notification delivery has its own lock and schema. A busy or uninitialized
 // Agent job engine must not skip the independent notification deadline.
 function vp3_agent_runner_push_tick_v1(?PDO $pdo,string $executor):?string
 {
-    if(!$pdo||!in_array($executor,['cloud','all'],true))return null;
+    if(!$pdo||!in_array($executor,['cloud','all','minute','event'],true))return null;
     try{
         if(!table_exists('vp3_phone_push_delivery_config_v1'))return null;
         require_once __DIR__.'/includes/phone-push-cloud-v1.php';
+        if($executor==='minute'||$executor==='event'){
+            return vp3_cloud_alert_run_v1($pdo,time(),null,$executor);
+        }
         return vp3_cloud_push_backup_v1($pdo,time());
     }catch(Throwable $error){
         agent_runtime_v125_trace('worker.notification_backup.failed',['error_class'=>get_class($error)]);
         return 'unavailable';
     }
 }
+
+$executor=strtolower(agent_worker_runner_option_v1910($argv,'executor','all'));
+if(!in_array($executor,['all','cloud','homeserver','profile','minute'],true)){
+    fwrite(STDERR,"Invalid --executor. Use all, cloud, homeserver, profile, or minute.\n");
+    exit(2);
+}
+$loop=in_array('--loop',$argv,true);
+if($loop&&$executor==='minute'){
+    fwrite(STDERR,"The minute worker is single pass. Remove --loop.\n");
+    exit(2);
+}
+$sleep=max(1,min(60,(int)agent_worker_runner_option_v1910($argv,'sleep',$executor==='profile'?'1':'5')));
+$ownerLimit=max(1,min(250,(int)agent_worker_runner_option_v1910($argv,'max-owners','50')));
 $pdo=db();
+$started=microtime(true);
 $pushCheck=vp3_agent_runner_push_tick_v1($pdo,$executor);
 $lock=agent_worker_runner_lock_v1910($executor);
-if(!$lock){fwrite(STDOUT,json_encode(['ok'=>true,'reason'=>'runner_already_active','build'=>VP3_AGENT_WORKER_RUNNER_V1910]).PHP_EOL);exit(0);}
+if(!$lock){
+    if($executor==='minute')vp3_minute_observe_v1('busy',$started);
+    fwrite(STDOUT,json_encode(['ok'=>true,'reason'=>'runner_already_active','build'=>VP3_AGENT_WORKER_RUNNER_V1910]).PHP_EOL);exit(0);}
 
 if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
-    if($executor==='cloud'||$executor==='all')agent_worker_health_observe_v1(false);
+    if($executor==='minute')vp3_minute_observe_v1('failed',$started);
+    if(in_array($executor,['cloud','all','minute'],true))agent_worker_health_observe_v1(false);
     if($pdo instanceof PDO){
         try{vp3_initiative_sweep_v1($pdo,$ownerLimit);}
         catch(Throwable $e){agent_runtime_v125_trace('live_context.cleanup_unavailable',['error_class'=>get_class($e)]);}
@@ -300,7 +342,15 @@ if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
 }
 
 do{
-    $cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit);
+    try{$cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit);}
+    catch(Throwable $e){
+        if($executor==='minute')vp3_minute_observe_v1('failed',$started);
+        throw $e;
+    }
+    if($executor==='minute'){
+        $limited=$cycle['failed']>0 || array_intersect([$pushCheck,$cycle['inbox_alerts'],$cycle['completion_alerts']],['unavailable','transport_unavailable']);
+        vp3_minute_observe_v1($limited?'limited':'completed',$started);
+    }
     if($pushCheck!==null)$cycle['notification_backup']=$pushCheck;
     fwrite(STDOUT,json_encode(['ok'=>true,'executor'=>$executor,'cycle'=>$cycle,'build'=>VP3_AGENT_WORKER_RUNNER_V1910],JSON_UNESCAPED_SLASHES).PHP_EOL);
     if($loop){sleep($sleep);$pushCheck=vp3_agent_runner_push_tick_v1($pdo,$executor);}

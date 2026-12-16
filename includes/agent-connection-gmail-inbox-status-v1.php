@@ -298,6 +298,8 @@ function agent_connection_gmail_inbox_background_view_v1(
             $watch = vp3_gmail_watch_row_v1($pdo,$policy,$pushConfig);
             $view['push_state'] = !$watch ? 'waiting' : (!empty($watch['watch_error']) ? 'renewal_failed'
                 : ((int)$watch['expires_at'] > $now->getTimestamp() ? 'active' : 'expired'));
+            if (!empty($watch['expires_at'])) $view['watch_expires_at']=gmdate(DATE_ATOM,(int)$watch['expires_at']);
+            if (!empty($watch['renew_at'])) $view['watch_renew_at']=gmdate(DATE_ATOM,(int)$watch['renew_at']);
             if (!empty($watch['last_signal_at'])) $view['last_push_at'] = gmdate('Y-m-d\TH:i:s\Z',(int)$watch['last_signal_at']);
         } catch (PDOException) { $view['push_state'] = 'upgrade_required'; }
     }
@@ -470,7 +472,7 @@ function agent_connection_gmail_diagnostics_projection_v1(PDO $pdo,array $scope,
     }
     $packet=agent_connection_gmail_diagnostics_packet_v1($steps);
     $packet['monitor']=array_intersect_key($view,array_flip(['state','push_state','last_attempt_at','last_trigger',
-        'last_push_at','last_checked_at','next_check_at','scan_failure','scheduled_scan','scan_result']));
+        'last_push_at','watch_expires_at','watch_renew_at','last_checked_at','next_check_at','scan_failure','scheduled_scan','scan_result']));
     $activity=agent_connection_gmail_diagnostics_activity_v1($view,$analysisLease,new DateTimeImmutable('now',new DateTimeZone('UTC')));
     if($activity!==null)$packet['activity']=$activity;
     return $packet;
