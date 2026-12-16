@@ -194,7 +194,7 @@ try{
   assert.equal(await files.locator('img').count(),0);await click('Open '+photo.name);assert.deepEqual(await download(),photo.buffer);await click('Close');
   console.log('PASS Exact preview and opt-in owner snapshot, independent pairing, withdrawal, extra fields, invalid consent, stale replay, thumbnail-only cleanup');
   const mp4=path.join(temp,'clip.mp4');
-  execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=red:s=128x96:d=0.4','-c:v','mpeg4','-threads','1',mp4]);
+  execFileSync(process.env.VP3_VIDEO_FFMPEG||'ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=c=red:s=128x96:d=0.4','-c:v','libx264','-threads','1',mp4]);
   const video=file('Short clip.mp4',readFileSync(mp4),'video/mp4');
   await select([video],'photos');await save();await click('Open '+video.name);
   await modal.locator('video[controls]').waitFor();assert.deepEqual(await download(),video.buffer);await click('Close');
