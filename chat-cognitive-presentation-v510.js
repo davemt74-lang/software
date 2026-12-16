@@ -1924,6 +1924,7 @@
     initiativeDebugKeys = 0;
     const current = initiativeDebug;
     initiativeDebug = null;
+    current?.visual?.destroy();
     current?.request?.abort();
     window.clearTimeout(current?.refreshTimer);
     window.clearTimeout(current?.activityTimer);
@@ -1954,6 +1955,21 @@
     current.motionReport.textContent=motionLines.join('\n');
     const signals = debugActivitySignals(current);
     renderDebugDashboard(current,browserCanvas,browserVoice,signals);
+    if (current.visual) {
+      const clock = debugActivityClock(current);
+      try {
+        current.visual.update({
+          signals, connection, browserCanvas, browserVoice, motion: browserEyes?.motion,
+          brief: state?.brief, snapshot: current.snapshot, clock,
+          health: current.snapshot?.initiative ?? initiativeHealth(),
+          readFailed: !!current.readFailed, stale: !!clock && clock.age >= debugSnapshotMaxAge,
+          summary: Array.from(current.summary, node => node.textContent)
+        });
+      } catch {
+        // A rendering problem must never stop report generation or refresh.
+        fallBackToDebugReport(current);
+      }
+    }
     const unsaved = connection&&connection.state!=='ready'
       ? 'Chat has not connected. These are browser observations; specialist status requires a loaded conversation.'
       : 'Send a message to save this Chat and start background work.';
@@ -2088,6 +2104,37 @@
     }
   }
 
+  function fallBackToDebugReport(current) {
+    if (initiativeDebug !== current) return;
+    current.visual?.destroy();
+    current.visual = null;
+    current.panel.querySelector('[data-initiative-debug-copy-status]').textContent =
+      'Live canvas unavailable. Showing diagnostics.';
+  }
+
+  // Load the scene only inside the existing, account-bound DDD dialog. The
+  // original diagnostic controls and report still work if an asset is missing.
+  async function attachDebugCanvas(current) {
+    if (!cfg.debugCanvas) return;
+    const live = () => initiativeDebug === current && current.panel.open
+      && initiativeDebugConversation() === current.conversationId;
+    try {
+      const asset = new URL(cfg.debugCanvas, location.href);
+      if (asset.origin !== location.origin) return;
+      const {mount} = await import(asset.href);
+      if (!live()) return;
+      current.visual = mount(current.panel, {
+        conversationId: current.conversationId, agentId: pageAgent,
+        specialists: debugSpecialists, live,
+        fallback() { fallBackToDebugReport(current); },
+        inspect(id) { if (live()) current.tiles.get(id)?.button.click(); }
+      });
+      updateInitiativeDebug();
+    } catch {
+      fallBackToDebugReport(current);
+    }
+  }
+
   function openInitiativeDebug(conversationId) {
     const panel = document.createElement('dialog');
     panel.className = 'chat-initiative-debug';
@@ -2214,6 +2261,7 @@
         const selection = window.getSelection();
         if (selection) {
           const range = document.createRange();
+          current.visual?.diagnostics();
           panel.querySelector('[data-initiative-debug-technical]').open = true;
           if (!current.history.hidden) current.history.open = true;
           range.setStartBefore(current.report);
@@ -2228,6 +2276,7 @@
     panel.addEventListener('cancel',event => {event.preventDefault();closeInitiativeDebug(true);});
     document.body.append(panel);
     panel.showModal();
+    void attachDebugCanvas(current);
     void refreshInitiativeDebug(current);
   }
 
@@ -3496,8 +3545,16 @@
   window.addEventListener('offline', () => {
     initiativeController?.abort();
     readController?.abort();
+    if (initiativeDebug) {
+      initiativeDebug.readFailed = true;
+      initiativeDebug.request?.abort();
+      updateInitiativeDebug();
+    }
   });
-  window.addEventListener('online', () => resumeInitiativeConnection(true));
+  window.addEventListener('online', () => {
+    resumeInitiativeConnection(true);
+    if (initiativeDebug) void refreshInitiativeDebug(initiativeDebug);
+  });
 
   const observer = new MutationObserver(records => {
     if (records.some(record => record.target === document.body)) {

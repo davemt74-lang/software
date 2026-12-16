@@ -417,7 +417,7 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
 }
 
 /** Read-only projection. Schema/configuration availability is not worker life. */
-function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $cid,bool $observeOnly=true): array
+function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $cid,bool $observeOnly=true,bool $includeProgress=false): array
 {
     $base=['state'=>'unavailable','reason'=>'context_unavailable','enabled'=>false,'agent_id'=>$agentId,
         'conversation_id'=>$cid,'policy_revision'=>'','paused'=>false,'policy_exists'=>false,
@@ -428,7 +428,7 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
         'retry_due_at'=>'','route'=>'','policy_reason'=>'',
         'execution_diagnostic'=>null];
     try{
-        return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$cid,$base,$observeOnly):array{
+        return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$cid,$base,$observeOnly,$includeProgress):array{
             $context=vp3_initiative_runtime_context_v1($pdo,$user,$agentId,$cid);
             $live=$context['user'];$policy=$context['policy'];
             $health=$base;$health['configuration_ready']=true;
@@ -507,12 +507,18 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
                             default=>['analyzing','Analyzing current sources and specialist reports'],
                         }:['acting','Preparing a private next step'];
                         $heartbeatAt=agent_job_utc_timestamp_v1900($run['heartbeat_at']??null);
-                        $health['active_jobs'][]=['id'=>'workflow:'.$run['id'],'expiresAt'=>$expiresAt*1000,
+                        $activeJob=['id'=>'workflow:'.$run['id'],'expiresAt'=>$expiresAt*1000,
                             'kind'=>$assessment?'assessment':'preparation',
                             'step'=>$step[1],'coordination_phase'=>$step[0],
                             'phase'=>$phase,
                             'at'=>$heartbeatAt>0&&$heartbeatAt<=time()?gmdate(DATE_ATOM,$heartbeatAt):'',
                             'specialist'=>vp3_initiative_runtime_job_specialist_v1($run)];
+                        // Only expose the numeric checkpoint of this verified lease in DDD.
+                        // Worker progress messages can contain private source material.
+                        if($includeProgress && isset($run['progress_percent']) && is_numeric($run['progress_percent'])){
+                            $activeJob['progress_percent']=min(100,max(0,(int)$run['progress_percent']));
+                        }
+                        $health['active_jobs'][]=$activeJob;
                     }elseif($latest){
                         $health['state']='waiting';$health['reason']='worker_interrupted';
                     }

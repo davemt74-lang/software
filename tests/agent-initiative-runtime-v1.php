@@ -164,6 +164,10 @@ $model=static function(string $prompt,string $protocol)use(&$calls,&$duplicate,$
         &&array_keys($executing['active_jobs'][0])===['id','expiresAt','kind','step','coordination_phase','phase','at','specialist']
         &&($protocol!=='vp3.initiative-plan.v1'||$executing['active_jobs'][0]['specialist']==='ob1'),
         'the active-work projection includes its current phase and real timestamp');
+    $observed=vp3_initiative_worker_health_v1($pdo,$user,0,42,includeProgress:true);
+    $progress=(int)$pdo->query("SELECT progress_percent FROM agent_workflow_runs WHERE id=".(int)$lease['id'])->fetchColumn();
+    runtime_check($observed['active_jobs'][0]===($executing['active_jobs'][0]+['progress_percent'=>$progress]),
+        'DDD adds only the numeric progress checkpoint to a verified active lease');
     if($protocol==='vp3.initiative-plan.v1'){
         runtime_check($executing['latest_assessment_run']['run_id']===(int)$lease['id']
             &&$executing['latest_assessment_run']['status']==='running',
