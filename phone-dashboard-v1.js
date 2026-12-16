@@ -165,6 +165,7 @@
       health.append(el('summary','Connection health'),...services.map(s=>line(...s)),make('buttons',button('Check again',()=>{refresh();poll(true);}),link('Permissions','access'),link('Test delivery','notifications'),button('Re-pair',()=>by('connect').click())));
       const left=make('block',title('Connection'),line('Last seen',date(d.last_seen_at)),line('Location access',d.allow_location?(d.location_state==='off'?'Approval required':state(d)):'Disabled'),
         line('Push notifications',d.push?.state==='registered'?'Enabled':d.push?.default_enabled?'Setup required':'Off'),line('Session expires',date(d.expires_at)),
+        line('VP3 Files',f?.policy.files_bytes!=null?number(f.policy.files_bytes)+' bytes · '+date(f.policy.files_at):'Private'),
         line('Local storage',f?.storage!=null?number(f.storage)+' bytes · '+date(f.reported):'Private or unavailable'),health);
       const apps=make('shortcuts');
       for(const [label,key,mark] of [['Trips','trips','↗'],['Calls','calls','☎'],['Requests','activity','✓'],['Apps','apps','⊞']]){

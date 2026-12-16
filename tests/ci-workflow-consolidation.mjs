@@ -47,7 +47,17 @@ assert.ok(archived.length>=138,'historical workflow archive unexpectedly lost ph
 
 const gmail=fs.readFileSync(path.join(workflowDir,'gmail-composer-v1.yml'),'utf8');
 assert.match(gmail,/php:\s*\['8\.1',\s*'8\.4'\]/,'Reviewed Chat sources retain supported PHP and current runtime coverage in the Gmail gate');
-assert.match(gmail,/image:\s*mysql:8\.0/,'Reviewed Chat sources retain a real MySQL service');
+// Require the MySQL 8.0 manifest used in the #1321 database checks. Check
+// service declarations, not comments or arbitrary image strings in scripts.
+const mysql8='mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b';
+function assertMySQL8(workflow,total,label){
+  const images=Array.from(workflow.matchAll(/^    services:\r?\n      mysql:\r?\n(?:        #[^\n]*\n)*        image: (\S+)\s*$/gm),m=>m[1]);
+  assert.deepEqual(images,Array(total).fill(mysql8),label+' retains every pinned native MySQL 8.0 service');
+}
+assertMySQL8(gmail,3,'Reviewed Chat and Gmail');
+for(const [file,n] of [['cloud-workspace.yml',3],['package-entitlements-v340.yml',1],['team-workspaces-v350.yml',1]]){
+  assertMySQL8(fs.readFileSync(path.join(workflowDir,file),'utf8'),n,file);
+}
 assert.match(gmail,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Source authority checks require a configured native MySQL DSN');
 for(const test of ['chat-sources-v1.php','chat-sources-provider-v1.php','chat-sources-homeserver-v1.php','chat-image-references-v1.php']){
   assert.ok(gmail.includes(`php tests/${test}`),`The shared Gmail gate retains native source and image coverage: ${test}`);
@@ -202,7 +212,7 @@ assert.match(specialists,/VP3_SM2B_SCREENSHOT_DIR:\s*artifacts\/specialist-prici
 const hardware=fs.readFileSync(path.join(workflowDir,'section15-hardware-automation.yml'),'utf8');
 assert.match(hardware,/pull_request:\s*\n\s+paths:/,'Hardware acceptance remains path-filtered');
 assert.match(hardware,/push:\s*\n\s+branches:\s*\[main\]/,'Hardware acceptance must verify relevant merged main changes');
-assert.match(hardware,/image:\s*mysql:8\.0/,'Hardware Builds retains a native MySQL service');
+assertMySQL8(hardware,1,'Hardware Builds');
 assert.match(hardware,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Hardware Builds MySQL acceptance receives an explicit DSN');
 for(const command of ['php tests/hardware-builds-v1.php','node tests/hardware-builds-browser-v1.mjs',
   'php tests/hardware-store-v1.php','php tests/hardware-store-payments-v1.php',
