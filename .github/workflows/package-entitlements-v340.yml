@@ -582,6 +582,8 @@ jobs:
       - run: bash tools/install-ci-chromium.sh
       - name: Check local Files, pairing privacy and owner totals
         run: node tests/phone-files-browser-v1.mjs
+      - name: Exercise all six Creative Studio features on a paired phone
+        run: node tests/phone-studio-browser-v1.mjs
       - name: Confirm private comparisons and project recovery in Chromium
         run: |
           node tests/phone-project-decisions-browser-v1.mjs

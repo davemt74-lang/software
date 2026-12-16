@@ -89,8 +89,12 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
   <script src="phone-push-subscriptions-v1.js?v=<?= rawurlencode(substr(hash_file('sha256',__DIR__.'/phone-push-subscriptions-v1.js'),0,12)) ?>" defer></script>
   <link rel="stylesheet" href="phone-home-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-home-v1.css'), 0, 12) ?>">
   <link rel="stylesheet" href="phone-files-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-files-v1.css'), 0, 12) ?>">
+  <link rel="stylesheet" href="phone-studio-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-studio-v1.css'), 0, 12) ?>">
   <script src="phone-files-store-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-files-store-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-files-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-files-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-studio-engine-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-studio-engine-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-studio-store-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-studio-store-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-studio-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-studio-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-local-home-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-local-home-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-home-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-home-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-shell-v1.js?v=<?= substr(hash_file('sha256',__DIR__.'/phone-shell-v1.js'),0,12) ?>" defer></script>
@@ -125,6 +129,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
         <button type="button" role="tab" id="phone-tab-lists" aria-controls="phone-lists" aria-selected="false" tabindex="-1">Lists</button>
         <button type="button" role="tab" id="phone-tab-transcriptions" aria-controls="phone-transcriptions" aria-selected="false" tabindex="-1">Transcriptions</button>
         <button type="button" role="tab" id="phone-tab-files" aria-controls="phone-files" aria-selected="false" tabindex="-1">Files</button>
+        <button type="button" role="tab" id="phone-tab-studio" aria-controls="phone-studio" aria-selected="false" tabindex="-1">Studio</button>
         <button type="button" role="tab" id="phone-tab-location" aria-controls="phone-location-page" aria-selected="false" tabindex="-1">Location</button>
         <button type="button" role="tab" id="phone-tab-editor" aria-controls="phone-editor" aria-selected="false" tabindex="-1" hidden>Editor</button>
       </div>
@@ -322,6 +327,7 @@ if (($_GET['receive']??'')==='1' && ($_SERVER['REQUEST_METHOD']??'')==='POST') {
     </div>
   </section>
   <section id="phone-files" role="tabpanel" aria-labelledby="phone-tab-files" hidden></section>
+  <section id="phone-studio" role="tabpanel" aria-labelledby="phone-tab-studio" hidden></section>
   <section id="phone-editor" role="tabpanel" aria-labelledby="phone-tab-editor" hidden>
     <div class="phone-card phone-editor-card">
       <h1>Editor</h1>

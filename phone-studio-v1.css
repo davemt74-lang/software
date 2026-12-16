@@ -1,0 +1,102 @@
+#phone-location[data-tab=studio] #phone-catchup {display:none}
+[data-app=studio] {--tile-light:#ff987c;--tile-dark:#c34368}
+.phone-tile-art .st-custom-icon {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;pointer-events:none}
+.phone-tile-art .st-custom-icon+svg {visibility:hidden}
+#phone-studio {
+  --ink:#142f32;--teal:#09675c;--paper:#f6f8f7;--edge:#dae5e1;--mist:#e6f0ed;
+  min-height:0;min-width:0;position:relative;overflow:hidden;background:var(--paper);color:var(--ink);
+}
+#phone-studio[hidden],#phone-studio [hidden],#phone-studio [role=status]:empty {display:none!important}
+#phone-studio :is(h1,h2,p) {margin:0;overflow-wrap:anywhere}
+#phone-studio h1 {font-size:clamp(1.35rem,6vw,1.9rem);letter-spacing:-.055em}
+#phone-studio h2 {font-size:1.07rem;letter-spacing:-.025em;line-height:1.3}
+#phone-studio :is(button,input,select,a) {margin:0;min-width:0;width:auto;max-width:100%;border-radius:12px;padding:9px 12px;min-height:44px;line-height:1.2;color:inherit;background:#fff;font:inherit;border:1px solid #cddad7}
+#phone-studio :is(button,a) {display:flex;gap:6px;align-items:center;justify-content:center;font-size:.88rem;font-weight:640;text-decoration:none;border:0;line-height:1.2;color:var(--teal);background:var(--mist);touch-action:manipulation;overflow-wrap:anywhere}
+#phone-studio button:disabled,#phone-location[data-tab=studio] #phone-app-dock button:disabled {opacity:.42;cursor:default}
+#phone-studio button:active {filter:brightness(.92)}
+#phone-studio :focus-visible {outline:3px solid #208c92;outline-offset:-3px}
+#phone-studio :is(.st-primary,[aria-pressed=true]) {background:var(--teal);color:white}
+#phone-studio .st-link {background:none;padding-inline:4px;flex:none}
+#phone-studio .st-danger {background:#fcefea;color:#963434}
+#phone-studio .st-hint {color:#526765;font-weight:450;font-size:.85rem;line-height:1.45}
+#phone-studio .st-view {height:100%;min-height:0}
+#phone-studio .st-gallery {overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter-right) 18px var(--gutter-left)}
+#phone-studio .st-inner {max-width:37rem;margin:auto;display:grid;gap:14px;grid-template-columns:minmax(0,1fr);padding-top:9px}
+#phone-studio .st-head,#phone-studio .st-row,#phone-studio .st-top {display:flex;gap:8px;align-items:center;justify-content:space-between;min-width:0}
+#phone-studio .st-row>* {flex:1 1 0;min-width:0}
+#phone-studio .st-row>.st-link {flex:none}
+#phone-studio .st-picker button {width:100%}
+#phone-studio .st-picker svg {width:21px;height:21px}
+#phone-studio .st-resume {justify-content:flex-start;background:#193b40;color:white}
+#phone-studio .st-inner h2 {margin-top:6px}
+#phone-studio .st-templates {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px 10px}
+#phone-studio .st-card {display:block;padding:0;border-radius:14px;background:transparent;color:var(--ink);text-align:left;font-size:.83rem}
+#phone-studio .st-card span {display:block;padding:7px 1px 0}
+#phone-studio .st-sample {position:relative;display:grid;place-items:center;aspect-ratio:.92;background:#eddccf;border-radius:14px;overflow:hidden}
+#phone-studio .st-sample canvas {position:absolute;width:100%;height:100%;object-fit:contain}
+#phone-studio [data-template=Album] {background:#191941}
+#phone-studio [data-template=Wallpaper] {background:#28264a}
+#phone-studio [data-template=Greeting] {background:#ffedde}
+#phone-studio [data-template=Product] {background:#193c38}
+#phone-studio [data-template=Collage] {background:#f8e6c7}
+#phone-studio [data-template=Blank] {background:#fff;border:1px dashed #91b0aa}
+#phone-studio [data-template=Blank] canvas {visibility:hidden}
+#phone-studio .st-sample svg {width:34px;height:34px;color:var(--teal)}
+#phone-studio .st-list {border-radius:16px;background:white;padding:6px 13px;border:1px solid var(--edge)}
+#phone-studio .st-list>.st-hint {padding:12px 0}
+#phone-studio .st-list>.st-row+.st-row {border-top:1px solid var(--edge)}
+#phone-studio .st-entry {justify-content:flex-start;text-align:left;background:none;padding:10px 0;gap:10px;color:inherit}
+#phone-studio .st-info {min-width:0}
+#phone-studio .st-info strong {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#phone-studio .st-row img {width:52px;height:52px;object-fit:cover;border-radius:10px;flex:none}
+#phone-studio .st-editor {display:grid;grid-template-rows:auto minmax(0,1fr) auto min(34%,270px);grid-template-columns:minmax(0,1fr);background:white}
+#phone-studio .st-top {padding:2px 12px;gap:3px}
+#phone-studio :is(.st-name,.st-undo) {display:block;background:transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#phone-studio .st-name {padding:0 4px;font-weight:710;text-align:left;flex:1;color:var(--ink);letter-spacing:-.02em}
+#phone-studio .st-undo {padding:0;width:43px;flex:none;font-size:1.45rem}
+#phone-studio .st-stage {display:grid;place-items:center;overflow:hidden;min-height:0;min-width:0;background-color:#e8eeec;background-image:radial-gradient(#c5d2ce 1px,transparent 1px);background-size:14px 14px}
+#phone-studio .st-board {position:relative;cursor:grab;touch-action:none;user-select:none;box-shadow:0 3px 10px #12352f1a;overflow:hidden}
+#phone-studio .st-board canvas {position:absolute;inset:0;width:100%;height:100%}
+#phone-studio .st-outline {position:absolute;border:1px solid white;box-shadow:0 0 0 1px #006e76,inset 0 0 0 1px #006e76;pointer-events:none}
+#phone-studio .st-tools {display:flex;border-bottom:1px solid var(--edge);gap:2px;padding:4px 8px}
+#phone-studio .st-tools button {font-size:.82rem;padding:4px 2px;flex:1;background:transparent;color:#526765}
+#phone-studio .st-tools [aria-pressed=true] {background:var(--mist);color:#075c53}
+#phone-studio :is(.st-tray,.st-sheet) {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-content:start}
+#phone-studio .st-tray {overflow:auto;overscroll-behavior:contain;padding:12px var(--gutter-right) 22px var(--gutter-left);scrollbar-width:thin}
+#phone-studio label {font-size:.84rem;font-weight:620}
+#phone-studio label :is(input,select) {width:100%;font-weight:460;font-size:1rem}
+#phone-studio .st-row:has(label) {align-items:end}
+#phone-studio .st-range {display:grid;align-items:center;grid-template-columns:minmax(80px,25%) 1fr 38px;gap:8px}
+#phone-studio .st-range output {font-variant-numeric:tabular-nums;text-align:right}
+#phone-studio input[type=range] {padding:0;accent-color:var(--teal);background:none;border:0}
+#phone-studio .st-row input[type=checkbox] {accent-color:var(--teal);flex:none;width:22px}
+#phone-studio .st-row input[type=text] {flex:2}
+#phone-studio :is(.st-run,.st-swatches) {display:flex;min-height:48px;gap:7px;overflow-x:auto;align-items:center;scrollbar-width:thin}
+#phone-studio :is(.st-run,.st-swatches)>* {flex:none}
+#phone-studio .st-swatches label {display:flex;align-items:center;gap:8px}
+#phone-studio input[type=color] {width:44px;padding:3px}
+#phone-studio .st-swatch {width:38px;min-height:38px;border:1px solid #162e322b;border-radius:50%}
+#phone-studio .st-shapes {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+#phone-studio .st-shapes button {display:grid;font-size:.74rem;justify-items:center;gap:2px;padding:7px 0;background:#eff5f3}
+#phone-studio .st-shapes canvas {height:30px;width:30px}
+#phone-studio .st-layer {justify-content:flex-start;text-align:left}
+#phone-studio .st-row:has(.st-danger) button {padding-inline:3px;font-size:.8rem}
+#phone-studio dialog {width:min(92vw,27rem);max-height:86dvh;overscroll-behavior:contain;padding:0 18px 20px;margin:auto;border:0;border-radius:20px;background:white;color:inherit}
+#phone-studio dialog::backdrop {background:#0f252c88}
+#phone-studio dialog .st-head {position:sticky;top:0;padding:6px 0;background:white;z-index:1}
+#phone-studio .st-sheet progress {width:100%;accent-color:var(--teal)}
+#phone-studio .st-export-preview {display:block;max-width:100%;max-height:26dvh;justify-self:center;object-fit:contain}
+#phone-studio [role=status] {padding:10px 12px;background:#fff1db;color:#714417;border-radius:12px;margin-bottom:10px;font-size:.88rem}
+#phone-studio .st-toast {position:absolute;bottom:0;left:4%;right:4%;text-align:center;pointer-events:none;z-index:1;background:#103936;color:white}
+@media(min-width:760px),(max-height:540px) and (min-width:480px) {
+  #phone-studio .st-editor {grid-template-columns:minmax(0,1fr) min(44%,390px);grid-template-rows:auto minmax(0,1fr)}
+  #phone-studio .st-stage {grid-area:2/1}
+  #phone-studio .st-tools {grid-area:1/2;padding:1px}
+  #phone-studio .st-tray {grid-area:2/2;padding:10px 12px 20px}
+}
+@media(max-width:360px) {
+  #phone-studio .st-row button,#phone-studio .st-tools button {padding-inline:4px;font-size:.78rem}
+  #phone-studio .st-shapes {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #phone-studio .st-undo {width:36px}
+}
+@media(prefers-reduced-motion:reduce){#phone-studio * {scroll-behavior:auto;transition:none}}

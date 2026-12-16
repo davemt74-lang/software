@@ -10,6 +10,9 @@
     lists: 'M4 5h.1M4 12h.1M4 19h.1M9 5h11M9 12h11M9 19h11',
     transcriptions: 'M2 11v2m4-6v10m4-14v18m4-15v12m4-9v6m4-4v2',
     location: 'M20 10c0 5.5-8 12-8 12S4 15.5 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    studio: 'M12 3a9 9 0 1 0 0 18c2 0 2.5-1.4 1.5-3a2 2 0 0 1 2-3H18c5 0 4-12-6-12ZM7 12h.1M9 8h.1M14 7h.1M17 10h.1',
+    save: 'M4 3h12l4 4v14H4ZM8 3v6h8V3M8 21v-7h8v7',
+    export: 'M12 15V3m-5 5 5-5 5 5M4 13v7h16v-7',
     files: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
     add: 'M12 5v14M5 12h14',
     storage: 'M3 13 6 4h12l3 9v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 13h18M7 16.5h.1m3 0h.1',
@@ -154,7 +157,13 @@
       orderApps();sync();
     }
     const local=window.VP3PhoneLocalHomeV1?.({get,request,openApp,refreshInbox,renderApps});
-    const files=window.VP3PhoneFilesV1?.({get,request,icon,wallpaper:file=>local?.editPhoto(file)});
+    const wallpaper=file=>local?.editPhoto(file);
+    const studio=window.VP3PhoneStudioV1?.({get,icon,wallpaper,tiles,names,
+      rotate:blob=>local?.rotate(blob),folders:()=>files.folders()});
+    const files=window.VP3PhoneFilesV1?.({get,request,icon,wallpaper,design:studio&&((file,name)=>{
+      buttons.get('studio').click();
+      if(root.dataset.tab==='studio')studio.fromFile(file,name);
+    })});
     const observer=new MutationObserver(sync);
     observer.observe(tabs,{subtree:true,attributes:true,attributeFilter:['hidden'],childList:true,characterData:true});
     for(const key of ['app-camera','media-photo','media-record','media-choose']){
@@ -307,6 +316,7 @@
     function show(view){
       local?.show(view);
       files?.visible(view==='files');
+      studio?.visible(view);
       cancelDrag();
       edit(false);
       if(dialog.open&&dialog.dataset.app!=='camera')dialog.close();
@@ -355,6 +365,12 @@
             action('location','Map',top);
             action('requests','Check-ins',()=>jump('location-controls'));
             break;
+          case 'studio':
+            action('files','Designs',()=>studio?.gallery(),'My designs');
+            action('save','Save',()=>studio?.save(),'Save design');
+            action('export','Export',()=>studio?.exportDesign(),'Export design');
+            studio?.dock();
+            return;
           case 'files':
             action('add','Add',()=>files?.pick(),'Add files');
             action('files','Folder',()=>files?.folder(),'New folder');
@@ -387,6 +403,7 @@
       try{if(next)saved=JSON.parse(localStorage.getItem(next));}catch{}
       local?.bind(id||'');
       files?.bind(id||'');
+      studio?.bind(id||'');
       savedOrder=Array.isArray(saved?.order)?saved.order:[];
       const known=savedOrder.filter(key=>tiles.has(key));
       order=[...new Set([...known,...defaultOrder])];
