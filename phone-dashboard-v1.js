@@ -311,7 +311,10 @@
       const box=make('activity'),entries=make('entries'),from=input('date','Since');
       const kind=select('Activity type',{all:'All activity',request:'Requests',photo:'Shared photos',access:'Access',system:'Actions and incidents'},'all');
       const status=select('Status',{'':'Any status',pending:'Pending',accepted:'Accepted',completed:'Completed',declined:'Declined',expired:'Expired',canceled:'Canceled',revoked:'Revoked',sent:'Sent',delivered:'Delivered',installed:'Installed'},'');
+      const totals=note('');
       const filtered=()=>{
+        const active=entries.contains(document.activeElement)?document.activeElement.href:null;
+        totals.textContent=f.open+' open · '+(f.requests.length>=20?'Showing the 20 latest requests. ':'')+'Only confirmed responses count as completed.';
         entries.replaceChildren();
         const since=from.value?new Date(from.value+'T00:00').getTime()/1000:0;
         const events=f.events.map(x=>({group:['access','approve','revoke'].includes(x.event_kind)?'access':'system',name:x.actor+' · '+x.event_kind+' · '+x.target,
@@ -333,22 +336,29 @@
           entries.append(row);
         }
         if(!entries.children.length)entries.append(note(kind.value==='photo'?'No photos submitted to a request.':'No matching activity.'));
+        if(active)(Array.from(entries.querySelectorAll('a')).find(a=>a.href===active)||kind).focus({preventScroll:true});
       };
       kind.onchange=status.onchange=from.onchange=filtered;
-      const photos=button('Shared photos',()=>{kind.value='photo';status.value='';filtered();});
+      const photos=button('Shared photos',()=>{kind.value='photo';status.value='';filtered();void poll(true);});
       const incidents=button('Connection incidents',()=>{
         activate('notifications',true);
         const panel=by('push-owner').querySelector('details:last-child');
         if(panel){panel.open=true;panel.scrollIntoView({block:'center'});}
       });
-      box.append(title('Request center',make('buttons',photos,incidents)),note(f.open+' open · Only confirmed responses count as completed.'),make('fields',kind,status,field('Since',from)),entries);
+      box.append(title('Request center',make('buttons',photos,incidents)),totals,make('fields',kind,status,field('Since',from)),entries);
+      // Keep filter controls mounted when a submission arrives while the button has focus.
+      box.refreshEntries=(next,info)=>{d=next;f=info;filtered();};
       filtered();return box;
     }
     function draw(){
       if(!device)return;
       const d=device,f=phoneInfo(d),box=content[tab];
       const key=JSON.stringify([tab,d.id,d.generation,connection(d),state(d),d.push,d.agent_access,f,tab==='usage'?data?.usage:null]);
-      if(key===signature||box.dataset.edited||box.contains(document.activeElement)&&signature)return;
+      if(key===signature)return;
+      if(tab==='activity'&&f&&box.firstElementChild?.refreshEntries){
+        signature=key;box.firstElementChild.refreshEntries(d,f);return;
+      }
+      if(box.dataset.edited||box.contains(document.activeElement)&&signature)return;
       signature=key;
       let node;
       if(tab==='overview')node=overview(d,f);

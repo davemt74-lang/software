@@ -291,11 +291,14 @@ foreach(range(4,14) as $owner)$owners[]=goc_add_owner($base,$owner);
 foreach($owners as $f)goc_enroll($f);
 $observed=vp3_github_watch_tick_v1($pdo,$base['now'],'goc_github_http',25);
 if($observed['updated']!==12)throw new RuntimeException('Multi-owner budget fixture did not observe all watches.');
+// The watch worker advances its clock during the batch. A slow MySQL run can
+// finish later watches in the following second. Prepare only after that evidence exists.
+$preparedAt=max($base['now'],(int)$pdo->query('SELECT MAX(last_success_epoch) FROM agent_github_watches_v1')->fetchColumn());
 foreach($owners as $f){
     $q=$pdo->prepare('SELECT * FROM agent_github_incidents_v1 WHERE owner_user_id=?');$q->execute([(int)$f['owner']['id']]);
-    $incident=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();goc_prepare($f,$incident);
+    $incident=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();goc_prepare($f,$incident,$preparedAt-$f['now']);
 }
-$beforeReads=count($GLOBALS['gocHttpReads']);$tick=vp3_operator_dispatch_tick_v1($pdo,'goc_accept',$base['now']);
+$beforeReads=count($GLOBALS['gocHttpReads']);$tick=vp3_operator_dispatch_tick_v1($pdo,'goc_accept',$preparedAt);
 goc_check($tick['submitted']===10&&$GLOBALS['gocCarrierCalls']===10
     &&(int)$pdo->query("SELECT COUNT(*) FROM phone_agent_github_call_requests_v1 WHERE state='prepared' AND reason='source_budget'")->fetchColumn()===2,
     'One worker pass admits at most ten GitHub preflights across twelve previously prepared owners');

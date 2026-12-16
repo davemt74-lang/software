@@ -153,8 +153,14 @@ function vp3_phone_dashboard_overview_v1(PDO $pdo,array $user):array
     $devices=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND device_status='approved' AND expires_at>? ORDER BY created_at DESC,id LIMIT 32",[$owner,time()])->fetchAll(PDO::FETCH_ASSOC);
     foreach($devices as $d){
         $c=vp3_phone_dashboard_control_v1($pdo,$d);$requests=vp3_phone_dashboard_requests_v1($pdo,$d);
+        // The exchange view pages recent requests. Its badge covers every active request.
+        $open=count(array_filter($requests,static fn($r)=>in_array($r['state'],['accepted','pending'],true)));
+        if(count($requests)>=20){
+            $profile=vp3_phone_communication_row_v1($pdo,$d);
+            $open=vp3_phone_information_pending_count_v1($pdo,$d,$profile,time())??$open;
+        }
         $phones[$d['id']]=$c+['created'=>(int)$d['created_at'],'balance'=>vp3_phone_dashboard_balance_v1($usage,$d,$c['policy']),
-            'requests'=>$requests,'open'=>count(array_filter($requests,static fn($r)=>in_array($r['state'],['accepted','pending'],true))),
+            'requests'=>$requests,'open'=>$open,
             'apps'=>vp3_phone_dashboard_apps_v1($pdo,$d),
             'events'=>vp3_phone_sql_v1($pdo,'SELECT actor,event_kind,target,event_time,event_state,receipt FROM vp3_phone_events_v1 WHERE owner_user_id=? AND device_id=? ORDER BY event_time DESC LIMIT 60',[$owner,$d['id']])->fetchAll(PDO::FETCH_ASSOC)];
     }
