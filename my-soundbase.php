@@ -28,7 +28,8 @@ try{
             if(!is_string($_POST['id']??null)||$_POST['id']==='')stem_library_invalid();
             $ref=stem_library_page($pdo,$user,['view'=>'references','item'=>$_POST['id']])['items'][0];
             $wav=stem_soundbase_asset($pdo,(int)$user['id'],(int)$ref['track_id'],$ref['asset_id'],'download');
-            header('Content-Type: audio/wav');
+            // This POST is a file download. WebKit can hand audio/wav to its media player even with attachment set.
+            header('Content-Type: application/octet-stream');
             header('Content-Disposition: attachment; filename="VP3-reference-'.(int)$ref['id'].'.wav"');
             echo $wav;exit;
         }

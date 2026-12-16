@@ -304,6 +304,7 @@ jobs:
           VP3_PHP_BINARY: php
         run: |
           MUSIC_FOLDER_BROWSER=chromium MUSIC_FOLDER_PWSH=pwsh node tests/music-folder-api-v1.mjs
+          MUSIC_FOLDER_BROWSER=webkit node tests/music-folder-api-v1.mjs
           MUSIC_INTAKE_BROWSER=chromium MUSIC_INTAKE_ARTIFACT_DIR=artifacts/music-intake-v1/chromium node tests/music-intake-browser-v1.mjs
           MUSIC_INTAKE_BROWSER=webkit MUSIC_INTAKE_ARTIFACT_DIR=artifacts/music-intake-v1/webkit node tests/music-intake-browser-v1.mjs
       - name: Save intake qualification images

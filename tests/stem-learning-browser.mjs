@@ -69,6 +69,7 @@ export async function learningChecks(browser,f){
     await tab('Reference WAVs');
     assert.match(await text(),/earlier Prefer vote/);
     const [download]=await Promise.all([page.waitForEvent('download'),button('Download WAV').click()]);
+    assert.equal(download.suggestedFilename(),'VP3-reference-4.wav');
     assert.equal(createHash('sha256').update(fs.readFileSync(await download.path())).digest('hex'),output);
     await page.locator('summary').filter({hasText:'Learning ·'}).click();
     await button('Pause learning').click();

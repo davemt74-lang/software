@@ -13,7 +13,7 @@ try {
   const route=f.base+'/api/music-folder-v1.php';
   const request=async(action,params={},key=null,status=200,bytes=null,user=11)=>{
     const body=new FormData();
-    const headers=key?{'X-VP3-Music-Key':key}:{'X-User':String(user),Cookie:f.cookie};
+    const headers=key?{'X-User':'0','X-VP3-Music-Key':key}:{'X-User':String(user),Cookie:f.cookie};
     for(const [k,v] of Object.entries({action,...(!key?{csrf_token:f.csrf,owner:user,workspace:1}:{}),...params}))body.set(k,v);
     if(bytes)body.set('chunk',new Blob([bytes]),'chunk.part');
     const res=await fetch(route,{method:'POST',headers,body});
@@ -44,6 +44,20 @@ try {
   const sha256=createHash('sha256').update(bytes).digest('hex');
   const descriptor=intakeDescriptor('master','Morning song.wav',bytes);
   const start={...descriptor,sha256,workspace:2,is_published:1};
+  await request('start',{...start,name:'../Outside.wav'},token,422);
+  await request('start',{...start,name:'test.txt'},token,422);
+  await request('start',{...start,chunk_bytes:1},token,409);
+  await request('start',{...start,size:999999999},token,413);
+  const countBefore=f.query('SELECT * FROM artist_catalog_tracks_v181').length;
+  const wrong='a'.repeat(64);
+  const bad=(await request('start',{...start,sha256:wrong},token)).session_id;
+  for(let i=0;i*65536<bytes.length;i++){
+    await request('chunk',{session_id:bad,sha256:wrong,chunk_index:i},token,200,bytes.subarray(i*65536,(i+1)*65536));
+  }
+  await request('commit',{session_id:bad,sha256:wrong},token,409);
+  assert.equal(f.query('SELECT * FROM artist_catalog_tracks_v181').length,countBefore);
+  assert.equal(f.query('SELECT * FROM chat_messages').length,0);
+  console.log('FOLDER_MISMATCH_ROLLBACK=PASS');
   const browserUpload=await f.start();
   await request('chunk',{session_id:browserUpload.session.session_id,chunk_index:0,sha256},token,404,bytes.subarray(0,65536));
   const {session_id}=await request('start',start,token);
@@ -124,7 +138,9 @@ try {
       await page.goto(f.base+'/chat.php');
       const review=page.getByRole('link',{name:'Review song'});
       await review.waitFor();
-      assert.ok((await page.locator('.music-folder-card').innerText()).includes('Morning song'));
+      const song=page.locator('.music-folder-card strong');
+      await song.waitFor({state:'visible'});
+      assert.equal(await song.textContent(),'Morning song');
       assert.ok((await review.getAttribute('href')).endsWith('/music-library.php?workspace=1&tab=tracks&edit='+view.track_id+'#editor'));
       if(process.env.FOLDER_SCREENSHOTS)await page.screenshot({path:process.env.FOLDER_SCREENSHOTS+'/card.png'});
       await page.getByRole('button',{name:'Mark reviewed'}).click();
