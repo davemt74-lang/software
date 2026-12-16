@@ -82,6 +82,15 @@ function agent_connection_gmail_inbox_chat_deliver_v1(PDO $pdo,array $user,int $
             }
             if (!agent_connection_gmail_inbox_chat_marker_exists_v1($pdo,$binding)) return ['delivery'=>['state'=>'removed']];
         } else {
+            // The visible Chat can trigger the worker, but cannot select its destination.
+            $feed=agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope);
+            if (!$feed) throw new RuntimeException('Use + in Chats to create Main Feed before delivering mail.',409);
+            $elsewhere=$feed['agent_id']!==$agentId || $feed['conversation_id']!==$conversationId;
+            $agentId=$feed['agent_id'];
+            $conversationId=$feed['conversation_id'];
+            if ($elsewhere && !agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,$agentId,$conversationId,true)) {
+                throw new RuntimeException('Main Feed is unavailable.',409);
+            }
             $ref = agent_connection_gmail_inbox_chat_ref_v1($scope,$runId);
             $context = json_encode([
                 'source'=>'agent_connection_gmail_first_review','skip_brain_archive'=>true,
@@ -107,6 +116,7 @@ function agent_connection_gmail_inbox_chat_deliver_v1(PDO $pdo,array $user,int $
                     AND source_type='agent_connection_gmail_inbox' AND source_id=? AND title='First Gmail review ready'")
                     ->execute([$target,$scope['owner'],$scope['generation']]);
             }
+            if ($elsewhere) return ['delivery'=>['state'=>'bound_elsewhere']];
             $state = 'posted';
         }
         $view = agent_connection_gmail_inbox_initial_view_v1($pdo,$scope['user'],includeChatResult:true,includeLegacyMatches:true);
@@ -458,11 +468,20 @@ function agent_connection_gmail_inbox_update_post_v1(PDO $pdo,array $scope,int $
     return $posted;
 }
 
-/** Once selected, an existing inbox destination wins over unrelated open Chats. */
+/** New findings follow Main Feed. A historic review remains readable at its original post only. */
 function agent_connection_gmail_inbox_update_destination_v1(PDO $pdo,array $scope): ?array
 {
+    $feed=vp3_main_feed_v1($pdo,(int)$scope['owner'],false);
+    if ($feed || agent_connection_gmail_main_feed_supported_v1($pdo)) return $feed;
+    // Pre-Main-Feed schemas cannot identify a named personal Agent. Preserve the
+    // verified legacy assessment boundary until the installation is upgraded.
     return agent_connection_gmail_inbox_chat_delivery_current_v1($pdo,$scope['user'])
         ?? agent_connection_gmail_inbox_update_latest_v1($pdo,$scope,includeRoutine:false);
+}
+
+function agent_connection_gmail_main_feed_supported_v1(PDO $pdo): bool
+{
+    return schema_metadata_table_exists($pdo,'agent_main_feeds_v1') || schema_metadata_column_exists($pdo,'user_agents','agent_role');
 }
 
 /** Select one private destination when committing new mail. Existing posts retain their original binding. */

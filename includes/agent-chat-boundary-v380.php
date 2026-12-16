@@ -35,6 +35,19 @@ function vp3_agent_chat_scope_sql_v380(?array $agent,string $alias='c'): array
         : ["{$alias}.user_agent_id IS NULL",[]];
 }
 
+/** Use the same private Agent history for the initial HTML and subsequent list refreshes. */
+function vp3_agent_chat_history_v380(PDO $pdo,int $userId,?array $agent,int $mainId): array
+{
+    [$scope,$params]=vp3_agent_chat_scope_sql_v380($agent);
+    $stmt=$pdo->prepare("SELECT c.id,(c.id=$mainId) AS is_main_feed,
+        CASE WHEN c.id=$mainId THEN 'Main Feed' ELSE c.title END AS title,c.created_at,c.updated_at,
+        COALESCE((SELECT cm.id FROM chat_messages cm WHERE cm.conversation_id=c.id ORDER BY cm.id DESC LIMIT 1),0) AS latest_message_id
+        FROM chat_conversations c WHERE c.user_id=? AND {$scope}
+        ORDER BY is_main_feed DESC,latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 50");
+    $stmt->execute([$userId,...$params]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
 function vp3_agent_chat_principal_v380(array $user,?array $agent): array
 {
     return user_agent_principal_v236($user,$agent);

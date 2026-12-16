@@ -35,6 +35,10 @@ try {
     $pdo->exec("CREATE TABLE settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
         CREATE TABLE users (id INTEGER PRIMARY KEY, is_active INTEGER NOT NULL);
         INSERT INTO users VALUES (1,1),(2,1);
+        CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER);
+        CREATE TABLE chat_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER);
+        INSERT INTO chat_conversations VALUES(41,1,NULL),(42,1,NULL);
+        INSERT INTO chat_messages VALUES(601,42);
         CREATE TABLE agent_connections_v1 (id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL,
             provider TEXT NOT NULL, authorization_key TEXT NOT NULL, status TEXT NOT NULL, read_enabled INTEGER NOT NULL,
             client_fingerprint TEXT NOT NULL);
@@ -149,9 +153,9 @@ try {
         WHERE operation_key=?")->execute([$reply['message_id'],$operation]);
     matter_check($recordReply() && !$recordReply() && $active()['stage']==='reply_received' && $active()['next_wake_at']===null
         && $active()['subject']==='New related activity'
-        && $active()['reply_result']===['agent_id'=>0,'conversation_id'=>41,'message_id'=>601]
+        && $active()['reply_result']===['agent_id'=>0,'conversation_id'=>42,'message_id'=>601]
         && (int)$pdo->query("SELECT chat_message_id FROM agent_email_matter_events_v1 WHERE event_kind='watched_reply'")->fetchColumn()===601,
-        'the verified exact watch receipt advances the matter once and links its Chat result');
+        'the verified watch advances once and links the actual Main Feed notice, even when the watch originated elsewhere');
     $current = $active();
     $resolved = agent_email_matters_update_v1($pdo,$owner,$current['id'],$current['revision'],'resolve');
     matter_check($resolved['stage']==='resolved' && $view()['items']===[]

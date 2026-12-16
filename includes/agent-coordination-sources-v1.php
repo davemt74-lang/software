@@ -205,13 +205,16 @@ function vp3_coordination_source_item_v1(string $ref, string $specialist, string
         'url'=>$url,'status'=>$status,'priority'=>$priority];
 }
 
-/** A verified legacy destination limits the mailbox to its Agent. Otherwise use the owner's active private Chat. */
+/** Scope Gmail findings to the exact private Main Feed before evaluating any enabled initiative. */
 function vp3_coordination_gmail_chat_authorized_v1(PDO $pdo, array $scope, array $binding, array $mailbox, bool $exact): bool
 {
     $agent = $scope['agent_id'];
     $conversation = $scope['conversation_id'];
     if (!agent_connection_gmail_inbox_chat_target_v1($pdo,$mailbox,$agent,$conversation)) return false;
     $destination = agent_connection_gmail_inbox_update_destination_v1($pdo,$mailbox);
+    if (agent_connection_gmail_main_feed_supported_v1($pdo) || $agent === 0) {
+        return $destination !== null && $destination['agent_id'] === $agent && $destination['conversation_id'] === $conversation;
+    }
     if ($destination !== null) return $destination['agent_id'] === $agent;
 
     require_once __DIR__.'/agent-initiative-v1.php';

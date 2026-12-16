@@ -96,6 +96,21 @@ read_check($map===[11=>0,42=>1],'viewing a phone post keeps its unanswered badge
 $pdo->exec('INSERT INTO vp3_paired_phone_owner_replies_v1 VALUES(15)');
 $afterReply=vp3_chat_read_sidebar_v1($pdo,$owner,[42,11])['conversations'];
 read_check(array_sum(array_column($afterReply,'phone_count'))===0 && array_sum(array_column($afterReply,'agent_count'))===1,'one reply clears only Phone, preserving unread Agent responses');
+vp3_main_feed_install_v1($pdo);
+$card=$pdo->prepare("INSERT INTO chat_messages(id,conversation_id,role,message,context_json) VALUES(?,42,'assistant','Saved post',?)");
+$card->execute([17,json_encode(['phone_v1'=>['kind'=>'call','operator_signal'=>['kind'=>'incoming']]])]);
+$card->execute([18,json_encode(['phone_v1'=>['kind'=>'voicemail','operator_signal'=>['kind'=>'voicemail']]])]);
+$card->execute([19,json_encode(['source'=>'agent_connection_gmail_inbox_update'])]);
+$card->execute([20,'{malformed']);
+$card->execute([21,json_encode(['phone_v1'=>['kind'=>'call']])]);
+$mainCounts=static fn()=>vp3_chat_read_sidebar_v1(db(),['id'=>1,'is_active'=>1],[42])['conversations'][0];
+read_check($mainCounts()['call_count']===1 && $mainCounts()['agent_count']===4
+    && (int)$pdo->query('SELECT COUNT(*) FROM agent_main_feeds_v1')->fetchColumn()===0,
+    'one incoming call counts separately from voicemail, email, legacy and outbound updates without assigning a feed');
+$ack([19]);
+read_check($mainCounts()['call_count']===1 && $mainCounts()['agent_count']===3,'viewing an email affects only Updates');
+$ack([17]);
+read_check($mainCounts()['call_count']===0 && $mainCounts()['agent_count']===3,'the exact read receipt clears only the incoming call badge');
 $GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['participant_id'=>3];
 read_reject(static fn()=>vp3_chat_read_sidebar_v1(db(),['id'=>1],[42]),'participant scope cannot read owner sidebar counts',403);
 unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);

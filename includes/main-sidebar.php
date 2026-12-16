@@ -250,7 +250,6 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
       <section class="chat-sidebar-history-section" aria-label="Recent chats">
         <div class="chat-history-heading">
           <div class="chat-history-label">Chats</div>
-          <?php if($mainSidebarIsChat && !empty($phoneButton))echo str_replace('vp3-phone-header-button','vp3-phone-sidebar-button',$phoneButton); ?>
           <?php if ($mainSidebarCanChat): ?>
             <?php if ($mainSidebarUseNewChatButton): ?>
               <button class="chat-history-new" id="newChatButton" type="button" data-chat-view-target="chat" aria-label="New chat" title="New chat">+</button>

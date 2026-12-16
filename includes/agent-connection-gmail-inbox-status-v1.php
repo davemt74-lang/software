@@ -663,8 +663,11 @@ function agent_connection_gmail_diagnostics_delivery_v1(PDO $pdo,array $scope,in
     }
     require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
     $destination = agent_connection_gmail_inbox_update_destination_v1($pdo,$scope);
-    if ($destination !== null && $destination['agent_id'] !== $agentId) {
-        return ['waiting','Gmail findings go through Top of Mind for the Agent linked to the inbox review.','gmail_linked_to_another_agent'];
+    if ($destination === null && agent_connection_gmail_main_feed_supported_v1($pdo)) {
+        return ['waiting','Main Feed is unavailable. Check your private chats before resuming Gmail delivery.','gmail_main_feed_unavailable'];
+    }
+    if ($destination !== null && ($destination['agent_id'] !== $agentId || $destination['conversation_id'] !== $conversationId)) {
+        return ['waiting','Gmail updates go to Main Feed. Open Main Feed to check delivery.','gmail_chat_not_linked'];
     }
     if (!function_exists('vp3_initiative_policy_v1') || !table_exists('agent_workflow_runs')) {
         return ['waiting','Gmail content analysis has no verified delivery in this Chat yet.','gmail_delivery_waiting'];

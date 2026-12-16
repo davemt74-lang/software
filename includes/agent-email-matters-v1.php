@@ -412,14 +412,17 @@ function agent_email_matters_watch_views_v1(PDO $pdo,array $scope,array $rows): 
     if (!$operations) return [];
     require_once __DIR__.'/agent-connection-email-followup-v1.php';
     if (!agent_connection_email_followup_ready_v1($pdo)) return [];
-    $query = $pdo->prepare('SELECT operation_key,recipient_email,status,claim_key,next_check_at,expires_at,
-        agent_id,conversation_id,reply_chat_message_id FROM agent_connection_email_followups_v1
-        WHERE owner_user_id=? AND connection_id=? AND authorization_key=? AND sender_after_ms IS NULL
+    $query = $pdo->prepare('SELECT f.operation_key,f.recipient_email,f.status,f.claim_key,f.next_check_at,f.expires_at,
+        COALESCE(c.user_agent_id,0) AS agent_id,c.id AS conversation_id,m.id AS reply_chat_message_id
+        FROM agent_connection_email_followups_v1 f
+        LEFT JOIN chat_messages m ON m.id=f.reply_chat_message_id
+        LEFT JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=f.owner_user_id
+        WHERE f.owner_user_id=? AND f.connection_id=? AND f.authorization_key=? AND f.sender_after_ms IS NULL
         AND operation_key IN ('.implode(',',array_fill(0,count($operations),'?')).')');
     $query->execute([$scope['owner'],$scope['policy']['connection_id'],$scope['policy']['authorization_key'],...$operations]);
     $views = [];
     foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        if ($row['status'] === 'delivered' && (int)$row['reply_chat_message_id'] > 0) {
+        if ($row['status'] === 'delivered' && (int)$row['conversation_id'] > 0 && (int)$row['reply_chat_message_id'] > 0) {
             $views[$row['operation_key']] = ['reply_result'=>['agent_id'=>(int)$row['agent_id'],
                 'conversation_id'=>(int)$row['conversation_id'],'message_id'=>(int)$row['reply_chat_message_id']]];
             continue;

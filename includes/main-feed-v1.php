@@ -48,7 +48,7 @@ function vp3_saved_main_feed_v1(PDO $pdo,int $owner): ?array
     return $row?['agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['id']]:null;
 }
 
-function vp3_main_feed_v1(PDO $pdo,int $owner): ?array
+function vp3_main_feed_v1(PDO $pdo,int $owner,bool $remember=true): ?array
 {
     if(!schema_metadata_table_exists($pdo,'chat_conversations'))return null;
     $installed=schema_metadata_table_exists($pdo,'agent_main_feeds_v1');
@@ -70,7 +70,7 @@ function vp3_main_feed_v1(PDO $pdo,int $owner): ?array
         $row=vp3_first_chat_v1($pdo,$owner,$agent);
         if($row)break;
     }
-    if($row&&$installed){
+    if($row&&$installed&&$remember){
         $sql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
             ?'INSERT INTO agent_main_feeds_v1(owner_user_id,conversation_id) VALUES(?,?) ON DUPLICATE KEY UPDATE owner_user_id=owner_user_id'
             :'INSERT INTO agent_main_feeds_v1(owner_user_id,conversation_id) VALUES(?,?) ON CONFLICT(owner_user_id) DO NOTHING';

@@ -59,6 +59,8 @@ $pdo->exec("SET time_zone='+00:00';
     INSERT INTO users VALUES (1,1),(2,1);
     CREATE TABLE user_agents(id BIGINT UNSIGNED PRIMARY KEY,owner_user_id INT UNSIGNED,is_active INT);
     INSERT INTO user_agents VALUES (7,1,1),(8,1,1),(9,2,1);
+    CREATE TABLE agent_main_feeds_v1(owner_user_id INT UNSIGNED PRIMARY KEY,conversation_id BIGINT UNSIGNED UNIQUE);
+    INSERT INTO agent_main_feeds_v1 VALUES(1,12);
     CREATE TABLE chat_conversations(id BIGINT UNSIGNED PRIMARY KEY,user_id INT UNSIGNED,user_agent_id BIGINT UNSIGNED,updated_at DATETIME);
     INSERT INTO chat_conversations VALUES (11,1,7,NULL),(12,1,7,NULL),(13,1,8,NULL),(21,2,9,NULL);
     CREATE TABLE chat_messages(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,conversation_id BIGINT UNSIGNED,user_id INT UNSIGNED,
@@ -188,7 +190,8 @@ followup_check($latest['paused']&&$latest['revision']===5&&$latest['check']['sta
 $resume=agent_email_followthrough_update_v1($pdo,$user,$principal,11,['followthrough_ref'=>$row['id'],'expected_revision'=>5,'operation'=>'resume'],'fixture');
 $providerMessages=[$anchor,$reply];
 $latest=agent_email_followthrough_check_v1($pdo,$user,$principal,11,['followthrough_ref'=>$row['id'],'expected_revision'=>6],'fixture',$http);
-followup_check($latest['outcome']==='replied'&&$latest['reply_target']['message_id']>0,'verified reply uses the canonical delivered Chat notice');
+followup_check($latest['outcome']==='replied'&&$latest['reply_target']['message_id']>0 && $latest['reply_target']['conversation_id']===12,
+    'a reply to an email sent in Chat 11 opens the canonical notice in Main Feed 12');
 $notices=(int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='agent_email_followup'")->fetchColumn();
 followup_reject(409,static fn()=>agent_email_followthrough_check_v1($pdo,$user,$principal,11,['followthrough_ref'=>$row['id'],'expected_revision'=>6],'fixture',$http),
     'completed reply observation cannot be replayed into a new worker check');

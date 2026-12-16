@@ -313,10 +313,14 @@ function agent_email_followthrough_public_v1(PDO $pdo,array $row,bool $readOnly=
     $replyTarget=null;$check=['state'=>$row['check_state'],'result'=>$row['check_result'],'checked_at'=>agent_email_followthrough_iso_v1($row['checked_at'])];
     if ((int)$row['reply_chat_message_id']>0) {
         $replyId=(int)$row['reply_chat_message_id'];
-        $proof=agent_connection_email_followup_delivered_v1($pdo,$connection,(int)$row['agent_id'],(int)$row['conversation_id'],[$replyId]);
+        $notice=$pdo->prepare('SELECT COALESCE(c.user_agent_id,0),c.id FROM chat_conversations c
+            JOIN chat_messages m ON m.conversation_id=c.id WHERE c.user_id=? AND m.id=?');
+        $notice->execute([$connection['owner_user_id'],$replyId]);
+        $target=$notice->fetch(PDO::FETCH_NUM);
+        $proof=$target ? agent_connection_email_followup_delivered_v1($pdo,$connection,(int)$target[0],(int)$target[1],[$replyId]) : [];
         if (($proof[$replyId]['message_id']??null)===$row['reply_message_id'] && ($proof[$replyId]['kind']??null)==='thread'
             && ($proof[$replyId]['sender']??null)===$watch['recipient_email']) {
-            $replyTarget=['agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'message_id'=>$replyId];
+            $replyTarget=['agent_id'=>(int)$target[0],'conversation_id'=>(int)$target[1],'message_id'=>$replyId];
         } elseif ($row['check_result']==='reply') {
             $check=['state'=>'unavailable','result'=>null,'checked_at'=>$check['checked_at']];
         }

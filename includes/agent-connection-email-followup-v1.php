@@ -102,8 +102,9 @@ function agent_connection_email_followup_delivered_v1(PDO $pdo, array $connectio
     $ids = implode(',',array_fill(0,count($chatMessageIds),'?'));
     $query = $pdo->prepare("SELECT f.reply_chat_message_id,f.reply_message_id,f.recipient_email,f.sent_message_id,m.context_json
         FROM agent_connection_email_followups_v1 f
-        JOIN chat_messages m ON m.id=f.reply_chat_message_id AND m.conversation_id=f.conversation_id
-        WHERE f.owner_user_id=? AND f.agent_id=? AND f.conversation_id=? AND f.connection_id=? AND f.authorization_key=?
+        JOIN chat_messages m ON m.id=f.reply_chat_message_id
+        JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=f.owner_user_id
+        WHERE f.owner_user_id=? AND COALESCE(c.user_agent_id,0)=(? + 0) AND c.id=? AND f.connection_id=? AND f.authorization_key=?
         AND f.account_email=? AND f.status='delivered' AND m.role='assistant' AND m.user_id IS NULL
         AND f.reply_chat_message_id IN ($ids) ORDER BY f.operation_key");
     $query->execute([(int)$connection['owner_user_id'],$agent,$conversation,(int)$connection['id'],$connection['authorization_key'],
@@ -449,9 +450,10 @@ function agent_connection_email_followup_posted_v1(PDO $pdo,array $connection,in
     if (!$providerIds || !agent_connection_email_followup_ready_v1($pdo)) return [];
     $ids = implode(',',array_fill(0,count($providerIds),'?'));
     $query = $pdo->prepare("SELECT DISTINCT f.reply_message_id,m.id,m.context_json FROM agent_connection_email_followups_v1 f
-        JOIN chat_messages m ON m.id=f.reply_chat_message_id AND m.conversation_id=f.conversation_id
+        JOIN chat_messages m ON m.id=f.reply_chat_message_id
+        JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=f.owner_user_id
         WHERE f.owner_user_id=? AND f.connection_id=? AND f.authorization_key=? AND f.account_email=?
-        AND f.agent_id=? AND f.conversation_id=? AND f.status='delivered' AND m.role='assistant' AND m.user_id IS NULL
+        AND COALESCE(c.user_agent_id,0)=(? + 0) AND c.id=? AND f.status='delivered' AND m.role='assistant' AND m.user_id IS NULL
         AND f.reply_message_id IN ($ids) ORDER BY m.id");
     $query->execute([$connection['owner_user_id'],$connection['id'],$connection['authorization_key'],
         agent_connection_gmail_address_v1($connection['account_email']),$agent,$conversation,...$providerIds]);
@@ -509,8 +511,16 @@ function agent_connection_email_followup_deliver_v1(PDO $pdo, array $watch, stri
         $providerId = agent_connection_gmail_id_v1($reply['message_id'] ?? null);
         if ($providerId === '') throw new DomainException('The watched Gmail message could not be identified.',409);
         // A sender watch, a thread watch and Inbox triage can reach the same message in either order.
-        $agent = (int)$watch['agent_id'];
-        $conversation = (int)$watch['conversation_id'];
+        // Keep the original watch for grant checks. Its receipt points to the actual
+        // notice in Main Feed, even when several Chats asked about the same email.
+        $feed=vp3_main_feed_v1($pdo,$owner);
+        if (!$feed) {
+            agent_connection_email_followup_reschedule_v1($pdo,$watch,$claim,300);
+            return false;
+        }
+        $agent=$feed['agent_id'];
+        $conversation=$feed['conversation_id'];
+        initiative_work_product_scope_v1($pdo,$owner,$feed,agent_commerce_lock_pa2($pdo));
         $messageId = agent_connection_email_followup_posted_v1($pdo,$connection,$agent,$conversation,[$providerId])[$providerId] ?? 0;
         if ($messageId === 0 && ($inbox['rules']['triage_enabled'] ?? false) === true) {
             require_once __DIR__.'/agent-connection-gmail-inbox-initial-v1.php';
@@ -537,8 +547,7 @@ function agent_connection_email_followup_deliver_v1(PDO $pdo, array $watch, stri
         $posted = $messageId < 1;
         if ($posted) {
             $context = json_encode(['source'=>'agent_connection_email_followup','skip_brain_archive'=>true,'email_followup'=>[
-                'connection_id'=>(int)$watch['connection_id'],'agent_id'=>(int)$watch['agent_id'],'draft_id'=>$watch['draft_id'],
-                'origin_user_message_id'=>$watch['origin_user_message_id'] === null ? null : (int)$watch['origin_user_message_id'],
+                'connection_id'=>(int)$watch['connection_id'],'agent_id'=>$agent,
                 'received_at'=>gmdate(DATE_ATOM,intdiv((int)$reply['received_at_ms'],1000)),
                 'kind'=>$senderWatch ? 'sender' : 'thread',
             ]],JSON_THROW_ON_ERROR);
@@ -546,12 +555,12 @@ function agent_connection_email_followup_deliver_v1(PDO $pdo, array $watch, stri
                 ? 'New Gmail message from '.$watch['recipient_email'].'. This sender watch is complete.'
                 : 'Gmail found a reply from '.$watch['recipient_email'].' in the thread you asked me to watch.';
             $pdo->prepare("INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")
-                ->execute([$watch['conversation_id'],$text,$context,$now]);
+                ->execute([$conversation,$text,$context,$now]);
             $messageId = (int)$pdo->lastInsertId();
-            $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$watch['conversation_id'],$owner]);
+            $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$conversation,$owner]);
             notification_create_locked($owner,'agent_email_followup',$senderWatch ? 'New Gmail message' : 'Gmail reply received',
-                'Open your private Agent Chat to see the Gmail watch update.',
-                url('/chat.php?agent='.((int)$watch['agent_id'] ?: 'system').'&conversation_id='.(int)$watch['conversation_id'].'&message_id='.$messageId),
+                'Open Main Feed to see the Gmail watch update.',
+                url('/chat.php?agent='.($agent ?: 'system').'&conversation_id='.$conversation.'&message_id='.$messageId),
                 'agent_connection_email_followup',$messageId);
         }
         $pdo->prepare("UPDATE agent_connection_email_followups_v1 SET status='delivered',claim_key=NULL,next_check_at=NULL,reply_message_id=?,reply_chat_message_id=?

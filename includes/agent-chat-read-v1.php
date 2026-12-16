@@ -152,17 +152,35 @@ function vp3_chat_read_sidebar_v1(PDO $pdo,array $user,array $conversationIds): 
                 WHERE t.owner_user_id=c.user_id AND t.conversation_id=c.id AND t.agent_id=COALESCE(c.user_agent_id,0)
                 AND d.device_status='approved' AND d.expires_at>".time()." AND o.phone_message_id IS NULL)";
         }
-        $stmt=$pdo->prepare("SELECT c.id,COALESCE(c.user_agent_id,0) AS agent_id,$count AS phone_count,
-            (SELECT COUNT(*) FROM chat_messages m
-             WHERE m.conversation_id=c.id AND m.role='assistant' AND TRIM(m.message)<>''
-             AND NOT EXISTS(SELECT 1 FROM agent_chat_read_receipts_v1 r WHERE r.owner_user_id=c.user_id
-                AND r.agent_id=COALESCE(c.user_agent_id,0) AND r.conversation_id=c.id AND r.message_id=m.id)) AS agent_count
+        // Read only. A count refresh must never claim a feed or mark a message read.
+        $mainId=(int)(vp3_main_feed_v1($pdo,(int)$live['id'],false)['conversation_id']??0);
+        $incoming='0';
+        if($mainId && in_array($mainId,$ids,true) && schema_metadata_column_exists($pdo,'chat_messages','context_json')){
+            // Only a persisted inbound call card qualifies. Outbound calls, voicemail
+            // and other assistant updates keep their normal unread semantics.
+            $json=static function(string $path)use($pdo):string{
+                $value="JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.phone_v1.$path')";
+                return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?"JSON_UNQUOTE($value)":$value;
+            };
+            $incoming="SUM(CASE WHEN c.id=$mainId AND ".$json('kind')."='call'
+                AND ".$json('operator_signal.kind')."='incoming' THEN 1 ELSE 0 END)";
+        }
+        $stmt=$pdo->prepare("SELECT c.id,COALESCE(c.user_agent_id,0) AS agent_id,
+            CASE WHEN c.id=$mainId THEN $count ELSE 0 END AS phone_count,
+            COUNT(m.id) AS unread_count,$incoming AS call_count
             FROM chat_conversations c
+            LEFT JOIN chat_messages m ON m.conversation_id=c.id AND m.role='assistant' AND TRIM(m.message)<>''
+                AND NOT EXISTS(SELECT 1 FROM agent_chat_read_receipts_v1 r WHERE r.owner_user_id=c.user_id
+                    AND r.agent_id=COALESCE(c.user_agent_id,0) AND r.conversation_id=c.id AND r.message_id=m.id)
             WHERE c.user_id=? AND c.id IN ($slots) AND (COALESCE(c.user_agent_id,0)=0 OR EXISTS
                 (SELECT 1 FROM user_agents a WHERE a.id=c.user_agent_id AND a.owner_user_id=c.user_id AND a.is_active=1))
-            GROUP BY c.id,c.user_agent_id");
+            GROUP BY c.id,c.user_agent_id,c.user_id ORDER BY c.id");
         $stmt->execute([(int)$live['id'],...$ids]);
-        foreach($stmt->fetchAll(PDO::FETCH_ASSOC) as $row)$out[]=['conversation_id'=>(int)$row['id'],'agent_id'=>(int)$row['agent_id'],'phone_count'=>(int)$row['phone_count'],'agent_count'=>(int)$row['agent_count']];
+        foreach($stmt->fetchAll(PDO::FETCH_ASSOC) as $row){
+            $calls=(int)$row['call_count'];
+            $out[]=['conversation_id'=>(int)$row['id'],'agent_id'=>(int)$row['agent_id'],
+                'phone_count'=>(int)$row['phone_count'],'agent_count'=>(int)$row['unread_count']-$calls,'call_count'=>$calls];
+        }
     }
     return ['owner_user_id'=>(int)$live['id'],'conversations'=>$out];
 }

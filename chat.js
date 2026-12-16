@@ -309,7 +309,7 @@
     if (feed > 0 && feed === Number(cfg.initialConversationId)) return {id:feed,remembered:false};
     try {
       const saved = JSON.parse(localStorage.getItem(selectionKey));
-      if (Number.isSafeInteger(saved?.id) && saved.id >= 0 && Number.isFinite(saved.at) &&
+      if (Number.isSafeInteger(saved?.id) && saved.id > 0 && Number.isFinite(saved.at) &&
           saved.at <= Date.now() && Date.now()-saved.at < 2592000000) return {id:saved.id,remembered:true};
     } catch (_) {}
     return {id:Number(cfg.initialConversationId || 0),remembered:false};
@@ -5307,7 +5307,7 @@
       if (feed && !conversations.some(c => Number(c.id) === feed.conversation_id)) {
         conversations.unshift({id:feed.conversation_id, title:'Main Feed', is_main_feed:1});
       }
-      conversations.forEach(c => {
+      conversations.slice(0,50).forEach(c => {
         const row = document.createElement('div');
         row.className = 'chat-history-row';
         row.dataset.conversationRow = c.id;
@@ -5881,9 +5881,7 @@
 
       api({action:'delete', conversation_id:id})
         .then(async () => {
-          if (Number(conversationId) === id) {
-            beginNewChat();
-          }
+          const deletedActive = Number(conversationId) === id;
 
           keepDraft('',id);
           const parked=privateParkedReplies(id);
@@ -5892,6 +5890,18 @@
             saveParkedReplies();
           }
           row?.remove();
+          if (deletedActive) {
+            // Return to the existing feed without entering the + flow or retaining a deleted id.
+            leaveChat();
+            conversationId = 0;
+            contextReady = false;
+            keepDraft('',id);
+            rememberConversation();
+            thread.querySelectorAll('.message').forEach(el => el.remove());
+            const target = cfg.mainFeedDestination?.conversation_id || Number(history.querySelector('[data-conversation-id]')?.dataset.conversationId);
+            if (target) await openHistoryChat(target);
+            else { contextReady = true; restoreDraft(); setChatCanvasView('chat'); }
+          }
           await refreshHistory();
         })
         .catch(error => {
@@ -5903,23 +5913,26 @@
     }
 
     const button = event.target.closest('.chat-history-item');
-    if (button) {
-      const feed = cfg.mainFeedDestination;
-      if (feed && Number(button.dataset.conversationId) === feed.conversation_id && Number(cfg.agentId) !== feed.agent_id) {
-        const destination = new URL(window.STONEFELLOW_AGENT_IDENTITY_V236.chatBaseUrl, location.href);
-        destination.searchParams.set('agent', feed.agent_id || 'system');
-        destination.searchParams.set('conversation_id', feed.conversation_id);
-        window.location.assign(destination);
-        return;
-      }
-      loadConversation(button.dataset.conversationId)
-        .catch(error => alert(error.message));
-    }
+    if (button) openHistoryChat(Number(button.dataset.conversationId)).catch(error => alert(error.message));
   });
 
+  async function openHistoryChat(id) {
+    const feed = cfg.mainFeedDestination;
+    if (feed && id === feed.conversation_id && Number(cfg.agentId) !== feed.agent_id) {
+      const destination = new URL(window.STONEFELLOW_AGENT_IDENTITY_V236.chatBaseUrl, location.href);
+      destination.searchParams.set('agent', feed.agent_id || 'system');
+      destination.searchParams.set('conversation_id', feed.conversation_id);
+      window.location.assign(destination);
+      return;
+    }
+    return loadConversation(id);
+  }
+
+  newButton.disabled = true;
   newButton.addEventListener(
     'click',
     () => {
+      if (initialRestorePending || initializingConversationPa3) return;
       beginNewChat();
       const revision = chatRevision;
       void ensureConversationPa3(true).catch(() => {
@@ -6925,13 +6938,7 @@
       ? String(cfg.initialView)
       : 'chat';
 
-  setChatCanvasView(
-    initialView,
-    {
-      newChat:
-        initialView === 'chat'
-    }
-  );
+  setChatCanvasView(initialView);
 
   document.addEventListener('click', event => {
     const link = event.target.closest?.(
@@ -7479,7 +7486,7 @@
       ? {owner:initiativePage.owner, agent:initiativePage.agent, conversation:conversationId} : null,
     conversationId:() => Number(conversationId || 0),
     agentId:() => Number(cfg.agentId || 0),
-    ensureConversation:ensureConversationPa3,
+    ensureConversation:() => ensureConversationPa3(),
     mountProfileHandoff:mountProfileHandoffPa3,
     mountProfileCall:mountProfileCallPa3c,
     mountProfileSpeech:mountProfileSpeechPa4a,
@@ -7669,7 +7676,7 @@
         });
         document.getElementById('chatRecoveryStatus')?.append(' ',button);
       }
-    } finally { document.getElementById('chatStartupProgress')?.remove(); initialRestorePending = false; window.dispatchEvent(new Event('vp3:chat-context-ready')); }
+    } finally { document.getElementById('chatStartupProgress')?.remove(); initialRestorePending = false; newButton.disabled = false; window.dispatchEvent(new Event('vp3:chat-context-ready')); }
     presentIntroV101();
   }
   void restoreInitialConversationV101().then(startAgentActivityPolling);
