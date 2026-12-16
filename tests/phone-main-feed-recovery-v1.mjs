@@ -58,6 +58,9 @@ try{
   assert.equal((await push(main.request,{csrf:'invalid'})).status,419);
   assert.equal(ok(await push()).state,'worker_unavailable');
   const tick=()=>execFileSync(php,[path.join(site,'phone-push-worker-v1.php'),'--recover'],{encoding:'utf8',timeout:20000}).trim();
+  const wake=()=>execFileSync(php,[path.join(site,'phone-push-worker-v1.php'),'--events'],{encoding:'utf8',timeout:20000}).trim();
+  assert.equal(wake(),'idle','empty event wakes exit without a cron check-in');
+  assert.equal(ok(await push()).state,'worker_unavailable','event wakes cannot impersonate a recurring worker');
   assert.equal(tick(),'checked');
   const after=ok(await push());
   assert.equal(after.state,'ready');assert.ok(after.worker_at>0);

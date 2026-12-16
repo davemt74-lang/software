@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/cloud-alert-wake-v1.php';
 require_once __DIR__.'/main-feed-v1.php';
 
 require_once __DIR__.'/phone-transactions-v1.php';
@@ -285,12 +286,30 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
     $connection=['numbers'=>$numbers,'selected_number_id'=>$selected,'readiness'=>['ready'=>(bool)$ready['ready'],'reason'=>(string)$ready['reason']],
         'browser_calling'=>vp3_phone_browser_settings_v1($pdo,$scope['owner_user_id']),
         'transcripts_visible'=>vp3_phone_voicemail_owner_private_v1()&&has_permission('artist_listening.access',$scope['user'])];
+    if(vp3_phone_voicemail_owner_private_v1()){
+        require_once __DIR__.'/cloud-delivery-status-v1.php';
+        $connection['delivery_status']=vp3_delivery_status_v1($pdo,$scope,time());
+    }
     if(($input['view']??'')==='idle'){
         $recent=[];
         if($scope['conversation_id']>0&&vp3_phone_voicemail_owner_private_v1()){
             $q=$pdo->prepare("SELECT event_key FROM phone_browser_deliveries_v1 WHERE owner_user_id=? AND conversation_id=? AND chat_agent_id=? AND event_key LIKE 'call:%' ORDER BY chat_message_id DESC LIMIT 8");
             $q->execute([$scope['owner_user_id'],$scope['conversation_id'],$scope['agent_id']]);
             foreach($q->fetchAll(PDO::FETCH_COLUMN) as $key)$recent[]=substr($key,5);
+        }
+        // Idle polls intentionally omit history. Preserve actual check-ins and
+        // fetch just the ring count, never the private greeting or transcript.
+        if(vp3_phone_voicemail_owner_private_v1()){
+            if(function_exists('vp3_phone_recording_worker_health_v1'))$connection['processing_worker']=vp3_phone_recording_worker_health_v1();
+            if(function_exists('vp3_phone_worker_health_v1'))$connection['schedule_worker']=vp3_phone_worker_health_v1(true);
+            if($selected>0 && schema_metadata_table_exists($pdo,'phone_voicemail_settings_v1')){
+                try{
+                    $q=$pdo->prepare('SELECT rings FROM phone_voicemail_settings_v1 WHERE phone_number_id=? AND owner_user_id=? AND agent_id=?');
+                    $q->execute([$selected,$scope['owner_user_id'],$selectedAgent]);
+                    $rings=$q->fetchColumn();
+                    $connection['idle_ring_seconds']=6*($rings===false?4:(int)$rings);
+                }catch(PDOException){}
+            }
         }
         return $connection+['view'=>'idle','recent_call_ids'=>$recent,'calls'=>[],'voicemails'=>[]];
     }
@@ -500,6 +519,7 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
                 ->execute([$feedId,$kind==='voicemail'?'Voicemail update.':'Call update.',json_encode($link,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
             $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([gmdate('Y-m-d H:i:s'),$feedId,$owner]);
         }
+        vp3_cloud_alert_wake_v1($pdo);
         return ['message_id'=>$mid,'conversation_id'=>$cid,'chat_agent_id'=>$aid];
     });
 }

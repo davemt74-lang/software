@@ -13,6 +13,13 @@ function vp3_cloud_push_dispatch_v1(PDO $pdo,int $now,?callable $exchange=null):
     $send=static fn(array $subscription,array $vapid,string $payload,array $options):array=>
         vp3_phone_push_worker_send_v1($pdo,$subscription,$vapid,$payload,$options,$exchange);
     $result=vp3_phone_push_delivery_run_v1($pdo,$main==='idle'?3:2,'vp3_phone_push_source_current_v1',$send,time());
+    // Reuse unused capacity for a burst of Main Feed items, including a second
+    // enrolled device. The original three-attempt ceiling still holds.
+    if($main==='accepted'){
+        for($i=(int)$result['attempted']+1;$i<3;$i++){
+            if(vp3_main_push_tick_v1($pdo,time(),$exchange)!=='accepted')break;
+        }
+    }
     return $result+['main_feed'=>$main];
 }
 
@@ -20,10 +27,20 @@ function vp3_cloud_push_dispatch_v1(PDO $pdo,int $now,?callable $exchange=null):
  * Never switch on administration, enroll a device or send from an HTTP request. */
 function vp3_cloud_push_backup_v1(PDO $pdo,int $now,?callable $exchange=null,bool $temporary=false):string
 {
+    return vp3_cloud_alert_run_v1($pdo,$now,$exchange,$temporary?'temporary_run':'cloud_backup');
+}
+
+/** Event wakes use the durable cursor even when the previous scheduled check was
+ * fresh. They cannot certify a working cron or perform unrelated maintenance. */
+function vp3_cloud_alert_run_v1(PDO $pdo,int $now,?callable $exchange=null,string $mode='event'):string
+{
+    if(!in_array($mode,['event','minute','temporary_run','cloud_backup'],true))throw new InvalidArgumentException('Invalid alert run.');
+    $event=$mode==='event';
     if(PHP_SAPI!=='cli'||vp3_phone_transaction_active_v1($pdo)||!vp3_phone_push_delivery_ready_v1($pdo))return 'idle';
     $cfg=vp3_phone_push_delivery_config_v1($pdo);
     if(!$cfg||!(int)$cfg['enabled'])return 'off';
-    $due=static fn(array $c):bool=>(int)$c['worker_epoch']<=$now-(in_array($c['worker_code']??'',['cloud_backup','temporary_run'],true)?55:VP3_PHONE_PUSH_DELIVERY_WORKER_FRESH_V1);
+    if($event&&!vp3_cloud_alert_due_v1($pdo,$now))return 'idle';
+    $due=static fn(array $c):bool=>$event||$mode==='minute'||(int)$c['worker_epoch']<=$now-(in_array($c['worker_code']??'',['cloud_backup','temporary_run'],true)?55:VP3_PHONE_PUSH_DELIVERY_WORKER_FRESH_V1);
     if(!$due($cfg))return 'covered';
 
     $directory=STONEFELLOW_ROOT.'/private/phone-push-v1';
@@ -36,8 +53,13 @@ function vp3_cloud_push_backup_v1(PDO $pdo,int $now,?callable $exchange=null,boo
         if(!$cfg||!$cfg['enabled']||!$due($cfg))return 'covered';
         $transport=vp3_phone_push_transport_ready_v1();
         if(!$transport['available']){
-            vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>false,'code'=>$transport['code']]);
+            if(!$event)vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>false,'code'=>$transport['code']]);
             return 'transport_unavailable';
+        }
+        if($event){
+            if(!vp3_cloud_alert_due_v1($pdo,$now))return 'idle';
+            vp3_cloud_push_dispatch_v1($pdo,$now,$exchange);
+            return 'checked';
         }
         try{vp3_phone_notification_reconcile_v1($pdo,$now);}
         catch(Throwable){error_log('VP3 notification reconciliation will retry on the next tick.');}
@@ -46,8 +68,8 @@ function vp3_cloud_push_backup_v1(PDO $pdo,int $now,?callable $exchange=null,boo
             vp3_phone_agent_workspace_sweep_v1($pdo,$now,3);
         }catch(Throwable $error){error_log('VP3 Phone inbox check unavailable ('.get_class($error).').');}
         vp3_cloud_push_dispatch_v1($pdo,$now,$exchange);
-        vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>$temporary?'temporary_run':'cloud_backup']);
-        vp3_phone_push_delivery_prune_v1($pdo,time(),100);
+        vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>$mode]);
+        if($mode!=='minute')vp3_phone_push_delivery_prune_v1($pdo,time(),100);
         return 'checked';
     }finally{fclose($lock);}
 }

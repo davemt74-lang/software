@@ -4557,9 +4557,31 @@
   function operatorDiagnostics(conversation,agent){
     if(!current(generation)||stateError||!state||!context.ready||!positive(conversation)||context.conversation_id!==conversation||context.agent_id!==agent)return null;
 
+    const ringSeconds=state.voicemail_settings?.ring_seconds??state.idle_ring_seconds;
     const pairs=[['Browser',deviceSession?.phase==='registered'?'Registered in this tab':'Unregistered in this tab'],
-      ['Voicemail timeout',state.voicemail_settings?.ring_seconds?state.voicemail_settings.ring_seconds+' seconds':'Unavailable'],
-      ['Recording worker',recordingWorkerStatus(state.processing_worker).replace(/^Recording worker · /,'')]];
+      ['Voicemail timeout',Number.isSafeInteger(ringSeconds)&&ringSeconds>0?ringSeconds+' seconds':'Unavailable'],
+      ['Recording worker',state.processing_worker?recordingWorkerStatus(state.processing_worker).replace(/^Recording worker · /,''):'Status unavailable']];
+    const stats=state.delivery_status, minute=stats?.minute;
+    const states={completed:'Completed',busy:'Another run was active',limited:'Partial',failed:'Failed',overdue:'Overdue',never_seen:'No run recorded',unknown:'Unknown'};
+    if(minute&&Object.hasOwn(states,minute.state)){
+      const age=Number.isSafeInteger(minute.age)?' · '+minute.age+'s ago':'';
+      const duration=Number.isSafeInteger(minute.duration_ms)?' · '+minute.duration_ms+' ms':'';
+      pairs.push(['One-minute worker',states[minute.state]+age+duration]);
+      if(minute.last_success&&displayTime(minute.last_success))pairs.push(['Last complete minute pass',displayTime(minute.last_success)]);
+    }
+    const results={not_subscribed:'No subscription',subscribed:'Subscribed',upgrade_required:'Database upgrade needed',queued:'Queued',retry:'Retry scheduled',accepted:'Provider accepted',shown:'Display confirmed',expired:'Expired',sending:'Sending',claimed:'Claimed',failed:'Failed',uncertain:'Outcome uncertain',cancelled:'Cancelled',unavailable:'Unavailable',unknown:'Unknown'};
+    for(const [label,value] of [['Main Feed alert',stats?.main],['Connected phone alert',stats?.phone]]){
+      if(!value||!Object.hasOwn(results,value.result))continue;
+      const details=[results[value.result]];
+      if(value.created_at&&displayTime(value.created_at))details.push(displayTime(value.created_at));
+      for(const [key,what] of [['attempt_seconds','attempt'],['accepted_seconds','accepted'],['displayed_seconds','display receipt']]){
+        const elapsed=value[key];
+        if(Number.isSafeInteger(elapsed)&&elapsed>=0)details.push(what+' +'+elapsed+'s');
+      }
+      if(value.accepted_seconds!=null&&value.displayed_seconds==null)details.push('Display unconfirmed');
+      pairs.push([label,details.join(' · ')]);
+    }
+    if(stats?.unavailable===true)pairs.push(['Delivery timing','Could not verify']);
     const why={prepared:'Call prepared for dispatch',owner_permission:'Owner permission is off',recipient_permission:'Earlier recipient-permission check blocked the call',recipient_opted_out:'A recorded do-not-call request blocks this number',
       no_reason:'No current reason to call',questions_reviewed:'All saved questions already have reviewed answers',question_preparation_changed:'Question evidence or memory permission changed',brainstorm_unavailable:'Private reason review unavailable',already_planned:'Agenda already used',contact_changed:'Contact number changed',route_or_recording_changed:'Line or recording settings changed',
       calling_window:'Outside allowed calling hours',call_frequency:'Call frequency limit reached',phone_busy:'Phone already in use',calendar_conflict:'Calendar is busy',

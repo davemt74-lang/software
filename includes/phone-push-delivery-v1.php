@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/cloud-alert-wake-v1.php';
 
 require_once __DIR__.'/phone-transactions-v1.php';
 
@@ -330,6 +331,7 @@ function vp3_phone_push_delivery_enqueue_v1(PDO $pdo,array $d,array $source,int 
         $e['receipt_hash']=hash('sha256',vp3_phone_push_delivery_receipt_token_v1($e,$ctx['key']));
         $columns=array_keys($e);
         vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_push_outbox_v1('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')',array_values($e));
+        vp3_cloud_alert_wake_v1($pdo);
         return vp3_phone_push_delivery_public_v1($e);
     });
 }

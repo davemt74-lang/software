@@ -1,0 +1,67 @@
+VP3 Cloud | Background delivery
+
+1. Deploy and verify
+Back up the site and database. Extract the full Cloud archive in the site root.
+Keep the existing config.php, .env, uploads and private data. Run Admin > Database
+Upgrade. The additional timestamps are optional on older databases. No source
+messages or device secrets are copied into the timing fields.
+
+2. Keep the existing maintenance and phone jobs
+Do not remove the all or profile runners. The additional minute pass handles
+due inbox scans, approved Cloud work, reminders, initiative and notification
+recovery. It skips broad profile, publishing and cleanup jobs. It does not
+replace the call dispatcher, recording processor or Phone maintenance worker.
+Review any scheduled outreach before changing the operator job.
+
+3. Set up scheduled recovery
+Check whether your host permits one PHP cron invocation per minute in addition
+to the existing jobs. Confirm PHP CLI 8.2 or newer with curl, json, mbstring and
+openssl. In Admin > Connections > Background delivery, copy the installation's
+command after checking the CLI path. Create one cron entry. Set Minute, Hour,
+Day, Month and Weekday to * in cPanel. Use the command by itself. For example
+
+/path/to/php /path/to/site/agent-worker-v1910.php --executor=minute
+
+No loop or daemon is needed. If the host requires a longer interval, use the
+permitted interval and expect slower fallback processing. The one-minute health
+check reports overdue after 150 seconds. It never treats web activity as a run.
+Check for a new complete pass twice. Busy means an existing run held the lock.
+
+4. Activate Gmail push
+In the same Google project as the Gmail OAuth client, enable Gmail and Pub/Sub.
+Create a topic and grant Pub/Sub Publisher on that topic to
+gmail-api-push@system.gserviceaccount.com. Use a dedicated push service account.
+Grant the subscription creator permission to act as it. The Pub/Sub service
+agent needs permission to mint its OpenID token. Use an authenticated, wrapped
+push subscription. Use the exact endpoint shown under Admin > Connections >
+Background delivery as both endpoint and audience. Allow the Authorization
+header through the proxy. Use a 120-second acknowledgment deadline and
+exponential retry. Enter the full topic and subscription names and the service
+account email in Admin. No service account key is required. If the server
+already provides VP3_GMAIL_PUSH_* settings, use one consistent set in web and CLI.
+The next eligible Gmail scan registers the watch for opted-in inboxes. Renewal
+runs daily with earlier retries on errors. Regular scans remain enabled.
+
+5. Verify actual delivery
+Confirm Background delivery in Admin > Phone and enable notifications on the
+receiving device. Check Admin > Connections for response-release and CLI support.
+After a committed event, supported hosts can start a bounded CLI pass without
+waiting for cron. Other hosts use the scheduled fallback. Delivery speed depends
+on the host, queue, browser, device and notification provider.
+
+Close Chat. With normal owner permissions, send a test email, a paired phone
+message and an inbound test call separately. Check one Main Feed item per event.
+Open each notification and confirm it reaches the right item. In Chat diagnostics
+(ddd), compare Google watch, last signal, scan trigger, one-minute worker, latest
+Main Feed alert and connected phone alert. Times are seconds from saved post or
+queue entry. A display receipt is a device acknowledgment, not proof of a read.
+A temporary rejection follows provider backoff. An uncertain send is not replayed.
+Repeat the check after a backup scan and confirm there are no duplicate posts.
+Verify that turning off notifications suppresses delivery.
+
+6. Rollback
+Remove only the new minute cron, retain the older jobs, and restore the prior
+Cloud archive if needed. Remove saved push settings and pause the matching
+subscription in Google Cloud if reverting that integration. Keep additive
+database columns in place. Never reset the phone enrollment keys or mailbox
+history as a retry mechanism.

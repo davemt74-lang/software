@@ -139,4 +139,16 @@ $trace=file_get_contents(agent_runtime_v125_root().'/traces/'.gmdate('Y-m-d').'.
 observer_check(str_contains($trace,'agent_core.health_unavailable')&&str_contains($trace,'"error_class":"Error"')
     &&!str_contains($trace,'PRIVATE_SQL_AND_CREDENTIAL'),
     'unexpected health failures record a class-only diagnostic instead of private SQL, paths or credentials');
+$clock=time();
+observer_check(vp3_minute_status_v1($clock,$healthRoot)['state']==='never_seen','a normal worker cannot certify the minute schedule');
+vp3_minute_observe_v1('completed',$clock-80,$healthRoot);
+$ok=vp3_minute_status_v1($clock,$healthRoot);
+observer_check($ok['state']==='completed'&&$ok['age']===80,'minute completion uses CLI time');
+vp3_minute_observe_v1('busy',$clock-20,$healthRoot);
+$busy=vp3_minute_status_v1($clock,$healthRoot);
+observer_check($busy['state']==='busy'&&$busy['last_success']===$ok['last_success'],'busy does not overwrite the last complete pass');
+observer_check(vp3_minute_status_v1($clock+131,$healthRoot)['state']==='overdue','a missed minute schedule is independently overdue');
+observer_check(vp3_minute_status_v1($clock-40,$healthRoot)['state']==='unknown','future evidence cannot claim readiness');
+file_put_contents($healthRoot.'/minute-v1.json','{"outcome":"PRIVATE_DATA"}');
+observer_check(vp3_minute_status_v1($clock,$healthRoot)===['state'=>'unknown'],'invalid minute metadata is discarded');
 echo 'AGENT_WORKER_HEALTH_V1=PASS ('.$healthChecks.' cases)'.PHP_EOL;

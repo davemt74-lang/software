@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/cloud-alert-wake-v1.php';
 require_once __DIR__.'/main-feed-v1.php';
 require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/phone-push-worker-v1.php';
@@ -88,6 +89,7 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
             vp3_phone_push_need_v1($active&&$row['installation']===($input['installation']??null)&&$delivery['ready'],409);
             if(!$row['test_pending']){
                 vp3_phone_push_need_v1((int)$row['test_at']<=$now-60,429);
+                vp3_cloud_alert_wake_v1($pdo);
                 vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET test_pending=1,test_at=?,next_at=0 WHERE installation=?",[$now,$row['installation']]);
                 $row=$lookup();
             }

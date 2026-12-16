@@ -168,6 +168,20 @@ function contactFixture(testOptions={}){
 }
 async function openContacts(b){await flush();await b.window.VP3PhoneWorkspaceV1.refresh();b.toggle.click();b.findButton('Contacts').click();}
 function setPhoneField(b,key,value,event='input'){const field=b.field(key);assert.ok(field,'Field '+key+' exists');field.value=value;field.emit(event);return b.field(key);}
+await test('ddd shows measured receipt timing and real check-ins in the idle view',async()=>{
+ const b=setup();await flush();
+ b.state.view='idle';b.state.idle_ring_seconds=24;delete b.state.voicemail_settings;
+ b.state.processing_worker={observation_scope:'server',state:'observed',outcome:'idle'};
+ b.state.delivery_status={minute:{state:'completed',age:7,duration_ms:55},main:{result:'accepted',attempt_seconds:0,accepted_seconds:1,raw:'sensitive'}};
+ await b.window.VP3PhoneWorkspaceV1.refresh();
+ const display=()=>JSON.stringify(b.window.VP3PhoneWorkspaceV1.operatorDiagnostics(10,2).pairs);
+ assert.match(display(),/24 seconds/);assert.match(display(),/55 ms/);assert.match(display(),/Display unconfirmed/);
+ assert.doesNotMatch(display(),/No check-in recorded|sensitive/);
+ b.state.delivery_status.main.displayed_seconds=2;
+ await b.window.VP3PhoneWorkspaceV1.refresh();
+ assert.match(display(),/display receipt \+2s/);assert.doesNotMatch(display(),/Display unconfirmed/);
+ b.window.VP3PhoneWorkspaceV1.dispose();
+});
 await test('ddd shows a bounded spontaneous decision in its original Chat',async()=>{
  const b=setup();await flush();
  b.state.outreach_review={reason:'calling_window',at:'2026-11-26T14:00:00Z',questions:'private text'};

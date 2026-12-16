@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function vp3_gmail_push_config_v1(): ?array
+function vp3_gmail_push_server_v1(): array
 {
     global $config;
     $settings = $config['connections']['gmail']['push'] ?? [];
@@ -9,11 +9,60 @@ function vp3_gmail_push_config_v1(): ?array
     foreach (['topic','subscription','audience','service_account'] as $key) {
         $values[$key] = trim((string)(getenv('VP3_GMAIL_PUSH_'.strtoupper($key)) ?: ($settings[$key] ?? '')));
     }
+    return $values;
+}
+
+function vp3_gmail_push_validate_v1(array $input): ?array
+{
+    $values=[];
+    foreach (['topic','subscription','audience','service_account'] as $key) {
+        if (!is_string($input[$key]??null) || strlen($input[$key])>512) return null;
+        $values[$key]=trim($input[$key]);
+    }
     if (!preg_match('#^projects/([a-z0-9-]+)/topics/[A-Za-z][A-Za-z0-9._%~+\-]{2,254}$#D',$values['topic'],$match)
-        || !str_starts_with($values['subscription'],'projects/'.$match[1].'/subscriptions/')
+        || !preg_match('#^projects/([a-z0-9-]+)/subscriptions/[A-Za-z][A-Za-z0-9._%~+\-]{2,254}$#D',$values['subscription'],$sub)
+        || $sub[1]!==$match[1]
         || !filter_var($values['audience'],FILTER_VALIDATE_URL) || !str_starts_with($values['audience'],'https://')
         || !filter_var($values['service_account'],FILTER_VALIDATE_EMAIL) || !str_ends_with($values['service_account'],'.gserviceaccount.com')) return null;
     return $values;
+}
+
+function vp3_gmail_push_endpoint_v1(string $callback): string
+{
+    $suffix='/connection-oauth.php';
+    if (!str_ends_with($callback,$suffix) || !str_starts_with($callback,'https://')) return '';
+    return substr($callback,0,-strlen($suffix)).'/api/gmail-push-v1.php';
+}
+
+/** Never combine a partial environment override with an admin-saved subscription. */
+function vp3_gmail_push_config_v1(): ?array
+{
+    $server=vp3_gmail_push_server_v1();
+    if (array_filter($server)) return vp3_gmail_push_validate_v1($server);
+    if (!function_exists('setting')) return null;
+    try {
+        $saved=json_decode((string)setting('connections_gmail_push_v1',''),true,4);
+        if (!is_array($saved) || ($saved['audience']??null)!==vp3_gmail_push_endpoint_v1(agent_connections_callback_v1())) return null;
+        return vp3_gmail_push_validate_v1($saved);
+    } catch (Throwable) { return null; }
+}
+
+/** Admin Connections supplies the verified callback. No private keys are accepted. */
+function vp3_gmail_push_admin_v1(PDO $pdo,array $input,bool $clear):void
+{
+    if (!user_has_role('admin') || (function_exists('vp3_participant_scope_v1') && vp3_participant_scope_v1()!==null)) {
+        throw new DomainException('Only an administrator can manage Gmail delivery.');
+    }
+    if (array_filter(vp3_gmail_push_server_v1())) throw new DomainException('Gmail push is managed by the server configuration.');
+    if ($clear) {
+        save_setting('connections_gmail_push_v1','');
+        return;
+    }
+    if (!vp3_gmail_push_storage_ready_v1($pdo)) throw new DomainException('Run Database Upgrade before enabling Gmail push.');
+    $input['audience']=vp3_gmail_push_endpoint_v1(agent_connections_callback_v1());
+    $valid=vp3_gmail_push_validate_v1($input);
+    if (!$valid) throw new DomainException('Use full topic and subscription names in the same Google project and a service account email.');
+    save_setting('connections_gmail_push_v1',json_encode($valid,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
 }
 
 function vp3_gmail_push_install_v1(PDO $pdo): void

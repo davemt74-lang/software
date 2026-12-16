@@ -59,7 +59,7 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $cursor=(int)$row['cursor_id'];
     $id=$row['installation'];
     $event=bin2hex(random_bytes(16));
-    $body=null;$message=0;
+    $body=null;$message=0;$posted=(int)$row['test_at'];
     if($test){
         if((int)$row['test_at']>$now-600)$body='Your Main Feed test notification arrived.';
     }else{
@@ -70,12 +70,12 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
             $cursor=(int)$post['id'];
             if($post['created_at']<gmdate('Y-m-d H:i:s',$now-3600))continue;
             $body=vp3_main_push_caption_v1($pdo,$user,$feed,$post,$now);
-            if($body!==null){$message=$cursor;break;}
+            if($body!==null){$message=$cursor;$posted=(int)strtotime($post['created_at'].' UTC');break;}
         }
     }
     if($body===null){
         vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET cursor_id=?,next_at=?,test_pending=0 WHERE installation=?
-            AND cursor_id=? AND test_at=? AND next_at=?',[$cursor,$now+15,$id,$row['cursor_id'],$row['test_at'],$row['next_at']]);
+            AND cursor_id=? AND test_at=? AND next_at=?',[$cursor,0,$id,$row['cursor_id'],$row['test_at'],$row['next_at']]);
         return 'idle';
     }
     $key=vp3_phone_push_master_v1();
@@ -95,7 +95,8 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $proof=vp3_phone_push_b64_v1(random_bytes(32));
     $payload=json_encode(['v'=>1,'installation'=>$id,'event'=>$event,'proof'=>$proof,'title'=>$title,'body'=>$body,
         'agent'=>$feed['agent_id'],'conversation'=>$feed['conversation_id'],'message'=>$message],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-    $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message):array{
+    $timed=isset($row['post_epoch'],$row['attempt_epoch'],$row['accepted_epoch']);
+    $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message,$posted,$timed):array{
         [$user,$feed]=vp3_main_push_identity_v1($pdo,$row);
         if($message){
             $post=vp3_phone_sql_v1($pdo,"SELECT id,role,user_id,context_json FROM chat_messages WHERE conversation_id=? AND id=?",[$feed['conversation_id'],$message])->fetch(PDO::FETCH_ASSOC);
@@ -106,10 +107,11 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         if(!$live||!$live['enabled']||!$push||hash('sha256',$push['public_key'])!==$row['key_id']
             ||(int)$live['revision']!==(int)$cfg['revision'])return [];
         // Consume before HTTP. A process lost during dispatch cannot replay an ambiguous send.
-        $q=vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET cursor_id=?,last_event=?,proof_hash=?,observed_at=0,
+        $timing=$timed?'post_epoch=?,attempt_epoch=?,accepted_epoch=0,':'';
+        $q=vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET {$timing}cursor_id=?,last_event=?,proof_hash=?,observed_at=0,
             last_result='uncertain',test_pending=0,next_at=?,updated_at=? WHERE installation=? AND cursor_id=?
             AND next_at=? AND test_at=? AND test_pending=? AND subscription_cipher=?",
-            [$cursor,$event,hash('sha256',$proof),$now+60,$now,$id,$row['cursor_id'],$row['next_at'],$row['test_at'],$row['test_pending'],$row['subscription_cipher']]);
+            [...($timed?[max(0,$posted),$now]:[]),$cursor,$event,hash('sha256',$proof),$now+60,$now,$id,$row['cursor_id'],$row['next_at'],$row['test_at'],$row['test_pending'],$row['subscription_cipher']]);
         return $q->rowCount()===1?['claimed'=>true]:[];
     });
     if(!$claimed)return 'changed';
@@ -119,10 +121,15 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $state=$result['state'];
     if($state==='retry'&&$attempts>=5)$state='failed';
     $retry=$state==='retry';
-    $delay=$retry?max(30,(int)$result['retry_after']):0;
+    $delay=$retry?max(30*(2**($attempts-1)),(int)$result['retry_after']):0;
+    $finished=max(time(),$now);
+    if($timed&&$state==='accepted'){
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET accepted_epoch=? WHERE installation=? AND last_event=?',
+            [$finished,$id,$event]);
+    }
     vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET last_result=?,attempts=?,cursor_id=?,test_pending=?,next_at=?
         WHERE installation=? AND last_event=? AND observed_at=0 AND test_at=?',
-        [$state,$retry?$attempts:0,$retry?$row['cursor_id']:$cursor,(int)($retry&&$test),$now+$delay,$id,$event,$row['test_at']]);
+        [$state,$retry?$attempts:0,$retry?$row['cursor_id']:$cursor,(int)($retry&&$test),$finished+$delay,$id,$event,$row['test_at']]);
     return $state;
 }
 

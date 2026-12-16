@@ -15,6 +15,9 @@ require_once dirname(__DIR__).'/includes/agent-connection-health-v1.php';
 require_once dirname(__DIR__).'/includes/agent-connection-youtube-quota-v1.php';
 require_once dirname(__DIR__).'/includes/agent-connection-youtube-consent-v1.php';
 
+require_once dirname(__DIR__).'/includes/agent-connection-gmail-push-v1.php';
+require_once dirname(__DIR__).'/includes/agent-worker-health-v1.php';
+require_once dirname(__DIR__).'/includes/cloud-alert-wake-v1.php';
 $pdo = db();
 $schemaReady = $pdo && agent_connections_schema_ready_v1($pdo);
 $healthReady = $pdo && agent_connection_health_schema_ready_v1($pdo);
@@ -39,6 +42,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             throw new DomainException('Run Database Upgrade before managing connections.');
         }
         switch ($action) {
+            case 'save_gmail_push':
+            case 'clear_gmail_push':
+                vp3_gmail_push_admin_v1($pdo,$_POST,$action==='clear_gmail_push');
+                $notice=$action==='clear_gmail_push'
+                    ? 'Local Gmail push settings removed. Scheduled scans remain available.'
+                    : 'Gmail push settings saved. The next eligible scan registers the mailbox. Check Google watch in Chat diagnostics.';
+                break;
             case 'save_gmail':
                 $clientId = is_string($_POST['client_id'] ?? null) ? trim($_POST['client_id']) : '';
                 $secret = is_string($_POST['client_secret'] ?? null) ? trim($_POST['client_secret']) : '';
@@ -268,6 +278,7 @@ require __DIR__.'/_header.php';
   <?php if (!$schemaReady || !$healthReady || $youtubeUsage === null || $youtubeEnabledMembers === null): ?><div class="notice" role="status">Run <a href="<?= e(url('/upgrade.php')) ?>">Database Upgrade</a> to finish installing Connections storage.</div><?php endif; ?>
   <nav class="actions" aria-label="Connection providers">
     <a class="button" href="#connections-provider-title">Gmail</a>
+    <a class="button" href="#background-delivery">Background delivery</a>
     <a class="button" href="#youtube-provider-title">YouTube</a>
   </nav>
   <section class="panel" aria-labelledby="connections-provider-title">
@@ -313,6 +324,7 @@ require __DIR__.'/_header.php';
     <?php endif; ?>
   </section>
 
+  <?php require __DIR__.'/_cloud-delivery-v1.php'; ?>
   <section class="panel" aria-labelledby="connections-availability-title">
     <h2 id="connections-availability-title">Gmail availability</h2>
     <p>Pausing blocks new authorizations and Agent Gmail operations for every account. Existing connections can still be disconnected.</p>

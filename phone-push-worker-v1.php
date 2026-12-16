@@ -13,6 +13,12 @@ $pdo=db();
 if(!$pdo instanceof PDO||!vp3_phone_push_delivery_ready_v1($pdo)){
     fwrite(STDERR,"Phone notification schema is unavailable.\n");exit(1);
 }
+if (($argv[1]??'')==='--events' && count($argv)===2) {
+    require_once __DIR__.'/includes/phone-push-cloud-v1.php';
+    $status=vp3_cloud_alert_run_v1($pdo,time());
+    echo $status.PHP_EOL;
+    exit(in_array($status,['checked','idle','busy','off'],true)?0:1);
+}
 if(in_array('--recover',$argv,true)){
     require_once __DIR__.'/includes/phone-push-cloud-v1.php';
     $status=vp3_cloud_push_backup_v1($pdo,time(),null,true);
