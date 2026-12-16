@@ -60,6 +60,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $photo=vp3_ad_upload('test_photo')??throw new InvalidArgumentException('Choose a test photograph.');
             $image='data:'.vp3_ad_image_type($photo).';base64,'.base64_encode($photo);
             $test=vp3_ad_rank($db,vp3_ad_analyze_image($user,0,0,$image,$guard),$row);
+        }elseif(($_POST['action']??'')==='option'&&$row){
+            vp3_option_save($db,$owner,$id,$_POST,vp3_ad_upload('option_photo'));
+            redirect(url('/advertising.php?id='.$id.'&option_saved=1#options'));
         }elseif(($_POST['action']??'')==='budget'&&$row){
             ad_budget_save($db,$owner,$id,$_POST);
             redirect(url('/advertising.php?id='.$id.'&budget_saved=1#budget'));
@@ -185,6 +188,7 @@ $value=$budgetValues[$field]??($cap===null?'':number_format($cap/100,2,'.',''));
 <small>Matching the product category qualifies a campaign. A visible brand match gets first opportunity within budget, then keyword relevance, PPR and PPC determine placement.</small></fieldset>
 <div class="save"><label>Campaign status<select id="publication-status" name="status"><?php foreach(['draft'=>'Draft','active'=>'Published','paused'=>'Paused'] as $k=>$name):?><option value="<?=$k?>" <?=$k===$form['status']?'selected':''?>><?=$name?></option><?php endforeach;?></select></label>
 <button>Save campaign</button></div></form>
+<?php if($row)require __DIR__.'/includes/ad-shopping-editor.php'; ?>
 <?php if($row):?><section class="test"><a href="<?=e(url('/ad-partners.php?campaign='.$id))?>">Choose a music partner</a><h2>Campaign testing</h2><?php if(!empty($delivery['blockers']) && $delivery['hold_reason']===null):?><p><a href="<?=e(url('/chat.php?vp3_campaign_test='.vp3_ad_key($row)))?>">Test this campaign</a> in your private Try this on workspace. Follow a test order in Considering and Inbox.</p><?php endif; if(table_exists('vp3_ad_art_drafts')): $drafts=ad_query($db,'SELECT d.test_id,d.version,d.published_revision,t.revision FROM vp3_ad_art_drafts d JOIN vp3_ad_tests t ON t.id=d.test_id WHERE t.campaign=? AND t.owner=? ORDER BY t.created_at DESC LIMIT 20',[$id,$owner])->fetchAll(PDO::FETCH_ASSOC);if($drafts):?><h3>Private artwork revisions</h3><ul><?php foreach($drafts as $d):?><li><a href="<?=e(url('/ad-art-draft.php?t='.$d['test_id']))?>"><?=e($d['published_revision']?'Published version '.$d['published_revision']:($d['version']?'Resume artwork draft '.$d['version']:'Design campaign artwork'))?></a> · From campaign version <?=(int)$d['revision']?></li><?php endforeach;?></ul><?php endif;endif;?><h3>Quick photo match</h3><p>Compare this saved campaign with published campaigns. The photo goes to your configured vision service.</p>
 <form method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="action" value="test"><input type="hidden" name="id" value="<?=e($id)?>">
 <label>Product photograph<input type="file" accept="image/jpeg,image/png,image/webp" name="test_photo" required></label><button>Test match</button></form>

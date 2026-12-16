@@ -72,8 +72,9 @@ function card(row,bucket){
     const product=row.thumbnail?'<img width="96" height="96" loading="lazy" alt="'+esc(row.product)+'" src="'+esc(row.thumbnail)+'">':'';
     const photos=(row.fittings||[]).map((url,i)=>'<a href="'+esc(url)+'"><img loading="lazy" width="80" height="80" alt="Open private fitting '+(i+1)+'" src="'+esc(url)+'"></a>').join('');
     const history=photos?'<div class="reward-cert-looks"><strong>Recent fittings</strong>'+photos+'</div>':'';
+    const options=row.options_url?'<a href="'+esc(row.options_url)+'">View options &amp; watch</a>':'';
     const remove=bucket==='considering'&&row.remove_url?'<button type="button" data-remove-offer="'+esc(row.remove_url)+'">Remove from Considering</button>':'';
-    return '<article class="reward-cert"><div class="reward-cert-kicker">'+label+' · '+esc(row.brand)+'</div><h3>'+esc(row.product)+'</h3>'+product+history+'<div class="reward-cert-actions">'+shop+promo+remove+'</div></article>';
+    return '<article class="reward-cert"><div class="reward-cert-kicker">'+label+' · '+esc(row.brand)+'</div><h3>'+esc(row.product)+'</h3>'+product+history+'<div class="reward-cert-actions">'+options+shop+promo+remove+'</div></article>';
   }
   const exp=row.expires_at?'<span>Expires '+esc(fmtDate(row.expires_at))+'</span>':'';
   const sent=row.sent_at?'<span>Sent '+esc(fmtDate(row.sent_at))+'</span>':'';

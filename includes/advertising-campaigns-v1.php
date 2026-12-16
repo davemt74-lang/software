@@ -192,7 +192,7 @@ function vp3_ad_key(array $row): string{return 'ad-'.$row['id'].'-'.$row['revisi
 function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?array
 {
     if(!preg_match('/\Aad-([a-f0-9]{32})-([1-9][0-9]*)\z/D',$key,$parts)||!table_exists('vp3_ad_holds'))return null;
-    $q=$db->prepare('SELECT c.id,c.owner_user_id,c.product_id,c.revision,c.ppr,c.ppc,c.brief,c.mime'.($pixels?',c.artwork':'').vp3_ad_live_sql() .' AND c.id=? AND c.revision=?'.($lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $q=$db->prepare('SELECT c.id,c.owner_user_id,c.product_id,c.revision,c.ppr,c.ppc,c.category,c.brief,c.mime'.($pixels?',c.artwork':'').vp3_ad_live_sql() .' AND c.id=? AND c.revision=?'.($lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
     $q->execute([$parts[1],$parts[2]]);$row=$q->fetch(PDO::FETCH_ASSOC);
     return $row?json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR)+$row:null;
 }

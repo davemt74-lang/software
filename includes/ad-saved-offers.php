@@ -217,5 +217,7 @@ function ad_considering_photos(PDO $db,int $owner,array $row):array
         $view=vp3_look_view($user,$r);
         if($view&&$r['placement']===$offer['id'])$fittings[]=$view['url'];
     }
-    return ['thumbnail'=>vp3_look_photo($user,$offer['creative']),'fittings'=>$fittings];
+    $details=['thumbnail'=>vp3_look_photo($user,$offer['creative']),'fittings'=>$fittings];
+    if(vp3_offer_options($db,$offer))$details['options_url']=url('/chat.php?agent='.($agent?:'system').'&conversation_id='.$chat.'&vp3_offer='.$row['message_id']);
+    return $details;
 }

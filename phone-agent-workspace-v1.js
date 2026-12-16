@@ -2,8 +2,8 @@
   'use strict';
   const references = /^[a-f0-9]{32}$/, revisions = /^[a-f0-9]{64}$/;
   const filters = ['all','needs_you','for_you','history'];
-  const labels = {gmail_draft:'Email draft',gmail_attention:'Important email',gmail_arrival:'Inbox arrival',agent_result:'Result',sponsored_ad:'Sponsored ad',image:'Image',canvas:'Canvas'};
-  const openLabels = {gmail_draft:'Review email',gmail_attention:'Read email',gmail_arrival:'Read inbox update',agent_result:'Read result',sponsored_ad:'View ad',image:'View image',canvas:'Open canvas'};
+  const labels = {shopping_watch:'Shopping alert',gmail_draft:'Email draft',gmail_attention:'Important email',gmail_arrival:'Inbox arrival',agent_result:'Result',sponsored_ad:'Sponsored ad',image:'Image',canvas:'Canvas'};
+  const openLabels = {shopping_watch:'Review alert',gmail_draft:'Review email',gmail_attention:'Read email',gmail_arrival:'Read inbox update',agent_result:'Read result',sponsored_ad:'View ad',image:'View image',canvas:'Open canvas'};
   const states = {ready:'Ready',needs_review:'Needs review',waiting:'Waiting',completed:'Completed',unavailable:'Unavailable'};
   const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const integer = (value,min=0) => Number.isSafeInteger(value) && value >= min;
@@ -20,9 +20,10 @@
   };
   function target(value,kind,agentId){
     check(isObject(value)&&integer(value.agent_id)&&value.agent_id===agentId&&integer(value.conversation_id,1));
-    const expected = {gmail_draft:'gmail_draft',gmail_attention:'gmail_attention',gmail_arrival:'chat_message',agent_result:'chat_message',sponsored_ad:'chat_message',image:'image',canvas:'canvas'}[kind];
+    const expected = {shopping_watch:'shopping_watch',gmail_draft:'gmail_draft',gmail_attention:'gmail_attention',gmail_arrival:'chat_message',agent_result:'chat_message',sponsored_ad:'chat_message',image:'image',canvas:'canvas'}[kind];
     check(value.kind===expected);
     const result={kind:value.kind,agent_id:value.agent_id,conversation_id:value.conversation_id};
+    if(kind==='shopping_watch'){check(reference(value.watch_ref));result.watch_ref=value.watch_ref;}
     if(kind==='gmail_draft'){check(reference(value.draft_id));result.draft_id=value.draft_id;}
     if(kind==='gmail_attention'){
       check(revision(value.item_ref)&&integer(value.generation,1)&&value.origin==='gmail_mailbox'&&value.conversation_role==='discussion_target');
@@ -90,7 +91,7 @@
   function detail(raw,scope){
     scopeResponse(raw,scope);const row=item(raw.item,scope.agent_id);check(isObject(raw.detail)&&raw.detail.kind===row.source_kind);
     let content;
-    if(row.source_kind==='gmail_arrival'||row.source_kind==='agent_result'){check(text(raw.detail.text,24000)&&typeof raw.detail.truncated==='boolean');content={kind:row.source_kind,text:raw.detail.text,truncated:raw.detail.truncated};}
+    if(row.source_kind==='shopping_watch'||row.source_kind==='gmail_arrival'||row.source_kind==='agent_result'){check(text(raw.detail.text,24000)&&typeof raw.detail.truncated==='boolean');content={kind:row.source_kind,text:raw.detail.text,truncated:raw.detail.truncated};}
     else if(row.source_kind==='sponsored_ad'){
       check(text(raw.detail.text,24000)&&integer(raw.detail.asset_id,1));
       content={kind:row.source_kind,text:raw.detail.text,asset_id:raw.detail.asset_id};
@@ -476,10 +477,16 @@
         }
         detailHost.append(top);
         const row=value.item;
-        if(row.source_kind==='gmail_arrival'||row.source_kind==='agent_result'||row.source_kind==='sponsored_ad'){
+        if(row.source_kind==='shopping_watch'||row.source_kind==='gmail_arrival'||row.source_kind==='agent_result'||row.source_kind==='sponsored_ad'){
           const title=make('h1',row.title||'Agent result');title.tabIndex=-1;
           detailHost.append(title,metadata(row),make('div',value.detail.text,'phone-agent-body'),detailActions(row));
           if(value.detail.truncated)detailHost.append(make('p','This is a preview of a longer result. Open the original Chat to read the full result.','phone-agent-source-note'));
+          if(row.source_kind==='shopping_watch'){
+            const url=new URL('chat.php',location.href);
+            url.search=new URLSearchParams({agent:row.agent_id||'system',conversation_id:row.conversation_id,vp3_watch:row.target.watch_ref});
+            detailHost.append(button('Open shopping alert',()=>location.assign(url.href),'secondary'));
+            if(notification)location.assign(url.href);
+          }
           if(row.source_kind==='sponsored_ad'){
             const img=make('img');img.alt=row.title;img.style.maxWidth='100%';
             const imageUrl=new URL('api/phone-location-v1.php',location.href);

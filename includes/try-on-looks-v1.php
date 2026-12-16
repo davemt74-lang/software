@@ -24,14 +24,20 @@ function vp3_looks_install(PDO $db):void
 }
 
 /** Bind only a product opened from its own persisted offer. Never infer attribution from similar photos. */
-function vp3_look_source(PDO $db,array $user,int $agent,int $chat,array $product,mixed $message):array
+function vp3_look_source(PDO $db,array $user,int $agent,int $chat,array $product,mixed $message,array $in=[]):array
 {
     if(!is_int($message)||$message<1)throw new InvalidArgumentException('Reopen the original offer.');
     vp3_private_owner_chat_scope_v1($db,$user,$agent,$chat,true);
     $offer=vp3_ad_message_offer($db,(int)$user['id'],$chat,$message,true);
-    if(!$offer||$offer['muted']||$product['kind']!=='media'||$offer['creative']!==$product['id'])
+    $extra=[];$expected=$offer['creative']??0;
+    if(isset($in['option'])){
+        $option=vp3_option_resolve($db,$offer,$in['option'],$in['option_version']??0,true);
+        $expected=vp3_option_asset($db,(int)$user['id'],$offer,$option);
+        $extra=['variant'=>$option['id'],'base_asset'=>$offer['creative'],'label'=>vp3_option_label($option)];
+    }
+    if(!$offer||$offer['muted']||$product['kind']!=='media'||$expected!==$product['id'])
         throw new DomainException('Reopen the original product or start a private fitting.',409);
-    return ['placement'=>$offer['id'],'message'=>$message];
+    return $extra+['placement'=>$offer['id'],'message'=>$message];
 }
 
 /** Called inside the image worker's delivery transaction. Ad renders, samples and failed jobs never enter here. */
@@ -41,7 +47,7 @@ function vp3_look_record(PDO $db,array $row,int $asset):void
     $config=json_decode($row['config_json'],true,16,JSON_THROW_ON_ERROR);
     $source=$config['look_source']??null;
     $owner=(int)$row['owner_user_id'];
-    $product=$config['references'][1]['id']??0;
+    $product=$source['base_asset']??$config['references'][1]['id']??0;
     if($source){
         $offer=vp3_ad_message_offer($db,$owner,(int)$row['conversation_id'],$source['message'],true);
         // Losing the campaign while rendering must never discard a paid private preview.
@@ -51,6 +57,14 @@ function vp3_look_record(PDO $db,array $row,int $asset):void
         (owner_user_id,asset_id,generation_id,agent_id,conversation_id,placement,message_id,product_asset,finished_at,name,notes,version)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[$owner,$asset,$row['generation_id'],$row['agent_id'],$row['conversation_id'],
         $source['placement']??null,$source['message']??null,$source?$product:null,time(),$config['look_name']??'','',ad_id()]);
+    if(isset($source['variant'])){
+        ad_query($db,'INSERT INTO vp3_try_on_options(shopper,asset_id,variant_id,product_asset)
+            VALUES(?,?,?,?)',[$owner,$asset,$source['variant'],$config['references'][1]['id']]);
+        // A shopper may have set the alert before making their first fitting.
+        ad_query($db,'UPDATE vp3_shopping_watches SET asset_id=? WHERE shopper=? AND agent_id=? AND conversation_id=?
+            AND message_id=? AND variant_id=? AND asset_id=0 AND active=1',
+            [$asset,$owner,$row['agent_id'],$row['conversation_id'],$source['message'],$source['variant']]);
+    }
 }
 
 function vp3_look_photo(array $user,int $asset):?string
@@ -101,7 +115,9 @@ function vp3_look_offer(PDO $db,array $user,int $chat,array $row,bool $lock=fals
     if(empty($row['placement']))return null;
     $offer=vp3_ad_message_offer($db,(int)$user['id'],$chat,(int)$row['message_id'],$lock);
     if(!$offer||$offer['muted']||$offer['id']!==$row['placement']||$offer['creative']!==(int)$row['product_asset'])return null;
-    return ['brand'=>$offer['brand_name'],'product'=>$offer['product_name'],'thumbnail'=>vp3_look_photo($user,$offer['creative']),
+    $variant=vp3_look_option($db,(int)$user['id'],$row,$offer);
+    $canChoose=isset($variant['option'])||(!$variant&&vp3_offer_options($db,$offer));
+    return $variant+['message'=>$canChoose?(int)$row['message_id']:null,'brand'=>$offer['brand_name'],'product'=>$offer['product_name'],'thumbnail'=>vp3_look_photo($user,$offer['creative']),
         'saved'=>vp3_ad_offer_controls($offer)['saved']];
 }
 
@@ -169,7 +185,14 @@ function vp3_look_action(PDO $db,array $user,int $agent,int $chat,array $in):arr
         }
         $row=$rows[0];$id=$ids[0];
         if(in_array($action,['try_on_shop','try_on_save_offer'],true)){
-            if(!vp3_look_offer($db,$user,$chat,$row,true))throw new DomainException('Offer unavailable.',404);
+            $view=vp3_look_offer($db,$user,$chat,$row,true);
+            if(!$view||!empty($view['unavailable']))throw new DomainException('Offer unavailable.',404);
+            if($action==='try_on_shop'&&isset($view['option'])){
+                $message=(int)$row['message_id'];
+                $offer=vp3_ad_message_offer($db,$owner,$chat,$message,true);
+                $option=vp3_option_resolve($db,$offer,$view['option']['id'],$in['option_version']??0,true);
+                return vp3_option_checkout($db,$owner,$chat,$message,$offer,$option);
+            }
             return vp3_ad_offer_action($db,$owner,$chat,(int)$row['message_id'],$action==='try_on_shop'?'shop':'save',$row['placement']);
         }
         vp3_look_version($in,$row['version']??'');
@@ -184,6 +207,8 @@ function vp3_look_action(PDO $db,array $user,int $agent,int $chat,array $in):arr
         $version=ad_id();
         ad_query($db,'UPDATE vp3_try_on_looks SET name=?,notes=?,favorite=?,removed=?,version=? WHERE owner_user_id=? AND asset_id=?',
             [$remove?'':trim($in['name']),$remove?'':trim($in['notes']),$remove?0:(int)$in['favorite'],(int)$remove,$version,$owner,$id]);
+        if($remove&&table_exists('vp3_shopping_watches'))ad_query($db,
+            'UPDATE vp3_shopping_watches SET active=0,alert_epoch=0,version=? WHERE shopper=? AND asset_id=?',[ad_id(),$owner,$id]);
         if($remove)ad_query($db,'DELETE FROM vp3_try_on_pairs WHERE owner_user_id=? AND agent_id=? AND conversation_id=?
             AND (left_asset=? OR right_asset=?)',[...$scope,$id,$id]);
         return ['version'=>$version];

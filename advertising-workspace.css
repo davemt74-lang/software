@@ -49,3 +49,10 @@
 @media (max-width: 960px) {
   .advertising-workspace .layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+#options {margin:1.25rem 0;overflow-wrap:anywhere}
+#options summary {cursor:pointer;font-weight:650;padding:.75rem 0}
+#options .product-option {border-top:1px solid #8494a64d}
+#options .option-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.8rem;align-items:end}
+#options .option-grid small {grid-column:1/-1;line-height:1.5}
+#options .option-grid :is(input,select,label) {min-width:0;max-width:100%;box-sizing:border-box}
