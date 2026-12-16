@@ -50,7 +50,9 @@ echo json_encode($seed,JSON_THROW_ON_ERROR);`));
     fs.writeFileSync(fixtureFile, source);
     fs.writeFileSync(path.join(fixture.root, 'chat.php'), `<?php
 require __DIR__.'/includes/bootstrap.php';
-ob_start();music_chat_http_page_v1();$html=ob_get_clean();
+// This account's history, preferences and player sessions use conversation 43.
+// A fresh Chat request must select that feed even after the link is consumed.
+ob_start();music_chat_http_page_v1(43);$html=ob_get_clean();
 $history=['endpoint'=>'/api/music-history-v1.php','csrf'=>csrf_token(),'userId'=>(int)($_SERVER['HTTP_X_USER']??11),
     'agentId'=>(int)($_GET['agent_id']??7)];
 $runtime='<script>window.VP3_MUSIC_HISTORY_CONFIG_V1='.json_encode($history,JSON_HEX_TAG|JSON_HEX_AMP).';</script>'
