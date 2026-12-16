@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.0
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: pa1-fixture
           MYSQL_DATABASE: profile_authority_ci
@@ -896,7 +896,7 @@ jobs:
     timeout-minutes: 8
     services:
       mysql:
-        image: mysql:8.0
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: test-root-password
           MYSQL_DATABASE: operator_worker_ci
@@ -958,7 +958,7 @@ jobs:
     timeout-minutes: 8
     services:
       mysql:
-        image: mysql:8.0
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: fixture-only-root
           MYSQL_DATABASE: operator_owner_ci
