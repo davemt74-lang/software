@@ -128,7 +128,9 @@ try{
   await main.goto('/phone-tracking.php');
   await phone.goto('/phone-location.php');
   await phone.getByRole('tab',{name:'Location',exact:true}).click();
+  await main.locator('#phone-selector').click();
   await main.locator('[data-focus="'+device.id+'"]').click();
+  await main.locator('#phone-section-trips').click();
   await main.getByLabel('Trip destination').selectOption({label:'East Market'});
   await main.getByRole('button',{name:'On my way',exact:true}).click();
   const ownerPanel=main.locator('#phone-drive-discovery'),phonePanel=phone.locator('#phone-drive-discovery');
@@ -181,10 +183,12 @@ try{
   assert.equal(await main.evaluate(()=>window.placeDialDraft),null,'synthetic card clicks do not open the owner dialer');
   await ownerCall.click();
   assert.deepEqual(await main.evaluate(()=>window.placeDialDraft),{number:'+16025550137',name:'Northside Tacos',source:'Call restaurant'});
+  await main.locator('#phone-section-location').click();
   const memoryPanel=main.locator('#phone-location-memory');
   await memoryPanel.getByText('Location memory',{exact:true}).click();
   await memoryPanel.getByText('Private to your account.',{exact:true}).waitFor();
   assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0,'using the dialer does not confirm a stop');
+  await main.locator('#phone-section-trips').click();
   assert.equal(await phonePanel.getByRole('button',{name:/Save this stop|More like this|We stopped here/}).count(),0,'companion cards have no owner memory controls');
   assert.equal((await phoneAPI(handset,'location_memory_write',{choice:'save',...keys,stop_id:'node:1'})).status(),422);
   const restaurant=ownerPanel.locator('li').filter({hasText:'Northside Tacos'});
@@ -195,8 +199,10 @@ try{
   await restaurant.getByText('Stop saved.',{exact:true}).waitFor();
   await restaurant.getByRole('button',{name:/More like this/}).click();
   await restaurant.getByText('Preference saved for future suggestions.',{exact:true}).waitFor();
+  await main.locator('#phone-section-location').click();
   assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0);
   await memoryPanel.getByRole('heading',{name:'Preferences'}).waitFor();
+  await main.locator('#phone-section-trips').click();
   const mapCalls=calls.filter(call=>call.path==='/interpreter');
   assert.equal(mapCalls.length,1,'an active window triggers one map scan');
   assert.doesNotMatch(mapCalls[0].query,/-112\.1600/,'map search receives the ahead window, away from the live origin');
@@ -235,8 +241,10 @@ try{
   await phonePanel.waitFor({state:'hidden'});
   assert.equal(await phonePanel.locator('.phone-drive-call').count(),0);
   await phone.locator('.phone-trip-road-route').waitFor({state:'detached'});
+  await main.locator('#phone-section-location').click();
   await memoryPanel.getByRole('button',{name:'We stopped here',exact:true}).click();
   await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).waitFor();
+  await main.locator('#phone-section-trips').click();
   await main.getByRole('button',{name:'End trip',exact:true}).click();
   await ownerPanel.waitFor({state:'hidden'});
   const history=main.locator('#phone-trip-history');
@@ -244,6 +252,7 @@ try{
   await history.getByText(/East Market · /).click();
   await history.getByRole('button',{name:'Remember this trip',exact:true}).click();
   await history.getByText('Saved to your private Location memory.',{exact:true}).waitFor();
+  await main.locator('#phone-section-location').click();
   await memoryPanel.getByRole('heading',{name:'Remembered trips'}).waitFor();
   await memoryPanel.getByRole('button',{name:/Forget confirmed visits entry/}).click();
   await memoryPanel.getByText('Memory removed.',{exact:true}).waitFor();
@@ -253,7 +262,9 @@ try{
   const favorite=(await data(await ownerAPI('save_destination',{name:'Coffee stop',latitude:33.451,longitude:-112.055,favorite:true}))).place;
   const favoriteFuel=await data(await ownerAPI('save_destination',{name:'Market Fuel',latitude:33.45,longitude:-112.06,favorite:true}));
   await main.reload();
+  await main.locator('#phone-selector').click();
   await main.locator('[data-focus="'+device.id+'"]').click();
+  await main.locator('#phone-section-trips').click();
   await main.getByLabel('Trip destination').selectOption({label:'East Market'});
   await main.getByRole('checkbox',{name:'Share live route and driving ETA'}).check();
   await desktop.setGeolocation({...origin,latitude:33.4501});
@@ -421,6 +432,7 @@ try{
 
   await data(await ownerAPI('owner_trip_end',{device_id:device.id,share_ref:trip.share_ref}));
   await desktop.setGeolocation(origin);
+  await main.locator('#phone-section-trips').click();
   await main.getByLabel('Trip destination').selectOption({label:'East Market'});
   await main.getByRole('checkbox',{name:'Share live route and driving ETA'}).check();
   await main.getByRole('button',{name:'On my way',exact:true}).click();

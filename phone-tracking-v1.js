@@ -746,6 +746,7 @@
     linkedDevice = null;
     if (id !== selectedId) followId = '';
     selectedId = id;
+    dashboard?.choose();
     if (selected()) focusPoint(selected());
     render();
     void loadDestinations();
@@ -781,6 +782,13 @@
   }
   // The map remains the main workspace. These tabs are scoped to its selected phone.
   let profileTab='communication',profileDevice='',profileSignature='';
+  const dashboard=!chatPairing&&window.VP3PhoneDashboardV1?.({
+    root,detail,list,element,request,connection,timestamp,refresh,selected,selectDevice,
+    state:d=>stateLabels[effectiveState(d)],profile:key=>{
+      if(key!==profileTab){profileTab=key;profileSignature='';renderCommunication(selected());}
+    }
+  });
+  if(!linkedDevice&&dashboard?.savedId)selectedId=dashboard.savedId;
   const exchange=window.VP3PhoneInformationV1?.({request,onChanged:()=>{void refresh();}});
   const dialerOwner=window.VP3RemoteDialerV1?.owner({request:dialerOwnerRequest});
   const managedOwner=window.VP3ManagedCallUIV1?.owner({request:managedOwnerRequest,directRoot:dialerOwner?.root,openBrowser:(d,source)=>{
@@ -1192,12 +1200,13 @@
       }
     }
     // A link from private Chat refers to one specific phone, even after access changes.
-    if (linkedDevice !== null) selectedId = approved.find(d => d.id === linkedDevice && (initialHealth||initialInformation||initialManaged||initialTrip||d.allow_location))?.id || '';
+    if (linkedDevice !== null) selectedId = approved.find(d => d.id === linkedDevice && (initialHealth||initialInformation||initialManaged||initialTrip||dashboard?.linked||d.allow_location))?.id || '';
     else if (!approved.some(d => d.id === selectedId)) selectedId = approved[0]?.id || '';
     if (!devices.some(d => d.id === followId && hasPoint(d))) followId = '';
     camera.update(approved);
     renderList(approved);
     renderDetail(selected());
+    dashboard?.bind(selected(),approved,available&&!writing);
     dialerOwner?.bind(selected(),available&&!document.hidden);
     managedOwner?.bind(selected(),available&&!document.hidden);
     if(openManagedFromLink&&selected()&&(!linkedDevice||selected().id===linkedDevice)&&available){openManagedFromLink=false;managedOwner?.setMode('managed');}
@@ -1233,6 +1242,7 @@
     }
   }
   function clearView(keepTrips=false) {
+    dashboard?.clear();
     clearReceipt();
     ownerShare?.clear(keepTrips);
     delayIntent=null;
@@ -1260,7 +1270,7 @@
   async function request(action, fields, keepalive=false) {
     const url = new URL(root.dataset.endpoint, location.href);
     const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',keepalive,headers:{'X-VP3-Working-Attention':root.dataset.binding, Accept:'application/json'}};
-    if (['state','history','trip_history','location_memory','places','information_list','push_status','push_notice'].includes(action)) {
+    if (['dashboard','dashboard_catalog','dashboard_transcripts','state','history','trip_history','location_memory','places','information_list','push_status','push_notice'].includes(action)) {
       url.searchParams.set('action',action);
       for (const [key,value] of Object.entries(fields || {})) url.searchParams.set(key,value);
     }
@@ -1324,6 +1334,7 @@
         resumeSelection = null;
       }
       render();
+      dashboard?.poll();
       if (!chatPairing) void archive.refresh();
       if(selected())void loadDestinations();
     } catch (error) {

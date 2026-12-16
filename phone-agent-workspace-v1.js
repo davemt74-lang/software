@@ -117,7 +117,7 @@
   }
   window.VP3PhoneAgentWorkspaceContractV1=Object.freeze({status,item,page,detail,scopeResponse,createState});
 
-  window.VP3PhoneAgentWorkspaceV1=({shell,health,readReplies,seenReplies})=>{
+  window.VP3PhoneAgentWorkspaceV1=({shell,health,readReplies,seenReplies,onAccessChange})=>{
     const root=document.getElementById('phone-location'),panel=document.getElementById('phone-agent');
     const host=document.getElementById('phone-agent-workspace'),enrollment=document.getElementById('phone-agent-enrollment');
     if(!root||!panel||!host||!enrollment||!shell)return null;
@@ -715,7 +715,9 @@
         }else if(requested&&value.state==='sign_in_required'){
           checkNote='The phone could not be verified. Check the connection in Phone settings.';
         }
+        const accessChanged=owner?.state!==value.state||owner?.enrollment_revision!==value.enrollment_revision;
         acceptStatus(value);statusAt=Date.now();
+        if(requested||accessChanged)onAccessChange?.();
       }catch(error){
         if(device?.id===held&&serial===statusSerial&&error.name!=='AbortError'){
           health?.failed('inbox',error);

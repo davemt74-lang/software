@@ -162,7 +162,7 @@ try {
     } elseif(in_array($action,['phone_targets','phone_send'],true)){
         if(!is_string($canvasId)||!is_int($revision)||$revision<1)throw new InvalidArgumentException('Choose a saved Canvas version.');
         require_once dirname(__DIR__).'/includes/coding-canvas-phone-v1.php';
-        $result=vp3_coding_canvas_phone_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$action,(array)$input);
+        $result=vp3_coding_canvas_phone_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$action,['dashboard'=>true]+(array)$input);
     } elseif ($action === 'start_email') {
         $request = $input->request_id ?? null;
         if (!is_string($request)) throw new InvalidArgumentException('Choose an exact email Canvas request.');

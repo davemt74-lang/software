@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  window.VP3PhoneShellV1=({chat,openCamera,refreshInbox})=>{
+  window.VP3PhoneShellV1=({chat,openCamera,refreshInbox,request,openApp})=>{
     const get=id=>document.getElementById('phone-'+id),root=get('location'),menu=get('user-menu');
     if(!root||!menu||!chat)return null;
     const summary=menu.querySelector('summary');
@@ -20,7 +20,7 @@
         const target=get('notification-switch');if(target&&!target.hidden&&!target.disabled)target.focus({preventScroll:true});
       }
     }
-    const home=window.VP3PhoneHomeV1?.({chat,open,openCamera,refreshInbox});
+    const home=window.VP3PhoneHomeV1?.({chat,open,openCamera,refreshInbox,request,openApp});
     for(const button of root.querySelectorAll('[data-phone-open]'))button.addEventListener('click',event=>{
       if(event.isTrusted)void open(button.dataset.phoneOpen);
     });
@@ -42,6 +42,6 @@
       const pending=device?.communication?.information_pending,known=Number.isSafeInteger(pending)&&pending>=0;
       const count=get('requests-count');count.hidden=!active||!known||pending===0;count.textContent=known&&pending>0?String(Math.min(99,pending))+(pending>99?'+':''):'';
     }
-    return {bind,show:view=>home?.show(view),launchChat:()=>home?.launchChat(),openNotifications:()=>open('notifications')};
+    return {bind,refreshApps:()=>home?.refreshApps?.(),show:view=>home?.show(view),launchChat:()=>home?.launchChat(),openNotifications:()=>open('notifications')};
   };
 })();

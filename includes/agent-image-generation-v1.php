@@ -529,6 +529,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         try{
             $ticket=vp3_ai_service_usage_begin_v1($pdo,$user,'image_generation',$target['provider'],$target['model'],$funding,$inputTokens,$maxOutput,[
                 'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'run_id'=>(int)$row['run_id'],
+                'phone_canvas_generation'=>$canvasApp?$row['generation_id']:null,
                 'stage'=>$edit&&($config['mode']??'')!=='marketing_scene'?'edit':'generate','attempt_key'=>'image:'.$row['generation_id'],
                 'job_tokens'=>$policy['job_tokens'],'daily_tokens'=>$policy['daily_tokens'],'monthly_tokens'=>$policy['monthly_tokens'],
                 'billing_scope'=>'image_generation','required'=>$policy['configured']||$funding==='own_key',
@@ -548,6 +549,13 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         // Commit the dispatch marker while account funding and credentials are stable.
         $pdo->beginTransaction();
         vp3_ai_service_usage_lock_owner_v1($pdo,(int)$user['id']);
+        if(!empty($ticket['phone_origin'])){
+            $bound=$ticket['phone_control'];
+            $d=vp3_phone_row_v1($pdo,(int)$user['id'],$bound['keys'][1]);
+            $current=vp3_phone_dashboard_control_v1($pdo,$d);
+            if($current['revision']!==$bound['revision']||$current['account_revision']!==$bound['account_revision']
+                ||(int)$d['generation']!==(int)$bound['keys'][5])throw new RuntimeException('service_policy_denied');
+        }
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         if($edit){
             vp3_image_run_v1($pdo,$user,$row,true);

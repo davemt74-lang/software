@@ -19,7 +19,8 @@ $first=vp3_coding_canvas_save_draft_v1($pdo,$owner,0,8,$canvas,'Phone checklist'
 if(($argv[2]??'')==='with-draft'){
     vp3_coding_canvas_mark_tested_v1($pdo,$owner,0,$canvas,1,$first['state']['revision']);
     vp3_coding_canvas_activate_v1($pdo,$owner,0,$canvas,1,null);
-    vp3_coding_canvas_save_draft_v1($pdo,$owner,0,8,$canvas,'Phone checklist',[
+    $second=vp3_coding_canvas_save_draft_v1($pdo,$owner,0,8,$canvas,'Phone checklist',[
         'html'=>'<h1>Phone checklist</h1><p>Reviewed second version arrived.</p>','css'=>'','js'=>''],[],0,null,1);
+    vp3_coding_canvas_mark_tested_v1($pdo,$owner,0,$canvas,2,$second['state']['revision']);
 }
 echo json_encode(['canvas_id'=>$canvas,'revision'=>1,'conversation_id'=>8],JSON_THROW_ON_ERROR);

@@ -164,6 +164,9 @@ function vp3_phone_communication_save_v1(PDO $pdo,array $d,array $input,int $now
         vp3_phone_communication_require_v1($q->rowCount()===1,409);
     }
     vp3_phone_information_fence_v1($pdo,$before,$r,$now);
+    if(function_exists('vp3_phone_dashboard_ready_v1')&&vp3_phone_dashboard_ready_v1($pdo)){
+        vp3_phone_dashboard_event_v1($pdo,$d,$holder?'Holder':'Owner','Permissions','Calls and requests','updated',$r['profile_id'].':'.$r['revision']);
+    }
     require_once __DIR__.'/phone-managed-callback-schema-v1.php';
     vp3_managed_callback_revoke_v1($pdo,(int)$d['owner_user_id'],$d['id'],$now);
     return vp3_phone_communication_view_v1($r,$holder);

@@ -91,8 +91,10 @@ try{
     const state=await phoneAPI(handset,'status');
     await phoneAPI(handset,'push_register',{device_id:firstId,subscription_revision:state.device.push.revision,confirmed:true,key_id:pushConfig.key_id,subscription:{endpoint:'https://web.push.apple.com/Qhttp_fixture_'+firstId,expirationTime:null,keys:{p256dh:pushConfig.public_key,auth:randomBytes(16).toString('base64url')}}});
   }
-  await main.locator('[data-focus="'+firstId+'"]').click();
+  await main.locator('#phone-selector').click();await main.locator('[data-focus="'+firstId+'"]').click();
+  await main.locator('#phone-section-trips').click();
   await main.locator('#phone-owner-share-duration').selectOption('15');
+  if(!tripMode)await main.locator('#phone-section-location').click();
   await phone.getByRole('tab',{name:'Location',exact:true}).click();
   assert.equal(await phone.locator('#phone-owner-map').isVisible(),true);
   assert.equal(await phone.locator('#phone-connection #phone-checkins').count(),0);
@@ -305,11 +307,11 @@ try{
     await main.reload();
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Paused · On my way/}).waitFor();
     await phone.getByRole('button',{name:'Got it',exact:true}).waitFor();
-    await main.locator('[data-focus="'+firstId+'"]').click();
+    await main.locator('#phone-selector').click();await main.locator('[data-focus="'+firstId+'"]').click();
     await main.locator('#phone-owner-trip-delay summary').waitFor();
     const resume=main.getByRole('button',{name:'Resume trip',exact:true});
     await resume.waitFor();
-    await main.getByText(/Your GPS · Paused · Last GPS.*±8 m/).waitFor();
+    await main.locator('#phone-view-trips').getByText(/Your GPS · Paused · Last GPS.*±8 m/).waitFor();
     const fixesWhilePaused=fixes;
     await handset.setOffline(true);
     await phone.locator('#phone-owner-gps-health').filter({hasText:/This phone · Offline/}).waitFor();
@@ -537,7 +539,9 @@ try{
     assert.equal(pretrip.owner_location.point,null,'the pickup request does not start owner sharing');
     assert.equal(pretrip.location_state,'off','one-time pickup GPS does not enable receiver sharing');
     assert.ok(pretrip.owner_location.pickup_request?.pickup_ref);
+    await main.locator('#phone-selector').click();
     await main.locator('[data-focus="'+firstId+'"] small').filter({hasText:'Pickup requested'}).waitFor();
+    await main.locator('#phone-selector').click();
     await acceptPickup.click();
     await phone.locator('#phone-owner-destination-legend').filter({hasText:'Pickup pin'}).waitFor();
     const acceptedPickup=(await phoneAPI(handset,'status')).device.owner_location;

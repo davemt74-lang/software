@@ -2,7 +2,8 @@
   'use strict';
   const boot=()=>{
     const root=document.querySelector('.vp3-orb-root'),adapter=window.VP3_ORB_ADAPTER;
-    if(!root||!adapter||root.dataset.motionInstalled)return;
+    // A page with a dedicated launcher slot keeps the control clear of its forms.
+    if(!root||!adapter||root.dataset.motionInstalled||document.body?.dataset?.orbDocked==='true')return;
     root.dataset.motionInstalled='true';
     const key=`vp3:orb-motion:${adapter.ownerKey}`,reduced=matchMedia('(prefers-reduced-motion: reduce)');
     let enabled=true,disposed=false,frame=0,last=0,target=null,restUntil=performance.now()+2500,pointer=null;
