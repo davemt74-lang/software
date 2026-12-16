@@ -147,7 +147,8 @@
     const more=button('Load more',()=>loadFeed(true),'secondary phone-agent-more');more.hidden=true;
     const callBanner=make('aside','','phone-agent-email-call-banner');callBanner.hidden=true;callBanner.setAttribute('aria-label','Exact email call review');
     const replies=make('section','','phone-inbox-replies');replies.hidden=true;replies.setAttribute('aria-label','Incoming Chat replies');
-    const feed=make('div');feed.append(head,callBanner,filterBar,replies,list,empty,more);
+    const destinationNote=make('p','','phone-agent-feedback');destinationNote.hidden=true;
+    const feed=make('div');feed.append(head,destinationNote,callBanner,filterBar,replies,list,empty,more);
     let replySerial=0;
     function clearReplies(){replySerial++;replies.replaceChildren();replies.hidden=true;}
     async function refreshReplies(){
@@ -192,7 +193,7 @@
       callSettings?.dispose();callSettings=null;callSettingsHost?.remove();callSettingsHost=null;callState?.clear();callBanner.replaceChildren();callBanner.hidden=true;
     }
     function clearPrivate(){
-      feedFailure=false;clearReplies();
+      feedFailure=false;clearReplies();destinationNote.hidden=true;destinationNote.textContent='';
       model.clear();listSerial++;detailSerial++;auditSerial++;sourceRefreshes.clear();disposeCalls();closeNative();scope=null;opened=null;rows=[];nextCursor=null;hasMore=false;loading=false;writing=false;
       list.replaceChildren();detailHost.replaceChildren();detailHost.hidden=true;feed.hidden=false;empty.hidden=true;more.hidden=true;message('');
       shell.setAgent({enabled:false});
@@ -344,12 +345,13 @@
         }
       }
       for(const node of retained.values())node.remove();
-      empty.hidden=rows.length>0||loading||feedFailure||hasMore;empty.textContent=selected==='needs_you'?'Nothing in this view needs your decision.':selected==='history'?'No completed or acknowledged items in this view yet.':selected==='for_you'?'Your Agent’s results will appear here.':'Your Agent has no current results to show here.';
+      empty.hidden=rows.length>0||loading||feedFailure||hasMore;empty.textContent=selected==='needs_you'?'Nothing in this view needs your decision.':selected==='history'?'No completed or acknowledged items in this view yet.':selected==='for_you'?'Your Agent’s results will appear here.':'Email drafts, generated images, canvases and other private results will appear here.';
       controls();renderCallProgress();
     }
     function reportFeed(result){
       renewed=false;
-      if(result.missing)health?.report('inbox','warn','Partial','Some Inbox sources could not load');
+      if(scope?.conversation_id===0)health?.report('inbox','warn','Check Agent','Inbox approved. The selected Agent has no private Chat.');
+      else if(result.missing)health?.report('inbox','warn','Partial','Some Inbox sources could not load');
       else health?.report('inbox','ok',result.items.length?'Loaded':'Empty',result.items.length?'Inbox items available':'No items in this view');
     }
     async function loadFeed(append=false,{silent=false}={}){
@@ -567,9 +569,9 @@
       }catch(error){failure(error,capture);return false;}
     }
     function approvalHelp(){
+      if(owner?.approval_reason==='discussion_unavailable')return 'Inbox permission is saved. The server could not find a private Chat for that Agent. Check the selected Agent in Phone Tracking → Permissions.';
       const reason={owner_session_only:'The owner previously used a signed-in session.',pairing_changed:'The saved approval belongs to an earlier pairing.',
-        renew_approval:'The saved approval needs confirmation.',agent_unavailable:'The approved Agent is unavailable.',
-        discussion_unavailable:'The approved conversation is unavailable.'}[owner?.approval_reason];
+        renew_approval:'The saved approval needs confirmation.',agent_unavailable:'The approved Agent is unavailable.'}[owner?.approval_reason];
       return reason?reason+' In Phone Tracking, select #'+device.id.slice(0,8)+' → Permissions. Confirm the Agent and Allow Inbox access, then Save Inbox access.':'';
     }
     function renderEnrollment(note=''){
@@ -635,6 +637,8 @@
       const changed=!next||!scope||scope.device_id!==next.device_id||scope.scope_revision!==next.scope_revision||scope.enrollment_revision!==next.enrollment_revision;
       if(changed)clearPrivate();value.counts=value.counts||(!changed&&previousCounts)||{unread:0,needs_action:0,complete:false};owner=value;
       if(next){gate.hidden=true;feed.hidden=Boolean(opened);scope=changed?next:Object.assign(scope,next);model.bind([next.device_id,next.enrollment_revision,next.scope_revision].join('/'));heading.textContent=value.agent.name||'Your Agent';
+        destinationNote.hidden=scope.conversation_id!==0;
+        destinationNote.textContent=destinationNote.hidden?'':'Inbox is approved. '+scope.agent_name+' has no private Chat. In Phone Tracking → #'+device.id.slice(0,8)+' → Permissions, choose the Agent that creates your drafts and images, then save Inbox access.';
         setCounts(value.counts);shell.setAgent({enabled:true,unread:value.counts.new_canvases??0,countsComplete:value.counts.complete,defaultView:true});setupCalls();}
       settingsSignature='';renderEnrollment();
       if(!next){
@@ -646,7 +650,8 @@
         };
         if(approvalHelp())health?.report('inbox','warn','Review approval',approvalHelp());
         else health?.report('inbox','warn',...(gateText[value.state]||['Check access','Open Inbox to review access']));
-      }else if(changed)health?.report('inbox','neutral','Approved','Open Inbox or use Check now to verify results');
+      }else if(scope?.conversation_id===0)health?.report('inbox','warn','Check Agent','Inbox approved. The selected Agent has no private Chat.');
+      else if(changed)health?.report('inbox','neutral','Approved','Open Inbox or use Check now to verify results');
       if(next&&visible&&!opened){
         // Keep a populated first page live. Preserve a reader's position in
         // older pages and never replace an open review while they are typing.

@@ -15,7 +15,7 @@ if(!$pdo instanceof PDO||!vp3_phone_push_delivery_ready_v1($pdo)){
 }
 if(in_array('--recover',$argv,true)){
     require_once __DIR__.'/includes/phone-push-cloud-v1.php';
-    $status=vp3_cloud_push_backup_v1($pdo,time());
+    $status=vp3_cloud_push_backup_v1($pdo,time(),null,true);
     echo $status.PHP_EOL;
     exit(in_array($status,['checked','covered','busy'],true)?0:1);
 }

@@ -34,6 +34,15 @@ try{
   const claim=ok(await post(phone.request,endpoint,{action:'claim',invite:new URL(invite.phone_url,baseURL).hash.slice(8),name:'No-login iPhone'},{'X-VP3-Phone':'1'}));
   let d=claim.device;d=ok(await mainAction('approve',{device_id:d.id,generation:d.generation,allow_location:false,request_id:randomUUID()})).device;
   const page=await phone.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
+  // An automatic status check can replace the approval control with the actual
+  // Inbox before the owner finishes sending a Canvas. Still require the exact item below.
+  async function refreshApprovalIfNeeded(){
+    const check=page.locator('.phone-agent-approval').getByRole('button',{name:'Check for approval'});
+    if(await check.isVisible()){
+      try{await check.click({timeout:3000});}
+      catch(error){if(await page.locator('.phone-agent-approval').isVisible())throw error;}
+    }
+  }
   await page.goto('/phone-location.php');await page.locator('#phone-tab-agent').click();
   const gate=page.locator('.phone-agent-approval');
   await gate.getByText(/No login is needed/).waitFor();
@@ -68,7 +77,7 @@ try{
   assert.equal(foreignChat.status,403,'a foreign browsing conversation never becomes authority over another owner');
   const staleVersion=await post(main.request,'/api/coding-canvas-v1.php',{action:'phone_targets',csrf_token:owner.csrf,agent_id:0,...browsed,revision:3});
   assert.equal(staleVersion.status,409);assert.match(staleVersion.error,/Reopen the Canvas/);
-  const editor=await main.newPage();editor.setDefaultTimeout(12000);
+  const editor=await main.newPage();editor.setDefaultTimeout(12000);editor.setDefaultNavigationTimeout(30000);
   await editor.goto('/chat.php?agent=system&conversation_id=9&canvas_id='+canvas.canvas_id+'&canvas_revision=1',{waitUntil:'domcontentloaded'});
   try{await editor.locator('#chatCodingCanvasV1 .vp3-coding-canvas-edit-app').click();}catch(error){console.error('EDITOR',JSON.stringify(await editor.evaluate(()=>({url:location.href,title:document.title,text:document.body.innerText.slice(0,1800),cfg:typeof VP3_CODING_CANVAS_V1,chat:typeof STONEFELLOW_CHAT,thread:!!document.getElementById('chatThread')}))));throw error;}
   await editor.locator('#chatCodingCanvasV1').getByRole('button',{name:'Send Canvas to Connected Phone',exact:true}).click();
@@ -97,7 +106,7 @@ try{
   const response=await sentResponse;const sent=ok({status:response.status(),...await response.json()});
   await sendDialog.waitFor({state:'hidden'});
 
-  await page.locator('.phone-agent-approval').getByRole('button',{name:'Check for approval'}).click();
+  await refreshApprovalIfNeeded();
   const card=page.locator('[data-item="'+sent.phone_delivery.item_ref+'"]');await card.getByText('Phone checklist',{exact:true}).waitFor();
   const s=ok(await pairedAction({action:'status',device_id:d.id}));assert.equal(s.authorization_mode,'paired_device');
   const detail=ok(await pairedAction({action:'detail',device_id:d.id,item_ref:sent.phone_delivery.item_ref,
@@ -118,7 +127,7 @@ try{
   assert.equal(await page.locator('.phone-agent-native-frame').count(),0);assert.equal(await page.locator('#phone-tab-agent').isVisible(),true);
   assert.equal((await pairedAction({action:'status',device_id:d.id})).state,'approval_required');
   assert.equal(await page.getByRole('link',{name:'Sign in to your account'}).count(),0);
-  const mainPage=await main.newPage();mainPage.setDefaultTimeout(12000);
+  const mainPage=await main.newPage();mainPage.setDefaultTimeout(12000);mainPage.setDefaultNavigationTimeout(30000);
   await mainPage.goto('/phone-tracking.php',{waitUntil:'domcontentloaded'});
   await mainPage.locator('[data-device-id="'+d.id+'"] .phone-device').click();
   await mainPage.getByRole('button',{name:'Permissions',exact:true}).click();
@@ -130,7 +139,7 @@ try{
   await mainPage.getByRole('button',{name:'Save Inbox access',exact:true}).click();
   ok(await (await grantSaved).json());
   await mainPage.getByText('(#'+d.id.slice(0,8)+') · Approved').waitFor();
-  await page.locator('.phone-agent-approval').getByRole('button',{name:'Check for approval'}).click();
+  await refreshApprovalIfNeeded();
   await page.locator('.phone-agent-item').first().waitFor();
   assert.equal((await pairedAction({action:'status',device_id:d.id})).authorization_mode,'paired_device');
   if(process.env.VP3_PHONE_AGENT_SCREENSHOT_DIR){

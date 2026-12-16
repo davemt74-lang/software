@@ -867,7 +867,7 @@
         pairing_changed:'The earlier approval belongs to a different pairing. Check this phone’s number before approving.',
         owner_session_only:'Inbox access currently requires a signed-in owner. Approve this phone for use without sign-in.',
         agent_unavailable:'The saved Agent is unavailable. Choose an active Agent.',
-        discussion_unavailable:'The saved conversation is unavailable. Check the selected Agent and its private Chat.'
+        no_private_chat:'Inbox is approved. This Agent has no private Chat. Choose the Agent where you create drafts and images, or use + in Chats to start a conversation with this Agent.'
       }[access?.approval_reason];
       const grant=element('button','Save Inbox access','phone-primary');grant.type='submit';grant.disabled=writing||access?.ready!==true;
       agentForm.append(element('h4','Inbox access'),element('p',d.name+' (#'+d.id.slice(0,8)+') · '+(access?.enabled?'Approved':'Not approved'),'phone-detail-meta'),allowLabel,element('p','Share private email review and confirmed sends, canvases, images and results from the selected Agent. For requests, also select Allow information requests below and save permissions.'),agentChoice,grant);
@@ -876,7 +876,7 @@
       if(mainAgent){
         const advice=element('p',undefined,'phone-detail-meta');
         const explain=()=>{advice.hidden=!agentChoice.value||Number(agentChoice.value)===mainAgent.id;
-          advice.textContent='For Main Feed email alerts, choose '+mainAgent.name+' and save Inbox access.';};
+          advice.textContent='For Main Feed drafts, images and email alerts, choose '+mainAgent.name+' and save Inbox access.';};
         agentChoice.addEventListener('change',explain);explain();agentForm.insertBefore(advice,grant);
       }
       if(access?.ready!==true)agentForm.append(element('p','Run Database Upgrade to enable approval from the main app.'));

@@ -143,6 +143,13 @@ try {
     }
     unset($result['token']);
     vp3_phone_http_send_v1($result);
+    // The authenticated, committed status response is complete before any CLI wake-up.
+    if($action==='status'&&isset($result['device']['push']['delivery'])){
+        try{
+            require_once dirname(__DIR__).'/includes/phone-push-cron-v1.php';
+            vp3_phone_push_after_status_v1($result['device'],time());
+        }catch(Throwable){error_log('VP3 notification recovery unavailable. Check the dedicated cron in Admin Phone.');}
+    }
 } catch (Throwable $error) {
     vp3_phone_http_error_v1($error);
 }

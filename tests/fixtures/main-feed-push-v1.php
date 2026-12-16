@@ -19,6 +19,17 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check($control('status')['state']==='off'&&vp3_cloud_push_backup_v1($db,$now)==='off','both senders respect admin Off');
         vp3_phone_push_configure_v1($db,$admin,true,$now);
         vp3_phone_push_delivery_configure_v1($db,$admin,['enabled'=>true,'subject'=>'mailto:worker@example.test','revision'=>1],$now);
+        require_once dirname(__DIR__,2).'/includes/phone-push-cron-v1.php';
+        $device=['status'=>'approved','push'=>['state'=>'registered','default_enabled'=>true,
+            'delivery'=>['enabled'=>true,'state'=>'worker_unavailable']]];
+        $due=static fn(array $extra)=>vp3_phone_push_wake_due_v1(array_replace_recursive($device,$extra),$now);
+        ppd_check($due([])&&!$due(['status'=>'pending'])&&!$due(['push'=>['state'=>'off']])
+            &&!$due(['push'=>['default_enabled'=>false]])&&!$due(['push'=>['delivery'=>['enabled'=>false]]]),
+            'only an approved subscribed phone with delivery enabled may request overdue recovery');
+        $recent=static fn(string $code,int $age)=>$due(['push'=>['delivery'=>['state'=>'ready',
+            'worker'=>['code'=>$code,'last_observed_epoch'=>$now-$age]]]]);
+        ppd_check(!$recent('ready',70)&&!$recent('cloud_backup',70)&&!$recent('temporary_run',59)&&$recent('temporary_run',60),
+            'a temporary check-in allows another wake after one minute without competing with scheduled workers');
         $status=$control('status');
         ppd_check($status['state']==='worker_unavailable'&&!$status['subscribed'],'owner sees a missing cron before registration');
         $sub=['endpoint'=>'https://web.push.apple.com/Qowner_'.bin2hex(random_bytes(16)),'expirationTime'=>null,
