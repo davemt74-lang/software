@@ -93,11 +93,13 @@ function vp3_plan_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,
     if($op==='forget')$b['history']=[];
     elseif(!$target){
         vp3_plan_require_v1(is_array($input['spec']??null),422);
+        $facts['priority']=vp3_pref_live_v1($pdo,$uid,$aid,$cid,$scope)['priority']??null;
         $preview=vp3_plan_preview_v1($input['spec'],$roles,$facts,$now);
         if($op==='preview')return ['preview'=>$preview,'revision'=>$revision];
         vp3_plan_require_v1($preview['token']===($input['token']??null)&&count($b['projects'])<3);
         foreach($b['projects'] as $entry)vp3_plan_require_v1(vp3_task_list_key_v1($entry['spec']['goal'])!==vp3_task_list_key_v1($preview['spec']['goal']));
         $id=bin2hex(random_bytes(16));$b['projects'][$id]=vp3_plan_create_v1($pdo,$user,$principal,$cid,$preview,$id,$now);
+        if(!empty($preview['applied']))$b['projects'][$id]['preference']=$facts['priority']['run'];
     }else{
         $id=$input['id']??null;vp3_plan_require_v1(is_string($id)&&isset($b['projects'][$id]));
         $p=$b['projects'][$id];$view=vp3_plan_view_v1($id,$p,$facts,$roles,$now);
@@ -157,6 +159,7 @@ function vp3_plan_board_v1(PDO $pdo,array $user,int $aid,int $cid,string $scope,
             }
         }
         if(isset($b['projects'][$id]))$b['projects'][$id]=$p;
+        else vp3_pref_close_v1($pdo,$uid,$aid,$scope,$p,$b['history'][0]);
     }
     $b['history']=array_slice($b['history'],0,18);
     $revision=vp3_personal_setting_store_v1($pdo,$uid,$aid,'directory','project_plans',$revision,$b);

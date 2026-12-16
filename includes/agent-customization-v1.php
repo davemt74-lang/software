@@ -36,6 +36,8 @@ function vp3_personal_setting_store_v1(PDO $pdo,int $owner,int $agent,string $sp
         &&vp3_dashboard_prompts_valid_v1($specialist,$body);
     $hardware=$specialist==='hardware'&&$name==='notices'&&count($body)===2
         &&is_int($body['bench']??null)&&$body['bench']>=0&&is_int($body['offer']??null)&&$body['offer']>=0;
+    $preferences=$specialist==='directory'&&$name==='personal_preferences'
+        &&function_exists('vp3_pref_valid_v1')&&vp3_pref_valid_v1($body);
     $plans=$specialist==='directory'&&$name==='project_plans'
         &&function_exists('vp3_plan_valid_v1')&&vp3_plan_valid_v1($body);
     $strategies=$specialist==='directory'&&$name==='strategy_library'
@@ -43,7 +45,7 @@ function vp3_personal_setting_store_v1(PDO $pdo,int $owner,int $agent,string $sp
     $improvements=$specialist==='directory'&&$name==='improvement_reports'
         &&function_exists('vp3_improve_valid_v1')&&vp3_improve_valid_v1($body);
     $learning=$name==='response_learning'&&function_exists('vp3_response_valid_v1')&&vp3_response_valid_v1($specialist,$body);
-    if(!$pdo->inTransaction()||!($education||$operator||$trial||$home||$directory||$prompts||$learning||$hardware||$improvements||$strategies||$plans))throw new LogicException('Unsupported personal setting.');
+    if(!$pdo->inTransaction()||!($education||$operator||$trial||$home||$directory||$prompts||$learning||$hardware||$improvements||$strategies||$plans||$preferences))throw new LogicException('Unsupported personal setting.');
     $args=[$revision+1,json_encode($body,JSON_THROW_ON_ERROR|($prompts?JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES:0)),$owner,$agent,$specialist,$name];
     if(!$revision){
         $q=$pdo->prepare('INSERT INTO agent_personal_settings_v1 (revision,body_json,owner_user_id,agent_id,specialist,setting_name) VALUES(?,?,?,?,?,?)');

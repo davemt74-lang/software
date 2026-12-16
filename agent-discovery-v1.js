@@ -1061,6 +1061,38 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
           if(!anchor)body.replaceChildren(row(button('Reload library',()=>void strategies()),button('Improvements',()=>void improvements())));
         }finally{clearTimeout(limit);request=null;back.disabled=false;body.inert=false;}
       }
+      async function showPreferences(fields={decision:'review'},render=null){
+        if(!visible()||request||!leave())return;
+        dashboard?.dispose();dashboard=null;activity=null;clearTimeout(timer);
+        const req=new AbortController(),limit=setTimeout(()=>req.abort(),20000);
+        request=req;title.textContent='What my agent has learned';back.hidden=false;back.disabled=true;
+        body.inert=true;status.textContent='Reviewing private preferences…';
+        let message='Could not confirm this change. Reload to see what was saved.';
+        try{
+          const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',signal:req.signal,
+            headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding},
+            body:JSON.stringify({owner,agent,cid,scope,csrf_token:csrf,action:'specialist_learning',operation:'preferences',...fields})});
+          const data=await response.json(),s=data.state,b=s?.preferences;
+          if(response.status===403)message='Open your private Main Feed to review preferences.';
+          if(response.status===409)message='Your evidence or choices changed. Reload to review them again.';
+          if(!response.ok||!visible()||data.ok!==true||s?.owner!==owner||s.agent!==agent||s.cid!==cid||s.scope!==scope||
+            !Number.isSafeInteger(b?.revision)||req.signal.aborted)throw Error('Unconfirmed');
+          status.textContent='';
+          if(render){render(b);return;}
+          if(!Array.isArray(b.items)||!Array.isArray(b.history)||!b.token)throw Error('Unconfirmed');
+          const moduleUrl=new URL('../agent-preferences-v1.js',url);
+          moduleUrl.searchParams.set('v',s.preferences_version||'1');
+          const {mountPreferences}=await import(moduleUrl.href);
+          if(!visible()||req.signal.aborted)throw Error('Unconfirmed');
+          mountPreferences({body,modal,node,button,row,hint,board:b,send:showPreferences,focus:fields.field,
+            returnToReview:()=>void improvements()});
+        }catch{
+          if(!visible()){modal.close();return;}
+          status.textContent=message;modal.scrollTop=0;
+          body.replaceChildren(row(button('Reload preferences',()=>void showPreferences()),button('Improvements',()=>void improvements())));
+        }finally{clearTimeout(limit);request=null;back.disabled=false;body.inert=false;}
+      }
+
       async function plans(fields={decision:'review'},render=null){
         if(!visible()||request||!leave())return;
         dashboard?.dispose();dashboard=null;activity=null;clearTimeout(timer);
@@ -1111,7 +1143,7 @@ let clockOffset=0,activityOnly=false,refreshPost=0,expiresTimer=0,mini=null,mini
         if(board.feed){
           const toggle=button('Main Feed reports '+(board.reports?'on':'off'),()=>send('reports',null,{enabled:!board.reports}));
           toggle.setAttribute('aria-pressed',String(board.reports));
-          intro.append(row(button('Project planner',()=>void plans(),'vp3-d-primary'),button('Strategy library',()=>void strategies()),toggle,reload),hint('When on, VP3 can post one new summary per day for proactive specialists. Only you can see it.'));
+          intro.append(row(button('What my agent has learned',()=>void showPreferences(),'vp3-d-primary'),button('Project planner',()=>void plans()),button('Strategy library',()=>void strategies()),toggle,reload),hint('When on, VP3 can post a private summary at most daily. Your report preference can limit this further.'));
         }else intro.append(row(reload),hint('Open Main Feed to manage reports and review phone projects.'));
         body.replaceChildren(intro);
         if(!board.items.length)intro.append(node('p','No recurring problems or active trials to review.'));

@@ -296,11 +296,12 @@ function vp3_lesson_results_v1(array $saved,array $history):array
         'good'=>$good,'problems'=>$bad,'streak'=>$streak]);
 }
 
-function vp3_lesson_report_v1(array $ctx,array $state,array $history,array $outcomes):array
+function vp3_lesson_report_v1(array $ctx,array $state,array $history,array $outcomes,?array $priority=null):array
 {
     $report=['token'=>vp3_lesson_digest_v1([$ctx,$state,$history,$outcomes]),'revision'=>$state['revision'],'paused'=>$state['paused'],
         'count'=>count($history),'groups'=>[]];
     if($state['paused'])return $report;
+    if($priority)$report['token']=vp3_lesson_digest_v1([$report['token'],$priority]);
     $sets=[];$all=[];
     foreach($outcomes as $id=>$row)$all[$row['key']][$id]=$row;
     foreach($history as $case)$sets[$case['key']][$case['id']]=$case;
@@ -309,7 +310,12 @@ function vp3_lesson_report_v1(array $ctx,array $state,array $history,array $outc
     foreach($sets as $key=>$cases){
         $first=reset($cases);$projectRows=$all[$key]??[];
         $latest=reset($projectRows);
-        $decision=vp3_decision_goal_v1($projectRows,$state['goals'][$key]??null);
+        $personal=$priority&&!isset($state['goals'][$key])&&!isset($state['active'][$key]);
+        $decision=vp3_decision_goal_v1($projectRows,$state['goals'][$key]??($personal?$priority['goal']:null));
+        if($personal){
+            $decision['manual']=false;
+            $decision['why']='Your approved project priority. Choose a different priority for this workflow to override it.';
+        }
         $group=['key'=>$key,'title'=>$first['title']??$latest['title']??'Unavailable strategy','observations'=>[],'decision'=>$decision,
             'retired'=>$state['retired'][$key]??null,'issues'=>[],'proposals'=>[],'active'=>null,'suspended'=>false];
         foreach($cases as $case){
@@ -386,7 +392,9 @@ function vp3_lesson_decide_v1(PDO $pdo,array $ctx,array $input,int $now):array
     $state=vp3_lesson_read_v1($pdo,$ctx);
     $decision=$input['decision']??null;
     $history=vp3_lesson_history_v1($pdo,$ctx,$state,$now,$outcomes);
-    $report=vp3_lesson_report_v1($ctx,$state,$history,$outcomes);
+    require_once __DIR__.'/agent-preference-projects-v1.php';
+    $priority=vp3_pref_phone_v1($pdo,$ctx);
+    $report=vp3_lesson_report_v1($ctx,$state,$history,$outcomes,$priority);
     if($decision==='review')return $report;
     vp3_phone_information_need_v1(($input['revision']??null)===$state['revision']&&($input['token']??null)===$report['token'],409);
     if($decision==='forget'){
@@ -463,7 +471,7 @@ function vp3_lesson_decide_v1(PDO $pdo,array $ctx,array $input,int $now):array
     }
     vp3_lesson_store_v1($pdo,$ctx,$state);
     $state['revision']++;
-    return vp3_lesson_report_v1($ctx,$state,$history,$outcomes);
+    return vp3_lesson_report_v1($ctx,$state,$history,$outcomes,$priority);
 }
 
 // This runs before any messages leave the project transaction. Ordinary

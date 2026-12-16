@@ -151,13 +151,22 @@ function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int
                 ||(isset($feedback[2])&&$feedback[2]!==($prev['activity']??''))))$prev=null;
             $route=[$feedback[0]??$prev['kind'],'correction'];
         }else $route=$songLookup?['media','player']:vp3_everyday_route_v1($query,$tool);
-        if(!$route||!table_exists('agent_personal_settings_v1'))return null;
+        // Unrouted private prose may use owner-approved presentation defaults.
+        // It does not become a specialist observation or a new tool route.
+        if(!$route&&($feedback||$songLookup||!empty($tool['handled'])||isset($tool['tool_receipt'])
+            ||trim($query)===''||preg_match('/\AHelp me with [^\n]+\. [^\n]+\n\n/u',trim($query))))return null;
+        if(!table_exists('agent_personal_settings_v1'))return null;
         require_once __DIR__.'/agent-discovery-learning-v1.php';
         $policy=vp3_initiative_policy_v1($user,$aid);
         if(empty($policy['enabled'])||($policy['conversation_id']??null)!==$cid||vp3_initiative_binding_agent_v1($policy)!==$aid)return null;
         $user=vp3_initiative_access_v1($pdo,$user,$policy);
         if(!has_permission('chat.access',$user))return null;
         $scope=hash('sha256',json_encode([$policy['revision'],$user['id'],$aid,$cid],JSON_THROW_ON_ERROR));
+        if(!$route){
+            require_once __DIR__.'/agent-preferences-v1.php';
+            $pref=vp3_pref_turn_v1($pdo,(int)$user['id'],$aid,$cid,$scope,$query);
+            return $pref?['source'=>'personal','style'=>'standard','preferences_v1'=>$pref]:null;
+        }
         [$kind,$source]=$route;
         $b=vp3_everyday_profile_v1($pdo,$user,$aid,$scope,$kind);
         if(!$b)return null;
@@ -214,6 +223,11 @@ function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int
                 require_once __DIR__.'/agent-strategy-library-v1.php';
                 $test=vp3_strategy_turn_v1($pdo,$user,$aid,$cid,$scope,$kind,$query,$mid);
                 if($test)$turn['strategy_v1']=$test;
+                elseif($style==='standard'&&!isset($b['monitor'])&&!isset($b['recovered'])){
+                    require_once __DIR__.'/agent-preferences-v1.php';
+                    $pref=vp3_pref_turn_v1($pdo,(int)$user['id'],$aid,$cid,$scope,$query);
+                    if($pref)$turn['preferences_v1']=$pref;
+                }
             }catch(Throwable $ignored){
                 error_log('Shared strategy unavailable ['.get_class($ignored).'].');
             }
@@ -230,9 +244,12 @@ function vp3_everyday_turn_v1(PDO $pdo,array $user,array $principal,int $aid,int
 
 function vp3_everyday_context_v1(array $context,?array $turn): array
 {
-    if(!$turn||!in_array($turn['source'],['named','request'],true))return $context;
+    if(!$turn||!in_array($turn['source'],['named','request','personal'],true))return $context;
+    if($turn['source']==='personal'&&!(($turn['preferences_v1']??null) instanceof VP3PreferenceTurnV1))return $context;
     $trial=$turn['strategy_v1']??null;
     $cue=$trial instanceof VP3StrategyTurnV1?$trial->instruction():'';
+    $pref=$turn['preferences_v1']??null;
+    if($cue===''&&$turn['style']==='standard'&&$pref instanceof VP3PreferenceTurnV1)$cue=$pref->instruction();
     if($cue===''){
         if($turn['style']==='standard')return $context;
         $cue=vp3_adapt_styles_v1($turn['kind'],!empty($turn['local'])?$turn['activity']:'')[$turn['style']]['cue'];

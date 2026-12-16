@@ -17,6 +17,10 @@ function vp3_plan_valid_v1(array $b):bool
         ||count($b['history'])>18||strlen(json_encode($b,JSON_THROW_ON_ERROR))>61000)return false;
     $seen=[];
     foreach($b['projects'] as $id=>$p){
+        if(is_array($p)&&array_key_exists('preference',$p)){
+            if(!$digest($p['preference']))return false;
+            unset($p['preference']);
+        }
         if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id)||!is_array($p)
             ||array_keys($p)!==['spec','list','start','due','mode','original','changes','paused','steps','undo']
             ||!is_array($p['spec'])||!$num($p['start'])||!$num($p['due'])||!$num($p['list'])||!$p['list']||!isset(VP3_PLAN_MODES_V1[$p['mode']],VP3_PLAN_MODES_V1[$p['original']])
@@ -126,7 +130,9 @@ function vp3_plan_history_v1(array $history,string $group):array
         $n=count($runs);$finished=count($completed);
         $good=static fn($h)=>$h['closed']&&!$h['late']&&!$h['over']&&!in_array(false,$h['clean'],true);
         $wins=count(array_filter($runs,$good));
-        $stats[$mode]=['name'=>$name,'starts'=>$n,'finished'=>$finished,'wins'=>$wins,'abandoned'=>$n-$finished,
+        $cleanSteps=$steps=0;
+        foreach($completed as $h){$cleanSteps+=count(array_filter($h['clean']));$steps+=count($h['clean']);}
+        $stats[$mode]=['firstPassRate'=>$steps?$cleanSteps/$steps:0,'name'=>$name,'starts'=>$n,'finished'=>$finished,'wins'=>$wins,'abandoned'=>$n-$finished,
             'late'=>count(array_filter($runs,static fn($h)=>$h['late'])),'over'=>count(array_filter($runs,static fn($h)=>$h['over'])),
             'minutes'=>$finished?(int)ceil(array_sum(array_column($completed,'seconds'))/(60*$finished)):null,
             'meanCost'=>$finished?(int)round(array_sum(array_column($completed,'cost'))/$finished):null,

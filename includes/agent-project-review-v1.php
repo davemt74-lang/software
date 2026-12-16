@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/agent-project-evidence-v1.php';
+require_once __DIR__.'/agent-preference-projects-v1.php';
 
 function vp3_plan_preview_v1(array $input,array $roles,array $facts,int $now):array
 {
@@ -10,6 +11,7 @@ function vp3_plan_preview_v1(array $input,array $roles,array $facts,int $now):ar
         $prior['requireChoice']=true;$prior['records']=[];
         $prior['reason']='Some comparable task evidence is unavailable. Choose a workflow manually.';
     }
+    $prior=vp3_pref_rank_v1($prior,$facts['priority']??null,$spec,$now);
     $selected=$spec['mode']==='auto'?$prior['suggested']:$spec['mode'];
     $steps=[];$load=$facts['load'];$ok=!$prior['requireChoice']||$spec['mode']!=='auto';
     foreach(vp3_plan_graph_v1($spec['kind'],$spec['extra']) as $i=>$node){
@@ -30,7 +32,7 @@ function vp3_plan_preview_v1(array $input,array $roles,array $facts,int $now):ar
     $avg=$prior['comparison'][$selected]['meanCost'];
     $cost=$spec['budget']!==null&&$avg!==null&&$avg>$spec['budget'];
     $view=['spec'=>$spec,'mode'=>$selected,'steps'=>$steps,'risk'=>$risk,'costRisk'=>$cost,'ready'=>$ok]+$prior;
-    return $view+['token'=>vp3_strategy_hash_v1($view),'finish'=>$schedule['finish']];
+    return $view+['token'=>vp3_strategy_hash_v1([$view,$facts['priority']['run']??null]),'finish'=>$schedule['finish']];
 }
 
 function vp3_plan_view_v1(string $id,array $p,array $facts,array $roles,int $now):array

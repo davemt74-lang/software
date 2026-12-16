@@ -369,6 +369,9 @@ function vp3_improve_pending_v1(PDO $pdo,array $user,array $policy):bool
             ||!vp3_agent_chat_conversation_v380($pdo,$cid,$uid,$aid?['id'=>$aid]:null,$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'))return false;
         $row=vp3_improve_state_v1($pdo,$uid,$aid,$scope,true);$b=$row['body'];
         if(!$ready($b))return false;
+        require_once __DIR__.'/agent-preferences-v1.php';
+        $prefs=vp3_pref_read_v1($pdo,$uid,$aid,$scope)['body'];
+        if(!vp3_pref_report_due_v1(vp3_pref_active_v1($prefs,time()),$b['last'],time()))return false;
         require_once __DIR__.'/agent-strategy-board-v1.php';
         require_once __DIR__.'/agent-project-board-v1.php';
         $items=[...vp3_plan_summaries_v1($pdo,$live,$aid,$cid,$scope),...vp3_strategy_summaries_v1($pdo,$live,$aid,$cid,$scope),...vp3_improve_scan_v1($pdo,$live,$aid,$cid,$scope,true)];

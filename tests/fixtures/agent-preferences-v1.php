@@ -1,0 +1,208 @@
+<?php
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'||!isset($principal,$scope10))exit;
+require_once dirname(__DIR__,2).'/includes/agent-preference-board-v1.php';
+require_once dirname(__DIR__,2).'/includes/agent-project-board-v1.php';
+$counts=$scores=[];
+$request12=static function($input=[],int $aid=0,int $cid=8)use($pdo,$owner,$scope10){
+    $pdo->beginTransaction();
+    try{
+        $view=vp3_pref_board_v1($pdo,$owner,$aid,$cid,$scope10,$input);
+        $pdo->commit();return $view;
+    }catch(Throwable $e){$pdo->rollBack();throw $e;}
+};
+$act12=static fn($v,$decision,$data=[])=>$request12($data+compact('decision')+['revision'=>$v['revision'],'token'=>$v['token']]
+    +($decision==='preview'?[]:['confirmed'=>true]));
+$preview12=static fn($v,$field,$value)=>$act12($v,'preview',compact('field','value'))['preview'];
+$save12=static fn($v,$field,$value)=>$act12($v,'approve',compact('field','value')+['preview'=>$preview12($v,$field,$value)['token']]);
+$read12=static fn()=>vp3_pref_read_v1($pdo,1,0,$scope10)['body'];
+$find12=static fn($v,$k)=>array_column($v['items'],null,'field')[$k];
+$seed12=static function()use($post10){
+    $post10('Research: Compare options for private item 88123.');
+    $post10('Keep it short');
+    $post10('Planning & Scheduling: Review private appointment 89123.');
+    $post10('Keep it short');
+};
+if(in_array('--preference-browser',$argv,true)){
+    echo "READY\n";
+    while(($line=fgets(STDIN))!==false){
+        try{
+            $input=json_decode($line,true,16,JSON_THROW_ON_ERROR);
+            if(isset($input['seed'])){$seed12();$input=[];}
+            echo json_encode(['ok'=>true,'result'=>$request12($input)],JSON_THROW_ON_ERROR)."\n";
+        }catch(Throwable $e){echo json_encode(['ok'=>false,'error'=>$e->getMessage(),'status'=>$e->getCode()])."\n";}
+    }
+    return;
+}
+$engine='Personal preference engine';
+$patterns='Behavioral pattern recognition';
+$adaptive='Adaptive communication';
+$workflow='Personalized workflow optimization';
+$evolve='Preference evolution';
+$review='What my agent has learned';
+$initial12=$request12();
+$check($engine,count($initial12['items'])===6&&!$initial12['used']&&!$initial12['revision'],'Start with no active preferences or saved rows');
+$reject($engine,403,fn()=>$request12([],7),'Deny another agent');
+$reject($engine,403,fn()=>$request12([],0,9),'Limit review to the bound private Main Feed');
+$reject($engine,422,fn()=>$preview12($initial12,'permission','grant'),'Reject arbitrary preference categories');
+$reject($engine,422,fn()=>$preview12($initial12,'length','send private information'),'Reject free-form instructions');
+$draft12=$preview12($initial12,'length','short');
+$input12=['field'=>'length','value'=>'short','preview'=>$draft12['token']];
+$reject($engine,403,fn()=>$act12($initial12,'approve',['confirmed'=>false]+$input12),'Require explicit owner confirmation');
+$reject($engine,409,fn()=>$act12($initial12,'approve',['value'=>'detail']+$input12),'Bind approval to the previewed value');
+$check($review,$request12()===$initial12&&str_contains($draft12['effect'],'three short'),'Explain the effect before saving');
+[,,$first12]=$post10('Research: Check private item 39184.');
+$post10('Keep it short');
+$v=$request12();
+$check($patterns,$find12($v,'length')['total']===1&&!$v['pending'],'Show one correction without inferring a habit');
+$post10('Planning & Scheduling: Check private date 89123.');
+$post10('Keep it short');
+$suggest12=$request12();$p=$find12($suggest12,'length');
+$check($patterns,$p['suggestion']==='short'&&$p['leading']===2,'Combine independent corrections across specialists');
+$check($patterns,$p['proof'][0]['sources']===['Chat corrections · 2'],'Explain where the votes came from');
+$check($adaptive,!$post10('Research: Compare my options.')[1],'Keep suggested styles out of unapproved replies');
+$reject($engine,409,fn()=>$act12($initial12,'approve',$input12),'Invalidate a preview when its evidence changes');
+$dismissed=$act12($suggest12,'dismiss',['field'=>'length']);
+$check($patterns,$find12($request12(),'length')['muted']&&!$dismissed['pending'],'Suppress dismissed evidence across reloads');
+$post10('Research: Look up another subject.');
+$post10('Keep it short');
+$v=$request12();
+$check($patterns,$v['pending']===1&&$find12($v,'length')['total']===3,'Reconsider a dismissal only with new evidence');
+$pdo->exec("UPDATE chat_messages SET message='Edited question' WHERE id=".($first12-1));
+$v=$request12();
+$check($patterns,$find12($v,'length')['total']===2,'Withdraw an edited question and its dependent correction');
+$tie=vp3_pref_patterns_v1($read12(),['length'=>[['short','rating'],['detail','request'],['short','correction'],['detail','rating']]]);
+$check($patterns,$tie['length']['total']===4&&!$tie['length']['suggestion'],'Withhold recommendations when the evidence is split');
+$approved12=$save12($v,'length','short');
+$check($engine,$request12()===$approved12&&$find12($approved12,'length')['origin']==='suggestion','Persist an approved recommendation privately');
+$check($engine,!vp3_pref_live_v1($pdo,1,0,8,str_repeat('b',64))&&!vp3_pref_live_v1($pdo,2,0,8,$scope10),'Isolate a changed binding and another account');
+$check($review,!preg_match('/39184|89123|54321|private date|Edited question/i',json_encode([$read12(),$approved12])),'Keep conversation text out of preferences and evidence summaries');
+$reject($review,409,fn()=>$act12($v,'pause'),'Reject an outdated control from another browser tab');
+[, $answer12]=$post10('Research: Check coverage.');
+$check($adaptive,str_contains($answer12[0]['text'],'three short'),'Apply an approved length to a real specialist context');
+$check($adaptive,str_contains($post10('What did I miss?')[1][0]['text']??'','three short'),'Apply an approved style to eligible general Chat');
+$check($adaptive,!$post10('Research: Check results. In detail.')[1],'Honor a direct instruction on the current request');
+$check($adaptive,!vp3_everyday_turn_v1($pdo,$owner,$principal,0,8,1000,'Do it',['handled'=>true]),'Leave handled tools outside personalization');
+$post10('Research: Explain how it works. In plain English.');
+$post10('Research: Explain a second topic. In plain language.');
+$v=$request12();
+$check($patterns,$find12($v,'language')['suggestion']==='plain','Recognize repeated explicit terminology choices');
+$v=$save12($v,'language','plain');
+$v=$save12($v,'questions','batch');
+$v=$save12($v,'support','example');
+[, $answer12,$reply12]=$post10('Research: Compare these options.');
+$cue12=$answer12[0]['text'];
+$check($adaptive,str_contains($cue12,'plain language')&&str_contains($cue12,'worked example'),'Combine terminology and supporting details');
+$check($adaptive,str_contains($cue12,'Group nonurgent')&&str_contains($cue12,'required approval'),'Batch routine questions without delaying approvals');
+$receipt12=static fn($id)=>json_decode($pdo->query("SELECT context_json FROM chat_messages WHERE id=".(int)$id)->fetchColumn(),true)['everyday_learning_v1']['preferences_v1']??null;
+$check($adaptive,count($receipt12($reply12))===4&&!str_contains(json_encode($receipt12($reply12)),'plain'),'Record only opaque references for instructions actually used');
+$check($adaptive,!$receipt12($post10('Research: Check another result.',[],false)[2]),'Ignore replies where the generator never consumed the instructions');
+$rate12=static function($reply,$choice)use($pdo,$owner,$scope10){
+    $kind='research';
+    $root=vp3_everyday_profile_v1($pdo,$owner,0,$scope10,$kind);
+    $pairs=vp3_response_pairs_v1($pdo,1,0,8,$kind,$root['style'],$root['after'],$root['ratings'],0,0,$root,$owner);
+    $entry=array_column($pairs,null,'reply')[$reply];
+    $row=vp3_personal_setting_read_v1($pdo,1,0,$kind,'response_learning');
+    $pdo->beginTransaction();
+    vp3_response_learning_v1($pdo,$owner,0,8,$scope10,['operation'=>$choice?'rate':'remove','hash'=>$entry['hash'],
+        'learning_revision'=>$row['revision'],'phase'=>'learning','stamp'=>vp3_adapt_stamp_v1($root['stamp'],'')]+compact('kind','reply')+($choice?compact('choice'):[]));
+    $pdo->commit();
+};
+$rate12($reply12,'detail');
+$v=$request12();
+$check($patterns,in_array('Reply ratings · 1',array_merge(...array_column($find12($v,'length')['proof'],'sources')),true),'Include verified reply ratings in the explanation');
+$check($evolve,$find12($v,'length')['warning']&&!$find12($v,'questions')['results'],'Attribute a correction only to the affected dimension');
+$rate12($reply12,'detail');
+$v=$request12();
+$check($evolve,$find12($v,'length')['results']===1,'Count a repeated rating on one reply only once');
+$rate12($reply12,'helpful');
+ppd_check($find12($request12(),'length')['helpful']===1,'An edited rating replaces the previous vote');
+$rate12($reply12,null);
+$v=$request12();
+ppd_check(!$find12($v,'length')['results']&&!$find12($v,'support')['results'],'Removing a rating retracts its preference votes');
+$v=$save12($v,'length','detail');
+$check($review,$find12($v,'length')['previous']==='short'&&$v['history'][0]['event']==='changed','Edit a choice while retaining its previous approved value');
+$v=$save12($v,'length','short');
+$rate12($post10('Research: Review again.')[2],'detail');
+$v=$request12();
+$check($evolve,$find12($v,'length')['warning']&&$find12($v,'length')['value']==='short','Start a new observation period for a replacement');
+$rate12($post10('Research: Review one more item.')[2],'detail');
+$restored12=$v=$request12();
+$check($evolve,$find12($v,'length')['value']==='detail'&&$v['history'][0]['event']==='rollback','Roll back two independent setbacks to the previous approved choice');
+$check($evolve,$find12($v,'language')['value']==='plain'&&!$find12($v,'length')['results'],'Preserve unrelated preferences and clear the restored counter');
+$check($patterns,$find12($v,'length')['review']===['approved'=>1,'changed'=>2,'dismissed'=>1,'rollback'=>1],'Track owner approvals, changes, dismissals and reversals separately');
+$original12=vp3_everyday_profile_v1($pdo,$owner,0,$scope10,'research');
+$store12=static function($style)use($pdo){
+    $pdo->beginTransaction();
+    $row=vp3_personal_setting_read_v1($pdo,1,0,'research','response_learning',true);
+    vp3_personal_setting_store_v1($pdo,1,0,'research','response_learning',$row['revision'],$style);
+    $pdo->commit();
+};
+$special12=vp3_response_initial_v1($original12['stamp']);$special12['style']='proof';
+$store12($special12);
+[, $specific,$specificId]=$post10('Research: Check the claim.');
+$check($adaptive,!$receipt12($specificId)&&$specific&&!str_contains($specific[0]['text'],'plain language'),'Give the saved specialist style precedence');
+$store12($original12);
+$v=$save12($request12(),'priority','speed');
+$locked=$learn();
+$check($workflow,$locked['groups'][0]['decision']['goal']===$decision9($adopted9)['goal']&&$locked['groups'][0]['active'],'Preserve the priority of a running phone comparison');
+$auto=$learn('undo',$locked,$target);
+$check($workflow,$auto['groups'][0]['decision']['goal']==='speed'&&!$auto['groups'][0]['decision']['manual']&&str_contains($auto['groups'][0]['decision']['why'],'approved'),'Use the approved default for new phone comparisons');
+$manual=$learn('goal',$auto,['goal'=>'quality']+$target);
+$check($workflow,$manual['groups'][0]['decision']['goal']==='quality'&&$manual['groups'][0]['decision']['manual'],'Let a project-specific choice override personalization');
+$v=$save12($request12(),'priority','cost');
+$check($workflow,!vp3_pref_phone_v1($pdo,[1,0,8])&&!vp3_pref_phone_v1($pdo,[1,0,9]),'Keep cost out of phone comparisons without cost data');
+$now12=time();
+$spec12=['goal'=>'Launch a store','due'=>$now12+604800,'budget'=>500,'mode'=>'auto','extra'=>[]];
+$group12=vp3_plan_cohort_v1(vp3_plan_input_v1($spec12,$now12));
+$base12=['group'=>$group12,'clean'=>array_fill(0,7,true),'closed'=>true,'late'=>false,'over'=>false];
+$history12=[...array_fill(0,3,['mode'=>'parallel','seconds'=>1800,'cost'=>430,'changes'=>2]+$base12),
+    ...array_fill(0,3,['mode'=>'sequence','seconds'=>3600,'cost'=>200,'changes'=>0]+$base12)];
+$roles12=vp3_plan_roles_v1($pdo,$owner,0,8,$scope10);
+$previewPlan12=static fn($priority,$history,$spec=[])=>vp3_plan_preview_v1($spec+$spec12,$roles12,[
+    'history'=>$history,'load'=>[],'priority'=>['value'=>$priority,'run'=>str_repeat('c',64)]],$now12);
+$cheap12=$previewPlan12('cost',$history12);
+$check($workflow,$cheap12['mode']==='sequence'&&$cheap12['applied']&&str_contains($cheap12['reason'],'$2.00 vs $4.30'),'Compare actual mean costs and show the time tradeoff');
+$check($workflow,$previewPlan12('speed',$history12)['mode']==='parallel'&&$previewPlan12('interruptions',$history12)['mode']==='sequence','Select a different workflow for speed or fewer interventions');
+$check($workflow,!isset($previewPlan12('cost',array_slice($history12,1))['applied'])&&!isset($previewPlan12('cost',$history12,['mode'=>'parallel'])['applied']),'Preserve explicit workflows and require three starts per option');
+$edited12=$history12;$edited12[0]['clean'][0]=false;
+$check($workflow,$previewPlan12('accuracy',$edited12)['mode']==='sequence'&&$previewPlan12('quality',$edited12)['mode']==='sequence','Measure clean steps and first-pass project outcomes separately');
+$edited12[0]['closed']=false;
+$check($workflow,$previewPlan12('speed',$edited12)['requireChoice']&&$previewPlan12('speed',$history12,['budget'=>300])['requireChoice'],'Require a choice if speed conflicts with completion or budget');
+$check($workflow,$previewPlan12('cost',$history12,['due'=>$now12+2700])['requireChoice'],'Protect a deadline when a cheaper method would arrive late');
+$state12=$read12();$until12=$state12['rules']['priority']['until'];
+$check($evolve,isset(vp3_pref_active_v1($state12,$until12-1)['priority'])&&!isset(vp3_pref_active_v1($state12,$until12)['priority']),'Stop applying a preference at the 90-day boundary');
+$v=$save12($v,'priority','cost');
+$check($evolve,$v['history'][0]['event']==='renewed'&&$read12()['rules']['priority']['run']!==$state12['rules']['priority']['run'],'Issue fresh monitoring references on explicit renewal');
+$pdo->beginTransaction();
+foreach(['x','y'] as $id)vp3_pref_close_v1($pdo,1,0,$scope10,['preference'=>$state12['rules']['priority']['run']],['id'=>hash('sha256',$id),'closed'=>false]);
+$pdo->commit();
+$check($evolve,$request12()===$v,'Ignore older project results after renewal');
+$pdo->beginTransaction();
+foreach(['x','y'] as $id)vp3_pref_close_v1($pdo,1,0,$scope10,['preference'=>$read12()['rules']['priority']['run']],['id'=>hash('sha256',$id),'closed'=>false]);
+$pdo->commit();
+$v=$request12();
+$check($evolve,$find12($v,'priority')['value']==='speed'&&$v['history'][0]['event']==='rollback','Reverse an applied ranking after two unsuccessful projects');
+$v=$save12($v,'frequency','weekly');
+$live12=vp3_pref_live_v1($pdo,1,0,8,$scope10);
+$check($review,!vp3_improve_state_v1($pdo,1,0,$scope10)['body']['reports']&&!vp3_pref_report_due_v1($live12,$now12-6*86400,$now12)&&vp3_pref_report_due_v1($live12,$now12-7*86400,$now12),'Cap optional summaries at weekly without switching on Main Feed');
+$v=$save12($v,'frequency','manual');
+$check($review,!vp3_pref_report_due_v1($read12()['rules'],0,$now12),'Keep summaries in Improvements on request');
+$v=$act12($v,'undo',['field'=>'frequency']);
+$check($review,$find12($v,'frequency')['value']==='weekly','Undo a change from the review');
+$v=$act12($v,'remove',['field'=>'language']);
+$check($review,!$find12($request12(),'language')['total']&&!$find12($v,'language')['value']&&$v['used']===5,'Forget one field including its prior evidence and leave other fields active');
+$v=$act12($v,'pause');
+$check($evolve,$v['paused']&&!$v['used']&&!$post10('Research: Do another review.')[1]&&!vp3_pref_phone_v1($pdo,[1,0,8]),'Pause personalization in Chat and phone projects');
+$seed12();
+$v=$act12($v,'resume');
+$check($review,$v['used']===5&&!$find12($request12(),'length')['total'],'Resume with saved choices and exclude feedback during pause');
+$before12=$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();
+$v=$act12($v,'forget');
+$empty12=$act12($v,'resume');
+$check($review,$v['paused']&&!$v['history']&&!$empty12['used']&&!array_sum(array_column($empty12['items'],'total'))
+    &&$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$before12,'Reset all learning without deleting original messages or repopulating old suggestions');
+ppd_check(count($counts)===6&&array_unique(array_values($counts))===[10],'Exactly ten criteria per feature');
+if(in_array('--samples',$argv,true))echo 'PREFERENCE_SAMPLE='.json_encode(compact('suggest12','approved12','restored12','cheap12'),JSON_THROW_ON_ERROR)."\n";
+echo 'PREFERENCE_CRITERIA='.json_encode($scores,JSON_THROW_ON_ERROR)."\n";
+echo 'PASS Continuous personalization '.array_sum($counts).' criteria on '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)."\n";
