@@ -80,7 +80,7 @@ try {
             try{vp3_agent_crm_watchlist_refresh($pdo,$user,7);}catch(Throwable $e){error_log('Agent CRM watchlist refresh failed: '.$e->getMessage());}
         }
         $activityScope = array_key_exists('conversation_id',$input) ? vp3_agent_chat_stream_scope_v380($pdo,$user,$input) : null;
-        $activeConversationId = $activityScope['conversation_id'] ?? agent_chat_v101_latest_conversation_id($pdo,$userId);
+        $activeConversationId = $activityScope['conversation_id'] ?? vp3_main_feed_v1($pdo,$userId)['conversation_id'] ?? 0;
         if ($activityScope) initiative_product_launch_chat_v1($pdo,$userId,$activityScope['agent_id'],$activeConversationId);
         $phoneUpdates=$activityScope?vp3_phone_chat_updates_v1($pdo,$user,$activityScope['principal'],$input):[];
         $initiativeUpdates=[];

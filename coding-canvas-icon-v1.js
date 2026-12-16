@@ -31,7 +31,8 @@
       headers:{'Content-Type':'application/json'}, body:JSON.stringify({
         action, csrf_token:canvasConfig.csrf, canvas_id:context.canvasId,
         ...(endpoint === iconEndpoint ? {owner_id:context.ownerId} : {}),
-        revision:context.revision, conversation_id:context.conversationId, agent_id:context.agentId, ...extra,
+        revision:context.revision, conversation_id:context.storage?.conversation_id ?? context.conversationId,
+        agent_id:context.storage?.agent_id ?? context.agentId, ...extra,
       }),
     });
     const body = await response.json().catch(() => null);
@@ -70,8 +71,8 @@
   }
 
   const wait = milliseconds => new Promise(resolve => setTimeout(resolve,milliseconds));
-  const exact = (state,scope) => state?.owner_id === scope.ownerId && state.agent_id === scope.agentId &&
-    state.conversation_id === scope.conversationId && state.canvas_id === scope.canvasId && state.revision === scope.revision;
+  const exact = (state,scope) => state?.owner_id === scope.ownerId && state.agent_id === (scope.storage?.agent_id ?? scope.agentId) &&
+    state.conversation_id === (scope.storage?.conversation_id ?? scope.conversationId) && state.canvas_id === scope.canvasId && state.revision === scope.revision;
 
   async function create(input,replaceHash = '') {
     if (!input || typeof input.canvasId !== 'string' ||

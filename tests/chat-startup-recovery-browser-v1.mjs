@@ -85,13 +85,13 @@ try{
     return route.fulfill({json:{ok:true,updates:[],conversations:[]}});
    });
    const page=await context.newPage();await page.goto(origin);await page.locator('[data-chat-history-retry]').waitFor();
-   await page.evaluate(kind=>{
-    const stale=document.querySelector('[data-chat-history-retry]');
-    if(kind==='new-chat')document.getElementById('newChatButton').click();
-    else if(kind==='account')window.STONEFELLOW_CHAT.userId=2;
+   const stale=await page.locator('[data-chat-history-retry]').elementHandle();
+   if(change==='new-chat')await page.locator('#newChatButton').click();
+   else await page.evaluate(kind=>{
+    if(kind==='account')window.STONEFELLOW_CHAT.userId=2;
     else window.dispatchEvent(new Event('vp3:participant-selection-changed'));
-    stale.click();
    },change);
+   await stale.evaluate(button=>button.click());
    assert.equal(loads,1);checks++;
   }finally{await context.close();}
  }

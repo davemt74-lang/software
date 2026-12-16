@@ -44,10 +44,10 @@ assert.match(settingsApi,/beginTransaction\(\)/,'Agent retirement is transaction
 assert.match(lifecycle,/retired_at=NOW\(\)/,'retirement records durable lifecycle state');
 assert.doesNotMatch(lifecycle,/DELETE FROM user_agents|DELETE FROM chat_conversations|DELETE FROM profile_agent_conversations/,'retirement preserves Agent identity and conversation history');
 
-assert.match(identity,/requestedAgent\s*!==\s*['"]system['"]/,'explicit system-agent URL bypasses browser fallback selection');
-assert.match(identity,/const active\s*=\s*agents\.filter\(agent\s*=>\s*Number\(agent\.is_active\)\)/,'browser fallback ignores inactive agents');
-assert.match(identity,/active\.find\(agent\s*=>\s*Number\(agent\.is_default\)\)\s*\|\|\s*active\[0\]\s*\|\|\s*null/,'normal Chat browser fallback uses the default active agent or first active renamed agent');
-assert.match(chatPage,/\$activeUserAgent = \$preferred \?: \$ownedAgents\[0\]/,'server-rendered normal Chat uses the default active agent or first active renamed agent before first paint');
+assert.doesNotMatch(identity,/window\.location\.replace|settingsRequest\(/,'identity setup may not switch agents on load');
+assert.equal(chatPage.match(/vp3_main_feed_v1\(\$pdoForAgent,/g)?.length,1,'one server lookup selects the feed');
+assert.match(chatPage,/\$requestedAgentRaw === '' && !\$feed[\s\S]*user_agents_list_v236\(\$pdoForAgent, \$chatOwnerId, true\)/,'active agent fallback only applies without a feed or explicit link');
+assert.match(chatPage,/hash_file\('sha256', __DIR__\.'\/chat-agent-identity-v236\.js'\)/,'a changed identity script invalidates cached redirects');
 assert.match(chatPage,/\$explicitSystemAgent = strcasecmp\(\$requestedAgentRaw, 'system'\) === 0/,'explicit system-agent selection remains server authoritative');
 assert.match(identity,/window\.location\.assign\(data\.chat_url\s*\|\|\s*agentUrl\(data\.agent_id\)\)/,'completed first-time onboarding opens the saved named-agent chat immediately');
 assert.match(identity,/data-keep-system/,'onboarding keeps the system name only as an explicit agent-name choice, not as a hidden system-chat bypass');

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/main-feed-v1.php';
 
 function agent_chat_v101_latest_conversation_id(PDO $pdo, int $userId): int
 {
@@ -28,9 +29,7 @@ function agent_chat_v101_latest_conversation_id(PDO $pdo, int $userId): int
 
 function agent_chat_v101_update_conversation(PDO $pdo, int $userId, ?array $user = null): int
 {
-    $conversationId=agent_chat_v101_latest_conversation_id($pdo,$userId);
-    if ($conversationId > 0) return $conversationId;
-    return 0;
+    return vp3_main_feed_v1($pdo,$userId)['conversation_id'] ?? 0;
 }
 
 function agent_chat_v101_append_ecosystem_message(array $recipient, string $message, array $context=[]): int

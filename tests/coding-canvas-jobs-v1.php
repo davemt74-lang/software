@@ -107,6 +107,22 @@ $canvas = vp3_coding_canvas_mark_tested_v1($pdo, $owner, 7, $canvasId, 1, $canva
 $canvas = vp3_coding_canvas_activate_v1($pdo, $owner, 7, $canvasId, 1, null);
 vp3_coding_canvas_save_state_v1($pdo, $owner, 7, $canvasId, 1, $canvas['state']['revision'], ['onions' => true]);
 
+$library = vp3_coding_canvas_list_v1($pdo,$owner);
+check(array_column($library,'id')===[$canvasId] && $library[0]['active_revision']===1,
+    'The account library includes the app saved with the named agent');
+check(!vp3_coding_canvas_list_v1($pdo,$foreign) && !vp3_coding_canvas_list_v1($pdo,$owner,0),
+    'Other owners and delegated clients cannot list this account’s private apps');
+vp3_coding_canvas_set_hidden_v1($pdo,$owner,7,$canvasId,true);
+check(vp3_coding_canvas_list_v1($pdo,$owner)[0]['hidden'], 'A hidden app stays available through the owner editor');
+vp3_coding_canvas_set_hidden_v1($pdo,$owner,7,$canvasId,false);
+$pdo->exec("ALTER TABLE user_agents ADD COLUMN agent_role VARCHAR(40) DEFAULT 'personal';
+    ALTER TABLE user_agents ADD COLUMN is_profile_agent INTEGER DEFAULT 0");
+foreach (["is_active=0","is_profile_agent=1","agent_role='platform_admin'"] as $condition) {
+    $pdo->exec("UPDATE user_agents SET $condition WHERE id=7");
+    check(!vp3_coding_canvas_list_v1($pdo,$owner),'Inactive, profile and admin apps stay outside the personal library');
+    $pdo->exec("UPDATE user_agents SET is_active=1,is_profile_agent=0,agent_role='personal' WHERE id=7");
+}
+
 $repair = vp3_coding_canvas_queue_v1($pdo, $owner, 7, 11, agent_event_uuid_v1920(), 'Fix the label', $canvasId, 1, 'Old label');
 $repairLease = $claim($repair['run_id']);
 $repairGenerator = function ($connection, $user, $pin, $jobId, $requestId, $prompt, $previous, $diagnostic)
@@ -208,5 +224,10 @@ $replacementJob = vp3_coding_canvas_queue_v1($pdo, $owner, 7, 11, agent_event_uu
 check($replacementJob['state'] === 'queued'
     && vp3_coding_canvas_job_row_v1($pdo, $owner, $abandoned['run_id'])['status'] === 'cancelled',
     'Deleting an origin Chat does not strand queued work or prevent the next build');
+
+$pdo->exec('DELETE FROM chat_conversations WHERE id=11');
+check(vp3_coding_canvas_list_v1($pdo,$owner)[0]['conversation_id']===0
+    && vp3_coding_canvas_read_v1($pdo,$owner,7,$canvasId)['canvas']['id']===$canvasId,
+    'An app survives deletion of its original Chat without reviving the deleted conversation');
 
 echo 'CODING_CANVAS_JOBS=PASS ('.$checks." assertions)\n";

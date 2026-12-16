@@ -282,7 +282,6 @@
     initiativeReplyCandidate=saved?.initiative_reply ? {reply:saved.initiative_reply,binding:saved.initiative_binding,stale:saved.initiative_stale===true,retry:saved.initiative_retry===true} : null;
   }
   function rememberConversation() {
-    try { localStorage.setItem(selectionKey, JSON.stringify({id:conversationId, at:Date.now()})); } catch (_) {}
     if(contextReady)try{
       const url=new URL(location.href);
       if(!profileAnalyticsUrlMatchesV1(url)&&!marketingFollowthroughUrlMatchesV1(url)){
@@ -305,19 +304,11 @@
     }catch(_){}
   }
   function initialConversation() {
-    const requested=Number(new URLSearchParams(location.search).get('conversation_id')||0);
-    if(requested>0 && requested===Number(cfg.initialConversationId))return {id:requested,remembered:false};
-    // The regular Agent Chat entry opens the owner's server-selected Main Feed.
-    const feed = Number(cfg.mainFeedConversationId);
-    if (feed > 0 && feed === Number(cfg.initialConversationId)) return {id:feed,remembered:false};
-    try {
-      const saved = JSON.parse(localStorage.getItem(selectionKey));
-      // A blank selection is not a chat. Recover only a real, unacknowledged turn in this tab.
-      const retry = saved?.id === 0 && recoveryDrafts()[0]?.pendingFirstSend === true;
-      if (Number.isSafeInteger(saved?.id) && (saved.id > 0 || retry) && Number.isFinite(saved.at) &&
-          saved.at <= Date.now() && Date.now()-saved.at < 2592000000) return {id:saved.id,remembered:true};
-    } catch (_) {}
-    return {id:Number(cfg.initialConversationId || 0),remembered:false};
+    // PHP resolves Main Feed and authorized links. A tab can recover an
+    // unsent first turn only when it has no saved feed or explicit destination.
+    if (!cfg.mainFeedDestination && !cfg.mainFeedConversationId &&
+        !new URLSearchParams(location.search).has('conversation_id') && recoveryDrafts()[0]?.pendingFirstSend === true) return 0;
+    return Number(cfg.initialConversationId || 0);
   }
   function showStop() {
     let button=document.getElementById('chatStopButton');
@@ -5666,7 +5657,7 @@
       window.clearTimeout(restoreTimer);window.clearTimeout(slowRestoreTimer);restoringConversation--;
       if(conversationHistoryRead===controller)conversationHistoryRead=null;
       if(revision===chatRevision&&!restoringConversation){restoreInitiativeReplyV1();renderParkedInitiativeRepliesV1();}
-      window.dispatchEvent(new Event('vp3:chat-context-ready'));
+      if (!initialRestorePending && !restoringConversation) window.dispatchEvent(new Event('vp3:chat-context-ready'));
     }
   }
 
@@ -5941,8 +5932,8 @@
 
   newButton.addEventListener(
     'click',
-    () => {
-      if (initializingConversationPa3) return;
+    event => {
+      if (!event.isTrusted || initializingConversationPa3) return;
       beginNewChat();
       const revision = chatRevision;
       void ensureConversationPa3(true).catch(() => {
@@ -7632,28 +7623,17 @@
     window.setTimeout(() => speakIntroV101(String(intro.greeting)),450);
   }
 
-  // Stored IDs are hints only: the server still authorizes every history load.
   async function restoreInitialConversationV101({retry=false}={}) {
-    const {id,remembered}=initialConversation();
+    const id=initialConversation();
     const missing=error=>error.status===404||(error.status===400&&['Conversation not found.','Conversation not found for this agent.'].includes(error.message));
     const authority=historyAuthority;
     let expectedRevision=chatRevision;
     const current=()=>expectedRevision===chatRevision&&authority===historyAuthority&&initiativeIdentityMatchesV1()
       &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.();
-    const restore=async target=>{
-      expectedRevision=chatRevision+1;
-      return loadConversation(target,0,{initialRestore:true,preserveDraft:retry});
-    };
     try {
       if (String(cfg.initialView || 'chat') === 'chat' && id > 0) {
-        try { await restore(id); }
-        catch (error) {
-          if(!current())return;
-          if(!missing(error))throw error;
-          const fallback=Number(cfg.initialConversationId || 0);
-          if(!remembered||fallback<1||fallback===id)throw error;
-          await restore(fallback);
-        }
+        expectedRevision=chatRevision+1;
+        await loadConversation(id,0,{initialRestore:true,preserveDraft:retry});
       }
       else { contextReady=true; restoreDraft(); }
     } catch (error) {
