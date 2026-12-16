@@ -207,6 +207,26 @@ function vp3_watch_asset(PDO $db,array $user,int $agent,int $chat,int $asset,str
     return $view+['name'=>$row['name'],'favorite'=>(bool)$row['favorite']];
 }
 
+/** Chat starts a watch from a product option without an explicit fitting.
+ * Prefer a favorite, then the latest usable fitting for this exact card and variant. */
+function vp3_watch_saved_asset(PDO $db,array $user,int $agent,int $chat,int $message,string $placement,string $variant):int
+{
+    $ids=ad_query($db,'SELECT l.asset_id FROM vp3_try_on_looks l
+        JOIN vp3_try_on_options o ON o.shopper=l.owner_user_id AND o.asset_id=l.asset_id
+        WHERE l.owner_user_id=? AND l.agent_id=? AND l.conversation_id=? AND l.message_id=?
+        AND l.placement=? AND l.removed=0 AND o.variant_id=?
+        ORDER BY l.favorite DESC,l.finished_at DESC,l.asset_id DESC LIMIT 36',
+        [$user['id'],$agent,$chat,$message,$placement,$variant])->fetchAll(PDO::FETCH_COLUMN);
+    if(!$ids)return 0;
+    // Use the same completion, ownership and file checks as My Looks.
+    $rows=array_column(vp3_look_rows($db,$user,$agent,$chat,$ids),null,'asset_id');
+    foreach($ids as $id){
+        $row=$rows[$id]??null;
+        if($row&&$row['placement']===$placement&&vp3_look_view($user,$row))return (int)$id;
+    }
+    return 0;
+}
+
 /** One watch per original card and option across devices. Only the owner can choose a threshold. */
 function vp3_watch_save(PDO $db,array $user,int $agent,int $chat,array $in):array
 {
@@ -221,7 +241,8 @@ function vp3_watch_save(PDO $db,array $user,int $agent,int $chat,array $in):arra
         [$owner,$message,$option['id']]);
     vp3_look_version($in,$previous['version']??'');
     $asset=$in['asset']?:((int)($previous['active']??0)?(int)$previous['asset_id']:0);
-    vp3_watch_asset($db,$user,$agent,$chat,$asset,$option['id'],$offer['id']);
+    if($asset)vp3_watch_asset($db,$user,$agent,$chat,$asset,$option['id'],$offer['id']);
+    else $asset=vp3_watch_saved_asset($db,$user,$agent,$chat,$message,$offer['id'],$option['id']);
     $target=vp3_ad_field($in,'target',12,false);
     $cents=$target===''?0:vp3_store_price($target);
     $ref=$previous['watch_ref']??ad_id();

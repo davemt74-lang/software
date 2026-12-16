@@ -40,6 +40,28 @@ declare(strict_types=1);
     $fields=['asset'=>$look['id'],'target'=>'75','version'=>'']+$request;
     denyTry(fn()=>$call('try_on_watch',['asset'=>$other['id']]+$fields),'a watch cannot be moved to another variant');
     denyTry(fn()=>$call('try_on_option_shop',$request),'sold out options cannot open checkout');
+    // The Chat option picker submits asset 0 even if a matching fitting already exists.
+    $pdo->beginTransaction();
+    try{
+        $pick=$call('try_on_picks',['query'=>'blue large','budget'=>'74.99','watch'=>true])['picks'][0];
+        $fromChat=$call('try_on_watch',['asset'=>0,'target'=>'74.99','version'=>'','message'=>$pick['message'],
+            'option'=>$pick['option']['id'],'option_version'=>$pick['option']['version']])['watch'];
+        expectTry($fromChat['asset']===$look['id'],'a watch started in Chat finds the existing fitting for this exact option');
+        $save(['option_id'=>$id,'option_version'=>1,'stock'=>'1','promo'=>'75']);
+        expectTry(!$call('try_on_watches')['watches'][0]['watch']['met'],'under $75 excludes exactly $75');
+        $save(['option_id'=>$id,'option_version'=>2,'stock'=>'0']);
+        $save(['option_id'=>$id,'option_version'=>3,'stock'=>'1','promo'=>'69']);
+        $hit=$call('try_on_watches')['watches'][0];
+        $alert=vp3_phone_agent_source_resolve_v1($pdo,$user,7,'shopping_watch',$fromChat['ref'],time());
+        expectTry($alert['target']['watch_ref']===$hit['watch']['ref']&&$hit['look']['id']===$look['id']
+            &&$hit['option']['price']===6900&&$balance()===$before,'a qualifying restock opens the saved fitting without a new debit');
+    }finally{$pdo->rollBack();}
+    $pdo->beginTransaction();
+    try{
+        $call('try_on_remove',['id'=>$look['id'],'version'=>$edit['version']]);
+        $unbound=$call('try_on_watch',['asset'=>0]+$fields)['watch'];
+        expectTry($unbound['asset']===0,'removed fittings and different variants cannot be linked to a new watch');
+    }finally{$pdo->rollBack();}
     $watch=$call('try_on_watch',$fields)['watch'];
     denyTry(fn()=>$call('try_on_watch',$fields),'two devices cannot overwrite a newer watch');
     $read=static fn()=>$call('try_on_watches')['watches'][0];
