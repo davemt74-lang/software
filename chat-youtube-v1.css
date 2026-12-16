@@ -111,3 +111,17 @@
   outline-offset: 2px;
 }
 .vp3-youtube-expired { margin: 0; }
+
+.vp3-youtube-checkin { max-width: 36rem; box-sizing: border-box; line-height: 1.4; overflow-wrap: anywhere; }
+.vp3-youtube-checkin [hidden] { display: none; }
+.vp3-youtube-shelf { display: grid; gap: .4rem; min-width: 0; }
+.vp3-youtube-shelf > strong { color: #465673; font-size: .85rem; }
+.vp3-youtube-pick, .vp3-youtube-topic { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; min-width: 0; }
+.vp3-youtube-pick { padding: .55rem; background: #fff; border-radius: .6rem; border: 1px solid #e3e8f0; }
+.vp3-youtube-pick > div:first-child { flex: 1 1 9rem; min-width: 0; }
+.vp3-youtube-pick small, .vp3-youtube-note { display: block; font-size: .82rem; color: #475872; }
+.vp3-youtube-note:empty { display: none; }
+.vp3-youtube-topic input { flex: 1 1 100%; min-width: 0; box-sizing: border-box; width: 100%; padding: .65rem; border: 1px solid #94a3b8; border-radius: .5rem; background: white; color: #152137; font-size: 1rem; }
+.vp3-youtube-choice { min-height: 40px; border: 1px solid #c9d5e7; border-radius: .6rem; background: #fff; color: #164788; cursor: pointer; font: inherit; font-size: .87rem; font-weight: 600; padding: .5rem .7rem; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.vp3-youtube-choice:hover, .vp3-youtube-choice:focus-visible { background: #e8f0fc; }
+.vp3-youtube-pick .vp3-youtube-choice, .vp3-youtube-topic input + button { background: #194d8e; color: white; border-color: #194d8e; }

@@ -2,6 +2,11 @@
 
 ## Current state
 
+The latest open YouTube check-in in private Chat reads the owner's eligible VP3 playback history on demand.
+An owner can remember, edit or forget a viewing interest independently of playback recording. Continue watching
+uses the saved position. Suggestions use unplayed results from the same searches, with a visible reason or
+a search the owner can review. No video starts or provider search runs automatically. No new tables are required.
+
 [Music folder uploads](SONG-INTAKE-RECOVERY.md#automatic-music-folder-uploads) use an opt-in Windows task and
 the existing Cloud intake and draft catalog. Run Database Upgrade once. Artist Soundbase now shares the
 member header and navigation, with a light history view. Listening permissions and Studio audio policy are unchanged.

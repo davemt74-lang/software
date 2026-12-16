@@ -106,6 +106,8 @@ jobs:
           php tests/agent-record-tools-v1.php
           php tests/task-lists-v1.php
           php tests/agent-task-controls-v1.php
+          php tests/agent-task-controls-attention-v1.php
+          php tests/agent-connection-youtube-checkin-v1.php
           node tests/agent-task-controls-api-v1.mjs
           php tests/task-daily-controls-v2.php
           node tests/task-daily-api-v2.mjs

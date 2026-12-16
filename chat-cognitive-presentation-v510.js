@@ -2367,6 +2367,25 @@
       (initiative ? '<p data-agent-live-initiative>' + esc(initiative + checked) + '</p>' : '') + '</div>';
   }
 
+  function bindLiveTask() {
+    const host = liveHost?.querySelector('[data-live-task-controls]');
+    const cid = liveConversation(), key = liveState?.attention?.key;
+    if (!host || !cid || !key || !pageChatOwner) return;
+    const current = () => liveConversation() === cid && liveState?.attention?.key === key;
+    window.VP3TaskChatActionsV1?.bindAttention(host,{
+      scope:{owner:pageChatOwner,agent:pageAgent,cid},key,current,
+      saved:() => {
+        if (!current()) return;
+        const chat = window.STONEFELLOW_CHAT_CONTINUITY_V87 || window.STONEFELLOW_CHAT_CONTINUITY;
+        void Promise.resolve(chat?.syncConversation?.(cid)).catch(() => {});
+      }
+    });
+  }
+  window.addEventListener('vp3:task-actions-ready',bindLiveTask);
+  window.addEventListener('vp3:task-record-changed',() => {
+    if (liveState?.attention?.control_kind && liveConversation()) void refresh(true);
+  });
+
   function renderLiveContext(context, agentName = liveAgentName) {
     if (!liveHost) return;
     liveState = context || null;
@@ -2391,7 +2410,8 @@
         '<div class="message-body"><div class="message-role">' + esc(liveAgentName) + '</div>' +
         '<div class="message-text chat-live-context-copy"><small data-agent-live-heading>' + heading + '</small>' +
         '<strong>' + esc(item.title) + '</strong>' + (item.summary ? '<span>' + esc(item.summary) + '</span>' : '') +
-        '</div><div class="chat-live-context-actions">' + liveSourceLink(item) +
+        '</div><div class="chat-live-context-actions">' +
+        (['task','reminder'].includes(item.control_kind) ? '<div data-live-task-controls="' + key + '"></div>' : '') + liveSourceLink(item) +
         '<button type="button" data-agent-live-ask>Ask Agent</button>' +
         '<button type="button" data-agent-live-dismiss aria-label="Dismiss this update">×</button></div></div></article>';
     } else if (!item) {
@@ -2404,6 +2424,7 @@
       liveHost.hidden = !markup;
       if (markup) {
         thread.append(liveHost);
+        if (item?.control_kind) bindLiveTask();
         if (nearBottom && !input?.value.trim()) thread.scrollTop = thread.scrollHeight;
       }
     }

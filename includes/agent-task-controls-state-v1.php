@@ -52,3 +52,24 @@ function vp3_task_controls_reminder_visible_v1(PDO $pdo,array $row,array $princi
     if($link['kind']==='task'&&(int)$link['agent_scope_id']>0&&(!function_exists('user_data_policy_can_use_v236')||!user_data_policy_can_use_v236($pdo,$principal,(int)$row['owner_user_id'],'knowledge','brain:'.(int)$link['record_id'],false)))return false;
     return !function_exists('vp3_participant_resource_v1')||vp3_participant_resource_v1($pdo,['id'=>(int)$row['owner_user_id']],$principal,$link['kind']==='list'?'task_list':'task',(int)$link['record_id']);
 }
+
+/** Keep a response on the existing Task controls receipt. Only the same open item can be quieted. */
+function vp3_task_review_key_v1(string $kind,int $id,string $title,string $due,string $state,int $priority=0): string
+{
+    return hash('sha256',json_encode([$kind,$id,$title,$due,$state,$priority],JSON_THROW_ON_ERROR));
+}
+
+function vp3_task_review_holds_v1(PDO $pdo,int $owner,int $agent,DateTimeImmutable $now): array
+{
+    if(!table_exists('agent_task_control_requests_v1'))return [];
+    $q=$pdo->prepare("SELECT result_json FROM agent_task_control_requests_v1
+        WHERE owner_user_id=? AND agent_scope_id=? AND request_key LIKE 'feed:%' AND created_at>=?
+        ORDER BY created_at DESC LIMIT 200");
+    $q->execute([$owner,$agent,reminder_utc_v1($now->modify('-32 days'))]);
+    $holds=[];
+    while(($raw=$q->fetchColumn())!==false){
+        $review=json_decode($raw,true)['review']??null;
+        if(is_string($review['key']??null)&&($review['after']??0)>$now->getTimestamp())$holds[$review['key']]=true;
+    }
+    return $holds;
+}
