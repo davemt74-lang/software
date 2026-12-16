@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 
 const read=p=>fs.readFileSync(p,'utf8');
 const must=(v,m)=>assert.equal(Boolean(v),true,m);
@@ -91,16 +92,34 @@ must(panel.includes("agentWorkspaceAgentId=Math.max(0,Number(payload.agent.id||0
 // Open full Chat must preserve exact authorized conversation.
 must(panel.includes("params.set('agent',agentWorkspaceAgentId>0?String(agentWorkspaceAgentId):'system')"),'full Chat Agent continuity missing');
 must(panel.includes("params.set('conversation_id',String(agentConversationId))"),'full Chat conversation deep link missing');
-const entry=chat.replace(/\s+/g,'');
+const compactChat=chat.replace(/\s+/g,'');
+must(compactChat.includes("$requestedConversation=vp3_agent_chat_conversation_v380($pdoForAgent,(int)($_GET['conversation_id']??0),$chatOwnerId,$activeUserAgent);"),
+  'Chat must resolve the requested conversation for the active account and Agent');
+must(compactChat.includes("$agentInitialConversationId=(int)($requestedConversation['id']??$mainFeedConversationId);"),
+  'a valid deep link must take precedence over Main Feed');
 const boundary=read('includes/agent-chat-boundary-v380.php');
-must(entry.includes("$requestedConversation=vp3_agent_chat_conversation_v380($pdoForAgent,(int)($_GET['conversation_id']??0),$chatOwnerId,$activeUserAgent)"),
-  'Chat must verify the requested conversation through the shared owner and Agent lookup');
-must(entry.includes("$agentInitialConversationId=(int)($requestedConversation['id']??$mainFeedConversationId)"),
-  'A verified deep link takes precedence over Main Feed');
 must(boundary.includes('WHERE c.id=? AND c.user_id=? AND {$scope} LIMIT 1')&&boundary.includes("vp3_agent_chat_scope_sql_v380($agent,'c')"),
   'The conversation lookup must bind the exact conversation, owner and Agent scope');
 must(boundary.includes('{$alias}.user_agent_id=?')&&boundary.includes('{$alias}.user_agent_id IS NULL'),
   'Named and system Agent history remain separate');
+// Exercise the shared lookup with both Agent types, including links from another account.
+const resolved=execFileSync(process.env.PHP_BIN||'php',['-r',`
+  require 'includes/agent-chat-boundary-v380.php';
+  $db=new PDO('sqlite::memory:');
+  $db->exec('CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER);
+    INSERT INTO chat_conversations VALUES(1,10,NULL),(2,10,7),(3,10,8),(4,20,NULL),(5,20,7)');
+  $links=[];
+  foreach([null,['id'=>7]] as $agent){
+    foreach([1,2,3,4,5,0,-1,99] as $id){
+      $links[]=vp3_agent_chat_conversation_v380($db,$id,10,$agent)['id']??null;
+    }
+  }
+  echo json_encode($links);
+`],{encoding:'utf8'});
+assert.deepEqual(JSON.parse(resolved),[
+  1,null,null,null,null,null,null,null,
+  null,2,null,null,null,null,null,null,
+],'only the signed-in owner and selected Agent may follow a conversation link');
 
 // Live capability revocation and lifecycle.
 must(

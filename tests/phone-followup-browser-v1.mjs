@@ -113,6 +113,8 @@ try{
   assert.equal(await recovery.isVisible(),false,'catch-up keeps the connection overview in place');
   assert.ok(await holder.locator('#phone-label').evaluate(el=>el.getBoundingClientRect().top<innerHeight*.35));
   await holder.locator('#phone-tab-chat').click();
+  assert.equal(await recovery.isVisible(),false,'Chat keeps the conversation clear');
+  await holder.getByRole('button',{name:'VP3 Home'}).click();
   await recovery.getByText('1 open request',{exact:true}).waitFor();
   await holder.locator('#phone-tab-agent').click();
   await phone.setOffline(true);await holder.waitForFunction(()=>!navigator.onLine);

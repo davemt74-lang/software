@@ -274,10 +274,10 @@ try{
   assert.equal(await page.evaluate(()=>document.readyState),'complete','Page load can finish before paired-device readiness.');
   assert.equal(await page.locator('#phone-chat').isVisible(),false,'Chat stays hidden while the initial device status is held.');
   initialDeviceStatus.release();
-  await page.locator('#phone-chat').waitFor({state:'visible',timeout:10000});
-  assert.equal(await page.locator('#phone-chat').isVisible(),true,'Chat is the paired phone landing view.');
-  assert.equal(await page.locator('#phone-tab-chat').getAttribute('aria-selected'),'true','The ready paired phone selects Chat.');
-  assert.equal(await page.getByRole('tab',{name:'Home',exact:true}).count(),0);
+  await page.locator('#phone-home').waitFor({state:'visible',timeout:10000});
+  assert.equal(await page.locator('#phone-chat').isVisible(),false,'Chat stays hidden on Home.');
+  assert.equal(await page.locator('#phone-tab-home').getAttribute('aria-selected'),'true','The ready paired phone selects Home.');
+  assert.equal(await page.getByRole('tab',{name:'Home',exact:true}).count(),1);
   assert.equal(await page.getByRole('tab',{name:'Phone',exact:true}).count(),0);
   await page.locator('#phone-tab-connection').click();
   await page.getByRole('link',{name:'Sign in to your account'}).waitFor();

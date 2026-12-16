@@ -9,7 +9,7 @@ import {copyCompanionApp,taskControlsServer} from './fixtures/task-controls-http
   const events={},pending=[],buttons=[];
   const window={addEventListener:(k,fn)=>events[k]=fn};
   const host={replaceChildren(){buttons.length=0;},append:b=>buttons.push(b.textContent),get childElementCount(){return buttons.length;}};
-  const document={hidden:false,getElementById:id=>id==='phone-chat'?{hidden:false}:host,createElement:()=>({addEventListener(){}}),addEventListener(){}};
+  const document={hidden:false,getElementById:id=>id==='phone-home'?{hidden:false}:host,createElement:()=>({addEventListener(){}}),addEventListener(){}};
   let now=30000;
   vm.runInNewContext(fs.readFileSync('phone-companion-shortcuts-v1.js','utf8'),{window,document,Date:{now:()=>now},setInterval:fn=>events.poll=fn});
   const bar=window.VP3CompanionShortcuts({request:()=>new Promise(resolve=>pending.push(resolve)),lists:{lastList:()=>42}});
@@ -100,7 +100,7 @@ try{
   await a.page.reload();
   await home.getByText('Oat milk approved for Milk',{exact:true}).waitFor();
   check(await home.getByRole('button',{name:'Open Grocery list'}).isVisible(),'reopen restores named list and the phone’s own decision');
-  await tab(b.page,'Chat');
+  await tab(b.page,'Home');
   await b.page.locator('#phone-companion-shortcuts').getByRole('button',{name:'Open Grocery list'}).waitFor();
   check(await b.page.locator('#phone-companion-shortcuts').getByRole('button',{name:'View item'}).count()===0,'the other phone does not get the decision shortcut');
   await click(home,'View item');
@@ -110,7 +110,7 @@ try{
   await click(a.page,'Mark picked up');await a.page.getByText('Picked up (1)',{exact:true}).click();
   await a.page.getByText('Oat milk',{exact:true}).waitFor();
   await click(a.page,'Finish my stop');await a.page.getByRole('status').filter({hasText:'Stop finished on this phone'}).waitFor();
-  await a.page.reload();await click(home,'View current trip');await tab(a.page,'Chat');
+  await a.page.reload();await click(home,'View current trip');await tab(a.page,'Home');
   check(await home.getByRole('button',{name:'Open Grocery list'}).count()===0,'finishing clears that phone’s list bookmark across reopen');
   await click(b.page.locator('#phone-companion-shortcuts'),'Open Grocery list');
   await b.page.getByRole('button',{name:'List settings',exact:true}).click();await click(b.page,'Review before checkout');await b.page.getByText('Picked up (1)',{exact:true}).click();
@@ -118,10 +118,10 @@ try{
   await b.page.getByText('On this phone (1)',{exact:true}).click();await click(b.page,'Mark picked up');
   await b.page.getByText('Picked up (2)',{exact:true}).waitFor();
   check((await owner({action:'read',kind:'task',id:bread.id})).record.status==='completed','second phone keeps its claim and completes its pickup independently');
-  await tab(b.page,'Chat');await share(list.id,false);
+  await tab(b.page,'Home');await share(list.id,false);
   await b.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await b.page.locator('#phone-companion-shortcuts').getByRole('button',{name:'Open Grocery list'}).waitFor({state:'hidden'});
-  b.device.owner_location.trip.current.state='ended';await b.page.reload();await b.page.locator('#phone-tab-chat[aria-selected="true"]').waitFor();
+  b.device.owner_location.trip.current.state='ended';await b.page.reload();await b.page.locator('#phone-tab-home[aria-selected="true"]').waitFor();
   check(await b.page.locator('#phone-companion-shortcuts').isHidden(),'revoked list and ended trip leave no shortcuts');
   for(const p of [a,b]){
     check(await p.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'landing fits '+p.page.viewportSize().width+'px');

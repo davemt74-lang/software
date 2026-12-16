@@ -386,6 +386,7 @@ async function ended(editor, phone) {
 
 async function quickShareHistory(origin,desktop,owner) {
   const {phone,context,device}=await pair(origin,desktop,owner,'Pocket camera');
+  await phone.locator('#phone-tab-chat').click();
   await phone.locator('#phone-apps-toggle').click();
   await phone.locator('#phone-app-camera').click();
   await phone.locator('#phone-camera-local').click();

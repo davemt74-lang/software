@@ -47,6 +47,7 @@ try{
   const bread=await save('task','Bread',list.id),milk=await save('task','Milk',list.id);
   await share(list.id,true);
   const {page,errors}=await phone('a',390);
+  await page.getByRole('tab',{name:'Chat',exact:true}).click();
   await page.locator('#phone-apps-toggle').waitFor();
   check(await page.locator('#phone-share-open').count()===1 && await page.locator('#phone-share-open').isHidden(),'Chat has no standalone share action');
   await click(page,'Phone apps');

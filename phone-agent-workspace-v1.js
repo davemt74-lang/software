@@ -135,7 +135,12 @@
     const enrollmentContent=make('div');
     const head=make('header','','phone-agent-head'),heading=make('h1','Inbox'),sub=make('p','Results and decisions, brought to you.','phone-agent-subtitle');
     const title=make('div');title.append(heading,sub);const headControls=make('div','','phone-agent-head-controls');
-    headControls.append(button('Refresh',async()=>{await refreshStatus(true);if(live())void loadFeed();}),button('Settings',()=>shell.openConnection()));head.append(title,headControls);
+    async function refreshFeed(){
+      if(!visible||writing||!detailHost.hidden)return;
+      await refreshStatus(true);
+      if(visible&&live()&&!opened)void loadFeed();
+    }
+    headControls.append(button('Refresh',refreshFeed),button('Settings',()=>shell.openConnection()));head.append(title,headControls);
     const filterBar=make('nav','','phone-agent-filters');filterBar.setAttribute('aria-label','Filter Agent results');
     const filterButtons=new Map();
     for(const [key,label] of [['all','All'],['needs_you','Needs you'],['for_you','For you'],['history','History']]){
@@ -775,6 +780,6 @@
       if(owner.state==='approval_required')return {approval:true};
       return live()?{unread:owner.counts.unread,needs:owner.counts.needs_action,complete:owner.counts.complete}:null;
     }
-    return Object.freeze({bind,checkHealth,recoverySummary,setVisible,canClose,leave,openNotification,refresh:()=>refreshStatus(true)});
+    return Object.freeze({bind,checkHealth,recoverySummary,setVisible,canClose,leave,openNotification,refreshFeed,refresh:()=>refreshStatus(true)});
   };
 })();
