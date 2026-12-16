@@ -58,6 +58,8 @@ on:
       - 'api/chat-stream-v121.php'
       - 'includes/main-feed-v1.php'
       - 'tools/install-ci-chromium.sh'
+      - '.github/actions/setup-ffmpeg/**'
+      - 'tests/ci-ffmpeg.sh'
       - '.github/workflows/package-entitlements-v340.yml'
       - 'includes/bootstrap.php'
       - 'includes/permissions*.php'
@@ -129,6 +131,9 @@ jobs:
           php -l tests/system-apps-v190-runtime.php
           php -l api/system-apps-v100.php
           php -l apps.php
+
+      - name: Check FFmpeg setup and failure handling
+        run: bash tests/ci-ffmpeg.sh
 
       - name: Package entitlement composition contract
         run: node tests/package-entitlement-composition-v340.mjs
@@ -441,6 +446,9 @@ jobs:
       VP3_PHONE_MYSQL_PASSWORD: fixture_password
     steps:
       - uses: actions/checkout@v4
+      - name: Verify FFmpeg and FFprobe for video export
+        timeout-minutes: 3
+        uses: ./.github/actions/setup-ffmpeg
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -539,10 +547,6 @@ jobs:
           php tests/agent-github-watch-groups-race-v1.php
           php tests/phone-project-routing-mysql-v1.php
           php tests/phone-media-review-v1.php --mysql
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
           php tests/video-export-v1.php --mysql
           php tests/production-workspace-v1.php --mysql
           php tests/production-desk-v1.php --mysql
@@ -558,6 +562,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Verify FFmpeg and FFprobe for video export
+        timeout-minutes: 3
+        uses: ./.github/actions/setup-ffmpeg
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -598,10 +605,6 @@ jobs:
           node tests/phone-push-owner-browser-v1.mjs
           node tests/phone-media-drafts-browser-v1.mjs
           node tests/phone-media-review-browser-v1.mjs
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
           php tests/video-export-v1.php
           node tests/video-rough-cut-browser-v1.mjs --with-export
           node tests/production-workspace-browser-v1.mjs
