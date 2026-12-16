@@ -45,18 +45,20 @@ function vp3_coding_canvas_artwork_mime_v1(string $kind, string $bytes): string
 }
 
 /** Metadata only. Do not fetch or disclose private bytes when listing canvases. */
-function vp3_coding_canvas_artwork_projection_v1(PDO $pdo, int $owner, int $agentId, ?string $canvasId = null,
+function vp3_coding_canvas_artwork_projection_v1(PDO $pdo, int $owner, ?int $agentId, ?string $canvasId = null,
     ?int $revision = null): array
 {
-    $where = $canvasId === null ? '' : ' AND c.id=?';
-    $query = $pdo->prepare("SELECT c.id,c.active_revision,c.draft_revision,k.file_name,k.description
+    $where = '';
+    $args = [$owner];
+    if ($agentId !== null) { $where .= ' AND c.agent_id=?'; $args[] = $agentId; }
+    if ($canvasId !== null) { $where .= ' AND c.id=?'; $args[] = $canvasId; }
+    $query = $pdo->prepare("SELECT c.id,c.agent_id,c.active_revision,c.draft_revision,k.file_name,k.description
         FROM vp3_coding_canvases_v1 c
         JOIN knowledge_items k ON k.folder_id=c.folder_id AND k.created_by_user_id=c.owner_user_id
-        WHERE c.owner_user_id=? AND c.agent_id=?$where AND k.file_type='coding_canvas'
+        WHERE c.owner_user_id=?$where AND k.file_type='coding_canvas'
           AND k.knowledge_scope='personal' AND k.visibility='private' AND k.is_published=0
           AND k.mime_type IN ('image/png','image/jpeg','image/webp') AND k.file_size BETWEEN 32 AND ?
           AND (k.file_name=? OR k.file_name LIKE ?) ORDER BY k.id ASC");
-    $args = $canvasId === null ? [$owner, $agentId] : [$owner, $agentId, $canvasId];
     $query->execute([...$args, VP3_CODING_CANVAS_ARTWORK_MAX_BYTES_V1, VP3_CODING_CANVAS_ICON_FILE_V1,
         VP3_CODING_CANVAS_THUMBNAIL_PREFIX_V1.'%']);
     $out = [];
@@ -72,7 +74,7 @@ function vp3_coding_canvas_artwork_projection_v1(PDO $pdo, int $owner, int $agen
             default => null,
         };
         if ($kind === null || isset($out[$row['id']][$kind.'_url'])) continue;
-        $route = ['agent_id'=>$agentId,'canvas_id'=>$row['id'],'kind'=>$kind];
+        $route = ['agent_id'=>(int)$row['agent_id'],'canvas_id'=>$row['id'],'kind'=>$kind];
         if ($kind === 'thumbnail') {
             $route['revision'] = $version;
             $out[$row['id']]['thumbnail_revision'] = $version;

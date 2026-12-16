@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 
 const read=p=>fs.readFileSync(p,'utf8');
 const must=(v,m)=>assert.equal(Boolean(v),true,m);
@@ -91,9 +92,29 @@ must(panel.includes("agentWorkspaceAgentId=Math.max(0,Number(payload.agent.id||0
 // Open full Chat must preserve exact authorized conversation.
 must(panel.includes("params.set('agent',agentWorkspaceAgentId>0?String(agentWorkspaceAgentId):'system')"),'full Chat Agent continuity missing');
 must(panel.includes("params.set('conversation_id',String(agentConversationId))"),'full Chat conversation deep link missing');
-must(chat.includes("$requestedConversationId=max(0,(int)($_GET['conversation_id']??0));"),'web Chat requested conversation handling missing');
-must(chat.includes("WHERE id=? AND user_id=? AND user_agent_id=? LIMIT 1"),'custom-Agent conversation deep link must be ownership scoped');
-must(chat.includes("WHERE id=? AND user_id=? AND user_agent_id IS NULL LIMIT 1"),'system-Agent conversation deep link must be ownership scoped');
+const compactChat=chat.replace(/\s+/g,'');
+must(compactChat.includes("$requestedConversation=vp3_agent_chat_conversation_v380($pdoForAgent,(int)($_GET['conversation_id']??0),$chatOwnerId,$activeUserAgent);"),
+  'Chat must resolve the requested conversation for the active account and Agent');
+must(compactChat.includes("$agentInitialConversationId=(int)($requestedConversation['id']??$mainFeedConversationId);"),
+  'a valid deep link must take precedence over Main Feed');
+// Exercise the shared lookup with both Agent types, including links from another account.
+const resolved=execFileSync(process.env.PHP_BIN||'php',['-r',`
+  require 'includes/agent-chat-boundary-v380.php';
+  $db=new PDO('sqlite::memory:');
+  $db->exec('CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER);
+    INSERT INTO chat_conversations VALUES(1,10,NULL),(2,10,7),(3,10,8),(4,20,NULL),(5,20,7)');
+  $links=[];
+  foreach([null,['id'=>7]] as $agent){
+    foreach([1,2,3,4,5,0,-1,99] as $id){
+      $links[]=vp3_agent_chat_conversation_v380($db,$id,10,$agent)['id']??null;
+    }
+  }
+  echo json_encode($links);
+`],{encoding:'utf8'});
+assert.deepEqual(JSON.parse(resolved),[
+  1,null,null,null,null,null,null,null,
+  null,2,null,null,null,null,null,null,
+],'only the signed-in owner and selected Agent may follow a conversation link');
 
 // Live capability revocation and lifecycle.
 must(

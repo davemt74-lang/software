@@ -47,8 +47,8 @@ assert.match(domain,/user_agent_data_rules/,'per-agent resource overrides are fi
 
 assert.match(chatPage,/api\/chat-v236\.php/,'live Chat shell routes through the scoped v236 API');
 assert.match(chatPage,/chat-agent-identity-v236\.js/,'live Chat loads optional agent identity/onboarding runtime');
-assert.match(chatPage,/user_agent_id IS NULL/,'system Chat resumes only system-agent conversations');
-assert.match(chatPage,/user_agent_id=\?/,'named-agent Chat resumes only that agent’s conversations');
+assert.match(chatPage,/vp3_agent_chat_history_v380\(\$pdoForAgent, \$chatOwnerId, \$activeUserAgent,/,'Chat uses the shared owner and Agent scope for its sidebar');
+assert.match(chatPage,/vp3_agent_chat_conversation_v380\(\s*\$pdoForAgent,[^;]+\$chatOwnerId, \$activeUserAgent/,'Chat validates deep links with the same ownership boundary');
 
 // v3.80 is the single ownership implementation for both active text and streamed
 // Agent Chat. The endpoints delegate to it instead of duplicating ownership SQL.

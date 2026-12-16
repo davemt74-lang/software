@@ -50,10 +50,8 @@ if($action==='activity'){
             throw new RuntimeException('Conversation not found for this agent.');
         }
     }else{
-        [$scope,$params]=chat_v236_scope_sql($activeAgent,'c');
-        $stmt=$pdo->prepare("SELECT c.id FROM chat_conversations c WHERE c.user_id=? AND {$scope} ORDER BY c.updated_at DESC,c.id DESC LIMIT 1");
-        $stmt->execute(array_merge([$userId],$params));
-        $activeConversationId=(int)$stmt->fetchColumn();
+        $feed=vp3_main_feed_v1($pdo,$userId);
+        if($feed && $feed['agent_id']===(int)($activeAgent['id']??0)) $activeConversationId=$feed['conversation_id'];
     }
     if($activeConversationId>0){
         require_once dirname(__DIR__).'/includes/operator-callback-reminders-v1.php';

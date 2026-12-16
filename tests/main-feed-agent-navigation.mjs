@@ -105,6 +105,44 @@ try {
   await page.goto(origin + '/chat.php', {waitUntil:'domcontentloaded'});
   await page.getByText('Existing Main Feed post', {exact:true}).first().waitFor();
   assert.equal(await page.evaluate(() => window.STONEFELLOW_CHAT.agentId), 0);
+  // A returning user can have a system-owned feed and a different default agent.
+  // Include the already-dismissed preference that used to enable a second navigation.
+  execFileSync(php,['-r',`
+    $db=new PDO('sqlite:'.$argv[1]);
+    require 'includes/main-feed-v1.php';
+    vp3_main_feed_install_v1($db);
+    $db->exec("INSERT OR REPLACE INTO agent_main_feeds_v1 VALUES(1,8);
+      DROP TABLE user_agent_preferences;
+      CREATE TABLE user_agent_preferences(user_id INTEGER PRIMARY KEY,onboarding_dismissed INTEGER,created_at TEXT,updated_at TEXT);
+      INSERT INTO user_agent_preferences(user_id,onboarding_dismissed) VALUES(1,1);
+      UPDATE chat_conversations SET user_agent_id=7,title='New chat' WHERE id=9;
+      UPDATE chat_messages SET message='Top of mind reminder' WHERE id=101");
+  `, path.join(temp,'data.sqlite')]);
+  const navigations=[];
+  page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations.push(new URL(frame.url()).search);});
+  // The voice menu also requests these settings. A named default in that response must never navigate Chat.
+  await page.route('**/api/user-agent-system-v236.php*',async route=>{
+    await route.fulfill({json:{ok:true,state:{agents:[{id:7,is_active:1,is_default:1,display_name:'Named owner agent'}]}}});
+  });
+  await page.addInitScript(()=>{
+    localStorage.setItem('vp3:chat:active:1:0',JSON.stringify({id:9,at:Date.now()}));
+    window.readySignals=0;
+    window.addEventListener('vp3:chat-context-ready',()=>window.readySignals++);
+  });
+  await page.goto(origin+'/chat.php',{waitUntil:'domcontentloaded'});
+  await page.getByText('Existing Main Feed post',{exact:true}).first().waitFor();
+  await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady() && !window.STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
+  assert.equal(await page.evaluate(()=>window.readySignals),1,'only one startup completion');
+  assert.deepEqual(navigations,[''],'the preferred agent must never redirect away from a saved Main Feed');
+  assert.equal(await page.locator('#chatHistory [data-conversation-row="9"]').count(),0);
+  await page.evaluate(()=>document.getElementById('newChatButton').click());
+  assert.equal(await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),8);
+  assert.equal(countChats(),2);
+  assert.equal(creations,1,'only the earlier real + click created a chat');
+  await page.goto(origin+'/chat.php?agent=7&conversation_id=9',{waitUntil:'domcontentloaded'});
+  await page.getByText('Top of mind reminder',{exact:true}).first().waitFor();
+  assert.equal(await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),9);
+  assert.equal(countChats(),2,'the existing named-agent chat is preserved');
   console.log('PASS Main Feed survives scoped list refresh, opens its owning agent and loads automatically on default entry');
 } finally {
   await browser?.close();

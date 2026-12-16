@@ -27,7 +27,15 @@ try{
     const text=await response.text();assert.equal(response.status,status,text);const value=JSON.parse(text);assert.equal(value.ok,status===200,text);
     assert.equal(response.headers.get('cache-control'),'no-store');return value;
   }
-  const id=fixture.canvas.id,opened=await call(200,{canvas_id:id,revision:1});
+  const id=fixture.canvas.id;
+  const listing={action:'list',agent_id:0,conversation_id:0};
+  const library=await call(200,listing);
+  assert.equal(library.owner_id,1);
+  const app=library.canvases.find(item=>item.id===id);
+  assert.equal(app.title,fixture.canvas.title,'System Main Feed can discover apps created under the one named identity');
+  assert.deepEqual((await call(200,{...listing,agent_id:7})).canvases,library.canvases,'Both personal chats receive the same library');
+  assert.deepEqual((await call(200,listing,{'X-Fixture-User':'2'})).canvases,[],'An unrelated owner cannot list these apps');
+  const opened=await call(200,{canvas_id:id,revision:1,agent_id:app.agent_id,conversation_id:app.conversation_id});
   assert.equal(opened.source_editor.ready,true);assert.equal(opened.source_editor.can_edit,true);
   const edit={action:'save_source',canvas_id:id,revision:1,source_hash:opened.revision.source_hash,request_id:randomUUID(),
     expected_draft_revision:1,expected_active_revision:null,artifact:{...opened.revision.artifact,html:'<h1>Owner edited source</h1>'}};

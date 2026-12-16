@@ -12,18 +12,6 @@
   const build = 'chat-attention-canvas-20260905';
   const onboardingEndpoint = new URL('./api/chat-onboarding-v241.php', window.location.href).href;
 
-  async function settingsRequest(action = '', payload = {}) {
-    if (!cfg.endpoint) throw new Error('Agent settings are unavailable.');
-    const options = action ? {
-      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action, csrf_token:cfg.csrf, ...payload})
-    } : {credentials:'same-origin', cache:'no-store'};
-    const response = await fetch(cfg.endpoint, options);
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data?.ok) throw new Error(data?.error || 'Agent setup failed.');
-    return data;
-  }
-
   async function onboardingRequest(action = 'state', payload = null) {
     const post = payload !== null;
     const response = await fetch(onboardingEndpoint, post ? {
@@ -104,16 +92,6 @@
   const observer = new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => { if (node.nodeType === 1) applyIdentity(node); })));
   observer.observe(document.body, {childList:true, subtree:true});
   window.addEventListener('pagehide', () => observer.disconnect(), {once:true});
-
-  const requestedAgent = new URLSearchParams(window.location.search).get('agent');
-  if (Number(cfg.agentId) === 0 && requestedAgent !== 'system' && !cfg.showOnboarding && cfg.endpoint && cfg.chatBaseUrl) {
-    settingsRequest().then(data => {
-      const agents = Array.isArray(data.state?.agents) ? data.state.agents : [];
-      const active = agents.filter(agent => Number(agent.is_active));
-      const preferred = active.find(agent => Number(agent.is_default)) || active[0] || null;
-      if (preferred) window.location.replace(agentUrl(preferred.id));
-    }).catch(() => {});
-  }
 
   let onboardingState = null;
   let onboardingCard = null;

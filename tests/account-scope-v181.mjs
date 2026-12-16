@@ -31,7 +31,7 @@ assert.match(workspace, /UPDATE chat_conversations SET artist_workspace_id=\?/);
 assert.match(workspace, /UPDATE playlists SET artist_workspace_id=\?/);
 for (const source of [chat, stream]) assert.match(source, /artist_workspace_v181_scope_id/);
 // Continuity reuses an existing conversation. Only the explicit Chat action creates one.
-assert.match(continuity, /agent_chat_v101_latest_conversation_id\(\$pdo,\$userId\)/);
+assert.match(continuity, /return vp3_main_feed_v1\(\$pdo,\$userId\)\['conversation_id'\] \?\? 0;/, 'Background updates target only Main Feed');
 assert.match(continuity, /WHERE c\.id=\? AND c\.user_id=\?/);
 assert.match(continuity, /WHERE c\.user_id=\? AND EXISTS/);
 assert.doesNotMatch(continuity, /INSERT\s+INTO\s+chat_conversations/i);
