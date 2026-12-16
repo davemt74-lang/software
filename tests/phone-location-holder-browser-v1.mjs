@@ -251,6 +251,22 @@ try {
     assert.equal(await t.page.evaluate(()=>window.phoneFixture.watches),0,'a reloaded phone cannot auto-start a new watch');
     assert.deepEqual(t.errors,[]);await t.close();
   }
+  {
+    const t=await scenario({initial:initialDevice('approved',1)});
+    await t.visit();await t.page.locator('#phone-start').click();await waitText(t.page,'Waiting for a fresh');
+    const generation=t.device.generation;
+    await t.page.reload();await t.page.waitForFunction(()=>window.phoneFixture.active);
+    await t.page.evaluate(()=>window.phoneFixture.position(Date.now()));
+    await waitUntil('fresh fix after reload',()=>t.device.location_state==='live');
+    assert.equal(t.device.generation,generation);
+    assert.equal(t.requests.filter(r=>r.action==='start').length,1);
+    assert.equal(t.requests.filter(r=>r.action==='stop').length,0);
+    await t.page.locator('#phone-stop').click();await waitUntil('explicit stop',()=>t.device.location_state==='off');
+    await t.page.reload();await t.page.locator('#phone-start').waitFor({state:'visible'});
+    assert.equal(await t.page.evaluate(()=>window.phoneFixture.watches),0);
+    assert.equal(t.requests.filter(r=>r.action==='stop').length,1);
+    assert.deepEqual(t.errors,[]);await t.close();
+  }
   for (const interruption of ['none','stop','offline']) {
     const t=await scenario({initial:initialDevice('approved',1),holdFirstFix:true});
     await t.visit(); await t.page.locator('#phone-start').click(); await waitText(t.page,'Waiting for a fresh');

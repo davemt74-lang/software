@@ -72,6 +72,21 @@ $pdo->exec("INSERT INTO user_agents VALUES(1,2,'Other agent',1,1,'personal'),(2,
 $preview=fn(array $phone)=>vp3_phone_device_v1($pdo,$phone['token'],'push_preview',['event_ref'=>$event['event_ref']])['activity_preview']??null;
 $setMode=fn(string $from,string $to)=>vp3_phone_device_v1($pdo,$a['token'],'push_lock_screen',['device_id'=>$id,'expected_mode'=>$from,'mode'=>$to]);
 ppe_check($preview($a)===['title'=>'Longfellow','body'=>'Dave replied. “Private owner response”'],'a phone without a saved preference previews the actual reply');
+// Follow-ups carry their own notification reference without replacing the original response.
+$followArgs=array_replace($replyArgs,['parent_message_id'=>$reply['reply_message_id'],
+    'request_id'=>'11223344-5566-4aaa-8bbb-ffff00000001','message'=>'Meet at the gate']);
+$follow=vp3_phone_followup_v1($pdo,['id'=>1],['agent_id'=>0],$followArgs);
+vp3_phone_followup_v1($pdo,['id'=>1],['agent_id'=>0],$followArgs);
+$queued=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_push_outbox_v1 WHERE source_type='private_chat' AND source_id=?",[$follow['reply_message_id']])->fetchAll();
+ppe_check(count($queued)===1&&$queued[0]['device_id']===$id,'a follow-up retry queues exactly one targeted push');
+$followSource=vp3_phone_push_delivery_event_source_v1($queued[0]);
+ppe_check(vp3_phone_push_source_target_v1($pdo,$a['d'],$followSource,$now)===['tab'=>'chat','request_id'=>$followArgs['request_id']],'follow-up push targets its own message');
+ppe_check(!vp3_phone_push_source_current_v1($pdo,$b['d'],$followSource,$now),'other phone cannot read follow-up notification');
+vp3_phone_push_delivery_run_v1($pdo,1,'vp3_phone_push_source_current_v1',$transport,time());
+$followPreview=vp3_phone_device_v1($pdo,$a['token'],'push_preview',['event_ref'=>$queued[0]['event_ref']])['activity_preview']??null;
+ppe_check(($followPreview['body']??'')==='Dave replied. “Meet at the gate”','follow-up preview uses the new text');
+vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_push_outbox_v1 WHERE event_ref=?',[$queued[0]['event_ref']]);
+
 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET lock_screen_mode='action',lock_screen_binding=NULL WHERE id=?",[$id]);
 ppe_check(vp3_phone_lock_screen_mode_v1(vp3_phone_row_v1($pdo,1,$id))==='preview','legacy unselected action rows use the new default');
 $setMode('preview','action');

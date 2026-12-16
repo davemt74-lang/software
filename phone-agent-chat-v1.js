@@ -198,7 +198,8 @@ window.VP3PhoneAgentChat = function (request, apps) {
         retry.addEventListener('click', () => sendTurn(turn));
         reply.append(retry);
       }
-      row.replaceChildren(user,reply);
+      if (turn.owner_only === true) row.replaceChildren(reply);
+      else row.replaceChildren(user,reply);
       if (replied && turn.reply_author !== 'owner' && turn.owner_reply) {
         row.append(bubble(ownerName,turn.owner_reply,false));
       }

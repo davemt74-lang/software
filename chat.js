@@ -1819,6 +1819,7 @@
       chat_sources_v1:raw.chat_sources_v1 || null,
       chat_github_watches_v1:raw.chat_github_watches_v1 || null,
       phoneSender:raw.source==='paired_phone_agent' && typeof raw.phone_sender==='string' ? raw.phone_sender : '',
+      phoneRecipient:raw.source==='paired_phone_agent' && typeof raw.phone_recipient==='string' ? raw.phone_recipient : '',
       phoneReplyTo:raw.source==='paired_phone_agent' && raw.phone_owner_reply===true ? raw.phone_reply_to : null,
       connected_site_provider_v1:raw.connected_site_provider_v1==='foodmonster'
         || (raw.source==='agent_initiative' && raw.initiative_output?.type==='initiative_coordination'
@@ -2733,6 +2734,10 @@
 
   function bindPairedPhoneMessage(element, context) {
     if (context.phoneReplyTo) window.VP3PhoneOwnerReply?.received(element,context.phoneReplyTo);
+    if (context.phoneRecipient) {
+      window.VP3PhoneOwnerReply?.mount(element,context.actions,context.phoneRecipient);
+      return;
+    }
     const sender=context.phoneSender;
     if (!sender) return;
     element.dataset.phoneIncoming='true';

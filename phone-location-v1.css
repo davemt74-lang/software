@@ -258,3 +258,46 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 .phone-work-panel summary{cursor:pointer;font-weight:600;padding-block:8px}
 .phone-work-panel textarea{margin-block:4px 8px}
 .phone-work-panel p{margin:0;overflow-wrap:anywhere}
+
+/* Shared list. Keep the panel as the only scroll surface until a dialog opens. */
+#phone-lists:has(.list-open)>.phone-card{min-height:100%;margin-block:0;padding-block:0;display:flex;flex-direction:column}
+#phone-lists .list-open{flex:1;display:flex;flex-direction:column;gap:0;border:0;padding:0}
+#phone-lists .list-open[hidden]{display:none}
+.phone-shared-lists-v3.list-open>h2{margin:1rem 0 .6rem;font-size:1.4rem;letter-spacing:-.025em;line-height:1.2}
+.list-open>[role=status]{color:#36564d;font-size:.9rem;margin:0 0 .5rem}
+.list-open [role=status]:empty{display:none}
+.phone-shared-lists-v3 .phone-shared-list-actions[role=group]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:3px;background:#e6eeeb;border-radius:.9rem;gap:3px;margin:0 0 .6rem}
+.phone-shared-lists-v3 [role=group] button{font-size:.85rem;line-height:1.2;overflow-wrap:anywhere;min-width:0;padding:4px;background:transparent;color:#36564d;border-radius:.67rem}
+.phone-shared-lists-v3 [role=group] [aria-pressed=true]{background:#fff;color:#163e34;box-shadow:0 1px 5px #213d3124;outline:none}
+.phone-shared-lists-v3 [data-shared-task]{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;gap:0 .35rem;padding:.4rem 0;border-color:#dae6e2;scroll-margin-bottom:5.5rem}
+.phone-shared-lists-v3 [data-shared-task]>label{grid-column:1;margin:0;font-weight:630;cursor:pointer}
+.phone-shared-lists-v3 [data-shared-task]>label input{accent-color:#0a665b}
+.phone-shared-lists-v3 [data-shared-task]>label input:checked+span{color:#59716a;text-decoration:line-through}
+.phone-shared-lists-v3 [data-shared-task]>small{display:flex;gap:.1rem .65rem;flex-wrap:wrap;grid-column:1/-1;color:#47645d;margin:0 0 .25rem 34px}
+.phone-shared-lists-v3 [data-shared-task]>strong{grid-column:1/-1;color:#0a665b}
+.phone-shared-lists-v3 [data-shared-task].just-added{background:#ebf8f0}
+.phone-shared-lists-v3 button:is(.list-options-button,.list-gear,.list-close,.list-add){display:grid;place-items:center;width:44px;height:44px;padding:0;margin:0;border:0;border-radius:14px;background:#eaf3ef;color:#164d41}
+.phone-shared-lists-v3 button.list-options-button{font-size:1rem;letter-spacing:.08em;background:transparent;grid-column:2}
+.phone-shared-lists-v3 button.list-options-button:is(:active,:focus-visible){background:#eaf3ef}
+.phone-shared-lists-v3 .list-footer{display:flex;align-items:center;gap:.8rem;position:sticky;bottom:0;z-index:1;background:#fff;border-top:1px solid #d7e4df;margin-top:auto;padding:.75rem 0 max(.75rem,env(safe-area-inset-bottom));box-shadow:0 -7px 12px -14px #13382d}
+.list-footer strong{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;color:#35564b;font-size:.95rem}
+.phone-shared-lists-v3 button.list-add{background:#086755;color:#fff;font-size:1.85rem;line-height:1;font-weight:500}
+.phone-shared-lists-v3 .phone-list-dialog{width:min(30rem,calc(100vw - 1.5rem));max-width:none;max-height:calc(100dvh - 2rem - env(safe-area-inset-bottom));border:0;padding:0 1rem 1.2rem;border-radius:1.25rem;color:#172f2b;background:white;box-shadow:0 16px 48px #052d2840;overscroll-behavior:contain;overflow:auto}
+.phone-list-dialog::backdrop{background:#0c292580}
+#phone-lists:has(dialog[open]){overflow:hidden}
+.phone-list-dialog>header{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.85rem 0 .55rem;background:#fff;border-bottom:1px solid #d8e4de}
+.phone-list-dialog h2{margin:0;font-size:1.25rem;line-height:1.25}
+.phone-shared-lists-v3 .list-close{font-size:1.6rem;flex:none}
+.phone-list-dialog :is(p,small){display:block;margin:.65rem 0;color:#446359}
+.phone-list-dialog .list-options{display:grid;gap:.4rem;margin-top:.75rem}
+.phone-list-dialog .list-options button,.phone-list-dialog button.secondary{margin:0;color:#194c40;background:#eef5f2}
+.phone-list-dialog .list-options button{text-align:left;padding-inline:.85rem}
+.phone-list-dialog .phone-shared-list-actions{margin:.8rem 0;align-items:stretch}
+.phone-list-dialog .phone-shared-list-actions button{flex:1 1 6.3rem;padding:.55rem .3rem;font-size:.94rem}
+.phone-list-dialog .phone-shared-list-actions span{align-self:center}
+.phone-list-dialog .phone-shared-list-actions:not(:has(select)) button{background:#e5f1ed;color:#164d41}
+.phone-list-dialog .phone-shared-list-actions:not(:has(select)) button:last-child{background:#fff3e1;color:#86410e}
+.phone-list-dialog :is(select,textarea,input[type=text]){min-height:44px;padding:.65rem;border:1px solid #aec6bc;border-radius:.65rem;font:inherit;font-size:1rem;color:inherit;background:white}
+.phone-list-dialog details>summary{padding:.7rem 0;min-height:44px;font-weight:650;color:#145447}
+.phone-list-dialog button.list-remove{color:#8a322b;background:#ffefeb}
+.phone-list-dialog [data-dialog-status]:not(:empty){border-radius:.75rem;background:#f2f6f5;padding:.6rem}

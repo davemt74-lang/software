@@ -44,6 +44,8 @@ function vp3_paired_phone_owner_reply_v1(PDO $pdo,array $user,array $principal,a
 
 function vp3_paired_phone_pending_v1(PDO $pdo,int $uid,int $aid,int $cid): bool
 {
+    if(vp3_phone_posts_ready_v1($pdo)&&vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_chat_posts_v1
+        WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND announced=0 LIMIT 1',[$uid,$aid,$cid])->fetchColumn())return true;
     return vp3_paired_phone_ready_v1($pdo) && (bool)vp3_phone_sql_v1($pdo,
         'SELECT 1 FROM vp3_paired_phone_turns_v1 t LEFT JOIN vp3_paired_phone_owner_replies_v1 o ON o.phone_message_id=t.user_message_id
          WHERE t.owner_user_id=? AND t.agent_id=? AND t.conversation_id=?
@@ -104,6 +106,21 @@ function vp3_paired_phone_owner_updates_v1(PDO $pdo,int $uid,int $aid,int $cid):
         vp3_phone_sql_v1($pdo,'UPDATE vp3_paired_phone_turns_v1 SET announced_prompt=1,announced_reply=? WHERE user_message_id=?',
             [(int)($row['assistant_message_id']!==null),$original]);
     }
+    if(vp3_phone_posts_ready_v1($pdo)){
+        $ids=vp3_phone_sql_v1($pdo,'SELECT message_id FROM vp3_phone_chat_posts_v1
+            WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND announced=0 ORDER BY message_id LIMIT 10',
+            [$uid,$aid,$cid])->fetchAll(PDO::FETCH_COLUMN);
+        if($ids){
+            $slots=implode(',',array_fill(0,count($ids),'?'));
+            $posts=vp3_phone_posts_v1($pdo,"p.owner_user_id=? AND p.agent_id=? AND p.conversation_id=? AND p.message_id IN ($slots)",[$uid,$aid,$cid,...$ids]);
+            foreach($posts as $post){
+                $mid=(int)$post['message_id'];
+                $updates[]=$scope+['message_id'=>$mid,'speech'=>vp3_phone_post_text_v1($post)]+vp3_phone_followup_context_v1($post,$mid);
+            }
+            // Do not repeatedly poll for revoked or removed items.
+            vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_chat_posts_v1 SET announced=1 WHERE message_id IN ($slots)",$ids);
+        }
+    }
     usort($updates,static fn(array $a,array $b): int=>$a['message_id']<=>$b['message_id']);
     return $updates;
 }
@@ -111,6 +128,7 @@ function vp3_paired_phone_owner_updates_v1(PDO $pdo,int $uid,int $aid,int $cid):
 function vp3_paired_phone_owner_history_v1(PDO $pdo,int $uid,int $aid,int $cid,array $rows,array $markers): array
 {
     if (!$markers || !vp3_paired_phone_ready_v1($pdo)) return $rows;
+    $postsEnabled=vp3_phone_posts_ready_v1($pdo);
     $ids=array_keys($markers); $slots=implode(',',array_fill(0,count($ids),'?'));
     $records=vp3_paired_phone_owner_rows_v1($pdo,$uid,$aid,$cid,
         "t.user_message_id IN ($slots) OR t.assistant_message_id IN ($slots) OR o.owner_message_id IN ($slots)",[...$ids,...$ids,...$ids]);
@@ -127,7 +145,17 @@ function vp3_paired_phone_owner_history_v1(PDO $pdo,int $uid,int $aid,int $cid,a
         if ($row['owner_message_id']!==null && isset($markers[$row['owner_message_id']])) {
             $i=$markers[$row['owner_message_id']];
             $rows[$i]['message']=vp3_paired_phone_reply_text_v1($row,true);
-            $rows[$i]['context_json']=json_encode(['source'=>'paired_phone_agent','phone_owner_reply'=>true,'phone_reply_to'=>$original],JSON_THROW_ON_ERROR);
+            $context=['source'=>'paired_phone_agent','phone_owner_reply'=>true,'phone_reply_to'=>$original];
+            if($postsEnabled)$context+=vp3_phone_followup_context_v1($row,(int)$row['owner_message_id']);
+            $rows[$i]['context_json']=json_encode($context,JSON_THROW_ON_ERROR);
+        }
+    }
+    if($postsEnabled){
+        $posts=vp3_phone_posts_v1($pdo,"p.owner_user_id=? AND p.agent_id=? AND p.conversation_id=? AND p.message_id IN ($slots)",[$uid,$aid,$cid,...$ids]);
+        foreach($posts as $post){
+            $mid=(int)$post['message_id'];$i=$markers[$mid];
+            $rows[$i]['message']=vp3_phone_post_text_v1($post);
+            $rows[$i]['context_json']=json_encode(vp3_phone_followup_context_v1($post,$mid),JSON_THROW_ON_ERROR);
         }
     }
     return $rows;

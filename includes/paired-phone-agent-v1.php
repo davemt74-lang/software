@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-tracking-v1.php';
+require_once __DIR__.'/phone-thread-posts-v1.php';
 
 /** These terminal states fit the existing turn column. Only their fixed descriptions reach a holder. */
 final class PairedPhoneReplyFailure extends RuntimeException
@@ -55,6 +56,7 @@ function vp3_paired_phone_schema_v1(PDO $pdo,string $options): void
         FOREIGN KEY (phone_message_id) REFERENCES vp3_paired_phone_turns_v1(user_message_id) ON DELETE CASCADE,
         FOREIGN KEY (owner_message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
     )".$options);
+    vp3_phone_thread_schema_v1($pdo,$options);
 }
 
 function vp3_paired_phone_origin_sql_v1(PDO $pdo): string
@@ -148,7 +150,8 @@ function vp3_paired_phone_turns_v1(PDO $pdo,string $id,?string $focusRequest=nul
                 AND pm.user_id=t.owner_user_id AND pm.role='user' AND pm.context_json=?))) ";
         $args=[$owner,$feed['agent_id'],$feed['conversation_id'],'{"source":"paired_phone_agent"}'];
     }
-    $select="SELECT t.request_id,t.message,t.reply,t.state,t.lease_until,o.message AS owner_reply
+    $select="SELECT t.request_id,t.message,t.reply,t.state,t.lease_until,o.message AS owner_reply,
+        COALESCE(o.owner_message_id,t.assistant_message_id,t.user_message_id) AS sort_id
         FROM vp3_paired_phone_turns_v1 t LEFT JOIN vp3_paired_phone_owner_replies_v1 o ON o.phone_message_id=t.user_message_id
         JOIN vp3_paired_phone_threads_v1 b ON b.device_id=t.device_id AND b.owner_user_id=t.owner_user_id $origin
             JOIN chat_conversations tc ON tc.id=t.conversation_id AND tc.user_id=t.owner_user_id AND COALESCE(tc.user_agent_id,0)=t.agent_id WHERE t.device_id=?";
@@ -165,8 +168,11 @@ function vp3_paired_phone_turns_v1(PDO $pdo,string $id,?string $focusRequest=nul
         $focused=vp3_phone_sql_v1($pdo,$select.' AND t.request_id=? LIMIT 1',[...$args,$focusRequest])->fetch(PDO::FETCH_ASSOC);
         if($focused)$rows[]=$focused;
     }
+    $rows=vp3_phone_merge_turns_v1($pdo,$rows,$id,$owner,$recovery,$focusRequest);
     $now=time();
     foreach ($rows as &$row) {
+        unset($row['sort_id']);
+        if(!empty($row['owner_only']))continue;
         $ownerReply=$row['owner_reply'];
         $leaseUntil=(int)$row['lease_until'];
         unset($row['lease_until'],$row['owner_reply']);
@@ -219,6 +225,8 @@ function vp3_paired_phone_chat_v1(PDO $pdo,string $token,string $action,array $i
         $route=vp3_paired_phone_route_v1($pdo,$device,true);
         $thread=$route['origin'];$recovery=$route['recovery'];
         if (!$send) return vp3_paired_phone_turns_v1($pdo,$id,$focus,$recovery,$owner);
+        if(vp3_phone_posts_ready_v1($pdo)&&vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_chat_posts_v1 WHERE device_id=? AND request_id=?',[$id,$rid])->fetchColumn())
+            throw new RuntimeException('Phone message changed.',409);
         $existing=vp3_phone_sql_v1($pdo,'SELECT message FROM vp3_paired_phone_turns_v1 WHERE device_id=? AND request_id=?',[$id,$rid])->fetchColumn();
         if ($existing!==false) {
             if ($existing!==$message) throw new RuntimeException('Phone message changed.',409);
