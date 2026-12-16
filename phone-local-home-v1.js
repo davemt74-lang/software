@@ -91,7 +91,7 @@
       }
       if(target===key&&capture===loadRevision)draw();
     }
-    function wallpaper(){
+    function wallpaper(selected){
       const active=epoch;
       draft=photo?{...photo,prefs:{...photo.prefs}}:null;
       const panel=make('div',null,'phone-wallpaper-editor'),stage=make('div',null,'phone-photo-stage'),canvas=make('canvas'),icons=make('div',null,'phone-photo-icons');
@@ -107,18 +107,21 @@
         const next=draft;dialog.close();await save(next);
       });
       const update=()=>{stage.hidden=tune.hidden=!draft;use.disabled=!draft;if(draft)requestAnimationFrame(preview);};
+      const loadPhoto=async file=>{
+        const ticket=++loadRevision;
+        try{
+          const next=await prepare(file);
+          if(ticket!==loadRevision||active!==epoch||!panel.isConnected)return;
+          draft=next;message.textContent='Pinch to crop or drag to reposition. Only a scaled copy is saved.';update();
+        }catch{message.textContent='Choose a smaller JPEG, PNG or a photo supported on this device.';}
+      };
       for(const [title,kind] of [['Photo Library','photos'],['Files','files'],['Camera','camera']]){
         const input=make('input');input.type='file';input.hidden=true;input.setAttribute('aria-label',title);input.dataset.wallpaperSource=kind;
         if(kind!=='files')input.accept='image/*';
         if(kind==='camera')input.setAttribute('capture','environment');
         input.onchange=async()=>{
           if(!input.files.length)return;
-          const ticket=++loadRevision;
-          try{
-            const next=await prepare(input.files[0]);
-            if(ticket!==loadRevision||active!==epoch||!panel.isConnected)return;
-            draft=next;message.textContent='Pinch to crop or drag to reposition. Only a scaled copy is saved.';update();
-          }catch{message.textContent='Choose a smaller JPEG, PNG or a photo supported on this device.';}
+          await loadPhoto(input.files[0]);
           input.value='';
         };
         sources.append(button(title,()=>input.click()),input);
@@ -153,6 +156,7 @@
       panel.append(message,sources,stage,tune,use,button('Reset adjustments',()=>{if(draft){draft.prefs=defaults();preview();}}),
         button('Remove photo',()=>{if(active===epoch){dialog.close();void save(null);}}));
       options.replaceChildren(panel);get('app-settings-title').textContent='Wallpaper';dialog.scrollTop=0;update();
+      if(selected instanceof Blob){draft=null;update();void loadPhoto(selected);}
     }
     dialog.addEventListener('close',()=>{draft=null;options.querySelector('.phone-wallpaper-editor')?.remove();});
     function render(){
@@ -233,7 +237,11 @@
       });
       summary.append(make('p','Optional snapshot of this site’s storage and battery. Uncheck and update to withdraw.'),report);options.append(summary);
     }
-    return {bind,settings,refresh:()=>void sync(),remove:()=>save(null),show:view=>{
+    function editPhoto(file){
+      dialog.dataset.app='home';get('settings-status').textContent='';
+      wallpaper(file);dialog.showModal();
+    }
+    return {bind,settings,editPhoto,refresh:()=>void sync(),remove:()=>save(null),show:view=>{
       if(view==='home')draw();
       if(id&&(view==='agent'||Date.now()-last>15000))void sync();
     }};

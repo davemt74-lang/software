@@ -317,7 +317,19 @@ function vp3_phone_dashboard_holder_v1(PDO $pdo,string $token,array $input):arra
         $d=vp3_phone_row_v1($pdo,$owner,$id);vp3_phone_dashboard_check_v1($d);
         if(!hash_equals($d['token_hash'],$hash))throw new RuntimeException('Check your pairing.',403);
         $c=vp3_phone_dashboard_control_v1($pdo,$d);$mode=$input['operation']??'status';$now=time();
-        if($mode==='report'){
+        if($mode==='files_report'){
+            // One snapshot at a time. An old retry must never undo a withdrawal.
+            if(array_diff(array_keys($input),['device_id','operation','bytes','confirmed','expected_revision'])
+                ||($input['confirmed']??null)!==true||!array_key_exists('bytes',$input))
+                throw new RuntimeException('Confirm the Files total only.',422);
+            $seq=$c['policy']['files_seq']??0;
+            if(($input['expected_revision']??null)!==$seq)throw new RuntimeException('Refresh the Files total.',409);
+            $total=vp3_phone_dashboard_number_v1($input['bytes'],PHP_INT_MAX);
+            $c['policy']['files_bytes']=$total;
+            $c['policy']['files_at']=$total===null?null:$now;
+            $c['policy']['files_seq']=$seq+1;
+            vp3_phone_dashboard_save_v1($pdo,$d,$c);
+        }elseif($mode==='report'){
             if(array_diff(array_keys($input),['device_id','operation','storage','battery']))throw new RuntimeException('Send totals only.',422);
             $c['storage']=vp3_phone_dashboard_number_v1($input['storage']??null,PHP_INT_MAX);
             $c['battery']=vp3_phone_dashboard_number_v1($input['battery']??null,100);
@@ -359,6 +371,7 @@ function vp3_phone_dashboard_holder_v1(PDO $pdo,string $token,array $input):arra
             }
         }
         return ['home_apps'=>$apps,'allowance'=>vp3_phone_dashboard_balance_v1(vp3_phone_dashboard_usage_v1($pdo,$owner),$d,$c['policy']),
+            'files_report'=>['bytes'=>$c['policy']['files_bytes']??null,'at'=>$c['policy']['files_at']??null,'revision'=>$c['policy']['files_seq']??0],
             'sharing'=>['storage'=>$c['storage']!==null,'battery'=>$c['battery']!==null]];
     });
 }

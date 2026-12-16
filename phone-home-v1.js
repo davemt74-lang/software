@@ -10,6 +10,9 @@
     lists: 'M4 5h.1M4 12h.1M4 19h.1M9 5h11M9 12h11M9 19h11',
     transcriptions: 'M2 11v2m4-6v10m4-14v18m4-15v12m4-9v6m4-4v2',
     location: 'M20 10c0 5.5-8 12-8 12S4 15.5 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    files: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
+    add: 'M12 5v14M5 12h14',
+    storage: 'M3 13 6 4h12l3 9v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 13h18M7 16.5h.1m3 0h.1',
     editor: 'm14 6 4 4M4 16l13-13a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20l-5 1ZM13 21h8',
     camera: 'M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
     settings: 'M9.5 2h5l.6 2.5 2 .95 2.4-.55 2.3 4-1.8 1.8v2.6l1.8 1.8-2.3 4-2.4-.55-2 .95-.6 2.5h-5l-.6-2.5-2-.95-2.4.55-2.3-4L4 13.3v-2.6L2.2 8.9l2.3-4 2.4.55 2-.95ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
@@ -151,6 +154,7 @@
       orderApps();sync();
     }
     const local=window.VP3PhoneLocalHomeV1?.({get,request,openApp,refreshInbox,renderApps});
+    const files=window.VP3PhoneFilesV1?.({get,request,icon,wallpaper:file=>local?.editPhoto(file)});
     const observer=new MutationObserver(sync);
     observer.observe(tabs,{subtree:true,attributes:true,attributeFilter:['hidden'],childList:true,characterData:true});
     for(const key of ['app-camera','media-photo','media-record','media-choose']){
@@ -302,6 +306,7 @@
     }
     function show(view){
       local?.show(view);
+      files?.visible(view==='files');
       cancelDrag();
       edit(false);
       if(dialog.open&&dialog.dataset.app!=='camera')dialog.close();
@@ -350,6 +355,11 @@
             action('location','Map',top);
             action('requests','Check-ins',()=>jump('location-controls'));
             break;
+          case 'files':
+            action('add','Add',()=>files?.pick(),'Add files');
+            action('files','Folder',()=>files?.folder(),'New folder');
+            action('storage','Storage',()=>files?.storage());
+            return;
           case 'editor':
             for(const [id,glyph,label] of [['photo','camera','Photo'],['record','transcriptions','Video'],['choose','photo','Library']]){
               const source=get('media-'+id);
@@ -376,6 +386,7 @@
       let saved;
       try{if(next)saved=JSON.parse(localStorage.getItem(next));}catch{}
       local?.bind(id||'');
+      files?.bind(id||'');
       savedOrder=Array.isArray(saved?.order)?saved.order:[];
       const known=savedOrder.filter(key=>tiles.has(key));
       order=[...new Set([...known,...defaultOrder])];
