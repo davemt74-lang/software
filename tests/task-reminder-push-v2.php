@@ -18,6 +18,11 @@ $phones=[];foreach([1,1,2] as $i=>$owner){$id=bin2hex(random_bytes(16));$token=v
 [$a,$b,$foreign]=$phones;$grant=bin2hex(random_bytes(16));
 $pdo->prepare('INSERT INTO vp3_phone_agent_enrollments_v1(owner_user_id,device_id,grant_id,credential_hash,owner_fingerprint,enabled,selected_agent_id,conversation_id,notifications_enabled,notifications_since_epoch,created_epoch,updated_epoch) VALUES(?,?,?,?,?,1,7,10,1,?,?,?)')->execute([1,$a['d']['id'],$grant,$a['d']['token_hash'],hash('sha256','1:fixture'),$epoch-10,$epoch,$epoch]);
 $r=runControl(['action'=>'save','kind'=>'task','title'=>'Private push task','request_id'=>'push-reminder-task','schedule'=>['days'=>1,'timezone'=>'America/Phoenix']])['record'];
+require_once dirname(__DIR__).'/includes/main-feed-push-schema-v1.php';
+require_once dirname(__DIR__).'/includes/main-feed-push-sources-v2.php';
+vp3_main_push_install_v1($pdo);
+$pdo->exec("INSERT INTO vp3_main_push_v1(installation,owner_user_id,session_hash,owner_hash,endpoint_hash,key_id,subscription_cipher,
+    agent_id,conversation_id,cursor_id,updated_at) VALUES('fixture',1,'s','o','e','k','fixture',7,10,0,0)");
 $before=$r['reminder'];runControl(['action'=>'delivery_test','kind'=>'task','id'=>$r['id'],'revision'=>$r['revision'],'request_id'=>'push-reminder-test']);
 $events=$pdo->query("SELECT * FROM vp3_phone_push_outbox_v1 WHERE source_type='task_reminder'")->fetchAll();ck(count($events)===1&&$events[0]['device_id']===$a['d']['id'],'only explicitly enrolled owner Agent phone receives reminder push');
 $outbox=$events[0];$source=vp3_phone_push_delivery_event_source_v1($outbox);$ref=$source['id'];
@@ -42,4 +47,14 @@ $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET grant_id=? WHERE device
 vp3_phone_push_delivery_prune_v1($pdo,$epoch+32*86400);ck((int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='task_reminder'")->fetchColumn()===0,'bounded housekeeping removes expired outbox receipt');
 $e=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminder_delivery_events_v2 WHERE event_ref=?',[$ref]);ck((int)$e['push_accepted_epoch']===$epoch&&(int)$e['displayed_epoch']===$epoch+1&&(int)$e['opened_epoch']===$epoch+2,'durable history retains transport facts after pruning');
 ck(runControl(['action'=>'read','kind'=>'task','id'=>$r['id']])['record']['reminder']===$before,'native push leaves canonical reminder schedule unchanged');
+ck(!$pdo->query('SELECT 1 FROM vp3_main_pending_v2')->fetchColumn(),'a connected phone test does not trigger an owner alert');
+$now=$now->modify('+2 days');
+reminder_tick_v1($pdo,1,$now);
+$pending=$pdo->query("SELECT * FROM vp3_main_pending_v2 WHERE installation='fixture'")->fetchAll();
+ck(count($pending)===1&&$pending[0]['kind']==='reminder','one due task queues one owner event');
+$scope=['owner_user_id'=>1];
+$due=vp3_main_native_v2($pdo,$scope,$pending[0],$now->getTimestamp());
+ck($due===['body'=>'Your reminder is due.','reminder'=>$pending[0]['source_ref']],'owner reminder resolves the opaque event without private task text');
+$pdo->prepare('UPDATE agent_reminder_delivery_events_v2 SET acknowledged_epoch=? WHERE event_ref=?')->execute([$now->getTimestamp(),$due['reminder']]);
+ck(!vp3_main_native_v2($pdo,$scope,$pending[0],$now->getTimestamp()),'acknowledged reminders cannot deliver a stale owner push');
 echo "TASK_REMINDER_PUSH=PASS ($checks cases)\n";

@@ -82,6 +82,24 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
             &&vp3_main_push_tick_v1($db,$retryAt,$send)==='accepted'&&count($writes)===3,'a confirmed temporary rejection retries exactly when backoff ends');
         require_once dirname(__DIR__,2).'/includes/cloud-delivery-status-v1.php';
         $scope=['owner_user_id'=>1,'user'=>$owner,'conversation_id'=>11,'agent_id'=>0];
+        require_once dirname(__DIR__,2).'/includes/agent-specialist-catalog-v1.php';
+        $db->exec('CREATE TABLE agent_workflow_runs(id INTEGER PRIMARY KEY,owner_user_id INTEGER,goal TEXT)');
+        $caption=static fn(array $meta,string $role='assistant')=>vp3_main_push_caption_v1($db,$owner,$scope,
+            ['role'=>$role,'user_id'=>null,'id'=>42,'context_json'=>json_encode($meta)],$now);
+        $initiative=['source'=>'agent_initiative','initiative_run_id'=>42];
+        foreach(vp3_specialist_catalog_v1() as $key=>$spec){
+            vp3_phone_sql_v1($db,'INSERT OR REPLACE INTO agent_workflow_runs VALUES(42,1,?)',
+                [json_encode(['coordination_route'=>['specialist'=>$key],'private'=>'do not disclose'])]);
+            ppd_check($caption($initiative)===$spec['label'].' has an update for you.','published initiative uses the '.$key.' label only');
+        }
+        $db->exec('UPDATE agent_workflow_runs SET owner_user_id=2');
+        ppd_check($caption($initiative)==='A new agent result is ready in Main Feed.'&&$caption($initiative,'user')===null,
+            'private workflow details from another owner and user text cannot supply a caption');
+        foreach(['phone_feed_reference','agent_initiative_morning_brief','advertising_budget_notice','agent_coding_canvas',
+            'music_folder_review_v1','agent_curiosity_activity','improvement_review_v1'] as $source){
+            ppd_check($caption(['source'=>$source])!==null,'saved '.$source.' card has an owner alert');
+        }
+        ppd_check($caption(['source'=>'unrelated'])===null,'unrecognized cards stay quiet');
         $other=$scope;$other['conversation_id']=21;
         $db->beginTransaction();$post(11);
         ppd_check(!vp3_cloud_alert_due_v1($db,$now+45),'never start delivery from an open transaction');
