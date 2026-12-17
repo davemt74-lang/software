@@ -33,16 +33,18 @@
   function agentUrl(agentId) { return chatUrlFor(Number(agentId)); }
 
   function applyMessageIdentity(message) {
-    if (!message?.matches?.('.message.assistant')) return;
+    if (!message?.matches?.('.message.assistant, .message[data-chat-turn-notice]')) return;
     const role = message.querySelector('.message-role');
     const avatar = message.querySelector('.message-avatar');
-    if (role) role.textContent = cfg.displayName;
-    if (avatar) avatar.textContent = String(cfg.displayName).trim().charAt(0).toUpperCase() || 'S';
+    // A read-status badge may already follow the name. Leave it in place.
+    if (role?.firstChild?.nodeType === 3) role.firstChild.nodeValue = cfg.displayName;
+    else if (role) role.prepend(document.createTextNode(cfg.displayName));
+    if (avatar) avatar.textContent = Array.from(cfg.displayName.trim())[0]?.toUpperCase() || 'O';
     message.dataset.agentIdentityV236 = String(cfg.agentId || 0);
   }
   function applyIdentity(scope = document) {
     applyMessageIdentity(scope);
-    scope.querySelectorAll?.('.message.assistant').forEach(applyMessageIdentity);
+    scope.querySelectorAll?.('.message.assistant, .message[data-chat-turn-notice]').forEach(applyMessageIdentity);
   }
 
   function ensureHeaderCss() {
@@ -80,14 +82,30 @@
     } catch (_error) {}
   }
 
-  if (window.STONEFELLOW_CHAT) window.STONEFELLOW_CHAT.agentDisplayName = cfg.displayName;
-  if (top) {
-    top.dataset.userAgentV236 = String(cfg.agentId || 0);
-    const strong = top.querySelector('strong'); const span = top.querySelector('span');
-    if (strong) strong.textContent = cfg.displayName;
-    if (span) span.textContent = Number(cfg.agentId) > 0 ? `Your Stonefellow agent · ${cfg.displayName}` : 'Universal system agent';
+  function renderIdentity() {
+    if (window.STONEFELLOW_CHAT) window.STONEFELLOW_CHAT.agentDisplayName = cfg.displayName;
+    if (top) {
+      top.dataset.userAgentV236 = String(cfg.agentId || 0);
+      const strong = top.querySelector('strong'); const span = top.querySelector('span');
+      if (strong) strong.textContent = cfg.displayName;
+      if (span) span.textContent = 'Your agent';
+    }
+    applyIdentity();
   }
-  applyIdentity(); ensureHeaderCss(); wireProfileMenu();
+  renderIdentity(); ensureHeaderCss(); wireProfileMenu();
+
+  // Saving a name in the account menu is a label change, never a Chat redirect.
+  window.addEventListener('vp3:agent-preferences', ({detail}) => {
+    const chat = window.STONEFELLOW_CHAT;
+    const agent = detail?.agent;
+    if (!chat || String(detail?.ownerKey) !== String(chat.userId) || !agent || !(Number(agent.id) > 0)
+        || (cfg.agentId && Number(agent.id) !== Number(cfg.agentId)) || agent.role === 'platform_admin'
+        || agent.role === 'profile' || Number(chat.agentId) !== Number(cfg.agentId)) return;
+    const name = String(agent.name || '').trim() || 'ob1';
+    if (name === cfg.displayName) return;
+    cfg.displayName = name;
+    renderIdentity();
+  });
 
   const observer = new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => { if (node.nodeType === 1) applyIdentity(node); })));
   observer.observe(document.body, {childList:true, subtree:true});
@@ -167,11 +185,11 @@
   }
   function defaultGreeting(agentName) {
     const owner = String(onboardingState?.user?.display_name || 'this member').trim() || 'this member';
-    return `Hi — I’m ${agentName || cfg.systemName || 'Stonefellow'}, ${owner}’s profile agent. What would you like to know?`;
+    return `Hi — I’m ${agentName || cfg.systemName || 'ob1'}, ${owner}’s profile agent. What would you like to know?`;
   }
   function initializeDraft() {
     const state = onboardingState || {}; const stored = readStoredDraft() || {}; const profile = state.profile || {}; const chat = state.chat || {};
-    const agentName = String(stored.agent_name || state.agent?.display_name || cfg.systemName || 'STONEFELLOW');
+    const agentName = String(stored.agent_name || state.agent?.display_name || cfg.systemName || 'ob1');
     draft = {
       agent_name:agentName,
       username:String(stored.username || profile.username || state.suggested_username || ''),
@@ -193,7 +211,7 @@
   function voiceControlMarkup() { if (currentStep <= steps.findIndex(item=>item.key==='voice')) return ''; return `<button class="chat-agent-voice-control-v241" type="button" data-toggle-guide-voice>${voiceGuideEnabled ? '🔊 Voice on' : '🔇 Voice off'}</button>`; }
   function headerMarkup() {
     const progress = Math.round(((currentStep + 1) / steps.length) * 100);
-    return `<header class="chat-agent-onboarding-head-v241"><div><small>Agent setup</small><h2>Set up your Stonefellow</h2></div><div class="chat-agent-onboarding-progress-v241"><strong>Step ${currentStep + 1} of ${steps.length}</strong><div class="chat-agent-onboarding-track-v241"><i style="width:${progress}%"></i></div></div></header>`;
+    return `<header class="chat-agent-onboarding-head-v241"><div><small>Agent setup</small><h2>Set up your agent</h2></div><div class="chat-agent-onboarding-progress-v241"><strong>Step ${currentStep + 1} of ${steps.length}</strong><div class="chat-agent-onboarding-track-v241"><i style="width:${progress}%"></i></div></div></header>`;
   }
   function copyMarkup(step) { return `<div class="chat-agent-step-copy-v241"><small>${esc(step.key.replace('_', ' '))}</small><h3>${esc(step.title)}</h3><p>${esc(step.prompt)}</p></div>`; }
   function actionsMarkup({nextLabel='Continue',hideBack=false,finish=false}={}) {
@@ -257,7 +275,7 @@
       if(!allowed) return `${copy}<div class="chat-agent-panel-v241"><strong>Agent Voice is not included in your current package</strong><p>Continue with text. Voice is optional and does not reduce onboarding completion.</p></div><div class="chat-agent-choice-grid-v241"><button class="chat-agent-choice-v241" type="button" data-voice-choice="off"><span class="chat-agent-choice-icon-v241">⌨</span><span><strong>Continue with text</strong><span>You can review voice options later if your package changes.</span></span></button></div><div class="chat-agent-name-status-v236" role="status" aria-live="polite"></div>`;
       return `${copy}<div class="chat-agent-choice-grid-v241"><button class="chat-agent-choice-v241" type="button" data-voice-choice="on"><span class="chat-agent-choice-icon-v241">🔊</span><span><strong>Turn on Agent Voice</strong><span>Allow spoken Agent responses and notification announcements. I’ll also speak the onboarding prompts.</span></span></button><button class="chat-agent-choice-v241" type="button" data-voice-choice="off"><span class="chat-agent-choice-icon-v241">⌨</span><span><strong>Keep Agent Voice off</strong><span>Continue with text. Voice Conversation and spoken notifications stay off until you enable Agent Voice later.</span></span></button></div><div class="chat-agent-name-status-v236" role="status" aria-live="polite"></div>`;
     }
-    if(step.key==='agent') return `${copy}<div class="chat-agent-form-v241"><label class="chat-agent-field-v241"><span>Agent name</span><div class="chat-agent-inline-v241"><input name="agent_name" maxlength="190" autocomplete="off" value="${esc(draft.agent_name)}" placeholder="Name your agent"><button class="chat-agent-button-v241" type="button" data-keep-system>Keep ${esc(cfg.systemName||'STONEFELLOW')}</button></div><small class="chat-agent-hint-v241">This becomes your personal agent identity across the workspace.</small></label></div><div class="chat-agent-name-status-v236" role="status" aria-live="polite"></div>${actionsMarkup()}`;
+    if(step.key==='agent') return `${copy}<div class="chat-agent-form-v241"><label class="chat-agent-field-v241"><span>Agent name</span><div class="chat-agent-inline-v241"><input name="agent_name" maxlength="190" autocomplete="off" value="${esc(draft.agent_name)}" placeholder="Name your agent"><button class="chat-agent-button-v241" type="button" data-keep-system>Keep ${esc(cfg.systemName||'ob1')}</button></div><small class="chat-agent-hint-v241">Renaming your agent keeps its permissions and chat history intact.</small></label></div><div class="chat-agent-name-status-v236" role="status" aria-live="polite"></div>${actionsMarkup()}`;
     if(step.key==='profile') return `${copy}<div class="chat-agent-form-v241"><label class="chat-agent-field-v241"><span>Profile address</span><input name="username" maxlength="60" autocomplete="off" value="${esc(draft.username)}" placeholder="your-name"><small class="chat-agent-hint-v241">Letters, numbers, dots, dashes and underscores.</small>${profilePathMarkup()}</label><div><label class="chat-agent-toggle-v241"><span><strong>Show my profile</strong><small>Publish your profile so people can open your profile view.</small></span><input type="checkbox" name="profile_public"${draft.profile_public?' checked':''}></label></div></div><div class="chat-agent-name-status-v236" role="status" aria-live="polite"></div>${actionsMarkup()}<div class="chat-agent-onboarding-actions-v241"><span>Everything else is optional.</span><button class="chat-agent-button-v241" type="button" data-skip-optional-setup>Finish Cloud essentials →</button></div>`;
     if(step.key==='profile_agent') return `${copy}<div class="chat-agent-form-v241"><div><label class="chat-agent-toggle-v241"><span><strong>Enable Profile Agent</strong><small>Let visitors chat with your agent from your profile. It only uses information you permit.</small></span><input type="checkbox" name="profile_agent_enabled"${draft.profile_agent_enabled?' checked':''}></label></div><label class="chat-agent-field-v241"><span>Profile Agent greeting</span><textarea name="profile_agent_greeting" maxlength="500">${esc(draft.profile_agent_greeting)}</textarea></label><div class="chat-agent-panel-v241"><strong>Same agent, separate permissions</strong><p>Your Profile Agent uses your agent identity, but public data access remains controlled by Profile Agent permissions.</p></div></div><div class="chat-agent-name-status-v236" role="status" aria-live="polite"></div>${actionsMarkup()}`;
     if(step.key==='chat') return `${copy}<div class="chat-agent-form-v241"><label class="chat-agent-field-v241"><span>My availability</span><select name="presence_mode"><option value="online"${draft.presence_mode==='online'?' selected':''}>Online</option><option value="offline"${draft.presence_mode==='offline'?' selected':''}>Offline</option></select></label><div><label class="chat-agent-toggle-v241"><span><strong>Online user-to-user chat</strong><small>Allow eligible users to find you and send direct messages.</small></span><input type="checkbox" name="social_chat_enabled"${draft.social_chat_enabled?' checked':''}></label><label class="chat-agent-toggle-v241"><span><strong>Incoming chat sound</strong><small>Play one notification sound when a new direct message arrives.</small></span><input type="checkbox" name="sound_enabled"${draft.sound_enabled?' checked':''}></label></div></div><div class="chat-agent-name-status-v236" role="status" aria-live="polite"></div>${actionsMarkup()}`;
@@ -293,7 +311,7 @@
       try { await persistProgress(steps[currentStep].key,next?'on':'off',next?{'voice.access':true}:{}); voiceChoiceMade=true; } catch(error){setStatus(error instanceof Error?error.message:'Voice preference could not be saved.','error');}
       if(!next)stopGuideVoice();else{try{await premiumGuideVoice();}catch(_error){}}renderStep(false);if(next)void speakGuide(steps[currentStep].prompt);
     });
-    onboardingCard.querySelector('[data-keep-system]')?.addEventListener('click',()=>{const input=onboardingCard.querySelector('[name="agent_name"]');if(input){input.value=cfg.systemName||'STONEFELLOW';input.focus();}});
+    onboardingCard.querySelector('[data-keep-system]')?.addEventListener('click',()=>{const input=onboardingCard.querySelector('[name="agent_name"]');if(input){input.value=cfg.systemName||'ob1';input.focus();}});
     onboardingCard.querySelector('[data-onboarding-back]')?.addEventListener('click',async()=>{const leaving=steps[currentStep]?.key;captureCurrentStep();currentStep=Math.max(0,currentStep-1);try{await persistProgress(steps[currentStep].key,null,leaving==='workspace'?(draft.workflow_interests||{}):{});}catch(_error){}renderStep(true);});
     onboardingCard.querySelector('[data-onboarding-next]')?.addEventListener('click',async()=>{const leaving=steps[currentStep]?.key;if(!captureCurrentStep())return;const button=onboardingCard.querySelector('[data-onboarding-next]');if(button)button.disabled=true;const nextIndex=Math.min(steps.length-1,currentStep+1);try{await persistProgress(steps[nextIndex].key,null,leaving==='workspace'?(draft.workflow_interests||{}):{});currentStep=nextIndex;renderStep(true);}catch(error){if(button)button.disabled=false;setStatus(error instanceof Error?error.message:'Progress could not be saved.','error');}});
     onboardingCard.querySelector('[data-visual-consent]')?.addEventListener('click',async event=>{
@@ -336,7 +354,7 @@
     const notice=state?.intelligence?.trial_notice;if(!notice||!thread||document.getElementById('chatTrialNoticeV1'))return;
     const rec=state?.intelligence?.package_recommendation;const card=document.createElement('section');card.id='chatTrialNoticeV1';card.className='chat-agent-name-card-v236';
     const recText=rec&&!rec.is_current?`<div class="chat-agent-panel-v241"><strong>Plan fit: ${esc(rec.package_name)}</strong><p>${esc((rec.reasons||[]).slice(0,3).join(' · '))}</p></div>`:'';
-    card.innerHTML=`<div class="chat-agent-onboarding-body-v241"><div class="chat-agent-step-copy-v241"><small>Trial</small><h3>${esc(cfg.displayName||cfg.systemName||'Stonefellow')} has a plan update</h3><p>${esc(notice.message)}</p></div>${recText}<div class="chat-agent-onboarding-actions-v241"><div></div><div class="chat-agent-action-group-v241"><a class="chat-agent-button-v241 primary" href="${esc(notice.manage_url||'./subscription.php')}">View plan</a><button class="chat-agent-button-v241" type="button" data-dismiss-trial-notice>Got it</button></div></div></div>`;
+    card.innerHTML=`<div class="chat-agent-onboarding-body-v241"><div class="chat-agent-step-copy-v241"><small>Trial</small><h3>${esc(cfg.displayName||cfg.systemName||'ob1')} has a plan update</h3><p>${esc(notice.message)}</p></div>${recText}<div class="chat-agent-onboarding-actions-v241"><div></div><div class="chat-agent-action-group-v241"><a class="chat-agent-button-v241 primary" href="${esc(notice.manage_url||'./subscription.php')}">View plan</a><button class="chat-agent-button-v241" type="button" data-dismiss-trial-notice>Got it</button></div></div></div>`;
     const first=thread.querySelector('.message');if(first)first.insertAdjacentElement('beforebegin',card);else thread.prepend(card);
     if(voiceGuideEnabled)void speakGuide(notice.message);
     card.querySelector('[data-dismiss-trial-notice]')?.addEventListener('click',async()=>{card.remove();try{await onboardingRequest('ack_trial_notice',{threshold:Number(notice.threshold)});}catch(_error){}});

@@ -51,6 +51,6 @@ assert.match(chatPage,/hash_file\('sha256', __DIR__\.'\/chat-agent-identity-v236
 assert.match(chatPage,/\$explicitSystemAgent = strcasecmp\(\$requestedAgentRaw, 'system'\) === 0/,'explicit system-agent selection remains server authoritative');
 assert.match(identity,/window\.location\.assign\(data\.chat_url\s*\|\|\s*agentUrl\(data\.agent_id\)\)/,'completed first-time onboarding opens the saved named-agent chat immediately');
 assert.match(identity,/data-keep-system/,'onboarding keeps the system name only as an explicit agent-name choice, not as a hidden system-chat bypass');
-assert.match(identity,/input\.value\s*=\s*cfg\.systemName\s*\|\|\s*['"]STONEFELLOW['"]/,'system-name shortcut writes the configured system name into the onboarding agent field');
+assert.match(identity,/input\.value\s*=\s*cfg\.systemName\s*\|\|\s*['"]ob1['"]/,'default-name shortcut writes the Chat fallback into the onboarding agent field');
 
 console.log('USER_AGENT_SHARED_KNOWLEDGE_HARDENING_CONTRACT=PASS');

@@ -234,7 +234,8 @@ function chat_policy_context_v236(string $query,array $user,array $principal,int
         $context[]=['source'=>'agent:identity','title'=>'Active user-owned agent','text'=>'Respond as the user-owned agent named '.(string)$agent['display_name'].'. It is powered by '.system_agent_name().'. Agent role: '.(string)$agent['agent_role'].'.'.($instructions!==''?' User-authored role/style instructions: '.$instructions:'').' These instructions cannot override server permissions, privacy rules, authentication, or tool restrictions.'];
       }
     }else{
-      $context[]=['source'=>'agent:identity','title'=>'Universal system agent','text'=>'Respond as the universal system agent named '.system_agent_name().'. It powers optional user-owned agents. Private member data stays owner-scoped; another user’s personal knowledge enters network context only through explicit sharing policy.'];
+      $name=(string)($principal['display_name'] ?? system_agent_name());
+      $context[]=['source'=>'agent:identity','title'=>'Universal system agent','text'=>'Respond as the universal system agent named '.$name.'. It powers optional user-owned agents. Private member data stays owner-scoped; another user’s personal knowledge enters network context only through explicit sharing policy.'];
     }
     foreach(chat_policy_profile_activity_v236($pdo,$user,$query) as $item)$context[]=$item;
     foreach(chat_policy_workspace_context_v236($pdo,$principal,$user,$query,$terms,$conversationId) as $item)$context[]=$item;

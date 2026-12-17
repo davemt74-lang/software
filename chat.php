@@ -141,8 +141,8 @@ $explicitSystemAgent = strcasecmp($requestedAgentRaw, 'system') === 0;
 $requestedAgentId = (!$explicitSystemAgent && ctype_digit($requestedAgentRaw))
     ? max(0, (int)$requestedAgentRaw)
     : 0;
-$systemAgentName = 'STONEFELLOW';
-$agentDisplayName = 'STONEFELLOW';
+require_once __DIR__.'/includes/agent-chat-boundary-v380.php';
+$agentDisplayName = VP3_CHAT_UNNAMED_AGENT_V1;
 $agentInitialConversationId = 0;
 $mainFeedConversationId = 0;
 $agentOnboarding = false;
@@ -176,11 +176,8 @@ if($profileWebmcpReturnToken!==''){
 }
 
 try {
-    $systemAgentName = system_agent_name();
-    $agentDisplayName = $systemAgentName;
     $agentFeatureReady = $pdoForAgent && user_agent_system_schema_ready_v236($pdoForAgent);
     if ($agentFeatureReady) {
-        require_once __DIR__.'/includes/agent-chat-boundary-v380.php';
         $chatOwnerId = (int)$user['id'];
         $feed = vp3_main_feed_v1($pdoForAgent, $chatOwnerId);
         // A saved system feed has agent ID zero. Only an account without a feed
@@ -200,9 +197,7 @@ try {
             }
         }
         $requestedAgentId = (int)($activeUserAgent['id'] ?? 0);
-        if ($activeUserAgent) {
-            $agentDisplayName = trim((string)$activeUserAgent['display_name']) ?: $systemAgentName;
-        }
+        $agentDisplayName = vp3_owner_chat_name_v1($pdoForAgent, $chatOwnerId, $activeUserAgent);
         $recent = vp3_agent_chat_history_v380($pdoForAgent, $chatOwnerId, $activeUserAgent, (int)($feed['conversation_id'] ?? 0));
         $requestedConversation = vp3_agent_chat_conversation_v380(
             $pdoForAgent, (int)($_GET['conversation_id'] ?? 0), $chatOwnerId, $activeUserAgent
@@ -227,7 +222,7 @@ try {
     $agentFeatureReady = false;
     $activeUserAgent = null;
     $requestedAgentId = 0;
-    $agentDisplayName = $systemAgentName;
+    $agentDisplayName = VP3_CHAT_UNNAMED_AGENT_V1;
     $agentInitialConversationId = (int)$chatInitialConversationId;
 }
 
@@ -314,8 +309,8 @@ $agentChatBootstrap = '<script data-user-agent-chat-v236>(function(){"use strict
     . ';cfg.mainFeedDestination=' . json_encode($mainFeedDestination)
     . ';cfg.mainFeedConversationId=' . (int)$mainFeedConversationId
     . ';cfg.initialConversationId=' . (int)$agentInitialConversationId . ';window.STONEFELLOW_AGENT_IDENTITY_V236={'
-    . 'displayName:' . json_encode($agentDisplayName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
-    . ',systemName:' . json_encode($systemAgentName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+    . 'displayName:' . json_encode($agentDisplayName, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)
+    . ',systemName:' . json_encode(VP3_CHAT_UNNAMED_AGENT_V1)
     . ',agentId:' . (int)($activeUserAgent['id'] ?? 0)
     . ',showOnboarding:' . ($agentFeatureReady && $agentOnboarding ? 'true' : 'false')
     . ',forceOnboarding:' . ($agentFeatureReady && $setupRequested ? 'true' : 'false')

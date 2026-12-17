@@ -342,11 +342,7 @@
     // Give local feedback the Chat layout without exposing it as an Agent result.
     const element = messageElement('chat-turn-notice', '');
     element.dataset.chatTurnNotice = '';
-    const name = String(window.STONEFELLOW_AGENT_IDENTITY_V236?.displayName || 'Stonefellow').trim() || 'Stonefellow';
-    element.querySelector('.message-role').textContent = name;
-    const avatar = element.querySelector('.message-avatar');
-    avatar.textContent = name.charAt(0).toUpperCase();
-    avatar.setAttribute('aria-hidden', 'true');
+    element.querySelector('.message-avatar').setAttribute('aria-hidden', 'true');
     const body = element.querySelector('.message-text');
     body.setAttribute('role', 'status');
     thread.insertBefore(element, thread.querySelector(':scope > .chat-listening-continuation'));
@@ -372,7 +368,10 @@
     cancelYoutubeLocalTurn();
     cancelEmailInstructionTurnV1();
     if (pendingSend) { clearTimeout(pendingSend.timer); pendingSend.controller.abort(); pendingSend.typing?.remove(); pendingSend = null; busy = false; send.disabled = false; input.disabled=false; showStop(); }
-    window.dispatchEvent(new CustomEvent('stonefellow:chat-context-changing',{detail:{preserveTranscriptSource:options.preserveInitiativeReply===true,initialRestore:options.initialRestore===true}}));
+    window.dispatchEvent(new CustomEvent('stonefellow:chat-context-changing',{detail:{
+      preserveTranscriptSource:options.preserveInitiativeReply===true,initialRestore:options.initialRestore===true,
+      newChat:options.newChat===true
+    }}));
     recoveryStatus();
     showChatTurnNotice();
   }
@@ -860,7 +859,7 @@
   }
 
   function beginNewChat() {
-    leaveChat();
+    leaveChat({newChat:true});
     conversationId = 0; contextReady=true;
     rememberConversation(); restoreDraft();
     lastLoadedMessageId = 0;
@@ -2657,9 +2656,9 @@
     wrapper.className = `message ${role}`;
 
     wrapper.innerHTML = `
-      <div class="message-avatar">${role === 'user' ? 'You' : 'S'}</div>
+      <div class="message-avatar"></div>
       <div class="message-body">
-        <div class="message-role">${role === 'user' ? 'You' : 'Stonefellow'}</div>
+        <div class="message-role"></div>
         <div class="message-text"></div>
         ${role === 'assistant' ? catchUpSourceLinks(sources) + publicResearchSourceLinks(sources) : ''}
         ${media.length ? `
@@ -2686,6 +2685,9 @@
         ${cards.length ? '<div class="vp3-cognitive-card-host" data-cognitive-card-host></div>' : ''}
       </div>`;
 
+    const name = String(window.STONEFELLOW_AGENT_IDENTITY_V236?.displayName || window.STONEFELLOW_CHAT?.agentDisplayName || '').trim() || 'ob1';
+    wrapper.querySelector('.message-role').textContent = role === 'user' ? 'You' : name;
+    wrapper.querySelector('.message-avatar').textContent = role === 'user' ? 'You' : Array.from(name)[0].toUpperCase();
     wrapper.querySelector('.message-text').textContent = text;
     if(canvasMedia){const host=document.createElement('section');host.className='vp3-canvas-media';host.setAttribute('aria-label','Chat media');host._vp3CanvasMediaRef=canvasMedia;wrapper.querySelector('.message-text').after(host);}
     if (role === 'assistant' && youtubeResults) window.VP3_CHAT_YOUTUBE_V1?.attach(wrapper, youtubeResults);
@@ -2742,7 +2744,7 @@
 
   function addTyping() {
     if (welcome) welcome.hidden = true;
-    const el = messageElement('assistant', 'Searching Stonefellow data');
+    const el = messageElement('assistant', 'Searching your data');
     el.classList.add('typing');
     const listening=thread.querySelector(':scope > .chat-listening-continuation');
     if(listening)thread.insertBefore(el,listening);else thread.appendChild(el);
@@ -6006,9 +6008,17 @@
       if (!event.isTrusted || initializingConversationPa3) return;
       beginNewChat();
       const revision = chatRevision;
-      void ensureConversationPa3(true).catch(() => {
+      void ensureConversationPa3(true).catch(error => {
         if (revision === chatRevision && !conversationId && thread.dataset.view === 'chat') {
-          showChatTurnNotice('Could not create the chat. Your draft is kept. Use + to try again.');
+          const status = Number(error.status) || 0;
+          if ([403,419].includes(status)) {
+            window.dispatchEvent(new Event('vp3:chat-access-changed'));
+            showChatTurnNotice('Your Chat access changed. Refresh Chat before trying again. Your draft is kept.');
+            return;
+          }
+          const reason = status ? ' (HTTP ' + status + ')' : '';
+          showChatTurnNotice('Could not create the chat' + reason + '. Your draft is kept. Use + to try again.');
+          window.dispatchEvent(new Event('vp3:canvas-list-updated'));
         }
       });
     }
