@@ -37,6 +37,13 @@ try{
       CREATE TABLE IF NOT EXISTS cognitive_presentation_state_v510(test_id INTEGER);
       CREATE TABLE IF NOT EXISTS cognitive_return_digests_v510(test_id INTEGER)");
   `,join(temp,'data.sqlite')]);
+  // Even feature loading must not serialize simultaneous signed-in navigations.
+  edit('includes/bootstrap.php', "require_once __DIR__.'/homeserver-vp3.php';", `
+    if(defined('STONEFELLOW_ROOT') && !empty($_SESSION['user_id']) &&
+        ($_SERVER['REQUEST_METHOD']??'')==='GET' &&
+        in_array(basename($_SERVER['SCRIPT_FILENAME']),['chat.php','upgrade.php','cognitive-presentation-v510.php'],true) &&
+        session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Lock held across feature loading');
+    require_once __DIR__.'/homeserver-vp3.php';`);
   edit('api/cognitive-presentation-v510.php','$result=vp3_initiative_pump_v1(',
     `if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Lock still held');
       ${gate('tick')} $result=['ok'=>true,'reason'=>'no_work']; if(false)$result=vp3_initiative_pump_v1(`);
@@ -115,6 +122,15 @@ try{
   assert.match(admin,/annotation · sample-fault\.php:\d+/);
   assert.match(admin,/image · sample-fault\.php:\d+/);
   assert.ok(!log.includes(temp));
+  // Revocation is persisted, even if the same account becomes active later.
+  const enabled=value=>execFileSync(php,['-r',`
+    (new PDO('sqlite:'.$argv[1]))->exec("UPDATE users SET is_active=".$argv[2]." WHERE id=1");
+  `,join(temp,'data.sqlite'),String(value)]);
+  enabled(0);
+  assert.equal((await request(1,diagnostics)).status,403);
+  enabled(1);
+  assert.equal((await request(1,diagnostics)).status,403);
+  assert.notEqual((await request(1,'upgrade.php',nav())).status,200);
   console.log('PASS session overlap attribution, access fences, duplicate prevention, release, read-only Upgrade and scoped DDD');
 }finally{
   for(const s of servers)s.kill();

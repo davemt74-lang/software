@@ -25,7 +25,7 @@ function request_performance_chat_history_read(): bool
     if (strlen($raw) > 65536) return false;
     $input = json_decode($raw, true);
     if (!is_array($input)) $input = $_POST;
-    return $read = in_array($input['action'] ?? 'send', ['list','load','messages_after'], true);
+    return $read = in_array($input['action'] ?? 'send', ['list','load','messages_after','history_findings'], true);
 }
 
 function request_performance_interactive_agent_request(): bool

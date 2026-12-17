@@ -28,6 +28,21 @@ $config=is_file($configFile)?require $configFile:[
 
 require_once __DIR__.'/functions.php';
 require_once __DIR__.'/db.php';
+
+// Authenticate before releasing the session so account revocation and the first
+// page binding persist. Do not serialize hundreds of unrelated feature includes
+// behind the lock. Entitlement and request gates below still apply to all reads.
+$vp3SnapshotRead=function_exists('request_performance_snapshot_v1')
+    && (request_performance_snapshot_v1() || request_performance_chat_history_read());
+if($vp3SnapshotRead && session_status()===PHP_SESSION_ACTIVE){
+    require_once __DIR__.'/permissions.php';
+    require_once __DIR__.'/auth.php';
+    if(current_user()){
+        csrf_token(); // Persist a first visit's page binding before releasing the lock.
+        if(session_write_close() && class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+    }
+}
+
 require_once __DIR__.'/homeserver-vp3.php';
 require_once __DIR__.'/homeserver-account-pairing-v1210.php';
 require_once __DIR__.'/homeserver-https-relay-v1300.php';
@@ -350,16 +365,6 @@ require_once __DIR__.'/phone-browser-v1.php';
 require_once __DIR__.'/phone-workspace-ui-v1.php';
 require_once __DIR__.'/phone-recording-pipeline-v1.php';
 require_once __DIR__.'/profile-phone-v1.php';
-
-// Finish legitimate session writes before any potentially slow database
-// maintenance, history checks or model calls. A closed session remains readable
-// for this request. The same authentication and entitlement gates still run.
-$vp3SnapshotRead=function_exists('request_performance_snapshot_v1')
-    && (request_performance_snapshot_v1() || request_performance_chat_history_read());
-if($vp3SnapshotRead && session_status()===PHP_SESSION_ACTIVE && current_user()){
-    csrf_token(); // Persist a first visit's page binding before releasing the lock.
-    if(session_write_close() && class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
-}
 
 // Usage reports and package-pricing requests use persisted state. A server-owned entry point may
 // suppress request maintenance without suppressing any authentication or access
