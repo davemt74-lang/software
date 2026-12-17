@@ -582,7 +582,8 @@ function drawWires(root, strip, frame) {
   const svg = root.querySelector('.ddd-wires');
   const origin = svg.getBoundingClientRect(), body = root.querySelector('.ddd-person').getBoundingClientRect();
   if (!body.height || !origin.width) return;
-  const point = n => [body.left-origin.left + body.width*anchors[n][0],body.top-origin.top+body.height*anchors[n][1]];
+  const projected=root.querySelector('.ddd-body').poseAnchors || anchors;
+  const point = n => [body.left-origin.left + body.width*projected[n][0],body.top-origin.top+body.height*projected[n][1]];
   const rail = strip.rail.getBoundingClientRect();
   const goal = root.querySelector('.ddd-objective').getBoundingClientRect();
   const paths = [];
@@ -873,6 +874,12 @@ export function mount(panel,options) {
   }
   on(reduced,'change',motionChange);
   motionChange();
+  // Load the editable model independently of the diagnostics. The original
+  // portrait stays in place if a partial deploy or device cannot render it.
+  let wire=null;
+  import(asset('modules/ddd-wire-v1.js')).then(({mountWire})=>
+    mountWire({root,panel,asset,options,signal,requestDraw})
+  ).then(instance=>{wire=instance;wire?.suspend(root.hidden)}).catch(()=>{});
   const filtered = list => filter ? list.filter(e=>filter==='specialists' ? current.byId.has(e.type) : e.level===filter) : list;
   function displayList() {
     // Keep both transport transitions in the log. Only the latest state of
@@ -893,6 +900,7 @@ export function mount(panel,options) {
   function paint(frame,seek=false) {
     const before=current;
     current=frame;
+    if(paused)wire?.haltTracking();
     root.toggleAttribute('data-history',!!paused);
     root.dataset.playing=String(playing);
     badge.textContent=paused ? playing?'Replay':'Paused' : frame.status;
@@ -968,7 +976,7 @@ export function mount(panel,options) {
   function diagnostics(id) {
     if (!options.live()) return;
     if (detail.open) detail.close();
-    choose(null);root.hidden=true;old.hidden=false;back.hidden=false;
+    wire?.suspend(true);choose(null);root.hidden=true;old.hidden=false;back.hidden=false;
     panel.classList.add('ddd-details');
     panel.scrollTop=0;
     back.focus({preventScroll:true});
@@ -978,7 +986,7 @@ export function mount(panel,options) {
     }
   }
   on(back,'click',()=>{
-    old.hidden=true;root.hidden=false;back.hidden=true;
+    old.hidden=true;root.hidden=false;back.hidden=true;wire?.suspend(false);
     panel.classList.remove('ddd-details');
     panel.scrollTop=0;
     choose(null);strip.resize();action('details').focus({preventScroll:true});

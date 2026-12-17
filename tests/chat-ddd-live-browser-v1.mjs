@@ -5,7 +5,9 @@ const {chromium,webkit} = createRequire(import.meta.url)(process.env.VP3_PLAYWRI
 const origin = 'https://ddd.test';
 const source = path => fs.readFile(new URL('../'+path,import.meta.url));
 const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive-presentation-v510.css','chat-connection-diagnostics-v1.js',
-  'chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp'];
+  'chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
+  'assets/ddd-human-v1.glb','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-editor-v1.js',
+  'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css'];
 const body = new Map(await Promise.all(assets.map(async path => ['/'+path,await source(path)])));
 const catalog = (await source('includes/agent-specialist-catalog-v1.php')).toString().split('$rows = [')[1].split('];')[0];
 const labels = Object.fromEntries(Array.from(catalog.matchAll(/'([\w-]+)'=>\['([^']+)'/g),m=>[m[1],m[2]]));
@@ -92,7 +94,7 @@ try {
     const request=route.request(), url=new URL(request.url());
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
     if(failAsset && url.pathname.includes(failAsset))return route.fulfill({status:404});
-    if(body.has(url.pathname))return route.fulfill({contentType:url.pathname.endsWith('.webp')?'image/webp':url.pathname.endsWith('.css')?'text/css':'text/javascript',body:body.get(url.pathname)});
+    if(body.has(url.pathname))return route.fulfill({contentType:url.pathname.endsWith('.glb')?'model/gltf-binary':url.pathname.endsWith('.webp')?'image/webp':url.pathname.endsWith('.css')?'text/css':'text/javascript',body:body.get(url.pathname)});
     if(request.method()==='POST') mutations.push(url.pathname);
     if(url.pathname==='/api/cognitive-presentation-v510.php'){
       if(url.searchParams.get('action')==='initiative_diagnostics'){
@@ -110,6 +112,7 @@ try {
   await locator('.ddd-viz').waitFor();
   await countWires(3);
   await page.waitForFunction(()=>document.querySelector('.ddd-person').naturalWidth>0);
+  await locator('.pose-dots').waitFor();
   await settle(350);
   const sections=[];
   async function suite(name,run) {
@@ -619,6 +622,97 @@ try {
     await dismiss();fault=503;await refresh();await click('recovery');
     check(await locator('.ddd-issue[data-level=good]').count()===0 && !mutations.length,'stale read cannot claim recovery');
     await dismiss();fault=0;
+  });
+  await suite('Wireframe pose editor',async check=>{
+    await page.setViewportSize({width:1366,height:855});
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const bar=locator('.ddd-motion'),studio=locator('.ddd-studio');
+    const button=id=>studio.locator('#'+id);
+    const keys=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('vp3.poses.v1:7')).keys);
+    check(await bar.isVisible()&&await locator('.ddd-body .pose-dots').isVisible(),'model on DDD');
+    await bar.locator('[data-animation]').selectOption('Walk');
+    await bar.locator('[data-angle]').selectOption('Overhead');
+    await bar.locator('[data-editor]').click();
+    check(await button('view').inputValue()==='Overhead'&&await button('motion').inputValue()==='Walk','view and motion carry into editor');
+    await button('home').click();await button('neutral').click();await draws();
+    check(await button('joint').locator('option').count()===21,'editable joints');
+    await button('name').fill('Stand');await button('add').click();await draws();
+    const p=await studio.locator('.pose-dots').evaluate(canvas=>{
+      const {width:w,height:h}=canvas,rect=canvas.getBoundingClientRect();
+      const pixels=canvas.getContext('2d').getImageData(0,0,w,h).data;
+      let x=0,y=0,n=0;
+      for(let k=0;k<pixels.length;k+=4){
+        if(pixels[k]>240&&pixels[k+1]<190&&pixels[k+2]<95&&pixels[k+3]>245){x+=k/4%w;y+=Math.floor(k/4/w);n++}
+      }
+      return n&&[rect.x+x/n*rect.width/w,rect.y+y/n*rect.height/h];
+    });
+    check(!!p,'highlighted left wrist');
+    await page.mouse.move(...p);await page.mouse.down();
+    await page.mouse.move(p[0]+62,p[1]-72,{steps:8});await page.mouse.up();
+    await button('name').fill('Reach');await button('duration').fill('1.2');await button('add').click();
+    const [a,b]=await keys();
+    check(a.name==='Stand'&&b.name==='Reach'&&b.ms===1200&&b.pose.some((v,i)=>Math.abs(v-a.pose[i])>.02),'wrist drag changes pose and duration persists');
+    await button('prev').click();check((await keys())[0].name==='Reach','key reordering');
+    await button('undo').click();check((await keys())[0].name==='Stand','undo reorder');
+    await button('play').click();await settle(300);
+    check(await button('motion').inputValue()==='Custom'&&Number(await button('seek').inputValue())>0,'custom playback');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/editor.png'});
+    await button('close').click();
+    check(await bar.locator('[data-animation]').inputValue()==='Custom','loop on DDD');
+    await locator('[data-initiative-debug-close]').click();await open();await bar.locator('[data-editor]').click();
+    check(await studio.locator('[data-key]').count()===2,'reopen saved poses');
+    await button('close').click();
+  });
+  await suite('Agent Eyes and body tracking',async check=>{
+    const camera=locator('.ddd-motion [data-camera]'),pipe=locator('.ddd-motion [data-pipe]');
+    const status=locator('.ddd-motion small');
+    const checked=async()=>await pipe.getAttribute('aria-checked')==='true';
+    await page.evaluate(()=>{
+      let running=false,gen=0;
+      const context={owner_user_id:7,agent_id:2,conversation_id:59};
+      window.probe={starts:0,stops:0,loads:0,frames:0,closed:0,context};
+      window.VP3AgentEyes={
+        start(){probe.starts++;running=true;gen++},
+        stop(){probe.stops++;running=false;dispatchEvent(new Event('vp3:agent-eyes-stopped'))},
+        diagnostics:()=>({...context,capture_generation:gen,startup:{state:running?'ready':'idle'}}),
+        motionSource:()=>running?{capture_id:gen,context}:null,
+        detectBodyFrame:(id,signal,fn)=>running&&id===gen&&!signal.aborted&&fn({videoWidth:640,videoHeight:480,readyState:4,currentTime:++probe.frames})
+      };
+    });
+    body.set('/assets/mediapipe/vision_bundle.mjs',`
+      export const FilesetResolver={forVisionTasks:async()=>({})};
+      export const PoseLandmarker={createFromOptions:async(_,options)=>{
+        probe.loads++;probe.options=options;
+        const p=Array.from({length:33},()=>({x:0,y:0,z:0,visibility:0}));
+        for(const [i,x,y] of [[11,.2,-.48],[13,.31,-.24],[15,.31,.02],[23,.09,0],[25,.1,.4],[27,.1,.8]]){
+          for(const k of [0,1])p[i+k]={x:k?-x:x,y,z:0,visibility:1};
+        }
+        const plane=p.map(v=>({...v,x:.5+v.x*.41,y:.5+v.y*.55}));
+        return {detectForVideo(){
+          return {landmarks:probe.multi?[plane,plane]:[plane],worldLandmarks:[p],
+            segmentationMasks:[{width:4,height:4,getAsFloat32Array(){probe.masks=(probe.masks||0)+1;return new Float32Array(16).fill(1)}}],
+            close(){probe.closed++}};
+        },close(){probe.disposed=true}};
+      }};`);
+    check(!await checked()&&await camera.innerText()==='Start Agent Eyes camera','camera and tracking default off');
+    await pipe.click();check(!await checked()&&(await status.innerText()).includes('camera first'),'toggle never silently starts camera');
+    await camera.click();
+    check(await page.evaluate(()=>probe.starts===1&&!probe.loads)&&await camera.innerText()==='Stop camera','explicit camera, model stays unloaded');
+    await pipe.click();await page.waitForFunction(()=>window.probe.masks>=2);
+    check(await checked()&&await page.evaluate(()=>probe.loads===1&&probe.options.outputSegmentationMasks&&probe.closed>=2),'one tracker, mask and result cleanup');
+    await page.waitForFunction(()=>document.querySelector('.ddd-body .pose-surface').style.opacity==='0');
+    await locator('.ddd-motion [data-angle]').selectOption('Back');await draws();await settle(150);
+    check(await locator('.ddd-body .pose-surface').evaluate(n=>n.style.opacity==='1'),'mask only in front view');
+    await page.evaluate(()=>probe.multi=true);await page.waitForFunction(()=>document.querySelector('.ddd-motion small').textContent==='One person at a time');
+    check(await checked()&&!mutations.length,'multiple people suspend mapping without uploads');
+    await pipe.click();check(!await checked()&&await page.evaluate(()=>probe.disposed&&!probe.stops),'tracking off leaves camera alone');
+    await page.evaluate(()=>{probe.multi=false;probe.context.conversation_id=77});await pipe.click();
+    check(!await checked()&&await page.evaluate(()=>probe.loads===1),'cross-chat isolation');
+    await camera.click();
+    check(await page.evaluate(()=>probe.stops===1),'stop camera');
+    await page.evaluate(()=>probe.context.conversation_id=59);await camera.click();
+    await locator('[data-initiative-debug-close]').click();
+    check(await page.evaluate(()=>probe.stops===2),'close releases DDD-owned camera');
   });
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');

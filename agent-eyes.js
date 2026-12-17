@@ -1032,6 +1032,18 @@
     async function refreshProfiles(){await loadProfiles({force:true});if(!enrolling&&!refreshing)savedPortraits();}
     function acceptsPhotoReply(text){return !!recognitionOffer&&recognitionOffer.prompted&&!!stream&&!enrolling&&!savingIntroduction&&Date.now()<recognitionOffer.expires&&currentRows.length===1&&currentRows[0].track_id===recognitionOffer.track&&!!window.VP3EyesCore.visualReply(text);}
     function motionSource(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight,frame_rate:stream.getVideoTracks()[0]?.getSettings?.().frameRate||30}:null;}
+    // Body tracking shares the authorized camera and serialized inference queue.
+    // Never issue another media request or expose coordinates in diagnostics.
+    function detectBodyFrame(id,signal,process){
+      const source=motionSource(),work=sessionWork;
+      if(!work||!source||source.capture_id!==id||signal.aborted)return null;
+      return queued(work,work.controller.signal,()=>{
+        const live=motionSource();
+        if(signal.aborted||!live||live.capture_id!==id||!sameChat(source.context,live.context))return null;
+        if(currentRows.length>1)return 'multiple';
+        return process(video);
+      });
+    }
     async function detectMotionFrame(){
       const source=motionSource(),token=generation,queuedAt=performance.now();
       if(!source)return null;
@@ -1083,7 +1095,7 @@
       window.VP3EyesShoot=window.VP3Photographer.mount({adapter,source,snapshot,start,stop,preview:()=>stream,active:()=>!!stream||starting,
         launch,closeEyes:close});
     }
-    window.VP3AgentEyes={motionSource,detectMotionFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
+    window.VP3AgentEyes={motionSource,detectMotionFrame,detectBodyFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();
 })();

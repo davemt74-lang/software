@@ -1,0 +1,56 @@
+VP3 Cloud | DDD wireframe and Pose Studio
+
+Open DDD in a saved Chat. Choose Idle, Walk or Run and change the view.
+Drag the model to orbit. The still portrait remains a fallback for missing assets.
+The profile image in Agent info remains unchanged.
+
+Making a loop
+Open Pose Studio. Pause on any frame or use Reset pose. Drag the highlighted
+joints. Wrists and ankles also position their elbows and knees. Rotate the view
+to change the editing plane, or Alt-drag to move in depth. The joint menu and
+axis buttons allow small adjustments. Scroll or pinch to zoom, Shift-drag to pan.
+Name the pose, set seconds to the next pose and press Save pose. Repeat for
+another pose. Select any thumbnail to update, reorder or change its easing.
+Play loops the sequence back to the first pose. Done returns to DDD.
+
+Saved poses live in this browser under the current VP3 user ID. Use Save JSON to
+back up a loop or move it to another browser. Open appends keys, up to 120 total.
+Export GLB includes the rig, the custom animation and the three example clips.
+The viewer draws the wire grid. Other 3D applications can render the underlying
+mesh with their own materials.
+
+Camera tracking
+Press Start Agent Eyes camera and allow video on the HTTPS site. Keep one person
+and both shoulders and hips visible. Then switch MediaPipe On. Agent Eyes and
+Pinch use the same authorized camera. Agent Eyes retains its existing policies
+for camera activity, recognition and presence. The extra tracker processes video
+in the browser and sends no camera frames, masks or pose coordinates to VP3.
+Save pose explicitly to keep the current joint positions. The silhouette is
+temporary and camera-facing. Rotating the view shows the tracked 3D skeleton
+inside the mannequin. A single view cannot measure hidden surfaces or exact
+body shape. Press Outline in Pose Studio to toggle the front mask.
+
+MediaPipe Off leaves the camera available. Stop camera ends the shared session,
+including Pinch. Closing DDD releases a camera started by DDD. An existing
+Agent Eyes session can remain active. Tracking ends on loss of focus or chat
+change. Re-enable it explicitly to resume.
+
+Optional self-hosted assets
+No model install is needed for the editor. Tracking tries the following files
+beneath assets/mediapipe/ before falling back to the pinned public downloads.
+Use @mediapipe/tasks-vision 0.10.14 from jsDelivr and preserve these paths.
+
+  vision_bundle.mjs
+  wasm/vision_wasm_internal.js
+  wasm/vision_wasm_internal.wasm
+  wasm/vision_wasm_nosimd_internal.js
+  wasm/vision_wasm_nosimd_internal.wasm
+
+Serve .mjs as text/javascript and .wasm as application/wasm. Save the following
+Google model as assets/mediapipe/pose_landmarker_lite.task.
+
+https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
+
+The external downloads need network access and compatible site policy. Agent
+Eyes has its own model dependencies. If a model fails, check the camera status
+and model URLs. Manual editing and playback continue to work without tracking.
