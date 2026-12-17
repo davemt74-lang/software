@@ -44,7 +44,7 @@ if ($csrf === '' || !hash_equals(csrf_token(), $csrf)) {
 
 $action = (string)($input['action'] ?? 'send');
 $userId = (int)$user['id'];
-if (in_array($action, ['list','load','messages_after'], true) && session_status() === PHP_SESSION_ACTIVE) session_write_close();
+if (in_array($action, ['list','load','messages_after','history_findings'], true) && session_status() === PHP_SESSION_ACTIVE) session_write_close();
 
 function chat_conversation_owned(PDO $pdo, int $conversationId, int $userId): ?array
 {
@@ -73,10 +73,12 @@ try {
     }
 
     if ($action === 'activity') {
-        player_process_show_reminders($user);
         $watchRefreshAt=(int)($_SESSION['vp3_agent_crm_watch_refresh'][$userId]??0);
-        if(function_exists('vp3_agent_crm_watchlist_refresh')&&$watchRefreshAt<time()-60){
-            $_SESSION['vp3_agent_crm_watch_refresh'][$userId]=time();
+        $refreshWatch=function_exists('vp3_agent_crm_watchlist_refresh')&&$watchRefreshAt<time()-60;
+        if($refreshWatch)$_SESSION['vp3_agent_crm_watch_refresh'][$userId]=time();
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        player_process_show_reminders($user);
+        if($refreshWatch){
             try{vp3_agent_crm_watchlist_refresh($pdo,$user,7);}catch(Throwable $e){error_log('Agent CRM watchlist refresh failed: '.$e->getMessage());}
         }
         $activityScope = array_key_exists('conversation_id',$input) ? vp3_agent_chat_stream_scope_v380($pdo,$user,$input) : null;
@@ -198,10 +200,16 @@ if ($action === 'new') {
         exit;
     }
 
-    if ($action === 'messages_after') {
+    if ($action === 'messages_after' || $action==='history_findings') {
         $scope=vp3_agent_chat_stream_scope_v380($pdo,$user,$input);
         $conversationId=$scope['conversation_id'];
         if($conversationId<1)throw new RuntimeException('Conversation not found.');
+        if($action==='history_findings'){
+            require_once dirname(__DIR__).'/includes/agent-chat-history-page-v1.php';
+            $result=vp3_chat_history_findings_v1($pdo,$user,(int)$scope['agent_id'],$conversationId,$input);
+            echo json_encode($result,JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+            exit;
+        }
         $afterId=max(0,(int)($input['after_id']??0));
         $pending=$input['pending_message_ids']??[];
         if(!is_array($pending)||!array_is_list($pending)||count($pending)>40)throw new RuntimeException('Invalid pending message IDs.',422);

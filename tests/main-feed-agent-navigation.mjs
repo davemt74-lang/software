@@ -243,6 +243,62 @@ try {
   assert.equal(await feedPost.locator('.message-avatar').textContent(),'O');
   assert.deepEqual(await readAgent(),[0,'ob1']);
   assert.equal(countChats(),3);
+  // Block the optional second read. Actual PHP must return no stored content
+  // before verification, even with an unread finding between ordinary posts.
+  execFileSync(php,['-r',`
+    $db=new PDO('sqlite:'.$argv[1]);
+    $q=$db->prepare("INSERT INTO chat_messages(id,conversation_id,role,message,context_json) VALUES (?,?,'assistant',?,?)");
+    $context=json_encode(['source'=>'agent_initiative','initiative_output'=>['type'=>'initiative_coordination','private'=>'PRIVATE_CARD_BODY']]);
+    $q->execute([210,8,'PRIVATE_CARD_TEXT',$context]);
+    $q->execute([211,8,'Newest ordinary post','{}']);
+    $q->execute([212,9,'PRIVATE_OTHER_CHAT',$context]);
+  `,path.join(temp,'data.sqlite')]);
+  let release,requests=0;
+  const waiting=new Promise(resolve=>release=resolve);
+  const findingRead=r=>r.request().postData()?.includes('"action":"history_findings"');
+  await page.route('**/api/chat-v236.php*',async route=>{
+    const body=route.request().postDataJSON();
+    if(body.action!=='history_findings')return route.fallback();
+    if(++requests===1){
+      assert.deepEqual(body.message_ids,[210]);
+      await waiting;
+      return route.fulfill({status:503,json:{ok:false}});
+    }
+    return route.continue();
+  });
+  const first=page.waitForResponse(r=>r.request().postData()?.includes('"action":"load"')&&r.ok());
+  const started=page.waitForRequest(r=>r.postData()?.includes('"action":"history_findings"'));
+  await page.goto(origin+'/chat.php',{waitUntil:'domcontentloaded'});
+  const response=await first;
+  assert.doesNotMatch(await response.text(),/PRIVATE_CARD/);
+  await started;
+  await page.getByText('Newest ordinary post',{exact:true}).first().waitFor();
+  await shortcut.waitFor();
+  assert.equal(await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.isReady()),true);
+  const slot=page.locator('[data-history-finding="210"]');
+  assert.equal(await slot.count(),1);
+  assert.equal(await page.locator('[data-chat-message-id="210"]').count(),0);
+  await page.locator('#chatInput').fill('draft while checking');
+  release();
+  const checked=page.waitForResponse(r=>findingRead(r)&&r.ok());
+  await slot.getByRole('button',{name:'Retry'}).click();
+  const result=await (await checked).json();
+  assert.deepEqual(result.messages.map(row=>Number(row.id)),[210]);
+  assert.doesNotMatch(JSON.stringify(result),/PRIVATE_/);
+  await page.locator('[data-chat-message-id="210"]').waitFor();
+  assert.equal(await slot.count(),0);
+  assert.equal(await page.locator('#chatInput').inputValue(),'draft while checking');
+  assert.deepEqual(await page.locator('.message[data-chat-message-id]').evaluateAll(nodes=>
+    nodes.map(n=>Number(n.dataset.chatMessageId)).filter(id=>id>=210)),[210,211]);
+  const foreign=await page.evaluate(async()=>{
+    const {endpoint,csrf}=STONEFELLOW_CHAT;
+    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'history_findings',conversation_id:8,message_ids:[212],csrf_token:csrf})});
+    return (await response.json()).messages;
+  });
+  assert.deepEqual(foreign,[]);
+  assert.equal(countChats(),3);
+  console.log('PASS ordinary messages and Canvas ready during delayed proof, no unverified text or premature read receipt, scoped retry in order');
   console.log('PASS owner name, ob1 fallback, in-place rename, failed +, kept draft and shortcut recovery');
   console.log('PASS Main Feed survives scoped list refresh, opens its owning agent and loads automatically on default entry');
 } finally {

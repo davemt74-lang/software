@@ -963,6 +963,11 @@
     if(nav)for(const [key,name] of [['firstByte','Document request to first byte'],['html','HTML download'],['interactive','Navigation to HTML parsed'],['deferred','HTML parsed to DOM ready'],['chatReady','Navigation to first Chat ready'],['dom','Navigation to DOM ready']]){
       if(Number.isFinite(nav[key]))lines.push(name+': '+nav[key]+' ms');
     }
+    if(Number.isFinite(nav?.beforeListeners))lines.push('HTML parsed to DOMContentLoaded start: '+nav.beforeListeners+' ms');
+    if(Number.isFinite(nav?.listeners))lines.push('DOMContentLoaded handlers: '+nav.listeners+' ms');
+    if(nav?.lastScript)lines.push('Last deferred script download after parsing: '+nav.lastScript.file+
+      ' · '+nav.lastScript.ms+' ms · finished '+nav.lastScript.end+' ms after navigation');
+    if(Number.isFinite(nav?.busy))lines.push('Long browser tasks during DOM wait: '+nav.busy+' ms · longest '+nav.longest+' ms');
     for(const [key,name] of [['chat_shell','Server Chat shell'],['chat_assembly','Server page assembly']]){
       if(Number.isFinite(nav?.server?.[key]))lines.push(name+': '+nav.server[key]+' ms');
     }
@@ -991,6 +996,13 @@
       }
       lines.push('Latest history request: '+[request.reason==='pending'?'Pending':request.reason==='complete'?'Completed':request.reason==='aborted'?'Cancelled':'Failed',request.status?'HTTP '+request.status:'No HTTP response',request.durationMs===null?'':request.durationMs+' ms'].filter(Boolean).join(' · '));
     }
+    const proof=connection.findingRequest;
+    if(proof){
+      const checked=proof.cardTimes?.['Top of Mind'];
+      lines.push('Top of Mind history check: '+[proof.reason==='pending'?'Pending':proof.reason==='complete'?'Completed':'Unavailable',
+        proof.status?'HTTP '+proof.status:'',(proof.durationMs??proof.waitMs)+' ms',
+        Number.isFinite(checked)?checked+' ms verifying cards on server':''].filter(Boolean).join(' · '));
+    }
     const phone=connection.phone;
     if(phone){
       lines.push('Phone activity polling: '+(phone.stopped?'Stopped':phone.delegated?'Shared with parent page':!phone.enabled?'Disabled':phone.checking?'Checking':phone.failures?'Backing off':'Active'));
@@ -1007,7 +1019,7 @@
     for(const row of (connection.requests||[]).slice(-12)){
       lines.push('Request: '+[row.method,row.endpoint,row.action,transport[row.reason]||'Unknown',
         row.status?'HTTP '+row.status:row.reason==='pending'?'No response yet':'No HTTP response',
-        row.durationMs===null?'':row.durationMs+' ms',initiativeDebugTime(row.at)].filter(Boolean).join(' · '));
+        row.durationMs===null?(Number.isFinite(row.waitMs)?row.waitMs+' ms waiting':''):row.durationMs+' ms',initiativeDebugTime(row.at)].filter(Boolean).join(' · '));
     }
     for(const row of connection.assets||[])lines.push('Script / asset: '+[row.file,row.kind,row.line?'Line '+row.line:'',initiativeDebugTime(row.at)].filter(Boolean).join(' · '));
     return lines;

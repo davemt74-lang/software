@@ -22,6 +22,7 @@ try{
         $result=['context'=>vp3_agent_phone_shell_context_v1($pdo,$user,$aid,$input['create']??false)];
     }elseif($action==='activity'){
         if(array_diff(array_keys($input),['action','csrf_token']))throw new RuntimeException('Invalid activity request.',422);
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         $result=['updates'=>vp3_agent_phone_shell_activity_v1($pdo,$user)];
     }
     else throw new RuntimeException('Unknown action.',422);

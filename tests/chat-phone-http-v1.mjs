@@ -279,9 +279,10 @@ try{
  await release();
  assert.equal(run('launch-state'),dueLaunch,'Reading history must not wait for or mutate due launch work');
  console.log('ok - both history controllers return while unrelated product work is locked');
- for(const api of ['chat.php','chat-v236.php']){
+ for(const api of ['chat.php','chat-v236.php'])for(const payload of [
+   {action:'load',conversation_id:1},{action:'history_findings',conversation_id:1,message_ids:[1]}]){
   await hold('lock-history');
-  const pending=call(api,{action:'load',conversation_id:1},{signal:AbortSignal.timeout(10000)});
+  const pending=call(api,payload,{signal:AbortSignal.timeout(10000)});
   pending.catch(()=>{});
   // Observe the actual SELECT waiting in the server, rather than assuming that
   // a sleep means the request reached its history query.
@@ -335,7 +336,19 @@ try{
  assert.equal(phone.updates[0].reply.type,'phone_owner_reply');assert.equal(phone.updates[0].reply.message_id,phone.updates[0].message_id);
  assert.deepEqual(await call('agent-phone-shell-v1.php',{action:'activity'}),phone,'Polling replays one durable receipt without duplicates');
  const named=await call('chat-v236.php?agent=7',{action:'load',conversation_id:2});assert.equal(named.messages[0].message,'Saved named conversation');assert.ok(named.messages.some(m=>m.message==='Private phone words'),'The actual history endpoint hydrates the original private phone Chat');
- const activity=await call('chat-v236.php?agent=7',{action:'activity',conversation_id:2});assert.equal(activity.conversation_id,2);
+ await hold('lock-history');
+ const activityRead=call('chat-v236.php?agent=7',{action:'activity',conversation_id:2},{signal:AbortSignal.timeout(10000)});
+ activityRead.catch(()=>{});
+ let activityWaiting=false;
+ for(let n=0;n<70;n++){
+   await new Promise(r=>setTimeout(r,20));
+   if(run('history-waiting')==='1'){activityWaiting=true;break;}
+ }
+ assert.ok(activityWaiting,'Activity must be waiting on Chat storage: '+run('queries'));
+ await call('session-probe.php',{action:'probe'},{signal:AbortSignal.timeout(2500)});
+ await release();
+ const activity=await activityRead;assert.equal(activity.conversation_id,2);
+ console.log('ok - an activity check blocked on Chat storage releases the browser session');
  await call('agent-phone-shell-v1.php',{action:'activity'},{binding:sessions.other.binding,status:403});
  await call('agent-phone-shell-v1.php',{action:'activity'},{csrf:'expired',status:419});
  const other=await call('agent-phone-shell-v1.php',{action:'activity'},{identity:'other'});assert.deepEqual(other.updates,[]);

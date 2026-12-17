@@ -14,12 +14,12 @@ const server=http.createServer((req,res)=>{
     const scope=url.searchParams.get('scope'),cid=url.searchParams.get('conversation_id');
     workRequests.push({method:req.method,view:url.searchParams.get('view'),agent:url.searchParams.get('agent_id'),binding:req.headers['x-vp3-working-attention'],scope,cid});
     const mode=workMode;
-    const reply=()=>{
+    const reply=(clockOffset=0)=>{
       res.setHeader('Content-Type','application/json');
       if(mode==='forbidden'){res.statusCode=403;res.end('{"ok":false}');return;}
       if(mode==='unavailable'){res.statusCode=503;res.end('{"ok":false}');return;}
       const state={contract:'vp3.agent.work.v1',owner_user_id:1,agent_id:7,conversation_id:42,working_attention_binding:'private-session',
-        observed_at:new Date(Date.now()-(mode==='stale'?60000:0)).toISOString(),
+        observed_at:new Date(Date.now()+clockOffset-(mode==='stale'?60000:0)).toISOString(),
         health:{state:mode==='idle'?'waiting':'running',enabled:true,active_jobs:mode==='idle'?[]:[{id:'workflow:21',kind:'assessment',step:'Brainstorming useful opportunities',expiresAt:Date.now()+60000}]}};
       if(mode==='gmail'){
         state.health={state:'idle',enabled:false,active_jobs:[]};
@@ -445,6 +445,36 @@ try{
       await page.locator('[data-chat-specialist="planning"][data-chat-specialist-state="unavailable"]').waitFor();
       assert.ok(await page.evaluate(()=>VP3ChatSpecialists.snapshot({includeResults:true})
         .every(row=>row.state==='unavailable'&&row.detail===''&&row.progress===null)));
+    }finally{while(pendingWork.length)pendingWork.shift()();await page.close();}
+  });
+  await check('Repeated slow Chat status reads back off and a fresh response restores the rail',async()=>{
+    workMode='hold';
+    const page=await pageAt('/chat?work=1&configured=1',{clock:true});
+    const held=async()=>{
+      for(let n=0;n<150&&!pendingWork.length;n++)await new Promise(resolve=>setTimeout(resolve,10));
+      assert.equal(pendingWork.length,1);
+      return pendingWork.shift();
+    };
+    try{
+      const first=await held();
+      await page.clock.fastForward(5100);
+      await page.evaluate(()=>Promise.resolve());
+      first();
+      await page.clock.fastForward(8200);
+      const second=await held();
+      await page.clock.fastForward(9100);
+      await page.evaluate(()=>Promise.resolve());
+      second();
+      const count=workRequests.length;
+      await page.clock.fastForward(8100);
+      assert.equal(workRequests.length,count);
+      await page.clock.fastForward(8200);
+      const third=await held();
+      await page.clock.fastForward(5500);
+      // Sync the fixture response clock with the simulated browser time.
+      const delta=await page.evaluate(()=>Date.now())-Date.now();
+      third(delta);
+      await page.locator('[data-chat-specialist="planning"][data-chat-specialist-state="working"]').waitFor({timeout:5000});
     }finally{while(pendingWork.length)pendingWork.shift()();await page.close();}
   });
   await check('Hidden global pages stop polling and refresh verified work when visible again',async()=>{

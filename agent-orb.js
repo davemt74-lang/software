@@ -69,7 +69,7 @@
   }
 
   function installChatSpecialistPolling({registry,read,scope,configured,allowed,setAssessmentJobs}){
-    let timer=0,request=null,denied=null,participant=0;
+    let timer=0,request=null,denied=null,participant=0,failures=0;
     const known=new Set();
     const canKeepLaunchers=()=>!participant&&allowed();
     function placeholder(id){
@@ -88,7 +88,7 @@
     }
     function stop(){
       clearTimeout(timer);timer=0;
-      request?.abort();request=null;
+      request?.abort();request=null;failures=0;
       reset();
     }
     const current=()=>participant?null:scope();
@@ -127,24 +127,29 @@
       if(conversationId===null){reset();return;}
       if(request||conversationId===denied)return;
       const controller=new AbortController();request=controller;
-      const timeout=setTimeout(()=>controller.abort(),5000);
+      // A slow server may need longer on recovery. Keep this below the
+      // ten-second freshness window, and never run parallel work polls.
+      const timeout=setTimeout(()=>controller.abort(),failures?9000:5000);
       let active=false;
       try{
         const view=await read(controller.signal,conversationId);
         if(request!==controller||current()!==conversationId)return;
+        controller.signal.throwIfAborted();
         active=publish(view,conversationId);
+        failures=0;
       }catch(error){
         if(request!==controller||current()!==conversationId)return;
         if([401,403,419].includes(error?.status)){
           denied=conversationId;
           known.clear();
-        }
+        }else failures=Math.min(3,failures+1);
         reset();
       }finally{
         clearTimeout(timeout);
         if(request===controller){
           request=null;
-          if(current()===conversationId&&denied!==conversationId)timer=setTimeout(refresh,active?2500:8000);
+          const delay=failures>1?Math.min(30000,8000*2**(failures-1)):active?2500:8000;
+          if(current()===conversationId&&denied!==conversationId)timer=setTimeout(refresh,delay);
         }
       }
     }
