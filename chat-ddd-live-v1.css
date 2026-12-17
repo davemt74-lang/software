@@ -245,10 +245,14 @@
 .ddd .ddd-metrics > * + * {border-left:1px solid var(--line)}
 .ddd .ddd-metrics[data-worker-warning] button:first-child,.ddd .ddd-metrics[data-issues] button:last-child {color:#a92a25;font-weight:700}
 .ddd .ddd-metrics .ddd-icon {width:1.5em;height:1.5em}
-.ddd .ddd-inspect {width:min(460px,92vw);border:1px solid #b7d6f6;padding:22px;border-radius:16px;box-sizing:border-box;color:var(--ink);background:#f7fbff;max-height:80dvh;box-shadow:0 18px 64px #082d5a30;overscroll-behavior:contain}
+.ddd .ddd-inspect {width:min(460px,92vw);border:1px solid #b7d6f6;padding:22px;border-radius:16px;box-sizing:border-box;color:var(--ink);background:#f7fbff;max-height:80dvh;overflow:auto;box-shadow:0 18px 64px #082d5a30;overscroll-behavior:contain}
 .ddd .ddd-metrics button {border-radius:5px;min-height:30px;color:#0754ad}
 .ddd .ddd-metrics button:hover {background:#fff;box-shadow:0 0 0 1px #96bce9}
 .ddd .ddd-inspect .ddd-caption {font-size:14px;color:#425779;margin:6px 0 14px}
+.ddd .ddd-inspect .ddd-group-title {font:700 14px/1.4 Inter,"Segoe UI",sans-serif;margin:16px 0 8px}
+.ddd .ddd-recovered {border-top:1px solid #c8daf0;margin-top:14px}
+.ddd .ddd-recovered summary {cursor:pointer;padding:12px 2px;font-size:14px;font-weight:700;color:#06613b}
+.ddd .ddd-recovered summary:focus-visible {outline:2px solid #1065ce;outline-offset:-2px}
 .ddd .ddd-inspect .ddd-issue {
   display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 9px;width:100%;
   padding:12px 13px;margin:0 0 9px;border-radius:10px;background:white;border:1px solid #c8daf0;

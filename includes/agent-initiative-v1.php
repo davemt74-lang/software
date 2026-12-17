@@ -11,6 +11,7 @@ require_once __DIR__.'/agent-discovery-v1.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
 require_once __DIR__.'/agent-initiative-scope-v1.php';
 require_once __DIR__.'/agent-initiative-errors-v1.php';
+require_once __DIR__.'/agent-initiative-plan-recovery-v1.php';
 require_once __DIR__.'/agent-initiative-capabilities-v1.php';
 require_once __DIR__.'/agent-initiative-brainstorm-v1.php';
 require_once __DIR__.'/agent-initiative-eyes-v1.php';
@@ -1185,7 +1186,8 @@ function vp3_initiative_status_scoped_v1(PDO $pdo,array $user,array $policy,arra
     return $result+['answer'=>implode("\n\n",array_values(array_unique($lines)))];
 }
 
-function vp3_initiative_current_sources_v1(PDO $pdo,array $user,array $sources,bool $includeScreen=false,array $canonicalSources=[],?int $agentId=null,array $capabilitySources=[],bool $omitStaleActivity=false): array
+function vp3_initiative_current_sources_v1(PDO $pdo,array $user,array $sources,bool $includeScreen=false,array $canonicalSources=[],?int $agentId=null,array $capabilitySources=[],bool $omitStaleActivity=false,
+    ?Vp3Ob1PlanChangesV1 $changes=null,array $original=[]): array
 {
     $sessions=[];
     foreach(array_keys($sources) as $ref)if(str_starts_with($ref,'screen-followup:'))$sessions[]=substr($ref,16);
@@ -1203,29 +1205,12 @@ function vp3_initiative_current_sources_v1(PDO $pdo,array $user,array $sources,b
             $native=explode(':',$ref,3)[1]??'';
             $specialist=vp3_coordination_source_registry_v1()[$native]['specialist']??'';
             $state=$coverage['specialist_'.$specialist]??$state;
-            // Other verified families can still inform a fresh assessment.
-            // Assignments and delivery always require their exact revisions.
-            if($omitStaleActivity){
-                unset($sources[$ref]);
-                continue;
-            }
         }
-        if($family==='specialist_results'&&$omitStaleActivity){
-            unset($sources[$ref]);
-            continue;
-        }
-        if($omitStaleActivity&&$family==='eyes_visit'){
-            unset($sources[$ref]);
-            continue;
-        }
-        if($family==='activity_situations'&&$state==='limited'){
-            // The bounded advisory feed can lose or revise a saved item while
-            // all of its readers are healthy. Only a new Assessment can omit it.
-            if(!$omitStaleActivity)throw new Vp3InitiativeSourcesChangedV1($family,isset($current[$ref])?'revised':'removed');
-            unset($sources[$ref]);
-            continue;
-        }
-        if(in_array($state,['unavailable','limited'],true)){
+        $bounded=$family==='activity_situations'&&$state==='limited';
+        $advisory=in_array($family,['specialist_reports','specialist_results','eyes_visit'],true);
+        // Preserve the established pre-request advisory omission rule. At
+        // save time an outage cannot be mistaken for a record revision.
+        if(!$bounded&&!($omitStaleActivity&&$advisory)&&in_array($state,['unavailable','limited'],true)){
             throw new Vp3InitiativeSourceProofUnavailableV1($family,$state);
         }
         $base=$current[$ref]['canonical_source_revision']??$current[$ref]['revision']??null;
@@ -1233,7 +1218,12 @@ function vp3_initiative_current_sources_v1(PDO $pdo,array $user,array $sources,b
             throw new Vp3InitiativeSourceProofUnavailableV1('activity_context','unavailable');
         }
         if($family==='specialist_reports'&&!empty($specialist))$family=$specialist;
-        throw new Vp3InitiativeSourcesChangedV1($family,isset($current[$ref])?'revised':'removed');
+        $omit=$changes?->source($ref,$family,$state,$original[$ref]??null,$current[$ref]??null);
+        if($omit||($omitStaleActivity&&($advisory||$bounded))){
+            unset($sources[$ref]);
+            continue;
+        }
+        throw new Vp3InitiativeSourcesChangedV1($family,$state==='forbidden'?'access':(isset($current[$ref])?'revised':'removed'));
     }
     return array_intersect_key($current,$sources);
 }
@@ -1271,7 +1261,8 @@ function vp3_initiative_result_current_v1(PDO $pdo,array $user,array $binding,ar
     vp3_initiative_tools_result_current_v1($pdo,$user,$binding,$goal,$toolResult);
 }
 
-function vp3_initiative_work_sources_v1(PDO $pdo,array $user,array $binding,array $goal,bool $omitStaleActivity=false): array
+function vp3_initiative_work_sources_v1(PDO $pdo,array $user,array $binding,array $goal,bool $omitStaleActivity=false,
+    ?Vp3Ob1PlanChangesV1 $changes=null,array $original=[]): array
 {
     if(($goal['tool']??null)==='youtube.playback_offer'){
         require_once __DIR__.'/agent-initiative-youtube-offer-v1.php';
@@ -1289,7 +1280,7 @@ function vp3_initiative_work_sources_v1(PDO $pdo,array $user,array $binding,arra
         return vp3_initiative_office_entry_evidence_v1($pdo,vp3_initiative_tools_scope_v1($pdo,$user,$binding),$binding,$goal);
     }
     $current=vp3_initiative_current_sources_v1($pdo,$user,$goal['sources'],!empty($binding['screen_enabled']),
-        $goal['canonical_sources']??[],vp3_initiative_binding_agent_v1($binding),$goal['capability_sources']??[],$omitStaleActivity);
+        $goal['canonical_sources']??[],vp3_initiative_binding_agent_v1($binding),$goal['capability_sources']??[],$omitStaleActivity,$changes,$original);
     if(is_string($goal['tool']??null))vp3_initiative_result_job_v1($goal+['refs'=>array_keys($current)],$current);
     return $current;
 }
@@ -1857,7 +1848,8 @@ function vp3_initiative_check_guidance_v2(PDO $pdo,array $live,array $binding,ar
         throw new Vp3InitiativeSourcesChangedV1('education');
 }
 
-function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?callable $model,array $run,array $payload,?array $researchTransport=null,bool $allowDelivery=true): array
+function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?callable $model,array $run,array $payload,?array $researchTransport=null,bool $allowDelivery=true,
+    ?Vp3Ob1PlanChangesV1 $rebuilt=null): array
 {
     $toolResult=[];$draft='';$jobs=[];$opportunities=[];$discarded=0;$youtubePlaylist=null;$finding=null;
     $gmailReplyDraft=null;$curiosityGmailDraft=null;
@@ -1915,19 +1907,19 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             require_once __DIR__.'/agent-initiative-followthrough-v1.php';
             $continuation=vp3_initiative_followthrough_job_current_v1($pdo,$live,$payload,(int)$run['id']);
         }
+        $changes=$planning&&!$canvasDiscovery&&$reportOnly===null
+            ?($rebuilt??new Vp3Ob1PlanChangesV1($binding['revision'],$sources)):null;
         $evidence=$reportOnly===null
-            ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload,omitStaleActivity:$planning&&!$canvasDiscovery):[];
+            ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload,omitStaleActivity:$changes!==null,changes:$changes):[];
         $activityOmitted=$planning?count($sources)-count($evidence):0;
         if($activityOmitted>0){
             if(!$evidence){
                 $families=array_unique(array_map(static fn($ref)=>Vp3InitiativeSourceProofUnavailableV1::FAMILIES_BY_REF[explode(':',$ref,2)[0]]??'review_inputs',array_keys($sources)));
                 throw new Vp3InitiativeSourcesChangedV1(count($families)===1?reset($families):'review_inputs','all_stale');
             }
-            $sources=$payload['sources']=array_intersect_key($sources,$evidence);
+            Vp3Ob1PlanChangesV1::narrow($payload,$evidence);
+            $sources=$payload['sources'];
             $canonicalSources=array_intersect_key($canonicalSources,$sources);
-            foreach(['canonical_sources','capability_sources'] as $field){
-                if(isset($payload[$field]))$payload[$field]=array_intersect_key($payload[$field],$sources);
-            }
         }
         $specialistReports=[];$specialistAuthority=[];
         if($planning){
@@ -1956,9 +1948,10 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             ||(($row['kind']??null)==='curiosity_context'&&!empty($row['curiosity_context']['live_screen'])));
         $verifyBeforeInference=in_array($payload['tool']??null,['brainstorm.explore','curiosity.analyze','image.prepare'],true)||$coordination||$officeReview||$transientContext||$activityOmitted>0||(bool)array_filter($evidence,
             static fn(array $row):bool=>in_array($row['kind']??'',['transcript_research','curiosity_finding','specialist_finding','specialist_result'],true));
-        $verifySources=static function()use($pdo,&$live,$binding,$sources,$payload,$checkLease):void{
+        if($changes)$changes->stage='before_request';
+        $verifySources=static function()use($pdo,&$live,$binding,$sources,$payload,$checkLease,$changes,$evidence):void{
             $currentUser=vp3_initiative_access_v1($pdo,$live,$binding);
-            if($sources)vp3_initiative_work_sources_v1($pdo,$currentUser,$binding,$payload);
+            if($sources)vp3_initiative_work_sources_v1($pdo,$currentUser,$binding,$payload,changes:$changes,original:$evidence);
             $checkLease();
         };
         $preparationHistory=[];
@@ -1974,7 +1967,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }
         $beforeInference=$planning||$verifyBeforeInference||$specialistReports||$preparationHistory
             ?static function()use($verifySources,$specialistReports,$pdo,&$live,$binding,$specialistAuthority,$reportOnly,$checkLease,
-                $preparationHistory,$evidence,$planning,$creativeFeedback,$direction,&$sourcePreflightPassed,&$sourcePreflightBlocked):void{
+                $preparationHistory,$evidence,$planning,$creativeFeedback,$direction,&$sourcePreflightPassed,&$sourcePreflightBlocked,$changes):void{
                 try{
                     $verifySources();
                     if($planning)vp3_initiative_check_guidance_v2($pdo,$live,$binding,$evidence,$creativeFeedback,$direction);
@@ -1990,6 +1983,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     throw $error;
                 }
                 $sourcePreflightPassed=true;
+                if($changes)$changes->stage='recheck';
             }:null;
         $job=['background'=>true,'run_id'=>(int)$run['id'],'conversation_id'=>(int)$binding['conversation_id']];
         if($specialistRuntime!==null)$job['_specialist_runtime']=$specialistRuntime;
@@ -2182,11 +2176,13 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $failurePhase='sources';
         require_once __DIR__.'/agent-initiative-capabilities-v1.php';
         $capabilityBound=$coordination||vp3_initiative_capability_sources_present_v1($sources);
-        if($reportOnly!==null||$finding!==null)$beforeInference();
-        if($capabilityBound){
+        if($changes)$changes->stage='before_save';
+        if($reportOnly!==null||($finding!==null&&!$changes))$beforeInference();
+        if($capabilityBound||($changes&&$finding!==null)){
             // Refresh any live remote privacy proof before opening SQL locks.
             // The transaction repeats exact source checks without provider/network work.
-            vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload);
+            vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload,changes:$changes,original:$evidence);
+            if($changes&&$finding!==null)vp3_initiative_specialist_reports_current_v1($pdo,$live,$binding,$specialistAuthority,$changes);
         }
         if(!$planning&&!$imageSkipped&&$allowDelivery&&!empty($payload['report'])&&!vp3_initiative_proactive_specialist_v1($payload)
             &&!in_array($toolResult['output']['office_disposition']??null,['ignore','note'],true)
@@ -2196,15 +2192,22 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }elseif(!$planning){
             $stage('Checking the prepared result.',4);
         }
-        $commit=static function()use($cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
+        $commit=static function()use($changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
+        $original=$evidence;
         $evidence=$reportOnly===null
-            ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload):[];
-        if($planning)vp3_initiative_check_guidance_v2($pdo,$live,$binding,$evidence,$creativeFeedback,$direction);
+            ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload,changes:$changes,original:$original):[];
+        if($planning)vp3_initiative_check_guidance_v2($pdo,$live,$binding,$original,$creativeFeedback,$direction);
         if($reportOnly!==null)vp3_initiative_specialist_report_only_v1($pdo,$live,$binding,$reportOnly);
-        elseif($finding!==null)vp3_initiative_specialist_reports_current_v1($pdo,$live,$binding,$specialistAuthority);
+        elseif($finding!==null)vp3_initiative_specialist_reports_current_v1($pdo,$live,$binding,$specialistAuthority,$changes);
+        if($changes?->changedAfterRequest()){
+            $changes->reconcile($payload,$evidence,$jobs,$opportunities,$finding);
+            $sources=$payload['sources'];
+            $canonicalSources=array_intersect_key($canonicalSources,$sources);
+            $ob1Inputs=vp3_initiative_brainstorm_inputs_v1($evidence,[]);
+        }
         $failurePhase='commit';
         if($imageSkipped){
             return agent_worker_cloud_result_v1910($pdo,$live,$claim,true,'No useful image for this moment.',
@@ -2212,7 +2215,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[]));
         }
         if($planning){
-            if($activityOmitted>0){
+            if($activityOmitted>0||$changes?->rebuilt()||$changes?->changedAfterRequest()){
                 $active=agent_worker_cloud_active_row_v1910($pdo,$live,$claim,true);
                 if(!$active||$active['goal']!==$run['goal'])throw new RuntimeException('Initiative assessment changed.',409);
                 // Save the exact evidence used so Top of Mind and later readers
@@ -2220,7 +2223,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 $pdo->prepare('UPDATE agent_workflow_runs SET goal=? WHERE id=? AND owner_user_id=?')
                     ->execute([json_encode($payload,JSON_THROW_ON_ERROR),(int)$run['id'],(int)$live['id']]);
             }
-            $fallback=$canvasDiscovery?null:vp3_initiative_transcript_research_fallback_v1($pdo,$live,$binding,$jobs,$evidence,$topicRefs);
+            $fallback=($canvasDiscovery||$changes?->changedAfterRequest())?null:vp3_initiative_transcript_research_fallback_v1($pdo,$live,$binding,$jobs,$evidence,$topicRefs);
             if($fallback!==null)$jobs[]=$fallback;
             $admitted=0;$admissions=[];$assignedRuns=[];$idleAssignments=[];
             foreach($jobs as $job){
@@ -2260,6 +2263,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 ['effect_state'=>$admitted?'assignments_queued':($jobs?'existing_assignments':'idle'),'jobs'=>$admitted,
                     'initiative_tool_result'=>vp3_initiative_brainstorm_result_v1($opportunities,$evidence,$admissions,$finding,$ob1Inputs)]
                 +$cloudProof
+                +($changes?->receipt()??[])
                 +(!$canvasDiscovery?['ob1_assignment_run_ids'=>$assignedRuns]:[])
                 +(isset($evidence[$payload['eyes_visit_ref']??''])?['eyes_visit_ref'=>$payload['eyes_visit_ref']]:[])
                 +($discarded>0?['opportunities_discarded'=>$discarded]:[])
@@ -2379,6 +2383,11 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
     }catch(Throwable $e){
         if($pdo->inTransaction())$pdo->rollBack();
         if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim))return ['ok'=>false,'reason'=>'execution_no_longer_active','receipt'=>null];
+        if($rebuilt===null&&isset($changes)&&!$sourcePreflightPassed&&!isset($assessment)
+            &&$failurePhase==='assessment'&&$e instanceof Vp3InitiativeSourcesChangedV1
+            &&$e->family==='activity_situations'&&$e->change==='revised'&&$changes->refreshActivity($payload)){
+            return vp3_initiative_execute_scoped_v1($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery,$changes);
+        }
         $retained=array_diff_key($toolResult,['draft'=>true]);
         $withheld=$retained?['effect_state'=>'tool_result_withheld','initiative_tool_result'=>$retained,'initiative_delivery'=>'withheld']:[];
         // Don't spend a second model request when the first assessment already completed.
@@ -2416,6 +2425,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $checkpoint=isset($assessment)?'before_save':($failurePhase==='sources'?'collecting':
                 (!empty($sourcePreflightPassed)?'recheck':'before_request'));
             $withheld+=Vp3InitiativeSourcesChangedV1::diagnostic($e->family,$e->change,$checkpoint);
+            if(isset($changes))$withheld+=$changes->receipt();
         }
         if($e instanceof Vp3InitiativeModelDiagnosticV1){
             $withheld+=$e->credential;

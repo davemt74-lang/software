@@ -165,7 +165,8 @@ function vp3_initiative_specialist_report_only_v1(PDO $pdo,array $user,array $bi
 }
 
 /** Recheck a saved report's source/consent before an external inference, including a provider fallback. */
-function vp3_initiative_specialist_reports_current_v1(PDO $pdo,array $user,array $binding,array $authority): void
+function vp3_initiative_specialist_reports_current_v1(PDO $pdo,array $user,array $binding,array $authority,
+    ?Vp3Ob1PlanChangesV1 $changes=null): void
 {
     if(!empty($authority['curiosity_reply_drafts'])){
         require_once __DIR__.'/agent-curiosity-gmail-draft-v1.php';
@@ -179,20 +180,25 @@ function vp3_initiative_specialist_reports_current_v1(PDO $pdo,array $user,array
     }
     $sources=vp3_initiative_specialist_research_sources_v1($pdo,$user,$binding,array_keys($authority['research']),time());
     foreach($authority['research'] as $ref=>$revision){
-        if(($sources[$ref]['revision']??null)!==$revision)throw new Vp3InitiativeSourcesChangedV1('research','revised');
+        if(($sources[$ref]['revision']??null)!==$revision){
+            if(!$changes||!isset($sources[$ref]))throw new Vp3InitiativeSourcesChangedV1('research','revised');
+            $changes->report('research','revised',$ref);
+        }
     }
     if(!empty($authority['brainstorm'])){
         require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
         $current=vp3_brainstorm_report_v1($pdo,$user,$binding);
         if($current===null||array_intersect_key($current,array_flip(['run_id','key']))!==$authority['brainstorm']){
-            throw new Vp3InitiativeSourcesChangedV1('brainstorm','superseded');
+            if(!$changes||$current===null)throw new Vp3InitiativeSourcesChangedV1('brainstorm','superseded');
+            $changes->report('brainstorm','superseded',(string)$authority['brainstorm']['run_id']);
         }
     }
     if(!empty($authority['curiosity_analysis'])){
         require_once __DIR__.'/agent-initiative-curiosity-analysis-v1.php';
         $current=vp3_curiosity_analysis_report_v1($pdo,$user,$binding);
         if($current===null||array_intersect_key($current,array_flip(['run_id','key']))!==$authority['curiosity_analysis']){
-            throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis','superseded');
+            if(!$changes||$current===null)throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis','superseded');
+            $changes->report('curiosity_analysis','superseded',(string)$authority['curiosity_analysis']['run_id']);
         }
     }
     if(!empty($authority['tasks'])){

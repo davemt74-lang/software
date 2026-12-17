@@ -196,6 +196,7 @@ function vp3_initiative_runtime_assessment_v1(array $row): ?array
     return ['outcome'=>$outcome,'queued'=>$jobs,'at'=>$at,'run_id'=>(int)$row['id']]
         +($discarded!==false?['opportunities_discarded'=>$discarded]:[])
         +($activityOmitted!==false?['activity_sources_omitted'=>$activityOmitted]:[])
+        +Vp3Ob1PlanChangesV1::diagnostics($result)
         +($inputs?['inputs'=>$inputs]:[]);
 }
 
@@ -399,6 +400,7 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
     if($storedError==='assessment_sources_changed'&&$receiptMatches){
         $sourceDiagnostic=Vp3InitiativeSourcesChangedV1::diagnostic($receipt['changed_source']??null,
             $receipt['change_kind']??null,$receipt['change_checkpoint']??null);
+        $sourceDiagnostic+=Vp3Ob1PlanChangesV1::diagnostics($receipt);
     }
     if($modelCode==='provider_authentication'&&$receiptMatches){
         $meter+=vp3_initiative_credential_proof_v2($receipt);

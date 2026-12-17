@@ -138,7 +138,10 @@ function workflowIssues(health,engagement,byId,options) {
     let impact='No verified result is available for this step.';
     let next='Review the specialist diagnostics before starting new work.';
     if (changed) {
-      detail='OB1 discarded a plan because its inputs changed.';
+      const source=facts.find(([label])=>label==='Changed source')?.[1];
+      const stage=facts.find(([label])=>label==='Detected')?.[1];
+      detail=source?[source,facts.find(([label])=>label==='Change')?.[1],stage].filter(Boolean).join(' · '):
+        'OB1 stopped this review because the saved inputs changed.';
       impact='The outdated plan cannot assign work.';
       next='A new review must use the latest records.';
     } else if (auth) {
@@ -153,8 +156,12 @@ function workflowIssues(health,engagement,byId,options) {
     else if (failure.reason_code==='source_unavailable') next='Check this source’s connection and availability.';
     else if (failure.reason_code==='lease_expired') next='Check the background worker’s last successful sweep.';
     else if (failure.reason_code==='assessment_unverified') next='Inspect the assessment validation code in the full report.';
-    if (recovered) next=auth?'A later request succeeded with the same provider and key source.':
-      'A later run completed with a verified result.';
+    if (recovered) {
+      next=auth?'A later request succeeded with the same provider and key source.':
+        'A later run completed with a verified result.';
+      detail='Run '+recovered+' verified recovery. '+detail;
+      impact=changed?'The earlier plan was never assigned.':'The original failure remains in history.';
+    }
     const rows=[];
     if (clean(failure.stage)) rows.push(['Step',clean(failure.stage)]);
     if (clean(failure.phase)) rows.push(['Phase',clean(failure.phase)]);
@@ -164,7 +171,7 @@ function workflowIssues(health,engagement,byId,options) {
     if (Number.isInteger(failure.attempt)&&Number.isInteger(failure.max_attempts))
       rows.push(['Attempt',failure.attempt+' of '+failure.max_attempts]);
     if (Number.isSafeInteger(failure.action_id)&&failure.action_id>0) rows.push(['Action',String(failure.action_id)]);
-    const state=recovered?'Verified':pending?'Retry scheduled':changed?'Inputs changed':auth?'Key rejected':'Failed';
+    const state=recovered?'Recovered':pending?'Retry scheduled':changed?'Inputs changed':auth?'Key rejected':'Failed';
     result.push({key:'failure:'+run,type:id,run,at:date(failure.at),title:name+' · Run '+run,detail,impact,next,
       facts:rows.concat(facts),settings:recovered?'':key,recovered,state,level:recovered?'good':changed||pending?'waiting':'error'});
   }
@@ -291,7 +298,16 @@ function project(input, options, roster, previous) {
   if (currentIssue && ['Inputs changed','Key rejected','Failed'].includes(assessmentInfo.label)) {
     Object.assign(assessmentInfo,{facts:currentIssue.facts,impact:currentIssue.impact,next:currentIssue.next,settings:currentIssue.settings});
   }
-  const attention=new Set(errors.map(row=>row.id));
+  const saved=health?.last_assessment;
+  const changes=assessmentInfo.label==='Completed'&&saved?.run_id===assessmentInfo.run?options.assessmentChanges(saved):[];
+  if(changes.length){
+    assessmentInfo.facts=[['Jobs queued',saved.queued],...changes];
+    assessmentInfo.detail=saved.ob1_rebuilt===1?'OB1 refreshed Recent activity before sending the request.':
+      'OB1 skipped outdated inputs and saved the verified part of the review.';
+    assessmentInfo.extra='Matching input codes identify the same source across reviews in this Chat.';
+  }
+  const attention=new Set(errors.filter(row=>!issues.some(issue=>issue.type===row.id&&issue.recovered
+    &&engagement?.specialist_jobs?.[row.id]?.run_id===issue.run)).map(row=>row.id));
   for (const issue of issues) if (!issue.recovered) attention.add(issue.type);
   const incidentCount=attention.size+(worker?1:0);
   const assessment = health?.latest_assessment_run;
@@ -995,18 +1011,43 @@ export function mount(panel,options) {
     const inside=detail.querySelector('.ddd-inside');
     detail.querySelector('h3').textContent='Failures and recovery';
     const snapshot=current;
-    logItems=[{...snapshot.workerInfo,key:'worker-status',state:snapshot.workerInfo.title,
-      level:snapshot.worker?'error':snapshot.workerInfo.restored?'good':''},...snapshot.issues];
+    const worker={...snapshot.workerInfo,key:'worker-status',state:snapshot.workerInfo.title,
+      level:snapshot.worker?'error':snapshot.workerInfo.restored?'good':''};
+    const active=snapshot.issues.filter(item=>!item.recovered);
+    const history=snapshot.issues.filter(item=>item.recovered);
+    const review=snapshot.assessmentInfo;
+    const retained=review?.label==='Completed'&&review.facts?.length?
+      [{...review,key:'saved-review',type:'ob1',title:'OB1 · Run '+review.run,state:'Work saved',level:'good'}]:[];
+    logItems=[worker,...active,...retained,...history];
     inside.replaceChildren(el('p','ddd-caption',(paused?'Replay':'Recorded')+' · '+stamp(snapshot.now)));
-    for (const item of logItems) {
+    const render=(parent,item)=>{
       const row=el('button','ddd-issue');
       row.type='button';row.dataset.event=item.key;row.dataset.level=item.level;
       const title=item.run?item.title:'Background worker';
       row.append(el('b','',title),el('strong','',item.state),el('small','',item.detail));
-      inside.append(row);
+      parent.append(row);
+    };
+    render(inside,worker);
+    if(active.length){
+      inside.append(el('h4','ddd-group-title','Needs review · '+active.length));
+      for(const item of active)render(inside,item);
+    }else inside.append(el('p','ddd-caption',snapshot.status==='Live'?
+      'No outstanding workflow failures in this Chat.':'Live evidence is unavailable.'));
+    if(retained.length)inside.append(el('h4','ddd-group-title','Latest saved review'));
+    for(const item of retained)render(inside,item);
+    if(history.length){
+      const group=el('details','ddd-recovered');
+      group.append(el('summary','','Recovery history · '+history.length));
+      const reviews=new Map();
+      for(const item of history)if(item.type==='ob1'&&item.recovered){
+        reviews.set(item.recovered,(reviews.get(item.recovered)||0)+1);
+      }
+      for(const [run,count] of reviews)if(count>1){
+        group.append(el('p','ddd-caption','Run '+run+' verified a new assessment after '+count+' earlier reviews.'));
+      }
+      for(const item of history)render(group,item);
+      inside.append(group);
     }
-    if (!snapshot.issues.length) inside.append(el('p','ddd-caption',snapshot.status==='Live'?
-      'No recent failure details are available for this Chat.':'Live evidence is unavailable.'));
     if (!detail.open) detail.showModal();
     detail.scrollTop=0;
   }
