@@ -22,7 +22,10 @@ function vp3_owner_chat_name_v1(PDO $pdo,int $owner,?array $agent): string
     $name='';
     if ($agent !== null) {
         $name=trim((string)($agent['display_name'] ?? ''));
-    } elseif ($owner>0 && schema_metadata_column_exists($pdo,'user_agents','is_default')) {
+    } elseif ($owner>0 && schema_metadata_column_exists($pdo,'user_agents','is_default')
+        && schema_metadata_column_exists($pdo,'user_agents','agent_role')
+        && schema_metadata_column_exists($pdo,'user_agents','display_name')
+        && schema_metadata_column_exists($pdo,'user_agents','is_active')) {
         $query=$pdo->prepare("SELECT display_name FROM user_agents
             WHERE owner_user_id=? AND is_active=1 AND is_default=1
             AND agent_role NOT IN ('platform_admin','profile') ORDER BY id LIMIT 1");

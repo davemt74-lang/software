@@ -19,7 +19,7 @@ function vp3_initiative_checkin_snapshot_v1(PDO $pdo,array $scope): array
     }else $agent=vp3_agent_chat_resolve_agent_v380($pdo,$scope['user'],$aid);
     if(!vp3_agent_chat_conversation_v380($pdo,$cid,$owner,$agent,$locked))throw new RuntimeException('Check-in conversation access changed.',403);
     if(!table_exists('chat_messages'))throw new RuntimeException('Check-in history is unavailable.',503);
-    $name=(string)($agent['display_name']??($aid===0&&function_exists('system_agent_name')?system_agent_name():'Agent'));
+    $name=vp3_owner_chat_name_v1($pdo,$owner,$agent);
     $name=mb_substr(trim(preg_replace('/[<>\x00-\x1f\x7f]|https?:\/\/\S+|\bwww\.\S+/iu',' ',strip_tags($name))??''),0,100);
     if($name==='')$name='Agent';
     $q=$pdo->prepare('SELECT id,user_id,role,message,context_json,created_at FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 512'.($locked?' FOR UPDATE':''));

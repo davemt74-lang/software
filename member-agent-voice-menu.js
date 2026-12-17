@@ -378,7 +378,7 @@
     }
     const agent = selectedAgent();
     const hasDefault = rows.some(row=>Number(row.is_default)===1);
-    el.selector.innerHTML = (hasDefault?'':'<option value="">Choose your default agent</option>') + rows.map(row => `<option value="${Number(row.id)}"${hasDefault && Number(row.id) === selectedAgentId ? ' selected' : ''}>${esc(row.display_name || 'Agent')}</option>`).join('');
+    el.selector.innerHTML = (hasDefault?'':'<option value="">Choose your default agent</option>') + rows.map(row => `<option value="${Number(row.id)}"${hasDefault && Number(row.id) === selectedAgentId ? ' selected' : ''}>${esc(String(row.display_name || '').trim() || 'ob1')}</option>`).join('');
     el.selectorWrap.hidden = false;
     el.selector.disabled = false;
     if(!hasDefault)el.selector.value='';

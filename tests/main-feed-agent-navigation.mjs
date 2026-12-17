@@ -167,6 +167,10 @@ try {
   await page.getByText('Top of mind reminder',{exact:true}).first().waitFor();
   assert.equal(await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),9);
   assert.equal(countChats(),2,'the existing named-agent chat is preserved');
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('vp3:agent-preferences',
+    {detail:{ownerKey:'1',agent:{id:20,name:'Unrelated default'}}})));
+  assert.equal(await page.evaluate(()=>window.STONEFELLOW_AGENT_IDENTITY_V236.displayName),'Longfellow',
+    'Opening a specific named agent keeps its own identity');
   await page.goto(origin+'/chat.php',{waitUntil:'domcontentloaded'});
   const feedPost = page.locator('.message.assistant').filter({hasText:'Existing Main Feed post'}).first();
   await feedPost.waitFor();
