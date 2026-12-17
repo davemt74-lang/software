@@ -2749,6 +2749,17 @@
     if (cid === liveConversation() && view === liveView) void refresh();
   }
 
+  const initiativeCheckMs = 15000;
+  function scheduleInitiativeCheck(delay = initiativeCheckMs) {
+    window.clearTimeout(initiativeTimer);
+    if (cfg.initiativeRuntime !== true || pageController.signal.aborted) return;
+    initiativeTimer = window.setTimeout(() => {
+      // Keep the next opportunity even when this pass is busy or offline.
+      scheduleInitiativeCheck();
+      void advanceInitiative();
+    },delay);
+  }
+
   async function advanceInitiative() {
     if (navigator.onLine === false) return;
     advanceInitiativeVoice();
@@ -2758,14 +2769,23 @@
     const pumpAvailable = health?.pump_available === true || (health?.pump_available === undefined && executionReady);
     // Only readiness changes the work interval. Focus gates speech and
     // interactive suggestions separately, never an authorized work check.
-    const interval = executionReady ? 15000 : 30000;
+    const interval = executionReady ? initiativeCheckMs : initiativeCheckMs * 2;
     // A bound Chat can receive saved text while its composer or tab is inactive.
     // Speaking and interactive suggestions keep their independent readiness checks.
     if (cfg.initiativeRuntime !== true || cid === null || pageController.signal.aborted || initiativeBusy
       || initiativeSettingBusy || health?.enabled !== true || !pumpAvailable
-      || !/^[a-f0-9]{32}$/.test(revision) || Date.now() - initiativeLastTick < interval) return;
+      || !/^[a-f0-9]{32}$/.test(revision)) return;
+    // The initial activity response can arrive just after the page timer
+    // starts. An early wake-up must wait only the unelapsed part of the period.
+    const now = Date.now();
+    const remaining = initiativeLastTick + interval - now;
+    if (remaining > 0) {
+      if (remaining < initiativeCheckMs) scheduleInitiativeCheck(remaining);
+      return;
+    }
     initiativeBusy = true;
-    initiativeLastTick = Date.now();
+    initiativeLastTick = now;
+    scheduleInitiativeCheck();
     initiativeError = '';
     if (!document.hidden) renderLiveContext(liveState);
     const lifecycle = pageController.signal;
@@ -3340,7 +3360,7 @@
     initiativeController?.abort();
     window.clearInterval(timer);
     window.clearInterval(profileAttentionTimer);
-    window.clearInterval(initiativeTimer);
+    window.clearTimeout(initiativeTimer);
     observer.disconnect();
   }
 
@@ -3549,8 +3569,7 @@
     timer = window.setInterval(refresh, seconds * 1000);
     if (profileAttentionTimer) window.clearInterval(profileAttentionTimer);
     profileAttentionTimer = window.setInterval(refreshProfileAttention, 5000);
-    if (initiativeTimer) window.clearInterval(initiativeTimer);
-    if (cfg.initiativeRuntime === true) initiativeTimer = window.setInterval(advanceInitiative,15000);
+    scheduleInitiativeCheck();
   }
 
   function resumeInitiativeConnection(reconnecting = false) {

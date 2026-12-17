@@ -561,12 +561,14 @@ async function testBackgroundCadence(){
         document.dispatchEvent(new Event('visibilitychange'));
       });
       if(deliveryOnly){
-        await page.clock.fastForward(16000);
+        await page.clock.runFor(16000);
         assert.equal(f.ticks.length,1,'delivery-only work must retain its usual interval');
       }
       const held=f.hold();
       const request=page.waitForRequest(isInitiativeTick);
-      await page.clock.fastForward(16000);
+      // Let every due callback run at its own deadline. Jumping the clock
+      // straight to the end hides timers that fire slightly too early.
+      await page.clock.runFor(16000);
       await request;
       await held.arrived;
       assert.equal(f.ticks.length,2);
