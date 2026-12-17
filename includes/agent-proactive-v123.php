@@ -28,7 +28,7 @@ function agent_proactive_v123_context_fit(string $surface,string $source,string 
     if($task!==''&&agent_memory_v123_overlap($task,$title)>=0.3)$fit=max($fit,0.92);
     return $fit;
 }
-function agent_proactive_v123_score(array $candidate,array $activity,array $task=null): array
+function agent_proactive_v123_score(array $candidate,array $activity,?array $task=null): array
 {
     $source=(string)($candidate['source']??'agent_brain');$title=(string)($candidate['title']??'');$reason=(string)($candidate['reason']??'');$uid=(int)($candidate['_user_id']??0);$feedback=agent_proactive_v123_feedback($uid,$source);
     $confidence=is_array($task)?max(0.0,min(1.0,(float)($task['confidence']??0.65))):max(0.2,min(1.0,(float)($candidate['_confidence']??0.68)));

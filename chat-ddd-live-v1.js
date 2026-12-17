@@ -1102,7 +1102,7 @@ export function mount(panel,options) {
         const list=el('div');
         const show=()=>{
           const q=query.value.toLowerCase().trim();
-          const rule=[null,/ · pending · /,/HTTP [45]\d\d|network_or_blocked|Component /,/ · aborted · /][filter.selectedIndex];
+          const rule=[null,/ · pending · /,/HTTP [45]\d\d|network_or_blocked|Partial · /,/ · aborted · /][filter.selectedIndex];
           const found=current.processLines.slice(1).filter(line=>line.toLowerCase().includes(q)&&(!rule||rule.test(line)));
           list.replaceChildren(...(found.length?found:['No matching requests.']).map(line=>el('p','',line)));
         };
