@@ -4349,7 +4349,7 @@
         if(!claimed)throw new Error('Browser calls are already handled in another VP3 tab or calling window.');
       }
       const [sdk,auth]=await Promise.all([loadSdk(),credentials(session.numberId,session.generation)]);if(!sessionCurrent(session))return null;
-      session.identity=auth.identity;const device=new sdk.Device(auth.token,{logLevel:0,allowIncomingWhileBusy:false,tokenRefreshMs:30000,closeProtection:true});session.device=device;
+      session.identity=auth.identity;const device=new sdk.Device(auth.token,{logLevel:4,allowIncomingWhileBusy:false,tokenRefreshMs:30000,closeProtection:true});session.device=device;
       if(session.voiceMixer){if(typeof device.audio?.addProcessor!=='function')throw new Error('The pinned phone SDK does not support Agent voice preparation.');await device.audio.addProcessor(session.voiceMixer,false);if(!sessionCurrent(session)){session.voiceMixer.close();try{device.destroy();}catch(_){}return null;}}
       device.on('registered',()=>{if(sessionCurrent(session)){session.phase='registered';say('Ready for incoming calls.');render();}});
       device.on('unregistered',()=>{if(sessionCurrent(session)){if(state?.browser_calling?.available===true){autoRegisterAfter=Date.now()+10000;stopDevice('Browser calls disconnected. Reconnecting automatically…');}else{session.phase='unregistered';say('Browser calls are disconnected. Turn them off and enable them again.');render();}}});

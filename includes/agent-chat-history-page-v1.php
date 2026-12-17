@@ -32,6 +32,13 @@ final class Vp3ChatCardTimings
 
 /** Coordination reports and their replies need a fresh proof before any
  * saved content can leave the server. Only the slot id travels on first paint. */
+function vp3_chat_history_brief_v1(array $row): bool
+{
+    if(($row['role']??null)!=='assistant')return false;
+    $context=json_decode((string)($row['context_json']??''),true,32);
+    return ($context['source']??null)==='agent_initiative_morning_brief';
+}
+
 function vp3_chat_history_finding_v1(array $row): bool
 {
     if (($row['role']??null)!=='assistant') return false;
@@ -59,7 +66,9 @@ function vp3_chat_history_findings_v1(PDO $pdo,array $user,int $agent,int $cid,a
     $query=$pdo->prepare("SELECT id,role,message,context_json,created_at FROM chat_messages
         WHERE conversation_id=? AND role='assistant' AND id IN ($params) ORDER BY id");
     $query->execute([$cid,...$ids]);
-    $rows=array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),'vp3_chat_history_finding_v1'));
+    $rows=array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),
+        static fn(array $row):bool=>($input['briefs']??false)===true
+            ?vp3_chat_history_brief_v1($row):vp3_chat_history_finding_v1($row)));
     $timings=new Vp3ChatCardTimings();
     $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agent,$cid,$rows,$input,$timings);
     $metrics=$timings->serverTiming();
@@ -108,7 +117,8 @@ function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int 
     // that's oldest unread or the newest post. Page before the first distant
     // briefing so its live source checks don't hold up the visible messages.
     $resume=null;
-    if(($input['start_main_feed']??false)===true&&!$before&&!$after&&!$through
+    $deferBriefs=($input['defer_briefs']??false)===true;
+    if(!$deferBriefs && ($input['start_main_feed']??false)===true&&!$before&&!$after&&!$through
         &&empty($input['source_message_id'])&&$limit===15){
         foreach(array_slice($rows,6,null,true) as $index=>$candidate){
             if(($candidate['role']??'')!=='assistant'||!str_contains((string)$candidate['context_json'],'agent_initiative_morning_brief'))continue;
@@ -132,12 +142,14 @@ function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int 
     }
     // Keep paging, unread and sync cursors on the original saved ids. Direct
     // links and reply recovery still need the entire verified source up front.
-    if (($input['defer_findings']??false)===true&&!$before&&!$after&&!$through
+    $deferFindings=($input['defer_findings']??false)===true;
+    if (($deferFindings||$deferBriefs)&&!$before&&!$after&&!$through
         &&empty($input['source_message_id'])) {
         foreach ($rows as $i=>$row) {
-            if (!vp3_chat_history_finding_v1($row)) continue;
+            $brief=$deferBriefs&&vp3_chat_history_brief_v1($row);
+            if (!$brief && (!$deferFindings||!vp3_chat_history_finding_v1($row))) continue;
             $rows[$i]=['id'=>(int)$row['id'],'role'=>'assistant','message'=>'','context_json'=>'{}',
-                'created_at'=>$row['created_at'],'finding_pending'=>true];
+                'created_at'=>$row['created_at'],'finding_pending'=>true,'brief_pending'=>$brief];
         }
     }
     return ['rows'=>$rows,'page'=>['version'=>1,'has_more'=>$older,'before_message_id'=>$first,'limit'=>$limit,

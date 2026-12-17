@@ -11,7 +11,7 @@
     'agent-voice-v117.php':['warm'],
     'chat-onboarding-v241.php':[''],
     'chat-notifications-brain-v240.php':['state','profile_attention_state'],
-    'cognitive-presentation-v510.php':['state','initiative_diagnostics'],
+    'cognitive-presentation-v510.php':['state'],
     'phone-workspace-v1.php':['','state'],
     'agent-chat-read-v1.php':['','state','sidebar'],
     'homeserver-status.php':[''],

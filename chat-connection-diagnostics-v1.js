@@ -262,7 +262,9 @@
     const nav=performance.getEntriesByType?.('navigation')?.[0];
     if(!nav)return null;
     const elapsed=(start,end)=>Number.isFinite(start)&&Number.isFinite(end)&&end>0&&end>=start?Math.round(end-start):null;
-    const server=Object.fromEntries(Array.from(nav.serverTiming||[]).filter(t=>['bootstrap','chat_shell','chat_assembly'].includes(t.name)&&Number.isFinite(t.duration)).map(t=>[t.name,Math.round(t.duration)]));
+    const server=Object.fromEntries(Array.from(nav.serverTiming||[]).filter(t=>['bootstrap','vp3_session','vp3_held','chat_shell','chat_assembly'].includes(t.name)&&Number.isFinite(t.duration)).map(t=>[t.name,Math.round(t.duration)]));
+    const trace=Array.from(nav.serverTiming||[]).find(t=>t.name==='vp3_trace')?.description;
+    if(/^[0-9a-f]{16}$/.test(trace||''))server.trace=trace;
     return {server,...startupDetails(nav),requestDelay:elapsed(nav.startTime,nav.requestStart),
       afterDownload:elapsed(nav.responseEnd,nav.domInteractive),downloadEnd:elapsed(nav.startTime,nav.responseEnd),
       dns:elapsed(nav.domainLookupStart,nav.domainLookupEnd),connect:elapsed(nav.connectStart,nav.connectEnd),

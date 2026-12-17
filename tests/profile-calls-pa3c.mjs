@@ -61,7 +61,7 @@ async function fixture({role='visitor',initial=callCard(role),widget=false,cid=3
     return response(result);
   };
   class Clock extends Date{static now(){return now;}}
-  const globals={window,document,location:window.location,navigator:{},localStorage:storage(local),sessionStorage:storage(session),crypto:webcrypto,Uint8Array,URL,URLSearchParams,JSON,Date:Clock,performance:{now:()=>elapsed},Event,CustomEvent:FixtureCustomEvent,structuredClone,fetch:transport,...timerApi};
+  const globals={window,document,AbortController,location:window.location,navigator:{},localStorage:storage(local),sessionStorage:storage(session),crypto:webcrypto,Uint8Array,URL,URLSearchParams,JSON,Date:Clock,performance:{now:()=>elapsed},Event,CustomEvent:FixtureCustomEvent,structuredClone,fetch:transport,...timerApi};
   const context=vm.createContext(globals);vm.runInContext(leaseSource,context);
   let surface,shell,form,textarea;
   if(role==='owner'){

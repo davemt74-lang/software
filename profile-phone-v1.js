@@ -315,7 +315,7 @@
         value.phase='loading';render();
         const sdk=await loadSdk();
         if(!same(value)||value.localStopped)return;
-        const device=new sdk.Device(data.token,{logLevel:0,allowIncomingWhileBusy:false,closeProtection:true});value.device=device;
+        const device=new sdk.Device(data.token,{logLevel:4,allowIncomingWhileBusy:false,closeProtection:true});value.device=device;
         device.on('incoming',call=>{try{call.reject();}catch(_){stopCall(call);}});
         device.on('error',error=>{if(same(value)&&!value.localStopped)endCall(errorText(error));});
         value.phase='permission';render();

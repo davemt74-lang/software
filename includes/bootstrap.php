@@ -28,6 +28,21 @@ $config=is_file($configFile)?require $configFile:[
 
 require_once __DIR__.'/functions.php';
 require_once __DIR__.'/db.php';
+
+// Authenticate before releasing the session so account revocation and the first
+// page binding persist. Do not serialize hundreds of unrelated feature includes
+// behind the lock. Entitlement and request gates below still apply to all reads.
+$vp3SnapshotRead=function_exists('request_performance_snapshot_v1')
+    && (request_performance_snapshot_v1() || request_performance_chat_history_read());
+if($vp3SnapshotRead && session_status()===PHP_SESSION_ACTIVE){
+    require_once __DIR__.'/permissions.php';
+    require_once __DIR__.'/auth.php';
+    if(current_user()){
+        csrf_token(); // Persist a first visit's page binding before releasing the lock.
+        if(session_write_close() && class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+    }
+}
+
 require_once __DIR__.'/homeserver-vp3.php';
 require_once __DIR__.'/homeserver-account-pairing-v1210.php';
 require_once __DIR__.'/homeserver-https-relay-v1300.php';
@@ -367,7 +382,7 @@ permission_v105_enforce_request_gates();
 artist_admin_routing_v185_apply();
 if (!$specialistUsageReadOnly && !$specialistPricingRequest) {
 agent_runtime_v125_boot();
-if (!request_performance_media_read() && !request_performance_chat_history_read() && !request_performance_phone_state_read() && !request_performance_interactive_agent_request()) {
+if (!$vp3SnapshotRead && !request_performance_media_read() && !request_performance_chat_history_read() && !request_performance_phone_state_read() && !request_performance_interactive_agent_request()) {
 agent_runtime_v126_housekeeping_maybe();
 if (request_performance_appointment_housekeeping()) agent_appointment_lifecycle_housekeeping_maybe_v700();
 agent_commerce_housekeeping_maybe_v800();

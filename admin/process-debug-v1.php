@@ -30,15 +30,18 @@ require __DIR__.'/_header.php';
 <p>Recent requests and scheduled work across this installation. Times are UTC. The log keeps a limited window of observations from the last 24 hours. A CLI exit alone cannot verify delivery.</p>
 <div class="totals"><span><?= count($rows) ?> observed</span><span><?= $failed ?> flagged</span><span><?= $slow ?> took 2s or more</span></div>
 <form><input type="search" aria-label="Find a process" placeholder="Route, action or trace"><select aria-label="Show records"><option value="all">All records</option><option value="issue">Flagged</option><option value="slow">2 seconds or more</option><option value="cli">Scheduled work</option></select><button type="submit">Refresh</button><output aria-live="polite"></output></form>
-<p>Session includes time waiting for PHP to open the session. Startup includes session time. Total measures up to shutdown. Match the trace with Initiative Debug in Chat.</p>
+<p>Session shows time to open the PHP session and how long the request kept it open. Overlap identifies the longest measured hold during the wait. Previous trace alone does not prove blocking. Startup includes session time. Total runs to shutdown.</p>
 <table><thead><tr><th>UTC</th><th>Process and action</th><th>Result</th><th>Session</th><th>Startup</th><th>Total</th><th>Trace</th></tr></thead><tbody>
 <?php foreach($rows as $r): ?>
 <tr data-issue="<?= (int)$bad($r) ?>" data-slow="<?= (int)($r['ms']>=2000) ?>" data-cli="<?= (int)($r['method']==='CLI') ?>">
 <td data-label="UTC"><?= gmdate('M j H:i:s',$r['at']) ?></td>
 <td data-label="Process"><?= e($r['method'].' '.$r['route']) ?><small><?= e($r['action']) ?></small></td>
 <td data-label="Result"><?= e(trim(($r['status']?'HTTP '.$r['status']:'CLI').' '.$r['issue'])) ?><small><?= e($r['phase']) ?></small>
-<?php if($r['stages']): ?><details><summary>Worker timing</summary><?php foreach($r['stages'] as $stage): ?><small><?= e($stage) ?></small><?php endforeach; ?></details><?php endif; ?></td>
-<td data-label="Session"><?= $r['method']==='CLI'?'—':$r['session'].' ms' ?></td>
+<?php if($r['stages']): ?><details><summary>Details</summary><?php foreach($r['stages'] as $stage): ?><small><?= e($stage) ?></small><?php endforeach; ?></details><?php endif; ?></td>
+<td data-label="Session"><?= $r['method']==='CLI'?'—':$r['session'].' ms' ?>
+<?php if($r['held']!==null): ?><small>Held <?= $r['minimum']?'at least ':'' ?><?= $r['held'] ?> ms</small><?php endif; ?>
+<?php if($r['blocker']!==''): ?><small>Overlap · <?= e($r['blocker']) ?></small>
+<?php elseif($r['prior']!==''): ?><small>Previous trace · <?= e($r['prior']) ?></small><?php endif; ?></td>
 <td data-label="Startup"><?= $r['setup'] ?> ms</td><td data-label="Total"><?= $r['ms'] ?> ms</td>
 <td data-label="Trace"><code><?= e($r['trace']) ?></code></td></tr>
 <?php endforeach; ?>

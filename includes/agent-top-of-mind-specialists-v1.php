@@ -644,6 +644,7 @@ function vp3_work_projection_v1(string $name,callable $read,array &$issues):?arr
     catch(Throwable $error){
         if(in_array($error->getCode(),[401,403,404,409,422],true))throw $error;
         $issues[$name]=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
+        if(method_exists('Vp3CloudProcessV1','faultLocation'))Vp3CloudProcessV1::faultLocation($name,$error);
         return null;
     }
 }
@@ -697,6 +698,7 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
             if($image!==null)$out[]=$image;
         }catch(Throwable $error){
             $issues['image']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
+            if(method_exists('Vp3CloudProcessV1','faultLocation'))Vp3CloudProcessV1::faultLocation('image',$error);
             vp3_initiative_health_diagnostic_v1($error,'image_specialist_status_read',(int)$user['id'],$agentId,$cid);
         }
     }
