@@ -718,7 +718,7 @@
       rows.push([label('specialist',family) + ' Chat handoff',details.join(' · ')]);
     }
 
-    const post = engagement.last_post;
+    const post = debugVerifiedPosts(engagement)[0];
     if (id(post?.message_id) && time(post.at) !== '—') {
       rows.push(['Last proactive Chat post',time(post.at) + ' · Message ' + post.message_id]);
       if (id(post.run_id)) rows.push(['Last proactive post run',post.run_id]);
@@ -731,7 +731,7 @@
         if (Object.hasOwn(priority,post.priority)) rows.push(['Reminder priority',priority[post.priority]]);
       }
       if (post.includes_gmail === true && post.specialist !== 'gmail') rows.push(['Last proactive post also used','Gmail']);
-    } else rows.push(['Last proactive Chat post',engagement.post_checked === false
+    } else rows.push(['Last proactive Chat post',engagement.post_checked === false || engagement.last_post
       ? 'Could not verify' : 'None recorded in this Chat']);
     return rows;
   }
@@ -879,11 +879,16 @@
       `Message ${post.message_id}`,initiativeDebugTime(post.at)].filter(Boolean).join(' · ');
   }
 
+  // last_post can identify a row even when the server could not verify its
+  // delivery. Use the same confirmed records for the report, canvas and DDD.
+  function debugVerifiedPosts(engagement) {
+    const rows = Array.isArray(engagement?.recent_posts) ? engagement.recent_posts.slice(0,5) : [engagement?.last_post];
+    return rows.filter(row => row?.delivery === 'posted' && debugPostIdentity(row));
+  }
+
   function browserChatCanvasSnapshot(engagement) {
     try {
-      const recent = Array.isArray(engagement?.recent_posts) ? engagement.recent_posts.slice(0,5) : [];
-      const ids = [...recent.filter(row => row?.delivery === 'posted').map(row => row.message_id),engagement?.last_post?.message_id]
-        .filter(id => Number.isSafeInteger(id) && id > 0);
+      const ids = debugVerifiedPosts(engagement).map(row => row.message_id);
       const chat = window.STONEFELLOW_CHAT_CONTINUITY_V87 || window.STONEFELLOW_CHAT_CONTINUITY;
       const status = chat?.chatCanvasStatus?.(Array.from(new Set(ids)).slice(0,5));
       return status?.view === 'chat' || status?.view === 'other' ? status : null;
@@ -1021,9 +1026,8 @@
     const sections = [];
     const replies = {open:'Awaiting your reply',discussed:'Reply recorded',deferred:'Follow-up deferred',
       queued:'Follow-up queued',stale:'Finding changed',declined:'Declined',owner_resolved:'Marked resolved by owner',completed:'Follow-up completed'};
-    for (const post of engagement.recent_posts.slice(0,5)) {
+    for (const post of debugVerifiedPosts(engagement)) {
       const identity = debugPostIdentity(post);
-      if (!identity || post.delivery !== 'posted') continue;
       const proof = post.proof === 'receipt' ? 'Receipt verified' : post.proof === 'saved_message' ? 'Saved message verified' : '';
       const receipt = savedPostVoiceLabel(post);
       const voice = receipt ? 'Voice receipt — ' + receipt
@@ -1042,8 +1046,7 @@
     const assessment = assessmentRows.find(([key]) => key === 'Latest assessment')?.[1];
     const run = assessmentRows.find(([key]) => key === 'Assessment run')?.[1];
     if (assessment) lines.push('Initiative assessment: ' + [assessment,run ? `Run ${run}` : ''].filter(Boolean).join(' · '));
-    const recent = engagement?.recent_posts;
-    const post = Array.isArray(recent) ? recent.find(row => row?.delivery === 'posted' && debugPostIdentity(row)) : engagement?.last_post;
+    const post = debugVerifiedPosts(engagement)[0];
     const identity = debugPostIdentity(post);
     if (identity) {
       lines.push('Latest verified Chat text: ' + identity);
@@ -1188,7 +1191,53 @@
 
   const debugFailureText = value => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,240) : '';
 
-  function debugWorkflowFailureRows(failure) {
+  const changeLabels = {...initiativeSourceLabels,
+    creative_feedback:'Creative feedback',education:'Education preferences',brainstorm:'Brainstorm',
+    curiosity_analysis:'Curiosity analysis',research:'Research',specialist_reports:'Specialist reports',
+    specialist_results:'Specialist results',review_inputs:'Review inputs',specialist_history:'Specialist history',
+    curiosity_drafts:'Curiosity drafts',canvas_feedback:'Canvas feedback',library_lyrics:'Music lyrics',eyes_visit:'Agent Eyes',
+    operator:'Operator','image-generator':'Agent Images','app-suggestions':'App suggestions',coding:'Coding',
+    transcriptions:'Transcriptions',communication:'Communication',github:'GitHub',annotation:'Annotation'};
+  const changeKinds={revised:'Updated',removed:'No longer present',access:'Access changed',superseded:'Replaced',all_stale:'No current items'};
+  const changeSteps={collecting:'Collecting sources',before_request:'Before the AI request',before_save:'Before saving',recheck:'Rechecking inputs'};
+  const keySources={account:'My API keys',installation:'VP3 installation'};
+
+  // Project the same closed evidence into the report and the visual inspector.
+  // Never infer a key from current settings or carry an untrusted URL into DDD.
+  function recoveryEvidence(failure, health) {
+    const facts=[], run=failure.run_id, stamp=debugActivityDate(failure.at);
+    const auth=failure.model_diagnostic==='provider_authentication';
+    const changed=failure.reason_code==='assessment_sources_changed';
+    const provider=['openai','anthropic'].includes(failure.model_provider)?failure.model_provider:'';
+    const key=auth && provider && Object.hasOwn(keySources,failure.key_source)?failure.key_source:'';
+    if (key) facts.push(['Key source',keySources[key]]);
+    if (changed && Object.hasOwn(changeLabels,failure.changed_source)) {
+      facts.push(['Changed source',changeLabels[failure.changed_source]]);
+      if (Object.hasOwn(changeKinds,failure.change_kind)) facts.push(['Change',changeKinds[failure.change_kind]]);
+      if (Object.hasOwn(changeSteps,failure.change_checkpoint)) facts.push(['Detected',changeSteps[failure.change_checkpoint]]);
+    }
+    const latest=health?.latest_assessment_run, plan=latest?.recovery;
+    if (changed && latest?.status==='failed' && latest.run_id===run && plan?.run_id===run &&
+        ['fresh_review','normal'].includes(plan.mode) && initiativeDebugTime(plan.eligible_at)!=='—') {
+      facts.push([plan.mode==='normal'?'Normal review eligible':'Fresh review eligible',initiativeDebugTime(plan.eligible_at)]);
+      if (plan.mode==='normal') facts.push(['Review limit','Two accelerated checks used. Normal scheduling resumes.']);
+    }
+    const later=proof=>debugDashboardId(proof?.run_id) && proof.run_id!==run && Number.isFinite(stamp) &&
+      (debugActivityDate(proof.at)>stamp || (debugActivityDate(proof.at)===stamp && proof.run_id>run));
+    const verified=Array.isArray(health?.verified_work)?health.verified_work.slice(0,25):[];
+    let recovered=null;
+    if (auth && key) {
+      recovered=verified.find(proof=>later(proof) && proof.model_provider===provider && proof.key_source===key);
+    } else if (changed && failure.specialist==='ob1' && failure.stage==='Assessment' && later(health?.last_assessment)) {
+      recovered=health.last_assessment;
+    } else if (!auth && !changed && failure.specialist && failure.step) {
+      recovered=verified.find(proof=>later(proof) && proof.specialist===failure.specialist && proof.step===failure.step);
+    }
+    if (recovered) facts.push([auth?'Credential verified':'Recovery verified','Run '+recovered.run_id+' · '+initiativeDebugTime(recovered.at)]);
+    return {facts,key,recovered:recovered?.run_id || null};
+  }
+
+  function debugWorkflowFailureRows(failure,health) {
     const rows = [['Run',failure.run_id]];
     if (debugDashboardId(failure.action_id)) rows.push(['Action',failure.action_id]);
     const step = debugDashboardLabel('step',failure.step);
@@ -1224,6 +1273,7 @@
     if (Number.isSafeInteger(failure.attempt) && Number.isSafeInteger(failure.max_attempts)) {
       rows.push(['Attempt',`${failure.attempt} of ${failure.max_attempts}`]);
     }
+    rows.push(...recoveryEvidence(failure,health).facts);
     const at = initiativeDebugTime(failure.at), retry = initiativeDebugTime(failure.retry_at);
     if (at !== '—') rows.push(['Recorded at',at]);
     if (failure.status === 'failed') rows.push(['Retry status','Run ended. No retry scheduled.']);
@@ -1236,7 +1286,7 @@
     if (!Array.isArray(failures)) return [];
     const titles = new Map(debugSpecialists);
     return failures.slice(0,16).filter(failure => debugDashboardId(failure?.run_id) && titles.has(failure.specialist)).map(failure => ({
-      specialist:failure.specialist,title:`${titles.get(failure.specialist)} · Run ${failure.run_id}`,pairs:debugWorkflowFailureRows(failure)
+      specialist:failure.specialist,title:`${titles.get(failure.specialist)} · Run ${failure.run_id}`,pairs:debugWorkflowFailureRows(failure,snapshot.initiative)
     }));
   }
 
@@ -1253,7 +1303,7 @@
     const policyLabel = Object.hasOwn(policyLabels,health.state) ? policyLabels[health.state]
       : health.enabled === true ? 'On' : 'Could not verify';
     const routePending = !runtimeUnavailable && health.reason === 'route_check_required';
-    const saved = snapshot?.engagement?.recent_posts?.[0] || snapshot?.engagement?.last_post;
+    const saved = debugVerifiedPosts(snapshot?.engagement)[0];
     const workerState = known('runner_state',health.runner_state);
     const rows = [
       ['State',known('state',health.state)],
@@ -1348,7 +1398,7 @@
     if (runId(failure?.run_id)) {
       failureRows.push(supersededAssessment ? ['Recorded assessment','Superseded']
         : ['Recorded failure',currentFailure ? 'Latest run' : 'Earlier run']);
-      failureRows.push(...debugWorkflowFailureRows(failure));
+      failureRows.push(...debugWorkflowFailureRows(failure,health));
     }
     const format = ([label,value]) => `${label}: ${value}`;
     const lines = [];
@@ -1572,7 +1622,22 @@
         projected?.state === 'working' ? projected.expires : Infinity,...liveJobs.map(item => item.expiresAt));
       const status = projected?.state === 'working' ? projected.label : label;
       const signal = view('working',ids.size > 1 ? `${status} · ${ids.size} active jobs` : status,expiry,Math.min(3,Math.max(1,ids.size)));
-      return projected?.state === 'working' ? {...projected,...signal} : signal;
+      const currentWork = projected?.state === 'working' ? {...projected,...signal} : signal;
+      // Keep the report and meter on the same verified lease. A direct scan
+      // or another job on the same specialist cannot supply its progress.
+      const selected = projected?.state === 'working' ? projectedJob.run_id :
+        directActive ? null : assignmentActive ? assignment.run_id : undefined;
+      const checkpoint = debugDashboardId(selected) ? liveJobs.find(row=>row.id==='workflow:'+selected) :
+        selected===undefined && projected?.state!=='working' && liveJobs.length===1 ? job : null;
+      if (checkpoint && ids.has(checkpoint.id)) {
+        currentWork.workflow = checkpoint.id;
+        const amount = checkpoint.progress_percent;
+        if (Number.isInteger(amount) && amount>=0 && amount<100) {
+          currentWork.progress = amount;
+          currentWork.details = [...(currentWork.details || []),['Stage progress',amount+'%']];
+        }
+      }
+      return currentWork;
     }
     if (projected) return projected;
     if (id === 'ob1') {
@@ -1869,7 +1934,7 @@
     current.meta.textContent = [release,taken === '—' ? '' : taken].filter(Boolean).join(' · ');
     current.readNotice.textContent = current.readStatus || '';
     if (current.activityLanes) renderDebugActivity(current,signals);
-    const post = snapshot?.engagement?.recent_posts?.[0] || snapshot?.engagement?.last_post;
+    const post = debugVerifiedPosts(snapshot?.engagement)[0];
     const id = post?.message_id;
     const assessment = snapshot?.initiative?.latest_assessment_run?.status;
     const verified = snapshot?.initiative?.last_assessment?.run_id;
@@ -1928,6 +1993,7 @@
     current?.request?.abort();
     window.clearTimeout(current?.refreshTimer);
     window.clearTimeout(current?.activityTimer);
+    window.clearTimeout(current?.noticeTimer);
     if (current?.panel.open) current.panel.close();
     current?.panel.remove();
     if (restoreFocus && current?.returnFocus?.isConnected) current.returnFocus.focus({preventScroll:true});
@@ -1960,6 +2026,7 @@
       try {
         current.visual.update({
           signals, connection, browserCanvas, browserVoice, motion: browserEyes?.motion,
+          verifiedPosts: debugVerifiedPosts(current.snapshot?.engagement),
           brief: state?.brief, snapshot: current.snapshot, clock,
           health: current.snapshot?.initiative ?? initiativeHealth(),
           readFailed: !!current.readFailed, stale: !!clock && clock.age >= debugSnapshotMaxAge,
@@ -2125,7 +2192,7 @@
       if (!live()) return;
       current.visual = mount(current.panel, {
         conversationId: current.conversationId, agentId: pageAgent,
-        specialists: debugSpecialists, live,
+        specialists: debugSpecialists, live, recoveryEvidence, keySettings:cfg.debugKeySettings,
         fallback() { fallBackToDebugReport(current); },
         inspect(id) { if (live()) current.tiles.get(id)?.button.click(); }
       });
@@ -2192,6 +2259,13 @@
     }
     const copy = panel.querySelector('[data-initiative-debug-copy]');
     const status = panel.querySelector('[data-initiative-debug-copy-status]');
+    const confirmExport = message => {
+      window.clearTimeout(current.noticeTimer);
+      status.textContent=message;
+      current.noticeTimer=window.setTimeout(()=>{
+        if (initiativeDebug===current && status.textContent===message) status.textContent='';
+      },2200);
+    };
     const refresh = panel.querySelector('[data-initiative-debug-refresh]');
     refresh.disabled = conversationId === 0;
     const current = {panel,conversationId,refresh,report:panel.querySelector('[data-initiative-debug-report]'),features:panel.querySelector('[data-initiative-debug-features]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
@@ -2248,14 +2322,14 @@
       const href=URL.createObjectURL(blob),link=document.createElement('a');
       link.href=href;link.download='VP3-Chat-Diagnostics-'+new Date().toISOString().replace(/[:.]/g,'-')+'.txt';
       link.click();window.setTimeout(()=>URL.revokeObjectURL(href),0);
-      status.textContent='Report downloaded.';
+      confirmExport('Report downloaded.');
     });
     copy.addEventListener('click', async () => {
       if (!updateInitiativeDebug()) return;
       try {
         const history = current.history.hidden ? '' : `\n\nHistory\n${current.historyReport.textContent}`;
         await navigator.clipboard.writeText(`Initiative Debug\n${current.report.textContent}${history}`);
-        if (initiativeDebug === current) status.textContent = 'Copied.';
+        if (initiativeDebug === current) confirmExport('Copied.');
       } catch (_error) {
         if (initiativeDebug !== current) return;
         const selection = window.getSelection();

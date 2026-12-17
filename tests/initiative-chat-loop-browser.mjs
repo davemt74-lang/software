@@ -806,7 +806,8 @@ async function testInitiativeLoop(){
     latest_preparation:{run_id:320,action_id:9,step:'coordination.review',specialist:'gmail',status:'completed',
       attempt:1,at:'2026-11-11T19:30:27+00:00',heartbeat_at:'2026-11-11T19:30:25+00:00',
       lease_expires_at:'2026-11-11T19:34:25+00:00',delivery:'withheld',delivery_reason:'source_changed',summary:'PRIVATE_DRAFT'},
-    last_post:{run_id:300,message_id:54,at:'2026-11-11T18:51:02+00:00',source:'initiative',specialist:'gmail',
+    // A saved row can lack a delivery receipt. This case exercises a confirmed post.
+    last_post:{delivery:'posted',proof:'receipt',run_id:300,message_id:54,at:'2026-11-11T18:51:02+00:00',source:'initiative',specialist:'gmail',
       result:'question',message:'PRIVATE_MESSAGE'}
   },debugHealth:{
     state:'failed',reason:'assessment_unverified',
@@ -955,7 +956,7 @@ async function testInitiativeLoop(){
   const partial=await fixture(17,{enabled:true,debugHealth:{assessment_read:'unavailable',
     assessment_diagnostic:{code:'storage_schema',sqlstate:'42S22',database_code:1054,detail:'PRIVATE_ASSESSMENT_QUERY'}},
     debugEngagement:{presence:'quiet',gate:'ready',tick_checked:true,preparation_checked:true,post_checked:true,
-      last_post:{run_id:404,message_id:1242,at:'2026-11-11T19:30:27+00:00',source:'initiative',specialist:'gmail',result:'question'}},
+      last_post:{delivery:'posted',proof:'receipt',run_id:404,message_id:1242,at:'2026-11-11T19:30:27+00:00',source:'initiative',specialist:'gmail',result:'question'}},
     debugGmail:verifiedGmail});
   try{
     const page=await partial.open();

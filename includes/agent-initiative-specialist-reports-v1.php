@@ -160,7 +160,7 @@ function vp3_initiative_specialist_report_only_v1(PDO $pdo,array $user,array $bi
 {
     $authority=[];
     vp3_initiative_specialist_reports_v1($pdo,$user,$binding,[],$authority,true,$includeMail,$includeMail);
-    if(!isset($authority['report_keys'][$reportKey]))throw new Vp3InitiativeSourcesChangedV1();
+    if(!isset($authority['report_keys'][$reportKey]))throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
     return [$authority['report_keys'][$reportKey]];
 }
 
@@ -169,30 +169,30 @@ function vp3_initiative_specialist_reports_current_v1(PDO $pdo,array $user,array
 {
     if(!empty($authority['curiosity_reply_drafts'])){
         require_once __DIR__.'/agent-curiosity-gmail-draft-v1.php';
-        if(vp3_curiosity_gmail_progress_v1($pdo,$user,$binding,array_keys($authority['curiosity_reply_drafts']))!==$authority['curiosity_reply_drafts'])throw new Vp3InitiativeSourcesChangedV1();
+        if(vp3_curiosity_gmail_progress_v1($pdo,$user,$binding,array_keys($authority['curiosity_reply_drafts']))!==$authority['curiosity_reply_drafts'])throw new Vp3InitiativeSourcesChangedV1('curiosity_drafts','revised');
     }
     if($authority['gmail']!==null){
         $scope=vp3_initiative_specialist_gmail_scope_v1($pdo,$user,$binding);
         if($scope===null||!hash_equals($authority['gmail'],vp3_initiative_specialist_gmail_authority_v1($scope))){
-            throw new Vp3InitiativeSourcesChangedV1();
+            throw new Vp3InitiativeSourcesChangedV1('gmail','access');
         }
     }
     $sources=vp3_initiative_specialist_research_sources_v1($pdo,$user,$binding,array_keys($authority['research']),time());
     foreach($authority['research'] as $ref=>$revision){
-        if(($sources[$ref]['revision']??null)!==$revision)throw new Vp3InitiativeSourcesChangedV1();
+        if(($sources[$ref]['revision']??null)!==$revision)throw new Vp3InitiativeSourcesChangedV1('research','revised');
     }
     if(!empty($authority['brainstorm'])){
         require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
         $current=vp3_brainstorm_report_v1($pdo,$user,$binding);
         if($current===null||array_intersect_key($current,array_flip(['run_id','key']))!==$authority['brainstorm']){
-            throw new Vp3InitiativeSourcesChangedV1();
+            throw new Vp3InitiativeSourcesChangedV1('brainstorm','superseded');
         }
     }
     if(!empty($authority['curiosity_analysis'])){
         require_once __DIR__.'/agent-initiative-curiosity-analysis-v1.php';
         $current=vp3_curiosity_analysis_report_v1($pdo,$user,$binding);
         if($current===null||array_intersect_key($current,array_flip(['run_id','key']))!==$authority['curiosity_analysis']){
-            throw new Vp3InitiativeSourcesChangedV1();
+            throw new Vp3InitiativeSourcesChangedV1('curiosity_analysis','superseded');
         }
     }
     if(!empty($authority['tasks'])){

@@ -225,6 +225,6 @@ function vp3_initiative_task_reports_current_v1(PDO $pdo,array $user,array $bind
                 ?null:vp3_initiative_task_report_v1($pdo,$user,$binding,$row,$now);
             if(($verified['proof']??null)===$proof)continue;
         }catch(RuntimeException|JsonException $error){}
-        throw new Vp3InitiativeSourcesChangedV1();
+        throw new Vp3InitiativeSourcesChangedV1('tasks','superseded');
     }
 }

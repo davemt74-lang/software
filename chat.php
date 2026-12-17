@@ -835,6 +835,10 @@ $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-
         'workingAttentionBinding'=>$workingAttentionBinding,
         'specialistLabels'=>array_column(vp3_specialist_catalog_v1(),'label','id'),
         'debugCanvas'=>url('/chat-ddd-live-v1.js?v=' . $cognitivePresentationAssetBuild),
+        'debugKeySettings'=>[
+            'account'=>url('/settings-ai-providers.php'),
+            'installation'=>has_permission('ai.manage',$user)?url('/admin/ai.php'):null,
+        ],
         'greetingPreview'=>($_GET['greeting_preview']??'')==='1',
         'liveContext'=>true,
         'initiativeRuntime'=>true,

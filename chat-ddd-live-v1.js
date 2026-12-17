@@ -70,6 +70,130 @@ const modeLabel = health => !health ? '—' : health.state === 'paused' ? 'Pause
   health.state === 'linked_elsewhere' ? 'Other Chat' : health.enabled ? 'Automated' :
     health.state === 'off' ? 'Off' : nice(health.state) || '—';
 
+// The latest failure can belong to a completely different specialist.
+// Bind the explanation to the assessment displayed in this specific frame.
+function assessmentView(health,engagement,jobs,status) {
+  const unavailable={label:'Unverified',detail:'No current assessment could be verified.'};
+  if (status!=='Live') return {...unavailable,label:status};
+  if (!health || health.assessment_read==='unavailable') return unavailable;
+  const active=jobs.find(j=>j.kind==='assessment' && (!j.specialist || j.specialist==='ob1'));
+  const latest=health.latest_assessment_run, last=health.last_assessment;
+  const valid=n=>Number.isSafeInteger(n) && n>0;
+  if (active) {
+    const id=Number(/^workflow:([1-9]\d*)$/.exec(active.id)?.[1]);
+    return {label:'Active',run:valid(id)?id:null,at:date(active.at),detail:'OB1 is reviewing current specialist findings.'};
+  }
+  const run=latest?.run_id;
+  if (!valid(run)) {
+    if (!valid(last?.run_id) || (latest && latest.status!=='completed')) return unavailable;
+    return {label:'Completed',run:last.run_id,at:date(last.at),detail:'The last verified assessment was saved.'};
+  }
+  const rows=Array.isArray(engagement?.workflow_failures) ? engagement.workflow_failures.slice(0,16) : [];
+  const matching=[health.failure_detail,...rows].find(f=>f?.stage==='Assessment' && f.run_id===run &&
+    (!f.specialist || f.specialist==='ob1'));
+  const at=date(latest.at);
+  const reason=latest.reason_code || matching?.reason_code;
+  const prior=valid(last?.run_id) && last.run_id!==run ?
+    'Last successful assessment · Run '+last.run_id+(date(last.at)?' · '+new Date(last.at).toLocaleString():'') : '';
+  if (latest.status==='failed' && reason==='assessment_sources_changed') {
+    const count=new Set(rows.filter(f=>f?.specialist==='ob1' && f.stage==='Assessment' && f.status==='failed' &&
+      f.reason_code===reason && valid(f.run_id)).map(f=>f.run_id)).size;
+    return {run,at,label:'Inputs changed',detail:'Assessment failed. Source records changed during the review, so OB1 discarded the outdated plan. A fresh assessment is needed. No retry is scheduled for this run.',
+      extra:[count>1?count+' recent reviews ended for this reason.':'',prior].filter(Boolean).join(' ')};
+  }
+  if (latest.status==='failed' && reason==='model_unavailable' && matching?.model_diagnostic==='provider_authentication') {
+    return {run,at,label:'Key rejected',detail:'The AI provider rejected the saved credential'+
+      (matching.model_http_status===401?' (HTTP 401)':'')+'. Check the provider key used for Initiative.',extra:prior};
+  }
+  const states={
+    completed:['Completed','The assessment was saved.'],queued:['Queued','Waiting for a worker to start the assessment.'],
+    failed:['Failed','OB1 could not complete this assessment.'],retry_scheduled:['Retry scheduled','Another attempt is scheduled.'],
+    interrupted:['Expired','The worker stopped reporting before completion.'],paused:['Paused','The review is paused.'],
+    cancelled:['Cancelled','The review was cancelled.']
+  };
+  if (!Object.hasOwn(states,latest.status)) return unavailable;
+  const [label,detail]=states[latest.status];
+  return {run,at,label,detail,extra:latest.status==='retry_scheduled' && date(latest.retry_at) ?
+    'Next attempt · '+new Date(latest.retry_at).toLocaleString() : prior};
+}
+
+// Keep compact display facts for the selected replay frame. The server limits
+// history to this account, agent, Chat and policy revision.
+function workflowIssues(health,engagement,byId,options) {
+  const result=[], seen=new Set();
+  const history=Array.isArray(engagement?.workflow_failures)?engagement.workflow_failures.slice(0,12):[];
+  for (const failure of [...history,health?.failure_detail]) {
+    const run=failure?.run_id;
+    if (!Number.isSafeInteger(run)||run<1||seen.has(run)) continue;
+    seen.add(run);
+    const id=byId.has(failure.specialist)?failure.specialist:
+      failure.stage==='Assessment'&&run===health.latest_assessment_run?.run_id?'ob1':'agent';
+    const name=byId.get(id)?.name || 'Initiative';
+    const {facts,key,recovered}=options.recoveryEvidence(failure,health);
+    const provider=({openai:'OpenAI',anthropic:'Anthropic'})[failure.model_provider];
+    const auth=failure.model_diagnostic==='provider_authentication';
+    const changed=failure.reason_code==='assessment_sources_changed';
+    const pending=failure.status==='approved'&&date(failure.retry_at);
+    let detail=clean(failure.reason,210) || 'The worker could not verify the result.';
+    let impact='No verified result is available for this step.';
+    let next='Review the specialist diagnostics before starting new work.';
+    if (changed) {
+      detail='OB1 discarded a plan because its inputs changed.';
+      impact='The outdated plan cannot assign work.';
+      next='A new review must use the latest records.';
+    } else if (auth) {
+      detail=(typeof provider==='string'?provider:'The AI provider')+' rejected the saved credential.';
+      impact='This AI request stopped. A rejected credential is not retried automatically.';
+      next=key==='account'?'Check the key for this provider in My API keys.':
+        key==='installation'?(options.keySettings?.installation?'Test the installation key in the provider’s model registry.':'Ask the site administrator to test the installation key.'):
+          'The key source was not recorded. Check Cloud API funding before replacing a key.';
+    } else if (pending) {
+      next='The worker can retry after '+new Date(failure.retry_at).toLocaleString()+'.';
+    } else if (failure.reason_code==='quota_exhausted') next='Check the AI allowance before resuming.';
+    else if (failure.reason_code==='source_unavailable') next='Check this source’s connection and availability.';
+    else if (failure.reason_code==='lease_expired') next='Check the background worker’s last successful sweep.';
+    else if (failure.reason_code==='assessment_unverified') next='Inspect the assessment validation code in the full report.';
+    if (recovered) next=auth?'A later request succeeded with the same provider and key source.':
+      'A later run completed with a verified result.';
+    const rows=[];
+    if (clean(failure.stage)) rows.push(['Step',clean(failure.stage)]);
+    if (clean(failure.phase)) rows.push(['Phase',clean(failure.phase)]);
+    if (typeof provider==='string') rows.push(['AI provider',provider]);
+    if (Number.isInteger(failure.model_http_status)&&failure.model_http_status>=100&&failure.model_http_status<=599)
+      rows.push(['Provider response','HTTP '+failure.model_http_status]);
+    if (Number.isInteger(failure.attempt)&&Number.isInteger(failure.max_attempts))
+      rows.push(['Attempt',failure.attempt+' of '+failure.max_attempts]);
+    if (Number.isSafeInteger(failure.action_id)&&failure.action_id>0) rows.push(['Action',String(failure.action_id)]);
+    const state=recovered?'Verified':pending?'Retry scheduled':changed?'Inputs changed':auth?'Key rejected':'Failed';
+    result.push({key:'failure:'+run,type:id,run,at:date(failure.at),title:name+' · Run '+run,detail,impact,next,
+      facts:rows.concat(facts),settings:recovered?'':key,recovered,state,level:recovered?'good':changed||pending?'waiting':'error'});
+  }
+  return result;
+}
+
+function workerView(health,status,previous) {
+  const live=status==='Live'&&health?.enabled&&!['off','paused','linked_elsewhere','unavailable'].includes(health.state);
+  const state=live?health.runner_state:'unknown';
+  const last=live?date(health.runner_last_success_at):0;
+  const attempted=live?date(health.runner_last_attempt_at):0;
+  const warned=['failed','stale','never_seen'].includes(state);
+  // A foreground tick cannot prove that the scheduled worker is back.
+  const before=previous?.workerInfo;
+  const marker=warned?Math.max(last,attempted,before?.marker||0):before?.marker;
+  const restored=state==='fresh'&&last>0&&marker!=null&&last>marker;
+  const facts=[['Last attempt',attempted?new Date(attempted).toLocaleString():'No recorded attempt'],
+    ['Last success',last?new Date(last).toLocaleString():'No verified sweep']];
+  if (live&&date(health.foreground_last_tick_at)) facts.push(['Open Chat check',new Date(health.foreground_last_tick_at).toLocaleString()]);
+  const title=restored?'Worker recovered':state==='failed'?'Background sweep failed':state==='stale'?'Worker check-in overdue':
+    state==='never_seen'?'No worker check-in':state==='fresh'&&last?'Worker healthy':'Worker unverified';
+  return {type:'agent',marker,title,restored,at:attempted||last,facts,
+    detail:restored?'A new server sweep succeeded after the last warning.':warned?
+      'Background work may be delayed. An open Chat can still run permitted checks.':
+      state==='fresh'&&last?'The last scheduled sweep succeeded.':'A current server sweep could not be verified.',
+    next:warned?'Check the scheduled VP3 Cloud worker on the server. Recovery requires a successful server sweep.':'',
+    warning:warned?(state==='never_seen'?'unseen':state):''};
+}
+
 // Map a verified snapshot into small presentation records. Retain neither
 // response bodies, the original snapshot nor a copy of the full report.
 function project(input, options, roster, previous) {
@@ -86,12 +210,12 @@ function project(input, options, roster, previous) {
   const engagement = snapshot?.engagement;
   const jobs = fresh && Array.isArray(health?.active_jobs) ?
     health.active_jobs.filter(j => j && Number.isSafeInteger(j.expiresAt) && j.expiresAt > clock.now) : [];
+  const assessmentInfo=assessmentView(health,engagement,jobs,status);
   const lanes = roster.map(({id,name}) => {
     const s = signals.get(id);
     const expired = failed && s.state === 'working';
     const projected = engagement?.specialist_jobs?.[id];
-    const job = jobs.find(j => (j.specialist || (j.kind === 'assessment' && 'ob1')) === id &&
-      (!projected?.run_id || j.id === 'workflow:' + projected.run_id));
+    const job = s.workflow && jobs.find(j => j.id===s.workflow);
     const at = date(job?.at) || date(projected?.at) || date(engagement?.specialist_activity?.[id]?.at) ||
       date(engagement?.specialist_assignments?.[id]?.at);
     const prior = previous?.byId.get(id);
@@ -100,7 +224,7 @@ function project(input, options, roster, previous) {
     const work = expired ? '' : clean(s.work || job?.step);
     const key = [state,label,work,job?.id,projected?.run_id].join('|');
     return {id,name,state,label,work,key,at,changed: prior?.key === key ? prior.changed : now,
-      progress: Number.isInteger(job?.progress_percent) ? clamp(job.progress_percent,0,100) : null,
+      workflow:job?.id, progress:job && state==='working' ? s.progress ?? null : null,
       next: clean(s.details?.find(([field]) => field === 'Waiting for')?.[1] ||
         s.details?.find(([field]) => field === 'Work destination')?.[1]),
       intensity:s.intensity};
@@ -112,17 +236,34 @@ function project(input, options, roster, previous) {
   const errors = lanes.filter(s => s.state === 'error');
   const focus = active[0] || waiting.find(s => s.work) || waiting[0];
   const goal = fresh && health?.enabled && brief?.autonomy_focus;
+  // An expired or missing lease is not a completion. Show the last result
+  // for one snapshot only when this same specialist and run finish.
+  const prior = previous?.objective;
+  const result = prior?.workflow && engagement?.specialist_jobs?.[prior.specialist];
+  const finished = status==='Live' && health?.enabled && !active.length && !focus?.work &&
+    !['off','paused','linked_elsewhere','failed','blocked'].includes(health.state) &&
+    result?.state==='completed' && Number.isSafeInteger(result.run_id) &&
+    prior.workflow==='workflow:'+result.run_id &&
+    (prior.running || (prior.completed && previous.observed===snapshot.observed_at));
   let objective = {title: status === 'Live' ? 'No active work' : status, sub: '', progress:null};
-  if (focus) {
+  if (finished) {
+    objective = {...prior,running:false,completed:true,progress:100,sub:byId.get(prior.specialist).name+' · Completed'};
+  } else if (focus) {
     objective = {title:focus.work || focus.name + ' · ' + focus.label, progress:focus.progress,
+      specialist:focus.id,workflow:focus.workflow,running:focus.state==='working' && status==='Live',
       sub:focus.next ? 'Next · ' + focus.next : focus.work ? focus.name + ' · ' + focus.label : 'Specialist activity'};
+    if (focus.id==='ob1' && focus.state==='waiting' &&
+        health?.latest_assessment_run?.reason_code==='assessment_sources_changed' &&
+        health.latest_assessment_run.run_id===engagement?.specialist_jobs?.ob1?.run_id) {
+      objective.sub = 'OB1 · Inputs changed. Waiting for a new review.';
+    }
   } else if (goal?.title && !['completed','cancelled','failed'].includes(goal.execution_state)) {
     objective = {title:clean(goal.title), sub: goal.recommendation?.action ?
       'Next · ' + nice(goal.recommendation.action) : 'Agent goal · ' + nice(goal.execution_state),
       progress:Number.isFinite(goal.progress_percent) ? clamp(goal.progress_percent,0,100) : null};
   } else if (fresh) {
     objective.title = ({off:'Initiative off',paused:'Initiative paused',linked_elsewhere:'Linked to another Chat',
-      blocked:'Initiative blocked',failed:'Assessment failed',waiting:'Waiting for next check',
+      blocked:'Initiative blocked',failed:health?.failure_detail?.stage==='Assessment'?'Assessment failed':'Work stopped',waiting:'Waiting for next check',
       starting:'Starting initiative',running:'Checking current work'})[health?.state] || objective.title;
     objective.sub = nice(health?.reason);
   }
@@ -134,16 +275,32 @@ function project(input, options, roster, previous) {
     (chat?.mainFeedDestination?.agent_id === agentId && chat.mainFeedDestination.conversation_id === cid));
   const conversation = main ? 'Main Feed' : !cid ? 'Unsaved' :
     clean(document.querySelector('#chatHistory [data-conversation-id="' + cid + '"] > span')?.textContent,90) || 'Chat ' + cid;
-  const post = engagement?.recent_posts?.[0] || engagement?.last_post;
-  const delivered = Number.isSafeInteger(post?.message_id) && post.message_id > 0;
-  const rendered = delivered && canvas?.renderedMessageIds?.includes?.(post.message_id);
+  const post = input.verifiedPosts?.[0];
+  const source = byId.get(post?.specialist)?.name;
+  const rendered = !!post && canvas?.view === 'chat' && canvas.ready === true &&
+    Array.isArray(canvas.renderedMessageIds) && canvas.renderedMessageIds.includes(post.message_id);
+  // A receipt from a different run is history, not proof of the current handoff.
+  const job = focus && engagement?.specialist_jobs?.[focus.id];
+  const handoff = focus && engagement?.specialist_handoffs?.[focus.id];
+  const pending = handoff && Number.isSafeInteger(handoff.run_id) && handoff.run_id > 0 &&
+    job?.run_id === handoff.run_id && ['queued','working','waiting'].includes(handoff.state);
+  const workerInfo=workerView(health,status,previous), worker=workerInfo.warning;
+  const issues=status==='Live'&&health?.enabled&&!['paused','off','linked_elsewhere'].includes(health.state)
+    ?workflowIssues(health,engagement,byId,options):[];
+  const currentIssue=issues.find(row=>row.run===assessmentInfo.run && row.type==='ob1');
+  if (currentIssue && ['Inputs changed','Key rejected','Failed'].includes(assessmentInfo.label)) {
+    Object.assign(assessmentInfo,{facts:currentIssue.facts,impact:currentIssue.impact,next:currentIssue.next,settings:currentIssue.settings});
+  }
+  const attention=new Set(errors.map(row=>row.id));
+  for (const issue of issues) if (!issue.recovered) attention.add(issue.type);
+  const incidentCount=attention.size+(worker?1:0);
   const assessment = health?.latest_assessment_run;
   const voiceEvent = [voice?.reply,voice?.announcement,voice?.greeting,voice?.microphone]
     .filter(Boolean).sort((a,b) => date(b.at) - date(a.at))[0];
   const runtime = [
-    ['assessment', failed ? status : active.some(s=>s.id==='ob1') ? 'Active' :
-      nice(assessment?.status) || (health?.last_assessment?.run_id ? 'Completed' : 'Unverified')],
-    ['delivery', failed ? status : delivered ? 'Verified' : engagement?.gate === 'ready' ? 'Ready' : nice(engagement?.gate) || 'Unverified'],
+    ['assessment',assessmentInfo.label],
+    ['delivery', failed ? status : pending ? nice(handoff.state) : post ? 'Verified' : 'Unverified',
+      pending ? 'Chat delivery' : 'Last post'],
     ['canvas', canvas?.view === 'other' ? 'Other view' : canvas?.ready ? 'Ready' : canvas ? 'Loading' : 'Unverified'],
     ['voice', nice(voiceEvent?.state) || (voice?.queue?.activeMessageId ? 'Active' : voice ? 'Idle' : 'Unverified')],
     ['motion', !motion ? 'Unverified' : !motion.enabled ? 'Off' : nice(motion.tracking) || 'Enabled']
@@ -157,18 +314,32 @@ function project(input, options, roster, previous) {
     '$' + (usage.known_cost_micros/1e6).toFixed(usage.known_cost_micros > 0 && usage.known_cost_micros < 10000 ? 4 : 2) +
       (usage.unknown_cost_requests > 0 ? '+' : '') : '—';
   const updates = [];
-  const add = (key,type,title,detail,when,level='',extra='') => {
+  const add = (key,type,title,detail,when,level='',extra='',inspection=null) => {
     const at = when || now;
-    updates.push({key,type,title:clean(title),detail:clean(detail,220),at,level,extra:clean(extra,280)});
+    updates.push({key,type,title:clean(title),detail:clean(detail,220),at,level,extra:clean(extra,280),inspection});
   };
   if (previous?.status !== status) add('state:'+status+':'+now,'agent',status === 'Live' ? 'Agent connected' : status,
     failed ? 'Live signals paused' : conversation,now,failed?'error':'');
   if (fresh && snapshot.observed_at !== previous?.observed) {
     const at = date(assessment?.at) || date(health?.last_assessment?.at);
-    if (at) add('a:'+at+summary[0],'assessment','Assessment',assessment?.status === 'running' ?
-      'Checking for new activity.' : summary[0],at,assessment?.status === 'failed' ? 'error':'');
-    if (delivered && date(post.at)) add('post:'+post.message_id,'delivery','Message posted',
-      conversation + ' · Message ' + post.message_id,date(post.at));
+    if (at) add('a:'+at+summary[0],'assessment','Assessment',assessmentInfo.detail,
+      at,assessmentInfo.label==='Inputs changed'?'waiting':assessment?.status==='failed'?'error':'',
+      [assessmentInfo.run?'Run '+assessmentInfo.run:'',assessmentInfo.extra].filter(Boolean).join(' · '),currentIssue);
+    if (post) add('post:'+post.message_id,'delivery','Message posted',
+      [source,conversation,'Message ' + post.message_id].filter(Boolean).join(' · '),date(post.at),'',
+      Number.isSafeInteger(post.run_id) && post.run_id>0 ? 'Run ' + post.run_id : '');
+    for (const issue of issues) {
+      if (issue.recovered) add('verified:'+issue.run+':'+issue.recovered,issue.type,'Recovery verified',
+        issue.title+' · Verified by run '+issue.recovered,now,'good',issue.next);
+    }
+    if (workerInfo.restored && !previous?.workerInfo?.restored)
+      add('worker:recovered:'+workerInfo.at,'agent',workerInfo.title,workerInfo.detail,workerInfo.at,'good');
+    if (worker && previous?.worker !== worker) {
+      const lastSuccess = date(health.runner_last_success_at);
+      add('worker:'+worker+':'+now,'agent',workerInfo.title,
+        lastSuccess ? 'Last successful sweep · '+new Date(lastSuccess).toLocaleString() : 'No successful sweep time available',
+        now,'error','The open Chat can still advance permitted work.',workerInfo);
+    }
   }
   if (conn?.history?.conversationId === cid && date(conn.history.at)) {
     const h = conn.history;
@@ -177,7 +348,8 @@ function project(input, options, roster, previous) {
   }
   if (canvas && (previous?.canvasKey !== [canvas.view,canvas.ready,rendered,post?.message_id,canvas.lastSync?.at].join('|'))) {
     add('canvas:'+now,'canvas', rendered ? 'Message rendered' : 'Canvas ' + runtime[2][1].toLowerCase(),
-      rendered ? 'Message ' + post.message_id + ' in ' + conversation : canvas.lastSync?.state ? nice(canvas.lastSync.state) : 'Chat Canvas',
+      rendered ? [source,'Message ' + post.message_id + ' in ' + conversation].filter(Boolean).join(' · ') :
+        canvas.lastSync?.state ? nice(canvas.lastSync.state) : 'Chat Canvas',
       date(canvas.lastSync?.at),canvas.lastSync?.state==='failed'?'error':'');
   }
   if (voiceEvent && date(voiceEvent.at)) add('v:'+voiceEvent.at+voiceEvent.state,'voice','Voice',
@@ -187,7 +359,10 @@ function project(input, options, roster, previous) {
   for (const lane of lanes) {
     if (previous?.byId.get(lane.id)?.key === lane.key || !fresh && lane.id !== 'operator') continue;
     if (!['working','waiting','error'].includes(lane.state) && previous?.byId.get(lane.id)?.state !== 'working') continue;
-    add('s:'+lane.id+':'+lane.changed,lane.id,lane.name,lane.work || lane.label,
+    const run=engagement?.specialist_jobs?.[lane.id]?.run_id;
+    const issue=lane.state==='error' && issues.find(row=>row.type===lane.id && row.run===run);
+    if (issue) updates.push({...issue,key:'s:'+lane.id+':'+lane.changed,at:issue.at||now});
+    else add('s:'+lane.id+':'+lane.changed,lane.id,lane.name,lane.work || lane.label,
       lane.state === 'stale' ? now : lane.at || now,lane.state,lane.work ? lane.label : '');
   }
   for (const row of requests) {
@@ -205,7 +380,7 @@ function project(input, options, roster, previous) {
   }
   return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),
     uptime: Math.floor(performance.now()/1000),latency,latencySource:last?.endpoint || 'Chat history',cost,
-    active,lanes,byId,waiting:waiting.length,errors:errors.length,runtime,objective,
+    active,lanes,byId,waiting:waiting.length,errors:errors.length,runtime,objective,worker,workerInfo,issues,incidentCount,assessmentInfo,
     canvasKey:[canvas?.view,canvas?.ready,rendered,post?.message_id,canvas?.lastSync?.at].join('|'),
     updates};
 }
@@ -223,7 +398,9 @@ function layout() {
     '<dl class="ddd-fields"></dl><h3 class="ddd-runtime-title">' + icon('Cpu') + ' Runtime</h3><div class="ddd-runtime"></div>' +
     control('details','ClipboardList','View diagnostics','View diagnostics') + '</aside>' +
     '<section class="ddd-stage" aria-label="Live ticker"><div class="ddd-objective"><b>' + icon('Target') +
-    'Current objective</b><strong></strong><div><progress max="100" aria-label="Workflow progress"></progress><span></span></div><small></small></div>' +
+    '<em>Current objective</em></b><strong></strong><div class="ddd-progress" hidden>' +
+    '<div class="ddd-meter"><progress max="100" aria-label="Workflow progress"></progress>' +
+    '<i class="ddd-fill" aria-hidden="true"><i class="ddd-shine"></i></i></div><span aria-hidden="true"></span></div><small></small></div>' +
     '<div class="ddd-tools ddd-row"><h3>' + icon('Activity') + 'Live ticker</h3><div class="ddd-controls">' +
     control('pause','Pause','Pause live view') + control('expand','Maximize2','Expand live ticker') + '</div></div>' +
     '<div class="ddd-body"><div class="ddd-floor"></div><img class="ddd-person" alt="Wireframe agent" draggable="false"></div>' +
@@ -463,12 +640,14 @@ function drawWires(root, strip, frame) {
 const timeText = seconds => seconds < 60 ? seconds + 's' :
   (seconds>=3600 ? Math.floor(seconds/3600)+'h ' : '') + Math.floor(seconds/60)%60+'m';
 const metricData = frame => [
-  ['Timer','Uptime '+timeText(frame.uptime),'Elapsed time since this Chat page opened'],
+  frame.worker ? ['TriangleAlert','Worker '+frame.worker,frame.workerInfo.title] :
+    ['Timer','Uptime '+timeText(frame.uptime),frame.workerInfo.title+' · View server checks'],
   ['Activity','Latency '+ms(frame.latency),'Most recent response · '+frame.latencySource],
   ['Users',frame.active.length+' active specialist'+(frame.active.length===1?'':'s'),'Verified active work'],
   ['Hourglass',frame.waiting+' pending','Specialists waiting for a next step'],
   ['Coins','API cost '+frame.cost,'30-day ledger estimate. + means some requests are unpriced.'],
-  ['TriangleAlert',frame.errors+' error'+(frame.errors===1?'':'s'),'Specialists reporting errors']
+  [frame.incidentCount?'TriangleAlert':'CircleCheck',frame.incidentCount?
+    frame.incidentCount+' to review':'Recovery', 'View failures, server checks and verified recoveries']
 ];
 function theme(item) {
   const channel = channels[item.type], row = catalog[item.type];
@@ -505,29 +684,61 @@ function showProfile(root, frame, cid) {
     const value=el('dd','',v); value.title=k==='Last response'?frame.latencySource:String(v);
     return [el('dt','',k),value];
   }));
-  $('.ddd-runtime').replaceChildren(...frame.runtime.map(([id,value])=>{
+  const runtime=$('.ddd-runtime');
+  frame.runtime.forEach(([id,value,label],index)=>{
     const [title,symbol,color] = channels[id];
-    const row=el('div','ddd-state');
+    const inspectable=id==='assessment';
+    // Live updates must not remove the focused button or break a tap.
+    const row=runtime.children[index] || el(inspectable?'button':'div','ddd-state');
+    if (inspectable) {
+      row.type='button';
+      row.dataset.do='assessment';
+      row.setAttribute('aria-haspopup','dialog');
+      row.title=frame.assessmentInfo.detail;
+    }
+    if (!row.parentNode) runtime.append(row);
     row.style.setProperty('--tone',color);
     const good=/^(Ready|Verified|Succeeded|Active|Completed|Running|Tracking|Speaking|Listening)$/.test(value);
-    const bad=/^(Failed|Error|Offline|Blocked|Read failed|Stale)$/.test(value);
-    row.dataset.tone=good?'good':bad?'bad':'neutral';
-    row.innerHTML=icon(symbol)+'<b>'+title+'</b>'+icon(good?'CircleCheck':bad?'CircleAlert':'CircleDot');
+    const bad=/^(Failed|Key rejected|Error|Offline|Blocked|Read failed|Stale)$/.test(value);
+    const waiting=value==='Inputs changed';
+    row.dataset.tone=good?'good':bad?'bad':waiting?'waiting':'neutral';
+    row.innerHTML=icon(symbol)+'<b>'+(label || title)+'</b>'+icon(good?'CircleCheck':bad||waiting?'CircleAlert':'CircleDot');
     const status=el('span','',value);status.title=value;
     row.append(status);
-    return row;
-  }));
+  });
+  const {running,completed,workflow,progress:amount} = frame.objective;
+  set('.ddd-objective em',completed?'Last completed':'Current objective');
   set('.ddd-objective strong',frame.objective.title);
   set('.ddd-objective small',frame.objective.sub);
+  const meter=$('.ddd-meter'), row=$('.ddd-progress');
   const progress=$('.ddd-objective progress');
-  if (frame.objective.progress===null) progress.removeAttribute('value');
-  else progress.value=frame.objective.progress;
-  progress.parentElement.hidden=frame.objective.progress===null && !frame.active.length;
-  set('.ddd-objective span',frame.objective.progress===null?'':frame.objective.progress+'%');
-  $('.ddd-metrics').replaceChildren(...metricData(frame).map(([symbol,title,tooltip])=>{
-    const label=el('span','');label.title=tooltip;label.innerHTML=icon(symbol);label.append(title);
-    return label;
-  }));
+  row.hidden=amount===null && !running;
+  // Interpolate only within an observed run. Seeking, switching jobs and
+  // resetting a retry must never show a previous job's partial fill.
+  meter.toggleAttribute('data-advance',!!workflow && meter.dataset.workflow===workflow &&
+    progress.hasAttribute('value') && amount!==null && amount>=progress.value && !root.hasAttribute('data-history'));
+  meter.dataset.workflow=workflow || '';
+  meter.dataset.mode=completed?'complete':running ? amount>0?'active':'pending' : 'static';
+  meter.style.setProperty('--amount',(amount ?? 0)+'%');
+  if (amount===null) progress.removeAttribute('value');
+  else progress.value=amount;
+  row.title=completed?'Completed and saved':running ? (amount===null?'Working · No percentage reported':
+    'Completed workflow steps · '+amount+'%') : 'Objective progress';
+  progress.setAttribute('aria-label',workflow?'Workflow steps completed':'Objective progress');
+  set('.ddd-objective span',amount===null?'':amount+'%');
+  const metrics=$('.ddd-metrics');
+  metrics.toggleAttribute('data-worker-warning',!!frame.worker);
+  metrics.toggleAttribute('data-issues',!!frame.incidentCount);
+  metricData(frame).forEach(([symbol,title,tooltip],index)=>{
+    const key=index===0?'worker':index===5?'recovery':'';
+    const label=metrics.children[index]||el(key?'button':'span','');
+    if (key) {
+      label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
+      label.setAttribute('aria-label',title+' · '+tooltip);
+    }
+    label.title=tooltip;label.innerHTML=icon(symbol);label.append(title);
+    if (!label.parentNode) metrics.append(label);
+  });
 }
 
 // One message per source. A completed HTTP request replaces its pending bubble,
@@ -537,6 +748,9 @@ function latestChannels(events) {
   // Keep our own successful polls from crowding out actual work.
   const quiet = item => ['diagnostics','agent','history'].includes(item.type) && item.level!=='error';
   for (const item of [...events.filter(e=>!quiet(e)),...events.filter(quiet)]) {
+    // The footer shows current worker health. Keep historical warnings in
+    // the log so they cannot displace a receipt or linger after recovery.
+    if (item.key.startsWith('worker:')) continue;
     if (types.has(item.type)) continue;
     types.add(item.type); chosen.push(item);
     if (chosen.length===4) break;
@@ -683,6 +897,13 @@ export function mount(panel,options) {
     root.dataset.playing=String(playing);
     badge.textContent=paused ? playing?'Replay':'Paused' : frame.status;
     badge.dataset.live=String(!paused && frame.status==='Live');
+    // End a connection in the same update as its meter. Only the geometry
+    // of the remaining lines needs to wait for the next animation frame.
+    if (before?.active.length) {
+      for (const wire of root.querySelectorAll('.ddd-wires .ddd-flow')) {
+        if (!frame.active.some(s=>wire.dataset.wire==='energy-'+s.id)) wire.remove();
+      }
+    }
     strip.update(frame,seek);
     showProfile(root,frame,options.conversationId);
     if (seek || frame.events!==before?.events) {
@@ -712,7 +933,7 @@ export function mount(panel,options) {
       frame.marker=events[0];
     }
     const signature=JSON.stringify([frame.name,frame.status,frame.conversation,frame.mode,frame.observed,frame.objective,
-      frame.runtime,frame.latency,frame.cost,frame.lanes.map(x=>[x.key,x.intensity])]);
+      frame.runtime,frame.assessmentInfo,frame.issues,frame.workerInfo,frame.latency,frame.cost,frame.lanes.map(x=>[x.key,x.intensity])]);
     if (prior && !incoming.length && signature===lastSignature) return;
     lastSignature=signature;
     frame.now=Math.max(frame.now,(prior?.now||0)+1);
@@ -762,14 +983,57 @@ export function mount(panel,options) {
     panel.scrollTop=0;
     choose(null);strip.resize();action('details').focus({preventScroll:true});
   });
+  function recoveryList() {
+    const inside=detail.querySelector('.ddd-inside');
+    detail.querySelector('h3').textContent='Failures and recovery';
+    const snapshot=current;
+    logItems=[{...snapshot.workerInfo,key:'worker-status',state:snapshot.workerInfo.title,
+      level:snapshot.worker?'error':snapshot.workerInfo.restored?'good':''},...snapshot.issues];
+    inside.replaceChildren(el('p','ddd-caption',(paused?'Replay':'Recorded')+' · '+stamp(snapshot.now)));
+    for (const item of logItems) {
+      const row=el('button','ddd-issue');
+      row.type='button';row.dataset.event=item.key;row.dataset.level=item.level;
+      const title=item.run?item.title:'Background worker';
+      row.append(el('b','',title),el('strong','',item.state),el('small','',item.detail));
+      inside.append(row);
+    }
+    if (!snapshot.issues.length) inside.append(el('p','ddd-caption',snapshot.status==='Live'?
+      'No recent failure details are available for this Chat.':'Live evidence is unavailable.'));
+    if (!detail.open) detail.showModal();
+    detail.scrollTop=0;
+  }
   function inspect(item) {
+    // The log and replay open evidence captured for that exact event.
+    item=item?.inspection || item;
     const inside=detail.querySelector('.ddd-inside');
     inside.replaceChildren();
     const headline=detail.querySelector('h3');
     if (item) {
       headline.textContent=item.title;
-      inside.append(el('time','',new Date(item.at).toLocaleString()),el('p','',item.detail));
+      if (item.at) inside.append(el('time','',new Date(item.at).toLocaleString()));
+      inside.append(el('p','',item.detail));
       if (item.extra) inside.append(el('p','',item.extra));
+      if (item.facts?.length) {
+        const facts=el('dl','ddd-facts');
+        for (const [name,value] of item.facts) facts.append(el('dt','',name),el('dd','',String(value)));
+        inside.append(facts);
+      }
+      if (item.impact) inside.append(el('p','ddd-impact',item.impact));
+      if (item.next) inside.append(el('p','ddd-next',item.next));
+      else if (item.level==='error') {
+        const help=item.type==='network'||item.key?.startsWith('r:') ?
+          'The request did not finish successfully. Check the connection and refresh diagnostics before trying again.' :
+          'Check the full diagnostics for this step before starting more work.';
+        inside.append(el('p','ddd-next',help));
+      }
+      const url=item.settings && options.keySettings?.[item.settings];
+      if (url) {
+        const dest=new URL(url,location.href);
+        if (dest.origin===location.origin && /\/(settings-ai-providers|admin\/ai)\.php$/.test(dest.pathname)) {
+          const link=el('a','ddd-settings',item.settings==='account'?'Open My API keys':'Open AI / API settings');
+          link.href=dest.href;link.target='_blank';link.rel='noopener noreferrer';inside.append(link);
+        }
+      }
       if (current.byId.has(item.type)) {
         const button=el('button','ddd-more','View current specialist diagnostics');
         button.type='button';button.dataset.specialist=item.type;
@@ -797,9 +1061,21 @@ export function mount(panel,options) {
   on(root,'click',e=>{
     const btn=e.target.closest('button');
     if (!btn || !current) return;
-    if (btn.dataset.id) { diagnostics(btn.dataset.id);return; }
+    if (btn.dataset.id) {
+      const issue=current.issues.find(row=>row.type===btn.dataset.id && !row.recovered);
+      if (issue && current.byId.get(btn.dataset.id)?.state==='error') inspect(issue);
+      else diagnostics(btn.dataset.id);
+      return;
+    }
     if (btn.dataset.event) { inspect(current.events.find(row=>row.key===btn.dataset.event));return; }
     switch (btn.dataset.do) {
+      case 'recovery': recoveryList();break;
+      case 'worker': inspect(current.workerInfo);break;
+      case 'assessment': {
+        const info=current.assessmentInfo;
+        inspect({...info,type:'ob1',title:'Assessment'+(info.run?' · Run '+info.run:'')});
+        break;
+      }
       case 'motion': animate=!animate; motionChange(); break;
       case 'pause': choose(paused?null:current);break;
       case 'expand': {
@@ -822,7 +1098,7 @@ export function mount(panel,options) {
     const now=Date.now();
     $('[data-do=live] time').textContent=stamp(now);
     const uptime=$('.ddd-metrics span');
-    if (uptime) uptime.lastChild.textContent='Uptime '+timeText(Math.floor(performance.now()/1000));
+    if (uptime && !current.worker) uptime.lastChild.textContent='Uptime '+timeText(Math.floor(performance.now()/1000));
   },1000);
   function destroy() {
     stopPlayback();
