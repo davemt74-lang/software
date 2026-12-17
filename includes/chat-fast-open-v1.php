@@ -18,7 +18,7 @@ function vp3_chat_fast_open_v1(string $html):string
         'coding-canvas-image-gallery-v1.css','footer-media-v1.css','chat-youtube-v1.css','agent-orb.css',
         'agent-orb-particles.css','chat-notifications-drawer-v240.css','agent-top-of-mind-v1.css',
         'agent-activity-hub-v1.css','agent-email-call-settings-v1.css','task-workspace-v1.css','video-rough-cut-v1.css',
-        'participant-updates-v1.css','agent-composer-v1.css','chat-sidebar-unread-v1.css','agent-page-engagement-v1.css',
+        'participant-updates-v1.css','agent-page-engagement-v1.css',
         'agent-eyes-photoshoot.css','agent-motion-v1.css','chat-voice-enrollment-v1.css'];
     // The footer and the full Chat template both supply these singleton
     // assets. Keep the first execution and the final CSS cascade position.
@@ -32,6 +32,10 @@ function vp3_chat_fast_open_v1(string $html):string
         $path=parse_url(url('/'.$file),PHP_URL_PATH);
         $last[$path]=strrpos($html,'href="'.url('/'.$file).'?');
     }
+    $critical=[];
+    foreach(['chat-sidebar-unread-v1.css','agent-composer-v1.css','chat-rail-controls-v132.css'] as $file){
+        $critical[parse_url(url('/'.$file),PHP_URL_PATH)]=$file;
+    }
     $sources=[];
     foreach($scripts as $file)$sources[parse_url(url('/'.$file),PHP_URL_PATH)]=$file;
     $optional=[];
@@ -40,12 +44,17 @@ function vp3_chat_fast_open_v1(string $html):string
     $youtube=parse_url(url('/chat-youtube-v1.js'),PHP_URL_PATH);
     $syncYoutube=str_contains($html,'<script src="'.url('/chat-youtube-v1.js').'?');
     return preg_replace_callback('~<script\b([^<>]*?) src="([^"]+)"([^<>]*)></script>|<link rel="stylesheet"[^<>]*? href="([^"]+)">~i',
-        static function(array $m)use($sources,$optional,$main,&$seen,$last,$youtube,$syncYoutube):string{
+        static function(array $m)use($sources,$optional,$critical,$main,&$seen,$last,$youtube,$syncYoutube):string{
             $end=$m[0][1]+strlen($m[0][0]);
             $m=array_column($m,0);
             if(isset($m[4])){
                 $path=parse_url($m[4],PHP_URL_PATH);
                 if(($last[$path]??0)>$end)return '';
+                if(isset($critical[$path])){
+                    $file=dirname(__DIR__).'/'.$critical[$path];
+                    $css=is_readable($file)?file_get_contents($file):false;
+                    if($css&&stripos($css,'</style')===false)return '<style data-chat-style="'.$critical[$path].'">'.$css.'</style>';
+                }
                 if(!isset($optional[$path]))return $m[0];
                 return '<link media="print" onload="this.media=\'all\'" '.substr($m[0],6);
             }
