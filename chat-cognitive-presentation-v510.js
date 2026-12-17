@@ -1219,6 +1219,31 @@
   const changeSteps={collecting:'Collecting sources',before_request:'Before the AI request',before_save:'Before saving',recheck:'Rechecking inputs'};
   const keySources={account:'My API keys',installation:'VP3 installation'};
 
+  const changeDetails={revision:'Saved version changed',title:'Title changed',detail:'Details changed',state:'Status changed',
+    context:'Related activity changed',outside_window:'Moved out of recent activity',missing:'No longer present',
+    report:'Specialist report replaced',permissions:'Access changed'};
+  // Only scoped, opaque codes and public labels leave the diagnostic snapshot.
+  const activityChannels={notifications:'Notifications',brain:'Agent Brain',history:'Chat history',eyes:'Agent Eyes',combined:'Multiple sources'};
+  function assessmentChanges(record) {
+    const facts=[];
+    for(const item of Array.isArray(record?.input_changes)?record.input_changes.slice(0,6):[]){
+      if(!item||typeof item.input_code!=='string'||!(/^[a-f0-9]{10}$/).test(item.input_code)
+        ||!Object.hasOwn(changeLabels,item.changed_source)||!Object.hasOwn(changeKinds,item.change_kind)
+        ||!Object.hasOwn(changeSteps,item.change_checkpoint)||!Object.hasOwn(changeDetails,item.detail))continue;
+      const channel=item.changed_source==='activity_situations'&&Object.hasOwn(activityChannels,item.channel)?activityChannels[item.channel]:'';
+      facts.push([[changeLabels[item.changed_source],channel,item.input_code].filter(Boolean).join(' · '),
+        changeDetails[item.detail]+' · '+changeSteps[item.change_checkpoint]]);
+    }
+    if(!facts.length)return [];
+    const count=record.ob1_change_count;
+    if(Number.isInteger(count)&&count>facts.length&&count<=1024)facts.push(['Additional changed inputs',count-facts.length]);
+    if(record.ob1_rebuilt===1)facts.push(['Recent activity','Rebuilt once before sending the AI request']);
+    for(const [key,label] of [['ob1_jobs_held','Jobs withheld'],['ob1_ideas_held','Ideas withheld'],['ob1_finding_held','Combined finding withheld']]){
+      if(Number.isInteger(record[key])&&record[key]>0&&record[key]<=(key==='ob1_finding_held'?1:8))facts.push([label,record[key]]);
+    }
+    return facts;
+  }
+
   // Project the same closed evidence into the report and the visual inspector.
   // Never infer a key from current settings or carry an untrusted URL into DDD.
   function recoveryEvidence(failure, health) {
@@ -1233,6 +1258,7 @@
       if (Object.hasOwn(changeKinds,failure.change_kind)) facts.push(['Change',changeKinds[failure.change_kind]]);
       if (Object.hasOwn(changeSteps,failure.change_checkpoint)) facts.push(['Detected',changeSteps[failure.change_checkpoint]]);
     }
+    if(changed)facts.push(...assessmentChanges(failure));
     const latest=health?.latest_assessment_run, plan=latest?.recovery;
     if (changed && latest?.status==='failed' && latest.run_id===run && plan?.run_id===run &&
         ['fresh_review','normal'].includes(plan.mode) && initiativeDebugTime(plan.eligible_at)!=='—') {
@@ -1303,7 +1329,8 @@
     if (!Array.isArray(failures)) return [];
     const titles = new Map(debugSpecialists);
     return failures.slice(0,16).filter(failure => debugDashboardId(failure?.run_id) && titles.has(failure.specialist)).map(failure => ({
-      specialist:failure.specialist,title:`${titles.get(failure.specialist)} · Run ${failure.run_id}`,pairs:debugWorkflowFailureRows(failure,snapshot.initiative)
+      specialist:failure.specialist,title:`${titles.get(failure.specialist)} · Run ${failure.run_id}`,
+      recovered:recoveryEvidence(failure,snapshot.initiative).recovered,pairs:debugWorkflowFailureRows(failure,snapshot.initiative)
     }));
   }
 
@@ -1383,7 +1410,9 @@
       if (Number.isSafeInteger(assessment.queued) && assessment.queued >= 0 && assessment.queued <= 8) {
         currentRows.push(['Jobs queued by this assessment',assessment.queued]);
       }
-      if (assessment.outcome === 'idle') currentRows.push(['Assessment result','No new work identified']);
+      const changes=assessmentChanges(assessment);
+      if(changes.length)currentRows.push(['Input review','Verified inputs · Run '+assessment.run_id],...changes);
+      if (assessment.outcome === 'idle') currentRows.push(['Assessment result','No new jobs assigned']);
       if (assessment.outcome === 'existing_assignments') currentRows.push(['Assessment result','Work was already assigned']);
       if (Number.isSafeInteger(assessment.opportunities_discarded) && assessment.opportunities_discarded > 0
         && assessment.opportunities_discarded <= 8) {
@@ -1391,7 +1420,7 @@
       }
       if (Number.isSafeInteger(assessment.activity_sources_omitted) && assessment.activity_sources_omitted > 0
         && assessment.activity_sources_omitted <= 8) {
-        currentRows.push(['Outdated Recent activity items skipped',assessment.activity_sources_omitted]);
+        currentRows.push([changes.length?'Outdated inputs skipped before planning':'Outdated Recent activity items skipped',assessment.activity_sources_omitted]);
       }
     }
     const rejection = health.assessment_error;
@@ -1459,9 +1488,10 @@
         for (const group of marketing.groups) lines.push('',group.title,...group.pairs.map(format));
       }
       const failures = debugWorkflowFailures(snapshot);
-      if (failures.length) {
-        lines.push('','Recent workflow failures');
-        for (const group of failures) lines.push('',group.title,...group.pairs.map(format));
+      for(const [title,groups] of [['Recent workflow failures · Needs review',failures.filter(f=>!f.recovered)],
+        ['Recovery history · Verified later',failures.filter(f=>f.recovered)]]){
+        if(groups.length)lines.push('',title);
+        for(const group of groups)lines.push('',group.title,...group.pairs.map(format));
       }
     }
     if (eyesLines.length) lines.push('',...eyesLines);
@@ -2075,7 +2105,7 @@
       const failures=failuresBySpecialist.filter(failure=>failure.specialist===id);
       const detail=debugSpecialistStatus(current,id,failures,signal);
       const rows=(detail.pairs||[]).map(([key,value])=>'  '+key+': '+value);
-      for(const failure of failures)rows.push('  Recorded failure: '+failure.title);
+      for(const failure of failures)rows.push((failure.recovered?'  Recovered: ':'  Recorded failure: ')+failure.title);
       if(!rows.length)rows.push('  No worker or source details in this snapshot.');
       return [parts.join(' · '),...rows].join('\n');
     });
@@ -2209,7 +2239,7 @@
       if (!live()) return;
       current.visual = mount(current.panel, {
         conversationId: current.conversationId, agentId: pageAgent,
-        specialists: debugSpecialists, live, recoveryEvidence, keySettings:cfg.debugKeySettings,
+        specialists: debugSpecialists, live, recoveryEvidence, assessmentChanges, keySettings:cfg.debugKeySettings,
         fallback() { fallBackToDebugReport(current); },
         inspect(id) { if (live()) current.tiles.get(id)?.button.click(); }
       });

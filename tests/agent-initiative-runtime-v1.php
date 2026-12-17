@@ -972,6 +972,8 @@ runtime_check($laterFailure['last_assessment']['run_id']===$displacedRun
     &&$laterFailure['latest_assessment_run']['reason_code']==='assessment_sources_changed',
     'a failure that actually occurred after the verified Assessment stays current in the Assessment lane');
 
+require __DIR__.'/fixtures/ob1-plan-recovery-v1.php';
+
 // The worker health suite reuses this fixture and starts from a fresh policy.
 vp3_initiative_chat_v1($pdo,$user,vp3_agent_chat_principal_v380($user,null),['conversation_id'=>42],'off',null);
 

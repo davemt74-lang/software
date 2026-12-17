@@ -504,7 +504,9 @@ try {
   const panelRow=locator('.ddd-runtime [data-do=assessment]');
   const issue=async id=>{
     await click('recovery');
-    await locator('.ddd-inside [data-event="failure:'+id+'"]').click();
+    const button=locator('.ddd-inside [data-event="failure:'+id+'"]');
+    if(!await button.isVisible())await locator('.ddd-recovered summary').click();
+    await button.click();
   };
   const settings=locator('.ddd-inside .ddd-settings');
   const report=async()=>{await locator('[data-initiative-debug-copy]').click();return page.evaluate(()=>window.report);};
@@ -622,6 +624,55 @@ try {
     await dismiss();fault=503;await refresh();await click('recovery');
     check(await locator('.ddd-issue[data-level=good]').count()===0 && !mutations.length,'stale read cannot claim recovery');
     await dismiss();fault=0;
+  });
+  await suite('Independent OB1 changes and recovery history',async check=>{
+    const event={changed_source:'calendar',change_kind:'revised',change_checkpoint:'before_save',
+      input_code:'cdf1234500',detail:'title'};
+    completedReview={run_id:212,at:when(80),outcome:'assignments_queued',queued:1,
+      input_changes:[event,{...event,input_code:'PRIVATE_ID',detail:'SECRET_CHANGE'}],
+      ob1_jobs_held:1,ob1_ideas_held:1,ob1_finding_held:1};
+    outcomeRun={...completedReview,status:'completed'};
+    reasonRows=[changed,{...denied,run_id:214,at:when(85)}];
+    proof=[];workerState='fresh';await refresh();
+    await click('recovery');
+    const history=locator('.ddd-recovered');
+    check(await history.count()===1&&!await history.evaluate(n=>n.open),'verified history starts closed');
+    check(await locator('[data-event="failure:214"]').isVisible()&&!await locator('[data-event="failure:202"]').isVisible(),
+      'a newer outstanding issue is visible independently');
+    check((await page.locator('.ddd-group-title').first().innerText()).includes('1')&&(await text('.ddd-recovered summary')).includes('1'),'counts are separate');
+    await shot('changes');
+    await history.locator('summary').focus();await page.keyboard.press('Enter');
+    check((await history.innerText()).includes('Run 212')&&!(await history.innerText()).includes('Run 214'),'history links the later proof');
+    await locator('[data-event="saved-review"]').tap();
+    check((await detailText()).includes('Jobs withheld')&&(await detailText()).includes('Ideas withheld'),'saved and withheld work are distinct');
+    check((await detailText()).includes('Calendar · cdf1234500')&&(await detailText()).includes('Title changed'),'input and change are identified');
+    check(await fitsDialog()&&!(await detailText()).includes('PRIVATE_ID'),'narrow view and privacy');
+    await dismiss();await panelRow.click();
+    check((await detailText()).includes('Before saving')&&(await detailText()).includes('Combined finding withheld'),'assessment includes validation point');
+    await dismiss();const copy=await report();
+    check(copy.includes('Recovery history')&&copy.includes('Needs review')&&copy.includes('cdf1234500'),'downloadable evidence is grouped');
+    check(!/SECRET_CHANGE|PRIVATE_ID/.test(copy)&&!mutations.length,'no raw data, writes or retry');
+  });
+  await suite('Recent activity before request',async check=>{
+    const event={changed_source:'activity_situations',change_kind:'revised',change_checkpoint:'before_request',
+      input_code:'aabb001122',detail:'title',channel:'notifications'};
+    reasonRows=Array.from({length:8},(_,i)=>({...changed,...event,run_id:200+i,at:when(i)}));
+    completedReview={run_id:220,at:when(99),outcome:'idle',queued:0,input_changes:[event],ob1_rebuilt:1};
+    outcomeRun={...completedReview,status:'completed'};await refresh();await click('recovery');
+    const group=locator('.ddd-recovered');
+    check(!await group.evaluate(n=>n.open),'history defaults closed');
+    check((await group.innerText()).includes('Recovery history · 8'),'eight separate entries');
+    check(!await locator('.ddd-issue[data-level=waiting]').isVisible(),'none pending');
+    check((await detailText()).includes('Latest saved review'),'saved work distinct from errors');
+    await group.locator('summary').tap();
+    check((await group.innerText()).includes('Run 220 verified a new assessment after 8 earlier reviews.'),'one recovery for multiple runs');
+    check(await group.locator('.ddd-issue').count()===8,'all run details preserved');
+    await dismiss();await panelRow.tap();
+    check((await detailText()).includes('Rebuilt once'),'bounded rebuild');
+    check((await detailText()).includes('Notifications')&&await fitsDialog(),'channel and layout');
+    await dismiss();const copy=await report();
+    check(copy.includes('Recent activity · Notifications · aabb001122')&&copy.includes('Before the AI request'),'receipt channel exported');
+    check(!mutations.length,'diagnostics do not invoke a new assessment');
   });
   await suite('Wireframe pose editor',async check=>{
     await page.setViewportSize({width:1366,height:855});
