@@ -18,4 +18,19 @@ for(const [label,wasVoice,matched,expected,proactive] of [
  assert.deepEqual(result.agent_context.voice_speaker,expected,label);assert.equal(result.agent_context.conversation_id,41);assert.equal(result.action,'send');
  if(proactive)assert.equal(guardReads,0,'A proactive reply retains only its own checked speaker context');
 }
-console.log('PARTICIPANT_CONTEXT_PAYLOAD=PASS (typed, matched/uncertain voice, checked/unmatched proactive replies)');
+{
+ const current={surface:'chat',conversation_id:41,user_agent_id:0,transcript_session_id:1,transcript_selected_text:'stale'};
+ let refreshes=0,finish;
+ const pending=new Promise(resolve=>finish=resolve);
+ const ctx={window:{STONEFELLOW_CHAT:{agentId:0}},AgentContext:{snapshot:()=>current,refresh:()=>{refreshes++;return pending;}}};
+ vm.createContext(ctx);vm.runInContext(code+';globalThis.attach=attachContext;',ctx);
+ const send=ctx.attach({action:'send',message:'hello',conversation_id:41,
+   agent_context:{transcript_session_id:2,transcript_selected_text:'selected'}});
+ const result=await Promise.race([send,new Promise(resolve=>setImmediate(()=>resolve(null)))]);
+ assert.ok(result,'Send must not wait for suggestion history');
+ assert.equal(result.agent_context.transcript_session_id,2);assert.equal(result.agent_context.transcript_selected_text,'selected');
+ assert.equal(refreshes,1);
+ finish({...current,conversation_id:42});
+ assert.equal((await ctx.attach({action:'send',conversation_id:42})).agent_context.conversation_id,42);
+}
+console.log('PARTICIPANT_CONTEXT_PAYLOAD=PASS (typed, matched/uncertain voice, checked/unmatched proactive replies, stalled suggestions)');
