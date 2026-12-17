@@ -27,4 +27,24 @@ function vp3_main_push_install_v1(PDO $pdo):void
         }
     }
     schema_metadata_ensure_index($pdo,'vp3_main_push_v1','main_push_owner',['owner_user_id','conversation_id','attempt_epoch']);
+    if(!schema_metadata_column_exists($pdo,'vp3_main_push_v1','allow_preview')){
+        $pdo->exec("ALTER TABLE vp3_main_push_v1 ADD COLUMN allow_preview SMALLINT NOT NULL DEFAULT 0");
+    }
+    // Only opaque references and timestamps. No copies of personal content, endpoints or credentials.
+    $engine=$mysql?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin':'';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_main_pending_v2 (
+        installation CHAR(32) NOT NULL, kind VARCHAR(50) NOT NULL, source_ref VARCHAR(64) NOT NULL,
+        created_epoch BIGINT NOT NULL, PRIMARY KEY (installation,kind,source_ref),
+        FOREIGN KEY (installation) REFERENCES vp3_main_push_v1(installation) ON DELETE CASCADE
+    )".$engine);
+    schema_metadata_ensure_index($pdo,'vp3_main_pending_v2','main_pending_time',['installation','created_epoch']);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_main_receipts_v2 (
+        event_ref CHAR(32) PRIMARY KEY, installation CHAR(32) NOT NULL, proof_hash CHAR(64) NULL,
+        category VARCHAR(50) NOT NULL, post_epoch BIGINT NOT NULL, attempt_epoch BIGINT NOT NULL,
+        accepted_epoch BIGINT NOT NULL DEFAULT 0, observed_epoch BIGINT NOT NULL DEFAULT 0,
+        outcome VARCHAR(24) NOT NULL DEFAULT 'uncertain',
+        FOREIGN KEY (installation) REFERENCES vp3_main_push_v1(installation) ON DELETE CASCADE
+    )".$engine);
+    schema_metadata_ensure_index($pdo,'vp3_main_receipts_v2','main_history',['installation','attempt_epoch']);
+    schema_metadata_ensure_index($pdo,'vp3_main_receipts_v2','main_prune',['attempt_epoch']);
 }

@@ -73,3 +73,20 @@ function vp3_cloud_alert_run_v1(PDO $pdo,int $now,?callable $exchange=null,strin
         return 'checked';
     }finally{fclose($lock);}
 }
+
+/** Bounded event-only passes. Recheck durable work between passes, give the
+ * scheduled worker its lock back, and never update the scheduled heartbeat.
+ * A slow provider is allowed to finish an in-flight pass before we stop. */
+function vp3_cloud_alert_drain_v2(PDO $pdo,?callable $exchange=null):string
+{
+    $deadline=hrtime(true)+3500000000;
+    $checked=false;
+    for($pass=0;$pass<6&&hrtime(true)<$deadline;$pass++){
+        $state=vp3_cloud_alert_run_v1($pdo,time(),$exchange,'event');
+        if($state==='busy'){usleep(100000);continue;}
+        if($state!=='checked')return $state==='idle'&&$checked?'checked':$state;
+        $checked=true;
+        if(!vp3_cloud_alert_due_v1($pdo,time()))break;
+    }
+    return $checked?'checked':'busy';
+}

@@ -106,3 +106,7 @@ body.chat-notification-drawer-open{overflow:hidden}
 .main-push-panel button[hidden]{display:none}
 .main-push-panel button:disabled{opacity:.6;cursor:default}
 .main-push-panel p{margin:4px 0 0;line-height:1.4;font-size:.8rem;color:#475569}
+.main-push-panel label:not([hidden]){display:flex;align-items:center;gap:7px;font-size:.79rem;margin-top:6px;cursor:pointer;min-height:30px}
+.main-push-panel input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:#125c68}
+#chatNotificationButton[data-main-alert-check]{position:relative}
+#chatNotificationButton[data-main-alert-check]::after{content:"";position:absolute;bottom:2px;right:2px;width:7px;height:7px;border-radius:50%;background:#c36b10;box-shadow:0 0 0 1.5px #fff;pointer-events:none}

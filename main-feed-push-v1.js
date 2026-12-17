@@ -18,12 +18,23 @@
     worker_unavailable:'No recent notification worker run. Check the cron command in Admin → Phone.',
     transport_unavailable:'The server cannot send alerts. Check its PHP runtime in Admin → Phone.'
   };
-  const outcomes={queued:'Test queued. Waiting for the worker.',accepted:'Push service accepted the alert. Display unconfirmed.',
+  const outcomes={not_displayed:'The device could not display the last alert. Check notification settings.',queued:'Test queued. Waiting for the worker.',accepted:'Push service accepted the alert. Display unconfirmed.',
     shown:'This app reported showing the last notification.',uncertain:'The last send could not be confirmed.',
     failed:'The last alert failed. Check Admin → Phone.',retry:'Waiting to retry delivery.',expired:'Subscription expired. Reconnect to resume.',
     unavailable:'The last delivery check failed. The worker will check again.'};
-  let reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test;
-  function say(text){report.textContent=text;}
+  let reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
+  const store=id=>'vp3-main-receipts:'+app.pathname+':'+id;
+  function hint(message){
+    const bell=document.getElementById?.('chatNotificationButton');
+    if(!bell)return;
+    bell.toggleAttribute('data-main-alert-check',!!message);
+    bell.title=message?'Activity Center · '+message:'Activity Center';
+  }
+  function say(text){if(report)report.textContent=text;else hint(text);}
+  function flush(){
+    if(data?.subscribed&&reg?.active&&data.installation)
+      reg.active.postMessage?.({action:'flush_receipts',installation:data.installation});
+  }
   async function send(action,extra={}){
     const controller=new AbortController(),stop=setTimeout(()=>controller.abort(),10000);
     try{
@@ -39,30 +50,52 @@
   }
   function render(){
     const on=data.subscribed&&Notification.permission==='granted';
+    const hidden=!on||data.expanded!==true;
+    const issue=Notification.permission==='denied'?'Allow notifications for VP3 in device settings.'
+      :stateLabels[data.state]||(data.expanded===false?'Run Database Upgrade for all owner alerts.'
+      :data.result==='expired'?'Reconnect notifications on this device.'
+      :!on?'Main Feed alerts are off here. Connected Phone has separate settings.':'');
+    hint(issue);
+    if(!host)return;
+    preview.parentElement.hidden=hidden;
+    preview.checked=on&&data.preview===true;
+    preview.disabled=busy||hidden;
     button.hidden=false;
-    button.textContent=on?'Turn off':data.result==='expired'?'Reconnect':'Turn on';
+    button.textContent=on?'Turn off':data.result==='expired'||(sub&&Notification.permission==='granted')?'Reconnect':'Turn on';
     button.disabled=busy||(!on&&(!data.application_server_key||data.state==='off'||Notification.permission==='denied'));
     test.hidden=!on;
     test.disabled=busy||data.state!=='ready'||data.result==='queued';
-    say(stateLabels[data.state]||(Notification.permission==='denied'?'Allow notifications for VP3 in device settings.'
-      :outcomes[data.result]||(on?'On for this installation. Send a test to check delivery.':'Receive email and other Main Feed alerts when Chat is closed.')));
+    const seconds=Number.isSafeInteger(data.display_seconds)&&data.result==='shown'?' Display receipt +'+data.display_seconds+'s.':'';
+    const detail=outcomes[data.result]||'';
+    say((on?'On for this device. ':'')+(issue||(detail||'Send a test to check delivery.'))+
+      (issue&&on&&detail?' '+detail:'')+seconds);
   }
   async function check(){
     if(apple&&!installed()){say('In Safari, share this Chat to Add to Home Screen. Open VP3 from that icon and turn on alerts.');return;}
     if(!window.isSecureContext||!navigator.serviceWorker||!('PushManager' in window)||!window.Notification||!window.caches||!crypto.subtle){
       say('Push is unavailable in this browser. Open the installed app over HTTPS.');return;
     }
-    reg=await navigator.serviceWorker.register(worker.href,{scope:app.href,updateViaCache:'none'});
-    if(!reg.active)reg=await navigator.serviceWorker.ready;
-    if(reg.scope!==app.href||reg.active?.scriptURL!==worker.href||!reg.pushManager)throw Error('Main Feed worker unavailable.');
-    sub=await reg.pushManager.getSubscription();
-    endpointHash=sub?await hash(sub.endpoint):'';
+    // Status checks must never install a worker while Chat is starting.
+    // A fresh browser has no local endpoint until the owner chooses Turn on.
+    reg=null;sub=null;endpointHash='';
+    if(Notification.permission==='granted'){
+      const existing=await navigator.serviceWorker.getRegistration?.(app.href);
+      if(existing?.scope===app.href&&existing.active?.scriptURL===worker.href&&existing.pushManager){
+        reg=existing;
+        sub=await reg.pushManager.getSubscription();
+        endpointHash=sub?await hash(sub.endpoint):'';
+      }
+    }
     data=await send('status');
-    if(data.subscribed&&Notification.permission==='granted')await caches.open(marker(data.installation));
+    if(data.subscribed&&Notification.permission==='granted'){
+      await caches.open(marker(data.installation));
+      flush();
+    }
   }
   async function run(fn){
     if(busy)return;
     busy=true;clearTimeout(timer);button.disabled=test.disabled=true;
+    preview.disabled=true;
     let ok=false;
     try{await fn();ok=true;}
     catch(error){say(error.name==='Error'?error.message:'Could not confirm alerts. Reopen Activity Center and try again.');}
@@ -70,8 +103,9 @@
       busy=false;
       if(ok&&data)render();
       if(!ok){button.hidden=false;button.textContent='Check again';button.disabled=false;test.hidden=true;data=null;}
-      if(ok&&data&&['queued','accepted','uncertain','retry'].includes(data.result)&&!host.closest('[hidden]')){
-        timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(check);},8000);
+      if(ok&&data&&!host.closest('[hidden]')){
+        const watching=['queued','accepted','uncertain','retry'].includes(data.result);
+        timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(check);},watching?3000:60000);
       }
     }
   }
@@ -80,6 +114,7 @@
     if(data.subscribed&&Notification.permission==='granted'){
       const id=data.installation;
       await caches.delete(marker(id));
+      await caches.delete(store(id));
       await send('disable',{installation:id});
       data={...data,subscribed:false,installation:null,result:null};
       try{await sub?.unsubscribe();}catch{/* The server already removed this endpoint. */}
@@ -89,6 +124,10 @@
     }
     // The permission request must start inside the user's tap.
     if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')return;
+    reg=await navigator.serviceWorker.register(worker.href,{scope:app.href,updateViaCache:'none'});
+    if(!reg.active)reg=await navigator.serviceWorker.ready;
+    if(reg.scope!==app.href||reg.active?.scriptURL!==worker.href||!reg.pushManager)throw Error('Main Feed worker unavailable.');
+    sub=await reg.pushManager.getSubscription();
     const key=decode(data.application_server_key);
     const oldKey=sub?.options?.applicationServerKey;
     if(sub&&(data.result==='expired'||(oldKey&&String(new Uint8Array(oldKey))!==String(key)))){
@@ -106,6 +145,15 @@
       host=document.createElement('section');host.className='main-push-panel';
       host.innerHTML='<div><strong>Main Feed notifications</strong><button type="button" hidden></button><button type="button" hidden>Send test</button></div><p role="status">Checking this installation…</p>';
       [button,test]=host.querySelectorAll('button');report=host.querySelector('p');
+      const label=document.createElement('label');label.hidden=true;
+      preview=document.createElement('input');preview.type='checkbox';
+      label.append(preview,' Show phone names and Chat previews on this device');
+      host.append(label);
+      preview.addEventListener('change',event=>{
+        if(!event.isTrusted||!data?.subscribed||busy)return;
+        const value=preview.checked;
+        void run(async()=>{data=await send('preview',{installation:data.installation,preview:value});});
+      });
       const head=drawer.querySelector('.chat-notification-drawer-head');
       const wrap=document.createElement('div');head.replaceWith(wrap);wrap.append(head,host);
       button.addEventListener('click',event=>{if(event.isTrusted)void run(toggle);});
@@ -114,6 +162,20 @@
       });});
       document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!drawer.hidden)void run(check);});
     }
-    void run(check);
+    if(!busy)void run(check);
   };
+  // Reconcile the local permission, service worker, endpoint and signed-in
+  // account without asking for permission or enabling a new subscription.
+  async function inspect(){
+    if(busy||document.hidden)return;
+    if(host&&!host.closest('[hidden]')){void run(check);return;}
+    busy=true;
+    try{await check();if(data)render();}
+    catch{hint('Open to check Main Feed alerts.');}
+    finally{busy=false;}
+  }
+  window.addEventListener('online',()=>{flush();void inspect();});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&(!host||host.closest('[hidden]')))void inspect();});
+  if(document.readyState==='complete')void inspect();
+  else window.addEventListener('load',()=>void inspect(),{once:true});
 })();

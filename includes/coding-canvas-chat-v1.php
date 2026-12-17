@@ -11,6 +11,8 @@ function vp3_coding_canvas_chat_save_v1(PDO $pdo,array $user,int $agentId,int $c
     $pdo->prepare("INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json,created_at)
         VALUES (?,NULL,'assistant',?,?,CURRENT_TIMESTAMP)")->execute([$cid,'A private app draft is ready.',$context]);
     $messageId=(int)$pdo->lastInsertId();
+    require_once __DIR__.'/cloud-alert-wake-v1.php';
+    vp3_cloud_alert_wake_v1($pdo);
     if (column_exists('chat_conversations','updated_at')) {
         $statement=$pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?');
         $statement->execute([$cid,$owner]);

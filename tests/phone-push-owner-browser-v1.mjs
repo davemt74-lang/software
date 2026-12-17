@@ -59,6 +59,7 @@ try{
  await page.evaluate(id=>ownerPhone.bind({id,name:'Other phone',status:'approved'},true),second);await page.getByText('No saved notifications for this phone.').waitFor();
  release();hold=false;await page.waitForTimeout(50);check(await page.getByText('No saved notifications for this phone.').count()===1,'late old-phone test response cannot populate newly selected phone');
  await page.evaluate(()=>ownerPhone.bind(null,false));check(await page.locator('#owner').isHidden(),'disconnect clears and hides the selected phone panel');
+ await (await import('./fixtures/main-feed-owner-browser-v2.mjs')).testMainPanel(browser);
  check(errors.length===0,'Chrome executes shipped notification modules without page errors');
  console.log('PHONE_PUSH_OWNER_BROWSER_V1=PASS ('+tests+' checks; actual Chrome, shipped modules, no real push provider)');
 }finally{if(release)release();if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}

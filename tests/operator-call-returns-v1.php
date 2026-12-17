@@ -134,6 +134,10 @@ c(vp3_callback_reminder_tick_v1($pdo,null,$deadline)===0,'the reminder worker an
 $pdo=$reader;
 $q=$pdo->prepare('SELECT m.* FROM phone_callback_reminder_receipts_v1 r JOIN chat_messages m ON m.id=r.chat_message_id WHERE r.event_id=?');
 $q->execute([$event]);$message=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();$context=json_decode($message['context_json'],true);
+require_once dirname(__DIR__).'/includes/main-feed-push-sources-v2.php';
+$pushCaption=static fn(int $when)=>vp3_main_specialist_caption_v2($reader,user(),$binding,$message,$context,$when);
+c($pushCaption($deadline-1)===null&&$pushCaption($deadline)==='It’s time to return a call.',
+    'Main Feed callback alert requires a currently due return and keeps caller details private');
 $projection=static function(PDO $connection,int $now)use($message,$context):?array{
     $history=vp3_callback_reminder_history_v1($connection,user(),0,11,$message,$context,$now);
     return json_decode($history['context_json'],true)['operator_brief']??null;
@@ -194,6 +198,7 @@ try{action('brief_callback_reschedule',$move);throw new LogicException('Stale ti
 catch(VP3PhoneWorkspaceException $e){c($e->httpStatus===409,'a stale appointment cannot reverse another device’s reschedule');}
 $pdo=$reader;
 $newDue=strtotime($move['date'].' 13:15 UTC');
+c($pushCaption($deadline)===null,'a rescheduled callback cannot push at the old deadline');
 c($projection($reader,$deadline)['reminder']==='scheduled'&&$projection($reader,$newDue)['reminder']==='due'
     &&vp3_callback_reminder_tick_v1($reader,null,$newDue)===0,'the original card reflects the new due time without another post');
 $pdo=$secondDevice;callback_fixture('outbound','completed',11,1,18);$pdo=$reader;

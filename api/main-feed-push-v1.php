@@ -16,7 +16,7 @@ try{
     $input=vp3_phone_http_json_v1();
     $pdo=db();
     vp3_phone_push_need_v1($pdo instanceof PDO,503);
-    if(($input['action']??null)==='displayed'){
+    if(in_array($input['action']??null,['displayed','not_displayed'],true)){
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         vp3_main_push_observed_v1($pdo,$input,time());
         vp3_phone_http_send_v1([]);

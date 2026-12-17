@@ -82,6 +82,24 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
             &&vp3_main_push_tick_v1($db,$retryAt,$send)==='accepted'&&count($writes)===3,'a confirmed temporary rejection retries exactly when backoff ends');
         require_once dirname(__DIR__,2).'/includes/cloud-delivery-status-v1.php';
         $scope=['owner_user_id'=>1,'user'=>$owner,'conversation_id'=>11,'agent_id'=>0];
+        require_once dirname(__DIR__,2).'/includes/agent-specialist-catalog-v1.php';
+        $db->exec('CREATE TABLE agent_workflow_runs(id INTEGER PRIMARY KEY,owner_user_id INTEGER,goal TEXT)');
+        $caption=static fn(array $meta,string $role='assistant')=>vp3_main_push_caption_v1($db,$owner,$scope,
+            ['role'=>$role,'user_id'=>null,'id'=>42,'context_json'=>json_encode($meta)],$now);
+        $initiative=['source'=>'agent_initiative','initiative_run_id'=>42];
+        foreach(vp3_specialist_catalog_v1() as $key=>$spec){
+            vp3_phone_sql_v1($db,'INSERT OR REPLACE INTO agent_workflow_runs VALUES(42,1,?)',
+                [json_encode(['coordination_route'=>['specialist'=>$key],'private'=>'do not disclose'])]);
+            ppd_check($caption($initiative)===$spec['label'].' has an update for you.','published initiative uses the '.$key.' label only');
+        }
+        $db->exec('UPDATE agent_workflow_runs SET owner_user_id=2');
+        ppd_check($caption($initiative)==='A new agent result is ready in Main Feed.'&&$caption($initiative,'user')===null,
+            'private workflow details from another owner and user text cannot supply a caption');
+        foreach(['phone_feed_reference','agent_initiative_morning_brief','advertising_budget_notice','agent_coding_canvas',
+            'music_folder_review_v1','agent_curiosity_activity','improvement_review_v1'] as $source){
+            ppd_check($caption(['source'=>$source])!==null,'saved '.$source.' card has an owner alert');
+        }
+        ppd_check($caption(['source'=>'unrelated'])===null,'unrecognized cards stay quiet');
         $other=$scope;$other['conversation_id']=21;
         $db->beginTransaction();$post(11);
         ppd_check(!vp3_cloud_alert_due_v1($db,$now+45),'never start delivery from an open transaction');
@@ -119,6 +137,61 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         $post(11);
         ppd_check(vp3_cloud_alert_run_v1($db,$now+49,$busy)==='checked'&&!vp3_cloud_alert_due_v1($db,$now+50),'event respects backoff on a known rejection');
         ppd_check(vp3_cloud_alert_run_v1($db,$now+80,$fast,'minute')==='checked'&&$eventWrites===2,'minute runner recovers the rejected delivery');
+        // The transport double can observe an acknowledgement before the sender
+        // returns, and can deliver two real proofs in reverse order.
+        $mainStatus=$control('status',$identity);
+        ppd_check($mainStatus['expanded']&&!$mainStatus['preview'],'owner preview starts private');
+        ppd_check($control('preview',$identity+['preview'=>true])['preview'],'explicit preview is scoped to this installation');
+        $control('preview',$identity+['preview'=>false]);
+        $known=static function()use($db):array{
+            $event=$db->query('SELECT last_event FROM vp3_main_push_v1')->fetchColumn();
+            $proof=vp3_phone_push_b64_v1(random_bytes(32));$hash=hash('sha256',$proof);
+            vp3_phone_sql_v1($db,'UPDATE vp3_main_push_v1 SET proof_hash=? WHERE last_event=?',[$hash,$event]);
+            vp3_phone_sql_v1($db,'UPDATE vp3_main_receipts_v2 SET proof_hash=? WHERE event_ref=?',[$hash,$event]);
+            return compact('event','proof');
+        };
+        $stamp=$now+85;$post(11);$post(11);
+        vp3_phone_sql_v1($db,'UPDATE chat_messages SET created_at=? WHERE id>(SELECT cursor_id FROM vp3_main_push_v1)',[gmdate('Y-m-d H:i:s',$stamp)]);
+        $early=static function()use($known,$db,$stamp){
+            vp3_main_push_observed_v1($db,$known(),$stamp);
+            return ppd_accepted();
+        };
+        ppd_check(vp3_main_push_tick_v1($db,$stamp,$early)==='accepted'
+            &&$control('status',$identity)['result']==='shown'&&vp3_cloud_alert_due_v1($db,$stamp),
+            'early display survives provider completion without the sixty-second hold');
+        ppd_check(vp3_main_push_tick_v1($db,$stamp,$fast)==='accepted','another post can send in the same second');
+        $first=$known();$post(11);
+        vp3_main_push_tick_v1($db,$stamp,$fast);$second=$known();
+        vp3_main_push_observed_v1($db,$second+['action'=>'not_displayed'],$stamp+1);
+        vp3_main_push_observed_v1($db,$first,$stamp+2);
+        vp3_main_push_observed_v1($db,$second,$stamp+3);
+        $outcome=static fn(array $e)=>vp3_phone_sql_v1($db,'SELECT outcome FROM vp3_main_receipts_v2 WHERE event_ref=?',[$e['event']])->fetchColumn();
+        ppd_check($outcome($first)==='shown'&&$outcome($second)==='not_displayed','reverse-order receipts retain both outcomes without replay');
+        ppd_check($control('status',$identity)['result']==='not_displayed'&&!$control('status',$identity)['observed'],
+            'failed display never creates a successful display time');
+        $db->exec("CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0)");
+        $notice=static function(int $n,int $account=1)use($db,$stamp){
+            vp3_phone_sql_v1($db,"INSERT INTO notifications(id,user_id,type) VALUES(?,?,'github_update')",[$n,$account]);
+            vp3_main_queue_v2($db,$account,'github_update',(string)$n,$stamp);
+        };
+        $db->beginTransaction();$notice(100);$db->rollBack();$notice(101,2);
+        vp3_main_queue_v2($db,1,'connected_phone_activity','101',$stamp);
+        ppd_check(!vp3_cloud_alert_due_v1($db,$stamp),'rollback, another owner and a Chat echo leave no work');
+        $notice(102);vp3_main_queue_v2($db,1,'github_update','102',$stamp);
+        $db->exec('UPDATE notifications SET is_read=1 WHERE id=102');
+        ppd_check(vp3_main_push_tick_v1($db,$stamp,$fast)==='idle','already-read activity stays quiet');
+        $notice(103);vp3_main_queue_v2($db,1,'github_update','103',$stamp);
+        ppd_check(vp3_main_push_tick_v1($db,$stamp,$busy)==='retry'
+            &&!vp3_cloud_alert_due_v1($db,$stamp+28)&&vp3_main_push_tick_v1($db,$stamp+30,$fast)==='accepted'
+            &&!vp3_cloud_alert_due_v1($db,$stamp+30),'native alerts honor retry backoff and do not repeat');
+        $db->exec("UPDATE vp3_main_push_v1 SET next_at=0");
+        $countBefore=$eventWrites;
+        for($i=0;$i<5;$i++)$post(11);
+        ppd_check(vp3_cloud_alert_drain_v2($db,$fast)==='checked'&&$eventWrites===$countBefore+5
+            &&!vp3_cloud_alert_due_v1($db,time()),'a burst of five posts drains across bounded event passes');
+        $snapshot=vp3_delivery_status_v1($db,$scope,$stamp+120);
+        ppd_check($snapshot['main_day']['rejected']===1&&$snapshot['main_day']['unconfirmed']>0
+            &&$snapshot['main_day']['prompt']>=1,'five-second metrics separate rejection and missing receipts');
         $post(11);
         $control('disable',$identity);
         ppd_check(vp3_main_push_tick_v1($db,$now,$send)==='idle'&&count($writes)===3,'Off cancels pending Main Feed notifications');

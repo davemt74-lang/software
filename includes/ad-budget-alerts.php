@@ -86,6 +86,8 @@ function ad_budget_announce(PDO $db,array $user,int $agent,int $cid,int $now,arr
             ad_query($db,"INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)",
                 [$cid,$message,json_encode($context,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s',$now)]);
             $messageIds[]=$mid=(int)$db->lastInsertId();
+            require_once __DIR__.'/cloud-alert-wake-v1.php';
+            vp3_cloud_alert_wake_v1($db);
             if($only===null&&schema_metadata_table_exists($db,'vp3_specialist_events_v1')){
                 require_once __DIR__.'/specialist-events-v1.php';
                 $binding=vp3_specialist_event_binding_v1($db,(int)$user['id'],$agent,$cid);

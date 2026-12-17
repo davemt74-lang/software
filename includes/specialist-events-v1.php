@@ -95,6 +95,8 @@ function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text): int
     $db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")
         ->execute([$row['chat_id'],$text,$context,$now]);
     $id=(int)$db->lastInsertId();
+    require_once __DIR__.'/cloud-alert-wake-v1.php';
+    vp3_cloud_alert_wake_v1($db);
     $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$row['chat_id'],$row['owner_id']]);
     return $id;
 }

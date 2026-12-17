@@ -7,7 +7,7 @@ import {startMusicIntakeFixture,intakeDescriptor} from './music-intake-fixture-v
 
 const f=await startMusicIntakeFixture();
 try {
-  for(const file of ['api/music-folder-v1.php','includes/music-folder-v1.php','includes/main-feed-v1.php','includes/schema-metadata.php']){
+  for(const file of ['api/music-folder-v1.php','includes/music-folder-v1.php','includes/main-feed-v1.php','includes/schema-metadata.php','includes/cloud-alert-wake-v1.php']){
     fs.copyFileSync(file,path.join(f.root,file));
   }
   const route=f.base+'/api/music-folder-v1.php';

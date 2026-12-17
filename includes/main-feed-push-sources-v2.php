@@ -1,0 +1,178 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/schema-metadata.php';
+require_once __DIR__.'/cloud-alert-wake-v1.php';
+
+/** Exactly one carrier per event. Chat handles paired messages, assignments, calls,
+ * Gmail arrivals and published results. Never relay the whole Activity Center. */
+function vp3_main_notice_labels_v2():array
+{
+    return [
+        'phone_response'=>'A phone responded to your request.',
+        'phone_editor'=>'A phone submitted media for review.',
+        'phone_stream'=>'A phone started streaming.',
+        'phone_ai_budget'=>'Phone usage needs your attention.',
+        'phone_trip_reply'=>'A phone replied to your trip update.',
+        'phone_drive_discovery'=>'There are stops to review on your route.',
+        'place_reminder'=>'A place reminder is due.',
+        'place_list'=>'Your place list is ready.',
+        'github_update'=>'A GitHub update is ready for review.',
+        'agent_email_followup'=>'An email follow-up is ready.',
+        'agent_email_followthrough'=>'An email follow-up needs attention.',
+        'training_reminder'=>'Your next training lesson is due.',
+        'profile_commerce_order_paid'=>'A new order needs review.',
+        'production_task_reminder'=>'A production task is due.',
+        'production_task_blocked'=>'A production task is blocked.',
+        'production_task_reply'=>'A production task received a reply.',
+        'production_task_due_changed'=>'A production deadline changed.',
+        'production_video_review_reminder'=>'A video review is due.',
+        'production_video_review_ready'=>'A video is ready for review.',
+        'video_meeting_updated'=>'A meeting changed.',
+        'video_meeting_cancelled'=>'A meeting was cancelled.',
+        'video_meeting_intelligence_ready'=>'Your meeting summary is ready.',
+        'radar_agent_access_request'=>'A visitor requested agent access.',
+        'radar_external_visit_needs_attention'=>'A site visitor needs attention.',
+        'radar_external_security_action'=>'Site activity needs review.',
+        'agent_token_balance'=>'Your agent balance needs attention.',
+    ];
+}
+
+/** Join the native write. A rollback leaves nothing for the dispatcher to send.
+ * No replay on enrollment, no implicit grants for a paired phone. */
+function vp3_main_queue_v2(PDO $pdo,int $owner,string $kind,string $ref,int $now):void
+{
+    if($kind!=='reminder'&&!isset(vp3_main_notice_labels_v2()[$kind]))return;
+    if(!schema_metadata_table_exists($pdo,'vp3_main_pending_v2'))return;
+    $sql="INSERT INTO vp3_main_pending_v2(installation,kind,source_ref,created_epoch)
+        SELECT s.installation,?,?,? FROM vp3_main_push_v1 s
+        WHERE s.owner_user_id=? AND s.last_result<>'expired'";
+    $sql.=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
+        ?' ON DUPLICATE KEY UPDATE source_ref=vp3_main_pending_v2.source_ref'
+        :' ON CONFLICT(installation,kind,source_ref) DO NOTHING';
+    $q=$pdo->prepare($sql);
+    $q->execute([$kind,$ref,$now,$owner]);
+    if($q->rowCount())vp3_cloud_alert_wake_v1($pdo);
+}
+
+/** Resolve from authoritative state at selection and again inside the claim.
+ * A target is a validated native reference, never a URL from a notification. */
+function vp3_main_native_v2(PDO $pdo,array $row,array $pending,int $now):?array
+{
+    $owner=(int)$row['owner_user_id'];$kind=$pending['kind'];$ref=$pending['source_ref'];
+    if((int)$pending['created_epoch']<=$now-3600)return null;
+    if($kind==='reminder'){
+        require_once __DIR__.'/agent-task-controls-v1.php';
+        if(!vp3_task_daily_ready_v2()||!preg_match('/^[a-f0-9]{32}$/D',$ref))return null;
+        $e=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminder_delivery_events_v2 WHERE owner_user_id=? AND event_ref=?',[$owner,$ref]);
+        if(!$e||!in_array($e['kind'],['due','followup'],true)||!vp3_task_daily_event_current_v2($pdo,$e,true,$now))return null;
+        return ['body'=>$e['kind']==='due'?'Your reminder is due.':'Your reminder needs a follow-up.','reminder'=>$ref];
+    }
+    $label=vp3_main_notice_labels_v2()[$kind]??null;
+    if(!$label||!ctype_digit($ref)||(int)$ref<1)return null;
+    if(!in_array($kind,['phone_response','phone_stream','phone_editor'],true)){
+        $notice=vp3_phone_sql_v1($pdo,'SELECT 1 FROM notifications WHERE user_id=? AND id=? AND type=? AND is_read=0',
+            [$owner,$ref,$kind])->fetchColumn();
+        return $notice?['body'=>$label,'notice'=>(int)$ref]:null;
+    }
+    require_once __DIR__.'/phone-notification-audit-v1.php';
+    $n=vp3_phone_sql_v1($pdo,'SELECT n.*,d.device_name FROM vp3_phone_owner_notices_v1 n
+        JOIN vp3_phone_devices_v1 d ON d.owner_user_id=n.owner_user_id AND d.id=n.device_id
+        AND d.token_hash=n.credential_hash AND d.device_status=\'approved\' AND d.expires_at>?
+        WHERE n.owner_user_id=? AND n.id=? AND n.kind=?',[$now,$owner,$ref,substr($kind,6)])->fetch(PDO::FETCH_ASSOC);
+    if(!$n||str_starts_with($n['source_ref'],'chat:')||!vp3_phone_owner_notice_source_v1($pdo,$n,$now))return null;
+    $who=!empty($row['allow_preview'])?vp3_phone_push_caption_v1($n['device_name'],40):'';
+    $action=match($n['kind']){
+        'stream'=>'started streaming',
+        'editor'=>str_starts_with($n['source_ref'],'recording:')?'submitted a camera recording':'submitted media for review',
+        default=>vp3_phone_request_receipt_v1($pdo,$n,$now)['description']??match(true){
+            str_starts_with($n['source_ref'],'capture:')=>'responded to a production assignment',
+            str_starts_with($n['source_ref'],'project:')=>'sent a project update',
+            default=>'responded to your request',
+        }
+    };
+    return ['body'=>($who?:'Your connected phone').' '.$action.'.','phone'=>$n['notice_ref']];
+}
+
+function vp3_main_pending_remove_v2(PDO $pdo,array $item):void
+{
+    vp3_phone_sql_v1($pdo,'DELETE FROM vp3_main_pending_v2 WHERE installation=? AND kind=? AND source_ref=?',
+        [$item['installation'],$item['kind'],$item['source_ref']]);
+}
+
+function vp3_main_next_native_v2(PDO $pdo,array $row,int $now):?array
+{
+    if(!schema_metadata_table_exists($pdo,'vp3_main_pending_v2'))return null;
+    $items=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_main_pending_v2 WHERE installation=?
+        ORDER BY created_epoch,kind,LENGTH(source_ref),source_ref LIMIT 24',[$row['installation']])->fetchAll(PDO::FETCH_ASSOC);
+    foreach($items as $item){
+        try{$data=vp3_main_native_v2($pdo,$row,$item,$now);}
+        catch(RuntimeException $e){
+            if($e instanceof PDOException||!in_array($e->getCode(),[401,403,404,409,410,422],true))throw $e;
+            $data=null;
+        }
+        if($data)return [$item,$data];
+        vp3_main_pending_remove_v2($pdo,$item);
+    }
+    return null;
+}
+
+/** Only saved assistant posts in the subscribed private Main Feed reach here.
+ * Body text, email content, links and caller details stay out of these captions. */
+function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $post,array $context,int $now):?string
+{
+    $source=$context['source']??'';
+    $owner=(int)$user['id'];$cid=$feed['conversation_id'];$agent=$feed['agent_id'];
+    if($source==='operator_callback_reminder'){
+        require_once __DIR__.'/operator-callback-reminders-v1.php';
+        $history=vp3_callback_reminder_history_v1($pdo,$user,$agent,$cid,$post,$context,$now,false);
+        $card=json_decode($history['context_json'],true);
+        return ($card['operator_brief']['reminder']??'')==='due'?'It’s time to return a call.':null;
+    }
+    if($source==='specialist_event_v1'){
+        if(!schema_metadata_table_exists($pdo,'vp3_specialist_events_v1')||!is_int($context['specialist_event_id']??null))return null;
+        $event=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_specialist_events_v1
+            WHERE id=? AND owner_id=? AND agent_id=? AND chat_id=? AND message_id=? AND state IN ('posted','recovered')",
+            [$context['specialist_event_id'],$owner,$agent,$cid,$post['id']])->fetch(PDO::FETCH_ASSOC);
+        if(!$event)return null;
+        require_once __DIR__.'/specialist-events-v1.php';
+        try{
+            vp3_specialist_event_scope_v1($pdo,$event);
+            if($event['kind']==='assignment'&&!vp3_specialist_event_task_v1($pdo,$event))return null;
+        }catch(RuntimeException $e){
+            if($e instanceof PDOException||!in_array($e->getCode(),[401,403,404,410],true))throw $e;
+            return null;
+        }
+        $label=vp3_specialist_catalog_v1()[$event['specialist']]['label']??'Specialist';
+        return match($event['kind']){
+            'opportunity'=>$label.' has a high-priority opportunity for you.',
+            'assignment'=>'You have a new production assignment.',
+            'test'=>$label.' delivered your test to Chat.',
+            'finding_due'=>$label.' has a finding due for review.',
+            'budget'=>'An advertising budget needs review.',
+            default=>null,
+        };
+    }
+    if($source==='agent_initiative'){
+        $id=$context['initiative_run_id']??null;
+        if(is_int($id)&&schema_metadata_table_exists($pdo,'agent_workflow_runs')){
+            $goal=vp3_phone_sql_v1($pdo,'SELECT goal FROM agent_workflow_runs WHERE id=? AND owner_user_id=?',[$id,$owner])->fetchColumn();
+            $meta=json_decode((string)$goal,true,32);
+            $family=$meta['coordination_route']['specialist']??null;
+            require_once __DIR__.'/agent-specialist-catalog-v1.php';
+            $catalog=vp3_specialist_catalog_v1();
+            if(is_string($family)&&isset($catalog[$family]))return $catalog[$family]['label'].' has an update for you.';
+        }
+        return 'A new agent result is ready in Main Feed.';
+    }
+    return match($source){
+        'phone_feed_reference'=>'A call update is ready.',
+        'agent_initiative_morning_brief'=>'Your morning briefing is ready.',
+        'advertising_budget_notice'=>'An advertising budget needs review.',
+        'agent_coding_canvas'=>'A Canvas draft is ready to review.',
+        'music_folder_review_v1'=>'A new song is ready for review.',
+        'agent_curiosity_activity'=>'Your next learning activity is ready.',
+        'improvement_review_v1'=>'An agent improvement is ready for review.',
+        default=>null,
+    };
+}
