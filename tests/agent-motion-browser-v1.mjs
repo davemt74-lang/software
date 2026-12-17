@@ -54,6 +54,16 @@ try{
  assert.ok(await page.evaluate(()=>calls.some(c=>c.face?.enabled===true&&c.hand?.enabled===false)));
  assert.equal(await page.evaluate(()=>maxConcurrent),1);
  pass('Pinch inference shares the existing video and serialized detector; face scans restore their own options');
+ const shared=await page.evaluate(async()=>{
+   const api=VP3AgentEyes,id=api.motionSource().capture_id,c=new AbortController();
+   const same=await api.detectBodyFrame(id,c.signal,v=>v.srcObject===camera&&!window.activeDetections);
+   const stale=await api.detectBodyFrame('old-session',c.signal,()=>false);
+   c.abort();
+   const cancelled=await api.detectBodyFrame(id,c.signal,()=>false);
+   return {same,stale,cancelled,acquisitions};
+ });
+ assert.deepEqual(shared,{same:true,stale:null,cancelled:null,acquisitions:1});
+ pass('DDD shares the authorized video and rejects stale or cancelled body work');
  await page.waitForFunction(()=>VP3AgentMotion.diagnostics().metrics?.inferred>=3);
  const runtime=await page.evaluate(()=>VP3AgentMotion.diagnostics());
  assert.equal(runtime.runtime_version,'pacing-metrics-v1');assert.equal(runtime.pinch_version,'1.7.0');

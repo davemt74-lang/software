@@ -393,3 +393,45 @@
 @media (prefers-reduced-motion:reduce) {
   .ddd .ddd-viz * {animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+/* Shared display box keeps the flow endpoints attached through every orbit. */
+.ddd .ddd-interactive .ddd-person {visibility:hidden}
+.ddd .ddd-interactive .ddd-body {bottom:65px}
+.ddd .ddd-interactive .pose-stage {
+  position:absolute;height:min(100%,85cqw);width:auto;aspect-ratio:2/3;top:50%;left:50%;
+  transform:translate(-48.85%,-50%);max-width:none;user-select:none;
+}
+.ddd .pose-stage canvas {position:absolute;inset:0;width:100%;height:100%;display:block}
+.ddd .pose-dots {cursor:grab;touch-action:none}
+.ddd .pose-dots:active {cursor:grabbing}
+.ddd .ddd-motion {position:absolute;inset:auto 0 5px;display:flex;align-items:center;justify-content:center;gap:5px;z-index:3}
+.ddd .ddd-motion>span {display:flex;gap:5px;align-items:center;justify-content:center}
+.ddd .ddd-motion>small {position:absolute;bottom:calc(100% + 3px);font-size:11px;color:#17416e;max-width:100%;text-align:center;background:#f4f9ffeb;border-radius:7px;padding:1px 6px}
+.ddd .ddd-motion>small:empty {display:none}
+.ddd .ddd-motion select,.ddd .ddd-motion button {
+  font:600 clamp(11px,1.8cqw,14px)/1.15 system-ui,sans-serif;
+  border:1px solid #aecae7;border-radius:8px;background:#f6fbff;color:#143865;min-width:0;
+  height:34px;padding:0 7px;white-space:nowrap;cursor:pointer;box-sizing:border-box
+}
+.ddd .ddd-motion button[data-editor] {background:#075ee0;color:white;border-color:#075ee0}
+.ddd .ddd-motion button[aria-checked=true],.ddd .ddd-motion button[aria-pressed=true]{background:#d6f8f0;border-color:#55bda6;color:#045641}
+.ddd .ddd-motion [data-pipe]::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#8fa9be;margin-right:5px}
+.ddd .ddd-motion [aria-checked=true]::before {background:#039577}
+.ddd .ddd-motion select[data-angle]{max-width:98px}
+.ddd dialog.ddd-studio {position:fixed;inset:0;margin:auto;padding:0;border:none;border-radius:17px;background:#0a1625;width:min(1180px,96vw);height:min(900px,94dvh);max-height:100dvh;max-width:100vw;overflow:hidden}
+.ddd .ddd-studio::backdrop {background:#071a338f;backdrop-filter:blur(5px)}
+.ddd .studio-host {height:100%;display:block}
+@container (max-width:625px){
+  .ddd .ddd-motion {flex-direction:column;gap:4px}
+  .ddd .ddd-motion select,.ddd .ddd-motion button {height:30px;padding:0 7px;font-size:12px}
+  .ddd .ddd-motion select[data-angle]{max-width:86px}
+  .ddd .ddd-interactive .ddd-body {bottom:88px}
+}
+@media(max-width:960px){
+  .ddd .ddd-interactive .pose-stage {height:min(100%,90cqw)}
+  .ddd dialog.ddd-studio {width:100vw;height:100dvh;border-radius:0}
+}
+@media(max-width:610px){
+  .ddd .ddd-interactive .ddd-chats {bottom:60px}
+  .ddd .ddd-interactive {min-height:512px}
+}
