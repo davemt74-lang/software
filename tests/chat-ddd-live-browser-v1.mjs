@@ -140,6 +140,23 @@ try {
     check((await text('.ddd-metrics')).includes('3 active specialists'),'active count');
     check((await text('.ddd-metrics')).includes('$0.08'),'ledger estimate');
   });
+  // The one-second clock must update the worker button, never the latency
+  // cell beside it. Watch through a tick even if a live refresh also paints.
+  const footer=locator('.ddd-metrics');
+  const elapsed=await footer.evaluate(async node=>{
+    const worker=node.querySelector('[data-do="worker"]');
+    const before=worker.textContent;
+    const valid=()=>worker.nextElementSibling.textContent.startsWith('Latency ') &&
+      worker.getAttribute('aria-label').startsWith(worker.textContent+' · ');
+    let intact=valid();
+    const watch=new MutationObserver(()=>{intact&&=valid();});
+    watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true});
+    await new Promise(done=>setTimeout(done,2100));
+    watch.disconnect();
+    return {intact,advanced:before!==worker.textContent};
+  });
+  assert.ok(elapsed.intact,'Live uptime must preserve latency and its own accessible label');
+  assert.ok(elapsed.advanced,'The worker button clock should advance while live');
   await suite('Responsive canvas',async check=>{
     for (const [width,height] of [[1536,1024],[1366,768],[1024,768],[390,844],[320,568]]) {
       await page.setViewportSize({width,height}); await settle(580);await draws();

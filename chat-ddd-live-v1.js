@@ -1097,8 +1097,12 @@ export function mount(panel,options) {
     if (!current || paused || root.hidden || !options.live()) return;
     const now=Date.now();
     $('[data-do=live] time').textContent=stamp(now);
-    const uptime=$('.ddd-metrics span');
-    if (uptime && !current.worker) uptime.lastChild.textContent='Uptime '+timeText(Math.floor(performance.now()/1000));
+    const uptime=action('worker');
+    if (uptime && !current.worker) {
+      const label='Uptime '+timeText(Math.floor(performance.now()/1000));
+      uptime.lastChild.textContent=label;
+      uptime.setAttribute('aria-label',label+' · '+uptime.title);
+    }
   },1000);
   function destroy() {
     stopPlayback();
