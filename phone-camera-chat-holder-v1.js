@@ -27,13 +27,15 @@
   }
 
   async function post(payload,keepalive = false) {
+    const discovery=payload.action==='camera_status'&&!payload.session_id;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(),8000);
     try {
       const response = await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',
         redirect:'error',referrerPolicy:'no-referrer',keepalive,signal:controller.signal,
-        headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},
+        headers:{'Content-Type':'application/json','X-VP3-Phone':'1',...(discovery?{'X-VP3-Chat-Discovery':'1'}:{})},
         body:JSON.stringify(payload)});
+      if(discovery&&response.status===204)return {unpaired:true};
       const result = await response.json();
       if (!response.ok || result.ok !== true) {
         const error = new Error('Camera unavailable.');
@@ -112,7 +114,8 @@
     if (!scope || document.hidden || !paired || discovering || navigator.onLine === false) return;
     discovering = true;
     try {
-      const {camera} = await post({action:'camera_status'});
+      const {camera,unpaired} = await post({action:'camera_status'});
+      if(unpaired){paired=false;return;}
       const live = pageScope();
       if (!camera || !live || live.owner !== scope.owner || live.agent !== scope.agent || live.conversation !== scope.conversation
           || camera.owner_user_id !== live.owner || camera.agent_id !== live.agent || camera.conversation_id !== live.conversation
@@ -127,7 +130,7 @@
   }
   setInterval(discover,6000);
   window.addEventListener('vp3:chat-context-ready',discover);
-  window.addEventListener('pageshow',() => { paired = true; void discover(); });
+  window.addEventListener('pageshow',event => { if(event.persisted)paired=true; void discover(); });
 
   let queued = false;
   function schedule() {

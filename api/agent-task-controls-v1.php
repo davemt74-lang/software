@@ -17,6 +17,7 @@ try{
     if((string)($input['owner_key']??'')!==(string)$u['id'])throw new RuntimeException('Your account changed. Refresh this page.',409);
     $aid=vp3_task_controls_id_v1($input['agent_id']??0,true);$cid=vp3_task_controls_id_v1($input['conversation_id']??0,true);
     $pdo=db();if(!$pdo)throw new RuntimeException('Task storage unavailable.',503);
+    if(($input['action']??null)==='replacement_pending'&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $agent=$aid?vp3_agent_chat_resolve_agent_v380($pdo,$u,$aid):null;$p=vp3_agent_chat_principal_v380($u,$agent);
     unset($input['csrf_token'],$input['owner_key'],$input['agent_id'],$input['conversation_id']);
     foreach(array_keys($input) as $key)if(!in_array($key,['action','kind','id','revision','title','notes','priority_rating','due_at','list_id','schedule','status','operation','minutes','collection','filter','search','cursor','request_id','message_id','choice','days','timezone','day_view','event_ref','followup_rule','items','destination_list_id','destination_revision','source_list_id','source_revision','name','template_id','routine_id','expected_revision','enabled','cadence','interval_days','start_local','shares','task_id','task_revision','assignment_revision','assignee_ref','share_revision','settings','settings_revision','source_key','source_keys','device_id','frequency','rule_version'],true))throw new InvalidArgumentException('Unsupported task control field.');

@@ -30,6 +30,43 @@ final class Vp3ChatCardTimings
     }
 }
 
+/** Coordination reports and their replies need a fresh proof before any
+ * saved content can leave the server. Only the slot id travels on first paint. */
+function vp3_chat_history_finding_v1(array $row): bool
+{
+    if (($row['role']??null)!=='assistant') return false;
+    $context=json_decode((string)($row['context_json']??''),true,32);
+    return ($context['initiative_output']['type']??null)==='initiative_coordination'
+        || (($context['initiative_coordination_reply_v1']??null)===true
+            && ($context['initiative_coordination_source_changed_v1']??null)!==true);
+}
+
+/** Both Chat controllers check conversation access again before this read.
+ * Never trust the old projection or a caller's copy of a finding. */
+function vp3_chat_history_findings_v1(PDO $pdo,array $user,int $agent,int $cid,array $input): array
+{
+    $ids=$input['message_ids']??null;
+    if (!is_array($ids)||!array_is_list($ids)||!$ids||count($ids)>15) {
+        throw new RuntimeException('Invalid history card selection.',422);
+    }
+    foreach ($ids as $id) {
+        if (!is_int($id)||$id<1||$id>9007199254740991) throw new RuntimeException('Invalid history card id.',422);
+    }
+    if (vp3_participant_scope_v1()!==null||vp3_participant_chat_actor_v1($pdo,$user,$input)!==null) {
+        throw new RuntimeException('Private Chat access changed.',403);
+    }
+    $params=implode(',',array_fill(0,count($ids),'?'));
+    $query=$pdo->prepare("SELECT id,role,message,context_json,created_at FROM chat_messages
+        WHERE conversation_id=? AND role='assistant' AND id IN ($params) ORDER BY id");
+    $query->execute([$cid,...$ids]);
+    $rows=array_values(array_filter($query->fetchAll(PDO::FETCH_ASSOC),'vp3_chat_history_finding_v1'));
+    $timings=new Vp3ChatCardTimings();
+    $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agent,$cid,$rows,$input,$timings);
+    $metrics=$timings->serverTiming();
+    if ($metrics!=='') header('Server-Timing: '.$metrics,false);
+    return ['ok'=>true,'conversation_id'=>$cid,'agent_id'=>$agent,'messages'=>$messages];
+}
+
 /** Caller must first authorize the live account, Agent and conversation. */
 function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int $owner=0,int $agent=0): array
 {
@@ -92,6 +129,16 @@ function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int 
         $q=$pdo->prepare("SELECT id FROM chat_messages WHERE conversation_id=? AND id<=? AND role='assistant'
             AND TRIM(message)='' AND (context_json IS NULL OR context_json='' OR context_json='{}') ORDER BY id DESC LIMIT 40");
         $q->execute([$conversation,$latest]);$pending=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+    }
+    // Keep paging, unread and sync cursors on the original saved ids. Direct
+    // links and reply recovery still need the entire verified source up front.
+    if (($input['defer_findings']??false)===true&&!$before&&!$after&&!$through
+        &&empty($input['source_message_id'])) {
+        foreach ($rows as $i=>$row) {
+            if (!vp3_chat_history_finding_v1($row)) continue;
+            $rows[$i]=['id'=>(int)$row['id'],'role'=>'assistant','message'=>'','context_json'=>'{}',
+                'created_at'=>$row['created_at'],'finding_pending'=>true];
+        }
     }
     return ['rows'=>$rows,'page'=>['version'=>1,'has_more'=>$older,'before_message_id'=>$first,'limit'=>$limit,
         'has_newer'=>$forward?$extra:$last<$latest,'after_message_id'=>$last,'latest_message_id'=>$latest,

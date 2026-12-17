@@ -27,13 +27,22 @@ try{
         }
         $state=vp3_top_of_mind_engagements_v1(db(),$user,$agent,$cid,$specialist,$before);
     }else{
-        $state=$view==='work'?vp3_top_of_mind_work_v1(db(),$user,$agent,$cid,$scope==='chat')
+        $stage='access';
+        $state=$view==='work'?vp3_top_of_mind_work_v1(db(),$user,$agent,$cid,$scope==='chat',stage:$stage)
             :vp3_top_of_mind_v1(db(),$user,$agent,$cid,$scope==='chat');
     }
+    $stage='encoding';
     $state['working_attention_binding']=$binding;
     echo json_encode(['ok'=>true,'state'=>$state],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 }catch(Throwable $error){
     $status=in_array($error->getCode(),[403,405,409,422,503],true)?(int)$error->getCode():503;
+    if($status===503&&isset($stage)&&$view==='work'){
+        // Only a fixed stage and coarse failure class may leave the server.
+        // Preserve the error status and never present a failed read as idle.
+        $fault=vp3_initiative_coordination_failure_v1($error,'work_status');
+        header('X-VP3-Work-Stage: '.$stage);
+        header('X-VP3-Work-Failure: '.$fault['code']);
+    }
     http_response_code($status);
     echo json_encode(['ok'=>false,'error'=>$status===403?'Your Agent session or access changed.':'Top of Mind could not be refreshed.'],JSON_UNESCAPED_SLASHES);
 }

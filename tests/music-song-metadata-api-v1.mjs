@@ -89,8 +89,11 @@ echo json_encode(['csrf_token'=>csrf_token()]);
     });
     const port = socket.address().port;
     await new Promise(resolve => socket.close(resolve));
+    // Child fixtures extend the temporary bootstrap after the session probe.
+    // The built-in server uses cli-server and can cache the first copy even
+    // with opcache.enable_cli=0. Keep this isolated server on the current file.
     server = spawn(php, [
-      '-d', 'display_errors=stderr', '-d', 'opcache.enable_cli=0',
+      '-d', 'display_errors=stderr', '-d', 'opcache.enable_cli=0', '-d', 'opcache.enable=0',
       '-S', `127.0.0.1:${port}`, '-t', root,
     ], {stdio: ['ignore', 'pipe', 'pipe']});
     server.stderr.on('data', bytes => { logs += bytes; });

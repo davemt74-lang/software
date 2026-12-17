@@ -209,7 +209,7 @@
   let lastLoadedMessageId = 0;
   const pendingAssistantMessages = new Map();
   let busy = false;
-  let chatRevision = 0, pendingSend = null, restoringConversation = 0, lastParticipantQuestion = null;
+  let historyView = 0, chatRevision = 0, pendingSend = null, restoringConversation = 0, lastParticipantQuestion = null;
   let youtubeLocalTurn = null;
   let emailInstructionTurn = null;
   let initialRestorePending = true, contextReady = false;
@@ -360,6 +360,7 @@
       clearConnectedSitePlayback();
     }
     chatRevision++;
+    historyView++;
     conversationHistoryRead?.abort();
     conversationHistoryRead = null;
     for(const read of historySourceReads)read.abort();historySourceReads.clear();
@@ -1074,6 +1075,7 @@
     if (cfg.workingAttentionBinding) headers['X-VP3-Working-Attention'] = cfg.workingAttentionBinding;
     const response = await fetch(cfg.endpoint, {
       method: 'POST',
+      ...(['load','send','new','messages_after'].includes(payload.action)?{priority:'high'}:{}),
       headers,
       credentials: 'same-origin',
       signal,
@@ -5487,9 +5489,80 @@
     return renderedMessage;
   }
 
+  // Slots reserve the original ordering without a message id, so an unverified
+  // card cannot receive a read receipt, a voice announcement or a reply button.
+  function historyFindingSlot(id) {
+    const slot=document.createElement('div');
+    slot.className='message';
+    slot.dataset.historyFinding=String(id);
+    slot.setAttribute('role','status');
+    slot.append(document.createElement('span'),document.createElement('small'));
+    slot.lastChild.textContent='Checking Top of Mind…';
+    thread.insertBefore(slot,thread.querySelector(':scope > .chat-listening-continuation'));
+    return slot;
+  }
+
+  function checkHistoryFindings(slots,cid,historyIsCurrent) {
+    // Sending in this thread changes chatRevision but leaves its history live.
+    const view=historyView;
+    const current=()=>view===historyView && cid===conversationId && historyIsCurrent()
+      && initiativeIdentityMatchesV1() && !window.VP3PageLeavingV1?.();
+    const keepEnd=!historyFocusUnread||!historyPaging?.oldest_unread_message_id;
+    const show=(slot,text)=>{slot.lastChild.textContent=text;};
+    async function read(){
+      if(!current())return;
+      const pending=slots.filter(slot=>slot.isConnected && thread.contains(slot));
+      if(!pending.length)return;
+      for(const slot of pending)show(slot,'Checking Top of Mind…');
+      const controller=new AbortController();
+      historySourceReads.add(controller);
+      const timeout=setTimeout(()=>controller.abort(),25000);
+      try{
+        const data=await readChat({action:'history_findings',conversation_id:cid,
+          message_ids:pending.map(slot=>Number(slot.dataset.historyFinding)),
+          agent_context:{user_agent_id:initiativePage.agent}},controller.signal);
+        if(!current())return;
+        if(data.conversation_id!==cid||data.agent_id!==initiativePage.agent||!Array.isArray(data.messages)){
+          throw new Error('Saved card scope changed.');
+        }
+        const byId=new Map(data.messages.map(row=>[Number(row.id),row]));
+        const atEnd=thread.scrollHeight-thread.scrollTop-thread.clientHeight<=32;
+        for(const slot of pending){
+          if(!current())return;
+          if(!thread.contains(slot))continue;
+          const id=Number(slot.dataset.historyFinding),row=byId.get(id);
+          if(thread.querySelector('[data-chat-message-id="'+id+'"]')){slot.remove();continue;}
+          if(row?.role!=='assistant'||typeof row.message!=='string'||!row.message.trim()){
+            show(slot,'This saved finding is no longer available.');continue;
+          }
+          const element=renderSavedHistoryMessage(row);
+          if(element)slot.replaceWith(element);
+          else show(slot,'This saved finding is no longer available.');
+        }
+        if(atEnd&&keepEnd)thread.scrollTop=thread.scrollHeight;
+        window.dispatchEvent(new Event('vp3:chat-history-updated'));
+      }catch(error){
+        if(!current())return;
+        const denied=[401,403,404,419].includes(error?.status);
+        const remaining=pending.filter(slot=>thread.contains(slot));
+        for(const slot of remaining)show(slot,denied?'Refresh Chat to check access.':'Could not check Top of Mind. ');
+        if(!denied&&remaining.length){
+          const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';
+          retry.addEventListener('click',()=>void read(),{once:true});
+          remaining[0].lastChild.append(retry);
+        }
+      }finally{
+        clearTimeout(timeout);historySourceReads.delete(controller);
+      }
+    }
+    // Give the rest of the Feed a paint before starting this one bounded read.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>void read()));
+  }
+
   function insertHistoryMessage(element,id) {
-    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>node!==element&&Number(node.dataset.chatMessageId)>Number(id));
-    const pending=thread.querySelector('.message:not([data-chat-message-id])');
+    const next=[...thread.querySelectorAll('.message[data-chat-message-id],.message[data-history-finding]')]
+      .find(node=>node!==element&&Number(node.dataset.chatMessageId||node.dataset.historyFinding)>Number(id));
+    const pending=thread.querySelector('.message:not([data-chat-message-id]):not([data-history-finding])');
     thread.insertBefore(element,next||pending||thread.querySelector(':scope > .chat-listening-continuation'));
   }
   async function openParkedHistorySource(record,button) {
@@ -5636,6 +5709,8 @@
     const load = messageId => readChat({
       action:'load',
       ...(compactHistory ? {compact_history:true} : {}),
+      ...(!messageId && Number(id)===Number(cfg.mainFeedConversationId) && initiativeIdentityMatchesV1()
+        ? {defer_findings:true} : {}),
       ...(initialRestore && !messageId && !compactHistory && Number(id)===Number(cfg.mainFeedConversationId)
         ? {start_main_feed:true} : {}),
       conversation_id:Number(id),
@@ -5673,9 +5748,14 @@
     );
 
     historyPaging=historyPage(data);historyFocusUnread=!sourceMessageId;
+    const findingSlots=[];
     for(let index=0;index<data.messages.length;index++){
       if(revision!==chatRevision||!historyIsCurrent())return false;
-      controller.signal.throwIfAborted();renderSavedHistoryMessage(data.messages[index]);
+      controller.signal.throwIfAborted();
+      const row=data.messages[index];
+      if(row.finding_pending===true&&row.role==='assistant'&&Number.isSafeInteger(row.id)&&row.id>0){
+        findingSlots.push(historyFindingSlot(row.id));
+      }else renderSavedHistoryMessage(row);
       if((index+1)%8===0&&index+1<data.messages.length){
         window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'rendering',conversationId:Number(id),loaded:index+1,total:data.messages.length,durationMs:Math.round(performance.now()-loadStarted)});
         await new Promise(resolve=>setTimeout(resolve,0));
@@ -5686,7 +5766,9 @@
     for(const pending of (historyPaging?.pending_message_ids||[]).slice(0,40)){
       if(Number.isSafeInteger(pending)&&pending>0&&!pendingAssistantMessages.has(pending))pendingAssistantMessages.set(pending,Date.now());
     }
-    const unreadLanding=historyFocusUnread&&historyPaging?.oldest_unread_message_id>0?thread.querySelector('[data-chat-message-id="'+historyPaging.oldest_unread_message_id+'"]'):null;
+    const unreadId=historyPaging?.oldest_unread_message_id;
+    const unreadLanding=historyFocusUnread&&unreadId>0
+      ? thread.querySelector('[data-chat-message-id="'+unreadId+'"],[data-history-finding="'+unreadId+'"]') : null;
     if(unreadLanding)thread.scrollTop+=unreadLanding.getBoundingClientRect().top-thread.getBoundingClientRect().top-64;else thread.scrollTop=thread.scrollHeight;
 
     document.querySelectorAll('.chat-history-item').forEach(btn => {
@@ -5697,6 +5779,7 @@
     });
 
     closeNav();
+    if(findingSlots.length)checkHistoryFindings(findingSlots,conversationId,historyIsCurrent);
     const resumePage=historyPaging;
     if(initialRestore && ['older','newer'].includes(resumePage?.resume_history)){
       const resume=()=>{

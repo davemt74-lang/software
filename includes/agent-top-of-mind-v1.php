@@ -7,13 +7,13 @@ require_once __DIR__.'/agent-top-of-mind-specialists-v1.php';
 /** A small owner/Agent work read for the global orb. Never opens the feed,
  * schedules work, claims a job or invokes a model. */
 function vp3_top_of_mind_work_v1(PDO $pdo,array $user,int $agentId,int $conversationId=0,bool $exactChat=false,
-    bool $includeEngagements=false,bool $includeTranscriptReports=false,?string $focusedSpecialist=null): array
+    bool $includeEngagements=false,bool $includeTranscriptReports=false,?string $focusedSpecialist=null,?string &$stage=null): array
 {
     if($agentId<0||$conversationId<0||(int)($user['id']??0)<1||vp3_participant_scope_v1()!==null){
         throw new RuntimeException('Agent work is unavailable for this context.',403);
     }
     return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$conversationId,$exactChat,
-        $includeEngagements,$includeTranscriptReports,$focusedSpecialist):array{
+        $includeEngagements,$includeTranscriptReports,$focusedSpecialist,&$stage):array{
         try{$agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$agentId);}
         catch(PDOException $error){throw $error;}
         catch(RuntimeException $error){throw new RuntimeException('Agent access changed.',403,$error);}
@@ -22,6 +22,7 @@ function vp3_top_of_mind_work_v1(PDO $pdo,array $user,int $agentId,int $conversa
         if(!has_permission('account.access',$live)||!has_permission('chat.access',$live)){
             throw new RuntimeException('Agent access changed.',403);
         }
+        $stage='policy';
         $policy=vp3_initiative_policy_v1($live,$agentId);
         $linked=is_int($policy['conversation_id']??null)?max(0,$policy['conversation_id']):0;
         if(!$exactChat&&$conversationId>0&&$conversationId!==$linked)throw new RuntimeException('Agent work context changed.',403);
@@ -29,6 +30,7 @@ function vp3_top_of_mind_work_v1(PDO $pdo,array $user,int $agentId,int $conversa
         if($cid>0&&!vp3_agent_chat_conversation_v380($pdo,$cid,(int)$live['id'],$agent)){
             throw new RuntimeException('Conversation access changed.',403);
         }
+        $stage='worker';
         $health=$cid>0?vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)
             :['state'=>'idle','enabled'=>false,'active_jobs'=>[]];
         $jobs=[];$now=time()*1000;
@@ -40,6 +42,7 @@ function vp3_top_of_mind_work_v1(PDO $pdo,array $user,int $agentId,int $conversa
             if(isset($active['kind'])&&is_string($job['step']??null))$active['step']=vp3_top_of_mind_text_v1($job['step'],240);
             $jobs[]=$active;
         }
+        $stage='gmail';
         $gmail=vp3_top_of_mind_gmail_v1($pdo,$live,$agentId,new DateTimeImmutable('@'.intdiv($now,1000)),false);
         $gmailScanExpiry=($gmail['state']??null)==='working'?(strtotime($gmail['lease_until']??'')?:0):0;
         $gmailAnalysisExpiry=($gmail['analysis_work']['state']??null)==='working'
@@ -50,8 +53,10 @@ function vp3_top_of_mind_work_v1(PDO $pdo,array $user,int $agentId,int $conversa
             'health'=>['state'=>vp3_top_of_mind_text_v1($health['state']??'unavailable',40),
                 'enabled'=>($health['enabled']??false)===true,'active_jobs'=>$jobs]];
         if($gmailExpiresAt>$now)$out['gmail_job']=['id'=>'gmail:inbox-updates','expiresAt'=>$gmailExpiresAt];
+        $stage='specialists';
         $out['specialists']=vp3_top_of_mind_specialists_v1($pdo,$live,$principal,$agentId,$cid,$policy,$health,$gmail,intdiv($now,1000),
             includeEngagements:$includeEngagements,includeTranscriptReports:$includeTranscriptReports,privateChat:$exactChat,focusedSpecialist:$focusedSpecialist);
+        $stage='coordination';
         $out['coordination']=vp3_top_of_mind_coordination_v1($cid>0?$health:['state'=>'no_chat'],$out['specialists'],intdiv($now,1000));
         return $out;
     });

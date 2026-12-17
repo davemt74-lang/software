@@ -27,9 +27,9 @@ $requestedAgentId=max(0,(int)($_GET['agent']??0));
 try{$activeAgent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$requestedAgentId);}catch(RuntimeException $e){http_response_code(404);echo json_encode(['ok'=>false,'error'=>$e->getMessage()]);exit;}
 $principal=vp3_agent_chat_principal_v380($user,$activeAgent,$pdo);
 $input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($input))$input=$_POST;$csrf=(string)($input['csrf_token']??'');if($csrf===''||!hash_equals(csrf_token(),$csrf)){http_response_code(419);echo json_encode(['ok'=>false,'error'=>'Session expired. Refresh the page and try again.']);exit;}$action=(string)($input['action']??'send');
-// Authentication, page binding and CSRF have been verified. A saved-history
-// read must not hold the owner's other tabs or phone requests behind its session.
-if(in_array($action,['list','load','messages_after'],true)&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
+// Authentication, page binding and CSRF have been verified. Release the session
+// before history checks and activity polls wait for storage or source proofs.
+if(in_array($action,['list','load','messages_after','history_findings','activity'],true)&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
 
 function chat_v236_scope_sql(?array $agent,string $alias='c'): array{return vp3_agent_chat_scope_sql_v380($agent,$alias);}
 function chat_v236_conversation(PDO $pdo,int $conversationId,int $userId,?array $agent): ?array{return vp3_agent_chat_conversation_v380($pdo,$conversationId,$userId,$agent);}
@@ -97,9 +97,15 @@ if($action==='load'){
     echo $json;
     exit;
 }
-if($action==='messages_after'){
+if($action==='messages_after' || $action==='history_findings'){
     $conversationId=(int)($input['conversation_id']??0);
     if(!chat_v236_conversation($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');
+    if($action==='history_findings'){
+        require_once dirname(__DIR__).'/includes/agent-chat-history-page-v1.php';
+        $result=vp3_chat_history_findings_v1($pdo,$user,(int)$principal['agent_id'],$conversationId,$input);
+        echo json_encode($result,JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+        exit;
+    }
     $afterId=max(0,(int)($input['after_id']??0));
     $pending=$input['pending_message_ids']??[];
     if(!is_array($pending)||!array_is_list($pending)||count($pending)>40){

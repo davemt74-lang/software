@@ -212,7 +212,7 @@ function vp3_phone_assist_signals_v1(PDO $pdo,array $d,array $row,int $now,?stri
         }
     }
     $detail['notifications']=implode(' ',$parts);
-    return ['connection'=>$pair,'detail'=>$detail,'issues'=>$issues,'good'=>$good,'test'=>$test,
+    return ['connection'=>$pair,'detail'=>$detail,'issues'=>$issues,'good'=>$good,'test'=>$test,'worker_seen'=>$last,
         'request_delivery'=>($latest['source_type']??null)==='agent_request'&&vp3_followup_ready_v1($pdo),
         'can_test'=>$enabled&&$subscribed&&$status['ready'],'subscription_revision'=>(int)($push['revision']??0),
         'config_revision'=>(int)$status['revision'],'notifications_enabled'=>$enabled];
@@ -229,8 +229,14 @@ function vp3_phone_assist_check_v1(PDO $pdo,array $d,int $now,string $mode='read
     $ledger=json_decode($row['ledger_json'],true,8,JSON_THROW_ON_ERROR);
     $active=[];$alerts=[];$recoveries=[];
     $notify=$mode==='feed';
+    // Keep the actual three-minute health status and incident history. A late
+    // heartbeat alone should not create a post and a recovery every cron cycle.
+    $lastWarning=0;
     foreach($ledger as &$item){
         $f=$item['feature'];
+        if($f==='worker'&&$item['code']==='worker'&&$item['reported']){
+            $lastWarning=max($lastWarning,(int)($item['reported_epoch']??$item['opened']));
+        }
         if($item['ended'])continue;
         if(in_array($f,$s['good'],true)){
             $item['ended']=$now;
@@ -253,9 +259,16 @@ function vp3_phone_assist_check_v1(PDO $pdo,array $d,int $now,string $mode='read
         if($item['ended']&&($item['ended']<=$now-30*86400||count($keep)>=24))continue;
         $why=vp3_phone_assist_issue_v1($f,$item['code']);
         $present=isset($s['issues'][$f])&&!$item['ended'];
-        if($notify&&$present&&!$item['reported']&&!($f==='delivery'&&$s['request_delivery'])){
+        // Alert after ten minutes without a check-in and at most once an hour
+        // for repeated gaps on this pairing. Never delay failed deliveries,
+        // broken transport, or a first warning for a worker that has never run.
+        $waitForWorker=$f==='worker'&&$item['code']==='worker'&&(
+            ($s['worker_seen']>0&&$s['worker_seen']<=$now&&$s['worker_seen']>$now-600)
+            ||($lastWarning>0&&$lastWarning>$now-3600));
+        if($notify&&$present&&!$item['reported']&&!$waitForWorker&&!($f==='delivery'&&$s['request_delivery'])){
             $alerts[]=$why;
             $item['reported']=true;
+            $item['reported_epoch']=$now;
         }
         if($notify&&$item['state']==='verified'&&$item['reported']&&!$item['resolved_notice']){
             $item['resolved_notice']=true;
