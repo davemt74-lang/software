@@ -205,6 +205,30 @@ function vp3_initiative_runtime_assessment_order_v1(array $evidence): array
     return [$evidence['at'],(int)$evidence['run_id']];
 }
 
+/**
+ * Rows are scoped by owner, agent, Chat and the full policy binding. Count only
+ * consecutive, receipt-backed source conflicts. A different failure ends the
+ * sequence. A conflict never authorizes a replay of the original paid request.
+ */
+function vp3_initiative_recovery_plan_v2(array $rows,int $now): ?array
+{
+    $count=0;$first=null;
+    foreach($rows as $row){
+        if($row['status']!=='failed'||$row['action_status']!=='failed'
+            ||$row['last_error_class']!=='assessment_sources_changed'||$row['error_class']!==$row['last_error_class']
+            ||!is_string($row['result_json'])||$row['result_json']!==$row['receipt_json']
+            ||!is_array(json_decode($row['result_json'],true)))break;
+        $at=agent_job_utc_timestamp_v1900($row['completed_at']);
+        if($at<1||$at>$now||($first!==null&&$first['at']-$at>900))break;
+        $first??=['at'=>$at,'run_id'=>(int)$row['id']];
+        if(++$count===3)break;
+    }
+    if(!$first)return null;
+    $delay=[1=>30,2=>90,3=>300][$count];
+    return ['run_id'=>$first['run_id'],'mode'=>$count===3?'normal':'fresh_review','conflicts'=>$count,
+        'eligible_at'=>gmdate(DATE_ATOM,$first['at']+$delay)];
+}
+
 /** Assessment progress is separate from the queue of work it may have assigned. */
 function vp3_initiative_runtime_assessments_v1(PDO $pdo,int $owner,int $agentId,array $policy,int $now): array
 {
@@ -219,7 +243,8 @@ function vp3_initiative_runtime_assessments_v1(PDO $pdo,int $owner,int $agentId,
     $latest=$last===null?null:['run_id'=>$last['run_id'],'status'=>'completed','at'=>$last['at']];
     $latestOrder=$latest!==null?vp3_initiative_runtime_assessment_order_v1($latest):null;
     $error=null;
-    foreach(vp3_initiative_runtime_assessment_rows_v1($pdo,$owner,$agentId,$policy,false,$hasPausedAt) as $row){
+    $assessmentRows=vp3_initiative_runtime_assessment_rows_v1($pdo,$owner,$agentId,$policy,false,$hasPausedAt);
+    foreach($assessmentRows as $row){
         $status=$row['status'];
         $reason=$row['last_error_class'];
         $retryAt=$status==='approved'&&in_array($reason,['model_unavailable','lease_expired','public_search_unavailable','source_unavailable'],true)
@@ -259,6 +284,8 @@ function vp3_initiative_runtime_assessments_v1(PDO $pdo,int $owner,int $agentId,
     }
     if($error!==null)$error['is_historical']=$last!==null
         &&vp3_initiative_runtime_assessment_order_v1($error)<vp3_initiative_runtime_assessment_order_v1($last);
+    $recovery=vp3_initiative_recovery_plan_v2($assessmentRows,$now);
+    if($recovery!==null&&($latest['run_id']??0)===$recovery['run_id'])$latest['recovery']=$recovery;
     return ['last_assessment'=>$last,'latest_assessment_run'=>$latest,'assessment_error'=>$error];
 }
 
@@ -369,6 +396,13 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
     };
     $sourceDiagnostic=$storedError==='source_unavailable'
         ?Vp3InitiativeSourceProofUnavailableV1::diagnostic($receipt['source_family']??null,$receipt['source_coverage']??null):[];
+    if($storedError==='assessment_sources_changed'&&$receiptMatches){
+        $sourceDiagnostic=Vp3InitiativeSourcesChangedV1::diagnostic($receipt['changed_source']??null,
+            $receipt['change_kind']??null,$receipt['change_checkpoint']??null);
+    }
+    if($modelCode==='provider_authentication'&&$receiptMatches){
+        $meter+=vp3_initiative_credential_proof_v2($receipt);
+    }
     $reason=match($storedError){
         'model_unavailable'=>$modelDetail??'The AI request failed before producing a verified result. The saved attempt contains only a general model error.',
         'quota_exhausted'=>'The AI token budget was exhausted.',
@@ -414,6 +448,41 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
             &&in_array($receipt['assessment_error']??null,Vp3InitiativePlanValidationV1::CODES,true)
             ?['assessment_error'=>$receipt['assessment_error']]:[])
         +($modelStatus!==false?['model_http_status'=>$modelStatus]:[])+$meter+$sourceDiagnostic;
+}
+
+/**
+ * Match successful receipts to the already scoped recent runs. A Chat render,
+ * a fresh worker heartbeat or a different provider cannot clear a key failure.
+ */
+function vp3_initiative_verified_work_v2(PDO $pdo,int $owner,array $recent): array
+{
+    $ids=[];
+    foreach($recent as $run)if($run['status']==='completed')$ids[(int)$run['id']]=$run;
+    if(!$ids)return [];
+    $marks=implode(',',array_fill(0,count($ids),'?'));
+    $query=$pdo->prepare("SELECT a.run_id,a.completed_at,a.result_json FROM agent_workflow_actions a
+        JOIN agent_workflow_receipts p ON p.owner_user_id=a.owner_user_id AND p.run_id=a.run_id
+            AND p.action_id=a.id AND p.attempt_no=a.attempt_count AND p.status='completed' AND p.executor='cloud'
+            AND HEX(p.result_json)=HEX(a.result_json)
+        WHERE a.owner_user_id=? AND a.run_id IN ($marks) AND a.status='completed' AND a.execution_target='cloud'
+        AND a.sequence_no=1 AND a.error_class='' AND a.completed_at<=UTC_TIMESTAMP()
+        ORDER BY a.completed_at DESC,a.run_id DESC LIMIT 25");
+    $query->execute([$owner,...array_keys($ids)]);
+    $out=[];
+    foreach($query as $row){
+        $run=$ids[(int)$row['run_id']];
+        $result=json_decode((string)$row['result_json'],true);
+        $at=agent_job_utc_timestamp_v1900($row['completed_at']);
+        if(!$at||$at>time()||!is_array($result))continue;
+        $specialist=vp3_initiative_runtime_job_specialist_v1($run);
+        $proof=vp3_initiative_credential_proof_v2($result);
+        if(!$proof&&$specialist===null)continue;
+        $step=json_decode((string)$run['goal'],true)['tool']??null;
+        $out[]=['run_id'=>(int)$row['run_id'],'specialist'=>$specialist,'at'=>gmdate(DATE_ATOM,$at),
+            'kind'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation']+$proof
+            +(is_string($step)&&preg_match('/\A[a-z_]+(?:\.[a-z_]+){1,3}\z/D',$step)?['step'=>$step]:[]);
+    }
+    return $out;
 }
 
 /** Read-only projection. Schema/configuration availability is not worker life. */
@@ -483,6 +552,10 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
             }
             $latest=true;
             $recent=vp3_initiative_runtime_runs_v1($pdo,(int)$live['id'],$agentId,$policy);
+            if($includeProgress){
+                try{$health['verified_work']=vp3_initiative_verified_work_v2($pdo,(int)$live['id'],$recent);}
+                catch(PDOException $e){$health['verified_work']=[];}
+            }
             $executing=vp3_initiative_runtime_runs_v1($pdo,(int)$live['id'],$agentId,$policy,executingOnly:true);
             foreach(array_replace(array_column($recent,null,'id'),array_column($executing,null,'id')) as $run){
                 if($health['failure_detail']===null){

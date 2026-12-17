@@ -144,6 +144,12 @@ $pdo->exec("DELETE FROM agent_memory_items WHERE memory_type='initiative_sweep' 
 initiative_fixture_morning_brief_reviewed($user,0);
 $pdo->exec('DELETE FROM agent_workflow_runs');
 $pdo->exec('DELETE FROM agent_workflow_receipts');
+$pdo->exec("CREATE TEMP TABLE observed_steps(run_id INTEGER, pct INTEGER);
+    CREATE TEMP TRIGGER record_steps AFTER UPDATE OF progress_percent ON agent_workflow_runs
+    WHEN NEW.source_kind='agent_initiative' AND NEW.progress_percent<>OLD.progress_percent
+    BEGIN INSERT INTO observed_steps VALUES(NEW.id, NEW.progress_percent); END");
+$checkpoints=static fn(int $id)=>array_map('intval',$pdo->query(
+    'SELECT pct FROM observed_steps WHERE run_id='.$id.' ORDER BY rowid')->fetchAll(PDO::FETCH_COLUMN));
 $calls=0;$duplicate=null;
 $model=static function(string $prompt,string $protocol)use(&$calls,&$duplicate,$pdo,$user,$policy):string{
     if($pdo->inTransaction())throw new RuntimeException('Inference must not hold a database transaction.');
@@ -168,6 +174,8 @@ $model=static function(string $prompt,string $protocol)use(&$calls,&$duplicate,$
     $progress=(int)$pdo->query("SELECT progress_percent FROM agent_workflow_runs WHERE id=".(int)$lease['id'])->fetchColumn();
     runtime_check($observed['active_jobs'][0]===($executing['active_jobs'][0]+['progress_percent'=>$progress]),
         'DDD adds only the numeric progress checkpoint to a verified active lease');
+    runtime_check($progress===60 && (int)$pdo->query("SELECT progress_percent FROM agent_workflow_actions WHERE status='executing' AND run_id=".(int)$lease['id'])->fetchColumn()===60,
+        'the verified workflow and action agree after request preparation and before receiving a result');
     if($protocol==='vp3.initiative-plan.v1'){
         runtime_check($executing['latest_assessment_run']['run_id']===(int)$lease['id']
             &&$executing['latest_assessment_run']['status']==='running',
@@ -189,6 +197,8 @@ $planned=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],$model);
 runtime_check($planned['ok']&&$planned['reason']==='completed'&&$calls===1&&$duplicate['reason']==='already_running',
     'overlapping foreground pumps share the canonical lease and run one assessment');
 $assessment=$planned['health']['last_assessment'];
+runtime_check($checkpoints($assessment['run_id'])===[20,40,60,80,100],
+    'OB1 advances through real checkpoints and reaches 100 only on commit');
 runtime_check($assessment['outcome']==='assignments_queued'&&$assessment['queued']===1&&strtotime($assessment['at'])>0,
     'owner health distinguishes a verified completed assessment from an observed worker');
 require_once dirname(__DIR__).'/includes/agent-initiative-engagement-status-v1.php';
@@ -244,6 +254,8 @@ try{
 }
 runtime_check($prepared['ok']&&$calls===2&&(int)$pdo->query('SELECT COUNT(*) FROM agent_workflow_receipts')->fetchColumn()===2,
     'the bounded pump executes the queued preparation through canonical receipts even while assessment history is unavailable');
+runtime_check($checkpoints($assignment['run_id'])===[20,40,60,80,100],
+    'private preparation advances even when adjacent checkpoints use the same message');
 $recovered=vp3_initiative_worker_health_v1($pdo,$user,0,42);
 runtime_check($recovered['assessment_read']==='complete'&&$recovered['last_assessment']===$assessment
     &&!isset($recovered['assessment_diagnostic']),'the next successful read restores the verified assessment without changing Initiative settings');
@@ -325,17 +337,53 @@ runtime_check(!$stale['ok']&&$stale['reason']==='assessment_sources_changed'
     &&$stale['health']['state']==='waiting'&&$stale['health']['reason']==='assessment_sources_changed'
     &&$stale['health']['retry_due_at']==='',
     'source changes withdraw the stale assessment and await a fresh scheduled review');
+runtime_check(!in_array(100,$checkpoints($stale['health']['latest_assessment_run']['run_id']),true)
+    && !$stale['health']['active_jobs'],'changed inputs never earn a completion or retain a live meter');
+$changed=$stale['health']['failure_detail'];
+$window=$stale['health']['latest_assessment_run']['recovery']??[];
+runtime_check(($changed['changed_source']??null)==='calendar'&&$changed['change_kind']==='revised'&&$changed['change_checkpoint']==='before_save',
+    'a changed calendar entry names the family and exact validation checkpoint without its title');
+runtime_check(($window['run_id']??null)===$changed['run_id']&&$window['conflicts']===1&&$window['mode']==='fresh_review'
+    &&strtotime($window['eligible_at'])-strtotime($changed['at'])===30,'a superseded assessment gets a fresh review window');
+$cutoff=time();
+$example=['id'=>50,'status'=>'failed','action_status'=>'failed','completed_at'=>gmdate('Y-m-d H:i:s',$cutoff),
+    'last_error_class'=>'assessment_sources_changed','error_class'=>'assessment_sources_changed','result_json'=>'{}','receipt_json'=>'{}'];
+$priorFailure=['id'=>49,'completed_at'=>gmdate('Y-m-d H:i:s',$cutoff-40)]+$example;
+$conflicts=[$example,$priorFailure];
+runtime_check(strtotime(vp3_initiative_recovery_plan_v2($conflicts,$cutoff)['eligible_at'])===$cutoff+90,
+    'a second conflict backs off to ninety seconds');
+$limited=vp3_initiative_recovery_plan_v2([...$conflicts,['id'=>48,'completed_at'=>gmdate('Y-m-d H:i:s',$cutoff-150)]+$example],$cutoff);
+runtime_check($limited['mode']==='normal'&&strtotime($limited['eligible_at'])===$cutoff+300,'two accelerated reviews are the limit');
+runtime_check(vp3_initiative_recovery_plan_v2([['receipt_json'=>'wrong']+$example],$cutoff)===null
+    &&vp3_initiative_recovery_plan_v2([['last_error_class'=>'model_unavailable']+$example],$cutoff)===null,
+    'mismatched receipts and credential failures never qualify for a fresh assessment');
+runtime_check(vp3_initiative_recovery_plan_v2([$example,['status'=>'completed']+$priorFailure,$priorFailure],$cutoff)['conflicts']===1,
+    'a completed review breaks the conflict sequence');
 $pdo->exec("UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE memory_type='initiative_sweep'");
+$beforeWindow=(int)$pdo->query('SELECT MAX(id) FROM agent_workflow_runs')->fetchColumn();
+vp3_initiative_schedule_v1($pdo,$user,0,false);
+runtime_check((int)$pdo->query('SELECT MAX(id) FROM agent_workflow_runs')->fetchColumn()===$beforeWindow,
+    'the worker does not create a replacement before eligibility even when the last scan is due');
+$pdo->exec("UPDATE agent_workflow_actions SET completed_at=datetime('now','-31 seconds') WHERE run_id=".(int)$changed['run_id']);
 $fresh=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],static function(string $prompt):string{
     if(!str_contains($prompt,'Changed while the model was generating'))throw new LogicException('The review read the obsolete source.');
     return '{"jobs":[]}';
 });
 runtime_check($fresh['ok']&&$fresh['reason']==='completed','the next due review assesses the new source without replaying the stale run');
 
+$verified=vp3_initiative_worker_health_v1($pdo,$user,0,42,includeProgress:true);
+runtime_check($verified['last_assessment']['run_id']>$changed['run_id']&&!isset($verified['latest_assessment_run']['recovery'])
+    &&$verified['latest_assessment_run']['status']==='completed','a verified fresh run clears the recovery window');
+runtime_check(count(array_filter($verified['verified_work'],static fn($row)=>$row['run_id']===$verified['last_assessment']['run_id']
+    &&$row['specialist']==='ob1'&&$row['kind']==='assessment'))===1,'scoped action and receipt prove one successful replacement');
+runtime_check(Vp3InitiativeSourcesChangedV1::diagnostic('PRIVATE_SOURCE','revised','before_save')===[]
+    &&Vp3InitiativeSourcesChangedV1::diagnostic('tasks','PRIVATE_CAUSE','before_save')===[]
+    &&Vp3InitiativeSourcesChangedV1::diagnostic('tasks','revised','PRIVATE_CONTENT')===[],'unrecognized source evidence stays private');
+
 $GLOBALS['runtimeCalendarTitle']='Review with a provider outage';
 $pdo->exec("UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE memory_type='initiative_sweep'");
 $providerFailure=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],static function():string{
-    throw vp3_initiative_provider_failure_v1(['ok'=>false,'status'=>401,'error'=>'PRIVATE_PROVIDER_MESSAGE']);
+    throw vp3_initiative_provider_failure_v1(['ok'=>false,'status'=>401,'provider'=>'openai','compute_source'=>'user_provider','error'=>'PRIVATE_PROVIDER_MESSAGE']);
 });
 $providerDetail=$providerFailure['health']['failure_detail']??[];
 runtime_check(!$providerFailure['ok']&&$providerFailure['reason']==='model_unavailable'
@@ -345,7 +393,17 @@ runtime_check(!$providerFailure['ok']&&$providerFailure['reason']==='model_unava
     &&($providerDetail['model_http_status']??null)===401&&($providerDetail['evidence']??null)==='receipt'
     &&!str_contains(json_encode($providerFailure,JSON_THROW_ON_ERROR),'PRIVATE_PROVIDER_MESSAGE'),
     'provider authentication failure remains explicit and terminal even when the configured route is otherwise ready');
+runtime_check($checkpoints($providerDetail['run_id'])===[20,40,60] && !$providerFailure['health']['active_jobs'],
+    'an HTTP 401 stops at the prepared request without claiming a result');
 
+runtime_check(($providerDetail['model_provider']??null)==='openai'&&$providerDetail['key_source']==='account',
+    'a rejected account credential is attributable to the actual provider');
+runtime_check(vp3_initiative_provider_failure_v1(['provider'=>'anthropic','status'=>401])->credential===
+    ['model_provider'=>'anthropic','key_source'=>'installation'],'a rejected system credential identifies the installation route');
+runtime_check(vp3_initiative_provider_failure_v1(['provider'=>'SECRET_PROVIDER','status'=>401])->credential===[]
+    &&vp3_initiative_cloud_proof_v2(['provider'=>'openai','compute_source'=>'unknown'])===[]
+    &&vp3_initiative_credential_proof_v2(['model_provider'=>'openai','key_source'=>'SECRET_KEY'])===[],
+    'no unknown provider, credential or guessed funding source escapes');
 $GLOBALS['runtimeCalendarTitle']='Legacy assessment with no stored provider reason';
 $pdo->exec("UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE memory_type='initiative_sweep'");
 $legacyFailure=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],
@@ -596,6 +654,7 @@ runtime_check(!$staleRepair['ok']&&$staleRepair['reason']==='assessment_sources_
     'a changed source withdraws the stale plan before a second model call');
 
 $pdo->exec("UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE memory_type='initiative_sweep'");
+$pdo->exec("UPDATE agent_workflow_actions SET completed_at=datetime('now','-31 seconds') WHERE run_id=".(int)$staleRepair['health']['latest_assessment_run']['run_id']);
 $repairCalls=0;
 $repaired=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],
     static function(string $prompt)use($inventedSourcePlan,&$repairCalls):string{

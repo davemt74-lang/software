@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {createRequire} from 'node:module';
-const {chromium} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
+const {chromium,webkit} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
 const origin = 'https://ddd.test';
 const source = path => fs.readFile(new URL('../'+path,import.meta.url));
 const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive-presentation-v510.css','chat-connection-diagnostics-v1.js',
@@ -16,18 +16,21 @@ const html = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
   '<div id="chatThread" data-view="chat"><section id="chatLiveContext" hidden></section></div><form id="chatForm"><textarea id="chatInput"></textarea></form>'+
   '<script>window.cid=59;window.STONEFELLOW_CHAT={userId:7,agentId:2,mainFeedConversationId:59,workingAttentionBinding:"SECRET_BINDING"};'+
   'window.STONEFELLOW_AGENT_IDENTITY_V236={displayName:"Longfellow",agentId:2};'+
-  'window.VP3_COGNITIVE_PRESENTATION_V510={debugCanvas:"/chat-ddd-live-v1.js?v=test",agentId:2,workingAttentionBinding:"SECRET_BINDING",initiativeRuntime:true,liveContext:true,specialistLabels:'+JSON.stringify(labels)+'};'+
+  'window.VP3_COGNITIVE_PRESENTATION_V510={debugCanvas:"/chat-ddd-live-v1.js?v=test",agentId:2,workingAttentionBinding:"SECRET_BINDING",initiativeRuntime:true,liveContext:true,debugKeySettings:{account:"/settings-ai-providers.php",installation:"/admin/ai.php"},specialistLabels:'+JSON.stringify(labels)+'};'+
   'window.STONEFELLOW_CHAT_CONTINUITY_V87={agentId:()=>2,conversationId:()=>cid,isReady:()=>true,isRestoring:()=>false,chatCanvasStatus:()=>({view:"chat",ready:true,renderedMessageIds:[77]})};'+
   'window.VP3AgentEyes={diagnostics:()=>({owner_user_id:7,agent_id:2,conversation_id:59})};window.VP3AgentMotion={diagnostics:()=>({enabled:false})};'+
   'window.VP3VoiceDiagnostics={snapshot:()=>({})};</script>'+
   '<script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat-cognitive-presentation-v510.js"></script></body></html>';
 
-const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
+const useWebkit=process.env.DDD_BROWSER==='webkit';
+const browser=useWebkit ? await webkit.launch({headless:true}) :
+  await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 const page=await browser.newPage({viewport:{width:1536,height:1024},acceptDownloads:true,hasTouch:true});
 page.setDefaultTimeout(5000);
 const errors=[], reads=[], mutations=[];
 let names=['tasks','research','education'], phase='Prepare morning briefing', expiry=47000, percent=75;
 let fault=0, wrong=false, failAsset=false;
+let adjustSnapshot = value => value;
 function snapshot() {
   const now=Date.now();
   const iso=offset=>new Date(now+offset).toISOString();
@@ -38,7 +41,7 @@ function snapshot() {
       latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8}},
     engagement:{gate:'ready',specialist_scan:{at:iso(-22000),specialists:Object.fromEntries(Object.keys(labels).map(id=>[id,{coverage:'ready'}]))},
       specialist_jobs:Object.fromEntries(names.map((id,i)=>[id,{action:phase,state:'working',phase:'preparing',run_id:i+1,at:iso(-3000-1000*i),expires_at:iso(expiry)}])),
-      recent_posts:[{at:iso(-1200),message_id:77}],specialist_assignments:{gmail:{status:'queued',at:iso(-2300)}}}};
+      recent_posts:[{at:iso(-1200),message_id:77,delivery:'posted',proof:'receipt'}],specialist_assignments:{gmail:{status:'queued',at:iso(-2300)}}}};
 }
 const locator=selector=>page.locator(selector);
 const click=key=>locator('[data-do="'+key+'"]').click();
@@ -95,7 +98,7 @@ try {
       if(url.searchParams.get('action')==='initiative_diagnostics'){
         reads.push(url);
         if(fault)return route.fulfill({status:fault,json:{ok:false,error:'SECRET_RESPONSE'}});
-        return route.fulfill({json:{ok:true,diagnostics:snapshot()}});
+        return route.fulfill({json:{ok:true,diagnostics:adjustSnapshot(snapshot())}});
       }
       return route.fulfill({json:{ok:true,state:{brief:{agent_name:'Longfellow',economics_usage:{available:true,known_cost_micros:80000}},
         live_context:{state:'quiet'}}}});
@@ -258,7 +261,8 @@ try {
     await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-copy-status]')?.textContent.includes('unavailable'));
     check(await locator('[data-initiative-debug-connection]').isVisible() && await dashboard.count()===0,'original report fallback');
   });
-  await suite('Touch and connectivity',async check=>{
+  // Native touch injection uses a Chromium DevTools session.
+  if (!useWebkit) await suite('Touch and connectivity',async check=>{
     failAsset='ddd-agent-v1.webp';
     await page.reload();await open();
     await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-copy-status]')?.textContent.includes('unavailable'));
@@ -295,6 +299,309 @@ try {
     await locator('[data-initiative-debug-close]').tap();
     check(await dashboard.count()===0 && await page.evaluate(()=>document.activeElement.id==='chatAgentBriefButton'),'close restores focus');
     await touch.detach();
+  });
+  fault=0;failAsset=false;
+  await suite('Delivery evidence and worker status',async check=>{
+    names=[];
+    let confirmed=false, worker='stale', sameRun=true;
+    adjustSnapshot=s=>{
+      const at=new Date(Date.now()-120000).toISOString();
+      Object.assign(s.initiative,{state:'waiting',runner_state:worker,runner_last_success_at:at});
+      s.engagement.post_checked=true;
+      s.engagement.last_post={at,message_id:77,proof:'saved_message'};
+      s.engagement.recent_posts=confirmed ?
+        [{at,message_id:77,specialist:'tasks',run_id:213,delivery:'posted',proof:'receipt'}] : [];
+      if (confirmed) {
+        s.engagement.specialist_jobs.gmail={phase:'presenting',state:'queued',action:'Prepare Gmail update',run_id:214,at};
+        s.engagement.specialist_handoffs={gmail:{state:'queued',reason:'assignment_queued',run_id:sameRun?214:212}};
+      }
+      return s;
+    };
+    await page.setViewportSize({width:1366,height:768});
+    await page.reload();await open();await dashboard.waitFor();
+    await locator('.ddd-status').filter({hasText:'Live'}).waitFor();
+    const delivery=()=>locator('.ddd-runtime .ddd-state').nth(1).innerText();
+    check((await delivery()).includes('Unverified'),'saved row without a confirmed post');
+    check(!/Message (77|posted|rendered)/.test(await text('.ddd-viz')),'no synthetic delivery or render');
+    await locator('[data-initiative-debug-copy]').click();
+    check((await page.evaluate(()=>window.report)).includes('Latest verified Chat text: None verified'),'report agrees');
+    check((await text('.ddd-metrics')).includes('Worker stale'),'late check-in is visible while connected');
+    confirmed=true;await refresh();
+    check((await delivery()).includes('Queued'),'current handoff remains queued');
+    check((await text('.ddd-chats')).includes('Tasks & Lists'),'earlier receipt identifies its own specialist');
+    sameRun=false;worker='failed';await refresh();
+    check((await delivery()).includes('Last post') && (await delivery()).includes('Verified'),'different run stays separate');
+    check((await text('.ddd-metrics')).includes('Worker failed'),'failed worker');
+    worker='fresh';await refresh();
+    check((await text('.ddd-metrics')).includes('Uptime'),'worker warning clears on recovery');
+    check(!mutations.length,'inspection starts no work');
+  });
+  let runId=83, outcome='running', mismatch=false;
+  const meter=locator('.ddd-meter'), progress=locator('.ddd-progress progress');
+  const amount=()=>progress.getAttribute('value');
+  const moving=()=>meter.evaluate(n=>n.getAnimations({subtree:true}).some(a=>a.animationName==='ddd-progress-sweep'));
+  const filled=async pct=>{
+    await page.waitForFunction(pct=>{
+      const track=document.querySelector('.ddd-meter'), width=track.getBoundingClientRect().width;
+      return width>0 && Math.abs(track.querySelector('.ddd-fill').getBoundingClientRect().width-width*pct/100)<1;
+    },pct);
+    return await amount()===String(pct) && await text('.ddd-progress span')===pct+'%';
+  };
+  await suite('Live OB1 progress',async check=>{
+    names=['ob1'];phase='Review current specialist findings';percent=0;
+    adjustSnapshot=s=>{
+      const h=s.initiative, task=s.engagement.specialist_jobs.ob1;
+      Object.assign(h.active_jobs[0],{id:'workflow:'+runId,phase:'reviewing',kind:'assessment'});
+      Object.assign(task,{run_id:runId+(mismatch?1:0),phase:'reviewing'});
+      h.latest_assessment_run={run_id:task.run_id,status:outcome,at:s.observed_at};
+      if (outcome!=='running') {
+        h.active_jobs=[];h.state='waiting';task.state=outcome;
+        if (outcome==='completed') {
+          h.last_assessment={run_id:task.run_id,at:s.observed_at,outcome:'idle'};
+        } else if (outcome==='changed') {
+          Object.assign(h.latest_assessment_run,{status:'failed',reason_code:'assessment_sources_changed'});
+          Object.assign(task,{phase:'coordinating',state:'waiting',action:'Recheck changed inputs before coordinating'});
+        } else {
+          h.state='failed';h.reason='model_unavailable';
+          h.failure_detail={run_id:task.run_id,model_diagnostic:'provider_authentication',model_http_status:401};
+        }
+      }
+      return s;
+    };
+    await page.setViewportSize({width:1536,height:864});await page.reload();await open();await centered('ob1');
+    check(await title.innerText()===phase && await filled(0) && await moving(),'a true zero has a moving activity indicator');
+    percent=null;await refresh();
+    check(await amount()===null && await moving() && !(await text('.ddd-progress')).includes('%'),'unknown progress has no numeric claim');
+    percent=20;await refresh();
+    check(await filled(20) && await moving(),'first real checkpoint');
+    const shift=await meter.locator('.ddd-shine').evaluate(async n=>{
+      const left=()=>n.getBoundingClientRect().left;
+      const first=left();await new Promise(done=>setTimeout(done,220));return Math.abs(first-left());
+    });
+    check(shift>1 && await amount()==='20','the highlight moves while the reported value stays fixed');
+    percent=40;await refresh();
+    check(await filled(40) && await meter.evaluate(n=>n.hasAttribute('data-advance')),'advance within the same run');
+    percent=60;await refresh();await locator('[data-initiative-debug-copy]').click();
+    check(await filled(60) && /Stage progress: 60%/.test(await page.evaluate(()=>window.report)),'report and progress agree');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/ob1.png'});
+    await click('pause');percent=80;await refresh();
+    check(await filled(60) && !await moving(),'pause freezes both checkpoint and motion');
+    await click('live');
+    check(await filled(80) && await moving(),'resume restores the latest observation');
+    outcome='completed';await refresh();
+    check(await filled(100) && await text('.ddd-objective em')==='Last completed' && !await moving() && !await wires(),
+      'only the completed matching run gets the full bar');
+    await refresh();
+    check(!await meter.isVisible(),'completion leaves the current objective at the next observation');
+  });
+  await suite('Progress boundaries and mobile',async check=>{
+    outcome='running';runId++;percent=20;
+    await page.setViewportSize({width:390,height:844});await refresh();await centered('ob1');
+    check(await filled(20) && await moving() && (await measure()).overflow===0,'phone meter visible and animated');
+    await locator('[data-initiative-debug-copy]').click();
+    await click('motion');
+    check(await filled(20) && !await moving(),'manual motion preference');
+    await click('motion');await page.emulateMedia({reducedMotion:'reduce'});percent=60;await refresh();
+    check(await filled(60) && !await moving(),'reduced motion still advances');
+    await page.emulateMedia({reducedMotion:'no-preference'});await draws();
+    runId++;percent=20;await refresh();
+    check(await filled(20) && await moving(),'new run starts at its own value');
+    mismatch=true;percent=80;await refresh();
+    check(await amount()===null,'another run cannot supply the value');
+    mismatch=false;await refresh();outcome='changed';await refresh();
+    check(!await meter.isVisible() && !await moving() && (await text('.ddd-objective small')).includes('Inputs changed'),
+      'withdrawn review waits without a live progress bar');
+    outcome='running';runId++;percent=60;await refresh();outcome='failed';await refresh();
+    check(!await meter.isVisible() && !await moving() && !await wires(),'a failed provider request never reaches 100');
+    outcome='running';runId++;percent=40;await refresh();fault=503;await refresh();
+    check(!await meter.isVisible() && !await moving(),'read failure removes active progress');
+    fault=0;await refresh();mismatch=true;outcome='completed';await refresh();
+    check(!await meter.isVisible(),'completion of a different run is ignored');
+    check(!mutations.length,'progress needs no extra work requests');
+  });
+  await suite('Assessment status and evidence',async check=>{
+    let reason='assessment_sources_changed', auth=false;
+    adjustSnapshot=s=>{
+      const h=s.initiative, e=s.engagement, at=s.observed_at;
+      h.active_jobs=[];h.state='waiting';
+      h.last_assessment={at:new Date(Date.now()-3600000).toISOString(),run_id:40,outcome:'idle'};
+      h.latest_assessment_run={run_id:48,at,status:'failed',reason_code:reason};
+      h.failure_detail={run_id:49,stage:'Private preparation',status:'failed',model_diagnostic:'provider_authentication',model_http_status:401};
+      e.workflow_failures=[{...h.failure_detail,specialist:'brainstorm'},
+        ...[48,47,45,42].map(run_id=>({run_id,specialist:'ob1',stage:'Assessment',status:'failed',reason_code:run_id===48?reason:'assessment_sources_changed',
+          ...(auth && run_id===48?{model_diagnostic:'provider_authentication',model_http_status:401}:{})}))];
+      e.specialist_jobs={ob1:{run_id:48,at,action:'Recheck changed inputs before coordinating',phase:'coordinating',state:'waiting'}};
+      if (reason==='ok') {
+        h.latest_assessment_run={run_id:50,status:'completed',at};
+        h.last_assessment={run_id:50,outcome:'idle',at};e.specialist_jobs={};
+      }
+      return s;
+    };
+    const row=locator('.ddd-runtime [data-do=assessment]');
+    await page.setViewportSize({width:1024,height:768});await refresh();
+    check(await row.getAttribute('data-tone')==='waiting' && (await row.innerText()).includes('Inputs changed'),'superseded assessment');
+    check((await measure()).runtimeFits,'sidebar fits with reason');
+    await row.focus();await page.keyboard.press('Enter');
+    check((await text('#ddd-inspect-title')).includes('Run 48'),'keyboard opens the selected assessment');
+    check((await text('.ddd-inside')).includes('4 recent reviews') && (await text('.ddd-inside')).includes('Run 40'),'prior verified result and exact failure count');
+    const explanation=await text('.ddd-inside');
+    check(explanation.includes('Assessment failed') && explanation.includes('No retry is scheduled') &&
+      !/401|Run 49|rejected/.test(explanation),'failed run ended without a retry or a cause borrowed from Brainstorm');
+    await page.keyboard.press('Escape');
+    reason='model_unavailable';await refresh();
+    check((await row.innerText()).includes('Failed'),'model failure with no matching authentication evidence');
+    auth=true;await refresh();
+    check((await row.innerText()).includes('Key rejected') && await row.getAttribute('data-tone')==='bad','confirmed authentication failure');
+    await row.click();
+    check((await text('.ddd-inside')).includes('HTTP 401'),'provider status on the correct run');
+    await click('dismiss');reason='ok';await refresh();
+    check((await row.innerText()).includes('Completed') && await row.getAttribute('data-tone')==='good','later assessment supersedes failure');
+    await page.setViewportSize({width:390,height:844});reason='assessment_sources_changed';auth=false;await refresh();
+    await row.tap();
+    check((await text('.ddd-inside')).includes('Source records changed') && mutations.length===0,'phone opens details without dispatching work');
+  });
+  const epoch=Date.now()-600000;
+  const when=n=>new Date(epoch+n*1000).toISOString();
+  const changed={run_id:202,action_id:502,at:when(20),specialist:'ob1',stage:'Assessment',status:'failed',
+    reason_code:'assessment_sources_changed',change_kind:'revised',changed_source:'calendar',change_checkpoint:'before_save',evidence:'receipt'};
+  const denied={run_id:204,action_id:504,at:when(40),specialist:'brainstorm',stage:'Private preparation',status:'failed',
+    reason_code:'model_unavailable',model_diagnostic:'provider_authentication',model_http_status:401,model_provider:'openai',
+    step:'brainstorm.explore',key_source:'account',attempt:1,max_attempts:3,evidence:'receipt'};
+  let proof=[],reasonRows=[denied,changed], outcomeRun={run_id:202,status:'failed',at:changed.at,reason_code:changed.reason_code};
+  let plan={run_id:202,mode:'fresh_review',conflicts:1,eligible_at:when(50)};
+  let workerState='stale', lastSweep=when(-100), lastAttempt=when(-100), completedReview=null;
+  adjustSnapshot=s=>{
+    const h=s.initiative;
+    Object.assign(h,{state:'waiting',active_jobs:[],failure_detail:reasonRows[0],
+      latest_assessment_run:{...outcomeRun,recovery:plan},last_assessment:completedReview||{run_id:150,at:when(-30),outcome:'idle'},
+      verified_work:proof,runner_state:workerState,runner_last_attempt_at:lastAttempt,runner_last_success_at:lastSweep,
+      foreground_last_tick_at:when(60)});
+    Object.assign(s.engagement,{specialist_jobs:{},specialist_assignments:{},workflow_failures:reasonRows});
+    return s;
+  };
+  const detailText=()=>text('.ddd-inside');
+  const dismiss=()=>click('dismiss');
+  const panelRow=locator('.ddd-runtime [data-do=assessment]');
+  const issue=async id=>{
+    await click('recovery');
+    await locator('.ddd-inside [data-event="failure:'+id+'"]').click();
+  };
+  const settings=locator('.ddd-inside .ddd-settings');
+  const report=async()=>{await locator('[data-initiative-debug-copy]').click();return page.evaluate(()=>window.report);};
+  const shot=async name=>{if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/'+name+'.png'});};
+  const fitsDialog=()=>locator('.ddd-inspect').evaluate(n=>n.getBoundingClientRect().right<=innerWidth&&n.scrollWidth<=n.clientWidth+1);
+  await page.setViewportSize({width:1366,height:860});await page.reload();await open();await panelRow.waitFor();
+  await suite('Credential health',async check=>{
+    await issue(204);
+    check((await detailText()).includes('OpenAI'),'specific provider');
+    check((await detailText()).includes('My API keys'),'account funding');
+    check((await detailText()).includes('HTTP 401'),'provider rejection');
+    check((await settings.getAttribute('href'))===origin+'/settings-ai-providers.php','opens account settings');
+    check((await settings.getAttribute('rel')).includes('noopener'),'settings tab isolated');
+    await shot('key');await dismiss();
+    reasonRows=[{...denied,key_source:'installation',model_provider:'anthropic'},changed];await refresh();await issue(204);
+    check((await detailText()).includes('Anthropic'),'fallback provider');
+    check((await detailText()).includes('VP3 installation'),'installation funding');
+    check(await settings.getAttribute('href')===origin+'/admin/ai.php','admin settings');
+    await dismiss();reasonRows=[{...denied,key_source:'unsupported',model_provider:'PRIVATE_PROVIDER'},changed];await refresh();await issue(204);
+    check(!await settings.count()&&!(await detailText()).includes('PRIVATE_PROVIDER'),'unknown credential never guessed');
+    check(!(await detailText()).includes('expired'),'rejection does not imply expiration');
+    await dismiss();reasonRows=[denied,changed];await refresh();
+  });
+  await suite('Assessment diagnostics',async check=>{
+    await panelRow.click();
+    check((await detailText()).includes('Calendar'),'source is attributed');
+    check((await detailText()).includes('Before saving'),'checkpoint');
+    check((await detailText()).includes('Updated'),'change kind');
+    check(!(await detailText()).includes('OpenAI'),'separate auth issue');
+    check(await fitsDialog(),'assessment fits');
+    await shot('assessment');await dismiss();
+    const copy=await report();
+    check(copy.includes('Changed source: Calendar'),'source exported');
+    check(copy.includes('Detected: Before saving'),'checkpoint exported');
+    check(copy.includes('Key source: My API keys'),'account funding exported');
+    reasonRows=[denied,{...changed,changed_source:'PRIVATE_SOURCE',change_checkpoint:'SECRET_STEP'}];await refresh();await panelRow.click();
+    check(!/PRIVATE_SOURCE|SECRET_STEP/.test(await detailText()),'unknown source and phase suppressed');
+    await dismiss();
+    check(!/PRIVATE_SOURCE|SECRET_STEP/.test(await report()),'copy uses same vocabulary');
+    reasonRows=[denied,changed];await refresh();
+  });
+  await suite('Assessment recovery',async check=>{
+    await panelRow.click();
+    check((await detailText()).includes('Fresh review eligible'),'eligibility on the affected run');
+    check((await detailText()).includes('No retry is scheduled for this run'),'old request is terminal');
+    await dismiss();
+    check((await report()).includes('Fresh review eligible'),'report includes fresh review');
+    plan={...plan,mode:'normal',conflicts:3,eligible_at:when(320)};await refresh();await issue(202);
+    check((await detailText()).includes('Normal review eligible'),'normal cadence after cap');
+    check((await detailText()).includes('Two accelerated checks used'),'review cap described');
+    await dismiss();plan={...plan,run_id:900};await refresh();await panelRow.click();
+    check(!(await detailText()).includes('eligible'),'mismatched eligibility hidden');
+    await dismiss();plan=null;await refresh();
+    check(!(await report()).includes('Fresh review eligible'),'legacy case');
+    check(!await meter.isVisible(),'waiting for new job has no progress');
+    check(!await wires(),'withdrawn run is disconnected');
+    check(!mutations.length,'viewing recovery never requeues');
+  });
+  await suite('Background worker health',async check=>{
+    const button=locator('[data-do=worker]');
+    check((await button.innerText()).includes('Worker stale'),'overdue sweep');
+    await button.focus();await page.keyboard.press('Enter');
+    check((await detailText()).includes('Last attempt'),'attempt time');
+    check((await detailText()).includes('Last success'),'verified sweep time');
+    check((await detailText()).includes('Open Chat check'),'foreground shown separately');
+    await dismiss();workerState='failed';lastAttempt=when(90);await refresh();
+    check((await button.innerText()).includes('Worker failed'),'failure');
+    workerState='fresh';await refresh();await click('worker');
+    check(!(await text('#ddd-inspect-title')).includes('recovered'),'unchanged sweep cannot recover');
+    await dismiss();lastSweep=lastAttempt=when(95);await refresh();await click('worker');
+    check((await text('#ddd-inspect-title')).includes('Worker recovered'),'new sweep verifies recovery');
+    await dismiss();workerState='never_seen';lastSweep=lastAttempt='';await refresh();await click('worker');
+    check((await detailText()).includes('No verified sweep'),'never seen');
+    await dismiss();workerState='unknown';await refresh();await click('worker');
+    check((await text('#ddd-inspect-title')).includes('unverified'),'no false success');
+    await dismiss();
+    check(!mutations.length,'worker inspection read only');
+  });
+  await suite('Interactive error diagnostics',async check=>{
+    workerState='stale';lastSweep=lastAttempt=when(-150);await refresh();await click('recovery');
+    check((await text('#ddd-inspect-title')).includes('Failures and recovery'),'dedicated inspector');
+    check(await locator('.ddd-inside .ddd-issue').count()===3,'one worker and two distinct runs');
+    check(await fitsDialog(),'desktop fits');
+    await shot('recovery');await locator('.ddd-inside [data-event="failure:204"]').click();
+    check((await text('#ddd-inspect-title')).includes('Brainstorm · Run 204'),'exact job opens');
+    check((await detailText()).includes('504'),'exact action');
+    check((await detailText()).includes('1 of 3'),'recorded attempt');
+    check((await detailText()).includes('This AI request stopped'),'impact');
+    check((await detailText()).includes('Check the key'),'remediation');
+    await dismiss();await page.setViewportSize({width:320,height:740});await click('recovery');
+    check(await fitsDialog(),'small screen list fits');
+    await locator('.ddd-inside [data-event="failure:202"]').tap();
+    check((await text('#ddd-inspect-title')).includes('OB1') && await fitsDialog(),'touch opens exact run');
+    await shot('phone');await dismiss();
+  });
+  await suite('Recovery verification',async check=>{
+    const verified=async id=>{await issue(id);const value=await detailText();await dismiss();return value;};
+    const ok={run_id:207,at:when(67),specialist:'brainstorm',model_provider:'openai',key_source:'account',kind:'preparation'};
+    proof=[{...ok,at:when(38)}];await refresh();
+    check(!(await verified(204)).includes('Credential verified'),'old receipt ignored');
+    proof=[{...ok,key_source:'installation'}];await refresh();
+    check(!(await verified(204)).includes('Credential verified'),'different funding ignored');
+    proof=[{...ok,model_provider:'anthropic'}];await refresh();
+    check(!(await verified(204)).includes('Credential verified'),'different provider ignored');
+    proof=[{...ok,run_id:204}];await refresh();
+    check(!(await verified(204)).includes('Credential verified'),'same failed run ignored');
+    proof=[ok];await refresh();
+    check((await verified(204)).includes('Credential verified'),'matched provider and key source');
+    check((await report()).includes('Credential verified: Run 207'),'proof in export');
+    check(!(await verified(202)).includes('Recovery verified'),'provider cannot clear stale assessment');
+    completedReview={run_id:208,at:when(72),outcome:'idle'};outcomeRun={...completedReview,status:'completed'};await refresh();
+    check((await verified(202)).includes('Run 208'),'new verified assessment clears stale input');
+    await click('recovery');
+    check(await locator('.ddd-issue[data-level=good]').count()===2,'both verified history rows retained');
+    await dismiss();fault=503;await refresh();await click('recovery');
+    check(await locator('.ddd-issue[data-level=good]').count()===0 && !mutations.length,'stale read cannot claim recovery');
+    await dismiss();fault=0;
   });
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');

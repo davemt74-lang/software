@@ -6,13 +6,32 @@ class Vp3InitiativeModelDiagnosticV1 extends RuntimeException
 {
     public readonly string $diagnostic;
     public readonly ?int $httpStatus;
+    public readonly array $credential;
 
-    public function __construct(string $diagnostic,?int $httpStatus=null,?Throwable $previous=null)
+    public function __construct(string $diagnostic,?int $httpStatus=null,?Throwable $previous=null,array $credential=[])
     {
+        $this->credential=vp3_initiative_credential_proof_v2($credential);
         $this->diagnostic=vp3_initiative_model_diagnostic_text_v1($diagnostic)===null?'unknown':$diagnostic;
         $this->httpStatus=$httpStatus!==null&&$httpStatus>=100&&$httpStatus<=599?$httpStatus:null;
         parent::__construct('model_unavailable',503,$previous);
     }
+}
+
+// A receipt can identify a provider and funding source. Never serialize a key,
+// an identifier derived from it, an upstream response or an arbitrary endpoint.
+function vp3_initiative_credential_proof_v2(array $proof): array
+{
+    if(!in_array($proof['model_provider']??null,['openai','anthropic'],true)
+        ||!in_array($proof['key_source']??null,['account','installation'],true))return [];
+    return ['model_provider'=>$proof['model_provider'],'key_source'=>$proof['key_source']];
+}
+
+function vp3_initiative_cloud_proof_v2(array $result): array
+{
+    $source=match($result['compute_source']??'vp3_cloud'){
+        'user_provider'=>'account','vp3_cloud'=>'installation',default=>null,
+    };
+    return vp3_initiative_credential_proof_v2(['model_provider'=>$result['provider']??null,'key_source'=>$source]);
 }
 
 /** A server-only marker: permission, source and configuration errors never use it. */
@@ -79,9 +98,21 @@ function vp3_initiative_model_diagnostic_text_v1(mixed $code): ?string
 /** The saved snapshot is no longer the current source of truth. */
 final class Vp3InitiativeSourcesChangedV1 extends RuntimeException
 {
-    public function __construct()
+    public function __construct(public readonly string $family='',public readonly string $change='revised')
     {
         parent::__construct('Initiative sources changed.',409);
+    }
+
+    // Only stable categories may leave the worker, even with older receipts.
+    public static function diagnostic(mixed $family,mixed $change,mixed $checkpoint): array
+    {
+        if(!in_array($change,['revised','removed','access','superseded','all_stale'],true)
+            ||!in_array($checkpoint,['collecting','before_request','before_save','recheck'],true))return [];
+        if(!Vp3InitiativeSourceProofUnavailableV1::diagnostic($family,'limited')
+            &&!in_array($family,['creative_feedback','education','brainstorm','curiosity_analysis','research',
+                'specialist_reports','specialist_results','review_inputs','specialist_history','curiosity_drafts',
+                'operator','image-generator','app-suggestions','coding','transcriptions','reminders','communication'],true))return [];
+        return ['changed_source'=>$family,'change_kind'=>$change,'change_checkpoint'=>$checkpoint];
     }
 }
 
@@ -181,5 +212,6 @@ function vp3_initiative_provider_failure_v1(array $result): RuntimeException
         ||$diagnostic==='request_rate_limit'||$code==='inference_budget_exhausted'){
         return new Vp3InitiativeTransientInferenceV1(null,$diagnostic,$status);
     }
-    return new Vp3InitiativeModelDiagnosticV1($diagnostic,$status);
+    return new Vp3InitiativeModelDiagnosticV1($diagnostic,$status,null,
+        $diagnostic==='provider_authentication'?vp3_initiative_cloud_proof_v2($result):[]);
 }
