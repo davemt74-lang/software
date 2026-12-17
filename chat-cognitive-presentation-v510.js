@@ -195,8 +195,8 @@
     return agent === Number(cfg.agentId || 0) && Number.isSafeInteger(id) && id > 0 ? id : null;
   }
 
-  function initiativeNewChat() {
-    if (participantContext() || cfg.initiativeRuntime !== true || !liveHost || document.hidden || thread.dataset.view !== 'chat'
+  function initiativeNewChat(includeInactive = false) {
+    if (participantContext() || cfg.initiativeRuntime !== true || !liveHost || (!includeInactive && document.hidden) || thread.dataset.view !== 'chat'
       || !requireCurrentConfiguration()) return false;
     const chat = window.STONEFELLOW_CHAT_CONTINUITY_V87 || window.STONEFELLOW_CHAT_CONTINUITY;
     return chat?.isReady?.() === true && !chat.isRestoring?.() && Number(chat.conversationId?.()) === 0
@@ -960,11 +960,23 @@
       'Browser network: '+(connection.online?'Online':'Offline'),
       'Voice and Canvas: '+(connection.ready?'Chat ready':'Waiting for Chat')];
     const nav=connection.navigation;
+    for (const [key,label] of [['requestDelay','Before document request'],['dns','DNS lookup'],['connect','Connection setup'],
+      ['worker','Service worker start to request'],['downloadEnd','HTML received after navigation'],
+      ['afterDownload','HTML received to parsing complete'],['preBusy','Long tasks between HTML receipt and parsing complete']]){
+      if(Number.isFinite(nav?.[key]))lines.push(label+': '+nav[key]+' ms');
+    }
+    if(nav?.resources?.length){
+      lines.push('Opening scripts and styles · '+nav.resourceCount+' observed · longest downloads');
+      for(const r of nav.resources)lines.push([r.file,r.kind,'start +'+r.at+' ms','end +'+r.end+' ms',
+        r.ms+' ms elapsed',Number.isFinite(r.queue)?r.queue+' ms before request':''].filter(Boolean).join(' · '));
+      for(const [name,count] of nav.duplicates)lines.push('Repeated resource · '+name+' · '+count+' fetches');
+    }
     const startup=connection.startup;
     if(startup)lines.push('Background reads at startup: '+startup.scheduled+' scheduled · '+startup.peak+' peak concurrent · '+startup.queued+' waiting');
+    if(Number.isInteger(startup?.joined))lines.push('Background reads since opening: '+startup.joined+' duplicates shared · '+startup.cancelled+' cancelled in queue · '+startup.timedOut+' timed out · '+startup.waitMax+' ms longest queue wait');
     const failure=connection.workFailure;
     if(failure)lines.push('Last Top of Mind work error: HTTP 503 · '+(failure.stage||'No VP3 stage reported')+
-      (failure.code?' · '+failure.code:'')+' · '+initiativeDebugTime(failure.at));
+      (failure.code?' · '+failure.code:'')+' · '+initiativeDebugTime(failure.at)+(failure.recovered?' · Recovered on a later read':''));
     if(nav)for(const [key,name] of [['firstByte','Document request to first byte'],['html','HTML download'],['interactive','Navigation to HTML parsed'],['deferred','HTML parsed to DOM ready'],['chatReady','Navigation to first Chat ready'],['dom','Navigation to DOM ready']]){
       if(Number.isFinite(nav[key]))lines.push(name+': '+nav[key]+' ms');
     }
@@ -1026,6 +1038,7 @@
         row.status?'HTTP '+row.status:row.reason==='pending'?'No response yet':'No HTTP response',
         row.durationMs===null?(Number.isFinite(row.waitMs)?row.waitMs+' ms waiting':''):row.durationMs+' ms',initiativeDebugTime(row.at)].filter(Boolean).join(' · '));
     }
+    for(const line of connection.processLines||[])lines.push(line);
     for(const row of connection.assets||[])lines.push('Script / asset: '+[row.file,row.kind,row.line?'Line '+row.line:'',initiativeDebugTime(row.at)].filter(Boolean).join(' · '));
     return lines;
   }
@@ -1235,6 +1248,7 @@
         changeDetails[item.detail]+' · '+changeSteps[item.change_checkpoint]]);
     }
     if(!facts.length)return [];
+    facts.push(['Review logic',record.ob1_review_version===2?'Activity check v2':'Version not recorded']);
     const count=record.ob1_change_count;
     if(Number.isInteger(count)&&count>facts.length&&count<=1024)facts.push(['Additional changed inputs',count-facts.length]);
     if(record.ob1_rebuilt===1)facts.push(['Recent activity','Rebuilt once before sending the AI request']);
@@ -1365,6 +1379,11 @@
       ['Sources last checked',time(health.last_checked_at)],
       ['Last execution',time(health.last_execution_at)]
     ];
+    const minute=health.minute_schedule;
+    if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
+      rows.push(['One-minute worker',minute.state.replaceAll('_',' ')],['Last complete minute pass',time(minute.last_success)]);
+      if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check','Check the server job for agent-worker-v1910.php --executor=minute. An open tab cannot confirm a server pass.']);
+    }
     rows.push(...initiativeDebugCheckRows(health.runtime_diagnostic,'Runtime status check','Runtime database code'));
     if (initiativeDebugValues.policy_reason.includes(health.policy_reason)) rows.push(['AI service policy',health.policy_reason]);
     if (/^[a-z][a-z0-9_-]{0,63}$/.test(health.execution_diagnostic?.code || '')) {
@@ -1429,6 +1448,9 @@
       const target = historical ? historyRows : currentRows;
       target.push([historical ? 'Earlier assessment rejection' : 'Assessment rejection',rejection.code],
         ['Plan rejected at',time(rejection.at)]);
+      const problems={unknown_reference:'Unknown source',repeated_reference:'Repeated source',primary_missing:'Primary source missing',
+        duplicate_assignment:'Duplicate assignment',source_policy:'Tool and source policy mismatch'};
+      if(rejection.code==='invalid_job_sources'&&Object.hasOwn(problems,rejection.source_issue))target.push(['Source validation',problems[rejection.source_issue]]);
       if (Number.isSafeInteger(rejection.output_bytes) && rejection.output_bytes >= 0 && rejection.output_bytes <= 65536) {
         target.push(['Planner response bytes',rejection.output_bytes]);
       }
@@ -1791,7 +1813,7 @@
     current.activityChangeAt = changeAt;
     if (Number.isFinite(changeAt)) current.activityTimer = window.setTimeout(() => {
       current.activityChangeAt = null;
-      if (initiativeDebug === current && current.panel.open && !document.hidden) updateInitiativeDebug();
+      if (initiativeDebug === current && current.panel.open) updateInitiativeDebug();
     },Math.max(50,changeAt - performance.now()));
   }
 
@@ -2142,11 +2164,11 @@
     if (cfg.initiativeRuntime !== true || !pageChatOwner || pageController.signal.aborted) return null;
     if(!configurationMatches()||participantContext())return null;
     const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87;
-    return liveConversation() ?? (initiativeNewChat()||!runtime||runtime.isRestoring?.()===true||runtime.isReady?.()===false ? 0 : null);
+    return liveConversation(true) ?? (initiativeNewChat(true)||!runtime||runtime.isRestoring?.()===true||runtime.isReady?.()===false ? 0 : null);
   }
 
   function canRefreshInitiativeDebug(current) {
-    return initiativeDebug === current && current.panel.open && !document.hidden
+    return initiativeDebug === current && current.panel.open
       && current.conversationId > 0 && initiativeDebugConversation() === current.conversationId;
   }
 
@@ -2751,7 +2773,7 @@
         initiativeError = 'The last background action could not be verified.';
       }
       const specialistScanUpdated = Boolean(result?.coordination && result.coordination !== 'not_due');
-      if (!document.hidden && initiativeDebug?.conversationId === cid
+      if (initiativeDebug?.conversationId === cid
         && (specialistScanUpdated || !['no_work','off','blocked','already_running','at_capacity'].includes(result?.reason))) {
         void refreshInitiativeDebug(initiativeDebug,true);
       }
@@ -3609,9 +3631,18 @@
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) resumeInitiativeConnection();
-    else {
-      closeInitiativeDebug();
+    // Tab visibility is not an identity change. Keep the existing diagnostic
+    // timer, open detail dialog and replay position. Browsers can throttle
+    // timers, so catch up once on return without overlapping a pending read.
+    const debug=initiativeDebug;
+    if (debug && initiativeDebugConversation()!==debug.conversationId) closeInitiativeDebug();
+    if (!document.hidden) {
+      resumeInitiativeConnection();
+      if (debug && initiativeDebug===debug) {
+        updateInitiativeDebug();
+        void refreshInitiativeDebug(debug,true);
+      }
+    } else {
       clearWorkingAttention();
       clearLiveContext({keepInitiative:true});
     }

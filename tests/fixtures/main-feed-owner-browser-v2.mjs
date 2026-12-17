@@ -43,7 +43,14 @@ export async function testMainPanel(browser){
         }}};
       Object.defineProperty(navigator,'serviceWorker',{value:{
         getRegistration:async()=>window.registrations?worker:undefined,
-        register:async()=>{window.registrations++;return worker;}
+        register:async()=>{
+          window.registrations++;
+          const active=worker.active;
+          worker.active=null;worker.installing=active;
+          setTimeout(()=>{worker.active=active;worker.installing=null;},140);
+          return worker;
+        },
+        ready:new Promise(()=>{})
       }});
     });
     await page.addScriptTag({content:script});

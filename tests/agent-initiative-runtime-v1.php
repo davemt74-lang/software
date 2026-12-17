@@ -517,6 +517,7 @@ $badSource=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],
     });
 runtime_check(!$badSource['ok']&&$badSource['reason']==='assessment_unverified'
     &&($badSource['health']['assessment_error']['code']??null)==='invalid_job_sources'
+    &&($badSource['health']['assessment_error']['source_issue']??null)==='unknown_reference'
     &&($badSource['health']['assessment_error']['output_bytes']??null)===strlen($inventedSourcePlan)
     &&$prepareCount()===$preparationsBeforeInvalid&&count($sourceRepairPrompts)===2
     &&isset($sourceRepairPrompts[1]['source_repair'])&&!isset($sourceRepairPrompts[0]['source_repair'])

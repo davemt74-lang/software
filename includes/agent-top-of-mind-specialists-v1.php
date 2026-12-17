@@ -635,14 +635,33 @@ function vp3_operator_specialist_status_v1(PDO $pdo,array $user,array $principal
     return vp3_operator_call_status_v1($pdo,$user,$agentId,$cid,$now);
 }
 
-function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,int $agentId,int $cid,array $policy,array $health,
-    ?array $gmail,int $now,array $items=[],bool $includeEngagements=false,bool $includeTranscriptReports=false,bool $privateChat=false,?string $focusedSpecialist=null): array
+/** Read-only projections may fail independently. Access and session changes
+ * must still invalidate the whole response. Never return exception messages.
+ */
+function vp3_work_projection_v1(string $name,callable $read,array &$issues):?array
 {
-    require_once __DIR__.'/agent-planning-status-v1.php';
-    $out=[vp3_planning_status_read_v1($pdo,$user,$principal,$agentId,$cid,$policy,$health,$now),
-        vp3_top_of_mind_curiosity_status_v1($pdo,$user,$agentId,$cid)];
+    try{return $read();}
+    catch(Throwable $error){
+        if(in_array($error->getCode(),[401,403,404,409,422],true))throw $error;
+        $issues[$name]=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
+        return null;
+    }
+}
+
+function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,int $agentId,int $cid,array $policy,array $health,
+    ?array $gmail,int $now,array $items=[],bool $includeEngagements=false,bool $includeTranscriptReports=false,bool $privateChat=false,?string $focusedSpecialist=null,array &$issues=[]): array
+{
+    $out=[];
+    $out[]=vp3_work_projection_v1('planning',static function()use($pdo,$user,$principal,$agentId,$cid,$policy,$health,$now){
+        require_once __DIR__.'/agent-planning-status-v1.php';
+        return vp3_planning_status_read_v1($pdo,$user,$principal,$agentId,$cid,$policy,$health,$now);
+    },$issues);
+    $out[]=vp3_work_projection_v1('curiosity',static fn()=>vp3_top_of_mind_curiosity_status_v1($pdo,$user,$agentId,$cid),$issues);
     if ($privateChat) {
-        try{require_once __DIR__.'/agent-annotation-workspace-v1.php';$out[]=vp3_annotation_status_v1($pdo,['user'=>$user,'agent_id'=>$agentId,'conversation_id'=>$cid]);}catch(RuntimeException|PDOException $e){}
+        $out[]=vp3_work_projection_v1('annotation',static function()use($pdo,$user,$agentId,$cid){
+            require_once __DIR__.'/agent-annotation-workspace-v1.php';
+            return vp3_annotation_status_v1($pdo,['user'=>$user,'agent_id'=>$agentId,'conversation_id'=>$cid]);
+        },$issues);
         if($focusedSpecialist===null||$focusedSpecialist==='hardware'){
             try{
                 $access=vp3_specialist_runtime_access_v1($pdo,$user,'hardware');
@@ -653,19 +672,20 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
                         'detail'=>$signal['text']??'Review builds, Store offers and device checks in Hardware Specialist.'];
                 }
             }catch(Throwable $error){
+                $issues['hardware']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
                 if(function_exists('vp3_initiative_health_diagnostic_v1'))vp3_initiative_health_diagnostic_v1($error,'hardware_status',(int)$user['id'],$agentId,$cid);
             }
         }
-        $location = vp3_location_specialist_status_v1($pdo,$user,$principal,$agentId,$cid,$now);
+        $location = vp3_work_projection_v1('location',static fn()=>vp3_location_specialist_status_v1($pdo,$user,$principal,$agentId,$cid,$now),$issues);
         if ($location !== null) $out[] = $location;
-        $operator = vp3_operator_specialist_status_v1($pdo,$user,$principal,$agentId,$cid,$now);
+        $operator = vp3_work_projection_v1('operator',static fn()=>vp3_operator_specialist_status_v1($pdo,$user,$principal,$agentId,$cid,$now),$issues);
         if ($operator !== null) $out[] = $operator;
     }
-    $transcripts=vp3_top_of_mind_transcripts_status_v1($pdo,$user,$agentId,$cid,$policy,$now,$includeTranscriptReports);
+    $transcripts=vp3_work_projection_v1('transcripts',static fn()=>vp3_top_of_mind_transcripts_status_v1($pdo,$user,$agentId,$cid,$policy,$now,$includeTranscriptReports),$issues);
     if($transcripts!==null)$out[]=$transcripts;
-    $profile=vp3_top_of_mind_profile_status_v1($pdo,$user,$principal,$agentId,$cid,$policy,$now,$includeTranscriptReports);
+    $profile=vp3_work_projection_v1('profile',static fn()=>vp3_top_of_mind_profile_status_v1($pdo,$user,$principal,$agentId,$cid,$policy,$now,$includeTranscriptReports),$issues);
     if($profile!==null)$out[]=$profile;
-    $tasks=vp3_top_of_mind_tasks_v1($pdo,$user,$cid,$policy,$health,$now);
+    $tasks=vp3_work_projection_v1('tasks',static fn()=>vp3_top_of_mind_tasks_v1($pdo,$user,$cid,$policy,$health,$now),$issues);
     if($tasks!==null)$out[]=$tasks;
     if($cid>0){
         try{
@@ -673,6 +693,7 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
             $image=vp3_top_of_mind_image_status_v1($pdo,$user,$agentId,$cid,$now);
             if($image!==null)$out[]=$image;
         }catch(Throwable $error){
+            $issues['image']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
             vp3_initiative_health_diagnostic_v1($error,'image_specialist_status_read',(int)$user['id'],$agentId,$cid);
         }
     }
@@ -704,17 +725,18 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
         }
         $out[]=$row;
     }
-    $specialists=array_column($out,null,'id');
+    $specialists=array_column(array_filter($out),null,'id');
     if(($health['enabled']??null)===true&&($policy['conversation_id']??null)===$cid){
         try{
             foreach(vp3_top_of_mind_coordination_specialists_v1($pdo,$user,$agentId,$policy,$now) as $id=>$row){
                 $specialists[$id]=vp3_top_of_mind_prefer_work_v1($specialists[$id]??null,$row);
             }
         }catch(Throwable $error){
+            $issues['coordination']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
             vp3_initiative_health_diagnostic_v1($error,'specialist_status_read',(int)$user['id'],$agentId,$cid);
         }
         require_once __DIR__.'/agent-coordination-schedule-v1.php';
-        $checkpoint=vp3_coordination_scan_checkpoint_v1($user,$policy);
+        $checkpoint=vp3_work_projection_v1('checkpoints',static fn()=>vp3_coordination_scan_checkpoint_v1($user,$policy),$issues);
         foreach($checkpoint['specialists']??[] as $id=>$scan){
             if($id==='connected-sites')continue;
             if($id==='operator'){
@@ -747,6 +769,7 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
             }
         }catch(Throwable $error){
             if($error->getCode()!==403){
+                $issues['connected-sites']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
                 vp3_initiative_health_diagnostic_v1($error,'connected_sites_status_read',(int)$user['id'],$agentId,$cid);
                 $specialists['connected-sites']??=['id'=>'connected-sites','state'=>'unavailable',
                     'detail'=>'Connected Sites report storage could not be read.','progress'=>null];
@@ -779,12 +802,15 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
             $checks=vp3_initiative_opportunity_checkpoint_v1($user,$policy);
             foreach(vp3_top_of_mind_opportunity_checks_v1($checks,$now) as $id=>$row)$specialists[$id]??=$row;
         }catch(Throwable $error){
+            $issues['opportunities']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
             vp3_initiative_health_diagnostic_v1($error,'opportunity_status_read',(int)$user['id'],$agentId,$cid);
         }
     }
     if($focusedSpecialist!==null)$specialists=array_intersect_key($specialists,[$focusedSpecialist=>true]);
     if($includeEngagements&&$cid>0&&($focusedSpecialist===null||in_array($focusedSpecialist,VP3_TOP_OF_MIND_ENGAGEMENT_SPECIALISTS_V1,true))){
-        foreach(vp3_top_of_mind_open_engagements_v1($pdo,$user,$principal,$agentId,$cid,$focusedSpecialist) as $id=>$page){
+        $pages=vp3_work_projection_v1('engagements',static fn()=>vp3_top_of_mind_open_engagements_v1(
+            $pdo,$user,$principal,$agentId,$cid,$focusedSpecialist),$issues);
+        foreach($pages??[] as $id=>$page){
             if(!isset($specialists[$id])&&($page['open_engagements']||$page['open_engagements_next_before']!==null)){
                 $specialists[$id]=['id'=>$id,'state'=>'idle','detail'=>'','progress'=>null];
             }
@@ -807,6 +833,7 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
         require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
         return vp3_specialist_cycle_present_v1($pdo,$user,$agentId,$cid,$policy,array_values($specialists),$items,$now,$includeEngagements);
     }catch(Throwable $error){
+        $issues['cycle']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
         vp3_initiative_health_diagnostic_v1($error,'specialist_cycle_status_read',(int)$user['id'],$agentId,$cid);
         // No fabricated freshness or task history when its canonical storage cannot be read.
         foreach($specialists as &$row){$row['task_history_unavailable']=true;}

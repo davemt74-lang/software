@@ -101,11 +101,12 @@ function vp3_initiative_jobs_v1(string $answer,array $evidence,array $allowedToo
             // Historical aliases may still verify old reports, but cannot
             // become competing new assignments for one canonical task.
             $id=$taskMatch[1];
-            if(isset($taskPrimaries[$id]))throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Duplicate canonical task assignment.');
+            if(isset($taskPrimaries[$id]))throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Duplicate canonical task assignment.',sourceIssue:'duplicate_assignment');
             $taskPrimaries[$id]=$primary;
         }
         foreach($job['refs'] as $ref){
-            if(!is_string($ref)||!isset($evidence[$ref])||isset($refs[$ref]))throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Unknown or duplicate initiative source.');
+            if(!is_string($ref)||!isset($evidence[$ref])||isset($refs[$ref]))throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Unknown or duplicate initiative source.',
+                sourceIssue:is_string($ref)&&isset($refs[$ref])?'repeated_reference':'unknown_reference');
             if(($evidence[$ref]['kind']??null)==='transcript_research'&&($job['tool']!=='topic.research'||$ref!==$primary)){
                 throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Transcript research requires the exact public research adapter.');
             }
@@ -137,7 +138,8 @@ function vp3_initiative_jobs_v1(string $answer,array $evidence,array $allowedToo
             &&($job['refs']!==[$primary]||empty($evidence[$primary]['curiosity_gmail_outcome']['question'])))throw new Vp3InitiativePlanValidationV1('invalid_job_sources','A Curiosity check-in needs its exact reviewed email decision.');
         $job['focus']=trim($job['focus']);
         if(!isset($refs[$primary])||isset($primaries[$assignment])){
-            throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Invalid initiative assignment scope.');
+            throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Invalid initiative assignment scope.',
+                sourceIssue:isset($refs[$primary])?'duplicate_assignment':'primary_missing');
         }
         if($job['focus']===''||mb_strlen($job['focus'])>300){
             throw new Vp3InitiativePlanValidationV1('invalid_job','Invalid initiative assignment scope.');
@@ -2097,6 +2099,12 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     $request['source_repair']=$canvasDiscovery
                         ?'Use exact available refs and only the supplied Canvas tool. Match the job to one verified opportunity, or leave jobs empty.'
                         :'Use exactly one eligible primary reference per job and opportunity, with refs equal to [primary]. Skip entries without an eligible source.';
+                    if($error->sourceIssue!==null)$request['source_repair'].=match($error->sourceIssue){
+                        'unknown_reference'=>' Copy source keys verbatim from available evidence only.',
+                        'duplicate_assignment','repeated_reference'=>' Use each source and canonical task at most once.',
+                        'primary_missing'=>' Include the exact primary in refs.',
+                        default=>' Observe each tool restriction. Omit any job with incompatible evidence.',
+                    };
                     if($error->diagnostic==='invalid_job')$request['source_repair'].=' Return jobs only in the required schema, with an available tool and a boolean report field. If no valid job fits, return an empty jobs array.';
                     return $assess($request);
                 }
@@ -2437,6 +2445,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         if($e instanceof Vp3InitiativeOfficeReportFormatV1)$withheld['office_report_error']=$e->format;
         if($reason==='assessment_unverified'&&$e instanceof Vp3InitiativeInvalidAssessmentV1){
             $withheld['assessment_error']=$e->diagnostic;
+            if($e->sourceIssue!==null)$withheld['assessment_source_issue']=$e->sourceIssue;
             if($e->outputBytes<=65536)$withheld['assessment_output_bytes']=$e->outputBytes;
         }
         $summary=$reason==='assessment_sources_changed'?'The sources changed during assessment.':'Initiative work could not be verified.';

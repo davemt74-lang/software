@@ -270,6 +270,19 @@ try {
     check(!((await text('.ddd-viz')).includes(phase)) && await wires()===0,'reject different conversation');
     wrong=false;phase='Recovered';await refresh();await countWires(1);
     check(await title.innerText()==='Recovered','recovery');
+    const beforeHidden=reads.length;
+    const visibility=hidden=>page.evaluate(value=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },hidden);
+    phase='Updated in another tab';
+    await visibility(true);
+    assert.ok(await dashboard.count()===1,'switching tabs keeps the diagnostic dialog open');
+    await page.waitForFunction(()=>document.querySelector('.ddd-objective')?.innerText.includes('Updated in another tab'),null,{timeout:18500});
+    assert.ok(reads.length===beforeHidden+1,'fresh data arrives during the hidden tab interval');
+    await visibility(false);
+    assert.ok(await title.innerText()===phase&&reads.length===beforeHidden+1,'return preserves the view without a duplicate request');
+    await page.evaluate(()=>{delete document.hidden;});
     await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));
     check(await dashboard.count()===0,'teardown on conversation switch');
     await open();await dashboard.waitFor();await countWires(1);

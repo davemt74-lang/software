@@ -156,7 +156,10 @@ final class Vp3InitiativePlanValidationV1 extends InvalidArgumentException
 {
     public const CODES=['output_too_large','invalid_json','invalid_envelope','invalid_job','invalid_job_sources','invalid_opportunities'];
 
-    public function __construct(public readonly string $diagnostic,string $message,?Throwable $previous=null)
+    public const SOURCE_ISSUES=['unknown_reference','repeated_reference','primary_missing','duplicate_assignment','source_policy'];
+
+    public function __construct(public readonly string $diagnostic,string $message,?Throwable $previous=null,
+        public readonly string $sourceIssue='source_policy')
     {
         parent::__construct($message,0,$previous);
     }
@@ -166,11 +169,14 @@ final class Vp3InitiativePlanValidationV1 extends InvalidArgumentException
 final class Vp3InitiativeInvalidAssessmentV1 extends RuntimeException
 {
     public readonly string $diagnostic;
+    public readonly ?string $sourceIssue;
 
     public function __construct(Throwable $previous,public readonly int $outputBytes)
     {
         $this->diagnostic=$previous instanceof Vp3InitiativePlanValidationV1?$previous->diagnostic
             :($previous instanceof JsonException?'invalid_json':'invalid_job');
+        $this->sourceIssue=$this->diagnostic==='invalid_job_sources'&&$previous instanceof Vp3InitiativePlanValidationV1
+            &&in_array($previous->sourceIssue,Vp3InitiativePlanValidationV1::SOURCE_ISSUES,true)?$previous->sourceIssue:null;
         parent::__construct('Initiative assessment was not verified.',0,$previous);
     }
 }

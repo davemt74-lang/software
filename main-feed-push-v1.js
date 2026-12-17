@@ -70,6 +70,23 @@
     say((on?'On for this device. ':'')+(issue||(detail||'Send a test to check delivery.'))+
       (issue&&on&&detail?' '+detail:'')+seconds);
   }
+  async function bounded(task,message){
+    let handle;
+    try{
+      return await Promise.race([task,new Promise((_,reject)=>{handle=setTimeout(()=>reject(Error(message)),8000);})]);
+    }finally{clearTimeout(handle);}
+  }
+  // The page can be controlled by a different worker. Wait for this exact
+  // registration, never a Phone scope or an unrelated serviceWorker.ready.
+  async function activeRegistration(candidate){
+    if(candidate.scope!==app.href||!candidate.pushManager)throw Error('Main Feed worker unavailable.');
+    for(let i=0;i<80;i++){
+      if(candidate.active?.scriptURL===worker.href&&(!candidate.active.state||candidate.active.state==='activated'))return candidate;
+      if(!candidate.installing&&!candidate.waiting&&!candidate.active)break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    throw Error('Main Feed worker did not start. Check again to retry.');
+  }
   async function check(){
     if(apple&&!installed()){say('In Safari, share this Chat to Add to Home Screen. Open VP3 from that icon and turn on alerts.');return;}
     if(!window.isSecureContext||!navigator.serviceWorker||!('PushManager' in window)||!window.Notification||!window.caches||!crypto.subtle){
@@ -79,10 +96,10 @@
     // A fresh browser has no local endpoint until the owner chooses Turn on.
     reg=null;sub=null;endpointHash='';
     if(Notification.permission==='granted'){
-      const existing=await navigator.serviceWorker.getRegistration?.(app.href);
+      const existing=await bounded(navigator.serviceWorker.getRegistration?.(app.href),'Could not check the Main Feed worker.');
       if(existing?.scope===app.href&&existing.active?.scriptURL===worker.href&&existing.pushManager){
         reg=existing;
-        sub=await reg.pushManager.getSubscription();
+        sub=await bounded(reg.pushManager.getSubscription(),'Could not check this browser subscription.');
         endpointHash=sub?await hash(sub.endpoint):'';
       }
     }
@@ -124,20 +141,20 @@
     }
     // The permission request must start inside the user's tap.
     if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')return;
-    reg=await navigator.serviceWorker.register(worker.href,{scope:app.href,updateViaCache:'none'});
-    if(!reg.active)reg=await navigator.serviceWorker.ready;
-    if(reg.scope!==app.href||reg.active?.scriptURL!==worker.href||!reg.pushManager)throw Error('Main Feed worker unavailable.');
-    sub=await reg.pushManager.getSubscription();
+    reg=await activeRegistration(await bounded(navigator.serviceWorker.register(worker.href,{scope:app.href,updateViaCache:'none'}),
+      'Main Feed worker registration timed out. Check again to retry.'));
+    sub=await bounded(reg.pushManager.getSubscription(),'Could not check this browser subscription.');
     const key=decode(data.application_server_key);
     const oldKey=sub?.options?.applicationServerKey;
     if(sub&&(data.result==='expired'||(oldKey&&String(new Uint8Array(oldKey))!==String(key)))){
       if(!await sub.unsubscribe())throw Error('This subscription could not be renewed.');
       sub=null;
     }
-    sub=sub||await reg.pushManager.subscribe({applicationServerKey:key,userVisibleOnly:true});
+    sub=sub||await bounded(reg.pushManager.subscribe({applicationServerKey:key,userVisibleOnly:true}),
+      'This device has not confirmed the subscription. Check again to reconnect.');
     endpointHash=await hash(sub.endpoint);
     data=await send('enable',{key_id:data.key_id,subscription:sub.toJSON()});
-    if(!data.subscribed)throw Error('The server did not confirm enrollment.');
+    if(!data.subscribed||!data.installation)throw Error('The server did not confirm enrollment.');
     await caches.open(marker(data.installation));
   }
   window.VP3MainPushOpenV1=drawer=>{
@@ -171,8 +188,18 @@
     if(host&&!host.closest('[hidden]')){void run(check);return;}
     busy=true;
     try{await check();if(data)render();}
-    catch{hint('Open to check Main Feed alerts.');}
-    finally{busy=false;}
+    catch{
+      hint('Open to check Main Feed alerts.');
+      if(host){
+        data=null;button.hidden=false;button.textContent='Check again';button.disabled=false;test.hidden=true;
+        say('Could not check alerts. Check again to retry.');
+      }
+    }finally{
+      busy=false;
+      // A drawer opened while the automatic status read was pending must
+      // have usable controls even when the read finishes in the background.
+      if(host&&data)render();
+    }
   }
   window.addEventListener('online',()=>{flush();void inspect();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&(!host||host.closest('[hidden]')))void inspect();});

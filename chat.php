@@ -302,6 +302,8 @@ $html = preg_replace(
 
 $agentChatBootstrap = '<script data-user-agent-chat-v236>(function(){"use strict";var cfg=window.STONEFELLOW_CHAT||{};cfg.endpoint='
     . json_encode($chatApiEndpoint, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+    . ';cfg.processRoutes='.json_encode(array_map('basename',glob(__DIR__.'/api/*.php')?:[]),JSON_HEX_TAG|JSON_UNESCAPED_SLASHES)
+    . ';cfg.processActions='.json_encode(array_keys(require __DIR__.'/includes/cloud-action-names-v1.php'),JSON_HEX_TAG)
     . ';cfg.workingAttentionBinding=' . json_encode($workingAttentionBinding)
     . ';cfg.profileAnalyticsDestination=' . json_encode($profileAnalyticsDestination,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)
     . ';cfg.marketingFollowthroughDestination=' . json_encode($marketingFollowthroughDestination,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)
@@ -381,8 +383,8 @@ $musicChatRuntime = '<script>window.VP3_MUSIC_CHAT_CONFIG_V1='
     .'<link rel="stylesheet" href="'.e(url('/chat-music-performance-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-music-performance-v1.css'),0,12))).'">'
     .'<script src="'.e(url('/chat-music-performance-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-music-performance-v1.js'),0,12))).'"></script>';
 $html = preg_replace(
-    '~(<script[^>]+src="[^"]*chat\.js\?v=[^"]+"[^>]*></script>)~i',
-    $navigationScript . $agentChatBootstrap . $voiceBootstrap . $connectionDiagnostics . $startupRequests . $voiceDiagnostics . $youtubeChatRuntime . $musicChatRuntime . '$1',
+    '~(<script[^>]+src="[^"]*/chat\.js\?v=[^"]+"[^>]*></script>)~i',
+    $navigationScript . $agentChatBootstrap . $voiceBootstrap . $connectionDiagnostics . $startupRequests . $voiceDiagnostics . '$1' . $youtubeChatRuntime . $musicChatRuntime,
     $html,
     1
 ) ?? $html;
@@ -991,7 +993,8 @@ $runtime = $headerUiRuntime
          . '<span data-stonefellow-build="' . e($runtimeBuild) . '" data-chat-controls-build="' . e($controlBuild) . '" data-premium-voice-build="' . e($premiumVoiceBuild) . '" data-chat-voice-build="' . e($voiceAssetBuild) . '" data-chat-voice-feature-build="' . e($voiceCacheBuild) . '" data-recording-ui-build="' . e($recordingUiBuild) . '" data-recording-persistence-build="' . e($recordingPersistenceBuild) . '" data-transcription-canvas-build="' . e($transcriptionCanvasBuild) . '" data-team-chat-admin-build="' . e($teamChatAdminBuild) . '" data-chat-media-overlay-build="' . e($mediaOverlayBuild) . '" data-agent-overlay-build="' . e($agentOverlayBuild) . '" data-user-agent-build="' . e($agentIdentityBuild) . '" data-chat-settings-build="' . e($chatSettingsBuild) . '" data-notification-drawer-build="' . e($notificationDrawerBuild) . '" data-agent-activity-build="' . e($activityBuild) . '" data-brain-learning-build="' . e($brainLearningBuild) . '" data-agent-intelligence-build="' . e($agentIntelligenceBuild) . '" data-cognitive-cards-build="' . e($cognitiveCardsBuild) . '" data-cognitive-learning-build="' . e($cognitiveLearningBuild) . '" data-cognitive-planning-build="' . e($cognitivePlanningBuild) . '" data-cognitive-orchestration-build="' . e($cognitiveOrchestrationBuild) . '" data-cognitive-memory-build="' . e($cognitiveMemoryBuild) . '" data-cognitive-context-build="' . e($cognitiveContextBuild) . '" data-cognitive-turn-build="' . e($cognitiveTurnBuild) . '" data-cognitive-continuity-build="' . e($cognitiveContinuityBuild) . '" data-cognitive-followthrough-build="' . e($cognitiveFollowthroughBuild) . '" data-cognitive-supervision-build="' . e($cognitiveSupervisionBuild) . '" data-cognitive-autonomy-build="' . e($cognitiveAutonomyBuild) . '" data-cognitive-portfolio-build="' . e($cognitivePortfolioBuild) . '" data-cognitive-forecast-build="' . e($cognitiveForecastBuild) . '" data-cognitive-optimization-build="' . e($cognitiveOptimizationBuild) . '" data-cognitive-resource-budget-build="' . e($cognitiveResourceBudgetBuild) . '" data-cognitive-replanning-build="' . e($cognitiveReplanningBuild) . '" data-cognitive-commitment-protection-build="' . e($cognitiveCommitmentProtectionBuild) . '" data-cognitive-economics-build="' . e($cognitiveEconomicsBuild) . '" data-cognitive-budget-governance-build="' . e($cognitiveBudgetGovernanceBuild) . '" data-cognitive-value-roi-build="' . e($cognitiveValueRoiBuild) . '" data-cognitive-decision-calibration-build="' . e($cognitiveDecisionCalibrationBuild) . '" data-cognitive-current-state-build="' . e($cognitiveCurrentStateBuild) . '" data-browser-context-build="' . e($browserContextBuild) . '" hidden></span>';
 
 $runtime .= vp3_phone_workspace_runtime_v1($user,(int)($activeUserAgent['id']??0),(int)$agentInitialConversationId);
-$html = str_replace('</body>', $runtime . '</body>', $html);
+require_once __DIR__ . '/includes/chat-fast-open-v1.php';
+$html = vp3_chat_fast_open_v1(str_replace('</body>', $runtime . '</body>', $html));
 if (!headers_sent()) {
     header(sprintf('Server-Timing: chat_shell;dur=%.1F, chat_assembly;dur=%.1F',
         ($chatShellRendered-$chatRequestStarted)/1e6, (hrtime(true)-$chatShellRendered)/1e6), false);

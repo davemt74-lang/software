@@ -132,9 +132,14 @@ function vp3_activity_situation_notifications_v1(PDO $pdo,array $user,array $pri
             'url'=>'','object_ref'=>['type'=>'feed_activity','id'=>(string)$id,'scope'=>'personal']];
         $attention??=empty($row['is_read'])&&function_exists('notification_requires_attention')&&notification_requires_attention($row);
         if(!$attention&&!vp3_activity_situation_recent_v1((string)$row['created_at'],$now))continue;
+        // A passive feed notice can be marked read by opening the drawer.
+        // Its meaning only changes when that affects attention. Retain strict
+        // read fences for tasks, profiles, conversation links and all actions.
+        $readFence=$anchor['object_ref']['type']==='feed_activity'&&!$memorySource
+            ?(bool)$attention:(bool)($row['is_read']??false);
         $signals[]=vp3_activity_situation_signal_v1('notifications',(string)$id,$anchor,(string)($row['title']??'Account update'),
             $attention?'An update needs your review.':'An account update is available.',$attention?'needs_attention':'current',
-            (string)$row['created_at'],[$id,$row['type']??'',$source,$sourceId,(bool)($row['is_read']??false),$row['title']??'',$row['created_at'],$sourceRevision]);
+            (string)$row['created_at'],[$id,$row['type']??'',$source,$sourceId,$readFence,$row['title']??'',$row['created_at'],$sourceRevision]);
     }
     return [$incomplete||(!$taskIds&&count($rows)>=32)?'limited':'ready',$signals];
 }

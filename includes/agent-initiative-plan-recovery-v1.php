@@ -160,7 +160,7 @@ final class Vp3Ob1PlanChangesV1
             if(count($items)>=6||strlen(json_encode([...$items,$event],JSON_THROW_ON_ERROR))>490)break;
             $items[]=$event;
         }
-        return ['ob1_changes'=>json_encode($items,JSON_THROW_ON_ERROR),'ob1_change_count'=>count($this->events)]
+        return ['ob1_review_version'=>2,'ob1_changes'=>json_encode($items,JSON_THROW_ON_ERROR),'ob1_change_count'=>count($this->events)]
             +($this->rebuilt?['ob1_rebuilt'=>1]:[])+$this->held;
     }
 
@@ -181,6 +181,7 @@ final class Vp3Ob1PlanChangesV1
             $rows[]=$safe+['input_code'=>$tag,'detail'=>$detail,'channel'=>$channel];
         }
         $result=['input_changes'=>$rows];
+        if((string)($receipt['ob1_review_version']??'')==='2')$result['ob1_review_version']=2;
         foreach(['ob1_change_count'=>1024,'ob1_rebuilt'=>1,'ob1_jobs_held'=>8,'ob1_ideas_held'=>8,'ob1_finding_held'=>1] as $key=>$max){
             $count=filter_var($receipt[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>$max]]);
             if($count!==false)$result[$key]=$count;

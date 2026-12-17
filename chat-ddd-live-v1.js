@@ -396,7 +396,7 @@ function project(input, options, roster, previous) {
   }
   return {now,observed:snapshot?.observed_at,status,name,conversation,mode:modeLabel(health),
     uptime: Math.floor(performance.now()/1000),latency,latencySource:last?.endpoint || 'Chat history',cost,
-    active,lanes,byId,waiting:waiting.length,errors:errors.length,runtime,objective,worker,workerInfo,issues,incidentCount,assessmentInfo,
+    active,lanes,byId,waiting:waiting.length,errors:errors.length,runtime,objective,worker,workerInfo,issues,incidentCount,assessmentInfo,processLines:conn?.processLines,
     canvasKey:[canvas?.view,canvas?.ready,rendered,post?.message_id,canvas?.lastSync?.at].join('|'),
     updates};
 }
@@ -1092,6 +1092,23 @@ export function mount(panel,options) {
       headline.textContent='Agent activity';
       logItems=filtered(current.events);
       inside.append(el('p','',logItems.length+' events · '+stamp(current.now)));
+      if(current.processLines?.length){
+        const box=el('details','ddd-processes');
+        box.append(el('summary','',current.processLines[0]));
+        const query=el('input');query.type='search';query.placeholder='Route, action or trace';
+        query.setAttribute('aria-label','Filter processes');
+        const filter=el('select');filter.setAttribute('aria-label','Process state');
+        for (const label of ['All processes','Pending','Errors','Cancelled'])filter.append(el('option','',label));
+        const list=el('div');
+        const show=()=>{
+          const q=query.value.toLowerCase().trim();
+          const rule=[null,/ · pending · /,/HTTP [45]\d\d|network_or_blocked|Component /,/ · aborted · /][filter.selectedIndex];
+          const found=current.processLines.slice(1).filter(line=>line.toLowerCase().includes(q)&&(!rule||rule.test(line)));
+          list.replaceChildren(...(found.length?found:['No matching requests.']).map(line=>el('p','',line)));
+        };
+        query.oninput=filter.onchange=show;
+        box.append(query,filter,list);inside.append(box);show();
+      }
       inside.append(...logItems.map(e=>renderEvent(e)));
     }
     if (!detail.open) detail.showModal();

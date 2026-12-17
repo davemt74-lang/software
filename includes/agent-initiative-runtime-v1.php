@@ -178,6 +178,8 @@ function vp3_initiative_runtime_assessment_v1(array $row): ?array
         if(!in_array($code,Vp3InitiativePlanValidationV1::CODES,true))return null;
         $bytes=filter_var($result['assessment_output_bytes']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>65536]]);
         $diagnostic=['code'=>$code,'at'=>$at,'run_id'=>(int)$row['id']];
+        if($code==='invalid_job_sources'&&in_array($result['assessment_source_issue']??null,Vp3InitiativePlanValidationV1::SOURCE_ISSUES,true))
+            $diagnostic['source_issue']=$result['assessment_source_issue'];
         if($bytes!==false)$diagnostic['output_bytes']=$bytes;
         return $diagnostic;
     }
@@ -521,6 +523,7 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
             $health['pump_available']=true;
             try{$runner=agent_worker_health_read_v1();}
             catch(Throwable $e){$runner=['state'=>'unknown','last_success_at'=>''];}
+            if(function_exists('vp3_minute_status_v1'))$health['minute_schedule']=vp3_minute_status_v1(time());
             $health['runner_last_attempt_at']=$runner['last_attempt_at']??'';
             $health['runner_state']=$runner['state'];$health['runner_last_success_at']=$runner['last_success_at'];
             $tick=vp3_initiative_foreground_tick_v1($live,$policy);

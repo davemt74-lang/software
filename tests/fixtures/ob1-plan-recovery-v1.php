@@ -17,6 +17,20 @@ declare(strict_types=1);
         runtime_check($row['result_json']===$row['receipt'],'OB1 action and persisted receipt agree for run '.$id);
         return [$result,json_decode($row['goal'],true,32,JSON_THROW_ON_ERROR),json_decode($row['receipt'],true,32,JSON_THROW_ON_ERROR)];
     };
+    // Replay repeated, pre-request read receipts using an actual worker and database.
+    $pdo->exec("CREATE TEMP TRIGGER ob1_drawer_read AFTER UPDATE OF progress_message ON agent_workflow_runs
+        WHEN NEW.progress_message='Assessing priorities across specialists.'
+        BEGIN UPDATE notifications SET is_read=1 WHERE id=1; END");
+    for($i=0;$i<8;$i++){
+        $pdo->exec("UPDATE notifications SET is_read=0 WHERE id=1");
+        $id=$queueMixedAssessment('Review feed notice '.$i,$activityRef);
+        $calls=0;
+        [$done,,$proof]=$execute($id,static function()use(&$calls){++$calls;return '{"jobs":[]}';});
+        runtime_check($done['ok']&&$calls===1&&!isset($proof['ob1_rebuilt'])
+            &&(int)$pdo->query('SELECT is_read FROM notifications WHERE id=1')->fetchColumn()===1,
+            'a passive feed read leaves the original assessment fresh without a rebuild');
+    }
+    $pdo->exec('DROP TRIGGER ob1_drawer_read; UPDATE notifications SET is_read=0 WHERE id=1');
     $mixed=$queueMixedAssessment('Review the event after an activity change',$activityRef);
     $calls=0;$before=$prepareCount();
     [$result,$goal,$proof]=$execute($mixed,static function($request)use(&$calls,$calendarRef,$activityRef,$job,$idea,$insertActivity){

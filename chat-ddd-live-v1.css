@@ -439,3 +439,8 @@
   .ddd .ddd-interactive .ddd-chats {bottom:60px}
   .ddd .ddd-interactive {min-height:512px}
 }
+
+.ddd-processes{border:1px solid #cddded;border-radius:12px;background:#fff;padding:12px;margin:.7rem 0;overflow-wrap:anywhere}
+.ddd-processes summary{cursor:pointer;color:#163a66;font-weight:650;line-height:1.4}
+.ddd-processes :is(input,select){font:inherit;padding:.48rem;max-width:100%;margin:.5rem .4rem .4rem 0;background:white;border:1px solid #bacbdf;color:#122948;border-radius:8px}
+.ddd-processes p{font:13px/1.6 ui-monospace,monospace;border-top:1px solid #dfe9f3;margin:0;padding:8px 0;color:#224064}
