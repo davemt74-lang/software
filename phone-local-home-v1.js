@@ -36,7 +36,8 @@
     src.getContext('2d').drawImage(img,0,0,src.width,src.height);
     const blob=await new Promise(resolve=>src.toBlob(resolve,'image/jpeg',.88));
     if(!blob)throw Error('Try a smaller image.');
-    return {blob,img:src,prefs:defaults()};
+    src.width=src.height=1;
+    return {blob,img:await decode(blob),prefs:defaults()};
   };
   function paint(canvas,photo,width,height){
     canvas.hidden=!photo;
@@ -64,25 +65,26 @@
     }
     if('ResizeObserver' in window)new ResizeObserver(draw).observe(home);
     else window.addEventListener('resize',draw);
+    let sequence=[],index=0,atHome=false;
     function bind(next){
       if(next===id)return;
       id=next;key='home:'+location.pathname+':'+id;epoch++;serial++;last=0;state=null;saving=false;
-      clearTimeout(timer);photo=draft=null;localStatus.textContent='';inbox.hidden=true;inbox.replaceChildren();renderApps([]);draw();
+      clearTimeout(timer);photo=draft=null;sequence=[];index=0;atHome=false;localStatus.textContent='';inbox.hidden=true;inbox.replaceChildren();renderApps([]);draw();
       if(!id)return;
       const capture=++loadRevision,target=key;
       storage(target).then(async record=>{
         if(!record?.bytes)return;
         const blob=new Blob([record.bytes],{type:'image/jpeg'}),img=await decode(blob);
-        if(capture===loadRevision&&target===key){photo={blob,prefs:record.prefs,img};draw();}
+        if(capture===loadRevision&&target===key){photo={blob,prefs:record.prefs,img};sequence=record.sequence||[];draw();}
       }).catch(()=>{});
       void sync();
     }
-    async function save(next){
+    async function save(next,slides=[]){
       const capture=++loadRevision,target=key;
-      photo=next;draft=null;localStatus.textContent='';
+      sequence=slides;index=0;photo=next;draft=null;localStatus.textContent='';
       // WebKit ephemeral stores can reject Blob writes even when IndexedDB is available.
       try{
-        const record=next?{bytes:await next.blob.arrayBuffer(),prefs:next.prefs}:null;
+        const record=next?{bytes:await next.blob.arrayBuffer(),prefs:next.prefs,sequence:slides}:null;
         if(target!==key||capture!==loadRevision)return;
         await storage(target,record);
       }
@@ -90,6 +92,22 @@
         if(target===key&&capture===loadRevision)localStatus.textContent='Storage unavailable. This change applies only until you close this page.';
       }
       if(target===key&&capture===loadRevision)draw();
+    }
+    async function rotate(slides){
+      const active=epoch;
+      if(!slides.length){await save(null);return;}
+      const blob=new Blob([slides[0]],{type:'image/jpeg'}),img=await decode(blob);
+      if(active===epoch)await save({blob,img,prefs:defaults()},slides);
+    }
+    async function advance(){
+      if(sequence.length<2)return;
+      const ticket=++loadRevision,active=epoch;
+      index=(index+1)%sequence.length;
+      const blob=new Blob([sequence[index]],{type:'image/jpeg'});
+      try{
+        const img=await decode(blob);
+        if(active===epoch&&ticket===loadRevision){photo={blob,img,prefs:defaults()};draw();}
+      }catch{if(active===epoch)localStatus.textContent='Choose another wallpaper in Studio.';}
     }
     function wallpaper(selected){
       const active=epoch;
@@ -208,6 +226,7 @@
     }
     function settings(){
       options.append(button('Choose or edit wallpaper',wallpaper));
+      if(sequence.length)options.append(button('Stop wallpaper rotation',()=>{void save(photo);dialog.close();}));
       const summary=make('details');summary.append(make('summary','Privacy and account AI'));
       const b=state?.allowance,stats=make('p',b?'Local tools use no tokens. Account AI · '+b.mode+' · '+(b.left??'unset')+' remaining · maximum '+(b.max??'unset')+' per job · daily reset '+new Date(b.reset*1000).toLocaleTimeString():'Account AI unavailable. You can keep working locally.');
       summary.append(stats);
@@ -241,8 +260,9 @@
       dialog.dataset.app='home';get('settings-status').textContent='';
       wallpaper(file);dialog.showModal();
     }
-    return {bind,settings,editPhoto,refresh:()=>void sync(),remove:()=>save(null),show:view=>{
-      if(view==='home')draw();
+    return {bind,settings,editPhoto,rotate,refresh:()=>void sync(),remove:()=>save(null),show:view=>{
+      if(view==='home'){draw();if(!atHome)void advance();}
+      atHome=view==='home';
       if(id&&(view==='agent'||Date.now()-last>15000))void sync();
     }};
   };

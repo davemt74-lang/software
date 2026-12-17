@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  // No endpoint, sync client or cloud fallback. Only the Files UI receives File objects.
+  // No endpoint, sync client or cloud fallback. The holder explicitly chooses which files to edit locally.
   const MiB=1024*1024, chunk=MiB, maxFile=256*MiB, maxBatch=1024*MiB, previewLimit=48*1024;
   const formats={
     jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',png:'image/png',webp:'image/webp',heic:'image/heic',heif:'image/heif',avif:'image/avif',
@@ -247,6 +247,13 @@
         if(!row)fail('Open Files again to refresh this item.');
         const group=entries.filter(a=>childOf(a,row.path));
         if(cmd.type==='delete')return commit(current,[],group);
+        if(cmd.type==='cover'&&row.kind==='folder'){
+          if(cmd.bytes&&(!(cmd.bytes instanceof ArrayBuffer)||cmd.bytes.byteLength>previewLimit))fail('Choose a smaller cover.');
+          return commit(current,[{...row,cover:!!cmd.bytes}],[],s=>{
+            if(cmd.bytes)s('thumbs').put(cmd.bytes,row.id);
+            else s('thumbs').delete(row.id);
+          });
+        }
         if(cmd.type==='favorite')return commit(current,[{...row,favorite:!row.favorite}]);
         if(cmd.type==='recent')return commit(current,[{...row,opened:Date.now()}]);
         if(cmd.type!=='move')fail('Choose a file action.');

@@ -13,7 +13,7 @@
   const unavailable='Device storage is unavailable. Use once and export before you close the page.';
   const locations='Choose On My iPhone for a device copy. iCloud Drive or another provider may sync a copy.';
   const labels={mine:'My Files',recent:'Recent',favorite:'Favorites',project:'Projects',session:'Use once'};
-  window.VP3PhoneFilesV1=({get,request,icon,wallpaper})=>{
+  window.VP3PhoneFilesV1=({get,request,icon,wallpaper,design})=>{
     const root=get('files'),api=window.VP3LocalFilesV1;
     if(!root||!api)return;
     const {name,parent,join,childOf,measure}=api;
@@ -123,7 +123,7 @@
       const open=btn('',()=>folder?go(temporaryFile?'session':'mine',r.path):preview(r),'pf-open');
       open.append(tile,info);open.setAttribute('aria-label','Open '+r.path);
       const more=btn('•••',()=>manage(r),'pf-more');more.setAttribute('aria-label','Options for '+r.path);
-      if(r.kind==='image'&&!temporaryFile){
+      if((r.kind==='image'||folder)&&!temporaryFile){
         void db.thumbnail(r).then(blob=>{
           if(!blob||!tile.isConnected)return;
           const img=make('img');img.alt='';img.src=url(blob,images);tile.replaceChildren(img);
@@ -220,7 +220,10 @@
             select.value=parent(r.path);
             show('Rename or move',input,select,btn('Save changes',()=>mutate({type:'move',id:r.id,name:input.value,dest:select.value},'Updated.'),'pf-primary'));
           }));
-        if(r.kind==='folder')panel.append(btn('Export folder',()=>exportFolder(r.path)));
+        if(r.kind==='folder'){
+          panel.append(btn('Export folder',()=>exportFolder(r.path)));
+          if(r.cover)panel.append(btn('Remove cover',()=>mutate({type:'cover',id:r.id},'Cover removed.')));
+        }
       }
       const remove=temp?'Forget':'Delete copy';
       panel.append(btn(remove,()=>{
@@ -341,7 +344,10 @@
         const img=image(file);img.alt=name(r.path);img.className='pf-art';
         img.onerror=()=>{if(sheet===token)message.textContent='Preview unavailable. Export to open this file.';};
         panel.append(img);
-        if(r.type!=='image/gif'&&r.size<=40*1024*1024)panel.append(btn('Use as wallpaper',()=>{close();wallpaper(file);}));
+        if(r.type!=='image/gif'&&r.size<=40*1024*1024){
+          if(design)panel.append(btn('Edit in Studio',()=>{close();design(file,name(r.path));},'pf-primary'));
+          panel.append(btn('Use as wallpaper',()=>{close();wallpaper(file);}));
+        }
       }else if(r.kind==='video'||r.kind==='audio'){
         const player=make(r.kind);player.controls=true;player.playsInline=true;player.preload='metadata';
         player.src=url(file);
@@ -426,6 +432,18 @@
         },'pf-danger'));
       }
     }
-    return {bind,visible,pick,folder:()=>folder(false),storage};
+    async function folders(){
+      const start=epoch;
+      if(!opening)opening=api.open(pairing);
+      const target=await opening;
+      if(start!==epoch)return [];
+      db=target;
+      const state=await db.read();
+      return state.entries.filter(r=>r.kind==='folder').map(r=>({name:r.path,apply:bytes=>{
+        if(start!==epoch)throw Error('This pairing changed.');
+        return target.change(state.revision,{type:'cover',id:r.id,bytes});
+      }}));
+    }
+    return {bind,visible,pick,folders,folder:()=>folder(false),storage};
   };
 })();
