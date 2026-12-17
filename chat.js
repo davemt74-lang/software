@@ -209,7 +209,7 @@
   let lastLoadedMessageId = 0;
   const pendingAssistantMessages = new Map();
   let busy = false;
-  let chatRevision = 0, pendingSend = null, restoringConversation = 0, lastParticipantQuestion = null;
+  let historyView = 0, chatRevision = 0, pendingSend = null, restoringConversation = 0, lastParticipantQuestion = null;
   let youtubeLocalTurn = null;
   let emailInstructionTurn = null;
   let initialRestorePending = true, contextReady = false;
@@ -360,6 +360,7 @@
       clearConnectedSitePlayback();
     }
     chatRevision++;
+    historyView++;
     conversationHistoryRead?.abort();
     conversationHistoryRead = null;
     for(const read of historySourceReads)read.abort();historySourceReads.clear();
@@ -1074,6 +1075,7 @@
     if (cfg.workingAttentionBinding) headers['X-VP3-Working-Attention'] = cfg.workingAttentionBinding;
     const response = await fetch(cfg.endpoint, {
       method: 'POST',
+      ...(['load','send','new','messages_after'].includes(payload.action)?{priority:'high'}:{}),
       headers,
       credentials: 'same-origin',
       signal,
@@ -5500,8 +5502,10 @@
     return slot;
   }
 
-  function checkHistoryFindings(slots,cid,revision,historyIsCurrent) {
-    const current=()=>revision===chatRevision && cid===conversationId && historyIsCurrent()
+  function checkHistoryFindings(slots,cid,historyIsCurrent) {
+    // Sending in this thread changes chatRevision but leaves its history live.
+    const view=historyView;
+    const current=()=>view===historyView && cid===conversationId && historyIsCurrent()
       && initiativeIdentityMatchesV1() && !window.VP3PageLeavingV1?.();
     const keepEnd=!historyFocusUnread||!historyPaging?.oldest_unread_message_id;
     const show=(slot,text)=>{slot.lastChild.textContent=text;};
@@ -5775,7 +5779,7 @@
     });
 
     closeNav();
-    if(findingSlots.length)checkHistoryFindings(findingSlots,conversationId,revision,historyIsCurrent);
+    if(findingSlots.length)checkHistoryFindings(findingSlots,conversationId,historyIsCurrent);
     const resumePage=historyPaging;
     if(initialRestore && ['older','newer'].includes(resumePage?.resume_history)){
       const resume=()=>{

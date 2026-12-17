@@ -37,7 +37,9 @@
     'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent','replacement_pending','shopping_recap_read','shopping_recap_decide','replacement_pref_read','replacement_pref_save']);
   const requests=[],assets=[];let history=null,historyRequest=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0,firstChatReady=null;
   const reports=new Map(),started=new WeakMap();
-  let findingRequest=null;
+  let findingRequest=null,workFailure=null;
+  // The full Chat shell loads more than 250 assets on a cold navigation.
+  try{performance.setResourceTimingBufferSize?.(768);}catch{}
   const reportKeys=new Set(['overview','top-of-mind','tasks-inventory','image-history',...Object.keys(window.VP3_COGNITIVE_PRESENTATION_V510?.specialistLabels||{}),
     'production','tasks','planning','research','brainstorm','curiosity','profile','media','gmail','github','coding','app-suggestions','transcripts','video',
     'image-generator','annotation','canvas','mission','connected-sites','advertising','marketing','commerce','eyes','location','operator','development','ob1']);
@@ -55,7 +57,7 @@
       changed();
     };
   }
-  const clear=()=>{findingRequest=null;reports.clear();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
+  const clear=()=>{findingRequest=null;workFailure=null;reports.clear();requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;firstChatReady=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner
     &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')===binding
     &&!participant&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -117,6 +119,12 @@
         for(const [,key,value] of timing.matchAll(/(?:^|,)\s*(history_setup|history_rows|history_cards);dur=(\d{1,8}(?:\.\d+)?)(?=,|$)/g)){
           row[key]=Math.round(Number(value));
         }
+      }
+      if(name==='agent-top-of-mind-v1.php'&&action==='work'&&current()&&requests.includes(row)&&response.status===503){
+        const stage=response.headers?.get('X-VP3-Work-Stage'),code=response.headers?.get('X-VP3-Work-Failure');
+        workFailure={at:row.at,stage:['access','policy','worker','gmail','specialists','coordination','encoding'].includes(stage)?stage:'',
+          code:['storage_schema','storage_contention','storage_collation','storage_duplicate','storage_error','invalid_internal_type',
+            'invalid_data','verification_unavailable','code_error','unconfirmed'].includes(code)?code:''};
       }
       if(row===phoneWorkspace&&current()&&!response.ok){
         const pick=(header,values)=>{const value=response.headers?.get(header);return values.includes(value)?value:'';};
@@ -215,12 +223,13 @@
     const phone=shell?.ownerId===owner?shell.activityStatus?.()||null:null;
     return {build:'chat-connection-diagnostics-v1',state:!runtime?'runtime_missing':restoring?'loading':ready?'ready':'unavailable',
       ...(includeFeatures?{navigation:navigationTiming(),features:featureObservations(),reports:[...reports.values()].filter(row=>row.cid===Number(runtime?.conversationId?.()||0)).map(row=>({...row}))}:{}),online:navigator.onLine!==false,ready,restoring,conversationId:ready?Number(runtime.conversationId?.()||0):0,
+      workFailure:workFailure?{...workFailure}:null,startup:window.VP3ChatStartupRequestsV1?.snapshot?.()||null,
       findingRequest:findingRequest?copyRequest(findingRequest):null,
       history:history?{...history}:null,historyRequest:historyRequest?copyRequest(historyRequest):null,phone,phoneWorkspace:phoneWorkspace?copyRequest(phoneWorkspace):null,
       requests:requests.slice(-25).map(copyRequest),assets:assets.map(row=>({...row}))};
   }
   window.addEventListener('stonefellow:chat-context-changing',()=>{
-    reports.clear();findingRequest=null;
+    reports.clear();findingRequest=null;workFailure=null;
     if(history?.state==='loading'){history={...history,state:'cancelled',reason:'aborted',at:new Date().toISOString()};changed();}
   });
   window.addEventListener('vp3:chat-context-ready',()=>{

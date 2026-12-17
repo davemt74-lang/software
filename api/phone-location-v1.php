@@ -85,10 +85,17 @@ try {
         'accept_arrival','decline_arrival','stop_arrival','trip_acknowledge','holder_save_place','save_communication_profile','information_list','information_accept','information_work','information_remind','information_decline','information_ack','information_reply','information_verify','information_discard','information_chunk','information_attach_file','information_download','dialer_preferences','dialer_claim','dialer_handled','dialer_decline','managed_respond','native_dialthrough_issue','managed_recording_withdraw','handoff_offer','handoff_cancel','push_switch','push_register','push_disable','push_test','push_resolve'], true)) {
         throw new RuntimeException('Unknown action.', 422);
     }
-    $pdo = db();
-    if (!$pdo || !vp3_phone_schema_ready_v1($pdo)) throw new RuntimeException('Upgrade required.', 503);
     $name = 'vp3_phone_device_v1';
     $token = (string)($_COOKIE[$name] ?? '');
+    // Desktop Chat cannot inspect a phone's path-limited HttpOnly cookie.
+    // End only its empty discovery probe here. No device read, session-specific
+    // camera operation or invalid credential gets an authentication exception.
+    if($token===''&&$action==='camera_status'&&$input===[]&&($_SERVER['HTTP_X_VP3_CHAT_DISCOVERY']??'')==='1'){
+        http_response_code(204);
+        exit;
+    }
+    $pdo = db();
+    if (!$pdo || !vp3_phone_schema_ready_v1($pdo)) throw new RuntimeException('Upgrade required.', 503);
     if ($action !== 'claim' && !$handoffTargetAction && $token === '') throw new RuntimeException('Pair a phone first.', 401);
     if ($action==='dashboard_home') {
         $result=vp3_phone_dashboard_holder_v1($pdo,$token,$input);

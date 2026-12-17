@@ -327,6 +327,7 @@ $agentChatBootstrap = '<script data-user-agent-chat-v236>(function(){"use strict
 $voiceBootstrap = '<script data-chat-voice-pre>(function(){"use strict";var b=document.getElementById("chatVoiceButton");window.STONEFELLOW_CHAT_VOICE_BOOT={button:b,legacyDormant:true};if(b){b.id="chatVoiceButtonLegacyDormant";b.disabled=false;}})();</script>';
 $voiceDiagnostics = '<script src="' . e(url('/chat-voice-diagnostics-v1.js?v=' . substr(hash_file('sha256', __DIR__.'/chat-voice-diagnostics-v1.js'),0,12))) . '"></script>';
 $navigationScript = '<script src="' . e(url('/page-navigation-v1.js?v=' . substr(hash_file('sha256', __DIR__.'/page-navigation-v1.js'),0,12))) . '"></script>';
+$startupRequests = '<script src="' . e(url('/chat-startup-requests-v1.js?v=' . substr(hash_file('sha256', __DIR__.'/chat-startup-requests-v1.js'),0,12))) . '"></script>';
 $connectionDiagnostics = '<script src="' . e(url('/chat-connection-diagnostics-v1.js?v=' . substr(hash_file('sha256', __DIR__.'/chat-connection-diagnostics-v1.js'),0,12))) . '"></script>';
 require_once __DIR__.'/includes/agent-connection-youtube-playback-v1.php';
 $youtubePdo = db();
@@ -380,7 +381,7 @@ $musicChatRuntime = '<script>window.VP3_MUSIC_CHAT_CONFIG_V1='
     .'<script src="'.e(url('/chat-music-performance-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-music-performance-v1.js'),0,12))).'"></script>';
 $html = preg_replace(
     '~(<script[^>]+src="[^"]*chat\.js\?v=[^"]+"[^>]*></script>)~i',
-    $navigationScript . $agentChatBootstrap . $voiceBootstrap . $connectionDiagnostics . $voiceDiagnostics . $youtubeChatRuntime . $musicChatRuntime . '$1',
+    $navigationScript . $agentChatBootstrap . $voiceBootstrap . $connectionDiagnostics . $startupRequests . $voiceDiagnostics . $youtubeChatRuntime . $musicChatRuntime . '$1',
     $html,
     1
 ) ?? $html;
@@ -960,7 +961,7 @@ $runtime = $headerUiRuntime
          . '<script src="' . e(url('/phone-recording-chat-owner-v1.js?v=' . substr(hash_file('sha256', __DIR__ . '/phone-recording-chat-owner-v1.js'),0,12))) . '"></script>'
          . '<script data-camera-endpoint="' . e(url('/api/phone-camera-v1.php')) . '" src="' . e(url('/phone-camera-chat-preview-v1.js?v=' . substr(hash_file('sha256', __DIR__ . '/phone-camera-chat-preview-v1.js'),0,12))) . '"></script>'
          . '<script src="' . e(url('/phone-camera-holder-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-camera-holder-v1.js'),0,12))) . '"></script>'
-         . '<script src="' . e(url('/phone-camera-chat-holder-v1.js?v=1')) . '"></script>'
+         . '<script src="' . e(url('/phone-camera-chat-holder-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-camera-chat-holder-v1.js'),0,12))) . '"></script>'
          . $recordingLibraryRuntime
          . $chatSettingsRuntime
          . '<script data-agent-updates-autodismiss-v173 data-agent-overlay-build="' . e($agentOverlayBuild) . '" src="' . e(url('/chat-agent-updates-autodismiss-v173.js?v=' . $agentOverlayBuild)) . '"></script>'

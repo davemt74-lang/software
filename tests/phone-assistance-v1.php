@@ -102,6 +102,32 @@ try{
     ppd_check($read(['event_ref'=>str_repeat('a',32)])['test']===null,'different test cannot verify this one');
     ppd_check(!preg_match('/credential_hash|web\.push|receipt_token|latitude|longitude|private content/',json_encode($read())),'no secret, payload or location projection');
     ppd_check(str_contains($ask('Show connection incident history for Dave')[0],'verified'),'incident history available by voice or text');
+    // Replay repeated five-minute gaps, including a scan just ahead of each
+    // heartbeat. Keep the health history, without filling Chat or hiding faults.
+    $clock=time()+3700;
+    $poll=static function(int $at)use($pdo,$due):array{
+        $due();
+        return vp3_phone_assist_scan_v1($pdo,$at);
+    };
+    $before=(int)$pdo->query('SELECT count(*) FROM chat_messages')->fetchColumn();
+    for($cycle=0;$cycle<12;$cycle++){
+        $heartbeat($clock);
+        ppd_check(!$poll($clock),'a silent gap has no recovery post');
+        $clock+=300;
+        ppd_check(vp3_phone_push_delivery_status_v1($pdo,$clock)['state']==='worker_unavailable'&&!$poll($clock),
+            'a five-minute heartbeat gap remains visible in health only');
+    }
+    $heartbeat($clock);
+    ppd_check(!$poll($clock)&&!$poll($clock+599)&&(int)$pdo->query('SELECT count(*) FROM chat_messages')->fetchColumn()===$before,
+        'no Main Feed churn over twelve slow cycles');
+    ppd_check(count($poll($clock+600))===1&&!$poll($clock+601),'one actionable notice for a sustained outage');
+    $heartbeat($clock+610);
+    ppd_check(count($poll($clock+610))===1&&!$poll($clock+611),'one recovery after a reported outage');
+    ppd_check(!$poll($clock+1210),'no repeating alerts when the same worker flaps');
+    vp3_phone_push_delivery_heartbeat_v1($pdo,$clock+1211,['runtime'=>PHP_VERSION,'transport_ready'=>false,'code'=>'worker_failed']);
+    ppd_check(count($poll($clock+1211))===1,'a real transport failure is immediate even during the reminder cooldown');
+    $pdo->exec("UPDATE vp3_phone_push_delivery_config_v1 SET worker_epoch=0 WHERE id=1");
+    $heartbeat(time());
     ppd_disable($pdo,$a,time(),$key);
     ppd_check(!$read()['can_test']&&str_contains($read()['summary'],'Off')&&$read($ref)['test']===null,'single Off switch respected even for old events');
     $b=ppd_make($pdo,1,'Second');

@@ -60,6 +60,14 @@ try {
   await check('real pairing keeps holder cookies separate from owner web sessions',async()=>{
     for(const phone of [a,b,c])assert.equal((await phoneCall(phone,'status')).result.device.status,'approved');
     assert.equal((await send(holder,{action:'status'},ownerOptions(owner))).status,401);
+    const headers={'X-VP3-Chat-Discovery':'1'};
+    const probe=await fetch(origin+holder,{method:'POST',headers:{...headers,'Content-Type':'application/json','X-VP3-Phone':'1',Origin:origin},
+      body:JSON.stringify({action:'camera_status'})});
+    assert.equal(probe.status,204);assert.equal(await probe.text(),'');
+    assert.equal((await send(holder,{action:'camera_status'})).status,401);
+    assert.equal((await send(holder,{action:'camera_status',session_id:'a'.repeat(32)},{headers})).status,401);
+    assert.equal((await send(holder,{action:'status'},{headers})).status,401);
+    assert.equal((await send(holder,{action:'camera_status'},{headers:{...headers,Origin:'https://other.invalid'}})).status,403);
   });
   await check('isolated push subscriptions enroll through the real holder HTTP action',async()=>{
     for(const phone of [a,b,c]){

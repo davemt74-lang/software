@@ -29,6 +29,8 @@ try{
     if(url.pathname==='/broken-source.js')return route.fulfill({contentType:'text/javascript',body:"throw new ReferenceError('PRIVATE_EXCEPTION_CANARY')"});
     if(url.pathname==='/missing.js')return route.fulfill({status:404,body:'missing asset'});
     if(url.pathname==='/api/player-library-v76.php')return route.abort('failed');
+    if(url.pathname==='/api/agent-top-of-mind-v1.php')return route.fulfill({status:503,
+      headers:{'X-VP3-Work-Stage':'specialists','X-VP3-Work-Failure':'storage_contention'},json:{ok:false,error:'PRIVATE_BACKEND_ERROR'}});
     if(url.pathname==='/api/agent-phone-shell-v1.php')return route.fulfill({status:503,json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
     if(url.pathname==='/api/cognitive-presentation-v510.php')return route.fulfill({status:503,json:{ok:false,error:'temporarily unavailable'}});
     if(url.pathname==='/api/phone-workspace-v1.php'){
@@ -78,6 +80,8 @@ try{
    });
    assert.ok(timings.navigation.beforeListeners>=0&&timings.navigation.listeners>=0);
    assert.equal(timings.requests.findLast(row=>row.endpoint==='agent-top-of-mind-v1.php').action,'work');
+   assert.equal(timings.workFailure.stage,'specialists');
+   assert.match(await connection.innerText(),/Last Top of Mind work error: HTTP 503 · specialists · storage_contention/);
    assert.equal(timings.findingRequest.cardTimes['Top of Mind'],5243.6);
    assert.match(await connection.innerText(),/Top of Mind history check: Completed.*5243.6 ms/);
    assert.doesNotMatch(JSON.stringify(timings),/PRIVATE_/);

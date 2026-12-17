@@ -49,7 +49,12 @@ foreach($tokens as $token){$raw=is_array($token)?$token[1]:$token;
 }fwrite(STDERR,'Heavy projection function was not found');exit(2);`;
 const api=execFileSync(php,['-r',patcher,join(source,'api/chat-notifications-brain-v240.php'),projection],{encoding:'utf8'});
 assert.ok(api.includes('session_write_close()'),'the production GET branch must release its session before projection');
-writeFileSync(join(temp,'api/chat-notifications-brain-v240.php'),api);
+// Observe the session at the start of the first scoped read without requiring
+// the unrelated profile-order tables in this small fixture.
+const observed=api.replace('chat_notifications_v240_json(notification_profile_orders_after_pa5(',
+  "chat_notifications_v240_json(['session_active'=>session_status()===PHP_SESSION_ACTIVE]);chat_notifications_v240_json(notification_profile_orders_after_pa5(");
+assert.notEqual(observed,api);
+writeFileSync(join(temp,'api/chat-notifications-brain-v240.php'),observed);
 writeFileSync(join(temp,'router.php'),[
   '<?php $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);',
   'if($path==="/health"){echo "ready";return;}',
@@ -79,6 +84,8 @@ try{
     headers:{...headers,'X-VP3-Working-Attention':'wrong-session'}
   });
   assert.equal(denied.status,403);assert.equal(existsSync(gate+'.entered'),false);
+  const attention=await fetch(base+'/api/chat-notifications-brain-v240.php?action=attention&scope=profile_orders',{headers});
+  assert.deepEqual(await attention.json(),{session_active:false});
   held=fetch(base+'/api/chat-notifications-brain-v240.php?action=state&agent_id=7',{headers});
   for(let n=0;!existsSync(gate+'.entered');n++){
     if(n>150)throw new Error('Actual Brain GET did not enter its controlled heavy projection.');

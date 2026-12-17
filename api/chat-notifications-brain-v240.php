@@ -767,6 +767,7 @@ try {
         $read=in_array($action,['profile_attention_state','profile_attention_item'],true);
         if($method!==($read?'GET':'POST'))chat_notifications_v240_json(['ok'=>false,'complete'=>false,'counts'=>null,'voice_allowed'=>false,'error'=>'This action uses '.($read?'GET':'POST').'.'],405);
         if(!$read)chat_notifications_v240_require_csrf($input);
+        if($read&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
         $result=match($action){
             'profile_attention_state'=>vp3_profile_attention_state_pa4b($pdo,$user,$input),
             'profile_attention_item'=>vp3_profile_attention_item_pa4b($pdo,$user,$input),
@@ -793,6 +794,9 @@ try {
                 ? vp3_cognitive_context_history_rows_v2420($pdo,$user,$namespace) : []]);
     }
     if ($method === 'GET' && $action === 'attention') {
+        // The separate, read-only attention streams can be slow on shared
+        // hosting. They must not hold a session lock ahead of Chat or calls.
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         if (($input['scope'] ?? null) === 'connection_activations') {
             require_once dirname(__DIR__).'/includes/agent-connection-notice-v1.php';
             chat_notifications_v240_json(agent_connection_notice_after_v1($pdo,$user,max(0,(int)($input['after_id'] ?? 0))));

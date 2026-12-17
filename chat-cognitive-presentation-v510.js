@@ -960,6 +960,11 @@
       'Browser network: '+(connection.online?'Online':'Offline'),
       'Voice and Canvas: '+(connection.ready?'Chat ready':'Waiting for Chat')];
     const nav=connection.navigation;
+    const startup=connection.startup;
+    if(startup)lines.push('Background reads at startup: '+startup.scheduled+' scheduled · '+startup.peak+' peak concurrent · '+startup.queued+' waiting');
+    const failure=connection.workFailure;
+    if(failure)lines.push('Last Top of Mind work error: HTTP 503 · '+(failure.stage||'No VP3 stage reported')+
+      (failure.code?' · '+failure.code:'')+' · '+initiativeDebugTime(failure.at));
     if(nav)for(const [key,name] of [['firstByte','Document request to first byte'],['html','HTML download'],['interactive','Navigation to HTML parsed'],['deferred','HTML parsed to DOM ready'],['chatReady','Navigation to first Chat ready'],['dom','Navigation to DOM ready']]){
       if(Number.isFinite(nav[key]))lines.push(name+': '+nav[key]+' ms');
     }

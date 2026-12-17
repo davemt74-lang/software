@@ -258,6 +258,10 @@ try {
   const findingRead=r=>r.request().postData()?.includes('"action":"history_findings"');
   await page.route('**/api/chat-v236.php*',async route=>{
     const body=route.request().postDataJSON();
+    if(body.action==='send'&&body.message==='Can I send while history is checking?'){
+      assert.equal(body.conversation_id,8);
+      return route.fulfill({json:{ok:true,conversation_id:8,answer:'Yes, Chat is ready.',user_message_id:220,assistant_message_id:221}});
+    }
     if(body.action!=='history_findings')return route.fallback();
     if(++requests===1){
       assert.deepEqual(body.message_ids,[210]);
@@ -278,6 +282,12 @@ try {
   const slot=page.locator('[data-history-finding="210"]');
   assert.equal(await slot.count(),1);
   assert.equal(await page.locator('[data-chat-message-id="210"]').count(),0);
+  await page.locator('#chatInput').fill('Can I send while history is checking?');
+  await page.locator('#chatInput').press('Enter');
+  await page.getByText('Yes, Chat is ready.',{exact:true}).first().waitFor({timeout:8000});
+  assert.equal(await slot.count(),1);
+  const startup=await page.evaluate(()=>window.VP3ChatStartupRequestsV1.snapshot());
+  assert.ok(startup.scheduled>0&&startup.peak<=3);
   await page.locator('#chatInput').fill('draft while checking');
   release();
   const checked=page.waitForResponse(r=>findingRead(r)&&r.ok());
@@ -289,7 +299,7 @@ try {
   assert.equal(await slot.count(),0);
   assert.equal(await page.locator('#chatInput').inputValue(),'draft while checking');
   assert.deepEqual(await page.locator('.message[data-chat-message-id]').evaluateAll(nodes=>
-    nodes.map(n=>Number(n.dataset.chatMessageId)).filter(id=>id>=210)),[210,211]);
+    nodes.map(n=>Number(n.dataset.chatMessageId)).filter(id=>id>=210&&id<220)),[210,211]);
   const foreign=await page.evaluate(async()=>{
     const {endpoint,csrf}=STONEFELLOW_CHAT;
     const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -298,6 +308,35 @@ try {
   });
   assert.deepEqual(foreign,[]);
   assert.equal(countChats(),3);
+  // Exercise admission separately from the full page. No background fetch
+  // should be sent before first paint or after its caller has aborted.
+  const traffic=await context.newPage();
+  await traffic.route(origin+'/traffic-test',r=>r.fulfill({contentType:'text/html',
+    body:'<script>window.STONEFELLOW_CHAT={mainFeedConversationId:8,userId:1,agentId:0,workingAttentionBinding:"fixture"};'+
+      'window.started=[];window.finish=[];window.fetch=url=>{started.push(url);return new Promise(r=>finish.push(r))};</script>'+
+      '<script src="/chat-startup-requests-v1.js"></script>'}));
+  await traffic.goto(origin+'/traffic-test');
+  await traffic.evaluate(()=>{
+    const aborted=new AbortController();
+    for(let i=0;i<7;i++){
+      fetch('/api/knowledge-scopes-v162.php?n='+i,{signal:i===1?aborted.signal:undefined}).catch(()=>{});
+    }
+    aborted.abort();
+    for(const action of ['load','send'])void fetch('/api/chat-v236.php',{method:'POST',body:JSON.stringify({action})});
+    void fetch('/api/chat-notifications-brain-v240.php?action=attention');
+    void fetch('/api/agent-phone-shell-v1.php',{method:'POST',body:JSON.stringify({action:'activity'})});
+    void fetch('/api/agent-task-controls-v1.php',{method:'POST',body:JSON.stringify({action:'replace'})});
+  });
+  assert.equal(await traffic.evaluate(()=>started.length),5);
+  await traffic.evaluate(()=>dispatchEvent(new Event('vp3:chat-context-ready')));
+  await traffic.waitForFunction(()=>started.length===8);
+  assert.equal(await traffic.evaluate(()=>VP3ChatStartupRequestsV1.snapshot().queued),3);
+  await traffic.evaluate(()=>finish[5]());
+  await traffic.waitForFunction(()=>started.length===9);
+  assert.deepEqual(await traffic.evaluate(()=>started.slice(5).map(x=>x.split('=')[1])),['0','2','3','4']);
+  await traffic.evaluate(()=>dispatchEvent(new Event('pagehide')));
+  assert.equal(await traffic.evaluate(()=>VP3ChatStartupRequestsV1.snapshot().queued),0);
+  await traffic.close();
   console.log('PASS ordinary messages and Canvas ready during delayed proof, no unverified text or premature read receipt, scoped retry in order');
   console.log('PASS owner name, ob1 fallback, in-place rename, failed +, kept draft and shortcut recovery');
   console.log('PASS Main Feed survives scoped list refresh, opens its owning agent and loads automatically on default entry');
