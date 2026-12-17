@@ -5,6 +5,15 @@ declare(strict_types=1);
 // exercise the new read projection, not a second workflow implementation.
 require __DIR__.'/agent-initiative-runtime-v1.php';
 require_once dirname(__DIR__).'/includes/agent-top-of-mind-v1.php';
+$issues=[];
+$bad=vp3_work_projection_v1('planning',static fn()=>throw new Error('sensitive context'),$issues);
+$good=vp3_work_projection_v1('tasks',static fn()=>['id'=>'tasks'],$issues);
+if($bad!==null||$issues!==['planning'=>'code_error']||$good!==['id'=>'tasks'])throw new Exception('Projection isolation failed');
+try{
+    vp3_work_projection_v1('tasks',static fn()=>throw new RuntimeException('denied',403),$issues);
+    throw new Exception('Scope change was swallowed');
+}catch(RuntimeException $error){if($error->getCode()!==403)throw $error;}
+
 require_once dirname(__DIR__).'/includes/user-calendar-v1300.php';
 require_once dirname(__DIR__).'/includes/agent-scheduling-v430.php';
 $feedChecks=0;

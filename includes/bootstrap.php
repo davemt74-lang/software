@@ -2,6 +2,10 @@
 declare(strict_types=1);
 $GLOBALS['STONEFELLOW_BOOTSTRAP_STARTED'] = microtime(true);
 require_once __DIR__.'/request-performance.php';
+if(is_file(__DIR__.'/cloud-process-debug-v1.php')){
+    require_once __DIR__.'/cloud-process-debug-v1.php';
+    Vp3CloudProcessV1::begin();
+}
 
 if (!headers_sent()) {
     header('Permissions-Policy: microphone=(self), camera=(self), midi=(self)');
@@ -13,6 +17,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
 
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('session');
 define('STONEFELLOW_ROOT', dirname(__DIR__));
 $configFile=STONEFELLOW_ROOT.'/config.php';
 $config=is_file($configFile)?require $configFile:[
@@ -373,3 +378,5 @@ agent_radar_outcome_v315_boot();
 }
 }
 if (!headers_sent()) header('Server-Timing: bootstrap;dur='.number_format((microtime(true)-$GLOBALS['STONEFELLOW_BOOTSTRAP_STARTED'])*1000, 2, '.', ''));
+
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('bootstrap');

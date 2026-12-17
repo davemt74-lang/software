@@ -1,6 +1,7 @@
 #!/usr/bin/env php
 <?php
 declare(strict_types=1);
+if(is_file(dirname(__DIR__).'/includes/cloud-process-debug-v1.php')){require_once dirname(__DIR__).'/includes/cloud-process-debug-v1.php';Vp3CloudProcessV1::begin();}
 
 if(PHP_SAPI!=='cli'){
     http_response_code(404);

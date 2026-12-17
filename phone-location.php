@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+if(is_file(__DIR__.'/includes/cloud-process-debug-v1.php')){require_once __DIR__.'/includes/cloud-process-debug-v1.php';Vp3CloudProcessV1::begin();}
 
 header('Cache-Control: private, no-store, max-age=0');
 header('Referrer-Policy: no-referrer');

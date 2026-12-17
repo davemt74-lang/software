@@ -31,6 +31,12 @@ try{
         $state=$view==='work'?vp3_top_of_mind_work_v1(db(),$user,$agent,$cid,$scope==='chat',stage:$stage)
             :vp3_top_of_mind_v1(db(),$user,$agent,$cid,$scope==='chat');
     }
+    if($view==='work'&&!empty($state['specialist_issues'])){
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('partial');
+        header('X-VP3-Work-Stage: specialists');
+        header('X-VP3-Work-Component: '.implode(',',array_keys($state['specialist_issues'])));
+        header('X-VP3-Work-Failure: '.reset($state['specialist_issues']));
+    }
     $stage='encoding';
     $state['working_attention_binding']=$binding;
     echo json_encode(['ok'=>true,'state'=>$state],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);

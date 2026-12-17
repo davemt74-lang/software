@@ -54,8 +54,10 @@ function vp3_top_of_mind_work_v1(PDO $pdo,array $user,int $agentId,int $conversa
                 'enabled'=>($health['enabled']??false)===true,'active_jobs'=>$jobs]];
         if($gmailExpiresAt>$now)$out['gmail_job']=['id'=>'gmail:inbox-updates','expiresAt'=>$gmailExpiresAt];
         $stage='specialists';
+        $issues=[];
         $out['specialists']=vp3_top_of_mind_specialists_v1($pdo,$live,$principal,$agentId,$cid,$policy,$health,$gmail,intdiv($now,1000),
-            includeEngagements:$includeEngagements,includeTranscriptReports:$includeTranscriptReports,privateChat:$exactChat,focusedSpecialist:$focusedSpecialist);
+            includeEngagements:$includeEngagements,includeTranscriptReports:$includeTranscriptReports,privateChat:$exactChat,focusedSpecialist:$focusedSpecialist,issues:$issues);
+        if($issues)$out['specialist_issues']=$issues;
         $stage='coordination';
         $out['coordination']=vp3_top_of_mind_coordination_v1($cid>0?$health:['state'=>'no_chat'],$out['specialists'],intdiv($now,1000));
         return $out;

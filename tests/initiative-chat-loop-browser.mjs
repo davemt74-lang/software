@@ -177,8 +177,10 @@ async function fixture(agentId,{enabled=false,paused=false,twoTabs=false,initial
         ticks.push(body);assert.equal(body.conversation_id,policyCid);assert.equal(body.policy_revision,policyRevision);
         if(failTick)return route.abort('internetdisconnected');
         if(claimActive)return route.fulfill({json:{ok:true,reason:'already_running',health:health()}});
-        const wait=holdTick;holdTick=null;
-        if(wait){claimActive=true;wait.arrive();await wait.released;claimActive=false;}
+        const wait=holdTick;
+        if(wait&&(!wait.page||wait.page===request.frame().page())){
+          holdTick=null;claimActive=true;wait.arrive();await wait.released;claimActive=false;
+        }
         if(!policy)return route.fulfill({json:{ok:true,reason:'off',health:health()}}).catch(()=>{});
         if(failedTickReason){
           const state=failedTickReason==='assessment_sources_changed'?'waiting':'failed';
@@ -243,7 +245,7 @@ async function fixture(agentId,{enabled=false,paused=false,twoTabs=false,initial
     fail(value){failTick=value;},block(value){blockedReason=value;},
     unavailable(value){runtimeUnavailable=value;},presentationFails(value){presentationUnavailable=value;},
     holdRead(){holdRead=gate();return holdRead;},holdActivity(eligibleOnly=false){holdActivity=gate();holdActivity.eligibleOnly=eligibleOnly;return holdActivity;},
-    hold(){holdTick=gate();return holdTick;},get realWork(){return realWork;}};
+    hold(page){holdTick=gate();holdTick.page=page;return holdTick;},get realWork(){return realWork;}};
 }
 
 async function testBriefingCards(){
@@ -542,7 +544,53 @@ async function testOperatorCallbacks(){
   }finally{await reminders.context.close();}
 }
 
+const isInitiativeTick=req=>req.method()==='POST'&&req.url().endsWith('cognitive-presentation-v510.php')
+  &&req.postDataJSON().action==='initiative_tick';
+
+async function testBackgroundCadence(){
+  for(const deliveryOnly of [false,true]){
+    const f=await fixture(17,{enabled:true,deliveryOnly});
+    try{
+      const page=await f.open();
+      await page.waitForFunction(()=>!document.querySelector('[data-agent-worker-details] .vp3-orb-initiative-actions button')?.disabled);
+      assert.equal(f.ticks.length,1);
+      await page.evaluate(()=>{
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+        Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      if(deliveryOnly){
+        await page.clock.runFor(16000);
+        assert.equal(f.ticks.length,1,'delivery-only work must retain its usual interval');
+      }
+      const held=f.hold();
+      const request=page.waitForRequest(isInitiativeTick);
+      // Let every due callback run at its own deadline. Jumping the clock
+      // straight to the end hides timers that fire slightly too early.
+      await page.clock.runFor(16000);
+      await request;
+      await held.arrived;
+      assert.equal(f.ticks.length,2);
+      await page.clock.fastForward(32000);
+      await page.evaluate(()=>{
+        delete document.hidden;delete document.visibilityState;delete document.hasFocus;
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+      });
+      assert.equal(f.ticks.length,2,'returning to the tab must not overlap a pending check');
+      held.release();
+      await page.waitForFunction(()=>!document.querySelector('[data-agent-worker-details] .vp3-orb-initiative-actions button')?.disabled);
+      assert.equal(f.realWork,deliveryOnly?0:1);
+      assert.equal(await page.evaluate(()=>window.speechCalls),0);
+      assert.deepEqual(f.errors,[]);
+      console.log('PASS hidden Chat keeps the '+(deliveryOnly?'30-second delivery':'15-second work')+' interval without overlapping a pending request');
+    }finally{await f.context.close();}
+  }
+}
+
 async function testInitiativeLoop(){
+  await testBackgroundCadence();
   const github=await fixture(17,{paused:true});
   try{
     const page=await github.open();
@@ -1051,6 +1099,8 @@ async function testInitiativeLoop(){
     assert.deepEqual(recovering.diagnosticReads,[42,42,42]);
     assert.equal(await history.evaluate(node=>node.open),false);
     await earlier.waitFor({state:'hidden'});
+    assert.match(report,/^Report updated · (?!No snapshot received).+\nPage navigation started · /);
+    await page.clock.fastForward(1500); // Copying later must keep the last successful snapshot time.
 
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedDebug=text;}}}));
     await panel.getByRole('button',{name:'Copy report',exact:true}).click();
@@ -1380,16 +1430,22 @@ async function testInitiativeLoop(){
       Object.defineProperty(document,'hidden',{configurable:true,value:true});
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    const pending=f.hold();
+    // The first tab keeps working. Only the second tab changes accounts.
+    let secondTicks=0;
+    second.on('request',req=>{if(isInitiativeTick(req))secondTicks++;});
+    const pending=f.hold(second);
     await second.clock.fastForward(16000);await pending.arrived;
     await second.evaluate(()=>{
       window.STONEFELLOW_CHAT={...window.STONEFELLOW_CHAT,userId:2,workingAttentionBinding:'owner-b'};
     });
     pending.release();
     await second.locator('#chatLiveContext').waitFor({state:'hidden'});
-    const count=f.ticks.length;
+    assert.equal(secondTicks,1);
+    const hiddenWork=first.waitForRequest(isInitiativeTick);
     await second.clock.fastForward(32000);
-    assert.equal(f.ticks.length,count);
+    await hiddenWork;
+    assert.equal(secondTicks,1);
+    assert.equal(f.realWork,1);
     assert.deepEqual(f.errors,[]);
     console.log('PASS two Chat tabs tolerate a canonical in-flight claim and render one saved result each; account replacement fences late responses and stops further ticks');
   }finally{await f.context.close();}

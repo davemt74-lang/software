@@ -93,7 +93,7 @@ function agent_runtime_v126_health_snapshot(): array
     ];
 }
 
-function agent_runtime_v126_prune_glob(string $pattern,int $maxAge,callable $allow=null): array
+function agent_runtime_v126_prune_glob(string $pattern,int $maxAge,?callable $allow=null): array
 {
     $removed=0;$bytes=0;$cutoff=time()-max(60,$maxAge);
     foreach(glob($pattern)?:[] as $path){if(!is_file($path))continue;if($allow&&!$allow($path))continue;$mtime=(int)@filemtime($path);if($mtime<1||$mtime>=$cutoff)continue;$size=(int)@filesize($path);if(@unlink($path)){$removed++;$bytes+=$size;}}

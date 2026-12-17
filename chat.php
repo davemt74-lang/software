@@ -302,6 +302,8 @@ $html = preg_replace(
 
 $agentChatBootstrap = '<script data-user-agent-chat-v236>(function(){"use strict";var cfg=window.STONEFELLOW_CHAT||{};cfg.endpoint='
     . json_encode($chatApiEndpoint, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+    . ';cfg.processRoutes='.json_encode(array_map('basename',glob(__DIR__.'/api/*.php')?:[]),JSON_HEX_TAG|JSON_UNESCAPED_SLASHES)
+    . ';cfg.processActions='.json_encode(array_keys(is_file(__DIR__.'/includes/cloud-action-names-v1.php')?require __DIR__.'/includes/cloud-action-names-v1.php':[]),JSON_HEX_TAG)
     . ';cfg.workingAttentionBinding=' . json_encode($workingAttentionBinding)
     . ';cfg.profileAnalyticsDestination=' . json_encode($profileAnalyticsDestination,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)
     . ';cfg.marketingFollowthroughDestination=' . json_encode($marketingFollowthroughDestination,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)
@@ -381,8 +383,8 @@ $musicChatRuntime = '<script>window.VP3_MUSIC_CHAT_CONFIG_V1='
     .'<link rel="stylesheet" href="'.e(url('/chat-music-performance-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-music-performance-v1.css'),0,12))).'">'
     .'<script src="'.e(url('/chat-music-performance-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-music-performance-v1.js'),0,12))).'"></script>';
 $html = preg_replace(
-    '~(<script[^>]+src="[^"]*chat\.js\?v=[^"]+"[^>]*></script>)~i',
-    $navigationScript . $agentChatBootstrap . $voiceBootstrap . $connectionDiagnostics . $startupRequests . $voiceDiagnostics . $youtubeChatRuntime . $musicChatRuntime . '$1',
+    '~(<script[^>]+src="[^"]*/chat\.js\?v=[^"]+"[^>]*></script>)~i',
+    $navigationScript . $agentChatBootstrap . $voiceBootstrap . $connectionDiagnostics . $startupRequests . $voiceDiagnostics . '$1' . $youtubeChatRuntime . $musicChatRuntime,
     $html,
     1
 ) ?? $html;
@@ -992,6 +994,10 @@ $runtime = $headerUiRuntime
 
 $runtime .= vp3_phone_workspace_runtime_v1($user,(int)($activeUserAgent['id']??0),(int)$agentInitialConversationId);
 $html = str_replace('</body>', $runtime . '</body>', $html);
+if(is_file(__DIR__.'/includes/chat-fast-open-v1.php')){
+    require_once __DIR__.'/includes/chat-fast-open-v1.php';
+    $html=vp3_chat_fast_open_v1($html);
+}
 if (!headers_sent()) {
     header(sprintf('Server-Timing: chat_shell;dur=%.1F, chat_assembly;dur=%.1F',
         ($chatShellRendered-$chatRequestStarted)/1e6, (hrtime(true)-$chatShellRendered)/1e6), false);

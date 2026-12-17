@@ -33,7 +33,7 @@ function request_performance_interactive_agent_request(): bool
     $script = realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''));
     return match ($_SERVER['REQUEST_METHOD'] ?? '') {
         'POST' => in_array($script, [STONEFELLOW_ROOT.'/api/chat-email-v1.php', STONEFELLOW_ROOT.'/api/chat-image-studio-v1.php'], true),
-        'GET' => in_array($script, [STONEFELLOW_ROOT.'/api/agent-top-of-mind-v1.php', STONEFELLOW_ROOT.'/api/agent-activity-hub-v1.php'], true),
+        'GET' => in_array($script, [STONEFELLOW_ROOT.'/chat.php', STONEFELLOW_ROOT.'/api/agent-chat-read-v1.php', STONEFELLOW_ROOT.'/api/agent-top-of-mind-v1.php', STONEFELLOW_ROOT.'/api/agent-activity-hub-v1.php'], true),
         default => false,
     };
 }

@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import {spawn, execFileSync} from 'node:child_process';
+import {mkdtempSync, rmSync, readFileSync, cpSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright';
+import {prepareMainFeedSite} from './fixtures/main-feed-site-v1.mjs';
+import {localPort} from './fixtures/phone-site-v1.mjs';
+
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const temp = mkdtempSync(path.join(tmpdir(), 'vp3-main-feed-'));
+const site = path.join(temp, 'web');
+const sessions = path.join(temp, 'sessions');
+const php = process.env.VP3_PHP_BINARY || 'php';
+let browser, server;
+try {
+  const owner=prepareMainFeedSite(repo,site,sessions,php,temp);
+  const port = await localPort();
+  const origin = 'http://127.0.0.1:' + port;
+  server = spawn(php, ['-d','session.save_path=' + sessions,'-d','display_errors=0','-S','127.0.0.1:' + port,'-t',site], {stdio:'ignore'});
+  browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
+  // Load the real Chat page and PHP history controller. The original report
+  // measured 657 ms to first byte, 48 ms download, and 621 ms to open history.
+  // Hold independent styles and media scripts until the first send.
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,Math.max(0,ms)));
+  const trials=Number(process.env.VP3_SPEED_TRIALS||2);
+  for(const width of [1280,390])for(let trial=1;trial<=trials;trial++){
+    const context=await browser.newContext({viewport:{width,height:844}});
+    await context.addCookies([{name:'PHPSESSID',value:owner.session,url:origin,httpOnly:true,sameSite:'Lax'}]);
+    const page=await context.newPage();
+    const errors=[],held=[],traces=[];
+    let release,loads=0,sent=0;
+    const barrier=new Promise(resolve=>release=resolve);
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.route('**/*',async route=>{
+      const request=route.request(),url=new URL(request.url());
+      if(url.origin!==origin)return route.abort();
+      const name=url.pathname;
+      if(name==='/chat-media-v86.css'||name==='/chat-youtube-v1.js'){
+        held.push(name);await barrier;
+        return route.continue().catch(()=>{});
+      }
+      const isCore=name==='/api/chat-v236.php'||name==='/api/chat.php';
+      const action=isCore&&request.method()==='POST'?request.postDataJSON()?.action:'';
+      if(name==='/chat.php'||action==='load'){
+        if(action)loads++;
+        const at=Date.now();
+        const response=await route.fetch();
+        const headers=response.headers();
+        traces.push(headers['x-vp3-process']);
+        assert.match(headers['server-timing'],/vp3_session;dur=/);
+        assert.match(headers['server-timing'],/vp3_init;dur=/);
+        if(!action){
+          const html=await response.text();
+          assert.ok(html.includes('data-chat-embedded="chat-startup-requests-v1.js"'));
+          assert.ok(html.indexOf('/chat.js?v=')<html.indexOf('/chat-youtube-v1.js?v='));
+          assert.ok(!html.includes('data-chat-embedded="chat.js"'));
+          const assets=[...html.matchAll(/<(?:script[^<>]+src|link rel="stylesheet"[^<>]* href)="([^"?]+)/g)].map(m=>m[1]);
+          assert.deepEqual(assets.filter((a,i)=>assets.indexOf(a)!==i),[],'no duplicate script or stylesheet tags');
+        }
+        await wait((action?621:705)-(Date.now()-at));
+        return route.fulfill({response});
+      }
+      if(action==='send'){sent++;return route.fulfill({json:{ok:true,conversation_id:8,messages:[]}});}
+      return route.continue();
+    });
+    try{
+      await page.goto(origin+'/chat.php',{waitUntil:'commit'});
+      await page.waitForFunction(()=>{
+        const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87,box=document.querySelector('#chatInput');
+        const visible=el=>{const r=el?.getBoundingClientRect();return r?.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight;};
+        const row=document.querySelector('[data-chat-message-id="103"]');
+        if(chat?.conversationId?.()===8&&chat.isReady()&&!chat.isRestoring()&&visible(row)&&row.textContent.includes('Connected message')
+            &&visible(box)&&!box.readOnly&&!box.disabled){
+          window.feedReadyAt??=Math.round(performance.now());return true;
+        }
+        return false;
+      },null,{timeout:5500});
+      const ms=await page.evaluate(()=>window.feedReadyAt);
+      if(process.env.VP3_TRACE_TIMES)console.log(await page.evaluate(()=>performance.getEntriesByType('navigation').concat(performance.getEntriesByType('resource')).filter(n=>n.initiatorType==='fetch'||/\/(?:chat\.php|chat\.js|chat\.css|chat-header-ui\.css)/.test(n.name)).map(n=>[new URL(n.name).pathname,Math.round(n.startTime),Math.round(n.responseStart),Math.round(n.responseEnd)]).slice(0,15)));
+      console.log(JSON.stringify({width,trial,ms,held,loads}));
+      assert.equal(loads,1);assert.equal(held.length,2);
+      assert.ok(ms<2000,'Main Feed and composer must be usable under two seconds');
+      assert.ok(traces.length===2&&traces.every(trace=>/^[a-f0-9]{16}$/.test(trace)));
+      await page.locator('#chatInput').fill('A local test message',{timeout:2500});
+      await page.locator('#sendChatButton').click({timeout:2500});
+      for(let i=0;i<40&&!sent;i++)await wait(50);
+      assert.equal(sent,1,'Send dispatched before the optional assets returned');
+      assert.deepEqual(errors,[]);
+    }catch(error){
+      console.log(held,errors,loads,await page.evaluate(()=>[document.readyState,window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.(),
+        [...document.querySelectorAll('[data-chat-message-id]')].map(n=>n.dataset.chatMessageId),document.body.innerText.slice(-280)]));
+      throw error;
+    }finally{
+      release();
+      await context.close();
+      // Drain the previous trial's static file reads on the single-threaded
+      // PHP development server before starting a new cold navigation.
+      await fetch(origin+'/health.txt');
+    }
+  }
+  // Check the real admin boundary and machine-readable record on disk.
+  cpSync(path.join(repo,'admin'),path.join(site,'admin'),{recursive:true});
+  const account=await browser.newContext();
+  await account.addCookies([{name:'PHPSESSID',value:owner.session,url:origin,httpOnly:true,sameSite:'Lax'}]);
+  const debug=origin+'/admin/process-debug-v1.php';
+  const denied=await account.request.get(debug,{maxRedirects:0});
+  assert.notEqual(denied.status(),200,'non-admin cannot read process history');
+  await account.request.get(origin+'/api/agent-chat-read-v1.php?action=PRIVATE_UNKNOWN&secret=PRIVATE_TOKEN');
+  const file=path.join(site,'private/runtime-v125/processes/requests.jsonl');
+  const log=readFileSync(file,'utf8');
+  assert.doesNotMatch(log,/PRIVATE_|Existing Main Feed post|Connected message|csrf_token|PHPSESSID/);
+  assert.ok(log.trim().split('\n').map(row=>JSON.parse(row)).some(row=>row.action==='load'&&row.status===200));
+  execFileSync(php,['-r',`
+    $db=new PDO('sqlite:'.$argv[1]);
+    $db->exec("UPDATE users SET role='admin' WHERE id=1;
+      INSERT INTO permissions VALUES ('admin.access');
+      INSERT INTO role_permissions VALUES ('admin','admin.access'),('admin','account.access')");
+  `,path.join(temp,'data.sqlite')]);
+  const allowed=await account.request.get(debug);
+  assert.equal(allowed.status(),200);
+  const report=await allowed.text();
+  assert.match(report,/id="processDebug"/);
+  assert.match(report,/chat-v236.php/);
+  assert.doesNotMatch(report,/PRIVATE_UNKNOWN|PRIVATE_TOKEN|Existing Main Feed post/);
+  await account.close();
+  console.log('PASS authenticated Chat and SQLite history, held CSS and media, single load, Send, trace and server timing');
+}finally{
+  await browser?.close();server?.kill();rmSync(temp,{recursive:true,force:true});
+}
