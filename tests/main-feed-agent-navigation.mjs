@@ -20,12 +20,15 @@ try {
     $db->exec(file_get_contents($argv[2]));
     require 'includes/agent-chat-read-v1.php';
     vp3_chat_read_ensure_schema_v1($db);
-    $db->exec("DROP TABLE user_agents;
+    $db->exec("ALTER TABLE knowledge_items ADD COLUMN knowledge_scope TEXT;
+      INSERT INTO permissions VALUES ('personal_knowledge.access');
+      INSERT INTO role_permissions VALUES ('fan','personal_knowledge.access');
+      DROP TABLE user_agents;
       CREATE TABLE user_agents (id INTEGER PRIMARY KEY,owner_user_id INTEGER,agent_key TEXT,display_name TEXT,
         agent_role TEXT,engine_key TEXT,instructions TEXT,is_default INTEGER,is_profile_agent INTEGER,
         is_active INTEGER,voice_enabled INTEGER,created_at TEXT,updated_at TEXT);
       INSERT INTO user_agents(id,owner_user_id,display_name,agent_role,is_active,is_default,is_profile_agent)
-        VALUES(7,1,'Named owner agent','personal',1,1,0);
+        VALUES(7,1,'Longfellow','personal',1,1,0);
       UPDATE chat_conversations SET user_agent_id=7 WHERE id=8;
       INSERT INTO chat_messages(id,conversation_id,role,message) VALUES (100,8,'assistant','Existing Main Feed post'),
         (101,9,'assistant','Separate system conversation'),(102,8,'assistant','An incoming call'),(103,8,'user','Connected message');
@@ -119,10 +122,31 @@ try {
       UPDATE chat_messages SET message='Top of mind reminder' WHERE id=101");
   `, path.join(temp,'data.sqlite')]);
   const navigations=[];
+  let failCreate = true, listRequests = 0, listFailure = 0;
+  const shortcut = page.getByRole('group',{name:'Saved Canvas apps'}).getByRole('button',{name:'Workshop checklist'});
+  await page.route('**/api/coding-canvas-v1.php',route=>{
+    if(route.request().postDataJSON().action !== 'list')return route.fulfill({json:{ok:true,job:null}});
+    listRequests++;
+    if (listFailure) {
+      const status=listFailure;
+      listFailure=0;
+      return route.fulfill({status,json:{ok:false}});
+    }
+    return route.fulfill({json:{ok:true,owner_id:1,command_catalog:[],canvases:[
+      {id:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',agent_id:7,conversation_id:9,title:'Workshop checklist',active_revision:1}
+    ]}});
+  });
+  await page.route('**/api/chat-v236.php*',route=>{
+    if(failCreate && route.request().postDataJSON().action==='new'){
+      failCreate=false;
+      return route.fulfill({status:503,json:{ok:false,error:'Service unavailable.'}});
+    }
+    return route.continue();
+  });
   page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations.push(new URL(frame.url()).search);});
   // The voice menu also requests these settings. A named default in that response must never navigate Chat.
   await page.route('**/api/user-agent-system-v236.php*',async route=>{
-    await route.fulfill({json:{ok:true,state:{agents:[{id:7,is_active:1,is_default:1,display_name:'Named owner agent'}]}}});
+    await route.fulfill({json:{ok:true,state:{agents:[{id:7,is_active:1,is_default:1,display_name:'Longfellow'}]}}});
   });
   await page.addInitScript(()=>{
     localStorage.setItem('vp3:chat:active:1:0',JSON.stringify({id:9,at:Date.now()}));
@@ -143,6 +167,83 @@ try {
   await page.getByText('Top of mind reminder',{exact:true}).first().waitFor();
   assert.equal(await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),9);
   assert.equal(countChats(),2,'the existing named-agent chat is preserved');
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('vp3:agent-preferences',
+    {detail:{ownerKey:'1',agent:{id:20,name:'Unrelated default'}}})));
+  assert.equal(await page.evaluate(()=>window.STONEFELLOW_AGENT_IDENTITY_V236.displayName),'Longfellow',
+    'Opening a specific named agent keeps its own identity');
+  await page.goto(origin+'/chat.php',{waitUntil:'domcontentloaded'});
+  const feedPost = page.locator('.message.assistant').filter({hasText:'Existing Main Feed post'}).first();
+  await feedPost.waitFor();
+  await shortcut.waitFor({timeout:7000});
+  const feedLabel=await feedPost.locator('.message-role').evaluate(el=>el.firstChild.nodeValue);
+  assert.equal(await page.evaluate(()=>window.STONEFELLOW_CHAT.agentId),0);
+  const readAgent = () => page.evaluate(async () => {
+    const {endpoint,csrf}=window.STONEFELLOW_CHAT;
+    const result=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'list',csrf_token:csrf})});
+    const {agent_id,agent_name}=await result.json();
+    return [agent_id,agent_name];
+  });
+  assert.deepEqual(await readAgent(), [0,'Longfellow'],'A system Main Feed retains its original id with the personal display name');
+  await page.locator('#newChatButton').click();
+  await page.locator('#chatInput').fill('hello');
+  const notice=page.locator('[data-chat-turn-notice]');
+  await notice.waitFor({timeout:5000});
+  assert.equal(await shortcut.isVisible(),true,'A failed + never strips already verified account shortcuts');
+  assert.match(await notice.textContent(),/HTTP 503/);
+  assert.equal(feedLabel,'Longfellow');
+  assert.equal(await notice.locator('.message-role').textContent(),'Longfellow');
+  assert.equal(await notice.locator('.message-avatar').textContent(),'L');
+  await shortcut.waitFor({timeout:4000});
+  assert.equal(await page.locator('#chatInput').inputValue(),'hello');
+  assert.equal(countChats(),2);
+  assert.equal(creations,2);
+  await page.locator('#newChatButton').click();
+  await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()>9);
+  await shortcut.waitFor({timeout:4000});
+  assert.equal(await page.locator('#chatInput').inputValue(),'hello');
+  assert.equal(creations,3);
+  assert.equal(countChats(),3);
+  await page.locator('#chatHistory [data-main-feed] .chat-history-item').click();
+  await feedPost.waitFor();
+  await shortcut.waitFor({timeout:4000});
+  const changeName = (ownerKey,name) => page.evaluate(({ownerKey,name})=>{
+    window.dispatchEvent(new CustomEvent('vp3:agent-preferences',{detail:{ownerKey,agent:{id:7,name}}}));
+  },{ownerKey,name});
+  const nameText = () => feedPost.locator('.message-role').evaluate(n=>n.firstChild.nodeValue);
+  await changeName('2','Other account');
+  assert.equal(await nameText(),'Longfellow');
+  await changeName('1','Renamed <b>agent</b>');
+  assert.equal(await nameText(),'Renamed <b>agent</b>');
+  assert.equal(await feedPost.locator('.message-role b').count(),0);
+  assert.equal(await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),8);
+  assert.equal(await shortcut.isVisible(),true);
+
+  // Clear on lost access. A temporary list failure can then recover without a new chat.
+  const refresh = () => page.evaluate(()=>window.dispatchEvent(new Event('vp3:canvas-list-updated')));
+  listFailure=403;
+  await refresh();
+  await shortcut.waitFor({state:'detached',timeout:4000});
+  const prior=listRequests;
+  listFailure=503;
+  await refresh();
+  await shortcut.waitFor({timeout:5500});
+  assert.ok(listRequests>=prior+2);
+  assert.equal(creations,3);
+
+  await page.unroute('**/api/user-agent-system-v236.php*');
+  execFileSync(php,['-r',`
+    $db=new PDO('sqlite:'.$argv[1]);
+    $db->exec("UPDATE user_agents SET is_active=0 WHERE id=7;
+      INSERT INTO user_agents (id,owner_user_id,display_name,agent_role,is_default,is_active,is_profile_agent)
+      VALUES(12,2,'Unrelated account','personal',1,1,0),(13,1,'Public only','profile',0,1,1)");
+  `,path.join(temp,'data.sqlite')]);
+  await page.goto(origin+'/chat.php',{waitUntil:'domcontentloaded'});
+  await feedPost.waitFor();
+  assert.equal(await nameText(),'ob1');
+  assert.equal(await feedPost.locator('.message-avatar').textContent(),'O');
+  assert.deepEqual(await readAgent(),[0,'ob1']);
+  assert.equal(countChats(),3);
+  console.log('PASS owner name, ob1 fallback, in-place rename, failed +, kept draft and shortcut recovery');
   console.log('PASS Main Feed survives scoped list refresh, opens its owning agent and loads automatically on default entry');
 } finally {
   await browser?.close();

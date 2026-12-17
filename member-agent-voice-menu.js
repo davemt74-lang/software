@@ -362,11 +362,13 @@
     const rows = activeAgents();
     if (!rows.length) {
       selectedAgentId = 0;
-      el.selectorWrap.hidden = true;
+      el.selectorWrap.hidden = false;
+      el.selector.innerHTML = '<option disabled selected value="">ob1</option>';
+      el.selector.disabled = true;
       el.nameWrap.hidden = true;
       el.voiceSource.disabled = true;
       el.voiceSource.value = 'default';
-      setStatus('No named personal agent yet. Use Agent settings to name one.', 'info');
+      setStatus('Use Agent settings to name your agent.', 'info');
       return;
     }
 
@@ -376,8 +378,9 @@
     }
     const agent = selectedAgent();
     const hasDefault = rows.some(row=>Number(row.is_default)===1);
-    el.selector.innerHTML = (hasDefault?'':'<option value="">Choose your default agent</option>') + rows.map(row => `<option value="${Number(row.id)}"${hasDefault && Number(row.id) === selectedAgentId ? ' selected' : ''}>${esc(row.display_name || 'Agent')}</option>`).join('');
+    el.selector.innerHTML = (hasDefault?'':'<option value="">Choose your default agent</option>') + rows.map(row => `<option value="${Number(row.id)}"${hasDefault && Number(row.id) === selectedAgentId ? ' selected' : ''}>${esc(String(row.display_name || '').trim() || 'ob1')}</option>`).join('');
     el.selectorWrap.hidden = false;
+    el.selector.disabled = false;
     if(!hasDefault)el.selector.value='';
     el.nameWrap.hidden = false;
     el.name.value = String(agent?.display_name || '');
@@ -558,7 +561,7 @@
 
   function publishState() {
     const agent=activeAgents().find(row=>Number(row.is_default)===1)||null;
-    window.VP3_AGENT_PREFERENCE_STATE={ownerKey:String(cfg.userId),enabled:agentVoiceEnabled,allowed:agentVoiceAllowed,autoGreetEnabled,autoGreetAllowed,agent:agent?{id:Number(agent.id),name:String(agent.display_name)}:null};
+    window.VP3_AGENT_PREFERENCE_STATE={ownerKey:String(cfg.userId),enabled:agentVoiceEnabled,allowed:agentVoiceAllowed,autoGreetEnabled,autoGreetAllowed,agent:agent?{id:Number(agent.id),name:String(agent.display_name),role:String(agent.agent_role || '')}:null};
     window.dispatchEvent(new CustomEvent('vp3:agent-preferences',{detail:window.VP3_AGENT_PREFERENCE_STATE}));
   }
 

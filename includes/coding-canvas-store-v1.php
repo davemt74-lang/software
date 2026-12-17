@@ -300,10 +300,17 @@ function vp3_coding_canvas_list_v1(PDO $pdo, array $user, ?int $agentId = null):
     } elseif (schema_metadata_table_exists($pdo,'user_agents')) {
         $scope = ' AND (c.agent_id=0 OR EXISTS (SELECT 1 FROM user_agents a
             WHERE a.id=c.agent_id AND a.owner_user_id=c.owner_user_id AND a.is_active=1';
-        if (schema_metadata_column_exists($pdo,'user_agents','agent_role')) {
+        $hasRole = schema_metadata_column_exists($pdo,'user_agents','agent_role');
+        if ($hasRole) {
             $scope .= " AND a.agent_role NOT IN ('profile','platform_admin')";
         }
-        if (schema_metadata_column_exists($pdo,'user_agents','is_profile_agent')) $scope .= ' AND a.is_profile_agent=0';
+        if (schema_metadata_column_exists($pdo,'user_agents','is_profile_agent')) {
+            // Profile settings can also assign the owner's personal default to
+            // answer visitors. This owner-only list still includes its private apps.
+            $scope .= $hasRole && schema_metadata_column_exists($pdo,'user_agents','is_default')
+                ? " AND (a.is_profile_agent=0 OR (a.agent_role='personal' AND a.is_default=1))"
+                : ' AND a.is_profile_agent=0';
+        }
         $scope .= '))';
     } else {
         $scope = ' AND c.agent_id=0';

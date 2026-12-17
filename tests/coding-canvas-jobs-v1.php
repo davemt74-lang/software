@@ -116,12 +116,22 @@ vp3_coding_canvas_set_hidden_v1($pdo,$owner,7,$canvasId,true);
 check(vp3_coding_canvas_list_v1($pdo,$owner)[0]['hidden'], 'A hidden app stays available through the owner editor');
 vp3_coding_canvas_set_hidden_v1($pdo,$owner,7,$canvasId,false);
 $pdo->exec("ALTER TABLE user_agents ADD COLUMN agent_role VARCHAR(40) DEFAULT 'personal';
+    ALTER TABLE user_agents ADD COLUMN is_default INTEGER DEFAULT 0;
     ALTER TABLE user_agents ADD COLUMN is_profile_agent INTEGER DEFAULT 0");
 foreach (["is_active=0","is_profile_agent=1","agent_role='platform_admin'"] as $condition) {
     $pdo->exec("UPDATE user_agents SET $condition WHERE id=7");
     check(!vp3_coding_canvas_list_v1($pdo,$owner),'Inactive, profile and admin apps stay outside the personal library');
     $pdo->exec("UPDATE user_agents SET is_active=1,is_profile_agent=0,agent_role='personal' WHERE id=7");
 }
+$pdo->exec("UPDATE user_agents SET is_profile_agent=1,is_default=1 WHERE id=7");
+check(array_column(vp3_coding_canvas_list_v1($pdo,$owner),'id') === [$canvasId],
+    'The personal default can also answer profile visitors without hiding the owner’s app');
+foreach (["agent_role='profile'","agent_role='platform_admin'","is_active=0","owner_user_id=2"] as $condition) {
+    $pdo->exec("UPDATE user_agents SET $condition WHERE id=7");
+    check(!vp3_coding_canvas_list_v1($pdo,$owner),'Default flag never overrides profile-only, admin, inactive or foreign ownership');
+    $pdo->exec("UPDATE user_agents SET agent_role='personal',is_active=1,owner_user_id=1 WHERE id=7");
+}
+$pdo->exec("UPDATE user_agents SET is_profile_agent=0,is_default=0 WHERE id=7");
 
 $repair = vp3_coding_canvas_queue_v1($pdo, $owner, 7, 11, agent_event_uuid_v1920(), 'Fix the label', $canvasId, 1, 'Old label');
 $repairLease = $claim($repair['run_id']);

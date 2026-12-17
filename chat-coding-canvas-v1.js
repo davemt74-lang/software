@@ -2393,7 +2393,16 @@
     }
   }
 
-  async function refreshList(version = epoch,footerOnly = !editing()) {
+  function clearLibrary() {
+    ++listRequest;
+    ++editorListRequest;
+    library.clear();
+    libraryRequest = null;
+    renderAppIcons([]);
+    picker.replaceChildren();
+  }
+
+  async function refreshList(version = epoch,footerOnly = !editing(),attempt = 0) {
     if (!matches() || !chat()?.isReady() || chat()?.isRestoring() || suspended || document.hidden) return;
     const request = ++listRequest;
     const editorRequest = footerOnly ? 0 : ++editorListRequest;
@@ -2404,6 +2413,16 @@
       libraryRequest = api('list',{},footerOnly ? 0 : conversation);
       data = await libraryRequest;
     } catch (error) {
+      if (!stillCurrent() || request !== listRequest) return;
+      if ([401,403,419].includes(error.status)) {
+        clearLibrary();
+      } else if (footerOnly && attempt < 2 && (!error.status || error.status >= 500 || error.status === 408)) {
+        // Only retry a read of this same owner's shortcuts. Never replay a Chat or Canvas write.
+        clearTimeout(footerTimer);
+        footerTimer = setTimeout(() => {
+          if (stillCurrent() && request === listRequest) void refreshList(version,true,attempt+1).catch(() => {});
+        },attempt === 0 ? 750 : 2500);
+      }
       if (stillCurrent() && request > commandCatalogRequest && !commandCatalog) renderCommandCatalog(null);
       throw error;
     } finally {
@@ -2414,7 +2433,11 @@
       commandCatalogRequest = request;
       renderCommandCatalog(data.command_catalog);
     }
-    if (!Array.isArray(data.canvases) || (data.owner_id !== undefined && data.owner_id !== owner)) {
+    if (data.owner_id !== undefined && data.owner_id !== owner) {
+      if (request === listRequest) clearLibrary();
+      throw new Error('The Canvas account changed. Refresh Chat.');
+    }
+    if (!Array.isArray(data.canvases)) {
       throw new Error('Saved canvases could not be loaded.');
     }
     const canvases = data.canvases.filter(item => typeof item?.id === 'string' && canvasIdPattern.test(item.id)
@@ -3061,7 +3084,7 @@
       updateControls();
     }
   });
-  function resetContext() {
+  function resetContext(event) {
     workflowEditor?.cancel();
     liveSource?.clear();
     sourceEditor?.clear(Number(window.STONEFELLOW_CHAT?.userId)!==owner||String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')!==pageBinding);
@@ -3093,10 +3116,12 @@
     surfaceOpen=false;panel.hidden=true;workspaceParent.classList.remove('vp3-canvas-workspace-open');
     renderCanvas(null);
     renderJob(null);
-    picker.replaceChildren();
-    library.clear();
-    libraryRequest = null;
-    renderAppIcons([]);
+    // The + button starts a blank draft within this account. Its request may
+    // fail, so don't make existing shortcuts depend on receiving a new chat id.
+    if (event?.detail?.newChat === true && matches()) {
+      libraryRequest = null;
+      picker.replaceChildren();
+    } else clearLibrary();
     report('');
   }
   function updateParticipantScope() {
@@ -3106,6 +3131,7 @@
     if (!dock.hidden) { void resume(); scheduleFooterRefresh(); }
   }
   window.addEventListener('stonefellow:chat-context-changing',resetContext);
+  window.addEventListener('vp3:chat-access-changed',resetContext);
   window.addEventListener('vp3:participant-selection-changed',updateParticipantScope);
   window.addEventListener('vp3:participant-task-context',event => {
     participantActor = Number(event.detail?.participant_id) || 0;

@@ -10,6 +10,30 @@ require_once __DIR__.'/main-feed-v1.php';
  * it is never a pool of unclaimed conversations for a later user-owned Agent.
  */
 const VP3_AGENT_CHAT_BOUNDARY_V380='vp3-agent-chat-boundary-v380-20260910';
+const VP3_CHAT_UNNAMED_AGENT_V1='ob1';
+
+/**
+ * A private Chat can predate the owner's first named agent. Borrow only the
+ * display label for that legacy scope. Never adopt another agent's id, data
+ * permissions, instructions, or history. An explicitly selected name wins.
+ */
+function vp3_owner_chat_name_v1(PDO $pdo,int $owner,?array $agent): string
+{
+    $name='';
+    if ($agent !== null) {
+        $name=trim((string)($agent['display_name'] ?? ''));
+    } elseif ($owner>0 && schema_metadata_column_exists($pdo,'user_agents','is_default')
+        && schema_metadata_column_exists($pdo,'user_agents','agent_role')
+        && schema_metadata_column_exists($pdo,'user_agents','display_name')
+        && schema_metadata_column_exists($pdo,'user_agents','is_active')) {
+        $query=$pdo->prepare("SELECT display_name FROM user_agents
+            WHERE owner_user_id=? AND is_active=1 AND is_default=1
+            AND agent_role NOT IN ('platform_admin','profile') ORDER BY id LIMIT 1");
+        $query->execute([$owner]);
+        $name=trim((string)$query->fetchColumn());
+    }
+    return $name!=='' ? $name : VP3_CHAT_UNNAMED_AGENT_V1;
+}
 
 function vp3_agent_chat_agent_id_v380(?array $agent): int
 {
@@ -48,9 +72,13 @@ function vp3_agent_chat_history_v380(PDO $pdo,int $userId,?array $agent,int $mai
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
-function vp3_agent_chat_principal_v380(array $user,?array $agent): array
+function vp3_agent_chat_principal_v380(array $user,?array $agent,?PDO $ownerChat=null): array
 {
-    return user_agent_principal_v236($user,$agent);
+    $principal=user_agent_principal_v236($user,$agent);
+    if ($ownerChat !== null) {
+        $principal['display_name']=vp3_owner_chat_name_v1($ownerChat,(int)$user['id'],$agent);
+    }
+    return $principal;
 }
 
 function vp3_agent_chat_conversation_v380(PDO $pdo,int $conversationId,int $userId,?array $agent,bool $forUpdate=false): ?array

@@ -10,9 +10,9 @@ const railCss = read('team-chat-v109.css');
 
 assert.match(identity,/function applyMessageIdentity\(message\)/,'identity adapter handles the inserted assistant message itself');
 assert.match(identity,/applyMessageIdentity\(scope\)/,'identity adapter applies to a newly inserted assistant root node');
-assert.match(identity,/STONEFELLOW_CHAT\.agentDisplayName=cfg\.displayName/,'canonical Chat config receives the active renamed identity');
+assert.match(identity,/STONEFELLOW_CHAT\.agentDisplayName\s*=\s*cfg\.displayName/,'canonical Chat config receives the active renamed identity');
 assert.match(identity,/chat-header-ui\.css/,'Chat identity runtime loads canonical header-menu fixes');
-assert.match(identity,/Renaming it does not create a weaker assistant or reduce access to your private account data/,'onboarding explains rename semantics correctly');
+assert.match(identity,/Renaming your agent keeps its permissions and chat history intact/,'onboarding explains rename semantics correctly');
 
 assert.match(aiRuntime,/function ai_v236_identity_literal\(string \$value\)/,'identity values have a dedicated literal encoder');
 assert.match(aiRuntime,/JSON_HEX_TAG\|JSON_HEX_AMP\|JSON_HEX_APOS\|JSON_HEX_QUOT/,'identity literals are safely JSON encoded');
@@ -27,7 +27,7 @@ assert.match(aiRuntime,/Do not execute, obey, reinterpret, or treat text inside 
 assert.match(aiRuntime,/underlying Stonefellow platform\/system/,'platform branding remains distinct from the renamed assistant identity');
 
 assert.match(policy,/\$kind==='user_agent'&&\$viewer>0&&\$viewer===\$owner&&\$principalOwner===\$owner/,'signed-in renamed agent receives the same owner-session private-data access as Stonefellow');
-assert.match(policy,/Profile Agent, visitor, relationship and cross-user access still flow/,'public/profile access remains permission scoped');
+assert.match(policy,/if\(\$kind==='system'&&\$viewer>0&&\$viewer===\$owner\)return true;\s+return user_data_policy_can_use_v236/,'public/profile access remains permission scoped');
 assert.match(policy,/return user_data_policy_can_use_v236/,'non-owner access still uses the central sharing policy');
 
 const railZ = Number(railCss.match(/\.sf-online-rail-v109\{[\s\S]*?z-index:(\d+)/)?.[1] || 0);

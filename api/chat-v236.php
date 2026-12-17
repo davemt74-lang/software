@@ -25,7 +25,7 @@ $pdo=db();if(!$pdo||!table_exists('chat_conversations')||!user_agent_system_sche
 $userId=(int)$user['id'];
 $requestedAgentId=max(0,(int)($_GET['agent']??0));
 try{$activeAgent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$requestedAgentId);}catch(RuntimeException $e){http_response_code(404);echo json_encode(['ok'=>false,'error'=>$e->getMessage()]);exit;}
-$principal=vp3_agent_chat_principal_v380($user,$activeAgent);
+$principal=vp3_agent_chat_principal_v380($user,$activeAgent,$pdo);
 $input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($input))$input=$_POST;$csrf=(string)($input['csrf_token']??'');if($csrf===''||!hash_equals(csrf_token(),$csrf)){http_response_code(419);echo json_encode(['ok'=>false,'error'=>'Session expired. Refresh the page and try again.']);exit;}$action=(string)($input['action']??'send');
 // Authentication, page binding and CSRF have been verified. A saved-history
 // read must not hold the owner's other tabs or phone requests behind its session.

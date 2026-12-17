@@ -5,6 +5,12 @@ on:
       - 'page-navigation-v1.js'
       - 'chat.php'
       - 'chat.js'
+      - 'chat-agent-identity-v236.js'
+      - 'chat-coding-canvas-v1.js'
+      - 'includes/agent-chat-boundary-v380.php'
+      - 'member-agent-voice-menu.js'
+      - 'tests/main-feed-agent-navigation.mjs'
+      - 'tests/chat-agent-rename-header-contract.mjs'
       - 'phone-location.php'
       - 'phone-location-v1.js'
       - 'phone-agent-workspace-v1.js'
@@ -119,6 +125,11 @@ jobs:
         run: |
           node tests/phone-work-browser-v1.mjs --recovery
           node tests/phone-main-feed-recovery-v1.mjs
+      - name: Check Main Feed identity, drafts and private Canvas shortcuts
+        if: steps.scope.outputs.navigation == 'true'
+        run: |
+          node tests/chat-agent-rename-header-contract.mjs
+          node tests/main-feed-agent-navigation.mjs
       - name: Read receipts, sidebar badges and incoming calls
         run: |
           node tests/agent-chat-read-api.mjs

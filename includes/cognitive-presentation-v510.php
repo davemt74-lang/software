@@ -389,7 +389,7 @@ function vp3_cognitive_presentation_brief_v510(PDO $pdo,array $user,int $agentId
     require_once __DIR__.'/agent-chat-intelligence-v171.php';
     $agent=$agentId>0&&function_exists('user_agent_get_v236')?user_agent_get_v236($pdo,(int)$user['id'],$agentId):null;
     $available=$agentId<1||($agent&&!empty($agent['is_active']));
-    $name=$agent?vp3_cognitive_text_v500($agent['display_name']??'VP3 Agent',120):(function_exists('system_agent_name')?system_agent_name():'VP3 Agent');
+    $name=$available ? vp3_cognitive_text_v500(vp3_owner_chat_name_v1($pdo,(int)$user['id'],$agent),120) : 'Unavailable agent';
     $model=vp3_agent_chat_intelligence_model_v171($pdo,$user,$agent,$name);
     $activity=is_array($model['activity']??null)?$model['activity']:[];
     $state=strtolower(trim((string)($activity['state']??'idle')))?:'idle';
