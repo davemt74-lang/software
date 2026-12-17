@@ -105,6 +105,10 @@ try{
   assert.equal(unsaved.conversation_id,0);assert.deepEqual(unsaved.health.active_jobs,[]);
   assert.equal(unsaved.coordination.phase,'waiting');
   assert.equal(unsaved.coordination.detail,'Waiting for a saved Chat.');
+  const annotation=unsaved.specialists.find(specialist=>specialist.id==='annotation');
+  assert.equal(annotation?.state,'idle');
+  assert.equal(annotation.annotation_counts,undefined);
+  assert.equal(unsaved.specialist_issues?.annotation,undefined);
   assert.ok(unsaved.specialists.some(specialist=>specialist.id==='planning'&&specialist.state==='idle'));
   assert.equal((await fetch(endpoint+'&scope=chat',{headers})).status,422);
   assert.equal((await fetch(endpoint+'&conversation_id=12',{headers})).status,403);

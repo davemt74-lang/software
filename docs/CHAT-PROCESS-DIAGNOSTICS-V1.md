@@ -16,6 +16,8 @@ Logs hold fixed route names, approved operation names, random trace IDs, timesta
 
 Verify the one-minute job separately from a general sweep and an open Chat tick. Follow [Cloud background delivery](CLOUD-BACKGROUND-DELIVERY-V1.txt) for the server schedule. The loop releases its lock while sleeping. A busy or limited pass is distinct from a completed pass. An open tab cannot install cron or verify a missing sweep.
 
+An authorized Chat uses the same interval whether visible or hidden. It checks for work every 15 seconds when ready or every 30 seconds when delivery alone is available. Only one check can be in flight. The DDD view has its own 12-second refresh. A tab switch grants no new permission and does not trigger speech.
+
 Use Activity Center → Main Feed notifications to enroll this browser and send a test. Enrollment requires an explicit owner gesture. A Connected Phone registration cannot enroll the main user. Look for a display receipt after queue acceptance.
 
 ## Reproducing the checks
@@ -27,6 +29,7 @@ node tests/chat-background-reads-v1.mjs
 node tests/chat-fast-open-v1.mjs
 node tests/main-feed-agent-navigation.mjs
 node tests/chat-ddd-live-browser-v1.mjs
+node tests/initiative-chat-loop-browser.mjs
 node tests/chat-connection-diagnostics-browser-v1.mjs
 node tests/phone-push-owner-browser-v1.mjs
 node tests/main-feed-push-v1.mjs

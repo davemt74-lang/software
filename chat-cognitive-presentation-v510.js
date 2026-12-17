@@ -2155,7 +2155,7 @@
       }
     }
     current.features.textContent=features.join('\n');
-    const captured=initiativeDebugTime(new Date().toISOString());
+    const captured=current.receivedAt ? initiativeDebugTime(current.receivedAt) : 'No snapshot received';
     const opened=Number.isFinite(performance.timeOrigin)?initiativeDebugTime(new Date(performance.timeOrigin).toISOString()):'Unavailable';
     report.current=['Report updated · '+captured,'Page navigation started · '+opened,...connectionLines,'','Specialists in this build',...roster,
       ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
@@ -2220,6 +2220,8 @@
         return;
       }
       current.snapshot = snapshot;
+      // Redrawing or exporting the view must not make old evidence look fresh.
+      current.receivedAt = new Date().toISOString();
       // Count request time against the observation window to avoid overstating a lease.
       current.activityObservation = {serverAt,started:requestedAt};
       current.readStatus = '';
@@ -2752,10 +2754,11 @@
     advanceInitiativeVoice();
     const cid = liveConversation(true), health = initiativeHealth(initiativePumpHealth,cid);
     const revision = String(health?.policy_revision || '');
-    const foreground = initiativeMayAdvance(cid);
     const executionReady = health?.execution_ready === true;
     const pumpAvailable = health?.pump_available === true || (health?.pump_available === undefined && executionReady);
-    const interval = foreground ? (executionReady ? 15000 : 30000) : 60000;
+    // Only readiness changes the work interval. Focus gates speech and
+    // interactive suggestions separately, never an authorized work check.
+    const interval = executionReady ? 15000 : 30000;
     // A bound Chat can receive saved text while its composer or tab is inactive.
     // Speaking and interactive suggestions keep their independent readiness checks.
     if (cfg.initiativeRuntime !== true || cid === null || pageController.signal.aborted || initiativeBusy

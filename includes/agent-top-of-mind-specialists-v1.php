@@ -658,10 +658,13 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
     },$issues);
     $out[]=vp3_work_projection_v1('curiosity',static fn()=>vp3_top_of_mind_curiosity_status_v1($pdo,$user,$agentId,$cid),$issues);
     if ($privateChat) {
-        $out[]=vp3_work_projection_v1('annotation',static function()use($pdo,$user,$agentId,$cid){
-            require_once __DIR__.'/agent-annotation-workspace-v1.php';
-            return vp3_annotation_status_v1($pdo,['user'=>$user,'agent_id'=>$agentId,'conversation_id'=>$cid]);
-        },$issues);
+        // A new, unsaved Chat has no annotation history to authorize.
+        if($cid>0){
+            $out[]=vp3_work_projection_v1('annotation',static function()use($pdo,$user,$agentId,$cid){
+                require_once __DIR__.'/agent-annotation-workspace-v1.php';
+                return vp3_annotation_status_v1($pdo,['user'=>$user,'agent_id'=>$agentId,'conversation_id'=>$cid]);
+            },$issues);
+        }
         if($focusedSpecialist===null||$focusedSpecialist==='hardware'){
             try{
                 $access=vp3_specialist_runtime_access_v1($pdo,$user,'hardware');
