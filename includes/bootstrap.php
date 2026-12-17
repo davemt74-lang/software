@@ -351,6 +351,16 @@ require_once __DIR__.'/phone-workspace-ui-v1.php';
 require_once __DIR__.'/phone-recording-pipeline-v1.php';
 require_once __DIR__.'/profile-phone-v1.php';
 
+// Finish legitimate session writes before any potentially slow database
+// maintenance, history checks or model calls. A closed session remains readable
+// for this request. The same authentication and entitlement gates still run.
+$vp3SnapshotRead=function_exists('request_performance_snapshot_v1')
+    && (request_performance_snapshot_v1() || request_performance_chat_history_read());
+if($vp3SnapshotRead && session_status()===PHP_SESSION_ACTIVE && current_user()){
+    csrf_token(); // Persist a first visit's page binding before releasing the lock.
+    if(session_write_close() && class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+}
+
 // Usage reports and package-pricing requests use persisted state. A server-owned entry point may
 // suppress request maintenance without suppressing any authentication or access
 // gate. Request parameters never select this mode.
@@ -367,7 +377,7 @@ permission_v105_enforce_request_gates();
 artist_admin_routing_v185_apply();
 if (!$specialistUsageReadOnly && !$specialistPricingRequest) {
 agent_runtime_v125_boot();
-if (!request_performance_media_read() && !request_performance_chat_history_read() && !request_performance_phone_state_read() && !request_performance_interactive_agent_request()) {
+if (!$vp3SnapshotRead && !request_performance_media_read() && !request_performance_chat_history_read() && !request_performance_phone_state_read() && !request_performance_interactive_agent_request()) {
 agent_runtime_v126_housekeeping_maybe();
 if (request_performance_appointment_housekeeping()) agent_appointment_lifecycle_housekeeping_maybe_v700();
 agent_commerce_housekeeping_maybe_v800();

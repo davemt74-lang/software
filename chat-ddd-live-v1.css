@@ -444,3 +444,15 @@
 .ddd-processes summary{cursor:pointer;color:#163a66;font-weight:650;line-height:1.4}
 .ddd-processes :is(input,select){font:inherit;padding:.48rem;max-width:100%;margin:.5rem .4rem .4rem 0;background:white;border:1px solid #bacbdf;color:#122948;border-radius:8px}
 .ddd-processes p{font:13px/1.6 ui-monospace,monospace;border-top:1px solid #dfe9f3;margin:0;padding:8px 0;color:#224064}
+
+.ddd .ddd-avatar.ddd-no-portrait::before,
+.ddd .ddd-stage:not(.ddd-interactive) .ddd-body.ddd-no-portrait::before {
+  content:'VP3';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  aspect-ratio:1;display:grid;place-items:center;width:86%;border-radius:50%;
+  color:#176ac9;background:radial-gradient(circle,#fff,#dbedff);font-weight:780;
+  border:1px solid #9cc9f9;
+}
+.ddd .ddd-stage:not(.ddd-interactive) .ddd-body.ddd-no-portrait::before {
+  width:min(45%,24vh);font-size:clamp(18px,4vh,46px);box-shadow:0 0 0 9px #c1e9ff77,0 0 0 20px #dfedff66
+}
+.ddd .ddd-interactive .ddd-body.ddd-no-portrait::before {display:none}

@@ -293,13 +293,24 @@ try {
     fault=0;failAsset='ddd-live';await page.reload();await open();
     await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-copy-status]')?.textContent.includes('unavailable'));
     check(await locator('[data-initiative-debug-connection]').isVisible() && await dashboard.count()===0,'original report fallback');
+    assert.ok(await locator('.vp3-ddd-compact').isVisible(),'compact view works without module');
+    failAsset=false;
+    await locator('.vp3-ddd-compact button').click();
+    await dashboard.waitFor();
+    assert.ok(!await locator('.vp3-ddd-compact').isVisible(),'retry restores dashboard without closing or reloading');
+    failAsset='chat-ddd-live-v1.css';await page.reload();await open();
+    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-report]')?.textContent.includes('stylesheet unavailable'));
+    assert.ok(await locator('.vp3-ddd-compact button').isVisible(),'stylesheet failure leaves controls and retry');
+    failAsset='chat-ddd-icons-v1.js';await page.reload();await open();await dashboard.waitFor();
+    assert.ok(await dashboard.isVisible(),'icons cannot block the dashboard');
+    failAsset=false;
   });
   // Native touch injection uses a Chromium DevTools session.
   if (!useWebkit) await suite('Touch and connectivity',async check=>{
     failAsset='ddd-agent-v1.webp';
     await page.reload();await open();
-    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-copy-status]')?.textContent.includes('unavailable'));
-    check(await locator('[data-initiative-debug-connection]').isVisible(),'missing portrait fallback');
+    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-report]')?.textContent.includes('portrait unavailable'));
+    check(await dashboard.isVisible() && await locator('.ddd-avatar.ddd-no-portrait').isVisible(),'missing portrait preserves dashboard');
     failAsset=false;names=['tasks'];phase='Review tasks';percent=0;
     await page.setViewportSize({width:390,height:844});await page.reload();await open();await dashboard.waitFor();await centered('tasks');await settle(400);
     check(await text('.ddd-objective span')==='0%','real zero progress');

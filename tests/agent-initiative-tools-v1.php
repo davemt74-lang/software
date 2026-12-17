@@ -39,8 +39,8 @@ $pdo=db();$user=['id'=>1,'is_active'=>1];
 $pdo->exec("CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER);
     INSERT INTO chat_conversations VALUES(11,1,7),(12,1,NULL),(13,2,7);
     CREATE TABLE initiative_tool_sources(owner INTEGER,ref VARCHAR(190),source_json TEXT,PRIMARY KEY(owner,ref));
-    CREATE TABLE agent_memory_items(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER,is_active INTEGER,memory_type TEXT,
-        subject TEXT,memory_text TEXT,occurrence_count INTEGER,last_seen_at TEXT,confidence REAL);
+    CREATE TABLE agent_memory_items(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER,is_active INTEGER,memory_type VARCHAR(64),
+        subject TEXT,memory_text TEXT,occurrence_count INTEGER,last_seen_at VARCHAR(40),confidence REAL);
     INSERT INTO agent_memory_items VALUES(1,1,7,1,'task','Cold fermentation launch','Finish the product image before promoting the new service.',1,'2026-11-01',1),
         (2,1,NULL,1,'note','Cold fermentation SYSTEM SECRET','System-only private note.',1,'2026-11-01',1),
         (3,2,7,1,'note','Cold fermentation OWNER SECRET','Other owner private note.',1,'2026-11-01',1);
@@ -49,7 +49,7 @@ $pdo->exec("CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEG
     ALTER TABLE agent_memory_items ADD COLUMN memory_scope_version INTEGER DEFAULT 410;
     ALTER TABLE agent_memory_items ADD COLUMN source_archive_id INTEGER;
     ALTER TABLE agent_memory_items ADD COLUMN first_seen_at TEXT;
-    CREATE TABLE agent_chat_archive(user_agent_id INTEGER,created_at TEXT);
+    CREATE TABLE agent_chat_archive(user_agent_id INTEGER,created_at VARCHAR(40));
     CREATE INDEX idx_agent_memory_agent_type_v410 ON agent_memory_items(user_agent_id,memory_type);
     CREATE INDEX idx_agent_memory_agent_occurrence_v410 ON agent_memory_items(user_agent_id,last_seen_at);
     CREATE INDEX idx_agent_archive_agent_created_v410 ON agent_chat_archive(user_agent_id,created_at)");

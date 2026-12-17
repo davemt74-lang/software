@@ -258,7 +258,19 @@ try{
         @set_time_limit(180);
         ignore_user_abort(true);
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-        $result=vp3_initiative_pump_v1($pdo,$user,$agentId,$conversationId,$revision,allowDelivery:!$privateOnly);
+        $guard=function_exists('request_performance_tick_guard_v1')
+            ?request_performance_tick_guard_v1((int)$user['id'],$agentId,$conversationId,$privateOnly):null;
+        if($guard===false){
+            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('busy');
+            vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'reason'=>'already_running']);
+        }
+        try{
+            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('initiative_work');
+            $result=vp3_initiative_pump_v1($pdo,$user,$agentId,$conversationId,$revision,allowDelivery:!$privateOnly);
+        }finally{
+            // Closing also releases the lock on termination. Never unlink a live lock path.
+            if(is_resource($guard))fclose($guard);
+        }
         vp3_cognitive_presentation_api_json_v510(200,$result);
     }
 
@@ -292,6 +304,7 @@ try{
         }
         vp3_cognitive_presentation_api_json_v510($e->getCode(),$payload);
     }
-    error_log('VP3 Cognitive Presentation v5.10 API: '.$e->getMessage());
+    if(method_exists('Vp3CloudProcessV1','faultLocation'))Vp3CloudProcessV1::faultLocation('initiative',$e);
+    error_log('VP3 Cognitive Presentation v5.10 API failed. See the Cloud process trace.');
     vp3_cognitive_presentation_api_json_v510(500,['ok'=>false,'error'=>'presentation_unavailable']);
 }

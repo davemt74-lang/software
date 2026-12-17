@@ -60,6 +60,73 @@ function request_performance_appointment_housekeeping(): bool
     ], true);
 }
 
+/**
+ * The listed operations use session data for identity only. The controller
+ * still verifies the binding, permissions, CSRF and live conversation scope.
+ * Never detach uploads, login, settings, browser grants or generic mutations.
+ */
+function request_performance_snapshot_v1(): bool
+{
+    $script=realpath((string)($_SERVER['SCRIPT_FILENAME']??''));
+    if(!$script||!str_starts_with($script,STONEFELLOW_ROOT.'/'))return false;
+    $route=substr($script,strlen(STONEFELLOW_ROOT)+1);
+    $method=$_SERVER['REQUEST_METHOD']??'';
+    if($method==='GET'){
+        $action=$_GET['action']??'';
+        return match($route){
+            'chat.php','upgrade.php','admin/process-debug-v1.php','api/agent-top-of-mind-v1.php',
+            'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php'=>true,
+            'api/profile-calls-pa3c.php','api/profile-speech-pa4a.php'=>$action==='owner_state',
+            'api/artist-recordings-v198.php'=>$action==='library',
+            'api/cognitive-presentation-v510.php'=>in_array($action,['','state','initiative_diagnostics'],true),
+            'api/team-chat-v109.php','api/team-chat-v320.php'=>in_array($action,['','poll'],true),
+            'api/phone-workspace-v1.php'=>in_array($action,['','state'],true),
+            default=>false,
+        };
+    }
+    if($method!=='POST')return false;
+    $reads=match($route){
+        'api/cognitive-presentation-v510.php'=>['initiative_tick','voice_candidates','voice_claim','voice_finish'],
+        'api/agent-activity-v94.php'=>['heartbeat','snapshot','voice_health'],
+        'api/agent-proactive-v93.php'=>['list','tasks'],
+        'api/agent-phone-shell-v1.php','api/chat-v236.php'=>['activity'],
+        'api/chat-notifications-brain-v240.php'=>['doorbell_list','profile_attention_state','state','doorbell_presence'],
+        'api/main-feed-push-v1.php','api/agent-development-chat-v1.php'=>['status'],
+        'api/coding-canvas-v1.php'=>['list','resume'],
+        'api/agent-task-controls-v1.php'=>['replacement_pending'],
+        default=>[],
+    };
+    if(!$reads)return false;
+    $raw=(string)file_get_contents('php://input',false,null,0,65537);
+    if(strlen($raw)>65536)return false;
+    $payload=json_decode($raw,true);
+    return is_array($payload)&&in_array($payload['action']??null,$reads,true);
+}
+
+/**
+ * Coalesce overlapping open-Chat passes (e.g. a reload while PHP is still
+ * finishing the previous request). Separate scope for each owner, Agent and
+ * conversation. The scheduled worker and saved-message delivery use their own
+ * durable claims. This local optimization cannot replace those claims.
+ * Return a held resource, false for contention, null for unsupported storage.
+ */
+function request_performance_tick_guard_v1(int $owner,int $agent,int $conversation,bool $privateOnly)
+{
+    if(!function_exists('agent_runtime_v125_root')||$owner<1||$conversation<1)return null;
+    $root=agent_runtime_v125_root();
+    $dir=$root.'/chat-passes';
+    if(is_link($root)||is_link($dir)||is_link(dirname($root)))return null;
+    if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))return null;
+    $key=hash('sha256',implode('|',[$owner,$agent,$conversation,(int)$privateOnly]));
+    $file=$dir.'/'.$key.'.lock';
+    if(is_link($file))return null;
+    $lock=@fopen($file,'c');
+    if(!$lock)return null;
+    if(@flock($lock,LOCK_EX|LOCK_NB,$busy))return $lock;
+    fclose($lock);
+    return $busy?false:null;
+}
+
 function request_performance_finish_response(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();

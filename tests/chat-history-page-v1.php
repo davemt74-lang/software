@@ -40,6 +40,18 @@ $r=$pdo->prepare("INSERT INTO agent_chat_read_receipts_v1 VALUES(1,0,35,?,'2026-
 $landing=vp3_chat_history_window_v1($pdo,35,[],1,0);check($landing['page']['oldest_unread_message_id']===200);
 check(array_column($landing['rows'],'id')===range(200,214));check($landing['page']['has_more']&&$landing['page']['has_newer']);
 $mark->execute([$brief,208]);
+$deferred=['defer_briefs'=>true,'start_main_feed'=>true];
+$fast=vp3_chat_history_window_v1($pdo,35,$deferred,1,0);
+check(array_column($fast['rows'],'id')===range(200,214)&&!isset($fast['page']['resume_history']));
+check($fast['rows'][8]['brief_pending']&&$fast['rows'][8]['message']===''&&$fast['rows'][8]['context_json']==='{}');
+check(!str_contains(json_encode($fast),'Saved 208'));
+$mark->execute([$brief,200]);
+$firstBrief=vp3_chat_history_window_v1($pdo,35,$deferred,1,0);
+check($firstBrief['rows'][0]['brief_pending']&&$firstBrief['page']['oldest_unread_message_id']===200);
+check(vp3_chat_history_window_v1($pdo,35,$deferred+['compact_history'=>true],1,0)['rows'][0]['brief_pending']);
+check(vp3_chat_history_window_v1($pdo,35,$deferred+['before_message_id'=>201],1,0)['rows'][14]['message']==='Saved 200');
+check(vp3_chat_history_window_v1($pdo,35,$deferred+['source_message_id'=>324],1,0)['rows'][13]['message']==='Saved 324');
+$mark->execute(['{}',200]);
 $quick=vp3_chat_history_window_v1($pdo,35,['start_main_feed'=>true],1,0);
 check(array_column($quick['rows'],'id')===range(200,207)&&$quick['page']['resume_history']==='newer');
 check($quick['page']['oldest_unread_message_id']===200&&$quick['page']['latest_message_id']===325);

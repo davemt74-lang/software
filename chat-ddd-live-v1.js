@@ -6,20 +6,20 @@ const asset = name => {
   return url.href;
 };
 const [{icons}] = await Promise.all([
-  import(asset('chat-ddd-icons-v1.js')),
+  import(asset('chat-ddd-icons-v1.js')).catch(()=>({icons:{}})),
   new Promise((resolve, reject) => {
     const sheet = document.createElement('link');
     sheet.rel = 'stylesheet';
     sheet.href = asset('chat-ddd-live-v1.css');
     sheet.onload = resolve;
-    sheet.onerror = reject;
+    sheet.onerror = () => {sheet.remove();reject(new Error('ddd_styles'));};
     document.head.append(sheet);
   })
 ]);
 const portrait = asset('assets/ddd-agent-v1.webp');
 const icon = name => '<svg class="ddd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-  (icons[name] || icons.Activity) + '</svg>';
+  (icons[name] || icons.Activity || '<circle cx="12" cy="12" r="9"/><path d="M6 12h12"/>') + '</svg>';
 const control = (key, symbol, label, text = '') => '<button type="button" data-do="' + key +
   '" aria-label="' + label + '" title="' + label + '">' + icon(symbol) + text + '</button>';
 const el = (tag, cls, text) => {
@@ -835,9 +835,15 @@ export function mount(panel,options) {
   const action=name=>$('[data-do="'+name+'"]');
   root.innerHTML=layout();
   root.querySelectorAll('img').forEach(img=>{
-    img.addEventListener('error',options.fallback,{signal});
+    // A decorative portrait must never take down the activity graph or controls.
+    img.addEventListener('error',()=>{
+      img.style.visibility='hidden';
+      img.parentElement.classList.add('ddd-no-portrait');
+      options.assetIssue?.('portrait');
+    },{signal,once:true});
     img.src=portrait;
   });
+  if(!icons.Activity)options.assetIssue?.('icons');
   const badge=el('span','ddd-status');
   const mark=el('span','ddd-logo');
   mark.innerHTML='<svg viewBox="0 0 36 32" aria-hidden="true"><path fill="#009cf6" d="M1 2h8q4 0 6 4l5 10-6 13Z"/><path fill="#006bda" d="M14 29 25 6q2-4 6-4h4L22 29Z"/></svg>VP3';

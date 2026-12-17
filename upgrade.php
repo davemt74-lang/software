@@ -1,6 +1,15 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
+require_permission('users.manage');
+require_once __DIR__ . '/includes/vp3-public.php';
+header('Cache-Control: private, no-store');
+// Browser navigation gets a small shell. The independent read and the
+// no-script route share the original full readiness check. Only a verified
+// form submission is allowed to run the migration.
+$upgradeLanding=$_SERVER['REQUEST_METHOD']==='GET' && !isset($_GET['check'])
+    && str_contains((string)($_SERVER['HTTP_ACCEPT']??''),'text/html');
+if(!$upgradeLanding){
 require_once __DIR__.'/includes/media-library-lyrics.php';
 require_once __DIR__.'/includes/agent-discovery-schema-v1.php';
 require_once __DIR__.'/includes/companion-tools-schema.php';
@@ -81,7 +90,6 @@ require_once __DIR__ . '/includes/browser-transaction-continuity-v2260.php';
 require_once __DIR__ . '/includes/browser-transaction-intelligence-v2270.php';
 require_once __DIR__ . '/includes/browser-transaction-control-v2280.php';
 require_once __DIR__ . '/includes/extension-notifications-v2140.php';
-require_once __DIR__ . '/includes/vp3-public.php';
 require_once __DIR__ . '/includes/artist-listening.php';
 require_once __DIR__ . '/includes/artist-listening-transcript.php';
 require_once __DIR__ . '/includes/studio-participants.php';
@@ -136,7 +144,7 @@ require_once __DIR__ . '/includes/agent-connection-youtube-consent-v1.php';
 require_once __DIR__ . '/includes/agent-connection-youtube-playback-v1.php';
 require_once __DIR__ . '/includes/agent-initiative-youtube-playlist-v1.php';
 require_once __DIR__ . '/includes/agent-motion-training-v1.php';
-require_permission('users.manage');
+}
 
 function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
 {
@@ -584,7 +592,16 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
 }
 
 $error = '';
-$complete = vp3_upgrade_complete();
+$complete=false;
+if(!$upgradeLanding){
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('upgrade_check');
+    $complete=vp3_upgrade_complete();
+    if($_SERVER['REQUEST_METHOD']==='GET' && ($_GET['check']??null)==='1' && ($_SERVER['HTTP_ACCEPT']??'')==='application/json'){
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(['complete'=>$complete]);
+        exit;
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf()) {
@@ -899,17 +916,48 @@ vp3_public_header('Database Upgrade — VP3', 'Upgrade the VP3 database and appl
     <div class="vp3-auth-card">
       <div class="vp3-kicker">Database</div>
       <h1>VP3 Database Upgrade</h1>
-      <?php if ($complete): ?>
+      <?php if($upgradeLanding): ?>
+        <div id="upgradeStatus" role="status">
+          <p>Checking which database updates are needed…</p>
+          <a href="?check=1">Open the full check</a>
+        </div>
+      <?php endif; ?>
+      <?php if ($complete || $upgradeLanding): ?>
+        <div id="upgradeReady" <?= $upgradeLanding?'hidden':'' ?>>
         <div class="vp3-alert success">The current VP3 schema is installed and ready.</div>
         <p class="vp3-auth-intro">Subscription packages, composable add-on entitlements, canonical opt-in plugins, social relationships, canonical human messaging, Browser Companion device authentication + Browser Share backend + private rich media + Live Rooms/Cloak Mode + Source Change Intelligence + Claims + Moderation + Search & Discovery, durable Agent history, Agent-scoped Brain memory, native Agent Scheduling, unified User Calendar, external calendar synchronization, round-robin and collective Team Scheduling, Appointment Lifecycle + Automation, Video Meetings + Meeting Intelligence + Meeting Agenda orchestration + Meeting Action execution + Follow-Through Intelligence + Meeting Outcome Learning + Adaptive Meeting Planning + Plan-to-Action Handoff + Follow-Through Verification & Closure + Cross-Meeting Continuity + Meeting Closure & Recurring Continuity + manual Calendar meetings, Commerce + Paid Scheduling, Agent Work Control + Dependencies, Objective Verification + Adaptive Replanning, Objective Memory + Outcome Learning, Goals + Strategy + Adaptive Roadmaps + Forecast Review Learning, canonical Agent runtime routing, Team invitation and membership lifecycle, workspace-owned Music resources, AI quota and route-attributed execution accounting, private Knowledge, Profile Agent, HomeServer Agent continuity, Agent Radar, CRM, voice identity, transcriptions and Music/Studio capabilities are available.</p>
         <a class="vp3-btn primary" href="<?= e(url('/admin/users.php')) ?>">Manage Users →</a>
-      <?php else: ?>
+        </div>
+      <?php endif; ?>
+      <?php if (!$complete): ?>
+        <div id="upgradeNeeded" <?= $upgradeLanding?'hidden':'' ?>>
         <p class="vp3-auth-intro">Run the current schema upgrade while preserving existing content and access. Existing accounts, package assignments, team memberships, token balances, music content, plugin preferences, Agent identities, Agent-scoped Brain memories, schedules, canonical bookings, lifecycle history, intake answers, automation deliveries, commerce provider connections, products, orders, payment/refund lineage, calendar events, calendar connections, Team scheduling pools, video meeting records/invitations/transcripts/intelligence notes/objectives/agendas/action execution history/follow-through monitors/aggregate outcome-learning patterns/follow-through planning metadata/plan-to-action handoff snapshots/intended-outcome verification closures/cross-meeting continuity lineage/immutable meeting closure snapshots/next-meeting handoffs/access settings, durable Agent work controls/dependencies, objective verification history, learned objective patterns, durable goals, goal-objective strategy links, advisory goal roadmaps/milestones, goal forecast review snapshots and conversations are preserved, including Team membership history, legacy Team direct messages and existing add-on grants.</p>
         <?php if ($error): ?><div class="vp3-alert error" role="alert"><?= e($error) ?></div><?php endif; ?>
         <form method="post">
           <?= csrf_field() ?>
           <button class="vp3-btn primary" type="submit">Run Upgrade →</button>
         </form>
+        </div>
+      <?php endif; ?>
+      <?php if($upgradeLanding): ?>
+        <script>
+        (async()=>{
+          const status=document.getElementById('upgradeStatus');
+          const controller=new AbortController();
+          const deadline=setTimeout(()=>controller.abort(),30000);
+          try{
+            const response=await fetch('?check=1',{credentials:'same-origin',cache:'no-store',redirect:'error',
+              headers:{Accept:'application/json'},signal:controller.signal});
+            if(!response.ok || !response.headers.get('Content-Type')?.startsWith('application/json'))throw Error();
+            const {complete}=await response.json();
+            if(typeof complete!=='boolean')throw Error();
+            document.getElementById(complete?'upgradeReady':'upgradeNeeded').hidden=false;
+            status.hidden=true;
+          }catch{
+            status.querySelector('p').textContent='The database check did not finish. No upgrade has started.';
+          }finally{clearTimeout(deadline);}
+        })();
+        </script>
       <?php endif; ?>
     </div>
   </section>

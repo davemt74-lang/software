@@ -985,7 +985,8 @@
     if(nav?.lastScript)lines.push('Last deferred script download after parsing: '+nav.lastScript.file+
       ' · '+nav.lastScript.ms+' ms · finished '+nav.lastScript.end+' ms after navigation');
     if(Number.isFinite(nav?.busy))lines.push('Long browser tasks during DOM wait: '+nav.busy+' ms · longest '+nav.longest+' ms');
-    for(const [key,name] of [['chat_shell','Server Chat shell'],['chat_assembly','Server page assembly']]){
+    if(/^[0-9a-f]{16}$/.test(nav?.server?.trace||''))lines.push('Chat page trace · '+nav.server.trace);
+    for(const [key,name] of [['vp3_session','Server opening PHP session'],['vp3_held','Server holding PHP session'],['chat_shell','Server Chat shell'],['chat_assembly','Server page assembly']]){
       if(Number.isFinite(nav?.server?.[key]))lines.push(name+': '+nav.server[key]+' ms');
     }
     const last=connection.history;
@@ -2063,6 +2064,7 @@
     window.clearTimeout(current?.refreshTimer);
     window.clearTimeout(current?.activityTimer);
     window.clearTimeout(current?.noticeTimer);
+    window.clearTimeout(current?.canvasTimer);
     if (current?.panel.open) current.panel.close();
     current?.panel.remove();
     if (restoreFocus && current?.returnFocus?.isConnected) current.returnFocus.focus({preventScroll:true});
@@ -2080,6 +2082,17 @@
     const browserCanvas = browserChatCanvasSnapshot(current.snapshot?.engagement);
     const connection=browserConnectionSnapshot();
     current.connectionState=connection?.state||null;
+    if(current.compact && !current.visual){
+      const reads=connection?.requests||[];
+      const waiting=reads.filter(row=>row.reason==='pending').length;
+      const compact=current.compact;
+      compact.querySelector('[data-chat]').textContent=connection?.state==='ready'?'Ready':'Waiting';
+      compact.querySelector('[data-snapshot]').textContent=current.readFailed?
+        (current.snapshot?'Stale':'Retrying'):current.snapshot?'Received':'Waiting';
+      compact.querySelector('[data-waiting]').textContent=String(waiting);
+      const bar=compact.querySelector('meter');
+      bar.max=Math.max(1,reads.length);bar.value=waiting;
+    }
     const connectionLines=browserConnectionLines(connection);
     current.connection.textContent=connectionLines.join('\n');
     const startupLines=eyesStartupDebugLines(browserEyes?.startup);
@@ -2157,7 +2170,9 @@
     current.features.textContent=features.join('\n');
     const captured=current.receivedAt ? initiativeDebugTime(current.receivedAt) : 'No snapshot received';
     const opened=Number.isFinite(performance.timeOrigin)?initiativeDebugTime(new Date(performance.timeOrigin).toISOString()):'Unavailable';
-    report.current=['Report updated · '+captured,'Page navigation started · '+opened,...connectionLines,'','Specialists in this build',...roster,
+    report.current=['Report updated · '+captured,'Page navigation started · '+opened,
+      'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
+        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'','Specialists in this build',...roster,
       ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
@@ -2198,7 +2213,7 @@
       const url = endpoint('initiative_diagnostics');
       url.searchParams.set('conversation_id',String(current.conversationId));
       const {status,data} = await readUntilCancelled(controller.signal,async () => {
-        const response = await fetch(url,{credentials:'same-origin',cache:'no-store',signal:controller.signal,
+        const response = await fetch(url,{credentials:'same-origin',cache:'no-store',priority:'high',signal:controller.signal,
           headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
         return {status:response.status,data:response.ok ? await presentationResponse(response,controller.signal) : null};
       });
@@ -2249,34 +2264,78 @@
     }
   }
 
-  function fallBackToDebugReport(current) {
-    if (initiativeDebug !== current) return;
-    current.visual?.destroy();
-    current.visual = null;
-    current.panel.querySelector('[data-initiative-debug-copy-status]').textContent =
-      'Live canvas unavailable. Showing diagnostics.';
+  // The compact dashboard ships with Chat. It works while the scene loads,
+  // without a snapshot, and even when a deploy is missing the entire module.
+  function showCompactDashboard(current) {
+    const compact=document.createElement('section');
+    compact.className='vp3-ddd-compact';
+    compact.setAttribute('aria-label','DDD connection overview');
+    compact.innerHTML='<div><strong>DDD</strong><span data-display></span><button type="button" hidden>Retry display</button></div>'+
+      '<div><div>Chat<strong data-chat></strong></div><div>Snapshot<strong data-snapshot></strong></div>'+
+      '<div>Recent requests waiting<strong data-waiting></strong></div></div>'+
+      '<meter aria-label="Waiting among recent requests" min="0" max="1" value="0"></meter>';
+    current.panel.querySelector('.initiative-debug-content').prepend(compact);
+    current.compact=compact;
+    current.assetIssues=new Set();
+    compact.querySelector('button').addEventListener('click',()=>void attachDebugCanvas(current));
   }
 
-  // Load the scene only inside the existing, account-bound DDD dialog. The
-  // original diagnostic controls and report still work if an asset is missing.
+  function fallBackToDebugReport(current, cause='rendering') {
+    if (initiativeDebug !== current) return;
+    current.canvasAttempt++;
+    window.clearTimeout(current.canvasTimer);
+    current.canvasLoading=false;
+    current.visual?.destroy();
+    current.visual = null;
+    current.assetIssues.add(cause);
+    current.compact.hidden=false;
+    current.compact.querySelector('[data-display]').textContent='Compact dashboard';
+    current.compact.querySelector('button').hidden=false;
+    current.panel.querySelector('[data-initiative-debug-copy-status]').textContent =
+      'Full dashboard unavailable. You can retry without closing DDD.';
+  }
+
   async function attachDebugCanvas(current) {
-    if (!cfg.debugCanvas) return;
-    const live = () => initiativeDebug === current && current.panel.open
+    if(current.visual||current.canvasLoading||initiativeDebug!==current)return;
+    const attempt=current.canvasAttempt=(current.canvasAttempt||0)+1;
+    current.canvasLoading=true;
+    current.compact.querySelector('[data-display]').textContent='Opening dashboard…';
+    current.compact.querySelector('button').hidden=true;
+    const live = () => initiativeDebug === current && current.panel.open && current.canvasAttempt===attempt
       && initiativeDebugConversation() === current.conversationId;
     try {
+      if(!cfg.debugCanvas)throw new Error();
       const asset = new URL(cfg.debugCanvas, location.href);
-      if (asset.origin !== location.origin) return;
+      if (asset.origin !== location.origin) throw new Error();
+      if(attempt>1)asset.searchParams.set('retry',String(Date.now()));
+      // An unresolved import should not leave an empty screen. Permit a new
+      // attempt while retired imports are fenced out of this dialog.
+      current.canvasTimer=window.setTimeout(()=>{
+        if(live()&&!current.visual){fallBackToDebugReport(current,'display timeout');updateInitiativeDebug();}
+      },12000);
       const {mount} = await import(asset.href);
       if (!live()) return;
+      current.assetIssues.clear();
+      current.panel.querySelector('[data-initiative-debug-copy-status]').textContent='';
       current.visual = mount(current.panel, {
         conversationId: current.conversationId, agentId: pageAgent,
         specialists: debugSpecialists, live, recoveryEvidence, assessmentChanges, keySettings:cfg.debugKeySettings,
-        fallback() { fallBackToDebugReport(current); },
+        assetIssue(name) {
+          if(!live()||!['portrait','icons'].includes(name))return;
+          current.assetIssues.add(name);
+          if(current.visual)updateInitiativeDebug();
+        },
         inspect(id) { if (live()) current.tiles.get(id)?.button.click(); }
       });
-      updateInitiativeDebug();
-    } catch {
-      fallBackToDebugReport(current);
+      current.compact.hidden=true;
+    } catch(error) {
+      if (live())fallBackToDebugReport(current,error?.message==='ddd_styles'?'stylesheet':'display module');
+    } finally {
+      if(initiativeDebug===current && (current.canvasAttempt===attempt||!current.canvasLoading)){
+        window.clearTimeout(current.canvasTimer);
+        current.canvasLoading=false;
+        updateInitiativeDebug();
+      }
     }
   }
 
@@ -2428,6 +2487,7 @@
     panel.addEventListener('cancel',event => {event.preventDefault();closeInitiativeDebug(true);});
     document.body.append(panel);
     panel.showModal();
+    showCompactDashboard(current);
     void attachDebugCanvas(current);
     void refreshInitiativeDebug(current);
   }

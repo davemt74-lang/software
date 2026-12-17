@@ -16,6 +16,13 @@ const php = process.env.VP3_PHP_BINARY || 'php';
 let browser, server;
 try {
   const owner=prepareMainFeedSite(repo,site,sessions,php,temp);
+  // Put an inaccessible Morning Brief in the first six rows, where it
+  // previously blocked the page. Its private text must never reach the DOM.
+  execFileSync(php,['-r',`
+    $db=new PDO('sqlite:'.$argv[1]);
+    $db->prepare('UPDATE chat_messages SET message=?,context_json=? WHERE id=100')->execute(
+      ['PRIVATE_BRIEF',json_encode(['source'=>'agent_initiative_morning_brief','extra'=>'PRIVATE_MARKER'])]);
+  `,path.join(temp,'data.sqlite')]);
   const port = await localPort();
   const origin = 'http://127.0.0.1:' + port;
   server = spawn(php, ['-d','session.save_path=' + sessions,'-d','display_errors=0','-S','127.0.0.1:' + port,'-t',site], {stdio:'ignore'});
@@ -30,7 +37,7 @@ try {
     await context.addCookies([{name:'PHPSESSID',value:owner.session,url:origin,httpOnly:true,sameSite:'Lax'}]);
     const page=await context.newPage();
     const errors=[],held=[],traces=[];
-    let release,loads=0,sent=0;
+    let release,loads=0,sent=0,briefs=0;
     const barrier=new Promise(resolve=>release=resolve);
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('**/*',async route=>{
@@ -43,6 +50,11 @@ try {
       }
       const isCore=name==='/api/chat-v236.php'||name==='/api/chat.php';
       const action=isCore&&request.method()==='POST'?request.postDataJSON()?.action:'';
+      if(action==='history_findings'&&request.postDataJSON()?.briefs){
+        briefs++;assert.deepEqual(request.postDataJSON().message_ids,[100]);
+        await barrier;
+        return route.continue().catch(()=>{});
+      }
       if(name==='/chat.php'||action==='load'){
         if(action)loads++;
         const at=Date.now();
@@ -51,6 +63,11 @@ try {
         traces.push(headers['x-vp3-process']);
         assert.match(headers['server-timing'],/vp3_session;dur=/);
         assert.match(headers['server-timing'],/vp3_init;dur=/);
+        if(action){
+          const saved=await response.text();
+          assert.doesNotMatch(saved,/PRIVATE_BRIEF|PRIVATE_MARKER/);
+          assert.ok(JSON.parse(saved).messages.some(m=>m.id===100&&m.brief_pending&&m.message===''));
+        }
         if(!action){
           const html=await response.text();
           assert.ok(html.includes('data-chat-embedded="chat-startup-requests-v1.js"'));
@@ -87,6 +104,14 @@ try {
       await page.locator('#sendChatButton').click({timeout:2500});
       for(let i=0;i<40&&!sent;i++)await wait(50);
       assert.equal(sent,1,'Send dispatched before the optional assets returned');
+      for(let i=0;i<30&&!briefs;i++)await wait(30);
+      assert.equal(briefs,1,'exactly one independent verification');
+      assert.equal(await page.locator('[data-history-finding="100"]').count(),1);
+      assert.equal(await page.locator('[data-chat-message-id="100"]').count(),0);
+      assert.match(await page.locator('[data-history-finding="100"]').innerText(),/Morning Brief/);
+      release();
+      await page.locator('[data-chat-message-id="100"]').waitFor({state:'attached',timeout:9000});
+      assert.doesNotMatch(await page.locator('#chatThread').innerText(),/PRIVATE_BRIEF|PRIVATE_MARKER/);
       assert.deepEqual(errors,[]);
     }catch(error){
       console.log(held,errors,loads,await page.evaluate(()=>[document.readyState,window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.(),

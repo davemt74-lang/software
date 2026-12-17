@@ -52,6 +52,8 @@ function vp3_annotation_item_v1(PDO $pdo,array $scope,array $entry): ?array
         $source=json_decode(ai_decrypt_secret($row['source_enc']),true,32,JSON_THROW_ON_ERROR);$result=empty($row['result_enc'])?null:json_decode(ai_decrypt_secret($row['result_enc']),true,32,JSON_THROW_ON_ERROR);
         if($state==='failed'&&!empty($row['answer_enc']))$received=mb_substr(ai_decrypt_secret($row['answer_enc']),0,2000);
     }elseif($kind==='email'){
+        // A cold work-status request has not opened Gmail or its Chat tools.
+        require_once __DIR__.'/agent-connection-email-chat-v1.php';
         require_once __DIR__.'/gmail-email-capture-v1.php';
         gmail_email_capture_reply_owner_surface_v1();
         $saved=json_decode(ai_decrypt_secret($row['capture_enc']),true,16,JSON_THROW_ON_ERROR);

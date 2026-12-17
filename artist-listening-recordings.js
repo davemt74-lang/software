@@ -13,6 +13,7 @@
   const state = {
     library: [],
     loading: null,
+    libraryRequest: null,
     current: null,
     workspaceObserver: null,
     workspaceRefreshing: false,
@@ -112,7 +113,7 @@
     return `${Number(item?.session_id || 0)}:${String(item?.key || '')}`;
   }
 
-  async function api(action, payload = {}, method = 'GET') {
+  async function api(action, payload = {}, method = 'GET', signal = undefined) {
     let url = endpoint;
     const options = {
       method,
@@ -138,6 +139,7 @@
       });
     }
 
+    if (signal) options.signal = signal;
     const response = await fetch(url, options);
     const data = await response.json().catch(() => ({
       ok:false,
@@ -154,8 +156,15 @@
   async function loadLibrary(force = false) {
     if (state.loading && !force) return state.loading;
 
-    state.loading = api('library', {limit:200})
+    // A deliberate refresh after a mutation supersedes the older read.
+    // Scheduled polls only join/skip it. Never queue multiple library copies.
+    state.libraryRequest?.abort();
+    const controller = new AbortController();
+    state.libraryRequest = controller;
+    const deadline = setTimeout(() => controller.abort(), 12000);
+    state.loading = api('library', {limit:200}, 'GET', controller.signal)
       .then(data => {
+        if (controller.signal.aborted || state.libraryRequest !== controller) return state.library;
         state.library = Array.isArray(data.recordings) ? data.recordings : [];
         proof.libraryLoads += 1;
         return state.library;
@@ -165,7 +174,11 @@
         return state.library;
       })
       .finally(() => {
-        state.loading = null;
+        clearTimeout(deadline);
+        if (state.libraryRequest === controller) {
+          state.libraryRequest = null;
+          state.loading = null;
+        }
       });
 
     return state.loading;
@@ -933,9 +946,9 @@
   }
 
   async function pollNewRecordings() {
-    if (!chatThread() || document.hidden) return;
+    if (!chatThread() || document.hidden || state.loading) return;
 
-    await loadLibrary(true);
+    await loadLibrary();
 
     const fresh = state.library.filter(item =>
       !state.seen.has(itemId(item))
@@ -1164,6 +1177,7 @@
   }
 
   window.addEventListener('pagehide', () => {
+    state.libraryRequest?.abort();
     state.workspaceObserver?.disconnect();
     state.chatObserver?.disconnect();
 
