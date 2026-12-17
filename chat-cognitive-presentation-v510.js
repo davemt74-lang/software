@@ -2117,6 +2117,7 @@
     const readLabel=row=>row ? [row.state,row.http?'HTTP '+row.http:'',Number.isInteger(row.records)?row.records+' returned rows':'',
       Number.isFinite(row.ms)?row.ms+' ms':'',initiativeDebugTime(row.at)].filter(Boolean).join(' · ') : 'No panel read recorded in this Chat';
     const failuresBySpecialist=debugWorkflowFailures(current.snapshot);
+    const waitingSpecialists=[];
     const roster = debugSpecialists.map(([id,name]) => {
       const signal=signals.get(id),job=current.snapshot?.engagement?.specialist_jobs?.[id];
       const read=reportReads.get(id);
@@ -2128,9 +2129,13 @@
       const detail=debugSpecialistStatus(current,id,failures,signal);
       const rows=(detail.pairs||[]).map(([key,value])=>'  '+key+': '+value);
       for(const failure of failures)rows.push((failure.recovered?'  Recovered: ':'  Recorded failure: ')+failure.title);
-      if(!rows.length)rows.push('  No worker or source details in this snapshot.');
+      if(!rows.length&&!read&&parts.length===2&&signal?.label==='Waiting for a snapshot'){
+        waitingSpecialists.push(name);
+        return '';
+      }
       return [parts.join(' · '),...rows].join('\n');
-    });
+    }).filter(Boolean);
+    if(waitingSpecialists.length)roster.push('Waiting for a snapshot ('+waitingSpecialists.length+') · '+waitingSpecialists.join(', '));
     for(const id of ['overview','top-of-mind'])if(reportReads.has(id))roster.push(id+': '+readLabel(reportReads.get(id)));
     const features=(connection?.features||[]).map(({name,latest})=>{
       const evidence=latest ? [latest.endpoint,latest.action,latest.status?'HTTP '+latest.status:latest.reason,
@@ -2150,7 +2155,9 @@
       }
     }
     current.features.textContent=features.join('\n');
-    report.current=[...connectionLines,'','Specialists in this build',...roster,
+    const captured=initiativeDebugTime(new Date().toISOString());
+    const opened=Number.isFinite(performance.timeOrigin)?initiativeDebugTime(new Date(performance.timeOrigin).toISOString()):'Unavailable';
+    report.current=['Report updated · '+captured,'Page navigation started · '+opened,...connectionLines,'','Specialists in this build',...roster,
       ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;

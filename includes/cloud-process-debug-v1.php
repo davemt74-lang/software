@@ -4,6 +4,7 @@ declare(strict_types=1);
 /** Operation metadata only. No input stream, URLs, identities, exception text or response bodies. */
 final class Vp3CloudProcessV1
 {
+    private static bool $registered=false;
     private static int $start=0;
     private static array $clock=[];
     private static string $route='',$id='',$phase='entry',$issue='';
@@ -21,7 +22,10 @@ final class Vp3CloudProcessV1
             if(PHP_SAPI==='cli'&&str_starts_with($route,'scripts/music-')&&!in_array('--migrate',$GLOBALS['argv']??[],true))return;
             self::$route=$route;self::$id=bin2hex(random_bytes(8));self::$start=hrtime(true);
             if(PHP_SAPI!=='cli'&&!headers_sent())header_register_callback([self::class,'headers']);
-            register_shutdown_function([self::class,'finish']);
+            if(!self::$registered){
+                register_shutdown_function([self::class,'finish']);
+                self::$registered=true;
+            }
         }catch(Throwable){}
     }
     private static function ms():int{return min(86400000,max(0,(int)round((hrtime(true)-self::$start)/1000000)));}
@@ -62,7 +66,7 @@ final class Vp3CloudProcessV1
         elseif(!is_string($value))$value=$_GET['action']??$_GET['view']??$_POST['action']??'';
         if(!is_string($value)||$value===''||strlen($value)>64)return '';
         static $keys=null;
-        $keys??=require __DIR__.'/cloud-action-names-v1.php';
+        $keys??=is_file(__DIR__.'/cloud-action-names-v1.php')?require __DIR__.'/cloud-action-names-v1.php':[];
         return isset($keys[$value])?$value:'';
     }
     private static function path(string $name):string
@@ -82,6 +86,7 @@ final class Vp3CloudProcessV1
                 'issue'=>$fatal?'fatal':self::$issue,'ms'=>self::ms(),'timing'=>self::$clock];
             self::write($cli?'jobs':'requests',$item);
         }catch(Throwable){} // Never change a response because observation failed.
+        finally{self::$start=0;self::$clock=[];self::$issue='';self::$phase='entry';}
     }
     private static function write(string $name,array $item):void
     {
@@ -127,8 +132,13 @@ final class Vp3CloudProcessV1
                     ||!is_int($v['ms']??null)||!is_int($v['status']??null))continue;
                 foreach(['route','action','trace','method','phase','issue'] as $key)
                     if(!is_string($v[$key]??null)||!preg_match('~\A[a-zA-Z0-9_./:-]{0,115}\z~D',$v[$key]))continue 2;
+                $stages=[];
+                foreach(['followups','inbox','initiative','maintenance','dispatch','complete'] as $stage){
+                    $ms=$v['timing'][$stage]??null;
+                    if(is_int($ms)&&$ms>=0&&$ms<=$v['ms'])$stages[]=$stage.' +'.$ms.' ms';
+                }
                 $rows[]=array_intersect_key($v,array_flip(['at','route','action','trace','method','phase','issue','status','ms']))+
-                    ['session'=>(int)($v['timing']['session']??0),'setup'=>(int)($v['timing']['bootstrap']??0)];
+                    ['stages'=>$stages,'session'=>(int)($v['timing']['session']??0),'setup'=>(int)($v['timing']['bootstrap']??0)];
             }
         }
         usort($rows,static fn($a,$b)=>$b['at']<=>$a['at']);

@@ -32,7 +32,7 @@ try{
             :vp3_top_of_mind_v1(db(),$user,$agent,$cid,$scope==='chat');
     }
     if($view==='work'&&!empty($state['specialist_issues'])){
-        Vp3CloudProcessV1::issue('partial');
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('partial');
         header('X-VP3-Work-Stage: specialists');
         header('X-VP3-Work-Component: '.implode(',',array_keys($state['specialist_issues'])));
         header('X-VP3-Work-Failure: '.reset($state['specialist_issues']));

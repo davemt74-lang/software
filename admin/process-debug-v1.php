@@ -36,7 +36,8 @@ require __DIR__.'/_header.php';
 <tr data-issue="<?= (int)$bad($r) ?>" data-slow="<?= (int)($r['ms']>=2000) ?>" data-cli="<?= (int)($r['method']==='CLI') ?>">
 <td data-label="UTC"><?= gmdate('M j H:i:s',$r['at']) ?></td>
 <td data-label="Process"><?= e($r['method'].' '.$r['route']) ?><small><?= e($r['action']) ?></small></td>
-<td data-label="Result"><?= e(trim(($r['status']?'HTTP '.$r['status']:'CLI').' '.$r['issue'])) ?><small><?= e($r['phase']) ?></small></td>
+<td data-label="Result"><?= e(trim(($r['status']?'HTTP '.$r['status']:'CLI').' '.$r['issue'])) ?><small><?= e($r['phase']) ?></small>
+<?php if($r['stages']): ?><details><summary>Worker timing</summary><?php foreach($r['stages'] as $stage): ?><small><?= e($stage) ?></small><?php endforeach; ?></details><?php endif; ?></td>
 <td data-label="Session"><?= $r['method']==='CLI'?'—':$r['session'].' ms' ?></td>
 <td data-label="Startup"><?= $r['setup'] ?> ms</td><td data-label="Total"><?= $r['ms'] ?> ms</td>
 <td data-label="Trace"><code><?= e($r['trace']) ?></code></td></tr>
