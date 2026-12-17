@@ -753,8 +753,12 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
         $last=agent_brain_v122_memory($live,'initiative_sweep','last-review');
         $previous=$last['metadata']??[];
         $recovery=null;
+        // Backoff applies only to an accelerated wake. An ordinary five-minute
+        // review is independently due, even if a slow earlier run just ended.
+        $regular=$last;
+        unset($regular['metadata']['specialist_source_changed']);
         if($selectedRefs===null&&!empty($previous['specialist_source_changed'])
-            &&($previous['conversation_id']??null)===$policy['conversation_id']&&($previous['revision']??null)===$policy['revision']){
+            &&vp3_initiative_review_recent_v1($pdo,$regular,$policy)){
             // Recheck after acquiring the owner lock and excluding pending work.
             // A status read never enqueues recovery. The normal worker owns it.
             require_once __DIR__.'/agent-initiative-runtime-v1.php';

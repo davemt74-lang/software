@@ -1197,7 +1197,7 @@
     specialist_results:'Specialist results',review_inputs:'Review inputs',specialist_history:'Specialist history',
     curiosity_drafts:'Curiosity drafts',canvas_feedback:'Canvas feedback',library_lyrics:'Music lyrics',eyes_visit:'Agent Eyes',
     operator:'Operator','image-generator':'Agent Images','app-suggestions':'App suggestions',coding:'Coding',
-    transcriptions:'Transcriptions',communication:'Communication'};
+    transcriptions:'Transcriptions',communication:'Communication',github:'GitHub',annotation:'Annotation'};
   const changeKinds={revised:'Updated',removed:'No longer present',access:'Access changed',superseded:'Replaced',all_stale:'No current items'};
   const changeSteps={collecting:'Collecting sources',before_request:'Before the AI request',before_save:'Before saving',recheck:'Rechecking inputs'};
   const keySources={account:'My API keys',installation:'VP3 installation'};

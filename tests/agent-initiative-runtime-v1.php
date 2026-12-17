@@ -359,11 +359,11 @@ runtime_check(vp3_initiative_recovery_plan_v2([['receipt_json'=>'wrong']+$exampl
     'mismatched receipts and credential failures never qualify for a fresh assessment');
 runtime_check(vp3_initiative_recovery_plan_v2([$example,['status'=>'completed']+$priorFailure,$priorFailure],$cutoff)['conflicts']===1,
     'a completed review breaks the conflict sequence');
-$pdo->exec("UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE memory_type='initiative_sweep'");
+$pdo->exec("UPDATE agent_memory_items SET last_seen_at=datetime('now','-31 seconds') WHERE memory_type='initiative_sweep'");
 $beforeWindow=(int)$pdo->query('SELECT MAX(id) FROM agent_workflow_runs')->fetchColumn();
 vp3_initiative_schedule_v1($pdo,$user,0,false);
 runtime_check((int)$pdo->query('SELECT MAX(id) FROM agent_workflow_runs')->fetchColumn()===$beforeWindow,
-    'the worker does not create a replacement before eligibility even when the last scan is due');
+    'the worker does not create a replacement before eligibility even when the fast wake is due');
 $pdo->exec("UPDATE agent_workflow_actions SET completed_at=datetime('now','-31 seconds') WHERE run_id=".(int)$changed['run_id']);
 $fresh=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],static function(string $prompt):string{
     if(!str_contains($prompt,'Changed while the model was generating'))throw new LogicException('The review read the obsolete source.');
@@ -654,7 +654,7 @@ runtime_check(!$staleRepair['ok']&&$staleRepair['reason']==='assessment_sources_
     'a changed source withdraws the stale plan before a second model call');
 
 $pdo->exec("UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE memory_type='initiative_sweep'");
-$pdo->exec("UPDATE agent_workflow_actions SET completed_at=datetime('now','-31 seconds') WHERE run_id=".(int)$staleRepair['health']['latest_assessment_run']['run_id']);
+// The regular review is due even though the prior result was withdrawn just now.
 $repairCalls=0;
 $repaired=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],
     static function(string $prompt)use($inventedSourcePlan,&$repairCalls):string{

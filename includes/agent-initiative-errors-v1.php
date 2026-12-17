@@ -111,7 +111,7 @@ final class Vp3InitiativeSourcesChangedV1 extends RuntimeException
         if(!Vp3InitiativeSourceProofUnavailableV1::diagnostic($family,'limited')
             &&!in_array($family,['creative_feedback','education','brainstorm','curiosity_analysis','research',
                 'specialist_reports','specialist_results','review_inputs','specialist_history','curiosity_drafts',
-                'operator','image-generator','app-suggestions','coding','transcriptions','reminders','communication'],true))return [];
+                'operator','image-generator','app-suggestions','coding','transcriptions','github','annotation','communication'],true))return [];
         return ['changed_source'=>$family,'change_kind'=>$change,'change_checkpoint'=>$checkpoint];
     }
 }

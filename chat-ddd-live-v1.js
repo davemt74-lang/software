@@ -314,9 +314,9 @@ function project(input, options, roster, previous) {
     '$' + (usage.known_cost_micros/1e6).toFixed(usage.known_cost_micros > 0 && usage.known_cost_micros < 10000 ? 4 : 2) +
       (usage.unknown_cost_requests > 0 ? '+' : '') : '—';
   const updates = [];
-  const add = (key,type,title,detail,when,level='',extra='') => {
+  const add = (key,type,title,detail,when,level='',extra='',inspection=null) => {
     const at = when || now;
-    updates.push({key,type,title:clean(title),detail:clean(detail,220),at,level,extra:clean(extra,280)});
+    updates.push({key,type,title:clean(title),detail:clean(detail,220),at,level,extra:clean(extra,280),inspection});
   };
   if (previous?.status !== status) add('state:'+status+':'+now,'agent',status === 'Live' ? 'Agent connected' : status,
     failed ? 'Live signals paused' : conversation,now,failed?'error':'');
@@ -324,7 +324,7 @@ function project(input, options, roster, previous) {
     const at = date(assessment?.at) || date(health?.last_assessment?.at);
     if (at) add('a:'+at+summary[0],'assessment','Assessment',assessmentInfo.detail,
       at,assessmentInfo.label==='Inputs changed'?'waiting':assessment?.status==='failed'?'error':'',
-      [assessmentInfo.run?'Run '+assessmentInfo.run:'',assessmentInfo.extra].filter(Boolean).join(' · '));
+      [assessmentInfo.run?'Run '+assessmentInfo.run:'',assessmentInfo.extra].filter(Boolean).join(' · '),currentIssue);
     if (post) add('post:'+post.message_id,'delivery','Message posted',
       [source,conversation,'Message ' + post.message_id].filter(Boolean).join(' · '),date(post.at),'',
       Number.isSafeInteger(post.run_id) && post.run_id>0 ? 'Run ' + post.run_id : '');
@@ -338,7 +338,7 @@ function project(input, options, roster, previous) {
       const lastSuccess = date(health.runner_last_success_at);
       add('worker:'+worker+':'+now,'agent',workerInfo.title,
         lastSuccess ? 'Last successful sweep · '+new Date(lastSuccess).toLocaleString() : 'No successful sweep time available',
-        now,'error','The open Chat can still advance permitted work.');
+        now,'error','The open Chat can still advance permitted work.',workerInfo);
     }
   }
   if (conn?.history?.conversationId === cid && date(conn.history.at)) {
@@ -1003,6 +1003,8 @@ export function mount(panel,options) {
     detail.scrollTop=0;
   }
   function inspect(item) {
+    // The log and replay open evidence captured for that exact event.
+    item=item?.inspection || item;
     const inside=detail.querySelector('.ddd-inside');
     inside.replaceChildren();
     const headline=detail.querySelector('h3');
@@ -1018,6 +1020,12 @@ export function mount(panel,options) {
       }
       if (item.impact) inside.append(el('p','ddd-impact',item.impact));
       if (item.next) inside.append(el('p','ddd-next',item.next));
+      else if (item.level==='error') {
+        const help=item.type==='network'||item.key?.startsWith('r:') ?
+          'The request did not finish successfully. Check the connection and refresh diagnostics before trying again.' :
+          'Check the full diagnostics for this step before starting more work.';
+        inside.append(el('p','ddd-next',help));
+      }
       const url=item.settings && options.keySettings?.[item.settings];
       if (url) {
         const dest=new URL(url,location.href);
