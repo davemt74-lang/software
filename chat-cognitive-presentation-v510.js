@@ -160,6 +160,9 @@
   }
 
   async function post(action, payload, signal = pageController.signal) {
+    // WebKit can reject same-origin fetches while it replaces the document.
+    // Keep explicit settings and receipt writes separate from timer work.
+    if (window.VP3PageLeavingV1?.() && ['initiative_tick','interaction'].includes(action)) return;
     if (signal.aborted || !requireCurrentConfiguration()) return;
     const response = await fetch(String(cfg.endpoint || '/api/cognitive-presentation-v510.php'), {
       method:'POST',
@@ -2226,6 +2229,7 @@
   }
 
   async function readAssessmentCheckpoint(current) {
+    if (window.VP3PageLeavingV1?.()) return;
     const controller=new AbortController();
     current.request=controller;
     const timeout=window.setTimeout(()=>controller.abort(),4000);
@@ -2250,6 +2254,7 @@
   }
 
   async function refreshInitiativeDebug(current, automatic = false) {
+    if (window.VP3PageLeavingV1?.()) return;
     if (!canRefreshInitiativeDebug(current) || current.request || !requireCurrentConfiguration()) return;
     if(current.selected==='operator')void window.VP3PhoneWorkspaceV1?.refresh?.();
     const requestedAt = performance.now();
@@ -2787,6 +2792,7 @@
   }
 
   function advanceInitiativeVoice() {
+    if (window.VP3PageLeavingV1?.()) return;
     const cid=liveConversation(),voice=window.VP3InitiativeVoice;
     if(!voice?.advance||cid===null||!initiativeMayAdvance(cid)||!Number.isSafeInteger(pageChatOwner)||pageChatOwner<1)return;
     void Promise.resolve(voice.advance({endpoint:cfg.endpoint,csrf:cfg.csrf,userId:pageChatOwner,
@@ -2886,6 +2892,7 @@
   }
 
   async function advanceInitiative() {
+    if (window.VP3PageLeavingV1?.()) return;
     if (navigator.onLine === false) return;
     advanceInitiativeVoice();
     const cid = liveConversation(true), health = initiativeHealth(initiativePumpHealth,cid);
@@ -2942,6 +2949,9 @@
       }
     } catch (error) {
       if (currentTick() && error?.name !== 'AbortError') {
+        // A missing acknowledgement may still have reached the worker.
+        // Wait a full interval before issuing another wake after a timeout.
+        if(error?.name==='TimeoutError')initiativeLastTick=Date.now();
         initiativeError = 'The background connection was interrupted. The next check will retry.';
         if (error.message === 'initiative_settings_changed' || error.message === 'initiative_context_changed') {
           initiativePumpHealth = null;
@@ -3626,6 +3636,7 @@
   }
 
   async function refresh(force = false) {
+    if (window.VP3PageLeavingV1?.()) return;
     const signal = pageController.signal;
     if (navigator.onLine === false || participantContext() || signal.aborted || !requireCurrentConfiguration() || busy || (document.hidden && !force)) return;
     busy = true;

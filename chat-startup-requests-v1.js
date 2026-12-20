@@ -103,7 +103,7 @@
   }
   function drain(){
     const limit=warming()?1:3;
-    while(ready&&!retired&&!leaving&&active<limit&&queue.size){
+    while(ready&&!retired&&!leaving&&!window.VP3PageLeavingV1?.()&&active<limit&&queue.size){
       // A burst of new polls must not starve work that has already waited.
       const oldest=queue.values().next().value;
       const job=performance.now()-oldest.at>=1500 ? oldest :
@@ -149,7 +149,12 @@
   window.addEventListener('beforeunload',()=>{
     leaving=true;stopReads();clearTimeout(navigationTimer);
     // Leaving may be cancelled, for example by the unsaved draft prompt.
-    navigationTimer=setTimeout(()=>{leaving=false;drain();},2500);
+    const resume=()=>{
+      if(retired)return;
+      if(window.VP3PageLeavingV1?.()){navigationTimer=setTimeout(resume,500);return;}
+      leaving=false;drain();
+    };
+    navigationTimer=setTimeout(resume,2500);
   },{passive:true});
   window.addEventListener('vp3:participant-selection-changed',retire,{once:true});
   window.addEventListener('stonefellow:chat-context-changing',()=>{
@@ -189,7 +194,11 @@
         const abort=()=>reject(signal.reason||new DOMException('Cancelled','AbortError'));
         if(signal.aborted){abort();return;}
         signal.addEventListener('abort',abort,{once:true});
-        Promise.resolve().then(()=>original.call(this,input,{...init,signal,priority:'low'}))
+        Promise.resolve().then(()=>{
+          if(signal.aborted||retired||leaving||window.VP3PageLeavingV1?.()||!samePage())
+            throw new DOMException('Background read cancelled.','AbortError');
+          return original.call(this,input,{...init,signal,priority:'low'});
+        })
           .then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
       })
         .finally(()=>{runningReads.delete(control);clearTimeout(guard);});
@@ -208,8 +217,15 @@
         reject(signal?.reason||new DOMException('Background read cancelled.','AbortError'));
       },start(){
         remove();waitMax=Math.max(waitMax,Math.round(performance.now()-at));active++;peak=Math.max(peak,active);
-        try{resolve(send().finally(()=>{active--;drain();}));}
-        catch(error){active--;reject(error);}
+        try{
+          resolve(send().then(response=>{active--;drain();return response;},error=>{
+            active--;
+            // WebKit can cancel network activity before it dispatches pagehide.
+            // Never start the rest of a poll queue inside a rejection microtask.
+            if(!retired)setTimeout(drain,50);
+            throw error;
+          }));
+        }catch(error){active--;reject(error);setTimeout(drain,50);}
       }};
       // An old poll must not start minutes later with a stale context.
       const timer=setTimeout(job.cancel,budget);

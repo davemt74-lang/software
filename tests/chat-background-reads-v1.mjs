@@ -9,7 +9,7 @@ page.document={readyState:'interactive'};
 page.STONEFELLOW_CHAT={userId:1,agentId:4,mainFeedConversationId:9,workingAttentionBinding:'binding'};
 page.fetch=(path,options)=>new Promise((resolve,reject)=>{
   options?.signal?.addEventListener('abort',()=>reject(options.signal.reason));
-  calls.push({path,resolve:()=>resolve(Response.json({from:calls.length}))});
+  calls.push({path,reject,resolve:()=>resolve(Response.json({from:calls.length}))});
 });
 runInNewContext(source,{window:page,performance:{now:()=>now},location:new URL('https://example.test/chat.php'),
   setTimeout(fn,ms){timeouts.set(fn,ms);return fn;},clearTimeout(fn){timeouts.delete(fn);},
@@ -118,5 +118,19 @@ for(const [callback,ms] of [...timeouts])if(ms===2500)callback();
 await flush();assert.equal(calls.length,oldCount+1,'cancelled navigation resumes checks');
 calls.at(-1).resolve();await restart;
 console.log('PASS independent cancellation, bounded 32-read burst, DDD bypass, late timers and recovery');
+// Native WebKit can reject a request before sending pagehide. No queued
+// poll should enter the old document from a network rejection callback.
+const beforeLeave=calls.length;
+const cancelledQueue=Promise.allSettled(Array.from({length:6},(_,i)=>page.fetch(read+'&leaving='+i)));
+await flush();
+assert.equal(calls.length,beforeLeave+3);
+for(const call of calls.slice(beforeLeave))call.reject(new TypeError('Load request cancelled'));
+await flush();
+assert.equal(calls.length,beforeLeave+3,'cancellations do not flush the queue in the departing document');
 page.dispatchEvent(new Event('pagehide'));
+for(const [callback,ms] of timeouts)if(ms===50)callback();
+await flush();
+assert.ok((await cancelledQueue).every(item=>item.status==='rejected'));
+assert.equal(calls.length,beforeLeave+3);
+assert.equal(snap().queued,0);
 console.log('PASS duplicate reads, cloned bodies, burst at 25 minutes, Send bypass, abort, no sharing across writes or bindings, timeout and cleanup');

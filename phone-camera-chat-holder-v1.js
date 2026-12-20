@@ -111,7 +111,7 @@
   let discovering = false, paired = true, requestedSync = null;
   async function discover() {
     const scope = pageScope();
-    if (!scope || document.hidden || !paired || discovering || navigator.onLine === false) return;
+    if (!scope || window.VP3PageLeavingV1?.() || document.hidden || !paired || discovering || navigator.onLine === false) return;
     discovering = true;
     try {
       const {camera,unpaired} = await post({action:'camera_status'});
