@@ -60,7 +60,7 @@
   const samePage=()=>window.STONEFELLOW_CHAT?.userId===owner&&window.STONEFELLOW_CHAT?.agentId===agent
     &&window.STONEFELLOW_CHAT?.workingAttentionBinding===binding;
   let ready=false,active=0,peak=0,scheduled=0,retired=false;
-  let openedAt=Infinity,leaving=false,ramp,resumeTimer,navigationTimer;
+  let nextShortcut=0,openedAt=Infinity,leaving=false,ramp,resumeTimer,navigationTimer;
   const warming=()=>performance.now()<openedAt+2000;
   let joined=0,cancelled=0,timedOut=0,waitMax=0,overflow=0;
   const runningReads=new Set(),queue=new Set(),inflight=new Map(),initial=new Set(),timely=new Map();
@@ -95,10 +95,13 @@
         warming()&&Object.hasOwn(startupOnly,name)?startupOnly[name]:null;
       if(!actions)return false;
       const method=(init?.method||'GET').toUpperCase();
-      if(method==='GET')return actions.includes(url.searchParams.get('action')||'')&&name;
+      if(method==='GET'){
+        const action=url.searchParams.get('action')||'';
+        return actions.includes(action)&&{name,action};
+      }
       if(method!=='POST'||typeof init?.body!=='string'||init.body.length>16384)return false;
       const action=JSON.parse(init.body)?.action;
-      return !!action&&actions.includes(action)&&name;
+      return !!action&&actions.includes(action)&&{name,action};
     }catch{return false;}
   }
   function drain(){
@@ -106,9 +109,15 @@
     while(ready&&!retired&&!leaving&&!window.VP3PageLeavingV1?.()&&active<limit&&queue.size){
       // A burst of new polls must not starve work that has already waited.
       const oldest=queue.values().next().value;
-      const job=performance.now()-oldest.at>=1500 ? oldest :
-        (timely.size?timely:initial.size?initial:queue).values().next().value;
+      // Saved app icons are visible Chat content. Reserve the next slot
+      // even when a slow host has aged the entire queue past 1.5 seconds.
+      // Limit this preference so repeated list refreshes cannot starve polls.
+      const now=performance.now();
+      const shortcuts=now>=nextShortcut&&timely.get('coding-canvas-v1.php');
+      const job=shortcuts||(now-oldest.at>=1500 ? oldest :
+        (timely.size?timely:initial.size?initial:queue).values().next().value);
       if(!samePage()||job.signal?.aborted||performance.now()-job.at>=job.budget){job.cancel();continue;}
+      if(shortcuts)nextShortcut=now+1500;
       job.start();
     }
   }
@@ -162,11 +171,12 @@
     if(ready)for(const job of queue)job.cancel();
   });
   function schedule(input,init){
-    const name=background(input,init);
-    if(!name||!samePage()){
+    const read=background(input,init);
+    if(!read||!samePage()){
       if((init?.method||input?.method||'GET').toUpperCase()!=='GET')inflight.clear();
       return original.apply(this,arguments);
     }
+    const {name,action}=read;
     const caller=init?.signal,key=requestKey(input,init),at=performance.now();
     if(caller?.aborted)return Promise.reject(caller.reason||new DOMException('Cancelled','AbortError'));
     const existing=key&&inflight.get(key);
@@ -176,8 +186,9 @@
     const first=setup.delete(name);
     // Keep at most one waiting check per time-sensitive source ahead of
     // optional configuration. All still share the same active-request limit.
-    const prompt=['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
-      'profile-calls-pa3c.php','profile-speech-pa4a.php','agent-phone-shell-v1.php','chat-v236.php'].includes(name)&&!timely.has(name);
+    const shortcutList=name==='coding-canvas-v1.php'&&action==='list';
+    const prompt=(shortcutList||['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
+      'profile-calls-pa3c.php','profile-speech-pa4a.php','agent-phone-shell-v1.php','chat-v236.php'].includes(name))&&!timely.has(name);
     if(!first&&!prompt&&queue.size-initial.size-timely.size>=(starting?32:maxQueue)){
       overflow++;cancelled++;
       return Promise.reject(new DOMException('Background queue full','AbortError'));
@@ -207,7 +218,7 @@
     const result=new Promise((resolve,reject)=>{
       const remove=()=>{
         queue.delete(job);initial.delete(job);
-        if(prompt)timely.delete(name);
+        if(timely.get(name)===job)timely.delete(name);
         signal.removeEventListener('abort',job.cancel);clearTimeout(timer);
       };
       const budget=starting||first?12000:queueBudget;
@@ -233,7 +244,9 @@
       signal?.addEventListener('abort',job.cancel,{once:true});
       queue.add(job);
       if(first)initial.add(job);
-      if(prompt)timely.set(name,job);
+      // The Canvas UI can only render its newest list response. Promote
+      // that request, keeping any older caller inside the normal limit.
+      if(prompt||shortcutList)timely.set(name,job);
       drain();
     });
     if(!key)return result.finally(()=>caller?.removeEventListener('abort',cancelCaller));

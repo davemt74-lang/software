@@ -102,6 +102,29 @@ await setup;
 const settled=await results;
 assert.equal(settled.filter(v=>v.status==='fulfilled').length,3);
 assert.equal(snap().active,0);assert.equal(snap().queued,0);
+// Single-worker hosting can age the entire startup queue. A passive
+// Canvas resume must not take the reserved place for visible shortcuts.
+const backlogStart=calls.length;
+const sidebar='/api/agent-chat-read-v1.php?action=sidebar';
+const backlog=Array.from({length:15},(_,i)=>page.fetch(sidebar+'&backlog='+i));
+await flush();
+const canvas=(action)=>page.fetch('/api/coding-canvas-v1.php',{method:'POST',body:JSON.stringify({action})});
+await assert.rejects(canvas('resume'),{name:'AbortError'});
+// Start with a full queue, then free one normal queue place. A second
+// list refresh supersedes the first before the page gets a network slot.
+calls[backlogStart].resolve();await flush();
+const list=canvas('list');
+const newest=page.fetch('/api/coding-canvas-v1.php?newest',{method:'POST',body:'{"action":"list"}'});
+now+=1800;
+calls[backlogStart+1].resolve();await flush();
+assert.equal(calls[backlogStart+4].path,'/api/coding-canvas-v1.php?newest','latest shortcuts get the first available slot');
+const refresh=canvas('list');
+calls[backlogStart+4].resolve();await flush();
+assert.equal(calls[backlogStart+5].path,sidebar+'&backlog=4','a second refresh cannot jump the old backlog');
+assert.equal(snap().peak,3);
+for(let i=backlogStart+1;i<calls.length;i++){calls[i].resolve();await flush();}
+await Promise.all([...backlog,list,newest,refresh]);
+assert.equal(snap().queued,0);
 const revived=page.fetch(read);await flush();calls.at(-1).resolve();await revived;
 const leavingRead=page.fetch('/api/cognitive-presentation-v510.php?action=state');
 const leavingCopy=page.fetch('/api/cognitive-presentation-v510.php?action=state');
