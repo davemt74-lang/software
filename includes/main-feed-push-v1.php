@@ -121,6 +121,25 @@ function vp3_main_push_observed_v1(PDO $pdo,array $in,int $now):void
         &&vp3_phone_push_decode_v1($in['proof']??null,32)!==null);
     $ok=($in['action']??'displayed')==='displayed';
     $hash=hash('sha256',$in['proof']);
+    if(($in['action']??null)==='test_opened'){
+        if(!schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')
+            || !schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','opened_epoch'))return;
+        vp3_phone_transaction_v1($pdo,static function()use($pdo,$in,$hash,$now):array{
+            // Match the sender's lock order. Delayed taps can only confirm
+            // their own test, never change the result for a newer event.
+            $current=vp3_phone_sql_v1($pdo,'SELECT installation FROM vp3_main_push_v1 WHERE last_event=?'.vp3_phone_lock_v1($pdo),
+                [$in['event']])->fetchColumn();
+            $saved=vp3_phone_sql_v1($pdo,"UPDATE vp3_main_receipts_v2 SET opened_epoch=?,open_hash=NULL,outcome='opened'
+                WHERE category='test' AND event_ref=? AND open_hash=? AND opened_epoch=0 AND attempt_epoch BETWEEN ? AND ?",
+                [$now,$in['event'],$hash,$now-600,$now]);
+            if($saved->rowCount()===1&&$current){
+                vp3_phone_sql_v1($pdo,"UPDATE vp3_main_push_v1 SET last_result='opened',proof_hash=NULL,next_at=0,attempts=0
+                    WHERE installation=? AND last_event=? AND test_pending=0",[$current,$in['event']]);
+            }
+            return [];
+        });
+        return;
+    }
     $result=$ok?'shown':'not_displayed';
     // Update the summary only when this is still the current event. A delayed
     // receipt is valid for its own row even after another send or a retry.
@@ -129,8 +148,8 @@ function vp3_main_push_observed_v1(PDO $pdo,array $in,int $now):void
             WHERE last_event=? AND proof_hash=? AND observed_at=0 AND updated_at>=?",
             [$ok?$now:0,$result,$in['event'],$hash,$now-86400]);
         if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
-            vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET observed_epoch=?,outcome=?,proof_hash=NULL
-                WHERE event_ref=? AND proof_hash=? AND observed_epoch=0 AND attempt_epoch>=?',
+            vp3_phone_sql_v1($pdo,"UPDATE vp3_main_receipts_v2 SET observed_epoch=?,outcome=CASE WHEN outcome='opened' THEN outcome ELSE ? END,proof_hash=NULL
+                WHERE event_ref=? AND proof_hash=? AND observed_epoch=0 AND attempt_epoch>=?",
                 [$now,$result,$in['event'],$hash,$now-86400]);
         }
         return [];

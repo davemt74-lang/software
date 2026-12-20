@@ -65,6 +65,7 @@
       && data.activity_tab === ctx.activityTab && data.live_session_id === ctx.liveSession;
   }
   async function request(record, action, extra = {}, finish = false) {
+    if (!finish && window.VP3PageLeavingV1?.()) throw new DOMException('Page leaving','AbortError');
     const c = record.ctx;
     const controller = new AbortController();
     const from = record.controller.signal;
@@ -212,6 +213,7 @@
     }
   }
   async function advance(given = {}) {
+    if (window.VP3PageLeavingV1?.()) return false;
     if (live || inFlight || acceptsLive() || (!controls() && page?.autoGreetEnabled === true)) return false;
     const ctx = context(given);
     if (!ctx) { cancel(); return false; }

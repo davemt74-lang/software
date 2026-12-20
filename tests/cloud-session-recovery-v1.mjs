@@ -44,9 +44,32 @@ try{
         in_array(basename($_SERVER['SCRIPT_FILENAME']),['chat.php','upgrade.php','cognitive-presentation-v510.php'],true) &&
         session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Lock held across feature loading');
     require_once __DIR__.'/homeserver-vp3.php';`);
-  edit('api/cognitive-presentation-v510.php','$result=vp3_initiative_pump_v1(',
-    `if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Lock still held');
+  // This small SQLite site has no workflow schema. Supply only the fixture
+  // policy, after the real private conversation and principal checks.
+  edit('includes/agent-initiative-runtime-v1.php','if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){',
+    `return ['user'=>$live,'policy'=>['enabled'=>true,'conversation_id'=>8,'revision'=>str_repeat('a',32)]];
+     if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){`);
+  // Pause only the fake provider. A second PHP process must be able to
+  // use the same session while the real warm controller waits.
+  edit('includes/chat-settings-v237.php','if(!chat_settings_agent_voice_allowed_v237($user))return false;',
+    'return true;');
+  edit('api/agent-voice-v117.php','$verification = stonefellow_voice_v244_verify($apiKey, $voiceId);',
+    `if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Voice held the session');
+     if($agentId===7){${gate('voice')}}else{${gate('revokedVoice')}}
+     $verification=['ready'=>true,'verified'=>true,'status'=>200];`);
+  const queue='includes/agent-initiative-wake-v1.php';
+  edit(queue,'$php=vp3_github_cron_php_v1(PHP_VERSION,PHP_BINDIR);',
+    `$php=['detected'=>true,'path'=>PHP_BINARY];`);
+  edit(queue,'$result=vp3_initiative_pump_v1(',
+    `if(PHP_SAPI!=='cli'||session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Worker boundary lost');
       ${gate('tick')} $result=['ok'=>true,'reason'=>'no_work']; if(false)$result=vp3_initiative_pump_v1(`);
+  for(const path of ['api/phone-test-mode-v1.php','api/agent-reminders-v1.php']){
+    const entry=path.endsWith('phone-test-mode-v1.php')?'tab':'claim';
+    edit(path,"require dirname(__DIR__).'/includes/bootstrap.php';",
+      `require dirname(__DIR__).'/includes/bootstrap.php';
+       if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Poll retained session');
+       ${gate(entry)}`);
+  }
   edit('upgrade.php','$complete=vp3_upgrade_complete();',gate('schema')+'$complete=vp3_upgrade_complete();');
   writeFileSync(join(root,'hold.php'),`<?php require __DIR__.'/includes/bootstrap.php';${gate('hold')}`);
   writeFileSync(join(root,'includes','sample-fault.php'),`<?php
@@ -82,7 +105,16 @@ try{
   assert.equal((await request(1,diagnostics,{headers:{...headers,'X-VP3-Working-Attention':'invalid'}})).status,403);
   assert.equal((await request(1,diagnostics,{headers:{}})).status,403);
   assert.notEqual((await request(1,'upgrade.php?check=1',{headers:{}})).status,200);
-  const active=tick(0);await started('tick');
+  assert.equal((await tick(1,{policy_revision:'b'.repeat(32)})).status,409);
+  const accepted=await tick(0);
+  assert.equal(accepted.status,202);
+  assert.equal((await accepted.json()).reason,'queued');
+  await started('tick');
+  const polls=['tab','claim'].map((action,index)=>request(index,'api/'+(index?'agent-reminders':'phone-test-mode')+'-v1.php',
+    {method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({action,csrf_token:owner.csrf})}));
+  await Promise.all(['tab','claim'].map(started));
+  assert.match(await (await request(3,'chat.php',nav())).text(),/id="chatThread"/);
+  release('tab');release('claim');await Promise.all(polls);
   const second=await tick(1);
   assert.equal((await second.json()).reason,'already_running');
   const check=request(2,'upgrade.php?check=1');await started('schema');
@@ -98,13 +130,54 @@ try{
   assert.match(await (await read('chat.php')).text(),/id="chatThread"/);
   assert.equal((await (await read(diagnostics)).json()).diagnostics.conversation_id,8);
   release('schema');assert.deepEqual(await (await check).json(),{complete:false});
+  // Check loadEventEnd separately. Saved history can look ready for many
+  // seconds while optional styles and scripts are stuck behind background work.
+  if(process.env.VP3_REPLAY_BROWSER){
+    const {chromium}=await import('playwright');
+    const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+    try{
+      const origin=urls[3].slice(0,-1);
+      const context=await browser.newContext({viewport:{width:1280,height:844},serviceWorkers:'block'});
+      await context.addCookies([{name:'PHPSESSID',value:owner.session,url:origin,httpOnly:true,sameSite:'Lax'}]);
+      const page=await context.newPage(),errors=[];
+      page.on('pageerror',e=>errors.push(e.message));
+      await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+      for(let trial=1;trial<=3;trial++){
+        await page.goto(origin+'/chat.php',{waitUntil:'commit',timeout:10000});
+        await page.waitForFunction(()=>{
+          const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87,box=document.querySelector('#chatInput');
+          const row=document.querySelector('[data-chat-message-id="103"]');
+          const visible=el=>{const r=el?.getBoundingClientRect();return r?.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight;};
+          if(chat?.conversationId?.()!==8||!chat.isReady()||chat.isRestoring()||!visible(row)
+            ||!row.textContent.includes('Connected message')||!visible(box)||box.disabled||box.readOnly)return false;
+          window.feedReadyAt??=Math.round(performance.now());return true;
+        },null,{timeout:6000});
+        await page.waitForLoadState('load',{timeout:6500});
+        const stats=await page.evaluate(()=>{
+          const nav=performance.getEntriesByType('navigation')[0];
+          return {ready:window.feedReadyAt,state:document.readyState,load:Math.round(nav.loadEventEnd),
+            session:nav.serverTiming.find(t=>t.name==='vp3_session')?.duration};
+        });
+        assert.equal(stats.state,'complete');
+        assert.ok(stats.load>0&&stats.load<stats.ready+5000,'load event starved by background traffic');
+        assert.equal((await (await tick(1)).json()).reason,'already_running');
+        console.log('PASS repeated navigation while worker held',trial,JSON.stringify(stats));
+      }
+      assert.deepEqual(errors,[]);
+      await context.close();
+    }finally{await browser.close();}
+    await fetch(urls[3]+'health.txt');
+  }
   if(process.env.VP3_REPLAY_SECONDS){
     await wait(Math.min(150,Number(process.env.VP3_REPLAY_SECONDS))*1000);
     assert.match(await (await read('chat.php')).text(),/id="chatThread"/);
     assert.equal((await (await read(diagnostics)).json()).diagnostics.conversation_id,8);
   }
-  release('tick');assert.equal((await active).status,200);
-  assert.equal((await (await tick(1)).json()).reason,'no_work');
+  release('tick');
+  const passFile=execFileSync(php,['-r','echo hash("sha256","1|7|8");'],{encoding:'utf8'});
+  const status=()=>JSON.parse(readFileSync(join(root,'private/runtime-v125/chat-passes',passFile+'.status'),'utf8'));
+  for(let i=0;i<100&&status().state==='running';i++)await wait(50);
+  assert.equal(status().state,'no_work');
   const holder=request(0,'hold.php');await started('hold');
   const waiting=request(3,'upgrade.php',nav());await wait(850);release('hold');
   const prior=await holder,delayed=await waiting;
@@ -122,12 +195,24 @@ try{
   assert.match(admin,/annotation · sample-fault\.php:\d+/);
   assert.match(admin,/image · sample-fault\.php:\d+/);
   assert.ok(!log.includes(temp));
+  const warm=agent=>request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({action:'warm',agent,csrf_token:owner.csrf})});
+  const voice=warm(7);
+  await started('voice');
+  const concurrent=await request(1,diagnostics,{signal:AbortSignal.timeout(5000)});
+  assert.equal(concurrent.status,200);
+  release('voice');
+  const ready=await voice;assert.equal(ready.status,200);assert.equal((await ready.json()).ready,true);
+  console.log('PASS authenticated DDD read completed before the gated voice check returned');
   // Revocation is persisted, even if the same account becomes active later.
   const enabled=value=>execFileSync(php,['-r',`
     (new PDO('sqlite:'.$argv[1]))->exec("UPDATE users SET is_active=".$argv[2]." WHERE id=1");
   `,join(temp,'data.sqlite'),String(value)]);
+  const staleVoice=warm(8);
+  await started('revokedVoice');
   enabled(0);
-  assert.equal((await request(1,diagnostics)).status,403);
+  release('revokedVoice');
+  assert.equal((await staleVoice).status,419);
   enabled(1);
   assert.equal((await request(1,diagnostics)).status,403);
   assert.notEqual((await request(1,'upgrade.php',nav())).status,200);

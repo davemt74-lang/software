@@ -53,6 +53,7 @@
   let initiativeBusy = false;
   let initiativeSettingBusy = false;
   let initiativeLastTick = 0;
+  let lastWorkerSync = '';
   let initiativePumpHealth = null;
   let initiativeError = '';
   let initiativeHealthError = '';
@@ -159,6 +160,9 @@
   }
 
   async function post(action, payload, signal = pageController.signal) {
+    // WebKit can reject same-origin fetches while it replaces the document.
+    // Keep explicit settings and receipt writes separate from timer work.
+    if (window.VP3PageLeavingV1?.() && ['initiative_tick','interaction'].includes(action)) return;
     if (signal.aborted || !requireCurrentConfiguration()) return;
     const response = await fetch(String(cfg.endpoint || '/api/cognitive-presentation-v510.php'), {
       method:'POST',
@@ -972,7 +976,8 @@
       for(const [name,count] of nav.duplicates)lines.push('Repeated resource · '+name+' · '+count+' fetches');
     }
     const startup=connection.startup;
-    if(startup)lines.push('Background reads at startup: '+startup.scheduled+' scheduled · '+startup.peak+' peak concurrent · '+startup.queued+' waiting');
+    if(startup)lines.push('Background reads on this page: '+startup.scheduled+' scheduled · '+startup.peak+' peak concurrent · '+startup.queued+' waiting');
+    if(Number.isInteger(startup?.overflow))lines.push('Background reads skipped at capacity: '+startup.overflow);
     if(Number.isInteger(startup?.joined))lines.push('Background reads since opening: '+startup.joined+' duplicates shared · '+startup.cancelled+' cancelled in queue · '+startup.timedOut+' timed out · '+startup.waitMax+' ms longest queue wait');
     const failure=connection.workFailure;
     if(failure)lines.push('Last Top of Mind work error: HTTP 503 · '+(failure.stage||'No VP3 stage reported')+
@@ -1381,8 +1386,15 @@
       ['Last execution',time(health.last_execution_at)]
     ];
     const minute=health.minute_schedule;
+    const pass=health.background_check;
+    if(/^[a-z_]{2,40}$/.test(pass?.state||'')){
+      rows.push(['Background check',[pass.state.replaceAll('_',' '),time(pass.at)].join(' · ')]);
+      if(['delayed','overdue'].includes(pass.state))rows.push(['Worker pickup','Check Background delivery and Cloud processes in Admin.']);
+    }
     if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
       rows.push(['One-minute worker',minute.state.replaceAll('_',' ')],['Last complete minute pass',time(minute.last_success)]);
+      if(Number.isSafeInteger(minute.interval_seconds)&&minute.interval_seconds>0)
+        rows.push(['Last two completed minute passes',minute.interval_seconds+' seconds apart'+(minute.cadence_verified?' · recent':'')]);
       if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check','Check the server job for agent-worker-v1910.php --executor=minute. An open tab cannot confirm a server pass.']);
     }
     rows.push(...initiativeDebugCheckRows(health.runtime_diagnostic,'Runtime status check','Runtime database code'));
@@ -1428,7 +1440,7 @@
       }
       currentRows.push(['Plan verified at',time(assessment.at)]);
       if (Number.isSafeInteger(assessment.queued) && assessment.queued >= 0 && assessment.queued <= 8) {
-        currentRows.push(['Jobs queued by this assessment',assessment.queued]);
+        currentRows.push([latestAssessment&&!latest?'Jobs queued by last successful assessment':'Jobs queued by this assessment',assessment.queued]);
       }
       const changes=assessmentChanges(assessment);
       if(changes.length)currentRows.push(['Input review','Verified inputs · Run '+assessment.run_id],...changes);
@@ -2073,10 +2085,8 @@
   function updateInitiativeDebug() {
     const current = initiativeDebug;
     if (!current) return false;
-    if (initiativeDebugConversation() !== current.conversationId || initiativeDebug !== current) {
-      closeInitiativeDebug();
-      return false;
-    }
+    // Connection diagnostics may broadcast readiness before our own context-ready listener.
+    if (!reconcileInitiativeDebug(false)) return false;
     const browserVoice = browserVoiceDebugSnapshot();
     const browserEyes = browserEyesDebugSnapshot(current.conversationId);
     const browserCanvas = browserChatCanvasSnapshot(current.snapshot?.engagement);
@@ -2119,7 +2129,7 @@
         fallBackToDebugReport(current);
       }
     }
-    const unsaved = connection&&connection.state!=='ready'
+    const unsaved = current.starting || (connection&&connection.state!=='ready')
       ? 'Chat has not connected. These are browser observations; specialist status requires a loaded conversation.'
       : 'Send a message to save this Chat and start background work.';
     const report = current.conversationId === 0 ? {current:[unsaved,
@@ -2170,7 +2180,7 @@
     current.features.textContent=features.join('\n');
     const captured=current.receivedAt ? initiativeDebugTime(current.receivedAt) : 'No snapshot received';
     const opened=Number.isFinite(performance.timeOrigin)?initiativeDebugTime(new Date(performance.timeOrigin).toISOString()):'Unavailable';
-    report.current=['Report updated · '+captured,'Page navigation started · '+opened,
+    report.current=['Browser observed · '+initiativeDebugTime(new Date().toISOString()),'Report updated · '+captured,'Page navigation started · '+opened,
       'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
         (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'','Specialists in this build',...roster,
       ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
@@ -2185,23 +2195,73 @@
   function initiativeDebugConversation() {
     if (cfg.initiativeRuntime !== true || !pageChatOwner || pageController.signal.aborted) return null;
     if(!configurationMatches()||participantContext())return null;
-    const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87;
-    return liveConversation(true) ?? (initiativeNewChat(true)||!runtime||runtime.isRestoring?.()===true||runtime.isReady?.()===false ? 0 : null);
+    const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87 || window.STONEFELLOW_CHAT_CONTINUITY;
+    if (!liveHost || thread.dataset.view !== 'chat' || Number(runtime?.agentId?.() ?? pageAgent)!==pageAgent) return null;
+    if (!runtime || runtime.isRestoring?.()===true || runtime.isReady?.()===false) {
+      // Hold the existing view only while the runtime still identifies that same conversation.
+      const id=Number(runtime?.conversationId?.());
+      return id>0 && id===initiativeDebug?.conversationId ? id : 0;
+    }
+    return liveConversation(true) ?? (initiativeNewChat(true) ? 0 : null);
   }
 
   function canRefreshInitiativeDebug(current) {
-    return initiativeDebug === current && current.panel.open
-      && current.conversationId > 0 && initiativeDebugConversation() === current.conversationId;
+    return initiativeDebug === current && current.panel.open && !pageController.signal.aborted
+      && current.conversationId > 0 && liveConversation(true) === current.conversationId;
+  }
+
+  function reconcileInitiativeDebug(resume=true) {
+    const current=initiativeDebug;
+    if (!current) return;
+    const id=initiativeDebugConversation();
+    // A local panel opened during initial history restoration has no private snapshot yet.
+    if (current.starting && current.conversationId===0 && id>0) {
+      current.starting=false;
+      current.conversationId=id;
+      current.refresh.disabled=false;
+      mountDebugTrace(current);
+    }
+    if (id!==current.conversationId) return closeInitiativeDebug();
+    if (resume && canRefreshInitiativeDebug(current) && !current.refreshTimer && !current.request) {
+      void refreshInitiativeDebug(current,true);
+    }
+    return initiativeDebug===current;
+  }
+
+  async function readAssessmentCheckpoint(current) {
+    if (window.VP3PageLeavingV1?.()) return;
+    const controller=new AbortController();
+    current.request=controller;
+    const timeout=window.setTimeout(()=>controller.abort(),4000);
+    try{
+      const url=endpoint('initiative_diagnostics');
+      url.searchParams.set('scope','assessment');
+      url.searchParams.set('conversation_id',String(current.conversationId));
+      const data=await readUntilCancelled(controller.signal,async()=>{
+        const response=await fetch(url,{credentials:'same-origin',cache:'no-store',priority:'high',signal:controller.signal,
+          headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
+        return presentationResponse(response,controller.signal);
+      });
+      const check=data?.checkpoint;
+      if(!canRefreshInitiativeDebug(current)||check?.agent_id!==pageAgent||check.conversation_id!==current.conversationId
+          ||!Number.isSafeInteger(check.run_id)||check.run_id<=0||!/^[a-z_]{2,32}$/.test(check.state||'')
+          ||!Number.isFinite(Date.parse(check.observed_at))||initiativeSupersededRevisions.has(check.revision))return;
+      // A fresh checkpoint must never re-date old specialist or delivery evidence.
+      const state=check.state==='completed'&&check.verified_run_id!==check.run_id?'unverified':check.state;
+      current.readStatus+=' OB1 check · Run '+check.run_id+' · '+state.replaceAll('_',' ')+' · '+initiativeDebugTime(check.observed_at)+'.';
+    }catch{/* Keep the last good snapshot and its actual observation time. */}
+    finally{window.clearTimeout(timeout);}
   }
 
   async function refreshInitiativeDebug(current, automatic = false) {
+    if (window.VP3PageLeavingV1?.()) return;
     if (!canRefreshInitiativeDebug(current) || current.request || !requireCurrentConfiguration()) return;
     if(current.selected==='operator')void window.VP3PhoneWorkspaceV1?.refresh?.();
     const requestedAt = performance.now();
     if (automatic && current.refreshDue && requestedAt < current.refreshDue) return;
     window.clearTimeout(current.refreshTimer);
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(),25000);
+    const timeout = window.setTimeout(() => controller.abort(),8000);
     current.request = controller;
     current.refresh.disabled = true;
     if (!automatic || !current.snapshot) {
@@ -2217,12 +2277,13 @@
           headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
         return {status:response.status,data:response.ok ? await presentationResponse(response,controller.signal) : null};
       });
-      if (!canRefreshInitiativeDebug(current)) return;
+      if (initiativeDebug!==current) return;
       if (status === 401 || status === 403) {
         current.snapshot = null;
         closeInitiativeDebug();
         return;
       }
+      if (!canRefreshInitiativeDebug(current)) return;
       if (!data) {
         current.readStatus = `Diagnostic snapshot unavailable (HTTP ${status}). Retrying automatically.`;
         return;
@@ -2246,6 +2307,12 @@
         ? 'The diagnostic request timed out. Retrying automatically.' : 'The diagnostic request failed. Retrying automatically.';
     } finally {
       window.clearTimeout(timeout);
+      if(!received&&canRefreshInitiativeDebug(current)&&requireCurrentConfiguration()){
+        current.readStatus+=' Last full snapshot · '+initiativeDebugTime(current.snapshot?.observed_at)+'.';
+        current.readFailed=true;
+        updateInitiativeDebug();
+        await readAssessmentCheckpoint(current);
+      }
       if (initiativeDebug === current) {
         current.request = null;
         current.refresh.disabled = false;
@@ -2253,9 +2320,10 @@
         current.refreshFailures = received ? 0 : Math.min(2,(current.refreshFailures || 0)+1);
         updateInitiativeDebug();
         if (canRefreshInitiativeDebug(current)) {
-          const delay = debugRefreshInterval*2**current.refreshFailures;
+          const delay = received ? debugRefreshInterval : 5000;
           current.refreshDue = performance.now() + delay;
           current.refreshTimer = window.setTimeout(() => {
+            current.refreshTimer = null;
             current.refreshDue = null;
             void refreshInitiativeDebug(current,true);
           },delay);
@@ -2282,7 +2350,7 @@
 
   function fallBackToDebugReport(current, cause='rendering') {
     if (initiativeDebug !== current) return;
-    current.canvasAttempt++;
+    if (cause!=='display timeout') current.canvasAttempt++;
     window.clearTimeout(current.canvasTimer);
     current.canvasLoading=false;
     current.visual?.destroy();
@@ -2308,17 +2376,16 @@
       const asset = new URL(cfg.debugCanvas, location.href);
       if (asset.origin !== location.origin) throw new Error();
       if(attempt>1)asset.searchParams.set('retry',String(Date.now()));
-      // An unresolved import should not leave an empty screen. Permit a new
-      // attempt while retired imports are fenced out of this dialog.
+      // Keep a delayed import usable until a new attempt supersedes it.
       current.canvasTimer=window.setTimeout(()=>{
         if(live()&&!current.visual){fallBackToDebugReport(current,'display timeout');updateInitiativeDebug();}
       },12000);
-      const {mount} = await import(asset.href);
+      const {mount} = window.VP3BundledDDD || await import(asset.href);
       if (!live()) return;
       current.assetIssues.clear();
       current.panel.querySelector('[data-initiative-debug-copy-status]').textContent='';
       current.visual = mount(current.panel, {
-        conversationId: current.conversationId, agentId: pageAgent,
+        get conversationId() { return current.conversationId; }, agentId: pageAgent,
         specialists: debugSpecialists, live, recoveryEvidence, assessmentChanges, keySettings:cfg.debugKeySettings,
         assetIssue(name) {
           if(!live()||!['portrait','icons'].includes(name))return;
@@ -2337,6 +2404,33 @@
         updateInitiativeDebug();
       }
     }
+  }
+
+  function mountDebugTrace(current) {
+    const {panel,conversationId}=current;
+    const report=document.createElement('a');
+    const url=new URL('specialist-engagements.php',location.href);
+    url.searchParams.set('agent_id',String(pageAgent));
+    url.searchParams.set('conversation_id',String(conversationId));
+    report.href=url.href;report.textContent='Trace findings and test specialist delivery';
+    const trace=document.createElement('button');trace.type='button';trace.textContent='Include Gmail timeline in DDD';
+    trace.addEventListener('click',async()=>{
+      if(!canRefreshInitiativeDebug(current)||trace.disabled)return;
+      trace.disabled=true;current.gmailTrace='';updateInitiativeDebug();
+      try{
+        const endpoint=new URL('agent-finding-report.php',location.href);
+        endpoint.searchParams.set('agent_id',String(pageAgent));
+        endpoint.searchParams.set('conversation_id',String(conversationId));
+        endpoint.searchParams.set('specialist','gmail');endpoint.searchParams.set('format','trace');
+        const response=await fetch(endpoint,{credentials:'same-origin',cache:'no-store',redirect:'error'});
+        if(!response.ok||!response.headers.get('Content-Type')?.startsWith('text/plain'))throw Error();
+        const text=await response.text();
+        if(!canRefreshInitiativeDebug(current))return;
+        current.gmailTrace=text.slice(0,24000);updateInitiativeDebug();trace.textContent='Refresh Gmail timeline in DDD';
+      }catch{if(canRefreshInitiativeDebug(current))trace.textContent='Timeline unavailable · Retry';}
+      finally{trace.disabled=false;}
+    });
+    panel.querySelector('#initiativeDebugSpecialists').after(report,trace);
   }
 
   function openInitiativeDebug(conversationId) {
@@ -2369,31 +2463,6 @@
       '<details><summary>Feature activity in this Chat tab</summary><pre data-initiative-debug-features></pre></details>' +
       '<details data-initiative-debug-technical><summary>Full diagnostic report</summary><pre data-initiative-debug-report></pre></details>' +
       '<details data-initiative-debug-history hidden><summary>History</summary><pre data-initiative-debug-history-report></pre></details></div>';
-    if(conversationId>0){
-      const report=document.createElement('a');
-      const url=new URL('specialist-engagements.php',location.href);
-      url.searchParams.set('agent_id',String(pageAgent));
-      url.searchParams.set('conversation_id',String(conversationId));
-      report.href=url.href;report.textContent='Trace findings and test specialist delivery';
-      const trace=document.createElement('button');trace.type='button';trace.textContent='Include Gmail timeline in DDD';
-      trace.addEventListener('click',async()=>{
-        if(!canRefreshInitiativeDebug(current)||trace.disabled)return;
-        trace.disabled=true;current.gmailTrace='';updateInitiativeDebug();
-        try{
-          const endpoint=new URL('agent-finding-report.php',location.href);
-          endpoint.searchParams.set('agent_id',String(pageAgent));
-          endpoint.searchParams.set('conversation_id',String(conversationId));
-          endpoint.searchParams.set('specialist','gmail');endpoint.searchParams.set('format','trace');
-          const response=await fetch(endpoint,{credentials:'same-origin',cache:'no-store',redirect:'error'});
-          if(!response.ok||!response.headers.get('Content-Type')?.startsWith('text/plain'))throw Error();
-          const text=await response.text();
-          if(!canRefreshInitiativeDebug(current))return;
-          current.gmailTrace=text.slice(0,24000);updateInitiativeDebug();trace.textContent='Refresh Gmail timeline in DDD';
-        }catch{if(canRefreshInitiativeDebug(current))trace.textContent='Timeline unavailable · Retry';}
-        finally{trace.disabled=false;}
-      });
-      panel.querySelector('#initiativeDebugSpecialists').after(report,trace);
-    }
     const copy = panel.querySelector('[data-initiative-debug-copy]');
     const status = panel.querySelector('[data-initiative-debug-copy-status]');
     const confirmExport = message => {
@@ -2405,7 +2474,7 @@
     };
     const refresh = panel.querySelector('[data-initiative-debug-refresh]');
     refresh.disabled = conversationId === 0;
-    const current = {panel,conversationId,refresh,report:panel.querySelector('[data-initiative-debug-report]'),features:panel.querySelector('[data-initiative-debug-features]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
+    const current = {panel,conversationId,refresh,starting:conversationId===0 && !initiativeNewChat(true),report:panel.querySelector('[data-initiative-debug-report]'),features:panel.querySelector('[data-initiative-debug-features]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
       motionRuntime:panel.querySelector('[data-initiative-debug-motion-runtime]'),motionReport:panel.querySelector('[data-initiative-debug-motion-report]'),
       eyesStartup:panel.querySelector('[data-initiative-debug-eyes-startup]'),eyesStartupReport:panel.querySelector('[data-initiative-debug-eyes-startup-report]'),
       history:panel.querySelector('[data-initiative-debug-history]'),historyReport:panel.querySelector('[data-initiative-debug-history-report]'),
@@ -2415,6 +2484,7 @@
       detail:{title:panel.querySelector('#initiativeDebugDetailTitle'),status:panel.querySelector('[data-initiative-debug-detail-status]'),
         empty:panel.querySelector('[data-initiative-debug-detail-empty]'),list:panel.querySelector('.initiative-debug-detail dl'),
         groups:panel.querySelector('[data-initiative-debug-groups]')}};
+    if (conversationId>0) mountDebugTrace(current);
     const activity = panel.querySelector('.initiative-debug-activity');
     createDebugActivity(current,activity.querySelector('ul'));
     const motion = activity.querySelector('[data-initiative-debug-motion]');
@@ -2722,6 +2792,7 @@
   }
 
   function advanceInitiativeVoice() {
+    if (window.VP3PageLeavingV1?.()) return;
     const cid=liveConversation(),voice=window.VP3InitiativeVoice;
     if(!voice?.advance||cid===null||!initiativeMayAdvance(cid)||!Number.isSafeInteger(pageChatOwner)||pageChatOwner<1)return;
     void Promise.resolve(voice.advance({endpoint:cfg.endpoint,csrf:cfg.csrf,userId:pageChatOwner,
@@ -2761,7 +2832,7 @@
     const cancel = () => controller.abort(signal.reason);
     signal.addEventListener('abort',cancel,{once:true});
     const timeout = window.setTimeout(() => controller.abort(new DOMException('Background request timed out.', 'TimeoutError')),
-      action === 'initiative_tick' ? 150000 : 15000);
+      action === 'initiative_tick' ? 8000 : 15000);
     try {
       signal.throwIfAborted();
       return await readUntilCancelled(controller.signal,() => post(action,payload,controller.signal));
@@ -2821,6 +2892,7 @@
   }
 
   async function advanceInitiative() {
+    if (window.VP3PageLeavingV1?.()) return;
     if (navigator.onLine === false) return;
     advanceInitiativeVoice();
     const cid = liveConversation(true), health = initiativeHealth(initiativePumpHealth,cid);
@@ -2864,17 +2936,22 @@
       }
       const specialistScanUpdated = Boolean(result?.coordination && result.coordination !== 'not_due');
       if (initiativeDebug?.conversationId === cid
-        && (specialistScanUpdated || !['no_work','off','blocked','already_running','at_capacity'].includes(result?.reason))) {
+        && (specialistScanUpdated || !['queued','no_work','off','blocked','already_running','at_capacity'].includes(result?.reason))) {
         void refreshInitiativeDebug(initiativeDebug,true);
       }
       // Saved assistant messages use canonical Chat rendering, unread tags and
       // delivery cursors. This UI never manufactures a message or speaks it.
-      if (result?.ok === true && ['preparation','saved_delivery'].includes(result.step) && initiativeMaySync(cid)) {
+      const marker=Number.isSafeInteger(result?.sync_at)?[cid,revision,result.sync_at].join('/'):'';
+      if (result?.ok === true && (['preparation','saved_delivery'].includes(result.step)||(marker&&marker!==lastWorkerSync)) && initiativeMaySync(cid)) {
+        if(marker)lastWorkerSync=marker;
         const canonical = window.STONEFELLOW_CHAT_CONTINUITY_V87 || window.STONEFELLOW_CHAT_CONTINUITY;
         void Promise.resolve(canonical?.syncConversation?.(cid)).catch(() => {});
       }
     } catch (error) {
       if (currentTick() && error?.name !== 'AbortError') {
+        // A missing acknowledgement may still have reached the worker.
+        // Wait a full interval before issuing another wake after a timeout.
+        if(error?.name==='TimeoutError')initiativeLastTick=Date.now();
         initiativeError = 'The background connection was interrupted. The next check will retry.';
         if (error.message === 'initiative_settings_changed' || error.message === 'initiative_context_changed') {
           initiativePumpHealth = null;
@@ -3559,6 +3636,7 @@
   }
 
   async function refresh(force = false) {
+    if (window.VP3PageLeavingV1?.()) return;
     const signal = pageController.signal;
     if (navigator.onLine === false || participantContext() || signal.aborted || !requireCurrentConfiguration() || busy || (document.hidden && !force)) return;
     busy = true;
@@ -3724,7 +3802,7 @@
     // timer, open detail dialog and replay position. Browsers can throttle
     // timers, so catch up once on return without overlapping a pending read.
     const debug=initiativeDebug;
-    if (debug && initiativeDebugConversation()!==debug.conversationId) closeInitiativeDebug();
+    reconcileInitiativeDebug();
     if (!document.hidden) {
       resumeInitiativeConnection();
       if (debug && initiativeDebug===debug) {
@@ -3750,12 +3828,13 @@
       clearLiveContext();
     });
     window.addEventListener('vp3:chat-context-ready', () => {
+      reconcileInitiativeDebug();
       clearLiveContext();
       showAwaitingInitiativeHealth();
       if (liveConversation() !== null || initiativeNewChat()) void refresh();
     });
     window.addEventListener('vp3:chat-canvas-view-changed', () => {
-      closeInitiativeDebug();
+      reconcileInitiativeDebug();
       clearLiveContext();
       showAwaitingInitiativeHealth();
       if (liveConversation() !== null || initiativeNewChat()) void refresh();
@@ -3773,8 +3852,9 @@
       if (event.detail?.state === 'pending' && liveConversation() !== null) clearLiveContext({keepInitiative:true});
     });
   }
-  window.addEventListener('stonefellow:chat-context-changing', () => {
+  window.addEventListener('stonefellow:chat-context-changing', event => {
     noticeVoiceEpoch++;
+    if (initiativeDebug?.starting && event.detail?.initialRestore===true && initiativeDebugConversation()===0) return;
     closeInitiativeDebug();
   });
   window.addEventListener('stonefellow:agent-voice', event => {
@@ -3842,7 +3922,7 @@
   function participantChanged() {
     briefEpoch++;
     closePopup();
-    closeInitiativeDebug();
+    reconcileInitiativeDebug();
     readController?.abort();
     if (participantContext()) clearPrivatePresentation();
     else void refresh();

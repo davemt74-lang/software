@@ -21,7 +21,7 @@
     const accuracy=Number.isFinite(point?.accuracy)?' · ±'+Math.round(point.accuracy)+' m':'';
     return state+(fix?' · '+(live?'Last GPS '+fix:gpsAge(point.fix_at,now))+accuracy:'');
   }
-  const delivery=n=>!n?'No notification queued.':n.opened_epoch?'Notification opened.':n.client_observed_epoch?'Phone reported displaying the notification.':n.state==='uncertain'?'Send outcome uncertain · no automatic resend.':['failed','cancelled','expired'].includes(n.state)?'Notification '+n.state+'.':n.provider_accepted_epoch?'Push service accepted · display unconfirmed.':n.state==='retry'?'Delivery waiting to retry.':'Notification queued · display unconfirmed.';
+  const delivery=n=>!n?'No notification queued.':n.opened_epoch?'Notification opened.':n.client_observed_epoch?'Browser accepted the notification. Display is unconfirmed.':n.state==='uncertain'?'Send outcome uncertain · no automatic resend.':['failed','cancelled','expired'].includes(n.state)?'Notification '+n.state+'.':n.provider_accepted_epoch?'Push service accepted · display unconfirmed.':n.state==='retry'?'Delivery waiting to retry.':'Notification queued · display unconfirmed.';
   function render(host,trip,{announce=true}={}){
     if(!host)return;
     const t=trip?.current;

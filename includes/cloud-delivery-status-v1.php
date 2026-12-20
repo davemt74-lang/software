@@ -22,7 +22,8 @@ function vp3_delivery_status_v1(PDO $pdo,array $scope,int $now):array
     $owner=(int)($scope['owner_user_id']??0);
     $cid=(int)($scope['conversation_id']??0);
     if(!$owner||!$cid||$owner!==(int)($scope['user']['id']??0))return [];
-    $health=['minute'=>vp3_minute_status_v1($now,defined('STONEFELLOW_ROOT')?STONEFELLOW_ROOT.'/private/runtime-v125/workers':null)];
+    $health=['minute_backup'=>vp3_minute_status_v1($now,defined('STONEFELLOW_ROOT')?STONEFELLOW_ROOT.'/private/runtime-v125/workers':null,true),
+        'minute'=>vp3_minute_status_v1($now,defined('STONEFELLOW_ROOT')?STONEFELLOW_ROOT.'/private/runtime-v125/workers':null)];
     try{
         if(!schema_metadata_table_exists($pdo,'agent_main_feeds_v1'))return $health;
         $feed=vp3_saved_main_feed_v1($pdo,$owner);
@@ -35,7 +36,7 @@ function vp3_delivery_status_v1(PDO $pdo,array $scope,int $now):array
             $row=$q->fetch(PDO::FETCH_ASSOC);
             if(!$row)$health['main']=['result'=>'not_subscribed'];
             else{
-                $state=in_array($row['last_result'],['subscribed','uncertain','accepted','shown','not_displayed','retry','failed','expired','unavailable'],true)
+                $state=in_array($row['last_result'],['subscribed','uncertain','accepted','shown','opened','not_displayed','retry','failed','expired','unavailable'],true)
                     ? $row['last_result']:'unknown';
                 $health['main']=['result'=>$state]+vp3_delivery_timing_v1($now,(int)$row['post_epoch'],(int)$row['attempt_epoch'],
                     (int)$row['accepted_epoch'],(int)$row['observed_at']);

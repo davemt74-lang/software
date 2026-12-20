@@ -1,11 +1,13 @@
 // Read-only DDD visualization. The presentation controller owns identity,
 // polling, lease expiry and exports. Nothing here starts specialist work.
+const bundled=import.meta.dddAssets;
+const baseURL=new URL(bundled?.base || import.meta.url,document.baseURI);
 const asset = name => {
-  const url = new URL(name, import.meta.url);
-  url.search = new URL(import.meta.url).search;
+  const url = new URL(name, baseURL);
+  url.search = baseURL.search;
   return url.href;
 };
-const [{icons}] = await Promise.all([
+const [{icons:glyphs}] = bundled ? [bundled] : await Promise.all([
   import(asset('chat-ddd-icons-v1.js')).catch(()=>({icons:{}})),
   new Promise((resolve, reject) => {
     const sheet = document.createElement('link');
@@ -19,7 +21,7 @@ const [{icons}] = await Promise.all([
 const portrait = asset('assets/ddd-agent-v1.webp');
 const icon = name => '<svg class="ddd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-  (icons[name] || icons.Activity || '<circle cx="12" cy="12" r="9"/><path d="M6 12h12"/>') + '</svg>';
+  (glyphs[name] || glyphs.Activity || '<circle cx="12" cy="12" r="9"/><path d="M6 12h12"/>') + '</svg>';
 const control = (key, symbol, label, text = '') => '<button type="button" data-do="' + key +
   '" aria-label="' + label + '" title="' + label + '">' + icon(symbol) + text + '</button>';
 const el = (tag, cls, text) => {
@@ -843,7 +845,7 @@ export function mount(panel,options) {
     },{signal,once:true});
     img.src=portrait;
   });
-  if(!icons.Activity)options.assetIssue?.('icons');
+  if(!glyphs.Activity)options.assetIssue?.('icons');
   const badge=el('span','ddd-status');
   const mark=el('span','ddd-logo');
   mark.innerHTML='<svg viewBox="0 0 36 32" aria-hidden="true"><path fill="#009cf6" d="M1 2h8q4 0 6 4l5 10-6 13Z"/><path fill="#006bda" d="M14 29 25 6q2-4 6-4h4L22 29Z"/></svg>VP3';

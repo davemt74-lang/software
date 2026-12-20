@@ -582,6 +582,14 @@ async function testBackgroundCadence(){
       held.release();
       await page.waitForFunction(()=>!document.querySelector('[data-agent-worker-details] .vp3-orb-initiative-actions button')?.disabled);
       assert.equal(f.realWork,deliveryOnly?0:1);
+      await page.evaluate(()=>{window.VP3PageLeavingV1=()=>true;});
+      await page.clock.runFor(35000);
+      assert.equal(f.ticks.length,2,'replacement document must not race a new background POST');
+      await page.evaluate(()=>{window.VP3PageLeavingV1=()=>false;});
+      const resumed=page.waitForRequest(isInitiativeTick);
+      await page.clock.runFor(32000);
+      await resumed;
+      assert.ok(f.ticks.length>2,'a cancelled departure resumes checks');
       assert.equal(await page.evaluate(()=>window.speechCalls),0);
       assert.deepEqual(f.errors,[]);
       console.log('PASS hidden Chat keeps the '+(deliveryOnly?'30-second delivery':'15-second work')+' interval without overlapping a pending request');
@@ -1099,13 +1107,16 @@ async function testInitiativeLoop(){
     assert.deepEqual(recovering.diagnosticReads,[42,42,42]);
     assert.equal(await history.evaluate(node=>node.open),false);
     await earlier.waitFor({state:'hidden'});
-    assert.match(report,/^Report updated · (?!No snapshot received).+\nPage navigation started · /);
+    assert.match(report,/^Browser observed · .+\nReport updated · (?!No snapshot received).+\nPage navigation started · /);
     await page.clock.fastForward(1500); // Copying later must keep the last successful snapshot time.
 
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedDebug=text;}}}));
     await panel.getByRole('button',{name:'Copy report',exact:true}).click();
     await panel.getByRole('status').getByText('Copied.').waitFor();
-    assert.equal(await page.evaluate(()=>window.copiedDebug),'Initiative Debug\n'+report+'\n\nHistory\n'+await earlier.textContent());
+    const copied=await current.textContent();
+    assert.equal(copied.split('\n')[1],report.split('\n')[1],'copy preserves the server snapshot timestamp');
+    assert.notEqual(copied.split('\n')[0],report.split('\n')[0],'copy records a fresh browser observation');
+    assert.equal(await page.evaluate(()=>window.copiedDebug),'Initiative Debug\n'+copied+'\n\nHistory\n'+await earlier.textContent());
     assert.doesNotMatch(await page.evaluate(()=>window.copiedDebug),/PRIVATE_/);
     await history.getByText('History',{exact:true}).click();
     await earlier.waitFor();

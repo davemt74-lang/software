@@ -78,6 +78,8 @@ if($child){
     $responseStatus=$scenario['status']??200;
     $responseBody=$scenario['body']??json_encode(['voice_id'=>'fixture-voice','name'=>'Fixture Voice']);
     $_SERVER['REQUEST_METHOD']=($scenario['mode']??'warm')==='stream'?'GET':'POST';
+    session_save_path($root);
+    if(!session_start())throw new \RuntimeException('Could not start disposable session.');
     $_GET=[];$_SESSION=[];
     if($_SERVER['REQUEST_METHOD']==='GET'){
         $token=str_repeat('a',48);$_GET['token']=$token;

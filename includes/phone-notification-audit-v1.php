@@ -66,11 +66,11 @@ function vp3_phone_notification_explanation_v1(array $event,array $status,int $n
 {
     $started=(int)$event['send_started_epoch'];$created=(int)$event['created_epoch'];
     $reason=match(true){
-        (int)$event['opened_epoch']>0=>'Opened on the phone.',
-        (int)$event['client_observed_epoch']>0=>'The phone reported displaying the alert.',
+        (int)$event['opened_epoch']>0=>'Opened in VP3 Phone.',
+        (int)$event['client_observed_epoch']>0=>'The browser accepted the notification request. Display on the phone is unconfirmed.',
         ($event['preview_result']??'')==='display_failed'=>'The phone could not display this alert. Check notification permission on the phone and send a test.',
         ($event['preview_result']??'')==='preview_failed'=>'The phone could not load a verified description. Check the connection and open the item from notification history.',
-        (int)$event['provider_accepted_epoch']>0=>'The push service accepted the alert. The phone has not reported displaying it.',
+        (int)$event['provider_accepted_epoch']>0=>'The push service accepted the alert. Browser acceptance is unconfirmed.',
         ($event['last_code']??'')==='draft_grouped'=>'Included in a grouped email draft notification.',
         ($event['last_code']??'')==='reminder_rescheduled'=>'A later reminder replaced this notification.',
         ($event['last_code']??'')==='draft_reviewed'=>'You reviewed this draft before the phone alert was sent.',
@@ -142,7 +142,7 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
         };
         $row['send_started_epoch']=(int)$e['send_started_epoch'];
         $row['reason']=$codes[$e['last_code']]??($e['last_code']!==''?'The notification could not complete. Review notification setup.':'');
-        if($row['stage']==='expired'&&$row['state']!=='expired'){$row['reason']='The notification window expired without a display report.';$row['retry_at']=0;}
+        if($row['stage']==='expired'&&$row['state']!=='expired'){$row['reason']='The notification window expired without a browser receipt.';$row['retry_at']=0;}
         $items[]=$row;
     }
     return ['items'=>$items,'retention_days'=>30,'available'=>true];

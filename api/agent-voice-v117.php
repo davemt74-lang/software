@@ -410,6 +410,10 @@ $action = (string)($input['action'] ?? 'ticket');
 if ($action === 'warm') {
     $agentId = max(0, (int)($_GET['agent'] ?? $input['agent'] ?? 0));
     [$apiKey, $voiceId, $modelId, $outputFormat, $credentialState, $voiceSource] = stonefellow_voice_v117_settings($user, $agentId);
+    // Provider verification can take seconds. Release the lock after authentication
+    // and before any upstream I/O. Never restore a stale copy of session data.
+    $warmSession=session_id();
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $verification = stonefellow_voice_v244_verify($apiKey, $voiceId);
     $ready = !empty($verification['ready']);
     $verified=!empty($verification['verified']);
@@ -431,10 +435,21 @@ if ($action === 'warm') {
             $voiceName=trim((string)($home['voice_profile']['voice']??'HomeServer local voice'));
             $error='';
             $readinessAuthority='homeserver-speech-status';
-            stonefellow_voice_v234_provider_set($agentId,$selectedSource,$home);
         }
     }
-    if($ready&&$selectedSource==='elevenlabs')stonefellow_voice_v234_provider_set($agentId,'elevenlabs');
+    $_SESSION=[];
+    $opened=$warmSession!==''&&session_start(['use_cookies'=>false,'use_trans_sid'=>false,
+        'use_strict_mode'=>true,'cache_limiter'=>'']);
+    if(function_exists('reset_current_user_cache'))reset_current_user_cache();
+    $live=$opened&&hash_equals($warmSession,session_id())?current_user():null;
+    if(!$live||(int)$live['id']!==(int)$user['id']||!has_permission('chat.access',$live)
+        ||!chat_settings_agent_voice_enabled_v237($voicePdo,$live)
+        ||!hash_equals(csrf_token(),(string)($input['csrf_token']??''))){
+        if($opened)session_write_close();
+        stonefellow_voice_v117_json(['ok'=>false,'error'=>'Session expired.'],419);
+    }
+    if($ready)stonefellow_voice_v234_provider_set($agentId,$selectedSource,$selectedSource==='homeserver_local'?$home:[]);
+    session_write_close();
 
     if (!$ready && !in_array($credentialState, ['environment','saved','missing'], true)) {
         $error = ai_credential_state_message($credentialState, 'ElevenLabs');

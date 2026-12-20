@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 const {chromium,webkit} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
 const origin = 'https://ddd.test';
@@ -99,6 +100,11 @@ try {
     if(url.pathname==='/api/cognitive-presentation-v510.php'){
       if(url.searchParams.get('action')==='initiative_diagnostics'){
         reads.push(url);
+        if(url.searchParams.get('scope')==='assessment' && fault!==403){
+          return route.fulfill({json:{ok:true,checkpoint:{agent_id:2,conversation_id:wrong?61:59,
+            observed_at:new Date().toISOString(),run_id:13268,verified_run_id:12920,
+            revision:'a'.repeat(32),state:'completed'}}});
+        }
         if(fault)return route.fulfill({status:fault,json:{ok:false,error:'SECRET_RESPONSE'}});
         return route.fulfill({json:{ok:true,diagnostics:adjustSnapshot(snapshot())}});
       }
@@ -107,13 +113,85 @@ try {
     }
     return route.fulfill({json:{ok:true,private:'SECRET_RESPONSE'}});
   });
+  // Replay a host that stops returning assets and both diagnostics after Chat opens.
+  const embedded=execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',
+    "require 'includes/chat-fast-open-v1.php';echo vp3_chat_ddd_assets_v1();"],
+    {cwd:new URL('../',import.meta.url),encoding:'utf8'});
+  assert.ok(embedded.includes('data-ddd-embedded'));
+  const blocked=[],scopes=[];
+  let unstick;
+  const stalled=new Promise(resolve=>{unstick=resolve;});
+  const offline=async route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html.replace('</body>',()=>embedded+'</body>')});
+    if(url.pathname.startsWith('/chat-ddd-')){blocked.push(url.pathname);return route.abort();}
+    if(url.searchParams.get('action')==='initiative_diagnostics'&&scopes.length<2){
+      scopes.push(url.searchParams.get('scope')||'full');
+      await stalled;
+      return route.abort().catch(()=>{});
+    }
+    return route.fallback();
+  };
+  await page.route(origin+'/**',offline);
   await page.goto(origin);
+  await page.evaluate(()=>{
+    const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87;
+    runtime.isRestoring=()=>true;
+  });
+  await open();
+  await locator('.ddd-viz').waitFor();
+  await page.evaluate(()=>{
+    window.firstDDD=document.querySelector('.ddd-viz');
+    window.dispatchEvent(new CustomEvent('stonefellow:chat-context-changing',{detail:{initialRestore:true}}));
+    window.STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring=()=>false;
+    window.dispatchEvent(new Event('vp3:chat-context-ready'));
+  });
+  assert.ok(await page.evaluate(()=>firstDDD.isConnected),'local report follows the first authorized restore');
+  await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled,null,{timeout:16000});
+  assert.deepEqual(scopes,['full','assessment']);
+  assert.deepEqual(blocked,[],'no separate core DDD assets are needed');
+  await locator('[data-initiative-debug-copy]').click();
+  const stalledReport=await page.evaluate(()=>window.report);
+  assert.match(stalledReport,/No snapshot received/);
+  assert.match(stalledReport,/DDD display · Dashboard/);
+  assert.doesNotMatch(stalledReport,/SECRET_/);
+  unstick();
+  await page.waitForFunction(()=>document.querySelector('.ddd-objective')?.innerText.includes('Prepare morning briefing'),null,{timeout:9500});
+  assert.ok(await page.evaluate(()=>firstDDD.isConnected),'automatic retry fills the same dashboard');
+  await page.evaluate(()=>{
+    const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87;
+    runtime.isRestoring=()=>true;
+    window.dispatchEvent(new Event('vp3:chat-canvas-view-changed'));
+    runtime.isRestoring=()=>false;
+    window.dispatchEvent(new Event('vp3:chat-context-ready'));
+  });
+  assert.ok(await page.evaluate(()=>firstDDD.isConnected),'same conversation restore');
+  await page.evaluate(()=>{window.cid=61;window.dispatchEvent(new Event('vp3:chat-context-ready'));});
+  assert.equal(await locator('.chat-initiative-debug').count(),0,'new id clears old diagnostics');
+  await page.unroute(origin+'/**',offline);
+  // A standalone module may finish after the compact fallback is already usable.
+  const delayed=async route=>{await settle(12500);return route.fallback();};
+  await page.route('**/chat-ddd-live-v1.js*',delayed);
+  await page.reload();await open();
+  await locator('.vp3-ddd-compact button').waitFor({timeout:14500});
+  await locator('.ddd-viz').waitFor();
+  assert.ok(!await locator('.vp3-ddd-compact').isVisible(),'late dashboard attaches without manual retry');
+  await page.unroute('**/chat-ddd-live-v1.js*',delayed);
+  console.log('PASS DDD initial restore, stalled diagnostics and checkpoint, local report, automatic recovery, identity fence and late display');
+  reads.length=0;
+  await page.reload();
   await open();
   await locator('.ddd-viz').waitFor();
   await countWires(3);
   await page.waitForFunction(()=>document.querySelector('.ddd-person').naturalWidth>0);
   await locator('.pose-dots').waitFor();
   await settle(350);
+  // Background refreshes re-announce the same owner and canvas.
+  await page.evaluate(()=>{window.originalDDD=document.querySelector('.ddd-viz');});
+  for (const type of ['vp3:chat-canvas-view-changed','vp3:participant-task-context','vp3:participant-selection-changed','vp3:chat-context-ready']) {
+    await page.evaluate(type=>window.dispatchEvent(new CustomEvent(type,{detail:{participant_id:-1}})),type);
+    assert.ok(await page.evaluate(()=>window.originalDDD.isConnected && window.originalDDD.closest('dialog').open),type);
+  }
   const sections=[];
   async function suite(name,run) {
     let count=0;
@@ -266,9 +344,15 @@ try {
     expiry=45000;phase='Read specialist findings';await refresh();await countWires(1);
     fault=503;await refresh();await countWires(0);
     check(await text('.ddd-status')==='Read failed' && await active()===0,'failed snapshot');
+    const notice=()=>text('[data-initiative-debug-read]');
+    assert.match(await notice(),/Last full snapshot .*OB1 check · Run 13268 · unverified/);
+    assert.equal(reads.at(-1).searchParams.get('scope'),'assessment');
+    assert.equal(reads.at(-1).searchParams.get('conversation_id'),'59');
     fault=0;wrong=true;phase='Wrong conversation';await refresh();
+    assert.doesNotMatch(await notice(),/Run 13268/);
     check(!((await text('.ddd-viz')).includes(phase)) && await wires()===0,'reject different conversation');
     wrong=false;phase='Recovered';await refresh();await countWires(1);
+    assert.equal(await notice(),'');
     check(await title.innerText()==='Recovered','recovery');
     const beforeHidden=reads.length;
     const visibility=hidden=>page.evaluate(value=>{

@@ -1088,7 +1088,7 @@
       locationNotice=ownerLive?'Keep this page open for live updates.':tripActive?(ownerShare?.active(d.id)?'Waiting for fresh GPS to continue this trip.':'Trip paused. Resume with a fresh GPS reading.'):'Your last shared location · live updates are paused.';
       if(tripActive&&trip.recovery_ready!==true)locationNotice+=' Run Database Upgrade to resume.';
     }
-    if(notice)locationNotice+=' '+(notice.opened_epoch?'Notification opened.':notice.client_observed_epoch?'Phone reported displaying the notification.':notice.provider_accepted_epoch?'Push service accepted the notification; display is unconfirmed.':['failed','cancelled','expired'].includes(notice.state)?'Notification '+notice.state+'.':'Notification queued; display is unconfirmed.');
+    if(notice)locationNotice+=' '+(notice.opened_epoch?'Notification opened.':notice.client_observed_epoch?'Browser accepted the notification. Display is unconfirmed.':notice.provider_accepted_epoch?'Push service accepted the notification; display is unconfirmed.':['failed','cancelled','expired'].includes(notice.state)?'Notification '+notice.state+'.':'Notification queued; display is unconfirmed.');
     summary.append(element('p',locationNotice,'phone-detail-meta'));
     if (focused) (Array.from(actions.children).find(b => b.dataset.action === focused) || actions.firstElementChild)?.focus({preventScroll:true});
   }

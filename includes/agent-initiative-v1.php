@@ -747,7 +747,6 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
     try{
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
-        $specialistCycle=$selectedRefs===null&&$discoverSpecialists?vp3_specialist_cycle_tick_v1($pdo,$live,$policy,time()):null;
         require_once __DIR__.'/agent-ob1-executive-v1.php';
         if(vp3_ob1_assessment_pending_v1($pdo,$live,$policy,true)){
             $pdo->commit();
@@ -774,6 +773,9 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
                 return;
             }
         }
+        // A second wake must not advance specialist inputs while OB1 is using
+        // them or while a source-change recovery is still backing off.
+        $specialistCycle=$selectedRefs===null&&$discoverSpecialists?vp3_specialist_cycle_tick_v1($pdo,$live,$policy,time()):null;
         $liveRevision=vp3_initiative_live_revision_v1($pdo,$live,$policy);
         $engagementRevision=vp3_initiative_engagement_revision_v1($pdo,$live,$policy);
         $availability=vp3_initiative_availability_v1(vp3_initiative_owner_context_v1($pdo,$live,$policy,false));
@@ -2450,6 +2452,18 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }
         $summary=$reason==='assessment_sources_changed'?'The sources changed during assessment.':'Initiative work could not be verified.';
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,$summary,$withheld,$reason,$retryable);
+        if(!$planning&&$e instanceof Vp3InitiativeSourcesChangedV1&&($payload['tool']??null)==='brainstorm.explore'
+            &&!empty($receipt['receipt_id'])&&empty($receipt['duplicate'])&&!$retryable){
+            // Only a finalized failed attempt can schedule a fresh, deduplicated snapshot.
+            try{
+                require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
+                $receipt['source_refresh']=vp3_brainstorm_schedule_v1($pdo,$user,$binding,$payload);
+            }catch(Throwable $refreshError){
+                $receipt['source_refresh']='unavailable';
+                if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.brainstorm_refresh_unavailable',
+                    ['run_id'=>(int)$run['id'],'error_class'=>get_class($refreshError)]);
+            }
+        }
         if(!$planning&&isset($payload['ob1_assessment_run_id'])&&!empty($receipt['receipt_id'])&&empty($receipt['duplicate'])){
             try{vp3_initiative_brainstorm_wake_changed_v1($pdo,(int)$user['id'],$binding);}
             catch(PDOException $error){

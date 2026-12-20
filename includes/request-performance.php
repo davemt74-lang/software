@@ -77,6 +77,8 @@ function request_performance_snapshot_v1(): bool
             'chat.php','upgrade.php','admin/process-debug-v1.php','api/agent-top-of-mind-v1.php',
             'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php'=>true,
             'api/profile-calls-pa3c.php','api/profile-speech-pa4a.php'=>$action==='owner_state',
+            'api/chat-notifications-brain-v240.php'=>in_array($action,['attention','profile_attention_state','history'],true),
+            'api/reward-tray-v110.php'=>in_array($action,['','state'],true),
             'api/artist-recordings-v198.php'=>$action==='library',
             'api/cognitive-presentation-v510.php'=>in_array($action,['','state','initiative_diagnostics'],true),
             'api/team-chat-v109.php','api/team-chat-v320.php'=>in_array($action,['','poll'],true),
@@ -91,6 +93,10 @@ function request_performance_snapshot_v1(): bool
         'api/agent-proactive-v93.php'=>['list','tasks'],
         'api/agent-phone-shell-v1.php','api/chat-v236.php'=>['activity'],
         'api/chat-notifications-brain-v240.php'=>['doorbell_list','profile_attention_state','state','doorbell_presence'],
+        // These actions only write database state. The controllers still check
+        // CSRF, page ownership and grants. Never include arm, cancel or settings.
+        'api/phone-test-mode-v1.php'=>['tab'],
+        'api/agent-reminders-v1.php'=>['claim','ack'],
         'api/main-feed-push-v1.php','api/agent-development-chat-v1.php'=>['status'],
         'api/coding-canvas-v1.php'=>['list','resume'],
         'api/agent-task-controls-v1.php'=>['replacement_pending'],
@@ -125,6 +131,23 @@ function request_performance_tick_guard_v1(int $owner,int $agent,int $conversati
     if(@flock($lock,LOCK_EX|LOCK_NB,$busy))return $lock;
     fclose($lock);
     return $busy?false:null;
+}
+
+/** A polling transaction may yield to an interactive edit. Keep the canonical
+ * owner lock order and restore the exact connection setting, even on a throw. */
+function request_performance_poll_transaction_v1(PDO $pdo,callable $work):mixed
+{
+    if($pdo->inTransaction()||$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql')return $work();
+    $previous=(int)$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
+    if($previous<=1)return $work();
+    $pdo->exec('SET SESSION innodb_lock_wait_timeout=1');
+    try{return $work();}
+    finally{$pdo->exec('SET SESSION innodb_lock_wait_timeout='.$previous);}
+}
+
+function request_performance_poll_busy_v1(Throwable $error):bool
+{
+    return $error instanceof PDOException&&in_array((int)($error->errorInfo[1]??0),[1205,1213],true);
 }
 
 function request_performance_finish_response(): void

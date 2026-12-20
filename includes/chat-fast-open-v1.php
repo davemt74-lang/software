@@ -42,9 +42,9 @@ function vp3_chat_fast_open_v1(string $html):string
     foreach($styles as $file)$optional[parse_url(url('/'.$file),PHP_URL_PATH)]=true;
     $main=parse_url(url('/chat.js'),PHP_URL_PATH);
     $youtube=parse_url(url('/chat-youtube-v1.js'),PHP_URL_PATH);
-    $syncYoutube=str_contains($html,'<script src="'.url('/chat-youtube-v1.js').'?');
+    $hasChatYoutube=str_contains($html,'<script src="'.url('/chat-youtube-v1.js').'?');
     return preg_replace_callback('~<script\b([^<>]*?) src="([^"]+)"([^<>]*)></script>|<link rel="stylesheet"[^<>]*? href="([^"]+)">~i',
-        static function(array $m)use($sources,$optional,$critical,$main,&$seen,$last,$youtube,$syncYoutube):string{
+        static function(array $m)use($sources,$optional,$critical,$main,&$seen,$last,$youtube,$hasChatYoutube):string{
             $end=$m[0][1]+strlen($m[0][0]);
             $m=array_column($m,0);
             if(isset($m[4])){
@@ -59,7 +59,7 @@ function vp3_chat_fast_open_v1(string $html):string
                 return '<link media="print" onload="this.media=\'all\'" '.substr($m[0],6);
             }
             $path=parse_url($m[2],PHP_URL_PATH);
-            if($syncYoutube&&$path===$youtube&&str_contains($m[0],' defer'))return '';
+            if($hasChatYoutube&&$path===$youtube&&str_contains($m[0],' defer'))return '';
             if(isset($seen[$path])){
                 if($seen[$path])return '';
                 $seen[$path]=true;
@@ -71,4 +71,35 @@ function vp3_chat_fast_open_v1(string $html):string
             if(!$body||stripos($body,'</script')!==false)return $m[0];
             return '<script'.$m[1].' data-chat-embedded="'.$sources[$path].'"'.$m[3].'>'.$body."\n</script>";
         },$html,-1,$count,PREG_OFFSET_CAPTURE)??$html;
+}
+
+/** The read-only dashboard opens from Chat even when the host stops serving new requests.
+ * Use the same ES module as the standalone route. Load optional 3D assets on demand.
+ */
+function vp3_chat_ddd_assets_v1():string
+{
+    $assets=[];
+    foreach(['chat-ddd-live-v1.css','chat-ddd-icons-v1.js','chat-ddd-live-v1.js'] as $name){
+        $path=dirname(__DIR__).'/'.$name;
+        $body=is_readable($path)?file_get_contents($path):false;
+        if(!$body || preg_match('~</(?:style|script|template)~i',$body))return '';
+        $assets[]=$body;
+    }
+    [$css,$icons,$dashboard]=$assets;
+    return '<template id="vp3-ddd-style"><style>'.$css.'</style></template>'
+        .'<script type="module" async data-ddd-embedded>'."\n".$icons."\n"
+        .'import.meta.dddAssets={icons,base:window.VP3_COGNITIVE_PRESENTATION_V510.debugCanvas};'."\n"
+        .$dashboard."\n".<<<'JS'
+window.VP3BundledDDD=Object.freeze({
+  mount(panel,options){
+    const template=document.getElementById('vp3-ddd-style');
+    if(template){
+      document.head.append(template.content.cloneNode(true));
+      template.remove();
+    }
+    return mount(panel,options);
+  }
+});
+</script>
+JS;
 }

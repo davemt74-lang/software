@@ -71,6 +71,20 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         vp3_main_push_observed_v1($db,compact('event','proof'),$now);
         vp3_main_push_observed_v1($db,compact('event','proof'),$now+1);
         ppd_check($control('status',$identity)['observed']===$now,'display acknowledgement is single-use');
+        $tap=vp3_phone_push_b64_v1(random_bytes(32));
+        $opened=['action'=>'test_opened','event'=>$event,'proof'=>$tap];
+        $readTap=static fn()=>vp3_phone_sql_v1($db,'SELECT opened_epoch FROM vp3_main_receipts_v2 WHERE event_ref=?',[$event])->fetchColumn();
+        ppd_check((bool)vp3_phone_sql_v1($db,'SELECT open_hash FROM vp3_main_receipts_v2 WHERE event_ref=?',[$event])->fetchColumn(),
+            'worker registers an independent opening receipt for a Main Feed test');
+        vp3_main_push_observed_v1($db,$opened,$now+1);
+        ppd_check(!$readTap()&&$control('status',$identity)['result']==='shown','a guessed tap cannot turn browser acceptance into a verified opening');
+        vp3_phone_sql_v1($db,'UPDATE vp3_main_receipts_v2 SET open_hash=? WHERE event_ref=?',[hash('sha256',$tap),$event]);
+        vp3_main_push_observed_v1($db,$opened,$now+601);
+        ppd_check(!$readTap(),'expired test taps are ignored');
+        vp3_main_push_observed_v1($db,$opened,$now+2);
+        vp3_main_push_observed_v1($db,$opened,$now+3);
+        vp3_main_push_observed_v1($db,compact('event','proof'),$now+4);
+        ppd_check((int)$readTap()===$now+2&&$control('status',$identity)['result']==='opened','tap is single use and a late browser receipt cannot downgrade it');
         $post(11);
         $busy=static fn()=>vp3_phone_push_transport_result_v1('retry','provider_busy',503,30,true);
         // The worker schedules from completion time. Encryption can cross a second boundary.

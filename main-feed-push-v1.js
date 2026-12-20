@@ -19,10 +19,10 @@
     transport_unavailable:'The server cannot send alerts. Check its PHP runtime in Admin → Phone.'
   };
   const outcomes={not_displayed:'The device could not display the last alert. Check notification settings.',queued:'Test queued. Waiting for the worker.',accepted:'Push service accepted the alert. Display unconfirmed.',
-    shown:'This app reported showing the last notification.',uncertain:'The last send could not be confirmed.',
+    opened:'Main Feed test opened on this device.',shown:'The browser accepted the last notification. Display is unconfirmed.',uncertain:'The last send could not be confirmed.',
     failed:'The last alert failed. Check Admin → Phone.',retry:'Waiting to retry delivery.',expired:'Subscription expired. Reconnect to resume.',
     unavailable:'The last delivery check failed. The worker will check again.'};
-  let reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
+  let testUntil=0,reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
   const store=id=>'vp3-main-receipts:'+app.pathname+':'+id;
   function hint(message){
     const bell=document.getElementById?.('chatNotificationButton');
@@ -65,8 +65,8 @@
     button.disabled=busy||(!on&&(!data.application_server_key||data.state==='off'||Notification.permission==='denied'));
     test.hidden=!on;
     test.disabled=busy||data.state!=='ready'||data.result==='queued';
-    const seconds=Number.isSafeInteger(data.display_seconds)&&data.result==='shown'?' Display receipt +'+data.display_seconds+'s.':'';
-    const detail=outcomes[data.result]||'';
+    const seconds=Number.isSafeInteger(data.display_seconds)&&data.result==='shown'?' Browser receipt +'+data.display_seconds+'s.':'';
+    const detail=(outcomes[data.result]||'')+(data.result==='shown'&&Date.now()<testUntil?' Tap the test notification to verify opening.':'');
     say((on?'On for this device. ':'')+(issue||(detail||'Send a test to check delivery.'))+
       (issue&&on&&detail?' '+detail:'')+seconds);
   }
@@ -121,7 +121,8 @@
       if(ok&&data)render();
       if(!ok){button.hidden=false;button.textContent='Check again';button.disabled=false;test.hidden=true;data=null;}
       if(ok&&data&&!host.closest('[hidden]')){
-        const watching=['queued','accepted','uncertain','retry'].includes(data.result);
+        const watching=['queued','accepted','uncertain','retry'].includes(data.result)
+          ||(data.result==='shown'&&Date.now()<testUntil);
         timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(check);},watching?3000:60000);
       }
     }
@@ -175,7 +176,7 @@
       const wrap=document.createElement('div');head.replaceWith(wrap);wrap.append(head,host);
       button.addEventListener('click',event=>{if(event.isTrusted)void run(toggle);});
       test.addEventListener('click',event=>{if(event.isTrusted&&data?.subscribed)void run(async()=>{
-        data=await send('test',{installation:data.installation});
+        data=await send('test',{installation:data.installation});testUntil=Date.now()+90000;
       });});
       document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!drawer.hidden)void run(check);});
     }

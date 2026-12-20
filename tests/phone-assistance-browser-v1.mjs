@@ -52,7 +52,7 @@ try{
   const chat=async data=>ok(await post(main.request,'/api/chat.php',{...context,...data,csrf_token:owner.csrf},mainHeaders));
   const activity=()=>chat({action:'activity',phone_updates:true});
   const notices=(await activity()).phone_updates;
-  assert.equal(notices.length,1);assert.match(notices[0].speech,/Dave.+12 minutes ago/);
+  assert.deepEqual(notices,[],'heartbeat gaps stay in diagnostics');
   assert.deepEqual((await activity()).phone_updates,[]);
   const message="Why am I not getting notifications on Dave's phone?";
   const turn=await chat({action:'send',message,input_mode:'text',idempotency_key:randomUUID()});
@@ -107,7 +107,11 @@ try{
   assert.equal(count(),1,'repeated reloads only read the existing event');
   assert.doesNotMatch(await result.innerText(),/Verified/);
   sql('vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=? WHERE source_type=\'test\'",[$now]);');
-  await wait('Verified. The phone reported this test displayed.');
+  await wait('The browser accepted this test. Display on the phone is unconfirmed.');
+  assert.doesNotMatch(await result.innerText(),/Verified|reported this test displayed/);
+  await wait('Tap this test on the phone to verify opening.');
+  sql('vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET opened_epoch=? WHERE source_type=\'test\'",[$now]);');
+  await wait('Test opened in VP3 Phone.');
   assert.equal(count(),1);
   await ownerPage.setViewportSize({width:390,height:844});
   await link('Open settings').click();

@@ -5614,11 +5614,51 @@
     historyNewerPager.addEventListener('click',()=>void loadNewerHistory());
     thread.insertBefore(historyNewerPager,next?.isConnected?next:null);
   }
+  // An unread landing point can be many pages behind the newest saved posts.
+  // Paint it first, then fetch one bounded recent page through the original high-water
+  // mark. Keep LOAD MORE at the gap. The live cursor may already have advanced.
+  async function loadMainFeedTail(page,stillCurrent) {
+    const cid=conversationId,through=page.latest_message_id,cursor=page.after_message_id;
+    if(historyPaging!==page||!stillCurrent()||!contextReady||earlierHistoryRead||!page.has_newer
+      ||!Number.isSafeInteger(through)||through>=Number.MAX_SAFE_INTEGER
+      ||!Number.isSafeInteger(cursor)||cursor<1||through<=cursor||!initiativeIdentityMatchesV1())return;
+    const control=new AbortController();
+    historySourceReads.add(control);
+    const timeout=setTimeout(()=>control.abort(),9000);
+    const current=()=>!control.signal.aborted&&stillCurrent()&&contextReady&&cid===conversationId
+      &&initiativeIdentityMatchesV1()&&historyPaging===page&&!earlierHistoryRead;
+    try{
+      const data=await readChat({action:'load',conversation_id:cid,before_message_id:through+1,
+        through_message_id:through},control.signal);
+      if(!current()||Number(data.conversation?.id)!==cid)return;
+      const latest=historyPage(data),rows=data.messages;
+      if(!latest||!Array.isArray(rows)||!rows.length||rows.length>15||
+          latest.latest_message_id!==through||latest.after_message_id!==through||
+          Number(rows.at(-1)?.id)!==through||Number(rows[0]?.id)!==latest.before_message_id||
+          rows.some((row,i)=>!Number.isSafeInteger(Number(row.id))||Number(row.id)<=Number(rows[i-1]?.id||0)))return;
+      const present=new Set([...thread.querySelectorAll('[data-chat-message-id],[data-history-finding]')]
+        .map(el=>Number(el.dataset.chatMessageId||el.dataset.historyFinding)));
+      const top=thread.scrollTop;
+      for(const row of rows){
+        if(!current())return;
+        if(Number(row.id)<=cursor||present.has(Number(row.id)))continue;
+        const element=renderSavedHistoryMessage(row);
+        if(element)insertHistoryMessage(element,row.id);
+      }
+      const end=latest.before_message_id-1;
+      historyPaging={...page,has_newer:end>cursor,gapUntil:end,tailLoaded:true};
+      renderHistoryPager();
+      thread.scrollTop=top;
+      markChatCanvasSync(cid,chatRevision,'complete');
+    }catch{/* A failed or withdrawn read leaves the original, authorized pager intact. */}
+    finally{clearTimeout(timeout);historySourceReads.delete(control);}
+  }
   async function loadNewerHistory() {
     if(earlierHistoryRead||!historyPaging?.has_newer||!contextReady)return;
-    const cid=conversationId,revision=chatRevision,cursor=historyPaging.after_message_id,through=historyPaging.latest_message_id;
+    const cid=conversationId,revision=chatRevision,authority=historyAuthority,cursor=historyPaging.after_message_id,through=historyPaging.gapUntil??historyPaging.latest_message_id;
     const controller=new AbortController();earlierHistoryRead=controller;const button=historyNewerPager;
-    const current=()=>cid===conversationId&&revision===chatRevision&&contextReady&&initiativeIdentityMatchesV1()&&historyParticipant<=0;
+    const current=()=>cid===conversationId&&revision===chatRevision&&authority===historyAuthority
+      &&contextReady&&initiativeIdentityMatchesV1()&&historyParticipant<=0&&!window.VP3ParticipantContinuity?.selectedContext?.();
     button.disabled=true;button.textContent='LOADING NEWER POSTS…';
     const timeout=setTimeout(()=>controller.abort(),30000);
     try {
@@ -5785,7 +5825,11 @@
     if(briefSlots.length)checkHistoryFindings(briefSlots,conversationId,historyIsCurrent,true);
     if(findingSlots.length)checkHistoryFindings(findingSlots,conversationId,historyIsCurrent);
     const resumePage=historyPaging;
-    if(initialRestore && ['older','newer'].includes(resumePage?.resume_history)){
+    if(!sourceMessageId&&!draftSourceMessageId&&resumePage?.has_newer&&Number(cfg.mainFeedConversationId)===conversationId){
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(revision===chatRevision&&historyIsCurrent())void loadMainFeedTail(resumePage,historyIsCurrent);
+      }));
+    }else if(initialRestore && ['older','newer'].includes(resumePage?.resume_history)){
       const resume=()=>{
         if(revision!==chatRevision||!historyIsCurrent()||historyPaging!==resumePage||!contextReady)return;
         if(resumePage.resume_history==='older')void loadEarlierHistory();
@@ -5835,7 +5879,8 @@
       ?{state:canvasMessageStatus.state,at:canvasMessageStatus.at,reason:canvasMessageStatus.reason}:null;
     const known=ready&&canvasActivityStatus?.revision===chatRevision&&canvasActivityStatus.conversationId===conversationId
       ?canvasActivityStatus.knownLatestMessageId:null;
-    return {view,ready,busy:Boolean(busy),observedThrough:ready?lastLoadedMessageId:0,
+    return {view,ready,busy:Boolean(busy),observedThrough:ready?(historyPaging?.has_newer&&!historyPaging.tailLoaded
+        ?Number(historyPaging.after_message_id)||0:lastLoadedMessageId):0,
       ...(known===null?{}:{knownLatestMessageId:known}),lastSync,
       renderedMessageIds:ids.filter(id=>Number.isSafeInteger(id)&&id>0&&thread.querySelector(
         '[data-chat-conversation-id="'+conversationId+'"][data-chat-message-id="'+id+'"][data-chat-message-role="assistant"]')),

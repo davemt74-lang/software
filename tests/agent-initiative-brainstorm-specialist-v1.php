@@ -202,4 +202,19 @@ $staleResult=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($stale)
 $q=$pdo->prepare('SELECT result_json FROM agent_workflow_actions WHERE run_id=?');$q->execute([$stale]);
 canvas_pipeline_check(!$staleResult['ok']&&!str_contains((string)$q->fetchColumn(),
     'Never commit this stale idea'),'A mid-inference source change cannot persist or dispatch a stale creative idea');
+canvas_pipeline_check(($staleResult['receipt']['source_refresh']??'')==='queued',
+    'changed private context queues a new snapshot after rejecting the stale result');
+$next=canvas_pipeline_runs('initiative.prepare');$fresh=end($next);
+$replacement=json_decode($fresh['goal'],true,32,JSON_THROW_ON_ERROR);
+canvas_pipeline_check($fresh['id']>$stale&&($replacement['brainstorm_rebuild']??0)===1&&$replacement['report']===false
+    &&vp3_brainstorm_schedule_v1($pdo,$owner,$binding)==='already_handled','one private replacement per revision');
+foreach([2,3] as $depth){
+    $pdo->prepare('UPDATE agent_memory_items SET memory_text=? WHERE id=?')->execute(['Changed again '.$depth,$id]);
+    $paid=false;
+    $retry=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim((int)$fresh['id']),
+        static function()use(&$paid):string{$paid=true;return '{}';},null,false);
+    canvas_pipeline_check(!$paid&&!$retry['ok']&&($retry['receipt']['source_refresh']??null)===($depth===2?'queued':'already_handled'),
+        'stale inputs detected before inference, at most two automatic replacements');
+    $next=canvas_pipeline_runs('initiative.prepare');$fresh=end($next);
+}
 echo 'INITIATIVE_BRAINSTORM_SPECIALIST=PASS ('.($checks-$creativeStart).' cases)'.PHP_EOL;

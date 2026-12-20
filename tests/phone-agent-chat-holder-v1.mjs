@@ -183,7 +183,7 @@ try {
   await page.getByText('Last test: The push service accepted the test. Display on this device is not confirmed.',{exact:true}).waitFor();
   device.push.delivery.last_test.client_observed_epoch=Math.floor(Date.now()/1000);
   await wake();
-  await page.getByText('Last test: This installation reported showing the test notification.',{exact:true}).waitFor();
+  await page.getByText('Last test: This browser accepted the test notification. Display on the phone is unconfirmed.',{exact:true}).waitFor();
   assert.equal(resolutions.length,0,'display status never opens a private source');
   await toggle.uncheck();
   await page.getByText('Notifications are Off for this connection.',{exact:true}).waitFor();
@@ -334,7 +334,7 @@ try {
   const history=page.locator('#phone-push-history');
   await history.getByText('Private reply · Phone could not show the alert',{exact:true}).waitFor();
   assert.equal(await history.getByRole('button').count(),1,'history cannot open pending or differently bound notifications');
-  await history.getByText('Task reminder · Installation reported showing',{exact:true}).waitFor();
+  await history.getByText('Task reminder · Browser accepted · display unconfirmed',{exact:true}).waitFor();
   await history.getByText('Shared list · Queued',{exact:true}).waitFor();
   await history.getByRole('button',{name:/Open Private reply/}).click();
   await notifiedTurn.getByText(historicPushTurn.reply,{exact:true}).waitFor();

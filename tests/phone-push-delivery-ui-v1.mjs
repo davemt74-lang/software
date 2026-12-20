@@ -121,7 +121,7 @@ await test('fresh worker availability and provider acceptance never claim device
  d.push.delivery.ready=true;d.push.delivery.worker.state='observed';d.push.delivery.last_test=receipt(d,{state:'accepted',provider_accepted_epoch:Math.floor(Date.now()/1000)});b.bind(d);assert.match(b.elements.get('phone-push-test-state').textContent,/push service accepted.*Display on this device is not confirmed/);assert.doesNotMatch(b.elements.get('phone-push-test-state').textContent,/delivered|showing|opened/);await b.dispose();
 });
 await test('client display reports and authenticated opens have distinct truthful labels',async()=>{
- const b=await ready();let d=structuredClone(b.device);d.push.delivery.last_test=receipt(d,{state:'accepted',client_observed_epoch:Math.floor(Date.now()/1000)});b.bind(d);assert.match(b.elements.get('phone-push-test-state').textContent,/installation reported showing/);assert.equal(b.resolved.length,0,'Status alone does not open private content');d.push.delivery.last_test.opened_epoch=Math.floor(Date.now()/1000);b.bind(d);assert.match(b.elements.get('phone-push-test-state').textContent,/opened in VP3 Phone/);assert.equal(b.resolved.length,0);await b.dispose();
+ const b=await ready();let d=structuredClone(b.device);d.push.delivery.last_test=receipt(d,{state:'accepted',client_observed_epoch:Math.floor(Date.now()/1000)});b.bind(d);assert.match(b.elements.get('phone-push-test-state').textContent,/browser accepted the test notification\. Display on the phone is unconfirmed/);assert.equal(b.resolved.length,0,'Status alone does not open private content');d.push.delivery.last_test.opened_epoch=Math.floor(Date.now()/1000);b.bind(d);assert.match(b.elements.get('phone-push-test-state').textContent,/opened in VP3 Phone/);assert.equal(b.resolved.length,0);await b.dispose();
 });
 await test('duplicate clicks share one in-flight test and explicit retry reuses its idempotency key',async()=>{
  const gate=defer(),b=await ready({request:()=>gate.promise});const first=b.click('phone-push-test');await flush();await b.click('phone-push-test');assert.equal(b.calls.length,1);gate.reject(Error('uncertain private endpoint'));await first;assert.doesNotMatch(b.elements.get('phone-push-test-state').textContent,/private endpoint/);assert.match(b.elements.get('phone-push-test-state').textContent,/could not be confirmed/);
@@ -134,7 +134,7 @@ await test('accepted and uncertain tests allow a fresh request after the deliver
  for(const state of ['accepted','uncertain'])for(const polled of [false,true]){
   const b=await ready({request:(_action,_body,{receipt})=>receipt({state})});await b.click('phone-push-test');const previous=b.calls[0].request_id;
   if(polled){const d=structuredClone(b.device);d.push.delivery.last_test=receipt(d,{state});b.bind(d);}
-  b.advanceClock(301000);await b.wake();assert.match(b.elements.get('phone-push-test-state').textContent,/window expired without a display report/);
+  b.advanceClock(301000);await b.wake();assert.match(b.elements.get('phone-push-test-state').textContent,/window expired without a browser receipt/);
   b.setHandler((_action,_body,{receipt})=>receipt({event_ref:'c'.repeat(32),expires_epoch:Math.floor(Date.now()/1000)+900}));await b.click('phone-push-test');
   assert.notEqual(b.calls[1].request_id,previous);assert.match(b.elements.get('phone-push-test-state').textContent,/queued/);await b.dispose();
  }

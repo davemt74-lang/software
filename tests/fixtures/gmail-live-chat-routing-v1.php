@@ -295,4 +295,20 @@ if (in_array('--emit-push-chat',$argv,true)) {
     $projected=agent_connection_gmail_inbox_chat_history_v1($pdo,$owner,70,56,$readPost->fetchAll());
     echo 'SCHEDULED_CHAT='.json_encode(['message'=>$projected[0],'updates'=>agent_connection_gmail_inbox_update_state_v1($pdo,$scope)['inbox_updates']],JSON_THROW_ON_ERROR)."\n";
 }
+$later=['subscription'=>$pushSettings['subscription'],'message'=>['data'=>base64_encode(json_encode(['emailAddress'=>$mailbox,'historyId'=>906]))]];
+$due();
+$busyResult=null;
+$busyScan=static function(...$args)use($pdo,$pushSettings,$later,$pushHttp,&$busyResult):array{
+    if(str_ends_with((string)parse_url($args[1],PHP_URL_PATH),'/history')){
+        $busyResult=vp3_gmail_push_receive_v1($pdo,$later,$pushSettings,$pushHttp);
+    }
+    return $pushHttp(...$args);
+};
+$reads=count($pushReads);
+agent_connection_gmail_inbox_sweep_v1($pdo,1,$busyScan);
+inbox_check($busyResult===503&&count($pushReads)===$reads+1&&$reviewRow()['history_id']==='905'
+    && $reviewRow()['next_check_at']<=gmdate('Y-m-d H:i:s',time()+16),'overlapping hint preserves one active claim and schedules an early catch-up');
+inbox_check(vp3_gmail_push_receive_v1($pdo,$later,$pushSettings,$pushHttp)===503
+    && $reviewRow()['history_id']==='905' && $reviewRow()['next_check_at']<=gmdate('Y-m-d H:i:s',time()+16),
+    'provider lag leaves cursor unchanged with local retry and Google redelivery');
 foreach ($pushSettings as $k=>$v) putenv('VP3_GMAIL_PUSH_'.strtoupper($k));

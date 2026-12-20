@@ -302,9 +302,9 @@ function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$v
 }
 
 /** One stable context has one canonical private Brainstorming assignment. */
-function vp3_brainstorm_schedule_v1(PDO $pdo,array $user,array $binding): string
+function vp3_brainstorm_schedule_v1(PDO $pdo,array $user,array $binding,?array $superseded=null): string
 {
-    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding):string{
+    return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$superseded):string{
         vp3_initiative_owner_lock_v1($pdo,$user);
         if(vp3_initiative_runtime_runs_v1($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($binding),$binding,
             pending:true,opportunityLane:'brainstorm'))return 'already_handled';
@@ -316,6 +316,16 @@ function vp3_brainstorm_schedule_v1(PDO $pdo,array $user,array $binding): string
         $goal=['binding'=>$binding,'tool'=>'brainstorm.explore','primary'=>$ref,'sources'=>[$ref=>$source['revision']],
             'canonical_sources'=>[$ref=>$source['revision']],'report'=>false,'opportunity_lane'=>'brainstorm',
             'focus'=>'Explore useful connections and creative opportunities across the permitted specialist briefs.'];
+        if($superseded!==null){
+            // A replacement is a new job, built from authorized inputs under the owner lock.
+            // Never replay the old prompt or make a new key for identical evidence.
+            $depth=$superseded['brainstorm_rebuild']??0;
+            if(!is_int($depth)||$depth<0||$depth>=2||($superseded['sources']??null)===$goal['sources']
+                ||($superseded['primary']??null)!==$ref||($superseded['binding']??null)!==$binding
+                ||($superseded['tool']??null)!=='brainstorm.explore'||($superseded['opportunity_lane']??null)!=='brainstorm'
+                ||($superseded['report']??null)!==false)return 'already_handled';
+            $goal['brainstorm_rebuild']=$depth+1;
+        }
         $key=hash('sha256',json_encode([$binding,'brainstorm.explore',$ref,$goal['sources']],JSON_THROW_ON_ERROR));
         return vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$goal,$key)?'queued':'already_handled';
     });

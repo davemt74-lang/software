@@ -44,6 +44,11 @@ try {
       const request=route.request(),url=new URL(request.url());
       if(url.origin!==origin)return route.abort();
       const name=url.pathname;
+      if (name.startsWith('/chat-ddd-'))return route.abort();
+      if (url.searchParams.get('action')==='initiative_diagnostics') {
+        await barrier;
+        return route.abort().catch(()=>{});
+      }
       if(name==='/chat-media-v86.css'||name==='/chat-youtube-v1.js'){
         held.push(name);await barrier;
         return route.continue().catch(()=>{});
@@ -106,10 +111,23 @@ try {
       assert.equal(sent,1,'Send dispatched before the optional assets returned');
       for(let i=0;i<30&&!briefs;i++)await wait(30);
       assert.equal(briefs,1,'exactly one independent verification');
+      // The core diagnostics must work before optional media, the CSS and the first
+      // server snapshot arrive. The owner and conversation do not change here.
+      await page.waitForFunction(()=>!!window.VP3BundledDDD && !!window.VP3_COGNITIVE_PRESENTATION,null,{timeout:6800});
+      await page.evaluate(()=>document.activeElement.blur());
+      await page.keyboard.press('d');await page.keyboard.press('d');await page.keyboard.press('d');
+      await page.locator('.ddd-viz').waitFor({timeout:5500});
+      await page.evaluate(()=>{
+        window.dispatchEvent(new Event('vp3:chat-canvas-view-changed'));
+        window.dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:-1}}));
+      });
+      assert.ok(await page.locator('.ddd-viz').isVisible());
+      await page.locator('[data-initiative-debug-close]').click({timeout:3500});
       assert.equal(await page.locator('[data-history-finding="100"]').count(),1);
       assert.equal(await page.locator('[data-chat-message-id="100"]').count(),0);
       assert.match(await page.locator('[data-history-finding="100"]').innerText(),/Morning Brief/);
       release();
+      await page.waitForFunction(()=>typeof window.VP3_CHAT_YOUTUBE_V1?.command==='function',null,{timeout:6500});
       await page.locator('[data-chat-message-id="100"]').waitFor({state:'attached',timeout:9000});
       assert.doesNotMatch(await page.locator('#chatThread').innerText(),/PRIVATE_BRIEF|PRIVATE_MARKER/);
       assert.deepEqual(errors,[]);
@@ -150,7 +168,7 @@ try {
   assert.match(report,/chat-v236.php/);
   assert.doesNotMatch(report,/PRIVATE_UNKNOWN|PRIVATE_TOKEN|Existing Main Feed post/);
   await account.close();
-  console.log('PASS authenticated Chat and SQLite history, held CSS and media, single load, Send, trace and server timing');
+  console.log('PASS authenticated Chat and SQLite history, held CSS and media, DDD without a server snapshot, single load, Send, trace and server timing');
 }finally{
   await browser?.close();server?.kill();rmSync(temp,{recursive:true,force:true});
 }

@@ -4569,21 +4569,21 @@
       pairs.push(['One-minute worker',states[minute.state]+age+duration]);
       if(minute.last_success&&displayTime(minute.last_success))pairs.push(['Last complete minute pass',displayTime(minute.last_success)]);
     }
-    const results={not_subscribed:'No subscription',subscribed:'Subscribed',upgrade_required:'Database upgrade needed',queued:'Queued',retry:'Retry scheduled',accepted:'Provider accepted',shown:'Display confirmed',not_displayed:'Device could not display',expired:'Expired',sending:'Sending',claimed:'Claimed',failed:'Failed',uncertain:'Outcome uncertain',cancelled:'Cancelled',unavailable:'Unavailable',unknown:'Unknown'};
+    const results={not_subscribed:'No subscription',subscribed:'Subscribed',upgrade_required:'Database upgrade needed',queued:'Queued',retry:'Retry scheduled',accepted:'Provider accepted',shown:'Browser accepted · display unconfirmed',opened:'Test opened',not_displayed:'Device could not display',expired:'Expired',sending:'Sending',claimed:'Claimed',failed:'Failed',uncertain:'Outcome uncertain',cancelled:'Cancelled',unavailable:'Unavailable',unknown:'Unknown'};
     for(const [label,value] of [['Main Feed alert',stats?.main],['Connected phone alert',stats?.phone]]){
       if(!value||!Object.hasOwn(results,value.result))continue;
       const details=[results[value.result]];
       if(value.created_at&&displayTime(value.created_at))details.push(displayTime(value.created_at));
-      for(const [key,what] of [['attempt_seconds','attempt'],['accepted_seconds','accepted'],['displayed_seconds','display receipt']]){
+      for(const [key,what] of [['attempt_seconds','attempt'],['accepted_seconds','accepted'],['displayed_seconds','browser receipt']]){
         const elapsed=value[key];
         if(Number.isSafeInteger(elapsed)&&elapsed>=0)details.push(what+' +'+elapsed+'s');
       }
-      if(value.result!=='not_displayed'&&value.accepted_seconds!=null&&value.displayed_seconds==null)details.push('Display unconfirmed');
+      if(!['opened','not_displayed'].includes(value.result)&&value.accepted_seconds!=null&&value.displayed_seconds==null)details.push('Display unconfirmed');
       pairs.push([label,details.join(' · ')]);
     }
     const day=stats?.main_day;
     if(day&&['total','prompt','rejected','unconfirmed'].every(k=>Number.isSafeInteger(day[k])&&day[k]>=0)&&day.total){
-      pairs.push(['Main Feed sends · 24h',day.prompt+' of '+day.total+' displayed within 5s · '+day.unconfirmed+' unconfirmed · '+day.rejected+' display failures']);
+      pairs.push(['Main Feed sends · 24h',day.prompt+' of '+day.total+' browser receipts within 5s · '+day.unconfirmed+' unconfirmed · '+day.rejected+' display failures']);
     }
     if(stats?.unavailable===true)pairs.push(['Delivery timing','Could not verify']);
     const why={prepared:'Call prepared for dispatch',owner_permission:'Owner permission is off',recipient_permission:'Earlier recipient-permission check blocked the call',recipient_opted_out:'A recorded do-not-call request blocks this number',

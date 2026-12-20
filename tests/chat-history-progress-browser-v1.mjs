@@ -12,7 +12,7 @@ const base=oldFixture.match(/const html=`([\s\S]*?)`;/)?.[1];assert.ok(base&&!ba
 const shell=await fs.readFile(new URL('../chat-legacy-v108.php',import.meta.url),'utf8');
 const startup=shell.match(/<div id="chatStartupProgress"[\s\S]*?<\/script>/)?.[0];
 assert.ok(startup,'Use the initial counter from the real page template');
-const html=base.replace('<div id="chatWelcome">',startup+'<div id="chatWelcome">').replace('</style>','#chatThread{height:650px;max-height:calc(100vh - 180px);overflow-y:auto;flex:none}</style>').replace('</body>', '<aside class="vp3-orb-root"><button type="button" class="vp3-orb-ball" aria-label="Open Agent Chat"><span class="vp3-public-orb"></span></button><span class="vp3-orb-state"><span data-orb-voice-state>Ready</span></span></aside><script>window.VP3_CHAT_MESSAGE_UNREAD_V1={endpoint:"/api/agent-chat-read-v1.php"};window.VP3_ORB_CONFIG={ownerKey:"1",workingAttentionBinding:"owner-session"};</script><link rel="stylesheet" href="/agent-orb.css"><script src="/chat-loading-progress-v1.js"></script><link rel="stylesheet" href="/chat-message-unread-v1.css"><script src="/chat-message-unread-v1.js"></script></body>');
+const html=base.replace('initialConversationId:35','mainFeedConversationId:37,initialConversationId:35').replace('<div id="chatWelcome">',startup+'<div id="chatWelcome">').replace('</style>','#chatThread{height:650px;max-height:calc(100vh - 180px);overflow-y:auto;flex:none}</style>').replace('</body>', '<aside class="vp3-orb-root"><button type="button" class="vp3-orb-ball" aria-label="Open Agent Chat"><span class="vp3-public-orb"></span></button><span class="vp3-orb-state"><span data-orb-voice-state>Ready</span></span></aside><script>window.VP3_CHAT_MESSAGE_UNREAD_V1={endpoint:"/api/agent-chat-read-v1.php"};window.VP3_ORB_CONFIG={ownerKey:"1",workingAttentionBinding:"owner-session"};</script><link rel="stylesheet" href="/agent-orb.css"><script src="/chat-loading-progress-v1.js"></script><link rel="stylesheet" href="/chat-message-unread-v1.css"><script src="/chat-message-unread-v1.js"></script></body>');
 // Open the real Connections page, rendered against an isolated inbox delivery.
 const connectionsFixture=new URL('./fixtures/gmail-inbox-initial-page-v1.php',import.meta.url);
 const inboxPage=execFileSync(process.env.VP3_PHP_BINARY||'php',[connectionsFixture.pathname,'app=gmail',JSON.stringify({
@@ -50,9 +50,10 @@ try{
      return route.fulfill({json:{ok:true,conversation:{id:35},messages:[{id:18,role:'assistant',message:'Gmail inbox update for this scan'}]}});
     }
     const forward=input.after_message_id||(!input.before_message_id&&input.conversation_id===37?32:0);
-    const end=input.conversation_id===36?1001:forward?Math.min(125,forward+15):Math.min(125,(input.before_message_id||126)-1),start=input.conversation_id===36?1001:forward?forward+1:Math.max(1,end-14);
+    const bound=input.through_message_id||125;
+    const end=input.conversation_id===36?1001:forward?Math.min(bound,forward+15):Math.min(125,(input.before_message_id||126)-1),start=input.conversation_id===36?1001:forward?forward+1:Math.max(1,end-14);
     const messages=Array.from({length:end-start+1},(_,i)=>({id:start+i,role:'assistant',message:'Saved message '+(start+i)}));
-    return route.fulfill({json:{ok:true,conversation:{id:input.conversation_id},messages,history_page:{version:1,limit:15,has_more:start>1&&input.conversation_id!==36,before_message_id:start,has_newer:input.conversation_id===37&&end<125,after_message_id:end,latest_message_id:input.conversation_id===36?1001:125,oldest_unread_message_id:input.conversation_id===37&&!input.before_message_id&&!input.after_message_id?33:0}}}).catch(()=>{});
+    return route.fulfill({json:{ok:true,conversation:{id:input.conversation_id},messages,history_page:{version:1,limit:15,has_more:start>1&&input.conversation_id!==36,before_message_id:start,has_newer:input.conversation_id===37&&end<bound,after_message_id:end,latest_message_id:input.conversation_id===36?1001:125,oldest_unread_message_id:input.conversation_id===37&&!input.before_message_id&&!input.after_message_id?33:0}}}).catch(()=>{});
    }
    return route.fulfill({json:{ok:true,conversations:[],updates:[],messages:[]}}).catch(()=>{});
   });
@@ -100,11 +101,15 @@ try{
    assert.equal(await page.locator('#chatThread .message').count(),1);assert.equal(await page.locator('#chatThread .message').innerText().then(t=>t.includes('Saved message 1001')),true,'An old page cannot reappear after a Chat switch');
    await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY.openConversation(37));
    await page.locator('[data-chat-message-id="33"] [data-chat-message-new]').waitFor();
+   await page.clock.runFor(500);
+   await page.locator('[data-chat-message-id="125"]').waitFor({timeout:5000});
+   assert.deepEqual(await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY.chatCanvasStatus([33,60,125]).renderedMessageIds),[33,125]);
+   assert.equal(requests.filter(r=>r.conversation_id===37&&r.before_message_id===126).length,1);
    const firstNew=await page.locator('[data-chat-message-id="33"]').boundingBox(),view=await page.locator('#chatThread').boundingBox();
    assert.ok(firstNew.y>=view.y-1&&firstNew.y<view.y+180,'Opening lands on the oldest NEW post, including when unread posts span pages');
-   assert.equal(await page.locator('#chatThread .message').count(),15);assert.equal(acks.length,0,'Automatic positioning never marks unread posts read');
+   assert.equal(await page.locator('#chatThread .message').count(),30);assert.equal(acks.length,0,'Automatic positioning never marks unread posts read');
    assert.equal(await page.getByRole('button',{name:'LOAD OLDER POSTS',exact:true}).count(),1);
-   for(let count=15;count<93;){
+   for(let count=30;count<93;){
     await page.getByRole('button',{name:'LOAD MORE',exact:true}).click();count=Math.min(93,count+15);
     await page.waitForFunction(expected=>document.querySelectorAll('#chatThread .message').length===expected,count);
    }

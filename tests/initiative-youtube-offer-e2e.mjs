@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {attachWorkerClock} from './fixtures/initiative-worker-clock-v1.mjs';
 import {spawn} from 'node:child_process';
 import {cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import net from 'node:net';
@@ -266,6 +267,7 @@ echo '<!doctype html><button id="newChatButton">New Chat</button><div id="chatHi
 `);
 const php=process.env.VP3_PHP_BINARY||'php';
 let logs='';
+attachWorkerClock(temp);
 const server=spawn(php,['-S',`127.0.0.1:${port}`,'-t',temp,router],{env:{...process.env,
   VP3_IMAGE_TEST_DSN:'sqlite:'+join(temp,'youtube.sqlite'),VP3_YOUTUBE_API_KEY:'fixture_youtube_api_key_unused',
   VP3_INITIATIVE_HTTP_MEDIA:'1',

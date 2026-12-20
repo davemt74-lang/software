@@ -77,10 +77,9 @@ assert.ok(
   chatCss.includes('@import url("site-branding.css?v=1");'),
   'Main Feed may retain the shared branding layer for non-logo rules'
 );
-assert.ok(
-  sharedBrandingCss.includes('@import url("site-branding-runtime.php?v=1");'),
-  'shared branding CSS may retain the runtime endpoint for compatibility'
-);
+assert.doesNotMatch(sharedBrandingCss,/site-branding-runtime\.php/i,
+  'shared branding CSS must not start a blocking PHP request');
+assert.match(sharedBrandingCss,/\.site-brand-logo\s*\{/,'shared static logo rules remain available');
 assert.match(runtimeBranding, /VP3 application shell uses fixed text branding/, 'runtime branding must no longer replace VP3 with an uploaded legacy logo');
 assert.doesNotMatch(runtimeBranding, /background-image|color:transparent|text-indent:-9999px/, 'runtime branding must not visually hide the VP3 shell brand');
 

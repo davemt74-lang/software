@@ -57,23 +57,33 @@ function vp3_top_of_mind_image_projection_v1(array $view,array $row,int $owner,i
 }
 
 /** Read only canonical owner/Agent/Chat-bound image job and asset receipts. */
+/** The generation identifier is opaque. Mixed legacy collations must neither reject
+ * the join nor make keys differing in case or trailing spaces compare equal. */
+function vp3_top_of_mind_image_jobs_v1(PDO $pdo,int $owner,int $agentId,int $cid):array
+{
+    $sameKey=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
+        ?'CAST(r.source_key AS BINARY)=CAST(g.generation_id AS BINARY)'
+        :'r.source_key COLLATE BINARY=g.generation_id';
+    $query=$pdo->prepare("SELECT g.*,r.updated_at AS workflow_updated_at FROM agent_image_generations_v1 g
+        JOIN chat_conversations c ON c.id=g.conversation_id AND c.user_id=g.owner_user_id
+            AND COALESCE(c.user_agent_id,0)=g.agent_id
+        JOIN agent_workflow_runs r ON r.id=g.run_id AND r.owner_user_id=g.owner_user_id
+            AND COALESCE(r.agent_id,0)=g.agent_id AND r.source_kind='image_generation'
+            AND $sameKey AND r.capability_key='images.generate'
+            AND r.execution_target='cloud' AND r.origin='chat'
+        WHERE g.owner_user_id=? AND g.agent_id=? AND g.conversation_id=?
+        ORDER BY g.run_id DESC LIMIT 10");
+    $query->execute([$owner,$agentId,$cid]);
+    return $query->fetchAll(PDO::FETCH_ASSOC);
+}
+
 function vp3_top_of_mind_image_status_v1(PDO $pdo,array $user,int $agentId,int $cid,int $now): ?array
 {
     if($cid<1||$agentId<0||(int)($user['id']??0)<1||!table_exists('agent_image_generations_v1')
         ||!table_exists('agent_workflow_runs'))return null;
     require_once __DIR__.'/agent-image-generation-v1.php';
     $owner=(int)$user['id'];
-    $query=$pdo->prepare("SELECT g.*,r.updated_at AS workflow_updated_at FROM agent_image_generations_v1 g
-        JOIN chat_conversations c ON c.id=g.conversation_id AND c.user_id=g.owner_user_id
-            AND COALESCE(c.user_agent_id,0)=g.agent_id
-        JOIN agent_workflow_runs r ON r.id=g.run_id AND r.owner_user_id=g.owner_user_id
-            AND COALESCE(r.agent_id,0)=g.agent_id AND r.source_kind='image_generation'
-            AND r.source_key=g.generation_id AND r.capability_key='images.generate'
-            AND r.execution_target='cloud' AND r.origin='chat'
-        WHERE g.owner_user_id=? AND g.agent_id=? AND g.conversation_id=?
-        ORDER BY g.run_id DESC LIMIT 10");
-    $query->execute([$owner,$agentId,$cid]);
-    foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
+    foreach(vp3_top_of_mind_image_jobs_v1($pdo,$owner,$agentId,$cid) as $row){
         try{
             $view=vp3_image_view_v1($pdo,$user,$row);
             $messageId=0;

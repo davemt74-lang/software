@@ -286,7 +286,9 @@ try {
   assert.equal(countChats(),3);
   // Exercise admission separately from the full page. No background fetch
   // should be sent before first paint or after its caller has aborted.
-  const traffic=await context.newPage();
+  const traffic=await browser.newPage();
+  await traffic.clock.install({time:new Date('2025-05-01T12:00:00Z')});
+  await traffic.clock.pauseAt(new Date('2025-05-01T12:00:30Z'));
   await traffic.route(origin+'/traffic-test',r=>r.fulfill({contentType:'text/html',
     body:'<script>window.STONEFELLOW_CHAT={mainFeedConversationId:8,userId:1,agentId:0,workingAttentionBinding:"fixture"};'+
       'window.started=[];window.finish=[];window.fetch=url=>{started.push(url);return new Promise(r=>finish.push(r))};</script>'+
@@ -303,12 +305,25 @@ try {
     void fetch('/api/agent-phone-shell-v1.php',{method:'POST',body:JSON.stringify({action:'activity'})});
     void fetch('/api/agent-task-controls-v1.php',{method:'POST',body:JSON.stringify({action:'replace'})});
   });
-  assert.equal(await traffic.evaluate(()=>started.length),5);
+  // Load, Send and Replace bypass the queue. Attention and phone activity
+  // have priority over optional settings but share a single warm-up slot.
+  assert.deepEqual(await traffic.evaluate(()=>started),[
+    '/api/chat-v236.php','/api/chat-v236.php','/api/agent-task-controls-v1.php']);
+  assert.equal(await traffic.evaluate(()=>VP3ChatStartupRequestsV1.snapshot().queued),8);
   await traffic.evaluate(()=>dispatchEvent(new Event('vp3:chat-context-ready')));
-  await traffic.waitForFunction(()=>started.length===8);
+  await traffic.clock.runFor(500);
+  assert.deepEqual(await traffic.evaluate(()=>started.slice(3)),['/api/chat-notifications-brain-v240.php?action=attention']);
+  await traffic.evaluate(()=>finish[3]());
+  assert.deepEqual(await traffic.evaluate(()=>started.slice(4)),['/api/agent-phone-shell-v1.php']);
+  await traffic.evaluate(()=>finish[4]());
+  await traffic.clock.runFor(1999);
+  assert.equal(await traffic.evaluate(()=>started.length),6);
+  await traffic.clock.runFor(11);
+  assert.equal(await traffic.evaluate(()=>started.length),8);
+  assert.equal(await traffic.evaluate(()=>VP3ChatStartupRequestsV1.snapshot().peak),3);
   assert.equal(await traffic.evaluate(()=>VP3ChatStartupRequestsV1.snapshot().queued),3);
   await traffic.evaluate(()=>finish[5]());
-  await traffic.waitForFunction(()=>started.length===9);
+  assert.equal(await traffic.evaluate(()=>started.length),9);
   assert.deepEqual(await traffic.evaluate(()=>started.slice(5).map(x=>x.split('=')[1])),['0','2','3','4']);
   await traffic.evaluate(()=>dispatchEvent(new Event('pagehide')));
   assert.equal(await traffic.evaluate(()=>VP3ChatStartupRequestsV1.snapshot().queued),0);
