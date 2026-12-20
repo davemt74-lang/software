@@ -105,10 +105,19 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         'vp3_phone_push_transport_vapid_header_v1');
     $vapid['authorization']=$authorization['authorization'];
     $proof=vp3_phone_push_b64_v1(random_bytes(32));
+    // An independent, one-use receipt for tapping a test. A browser
+    // acceptance on its own never satisfies this receipt.
+    $tap=null;
+    if($test && schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')
+        && schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','open_hash')
+        && schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','opened_epoch')){
+        $tap=vp3_phone_push_b64_v1(random_bytes(32));
+        $route['tap']=$tap;
+    }
     $payload=json_encode(['v'=>1,'installation'=>$id,'event'=>$event,'proof'=>$proof,'title'=>$title,'body'=>$body,
         'agent'=>$feed['agent_id'],'conversation'=>$feed['conversation_id'],'message'=>$message]+$route,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     $timed=isset($row['post_epoch'],$row['attempt_epoch'],$row['accepted_epoch']);
-    $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message,$posted,$timed,$preview,$native,$category):array{
+    $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message,$posted,$timed,$preview,$native,$category,$tap):array{
         [$user,$feed]=vp3_main_push_identity_v1($pdo,$row);
         $liveRow=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_main_push_v1 WHERE installation=?'.vp3_phone_lock_v1($pdo),[$id])->fetch(PDO::FETCH_ASSOC);
         if(!$liveRow||$liveRow['last_event']!==$row['last_event']||!empty($liveRow['allow_preview'])!==$preview)return [];
@@ -137,6 +146,8 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
             vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_receipts_v2
                 (event_ref,installation,proof_hash,category,post_epoch,attempt_epoch) VALUES(?,?,?,?,?,?)',
                 [$event,$id,hash('sha256',$proof),$category,$posted,$now]);
+            if($tap!==null)vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET open_hash=? WHERE event_ref=?',
+                [hash('sha256',$tap),$event]);
         }
         return ['claimed'=>true];
     });
@@ -157,7 +168,7 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
         $accepted=$state==='accepted'?$finished:0;
         if(schema_metadata_table_exists($pdo,'vp3_main_receipts_v2')){
             vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET accepted_epoch=?,
-                outcome=CASE WHEN observed_epoch=0 THEN ? ELSE outcome END WHERE event_ref=?',[$accepted,$state,$event]);
+                outcome=CASE WHEN observed_epoch=0 AND outcome<>\'opened\' THEN ? ELSE outcome END WHERE event_ref=?',[$accepted,$state,$event]);
         }
         if($timed&&$accepted)vp3_phone_sql_v1($pdo,'UPDATE vp3_main_push_v1 SET accepted_epoch=? WHERE installation=? AND last_event=?',[$accepted,$id,$event]);
         if($live['proof_hash']===null){

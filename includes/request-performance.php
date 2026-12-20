@@ -78,6 +78,7 @@ function request_performance_snapshot_v1(): bool
             'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php'=>true,
             'api/profile-calls-pa3c.php','api/profile-speech-pa4a.php'=>$action==='owner_state',
             'api/chat-notifications-brain-v240.php'=>in_array($action,['attention','profile_attention_state','history'],true),
+            'api/reward-tray-v110.php'=>in_array($action,['','state'],true),
             'api/artist-recordings-v198.php'=>$action==='library',
             'api/cognitive-presentation-v510.php'=>in_array($action,['','state','initiative_diagnostics'],true),
             'api/team-chat-v109.php','api/team-chat-v320.php'=>in_array($action,['','poll'],true),

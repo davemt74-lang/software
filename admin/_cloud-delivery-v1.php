@@ -8,6 +8,7 @@ $pushSaved=!$pushServer && (string)setting('connections_gmail_push_v1','')!=='';
 $pushEndpoint=vp3_gmail_push_endpoint_v1($callback);
 $pushReady=$pdo && vp3_gmail_push_storage_ready_v1($pdo);
 $minute=vp3_minute_status_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/workers');
+$backup=vp3_minute_status_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/workers',true);
 $minuteText=match($minute['state']){
     'never_seen'=>'No minute run recorded', 'overdue'=>'Overdue', 'completed'=>'Completed',
     'busy'=>'Another agent run was active', 'limited'=>'Some checks need attention',
@@ -29,6 +30,7 @@ try {
   <dl>
     <dt>Last minute check</dt><dd><?= isset($minute['age']) ? e($minute['age'].' seconds ago · '.$minute['duration_ms'].' ms') : 'Awaiting a scheduled run' ?></dd>
     <dt>Last complete pass</dt><dd><?= e($minute['last_success'] ?? 'No confirmed pass') ?></dd>
+    <dt>Optional backup</dt><dd><?= isset($backup['age'])?e(ucfirst($backup['state']).' · '.$backup['age'].' seconds ago'):'No backup pass recorded' ?></dd>
     <dt>Immediate alerts</dt><dd><?= $wakeReady?'Server supports background startup after a response.':'Scheduled delivery only. Check PHP CLI access and FastCGI or LiteSpeed support.' ?> <a href="<?= e(url('/admin/phone.php#phone-push')) ?>">Check notification delivery</a></dd>
   </dl>
   <p><?= !empty($minute['cadence_verified'])?'Two recent completed passes, '.(int)$minute['interval_seconds'].' seconds apart.':'Waiting for two completed passes about one minute apart. Chat activity does not confirm the schedule.' ?></p>
@@ -37,6 +39,12 @@ try {
     <?php if($minuteCommand!==''): ?><code style="overflow-wrap:anywhere"><?= e($minuteCommand) ?></code><?php endif; ?>
     <p>The worker checks due work, retries and mailbox scans. It does not place calls. Refresh this page after two runs to confirm the schedule.</p>
   </details>
+  <?php if($minuteCommand!==''): ?>
+  <details><summary>Optional backup for missed Cloud runs</summary>
+    <p>To let the existing phone cron cover missed runs, replace its command with this one. Delivery runs first. The backup checks for an absent, overdue or failed Cloud pass under the same lock. Its results are recorded separately.</p>
+    <code style="overflow-wrap:anywhere"><?= e($cliInfo['command'].' --recover-minute') ?></code>
+  </details>
+  <?php endif; ?>
   <h3>Gmail push</h3>
   <p role="status"><?= e(match(true){
       !$pushReady=>'Run Database Upgrade to prepare the mailbox watches.',

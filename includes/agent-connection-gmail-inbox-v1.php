@@ -594,6 +594,21 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             'retrying'=>($scan['failure'] ?? '') === 'page_expired' ? $now : gmdate('Y-m-d H:i:s',time()+900),
             default=>gmdate('Y-m-d H:i:s',time()+(!empty($scan['more']) || !empty($scan['resume_catchup']) ? 0 : 300)),
         };
+        // A signal can arrive while the timer owns the claim, after its
+        // provider snapshot. Keep the real cursor and pick it up next tick.
+        if($next!==null && $next>$now && $status!=='retrying' && isset($policy['_started_epoch'])
+            && ($policy['_scan_trigger']??'')!=='google_push'){
+            try{
+                $config=vp3_gmail_push_config_v1();
+                if($config && vp3_gmail_push_storage_ready_v1($pdo)){
+                    $watch=vp3_gmail_watch_row_v1($pdo,$live,$config);
+                    $signal=(int)($watch['last_signal_at']??0);
+                    if($signal>=$policy['_started_epoch'] && $signal<=time()){
+                        $next=min($next,gmdate('Y-m-d H:i:s',time()+15));
+                    }
+                }
+            }catch(Throwable){/* An optional watch must never block polling. */}
+        }
         if (isset($scan['catchup_retry'])) {
             $retry = $scan['catchup_retry'];
             $pdo->prepare("UPDATE agent_connection_gmail_inbox_sync_v1 SET retry_at=?,failed_request=?
@@ -686,6 +701,7 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
     $claim = bin2hex(random_bytes(16));
     $early = $checkArrivalsNow && empty($policy['claim_key']) && $policy['last_status'] !== 'retrying';
     $policy['_check_arrivals_now'] = $checkArrivalsNow;
+    $policy['_started_epoch'] = time();
     $recordAttempt = array_key_exists('last_scan_trigger',$policy);
     $attemptSet = $recordAttempt ? 'last_scan_attempt_at=?,last_scan_trigger=?,' : '';
     $trigger = $policy['_scan_trigger'] ?? ($background ? 'scheduled' : 'user');
@@ -855,11 +871,24 @@ function agent_connection_gmail_inbox_sweep_v1(PDO $pdo, int $limit=5, ?callable
     if ($limit<1 || $pdo->inTransaction() || !agent_connection_gmail_inbox_ready_v1($pdo)
         || !agent_connection_gmail_inbox_receipts_ready_v1($pdo)
         || !agent_connection_gmail_inbox_batches_ready_v1($pdo)) return $counts;
-    $due = $pdo->prepare('SELECT * FROM agent_connection_gmail_inbox_v1 WHERE enabled=1 AND next_check_at<=?
-        ORDER BY next_check_at,owner_user_id LIMIT '.min($limit,5));
+    // Look past disabled accounts and changed claims without increasing
+    // the number of mailboxes allowed to perform provider work.
+    $limit=min($limit,5);
+    $due = $pdo->prepare('SELECT p.* FROM agent_connection_gmail_inbox_v1 p
+        JOIN users u ON u.id=p.owner_user_id AND u.is_active=1
+        WHERE p.enabled=1 AND p.next_check_at<=?
+        ORDER BY p.next_check_at,p.owner_user_id LIMIT '.($limit*4));
     $due->execute([agent_commerce_time_pa2()]);
     foreach ($due->fetchAll(PDO::FETCH_ASSOC) as $policy) {
-        $reviewed = agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http);
+        if ($counts['processed']+($counts['failed']??0)>=$limit) break;
+        try{
+            $reviewed = agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http);
+        }catch(Throwable $error){
+            if($pdo->inTransaction())throw $error;
+            $counts['failed']=1+($counts['failed']??0);
+            error_log('Gmail scheduled claim failed ('.get_class($error).')');
+            continue;
+        }
         if ($reviewed === null) continue;
         $counts['processed']++;
         if ($reviewed) $counts['reviewed']++;

@@ -141,10 +141,17 @@ observer_check(str_contains($trace,'agent_core.health_unavailable')&&str_contain
     'unexpected health failures record a class-only diagnostic instead of private SQL, paths or credentials');
 $clock=time();
 observer_check(vp3_minute_status_v1($clock,$healthRoot)['state']==='never_seen','a normal worker cannot certify the minute schedule');
+$calls=0;
+$pass=static function()use(&$calls):array{$calls++;return ['failed'=>0];};
+observer_check(vp3_minute_backup_v1($pass,$healthRoot)==='completed'&&$calls===1,'a missing minute invocation can be covered');
+observer_check(vp3_minute_status_v1(time(),$healthRoot)['state']==='never_seen'&&!vp3_minute_status_v1(time(),$healthRoot,true)['cadence_verified'],'backup cannot verify the primary timer');
+observer_check(vp3_minute_backup_v1($pass,$healthRoot)==='cooldown'&&$calls===1,'a second backup skips a recent pass');
+unlink($healthRoot.'/minute-recovery-v1.json');
 vp3_minute_observe_v1('completed',$clock-80,$healthRoot);
 $ok=vp3_minute_status_v1($clock,$healthRoot);
 observer_check($ok['state']==='completed'&&$ok['age']===80,'minute completion uses CLI time');
 vp3_minute_observe_v1('busy',$clock-20,$healthRoot);
+observer_check(vp3_minute_backup_v1($pass,$healthRoot)==='skipped'&&$calls===1,'active primary excludes backup');
 $busy=vp3_minute_status_v1($clock,$healthRoot);
 observer_check($busy['state']==='busy'&&$busy['last_success']===$ok['last_success'],'busy does not overwrite the last complete pass');
 observer_check(vp3_minute_status_v1($clock+131,$healthRoot)['state']==='overdue','a missed minute schedule is independently overdue');

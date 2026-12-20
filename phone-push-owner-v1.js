@@ -97,9 +97,14 @@
         r=await read({event_ref:intent.ref});
         if(!active())return;
         const prefix=r.name+' · ';
-        if(['shown','opened'].includes(r.test)){
-          status.textContent=prefix+(r.test==='opened'?'Test opened in VP3 Phone.':'The browser accepted this test. Display on the phone is unconfirmed.');
+        if(r.test==='opened'){
+          status.textContent=prefix+'Test opened in VP3 Phone.';
           finish();return;
+        }
+        if(r.test==='shown'){
+          status.textContent=prefix+'The browser accepted this test. Display on the phone is unconfirmed. '+
+            (i===18?'No opening confirmed. Tap again to recheck this test.':'Tap this test on the phone to verify opening.');
+          continue;
         }
         if(!['queued','accepted','retry'].includes(r.test)){
           status.textContent=prefix+({display:'The phone could not display this test.',uncertain:'Test outcome is uncertain.',

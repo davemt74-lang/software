@@ -15,7 +15,12 @@
     'knowledge-scopes-v162.php':[''],
     'agent-voice-v117.php':['warm'],
     'chat-onboarding-v241.php':[''],
-    'chat-notifications-brain-v240.php':['state','profile_attention_state','attention'],
+    'chat-notifications-brain-v240.php':['state','profile_attention_state','attention','doorbell_list'],
+    'profile-calls-pa3c.php':['owner_state'],
+    'profile-speech-pa4a.php':['owner_state'],
+    'agent-top-of-mind-v1.php':['','work'],
+    'agent-phone-shell-v1.php':['activity'],
+    'chat-v236.php':['activity'],
     'cognitive-presentation-v510.php':['state'],
     'phone-workspace-v1.php':['','state'],
     'agent-chat-read-v1.php':['','state','sidebar'],
@@ -48,10 +53,7 @@
     'team-chat-v109.php':['poll'],
     'team-chat-v320.php':['poll'],
     'phone-location-v1.php':['camera_status'],
-    'agent-activity-v94.php':['heartbeat'],
-    'agent-phone-shell-v1.php':['activity'],
-    'chat-v236.php':['activity'],
-    'agent-top-of-mind-v1.php':['']
+    'agent-activity-v94.php':['heartbeat']
   };
   const original=window.fetch;
   const owner=cfg.userId,agent=cfg.agentId,binding=cfg.workingAttentionBinding;
@@ -78,7 +80,7 @@
     if((init?.method||'GET').toUpperCase()!=='GET')return '';
     try{
       const url=new URL(input,location.href);
-      if(!/\/(?:chat-notifications-brain-v240|agent-chat-read-v1|phone-workspace-v1|cognitive-presentation-v510)\.php$/.test(url.pathname))return '';
+      if(!/\/(?:chat-notifications-brain-v240|agent-chat-read-v1|phone-workspace-v1|cognitive-presentation-v510|profile-calls-pa3c|profile-speech-pa4a|agent-top-of-mind-v1)\.php$/.test(url.pathname))return '';
       if(Object.keys(init||{}).some(k=>!['method','credentials','headers','mode','cache','priority','signal'].includes(k)))return '';
       return JSON.stringify([url.href,init?.credentials,init?.mode,init?.cache,init?.priority,[...new Headers(init?.headers)]]);
     }catch{return '';}
@@ -102,7 +104,10 @@
   function drain(){
     const limit=warming()?1:3;
     while(ready&&!retired&&!leaving&&active<limit&&queue.size){
-      const job=(timely.size?timely:initial.size?initial:queue).values().next().value;
+      // A burst of new polls must not starve work that has already waited.
+      const oldest=queue.values().next().value;
+      const job=performance.now()-oldest.at>=1500 ? oldest :
+        (timely.size?timely:initial.size?initial:queue).values().next().value;
       if(!samePage()||job.signal?.aborted||performance.now()-job.at>=job.budget){job.cancel();continue;}
       job.start();
     }
@@ -158,7 +163,8 @@
     const first=setup.delete(name);
     // Keep at most one waiting check per time-sensitive source ahead of
     // optional configuration. All still share the same active-request limit.
-    const prompt=['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php'].includes(name)&&!timely.has(name);
+    const prompt=['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
+      'profile-calls-pa3c.php','profile-speech-pa4a.php','agent-phone-shell-v1.php','chat-v236.php'].includes(name)&&!timely.has(name);
     if(!first&&!prompt&&queue.size-initial.size-timely.size>=(starting?32:maxQueue)){
       overflow++;cancelled++;
       return Promise.reject(new DOMException('Background queue full','AbortError'));

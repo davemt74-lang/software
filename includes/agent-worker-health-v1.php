@@ -91,12 +91,12 @@ function agent_worker_health_observe_v1(bool $success,?string $directory=null,?i
 
 /** The minute runner has its own evidence. Event wakes and web polls cannot
  * mask a missed scheduled run. Busy is a check-in, never a successful sweep. */
-function vp3_minute_observe_v1(string $outcome,float $started,?string $directory=null):void
+function vp3_minute_observe_v1(string $outcome,float $started,?string $directory=null,bool $recovery=false):void
 {
     if(PHP_SAPI!=='cli'||!in_array($outcome,['completed','busy','limited','failed'],true))return;
     try{
         $directory??=agent_runtime_v125_dir('workers');
-        $path=$directory.'/minute-v1.json';
+        $path=$directory.($recovery?'/minute-recovery-v1.json':'/minute-v1.json');
         if(is_link($path)||!($file=@fopen($path,'c+')))return;
         try{
             if(!flock($file,LOCK_EX|LOCK_NB))return;
@@ -115,7 +115,7 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
     }catch(Throwable){}
 }
 
-function vp3_minute_status_v1(int $now,?string $directory=null):array
+function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=false):array
 {
     $none=['state'=>'unknown'];
     try{
@@ -123,7 +123,7 @@ function vp3_minute_status_v1(int $now,?string $directory=null):array
             if(!function_exists('agent_runtime_v125_root'))return $none;
             $directory=agent_runtime_v125_root().'/workers';
         }
-        $path=$directory.'/minute-v1.json';
+        $path=$directory.($recovery?'/minute-recovery-v1.json':'/minute-v1.json');
         if(is_link($path))return $none;
         if(!is_file($path))return ['state'=>'never_seen'];
         $file=@fopen($path,'r');
@@ -139,7 +139,28 @@ function vp3_minute_status_v1(int $now,?string $directory=null):array
         $gap=is_int($previous)&&$previous>0&&$previous<$row['success']?$row['success']-$previous:null;
         return ['state'=>$now-$row['at']>150?'overdue':$row['outcome'],'age'=>$now-$row['at'],
             'interval_seconds'=>$gap,
-            'cadence_verified'=>$row['outcome']==='completed'&&$gap!==null&&$gap>=40&&$gap<=90&&$now-$row['success']<=150,
+            'cadence_verified'=>!$recovery&&$row['outcome']==='completed'&&$gap!==null&&$gap>=40&&$gap<=90&&$now-$row['success']<=150,
             'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null];
     }catch(Throwable){return $none;}
+}
+
+/** Only an opted-in CLI cron may cover a missed run. The caller must hold the
+ * shared runner lock for the entire recheck, sweep and receipt. */
+function vp3_minute_backup_v1(callable $sweep,?string $directory=null):string
+{
+    if(PHP_SAPI!=='cli')return 'off';
+    $started=microtime(true);
+    $now=(int)$started;
+    $state=vp3_minute_status_v1($now,$directory);
+    if(!in_array($state['state'],['never_seen','overdue','failed'],true))return 'skipped';
+    $backup=vp3_minute_status_v1($now,$directory,true);
+    if($backup['state']==='unknown'||($backup['age']??60)<60)return 'cooldown';
+    try{
+        $cycle=$sweep();
+        $limited=($cycle['failed']??1)>0 || array_intersect(
+            [$cycle['inbox_alerts']??null,$cycle['completion_alerts']??null],['unavailable','transport_unavailable']);
+        $outcome=$limited?'limited':'completed';
+    }catch(Throwable){$outcome='failed';}
+    vp3_minute_observe_v1($outcome,$started,$directory,true);
+    return $outcome;
 }

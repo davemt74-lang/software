@@ -184,7 +184,19 @@ function vp3_gmail_push_receive_v1(PDO $pdo,array $input,array $config,?callable
         agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http,true,true);
         $live=agent_connection_gmail_inbox_policy_v1($pdo,(int)$policy['owner_user_id']);
         if (!empty($live['enabled']) && $live['authorization_key']===$policy['authorization_key'] && $live['next_check_at']!==null
-            && agent_connection_gmail_inbox_compare_cursor_v1((string)$live['history_id'],$history)<0) $status=503;
+            && agent_connection_gmail_inbox_compare_cursor_v1((string)$live['history_id'],$history)<0) {
+            // Request redelivery and keep a local retry if the provider
+            // hasn't exposed the hinted changes yet. Never steal a lease,
+            // advance a cursor from a hint, or shorten provider backoff.
+            $status=503;
+            $retry=gmdate('Y-m-d H:i:s',time()+15);
+            $pdo->prepare("UPDATE agent_connection_gmail_inbox_v1 SET next_check_at=?
+                WHERE owner_user_id=? AND connection_id=? AND authorization_key=? AND revision=?
+                  AND enabled=1 AND COALESCE(claim_key,'')='' AND last_status<>'retrying'
+                  AND history_id=? AND next_check_at>?")
+                ->execute([$retry,$policy['owner_user_id'],$policy['connection_id'],$policy['authorization_key'],
+                    $policy['revision'],$live['history_id'],$retry]);
+        }
     }
     return $status;
 }

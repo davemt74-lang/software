@@ -109,6 +109,9 @@ try{
   sql('vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=? WHERE source_type=\'test\'",[$now]);');
   await wait('The browser accepted this test. Display on the phone is unconfirmed.');
   assert.doesNotMatch(await result.innerText(),/Verified|reported this test displayed/);
+  await wait('Tap this test on the phone to verify opening.');
+  sql('vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_push_outbox_v1 SET opened_epoch=? WHERE source_type=\'test\'",[$now]);');
+  await wait('Test opened in VP3 Phone.');
   assert.equal(count(),1);
   await ownerPage.setViewportSize({width:390,height:844});
   await link('Open settings').click();

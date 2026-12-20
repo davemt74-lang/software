@@ -2452,6 +2452,18 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }
         $summary=$reason==='assessment_sources_changed'?'The sources changed during assessment.':'Initiative work could not be verified.';
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,$summary,$withheld,$reason,$retryable);
+        if(!$planning&&$e instanceof Vp3InitiativeSourcesChangedV1&&($payload['tool']??null)==='brainstorm.explore'
+            &&!empty($receipt['receipt_id'])&&empty($receipt['duplicate'])&&!$retryable){
+            // Only a finalized failed attempt can schedule a fresh, deduplicated snapshot.
+            try{
+                require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
+                $receipt['source_refresh']=vp3_brainstorm_schedule_v1($pdo,$user,$binding,$payload);
+            }catch(Throwable $refreshError){
+                $receipt['source_refresh']='unavailable';
+                if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.brainstorm_refresh_unavailable',
+                    ['run_id'=>(int)$run['id'],'error_class'=>get_class($refreshError)]);
+            }
+        }
         if(!$planning&&isset($payload['ob1_assessment_run_id'])&&!empty($receipt['receipt_id'])&&empty($receipt['duplicate'])){
             try{vp3_initiative_brainstorm_wake_changed_v1($pdo,(int)$user['id'],$binding);}
             catch(PDOException $error){

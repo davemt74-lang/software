@@ -34,11 +34,13 @@ function agent_worker_runner_owner_ids_v1910(PDO $pdo,int $limit=50): array
 {
     if(!agent_job_engine_schema_ready_v1900($pdo))return [];
     $limit=max(1,min(250,$limit));
-    $sql="SELECT DISTINCT owner_user_id FROM agent_workflow_runs
+    $pause=agent_job_control_ready_v1900($pdo)?' AND pause_requested_at IS NULL':'';
+    $sql="SELECT owner_user_id FROM agent_workflow_runs
           WHERE status IN ('approved','executing')
             AND (next_attempt_at IS NULL OR next_attempt_at<=UTC_TIMESTAMP())
             AND (current_action_id IS NULL OR lease_expires_at IS NULL OR lease_expires_at<=UTC_TIMESTAMP())
-          ORDER BY owner_user_id LIMIT ".$limit;
+          {$pause}
+          GROUP BY owner_user_id ORDER BY MIN(COALESCE(next_attempt_at,created_at)),owner_user_id LIMIT ".$limit;
     $rows=$pdo->query($sql)->fetchAll()?:[];
     return array_values(array_filter(array_map(static fn(array $r):int=>(int)($r['owner_user_id']??0),$rows),static fn(int $id):bool=>$id>0));
 }
@@ -159,6 +161,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
             try{
                 require_once __DIR__.'/includes/agent-connection-gmail-inbox-v1.php';
                 $counts['gmail_inbox_review']=agent_connection_gmail_inbox_sweep_v1($pdo,$minute?min(2,$ownerLimit):$ownerLimit);
+                $counts['failed']+=(int)($counts['gmail_inbox_review']['failed']??0);
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
         }
         if($minute || !empty($counts['gmail_inbox_review']['processed'])){
@@ -198,7 +201,11 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 cloud_mission_schedules_schema_v1($pdo);
             }
             cloud_mission_schedule_background_v1($pdo);
-            $ownerIds=array_values(array_unique(array_merge(cloud_mission_schedule_owner_ids_v1($pdo,$ownerLimit),$ownerIds)));
+            $scheduled=cloud_mission_schedule_owner_ids_v1($pdo,$ownerLimit);
+            // Keep a slot for each lane even when many schedules are due.
+            $ownerIds=array_values(array_unique($minute
+                ?array_merge(array_slice($ownerIds,0,1),array_slice($scheduled,0,1),$ownerIds,$scheduled)
+                :array_merge($scheduled,$ownerIds)));
             $schedulesReady=true;
         }catch(Throwable $e){
             $counts['failed']++;
@@ -336,6 +343,10 @@ function vp3_agent_runner_push_tick_v1(?PDO $pdo,string $executor):?string
         return 'unavailable';
     }
 }
+
+// The optional second cron reuses the same bounded pass and lock. Loading
+// the definitions alone must never start a default all-executor sweep.
+if(defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY'))return;
 
 $executor=strtolower(agent_worker_runner_option_v1910($argv,'executor','all'));
 if(!in_array($executor,['all','cloud','homeserver','profile','minute'],true)){

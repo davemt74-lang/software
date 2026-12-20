@@ -95,4 +95,22 @@ try{
     fwrite(STDERR,"Phone notification worker did not complete.\n");
     try{vp3_phone_push_delivery_heartbeat_v1($pdo,time(),['runtime'=>PHP_VERSION,'transport_ready'=>false,'code'=>'worker_failed']);}catch(Throwable){}
 }finally{flock($lock,LOCK_UN);fclose($lock);}
+// Explicit opt-in only. Finish delivery and release its lock first. Never
+// expand event wakes, push-only recovery or the ordinary phone job.
+if(count($argv)===2&&$argv[1]==='--recover-minute'){
+    try{
+        define('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY',true);
+        require_once __DIR__.'/agent-worker-v1910.php';
+        $runner=agent_worker_runner_lock_v1910('minute');
+        if($runner){
+            try{
+                $outcome=vp3_minute_backup_v1(static function()use($pdo):array{
+                    if(!agent_job_engine_schema_ready_v1900($pdo))throw new RuntimeException('Worker upgrade required.');
+                    return agent_worker_runner_cycle_v1910($pdo,'minute',3);
+                });
+                if($outcome==='failed')fwrite(STDERR,"Cloud backup pass failed. Check Background delivery.\n");
+            }finally{flock($runner,LOCK_UN);fclose($runner);}
+        }
+    }catch(Throwable){fwrite(STDERR,"Cloud backup pass unavailable.\n");}
+}
 exit($exit);

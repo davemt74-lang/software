@@ -64,6 +64,21 @@ const p1=page.fetch(read,{signal:a.signal}),p2=page.fetch(read,{signal:b.signal}
 await flush();assert.equal(calls.length,number+1);
 a.abort();await assert.rejects(p1,{name:'AbortError'});
 calls[number].resolve();assert.equal((await p2).status,200);
+const startPolls=calls.length;
+const waiting=[
+  page.fetch('/api/profile-calls-pa3c.php?action=owner_state'),
+  page.fetch('/api/profile-speech-pa4a.php?action=owner_state'),
+  page.fetch('/api/agent-top-of-mind-v1.php?action=work'),
+  page.fetch('/api/chat-notifications-brain-v240.php',{method:'POST',body:'{"action":"doorbell_list"}'}),
+  page.fetch('/api/chat-v236.php',{method:'POST',body:'{"action":"activity"}'}),
+  page.fetch('/api/agent-phone-shell-v1.php',{method:'POST',body:'{"action":"activity"}'})
+];
+await flush();
+assert.equal(snap().active,3);assert.equal(snap().queued,3,'post-startup polling shares the concurrency limit');
+const call=page.fetch('/api/profile-calls-pa3c.php',{method:'POST',body:'{"action":"join"}'});
+calls.at(-1).resolve();await call;
+for(let i=startPolls;i<calls.length;i++){calls[i].resolve();await flush();}
+await Promise.all(waiting);
 const end=calls.length;
 const results=Promise.allSettled(Array.from({length:32},(_,i)=>page.fetch('/api/agent-chat-read-v1.php?action=sidebar&id='+i)));
 await flush();

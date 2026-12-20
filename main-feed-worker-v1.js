@@ -12,7 +12,7 @@ const route=data=>data?.v===1&&ref(data.event)&&ref(data.installation)&&Number.i
   &&[data.phone,data.reminder,data.notice,data.message].filter(Boolean).length<=1;
 const enabled=id=>caches.has('vp3-main-on:'+chat.pathname+':'+id);
 const receiptStore=id=>'vp3-main-receipts:'+chat.pathname+':'+id;
-const receiptKey=event=>endpoint.href+'?receipt='+event;
+const receiptKey=(event,action)=>endpoint.href+(action==='test_opened'?'?opened=':'?receipt=')+event;
 const showing=new Set();
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
@@ -30,7 +30,7 @@ async function report(record){
 
 async function confirm(id,store,record){
   if(!await enabled(id))return;
-  const key=receiptKey(record.event);
+  const key=receiptKey(record.event,record.action);
   if(store)try{await store.put(key,Response.json(record));}catch{}
   if(await report(record)){
     // Keep only a short-lived, content-free duplicate marker after success.
@@ -49,8 +49,8 @@ async function flush(id,exclude){
     if(!record||!Number.isFinite(record.at)||record.at<Date.now()-86400000||keys.length-i>128){
       await store.delete(key);continue;
     }
-    if(!ref(record.event)||record.event===exclude||key.url!==receiptKey(record.event)||!validProof(record.proof)
-        ||!['displayed','not_displayed'].includes(record.action)||retries>=4)continue;
+    if(!ref(record.event)||record.event===exclude||key.url!==receiptKey(record.event,record.action)||!validProof(record.proof)
+        ||!['displayed','not_displayed','test_opened'].includes(record.action)||retries>=4)continue;
     retries++;
     await confirm(id,store,record);
   }
@@ -73,6 +73,7 @@ async function display(value){
   }catch{store=null;}
   const data={v:1,installation,event,agent,conversation,message};
   for(const key of ['phone','reminder','notice'])if(value[key])data[key]=value[key];
+  if(validProof(value.tap)&&!message&&!data.phone&&!data.reminder&&!data.notice)data.tap=value.tap;
   let action='displayed';
   if(!await enabled(installation))return;
   try{
@@ -109,7 +110,17 @@ self.addEventListener('notificationclick',event=>{
     dest.searchParams.set('conversation_id',String(data.conversation));
     if(data.message)dest.searchParams.set('message_id',String(data.message));
   }
-  event.waitUntil(enabled(data.installation).then(on=>on&&Promise.all([
-    self.clients.openWindow(dest.href),flush(data.installation).catch(()=>{})
-  ])));
+  event.waitUntil(enabled(data.installation).then(async on=>{
+    if(!on)return;
+    const opened=self.clients.openWindow(dest.href);
+    if(validProof(data.tap)&&!data.message&&!data.phone&&!data.reminder&&!data.notice){
+      // The tap never enters a URL, the Chat history or a page message.
+      const ack=async()=>{
+        let store=null;
+        try{store=await caches.open(receiptStore(data.installation));}catch{}
+        await confirm(data.installation,store,{action:'test_opened',event:data.event,proof:data.tap,at:Date.now()});
+      };
+      await Promise.all([opened,ack().catch(()=>{})]);
+    }else await Promise.all([opened,flush(data.installation).catch(()=>{})]);
+  }));
 });
