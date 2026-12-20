@@ -6,12 +6,25 @@ if(PHP_SAPI!=='cli'){
     exit;
 }
 
+require_once __DIR__.'/includes/agent-worker-health-v1.php';
+if(!defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY')){
+    if(!isset($argv)||!is_array($argv)){
+        fwrite(STDERR,"PHP CLI arguments unavailable. Check the PHP CLI path and register_argc_argv.\n");
+        exit(2);
+    }
+    $vp3MinuteStart=microtime(true);
+    $vp3MinuteStep=static function(string $stage)use($vp3MinuteStart):void{
+        if(!vp3_minute_checkpoint_v1(__DIR__.'/private/runtime-v125/workers',$vp3MinuteStart,$stage)){
+            fwrite(STDERR,"Minute worker could not record its checkpoint. Check private runtime storage permissions.\n");
+        }
+    };
+    if(strtolower(agent_worker_runner_option_v1910($argv,'executor'))==='minute')$vp3MinuteStep('bootstrap');
+}
 require_once __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/agent-job-worker-v1900.php';
 require_once __DIR__.'/includes/agent-worker-cloud-v1910.php';
 require_once __DIR__.'/includes/cloud-mission-schedules-v1.php';
 require_once __DIR__.'/includes/agent-initiative-v1.php';
-require_once __DIR__.'/includes/agent-worker-health-v1.php';
 
 const VP3_AGENT_WORKER_RUNNER_V1910='agent-worker-runner-v1910-20260914';
 
@@ -355,23 +368,27 @@ if(!in_array($executor,['all','cloud','homeserver','profile','minute'],true)){
 }
 $loop=in_array('--loop',$argv,true);
 if($loop&&$executor==='minute'){
+    $vp3MinuteStep('invalid_loop');
     fwrite(STDERR,"The minute worker is single pass. Remove --loop.\n");
     exit(2);
 }
 $sleep=max(1,min(60,(int)agent_worker_runner_option_v1910($argv,'sleep',$executor==='profile'?'1':'5')));
 $ownerLimit=max(1,min(250,(int)agent_worker_runner_option_v1910($argv,'max-owners','50')));
+if($executor==='minute')$vp3MinuteStep('database');
 $pdo=db();
-$started=microtime(true);
+$started=$executor==='minute'?$vp3MinuteStart:microtime(true);
+if($executor==='minute')$vp3MinuteStep('delivery');
 $pushCheck=vp3_agent_runner_push_tick_v1($pdo,$executor);
+if($executor==='minute')$vp3MinuteStep('lock');
 $lock=agent_worker_runner_lock_v1910($executor);
 if(!$lock){
     agent_worker_runner_observe_v1910('busy','busy');
-    if($executor==='minute')vp3_minute_observe_v1('busy',$started);
+    if($executor==='minute'){$vp3MinuteStep('result');vp3_minute_observe_v1('busy',$started);}
     fwrite(STDOUT,json_encode(['ok'=>true,'reason'=>'runner_already_active','build'=>VP3_AGENT_WORKER_RUNNER_V1910]).PHP_EOL);exit(0);}
 
 if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
     agent_worker_runner_observe_v1910('bootstrap','unavailable');
-    if($executor==='minute')vp3_minute_observe_v1('failed',$started);
+    if($executor==='minute'){$vp3MinuteStep('result');vp3_minute_observe_v1('failed',$started);}
     if(in_array($executor,['cloud','all','minute'],true))agent_worker_health_observe_v1(false);
     if($pdo instanceof PDO){
         try{vp3_initiative_sweep_v1($pdo,$ownerLimit);}
@@ -382,14 +399,16 @@ if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
     exit(3);
 }
 
+if($executor==='minute')$vp3MinuteStep('sweep');
 do{
     try{$cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit);}
     catch(Throwable $e){
-        if($executor==='minute')vp3_minute_observe_v1('failed',$started);
+        if($executor==='minute'){$vp3MinuteStep('result');vp3_minute_observe_v1('failed',$started);}
         throw $e;
     }
     if($executor==='minute'){
         $limited=$cycle['failed']>0 || array_intersect([$pushCheck,$cycle['inbox_alerts'],$cycle['completion_alerts']],['unavailable','transport_unavailable']);
+        $vp3MinuteStep('result');
         vp3_minute_observe_v1($limited?'limited':'completed',$started);
     }
     agent_worker_runner_observe_v1910('complete',$cycle['failed']>0||($executor==='minute'&&$limited)?'partial':'');

@@ -271,7 +271,8 @@
       worker:nav.workerStart>0?elapsed(nav.workerStart,nav.requestStart):null,beforeListeners:elapsed(nav.domInteractive,nav.domContentLoadedEventStart),
       listeners:elapsed(nav.domContentLoadedEventStart,nav.domContentLoadedEventEnd),firstByte:elapsed(nav.requestStart,nav.responseStart),
       html:elapsed(nav.responseStart,nav.responseEnd),interactive:elapsed(nav.startTime,nav.domInteractive),
-      deferred:elapsed(nav.domInteractive,nav.domContentLoadedEventEnd),chatReady:firstChatReady,dom:elapsed(nav.startTime,nav.domContentLoadedEventEnd)};
+      deferred:elapsed(nav.domInteractive,nav.domContentLoadedEventEnd),chatReady:firstChatReady,dom:elapsed(nav.startTime,nav.domContentLoadedEventEnd),
+      load:elapsed(nav.startTime,nav.loadEventEnd),loadPending:nav.loadEventEnd===0};
   }
   function processLines(log){
     const lines=['Process log · '+log.total+' started · '+log.pending+' pending · '+log.succeeded+' HTTP OK · '+log.failed+' errors · '+log.cancelled+' cancelled · '+log.peak+' peak concurrent'];

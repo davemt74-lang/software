@@ -101,7 +101,7 @@ function agent_brain_v122_state(array $user,int $conversationId): array
 function agent_brain_v122_update_state(array $user,int $conversationId,array $message): array
 {
     $conversationId=max(0,$conversationId);if($conversationId<1)return [];
-    vp3_agent_memory_scope_from_conversation_v410($user,$conversationId,true);
+    $agentId=vp3_agent_memory_scope_from_conversation_v410($user,$conversationId,true);
     $state=agent_brain_v122_state($user,$conversationId);$activity=agent_brain_v122_activity_context($user);
     $role=(string)($message['role']??'');$text=trim((string)($message['message']??''));$messageId=max(0,(int)($message['id']??0));
     $state['conversation_id']=$conversationId;$state['current_surface']=(string)($activity['surface']??'chat');
@@ -121,7 +121,9 @@ function agent_brain_v122_update_state(array $user,int $conversationId,array $me
     $summaryParts=[];
     foreach(['current_project'=>'Project','current_goal'=>'Goal','current_task'=>'Task','pending_question'=>'Open question','next_expected_action'=>'Next'] as $key=>$label){if(trim((string)($state[$key]??''))!=='')$summaryParts[]=$label.': '.(string)$state[$key];}
     agent_brain_v122_upsert_system_memory($user,'conversation_state','conversation:'.$conversationId,implode(' · ',$summaryParts)?:'Conversation state is active.',$state,0.99);
-    return $state;
+    // The upsert adds ownership to its copy. Roll up the same state on the
+    // first save as on later reads so a reread alone never changes the summary.
+    return vp3_agent_memory_scope_provenance_v410($state,$agentId,$conversationId);
 }
 
 function agent_brain_v122_rollup(array $user,int $conversationId,array $state=[]): array
@@ -152,7 +154,22 @@ function agent_brain_v122_rollup(array $user,int $conversationId,array $state=[]
         if(($v=trim((string)($state['pending_question']??'')))!=='')$parts[]='Open question: '.$v;
         $summary=mb_strimwidth(implode("\n",$parts),0,5800,'…');
         $metadata=['conversation_id'=>$conversationId,'last_message_id'=>$lastId,'message_count'=>count($messages),'state'=>$state,'updated_at'=>date(DATE_ATOM),'questions'=>array_values(array_unique($questions))];
-        agent_brain_v122_upsert_system_memory($user,'conversation_summary','conversation:'.$conversationId,$summary?:'Conversation summary is active.',$metadata,0.98);
+        // A background refresh can run on every Chat poll. Rewriting the same
+        // summary advances last_seen_at and changes OB1's Recent activity input.
+        // Compare the scoped content too, since an edit can keep the message ID.
+        $subject='conversation:'.$conversationId;
+        $saved=agent_brain_v122_memory($user,'conversation_summary',$subject);
+        $text=$summary?:'Conversation summary is active.';
+        if($saved && ($saved['memory_text']??null)===trim($text) && is_string($saved['metadata']['updated_at']??null)){
+            $prior=$saved['metadata'];
+            $candidate=vp3_agent_memory_scope_provenance_v410($metadata,vp3_agent_memory_scope_current_v410($user),$conversationId);
+            $candidate['updated_at']=$prior['updated_at'];
+            if($candidate===$prior){
+                $metadata['updated_at']=$prior['updated_at'];
+                return ['text'=>$summary,'metadata'=>$metadata];
+            }
+        }
+        agent_brain_v122_upsert_system_memory($user,'conversation_summary',$subject,$text,$metadata,0.98);
         return ['text'=>$summary,'metadata'=>$metadata];
     }catch(Throwable $e){return [];}
 }

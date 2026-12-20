@@ -765,7 +765,7 @@ try {
     const event={changed_source:'activity_situations',change_kind:'revised',change_checkpoint:'before_request',
       input_code:'aabb001122',detail:'title',channel:'notifications'};
     reasonRows=Array.from({length:8},(_,i)=>({...changed,...event,run_id:200+i,at:when(i)}));
-    completedReview={run_id:220,at:when(99),outcome:'idle',queued:0,input_changes:[event],ob1_rebuilt:1};
+    completedReview={run_id:220,at:when(99),outcome:'idle',queued:0,input_changes:[event],ob1_rebuilt:1,ob1_review_version:3,ob1_activity_deferred:1};
     outcomeRun={...completedReview,status:'completed'};await refresh();await click('recovery');
     const group=locator('.ddd-recovered');
     check(!await group.evaluate(n=>n.open),'history defaults closed');
@@ -779,6 +779,7 @@ try {
     check((await detailText()).includes('Rebuilt once'),'bounded rebuild');
     check((await detailText()).includes('Notifications')&&await fitsDialog(),'channel and layout');
     await dismiss();const copy=await report();
+    assert.ok(copy.includes('Activity check v3')&&copy.includes('1 changing item was left out of this assessment'),'activity deferral in diagnostics');
     check(copy.includes('Recent activity · Notifications · aabb001122')&&copy.includes('Before the AI request'),'receipt channel exported');
     check(!mutations.length,'diagnostics do not invoke a new assessment');
   });
@@ -859,6 +860,7 @@ try {
     check(await page.evaluate(()=>probe.starts===1&&!probe.loads)&&await camera.innerText()==='Stop camera','explicit camera, model stays unloaded');
     await pipe.click();await page.waitForFunction(()=>window.probe.masks>=2);
     check(await checked()&&await page.evaluate(()=>probe.loads===1&&probe.options.outputSegmentationMasks&&probe.closed>=2),'one tracker, mask and result cleanup');
+    assert.ok((await report()).includes('MediaPipe body tracking: Tracking one person · Cloud assets'),'scoped body tracker source and state in DDD export');
     await page.waitForFunction(()=>document.querySelector('.ddd-body .pose-surface').style.opacity==='0');
     await locator('.ddd-motion [data-angle]').selectOption('Back');await draws();await settle(150);
     check(await locator('.ddd-body .pose-surface').evaluate(n=>n.style.opacity==='1'),'mask only in front view');

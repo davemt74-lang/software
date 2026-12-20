@@ -48,6 +48,7 @@
   }
 
   function ensureHeaderCss() {
+    if (document.querySelector('link[data-chat-header-ui-server]')) return;
     const old = document.querySelector('link[data-chat-header-ui]');
     if (old?.href?.includes(build)) return;
     old?.remove();

@@ -42,7 +42,7 @@ final class Vp3CloudProcessV1
             $_SESSION['vp3_previous_process_v1']=self::$id;
         }
         if($phase==='released'){
-            if(isset(self::$clock['session']))self::$clock['held']=max(0,self::ms()-self::$clock['session']);
+            if(isset(self::$clock['session']))self::$clock['held']??=max(0,self::ms()-self::$clock['session']);
             return;
         }
         if(in_array($phase,['session','bootstrap','controller','initiative_work','upgrade_check','followups','inbox','maintenance','initiative','dispatch','complete','busy'],true)){

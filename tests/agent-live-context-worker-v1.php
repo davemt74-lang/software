@@ -148,11 +148,14 @@ live_worker_check($pdo->query("SELECT name FROM sqlite_master WHERE name='agent_
 
 $minute=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
 live_worker_check($minute['exit']===0,'single-pass minute CLI exits on its own');
+$minuteStage=static fn()=>json_decode(file_get_contents($workerRoot.'/private/runtime-v125/workers/minute-launch-v1.json'),true,8,JSON_THROW_ON_ERROR)['stage'];
+live_worker_check($minuteStage()==='result','a real CLI launch reaches the result checkpoint');
 $short=json_decode(trim($minute['output']),true,32,JSON_THROW_ON_ERROR);
 live_worker_check($short['executor']==='minute'&&$short['cycle']['owners']===0&&$short['cycle']['homeserver_completed']===0
     &&!array_intersect(['test_mode','profile_calls','profile_speech','product_launch_updates','youtube_saved_playlist_maintenance'],array_keys($short['cycle'])),
     'empty minute pass skips profile calls and broad maintenance');
 live_worker_check(live_worker_run('agent-worker-v1910.php',$brainFile,'minute',['--loop'])['exit']===2,'minute mode forbids accidental persistent loops');
+live_worker_check($minuteStage()==='invalid_loop','an invalid cron command is distinguishable from no startup');
 $lock=fopen($workerRoot.'/private/runtime-v125/workers/distributed-v1910.lock','c+');flock($lock,LOCK_EX);
 $busy=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
 fclose($lock);

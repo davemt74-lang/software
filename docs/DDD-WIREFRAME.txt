@@ -36,8 +36,12 @@ Agent Eyes session can remain active. Tracking ends on loss of focus or chat
 change. Re-enable it explicitly to resume.
 
 Optional self-hosted assets
-No model install is needed for the editor. Tracking tries the following files
-beneath assets/mediapipe/ before falling back to the pinned public downloads.
+No model install is needed for the editor. On HTTPS vp3.me and www.vp3.me,
+tracking first loads the body tracker files from /pinch/vendor/ on the same
+origin. Keep that separate Pinch installation in place. The hand tracker is
+not used for body poses. If Pinch fails to load, or on other installations,
+DDD tries assets/mediapipe/ and then the pinned public downloads. The DDD
+report identifies the active source and any failed loading stage.
 Use @mediapipe/tasks-vision 0.10.14 from jsDelivr and preserve these paths.
 
   vision_bundle.mjs

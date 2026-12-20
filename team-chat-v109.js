@@ -14,7 +14,7 @@
   const chats = new Map();
   const seen = new Set();
   let cursor = 0;
-  let polling = false;
+  let polling = false, pollTimer = 0;
   let stopped = false;
   let soundEnabled = cfg.soundEnabled !== false;
   let socialChatEnabled = cfg.socialChatEnabled !== false;
@@ -383,6 +383,9 @@
 
   async function poll() {
     if (stopped || polling) return;
+    // A foreground refresh replaces the existing timer instead of adding
+    // another permanent poll chain every time a member returns to Chat.
+    window.clearTimeout(pollTimer);
     polling = true;
     try {
       // Keep the normal timer in finally if the user stays on the page.
@@ -404,7 +407,7 @@
       }
     } finally {
       polling = false;
-      if (!stopped) window.setTimeout(poll, Number(cfg.pollMs || 3000));
+      if (!stopped) pollTimer = window.setTimeout(poll, Number(cfg.pollMs || 3000));
     }
   }
 

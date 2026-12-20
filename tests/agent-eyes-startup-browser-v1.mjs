@@ -153,7 +153,22 @@ try{
  assert.equal(await page.evaluate(()=>streams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))),true);assert.equal(await off(),true);
  await start();assert.equal(await page.evaluate(()=>streams.filter(s=>s.active).length),1);pass('late camera grants are released and retry leaves only one active stream');
 
- await fresh('face_delay');await page.clock.install();await page.evaluate(()=>void VP3AgentEyes.start());await page.waitForFunction(()=>typeof releaseFace==='function');
+ await fresh('inference_delay');await page.clock.install();
+ await page.evaluate(()=>void VP3AgentEyes.start());await page.waitForFunction(()=>typeof releaseFirstInference==='function');
+ await page.clock.runFor(15500);
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.stage),'inference');
+ await page.clock.runFor(19600);
+ await page.waitForFunction(()=>VP3AgentEyes.diagnostics().startup.failure?.code==='stage_timeout');
+ assert.equal(await off(),true);
+ await page.evaluate(()=>fault='');await start();
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'recovered');
+ assert.equal(await page.evaluate(()=>streams.filter(s=>s.active).length),1);
+ await page.evaluate(()=>releaseFirstInference());await page.clock.runFor(5);
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.state),'ready');
+ assert.equal(await page.evaluate(()=>streams.filter(s=>s.active).length),1);
+ await page.clock.resume();
+ pass('a stuck first camera check cannot block a new engine or publish a late frame');
+ await fresh('face_delay');await page.evaluate(()=>void VP3AgentEyes.start());await page.waitForFunction(()=>typeof releaseFace==='function');
  await page.clock.runFor(30010);await page.waitForFunction(()=>!document.querySelector('[data-eyes-start]').disabled);
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.failure.code),'stage_timeout');assert.equal(await page.evaluate(()=>acquisitions),0);
  await page.evaluate(()=>void VP3AgentEyes.start());await page.waitForTimeout(30);

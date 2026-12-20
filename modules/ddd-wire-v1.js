@@ -1,4 +1,4 @@
-import {studio} from './ddd-editor-v1.js';
+const {studio}=await import('./ddd-editor-v1.js'+new URL(import.meta.url).search);
 
 export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  const stage=root.querySelector('.ddd-stage'),dock=root.querySelector('.ddd-body');
@@ -30,6 +30,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
    changeView(name){angle.value=name},
    changeClip(name,count){clip.options[3].disabled=!count;clip.value=name},
    status(s,text){
+    bar.dataset.poseStage=s.poseStage;bar.dataset.poseSource=s.poseSource;bar.dataset.poseFailure=s.poseFailure;
     camera.textContent=text;camera.title=text+' · shared with Agent Eyes and Pinch';
     camera.setAttribute('aria-pressed',String(s.active));
     pipe.textContent='MediaPipe '+(s.enabled?'On':'Off');pipe.setAttribute('aria-checked',String(s.enabled));

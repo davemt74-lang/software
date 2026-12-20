@@ -97,7 +97,7 @@ function request_performance_snapshot_v1(): bool
         // CSRF, page ownership and grants. Never include arm, cancel or settings.
         'api/phone-test-mode-v1.php'=>['tab'],
         'api/agent-reminders-v1.php'=>['claim','ack'],
-        'api/main-feed-push-v1.php','api/agent-development-chat-v1.php'=>['status'],
+        'api/main-feed-push-v1.php','api/agent-development-chat-v1.php','api/gmail-inbox-initial-v1.php'=>['status'],
         'api/coding-canvas-v1.php'=>['list','resume'],
         'api/agent-task-controls-v1.php'=>['replacement_pending'],
         default=>[],
@@ -107,6 +107,49 @@ function request_performance_snapshot_v1(): bool
     if(strlen($raw)>65536)return false;
     $payload=json_decode($raw,true);
     return is_array($payload)&&in_array($payload['action']??null,$reads,true);
+}
+
+/**
+ * Only for the allowlisted API reads above. The account lookup can block on
+ * storage. Let other requests run during that lookup, then verify the live
+ * session before making the lookup result available to any controller.
+ */
+function request_performance_account_snapshot_v1(): bool
+{
+    if(!str_starts_with((string)realpath((string)($_SERVER['SCRIPT_FILENAME']??'')),STONEFELLOW_ROOT.'/api/')
+        || empty($_SESSION['user_id']) || empty($_SESSION['auth_password_fingerprint'])
+        || empty($_SESSION['csrf_token']) || headers_sent())return false;
+    $binding=static fn()=>[$_SESSION['user_id']??null,$_SESSION['auth_password_fingerprint']??null,$_SESSION['csrf_token']??null];
+    $before=$binding();
+    $id=session_id();
+    $stop=static function(int $status): void {
+        if(session_status()===PHP_SESSION_ACTIVE)session_abort();
+        reset_current_user_cache();
+        $_SESSION=[];
+        http_response_code($status);
+        header('Content-Type: application/json; charset=UTF-8');
+        header('Cache-Control: private, no-store');
+        if($status===503)header('Retry-After: 3');
+        echo json_encode(['ok'=>false,'error'=>$status===503?'Account check temporarily unavailable.':'Session changed.']);
+        exit;
+    };
+    if(!session_write_close())$stop(503);
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+    $user=current_user();
+    $revoked=!$user && !isset($_SESSION['user_id']);
+    // Never put snapshot data back. In particular, a concurrent logout,
+    // password change or account switch must win, without setting a cookie.
+    $_SESSION=[];
+    if(!session_start(['use_cookies'=>false,'use_strict_mode'=>true,'cache_limiter'=>'']))$stop(503);
+    if(session_id()!==$id || $binding()!==$before)$stop(403);
+    if($revoked){
+        unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
+        if(!session_write_close())$stop(503);
+    }else{
+        if(!$user)$stop(503);
+        session_abort();
+    }
+    return true;
 }
 
 /**

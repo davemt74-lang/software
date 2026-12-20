@@ -23,7 +23,7 @@ function vp3_chat_fast_open_v1(string $html):string
     // The footer and the full Chat template both supply these singleton
     // assets. Keep the first execution and the final CSS cascade position.
     $single=['companion-remote-host.js','agent-top-of-mind-v1.js','agent-image-concept-controls.js',
-        'hardware-store-dispatch-v4.js','chat-soundcheck.js'];
+        'hardware-store-dispatch-v4.js','chat-soundcheck.js','voice-lease-v122.js'];
     $cascade=['chat-header-ui.css','agent-top-of-mind-v1.css','chat-notifications-drawer-v240.css',
         'hardware-store-dispatch-v4.css','chat-youtube-v1.css'];
     $seen=$last=[];

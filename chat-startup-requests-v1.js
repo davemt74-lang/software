@@ -6,6 +6,8 @@
   if(!cfg?.workingAttentionBinding || !Number(cfg.mainFeedConversationId) ||
       (cfg.initialView||'chat')!=='chat' || window.VP3ChatStartupRequestsV1)return;
   const reads={
+    'team-chat-v109.php':['poll'],
+    'team-chat-v320.php':['poll'],
     'chat-settings-v237.php':['state'],
     'ui-permissions-v187.php':[''],
     'user-agent-system-v236.php':[''],
@@ -50,8 +52,6 @@
     'agent-reminders-v1.php':['claim'],
     'artist-listening.php':['bootstrap'],
     'studio-participants.php':['profiles','context'],
-    'team-chat-v109.php':['poll'],
-    'team-chat-v320.php':['poll'],
     'phone-location-v1.php':['camera_status'],
     'agent-activity-v94.php':['heartbeat']
   };
@@ -80,7 +80,7 @@
     if((init?.method||'GET').toUpperCase()!=='GET')return '';
     try{
       const url=new URL(input,location.href);
-      if(!/\/(?:chat-notifications-brain-v240|agent-chat-read-v1|phone-workspace-v1|cognitive-presentation-v510|profile-calls-pa3c|profile-speech-pa4a|agent-top-of-mind-v1)\.php$/.test(url.pathname))return '';
+      if(!/\/(?:team-chat-v109|team-chat-v320|chat-notifications-brain-v240|agent-chat-read-v1|phone-workspace-v1|cognitive-presentation-v510|profile-calls-pa3c|profile-speech-pa4a|agent-top-of-mind-v1)\.php$/.test(url.pathname))return '';
       if(Object.keys(init||{}).some(k=>!['method','credentials','headers','mode','cache','priority','signal'].includes(k)))return '';
       return JSON.stringify([url.href,init?.credentials,init?.mode,init?.cache,init?.priority,[...new Headers(init?.headers)]]);
     }catch{return '';}
@@ -187,7 +187,8 @@
     // Keep at most one waiting check per time-sensitive source ahead of
     // optional configuration. All still share the same active-request limit.
     const shortcutList=name==='coding-canvas-v1.php'&&action==='list';
-    const prompt=(shortcutList||['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
+    const statusRead=!first&&['main-feed-push-v1.php','phone-workspace-v1.php','gmail-inbox-initial-v1.php'].includes(name);
+    const prompt=(shortcutList||statusRead||['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
       'profile-calls-pa3c.php','profile-speech-pa4a.php','agent-phone-shell-v1.php','chat-v236.php'].includes(name))&&!timely.has(name);
     if(!first&&!prompt&&queue.size-initial.size-timely.size>=(starting?32:maxQueue)){
       overflow++;cancelled++;

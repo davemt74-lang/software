@@ -125,16 +125,65 @@ declare(strict_types=1);
     }
     runtime_check($requests===8&&count(array_unique($codes))===1,'eight preflight changes yield one request per run and a stable input code');
     $pdo->exec('DROP TRIGGER ob1_change_at_dispatch');
+    $insertActivity->execute([2,'A second notification',gmdate('Y-m-d H:i:s',time()-30)]);
+    $coverage=[];
+    $batch=vp3_initiative_evidence_v1($pdo,$user,new DateTimeImmutable('now',new DateTimeZone('UTC')),coverage:$coverage,agentId:0);
+    $refs=array_keys(array_filter($batch,static fn(array $item):bool=>$item['kind']==='activity_situation'));
+    runtime_check(count($refs)===2,'two independent activity objects are available for refresh');
+    $GLOBALS['runtimeCalendarTitle']='Two simultaneous changes';
+    vp3_initiative_in_scope_v1($user,0,static fn()=>vp3_initiative_schedule_scoped_v1($pdo,$user,[$calendarRef,...$refs]));
+    $id=(int)$pdo->query("SELECT MAX(id) FROM agent_workflow_runs WHERE capability_key='initiative.plan'")->fetchColumn();
+    $pdo->exec("CREATE TEMP TRIGGER ob1_batch_at_dispatch AFTER UPDATE OF progress_message ON agent_workflow_runs
+        WHEN NEW.progress_message='Assessing priorities across specialists.'
+        BEGIN UPDATE notifications SET title='Refreshed item '||id WHERE id IN (1,2); END");
+    $requests=0;
+    [$result,$goal,$proof]=$execute($id,static function($prompt)use(&$requests,$refs){
+        ++$requests;
+        $input=array_column(json_decode($prompt,true)['evidence'],null,'ref');
+        foreach($refs as $ref)runtime_check(str_starts_with($input[$ref]['title']??'','Refreshed item '),'each updated activity reaches the same prompt');
+        return '{"jobs":[]}';
+    });
+    runtime_check($result['ok']&&$requests===1&&(int)$proof['ob1_rebuilt']===1&&count($goal['sources'])===3&&isset($goal['sources'][$calendarRef]),
+        'a single bounded rebuild includes both changed items and the independent Calendar source');
+    $pdo->exec('DROP TRIGGER ob1_batch_at_dispatch; DELETE FROM notifications WHERE id=2');
     $pdo->exec("CREATE TEMP TRIGGER ob1_continuous_changes AFTER UPDATE OF progress_message ON agent_workflow_runs
         WHEN NEW.progress_message='Assessing priorities across specialists.'
         BEGIN UPDATE notifications SET title=title||'!' WHERE id=1; END");
     $id=$queueMixedAssessment('Continually changing source',$activityRef);
     $requests=0;
-    [$result,$goal,$proof]=$execute($id,static function()use(&$requests){++$requests;return '{"jobs":[]}';});
+    [$result,$goal,$proof]=$execute($id,static function($prompt)use(&$requests,$calendarRef,$activityRef){
+        ++$requests;
+        $items=json_decode($prompt,true)['evidence'];
+        runtime_check(array_column($items,'ref')===[$calendarRef]&&!str_contains($prompt,$activityRef),
+            'a repeatedly changed advisory item never reaches the independent calendar prompt');
+        return '{"jobs":[]}';
+    });
+    $audit=Vp3Ob1PlanChangesV1::diagnostics($proof);
+    runtime_check($result['ok']&&$requests===1&&$audit['ob1_activity_deferred']===1&&$audit['ob1_review_version']===3
+        &&array_keys($goal['sources'])===[$calendarRef]&&array_keys($goal['canonical_sources'])===[$calendarRef],
+        'OB1 completes independent work once and persists the exact reduced input set');
+    vp3_initiative_in_scope_v1($user,0,static fn()=>vp3_initiative_schedule_scoped_v1($pdo,$user,[$activityRef]));
+    $only=(int)$pdo->query("SELECT MAX(id) FROM agent_workflow_runs WHERE owner_user_id=1
+        AND agent_id IS NULL AND capability_key='initiative.plan'")->fetchColumn();
+    runtime_check($only>$id,'the changing item remains eligible on a later assessment');
+    $requests=0;
+    [$result,$goal,$proof]=$execute($only,static function()use(&$requests){++$requests;return '{"jobs":[]}';});
     runtime_check(!$result['ok']&&$result['reason']==='assessment_sources_changed'&&$requests===0
         &&($proof['change_checkpoint']??null)==='before_request'&&(int)$proof['ob1_rebuilt']===1,
-        'a second update during rebuild ends safely before any request, with no loop');
+        'a second update with no stable evidence ends safely before any request, with no loop');
     $pdo->exec('DROP TRIGGER ob1_continuous_changes');
+    // A later access change can never use the advisory recovery path.
+    $proofSet=['sources'=>[$activityRef=>str_repeat('a',64),$calendarRef=>str_repeat('b',64)]];
+    $guard=new Vp3Ob1PlanChangesV1($policy['revision'],$proofSet['sources']);
+    $advisory=['kind'=>'activity_situation','ref'=>$activityRef,'activity_context'=>[
+        'object_ref'=>['type'=>'feed_activity','id'=>'1'],'advisory_only'=>true,'action_authority'=>false,'capture_authority'=>false]];
+    $guard->stage='before_request';
+    $guard->source($activityRef,'activity_situations','ready',$advisory,$advisory+['revision'=>str_repeat('c',64)]);
+    runtime_check($guard->refreshActivity($proofSet),'only the same optional input is eligible for a refresh');
+    $guard->stage='before_request';
+    $guard->source($activityRef,'activity_situations','forbidden',$advisory,null);
+    runtime_check(!$guard->refreshActivity($proofSet)&&!$guard->deferred()&&count($proofSet['sources'])===2,
+        'access loss during the second guard cannot enter the deferral path');
     $id=$queueMixedAssessment('Changed before attempted output repair',$activityRef);
     $requests=0;
     [$result]=$execute($id,static function()use(&$requests,$pdo){
@@ -144,6 +193,58 @@ declare(strict_types=1);
     });
     runtime_check(!$result['ok']&&$result['reason']==='assessment_sources_changed'&&$requests===1,
         'a changed item after the first model response cannot trigger another paid request');
+    // A background refresh with the same last message used to rewrite the
+    // summary timestamp and invalidate a combined history + memory situation.
+    require_once dirname(__DIR__,2).'/includes/agent-brain-runtime-v125.php';
+    // Other suites include this fixture and supply their own conversation
+    // schema. Roll back both the temporary column and all test activity.
+    $pdo->beginTransaction();
+    try{
+        $pdo->exec("ALTER TABLE chat_conversations ADD COLUMN title TEXT;
+            INSERT INTO chat_conversations(id,user_id,title) VALUES(809,1,'Stable chat');
+            INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Keep this launch date')");
+        $last=(int)$pdo->lastInsertId();
+        $pdo->exec("INSERT INTO agent_chat_archive VALUES(9001,1,809,$last,'user',CURRENT_TIMESTAMP)");
+        // Start with a new conversation. Seeding the state first would hide
+        // differences between a freshly constructed state and its stored copy.
+        agent_brain_v122_refresh_conversation($user,809);
+        $summary=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
+        runtime_check(($summary['metadata']['last_message_id']??0)===$last,'background rollup includes the actual last message');
+        runtime_check(($summary['metadata']['state']['agent_scope']??null)===$summary['metadata']['agent_scope'],
+            'first summary has the same agent ownership metadata as its saved state');
+        $fixtureStamp=gmdate('Y-m-d H:i:s',time()-60);
+        $meta=$summary['metadata'];$meta['updated_at']=gmdate(DATE_ATOM,time()-60);
+        $pdo->prepare('UPDATE agent_memory_items SET last_seen_at=?,metadata_json=? WHERE id=?')->execute(
+            [$fixtureStamp,json_encode($meta,JSON_THROW_ON_ERROR),$summary['id']]);
+        $conversationInput=static function()use($pdo,$user):array{
+            $coverage=[];
+            $items=vp3_initiative_evidence_v1($pdo,$user,new DateTimeImmutable('now',new DateTimeZone('UTC')),coverage:$coverage,agentId:0);
+            foreach($items as $row)if($row['kind']==='activity_situation'
+                &&($row['activity_context']['object_ref']['type']??'')==='conversation'
+                &&($row['activity_context']['object_ref']['id']??'')==='809')return $row;
+            throw new RuntimeException('Expected an authorized conversation activity item');
+        };
+        $before=$conversationInput();
+        $kinds=array_column($before['activity_context']['sources'],'kind');
+        runtime_check(in_array('brain',$kinds,true)&&in_array('history',$kinds,true),'real history and memory are grouped under one recent activity item');
+        agent_brain_v122_refresh_conversation($user,809);
+        $again=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
+        runtime_check($again['last_seen_at']===$fixtureStamp&&$again['metadata']===$meta&&$conversationInput()===$before,
+            'a duplicate background refresh does not move the activity date or invalidate the assessment');
+        $pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Change the launch date')");
+        $newLast=(int)$pdo->lastInsertId();
+        agent_brain_v122_refresh_conversation($user,809);
+        $changed=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
+        runtime_check($changed['metadata']['last_message_id']===$newLast&&$conversationInput()['revision']!==$before['revision'],
+            'a real message still invalidates the old activity revision');
+        $pdo->exec("UPDATE chat_messages SET message='Change this launch date again' WHERE id=$newLast");
+        agent_brain_v122_refresh_conversation($user,809);
+        $edited=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
+        runtime_check($edited['memory_text']!==$changed['memory_text']&&str_contains($edited['memory_text'],'Change this launch date again'),
+            'an edited turn can still update the summary with the same message ID');
+    }finally{
+        $pdo->rollBack();
+    }
     $rows=['cal'=>['kind'=>'calendar','title'=>'Meeting'],'report'=>['specialist'=>'brainstorm','kind'=>'specialist_finding']];
     $payload=['sources'=>['cal'=>'a','report'=>'b']];
     $changes=new Vp3Ob1PlanChangesV1($policy['revision'],$payload['sources']);

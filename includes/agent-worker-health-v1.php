@@ -89,6 +89,54 @@ function agent_worker_health_observe_v1(bool $success,?string $directory=null,?i
     }catch(Throwable $e){return false;}
 }
 
+// A separate checkpoint survives an interrupted bootstrap or database wait.
+// Neither the normal worker nor the optional phone backup writes this file.
+const VP3_MINUTE_STAGES_V1=[
+    'bootstrap'=>'Starting Cloud', 'database'=>'Connecting to the database',
+    'delivery'=>'Checking alerts', 'lock'=>'Acquiring the worker lock',
+    'sweep'=>'Running scheduled checks', 'result'=>'Recording the result',
+    'invalid_loop'=>'Remove --loop from the existing minute command'
+];
+
+function vp3_minute_checkpoint_v1(string $directory,float $started,string $stage): bool
+{
+    if(PHP_SAPI!=='cli'||!isset(VP3_MINUTE_STAGES_V1[$stage]))return false;
+    try{
+        if(!is_dir($directory)&&!@mkdir($directory,0700,true)&&!is_dir($directory))return false;
+        $path=$directory.'/minute-launch-v1.json';
+        if(is_link($path)||!($file=@fopen($path,'c+')))return false;
+        try{
+            if(!flock($file,LOCK_EX|LOCK_NB))return false;
+            @chmod($path,0600);
+            $last=json_decode((string)stream_get_contents($file,256),true);
+            $at=(int)round($started*1000000);
+            // An older run finishing after the next invocation must not hide it.
+            if(is_int($last['at_us']??null)&&$last['at_us']>$at&&$last['at_us']<=microtime(true)*1000000)return true;
+            $record=json_encode(['at_us'=>$at,'stage'=>$stage],JSON_THROW_ON_ERROR);
+            return rewind($file)&&ftruncate($file,0)&&fwrite($file,$record)===strlen($record)&&fflush($file);
+        }finally{fclose($file);}
+    }catch(Throwable){return false;}
+}
+
+function vp3_minute_launch_v1(int $now,string $directory): array
+{
+    $unknown=['stage'=>'unreadable'];
+    try{
+        $path=$directory.'/minute-launch-v1.json';
+        if(is_link($path))return $unknown;
+        if(!is_file($path))return ['stage'=>'unrecorded'];
+        if(!($file=@fopen($path,'r')))return $unknown;
+        try{
+            if(!flock($file,LOCK_SH|LOCK_NB))return $unknown;
+            $row=json_decode((string)stream_get_contents($file,256),true);
+        }finally{fclose($file);}
+        if(!is_int($row['at_us']??null)||!is_string($row['stage']??null)||!isset(VP3_MINUTE_STAGES_V1[$row['stage']]))return $unknown;
+        $at=intdiv($row['at_us'],1000000);
+        if($at<=0||$at>$now)return $unknown;
+        return ['stage'=>$row['stage'],'at'=>gmdate(DATE_ATOM,$at),'age'=>$now-$at];
+    }catch(Throwable){return $unknown;}
+}
+
 /** The minute runner has its own evidence. Event wakes and web polls cannot
  * mask a missed scheduled run. Busy is a check-in, never a successful sweep. */
 function vp3_minute_observe_v1(string $outcome,float $started,?string $directory=null,bool $recovery=false):void
