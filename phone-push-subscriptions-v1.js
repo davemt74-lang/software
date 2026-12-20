@@ -44,10 +44,10 @@
     function testDescription(receipt){
       if(['cancelled','expired'].includes(receipt.state))return 'This test notification is no longer active. Send another test when notifications are ready.';
       if(receipt.opened_epoch>0)return 'The test notification was opened in VP3 Phone.';
-      if(receipt.client_observed_epoch>0)return 'This installation reported showing the test notification.';
+      if(receipt.client_observed_epoch>0)return 'This browser accepted the test notification. Display on the phone is unconfirmed.';
       if(notShown(receipt))return 'This phone could not show the alert. Check notification history for details.';
       if(receipt.state==='failed')return 'The test could not be sent. Check your notification setup before trying again.';
-      if(receipt.expires_epoch<=Math.floor(Date.now()/1000))return 'The test notification window expired without a display report. Send another test when notifications are ready.';
+      if(receipt.expires_epoch<=Math.floor(Date.now()/1000))return 'The test notification window expired without a browser receipt. Send another test when notifications are ready.';
       if(receipt.provider_accepted_epoch>0||receipt.state==='accepted')return 'The push service accepted the test. Display on this device is not confirmed.';
       if(receipt.state==='uncertain')return 'The send result is uncertain. Display on this device is not confirmed.';
       if(receipt.state==='retry')return 'The test is waiting for the server to retry. Display on this device is not confirmed.';

@@ -226,7 +226,7 @@ function vp3_followup_result_v1(PDO $pdo,array $turn):array
     $parts=[$title.' sent '.$stamp($info['sent']).'.'];
     if($turn['map_link']==='followalert'&&$info['state']==='pending'&&!$info['displayed']&&!$info['opened']&&!$info['reminded'])
         $parts[]='Delivery has been stalled for at least five minutes.';
-    if($info['displayed'])$parts[]='The phone displayed the alert at '.$stamp($info['displayed']).'.';
+    if($info['displayed']&&!$info['opened'])$parts[]='The browser accepted the notification request at '.$stamp($info['displayed']).'. Display on the phone is unconfirmed.';
     if($info['opened'])$parts[]='The alert was opened at '.$stamp($info['opened']).'.';
     if($info['accepted'])$parts[]='Accepted at '.$stamp($info['accepted']).'.';
     if($info['reminded'])$parts[]='Reminder requested at '.$stamp($info['reminded']).'.';

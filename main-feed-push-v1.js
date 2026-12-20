@@ -19,7 +19,7 @@
     transport_unavailable:'The server cannot send alerts. Check its PHP runtime in Admin → Phone.'
   };
   const outcomes={not_displayed:'The device could not display the last alert. Check notification settings.',queued:'Test queued. Waiting for the worker.',accepted:'Push service accepted the alert. Display unconfirmed.',
-    shown:'This app reported showing the last notification.',uncertain:'The last send could not be confirmed.',
+    shown:'The browser accepted the last notification. Display is unconfirmed.',uncertain:'The last send could not be confirmed.',
     failed:'The last alert failed. Check Admin → Phone.',retry:'Waiting to retry delivery.',expired:'Subscription expired. Reconnect to resume.',
     unavailable:'The last delivery check failed. The worker will check again.'};
   let reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
@@ -65,7 +65,7 @@
     button.disabled=busy||(!on&&(!data.application_server_key||data.state==='off'||Notification.permission==='denied'));
     test.hidden=!on;
     test.disabled=busy||data.state!=='ready'||data.result==='queued';
-    const seconds=Number.isSafeInteger(data.display_seconds)&&data.result==='shown'?' Display receipt +'+data.display_seconds+'s.':'';
+    const seconds=Number.isSafeInteger(data.display_seconds)&&data.result==='shown'?' Browser receipt +'+data.display_seconds+'s.':'';
     const detail=outcomes[data.result]||'';
     say((on?'On for this device. ':'')+(issue||(detail||'Send a test to check delivery.'))+
       (issue&&on&&detail?' '+detail:'')+seconds);

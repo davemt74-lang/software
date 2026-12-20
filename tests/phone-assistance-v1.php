@@ -56,12 +56,19 @@ try{
     ppd_check(count(vp3_phone_assist_actions_v1($id,true))===4&&count(vp3_phone_assist_actions_v1('invalid',true))===1,'scoped actions');
     ppd_check(!$pdo->query('SELECT count(*) FROM vp3_phone_push_outbox_v1')->fetchColumn(),'health questions never send');
     ppd_check(!vp3_phone_assist_scan_v1($pdo,$now,1,0,10),'no alerts posted in another conversation');
-    $notice=$scan();
-    ppd_check(count($notice)===1&&$notice[0]['conversation_id']===8&&str_contains($notice[0]['speech'],'12 minutes'),'proactive alert goes to existing Main Feed');
+    ppd_check(!$scan(),'overdue worker remains diagnostic only');
+    // Reproduce a pre-upgrade notice. Its private action must still work, but its recovery is silent.
+    $legacy=vp3_phone_transaction_v1($pdo,static function()use($pdo,$id,$diagnosis){
+        vp3_phone_account_v1($pdo,1,true);
+        $ledger=json_decode($pdo->query('SELECT ledger_json FROM vp3_phone_assistance_v1')->fetchColumn(),true);
+        $ledger[0]['reported']=true;
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_assistance_v1 SET ledger_json=? WHERE device_id=?',[json_encode($ledger),$id]);
+        return vp3_phone_chat_store_v1($pdo,1,0,8,'',$diagnosis[0],'healthpush',null,null,$id);
+    });
     $due();
     ppd_check(!$scan()&&count($read()['history'])===1,'same failure is silent across sweeps');
     ppd_check(!$pdo->query("SELECT COUNT(*) FROM chat_messages WHERE message LIKE '%Dave%'")->fetchColumn(),'generic Chat history stays content free');
-    $scope=['message_id'=>$notice[0]['message_id'],'agent_id'=>0,'conversation_id'=>8];
+    $scope=['message_id'=>$legacy['assistant_message_id'],'agent_id'=>0,'conversation_id'=>8];
     ppd_check($read($scope)['device_id']===$id,'exact private action can inspect its phone');
     ppd_reject(403,fn()=>$read(['conversation_id'=>10]+$scope),'another thread cannot claim the action');
     ppd_reject(404,fn()=>vp3_phone_assist_owner_v1($pdo,2,['device_id'=>$id]),'other owner denied');
@@ -72,7 +79,7 @@ try{
     $heartbeat(time());
     $verified=$read();
     ppd_check($verified['history'][0]['state']==='verified'&&$verified['can_test']&&str_contains($verified['summary'],'Delivery is unconfirmed'),'worker recovery does not imply display');
-    ppd_check(count($scan())===1&&!$scan(),'one recovery announcement, including after a manual check');
+    ppd_check(!$scan(),'legacy recovery stays in history after a manual check');
     $challenge=$read(['recheck'=>true])['check_id'];
     ppd_check(strlen($challenge)===32&&$read(['recheck'=>true])['check_id']===$challenge,'rechecks coalesce');
     $sample=['chat'=>'timeout','inbox'=>'server','requests'=>'access','camera'=>'frozen','notifications'=>'permission','secret'=>'private content'];
@@ -98,7 +105,14 @@ try{
     $update("preview_result='display_failed'");
     ppd_check($read($ref)['test']==='display'&&$read()['history'][0]['state']==='open','display failure is actionable');
     $update("preview_result='',client_observed_epoch=$now");
-    ppd_check($read($ref)['test']==='shown'&&$read()['history'][0]['state']==='verified','device observation verifies recovery');
+    $observed=$read($ref);
+    ppd_check($observed['test']==='shown'&&$observed['history'][0]['state']==='unverified'
+        &&str_contains($observed['summary'],'Display on the phone is unconfirmed.')&&!str_contains($observed['summary'],'displayed'),
+        'a fulfilled browser request cannot verify phone display or recovery');
+    $update('opened_epoch='.(time()-3600));
+    ppd_check($read($ref)['history'][0]['state']==='unverified','older open cannot verify a newer incident');
+    $update('opened_epoch='.time());
+    ppd_check($read($ref)['test']==='opened'&&$read()['history'][0]['state']==='verified','fresh open is distinct from browser acceptance');
     ppd_check($read(['event_ref'=>str_repeat('a',32)])['test']===null,'different test cannot verify this one');
     ppd_check(!preg_match('/credential_hash|web\.push|receipt_token|latitude|longitude|private content/',json_encode($read())),'no secret, payload or location projection');
     ppd_check(str_contains($ask('Show connection incident history for Dave')[0],'verified'),'incident history available by voice or text');
@@ -120,12 +134,14 @@ try{
     $heartbeat($clock);
     ppd_check(!$poll($clock)&&!$poll($clock+599)&&(int)$pdo->query('SELECT count(*) FROM chat_messages')->fetchColumn()===$before,
         'no Main Feed churn over twelve slow cycles');
-    ppd_check(count($poll($clock+600))===1&&!$poll($clock+601),'one actionable notice for a sustained outage');
+    ppd_check(!$poll($clock+600)&&!$poll($clock+601),'sustained heartbeat gaps stay in the health panel');
     $heartbeat($clock+610);
-    ppd_check(count($poll($clock+610))===1&&!$poll($clock+611),'one recovery after a reported outage');
+    ppd_check(!$poll($clock+610)&&!$poll($clock+611),'silent recovery after a sustained gap');
     ppd_check(!$poll($clock+1210),'no repeating alerts when the same worker flaps');
     vp3_phone_push_delivery_heartbeat_v1($pdo,$clock+1211,['runtime'=>PHP_VERSION,'transport_ready'=>false,'code'=>'worker_failed']);
-    ppd_check(count($poll($clock+1211))===1,'a real transport failure is immediate even during the reminder cooldown');
+    $transport=$poll($clock+1211);
+    ppd_check(count($transport)===1 && !str_contains($transport[0]['speech'],'opened') && !str_contains($transport[0]['speech'],'displayed'),
+        'a real transport failure is immediate and has no unrelated receipt');
     $pdo->exec("UPDATE vp3_phone_push_delivery_config_v1 SET worker_epoch=0 WHERE id=1");
     $heartbeat(time());
     ppd_disable($pdo,$a,time(),$key);

@@ -1,4 +1,4 @@
-@import url("site-branding-runtime.php?v=1");
+/* Fixed shell branding needs no PHP request or session during stylesheet loading. */
 
 .site-brand-logo{
   display:block;

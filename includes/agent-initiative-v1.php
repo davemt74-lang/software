@@ -747,7 +747,6 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
     try{
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$policy);
-        $specialistCycle=$selectedRefs===null&&$discoverSpecialists?vp3_specialist_cycle_tick_v1($pdo,$live,$policy,time()):null;
         require_once __DIR__.'/agent-ob1-executive-v1.php';
         if(vp3_ob1_assessment_pending_v1($pdo,$live,$policy,true)){
             $pdo->commit();
@@ -774,6 +773,9 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
                 return;
             }
         }
+        // A second wake must not advance specialist inputs while OB1 is using
+        // them or while a source-change recovery is still backing off.
+        $specialistCycle=$selectedRefs===null&&$discoverSpecialists?vp3_specialist_cycle_tick_v1($pdo,$live,$policy,time()):null;
         $liveRevision=vp3_initiative_live_revision_v1($pdo,$live,$policy);
         $engagementRevision=vp3_initiative_engagement_revision_v1($pdo,$live,$policy);
         $availability=vp3_initiative_availability_v1(vp3_initiative_owner_context_v1($pdo,$live,$policy,false));

@@ -116,7 +116,7 @@
   async function tick(mine){
     if(tickController||Date.now()<nextTick||!foreground()||!state?.enabled)return;
     nextTick=Date.now()+30000;const control=new AbortController();tickController=control;
-    const timeout=setTimeout(()=>control.abort(),185000);
+    const timeout=setTimeout(()=>control.abort(),8000);
     try{await request(cfg.presentationEndpoint,context({action:'initiative_tick',private_only:busy()}),control.signal);}
     catch(_){nextTick=Date.now()+60000;}
     finally{clearTimeout(timeout);if(tickController===control)tickController=null;if(mine===generation&&foreground())schedule(1000);}

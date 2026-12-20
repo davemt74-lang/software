@@ -31,7 +31,8 @@ try {
     <dt>Last complete pass</dt><dd><?= e($minute['last_success'] ?? 'No confirmed pass') ?></dd>
     <dt>Immediate alerts</dt><dd><?= $wakeReady?'Server supports background startup after a response.':'Scheduled delivery only. Check PHP CLI access and FastCGI or LiteSpeed support.' ?> <a href="<?= e(url('/admin/phone.php#phone-push')) ?>">Check notification delivery</a></dd>
   </dl>
-  <details><summary>Set up the one-minute Cloud worker</summary>
+  <p><?= !empty($minute['cadence_verified'])?'Two recent completed passes, '.(int)$minute['interval_seconds'].' seconds apart.':'Waiting for two completed passes about one minute apart. Chat activity does not confirm the schedule.' ?></p>
+  <details<?= empty($minute['cadence_verified'])?' open':'' ?>><summary>Set up the one-minute Cloud worker</summary>
     <p>When your host allows a one-minute cron, add this command once. Use <code>*</code> for all five time fields. Keep the existing maintenance and phone jobs. Check the PHP CLI path with your host.</p>
     <?php if($minuteCommand!==''): ?><code style="overflow-wrap:anywhere"><?= e($minuteCommand) ?></code><?php endif; ?>
     <p>The worker checks due work, retries and mailbox scans. It does not place calls. Refresh this page after two runs to confirm the schedule.</p>

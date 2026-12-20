@@ -460,6 +460,14 @@ function reminder_present_v1(PDO $pdo,int $uid,array $input,?DateTimeImmutable $
     }
     if($op!=='claim')throw new InvalidArgumentException('Invalid reminder delivery action.');
     reminder_tick_v1($pdo,$uid,$now);
+    // Most polls are empty. Avoid locking the owner unless an occurrence
+    // could be claimed. Recheck every predicate and permission under lock below.
+    $possible=$pdo->prepare("SELECT 1 FROM agent_reminder_occurrences_v1
+        WHERE owner_user_id=? AND status='pending' AND notified_at IS NOT NULL
+        AND presented_at IS NULL AND wake_at<=? AND (lease_until IS NULL OR lease_until<?) LIMIT 1");
+    $possible->execute([$uid,$stamp,$stamp]);
+    if(!$possible->fetchColumn())return ['ok'=>true,'item'=>null];
+    $possible->closeCursor();
     $pdo->beginTransaction();try{
         if(!reminder_owner_lock_v1($pdo,$uid))throw new RuntimeException('Reminder account is unavailable.',403);
         $linkedFilter=function_exists('column_exists')&&column_exists('agent_reminders_v1','followup_action_id')?' AND r.followup_action_id IS NULL':'';

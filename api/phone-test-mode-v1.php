@@ -26,7 +26,9 @@ try{
         'cancel'=>['action','agent_id','csrf_token','test_id'],default=>[]};
     vp3_phone_test_need_v1($keys&&!array_diff(array_keys($input),$keys),'Unsupported TEST MODE request.',422);
     if($method==='POST'&&$action==='tab'){
-        vp3_phone_test_tab_v1($pdo,$owner,$input,$now);echo json_encode(['ok'=>true,'owner_user_id'=>$owner]);exit;
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        request_performance_poll_transaction_v1($pdo,static fn()=>vp3_phone_test_tab_v1($pdo,$owner,$input,$now));
+        echo json_encode(['ok'=>true,'owner_user_id'=>$owner]);exit;
     }
     $aid=vp3_phone_workspace_id_v1($input['agent_id']??0,true);$scope=vp3_phone_workspace_scope_v1($pdo,$user,['agent_id'=>$aid]);
     if($method==='POST'&&$action==='save_number'){
@@ -56,6 +58,11 @@ try{
         'numbers'=>vp3_phone_workspace_numbers_v1($pdo,$scope),'devices'=>$devices,'tabs'=>vp3_phone_test_tabs_v1($pdo,$owner,$now),'worker'=>$health,
         'worker_command'=>'/usr/local/bin/php '.escapeshellarg(STONEFELLOW_ROOT.'/phone-test-mode-worker.php').' --loop',
         'run'=>$run??($last?vp3_phone_test_view_v1($pdo,$last,$now):null)]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
-}catch(Throwable $error){$code=$error instanceof VP3PhoneWorkspaceException?$error->httpStatus:(in_array($error->getCode(),[403,404,405,409,413,415,419,422,429,503],true)?$error->getCode():503);
+}catch(Throwable $error){
+    if(($action??'')==='tab'&&request_performance_poll_busy_v1($error)){
+        header('Retry-After: 2');http_response_code(409);
+        echo json_encode(['ok'=>false,'error'=>'Tab check deferred while the account is busy.']);exit;
+    }
+    $code=$error instanceof VP3PhoneWorkspaceException?$error->httpStatus:(in_array($error->getCode(),[403,404,405,409,413,415,419,422,429,503],true)?$error->getCode():503);
     if($code===503)error_log(json_encode(['event'=>'phone_test_mode_unavailable','class'=>get_class($error),'file'=>basename($error->getFile()),'line'=>$error->getLine()]));
     http_response_code($code);echo json_encode(['ok'=>false,'error'=>$code===503?'TEST MODE is unavailable. Check Database Upgrade and the server worker.':$error->getMessage()]);}

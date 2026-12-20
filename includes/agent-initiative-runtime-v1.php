@@ -524,6 +524,10 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
             try{$runner=agent_worker_health_read_v1();}
             catch(Throwable $e){$runner=['state'=>'unknown','last_success_at'=>''];}
             if(function_exists('vp3_minute_status_v1'))$health['minute_schedule']=vp3_minute_status_v1(time());
+            if($includeProgress&&function_exists('agent_runtime_v125_root')&&is_file(__DIR__.'/agent-initiative-wake-v1.php')){
+                require_once __DIR__.'/agent-initiative-wake-v1.php';
+                $health['background_check']=vp3_initiative_wake_status_v1((int)$live['id'],$agentId,$cid,$policy['revision']);
+            }
             $health['runner_last_attempt_at']=$runner['last_attempt_at']??'';
             $health['runner_state']=$runner['state'];$health['runner_last_success_at']=$runner['last_success_at'];
             $tick=vp3_initiative_foreground_tick_v1($live,$policy);

@@ -98,7 +98,7 @@
         if(!active())return;
         const prefix=r.name+' · ';
         if(['shown','opened'].includes(r.test)){
-          status.textContent=prefix+'Verified. The phone reported this test '+(r.test==='shown'?'displayed.':'opened.');
+          status.textContent=prefix+(r.test==='opened'?'Test opened in VP3 Phone.':'The browser accepted this test. Display on the phone is unconfirmed.');
           finish();return;
         }
         if(!['queued','accepted','retry'].includes(r.test)){
@@ -108,7 +108,7 @@
           if(r.test)finish();return;
         }
         status.textContent=prefix+(r.test==='accepted'?'Push service accepted this test. ':r.test==='retry'?'Waiting to retry. ':'Test queued. ')+
-          (i===18?'Display is unconfirmed. Tap again to check the same test.':'Waiting for the phone to report display…');
+          (i===18?'Display is unconfirmed. Tap again to check the same test.':'Waiting for the browser receipt…');
       }
     }catch(error){
       if(active())status.textContent=error.status===503?'Phone troubleshooting is unavailable. Check Database Upgrade.':
@@ -162,7 +162,7 @@
     const stamp=epoch=>Number.isSafeInteger(epoch)&&epoch>0?new Date(epoch*1000).toLocaleString():'';
     function testSummary(test){
       if(!test)return 'No test in recent notification history.';
-      const parts=[test.stage==='not_shown'?'The phone could not show the alert':test.stage];
+      const parts=[test.stage==='not_shown'?'The phone could not show the alert':test.stage==='shown'?'Browser accepted · display unconfirmed':test.stage];
       if(Number.isSafeInteger(test.attempts))parts.push(test.attempts+' delivery attempt'+(test.attempts===1?'':'s'));
       if(test.reason)parts.push(test.reason);
       if(test.stage==='not_shown'&&test.explanation)parts.push(test.explanation);
@@ -251,8 +251,8 @@
       const recent=status.history.items.slice(0,30);
       const count=(...stages)=>recent.filter(item=>stages.includes(item.stage)).length;
       if(recent.length){
-        lines.push('Recent alerts ('+recent.length+'): '+count('opened')+' opened, '+count('shown')+' shown without a tap, '+
-          count('accepted')+' awaiting a display report, '+count('not_shown')+' could not display, '+
+        lines.push('Recent alerts ('+recent.length+'): '+count('opened')+' opened, '+count('shown')+' accepted by the browser with display unconfirmed, '+
+          count('accepted')+' awaiting a browser receipt, '+count('not_shown')+' could not display, '+
           count('queued','attempting','retry')+' pending, '+count('uncertain')+' uncertain, '+
           count('failed','expired','cancelled')+' failed, expired or canceled.');
         const problem=recent.find(item=>['not_shown','failed','uncertain','retry'].includes(item.stage));

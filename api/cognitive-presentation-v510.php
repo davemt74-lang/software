@@ -76,6 +76,23 @@ try{
         }
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         require_once dirname(__DIR__).'/includes/agent-initiative-runtime-v1.php';
+        if(($input['scope']??'')==='assessment'){
+            // Same private Chat authorization as the full report. A lightweight
+            // fallback must never schedule, claim, deliver or contact a provider.
+            $checkpoint=vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$agentId,$liveConversationId):array{
+                $context=vp3_initiative_runtime_context_v1($pdo,$user,$agentId,$liveConversationId);
+                $policy=$context['policy'];
+                if(empty($policy['enabled'])||($policy['conversation_id']??null)!==$liveConversationId)
+                    return ['state'=>'unavailable'];
+                $live=vp3_initiative_access_v1($pdo,$context['user'],$policy);
+                $assessment=vp3_initiative_runtime_assessments_v1($pdo,(int)$live['id'],$agentId,$policy,time());
+                $latest=$assessment['latest_assessment_run'];
+                return ['state'=>$latest['status']??'waiting','run_id'=>$latest['run_id']??null,
+                    'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']];
+            });
+            vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'checkpoint'=>$checkpoint+[
+                'agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'observed_at'=>gmdate(DATE_ATOM)]]);
+        }
         require_once dirname(__DIR__).'/includes/agent-initiative-engagement-status-v1.php';
         require_once dirname(__DIR__).'/includes/agent-connection-gmail-inbox-status-v1.php';
         $releasePath=dirname(__DIR__).'/VP3_RELEASE.json';
@@ -253,25 +270,11 @@ try{
         }
         $privateOnly=$input['private_only']??false;
         if(!is_bool($privateOnly))vp3_cognitive_presentation_api_json_v510(422,['ok'=>false,'error'=>'invalid_initiative_mode']);
-        // Release the PHP session lock before bounded model/tool work so an
-        // ordinary owner turn is never blocked behind a foreground tick.
-        @set_time_limit(180);
-        ignore_user_abort(true);
+        // Return after a scoped handoff. Only CLI may execute the model or tools.
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-        $guard=function_exists('request_performance_tick_guard_v1')
-            ?request_performance_tick_guard_v1((int)$user['id'],$agentId,$conversationId,$privateOnly):null;
-        if($guard===false){
-            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('busy');
-            vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'reason'=>'already_running']);
-        }
-        try{
-            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('initiative_work');
-            $result=vp3_initiative_pump_v1($pdo,$user,$agentId,$conversationId,$revision,allowDelivery:!$privateOnly);
-        }finally{
-            // Closing also releases the lock on termination. Never unlink a live lock path.
-            if(is_resource($guard))fclose($guard);
-        }
-        vp3_cognitive_presentation_api_json_v510(200,$result);
+        require_once dirname(__DIR__).'/includes/agent-initiative-wake-v1.php';
+        $result=vp3_initiative_wake_request_v1($pdo,$user,$agentId,$conversationId,$revision,$privateOnly);
+        vp3_cognitive_presentation_api_json_v510($result['reason']==='queued'?202:200,$result);
     }
 
     if($action==='interaction'){

@@ -6,11 +6,16 @@
   if(!cfg?.workingAttentionBinding || !Number(cfg.mainFeedConversationId) ||
       (cfg.initialView||'chat')!=='chat' || window.VP3ChatStartupRequestsV1)return;
   const reads={
+    'chat-settings-v237.php':['state'],
+    'ui-permissions-v187.php':[''],
+    'user-agent-system-v236.php':[''],
+    'phone-cloud-v100.php':[''],
+    'participant-updates-v1.php':['settings'],
     'specialist-management-v1.php':[''],
     'knowledge-scopes-v162.php':[''],
     'agent-voice-v117.php':['warm'],
     'chat-onboarding-v241.php':[''],
-    'chat-notifications-brain-v240.php':['state','profile_attention_state'],
+    'chat-notifications-brain-v240.php':['state','profile_attention_state','attention'],
     'cognitive-presentation-v510.php':['state'],
     'phone-workspace-v1.php':['','state'],
     'agent-chat-read-v1.php':['','state','sidebar'],
@@ -26,26 +31,56 @@
     'music-session-v1.php':['read'],
     'agent-task-controls-v1.php':['replacement_pending'],
     'agent-discovery-v1.php':['read'],
+    'initiative-research-status-v1.php':[''],
+    'artist-recordings-v198.php':['library'],
+    'agent-development-chat-v1.php':['status'],
+    'coding-canvas-v1.php':['resume','list'],
+    'main-feed-push-v1.php':['status'],
     'chat-email-v1.php':['specialist_status'],
     'gmail-inbox-initial-v1.php':['status']
+  };
+  // Only during initial navigation, hold routine presence reports behind
+  // the scripts and styles on which the browser's load event depends.
+  const startupOnly={
+    'agent-reminders-v1.php':['claim'],
+    'artist-listening.php':['bootstrap'],
+    'studio-participants.php':['profiles','context'],
+    'team-chat-v109.php':['poll'],
+    'team-chat-v320.php':['poll'],
+    'phone-location-v1.php':['camera_status'],
+    'agent-activity-v94.php':['heartbeat'],
+    'agent-phone-shell-v1.php':['activity'],
+    'chat-v236.php':['activity'],
+    'agent-top-of-mind-v1.php':['']
   };
   const original=window.fetch;
   const owner=cfg.userId,agent=cfg.agentId,binding=cfg.workingAttentionBinding;
   const samePage=()=>window.STONEFELLOW_CHAT?.userId===owner&&window.STONEFELLOW_CHAT?.agentId===agent
     &&window.STONEFELLOW_CHAT?.workingAttentionBinding===binding;
   let ready=false,active=0,peak=0,scheduled=0,retired=false;
-  let joined=0,cancelled=0,timedOut=0,waitMax=0;
-  const queue=new Set(),inflight=new Map();
-  // Share only identical in-flight GETs with independent response bodies.
-  // Never join a caller with its own cancellation, a POST, or a different
-  // request policy. A write boundary invalidates all pending joins.
+  let openedAt=Infinity,leaving=false,ramp,resumeTimer,navigationTimer;
+  const warming=()=>performance.now()<openedAt+2000;
+  let joined=0,cancelled=0,timedOut=0,waitMax=0,overflow=0;
+  const queue=new Set(),inflight=new Map(),initial=new Set(),timely=new Map();
+  // Reserve one place for each named setup read. A full poll queue cannot
+  // silently skip a user's Canvas settings, grants or notification setup.
+  const setup=new Set([
+    'chat-settings-v237.php','ui-permissions-v187.php','user-agent-system-v236.php',
+    'phone-cloud-v100.php','participant-updates-v1.php','specialist-management-v1.php',
+    'knowledge-scopes-v162.php','chat-onboarding-v241.php','studio-voice-profile.php',
+    'coding-canvas-settings-v1.php','initiative-canvas-settings-v1.php','main-feed-push-v1.php',
+    'agent-development-chat-v1.php','chat-email-v1.php','gmail-inbox-initial-v1.php'
+  ]);
+  const maxQueue=12,queueBudget=5000;
+  // GET subscribers have independent response bodies and cancellation.
+  // Never combine POSTs, different policies, identities or contexts.
   function requestKey(input,init){
-    if(init?.signal||(init?.method||'GET').toUpperCase()!=='GET')return '';
+    if((init?.method||'GET').toUpperCase()!=='GET')return '';
     try{
       const url=new URL(input,location.href);
       if(!/\/(?:chat-notifications-brain-v240|agent-chat-read-v1|phone-workspace-v1|cognitive-presentation-v510)\.php$/.test(url.pathname))return '';
-      if(Object.keys(init||{}).some(k=>!['method','credentials','headers','mode','cache','priority'].includes(k)))return '';
-      return JSON.stringify([url.href,init?.credentials,init?.mode,init?.cache,[...new Headers(init?.headers)]]);
+      if(Object.keys(init||{}).some(k=>!['method','credentials','headers','mode','cache','priority','signal'].includes(k)))return '';
+      return JSON.stringify([url.href,init?.credentials,init?.mode,init?.cache,init?.priority,[...new Headers(init?.headers)]]);
     }catch{return '';}
   }
   function background(input,init){
@@ -54,60 +89,106 @@
       const url=new URL(input,location.href);
       if(url.origin!==location.origin||!url.pathname.includes('/api/'))return false;
       const name=url.pathname.split('/').pop();
-      if(!Object.hasOwn(reads,name))return false;
+      const actions=Object.hasOwn(reads,name)?reads[name]:
+        warming()&&Object.hasOwn(startupOnly,name)?startupOnly[name]:null;
+      if(!actions)return false;
       const method=(init?.method||'GET').toUpperCase();
-      if(method==='GET')return reads[name].includes(url.searchParams.get('action')||'');
+      if(method==='GET')return actions.includes(url.searchParams.get('action')||'')&&name;
       if(method!=='POST'||typeof init?.body!=='string'||init.body.length>16384)return false;
       const action=JSON.parse(init.body)?.action;
-      return !!action&&reads[name].includes(action);
+      return !!action&&actions.includes(action)&&name;
     }catch{return false;}
   }
   function drain(){
-    while(ready&&active<3&&queue.size){
-      const job=queue.values().next().value;
-      if(!samePage()||job.signal?.aborted){job.cancel();continue;}
+    const limit=warming()?1:3;
+    while(ready&&!retired&&!leaving&&active<limit&&queue.size){
+      const job=(timely.size?timely:initial.size?initial:queue).values().next().value;
+      if(!samePage()||job.signal?.aborted||performance.now()-job.at>=job.budget){job.cancel();continue;}
       job.start();
     }
   }
-  function open(){ready=true;drain();}
-  // Give history first use of the network, even if a deferred script takes
-  // much longer to load. A failed restore must not strand the settings reads.
+  function open(){
+    if(ready||retired)return;
+    clearTimeout(fallback);clearTimeout(resumeTimer);
+    ready=true;openedAt=performance.now();
+    ramp=setTimeout(drain,2010);
+    drain();
+  }
+  // Starting every poll the instant messages appear can starve low-priority
+  // stylesheets and leave the tab spinning. A broken asset or failed history
+  // restore must never strand the settings reads.
   const fallback=setTimeout(open,2500);
   window.addEventListener('vp3:chat-context-ready',()=>{
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(fallback);open();}));
+    // Keep a slot free for the first user action or immediate navigation.
+    const resume=()=>{if(!retired&&!ready)resumeTimer=setTimeout(open,500);};
+    if(window.document?.readyState==='complete')resume();
+    else if(window.document)window.addEventListener('load',resume,{once:true});
+    else requestAnimationFrame(()=>requestAnimationFrame(open));
   },{once:true});
   function retire(){
-    retired=true;inflight.clear();clearTimeout(fallback);
+    retired=true;inflight.clear();clearTimeout(fallback);clearTimeout(ramp);clearTimeout(resumeTimer);clearTimeout(navigationTimer);
     for(const job of queue)job.cancel();
     if(window.fetch===schedule)window.fetch=original;
   }
   window.addEventListener('pagehide',retire,{once:true});
+  // New navigation can wait for a PHP worker before pagehide fires. Stop
+  // dispatching old reads while the replacement document is being fetched.
+  window.addEventListener('beforeunload',()=>{
+    leaving=true;clearTimeout(navigationTimer);
+    // Leaving may be cancelled, for example by the unsaved draft prompt.
+    navigationTimer=setTimeout(()=>{leaving=false;drain();},2500);
+  },{passive:true});
   window.addEventListener('vp3:participant-selection-changed',retire,{once:true});
   window.addEventListener('stonefellow:chat-context-changing',()=>{
     inflight.clear();
     if(ready)for(const job of queue)job.cancel();
   });
   function schedule(input,init){
-    if(!background(input,init)||!samePage()){
+    const name=background(input,init);
+    if(!name||!samePage()){
       if((init?.method||input?.method||'GET').toUpperCase()!=='GET')inflight.clear();
       return original.apply(this,arguments);
     }
-    const signal=init?.signal,key=requestKey(input,init),at=performance.now();
-    if(key&&inflight.has(key)){
-      joined++;
-      return inflight.get(key).then(response=>response.clone());
+    const caller=init?.signal,key=requestKey(input,init),at=performance.now();
+    if(caller?.aborted)return Promise.reject(caller.reason||new DOMException('Cancelled','AbortError'));
+    const existing=key&&inflight.get(key);
+    if(existing){joined++;return subscribe(existing,caller);}
+    if((init?.method||'GET').toUpperCase()!=='GET')inflight.clear();
+    const starting=warming();
+    const first=setup.delete(name);
+    // Keep at most one waiting check per time-sensitive source ahead of
+    // optional configuration. All still share the same active-request limit.
+    const prompt=['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php'].includes(name)&&!timely.has(name);
+    if(!first&&!prompt&&queue.size-initial.size-timely.size>=(starting?32:maxQueue)){
+      overflow++;cancelled++;
+      return Promise.reject(new DOMException('Background queue full','AbortError'));
     }
+    const control=new AbortController();
+    const signal=control.signal;
+    const cancelCaller=()=>control.abort(caller?.reason);
+    if(!key)caller?.addEventListener('abort',cancelCaller,{once:true});
     const send=()=>{
-      const stop=new AbortController();
-      const combined=signal?(AbortSignal.any?AbortSignal.any([signal,stop.signal]):signal):stop.signal;
-      const guard=setTimeout(()=>{if(!combined.aborted&&combined!==signal){timedOut++;stop.abort();}},12000);
-      return Promise.resolve().then(()=>original.call(this,input,{...init,signal:combined,priority:'low'}))
+      // Bound the slot even if an older fetch wrapper ignores abort.
+      const guard=setTimeout(()=>{if(!signal.aborted){timedOut++;control.abort();}},12000);
+      return new Promise((resolve,reject)=>{
+        const abort=()=>reject(signal.reason||new DOMException('Cancelled','AbortError'));
+        if(signal.aborted){abort();return;}
+        signal.addEventListener('abort',abort,{once:true});
+        Promise.resolve().then(()=>original.call(this,input,{...init,signal,priority:'low'}))
+          .then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
+      })
         .finally(()=>clearTimeout(guard));
     };
     scheduled++;
     const result=new Promise((resolve,reject)=>{
-      const remove=()=>{queue.delete(job);signal?.removeEventListener('abort',job.cancel);clearTimeout(timer);};
-      const job={signal,cancel(){
+      const remove=()=>{
+        queue.delete(job);initial.delete(job);
+        if(prompt)timely.delete(name);
+        signal.removeEventListener('abort',job.cancel);clearTimeout(timer);
+      };
+      const budget=starting||first?12000:queueBudget;
+      const job={signal,at,budget,cancel(){
+        if(first)setup.add(name);
         remove();cancelled++;
         reject(signal?.reason||new DOMException('Background read cancelled.','AbortError'));
       },start(){
@@ -116,19 +197,44 @@
         catch(error){active--;reject(error);}
       }};
       // An old poll must not start minutes later with a stale context.
-      const timer=setTimeout(job.cancel,10000);
+      const timer=setTimeout(job.cancel,budget);
       if(signal?.aborted){job.cancel();return;}
       signal?.addEventListener('abort',job.cancel,{once:true});
-      queue.add(job);drain();
+      queue.add(job);
+      if(first)initial.add(job);
+      if(prompt)timely.set(name,job);
+      drain();
     });
-    if(!key)return result;
-    inflight.set(key,result);
-    const clear=()=>{if(inflight.get(key)===result)inflight.delete(key);};
+    if(!key)return result.finally(()=>caller?.removeEventListener('abort',cancelCaller));
+    const entry={result,control,key,subscribers:0};
+    inflight.set(key,entry);
+    const clear=()=>{if(inflight.get(key)===entry)inflight.delete(key);};
     result.then(clear,clear);
-    // Return a clone to the first caller too, since its continuation could
-    // otherwise consume the original before other consumers can clone it.
-    return result.then(response=>response.clone());
+    return subscribe(entry,caller);
   }
-  window.VP3ChatStartupRequestsV1=Object.freeze({snapshot:()=>({active,queued:queue.size,peak,scheduled,joined,cancelled,timedOut,waitMax})});
+  function subscribe(entry,caller){
+    entry.subscribers++;
+    return new Promise((resolve,reject)=>{
+      let done=false;
+      const finish=()=>{
+        done=true;entry.subscribers--;caller?.removeEventListener('abort',abort);
+      };
+      const abort=()=>{
+        if(done)return;
+        finish();reject(caller.reason||new DOMException('Cancelled','AbortError'));
+        if(!entry.subscribers){
+          if(inflight.get(entry.key)===entry)inflight.delete(entry.key);
+          entry.control.abort();
+        }
+      };
+      caller?.addEventListener('abort',abort,{once:true});
+      entry.result.then(response=>{
+        if(done)return;
+        finish();
+        try{resolve(response.clone());}catch(error){reject(error);}
+      },error=>{if(!done){finish();reject(error);}});
+    });
+  }
+  window.VP3ChatStartupRequestsV1=Object.freeze({snapshot:()=>({active,queued:queue.size,peak,scheduled,joined,cancelled,timedOut,waitMax,overflow})});
   window.fetch=schedule;
 })();

@@ -384,15 +384,23 @@ do{
     agent_worker_runner_observe_v1910('complete',$cycle['failed']>0||($executor==='minute'&&$limited)?'partial':'');
     if($pushCheck!==null)$cycle['notification_backup']=$pushCheck;
     fwrite(STDOUT,json_encode(['ok'=>true,'executor'=>$executor,'cycle'=>$cycle,'build'=>VP3_AGENT_WORKER_RUNNER_V1910],JSON_UNESCAPED_SLASHES).PHP_EOL);
+    // Never keep the shared runner lock during a Chat handoff. Chat work
+    // rechecks its own lock, durable claims and permissions independently.
+    flock($lock,LOCK_UN);fclose($lock);
+    if(in_array($executor,['all','cloud','minute'],true)){
+        try{
+            require_once __DIR__.'/includes/agent-initiative-runtime-v1.php';
+            require_once __DIR__.'/includes/agent-initiative-wake-v1.php';
+            vp3_initiative_wake_drain_v1($pdo);
+        }catch(Throwable $error){
+            agent_runtime_v125_trace('initiative.wake_failed',['error_class'=>get_class($error)]);
+        }
+    }
     if($loop){
         if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::finish();
-        // Leave the shared lock free between passes so a scheduled minute
-        // invocation can run. Reacquire it before any further queue work.
-        flock($lock,LOCK_UN);fclose($lock);
+        // Reacquire the runner lock before the next shared sweep.
         do{sleep($sleep);$lock=agent_worker_runner_lock_v1910($executor);}while(!$lock);
         if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::begin();
         $pushCheck=vp3_agent_runner_push_tick_v1($pdo,$executor);
     }
 }while($loop);
-
-flock($lock,LOCK_UN);fclose($lock);

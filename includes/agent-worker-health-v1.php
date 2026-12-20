@@ -104,8 +104,11 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
             $old=json_decode((string)stream_get_contents($file,1024),true);
             $at=(int)$started;
             if((int)($old['at']??0)>$at&&(int)$old['at']<=time())return;
+            $last=(int)($old['success']??0);
+            $previous=(int)($old['previous_success']??0);
             $record=['at'=>$at,'outcome'=>$outcome,'duration_ms'=>max(0,(int)round((microtime(true)-$started)*1000)),
-                'success'=>$outcome==='completed'?$at:(int)($old['success']??0)];
+                'previous_success'=>$outcome==='completed'&&$last>0&&$last<$at?$last:$previous,
+                'success'=>$outcome==='completed'?$at:$last];
             rewind($file);
             if(ftruncate($file,0))fwrite($file,json_encode($record,JSON_THROW_ON_ERROR));
         }finally{fclose($file);}
@@ -132,7 +135,11 @@ function vp3_minute_status_v1(int $now,?string $directory=null):array
         if(!in_array($row['outcome']??null,['completed','limited','failed','busy'],true))return $none;
         foreach(['at','success','duration_ms'] as $key)if(!is_int($row[$key]??null)||$row[$key]<0)return $none;
         if(!$row['at']||$row['at']>$now||$row['success']>$row['at'])return $none;
+        $previous=$row['previous_success']??0;
+        $gap=is_int($previous)&&$previous>0&&$previous<$row['success']?$row['success']-$previous:null;
         return ['state'=>$now-$row['at']>150?'overdue':$row['outcome'],'age'=>$now-$row['at'],
+            'interval_seconds'=>$gap,
+            'cadence_verified'=>$row['outcome']==='completed'&&$gap!==null&&$gap>=40&&$gap<=90&&$now-$row['success']<=150,
             'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null];
     }catch(Throwable){return $none;}
 }

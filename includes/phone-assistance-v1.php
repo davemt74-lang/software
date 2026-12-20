@@ -113,7 +113,7 @@ function vp3_phone_assist_issue_v1(string $feature,string $code):string
     };
 }
 
-/** Keep provider acceptance, phone display and a user opening an alert distinct. */
+/** The legacy 'shown' state records browser acceptance, not physical display. */
 function vp3_phone_assist_receipt_v1(array $e,int $now):string
 {
     if((int)$e['opened_epoch']>0)return 'opened';
@@ -196,9 +196,11 @@ function vp3_phone_assist_signals_v1(PDO $pdo,array $d,array $row,int $now,?stri
             $good[]='worker';
             $parts[]='Worker checked in '.vp3_phone_assist_age_v1($now-$last).'.';
         }
-        if(in_array($stage,['shown','opened'],true)){
+        if($stage==='opened'){
             $good[]='delivery';
-            $parts[]='The phone reported the latest alert '.($stage==='opened'?'opened.':'displayed.');
+            $parts[]='The latest notification was opened in VP3 Phone '.vp3_phone_assist_age_v1($now-(int)$latest['opened_epoch']).'.';
+        }elseif($stage==='shown'){
+            $parts[]='The browser accepted a notification request '.vp3_phone_assist_age_v1($now-(int)$latest['client_observed_epoch']).'. Display on the phone is unconfirmed.';
         }elseif(in_array($stage,['failed','rejected','subscription','display','expired','uncertain'],true)){
             $issues['delivery']=$stage;
             $parts[]=vp3_phone_assist_issue_v1('delivery',$stage);
@@ -212,7 +214,7 @@ function vp3_phone_assist_signals_v1(PDO $pdo,array $d,array $row,int $now,?stri
         }
     }
     $detail['notifications']=implode(' ',$parts);
-    return ['connection'=>$pair,'detail'=>$detail,'issues'=>$issues,'good'=>$good,'test'=>$test,'worker_seen'=>$last,
+    return ['connection'=>$pair,'detail'=>$detail,'issues'=>$issues,'good'=>$good,'test'=>$test,'delivery_opened'=>(int)($latest['opened_epoch']??0),
         'request_delivery'=>($latest['source_type']??null)==='agent_request'&&vp3_followup_ready_v1($pdo),
         'can_test'=>$enabled&&$subscribed&&$status['ready'],'subscription_revision'=>(int)($push['revision']??0),
         'config_revision'=>(int)$status['revision'],'notifications_enabled'=>$enabled];
@@ -229,16 +231,10 @@ function vp3_phone_assist_check_v1(PDO $pdo,array $d,int $now,string $mode='read
     $ledger=json_decode($row['ledger_json'],true,8,JSON_THROW_ON_ERROR);
     $active=[];$alerts=[];$recoveries=[];
     $notify=$mode==='feed';
-    // Keep the actual three-minute health status and incident history. A late
-    // heartbeat alone should not create a post and a recovery every cron cycle.
-    $lastWarning=0;
     foreach($ledger as &$item){
         $f=$item['feature'];
-        if($f==='worker'&&$item['code']==='worker'&&$item['reported']){
-            $lastWarning=max($lastWarning,(int)($item['reported_epoch']??$item['opened']));
-        }
         if($item['ended'])continue;
-        if(in_array($f,$s['good'],true)){
+        if(in_array($f,$s['good'],true)&&($f!=='delivery'||$s['delivery_opened']>=(int)$item['opened'])){
             $item['ended']=$now;
             $item['state']='verified';
         }elseif(isset($s['issues'][$f])&&$s['issues'][$f]!==$item['code']){
@@ -259,23 +255,20 @@ function vp3_phone_assist_check_v1(PDO $pdo,array $d,int $now,string $mode='read
         if($item['ended']&&($item['ended']<=$now-30*86400||count($keep)>=24))continue;
         $why=vp3_phone_assist_issue_v1($f,$item['code']);
         $present=isset($s['issues'][$f])&&!$item['ended'];
-        // Alert after ten minutes without a check-in and at most once an hour
-        // for repeated gaps on this pairing. Never delay failed deliveries,
-        // broken transport, or a first warning for a worker that has never run.
-        $waitForWorker=$f==='worker'&&$item['code']==='worker'&&(
-            ($s['worker_seen']>0&&$s['worker_seen']<=$now&&$s['worker_seen']>$now-600)
-            ||($lastWarning>0&&$lastWarning>$now-3600));
-        if($notify&&$present&&!$item['reported']&&!$waitForWorker&&!($f==='delivery'&&$s['request_delivery'])){
+        // Keep heartbeat gaps in Phone history and explicit diagnoses. This also suppresses
+        // the pending recovery for a heartbeat notice posted before the upgrade.
+        $heartbeatOnly=$f==='worker'&&$item['code']==='worker';
+        if($notify&&$present&&!$item['reported']&&!$heartbeatOnly&&!($f==='delivery'&&$s['request_delivery'])){
             $alerts[]=$why;
             $item['reported']=true;
             $item['reported_epoch']=$now;
         }
         if($notify&&$item['state']==='verified'&&$item['reported']&&!$item['resolved_notice']){
             $item['resolved_notice']=true;
-            if(in_array($f,$s['good'],true)&&$item['ended']>$now-86400){
+            if(!$heartbeatOnly&&in_array($f,$s['good'],true)&&$item['ended']>$now-86400){
                 $recoveries[]=match($f){
-                    'worker'=>'The notification worker checked in and its transport is ready.',
-                    'delivery'=>'The phone reported displaying an alert.',
+                    'worker'=>'The notification transport is available again.',
+                    'delivery'=>'A notification was opened in VP3 Phone.',
                     'setup'=>'The notification subscription is active again.',
                     default=>ucfirst($f).' passed a fresh check.'
                 };
@@ -300,9 +293,6 @@ function vp3_phone_assist_check_v1(PDO $pdo,array $d,int $now,string $mode='read
     $problems=array_intersect_key($features,$s['issues']);
     $summary=$name.' · '.$s['connection'].' '.implode(' ',[...array_values($problems),$s['detail']['notifications']]);
     $notice=implode(' ',array_unique([...$alerts,...$recoveries]));
-    if(isset($s['issues']['worker'])&&in_array(vp3_phone_assist_issue_v1('worker',$s['issues']['worker']),$alerts,true)){
-        $notice=implode(' ',[$s['detail']['notifications'],...array_intersect($alerts,$problems),...$recoveries]);
-    }
     return ['device_id'=>$d['id'],'name'=>$name,'summary'=>$summary,'connection'=>$s['connection'],'features'=>$s['detail'],
         'history'=>array_slice($history,0,24),'notice'=>$notice?$name.' · '.trim($notice):'',
         'check_id'=>$row['challenge'],'checked'=>(int)$row['verified_epoch'],'sample_epoch'=>(int)$row['sample_epoch'],

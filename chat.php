@@ -351,7 +351,7 @@ $youtubeConfig = [
 $youtubeChatRuntime = '<script>window.VP3_YOUTUBE_PLAYBACK_V1='
     .json_encode($youtubeConfig, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
     . '<link rel="stylesheet" href="'.e(url('/chat-youtube-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-youtube-v1.css'),0,12))).'">'
-    . '<script src="'.e(url('/chat-youtube-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-youtube-v1.js'),0,12))).'"></script>';
+    . '<script src="'.e(url('/chat-youtube-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-youtube-v1.js'),0,12))).'" async></script>';
 $musicChatRuntime = '<script>window.VP3_MUSIC_CHAT_CONFIG_V1='
     .json_encode(['endpoint'=>url('/api/music-chat-v1.php'),'csrf'=>csrf_token(),'userId'=>(int)$user['id'],
         'agentId'=>(int)($activeUserAgent['id']??0)], JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
@@ -997,6 +997,10 @@ $html = str_replace('</body>', $runtime . '</body>', $html);
 if(is_file(__DIR__.'/includes/chat-fast-open-v1.php')){
     require_once __DIR__.'/includes/chat-fast-open-v1.php';
     $html=vp3_chat_fast_open_v1($html);
+    $end=strrpos($html,'</body>');
+    if($end!==false && function_exists('vp3_chat_ddd_assets_v1')){
+        $html=substr_replace($html,vp3_chat_ddd_assets_v1(),$end,0);
+    }
 }
 if (!headers_sent()) {
     header(sprintf('Server-Timing: chat_shell;dur=%.1F, chat_assembly;dur=%.1F',

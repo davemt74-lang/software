@@ -59,7 +59,25 @@ A temporary rejection follows provider backoff. An uncertain send is not replaye
 Repeat the check after a backup scan and confirm there are no duplicate posts.
 Verify that turning off notifications suppresses delivery.
 
-6. Rollback
+6. Verify Chat and Initiative
+After extraction, open a fresh Chat page once to load the updated scripts.
+In DDD, compare Chat ready, session opening and the latest OB1 assessment.
+Leave the same tab open for the next observation. Check the new observation
+time separately from the last full snapshot time. A queued check is pending.
+Confirm completion with the matching assessment run and its delivery evidence.
+
+Chat hands off a short-lived signal to a CLI process. Hosts that restrict
+process startup can use the scheduled Cloud worker. Both processes need the
+same PHP configuration and access to private/runtime-v125. The existing
+durable job queue remains authoritative. Never add agent-initiative-worker-v1.php
+as a separate cron job. It receives its work identifier from the application.
+
+If the one-minute worker shows no runs or is overdue, first check for an
+existing entry in cPanel. Fix that entry or add it once if missing. Verify
+two recent completed runs about a minute apart in Background delivery.
+An open Chat check alone cannot establish scheduled coverage.
+
+7. Rollback
 Remove only the new minute cron, retain the older jobs, and restore the prior
 Cloud archive if needed. Remove saved push settings and pause the matching
 subscription in Google Cloud if reverting that integration. Keep additive
