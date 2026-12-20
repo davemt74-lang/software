@@ -14,8 +14,9 @@ final class Vp3Ob1PlanChangesV1
     private array $held=[];
     private ?Vp3InitiativeSourcesChangedV1 $late=null;
     private array $positions;
-    private ?array $freshActivity=null;
-    private bool $rebuilt=false;
+    private array $freshActivity=[];
+    private array $refreshed=[];
+    private int $deferred=0;
     private const REASONS=['revision','title','detail','state','context','outside_window','missing','report','permissions'];
     private const CHANNELS=['notifications','brain','history','eyes','combined',''];
     public string $stage='collecting';
@@ -49,16 +50,24 @@ final class Vp3Ob1PlanChangesV1
             ($old['detail']??null)!==($current['detail']??null)=>'detail',
             default=>'revision',
         };
-        if($family==='activity_situations'&&$this->stage==='before_request'&&!$this->rebuilt
+        if($family==='activity_situations'&&$this->stage==='before_request'&&!$this->deferred
+            &&(!$this->refreshed||isset($this->refreshed[$ref]))
             &&in_array($coverage,['ready','limited'],true)&&isset($this->positions[$ref])
             &&str_starts_with($ref,'activity-situation:')&&($old['ref']??null)===$ref&&($current['ref']??null)===$ref
             &&($old['kind']??null)==='activity_situation'&&($current['kind']??null)==='activity_situation'
-            &&($old['activity_context']['object_ref']??null)===($current['activity_context']['object_ref']??null)
+            &&isset($old['activity_context']['object_ref'])
+            &&$old['activity_context']['object_ref']===($current['activity_context']['object_ref']??null)
+            &&($old['activity_context']['advisory_only']??null)===true
+            &&($old['activity_context']['action_authority']??null)===false
+            &&($old['activity_context']['capture_authority']??null)===false
             &&($current['activity_context']['advisory_only']??null)===true
             &&($current['activity_context']['action_authority']??null)===false
             &&($current['activity_context']['capture_authority']??null)===false
             &&is_string($current['revision']??null)&&preg_match('/\A[a-f0-9]{64}\z/D',$current['revision'])){
-            $this->freshActivity=[$ref,$current['revision']];
+            $this->freshActivity[$ref]=$current['revision'];
+        }elseif($this->stage==='before_request'){
+            // A mixed set with any ineligible change cannot be refreshed.
+            $this->freshActivity=[];
         }
         $channel='';
         if($family==='activity_situations'&&$coverage!=='forbidden'){
@@ -69,6 +78,7 @@ final class Vp3Ob1PlanChangesV1
         $this->record($ref,$family,$coverage==='forbidden'?'access':$kind,$why,$channel);
         // A missing or restricted input after dispatch may reflect revocation.
         // Only accept a verified replacement or a known bounded-feed eviction.
+        if($this->deferred && $this->stage==='collecting')return false;
         if(!isset($this->positions[$ref])||$family===''||!in_array($this->stage,['collecting','before_save'],true)
             ||(!$window&&($coverage!=='ready'||($current===null&&$this->stage==='before_save')))
             ||in_array($family,['live_context','screen_followup','eyes_visit','curiosity_analysis','review_inputs'],true))return false;
@@ -83,18 +93,40 @@ final class Vp3Ob1PlanChangesV1
      */
     public function refreshActivity(array &$payload): bool
     {
-        if($this->stage!=='before_request'||$this->rebuilt||!$this->freshActivity)return false;
-        [$ref,$revision]=$this->freshActivity;
-        if(!isset($payload['sources'][$ref])||isset($payload['capability_sources'][$ref])
-            ||($payload['canonical_sources'][$ref]??$payload['sources'][$ref])!==$payload['sources'][$ref])return false;
-        $payload['sources'][$ref]=$revision;
-        if(isset($payload['canonical_sources'][$ref]))$payload['canonical_sources'][$ref]=$revision;
-        $this->rebuilt=true;
+        if($this->stage!=='before_request'||$this->deferred||!$this->freshActivity)return false;
+        // Several advisory items can change in a single source read. Validate
+        // the complete set before updating any reference, then rebuild once.
+        foreach($this->freshActivity as $ref=>$revision){
+            if(!isset($payload['sources'][$ref])||isset($payload['capability_sources'][$ref])
+                ||($payload['canonical_sources'][$ref]??$payload['sources'][$ref])!==$payload['sources'][$ref])return false;
+        }
+        if($this->refreshed){
+            // Repeated churn on the SAME optional input must not block
+            // independent work. Never dispatch an empty assessment or trim
+            // a job. Regenerate the whole unsent prompt from verified sources.
+            $stable=array_diff_key($payload['sources'],$this->freshActivity);
+            if(!$stable||array_diff_key($this->freshActivity,$this->refreshed))return false;
+            self::narrow($payload,$stable);
+            $this->deferred=count($this->freshActivity);
+        }else{
+            foreach($this->freshActivity as $ref=>$revision){
+                $payload['sources'][$ref]=$revision;
+                if(isset($payload['canonical_sources'][$ref]))$payload['canonical_sources'][$ref]=$revision;
+            }
+            $this->refreshed=$this->freshActivity;
+        }
+        $this->freshActivity=[];
         $this->stage='collecting';
         return true;
     }
 
-    public function rebuilt(): bool{return $this->rebuilt;}
+    public function canRefreshActivity(string $ref): bool
+    {
+        return $this->stage==='before_request'&&isset($this->freshActivity[$ref]);
+    }
+
+    public function rebuilt(): bool{return (bool)$this->refreshed;}
+    public function deferred(): bool{return $this->deferred>0;}
 
     public function report(string $family,string $kind,string $id): void
     {
@@ -160,8 +192,9 @@ final class Vp3Ob1PlanChangesV1
             if(count($items)>=6||strlen(json_encode([...$items,$event],JSON_THROW_ON_ERROR))>490)break;
             $items[]=$event;
         }
-        return ['ob1_review_version'=>2,'ob1_changes'=>json_encode($items,JSON_THROW_ON_ERROR),'ob1_change_count'=>count($this->events)]
-            +($this->rebuilt?['ob1_rebuilt'=>1]:[])+$this->held;
+        return ['ob1_review_version'=>3,'ob1_changes'=>json_encode($items,JSON_THROW_ON_ERROR),'ob1_change_count'=>count($this->events)]
+            +($this->rebuilt()?['ob1_rebuilt'=>1]:[])
+            +($this->deferred?['ob1_activity_deferred'=>$this->deferred]:[])+$this->held;
     }
 
     /** Project only allowlisted receipt data after exact action/receipt matching. */
@@ -181,8 +214,9 @@ final class Vp3Ob1PlanChangesV1
             $rows[]=$safe+['input_code'=>$tag,'detail'=>$detail,'channel'=>$channel];
         }
         $result=['input_changes'=>$rows];
-        if((string)($receipt['ob1_review_version']??'')==='2')$result['ob1_review_version']=2;
-        foreach(['ob1_change_count'=>1024,'ob1_rebuilt'=>1,'ob1_jobs_held'=>8,'ob1_ideas_held'=>8,'ob1_finding_held'=>1] as $key=>$max){
+        $version=$receipt['ob1_review_version']??null;
+        if(in_array($version,[2,'2',3,'3'],true))$result['ob1_review_version']=(int)$version;
+        foreach(['ob1_change_count'=>1024,'ob1_rebuilt'=>1,'ob1_activity_deferred'=>8,'ob1_jobs_held'=>8,'ob1_ideas_held'=>8,'ob1_finding_held'=>1] as $key=>$max){
             $count=filter_var($receipt[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>$max]]);
             if($count!==false)$result[$key]=$count;
         }

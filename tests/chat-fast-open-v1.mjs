@@ -130,6 +130,12 @@ try {
       await page.waitForFunction(()=>typeof window.VP3_CHAT_YOUTUBE_V1?.command==='function',null,{timeout:6500});
       await page.locator('[data-chat-message-id="100"]').waitFor({state:'attached',timeout:9000});
       assert.doesNotMatch(await page.locator('#chatThread').innerText(),/PRIVATE_BRIEF|PRIVATE_MARKER/);
+      await page.waitForLoadState('domcontentloaded');
+      for(const name of ['voice-lease-v122.js','chat-header-ui.css']){
+        const copies=await page.evaluate(name=>[...document.querySelectorAll('link[rel="stylesheet"],script[src]')]
+          .filter(n=>new URL(n.href||n.src).pathname.endsWith('/'+name)).length,name);
+        assert.equal(copies,1,'one runtime copy of '+name);
+      }
       assert.deepEqual(errors,[]);
     }catch(error){
       console.log(held,errors,loads,await page.evaluate(()=>[document.readyState,window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.(),

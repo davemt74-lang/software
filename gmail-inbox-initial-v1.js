@@ -42,7 +42,7 @@
   let updateAccess;
   let freshRoutineRows = new WeakSet();
   let checkedRoutineRows = new WeakSet();
-  let routineRead = null;
+  let routineRead = null, routineRetry = 0;
   let routineStatusNeedsProof = false;
   let pending = null;
   let timer = 0;
@@ -840,7 +840,7 @@
     await recoverRoutineRows();
   }
 
-  async function recoverRoutineRows() {
+  async function recoverRoutineRows(retryRows = null) {
     const target = chatTarget();
     const live = continuity();
     if (!target || updateAccess === null || routineRead || live?.isBusy?.() || !live?.refreshGmailUpdates) return;
@@ -849,7 +849,7 @@
     const rows = [...thread.querySelectorAll(`[data-chat-conversation-id="${target}"][data-chat-message-role="assistant"][data-gmail-routine-post="true"]`)]
       .reverse().filter(row => {
         const marker = row._vp3GmailInboxReviewV1;
-        return !checked.has(row) && (!marker || !freshRoutineRows.has(row) || (scopeRef && marker.scope_ref !== scopeRef));
+        return (!retryRows || retryRows.has(row)) && !checked.has(row) && (!marker || !freshRoutineRows.has(row) || (scopeRef && marker.scope_ref !== scopeRef));
       }).slice(0,24);
     if (!rows.length) return;
     for (const row of rows) checked.add(row);
@@ -859,7 +859,22 @@
       if (!await live.refreshGmailUpdates(target,rows.map(row => Number(row.dataset.chatMessageId)),controller.signal)) {
         for (const row of rows) checked.delete(row);
       }
-    } catch (_) { /* The next valid lifecycle or mailbox-scope change allows another exact read. */ }
+    } catch (error) {
+      // One retry of the same saved Chat projections only. Do not replay a
+      // mailbox action, retry denied access or carry rows into a new scope.
+      const transient = error?.name === 'AbortError' || error?.name === 'TypeError'
+        || [408,502,503,504].includes(error?.status);
+      if (!retryRows && transient && routineRead === controller && checked === checkedRoutineRows) {
+        clearTimeout(routineRetry);
+        routineRetry = setTimeout(() => {
+          routineRetry = 0;
+          if (checked !== checkedRoutineRows || chatTarget() !== target || updateAccess === null
+              || scopeRef !== updateAccess?.scope_ref || live !== continuity()) return;
+          for (const row of rows) checked.delete(row);
+          void recoverRoutineRows(new Set(rows));
+        },3000);
+      }
+    }
     finally {
       clearTimeout(timer);
       if (routineRead === controller) {
@@ -1361,6 +1376,8 @@
     updateAccess = undefined;
     freshRoutineRows = new WeakSet();
     checkedRoutineRows = new WeakSet();
+    clearTimeout(routineRetry);
+    routineRetry = 0;
     routineRead?.abort();
     routineRead = null;
     routineStatusNeedsProof = false;

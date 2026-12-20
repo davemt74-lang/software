@@ -79,6 +79,13 @@ const call=page.fetch('/api/profile-calls-pa3c.php',{method:'POST',body:'{"actio
 calls.at(-1).resolve();await call;
 for(let i=startPolls;i<calls.length;i++){calls[i].resolve();await flush();}
 await Promise.all(waiting);
+const teamAt=calls.length,teamPath='/api/team-chat-v109.php?action=poll&since=120';
+const team=[page.fetch(teamPath),page.fetch(teamPath),page.fetch(teamPath+'1')];
+await flush();
+assert.equal(calls.length,teamAt+2,'only identical overlapping team reads can share a response');
+assert.equal(snap().active,2,'later Team Chat reads also share the background budget');
+for(const c of calls.slice(teamAt))c.resolve();
+await Promise.all(team);
 const end=calls.length;
 const results=Promise.allSettled(Array.from({length:32},(_,i)=>page.fetch('/api/agent-chat-read-v1.php?action=sidebar&id='+i)));
 await flush();

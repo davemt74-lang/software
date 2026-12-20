@@ -37,6 +37,12 @@ try{
       CREATE TABLE IF NOT EXISTS cognitive_presentation_state_v510(test_id INTEGER);
       CREATE TABLE IF NOT EXISTS cognitive_return_digests_v510(test_id INTEGER)");
   `,join(temp,'data.sqlite')]);
+  // Delay only the user lookup, before authorization is handed to the API.
+  edit('includes/auth.php',"$pdo = db();",`
+    if(isset($_GET['slowAccount'])){${gate('slowAccount')}}
+    if(isset($_GET['switchedAccount'])){${gate('switchedAccount')}}
+    $pdo = isset($_GET['storageOffline']) ? null : db();`);
+  writeFileSync(join(root,'change-binding.php'),`<?php session_start(); $_SESSION['csrf_token']='changed'; session_write_close();`);
   // Even feature loading must not serialize simultaneous signed-in navigations.
   edit('includes/bootstrap.php', "require_once __DIR__.'/homeserver-vp3.php';", `
     if(defined('STONEFELLOW_ROOT') && !empty($_SESSION['user_id']) &&
@@ -106,6 +112,14 @@ try{
   assert.equal((await request(1,diagnostics,{headers:{}})).status,403);
   assert.notEqual((await request(1,'upgrade.php?check=1',{headers:{}})).status,200);
   assert.equal((await tick(1,{policy_revision:'b'.repeat(32)})).status,409);
+  const slowAccount=request(0,diagnostics+'&slowAccount=1');
+  await started('slowAccount');
+  assert.equal((await request(1,diagnostics,{signal:AbortSignal.timeout(5000)})).status,200);
+  release('slowAccount');assert.equal((await slowAccount).status,200);
+  const offline=await request(1,diagnostics+'&storageOffline=1');
+  assert.equal(offline.status,503);assert.equal(offline.headers.get('retry-after'),'3');
+  assert.equal((await request(1,diagnostics)).status,200);
+  console.log('PASS slow authentication does not block a parallel poll and storage failure preserves the session');
   const accepted=await tick(0);
   assert.equal(accepted.status,202);
   assert.equal((await accepted.json()).reason,'queued');
@@ -204,6 +218,20 @@ try{
   release('voice');
   const ready=await voice;assert.equal(ready.status,200);assert.equal((await ready.json()).ready,true);
   console.log('PASS authenticated DDD read completed before the gated voice check returned');
+  // A concurrent binding change must fence the delayed API, even if the
+  // database still returns the same active user.
+  const shadow='vp3testchangedbinding';
+  const file=join(sessions,'sess_'+shadow);
+  cpSync(join(sessions,'sess_'+owner.session),file);
+  const shadowHeaders={headers:{...headers,Cookie:'PHPSESSID='+shadow}};
+  const changing=request(0,diagnostics+'&switchedAccount=1',shadowHeaders);
+  await started('switchedAccount');
+  assert.equal((await request(1,'change-binding.php',{...shadowHeaders,signal:AbortSignal.timeout(5000)})).status,200);
+  release('switchedAccount');
+  const denied=await changing;
+  assert.equal(denied.status,403);assert.equal(denied.headers.get('set-cookie'),null);
+  assert.ok(readFileSync(file,'utf8').includes('changed'));
+  console.log('PASS a new binding wins during account lookup without a stale session write');
   // Revocation is persisted, even if the same account becomes active later.
   const enabled=value=>execFileSync(php,['-r',`
     (new PDO('sqlite:'.$argv[1]))->exec("UPDATE users SET is_active=".$argv[2]." WHERE id=1");

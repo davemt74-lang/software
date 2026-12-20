@@ -9,6 +9,8 @@ $pushEndpoint=vp3_gmail_push_endpoint_v1($callback);
 $pushReady=$pdo && vp3_gmail_push_storage_ready_v1($pdo);
 $minute=vp3_minute_status_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/workers');
 $backup=vp3_minute_status_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/workers',true);
+$launch=vp3_minute_launch_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/workers');
+$launchText=VP3_MINUTE_STAGES_V1[$launch['stage']]??($launch['stage']==='unreadable'?'Checkpoint unreadable':'No startup recorded');
 $minuteText=match($minute['state']){
     'never_seen'=>'No minute run recorded', 'overdue'=>'Overdue', 'completed'=>'Completed',
     'busy'=>'Another agent run was active', 'limited'=>'Some checks need attention',
@@ -28,14 +30,15 @@ try {
     <p>Check scheduled work, Gmail arrivals and Main Feed alerts while Chat is closed.</p>
   </div><span class="status"><?= e($minuteText) ?></span></div>
   <dl>
+    <dt>Last minute command startup</dt><dd><?= e(isset($launch['age'])?$launch['age'].' seconds ago · '.$launchText:$launchText) ?></dd>
     <dt>Last minute check</dt><dd><?= isset($minute['age']) ? e($minute['age'].' seconds ago · '.$minute['duration_ms'].' ms') : 'Awaiting a scheduled run' ?></dd>
     <dt>Last complete pass</dt><dd><?= e($minute['last_success'] ?? 'No confirmed pass') ?></dd>
     <dt>Optional backup</dt><dd><?= isset($backup['age'])?e(ucfirst($backup['state']).' · '.$backup['age'].' seconds ago'):'No backup pass recorded' ?></dd>
     <dt>Immediate alerts</dt><dd><?= $wakeReady?'Server supports background startup after a response.':'Scheduled delivery only. Check PHP CLI access and FastCGI or LiteSpeed support.' ?> <a href="<?= e(url('/admin/phone.php#phone-push')) ?>">Check notification delivery</a></dd>
   </dl>
   <p><?= !empty($minute['cadence_verified'])?'Two recent completed passes, '.(int)$minute['interval_seconds'].' seconds apart.':'Waiting for two completed passes about one minute apart. Chat activity does not confirm the schedule.' ?></p>
-  <details<?= empty($minute['cadence_verified'])?' open':'' ?>><summary>Set up the one-minute Cloud worker</summary>
-    <p>When your host allows a one-minute cron, add this command once. Use <code>*</code> for all five time fields. Keep the existing maintenance and phone jobs. Check the PHP CLI path with your host.</p>
+  <details<?= empty($minute['cadence_verified'])?' open':'' ?>><summary>Verify the one-minute Cloud worker</summary>
+    <p>Compare your existing job with the command below. Use <code>*</code> for all five time fields if your host allows it. Keep one copy of this job. If no startup is recorded, check the PHP CLI path, the deployed script path and the last cron output. Keep the existing maintenance and phone jobs.</p>
     <?php if($minuteCommand!==''): ?><code style="overflow-wrap:anywhere"><?= e($minuteCommand) ?></code><?php endif; ?>
     <p>The worker checks due work, retries and mailbox scans. It does not place calls. Refresh this page after two runs to confirm the schedule.</p>
   </details>

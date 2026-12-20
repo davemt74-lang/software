@@ -29,15 +29,15 @@ $config=is_file($configFile)?require $configFile:[
 require_once __DIR__.'/functions.php';
 require_once __DIR__.'/db.php';
 
-// Authenticate before releasing the session so account revocation and the first
-// page binding persist. Do not serialize hundreds of unrelated feature includes
-// behind the lock. Entitlement and request gates below still apply to all reads.
+// Keep database waits and feature loading outside the session lock for
+// established background requests. First visits still persist their binding.
+// Entitlement and request gates below apply to all reads.
 $vp3SnapshotRead=function_exists('request_performance_snapshot_v1')
     && (request_performance_snapshot_v1() || request_performance_chat_history_read());
 if($vp3SnapshotRead && session_status()===PHP_SESSION_ACTIVE){
     require_once __DIR__.'/permissions.php';
     require_once __DIR__.'/auth.php';
-    if(current_user()){
+    if(!request_performance_account_snapshot_v1() && current_user()){
         csrf_token(); // Persist a first visit's page binding before releasing the lock.
         if(session_write_close() && class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
     }

@@ -14,6 +14,7 @@
     if(error.eyesCode==='camera_denied')return 'Camera permission was denied. Allow camera access in this browser, then retry.';
     if(error.eyesCode==='camera_not_found')return 'No camera was found. Connect a camera, then retry.';
     if(error.eyesCode==='camera_busy')return 'The camera is busy. Close another camera activity, then retry.';
+    if(error.eyesCode==='stage_timeout'&&error.eyesStage==='inference')return 'Camera opened, but the first local frame took too long. Retry camera for a fresh processing session.';
     if(error.eyesCode==='stage_timeout')return error.eyesStage==='hand_models'?'Hand controls timed out. Enable Pinch to retry.':'Camera startup timed out. Retry camera when you are ready.';
     if(error.eyesStage==='hand_models')return 'Hand controls could not load. Enable Pinch to retry.';
     if(error.eyesStage==='runtime')return 'Camera software could not load. Check your connection, then retry.';
@@ -816,14 +817,45 @@
       presenceCaptureBinding=null;pendingCaptureBinding=null;captureId='';arrivedTracks.clear();savedVisits.clear();draw([]);savedPortraits();say(reason);q('[data-eyes-start]').disabled=false;q('[data-eyes-stop]').disabled=true;startupChanged();
     }
     let detection=Promise.resolve(),motionPrepared=false,lastMotionVideoTime=-1;
-    function detectFrame(snapshot=false){const work=sessionWork;return bounded(work,'inference',signal=>queued(work,signal,()=>detectOneFrame(snapshot)),15000,starting);}
-    async function detectOneFrame(snapshot=false){
+    function detectFrame(snapshot=false){
+      const work=sessionWork,first=starting&&!snapshot;
+      return bounded(work,'inference',signal=>queued(work,signal,async()=>{
+        // The first WebGL frame includes shader compilation. Keep normal
+        // frames bounded separately. A detector can stay pending after stop.
+        const current=engine;
+        const abandon=()=>{
+          if(!first||current!==engine)return;
+          engine=null;backendReady=false;faceReady=false;motionPrepared=false;motionModelState='unloaded';
+          engineNeedsReset=true;freshModels=true;
+          // Detach only the abandoned camera's first inference. Model loads
+          // and all live consumers continue to share the serialized queue.
+          detection=Promise.resolve();
+        };
+        signal.addEventListener('abort',abandon,{once:true});
+        try{
+          const frame=await detectOneFrame(snapshot,current,signal);
+          checkWork(work,signal);return frame;
+        }finally{
+          signal.removeEventListener('abort',abandon);
+        }
+      }),first?35000:15000,first);
+    }
+    async function detectOneFrame(snapshot,current,signal){
       if(!faceReady)throw startupError('participant_models','model_unavailable');
       let source=video;
       if(snapshot){source=document.createElement('canvas');source.width=video.videoWidth;source.height=video.videoHeight;if(!source.width||!source.height)throw Error('Wait for a clear camera frame.');source.getContext('2d').drawImage(video,0,0);}
       const tv=window.VP3TVWatching,enabled=tv?.needsDetection()===true;let result;
-      try{result=await engine.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled}});if(enabled&&result?.error)throw startupError('inference','inference_failed');}catch(error){if(!enabled)throw error;tv.detectorFailed();result=await engine.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled:false}});}
-      if(result?.error){engineNeedsReset=true;faceReady=false;throw startupError('inference','inference_failed');}
+      const detect=async withObjects=>{
+        const result=await current.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled:withObjects}});
+        if(signal.aborted||current!==engine)throw startupError('inference','cancelled');
+        if(result?.error)throw startupError('inference','inference_failed');
+        return result;
+      };
+      try{result=await detect(enabled);}
+      catch(error){
+        if(!enabled||signal.aborted||current!==engine)throw error;
+        tv.detectorFailed();result=await detect(false);
+      }
       return snapshot?{...result,portraitSource:source}:result;
     }
     function roomFaces(result){const tv=window.VP3TVWatching,boxes=tv?.screenBoxes(result.object,video.videoWidth,video.videoHeight)||[];return (result.face||[]).filter(face=>!tv?.faceOnScreen(face,boxes,video.videoWidth,video.videoHeight));}

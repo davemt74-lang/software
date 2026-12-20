@@ -152,7 +152,22 @@ function agent_brain_v122_rollup(array $user,int $conversationId,array $state=[]
         if(($v=trim((string)($state['pending_question']??'')))!=='')$parts[]='Open question: '.$v;
         $summary=mb_strimwidth(implode("\n",$parts),0,5800,'…');
         $metadata=['conversation_id'=>$conversationId,'last_message_id'=>$lastId,'message_count'=>count($messages),'state'=>$state,'updated_at'=>date(DATE_ATOM),'questions'=>array_values(array_unique($questions))];
-        agent_brain_v122_upsert_system_memory($user,'conversation_summary','conversation:'.$conversationId,$summary?:'Conversation summary is active.',$metadata,0.98);
+        // A background refresh can run on every Chat poll. Rewriting the same
+        // summary advances last_seen_at and changes OB1's Recent activity input.
+        // Compare the scoped content too, since an edit can keep the message ID.
+        $subject='conversation:'.$conversationId;
+        $saved=agent_brain_v122_memory($user,'conversation_summary',$subject);
+        $text=$summary?:'Conversation summary is active.';
+        if($saved && ($saved['memory_text']??null)===trim($text) && is_string($saved['metadata']['updated_at']??null)){
+            $prior=$saved['metadata'];
+            $candidate=vp3_agent_memory_scope_provenance_v410($metadata,vp3_agent_memory_scope_current_v410($user),$conversationId);
+            $candidate['updated_at']=$prior['updated_at'];
+            if($candidate===$prior){
+                $metadata['updated_at']=$prior['updated_at'];
+                return ['text'=>$summary,'metadata'=>$metadata];
+            }
+        }
+        agent_brain_v122_upsert_system_memory($user,'conversation_summary',$subject,$text,$metadata,0.98);
         return ['text'=>$summary,'metadata'=>$metadata];
     }catch(Throwable $e){return [];}
 }

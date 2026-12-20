@@ -918,9 +918,10 @@
     const thread = document.getElementById('chatThread');
     const row = thread?.querySelector(`[data-chat-conversation-id="${conversation}"][data-chat-message-id="${id}"][data-chat-message-role="assistant"]`);
     if (!row) return '';
-    const items = [...row.querySelectorAll('[data-gmail-routine-digest="true"] .gmail-review-items > li')]
-      .filter(item => !item.hidden && item.getClientRects().length > 0);
-    if (!items.length) return 'Gmail digest rows missing from this browser';
+    const saved = [...row.querySelectorAll('[data-gmail-routine-digest="true"] .gmail-review-items > li')];
+    if (!saved.length) return 'Gmail digest rows missing from this browser';
+    const items = saved.filter(item => !item.hidden && item.getClientRects().length > 0);
+    if (!items.length) return 'Gmail digest rows are present but currently hidden';
     const previews = items.filter(item => item.querySelector('.gmail-review-item-preview')?.getClientRects().length).length;
     const replies = items.filter(item => item.querySelector('[data-gmail-review-action="reply"]')?.getClientRects().length).length;
     return `Gmail digest shows ${items.length} ${items.length === 1 ? 'email' : 'emails'}, ${previews} ${previews === 1 ? 'preview' : 'previews'}, ${replies} Reply ${replies === 1 ? 'button' : 'buttons'}`;
@@ -982,9 +983,10 @@
     const failure=connection.workFailure;
     if(failure)lines.push('Last Top of Mind work error: HTTP 503 · '+(failure.stage||'No VP3 stage reported')+
       (failure.code?' · '+failure.code:'')+' · '+initiativeDebugTime(failure.at)+(failure.recovered?' · Recovered on a later read':''));
-    if(nav)for(const [key,name] of [['firstByte','Document request to first byte'],['html','HTML download'],['interactive','Navigation to HTML parsed'],['deferred','HTML parsed to DOM ready'],['chatReady','Navigation to first Chat ready'],['dom','Navigation to DOM ready']]){
+    if(nav)for(const [key,name] of [['firstByte','Document request to first byte'],['html','HTML download'],['interactive','Navigation to HTML parsed'],['deferred','HTML parsed to DOM ready'],['chatReady','Navigation to first Chat ready'],['dom','Navigation to DOM ready'],['load','Navigation to browser load complete']]){
       if(Number.isFinite(nav[key]))lines.push(name+': '+nav[key]+' ms');
     }
+    if(nav?.loadPending)lines.push('Browser load event still pending at capture');
     if(Number.isFinite(nav?.beforeListeners))lines.push('HTML parsed to DOMContentLoaded start: '+nav.beforeListeners+' ms');
     if(Number.isFinite(nav?.listeners))lines.push('DOMContentLoaded handlers: '+nav.listeners+' ms');
     if(nav?.lastScript)lines.push('Last deferred script download after parsing: '+nav.lastScript.file+
@@ -1171,6 +1173,16 @@
         ? 'Linked to this Chat' : capture.waiting_for_chat === true ? 'Waiting for saved Chat' : 'Local to this browser'}`);
     }
     lines.push(...eyesStartupDebugLines(capture?.startup));
+    const poseBar=document.querySelector?.('.ddd-motion[data-pose-stage]')?.dataset;
+    if(poseBar){
+      const stages={off:'Off',camera:'Waiting for the authorized camera',runtime:'Loading runtime',wasm:'Resolving WebAssembly',model:'Opening model and WebAssembly',ready:'Ready, waiting for one person',multiple:'Multiple people',tracking:'Tracking one person',failed:'Load failed',timeout:'Load timed out',frame_error:'Frame processing failed'};
+      const sources={pinch:'Pinch',local:'Cloud assets',public:'Public download'};
+      if(Object.hasOwn(stages,poseBar.poseStage)){
+        lines.push('MediaPipe body tracking: '+stages[poseBar.poseStage]+(Object.hasOwn(sources,poseBar.poseSource)?' · '+sources[poseBar.poseSource]:''));
+        const failure=/^(pinch|local|public) (runtime|wasm|model)$/.exec(poseBar.poseFailure);
+        if(failure)lines.push('MediaPipe load issue: '+sources[failure[1]]+' · '+stages[failure[2]]);
+      }
+    }
     const motion=capture?.motion;
     if(motion){
       const tracking={off:'Off',loading:'Loading',tracking:'Tracking one hand',no_hand:'No clear hand',multiple_participants:'Multiple participants',waiting_frame:'Waiting for fresh frames'};
@@ -1254,10 +1266,13 @@
         changeDetails[item.detail]+' · '+changeSteps[item.change_checkpoint]]);
     }
     if(!facts.length)return [];
-    facts.push(['Review logic',record.ob1_review_version===2?'Activity check v2':'Version not recorded']);
+    facts.push(['Review logic',[2,3].includes(record.ob1_review_version)?'Activity check v'+record.ob1_review_version:'Version not recorded']);
     const count=record.ob1_change_count;
     if(Number.isInteger(count)&&count>facts.length&&count<=1024)facts.push(['Additional changed inputs',count-facts.length]);
-    if(record.ob1_rebuilt===1)facts.push(['Recent activity','Rebuilt once before sending the AI request']);
+    if(record.ob1_rebuilt===1)facts.push(['Recent activity','Rebuilt once before contacting the model']);
+    const deferred=record.ob1_activity_deferred;
+    if(record.ob1_rebuilt===1&&record.ob1_review_version===3&&Number.isInteger(deferred)&&deferred>0&&deferred<=8)
+      facts.push(['Repeated activity changes',deferred+' changing '+(deferred===1?'item was':'items were')+' left out of this assessment for a later review.']);
     for(const [key,label] of [['ob1_jobs_held','Jobs withheld'],['ob1_ideas_held','Ideas withheld'],['ob1_finding_held','Combined finding withheld']]){
       if(Number.isInteger(record[key])&&record[key]>0&&record[key]<=(key==='ob1_finding_held'?1:8))facts.push([label,record[key]]);
     }
@@ -1336,10 +1351,13 @@
     if (Number.isSafeInteger(failure.attempt) && Number.isSafeInteger(failure.max_attempts)) {
       rows.push(['Attempt',`${failure.attempt} of ${failure.max_attempts}`]);
     }
-    rows.push(...recoveryEvidence(failure,health).facts);
+    const recovery=recoveryEvidence(failure,health);
+    rows.push(...recovery.facts);
     const at = initiativeDebugTime(failure.at), retry = initiativeDebugTime(failure.retry_at);
     if (at !== '—') rows.push(['Recorded at',at]);
-    if (failure.status === 'failed') rows.push(['Retry status','Run ended. No retry scheduled.']);
+    if (failure.status === 'failed') rows.push(['Retry status',recovery.recovered?'A later run succeeded. This run is closed.':
+      recovery.facts.some(([label])=>['Fresh review eligible','Normal review eligible'].includes(label))?
+        'Stopped before using stale inputs. A separate review can start at the time above.':'Run ended. No retry scheduled.']);
     if (failure.status === 'approved' && retry !== '—') rows.push(['Retry scheduled for',retry]);
     return rows;
   }
@@ -1395,7 +1413,15 @@
       rows.push(['One-minute worker',minute.state.replaceAll('_',' ')],['Last complete minute pass',time(minute.last_success)]);
       if(Number.isSafeInteger(minute.interval_seconds)&&minute.interval_seconds>0)
         rows.push(['Last two completed minute passes',minute.interval_seconds+' seconds apart'+(minute.cadence_verified?' · recent':'')]);
-      if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check','Check the server job for agent-worker-v1910.php --executor=minute. An open tab cannot confirm a server pass.']);
+      const launch=minute.launch;
+      const stages={bootstrap:'Starting Cloud',database:'Connecting to database',delivery:'Checking alerts',lock:'Acquiring worker lock',sweep:'Running scheduled work',result:'Recording result',invalid_loop:'Invalid --loop option',unreadable:'Unreadable checkpoint',unrecorded:'No startup recorded'};
+      if(Object.hasOwn(stages,launch?.stage)){
+        rows.push(['Minute command started',time(launch.at)],['Last minute checkpoint',stages[launch.stage]]);
+      }
+      if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check',
+        launch?.stage==='invalid_loop'?'Remove --loop from the existing minute job.':
+        Number.isInteger(launch?.age)&&launch.age<=150?'Minute command started. Check the last checkpoint and cron output for completion.':
+        'Verify the existing agent-worker-v1910.php --executor=minute job, its PHP path and cron output. Keep only one copy.']);
     }
     rows.push(...initiativeDebugCheckRows(health.runtime_diagnostic,'Runtime status check','Runtime database code'));
     if (initiativeDebugValues.policy_reason.includes(health.policy_reason)) rows.push(['AI service policy',health.policy_reason]);

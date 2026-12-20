@@ -523,7 +523,12 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
             $health['pump_available']=true;
             try{$runner=agent_worker_health_read_v1();}
             catch(Throwable $e){$runner=['state'=>'unknown','last_success_at'=>''];}
-            if(function_exists('vp3_minute_status_v1'))$health['minute_schedule']=vp3_minute_status_v1(time());
+            if(function_exists('vp3_minute_status_v1')){
+                $health['minute_schedule']=vp3_minute_status_v1(time());
+                if(function_exists('vp3_minute_launch_v1')&&function_exists('agent_runtime_v125_root')){
+                    $health['minute_schedule']['launch']=vp3_minute_launch_v1(time(),agent_runtime_v125_root().'/workers');
+                }
+            }
             if($includeProgress&&function_exists('agent_runtime_v125_root')&&is_file(__DIR__.'/agent-initiative-wake-v1.php')){
                 require_once __DIR__.'/agent-initiative-wake-v1.php';
                 $health['background_check']=vp3_initiative_wake_status_v1((int)$live['id'],$agentId,$cid,$policy['revision']);

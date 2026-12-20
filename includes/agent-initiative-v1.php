@@ -1197,6 +1197,7 @@ function vp3_initiative_current_sources_v1(PDO $pdo,array $user,array $sources,b
     foreach(array_keys($sources) as $ref)if(str_starts_with($ref,'screen-followup:'))$sessions[]=substr($ref,16);
     $coverage=[];
     $current=vp3_initiative_evidence_v1($pdo,$user,new DateTimeImmutable('now',new DateTimeZone('UTC')),$includeScreen&&$sessions!==[],$sessions,$coverage,array_keys($sources),$agentId);
+    $refreshActivity=false;
     foreach($sources as $ref=>$revision){
         if(($current[$ref]['revision']??null)===$revision)continue;
         $prefix=explode(':',$ref,2)[0];
@@ -1223,12 +1224,19 @@ function vp3_initiative_current_sources_v1(PDO $pdo,array $user,array $sources,b
         }
         if($family==='specialist_reports'&&!empty($specialist))$family=$specialist;
         $omit=$changes?->source($ref,$family,$state,$original[$ref]??null,$current[$ref]??null);
+        // Collect eligible changes from this one read. Never send a prompt
+        // with any of them until the rebuilt assessment passes every guard.
+        if($changes?->canRefreshActivity($ref)){
+            $refreshActivity=true;
+            continue;
+        }
         if($omit||($omitStaleActivity&&($advisory||$bounded))){
             unset($sources[$ref]);
             continue;
         }
         throw new Vp3InitiativeSourcesChangedV1($family,$state==='forbidden'?'access':(isset($current[$ref])?'revised':'removed'));
     }
+    if($refreshActivity)throw new Vp3InitiativeSourcesChangedV1('activity_situations','revised');
     return array_intersect_key($current,$sources);
 }
 
@@ -1914,7 +1922,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $changes=$planning&&!$canvasDiscovery&&$reportOnly===null
             ?($rebuilt??new Vp3Ob1PlanChangesV1($binding['revision'],$sources)):null;
         $evidence=$reportOnly===null
-            ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload,omitStaleActivity:$changes!==null,changes:$changes):[];
+            ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload,omitStaleActivity:$changes!==null&&!$changes->deferred(),changes:$changes):[];
         $activityOmitted=$planning?count($sources)-count($evidence):0;
         if($activityOmitted>0){
             if(!$evidence){
@@ -2393,7 +2401,10 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
     }catch(Throwable $e){
         if($pdo->inTransaction())$pdo->rollBack();
         if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim))return ['ok'=>false,'reason'=>'execution_no_longer_active','receipt'=>null];
-        if($rebuilt===null&&isset($changes)&&!$sourcePreflightPassed&&!isset($assessment)
+        // Before any transport call, one refresh and at most one pass with
+        // repeatedly changing advisory inputs deferred. Every pass rechecks
+        // the lease, live access, source revisions and specialist permissions.
+        if(isset($changes)&&!$changes->deferred()&&!$sourcePreflightPassed&&!isset($assessment)
             &&$failurePhase==='assessment'&&$e instanceof Vp3InitiativeSourcesChangedV1
             &&$e->family==='activity_situations'&&$e->change==='revised'&&$changes->refreshActivity($payload)){
             return vp3_initiative_execute_scoped_v1($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery,$changes);

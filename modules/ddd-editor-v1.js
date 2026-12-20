@@ -1,5 +1,5 @@
 import {humanRig,mixPose,sequence} from './ddd-rig-v1.js';
-import {bodyController} from './ddd-body-v1.js';
+const {bodyController}=await import('./ddd-body-v1.js'+new URL(import.meta.url).search);
 
 const views={'Front':[0,0],'Three-quarter':[40,6],'Left':[90,0],'Back':[180,0],'Right':[-90,0],'Overhead':[0,90],'Below':[0,-90]};
 const rad=Math.PI/180;
