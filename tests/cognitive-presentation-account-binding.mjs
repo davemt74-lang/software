@@ -79,10 +79,13 @@ function vp3_initiative_chat_v1($pdo,$user,$principal,$context,$command,$authori
         'knowledge_scope'=>$context['knowledge_scope']??($fixture['policy']['knowledge_scope']??['mode'=>'off','folder_id'=>0]),'revision'=>str_repeat('a',32)];
     return ['ok'=>true];
 }
-function vp3_initiative_pump_v1($pdo,$user,$agent,$cid,$revision,$model=null,$allowDelivery=true){
-    global $trace,$fixture;$trace[]=['initiative_tick',$user['id'],$agent,$cid,$revision,session_status(),$allowDelivery];
+function vp3_initiative_pump_v1(){throw new RuntimeException('A web request cannot execute the worker.');}
+`);
+  writeFileSync(join(temp,'includes','agent-initiative-wake-v1.php'),`<?php
+function vp3_initiative_wake_request_v1($pdo,$user,$agent,$cid,$revision,$privateOnly){
+    global $trace,$fixture;$trace[]=['initiative_tick',$user['id'],$agent,$cid,$revision,session_status(),!$privateOnly];
     if(!empty($fixture['pumpCode']))throw new RuntimeException('Private internal detail.',(int)$fixture['pumpCode']);
-    return ['ok'=>true,'reason'=>'no_work','health'=>['state'=>'checked']];
+    return ['ok'=>true,'reason'=>'queued'];
 }`);
 
   const request = options => {
@@ -178,10 +181,10 @@ function vp3_initiative_pump_v1($pdo,$user,$agent,$cid,$revision,$model=null,$al
     const malformed=request({...tickRequest,body});assert.equal(malformed.status,422);assert.deepEqual(malformed.trace,['db']);
   }
   const ticked=request({...tickRequest,startSession:true});
-  assert.equal(ticked.status,200);
+  assert.equal(ticked.status,202);assert.deepEqual(ticked.response,{ok:true,reason:'queued',build:'fixture'});
   assert.deepEqual(ticked.trace,['db',['initiative_tick',1,7,43,'a'.repeat(32),1,true]]);
   const privateTick=request({...tickRequest,body:{...tick,private_only:true},startSession:true});
-  assert.equal(privateTick.status,200);
+  assert.equal(privateTick.status,202);assert.deepEqual(privateTick.response,{ok:true,reason:'queued',build:'fixture'});
   assert.deepEqual(privateTick.trace,['db',['initiative_tick',1,7,43,'a'.repeat(32),1,false]]);
   for(const code of [403,409,503]) {
     const blocked=request({...tickRequest,pumpCode:code});assert.equal(blocked.status,code);

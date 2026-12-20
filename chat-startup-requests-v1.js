@@ -63,7 +63,7 @@
   let openedAt=Infinity,leaving=false,ramp,resumeTimer,navigationTimer;
   const warming=()=>performance.now()<openedAt+2000;
   let joined=0,cancelled=0,timedOut=0,waitMax=0,overflow=0;
-  const queue=new Set(),inflight=new Map(),initial=new Set(),timely=new Map();
+  const runningReads=new Set(),queue=new Set(),inflight=new Map(),initial=new Set(),timely=new Map();
   // Reserve one place for each named setup read. A full poll queue cannot
   // silently skip a user's Canvas settings, grants or notification setup.
   const setup=new Set([
@@ -130,7 +130,15 @@
     else if(window.document)window.addEventListener('load',resume,{once:true});
     else requestAnimationFrame(()=>requestAnimationFrame(open));
   },{once:true});
+  // A page replacement may cancel outstanding WebKit loads before
+  // pagehide. End read-only fetches while the old context can still handle
+  // the cancellation. Tab visibility changes never interrupt live checks.
+  function stopReads(){
+    for(const control of runningReads)control.abort();
+    inflight.clear();
+  }
   function retire(){
+    stopReads();
     retired=true;inflight.clear();clearTimeout(fallback);clearTimeout(ramp);clearTimeout(resumeTimer);clearTimeout(navigationTimer);
     for(const job of queue)job.cancel();
     if(window.fetch===schedule)window.fetch=original;
@@ -139,7 +147,7 @@
   // New navigation can wait for a PHP worker before pagehide fires. Stop
   // dispatching old reads while the replacement document is being fetched.
   window.addEventListener('beforeunload',()=>{
-    leaving=true;clearTimeout(navigationTimer);
+    leaving=true;stopReads();clearTimeout(navigationTimer);
     // Leaving may be cancelled, for example by the unsaved draft prompt.
     navigationTimer=setTimeout(()=>{leaving=false;drain();},2500);
   },{passive:true});
@@ -174,6 +182,7 @@
     const cancelCaller=()=>control.abort(caller?.reason);
     if(!key)caller?.addEventListener('abort',cancelCaller,{once:true});
     const send=()=>{
+      if((init?.method||'GET').toUpperCase()==='GET')runningReads.add(control);
       // Bound the slot even if an older fetch wrapper ignores abort.
       const guard=setTimeout(()=>{if(!signal.aborted){timedOut++;control.abort();}},12000);
       return new Promise((resolve,reject)=>{
@@ -183,7 +192,7 @@
         Promise.resolve().then(()=>original.call(this,input,{...init,signal,priority:'low'}))
           .then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
       })
-        .finally(()=>clearTimeout(guard));
+        .finally(()=>{runningReads.delete(control);clearTimeout(guard);});
     };
     scheduled++;
     const result=new Promise((resolve,reject)=>{
@@ -237,7 +246,9 @@
       entry.result.then(response=>{
         if(done)return;
         finish();
-        try{resolve(response.clone());}catch(error){reject(error);}
+        // Give the last reader the original body. Cloning for every
+        // reader leaves an unconsumed stream behind on navigation.
+        try{resolve(entry.subscribers?response.clone():response);}catch(error){reject(error);}
       },error=>{if(!done){finish();reject(error);}});
     });
   }

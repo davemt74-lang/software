@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 
@@ -77,7 +77,27 @@ function ai_generate_chat_response($prompt,...$args): array {
  if(str_starts_with($protocol,'vp3.initiative-')){ $result=live_browser_model_v1((string)$prompt,$protocol);if(is_array($result))return $result;$result=capabilities_browser_model_v1((string)$prompt,$protocol);if(is_array($result))return $result; }
  return followthrough_fixture_ai_generate_chat_response($prompt,...$args);
 }\n`;
+bootstrap+="\nrequire_once __DIR__.'/request-performance.php';\n";
 fs.writeFileSync(path.join(temp,'includes/bootstrap.php'),bootstrap);
+// Drive the actual scheduled fallback in a separate CLI process. Record its
+// return value only inside the disposable test site for the assertions below.
+const wakeFile=path.join(temp,'includes/agent-initiative-wake-v1.php');
+const pumpCall="$revision,allowDelivery:!$hint['private']);";
+const wakeSource=fs.readFileSync(wakeFile,'utf8');
+assert.ok(wakeSource.includes(pumpCall));
+fs.writeFileSync(wakeFile,wakeSource.replace(pumpCall,pumpCall+" $GLOBALS['fixtureResult']=$result;"));
+const worker=path.join(temp,'run-queued.php');
+fs.writeFileSync(worker,`<?php
+$_SERVER['HTTP_X_FIXTURE_BRAIN_READY']='1';
+$_SERVER['HTTP_X_FIXTURE_VOICE_READY']='1';
+require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/agent-initiative-runtime-v1.php';
+require_once __DIR__.'/includes/agent-initiative-wake-v1.php';
+$pending=glob(agent_runtime_v125_root().'/chat-passes/*.pending');
+if(count($pending)!==1)throw new RuntimeException('Expected one pending check');
+$state=vp3_initiative_wake_consume_v1(db(),basename($pending[0],'.pending'));
+if(!isset($GLOBALS['fixtureResult']))throw new RuntimeException('Worker did not run: '.$state);
+echo json_encode($GLOBALS['fixtureResult'],JSON_THROW_ON_ERROR);`);
 fs.writeFileSync(path.join(temp,'includes/ai-stream-v121.php'),`<?php
 function ai_v121_stream_chat_response($query,$history,$context,$user,$onDelta){$answer=chat_remote_answer($query,$history,$context,$user);$onDelta($answer);return ['ok'=>true,'answer'=>$answer,'usage'=>[]];}`);
 fs.writeFileSync(path.join(temp,'live-control.php'),"<?php require __DIR__.'/includes/bootstrap.php';live_browser_control_v1();");
@@ -167,9 +187,22 @@ function verifiedVoiceWork(state,id){
   assert.deepEqual(contextOf(post).initiative_output,saved.initiative_tool_result.output);
   return {run,action,receipt,saved,post};
 }
-async function prepareVoiceCheckIn(tick){
+async function prepareVoiceCheckIn(requestTick){
+  const tick=async()=>{
+    // Respect the production cooldown between distinct worker passes.
+    let queued=await requestTick();
+    for(let retry=0;retry<12&&queued.body.reason==='already_running';retry++){
+      await delay(1000);queued=await requestTick();
+    }
+    assert.equal(queued.status,202,JSON.stringify(queued));
+    assert.equal(queued.body.reason,'queued');
+    assert.equal(queued.body.dispatch,'scheduled_worker');
+    const body=JSON.parse(execFileSync(process.env.VP3_PHP_BINARY||'php',[worker],
+      {encoding:'utf8',env:{...process.env,VP3_LIVE_BROWSER_GATE:gate}}));
+    return {status:queued.status,body};
+  };
   const before=await control(),known=new Set(before.runs.map(row=>Number(row.id)));
-  const assessment=await tick();assert.equal(assessment.status,200,JSON.stringify(assessment));
+  const assessment=await tick();assert.equal(assessment.status,202,JSON.stringify(assessment));
   assert.equal(assessment.body.ok,true,JSON.stringify(assessment));assert.equal(assessment.body.step,'assessment');
   const assessed=await control(),assessmentRun=assessed.runs.find(row=>Number(row.id)===Number(assessment.body.run_id));
   assert.equal(assessmentRun?.status,'completed');assert.equal(assessmentRun.capability_key,'initiative.plan');
@@ -178,7 +211,7 @@ async function prepareVoiceCheckIn(tick){
   assert.equal(candidates.length,1,'The actual assessment must queue exactly one new check-in.');
   const queued=candidates[0],id=Number(queued.id),models=modelCalls(assessed).length;
   assert.equal(queued.status,'approved');
-  let prepared=await tick();assert.equal(prepared.status,200,JSON.stringify(prepared));assert.equal(prepared.body.ok,true,JSON.stringify(prepared));
+  let prepared=await tick();assert.equal(prepared.status,202,JSON.stringify(prepared));assert.equal(prepared.body.ok,true,JSON.stringify(prepared));
   if(prepared.body.coordination==='morning_brief_posted'){
     // A due saved Morning Brief owns this tick. Verify its actual post before
     // taking the one further preparation step for the already selected run.
@@ -193,7 +226,7 @@ async function prepareVoiceCheckIn(tick){
     const pending=briefState.actions.filter(row=>Number(row.run_id)===id);
     assert.equal(pending.length,1);assert.equal(pending[0].status,'queued');assert.equal(pending[0].result_json,null);
     assert.equal(modelCalls(briefState).length,models);
-    prepared=await tick();assert.equal(prepared.status,200,JSON.stringify(prepared));assert.equal(prepared.body.ok,true,JSON.stringify(prepared));
+    prepared=await tick();assert.equal(prepared.status,202,JSON.stringify(prepared));assert.equal(prepared.body.ok,true,JSON.stringify(prepared));
   }
   assert.equal(prepared.body.step,'preparation',JSON.stringify(prepared));assert.equal(Number(prepared.body.run_id),id);
   const state=await control(),work=verifiedVoiceWork(state,id);

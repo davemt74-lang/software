@@ -75,7 +75,11 @@ export async function testMainPanel(browser){
     await page.getByText(/Test queued/).waitFor();
     assert.equal(await page.getByText('Send test',{exact:true}).isDisabled(),true);
     Object.assign(state,{result:'shown',display_seconds:2});await open();
-    await page.getByText(/Display receipt \+2s/).waitFor();
+    await page.getByText(/Browser receipt \+2s/).waitFor();
+    await page.getByText(/Tap the test notification to verify opening/).waitFor();
+    Object.assign(state,{result:'opened'});await open();
+    await page.getByText(/Main Feed test opened on this device/).waitFor();
+    assert.equal(actions.filter(value=>value==='test').length,1);
     state.state='worker_unavailable';await open();
     await page.getByText(/No recent notification worker/).waitFor();
     assert.equal(await page.getByText('Send test',{exact:true}).isDisabled(),true);

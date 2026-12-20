@@ -443,8 +443,9 @@ if ($action === 'warm') {
     if(function_exists('reset_current_user_cache'))reset_current_user_cache();
     $live=$opened&&hash_equals($warmSession,session_id())?current_user():null;
     if(!$live||(int)$live['id']!==(int)$user['id']||!has_permission('chat.access',$live)
+        ||!chat_settings_agent_voice_enabled_v237($voicePdo,$live)
         ||!hash_equals(csrf_token(),(string)($input['csrf_token']??''))){
-        if($opened)session_abort();
+        if($opened)session_write_close();
         stonefellow_voice_v117_json(['ok'=>false,'error'=>'Session expired.'],419);
     }
     if($ready)stonefellow_voice_v234_provider_set($agentId,$selectedSource,$selectedSource==='homeserver_local'?$home:[]);

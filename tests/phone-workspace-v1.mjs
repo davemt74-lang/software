@@ -179,7 +179,7 @@ await test('ddd shows measured receipt timing and real check-ins in the idle vie
  assert.doesNotMatch(display(),/No check-in recorded|sensitive/);
  b.state.delivery_status.main.displayed_seconds=2;
  await b.window.VP3PhoneWorkspaceV1.refresh();
- assert.match(display(),/display receipt \+2s/);assert.doesNotMatch(display(),/Display unconfirmed/);
+ assert.match(display(),/browser receipt \+2s/);assert.doesNotMatch(display(),/Display unconfirmed/);
  b.window.VP3PhoneWorkspaceV1.dispose();
 });
 await test('ddd shows a bounded spontaneous decision in its original Chat',async()=>{

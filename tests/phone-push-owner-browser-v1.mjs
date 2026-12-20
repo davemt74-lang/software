@@ -34,7 +34,7 @@ try{
  browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),args:['--no-sandbox']});
  const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];page.on('pageerror',error=>errors.push(String(error)));
  await page.goto(base);if(errors.length)throw Error(errors.join(' | '));await page.getByText(/Subscription saved/).waitFor();await fs.mkdir(new URL('./artifacts/',import.meta.url),{recursive:true});await page.screenshot({path:new URL('./artifacts/phone-push-owner-v1.png',import.meta.url).pathname,fullPage:true});await page.getByText('View notification history',{exact:true}).click();await page.getByText('Test · Queued',{exact:true}).waitFor();
- for(const label of ['Queued','Attempting delivery','Push service accepted · display unconfirmed','Installation reported showing','Opened in VP3 Phone','Waiting to retry','Send outcome uncertain · no automatic resend','Failed','Canceled','Expired'])check(await page.getByText('Test · '+label,{exact:true}).count()===1,'Chrome history: '+label);
+ for(const label of ['Queued','Attempting delivery','Push service accepted · display unconfirmed','Browser accepted · display unconfirmed','Opened in VP3 Phone','Waiting to retry','Send outcome uncertain · no automatic resend','Failed','Canceled','Expired'])check(await page.getByText('Test · '+label,{exact:true}).count()===1,'Chrome history: '+label);
  check(await page.getByText('Preview timed out',{exact:true}).count()===1,'history explains a delayed preview');
  check(await page.getByText(/Attempts 1/).count()>0,'history shows actual attempts and stage times');
  check(await page.getByText(/Next retry/).count()===1,'history shows next retry time');
@@ -50,7 +50,7 @@ try{
  await page.getByRole('button',{name:'Copy notification health'}).click();
  await page.getByText('Notification health copied.').waitFor();
  const report=await page.evaluate(()=>navigator.clipboard.readText());
- check(report.includes('Recent alerts (11)')&&report.includes('1 awaiting a display report')&&!report.includes(id)&&!report.includes(attempts[0].request_id),
+ check(report.includes('Recent alerts (11)')&&report.includes('1 awaiting a browser receipt')&&report.includes('1 accepted by the browser with display unconfirmed')&&!report.includes(id)&&!report.includes(attempts[0].request_id),
    'copied delivery counts omit identifiers and distinguish provider acceptance from display');
  check(report.includes('Worker: stale')&&report.includes('Last worker result: ready (PHP 8.2)')&&report.includes('Status checked:'),'copied health distinguishes a stale heartbeat from its last runtime result');
  check(report.includes('Last test: queued · 0 delivery attempts · Test expires')&&!report.includes('No recorded failure'),'queued report gives actual attempt count and expiry');

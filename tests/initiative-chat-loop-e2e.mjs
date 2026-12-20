@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {attachWorkerClock} from './fixtures/initiative-worker-clock-v1.mjs';
 import {spawn} from 'node:child_process';
 import {copyFileSync,cpSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import net from 'node:net';
@@ -151,6 +152,7 @@ writeFileSync(router,[
 ].join('\n'));
 let logs='';
 const transportOptions=transcriptScenario?['-d','disable_functions=dns_get_record,curl_init,curl_setopt_array,curl_exec,curl_getinfo,curl_close']:[];
+attachWorkerClock(temp);
 const server=spawn(php,[...transportOptions,'-S','127.0.0.1:'+port,'-t',temp,router],{
   env:{...process.env,VP3_IMAGE_TEST_DSN:'sqlite:'+join(temp,'working.sqlite'),
     VP3_INITIATIVE_HTTP_BROWSER:'1',

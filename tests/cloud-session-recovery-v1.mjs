@@ -49,6 +49,14 @@ try{
   edit('includes/agent-initiative-runtime-v1.php','if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){',
     `return ['user'=>$live,'policy'=>['enabled'=>true,'conversation_id'=>8,'revision'=>str_repeat('a',32)]];
      if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){`);
+  // Pause only the fake provider. A second PHP process must be able to
+  // use the same session while the real warm controller waits.
+  edit('includes/chat-settings-v237.php','if(!chat_settings_agent_voice_allowed_v237($user))return false;',
+    'return true;');
+  edit('api/agent-voice-v117.php','$verification = stonefellow_voice_v244_verify($apiKey, $voiceId);',
+    `if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Voice held the session');
+     if($agentId===7){${gate('voice')}}else{${gate('revokedVoice')}}
+     $verification=['ready'=>true,'verified'=>true,'status'=>200];`);
   const queue='includes/agent-initiative-wake-v1.php';
   edit(queue,'$php=vp3_github_cron_php_v1(PHP_VERSION,PHP_BINDIR);',
     `$php=['detected'=>true,'path'=>PHP_BINARY];`);
@@ -187,12 +195,24 @@ try{
   assert.match(admin,/annotation · sample-fault\.php:\d+/);
   assert.match(admin,/image · sample-fault\.php:\d+/);
   assert.ok(!log.includes(temp));
+  const warm=agent=>request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({action:'warm',agent,csrf_token:owner.csrf})});
+  const voice=warm(7);
+  await started('voice');
+  const concurrent=await request(1,diagnostics,{signal:AbortSignal.timeout(5000)});
+  assert.equal(concurrent.status,200);
+  release('voice');
+  const ready=await voice;assert.equal(ready.status,200);assert.equal((await ready.json()).ready,true);
+  console.log('PASS authenticated DDD read completed before the gated voice check returned');
   // Revocation is persisted, even if the same account becomes active later.
   const enabled=value=>execFileSync(php,['-r',`
     (new PDO('sqlite:'.$argv[1]))->exec("UPDATE users SET is_active=".$argv[2]." WHERE id=1");
   `,join(temp,'data.sqlite'),String(value)]);
+  const staleVoice=warm(8);
+  await started('revokedVoice');
   enabled(0);
-  assert.equal((await request(1,diagnostics)).status,403);
+  release('revokedVoice');
+  assert.equal((await staleVoice).status,419);
   enabled(1);
   assert.equal((await request(1,diagnostics)).status,403);
   assert.notEqual((await request(1,'upgrade.php',nav())).status,200);
