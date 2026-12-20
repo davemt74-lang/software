@@ -196,48 +196,55 @@ declare(strict_types=1);
     // A background refresh with the same last message used to rewrite the
     // summary timestamp and invalidate a combined history + memory situation.
     require_once dirname(__DIR__,2).'/includes/agent-brain-runtime-v125.php';
-    $pdo->exec("ALTER TABLE chat_conversations ADD COLUMN title TEXT;
-        INSERT INTO chat_conversations(id,user_id,title) VALUES(809,1,'Stable chat');
-        INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Keep this launch date')");
-    $last=(int)$pdo->lastInsertId();
-    $pdo->exec("INSERT INTO agent_chat_archive VALUES(9001,1,809,$last,'user',CURRENT_TIMESTAMP)");
-    // Start with a new conversation. Seeding the state first would hide
-    // differences between a freshly constructed state and its stored copy.
-    agent_brain_v122_refresh_conversation($user,809);
-    $summary=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
-    runtime_check(($summary['metadata']['last_message_id']??0)===$last,'background rollup includes the actual last message');
-    runtime_check(($summary['metadata']['state']['agent_scope']??null)===$summary['metadata']['agent_scope'],
-        'first summary has the same agent ownership metadata as its saved state');
-    $fixtureStamp=gmdate('Y-m-d H:i:s',time()-60);
-    $meta=$summary['metadata'];$meta['updated_at']=gmdate(DATE_ATOM,time()-60);
-    $pdo->prepare('UPDATE agent_memory_items SET last_seen_at=?,metadata_json=? WHERE id=?')->execute(
-        [$fixtureStamp,json_encode($meta,JSON_THROW_ON_ERROR),$summary['id']]);
-    $conversationInput=static function()use($pdo,$user):array{
-        $coverage=[];
-        $items=vp3_initiative_evidence_v1($pdo,$user,new DateTimeImmutable('now',new DateTimeZone('UTC')),coverage:$coverage,agentId:0);
-        foreach($items as $row)if($row['kind']==='activity_situation'
-            &&($row['activity_context']['object_ref']['type']??'')==='conversation'
-            &&($row['activity_context']['object_ref']['id']??'')==='809')return $row;
-        throw new RuntimeException('Expected an authorized conversation activity item');
-    };
-    $before=$conversationInput();
-    $kinds=array_column($before['activity_context']['sources'],'kind');
-    runtime_check(in_array('brain',$kinds,true)&&in_array('history',$kinds,true),'real history and memory are grouped under one recent activity item');
-    agent_brain_v122_refresh_conversation($user,809);
-    $again=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
-    runtime_check($again['last_seen_at']===$fixtureStamp&&$again['metadata']===$meta&&$conversationInput()===$before,
-        'a duplicate background refresh does not move the activity date or invalidate the assessment');
-    $pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Change the launch date')");
-    $newLast=(int)$pdo->lastInsertId();
-    agent_brain_v122_refresh_conversation($user,809);
-    $changed=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
-    runtime_check($changed['metadata']['last_message_id']===$newLast&&$conversationInput()['revision']!==$before['revision'],
-        'a real message still invalidates the old activity revision');
-    $pdo->exec("UPDATE chat_messages SET message='Change this launch date again' WHERE id=$newLast");
-    agent_brain_v122_refresh_conversation($user,809);
-    $edited=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
-    runtime_check($edited['memory_text']!==$changed['memory_text']&&str_contains($edited['memory_text'],'Change this launch date again'),
-        'an edited turn can still update the summary with the same message ID');
+    // Other suites include this fixture and supply their own conversation
+    // schema. Roll back both the temporary column and all test activity.
+    $pdo->beginTransaction();
+    try{
+        $pdo->exec("ALTER TABLE chat_conversations ADD COLUMN title TEXT;
+            INSERT INTO chat_conversations(id,user_id,title) VALUES(809,1,'Stable chat');
+            INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Keep this launch date')");
+        $last=(int)$pdo->lastInsertId();
+        $pdo->exec("INSERT INTO agent_chat_archive VALUES(9001,1,809,$last,'user',CURRENT_TIMESTAMP)");
+        // Start with a new conversation. Seeding the state first would hide
+        // differences between a freshly constructed state and its stored copy.
+        agent_brain_v122_refresh_conversation($user,809);
+        $summary=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
+        runtime_check(($summary['metadata']['last_message_id']??0)===$last,'background rollup includes the actual last message');
+        runtime_check(($summary['metadata']['state']['agent_scope']??null)===$summary['metadata']['agent_scope'],
+            'first summary has the same agent ownership metadata as its saved state');
+        $fixtureStamp=gmdate('Y-m-d H:i:s',time()-60);
+        $meta=$summary['metadata'];$meta['updated_at']=gmdate(DATE_ATOM,time()-60);
+        $pdo->prepare('UPDATE agent_memory_items SET last_seen_at=?,metadata_json=? WHERE id=?')->execute(
+            [$fixtureStamp,json_encode($meta,JSON_THROW_ON_ERROR),$summary['id']]);
+        $conversationInput=static function()use($pdo,$user):array{
+            $coverage=[];
+            $items=vp3_initiative_evidence_v1($pdo,$user,new DateTimeImmutable('now',new DateTimeZone('UTC')),coverage:$coverage,agentId:0);
+            foreach($items as $row)if($row['kind']==='activity_situation'
+                &&($row['activity_context']['object_ref']['type']??'')==='conversation'
+                &&($row['activity_context']['object_ref']['id']??'')==='809')return $row;
+            throw new RuntimeException('Expected an authorized conversation activity item');
+        };
+        $before=$conversationInput();
+        $kinds=array_column($before['activity_context']['sources'],'kind');
+        runtime_check(in_array('brain',$kinds,true)&&in_array('history',$kinds,true),'real history and memory are grouped under one recent activity item');
+        agent_brain_v122_refresh_conversation($user,809);
+        $again=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
+        runtime_check($again['last_seen_at']===$fixtureStamp&&$again['metadata']===$meta&&$conversationInput()===$before,
+            'a duplicate background refresh does not move the activity date or invalidate the assessment');
+        $pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Change the launch date')");
+        $newLast=(int)$pdo->lastInsertId();
+        agent_brain_v122_refresh_conversation($user,809);
+        $changed=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
+        runtime_check($changed['metadata']['last_message_id']===$newLast&&$conversationInput()['revision']!==$before['revision'],
+            'a real message still invalidates the old activity revision');
+        $pdo->exec("UPDATE chat_messages SET message='Change this launch date again' WHERE id=$newLast");
+        agent_brain_v122_refresh_conversation($user,809);
+        $edited=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
+        runtime_check($edited['memory_text']!==$changed['memory_text']&&str_contains($edited['memory_text'],'Change this launch date again'),
+            'an edited turn can still update the summary with the same message ID');
+    }finally{
+        $pdo->rollBack();
+    }
     $rows=['cal'=>['kind'=>'calendar','title'=>'Meeting'],'report'=>['specialist'=>'brainstorm','kind'=>'specialist_finding']];
     $payload=['sources'=>['cal'=>'a','report'=>'b']];
     $changes=new Vp3Ob1PlanChangesV1($policy['revision'],$payload['sources']);
