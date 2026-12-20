@@ -201,11 +201,13 @@ declare(strict_types=1);
         INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Keep this launch date')");
     $last=(int)$pdo->lastInsertId();
     $pdo->exec("INSERT INTO agent_chat_archive VALUES(9001,1,809,$last,'user',CURRENT_TIMESTAMP)");
-    $state=['last_message_id'=>$last,'conversation_id'=>809,'current_goal'=>'Launch','updated_at'=>'2026-01-01T00:00:00Z'];
-    agent_brain_v122_upsert_system_memory($user,'conversation_state','conversation:809','Launch',$state);
+    // Start with a new conversation. Seeding the state first would hide
+    // differences between a freshly constructed state and its stored copy.
     agent_brain_v122_refresh_conversation($user,809);
     $summary=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
     runtime_check(($summary['metadata']['last_message_id']??0)===$last,'background rollup includes the actual last message');
+    runtime_check(($summary['metadata']['state']['agent_scope']??null)===$summary['metadata']['agent_scope'],
+        'first summary has the same agent ownership metadata as its saved state');
     $fixtureStamp=gmdate('Y-m-d H:i:s',time()-60);
     $meta=$summary['metadata'];$meta['updated_at']=gmdate(DATE_ATOM,time()-60);
     $pdo->prepare('UPDATE agent_memory_items SET last_seen_at=?,metadata_json=? WHERE id=?')->execute(
@@ -227,8 +229,6 @@ declare(strict_types=1);
         'a duplicate background refresh does not move the activity date or invalidate the assessment');
     $pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Change the launch date')");
     $newLast=(int)$pdo->lastInsertId();
-    $state['last_message_id']=$newLast;
-    agent_brain_v122_upsert_system_memory($user,'conversation_state','conversation:809','Launch',$state);
     agent_brain_v122_refresh_conversation($user,809);
     $changed=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
     runtime_check($changed['metadata']['last_message_id']===$newLast&&$conversationInput()['revision']!==$before['revision'],

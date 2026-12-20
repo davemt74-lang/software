@@ -101,7 +101,7 @@ function agent_brain_v122_state(array $user,int $conversationId): array
 function agent_brain_v122_update_state(array $user,int $conversationId,array $message): array
 {
     $conversationId=max(0,$conversationId);if($conversationId<1)return [];
-    vp3_agent_memory_scope_from_conversation_v410($user,$conversationId,true);
+    $agentId=vp3_agent_memory_scope_from_conversation_v410($user,$conversationId,true);
     $state=agent_brain_v122_state($user,$conversationId);$activity=agent_brain_v122_activity_context($user);
     $role=(string)($message['role']??'');$text=trim((string)($message['message']??''));$messageId=max(0,(int)($message['id']??0));
     $state['conversation_id']=$conversationId;$state['current_surface']=(string)($activity['surface']??'chat');
@@ -121,7 +121,9 @@ function agent_brain_v122_update_state(array $user,int $conversationId,array $me
     $summaryParts=[];
     foreach(['current_project'=>'Project','current_goal'=>'Goal','current_task'=>'Task','pending_question'=>'Open question','next_expected_action'=>'Next'] as $key=>$label){if(trim((string)($state[$key]??''))!=='')$summaryParts[]=$label.': '.(string)$state[$key];}
     agent_brain_v122_upsert_system_memory($user,'conversation_state','conversation:'.$conversationId,implode(' · ',$summaryParts)?:'Conversation state is active.',$state,0.99);
-    return $state;
+    // The upsert adds ownership to its copy. Roll up the same state on the
+    // first save as on later reads so a reread alone never changes the summary.
+    return vp3_agent_memory_scope_provenance_v410($state,$agentId,$conversationId);
 }
 
 function agent_brain_v122_rollup(array $user,int $conversationId,array $state=[]): array
