@@ -72,6 +72,15 @@ final class Vp3Ob1PlanChangesV1
         $channel='';
         if($family==='activity_situations'&&$coverage!=='forbidden'){
             $kinds=array_unique(array_column($current['activity_context']['sources']??$old['activity_context']['sources']??[],'kind'));
+            $prior=$old['activity_revisions']??null;
+            $fresh=$current['activity_revisions']??null;
+            if(is_array($prior)&&is_array($fresh)){
+                $changed=[];
+                foreach(['notifications','brain','history','eyes'] as $name){
+                    if(($prior[$name]??null)!==($fresh[$name]??null))$changed[]=$name;
+                }
+                if($changed)$kinds=$changed;
+            }
             $channel=count($kinds)>1?'combined':($kinds[0]??'');
             if(!in_array($channel,self::CHANNELS,true))$channel='';
         }

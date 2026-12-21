@@ -31,6 +31,10 @@ try {
   </div><span class="status"><?= e($minuteText) ?></span></div>
   <dl>
     <dt>Last minute command startup</dt><dd><?= e(isset($launch['age'])?$launch['age'].' seconds ago · '.$launchText:$launchText) ?></dd>
+    <?php if(isset($minute['pending_seconds'])): ?>
+    <dt>Awaiting result</dt><dd><?= (int)$minute['pending_seconds'] ?> seconds since launch.
+    <?= !empty($minute['completion_overdue'])?'Check the last startup stage and cron output.':'' ?></dd>
+    <?php endif ?>
     <dt>Last minute check</dt><dd><?= isset($minute['age']) ? e($minute['age'].' seconds ago · '.$minute['duration_ms'].' ms') : 'Awaiting a scheduled run' ?></dd>
     <dt>Last complete pass</dt><dd><?= e($minute['last_success'] ?? 'No confirmed pass') ?></dd>
     <dt>Optional backup</dt><dd><?= isset($backup['age'])?e(ucfirst($backup['state']).' · '.$backup['age'].' seconds ago'):'No backup pass recorded' ?></dd>

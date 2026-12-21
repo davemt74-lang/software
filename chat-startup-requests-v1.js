@@ -74,15 +74,24 @@
     'agent-development-chat-v1.php','chat-email-v1.php','gmail-inbox-initial-v1.php'
   ]);
   const maxQueue=12,queueBudget=5000;
-  // GET subscribers have independent response bodies and cancellation.
-  // Never combine POSTs, different policies, identities or contexts.
-  function requestKey(input,init){
-    if((init?.method||'GET').toUpperCase()!=='GET')return '';
+  // Only share identical in-flight reads. These two status endpoints
+  // require POST. Keep their scoped request bodies in memory only.
+  const isStatus=read=>read.action==='status'&&
+    ['main-feed-push-v1.php','gmail-inbox-initial-v1.php'].includes(read.name);
+  const sharedReads=new Set(['team-chat-v109.php','team-chat-v320.php','chat-notifications-brain-v240.php',
+    'agent-chat-read-v1.php','phone-workspace-v1.php','cognitive-presentation-v510.php','profile-calls-pa3c.php',
+    'profile-speech-pa4a.php','agent-top-of-mind-v1.php','artist-recordings-v198.php','studio-voice-profile.php']);
+  let longestSource='',lastTimeout='';
+  function requestKey(input,init,read){
+    const method=(init?.method||'GET').toUpperCase();
+    if(method!=='GET'&&(method!=='POST'||!isStatus(read)))return '';
+    if(!isStatus(read)&&!sharedReads.has(read.name))return '';
     try{
       const url=new URL(input,location.href);
-      if(!/\/(?:team-chat-v109|team-chat-v320|chat-notifications-brain-v240|agent-chat-read-v1|phone-workspace-v1|cognitive-presentation-v510|profile-calls-pa3c|profile-speech-pa4a|agent-top-of-mind-v1)\.php$/.test(url.pathname))return '';
-      if(Object.keys(init||{}).some(k=>!['method','credentials','headers','mode','cache','priority','signal'].includes(k)))return '';
-      return JSON.stringify([url.href,init?.credentials,init?.mode,init?.cache,init?.priority,[...new Headers(init?.headers)]]);
+      if(Object.keys(init||{}).some(k=>!['method','credentials','headers','mode','cache','priority','signal','redirect','referrerPolicy','body'].includes(k)))return '';
+      if(method==='GET'&&init?.body!=null)return '';
+      return JSON.stringify([method,url.href,init?.body,init?.credentials,init?.mode,init?.cache,init?.priority,
+        init?.redirect,init?.referrerPolicy,[...new Headers(init?.headers)]]);
     }catch{return '';}
   }
   function background(input,init){
@@ -177,11 +186,11 @@
       return original.apply(this,arguments);
     }
     const {name,action}=read;
-    const caller=init?.signal,key=requestKey(input,init),at=performance.now();
+    const caller=init?.signal,key=requestKey(input,init,read),at=performance.now();
     if(caller?.aborted)return Promise.reject(caller.reason||new DOMException('Cancelled','AbortError'));
     const existing=key&&inflight.get(key);
     if(existing){joined++;return subscribe(existing,caller);}
-    if((init?.method||'GET').toUpperCase()!=='GET')inflight.clear();
+    if(!isStatus(read)&&(init?.method||'GET').toUpperCase()!=='GET')inflight.clear();
     const starting=warming();
     const first=setup.delete(name);
     // Keep at most one waiting check per time-sensitive source ahead of
@@ -201,7 +210,7 @@
     const send=()=>{
       if((init?.method||'GET').toUpperCase()==='GET')runningReads.add(control);
       // Bound the slot even if an older fetch wrapper ignores abort.
-      const guard=setTimeout(()=>{if(!signal.aborted){timedOut++;control.abort();}},12000);
+      const guard=setTimeout(()=>{if(!signal.aborted){timedOut++;lastTimeout=name;control.abort();}},12000);
       return new Promise((resolve,reject)=>{
         const abort=()=>reject(signal.reason||new DOMException('Cancelled','AbortError'));
         if(signal.aborted){abort();return;}
@@ -228,7 +237,10 @@
         remove();cancelled++;
         reject(signal?.reason||new DOMException('Background read cancelled.','AbortError'));
       },start(){
-        remove();waitMax=Math.max(waitMax,Math.round(performance.now()-at));active++;peak=Math.max(peak,active);
+        remove();
+        const wait=Math.round(performance.now()-at);
+        if(wait>waitMax){waitMax=wait;longestSource=name;}
+        active++;peak=Math.max(peak,active);
         try{
           resolve(send().then(response=>{active--;drain();return response;},error=>{
             active--;
@@ -282,6 +294,6 @@
       },error=>{if(!done){finish();reject(error);}});
     });
   }
-  window.VP3ChatStartupRequestsV1=Object.freeze({snapshot:()=>({active,queued:queue.size,peak,scheduled,joined,cancelled,timedOut,waitMax,overflow})});
+  window.VP3ChatStartupRequestsV1=Object.freeze({snapshot:()=>({active,queued:queue.size,peak,scheduled,joined,cancelled,timedOut,waitMax,overflow,longestSource,lastTimeout})});
   window.fetch=schedule;
 })();

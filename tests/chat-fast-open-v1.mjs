@@ -4,6 +4,7 @@ import {mkdtempSync, rmSync, readFileSync, cpSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {runInNewContext} from 'node:vm';
 import {chromium} from 'playwright';
 import {prepareMainFeedSite} from './fixtures/main-feed-site-v1.mjs';
 import {localPort} from './fixtures/phone-site-v1.mjs';
@@ -15,6 +16,37 @@ const sessions = path.join(temp, 'sessions');
 const php = process.env.VP3_PHP_BINARY || 'php';
 let browser, server;
 try {
+  const early=execFileSync(php,['-r',`
+    require 'includes/chat-fast-open-v1.php';
+    echo vp3_chat_early_feed_v1('<head></head>','/api/chat.php',1,4,8,'binding','test');
+  `],{cwd:repo,encoding:'utf8'}).match(/<script data-main-feed-start>([\s\S]*?)<\/script>/)[1];
+  function opening(suffix='',storage={}){
+    const window=new EventTarget(),requests=[];
+    const cfg=window.STONEFELLOW_CHAT={userId:1,agentId:4,endpoint:'/api/chat.php',workingAttentionBinding:'binding',csrf:'test'};
+    runInNewContext(early,{window,URL,location:new URL('https://test.invalid/chat.php'+suffix),
+      sessionStorage:{getItem:key=>JSON.stringify(storage[key])},AbortController,setTimeout,clearTimeout,
+      fetch:async(url,options)=>{requests.push(options);return 'history'}});
+    return {window,requests,cfg};
+  }
+  assert.equal(opening('?conversation_id=9').requests.length,0);
+  assert.equal(opening('#reply').requests.length,0);
+  assert.equal(opening('',{'vp3:chat:drafts:1:4':{8:{text:'draft'}}}).requests.length,0);
+  assert.equal(opening('',{'vp3:chat:active:1:4:slow-open':{id:8,until:Date.now()+60000}}).requests.length,0);
+  for(const event of ['pagehide','vp3:participant-selection-changed']){
+    const {window,requests}=opening();
+    window.dispatchEvent(new Event(event));
+    assert.ok(requests[0].signal.aborted&&!window.VP3TakeOpeningFeed);
+  }
+  for(const key of ['userId','agentId','endpoint','csrf','workingAttentionBinding','body','match']){
+    const {window,requests,cfg}=opening(),owner=new AbortController();
+    const options={body:requests[0].body,signal:owner.signal};
+    if(key==='body')options.body='{}';
+    else if(key!=='match')cfg[key]='changed';
+    assert.equal(await window.VP3TakeOpeningFeed(cfg,options),key==='match'?'history':null);
+    assert.equal(requests[0].signal.aborted,key!=='match');
+    assert.ok(!window.VP3TakeOpeningFeed);
+    owner.abort();assert.ok(requests[0].signal.aborted);
+  }
   const owner=prepareMainFeedSite(repo,site,sessions,php,temp);
   // Put an inaccessible Morning Brief in the first six rows, where it
   // previously blocked the page. Its private text must never reach the DOM.
@@ -25,7 +57,13 @@ try {
   `,path.join(temp,'data.sqlite')]);
   const port = await localPort();
   const origin = 'http://127.0.0.1:' + port;
-  server = spawn(php, ['-d','session.save_path=' + sessions,'-d','display_errors=0','-S','127.0.0.1:' + port,'-t',site], {stdio:'ignore'});
+  // Exercise a buffered history response and an HTML page larger than the buffer.
+  // A new server starts cold. When enabled, the HTML and history controller
+  // can reuse bytecode for shared PHP modules just as they do in a web pool.
+  const cache=process.env.VP3_SPEED_OPCACHE==='1'?
+    ['-d','opcache.enable_cli=1','-d','opcache.file_update_protection=0','-d','opcache.optimization_level=0','-d','opcache.memory_consumption=256']:[];
+  server = spawn(php, [...cache,'-d','session.save_path=' + sessions,'-d','display_errors=0','-d','output_buffering=65536',
+    '-S','127.0.0.1:' + port,'-t',site], {stdio:'ignore'});
   browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
   // Load the real Chat page and PHP history controller. The original report
   // measured 657 ms to first byte, 48 ms download, and 621 ms to open history.
@@ -68,6 +106,8 @@ try {
         traces.push(headers['x-vp3-process']);
         assert.match(headers['server-timing'],/vp3_session;dur=/);
         assert.match(headers['server-timing'],/vp3_init;dur=/);
+        const total=Number(/vp3_total;dur=(\d+)/.exec(headers['server-timing'])?.[1]);
+        assert.ok(total>=0&&total<=Date.now()-at+10,'server duration fits inside the request');
         if(action){
           const saved=await response.text();
           assert.doesNotMatch(saved,/PRIVATE_BRIEF|PRIVATE_MARKER/);
@@ -75,6 +115,7 @@ try {
         }
         if(!action){
           const html=await response.text();
+          assert.ok(html.indexOf('data-main-feed-start')>0&&html.indexOf('data-main-feed-start')<html.indexOf('/chat.js?v='));
           assert.ok(html.includes('data-chat-embedded="chat-startup-requests-v1.js"'));
           assert.ok(html.indexOf('/chat.js?v=')<html.indexOf('/chat-youtube-v1.js?v='));
           assert.ok(!html.includes('data-chat-embedded="chat.js"'));
@@ -102,7 +143,7 @@ try {
       const ms=await page.evaluate(()=>window.feedReadyAt);
       if(process.env.VP3_TRACE_TIMES)console.log(await page.evaluate(()=>performance.getEntriesByType('navigation').concat(performance.getEntriesByType('resource')).filter(n=>n.initiatorType==='fetch'||/\/(?:chat\.php|chat\.js|chat\.css|chat-header-ui\.css)/.test(n.name)).map(n=>[new URL(n.name).pathname,Math.round(n.startTime),Math.round(n.responseStart),Math.round(n.responseEnd)]).slice(0,15)));
       console.log(JSON.stringify({width,trial,ms,held,loads}));
-      assert.equal(loads,1);assert.equal(held.length,2);
+      assert.equal(loads,1);
       assert.ok(ms<2000,'Main Feed and composer must be usable under two seconds');
       assert.ok(traces.length===2&&traces.every(trace=>/^[a-f0-9]{16}$/.test(trace)));
       await page.locator('#chatInput').fill('A local test message',{timeout:2500});
@@ -126,6 +167,11 @@ try {
       assert.equal(await page.locator('[data-history-finding="100"]').count(),1);
       assert.equal(await page.locator('[data-chat-message-id="100"]').count(),0);
       assert.match(await page.locator('[data-history-finding="100"]').innerText(),/Morning Brief/);
+      // Both requests stay blocked until the browser itself finishes.
+      await page.waitForLoadState('load',{timeout:12000});
+      for(let i=0;i<60&&held.length<2;i++)await wait(50);
+      assert.deepEqual([...held].sort(),['/chat-media-v86.css','/chat-youtube-v1.js']);
+      assert.equal(await page.evaluate(()=>document.readyState),'complete');
       release();
       await page.waitForFunction(()=>typeof window.VP3_CHAT_YOUTUBE_V1?.command==='function',null,{timeout:6500});
       await page.locator('[data-chat-message-id="100"]').waitFor({state:'attached',timeout:9000});

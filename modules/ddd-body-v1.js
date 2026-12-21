@@ -29,6 +29,8 @@ export async function checkCloudPose(base,signal){
     const mime=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
     const issue=r.status!==200?'HTTP '+r.status:r.headers.get('content-length')==='0'?'empty':
      !types.includes(mime)?'expected '+types[0]+', got '+(mime||'no type'):'';
+    if(!mime&&file.endsWith('.task')&&r.status===200&&Number(r.headers.get('content-length'))>0)
+     return file+' · model present, content type missing';
     return issue?file+' · '+issue:'';
    }catch{return file+(ctrl.signal.aborted?' · timed out':' · unreachable')}
   }));
@@ -102,16 +104,27 @@ export function bodyMask(mask){
  ctx.putImageData(im,0,0);return canvas;
 }
 export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,onPose,onChange,signal}){
- let check=null,health='Not checked',issues=[];
- async function verify(){
-  if(check||signal.aborted||!local)return;
-  check=checkCloudPose(local,signal);
+ const primary=poseSources(local).find(([name])=>name==='pinch')?.[1];
+ let check=null,health='Not checked',issues=[],pinchHealth=primary?'Not checked':'',pinchIssues=[];
+ async function verify(manual=true){
+  if(signal.aborted||!local)return;
+  if(check)return check;
+  // The manual test should inspect the first source. Avoid retrying an
+  // unavailable primary during automatic Cloud fallback.
+  const inspectPinch=!!primary&&manual;
+  if(inspectPinch){pinchHealth='Checking…';pinchIssues=[]}
+  check=Promise.all([checkCloudPose(local,signal),inspectPinch?checkCloudPose(primary,signal):null]);
   health='Checking…';issues=[];onChange();
   try{
-   const rows=await check;
+   const [rows,pinch]=await check;
+   if(signal.aborted)return;
+   if(pinch){
+    pinchIssues=pinch.filter(Boolean);
+    pinchHealth=(pinch.length-pinchIssues.length)+'/6 file headers OK';
+   }
    issues=rows.filter(Boolean);
    health=(rows.length-issues.length)+'/6 file headers OK';
-  }catch{health='Check unavailable'}
+  }catch{health='Check unavailable';if(inspectPinch)pinchHealth='Check unavailable'}
   finally{check=null;if(!signal.aborted)onChange()}
  }
  let token=null,owned=null,waiting=false,lastMessage='',starting=0;
@@ -183,7 +196,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    for(const [name,dir] of poseSources(local)){
     if(!active())break;
     poseSource=name;poseStage='runtime';
-    if(name==="local")void verify();
+    if(name==="local")void verify(false);
     say(name==='pinch'?'Loading MediaPipe from Pinch…':'Loading MediaPipe…');
     try{
      pose=await trySource(dir,session.signal,step=>{poseStage=step;onChange()});
@@ -251,5 +264,5 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  document.addEventListener('visibilitychange',()=>{if(document.hidden)release()},{signal});
  window.addEventListener('pagehide',release,{signal});
  signal.addEventListener('abort',release,{once:true});
- return {verify,toggleCamera,toggle,off,release,tracking:()=>!!token,status:()=>({...camera(),health,issues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
+ return {verify,toggleCamera,toggle,off,release,tracking:()=>!!token,status:()=>({...camera(),health,issues,pinchHealth,pinchIssues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
 }

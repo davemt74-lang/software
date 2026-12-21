@@ -111,7 +111,8 @@ function vp3_initiative_context_situations_v1(PDO $pdo,array $user,array $princi
 {
     if($selected===[])return ['ready',[]];
     $agent=(int)$principal['agent_id'];$namespace=$agent>0?'agent:'.$agent:'system';
-    $stream=vp3_activity_situations_v1($pdo,$user,$namespace,$now);
+    $channels=[];
+    $stream=vp3_activity_situations_v1($pdo,$user,$namespace,$now,[],$channels);
     $denied=$stream['items']?vp3_initiative_context_denied_situations_v1($pdo,$user,$principal,$namespace):[];
     $coverage=$stream['coverage'];
     $state=in_array('unavailable',$coverage,true)?'unavailable':
@@ -141,6 +142,7 @@ function vp3_initiative_context_situations_v1(PDO $pdo,array $user,array $princi
         $evidence[$ref]=['ref'=>$ref,'kind'=>'activity_situation','title'=>vp3_initiative_context_text_v1($item['title'],170),
             'detail'=>$context['summary'].' Sources: '.$context['source_label'].'. Existing scoped context only; reported presence is provisional, not identity or permission.',
             'url'=>$item['source_url'],'activity_context'=>$context,
+            'activity_revisions'=>$channels[$item['id']]??[],
             'revision'=>hash('sha256',json_encode([VP3_INITIATIVE_CONTEXT_V1,(int)$user['id'],$agent,$item['id'],$item['revision']],JSON_THROW_ON_ERROR))];
         if($selected===null&&count($evidence)>=8){$state=$state==='unavailable'?'unavailable':'limited';break;}
     }

@@ -169,9 +169,21 @@ $dir=$healthRoot.'/launch';
 observer_check(vp3_minute_launch_v1($clock,$dir)===['stage'=>'unrecorded']&&!is_dir($dir),'status reads never provision missing storage');
 observer_check(vp3_minute_checkpoint_v1($dir,$clock-37,'database'),'a CLI startup can be recorded before a database connection');
 observer_check(vp3_minute_launch_v1($clock,$dir)['age']===37&&vp3_minute_status_v1($clock,$dir)['state']==='never_seen','a startup does not imply a completed pass');
+observer_check(vp3_minute_backup_v1($pass,$dir)==='completed'&&$calls===2,
+    'a failed startup cannot suppress recovery under the shared lock');
 vp3_minute_checkpoint_v1($dir,$clock-97,'result');
 observer_check(vp3_minute_launch_v1($clock,$dir)['stage']==='database','an older process cannot replace the latest invocation');
 observer_check(!vp3_minute_checkpoint_v1($dir,$clock,'PRIVATE')&&vp3_minute_launch_v1($clock-100,$dir)===['stage'=>'unreadable'],'invalid checkpoints and future launches cannot claim readiness');
 file_put_contents($dir.'/minute-launch-v1.json','{"stage":"PRIVATE"}');
 observer_check(vp3_minute_launch_v1($clock,$dir)===['stage'=>'unreadable'],'malformed checkpoints disclose no raw data');
+$late=$healthRoot.'/overlap';
+vp3_minute_checkpoint_v1($late,$clock-2,'result');
+vp3_minute_observe_v1('busy',$clock-2,$late);
+vp3_minute_observe_v1('completed',$clock-63,$late);
+$record=vp3_minute_status_v1($clock,$late);
+observer_check($record['state']==='busy'&&strtotime($record['last_success'])===$clock-63&&!$record['cadence_verified'],
+    'a slow lock holder completing after the next tick keeps both observations');
+vp3_minute_checkpoint_v1($late,$clock-1,'database');
+observer_check(vp3_minute_status_v1($clock+89,$late)['completion_overdue']===true,'a later startup without completion is visible after ninety seconds');
+observer_check(!isset(vp3_minute_status_v1($clock+89,$late,true)['pending_seconds']),'backup cannot inherit a primary launch');
 echo 'AGENT_WORKER_HEALTH_V1=PASS ('.$healthChecks.' cases)'.PHP_EOL;

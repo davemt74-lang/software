@@ -79,6 +79,9 @@ export async function testMainPanel(browser){
     await page.getByText(/Tap the test notification to verify opening/).waitFor();
     Object.assign(state,{result:'opened'});await open();
     await page.getByText(/Main Feed test opened on this device/).waitFor();
+    Object.assign(state,{result:'accepted',last_test:{stage:'opened',age:75}});await open();
+    await page.getByText(/Last test · 1 min ago · Main Feed test opened on this device/).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.VP3MainPushHealthV1()),{checked:true,subscribed:true,stage:'opened',seconds:75});
     assert.equal(actions.filter(value=>value==='test').length,1);
     state.state='worker_unavailable';await open();
     await page.getByText(/No recent notification worker/).waitFor();

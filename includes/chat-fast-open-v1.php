@@ -1,6 +1,54 @@
 <?php
 declare(strict_types=1);
 
+/** Start only an ordinary Main Feed read. The Chat controller must claim
+ * the exact same request before it can render any response. */
+function vp3_chat_early_feed_v1(string $html,string $endpoint,int $owner,int $agent,int $feed,string $binding,string $csrf):string
+{
+    $head=strpos($html,'<head>');
+    if($head===false||$owner<=0||$feed<=0||$binding===''||$csrf==='')return $html;
+    $args=json_encode([$endpoint,$owner,$agent,$feed,$binding,$csrf],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_UNESCAPED_SLASHES);
+    if(!$args)return $html;
+    $start=<<<'JS'
+<script data-main-feed-start>
+(([endpoint,owner,agent,id,binding,csrf])=>{
+  if(location.search||location.hash||window.VP3TakeOpeningFeed||new URL(endpoint,location.href).origin!==location.origin)return;
+  try{
+    const scope=owner+':'+agent;
+    if(JSON.parse(sessionStorage.getItem('vp3:chat:drafts:'+scope)||'{}')[id])return;
+    const slow=JSON.parse(sessionStorage.getItem('vp3:chat:active:'+scope+':slow-open')||'null');
+    if(slow?.id===id&&slow.until>Date.now())return;
+  }catch{return}
+  const body=JSON.stringify({action:'load',defer_briefs:true,defer_findings:true,start_main_feed:true,conversation_id:id,csrf_token:csrf});
+  const controller=new AbortController();
+  const request=fetch(endpoint,{method:'POST',priority:'high',credentials:'same-origin',signal:controller.signal,body,
+    headers:{'Content-Type':'application/json','X-VP3-Working-Attention':binding}});
+  request.catch(()=>{}); // The existing error handler takes over when claimed.
+  const discard=()=>{cleanup();controller.abort()};
+  function cleanup(){
+    clearTimeout(deadline);
+    window.removeEventListener('pagehide',discard);
+    window.removeEventListener('vp3:participant-selection-changed',discard);
+    delete window.VP3TakeOpeningFeed;
+  }
+  const deadline=setTimeout(discard,12000);
+  window.addEventListener('pagehide',discard,{once:true});
+  window.addEventListener('vp3:participant-selection-changed',discard,{once:true});
+  window.VP3TakeOpeningFeed=(cfg,options)=>{
+    if(cfg!==window.STONEFELLOW_CHAT||Number(cfg.userId)!==owner||Number(cfg.agentId||0)!==agent||
+      cfg.endpoint!==endpoint||cfg.workingAttentionBinding!==binding||cfg.csrf!==csrf||
+      options.body!==body||options.signal.aborted||window.VP3ParticipantContinuity?.selectedContext?.()){
+      discard();return null;
+    }
+    cleanup();
+    options.signal.addEventListener('abort',()=>controller.abort(),{once:true});
+    return request;
+  };
+})(
+JS;
+    return substr_replace($html,$start.$args.');</script>',$head+6,0);
+}
+
 /**
  * Until history starts, avoid a separate network dependency for every tiny
  * adapter. Keep currentScript attributes and execution order intact. Only
@@ -43,8 +91,9 @@ function vp3_chat_fast_open_v1(string $html):string
     $main=parse_url(url('/chat.js'),PHP_URL_PATH);
     $youtube=parse_url(url('/chat-youtube-v1.js'),PHP_URL_PATH);
     $hasChatYoutube=str_contains($html,'<script src="'.url('/chat-youtube-v1.js').'?');
-    return preg_replace_callback('~<script\b([^<>]*?) src="([^"]+)"([^<>]*)></script>|<link rel="stylesheet"[^<>]*? href="([^"]+)">~i',
-        static function(array $m)use($sources,$optional,$critical,$main,&$seen,$last,$youtube,$hasChatYoutube):string{
+    $lateStyles=[];$latePlayer='';
+    $out=preg_replace_callback('~<script\b([^<>]*?) src="([^"]+)"([^<>]*)></script>|<link rel="stylesheet"[^<>]*? href="([^"]+)">~i',
+        static function(array $m)use($sources,$optional,$critical,$main,&$seen,$last,$youtube,$hasChatYoutube,&$lateStyles,&$latePlayer):string{
             $end=$m[0][1]+strlen($m[0][0]);
             $m=array_column($m,0);
             if(isset($m[4])){
@@ -56,10 +105,15 @@ function vp3_chat_fast_open_v1(string $html):string
                     if($css&&stripos($css,'</style')===false)return '<style data-chat-style="'.$critical[$path].'">'.$css.'</style>';
                 }
                 if(!isset($optional[$path]))return $m[0];
-                return '<link media="print" onload="this.media=\'all\'" '.substr($m[0],6);
+                $lateStyles[]=html_entity_decode($m[4],ENT_QUOTES|ENT_HTML5,'UTF-8');
+                return '<link rel="stylesheet" data-chat-later="'.(count($lateStyles)-1).'">';
             }
             $path=parse_url($m[2],PHP_URL_PATH);
             if($hasChatYoutube&&$path===$youtube&&str_contains($m[0],' defer'))return '';
+            if($hasChatYoutube&&$path===$youtube&&str_starts_with($m[2],url('/chat-youtube-v1.js').'?')&&str_contains($m[3],' async')){
+                $latePlayer=html_entity_decode($m[2],ENT_QUOTES|ENT_HTML5,'UTF-8');
+                return '';
+            }
             if(isset($seen[$path])){
                 if($seen[$path])return '';
                 $seen[$path]=true;
@@ -70,7 +124,37 @@ function vp3_chat_fast_open_v1(string $html):string
             $body=is_readable($file)?file_get_contents($file):false;
             if(!$body||stripos($body,'</script')!==false)return $m[0];
             return '<script'.$m[1].' data-chat-embedded="'.$sources[$path].'"'.$m[3].'>'.$body."\n</script>";
-        },$html,-1,$count,PREG_OFFSET_CAPTURE)??$html;
+        },$html,-1,$count,PREG_OFFSET_CAPTURE);
+    if($out===null)return $html;
+    if(!$lateStyles&&$latePlayer==='')return $out;
+    $end=strrpos($out,'</body>');
+    if($end===false)return $html;
+    $urls=json_encode([$lateStyles,$latePlayer],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_UNESCAPED_SLASHES);
+    if(!is_string($urls))return $html;
+    // Print styles and async scripts also hold the load event. Keep each
+    // stylesheet's cascade position, then attach the original trusted URLs.
+    $later=<<<'JS'
+<script data-chat-later-loader>
+(([styles,player])=>{
+  let started=false;
+  function attach(){
+    if(started)return;
+    started=true;clearTimeout(timer);
+    for(const link of document.querySelectorAll('link[data-chat-later]')){
+      const href=styles[Number(link.dataset.chatLater)];
+      if(href)link.href=href;
+    }
+    if(player){
+      const script=document.createElement('script');
+      script.async=true;script.src=player;document.head.append(script);
+    }
+  }
+  // Don't strand the optional UI if an unrelated resource hangs.
+  const timer=setTimeout(attach,8000);
+  window.addEventListener('load',()=>setTimeout(attach,0),{once:true});
+})(
+JS;
+    return substr_replace($out,$later.$urls.');</script>',$end,0);
 }
 
 /** The read-only dashboard opens from Chat even when the host stops serving new requests.

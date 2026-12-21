@@ -19,6 +19,10 @@ try{
    if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'});
    if(path==='/modules/ddd-body-v1.js')return route.fulfill({contentType:'text/javascript',body:controller});
    const pinch=path.startsWith('/pinch/vendor/');
+   if(mode==='primary'&&route.request().method()==='HEAD'){
+    const mime=path.endsWith('.task')?'application/octet-stream':path.endsWith('.wasm')?'application/wasm':'text/javascript';
+    return route.fulfill({status:200,headers:{'content-length':'123',...(!pinch||!path.endsWith('.task')?{'content-type':mime}:{})}});
+   }
    if(pinch&&mode==='real'&&/^\/pinch\/vendor\/(vision_bundle.mjs|wasm\/vision_wasm_(nosimd_)?internal\.(js|wasm)|pose_landmarker_lite.task)$/.test(path)){
     return route.fulfill({path:vendor+'/'+path.slice('/pinch/vendor/'.length),contentType:path.endsWith('.wasm')?'application/wasm':path.endsWith('js')?'text/javascript':'application/octet-stream'});
    }
@@ -55,6 +59,15 @@ try{
    window.capture={capture_id:1,context};
   });
   assert.equal(requests.length,2);
+  if(mode==='primary'){
+   const checked=await page.evaluate(async()=>{await bodyTest.verify();return {...bodyTest.status(),starts:window.starts}});
+   assert.equal(checked.starts,0);
+   assert.equal(checked.health,'6/6 file headers OK');
+   assert.equal(checked.pinchHealth,'5/6 file headers OK');
+   assert.match(checked.pinchIssues[0],/model present, content type missing/);
+   const checks=requests.splice(2);
+   assert.equal(checks.length,12);assert.equal(checks.filter(r=>r.includes('/pinch/vendor/')).length,6);
+  }
   if(mode==='cancel'){
    await page.evaluate(()=>{void bodyTest.toggle()});
    await page.waitForFunction(()=>window.releasePose);

@@ -248,7 +248,7 @@ function vp3_activity_situation_eyes_v1(PDO $pdo,array $user,array $principal,st
     return [count($rows)>=32?'limited':'ready',$signals];
 }
 
-function vp3_activity_situations_v1(PDO $pdo,array $user,string $namespace,?DateTimeImmutable $now=null,array $taskIds=[]): array
+function vp3_activity_situations_v1(PDO $pdo,array $user,string $namespace,?DateTimeImmutable $now=null,array $taskIds=[],?array &$channels=null): array
 {
     $namespace=vp3_cognitive_validate_namespace_v500($pdo,$user,$namespace);
     $agent=vp3_cognitive_agent_id_v500($namespace);
@@ -291,6 +291,13 @@ function vp3_activity_situations_v1(PDO $pdo,array $user,string $namespace,?Date
         if($taskState!==null)$state=$taskState;
         ksort($versions,SORT_STRING);
         $id=hash('sha256',json_encode(['activity-situation-v1',(int)$live['id'],$namespace,$key],JSON_THROW_ON_ERROR));
+        // Collect per-channel versions only for the internal assessment
+        // reader. The public activity view stays bounded to eight labels.
+        if($channels!==null){
+            $parts=[];
+            foreach($versions as $key=>$version)$parts[explode(':',$key,2)[0]][$key]=$version;
+            foreach($parts as $kind=>$rows)$channels[$id][$kind]=vp3_cognitive_feed_fingerprint_v530([$id,$kind,$rows]);
+        }
         $anchor=$latest['anchor'];
         $items[]=['id'=>$id,'kind'=>'situation','state'=>$state,'title'=>$anchor['title']?:$latest['title'],
             'summary'=>$prepare?'An existing task remains open.':$latest['summary'],

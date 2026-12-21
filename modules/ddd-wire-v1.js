@@ -31,10 +31,13 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
    changeClip(name,count){clip.options[3].disabled=!count;clip.value=name},
    status(s,text){
     bar.dataset.poseStage=s.poseStage;bar.dataset.poseSource=s.poseSource;bar.dataset.poseFailure=s.poseFailure;
+    bar.dataset.pinchHeaders=s.pinchHealth||'';bar.dataset.cloudHeaders=s.health||'';
+    bar.dataset.pinchTypeMissing=String(s.pinchIssues.some(issue=>issue.endsWith('model present, content type missing')));
     camera.textContent=text;camera.title=text+' · shared with Agent Eyes and Pinch';
     camera.setAttribute('aria-pressed',String(s.active));
     pipe.textContent='MediaPipe '+(s.enabled?'On':'Off');pipe.setAttribute('aria-checked',String(s.enabled));
-    pipe.title=[s.poseSource,s.poseStage,s.poseFailure&&'Load issue · '+s.poseFailure,'Cloud · '+s.health,...s.issues].filter(Boolean).join('\n');
+    pipe.title=[s.poseSource,s.poseStage,s.poseFailure&&'Load issue · '+s.poseFailure,s.pinchHealth&&'Pinch · '+s.pinchHealth,
+      ...s.pinchIssues,'Cloud · '+s.health,...s.issues].filter(Boolean).join('\n');
     clip.disabled=s.enabled;bar.querySelector('small').textContent=s.message;
    },
    focus(){editor.focus({preventScroll:true})}

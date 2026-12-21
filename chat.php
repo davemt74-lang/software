@@ -999,6 +999,11 @@ $html = str_replace('</body>', $runtime . '</body>', $html);
 if(is_file(__DIR__.'/includes/chat-fast-open-v1.php')){
     require_once __DIR__.'/includes/chat-fast-open-v1.php';
     $html=vp3_chat_fast_open_v1($html);
+    if(!$_GET&&$agentFeatureReady&&$mainFeedConversationId>0&&$agentInitialConversationId===$mainFeedConversationId
+        &&function_exists('vp3_chat_early_feed_v1')&&vp3_participant_scope_v1()===null){
+        $html=vp3_chat_early_feed_v1($html,$chatApiEndpoint,(int)$user['id'],(int)($activeUserAgent['id']??0),
+            $mainFeedConversationId,(string)$workingAttentionBinding,csrf_token());
+    }
     $end=strrpos($html,'</body>');
     if($end!==false && function_exists('vp3_chat_ddd_assets_v1')){
         $html=substr_replace($html,vp3_chat_ddd_assets_v1(),$end,0);

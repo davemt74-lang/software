@@ -66,6 +66,9 @@ and model URLs. Manual editing and playback continue to work without tracking.
 Windows webcam acceptance
 1. On HTTPS in Edge or Chrome open a saved Chat, DDD, Pose Studio and
    Check MediaPipe. Expect 6/6 Cloud file headers without a camera prompt.
+   On vp3.me this checks Pinch separately and shows both results in the
+   copied DDD report. A .task response with a positive size and missing
+   Content-Type needs a header check. Try tracking to test the model.
    This checks the backup even when Pinch works. HTTP 200 with HTML is a
    routing error. Fix the path or MIME type and use Recheck files.
    The header check also runs automatically when Cloud loading is attempted.

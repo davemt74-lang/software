@@ -1945,6 +1945,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
         }
         $modelEvidence=array_map(static function(array $row):array{
+            unset($row['activity_revisions']);
             if(($row['kind']??null)==='transcript_research'){
                 $folders=array_unique(array_column($row['research']['knowledge']??[],'folder_name'));
                 $row['research']=array_intersect_key($row['research'],array_flip(['question','next_step','kind']));

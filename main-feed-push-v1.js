@@ -24,6 +24,18 @@
     unavailable:'The last delivery check failed. The worker will check again.'};
   let testUntil=0,reg,sub,data,endpointHash='',busy=false,host,timer,report,button,test,preview;
   const store=id=>'vp3-main-receipts:'+app.pathname+':'+id;
+  const testStages={queued:'Waiting for the worker.',accepted:'Push service accepted. Waiting for the browser.',
+    shown:'Browser accepted. Tap the test notification to verify opening.',opened:'Main Feed test opened on this device.',
+    not_displayed:'Browser reported a display failure. Check notification permissions.',
+    failed:'Delivery failed.',expired:'Reconnect notifications.',retry:'Delivery retry pending.',unconfirmed:'No opening confirmed.'};
+  function latestTest(){
+    const t=data?.last_test;
+    return data?.subscribed&&Notification.permission==='granted'&&Number.isSafeInteger(t?.age)&&t.age>=0
+      &&t.age<=86400&&Object.hasOwn(testStages,t.stage)?t:null;
+  }
+  // No installation identifier, endpoint, message or proof enters DDD.
+  window.VP3MainPushHealthV1=()=>({subscribed:!!data?.subscribed&&Notification.permission==='granted',
+    checked:!!data,stage:latestTest()?.stage||'',seconds:latestTest()?.age??null});
   function hint(message){
     const bell=document.getElementById?.('chatNotificationButton');
     if(!bell)return;
@@ -66,9 +78,13 @@
     test.hidden=!on;
     test.disabled=busy||data.state!=='ready'||data.result==='queued';
     const seconds=Number.isSafeInteger(data.display_seconds)&&data.result==='shown'?' Browser receipt +'+data.display_seconds+'s.':'';
-    const detail=(outcomes[data.result]||'')+(data.result==='shown'&&Date.now()<testUntil?' Tap the test notification to verify opening.':'');
-    say((on?'On for this device. ':'')+(issue||(detail||'Send a test to check delivery.'))+
-      (issue&&on&&detail?' '+detail:'')+seconds);
+    const recent=latestTest();
+    const detail=on?(outcomes[data.result]||'')+(!recent&&data.result==='shown'&&Date.now()<testUntil?' Tap the test notification to verify opening.':''):'';
+    const stage=recent?.stage==='shown'&&recent.age>600?'Browser accepted. The tap window expired without confirmation. Send a new test.':
+      recent?testStages[recent.stage]:'';
+    const note=recent?'Last test · '+(recent.age<60?recent.age+'s':Math.floor(recent.age/60)+' min')+' ago · '+stage:'';
+    say([on?'On for this device.':'',issue,detail&&detail!==stage?detail+seconds:'',
+      note,!issue&&!detail&&!note?'Send a test to check delivery.':''].filter(Boolean).join(' '));
   }
   async function bounded(task,message){
     let handle;
@@ -121,8 +137,9 @@
       if(ok&&data)render();
       if(!ok){button.hidden=false;button.textContent='Check again';button.disabled=false;test.hidden=true;data=null;}
       if(ok&&data&&!host.closest('[hidden]')){
-        const watching=['queued','accepted','uncertain','retry'].includes(data.result)
-          ||(data.result==='shown'&&Date.now()<testUntil);
+        const latest=latestTest();
+        const watching=latest?latest.age<90&&['queued','accepted','shown','retry','unconfirmed'].includes(latest.stage):
+          Date.now()<testUntil&&['queued','accepted','uncertain','retry','shown'].includes(data.result);
         timer=setTimeout(()=>{if(!document.hidden&&!host.closest('[hidden]'))void run(check);},watching?3000:60000);
       }
     }

@@ -58,7 +58,7 @@ const hung=page.fetch('/api/phone-workspace-v1.php?action=state');
 await flush();
 for(const [callback,ms] of timeouts)if(ms===12000)callback();
 await assert.rejects(hung,{name:'AbortError'});
-assert.equal(snap().timedOut,1);assert.equal(snap().active,0);
+assert.equal(snap().lastTimeout,'phone-workspace-v1.php');assert.equal(snap().timedOut,1);assert.equal(snap().active,0);
 const a=new AbortController(),b=new AbortController(),number=calls.length;
 const p1=page.fetch(read,{signal:a.signal}),p2=page.fetch(read,{signal:b.signal});
 await flush();assert.equal(calls.length,number+1);
@@ -133,6 +133,19 @@ for(let i=backlogStart+1;i<calls.length;i++){calls[i].resolve();await flush();}
 await Promise.all([...backlog,list,newest,refresh]);
 assert.equal(snap().queued,0);
 const revived=page.fetch(read);await flush();calls.at(-1).resolve();await revived;
+for(const name of ['main-feed-push-v1.php','gmail-inbox-initial-v1.php']){
+  const endpoint='/api/'+name,base=calls.length;
+  const status=value=>({method:'POST',credentials:'same-origin',body:JSON.stringify({action:'status',csrf_token:value})});
+  const group=[page.fetch(endpoint,status('PRIVATE_TOKEN')),page.fetch(endpoint,status('PRIVATE_TOKEN')),
+    page.fetch(endpoint,status('other')),page.fetch(endpoint,{...status('PRIVATE_TOKEN'),redirect:'error'})];
+  await flush();assert.equal(calls.length,base+3,'only matching status bodies and policies share the read');
+  for(const c of calls.slice(base))c.resolve();
+  const responses=await Promise.all(group);
+  assert.deepEqual(await responses[0].json(),await responses[1].json());
+  assert.ok(!JSON.stringify(snap()).includes('PRIVATE_TOKEN'));
+  const writes=[1,2].map(()=>page.fetch(endpoint,{method:'POST',body:JSON.stringify({action:'test'})}));
+  assert.equal(calls.length,base+5,'mutations cannot join');calls.slice(-2).forEach(c=>c.resolve());await Promise.all(writes);
+}
 const leavingRead=page.fetch('/api/cognitive-presentation-v510.php?action=state');
 const leavingCopy=page.fetch('/api/cognitive-presentation-v510.php?action=state');
 await flush();
