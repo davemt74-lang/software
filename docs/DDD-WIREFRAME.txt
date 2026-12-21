@@ -35,14 +35,14 @@ including Pinch. Closing DDD releases a camera started by DDD. An existing
 Agent Eyes session can remain active. Tracking ends on loss of focus or chat
 change. Re-enable it explicitly to resume.
 
-Optional self-hosted assets
+Bundled Cloud assets
 No model install is needed for the editor. On HTTPS vp3.me and www.vp3.me,
 tracking first loads the body tracker files from /pinch/vendor/ on the same
 origin. Keep that separate Pinch installation in place. The hand tracker is
 not used for body poses. If Pinch fails to load, or on other installations,
 DDD tries assets/mediapipe/ and then the pinned public downloads. The DDD
 report identifies the active source and any failed loading stage.
-Use @mediapipe/tasks-vision 0.10.14 from jsDelivr and preserve these paths.
+Cloud includes @mediapipe/tasks-vision 0.10.14 from jsDelivr at these paths.
 
   vision_bundle.mjs
   wasm/vision_wasm_internal.js
@@ -50,11 +50,46 @@ Use @mediapipe/tasks-vision 0.10.14 from jsDelivr and preserve these paths.
   wasm/vision_wasm_nosimd_internal.js
   wasm/vision_wasm_nosimd_internal.wasm
 
-Serve .mjs as text/javascript and .wasm as application/wasm. Save the following
-Google model as assets/mediapipe/pose_landmarker_lite.task.
+  pose_landmarker_lite.task
+
+Preserve assets/mediapipe/.htaccess. Serve .mjs and .js as text/javascript,
+.wasm as application/wasm and .task as application/octet-stream. On servers
+without Apache overrides set the same types in the host configuration.
+The bundled Google model comes from
 
 https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
 
 The external downloads need network access and compatible site policy. Agent
 Eyes has its own model dependencies. If a model fails, check the camera status
 and model URLs. Manual editing and playback continue to work without tracking.
+
+Windows webcam acceptance
+1. On HTTPS in Edge or Chrome open a saved Chat, DDD, Pose Studio and
+   Check MediaPipe. Expect 6/6 Cloud file headers without a camera prompt.
+   This checks the backup even when Pinch works. HTTP 200 with HTML is a
+   routing error. Fix the path or MIME type and use Recheck files.
+   The header check also runs automatically when Cloud loading is attempted.
+   It does not prove the model can run. To verify the bytes separately,
+   run sha256sum -c SHA256SUMS.txt from assets/mediapipe on a Unix host.
+2. Close other camera apps. Allow desktop apps in Windows Camera privacy
+   settings. Deny the site's first request and confirm a useful message.
+   Reset the site permission, start Agent Eyes and allow the USB webcam.
+   MediaPipe should remain off. Check the Agent Eyes preview for motion.
+3. Stand in even light with hands and feet visible. Turn on MediaPipe.
+   Check diagnostics for the selected source, tracking and up to 12 mapped
+   anchors. Raise each hand, bend one elbow and each knee. Check the same
+   anatomical side moves, allowing for a mirrored front view. Step out and
+   return. A second person should suspend mapping when both are detected.
+4. Check shoulders and hips against Outline in Front. Switch Outline off
+   and on. Rotate to Back, Overhead and 360 degrees. The flat mask should
+   disappear until Front. A fitted mask does not prove anatomical accuracy.
+5. Save two named poses. Turn tracking off, stop the camera, play the loop,
+   export JSON and reopen in the same account and browser to check persistence.
+6. Start tracking again. Change tabs for 30 seconds. DDD should stay open
+   and receive activity, while body tracking stops. Verify a DDD-owned camera
+   stops when hidden. An independently started Agent Eyes session follows its
+   own policy. Return and explicitly restart tracking. Check Stop camera
+   releases the webcam and Pinch. Reset site permission if desired.
+7. To exercise the Cloud copy on vp3.me, block only */pinch/vendor/* in
+   DevTools on a fresh page before enabling tracking. Confirm Cloud in
+   diagnostics and no public pose requests. Remove the block and reload.

@@ -1,0 +1,31 @@
+name: Cloud DDD MediaPipe
+on:
+  pull_request:
+    paths:
+      - 'assets/mediapipe/**'
+      - 'assets/ddd-human-v1.glb'
+      - 'modules/ddd-*'
+      - 'tests/ddd-*.mjs'
+      - 'tests/chat-ddd-live-browser-v1.mjs'
+      - '.github/workflows/ddd-cloud-install.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ddd-cloud-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          bash tools/install-ci-chromium.sh
+      - run: node tests/ddd-cloud-install-v1.mjs
+      - run: node tests/ddd-pinch-source-v1.mjs
+      - run: node tests/agent-eyes-startup-browser-v1.mjs
+      - run: node tests/chat-ddd-live-browser-v1.mjs

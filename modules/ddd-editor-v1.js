@@ -53,6 +53,10 @@ function editorHTML(embedded){
  <div class="line"><input id="name" maxlength="32" placeholder="Pose name" aria-label="Pose name"><label><input id="duration" min="0.1" max="10" step="0.1" value="0.7" type="number" aria-label="Seconds to next pose"> sec</label></div>
  <div class="line"><button id="add" class="accent">+ Save pose</button><button id="replace">Update</button></div>
  <p id="hint">Drag a dot to pose. Drag empty space to orbit. Scroll or pinch to zoom.</p>
+ <button id="verify">Check MediaPipe</button>
+ <dialog id="health" style="max-width:min(90%,32rem);background:#102334;color:white;border:1px solid #40617b;border-radius:12px;overflow-wrap:anywhere">
+ <strong>MediaPipe diagnostics</strong><p id="result" style="white-space:pre-line"></p>
+ <button id="retryCheck">Recheck files</button> <button id="dismiss">Close</button></dialog>
  </aside></div>
  <footer><div class="line transport"><button id="play" class="accent" aria-label="Play">${playIcon}</button>
  <select id="motion" aria-label="Selected animation"><option>Idle</option><option>Walk</option><option>Run</option><option>Custom</option></select>
@@ -202,8 +206,24 @@ export function studio(config){
   if(playing){pose=sample();index=-1;selectedFields()}
   sync();
  }
+ function diagnostics(s){
+  const source={local:'Cloud',pinch:'Pinch',public:'Public download'}[s.poseSource];
+  const state=s.starting||s.busy?'starting':s.active?'active':'off';
+  return ['Camera · '+state,s.message,
+   'Tracker · '+s.poseStage+(source?' · '+source:''),
+   s.poseFailure?'Load issue · '+s.poseFailure:'',
+   'Cloud · '+s.health,...s.issues,
+   camPose?'Mapped joints · '+mappedCount+' of 12 anchors':'',
+   camPose?'Outline · '+(!outline?'no mask':!outline.fit?'fit unavailable':!wantMask?'off':
+    view.yaw||view.elev?'return to Front':'fitted to front view'):'',
+   s.poseFailure||s.issues.length?'Check file paths and MIME types. Toggle MediaPipe off and on to retry.':''
+  ].filter(Boolean).join('\n');
+ }
+ let mappedCount=0;
  function showStatus(){
   const s=body.status();
+  $('retryCheck').disabled=s.checking;
+  $('result').textContent=diagnostics(s);
   const text=s.starting||s.busy?'Cancel start':s.active?'Stop camera':embedded?'Start Agent Eyes camera':'Start camera';
   $('camera').querySelector('span').textContent=text;
   $('pipe').textContent='MediaPipe '+(s.enabled?'On':'Off');
@@ -219,6 +239,7 @@ export function studio(config){
    if(!data){camPose=outline=null;dirty=true;return null}
    camPose=camPose?mixPose(camPose,data.pose,.54):data.pose;
    outline=mask?{mask,aspect,fit:rig.fit(camPose,data.pairs)}:null;
+   mappedCount=data.pairs.length;
    dirty=true;return camPose;
   }});
  function pipe(){
@@ -243,6 +264,10 @@ export function studio(config){
   renderer.paint(p,view,scale,stroke);
   ctx.clearRect(0,0,canvas.width,canvas.height);
   const front=Math.abs(view.yaw)<.00001&&Math.abs(view.elev)<.00001;
+  if($('health').open){
+   const info=diagnostics(body.status());
+   if($('result').textContent!==info)$('result').textContent=info;
+  }
   const masked=!!(front&&outline?.fit&&wantMask);
   canvas.style.opacity=masked?'0':'1';
   if(masked){
@@ -343,6 +368,7 @@ export function studio(config){
  }
  function close(){
   if(!embedded||!opened)return;
+  if($('health').open)$('health').close();
   opened=false;if(panel.open)panel.close();
   if(clip==='Custom'&&!keys.length)clip='Idle';
   animating=!edits&&(clip!=='Custom'||keys.length>1);
@@ -370,7 +396,8 @@ export function studio(config){
  listen($('keys'),'click',e=>{const b=e.target.closest('[data-key]');if(b)select(+b.dataset.key)});
  for(const b of root.querySelectorAll('[data-clip]'))listen(b,'click',()=>choose(b.dataset.clip));
  for(const key of ['prev','next','remove','ease'])listen($(key),'click',()=>change(key));
- const actions={play,orbit:()=>{rotation=!rotation;sync()},home:()=>cameraView('Front'),
+ const actions={verify:()=>{showStatus();$('health').showModal();void body.verify()},
+  dismiss:()=>$('health').close(),retryCheck:()=>void body.verify(),play,orbit:()=>{rotation=!rotation;sync()},home:()=>cameraView('Front'),
   joints:()=>{if(playing||body.status().enabled)edit();else{handles=!handles;sync()}},
   xray:()=>{view.xray=!view.xray;sync()},plus:()=>angular(1),minus:()=>angular(-1),
   neutral:()=>{remember();edit();pose=rig.rest.slice();dirty=true},
