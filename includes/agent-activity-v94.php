@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/request-performance.php';
 
 function agent_activity_v94_schema_ready(): bool
 {

@@ -260,8 +260,10 @@
         active++;peak=Math.max(peak,active);
         try{
           resolve(send().then(response=>{
-            observePoll(name,response.status>=500||response.status===429);
-            active--;drain();return response;},error=>{
+            // Release the slot even when a fetch adapter has no status.
+            try{observePoll(name,response?.status>=500||response?.status===429);}
+            finally{active--;drain()}
+            return response;},error=>{
             active--;
             // WebKit can cancel network activity before it dispatches pagehide.
             // Never start the rest of a poll queue inside a rejection microtask.
