@@ -11,6 +11,11 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'assets/mediapipe/**'
+      - 'assets/ddd-human-v1.glb'
+      - 'modules/ddd-*'
+      - 'tests/ddd-*.mjs'
+      - 'tests/chat-ddd-live-browser-v1.mjs'
       - '**/*canvas*'
       - '**/agent-education*'
       - '**/agent-customization*'
@@ -968,6 +973,12 @@ jobs:
       - run: |
           npm install --no-save --ignore-scripts playwright@1.62.1
           bash tools/install-ci-chromium.sh
+      - name: DDD Cloud installation, camera and pose recovery
+        run: |
+          node tests/ddd-cloud-install-v1.mjs
+          node tests/ddd-pinch-source-v1.mjs
+          node tests/agent-eyes-startup-browser-v1.mjs
+          node tests/chat-ddd-live-browser-v1.mjs
       - name: Agent Teams Cloud mission and Brain acceptance
         run: |
           php -l api/agent-missions-cloud-v1.php
