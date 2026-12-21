@@ -6,6 +6,7 @@ final class Vp3CloudProcessV1
 {
     private static bool $registered=false;
     private static int $start=0;
+    private static ?string $bufferedTiming=null;
     private static array $clock=[];
     private static string $prior='';
     private static array $locations=[];
@@ -63,16 +64,21 @@ final class Vp3CloudProcessV1
         if(preg_match('/\A[a-zA-Z0-9_-]{1,92}\.php\z/D',$name)&&$error->getLine()>0)
             self::$locations[$part]=$name.':'.$error->getLine();
     }
+    private static function timing():string
+    {
+        $latency='vp3_total;dur='.self::ms();
+        if(isset(self::$clock['session']))$latency.=', vp3_session;dur='.self::$clock['session'];
+        if(isset(self::$clock['bootstrap']))$latency.=', vp3_init;dur='.self::$clock['bootstrap'];
+        if(isset(self::$clock['held']))$latency.=', vp3_held;dur='.self::$clock['held'];
+        if(self::$route==='chat.php'||self::$route==='upgrade.php'){
+            $latency.=', vp3_trace;desc="'.self::$id.'"';
+        }
+        return $latency;
+    }
     public static function headers():void
     {
         try{
-            $latency='vp3_total;dur='.self::ms();
-            if(isset(self::$clock['session']))$latency.=', vp3_session;dur='.self::$clock['session'];
-            if(isset(self::$clock['bootstrap']))$latency.=', vp3_init;dur='.self::$clock['bootstrap'];
-            if(isset(self::$clock['held']))$latency.=', vp3_held;dur='.self::$clock['held'];
-            if(self::$route==='chat.php'||self::$route==='upgrade.php'){
-                $latency.=', vp3_trace;desc="'.self::$id.'"';
-            }
+            $latency=self::$bufferedTiming??self::timing();
             header('X-VP3-Process: '.self::$id);
             $action=self::action();
             if($action!=='')header('X-VP3-Operation: '.$action);
@@ -108,6 +114,10 @@ final class Vp3CloudProcessV1
             $error=error_get_last();
             $fatal=in_array($error['type']??0,[E_ERROR,E_PARSE,E_CORE_ERROR,E_COMPILE_ERROR,E_USER_ERROR,E_RECOVERABLE_ERROR],true);
             $cli=PHP_SAPI==='cli';
+            // With output buffering, PHP may run shutdown handlers before
+            // sending headers. Preserve the measured duration and stages
+            // before clearing the clock for the next worker cycle.
+            if(!$cli&&!headers_sent())self::$bufferedTiming=self::timing();
             $item=['at'=>time(),'trace'=>self::$id,'route'=>self::$route,'action'=>self::action(),
                 'method'=>$cli?'CLI':match($_SERVER['REQUEST_METHOD']??''){'POST'=>'POST','GET'=>'GET','PUT'=>'PUT','PATCH'=>'PATCH','DELETE'=>'DELETE','HEAD'=>'HEAD',default=>'OTHER'},
                 'phase'=>self::$phase,'status'=>$cli?0:(http_response_code()?:200),

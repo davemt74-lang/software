@@ -57,7 +57,13 @@ try {
   `,path.join(temp,'data.sqlite')]);
   const port = await localPort();
   const origin = 'http://127.0.0.1:' + port;
-  server = spawn(php, ['-d','session.save_path=' + sessions,'-d','display_errors=0','-S','127.0.0.1:' + port,'-t',site], {stdio:'ignore'});
+  // Exercise a buffered history response and an HTML page larger than the buffer.
+  // A new server starts cold. When enabled, the HTML and history controller
+  // can reuse bytecode for shared PHP modules just as they do in a web pool.
+  const cache=process.env.VP3_SPEED_OPCACHE==='1'?
+    ['-d','opcache.enable_cli=1','-d','opcache.file_update_protection=0','-d','opcache.optimization_level=0','-d','opcache.memory_consumption=256']:[];
+  server = spawn(php, [...cache,'-d','session.save_path=' + sessions,'-d','display_errors=0','-d','output_buffering=65536',
+    '-S','127.0.0.1:' + port,'-t',site], {stdio:'ignore'});
   browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
   // Load the real Chat page and PHP history controller. The original report
   // measured 657 ms to first byte, 48 ms download, and 621 ms to open history.
@@ -100,6 +106,8 @@ try {
         traces.push(headers['x-vp3-process']);
         assert.match(headers['server-timing'],/vp3_session;dur=/);
         assert.match(headers['server-timing'],/vp3_init;dur=/);
+        const total=Number(/vp3_total;dur=(\d+)/.exec(headers['server-timing'])?.[1]);
+        assert.ok(total>=0&&total<=Date.now()-at+10,'server duration fits inside the request');
         if(action){
           const saved=await response.text();
           assert.doesNotMatch(saved,/PRIVATE_BRIEF|PRIVATE_MARKER/);
