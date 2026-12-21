@@ -12,6 +12,24 @@ final class Vp3CloudProcessV1
     private static array $locations=[];
     private static int $startedAt=0;
     private static string $route='',$id='',$phase='entry',$issue='';
+    private static bool $page=false;
+    private const MARKERS=['opening','identity','features','account','gates','runtime','maintenance_begin',
+        'runtime_jobs','commerce','referrals','cognition','outcomes','radar','signal_scan','owner_lock','owner_locked'];
+    public static function canView():bool
+    {
+        if(!function_exists('current_user')||!function_exists('user_has_role')||!function_exists('has_permission'))return false;
+        $user=current_user();
+        return $user && user_has_role('admin',$user) && has_permission('admin.access',$user)
+            && has_permission('account.access',$user) && !isset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1'])
+            && (!function_exists('vp3_participant_scope_v1') || vp3_participant_scope_v1()===null);
+    }
+    /** The only history kept in a session is a bounded list of opaque request IDs. */
+    private static function remember(string $key,int $limit):void
+    {
+        $recent=is_array($_SESSION[$key]??null)?$_SESSION[$key]:[];
+        $recent[]=self::$id;
+        $_SESSION[$key]=array_slice($recent,-$limit);
+    }
     public static function begin():void
     {
         if(self::$start||getenv('VP3_PROCESS_DEBUG')==='off')return;
@@ -37,10 +55,29 @@ final class Vp3CloudProcessV1
     {
         if(!self::$start)return;
         if($phase==='session' && PHP_SAPI!=='cli' && session_status()===PHP_SESSION_ACTIVE && !empty($_SESSION['user_id'])){
-            // Single opaque breadcrumb. No session id, hash, account or payload is logged.
+            // No session id, hash, account or payload is logged.
+            if(($_SESSION['vp3_trace_owner_v1']??null)!==$_SESSION['user_id']){
+                unset($_SESSION['vp3_previous_process_v1'],$_SESSION['vp3_page_traces_v1'],
+                    $_SESSION['vp3_phone_traces_v1'],$_SESSION['vp3_wait_traces_v1']);
+                $_SESSION['vp3_trace_owner_v1']=$_SESSION['user_id'];
+            }
             $prior=$_SESSION['vp3_previous_process_v1']??null;
             if(self::ms()>=250 && is_string($prior)&&preg_match('/\A[a-f0-9]{16}\z/D',$prior))self::$prior=$prior;
             $_SESSION['vp3_previous_process_v1']=self::$id;
+            $get=($_SERVER['REQUEST_METHOD']??'')==='GET';
+            self::$page=$get && (in_array(self::$route,['chat.php','upgrade.php'],true)
+                ||str_starts_with(self::$route,'admin/')||($_SERVER['HTTP_SEC_FETCH_DEST']??'')==='document');
+            if(self::$page){
+                self::remember('vp3_page_traces_v1',8);
+            }elseif(self::$route==='api/phone-workspace-v1.php'){
+                self::remember('vp3_phone_traces_v1',10);
+            }elseif(self::$prior!==''){
+                self::remember('vp3_wait_traces_v1',4);
+            }
+        }
+        if(in_array($phase,self::MARKERS,true)){
+            self::$clock[$phase]=self::ms();
+            return;
         }
         if($phase==='released'){
             if(isset(self::$clock['session']))self::$clock['held']??=max(0,self::ms()-self::$clock['session']);
@@ -70,7 +107,7 @@ final class Vp3CloudProcessV1
         if(isset(self::$clock['session']))$latency.=', vp3_session;dur='.self::$clock['session'];
         if(isset(self::$clock['bootstrap']))$latency.=', vp3_init;dur='.self::$clock['bootstrap'];
         if(isset(self::$clock['held']))$latency.=', vp3_held;dur='.self::$clock['held'];
-        if(self::$route==='chat.php'||self::$route==='upgrade.php'){
+        if(self::$route==='chat.php'||self::$route==='upgrade.php'||str_starts_with(self::$route,'admin/')){
             $latency.=', vp3_trace;desc="'.self::$id.'"';
         }
         return $latency;
@@ -89,7 +126,7 @@ final class Vp3CloudProcessV1
     {
         // Accept only literals in the shipped vocabulary. Never infer a name
         // from a document, message, error text or arbitrary parameter.
-        $value=$GLOBALS['action']??null;
+        $value=self::$route==='api/phone-workspace-v1.php'?($GLOBALS['input']['action']??null):($GLOBALS['action']??null);
         if(!is_string($value)){
             foreach(['input','payload','data','json'] as $field){
                 $item=$GLOBALS[$field]??null;
@@ -102,6 +139,17 @@ final class Vp3CloudProcessV1
         static $keys=null;
         $keys??=is_file(__DIR__.'/cloud-action-names-v1.php')?require __DIR__.'/cloud-action-names-v1.php':[];
         return isset($keys[$value])?$value:'';
+    }
+    private static function build():string
+    {
+        $path=dirname(__DIR__).'/VP3_RELEASE.json';
+        if(!is_file($path)||!is_readable($path))return '';
+        $v=json_decode((string)@file_get_contents($path,false,null,0,65536),true,12);
+        foreach(['overlay_id'=>12,'commit'=>40] as $key=>$length){
+            $value=$v[$key]??null;
+            if(is_string($value)&&strlen($value)===$length&&preg_match('/\A[a-f0-9]+\z/D',$value))return substr($value,0,12);
+        }
+        return '';
     }
     private static function path(string $name):string
     {
@@ -124,6 +172,7 @@ final class Vp3CloudProcessV1
                 'issue'=>$fatal?'fatal':self::$issue,'ms'=>self::ms(),'timing'=>self::$clock];
             if(!$cli){
                 $item['started_ms']=self::$startedAt;
+                if(self::$page)$item['build']=self::build();
                 if(self::$locations)$item['locations']=self::$locations;
                 if(self::$prior!=='')$item['prior']=self::$prior;
                 if(!isset($item['timing']['held'])&&session_status()===PHP_SESSION_ACTIVE&&isset(self::$clock['session'])){
@@ -179,10 +228,13 @@ final class Vp3CloudProcessV1
                 foreach(['route','action','trace','method','phase','issue'] as $key)
                     if(!is_string($v[$key]??null)||!preg_match('~\A[a-zA-Z0-9_./:-]{0,115}\z~D',$v[$key]))continue 2;
                 $stages=[];
-                foreach(['followups','inbox','initiative','maintenance','dispatch','complete'] as $stage){
+                $marks=[];
+                foreach([...self::MARKERS,'controller','followups','inbox','initiative','maintenance','dispatch','complete'] as $stage){
                     $ms=$v['timing'][$stage]??null;
-                    if(is_int($ms)&&$ms>=0&&$ms<=$v['ms'])$stages[]=$stage.' +'.$ms.' ms';
+                    if(is_int($ms)&&$ms>=0&&$ms<=$v['ms'])$marks[$stage]=$ms;
                 }
+                asort($marks,SORT_NUMERIC);
+                foreach($marks as $stage=>$ms)$stages[]=$stage.' +'.$ms.' ms';
                 foreach(['annotation','image','initiative'] as $part){
                     $location=$v['locations'][$part]??null;
                     if(is_string($location)&&preg_match('/\A[a-zA-Z0-9_-]{1,92}\.php:[1-9][0-9]{0,6}\z/D',$location))
@@ -194,7 +246,8 @@ final class Vp3CloudProcessV1
                 $rows[]=array_intersect_key($v,array_flip(['at','route','action','trace','method','phase','issue','status','ms']))+
                     ['stages'=>$stages,'prior'=>is_string($prior)&&preg_match('/\A[a-f0-9]{16}\z/D',$prior)?$prior:'',
                      'held'=>is_int($held)&&$held>=0&&$held<=$v['ms']?$held:null,
-                     'minimum'=>isset($v['timing']['held_min']),
+                     'minimum'=>isset($v['timing']['held_min']),'marks'=>$marks,
+                     'build'=>is_string($v['build']??null)&&preg_match('/\A[a-f0-9]{12}\z/D',$v['build'])?$v['build']:'',
                      'started'=>is_int($started)&&$started>0&&$started<=($v['at']+1)*1000?$started:null,
                      'session'=>(int)($v['timing']['session']??0),'setup'=>(int)($v['timing']['bootstrap']??0)];
             }
@@ -202,6 +255,13 @@ final class Vp3CloudProcessV1
         // A queue can have many short readers after the actual slow holder.
         // Walk only overlapping, measured locks in this same session chain.
         $byTrace=array_column($rows,null,'trace');
+        if(self::$route==='chat.php'&&self::$prior!==''){
+            // The current navigation is logged at shutdown. Provide its wait
+            // even when a subsequent DDD fetch cannot finish.
+            $rows[]=['at'=>time(),'trace'=>self::$id,'route'=>self::$route,'action'=>'','method'=>'GET','prior'=>self::$prior,
+                'started'=>self::$startedAt,'session'=>self::$clock['session'],'held'=>self::$clock['held']??null,
+                'minimum'=>false,'setup'=>self::$clock['bootstrap']??null,'ms'=>null,'build'=>self::build(),'marks'=>[]];
+        }
         foreach($rows as &$row){
             $row['blocker']='';
             if($row['started']===null||$row['session']<250)continue;
@@ -213,9 +273,12 @@ final class Vp3CloudProcessV1
                 if($acquired>$row['started']+$row['session']+2)break;
                 $until=min($acquired+($previous['held']??0),$row['started']+$row['session']);
                 $span=$until-max($acquired,$row['started']);
-                if($span>=200 && $span>$longest){
+                if($span>=1 && $span>$longest){
                     $longest=$span;
                     $row['blocker']=trim($previous['route'].' '.$previous['action']).' · '.$span.' ms · '.$next;
+                    $row['overlap']=['trace'=>$next,'route'=>$previous['route'],'action'=>$previous['action'],'ms'=>$span,
+                        'held'=>$previous['held'],'minimum'=>$previous['minimum'],'total'=>$previous['ms'],'setup'=>$previous['setup'],
+                        'method'=>$previous['method'],'marks'=>$previous['marks']];
                 }
                 if($acquired<=$row['started'])break;
                 $next=$previous['prior'];
@@ -224,5 +287,42 @@ final class Vp3CloudProcessV1
         unset($row);
         usort($rows,static fn($a,$b)=>$b['at']<=>$a['at']);
         return $rows;
+    }
+    /** Bounded metadata for this signed-in session. No installation log, paths,
+     * message IDs, request bodies, provider responses or error text in DDD. */
+    public static function report(bool $opening=false):?array
+    {
+        try{
+            if(!self::$start||!self::canView())return null;
+            $result=['rows'=>[]];
+            if($opening){
+                $result['trace']=self::$id;
+                $result['url']=url('/admin/process-debug-v1.php');
+                if(self::$prior==='')return $result;
+                $ids=[self::$id];
+            }else{
+                $ids=[];
+                foreach(['vp3_page_traces_v1'=>8,'vp3_wait_traces_v1'=>4,'vp3_phone_traces_v1'=>10] as $key=>$max){
+                    if(is_array($_SESSION[$key]??null))$ids=array_merge($ids,array_slice($_SESSION[$key],-$max));
+                }
+            }
+            if(!$ids)return $result;
+            $allowed=is_file(__DIR__.'/cloud-action-names-v1.php')?require __DIR__.'/cloud-action-names-v1.php':[];
+            $clean=static function(array $row)use($allowed):?array{
+                if(!preg_match('/\A[a-f0-9]{16}\z/D',$row['trace'])
+                    ||!preg_match('~\A(?:(?:api|admin)/)?[a-zA-Z0-9_-]{1,92}\.php\z~D',$row['route'])
+                    ||!in_array($row['method'],['GET','POST','PUT','PATCH','DELETE','HEAD'],true))return null;
+                if(!isset($allowed[$row['action']]))$row['action']='';
+                return array_intersect_key($row,array_flip(['at','trace','route','action','method','prior','status','session',
+                    'held','minimum','setup','ms','total','build','marks']));
+            };
+            foreach(self::recent() as $row){
+                if(!in_array($row['trace'],$ids,true)||!($safe=$clean($row)))continue;
+                if(isset($row['overlap']))$safe['overlap']=$clean($row['overlap']);
+                $result['rows'][]=$safe;
+                if(count($result['rows'])>=count($ids))break;
+            }
+            return $result;
+        }catch(Throwable){return null;}
     }
 }

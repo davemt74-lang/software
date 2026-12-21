@@ -23,14 +23,16 @@ try{
         $input=json_decode($body,true,32,JSON_THROW_ON_ERROR);
     }
     $pdo=db();if(!$pdo)vp3_phone_workspace_error_v1('phone_unavailable',503,'Phone is temporarily unavailable.');
-    // Authentication and the page binding were checked above; the service below
-    // still rechecks live ownership, permissions and conversation access. Saved
-    // Phone data must not hold every same-session Chat/Gmail request behind it.
-    if($method==='GET'&&($input['action']??'state')==='state'){
-        current_user();
-        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    // Also release on first visits and installations with a legacy bootstrap.
+    // Live authorization, binding and CSRF checks still apply on each request.
+    $user=current_user();$csrf=(string)($_SESSION['csrf_token']??'');
+    if(session_status()===PHP_SESSION_ACTIVE){
+        if(!session_write_close())vp3_phone_workspace_error_v1('phone_unavailable',503,'Phone is temporarily unavailable.');
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
     }
-    $result=vp3_phone_workspace_request_v1($pdo,current_user(),$method,$input,(string)($_SESSION['csrf_token']??''));
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('controller');
+    $result=vp3_phone_workspace_request_v1($pdo,$user,$method,$input,$csrf);
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('complete');
     echo json_encode(['ok'=>true]+$result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 }catch(VP3PhoneWorkspaceException $error){http_response_code($error->httpStatus);echo json_encode(['ok'=>false,'error'=>$error->publicCode,'message'=>$error->getMessage()]);}
 catch(InvalidArgumentException $error){http_response_code(422);echo json_encode(['ok'=>false,'error'=>'invalid_phone_request','message'=>$error->getMessage()]);}

@@ -955,6 +955,75 @@
     if(!configurationMatches()||participantContext())return null;
     try{return window.VP3ChatConnectionDiagnosticsV1?.snapshot?.({includeFeatures:true})||null;}catch{return null;}
   }
+  function processDiagnostics(snapshot,connection,current){
+    const opening=cfg.cloudProcesses;
+    const validTrace=v=>typeof v==='string'&&/^[a-f0-9]{16}$/.test(v);
+    const trace=connection?.navigation?.server?.trace||opening?.trace;
+    const ms=v=>Number.isSafeInteger(v)&&v>=0&&v<=86400000?v+' ms':'unknown';
+    const time=at=>Number.isSafeInteger(at)&&at>0&&at<=Date.now()+86400000?new Date(at).toISOString().slice(0,19).replace('T',' ')+' UTC':'';
+    const route=row=>/^(?:(?:api|admin)\/)?[a-zA-Z0-9_-]{1,92}\.php$/.test(row?.route||'')&&validTrace(row?.trace);
+    const operation=row=>[row.method==='POST'?'POST':row.method==='GET'?'GET':'',row.route,
+      /^[a-z_0-9-]{1,64}$/.test(row.action||'')?row.action:''].filter(Boolean).join(' ');
+    const held=row=>(row.minimum?'at least ':'')+ms(row.held);
+    const marks=row=>Object.entries(row?.marks||{}).filter(([k,v])=>
+      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|complete)$/.test(k)&&ms(v)!=='unknown')
+      .map(([k,v])=>k+' +'+v).join(' · ');
+    const lines=[],phone=['Phone Operator'];
+    const observed=new Map();
+    if(validTrace(opening?.trace)){
+      for(const rows of [opening.rows,snapshot?.processes?.rows]){
+        if(Array.isArray(rows))for(const row of rows.slice(0,22))if(route(row))observed.set(row.trace,row);
+      }
+      lines.push('Cloud processes · this browser session'+(current.readFailed?' · last available snapshot':''));
+      if(validTrace(trace)&&!observed.has(trace))lines.push('Chat trace '+trace+' · completed process record unavailable');
+    }
+    const processPhone=[];
+    for(const row of [...observed.values()].sort((a,b)=>Number(b.trace===trace)-Number(a.trace===trace)||b.at-a.at)){
+      const workspace=row.route==='api/phone-workspace-v1.php';
+      const out=workspace?processPhone:lines;
+      out.push([row.trace===trace?'This page':'',operation(row),time(row.at*1000),/^[a-f0-9]{12}$/.test(row.build||'')?'build '+row.build:'',
+        Number.isInteger(row.status)?'HTTP '+row.status:'','session wait '+ms(row.session),'held '+held(row),'startup '+ms(row.setup),
+        row.ms===null?'in progress':'total '+ms(row.ms),row.trace].filter(Boolean).join(' · '));
+      const prior=row.overlap;
+      if(route(prior)&&prior.ms>0&&prior.ms<=row.session){
+        out.push('  Session overlap · '+operation(prior)+' · '+ms(prior.ms)+' of '+ms(row.session)+' · held '+held(prior)+
+          ' · startup '+ms(prior.setup)+' · total '+ms(prior.total)+' · '+prior.trace);
+        if(marks(prior))out.push('  Holder milestones in ms · '+marks(prior));
+      }else if(row.session>=250){
+        out.push('  Overlap unverified'+(validTrace(row.prior)?' · previous trace '+row.prior:''));
+      }
+      if((workspace||row.ms>=2000||row.trace===trace)&&marks(row))out.push('  Milestones in ms · '+marks(row));
+    }
+    let health=null;
+    try{health=window.VP3PhoneWorkspaceV1?.operatorHealth?.(current.conversationId,pageAgent);}catch(_){}
+    if(health&&Array.isArray(health.groups)&&Array.isArray(health.reads)){
+      for(const group of health.groups){
+        phone.push(group.title);
+        for(const row of group.rows)phone.push('  '+[row.name,row.value,row.detail].filter(Boolean).join(' · '));
+      }
+      phone.push('Phone requests in this Chat · newest first');
+      if(!health.reads.length)phone.push('  No requests observed yet');
+      for(const r of health.reads){
+        phone.push('  '+[time(r.at),r.method,r.op,r.status?'HTTP '+r.status:'',r.outcome,r.fault,'round trip '+ms(r.ms),
+          ...[['total','server'],['init','startup'],['session','session wait'],['held','held']].filter(([key])=>r[key]!==undefined)
+            .map(([key,label])=>label+' '+ms(r[key])),validTrace(r.trace)?r.trace:''].filter(Boolean).join(' · '));
+      }
+    }else phone.push('No local reading for this private Chat.');
+    if(processPhone.length)phone.push('Server observations · Phone workspace in this browser session',...processPhone);
+    return {lines,phone};
+  }
+  function addProcessLink(panel){
+    try{
+      const info=cfg.cloudProcesses;
+      if(!info?.url||!/^[a-f0-9]{16}$/.test(info.trace))return;
+      const url=new URL(info.url,location.href);
+      if(url.origin!==location.origin||url.username||url.password||!url.pathname.endsWith('/admin/process-debug-v1.php'))return;
+      url.search='';url.hash='';url.searchParams.set('trace',info.trace);
+      const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';
+      link.textContent='Cloud processes · Open this page trace';
+      panel.querySelector('[data-initiative-debug-connection]').before(link);
+    }catch(_){}
+  }
   function browserConnectionLines(connection) {
     if(!connection)return ['Chat connection: Browser diagnostics are unavailable in this page.'];
     const labels={runtime_missing:'Chat script has not initialized',loading:'Loading the conversation',ready:'Ready',unavailable:'Not connected'};
@@ -2172,8 +2241,10 @@
       const bar=compact.querySelector('meter');
       bar.max=Math.max(1,reads.length);bar.value=waiting;
     }
-    const connectionLines=browserConnectionLines(connection);
+    const processes=processDiagnostics(current.snapshot,connection,current);
+    const connectionLines=[...browserConnectionLines(connection),...processes.lines];
     current.connection.textContent=connectionLines.join('\n');
+    current.phoneReport.textContent=processes.phone.slice(1).join('\n');
     const startupLines=eyesStartupDebugLines(browserEyes?.startup);
     current.eyesStartup.hidden=!startupLines.length;
     current.eyesStartupReport.textContent=startupLines.join('\n');
@@ -2251,7 +2322,7 @@
     const opened=Number.isFinite(performance.timeOrigin)?initiativeDebugTime(new Date(performance.timeOrigin).toISOString()):'Unavailable';
     report.current=['Browser observed · '+initiativeDebugTime(new Date().toISOString()),'Report updated · '+captured,'Page navigation started · '+opened,
       'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
-        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'','Specialists in this build',...roster,
+        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'',...processes.phone,'','Specialists in this build',...roster,
       ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
@@ -2544,6 +2615,7 @@
       '<p role="status" data-initiative-debug-copy-status></p></div></div></header>' +
       '<div class="initiative-debug-content"><p role="status" data-initiative-debug-read></p>' +
       '<section aria-label="Chat connection diagnostics"><h3>Chat connection</h3><pre data-initiative-debug-connection></pre></section>' +
+      '<details><summary>Phone Operator diagnostics</summary><pre data-initiative-debug-phone></pre></details>' +
       '<section data-initiative-debug-eyes-startup hidden aria-label="Camera readiness diagnostics"><h3>Camera readiness</h3><pre data-initiative-debug-eyes-startup-report></pre></section>' +
       '<section data-initiative-debug-motion-runtime hidden aria-label="Motion runtime diagnostics"><h3>Motion runtime</h3><pre data-initiative-debug-motion-report></pre></section>' +
       '<section class="initiative-debug-activity" aria-labelledby="initiativeDebugActivityTitle">' +
@@ -2561,6 +2633,7 @@
       '<details><summary>Feature activity in this Chat tab</summary><pre data-initiative-debug-features></pre></details>' +
       '<details data-initiative-debug-technical><summary>Full diagnostic report</summary><pre data-initiative-debug-report></pre></details>' +
       '<details data-initiative-debug-history hidden><summary>History</summary><pre data-initiative-debug-history-report></pre></details></div>';
+    addProcessLink(panel);
     const copy = panel.querySelector('[data-initiative-debug-copy]');
     const status = panel.querySelector('[data-initiative-debug-copy-status]');
     const confirmExport = message => {
@@ -2573,6 +2646,7 @@
     const refresh = panel.querySelector('[data-initiative-debug-refresh]');
     refresh.disabled = conversationId === 0;
     const current = {panel,conversationId,refresh,starting:conversationId===0 && !initiativeNewChat(true),report:panel.querySelector('[data-initiative-debug-report]'),features:panel.querySelector('[data-initiative-debug-features]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
+      phoneReport:panel.querySelector('[data-initiative-debug-phone]'),
       motionRuntime:panel.querySelector('[data-initiative-debug-motion-runtime]'),motionReport:panel.querySelector('[data-initiative-debug-motion-report]'),
       eyesStartup:panel.querySelector('[data-initiative-debug-eyes-startup]'),eyesStartupReport:panel.querySelector('[data-initiative-debug-eyes-startup-report]'),
       history:panel.querySelector('[data-initiative-debug-history]'),historyReport:panel.querySelector('[data-initiative-debug-history-report]'),

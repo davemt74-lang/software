@@ -831,6 +831,7 @@ $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-
     . '<script data-cognitive-presentation-config>window.VP3_COGNITIVE_PRESENTATION_V510='
     . json_encode([
         'endpoint'=>url('/api/cognitive-presentation-v510.php'),
+        'cloudProcesses'=>method_exists('Vp3CloudProcessV1','report')?Vp3CloudProcessV1::report(true):null,
         'csrf'=>csrf_token(),
         'agentId'=>(int)($activeUserAgent['id'] ?? 0),
         'workingAttentionBinding'=>$workingAttentionBinding,

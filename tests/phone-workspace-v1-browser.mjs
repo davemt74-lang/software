@@ -1785,6 +1785,35 @@ try{
   const first=root=>root.locator('[data-panel]').first().getAttribute('data-panel',{timeout:3000});
   await click('Operator');await home.waitFor({timeout:4000});await fits();
   assert.equal(await first(home),'insights');assert.match(await app.innerText(),/Practice with Morgan Lee/);
+  await click('View diagnostics',app);await fits();
+  const health=app.locator('.vpo');
+  await health.waitFor({timeout:3000});
+  assert.match(await health.innerText(),/Connection speed[\s\S]*One-minute worker[\s\S]*Notification receipts/);
+  assert.doesNotMatch(await health.innerText(),/Morgan Lee|fixture-csrf|\+1602/);
+  assert.ok(await health.locator('.vpo-bar').count()>0);
+  assert.equal(await health.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  assert.equal(await page.evaluate(()=>window.fixtureCaptureRequests),0);
+  await click('Check speed',health);
+  await health.getByText('Connection checked',{exact:true}).waitFor({timeout:3000});
+  const volume=health.getByRole('slider',{name:'Playback volume'});
+  await volume.fill('32');await click('Play tone',health);
+  assert.equal(await page.evaluate(()=>window.fixtureCaptureRequests),0);
+  assert.match(await health.innerText(),/32%/);
+  if(process.env.OPERATOR_SHOTS)await page.screenshot({path:process.env.OPERATOR_SHOTS+'/operator-'+width+'.png'});
+  await page.evaluate(()=>{
+    window.oldCapture=navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia=async()=>{
+      const ctx=window.healthContext=new AudioContext(),src=ctx.createOscillator(),dest=ctx.createMediaStreamDestination();
+      src.connect(dest);src.start();window.healthTrack=dest.stream.getTracks()[0];return dest.stream;
+    };
+  });
+  await click('Test microphone',health);
+  await page.waitForFunction(()=>document.querySelector('.vpo-meter')?.value>-55,null,{timeout:3000});
+  if(process.env.OPERATOR_SHOTS)await page.screenshot({path:process.env.OPERATOR_SHOTS+'/input-'+width+'.png'});
+  await navigate('Home');
+  assert.equal(await page.evaluate(()=>healthTrack.readyState),'ended');
+  await page.evaluate(async()=>{await healthContext.close();navigator.mediaDevices.getUserMedia=window.oldCapture;});
+  assert.equal(writes.length,0);
   await click('Customize',app.locator('.vsa-top'));await fits();
   const command=editor.getByLabel('Layout request'),sample=editor.locator('.vsa-sample');
   const request=async value=>{await command.fill(value);await click('Preview',editor);};

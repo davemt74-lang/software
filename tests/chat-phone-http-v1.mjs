@@ -106,7 +106,7 @@ if(in_array($argv[1]??'',['companion-mode','companion-collations','companion-crm
     if($mode==='contact_device_case')$pdo->exec('UPDATE crm_contacts SET connected_phone_id=UPPER(connected_phone_id) WHERE owner_user_id=1');
     exit;
 }
-if(in_array($argv[1]??'',['lock-launch','lock-history','lock-phone','phone-waiting','history-waiting','launch-state','queries'],true)){
+if(in_array($argv[1]??'',['lock-launch','lock-history','lock-phone','lock-owner','phone-waiting','history-waiting','launch-state','queries'],true)){
     $pdo->exec('USE '.$database);
     if($argv[1]==='queries'){echo json_encode($pdo->query("SELECT STATE,INFO FROM information_schema.PROCESSLIST WHERE DB='".$database."'")->fetchAll(PDO::FETCH_ASSOC));exit;}
     if($argv[1]==='history-waiting'){
@@ -119,6 +119,7 @@ if(in_array($argv[1]??'',['lock-launch','lock-history','lock-phone','phone-waiti
         echo json_encode($pdo->query('SELECT last_stage,last_notice_key,next_check_at FROM agent_product_launches_v1 ORDER BY product_id')->fetchAll(PDO::FETCH_ASSOC));exit;
     }
     if($argv[1]==='lock-launch'){$pdo->beginTransaction();$pdo->query('SELECT product_id FROM agent_product_launches_v1 WHERE product_id=1 FOR UPDATE');}
+    elseif($argv[1]==='lock-owner'){$pdo->beginTransaction();$pdo->query('SELECT id FROM users WHERE id=1 FOR UPDATE');}
     else $pdo->exec($argv[1]==='lock-phone'?'LOCK TABLES phone_browser_calls_v1 WRITE':'LOCK TABLES chat_messages WRITE');
     echo "locked\\n";fflush(STDOUT);fgets(STDIN);
     if($pdo->inTransaction())$pdo->rollBack();else $pdo->exec('UNLOCK TABLES');exit;
@@ -278,6 +279,16 @@ try{
  }
  await release();
  assert.equal(run('launch-state'),dueLaunch,'Reading history must not wait for or mutate due launch work');
+ const claim={action:'operator_signal_claim',agent_id:7,conversation_id:2};
+ await hold('lock-owner');
+ try{
+   const noWork=await call('phone-workspace-v1.php',claim,{signal:AbortSignal.timeout(3000)});
+   assert.equal(noWork.signal,null);
+   await call('session-probe.php',{action:'probe'},{signal:AbortSignal.timeout(1500)});
+ }finally{await release();}
+ await call('phone-workspace-v1.php',claim,{status:403,csrf:'wrong'});
+ await call('phone-workspace-v1.php',claim,{status:403,binding:sessions.other.binding});
+ console.log('ok - empty Operator claim completes under owner lock with CSRF and page binding enforced');
  console.log('ok - both history controllers return while unrelated product work is locked');
  for(const api of ['chat.php','chat-v236.php'])for(const payload of [
    {action:'load',conversation_id:1},{action:'history_findings',conversation_id:1,message_ids:[1]}]){

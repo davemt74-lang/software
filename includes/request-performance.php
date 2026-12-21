@@ -63,7 +63,7 @@ function request_performance_appointment_housekeeping(): bool
 /**
  * The listed operations use session data for identity only. The controller
  * still verifies the binding, permissions, CSRF and live conversation scope.
- * Never detach uploads, login, settings, browser grants or generic mutations.
+ * Never detach uploads, login, session settings or generic mutations.
  */
 function request_performance_snapshot_v1(): bool
 {
@@ -71,6 +71,11 @@ function request_performance_snapshot_v1(): bool
     if(!$script||!str_starts_with($script,STONEFELLOW_ROOT.'/'))return false;
     $route=substr($script,strlen(STONEFELLOW_ROOT)+1);
     $method=$_SERVER['REQUEST_METHOD']??'';
+    // This dedicated controller reads identity and CSRF only. Even POSTs
+    // (including automatic Operator claims) persist their state in the DB.
+    // Do not dispatch unrelated request housekeeping on a Phone poll.
+    if($route==='api/phone-workspace-v1.php')return in_array($method,['GET','POST'],true);
+    if($method==='GET'&&$route==='admin/index.php')return empty($_SESSION['flash']);
     if($method==='GET'){
         $action=$_GET['action']??'';
         return match($route){
@@ -82,7 +87,6 @@ function request_performance_snapshot_v1(): bool
             'api/artist-recordings-v198.php'=>$action==='library',
             'api/cognitive-presentation-v510.php'=>in_array($action,['','state','initiative_diagnostics'],true),
             'api/team-chat-v109.php','api/team-chat-v320.php'=>in_array($action,['','poll'],true),
-            'api/phone-workspace-v1.php'=>in_array($action,['','state'],true),
             'api/studio-participants.php'=>in_array($action,['','profiles','context'],true),
             default=>false,
         };
