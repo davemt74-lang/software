@@ -116,7 +116,7 @@ const sidebar='/api/agent-chat-read-v1.php?action=sidebar';
 const backlog=Array.from({length:15},(_,i)=>page.fetch(sidebar+'&backlog='+i));
 await flush();
 const canvas=(action)=>page.fetch('/api/coding-canvas-v1.php',{method:'POST',body:JSON.stringify({action})});
-await assert.rejects(canvas('resume'),{name:'AbortError'});
+await assert.rejects(canvas('resume'),{name:'AbortError',vp3QueueDeferred:true});
 // Start with a full queue, then free one normal queue place. A second
 // list refresh supersedes the first before the page gets a network slot.
 calls[backlogStart].resolve();await flush();

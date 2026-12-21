@@ -129,27 +129,35 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  }
  let token=null,owned=null,waiting=false,lastMessage='',starting=0;
  let poseStage='off',poseSource='',poseFailure='';
+ // Retain only counters, timings and fixed codes for the latest explicit
+ // attempt. No camera data or landmarks belong in a diagnostic report.
+ let attempt=null;
+ const metrics=()=>attempt&&{...attempt,source:poseSource,stage:poseStage};
  const say=text=>{lastMessage=text;onChange()};
  function camera(){
   const state=eyes()?.diagnostics?.()||{};
-  return {starting:state.state==='starting',active:!!eyes()?.isActive?.()||state.startup?.state==='ready'||!!eyes()?.motionSource?.(),generation:state.capture_generation};
+  return {starting:state.state==='starting',active:!!eyes()?.isActive?.()||state.startup?.state==='ready'||!!eyes()?.motionSource?.(),
+   generation:state.capture_generation,cameraStage:state.startup?.stage,cameraMs:state.startup?.elapsed_ms};
  }
  const getSource=()=>{
   if(signal.aborted||document.hidden||!allowed())return null;
   const src=eyes()?.motionSource?.(),c=src?.context;
   return src?.capture_id && c && c.owner_user_id===owner && c.agent_id===agent && c.conversation_id===conversation ?src:null;
  };
- function off(message='',stage='off'){
+ function off(message='',stage='off',reason='stopped'){
   poseStage=stage;
   const old=token;token=null;waiting=false;
-  if(old){old.abort();onPose(null)}
+  if(old){
+   attempt.ended=stage==='off'?reason:stage;
+   old.abort();onPose(null);
+  }
   say(message);
  }
  async function toggleCamera(){
   const api=eyes(),s=camera();
   if(!api?.start||!api?.stop){say('Agent Eyes is unavailable in this Chat.');return}
   if(s.active||s.starting||starting){
-   ++starting;owned=null;off();await api.stop();starting=0;onChange();return;
+   ++starting;owned=null;off('','off','camera_stopped');await api.stop();starting=0;onChange();return;
   }
   if(!allowed()||document.hidden){say('Return to live activity to start the camera.');return}
   if(!window.isSecureContext){say('Open Chat over HTTPS to start the camera.');return}
@@ -176,20 +184,22 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  async function toggle(){
   if(token){off();return}
   const src=getSource();
-  poseSource='';poseFailure='';
   if(!src||!eyes()?.detectBodyFrame){
    poseStage='camera';
    say(starting||camera().starting?'Wait for camera startup, then turn on MediaPipe.':camera().active?'Keep this saved Chat active and in focus.':'Start the camera first.');return;
   }
+  poseSource='';poseFailure='';
+  const began=performance.now();
+  attempt={frames:0,mapped:0,anchors:0,loadMs:null,firstMs:null,reason:'loading',ended:''};
   const session=token=new AbortController(),active=()=>token===session&&getSource()?.capture_id===src.capture_id;
   waiting=true;poseStage='runtime';say('Loading MediaPipe…');
-  let tracker,timer,prev=null,previousTime=-1,good=0;
+  let tracker,timer,watch,prev=null,previousTime=-1,good=0,lastFrame=0;
   const timeout=setTimeout(()=>{if(token===session){
    poseFailure=poseSource+' '+poseStage;
    off('MediaPipe timed out during '+poseStage+' loading. Retry tracking.','timeout');
   }},37000);
   session.signal.addEventListener('abort',()=>{
-   clearTimeout(timeout);clearTimeout(timer);prev=null;tracker?.close();tracker=null;
+   clearTimeout(timeout);clearTimeout(timer);clearTimeout(watch);prev=null;tracker?.close();tracker=null;
   },{once:true});
   try{
    let pose;
@@ -199,39 +209,55 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
     if(name==="local")void verify(false);
     say(name==='pinch'?'Loading MediaPipe from Pinch…':'Loading MediaPipe…');
     try{
-     pose=await trySource(dir,session.signal,step=>{poseStage=step;onChange()});
+     pose=await trySource(dir,session.signal,step=>{if(token===session){poseStage=step;onChange()}});
      break;
     }catch{
      if(token!==session)return;
      if(!poseFailure)poseFailure=name+' '+poseStage;
     }
    }
-   if(!active()){pose?.close();if(token===session)off();return}
+   if(!active()){pose?.close();if(token===session)lostSource();return}
    if(!pose)throw Error('No usable pose model');
-   tracker=pose;clearTimeout(timeout);waiting=false;poseStage='ready';say('Step into view');
+   tracker=pose;clearTimeout(timeout);waiting=false;poseStage='ready';
+   lastFrame=performance.now();attempt.loadMs=Math.round(lastFrame-began);attempt.reason='first_frame';
+   say('Model ready. Waiting for a camera frame…');
   }catch{if(token===session)off('MediaPipe unavailable. Check the runtime and pose files, then retry.','failed');return}
-  function missing(multiple){
-   if(multiple||performance.now()-good>460){prev=null;onPose(null)}
-   poseStage=multiple?'multiple':'ready';
-   const msg=multiple?'One person at a time':'Step into view';
+  function lostSource(){
+   off('Camera feed unavailable. Check the active Chat and restart tracking.','off','source_lost');
+  }
+  function missing(reason){
+   if(prev&&(reason==='multiple'||performance.now()-good>460)){prev=null;onPose(null)}
+   poseStage=reason==='multiple'?'multiple':'ready';
+   attempt.reason=reason;
+   const msg={
+    multiple:'One person at a time',
+    no_pose:'No person detected. Face the camera and step back into good light.',
+    framing:'Move back until both shoulders and hips are in view.',
+    stalled:'No fresh camera frames. Check the camera preview or restart the camera.',
+    queued:'Waiting for camera processing. Restart the camera if this continues.'
+   }[reason];
    if(lastMessage!==msg)say(msg);
   }
   function detect(video){
    if(!active())return null;
-   if(video.currentTime===previousTime||video.readyState<2){
-    if(performance.now()-good>600)missing(false);return true;
+   const aspect=video.videoWidth/video.videoHeight;
+   if(video.currentTime===previousTime||video.readyState<2||!Number.isFinite(aspect)||aspect<=0){
+    if(performance.now()-lastFrame>1500)missing('stalled');
+    return true;
    }
    previousTime=video.currentTime;
-   const aspect=video.videoWidth/video.videoHeight;
-   if(!Number.isFinite(aspect)||aspect<=0)return null;
+   lastFrame=performance.now();
    const result=tracker.detectForVideo(video,performance.now());
    try{
+    attempt.frames++;
     const mapped=rig.track(result,prev,aspect);
-    if(!mapped){missing(result.landmarks?.length>1);return true}
+    if(!mapped){missing(result.landmarks?.length>1?'multiple':result.landmarks?.length?'framing':'no_pose');return true}
     if(!active())return null;
     good=performance.now();
     const mask=bodyMask(result.segmentationMasks?.[0]);
     prev=onPose(mapped,mask,aspect);
+    attempt.firstMs??=Math.round(good-began);
+    attempt.mapped++;attempt.anchors=mapped.pairs.length;attempt.reason='tracking';
     poseStage='tracking';
     const msg=mask?'Tracking':'Tracking · no mask';
     if(lastMessage!==msg)say(msg);
@@ -239,30 +265,34 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    }finally{result.close?.()}
   }
   async function tick(){
-   if(!active()){if(token===session)off();return}
+   if(!active()){if(token===session)lostSource();return}
    const start=performance.now();
    try{
+    // A blocked shared inference queue may never call detect(). Surface that
+    // separately from a working model which found nobody in a fresh frame.
+    watch=setTimeout(()=>{if(token===session)missing('queued')},3000);
     const ok=await eyes().detectBodyFrame(src.capture_id,session.signal,detect);
+    clearTimeout(watch);
     if(token!==session)return;
-    if(!ok||!active()){off();return}
-    if(ok==='multiple')missing(true);
+    if(!ok||!active()){lostSource();return}
+    if(ok==='multiple')missing('multiple');
     timer=setTimeout(tick,Math.max(20,74-(performance.now()-start)));
    }catch{if(token===session)off('Tracking stopped. Check camera and retry.','frame_error')}
   }
   void tick();
  }
  function release(){
-  off();
+  off('','off',document.hidden?'hidden':'released');
   const s=camera();
   if(owned!=null&&s.generation===owned&&(s.active||s.starting))void eyes()?.stop();
   owned=null;
  }
  window.addEventListener('vp3:agent-eyes-started',onChange,{signal});
  window.addEventListener('vp3:eyes-diagnostics-changed',onChange,{signal});
- window.addEventListener('vp3:agent-eyes-stopped',()=>{owned=null;off();queueMicrotask(onChange)},{signal});
- window.addEventListener('blur',()=>{if(token)off()},{signal});
+ window.addEventListener('vp3:agent-eyes-stopped',()=>{owned=null;off('','off','camera_stopped');queueMicrotask(onChange)},{signal});
+ window.addEventListener('blur',()=>{if(token)off('Tracking paused. Turn MediaPipe on again when this window is active.','off','blur')},{signal});
  document.addEventListener('visibilitychange',()=>{if(document.hidden)release()},{signal});
  window.addEventListener('pagehide',release,{signal});
  signal.addEventListener('abort',release,{once:true});
- return {verify,toggleCamera,toggle,off,release,tracking:()=>!!token,status:()=>({...camera(),health,issues,pinchHealth,pinchIssues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
+ return {verify,toggleCamera,toggle,off,release,metrics,tracking:()=>!!token,status:()=>({...camera(),health,issues,pinchHealth,pinchIssues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
 }

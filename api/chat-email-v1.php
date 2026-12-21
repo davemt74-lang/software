@@ -186,7 +186,7 @@ try {
             throw new DomainException('Choose a valid Gmail status request.',422);
         }
         require_once dirname(__DIR__).'/includes/agent-connection-email-followup-v1.php';
-        session_write_close();
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         $activeAgent = vp3_agent_chat_resolve_agent_v380($pdo,$user,$agent);
         $principal = vp3_agent_chat_principal_v380($user,$activeAgent);
         $specialist = agent_connection_email_chat_writing_status_v1($pdo,$user,$principal,$conversation)

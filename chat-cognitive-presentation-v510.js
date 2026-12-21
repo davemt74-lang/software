@@ -59,6 +59,7 @@
   let initiativeHealthError = '';
   let initiativeRetry = null;
   let initiativeDebug = null;
+  let previousPoseAttempt = null;
   let initiativeDebugKeys = 0;
   let initiativeDebugKeyAt = 0;
   let initiativeDebugKey = '';
@@ -1032,8 +1033,8 @@
     }
     const phone=connection.phone;
     if(phone){
-      lines.push('Phone activity polling: '+(phone.stopped?'Stopped':phone.delegated?'Shared with parent page':!phone.enabled?'Disabled':phone.checking?'Checking':phone.failures?'Backing off':'Active'));
-      if(phone.failures)lines.push('Phone consecutive failures: '+phone.failures+' · Next attempt '+initiativeDebugTime(phone.retryAt));
+      lines.push('Phone activity polling: '+(phone.stopped?'Stopped':phone.delegated?'Shared with parent page':!phone.enabled?'Disabled':phone.checking?'Checking':phone.deferred?'Deferred in Chat queue':phone.failures?'Backing off':'Active'));
+      if(phone.failures)lines.push('Phone consecutive failures: '+phone.failures+(phone.retryAt?' · Next attempt '+initiativeDebugTime(phone.retryAt):''));
     }
     const transport={pending:'Pending',complete:'Completed',http_error:'HTTP error',aborted:'Cancelled',network_or_blocked:'Network failure or blocked request'};
     const workspace=connection.phoneWorkspace;
@@ -1142,6 +1143,8 @@
       'Camera models: participants '+(models[startup.participant_models]||'Unavailable')+' · hands '+(models[startup.hand_models]||'Unavailable'),
       'Camera model cache: '+(startup.cache_mode==='fresh_network'?'Fresh network recovery':'Browser cache')];
     const recovery={not_attempted:'No retry attempted',retrying:'Retry in progress',recovered:'Recovered',failed:'Retry failed',cancelled:'Retry stopped'};
+    if(Number.isSafeInteger(startup.elapsed_ms)&&startup.elapsed_ms>=0&&startup.elapsed_ms<86400000)
+      lines.push('Camera startup duration: '+startup.elapsed_ms+' ms');
     if(Object.hasOwn(recovery,startup.recovery_result))lines.push('Camera recovery: '+recovery[startup.recovery_result]);
     if(startup.failure||startup.last_failure){
       const failure=startup.failure||startup.last_failure,detail=[reasons[failure.code]||'Unavailable'];
@@ -1184,10 +1187,11 @@
       if(push.subscribed&&Object.hasOwn(states,push.stage)&&Number.isSafeInteger(push.seconds)&&push.seconds>=0&&push.seconds<=86400)
         lines.push('Main Feed test · '+states[push.stage]+' · '+push.seconds+' seconds since test');
     }
-    const poseBar=document.querySelector?.('.ddd-motion[data-pose-stage]')?.dataset;
+    const controls=initiativeDebug?.panel.querySelector('.ddd-motion[data-pose-stage]');
+    const poseBar=controls?.dataset;
+    const sources={pinch:'Pinch',local:'Cloud assets',public:'Public download'};
     if(poseBar){
       const stages={off:'Off',camera:'Waiting for the authorized camera',runtime:'Loading runtime',wasm:'Resolving WebAssembly',model:'Opening model and WebAssembly',ready:'Ready, waiting for one person',multiple:'Multiple people',tracking:'Tracking one person',failed:'Load failed',timeout:'Load timed out',frame_error:'Frame processing failed'};
-      const sources={pinch:'Pinch',local:'Cloud assets',public:'Public download'};
       if(Object.hasOwn(stages,poseBar.poseStage)){
         lines.push('MediaPipe body tracking: '+stages[poseBar.poseStage]+(Object.hasOwn(sources,poseBar.poseSource)?' · '+sources[poseBar.poseSource]:''));
         const failure=/^(pinch|local|public) (runtime|wasm|model)$/.exec(poseBar.poseFailure);
@@ -1197,6 +1201,25 @@
         }
         if(failure)lines.push('MediaPipe load issue: '+sources[failure[1]]+' · '+stages[failure[2]]);
       }
+    }else if(initiativeDebug)lines.push('MediaPipe body tracking: Controls not ready in this dashboard');
+    // Read on demand. Frame counts do not need a dashboard redraw per frame.
+    const currentPose=capture&&controls?.poseMetrics?.();
+    const pose=currentPose||(capture&&previousPoseAttempt?.conversationId===initiativeDebug?.conversationId?previousPoseAttempt?.metrics:null);
+    if(pose){
+      const reason={loading:'Loading',first_frame:'Waiting for the first frame',no_pose:'No person detected',
+        framing:'Shoulders or hips unclear',multiple:'Multiple people',stalled:'No fresh frames',
+        queued:'Waiting for camera processing',tracking:'Tracking one person'};
+      const stopped={stopped:'Switched off',camera_stopped:'Camera stopped',hidden:'Page hidden',released:'Dashboard closed',
+        blur:'Window lost focus',source_lost:'Camera feed unavailable',failed:'Loading failed',timeout:'Loading timed out',frame_error:'Frame processing failed'};
+      const count=n=>Number.isSafeInteger(n)&&n>=0&&n<100000000;
+      const source=Object.hasOwn(sources,pose.source)?sources[pose.source]:'Unknown source';
+      const state=Object.hasOwn(reason,pose.reason)?reason[pose.reason]:'Unknown state';
+      const end=Object.hasOwn(stopped,pose.ended)?' · '+stopped[pose.ended]:'';
+      lines.push((currentPose?'MediaPipe attempt: ':'Previous MediaPipe attempt in this Chat: ')+source+' · '+state+end);
+      if(count(pose.loadMs))lines.push('MediaPipe model ready: '+pose.loadMs+' ms after start');
+      if(count(pose.frames)&&count(pose.mapped)&&count(pose.anchors)&&pose.anchors<=12)
+        lines.push('MediaPipe body frames: '+pose.frames+' processed · '+pose.mapped+' mapped · '+pose.anchors+' of 12 anchors on last match');
+      if(count(pose.firstMs))lines.push('MediaPipe first pose: '+pose.firstMs+' ms after start');
     }
     const motion=capture?.motion;
     if(motion){
@@ -2057,7 +2080,7 @@
     const release = /^[a-f0-9]{12}$/.test(snapshot?.release || '') ? `Build ${snapshot.release}` : '';
     const taken = initiativeDebugTime(snapshot?.observed_at);
     current.meta.textContent = [release,taken === '—' ? '' : taken].filter(Boolean).join(' · ');
-    current.readNotice.textContent = current.readStatus || '';
+    current.readNotice.textContent = debugReadNotice(current);
     if (current.activityLanes) renderDebugActivity(current,signals);
     const post = debugVerifiedPosts(snapshot?.engagement)[0];
     const id = post?.message_id;
@@ -2113,9 +2136,12 @@
   function closeInitiativeDebug(restoreFocus = false) {
     initiativeDebugKeys = 0;
     const current = initiativeDebug;
+    const metrics=current?.panel.querySelector('.ddd-motion')?.poseMetrics?.();
+    if(metrics)previousPoseAttempt={conversationId:current.conversationId,metrics:{...metrics,ended:metrics.ended||'released'}};
     initiativeDebug = null;
     current?.visual?.destroy();
     current?.request?.abort();
+    current?.checkpointRequest?.abort();
     window.clearTimeout(current?.refreshTimer);
     window.clearTimeout(current?.activityTimer);
     window.clearTimeout(current?.noticeTimer);
@@ -2178,7 +2204,7 @@
     const report = current.conversationId === 0 ? {current:[unsaved,
       eyesDebugLines(browserEyes,null,browserVoice).join('\n'),
       browserVoice ? browserVoiceDebugLines(browserVoice).join('\n') : ''].filter(Boolean).join('\n\n'),history:''}
-      : initiativeDebugReport(current.snapshot?.initiative ?? initiativeHealth(),current.snapshot,current.readStatus,browserVoice,browserEyes,browserCanvas,signals);
+      : initiativeDebugReport(current.snapshot?.initiative ?? initiativeHealth(),current.snapshot,debugReadNotice(current),browserVoice,browserEyes,browserCanvas,signals);
     const reportReads=new Map((connection?.reports||[]).map(row=>[row.id,row]));
     const readLabel=row=>row ? [row.state,row.http?'HTTP '+row.http:'',Number.isInteger(row.records)?row.records+' returned rows':'',
       Number.isFinite(row.ms)?row.ms+' ms':'',initiativeDebugTime(row.at)].filter(Boolean).join(' · ') : 'No panel read recorded in this Chat';
@@ -2271,10 +2297,16 @@
     return initiativeDebug===current;
   }
 
-  async function readAssessmentCheckpoint(current) {
-    if (window.VP3PageLeavingV1?.()) return;
+  function debugReadNotice(current) {
+    const check=current.checkpoint;
+    if(!check||initiativeSupersededRevisions.has(check.revision))return current.readStatus||'';
+    return [current.readStatus,check.text].filter(Boolean).join(' ');
+  }
+
+  async function readAssessmentCheckpoint(current,full) {
+    if (window.VP3PageLeavingV1?.()||!canRefreshInitiativeDebug(current)||current.request!==full) return;
     const controller=new AbortController();
-    current.request=controller;
+    current.checkpointRequest=controller;
     const timeout=window.setTimeout(()=>controller.abort(),4000);
     try{
       const url=endpoint('initiative_diagnostics');
@@ -2286,14 +2318,27 @@
         return presentationResponse(response,controller.signal);
       });
       const check=data?.checkpoint;
-      if(!canRefreshInitiativeDebug(current)||check?.agent_id!==pageAgent||check.conversation_id!==current.conversationId
-          ||!Number.isSafeInteger(check.run_id)||check.run_id<=0||!/^[a-z_]{2,32}$/.test(check.state||'')
+      const hasRun=Number.isSafeInteger(check?.run_id)&&check.run_id>0;
+      if(controller.signal.aborted||current.request!==full||!canRefreshInitiativeDebug(current)
+          ||check?.agent_id!==pageAgent||check.conversation_id!==current.conversationId
+          ||(!hasRun&&check.state!=='waiting')||!/^[a-z_]{2,32}$/.test(check.state||'')||!/^[a-f0-9]{32}$/.test(check.revision||'')
           ||!Number.isFinite(Date.parse(check.observed_at))||initiativeSupersededRevisions.has(check.revision))return;
       // A fresh checkpoint must never re-date old specialist or delivery evidence.
       const state=check.state==='completed'&&check.verified_run_id!==check.run_id?'unverified':check.state;
-      current.readStatus+=' OB1 check · Run '+check.run_id+' · '+state.replaceAll('_',' ')+' · '+initiativeDebugTime(check.observed_at)+'.';
+      const facts=['OB1 check',hasRun?'Run '+check.run_id:'No run recorded',state.replaceAll('_',' ')];
+      if(hasRun&&Number.isFinite(Date.parse(check.run_at)))facts.push('Run time '+initiativeDebugTime(check.run_at));
+      for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],['Minute worker','minute']]){
+        if(typeof check[key]==='string'&&/^[a-z_]{2,32}$/.test(check[key]))facts.push(label+' '+check[key].replaceAll('_',' '));
+      }
+      if(Number.isFinite(Date.parse(check.last_sweep)))facts.push('Last sweep '+initiativeDebugTime(check.last_sweep));
+      facts.push('Checked '+initiativeDebugTime(check.observed_at));
+      current.checkpoint={text:facts.join(' · ')+'.',revision:check.revision};
+      updateInitiativeDebug();
     }catch{/* Keep the last good snapshot and its actual observation time. */}
-    finally{window.clearTimeout(timeout);}
+    finally{
+      window.clearTimeout(timeout);
+      if(current.checkpointRequest===controller)current.checkpointRequest=null;
+    }
   }
 
   async function refreshInitiativeDebug(current, automatic = false) {
@@ -2306,7 +2351,14 @@
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(),8000);
     current.request = controller;
+    current.checkpoint = null;
     current.refresh.disabled = true;
+    // Give a slow first snapshot a short head start. One independent scoped
+    // read can report OB1 while the expensive specialist panels are pending.
+    let checkpoint=null;
+    const early=current.snapshot?null:window.setTimeout(()=>{
+      if(!controller.signal.aborted)checkpoint=readAssessmentCheckpoint(current,controller);
+    },1500);
     if (!automatic || !current.snapshot) {
       current.readStatus = 'Reading a fresh diagnostic snapshot…';
       updateInitiativeDebug();
@@ -2339,6 +2391,8 @@
         return;
       }
       current.snapshot = snapshot;
+      current.checkpointRequest?.abort();
+      current.checkpoint=null;
       // Redrawing or exporting the view must not make old evidence look fresh.
       current.receivedAt = new Date().toISOString();
       // Count request time against the observation window to avoid overstating a lease.
@@ -2350,11 +2404,12 @@
         ? 'The diagnostic request timed out. Retrying automatically.' : 'The diagnostic request failed. Retrying automatically.';
     } finally {
       window.clearTimeout(timeout);
+      window.clearTimeout(early);
       if(!received&&canRefreshInitiativeDebug(current)&&requireCurrentConfiguration()){
         current.readStatus+=' Last full snapshot · '+initiativeDebugTime(current.snapshot?.observed_at)+'.';
         current.readFailed=true;
         updateInitiativeDebug();
-        await readAssessmentCheckpoint(current);
+        if(navigator.onLine!==false)await (checkpoint||readAssessmentCheckpoint(current,controller));
       }
       if (initiativeDebug === current) {
         current.request = null;
@@ -3899,6 +3954,7 @@
     noticeVoiceEpoch++;
     if (initiativeDebug?.starting && event.detail?.initialRestore===true && initiativeDebugConversation()===0) return;
     closeInitiativeDebug();
+    previousPoseAttempt=null;
   });
   window.addEventListener('stonefellow:agent-voice', event => {
     noticeVoiceEnabled = event.detail?.enabled !== false;
@@ -3912,6 +3968,7 @@
     if (initiativeDebug) {
       initiativeDebug.readFailed = true;
       initiativeDebug.request?.abort();
+      initiativeDebug.checkpointRequest?.abort();
       updateInitiativeDebug();
     }
   });

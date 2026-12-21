@@ -77,6 +77,14 @@ try{
        ${gate(entry)}`);
   }
   edit('upgrade.php','$complete=vp3_upgrade_complete();',gate('schema')+'$complete=vp3_upgrade_complete();');
+  for(const [file,name] of [['studio-participants','profiles'],['chat-email-v1','emailStatus']]){
+    const boot=file==='studio-participants'?"require_once dirname(__DIR__) . '/includes/bootstrap.php';":"require_once dirname(__DIR__).'/includes/bootstrap.php';";
+    edit('api/'+file+'.php',boot,boot+`
+      if(isset($_GET['stallRead'])){
+        if(session_status()===PHP_SESSION_ACTIVE||!request_performance_snapshot_v1())throw new RuntimeException('Read retained session');
+        ${gate(name)} echo 'released';exit;
+      }`);
+  }
   writeFileSync(join(root,'hold.php'),`<?php require __DIR__.'/includes/bootstrap.php';${gate('hold')}`);
   writeFileSync(join(root,'includes','sample-fault.php'),`<?php
     require_once __DIR__.'/agent-top-of-mind-v1.php';
@@ -120,6 +128,14 @@ try{
   assert.equal(offline.status,503);assert.equal(offline.headers.get('retry-after'),'3');
   assert.equal((await request(1,diagnostics)).status,200);
   console.log('PASS slow authentication does not block a parallel poll and storage failure preserves the session');
+  const profiles=request(0,'api/studio-participants.php?stallRead=1&action=profiles');
+  const emailStatus=request(1,'api/chat-email-v1.php?stallRead=1',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({action:'specialist_status',csrf_token:owner.csrf})});
+  await Promise.all(['profiles','emailStatus'].map(started));
+  assert.equal((await request(2,diagnostics,{signal:AbortSignal.timeout(5000)})).status,200);
+  release('profiles');release('emailStatus');
+  for(const response of await Promise.all([profiles,emailStatus]))assert.equal(await response.text(),'released');
+  console.log('PASS slow participant and Gmail status reads do not serialize DDD');
   const accepted=await tick(0);
   assert.equal(accepted.status,202);
   assert.equal((await accepted.json()).reason,'queued');

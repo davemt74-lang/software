@@ -17,11 +17,23 @@
       headers:{'X-VP3-Working-Attention':binding,...(body?{'Content-Type':'application/json'}:{})},
       body:body?JSON.stringify({...body,agent_id:agent,csrf_token:cfg.csrf}):undefined});
     const data=await response.json();if([401,403,419].includes(response.status)){denied=true;close();}
+    // Only the idempotent tab heartbeat has a bounded busy retry. Never
+    // replay an arm, cancel, number edit or a departing tab's close.
+    if(body?.action==='tab'&&!body.closed&&response.status===409&&response.headers.get('Retry-After')==='2')
+      return {tabBusy:true};
     if(!response.ok||data.ok!==true||data.owner_user_id!==owner)throw Error(data.error||'TEST MODE could not be refreshed.');return data;
   }
-  async function pulse(closed=false){
+  let busyRetry;
+  async function pulse(closed=false,retrying=false){
     if(!current()||pulseFlight&&!closed)return;if(!closed)pulseFlight=true;
-    try{await api({action:'tab',tab_id:tab,sequence:++sequence,closed},closed);}catch(_){}finally{if(!closed)pulseFlight=false;}
+    clearTimeout(busyRetry);
+    const seq=++sequence;
+    try{
+      const result=await api({action:'tab',tab_id:tab,sequence:seq,closed},closed);
+      if(!retrying&&result.tabBusy&&seq===sequence&&current()){
+        busyRetry=setTimeout(()=>{if(seq===sequence)void pulse(false,true)},2000);
+      }
+    }catch(_){}finally{if(!closed)pulseFlight=false;}
   }
   const time=value=>value?new Date(value*1000).toLocaleTimeString():'—';
   function action(host,label,fn){const b=make('button',label);b.type='button';b.addEventListener('click',fn);host.append(b);return b;}

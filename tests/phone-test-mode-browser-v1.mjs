@@ -22,7 +22,10 @@ const server=http.createServer(async(req,res)=>{
     }
     if(u.pathname==='/api/test-mode'){
       assert.equal(req.headers['x-vp3-working-attention'],'binding-1');if(body)assert.equal(body.csrf_token,'csrf-1');
-      if(body?.action==='tab')return res.end('{"ok":true,"owner_user_id":1}');
+      if(body?.action==='tab'){
+        if(body.sequence===1){res.statusCode=409;res.setHeader('Retry-After','2');return res.end('{"ok":false}');}
+        return res.end('{"ok":true,"owner_user_id":1}');
+      }
       if(body?.action==='arm')run={test_id:body.request_id,state:'waiting_tabs',tabs:{open_tabs:1},result:{call:'waiting',model:'waiting',request:body.request?'waiting':'off',image:body.image?'waiting':'off'}};
       if(body?.action==='cancel')run.state='cancelled';reads++;
       return res.end(JSON.stringify({ok:true,owner_user_id:1,state:testState()}));
@@ -55,6 +58,8 @@ try{
   await page.goto(base+'/phone-tracking');await page.bringToFront();
   const input=page.locator('.vp3-agent-composer textarea'),banner=page.getByRole('region',{name:'Reply to connected phone'}),card=page.getByRole('region',{name:'Personal phone activity'});
   await input.waitFor();await input.fill('Keep my Agent draft');
+  await page.waitForTimeout(2350);
+  assert.deepEqual(requests.filter(r=>r.body?.action==='tab').map(r=>r.body.sequence),[1,2],'a busy tab retries once before the next heartbeat');
   notices=[{id:7,message_id:72,conversation_id:12,agent_id:7,sender_name:'Dave',message:'Meet me by the north door. <img src=x onerror=alert(1)>',speech:'Message from Dave: Meet me by the north door.',reply:action,url:'/notifications.php?open=7'}];
   await page.evaluate(()=>VP3AgentPhoneShellV1.refresh());
   await check('actual phone message and approved sender appear with a Reply action',async()=>{await card.getByRole('button',{name:'Reply',exact:true}).waitFor();assert.match(await card.innerText(),/Message from Dave/);assert.match(await card.innerText(),/north door/);assert.equal(await card.locator('img').count(),0);await page.waitForFunction(()=>spoken.length===1);assert.match(await page.evaluate(()=>spoken[0]),/Message from Dave: Meet me/);});

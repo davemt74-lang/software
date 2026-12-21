@@ -80,8 +80,20 @@ function vp3_initiative_chat_v1($pdo,$user,$principal,$context,$command,$authori
     return ['ok'=>true];
 }
 function vp3_initiative_pump_v1(){throw new RuntimeException('A web request cannot execute the worker.');}
+function vp3_initiative_in_scope_v1($user,$agent,$read){return $read();}
+function vp3_initiative_runtime_context_v1($pdo,$user,$agent,$cid){return ['user'=>$user,'policy'=>vp3_initiative_policy_v1($user,$agent)];}
+function vp3_initiative_access_v1($pdo,$user,$policy){return $user;}
+function vp3_initiative_runtime_assessments_v1($pdo,$owner,$agent,$policy,$now){
+    global $trace;$trace[]=['assessment',$owner,$agent,session_status()];
+    return ['latest_assessment_run'=>['status'=>'executing','run_id'=>101,'at'=>'2026-12-21T10:15:00Z'],'last_assessment'=>['run_id'=>99]];
+}
+function agent_worker_health_read_v1(){return ['state'=>'stale','last_success_at'=>'2026-12-21T10:00:00Z'];}
+function vp3_minute_status_v1($now){return ['state'=>'never_seen'];}
 `);
   writeFileSync(join(temp,'includes','agent-initiative-wake-v1.php'),`<?php
+function vp3_initiative_wake_status_v1($owner,$agent,$cid,$revision){
+    global $trace;$trace[]=['wake_status',$owner,$agent,$cid,$revision];return ['state'=>'queued'];
+}
 function vp3_initiative_wake_request_v1($pdo,$user,$agent,$cid,$revision,$privateOnly){
     global $trace,$fixture;$trace[]=['initiative_tick',$user['id'],$agent,$cid,$revision,session_status(),!$privateOnly];
     if(!empty($fixture['pumpCode']))throw new RuntimeException('Private internal detail.',(int)$fixture['pumpCode']);
@@ -158,6 +170,18 @@ function vp3_initiative_wake_request_v1($pdo,$user,$agent,$cid,$revision,$privat
   // The new normal-Chat foreground loop keeps GET read-only and executes only
   // exact, CSRF-protected owner+Agent+conversation POSTs.
   const runtimeQuery={...live,agent_id:'7',conversation_id:'43',include_initiative_runtime:'1'};
+  const scoped={action:'initiative_diagnostics',scope:'assessment',agent_id:'7',conversation_id:'43'};
+  const policyFixture={enabled:true,conversation_id:43,revision:'a'.repeat(32)};
+  const receipt=request({query:scoped,policy:policyFixture,startSession:true});
+  assert.equal(receipt.status,200);
+  assert.deepEqual(receipt.trace,['db',['assessment',1,7,1],['wake_status',1,7,43,policyFixture.revision]]);
+  const {observed_at,...facts}=receipt.response.checkpoint;
+  assert.ok(Number.isFinite(Date.parse(observed_at)));
+  assert.deepEqual(facts,{agent_id:7,conversation_id:43,state:'executing',run_at:'2026-12-21T10:15:00Z',
+    run_id:101,verified_run_id:99,worker:'stale',last_sweep:'2026-12-21T10:00:00Z',minute:'never_seen',wake:'queued',revision:policyFixture.revision});
+  assertRejected(request({query:scoped,binding:null,policy:policyFixture}));
+  assert.equal(request({query:{...scoped,conversation_id:'44'},policy:policyFixture}).status,404);
+  assert.equal(request({query:scoped,policy:{...policyFixture,conversation_id:42}}).response.checkpoint.state,'unavailable');
   const runtimeRead=request({query:runtimeQuery});
   assert.equal(runtimeRead.status,200);
   assert.deepEqual(runtimeRead.trace,['db','state','initiative_health']);

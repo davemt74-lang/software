@@ -138,7 +138,25 @@
       });
     }
     const startupStatus=document.createElement('p');startupStatus.dataset.eyesStartupStatus='';startupStatus.setAttribute('role','status');startupStatus.hidden=true;status.after(startupStatus);
+    const startupProgress=document.createElement('progress');
+    const cameraSteps=['runtime','backend','participant_models','camera','video','inference','ready'];
+    startupProgress.dataset.eyesProgress='';
+    startupProgress.setAttribute('aria-label','Camera startup');
+    startupProgress.max=cameraSteps.length;
+    startupProgress.hidden=true;
+    startupStatus.after(startupProgress);
+    let cameraStartedAt=null;
     function startupChanged(){
+      // Count actual stages. Cached models can skip work. Pinch hand loading
+      // happens after camera startup and must not reset its progress or time.
+      if(cameraStartedAt!==null&&startup.state!=='loading'){
+        startup.elapsed_ms=Math.round(performance.now()-cameraStartedAt);
+        cameraStartedAt=null;
+      }
+      const step=cameraSteps.indexOf(startup.stage)+1;
+      startupProgress.hidden=!step||!['loading','ready'].includes(startup.state);
+      startupProgress.value=step;
+      startupProgress.setAttribute('aria-valuetext',stageLabels[startup.stage]||'Camera off');
       startupStatus.hidden=startup.state==='idle';
       startupStatus.textContent=startup.state==='failed'?startupMessage({eyesStage:startup.failure?.stage,eyesCode:startup.failure?.code}):startup.state==='cancelled'?'Camera startup stopped.':stageLabels[startup.stage]||'';
       q('[data-eyes-start]').textContent=startup.state==='failed'&&!stream?'Retry camera':'Start camera';publishDiagnostics();
@@ -954,6 +972,7 @@
       startupScope=presenceCaptureBinding?{...presenceCaptureBinding}:chatIdentity();
       const work={token,identity:chatIdentity(),conversation:presenceCaptureBinding?.conversation_id||0,controller:new AbortController(),cameraStarted:false};sessionWork=work;
       const lastFailure=startup.last_failure||startup.failure||null;
+      cameraStartedAt=performance.now();
       startup={version:'eyes-startup-v1',state:'loading',stage:'runtime',attempt:startup.attempt+1,failure:null,last_failure:lastFailure,recovery_result:lastFailure?'retrying':'not_attempted'};startupChanged();
       presenceObservedAt='';presenceTransition='unknown';presenceTransitionAt='';publishDiagnostics();
       let acquired=null;
@@ -1054,6 +1073,7 @@
     window.addEventListener('stonefellow:chat-context-changing',event=>{
       creativePhotos?.close();closeRecognitionTest();clearPresence();if(adapter.isMainChat?.()!==true)return;
       if(event.detail?.initialRestore===true&&chatRuntime()?.isInitialRestorePending?.()===true&&sameIdentity(chatIdentity(),pendingCaptureBinding)&&!pendingCaptureBinding.conversation_id)return;
+      cameraStartedAt=null;
       startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null,last_failure:null,recovery_result:'not_attempted'};startupScope=null;
       if(!stream&&!starting){startupChanged();return;}
       void stop('Camera stopped because the Chat context changed.');

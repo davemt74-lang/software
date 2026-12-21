@@ -133,7 +133,27 @@ function artist_workspace_v104_boot_contextual_roles(): void
         }
     }
     $user=current_user();$userId=(int)($user['id']??0);
-    if($userId>0)artist_workspace_v104_sync_member_context_roles($pdo,$userId);
+    if($userId<1)return;
+    // Even a no-op UPDATE by primary key can wait behind a worker's FOR
+    // UPDATE on this owner. Only enter cleanup when a legacy role exists.
+    // Explicit migrations and changes still use the original write path.
+    try{
+        $sql="SELECT 1 FROM users WHERE id=? AND role IN ('manager','producer')";
+        $ids=[$userId];
+        if(table_exists('user_account_types')){
+            $sql.=" UNION ALL SELECT 1 FROM user_account_types WHERE user_id=? AND role IN ('manager','producer')";
+            $ids[]=$userId;
+        }
+        $legacy=$pdo->prepare($sql.' LIMIT 1');
+        $legacy->execute($ids);
+        if(!$legacy->fetchColumn()){
+            if((int)($_SESSION['user_id']??0)===$userId&&function_exists('reset_current_user_cache'))reset_current_user_cache();
+            return;
+        }
+    }catch(Throwable $e){
+        // An unavailable preflight never bypasses the normal cleanup.
+    }
+    artist_workspace_v104_sync_member_context_roles($pdo,$userId);
 }
 
 function artist_workspace_v104_ensure_schema(): void

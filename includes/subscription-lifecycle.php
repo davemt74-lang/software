@@ -117,7 +117,13 @@ function subscription_lifecycle_boot(): void
                 // Apply a period-end cancellation/free-plan transition before
                 // recurring-period maintenance can advance the renewal window.
                 if($userId>0&&subscription_self_service_schema_ready($pdo))subscription_self_service_apply_due_for_user($userId,$pdo);
-                if($userId>0)subscription_lifecycle_refresh_user_period($userId,$pdo);
+                // A routine poll must not compete with specialist scheduling for
+                // the account row just to establish that no renewal is due.
+                // The real renewal still locks and rereads the current plan.
+                $current=$userId>0?subscription_current_for_user_id($userId,$pdo):null;
+                if($current&&subscription_lifecycle_local_period_due($current,gmdate('Y-m-d H:i:s'))){
+                    subscription_lifecycle_refresh_user_period($userId,$pdo);
+                }
             }
         }
         // Small bounded backfill keeps upgrades cheap while eventually covering history.

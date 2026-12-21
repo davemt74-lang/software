@@ -25,6 +25,24 @@ and both shoulders and hips visible. Then switch MediaPipe On. Agent Eyes and
 Pinch use the same authorized camera. Agent Eyes retains its existing policies
 for camera activity, recognition and presence. The extra tracker processes video
 in the browser and sends no camera frames, masks or pose coordinates to VP3.
+
+Startup progress
+The camera bar follows software, graphics, models, permission, preview and the
+first frame check. Wait for Ready. Cached models may let it skip steps.
+The MediaPipe bar follows runtime, WebAssembly and pose model setup. It starts
+again at Runtime when the source changes. Loaded means the model is ready.
+Tracking means the wireframe has actually received a usable pose.
+
+If the model is loaded and the wireframe is still, read the guidance by the
+controls. Check for a moving preview in Agent Eyes when frames stop arriving.
+If the model sees only part of you, back up until shoulders and hips are clear.
+The wireframe follows automatically once a single person is in view.
+The DDD report includes body frames processed and mapped, camera and model
+startup times, time to first match and the last stop reason when available.
+The latest body attempt stays in memory in this Chat tab until you switch
+conversations or reload. Pinch hand counters are separate from body tracking.
+
+Pose display
 Save pose explicitly to keep the current joint positions. The silhouette is
 temporary and camera-facing. Rotating the view shows the tracked 3D skeleton
 inside the mannequin. A single view cannot measure hidden surfaces or exact
