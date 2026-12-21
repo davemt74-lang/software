@@ -966,12 +966,12 @@
       /^[a-z_0-9-]{1,64}$/.test(row.action||'')?row.action:''].filter(Boolean).join(' ');
     const held=row=>(row.minimum?'at least ':'')+ms(row.held);
     const marks=row=>Object.entries(row?.marks||{}).filter(([k,v])=>
-      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|complete)$/.test(k)&&ms(v)!=='unknown')
+      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|adoption|notices|diagnostic_core|specialist_read|complete)$/.test(k)&&ms(v)!=='unknown')
       .map(([k,v])=>k+' +'+v).join(' · ');
     const lines=[],phone=['Phone Operator'];
     const observed=new Map();
     if(validTrace(opening?.trace)){
-      for(const rows of [opening.rows,snapshot?.processes?.rows]){
+      for(const rows of [opening.rows,current.checkpoint?.processes?.rows,snapshot?.processes?.rows]){
         if(Array.isArray(rows))for(const row of rows.slice(0,22))if(route(row))observed.set(row.trace,row);
       }
       lines.push('Cloud processes · this browser session'+(current.readFailed?' · last available snapshot':''));
@@ -1046,8 +1046,17 @@
         r.ms+' ms elapsed',Number.isFinite(r.queue)?r.queue+' ms before request':''].filter(Boolean).join(' · '));
       for(const [name,count] of nav.duplicates)lines.push('Repeated resource · '+name+' · '+count+' fetches');
     }
+    if(Number.isFinite(nav?.afterDom)){
+      lines.push((nav.loadPending?'Time since DOM ready, still loading':'DOM ready to load event')+': '+nav.afterDom+' ms · '+nav.lateTotal+' resources · '+nav.lateCalls+' API or network reads');
+      for(const r of [...nav.late,...nav.latePolls]){
+        lines.push(['Finished after DOM ready',r.kind,r.file,'start +'+r.at+' ms','end +'+r.end+' ms',r.duration+' ms elapsed',
+          Number.isFinite(r.queue)?r.queue+' ms before request':''].filter(Boolean).join(' · '));
+      }
+      if(nav.afterDom>1500&&!nav.lateTotal)lines.push('No late page asset identified in the browser timings.');
+    }
     const startup=connection.startup;
     if(startup)lines.push('Background reads on this page: '+startup.scheduled+' scheduled · '+startup.peak+' peak concurrent · '+startup.queued+' waiting');
+    if(startup?.cooling)lines.push('Repeated slow polls deferred: '+startup.cooling);
     if(Number.isInteger(startup?.overflow))lines.push('Background reads skipped at capacity: '+startup.overflow);
     if(Number.isInteger(startup?.joined))lines.push('Background reads since opening: '+startup.joined+' duplicates shared · '+startup.cancelled+' cancelled in queue · '+startup.timedOut+' timed out · '+startup.waitMax+' ms longest queue wait');
     for(const [label,name] of [['Longest queue wait',startup?.longestSource],['Last timed-out read',startup?.lastTimeout]])
@@ -1288,6 +1297,13 @@
       if(count(pose.loadMs))lines.push('MediaPipe model ready: '+pose.loadMs+' ms after start');
       if(count(pose.frames)&&count(pose.mapped)&&count(pose.anchors)&&pose.anchors<=12)
         lines.push('MediaPipe body frames: '+pose.frames+' processed · '+pose.mapped+' mapped · '+pose.anchors+' of 12 anchors on last match');
+      if(count(pose.width)&&count(pose.height)&&count(pose.empty)&&count(pose.partial)&&count(pose.upper)&&count(pose.multiple)){
+        if(count(pose.frames)&&count(pose.samplingMs)&&pose.samplingMs>500)
+          lines.push('MediaPipe body inference: '+(pose.frames*1000/pose.samplingMs).toFixed(1)+' FPS · separate from Pinch hand gestures');
+        const light=['dark','normal','bright'].includes(pose.light)?' · lighting '+pose.light:'';
+        lines.push('MediaPipe input: '+pose.width+'×'+pose.height+(pose.recovery?' · recovery enabled':' · standard')+light,
+          'MediaPipe results: '+pose.empty+' no landmarks · '+pose.partial+' unclear · '+pose.multiple+' multiple · '+pose.upper+' upper body');
+      }
       if(count(pose.firstMs))lines.push('MediaPipe first pose: '+pose.firstMs+' ms after start');
     }
     const motion=capture?.motion;
@@ -1520,6 +1536,18 @@
       rows.push(['One-minute worker',minute.state.replaceAll('_',' ')],['Last complete minute pass',time(minute.last_success)]);
       if(Number.isSafeInteger(minute.interval_seconds)&&minute.interval_seconds>0)
         rows.push(['Last two completed minute passes',minute.interval_seconds+' seconds apart'+(minute.cadence_verified?' · recent':'')]);
+      const runner=minute.runner;
+      if(['writable','read_only','unreadable','missing'].includes(runner?.storage)){
+        rows.push(['Worker folder as seen by the website',runner.storage.replaceAll('_',' ')]);
+        const modes={minute:'minute',cloud:'cloud',profile:'profile',all:'all',homeserver:'homeserver',invalid_executor:'invalid executor',
+          missing_arguments:'CLI arguments unavailable',unreadable:'startup record unreadable',unrecorded:'no launch recorded in this installation'};
+        if(Object.hasOwn(modes,runner.entry)){
+          rows.push(['Last agent worker invocation',modes[runner.entry]+(runner.at?' · '+time(runner.at):'')]);
+          if(/^\d{1,2}\.\d{1,2}$/.test(runner.php))rows.push(['Worker PHP',runner.php+' · MySQL '+(runner.mysql?'available':'missing')+' · mbstring '+(runner.mb?'available':'missing')]);
+          if(minute.state==='never_seen'&&['cloud','all','profile','homeserver'].includes(runner.entry))
+            rows.push(['Worker command check','Another executor reached this installation. Check --executor=minute on the existing job.']);
+        }
+      }
       const launch=minute.launch;
       const stages={bootstrap:'Starting Cloud',database:'Connecting to database',delivery:'Checking alerts',lock:'Acquiring worker lock',sweep:'Running scheduled work',result:'Recording result',invalid_loop:'Invalid --loop option',unreadable:'Unreadable checkpoint',unrecorded:'No startup recorded'};
       if(Object.hasOwn(stages,launch?.stage)){
@@ -1599,6 +1627,9 @@
       const problems={unknown_reference:'Unknown source',repeated_reference:'Repeated source',primary_missing:'Primary source missing',
         duplicate_assignment:'Duplicate assignment',source_policy:'Tool and source policy mismatch'};
       if(rejection.code==='invalid_job_sources'&&Object.hasOwn(problems,rejection.source_issue))target.push(['Source validation',problems[rejection.source_issue]]);
+      const pair=rejection.conflict;
+      if(rejection.source_issue==='source_policy'&&/^[a-z_]{2,24}\.[a-z_]{2,24}$/.test(pair?.tool)&&/^[a-z_]{2,36}$/.test(pair?.kind))
+        target.push(['Rejected tool and primary category',pair.tool+' · '+pair.kind.replaceAll('_',' ')]);
       if (Number.isSafeInteger(rejection.output_bytes) && rejection.output_bytes >= 0 && rejection.output_bytes <= 65536) {
         target.push(['Planner response bytes',rejection.output_bytes]);
       }
@@ -2403,7 +2434,7 @@
       }
       if(Number.isFinite(Date.parse(check.last_sweep)))facts.push('Last sweep '+initiativeDebugTime(check.last_sweep));
       facts.push('Checked '+initiativeDebugTime(check.observed_at));
-      current.checkpoint={text:facts.join(' · ')+'.',revision:check.revision};
+      current.checkpoint={text:facts.join(' · ')+'.',revision:check.revision,processes:check.processes};
       updateInitiativeDebug();
     }catch{/* Keep the last good snapshot and its actual observation time. */}
     finally{
@@ -2429,7 +2460,7 @@
     let checkpoint=null;
     const early=current.snapshot?null:window.setTimeout(()=>{
       if(!controller.signal.aborted)checkpoint=readAssessmentCheckpoint(current,controller);
-    },1500);
+    },700);
     if (!automatic || !current.snapshot) {
       current.readStatus = 'Reading a fresh diagnostic snapshot…';
       updateInitiativeDebug();
@@ -2437,6 +2468,7 @@
     let received = false;
     try {
       const url = endpoint('initiative_diagnostics');
+      if(!current.snapshot||current.readFailed)url.searchParams.set('parts','overview');
       url.searchParams.set('conversation_id',String(current.conversationId));
       const {status,data} = await readUntilCancelled(controller.signal,async () => {
         const response = await fetch(url,{credentials:'same-origin',cache:'no-store',priority:'high',signal:controller.signal,
@@ -2470,8 +2502,34 @@
       current.activityObservation = {serverAt,started:requestedAt};
       current.readStatus = '';
       received = true;
+      if(snapshot.remaining==='extras'){
+        window.clearTimeout(early);
+        current.readFailed=false;
+        current.readStatus='Overview ready. Reading Gmail, learning and marketing…';
+        updateInitiativeDebug();
+        url.searchParams.set('parts','extras');
+        const extra=await readUntilCancelled(controller.signal,async()=>{
+          const r=await fetch(url,{credentials:'same-origin',cache:'no-store',priority:'low',signal:controller.signal,
+            headers:{Accept:'application/json','X-VP3-Working-Attention':pageBinding}});
+          if([401,403,404].includes(r.status)&&initiativeDebug===current){closeInitiativeDebug();return null}
+          return r.ok?(await presentationResponse(r,controller.signal))?.diagnostics:null;
+        });
+        if(!canRefreshInitiativeDebug(current)||current.request!==controller||current.snapshot!==snapshot)return;
+        if(extra?.agent_id!==pageAgent||extra.conversation_id!==current.conversationId||
+            extra.revision!==snapshot.initiative.policy_revision||initiativeSupersededRevisions.has(extra.revision)||
+            extra.release!==snapshot.release||!Number.isFinite(debugActivityDate(extra.observed_at))){
+          current.readStatus='Overview ready. Optional reports unavailable for this snapshot.';
+          return;
+        }
+        const gmail=extra.engagement?.specialist_activity?.gmail;
+        if(gmail&&snapshot.engagement)(snapshot.engagement.specialist_activity??={}).gmail=gmail;
+        Object.assign(snapshot,{marketing:extra.marketing,learning:extra.learning,gmail:extra.gmail});
+        delete snapshot.remaining;
+        current.readStatus='';
+      }
     } catch (error) {
-      if (canRefreshInitiativeDebug(current)) current.readStatus = controller.signal.aborted
+      if(received&&canRefreshInitiativeDebug(current))current.readStatus='Overview ready. Optional reports delayed. Retrying automatically.';
+      else if (canRefreshInitiativeDebug(current)) current.readStatus = controller.signal.aborted
         ? 'The diagnostic request timed out. Retrying automatically.' : 'The diagnostic request failed. Retrying automatically.';
     } finally {
       window.clearTimeout(timeout);

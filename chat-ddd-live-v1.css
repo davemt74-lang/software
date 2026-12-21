@@ -410,6 +410,10 @@
 .ddd .pose-dots {cursor:grab;touch-action:none}
 .ddd .pose-dots:active {cursor:grabbing}
 .ddd .ddd-motion {position:absolute;inset:auto 0 5px;display:flex;align-items:center;justify-content:center;gap:5px;z-index:3}
+.ddd .ddd-mirror {position:absolute;z-index:3;top:8px;right:8px;max-width:min(31%,180px);max-height:32%;transform:scaleX(-1);
+  border:2px solid #fff;border-radius:12px;box-shadow:0 3px 14px #09234035;pointer-events:none}
+.ddd .ddd-motion button[data-viewfinder][aria-pressed=true] {background:#0a6b55;color:white}
+.ddd .ddd-motion button[hidden],.ddd .ddd-mirror[hidden] {display:none}
 .ddd .ddd-motion>span {display:flex;gap:5px;align-items:center;justify-content:center}
 .ddd .ddd-feedback {position:absolute;bottom:calc(100% + 5px);width:min(100%,410px);text-align:center;pointer-events:none}
 .ddd .ddd-feedback small {display:inline-block;font:600 12px/1.35 system-ui,sans-serif;color:#17416e;background:#f4f9fff5;border-radius:7px;padding:2px 7px;overflow-wrap:anywhere}
@@ -441,6 +445,7 @@
 .ddd .studio-host {height:100%;display:block}
 @container (max-width:625px){
   .ddd .ddd-motion {flex-direction:column;gap:4px}
+  .ddd .ddd-camera-controls {flex-wrap:wrap;max-width:100%}
   .ddd .ddd-motion select,.ddd .ddd-motion button {height:30px;padding:0 7px;font-size:12px}
   .ddd .ddd-motion select[data-angle]{max-width:86px}
   .ddd .ddd-interactive .ddd-body {bottom:88px}

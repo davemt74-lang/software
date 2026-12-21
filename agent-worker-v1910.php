@@ -8,10 +8,33 @@ if(PHP_SAPI!=='cli'){
 
 require_once __DIR__.'/includes/agent-worker-health-v1.php';
 if(!defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY')){
+    $vp3RunnerDir=__DIR__.'/private/runtime-v125/workers';
     if(!isset($argv)||!is_array($argv)){
+        vp3_runner_entry_v1($vp3RunnerDir,'missing_arguments');
         fwrite(STDERR,"PHP CLI arguments unavailable. Check the PHP CLI path and register_argc_argv.\n");
         exit(2);
     }
+    // Safe preflight for cPanel Terminal. Never enter bootstrap or a queue.
+    if(in_array('--diagnose-minute',$argv,true)){
+        $status=vp3_runner_readiness_v1($vp3RunnerDir,time());
+        echo json_encode(['php'=>PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION,'pdo_mysql'=>extension_loaded('pdo_mysql'),
+            'mbstring'=>extension_loaded('mbstring'),'runtime'=>$status,
+            'last_minute'=>vp3_minute_launch_v1(time(),$vp3RunnerDir)],JSON_UNESCAPED_SLASHES).PHP_EOL;
+        exit(0);
+    }
+    // A space instead of '=' must never silently run the default full sweep.
+    $vp3Executors=array_values(array_filter($argv,static fn($v)=>$v==='--executor'||str_starts_with($v,'--executor=')));
+    if(count($vp3Executors)===1&&$vp3Executors[0]==='--executor'){
+        $i=array_search('--executor',$argv,true);
+        $argv[$i]='--executor='.($argv[$i+1]??'');
+    }
+    $vp3Entry=strtolower(agent_worker_runner_option_v1910($argv,'executor','all'));
+    if(count($vp3Executors)>1||!in_array($vp3Entry,['all','profile','minute','cloud','homeserver'],true)){
+        vp3_runner_entry_v1($vp3RunnerDir,'invalid_executor');
+        fwrite(STDERR,"Invalid --executor. Use one executor per command.\n");
+        exit(2);
+    }
+    if(!vp3_runner_entry_v1($vp3RunnerDir,$vp3Entry))fwrite(STDERR,"Cannot record CLI startup. Check private runtime storage.\n");
     $vp3MinuteStart=microtime(true);
     $vp3MinuteStep=static function(string $stage)use($vp3MinuteStart):void{
         if(!vp3_minute_checkpoint_v1(__DIR__.'/private/runtime-v125/workers',$vp3MinuteStart,$stage)){

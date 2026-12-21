@@ -64,6 +64,17 @@ const p1=page.fetch(read,{signal:a.signal}),p2=page.fetch(read,{signal:b.signal}
 await flush();assert.equal(calls.length,number+1);
 a.abort();await assert.rejects(p1,{name:'AbortError'});
 calls[number].resolve();assert.equal((await p2).status,200);
+for(let n=0;n<2;n++){
+  const stalled=page.fetch('/api/homeserver-status.php');
+  await flush();for(const [cb,ms] of [...timeouts])if(ms===12000)cb();
+  await assert.rejects(stalled,{name:'AbortError'});
+}
+await assert.rejects(page.fetch('/api/homeserver-status.php'),{vp3QueueDeferred:true});
+assert.equal(snap().cooling,1);
+now+=6500;
+const resume=page.fetch('/api/homeserver-status.php');
+await flush();calls.at(-1).resolve();await resume;
+assert.equal(snap().active,0);
 const startPolls=calls.length;
 const waiting=[
   page.fetch('/api/profile-calls-pa3c.php?action=owner_state'),

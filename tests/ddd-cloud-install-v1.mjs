@@ -46,12 +46,18 @@ try{
   window.starts=0;
   const eyes={start(){starts++;throw new DOMException('test','NotAllowedError')},stop(){},
    motionSource:()=>active?{capture_id:1,context:{owner_user_id:1,agent_id:2,conversation_id:3}}:null,
-   detectBodyFrame:(id,s,fn)=>fn(canvas)};
+   detectBodyFrame:(id,s,fn)=>{canvas.currentTime+=.1;return fn(canvas)}};
   window.run=async photo=>{
    active=true;
-   if(photo){
+   if(photo==='empty'){
+    canvas.width=640;canvas.height=360;
+    canvas.getContext('2d').fillRect(0,0,640,360);
+   }else if(photo){
     const img=new Image();img.src='/pose.jpg';await img.decode();
-    canvas.width=img.width;canvas.height=img.height;canvas.getContext('2d').drawImage(img,0,0);
+    if(photo==='upper'){
+     canvas.width=640;canvas.height=348;
+     canvas.getContext('2d').drawImage(img,330,230,330,180,0,0,640,348);
+    }else{canvas.width=img.width;canvas.height=img.height;canvas.getContext('2d').drawImage(img,0,0);}
    }
    Object.assign(canvas,{videoWidth:canvas.width,videoHeight:canvas.height,readyState:4,currentTime:1});
    await ctrl.toggle();
@@ -80,7 +86,16 @@ try{
   const result=await page.evaluate(()=>outcome);
   assert.ok(result.anchors>=8&&result.scale>0&&result.maskWidth>0&&result.finite);
   console.log('Real frame',result);
+  await page.evaluate(async()=>{ctrl.off();window.outcome=null;await run('upper')});
+  await page.waitForFunction(()=>ctrl.metrics().upper>0,null,{timeout:6000});
+  const crop=await page.evaluate(()=>({outcome,metrics:ctrl.metrics()}));
+  assert.ok(crop.outcome.anchors>=2&&crop.outcome.anchors<=6&&crop.outcome.finite);
+  console.log('Real cropped webcam frame',crop.outcome);
  }
+ await page.evaluate(async()=>{ctrl.off();window.outcome=null;await run('empty')});
+ await page.waitForFunction(()=>ctrl.metrics().empty>=9,null,{timeout:8000});
+ const empty=await page.evaluate(()=>ctrl.metrics());
+ assert.equal(empty.mapped,0);assert.equal(empty.recovery,true);assert.equal(empty.light,'dark');
  assert.equal(external,0);
  assert.equal(await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));return ctrl.status().enabled}),false);
  console.log('PASS six assets, header faults, repair, permission denial, local inference, blur');

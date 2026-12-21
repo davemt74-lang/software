@@ -97,6 +97,8 @@ try{
                     'worker'=>$worker['state'],'last_sweep'=>$worker['last_success_at']??'','minute'=>$minute['state'],'wake'=>$wake['state'],
                     'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']];
             });
+            if(method_exists('Vp3CloudProcessV1','report')&&($processes=Vp3CloudProcessV1::report())!==null)
+                $checkpoint['processes']=$processes;
             vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'checkpoint'=>$checkpoint+[
                 'agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'observed_at'=>gmdate(DATE_ATOM)]]);
         }
@@ -108,47 +110,75 @@ try{
         $overlay=$release['overlay_id']??'';
         $build=is_string($overlay)&&preg_match('/^[a-f0-9]{12}$/D',$overlay)?$overlay:
             (is_string($commit)&&preg_match('/^[a-f0-9]{40}$/D',$commit)?substr($commit,0,12):'');
-        $health=vp3_initiative_worker_health_v1($pdo,$user,$agentId,$liveConversationId,includeProgress:true);
-        try{
-            require_once dirname(__DIR__).'/includes/agent-initiative-eyes-v1.php';
-            $eyes=vp3_initiative_eyes_status_v1($pdo,$user,['agent_id'=>$agentId,'conversation_id'=>$liveConversationId]);
-        }catch(Throwable $error){
-            vp3_initiative_engagement_trace_v1('initiative.eyes_status_unavailable',$error);
-            $eyes=['decision'=>'unavailable'];
+        // An initial dashboard can render before marketing, learning and
+        // Gmail finish. Legacy readers still receive the complete response.
+        $part=$input['parts']??'all';
+        if(!in_array($part,['all','overview','extras'],true))
+            vp3_cognitive_presentation_api_json_v510(422,['ok'=>false,'error'=>'invalid_parts']);
+        $diagnostics=['agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'release'=>$build];
+        if($part!=='extras'){
+            $health=vp3_initiative_worker_health_v1($pdo,$user,$agentId,$liveConversationId,includeProgress:true);
+            if(class_exists('Vp3CloudProcessV1',false)){
+                Vp3CloudProcessV1::stage('diagnostic_core');
+                if(Vp3CloudProcessV1::canView()&&isset($health['minute_schedule'])&&function_exists('vp3_runner_readiness_v1')){
+                    $health['minute_schedule']['runner']=vp3_runner_readiness_v1(agent_runtime_v125_root().'/workers',time());
+                }
+            }
+            try{
+                require_once dirname(__DIR__).'/includes/agent-initiative-eyes-v1.php';
+                $eyes=vp3_initiative_eyes_status_v1($pdo,$user,['agent_id'=>$agentId,'conversation_id'=>$liveConversationId]);
+            }catch(Throwable $error){
+                vp3_initiative_engagement_trace_v1('initiative.eyes_status_unavailable',$error);
+                $eyes=['decision'=>'unavailable'];
+            }
+            try{
+                $engagement=vp3_initiative_engagement_status_v1($pdo,$user,$agentId,$liveConversationId,$health);
+                $engagement['specialist_jobs']=vp3_initiative_engagement_specialist_jobs_v1($engagement,$health,time());
+            }catch(Throwable $error){
+                vp3_initiative_engagement_trace_v1('initiative.engagement_unavailable',$error);
+                $engagement=['state'=>'unavailable'];
+            }
+            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('specialist_read');
+            $diagnostics+=['initiative'=>$health,'engagement'=>$engagement,'eyes'=>$eyes,
+                'processes'=>method_exists('Vp3CloudProcessV1','report')?Vp3CloudProcessV1::report():null];
+            if($part==='overview')$diagnostics['remaining']='extras';
+        }else{
+            // Repeat the live account/agent/conversation gate. The browser
+            // must also reject a late response for a superseded revision.
+            $context=vp3_initiative_in_scope_v1($user,$agentId,
+                static fn()=>vp3_initiative_runtime_context_v1($pdo,$user,$agentId,$liveConversationId));
+            $diagnostics['revision']=(string)($context['policy']['revision']??'');
         }
-        try{
-            require_once dirname(__DIR__).'/includes/agent-activity-scope-v1.php';
-            require_once dirname(__DIR__).'/includes/agent-marketing-review-v1.php';
-            $marketingScope=vp3_agent_activity_scope_v1($pdo,$user,$agentId,$liveConversationId);
-            $marketing=vp3_marketing_review_v1($pdo,$marketingScope,new DateTimeImmutable('now',new DateTimeZone('UTC')),includeArtifacts:true);
-        }catch(Throwable $error){
-            vp3_initiative_engagement_trace_v1('initiative.marketing_status_unavailable',$error);
-            $marketing=['coverage'=>'unavailable','campaigns'=>[]];
+        if($part!=='overview'){
+            try{
+                require_once dirname(__DIR__).'/includes/agent-activity-scope-v1.php';
+                require_once dirname(__DIR__).'/includes/agent-marketing-review-v1.php';
+                $marketingScope=vp3_agent_activity_scope_v1($pdo,$user,$agentId,$liveConversationId);
+                $marketing=vp3_marketing_review_v1($pdo,$marketingScope,new DateTimeImmutable('now',new DateTimeZone('UTC')),includeArtifacts:true);
+            }catch(Throwable $error){
+                vp3_initiative_engagement_trace_v1('initiative.marketing_status_unavailable',$error);
+                $marketing=['coverage'=>'unavailable','campaigns'=>[]];
+            }
+            try{
+                $gmail=agent_connection_gmail_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
+            }catch(Throwable $error){
+                vp3_initiative_engagement_trace_v1('initiative.gmail_unavailable',$error);
+                $gmail=['state'=>'unavailable'];
+            }
+            if(isset($gmail['activity'])){
+                $diagnostics['engagement']['specialist_activity']['gmail']=$gmail['activity'];
+                unset($gmail['activity']);
+            }
+            try{
+                require_once dirname(__DIR__).'/includes/agent-initiative-learning-v1.php';
+                $learning=vp3_learning_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
+            }catch(Throwable $e){
+                $learning=['state'=>'unavailable','reviews'=>[]];
+            }
+            $diagnostics+=['marketing'=>$marketing,'gmail'=>$gmail,'learning'=>$learning];
         }
-        $engagement=vp3_initiative_engagement_status_v1($pdo,$user,$agentId,$liveConversationId,$health);
-        $gmail=agent_connection_gmail_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
-        if(isset($gmail['activity'])){
-            $engagement['specialist_activity']['gmail']=$gmail['activity'];
-            unset($gmail['activity']);
-        }
-        try{
-            require_once dirname(__DIR__).'/includes/agent-initiative-learning-v1.php';
-            $learning=vp3_learning_diagnostics_v1($pdo,$user,$agentId,$liveConversationId);
-        }catch(Throwable $e){
-            $learning=['state'=>'unavailable','reviews'=>[]];
-        }
-        $engagement['specialist_jobs']=vp3_initiative_engagement_specialist_jobs_v1($engagement,$health,time());
-        vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'diagnostics'=>[
-            'agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'observed_at'=>gmdate(DATE_ATOM),
-            'release'=>$build,
-            'processes'=>method_exists('Vp3CloudProcessV1','report')?Vp3CloudProcessV1::report():null,
-            'initiative'=>$health,
-            'engagement'=>$engagement,
-            'eyes'=>$eyes,
-            'gmail'=>$gmail,
-            'marketing'=>$marketing,
-            'learning'=>$learning,
-        ]]);
+        $diagnostics['observed_at']=gmdate(DATE_ATOM);
+        vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'diagnostics'=>$diagnostics]);
     }
     $initiativeActions=['initiative_tick','initiative_setting','voice_candidates','voice_claim','voice_finish'];
     $initiativeMutation=$method==='POST'&&in_array($action,[...$initiativeActions,'credit_voice_claim'],true);

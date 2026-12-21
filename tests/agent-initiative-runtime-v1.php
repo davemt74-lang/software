@@ -525,6 +525,17 @@ runtime_check(!$badSource['ok']&&$badSource['reason']==='assessment_unverified'
     &&$sourceRepairBudgets[0]>0&&$sourceRepairBudgets[1]>0&&$sourceRepairBudgets[1]<=$sourceRepairBudgets[0]
     &&!str_contains(json_encode([$badSource,$sourceRepairPrompts]),'PRIVATE_UNKNOWN_SOURCE'),
     'invalid sources get one fresh assessment within the same budget, with no copied model text or queued work');
+runtime_check(!empty($sourceRepairPrompts[0]['assignment_menu'])
+    &&in_array('calendar:event:42',array_merge(...array_column($sourceRepairPrompts[0]['assignment_menu'],'primary')),true),
+    'the live planner receives eligible references before its first attempt');
+$restricted=['b'=>['ref'=>'b','kind'=>'brainstorm_context'],'a'=>['ref'=>'a','kind'=>'eyes_visit']];
+$menu=vp3_initiative_assignment_menu_v1($restricted,['brainstorm.explore'=>['ready'=>true,'source_refs'=>['b']],
+    'chat.check_in'=>['ready'=>true],'work.prepare_private'=>['ready'=>true],'canvas.prepare'=>['ready'=>false]]);
+runtime_check($menu===[['primary'=>['b'],'tools'=>['brainstorm.explore'=>[false]]],
+    ['primary'=>['a'],'tools'=>['chat.check_in'=>[true]]]],'no private briefs in check-ins or off-policy reports in the job menu');
+runtime_check(Vp3InitiativeInvalidAssessmentV1::conflict('PRIVATE_TOKEN','calendar')===null
+    &&Vp3InitiativeInvalidAssessmentV1::conflict('chat.check_in','PRIVATE_KEY')['kind']==='other',
+    'conflict summary carries fixed catalog codes only');
 $GLOBALS['runtimeCalendarTitle']='Corrected source after a prior rejected assessment';
 $pdo->exec("UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE memory_type='initiative_sweep'");
 $verifiedAfterRejection=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],static fn():string=>'{"jobs":[]}');

@@ -33,6 +33,13 @@ try{
     $a->rollBack();
     $tab(1);$tab(1);
     if((int)$b->query('SELECT COUNT(*) FROM vp3_phone_test_tabs_v1')->fetchColumn()!==2||$timeout()!==$prior)throw new RuntimeException('Lost or duplicated tab heartbeat');
+    $a->beginTransaction();
+    $a->query('SELECT id FROM users WHERE id=1 FOR UPDATE')->fetchColumn();
+    $input['sequence']=2;
+    request_performance_poll_transaction_v1($b,static fn()=>vp3_phone_test_tab_v1($b,1,$input,time()));
+    $a->rollBack();
+    if((int)$b->query('SELECT sequence_no FROM vp3_phone_test_tabs_v1 WHERE owner_user_id=1')->fetchColumn()!==2)
+        throw new RuntimeException('Existing open tab did not renew while owner busy');
     printf("PASS row lock yielded in %.3fs, rolled back, retained unrelated user, restored timeout and recovered once\n",$elapsed);
 }finally{
     if(isset($a)&&$a->inTransaction())$a->rollBack();

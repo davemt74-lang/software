@@ -11,7 +11,7 @@ const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="
 <section id="chatThread" data-view="chat"><div id="chatWelcome"></div><section id="chatLiveContext" hidden></section></section><form id="chatForm"><textarea id="chatInput"></textarea><button id="sendChatButton">Send</button></form>
 <script>window.STONEFELLOW_CHAT={userId:1,agentId:0,initialConversationId:42,initialView:'chat',endpoint:'/api/chat.php',csrf:'PRIVATE_CSRF_CANARY',workingAttentionBinding:'PRIVATE_BINDING_CANARY'};
 window.VP3_COGNITIVE_PRESENTATION_V510={specialistLabels:{advertising:'Advertising Specialist',location:'Location',future:'Future specialist'},agentId:0,workingAttentionBinding:'PRIVATE_BINDING_CANARY',initiativeRuntime:true,liveContext:true};</script>
-<script defer src="/chat-test-slow.js?token=PRIVATE_QUERY_CANARY"></script><script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat.js"></script><script src="/chat-cognitive-presentation-v510.js"></script>`;
+<img alt="" src="/PRIVATE_LATE_PHOTO.jpg?token=PRIVATE_QUERY_CANARY"><script defer src="/chat-test-slow.js?token=PRIVATE_QUERY_CANARY"></script><script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat.js"></script><script src="/chat-cognitive-presentation-v510.js"></script>`;
 try{
  for(const missingCore of [false,true]){
   const context=await browser.newContext({acceptDownloads:true});let stage='failed',release,releasePhone;const sends=[],errors=[];
@@ -20,6 +20,10 @@ try{
    await context.route(origin+'/**',async route=>{
     const url=new URL(route.request().url());
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
+    if(url.pathname==='/PRIVATE_LATE_PHOTO.jpg'){
+      await new Promise(r=>setTimeout(r,1050));
+      return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'});
+    }
     if(url.pathname==='/chat-test-slow.js'){
       await new Promise(r=>setTimeout(r,450));
       return route.fulfill({contentType:'text/javascript',body:'window.fixtureLateScript=true;'});
@@ -73,11 +77,14 @@ try{
    assert.match(text,/agent-phone-shell-v1.php.*HTTP 503/);assert.match(text,/player-library-v76.php.*No HTTP response/);
    assert.match(text,/phone-workspace-v1.php.*state.*HTTP 503/);assert.match(text,/gmail-inbox-initial-v1.php.*check_overdue.*HTTP 404/);
    assert.match(text,/Phone workspace: HTTP error.*HTTP 503/);assert.match(text,/Phone failure: connections.*missing_column.*phone-workspace-v1.php.*Line 123/);
+   await page.waitForLoadState('load');
    const timings=await page.evaluate(async()=>{
     await fetch('/api/agent-top-of-mind-v1.php?view=work&key=PRIVATE_CANARY');
     await fetch('/api/chat.php',{method:'POST',body:JSON.stringify({action:'history_findings',message_ids:[210]})});
     return VP3ChatConnectionDiagnosticsV1.snapshot({includeFeatures:true});
    });
+   assert.ok(timings.navigation.late.some(r=>r.kind==='img'&&!r.file));
+   assert.doesNotMatch(JSON.stringify(timings.navigation),/PRIVATE_/);
    assert.ok(timings.navigation.beforeListeners>=0&&timings.navigation.listeners>=0);
    assert.equal(timings.requests.findLast(row=>row.endpoint==='agent-top-of-mind-v1.php').action,'work');
    assert.equal(timings.workFailure.stage,'specialists');

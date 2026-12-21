@@ -202,6 +202,27 @@ try {
   await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled);
   assert.equal(await locator('[data-initiative-debug-read]').textContent(),'');
   await page.unroute('**/cognitive-presentation-v510.php*',slowFull);
+  // A busy optional panel cannot hold the dashboard or replace a new revision.
+  let finishExtras;
+  const extrasGate=new Promise(resolve=>{finishExtras=resolve});
+  const split=async route=>{
+    const p=new URL(route.request().url()).searchParams;
+    if(p.get('parts')==='overview')return route.fulfill({json:{ok:true,diagnostics:{...snapshot(),remaining:'extras'}}});
+    if(p.get('parts')==='extras'){
+      await extrasGate;
+      return route.fulfill({json:{ok:true,diagnostics:{...snapshot(),revision:'b'.repeat(32)}}});
+    }
+    return route.fallback();
+  };
+  await page.route('**/cognitive-presentation-v510.php*',split);
+  await page.reload();await open();
+  await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-read]')?.textContent.includes('Overview ready'));
+  await locator('[data-initiative-debug-copy]').click();
+  assert.doesNotMatch(await page.evaluate(()=>window.report),/No snapshot received/);
+  finishExtras();
+  await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled);
+  assert.match(await locator('[data-initiative-debug-read]').textContent(),/unavailable for this snapshot/);
+  await page.unroute('**/cognitive-presentation-v510.php*',split);
   // A standalone module may finish after the compact fallback is already usable.
   const delayed=async route=>{await settle(12500);return route.fallback();};
   await page.route('**/chat-ddd-live-v1.js*',delayed);
@@ -880,7 +901,8 @@ try {
         diagnostics:()=>({...context,capture_generation:gen,state:probe.grant&&probe.slow&&!running?'starting':'off',
           startup:{version:'eyes-startup-v1',state:running?'ready':'idle',stage:running?'ready':'camera',elapsed_ms:running?321:undefined}}),
         motionSource:()=>running?{capture_id:gen,context}:null,
-        detectBodyFrame:(id,signal,fn)=>running&&id===gen&&!signal.aborted&&fn({videoWidth:640,videoHeight:480,readyState:4,currentTime:probe.frozen?probe.frames:++probe.frames})
+        detectBodyFrame:(id,signal,fn)=>running&&id===gen&&!signal.aborted&&fn(Object.assign(document.createElement('canvas'),
+          {videoWidth:640,videoHeight:480,readyState:4,currentTime:probe.frozen?probe.frames:++probe.frames}))
       };
     });
     body.set('/assets/mediapipe/vision_bundle.mjs',`
@@ -905,6 +927,13 @@ try {
     await camera.click();
     check(await page.evaluate(()=>probe.starts===1&&!probe.loads)&&await camera.innerText()==='Stop camera','explicit camera, model stays unloaded');
     await pipe.click();await page.waitForFunction(()=>window.probe.masks>=2);
+    const preview=locator('.ddd-mirror');
+    assert.ok(await preview.isHidden());
+    await locator('.ddd-motion [data-viewfinder]').click();
+    await preview.waitFor({state:'visible'});
+    assert.equal(await preview.evaluate(el=>el.width),360);
+    await locator('.ddd-motion [data-viewfinder]').click();
+    assert.ok(await preview.isHidden()&&await preview.evaluate(el=>el.width===0));
     check(await checked()&&await page.evaluate(()=>probe.loads===1&&probe.options.outputSegmentationMasks&&probe.closed>=2),'one tracker, mask and result cleanup');
     assert.ok((await report()).includes('MediaPipe body tracking: Tracking one person · Cloud assets'),'scoped body tracker source and state in DDD export');
     await page.waitForFunction(()=>document.querySelector('.ddd-body .pose-surface').style.opacity==='0');

@@ -180,6 +180,11 @@ function vp3_initiative_runtime_assessment_v1(array $row): ?array
         $diagnostic=['code'=>$code,'at'=>$at,'run_id'=>(int)$row['id']];
         if($code==='invalid_job_sources'&&in_array($result['assessment_source_issue']??null,Vp3InitiativePlanValidationV1::SOURCE_ISSUES,true))
             $diagnostic['source_issue']=$result['assessment_source_issue'];
+        $pair=$result['assessment_conflict']??null;
+        if(($diagnostic['source_issue']??null)==='source_policy'&&is_array($pair)){
+            $known=Vp3InitiativeInvalidAssessmentV1::conflict($pair['tool']??null,$pair['kind']??null);
+            if($known)$diagnostic['conflict']=$known;
+        }
         if($bytes!==false)$diagnostic['output_bytes']=$bytes;
         return $diagnostic;
     }

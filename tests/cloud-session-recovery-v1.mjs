@@ -87,7 +87,8 @@ try{
     }
     agent_runtime_v125_boot();`);
   edit('upgrade.php','$complete=vp3_upgrade_complete();',gate('schema')+'$complete=vp3_upgrade_complete();');
-  for(const [file,name] of [['studio-participants','profiles'],['chat-email-v1','emailStatus']]){
+  cpSync(join(repo,'api/agent-eyes.php'),join(root,'api/agent-eyes.php'));
+  for(const [file,name] of [['studio-participants','profiles'],['chat-email-v1','emailStatus'],['agent-eyes','eyes']]){
     const boot=file==='studio-participants'?"require_once dirname(__DIR__) . '/includes/bootstrap.php';":"require_once dirname(__DIR__).'/includes/bootstrap.php';";
     edit('api/'+file+'.php',boot,boot+`
       if(isset($_GET['stallRead'])){
@@ -166,6 +167,18 @@ try{
   assert.equal(offline.status,503);assert.equal(offline.headers.get('retry-after'),'3');
   assert.equal((await request(1,diagnostics)).status,200);
   console.log('PASS slow authentication does not block a parallel poll and storage failure preserves the session');
+  const eyes=request(0,'api/agent-eyes.php?stallRead=1',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({csrf_token:owner.csrf})});
+  await started('eyes');
+  const overview=(await (await request(1,diagnostics+'&parts=overview',{signal:AbortSignal.timeout(5000)})).json()).diagnostics;
+  assert.equal(overview.remaining,'extras');assert.ok(overview.initiative&&overview.engagement&&overview.processes);
+  assert.ok(!('gmail' in overview));
+  const extra=(await (await request(2,diagnostics+'&parts=extras')).json()).diagnostics;
+  assert.equal(extra.revision,'a'.repeat(32));assert.ok(extra.gmail&&extra.learning&&extra.marketing);
+  assert.ok(!('initiative' in extra));
+  assert.equal((await request(3,diagnostics+'&parts=invalid')).status,422);
+  release('eyes');assert.equal(await (await eyes).text(),'released');
+  console.log('PASS independent scoped overview and optional diagnostics while camera work is blocked');
   const profiles=request(0,'api/studio-participants.php?stallRead=1&action=profiles');
   const emailStatus=request(1,'api/chat-email-v1.php?stallRead=1',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
     body:JSON.stringify({action:'specialist_status',csrf_token:owner.csrf})});

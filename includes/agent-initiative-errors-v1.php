@@ -170,6 +170,18 @@ final class Vp3InitiativeInvalidAssessmentV1 extends RuntimeException
 {
     public readonly string $diagnostic;
     public readonly ?string $sourceIssue;
+    public ?array $conflict=null;
+    public static function conflict(mixed $tool,mixed $kind):?array
+    {
+        if(!in_array($tool,['work.prepare_private','chat.check_in','gmail.prepare_reply','canvas.prepare',
+            'brainstorm.explore','curiosity.analyze','playlist.prepare','topic.research','artist.research',
+            'calendar.read','brain.read','knowledge.search','image.prepare'],true))return null;
+        $known=['specialist_finding','specialist_result','brainstorm_context','curiosity_context','curiosity_finding',
+            'eyes_visit','transcript_research','task_research','email_canvas_opportunity','email_capture_finding',
+            'artist_interest','topic_interest','youtube_interest_checkin','calendar','task','reminder','meeting_prep',
+            'task_list','open_task','canvas_work','canvas_feedback','transcript','mission','saved_place'];
+        return ['tool'=>$tool,'kind'=>in_array($kind,$known,true)?$kind:'other'];
+    }
 
     public function __construct(Throwable $previous,public readonly int $outputBytes)
     {

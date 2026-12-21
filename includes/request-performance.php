@@ -74,13 +74,13 @@ function request_performance_snapshot_v1(): bool
     // This dedicated controller reads identity and CSRF only. Even POSTs
     // (including automatic Operator claims) persist their state in the DB.
     // Do not dispatch unrelated request housekeeping on a Phone poll.
-    if($route==='api/phone-workspace-v1.php')return in_array($method,['GET','POST'],true);
+    if(in_array($route,['api/phone-workspace-v1.php','api/agent-eyes.php'],true))return in_array($method,['GET','POST'],true);
     if($method==='GET'&&$route==='admin/index.php')return empty($_SESSION['flash']);
     if($method==='GET'){
         $action=$_GET['action']??'';
         return match($route){
             'chat.php','upgrade.php','admin/process-debug-v1.php','api/agent-top-of-mind-v1.php',
-            'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php'=>true,
+            'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php','api/homeserver-status.php'=>true,
             'api/profile-calls-pa3c.php','api/profile-speech-pa4a.php'=>$action==='owner_state',
             'api/chat-notifications-brain-v240.php'=>in_array($action,['attention','profile_attention_state','history'],true),
             'api/reward-tray-v110.php'=>in_array($action,['','state'],true),
@@ -96,7 +96,8 @@ function request_performance_snapshot_v1(): bool
         'api/cognitive-presentation-v510.php'=>['initiative_tick','voice_candidates','voice_claim','voice_finish'],
         'api/agent-activity-v94.php'=>['heartbeat','snapshot','voice_health'],
         'api/agent-proactive-v93.php'=>['list','tasks'],
-        'api/agent-phone-shell-v1.php','api/chat-v236.php'=>['activity'],
+        'api/agent-phone-shell-v1.php'=>['activity'],
+        'api/chat-v236.php'=>['activity','list','messages_after','history_findings'],
         'api/chat-notifications-brain-v240.php'=>['doorbell_list','profile_attention_state','state','doorbell_presence'],
         // These actions only write database state. The controllers still check
         // CSRF, page ownership and grants. Never include arm, cancel or settings.
@@ -142,11 +143,13 @@ function request_performance_account_snapshot_v1(): bool
     if(!session_write_close())$stop(503);
     if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
     $user=current_user();
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('account_read');
     $revoked=!$user && !isset($_SESSION['user_id']);
     // Never put snapshot data back. In particular, a concurrent logout,
     // password change or account switch must win, without setting a cookie.
     $_SESSION=[];
     if(!session_start(['use_cookies'=>false,'use_strict_mode'=>true,'cache_limiter'=>'']))$stop(503);
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('session_rechecked');
     if(session_id()!==$id || $binding()!==$before)$stop(403);
     if($revoked){
         unset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']);
