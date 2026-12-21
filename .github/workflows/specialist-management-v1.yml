@@ -10,6 +10,10 @@ on:
       - '**/specialist*'
       - '**/agent-specialist*'
       - '**/agent-group-*'
+      - 'tests/agent-handoff-v7.php'
+      - 'tests/agent-source-recovery-v7.php'
+      - 'tests/fixtures/inspection-inbox-v7.php'
+      - 'tests/fixtures/autonomous-owner-v7.php'
       - '**/agent-owner-*-v6.php'
       - 'tests/fixtures/owner-review-v6.php'
       - 'includes/agent-opportunity-board.php'
@@ -127,6 +131,8 @@ jobs:
           php tests/agent-ob1-callback-v4.php
       - name: Groups A through G reviews and OB1 handoffs
         run: |
+          php tests/agent-handoff-v7.php
+          php tests/agent-source-recovery-v7.php
           php tests/agent-research-leads-v5.php
           php tests/agent-research-rotation-v5.php
           php tests/transcript-conversation-v1.php
