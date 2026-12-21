@@ -36,6 +36,8 @@
   const healthOps=new Set(['state','token','select_number','operator_review','operator_decision','operator_signal_claim',
     'operator_signal_ack','prepare_call','prepare_owner_test','prepare_connected_call','bind_call','route_incoming','cancel_prepared']);
   const healthReads=[];
+  // Timing is optional. Embedded runtimes can lack the Performance API.
+  const healthNow=()=>window.performance?.now?.()??Date.now();
   let signalHealth=null,lastStateRead=null;
   let playbackLevel=1,audioCheck=null,closeHealthView=null;
   function localAudio(audio){
@@ -180,7 +182,7 @@
     const requestScope={conversation_id:context.conversation_id,agent_id:context.agent_id};
     const controller=new AbortController();requests.add(controller);const timer=setTimeout(()=>controller.abort(),['managed_reconcile','managed_end'].includes(action)?50000:15000);
     const receipt={g,at:Date.now(),op:healthOps.has(action)?action:'other',method,status:0,outcome:'pending'};
-    const start=performance.now();
+    const start=healthNow();
     healthReads.unshift(receipt);healthReads.length=Math.min(healthReads.length,12);
     try{
       const url=new URL(endpoint);const options={method,credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{Accept:'application/json'}};
@@ -210,7 +212,7 @@
       receipt.outcome=controller.signal.aborted?'interrupted':receipt.status===409?'busy or changed':
         receipt.status>=400?'failed':receipt.status?'invalid response':'network failure';
       throw error;
-    }finally{receipt.ms=Math.round(performance.now()-start);clearTimeout(timer);requests.delete(controller);}
+    }finally{receipt.ms=Math.max(0,Math.round(healthNow()-start));clearTimeout(timer);requests.delete(controller);}
   }
   function cleanState(raw){
     if(!raw||!Array.isArray(raw.numbers)||!Array.isArray(raw.calls)||!Array.isArray(raw.voicemails))throw phoneError('Phone returned incomplete data. Retry to load your connections.');
