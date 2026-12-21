@@ -278,7 +278,7 @@ try{
   `,join(temp,'data.sqlite')]);
   const jobs=await (await request(1,'admin/process-debug-v1.php?trace='+blocked.trace)).text();
   assert.match(jobs,/3 retained failures/);assert.match(jobs,/2 failed runs updated in 24h/);
-  assert.match(jobs,/1 queued or approved/);assert.match(jobs,/1 expired execution leases/);
+  assert.match(jobs,/1 queued or approved/);assert.match(jobs,/1 expired execution lease</);
   assert.match(jobs,/Source changes or validation · 1/);assert.doesNotMatch(jobs,/PRIVATE_BRIEF/);
   assert.ok(jobs.includes('value="'+blocked.trace+'"'));
   execFileSync(php,['-r',"(new PDO('sqlite:'.$argv[1]))->exec('DROP TABLE agent_workflow_runs');",join(temp,'data.sqlite')]);

@@ -48,10 +48,18 @@ require __DIR__.'/_header.php';
 .vp3-processes h1{font-size:1.65rem}.vp3-processes p{max-width:82ch}
 .vp3-processes form,.vp3-processes .totals{display:flex;flex-wrap:wrap;gap:.75rem;margin:1rem 0;align-items:center}
 .vp3-processes :is(input,select,button,.totals span){font:inherit;border:1px solid #ccddea;border-radius:8px;padding:.6rem;background:#f3f8fc;color:#173f66;max-width:100%}
-.vp3-processes button{cursor:pointer}.vp3-processes table{border-collapse:collapse;width:100%;font-size:14px;text-align:left}
+.vp3-processes button{cursor:pointer}.vp3-processes table{border-collapse:collapse;width:100%;min-width:0;font-size:14px;text-align:left}
 .vp3-processes :is(th,td){padding:.55rem;border-bottom:1px solid #d5e2ef;overflow-wrap:anywhere}
 .vp3-processes tr[data-issue="1"]{color:#8b2215;background:#fff7f4}.vp3-processes td small{display:block;color:#576a80}
-@media(max-width:850px){.vp3-processes thead{display:none}.vp3-processes tr:not([hidden]){display:grid;grid-template-columns:1fr 1fr;border:1px solid #c8d8ea;margin:.6rem 0}.vp3-processes td:nth-child(2){grid-column:1/-1;grid-row:1}.vp3-processes td:before{content:attr(data-label);display:block;font-size:11px;color:#486585}}
+@media(max-width:980px){
+  .vp3-processes :is(table,tbody){display:block;width:100%;min-width:0}
+  .vp3-processes thead{display:none}
+  .vp3-processes tr:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid #c8d8ea;margin:.6rem 0;border-radius:8px}
+  .vp3-processes td:is(:nth-child(2),:nth-child(4),:last-child){grid-column:1/-1}
+  .vp3-processes td:nth-child(2){grid-row:1}
+  .vp3-processes td:before{content:attr(data-label);display:block;font-size:11px;color:#486585}
+  .vp3-processes :is(input,select,button,.totals span){min-width:0;max-width:100%;overflow-wrap:anywhere}
+}
 </style>
 <section class="vp3-processes" id="processDebug">
 <h1>Cloud processes</h1>
@@ -59,9 +67,9 @@ require __DIR__.'/_header.php';
 <?php if($workflows!==null): ?>
 <div class="totals">
 <span><?= (int)$workflows['pending'] ?> queued or approved</span>
-<span><?= (int)$workflows['expired'] ?> expired execution leases</span>
-<span><?= (int)$workflows['recent'] ?> failed runs updated in 24h</span>
-<span><?= (int)$workflows['retained'] ?> retained failures</span>
+<span><?= (int)$workflows['expired'] ?> expired execution <?= (int)$workflows['expired']===1?'lease':'leases' ?></span>
+<span><?= (int)$workflows['recent'] ?> failed <?= (int)$workflows['recent']===1?'run':'runs' ?> updated in 24h</span>
+<span><?= (int)$workflows['retained'] ?> retained <?= (int)$workflows['retained']===1?'failure':'failures' ?></span>
 </div>
 <?php if($causes): ?><p>Failed runs updated in the past 24 hours</p><ul>
 <?php foreach($causes as $cause): ?><li><?= e($cause['reason']) ?> · <?= (int)$cause['amount'] ?></li><?php endforeach; ?>
