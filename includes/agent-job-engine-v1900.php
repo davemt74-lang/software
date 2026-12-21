@@ -140,18 +140,112 @@ function agent_job_claim_run_v1900(PDO $pdo,array $user,int $runId,string $execu
         return ['run_id'=>$runId,'action'=>agent_workflow_public_action_v1400($action),'lease_token'=>$leaseId,'lease_expires_at'=>$expires,'worker_id'=>$workerId,'executor'=>$executor,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
-function agent_job_claim_next_v1900(PDO $pdo,array $user,string $executor,string $workerId,int $limit=25): ?array
+/** A per-host search hint, never a claim or a permission. A missing hint always restarts at the front. */
+function agent_job_window_v2(string $scope,?int $next=null):int
 {
-    $uid=(int)($user['id']??0);if($uid<1||!agent_job_engine_schema_ready_v1900($pdo))return null;$limit=max(1,min(100,$limit));
-    $control=agent_job_control_ready_v1900($pdo);$pauseSql=$control?' AND pause_requested_at IS NULL':'';$order=$control?'work_priority DESC,':'';
-    $s=$pdo->prepare("SELECT id,status FROM agent_workflow_runs WHERE owner_user_id=? AND status IN ('approved','executing') AND current_action_id IS NULL{$pauseSql} AND (next_attempt_at IS NULL OR next_attempt_at<=UTC_TIMESTAMP()) AND (lease_expires_at IS NULL OR lease_expires_at<=UTC_TIMESTAMP()) ORDER BY {$order}COALESCE(next_attempt_at,created_at),id LIMIT ".$limit);$s->execute([$uid]);$rows=$s->fetchAll()?:[];
-    if(function_exists('vp3_cognitive_commitment_rank_claims_v2540')){
-        try{$rows=vp3_cognitive_commitment_rank_claims_v2540($pdo,$user,$executor,$rows);}catch(Throwable $e){}
+    static $memory=[];
+    $key=hash('sha256',$scope);
+    $fallback=$memory[$key]??0;
+    if($next!==null)$memory[$key]=$next;
+    if(!function_exists('agent_runtime_v125_dir'))return $fallback;
+    try{
+        $path=agent_runtime_v125_dir('workers').'/window-'.$key.'.txt';
+        if(is_link($path)||(!is_file($path)&&!$next))return $fallback;
+        $handle=@fopen($path,$next===null?'rb':'c+b');
+        if(!$handle)return $fallback;
+        try{
+            if(!flock($handle,($next===null?LOCK_SH:LOCK_EX)|LOCK_NB))return $fallback;
+            if($next===null){
+                $text=stream_get_contents($handle,16);
+                return is_string($text)&&preg_match('/^[0-9]{1,8}$/D',$text)?(int)$text:0;
+            }
+            if($next!==$fallback||filesize($path)>0){
+                @chmod($path,0600);
+                if(ftruncate($handle,0))fwrite($handle,(string)$next);
+            }
+        }finally{fclose($handle);}
+    }catch(Throwable $ignored){/* Storage loss does not alter authority. */}
+    return $fallback;
+}
+
+/**
+ * Keep the oldest owner first while rotating the next slot. A shortened minute pass
+ * may use just those two positions because a Mission has its own reserved slot.
+ */
+function agent_job_fair_owners_v2(PDO $pdo,string $sql,array $params,int $limit,string $scope):array
+{
+    $read=static function(int $offset,int $count)use($pdo,$sql,$params):array{
+        $stmt=$pdo->prepare($sql.' LIMIT '.$count.' OFFSET '.$offset);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    };
+    $rows=$read(0,$limit+1);
+    if(count($rows)<=$limit)return $rows;
+    $head=$limit>1?1:0;
+    $offset=max($head,agent_job_window_v2($scope));
+    $count=$limit-$head;
+    $slice=$offset===$head?array_slice($rows,$head,$count):$read($offset,$count);
+    if(!$slice){
+        $offset=$head;
+        $slice=array_slice($rows,$head,$count);
     }
-    if(function_exists('vp3_cognitive_budget_filter_claim_candidates_v2560')){
-        try{$rows=vp3_cognitive_budget_filter_claim_candidates_v2560($pdo,$user,$executor,$rows);}catch(Throwable $e){}
+    // Moving one slot at a time keeps the first rotating slot fair even when the caller
+    // can only use part of this page. Fill the last short page from the beginning.
+    agent_job_window_v2($scope,$offset+1);
+    return array_merge(array_slice($rows,0,$head),$slice,array_slice($rows,$head,$count-count($slice)));
+}
+
+function agent_job_claim_next_v1900(PDO $pdo,array $user,string $executor,string $workerId,int $limit=25,?string &$selection=null): ?array
+{
+    $selection='not_ready';
+    $uid=(int)($user['id']??0);
+    if($uid<1||!agent_job_engine_schema_ready_v1900($pdo))return null;
+    $limit=max(1,min(100,$limit));
+    $control=agent_job_control_ready_v1900($pdo);
+    $pauseSql=$control?' AND pause_requested_at IS NULL':'';
+    $order=$control?'work_priority DESC,':'';
+    $sql="SELECT id,status FROM agent_workflow_runs WHERE owner_user_id=? AND status IN ('approved','executing')
+        AND current_action_id IS NULL{$pauseSql} AND (next_attempt_at IS NULL OR next_attempt_at<=UTC_TIMESTAMP())
+        AND (lease_expires_at IS NULL OR lease_expires_at<=UTC_TIMESTAMP())
+        ORDER BY {$order}COALESCE(next_attempt_at,created_at),id";
+    // Always reconsider the priority head. One additional Cloud window rotates past blocked work.
+    // Read one extra ID only to tell a bounded search apart from reaching the end.
+    $cloud=$executor==='cloud';
+    $scope='cloud-claims:'.$uid;
+    $offset=0;
+    $seen=false;
+    for($page=0;$page<($cloud?2:1);$page++){
+        $s=$pdo->prepare($sql.' LIMIT '.($limit+1).' OFFSET '.$offset);
+        $s->execute([$uid]);
+        $rows=$s->fetchAll()?:[];
+        $more=count($rows)>$limit;
+        if($more)array_pop($rows);
+        if($rows)$seen=true;
+        if($rows&&function_exists('vp3_cognitive_commitment_rank_claims_v2540')){
+            try{$rows=vp3_cognitive_commitment_rank_claims_v2540($pdo,$user,$executor,$rows);}catch(Throwable $ignored){}
+        }
+        if($rows&&function_exists('vp3_cognitive_budget_filter_claim_candidates_v2560')){
+            try{$rows=vp3_cognitive_budget_filter_claim_candidates_v2560($pdo,$user,$executor,$rows);}catch(Throwable $ignored){}
+        }
+        foreach($rows as $r){
+            $claim=agent_job_claim_run_v1900($pdo,$user,(int)$r['id'],$executor,$workerId);
+            if($claim){
+                $selection='claimed';
+                // Recheck this window next time. Removing a claimed row shifts later rows forward.
+                if($offset>$limit)agent_job_window_v2($scope,$offset);
+                return $claim;
+            }
+        }
+        if(!$more||!$cloud){
+            if($cloud&&$offset>$limit)agent_job_window_v2($scope,0);
+            $selection=$offset>$limit?'search_deferred':($seen?'no_eligible_work':'no_work');
+            return null;
+        }
+        if(!$page)$offset=max($limit,agent_job_window_v2($scope));
     }
-    foreach($rows as $r){$claim=agent_job_claim_run_v1900($pdo,$user,(int)$r['id'],$executor,$workerId);if($claim)return $claim;}return null;
+    agent_job_window_v2($scope,$offset+$limit);
+    $selection='search_deferred';
+    return null;
 }
 function agent_job_heartbeat_v1900(PDO $pdo,array $user,int $runId,int $actionId,string $leaseToken,int $progress,string $message='',int $leaseSeconds=120): bool
 {

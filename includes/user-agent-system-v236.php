@@ -283,7 +283,7 @@ function user_policy_audience_allows_v236(PDO $pdo,string $scope,int $owner,int 
 
 function user_agent_principal_v236(?array $viewer,?array $agent=null,bool $profile=false): array
 {
-    if($agent){return ['kind'=>$profile?'profile_agent':'user_agent','agent_id'=>(int)$agent['id'],'owner_user_id'=>(int)$agent['owner_user_id'],'viewer_user_id'=>(int)($viewer['id']??0),'display_name'=>(string)$agent['display_name'],'engine_key'=>'stonefellow'];}
+    if($agent){return ['kind'=>$profile?'profile_agent':'user_agent','agent_id'=>(int)$agent['id'],'owner_user_id'=>(int)$agent['owner_user_id'],'viewer_user_id'=>(int)($viewer['id']??0),'display_name'=>(string)($agent['display_name']??''),'engine_key'=>'stonefellow'];}
     return ['kind'=>'system','agent_id'=>0,'owner_user_id'=>0,'viewer_user_id'=>(int)($viewer['id']??0),'display_name'=>system_agent_name(),'engine_key'=>'stonefellow'];
 }
 

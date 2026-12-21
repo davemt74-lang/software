@@ -156,7 +156,7 @@ function vp3_initiative_tools_evidence_v1(PDO $pdo,array $user,array $binding,?a
 }
 
 /** Tool IDs and readiness come from the same authenticated capability inventory used by Chat. */
-function vp3_initiative_tools_catalog_v1(PDO $pdo,array $user,array $binding,array $evidence): array
+function vp3_initiative_tools_catalog_v1(PDO $pdo,array $user,array $binding,array $evidence,bool $proposalOnly=false): array
 {
     $scope=vp3_initiative_tools_scope_v1($pdo,$user,$binding);
     $catalog=['work.prepare_private'=>['id'=>'work.prepare_private','capability'=>'initiative.prepare','mode'=>'private',
@@ -189,7 +189,7 @@ function vp3_initiative_tools_catalog_v1(PDO $pdo,array $user,array $binding,arr
     }
     require_once __DIR__.'/agent-initiative-canvas-v1.php';
     require_once __DIR__.'/agent-initiative-engagement-feedback-v1.php';
-    $canvasState=vp3_initiative_canvas_readiness_v1($pdo,$scope['user'],$binding);
+    $canvasState=vp3_initiative_canvas_readiness_v1($pdo,$scope['user'],$binding,$proposalOnly);
     $canvasFeedback=vp3_initiative_canvas_feedback_v1($pdo,$scope['user'],$scope['agent_id'],$evidence);
     $canvasRefs=[];
     foreach($evidence as $ref=>$source){
@@ -199,7 +199,7 @@ function vp3_initiative_tools_catalog_v1(PDO $pdo,array $user,array $binding,arr
             ||!vp3_initiative_canvas_media_allowed_v1($pdo,(int)$scope['user']['id'],$source))continue;
         $canvasRefs[]=$ref;
     }
-    $catalog['canvas.prepare']=['id'=>'canvas.prepare','capability'=>'coding.build','mode'=>'prepare',
+    $catalog['canvas.prepare']=['id'=>'canvas.prepare','capability'=>$proposalOnly?'initiative.prepare':'coding.build','mode'=>'prepare',
         'auto_drafts_enabled'=>($binding['allow_auto_drafts']??false)===true,
         'ready'=>$canvasState['ready']&&$canvasRefs!==[],
         'reason'=>$canvasRefs===[]?'no_current_canvas_opportunity':$canvasState['reason'],'source_refs'=>$canvasRefs,
@@ -257,7 +257,7 @@ function vp3_initiative_tools_catalog_v1(PDO $pdo,array $user,array $binding,arr
     $catalog+=vp3_initiative_image_catalog_v1($evidence);
     $producerTypes=vp3_initiative_result_producers_v1();
     foreach($catalog as $id=>$entry){
-        $specialist=vp3_initiative_tool_specialist_v1($id);
+        $specialist=$proposalOnly&&$id==='canvas.prepare'?'app-suggestions':vp3_initiative_tool_specialist_v1($id);
         if($specialist!==null)$entry['specialist']=$specialist;
         if($specialist!==null&&$specialist!=='ob1'){
             $access=vp3_specialist_runtime_access_v1($pdo,$scope['user'],$specialist);
@@ -574,7 +574,8 @@ function vp3_initiative_tool_execute_v1(PDO $pdo,array $user,array $binding,arra
     vp3_agent_memory_scope_set_current_v410((int)$user['id'],(int)($binding['agent_id']??0));
     try{
         $scope=vp3_initiative_tools_current_v1($pdo,$user,$binding,$evidence);
-        $catalog=vp3_initiative_tools_catalog_v1($pdo,$scope['user'],$binding,$evidence);$tool=$job['tool'];$entry=$catalog[$tool]??null;
+        $proposalOnly=$job['tool']==='canvas.prepare'&&$specialistRuntime?->specialist()==='app-suggestions';
+        $catalog=vp3_initiative_tools_catalog_v1($pdo,$scope['user'],$binding,$evidence,$proposalOnly);$tool=$job['tool'];$entry=$catalog[$tool]??null;
         if(!$entry||empty($entry['ready'])||$tool==='work.prepare_private')throw new RuntimeException('This Initiative tool is not currently available.',403);
         if(isset($entry['source_refs'])&&!in_array($job['primary'],$entry['source_refs'],true))throw new RuntimeException('This tool does not accept the selected source.',409);
         vp3_initiative_brainstorm_tool_scope_v1($job,$catalog);

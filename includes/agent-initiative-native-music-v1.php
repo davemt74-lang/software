@@ -52,7 +52,7 @@ function vp3_initiative_native_music_episodes_v1(array $plays): array
 }
 
 /** Only the existing public name tied to the exact catalog identity can leave the owner scope. */
-function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeImmutable $now,?array $selectedRefs,array &$coverage,bool $archiveIdentity=false): array
+function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeImmutable $now,?array $selectedRefs,array &$coverage,bool $archiveIdentity=false,bool $privateListening=false): array
 {
     $family='native_artist_research';
     $prefix='native-artist-interest:';
@@ -82,7 +82,10 @@ function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeI
             ORDER BY s.started_at DESC,s.id DESC LIMIT 180");
         $q->execute([$owner,$since,$until]);
         $groups=[];$tracks=[];
-        foreach(array_reverse($q->fetchAll(PDO::FETCH_ASSOC)) as $row){
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $exclude=$privateListening?vp3_native_music_exclusions_v5($pdo,$scope,$rows,$at):[];
+        foreach(array_reverse($rows) as $row){
+            if(isset($exclude[(int)$row['track_id']]))continue;
             $name=trim((string)$row['display_name']);
             if(!vp3_topic_research_subject_valid_v1($name)||!preg_match('/\p{L}/u',$name))continue;
             $ref=$prefix.hash('sha256',mb_strtolower($name));
@@ -134,4 +137,28 @@ function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeI
         $coverage[$family]='unavailable';
         return [];
     }
+}
+
+/** Restrict private discovery to the retained play window. A deliberate Next is a reason for caution, never a dislike. */
+function vp3_native_music_exclusions_v5(PDO $db,array $scope,array $plays,int $time):array
+{
+    if(!$plays)return [];
+    require_once __DIR__.'/schema-metadata.php';
+    $keys=[];$exclude=[];
+    foreach($plays as $play)$keys[hash('sha256',(string)$play['track_id'])]=(int)$play['track_id'];
+    $args=implode(',',array_fill(0,count($keys),'?'));
+    $owner=(int)$scope['user']['id'];
+    if(schema_metadata_table_exists($db,'music_preferences_v1')){
+        $q=$db->prepare("SELECT source_key FROM music_preferences_v1 WHERE owner_user_id=? AND source='vp3'
+            AND preference='dislike' AND source_key IN ($args)");
+        $q->execute([$owner,...array_keys($keys)]);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $key)$exclude[$keys[$key]]=true;
+    }
+    if(schema_metadata_table_exists($db,'music_deliberate_skips_v1')){
+        $q=$db->prepare("SELECT DISTINCT source_key FROM music_deliberate_skips_v1 WHERE owner_user_id=? AND source='vp3'
+            AND agent_id=? AND conversation_id=? AND created_at BETWEEN ? AND ? AND source_key IN ($args)");
+        $q->execute([$owner,$scope['agent_id'],$scope['conversation_id'],$time-7*86400,$time,...array_keys($keys)]);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $key)$exclude[$keys[$key]]=true;
+    }
+    return $exclude;
 }

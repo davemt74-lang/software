@@ -28,6 +28,31 @@
   let accountError = null;
   let timer = 0;
   let profileAttentionTimer = 0;
+  function reviewDetails(check){
+    if(!check)return [];
+    const coverage={ready:'Complete',limited:'Partial',unconfigured:'Source inactive',unavailable:'Read failed',
+      invalid:'Record unavailable',queue_only:'Work queue only',unobserved:'Awaiting first inspection'};
+    const pairs=[['Coverage',Object.hasOwn(coverage,check.coverage)?coverage[check.coverage]:'Unknown']];
+    for(const [k,label] of [['attempt','Last attempt'],['checked','Last verified inspection'],['due','Original deadline'],['retry','Retry']]){
+      const value=check[k]&&initiativeDebugTime(check[k]);
+      if(value&&value!=='—')pairs.push([label,value]);
+    }
+    if(check.checking===true)pairs.push(['Inspection','In progress']);
+    if(check.awaiting_ob1===true)pairs.push(['Handoff','Waiting for OB1']);
+    if(check.pending===true)pairs.push(['Other work','Pending']);
+    if(check.brief){
+      const brief=check.brief;
+      const states={queued:'Queued',approved:'Queued',executing:'In progress',failed:'Failed',completed:'Completed',
+        held_for_new_brief:'Waiting for changed evidence',unavailable:'Unavailable'};
+      const elapsed=value=>Number.isSafeInteger(value)&&value>=0?value+'s':null;
+      if(Object.hasOwn(states,brief.state))pairs.push(['Brainstorm',states[brief.state]]);
+      if(elapsed(brief.queued_seconds))pairs.push(['Time in queue',elapsed(brief.queued_seconds)]);
+      pairs.push(['Oldest dated source',elapsed(brief.oldest_dated_source_seconds)??'Unknown']);
+      if(Number.isSafeInteger(brief.replacement_count)&&brief.replacement_count>=0&&brief.replacement_count<=2)
+        pairs.push(['Replacements',String(brief.replacement_count)]);
+    }
+    return pairs;
+  }
   function refreshProfileAttention() {
     if (state && !pageController.signal.aborted && !document.hidden) void window.STONEFELLOW_NOTIFICATION_CENTER?.pollProfileAttention?.();
   }
@@ -606,6 +631,18 @@
       }
     }
 
+    const reviews=engagement.role_reviews;
+    if(reviews?.roles){
+      const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'—';
+      rows.push(['Specialist reviews',count(reviews.overdue)+' due · '+count(reviews.oldest_wait_seconds)+'s oldest wait · '+
+        count(reviews.awaiting_ob1)+' awaiting OB1 · '+count(reviews.invalid)+' damaged records']);
+      for(const [family] of debugSpecialists){
+        const check=reviews.roles[family];
+        if(!check)continue;
+        const details=reviewDetails(check);
+        if(details.length)rows.push([label('specialist',family)+' review',details.map(([k,v])=>k+' '+v).join(' · ')]);
+      }
+    }else if(reviews===null)rows.push(['Specialist reviews','Review records unavailable']);
     const scan = engagement.specialist_scan;
     if (time(scan?.at) !== '—') {
       rows.push(['Specialist counts','Findings and rule matches are from the saved scan below.']);
@@ -661,12 +698,14 @@
       rows.push(['Current Curiosity Chat rule',label('rule_action',engagement.curiosity_rule)]);
     }
 
-    for (const [lane,name] of [['app_suggestions','App Suggestions'],['research','Research'],['missions','Missions'],['media_images','Media image concepts']]) {
+    for (const [lane,name] of [['app_suggestions','App Suggestions'],['research','Research'],['missions','Missions'],['media_images','Media image concepts'],
+      ['curiosity_analysis','Curiosity'],['brainstorm','Brainstorm']]) {
       const check = engagement.opportunity_checks?.[lane];
       if (!label('opportunity_check',check?.state)) continue;
       const checkedAt = time(check.at);
       const details = [label('opportunity_check',check.state)];
-      if (checkedAt !== '—') details.push(checkedAt);
+      if (checkedAt !== '—') details.push('Attempt ' + checkedAt);
+      if (check.verified_at && time(check.verified_at) !== '—') details.push('Last completed check ' + time(check.verified_at));
       rows.push([name + ' opportunity check',details.join(' · ')]);
       if (['source_check','opportunity_check'].includes(check.failure?.phase)) {
         rows.push([name + ' failed while',check.failure.phase === 'source_check' ? 'Checking current sources' : 'Evaluating opportunities']);
@@ -1435,6 +1474,7 @@
         ? 'Could not verify' : workerState],
       ['Last server sweep attempt',time(health.runner_last_attempt_at)],
       ['Last successful server sweep',time(health.runner_last_success_at)],
+      ...(health.runner_service_result==='partial'?[['Scheduled work','Some checks failed during the last sweep']]:[]),
       ['Last open-Chat tick',time(health.foreground_last_tick_at)],
       ['Last saved proactive post',saved?.delivery === 'posted' && debugPostIdentity(saved)
         ? time(saved.at) + ' · Message ' + saved.message_id : 'Could not verify'],
@@ -1836,10 +1876,48 @@
       }
       return view('inactive','No current work verified');
     }
+    const review=engagement.owner_review?.roles?.[id];
+    if(review&&Object.hasOwn(ownerReviewLabels,review.state)){
+      const [tone,label]=ownerReviewLabels[review.state];
+      const details=[['Last completed',review.checked],['Attempt',review.attempt],['Next review',review.next],
+        ['Reviewed by OB1',review.reviewed_by_ob1]].filter(([,at])=>Number.isSafeInteger(at)&&at>0&&at<1e11)
+        .map(([name,at])=>[name,initiativeDebugTime(new Date(at*1000).toISOString())]);
+      return {...view(tone,label),details};
+    }
     if (scan?.coverage === 'ready') return view('checked','Last scan complete');
     if (scan?.coverage === 'limited') return view('checked','Partially checked');
     if (assignment?.status === 'completed') return view('checked','Last work completed');
     return view('inactive','No activity verified');
+  }
+
+  const ownerReviewLabels={
+    retrying:['error','Review retry scheduled'],unavailable:['error','Review unavailable'],
+    limited:['waiting','Partial review'],reviewing:['waiting','Review in progress'],
+    awaiting_ob1:['waiting','Waiting for OB1'],due:['waiting','Review due'],quiet:['checked','Checked · Quiet'],
+    reviewed:['checked','Finding reviewed'],assessed:['checked','Assessment saved'],
+    awaiting_review:['inactive','No completed review'],awaiting_assessment:['inactive','Awaiting assessment'],
+    unconfigured:['inactive','Source not configured'],queue_only:['waiting','Only the queue was checked'],
+    on_request:['inactive','On request'],paused:['inactive','Paused']
+  };
+  function ownerReviewLines(view){
+    if(!view)return [];
+    const status=['ready','partial','upgrade_required','unavailable','inactive'].includes(view.state)?view.state:'unavailable';
+    const lines=['','OB1 review · '+status.replaceAll('_',' ')+(view.quiet===true?' · Quiet hours':'')];
+    if(!Array.isArray(view.items))return lines;
+    const valid=value=>/^[a-z_]{2,25}$/.test(value||'')?value.replaceAll('_',' '):'unknown';
+    const devices=items=>Array.isArray(items)&&items.length?items.map(valid).join(', '):'no receipt';
+    for(const phone of (Array.isArray(view.phone)?view.phone:[]).slice(0,8)){
+      if(Number.isSafeInteger(phone?.message)&&phone.message>0)lines.push('Message '+phone.message+' · Main push '+
+        devices(phone.channels?.main_push)+' · Paired phone '+devices(phone.channels?.phone_push));
+    }
+    for(const item of view.items.slice(0,64)){
+      if(!/^[a-f0-9]{12}$/.test(item?.id)||!debugSpecialists.some(([id])=>id===item.role))continue;
+      const c=item.channels;
+      lines.push([item.id,item.role,valid(item.priority),valid(item.route),valid(item.response),valid(item.outcome),
+        ...(item.execution?['Preparation '+valid(item.execution),item.verified?'Result verified':'Result unconfirmed']:[]),
+        ...(c?['Voice '+valid(c.voice),'Main push '+devices(c.main_push),'Phone '+devices(c.phone_push)]:[])].join(' · '));
+    }
+    return lines;
   }
 
   function createDebugActivity(current,container) {
@@ -2028,6 +2106,7 @@
     const matches = Number.isSafeInteger(scan?.chat_matches) && scan.chat_matches >= 0 ? String(scan.chat_matches) : '';
     const pairs = [
       ...mailboxPairs,
+      ...reviewDetails(engagement.role_reviews?.roles?.[id]),
       ...(signal?.details || []),
       ['Source coverage',debugCoverage[scan?.coverage]],['Source findings',findings],
       ['Last source scan',scan && initiativeDebugTime(engagement.specialist_scan?.at)],
@@ -2213,7 +2292,15 @@
     const roster = debugSpecialists.map(([id,name]) => {
       const signal=signals.get(id),job=current.snapshot?.engagement?.specialist_jobs?.[id];
       const read=reportReads.get(id);
+      const role=current.snapshot?.engagement?.owner_review?.roles?.[id];
       const parts=[name+': '+(signal?.label||'No activity verified'),'Panel: '+readLabel(read)];
+      if(role&&Object.hasOwn(ownerReviewLabels,role.state)){
+        parts.push(ownerReviewLabels[role.state][1]);
+        for(const [field,title] of [['attempt','Attempt'],['checked','Completed'],['next','Next review'],['reviewed_by_ob1','OB1 read']]){
+          if(Number.isSafeInteger(role[field])&&role[field]>0&&role[field]<1e11)
+            parts.push(title+' '+initiativeDebugTime(new Date(role[field]*1000).toISOString()));
+        }
+      }
       if (id==='image-generator'&&reportReads.has('image-history'))parts.push('Image history: '+readLabel(reportReads.get('image-history')));
       if (id==='tasks'&&reportReads.has('tasks-inventory'))parts.push('Task inventory: '+readLabel(reportReads.get('tasks-inventory')));
       if(debugDashboardId(job?.run_id))parts.push('Run '+job.run_id);
@@ -2251,7 +2338,7 @@
     const opened=Number.isFinite(performance.timeOrigin)?initiativeDebugTime(new Date(performance.timeOrigin).toISOString()):'Unavailable';
     report.current=['Browser observed · '+initiativeDebugTime(new Date().toISOString()),'Report updated · '+captured,'Page navigation started · '+opened,
       'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
-        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'','Specialists in this build',...roster,
+        (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'','Specialists in this build',...roster,...ownerReviewLines(current.snapshot?.engagement?.owner_review),
       ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;

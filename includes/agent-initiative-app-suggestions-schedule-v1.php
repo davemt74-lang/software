@@ -75,6 +75,7 @@ function vp3_initiative_schedule_direct_canvas_v1(PDO $pdo,array $user,array $bi
         vp3_initiative_owner_lock_v1($pdo,$user);
         $live=vp3_initiative_access_v1($pdo,$user,$binding);
         $owner=(int)$live['id'];$agent=vp3_initiative_binding_agent_v1($binding);
+        if(!vp3_specialist_runtime_access_v1($pdo,$live,'app-suggestions',true)['allowed'])return 'not_ready';
         if(vp3_initiative_canvas_discovery_pending_v1($pdo,$owner,$binding))return 'already_handled';
         $mail=[];$mailFailed=false;
         try{$mail=vp3_initiative_email_canvas_evidence_v1($pdo,$live,$binding);}
@@ -99,7 +100,7 @@ function vp3_initiative_schedule_direct_canvas_v1(PDO $pdo,array $user,array $bi
                 if(vp3_initiative_canvas_proposal_exists_v1($pdo,$owner,$binding,$ref,$revision))continue;
                 $hash=hash('sha256',json_encode([$binding,'canvas.prepare',$ref,$sources],JSON_THROW_ON_ERROR));
             }
-            if(!vp3_initiative_canvas_readiness_v1($pdo,$live,$binding)['ready'])return 'not_ready';
+            if(!vp3_initiative_canvas_readiness_v1($pdo,$live,$binding,true)['ready'])return 'not_ready';
             $work=['binding'=>$binding,'sources'=>$sources,'canonical_sources'=>$sources,'capability_sources'=>[],
                 'tool'=>'canvas.prepare','primary'=>$ref,'opportunity_lane'=>'app_suggestions','report'=>true,
                 'focus'=>$email?'Propose a private board for the verified recurring email deadlines.'
@@ -161,7 +162,7 @@ function vp3_initiative_schedule_app_suggestions_v1(PDO $pdo,array $user,array $
         $direct=vp3_initiative_schedule_direct_canvas_v1($pdo,$live,$binding);
         if(in_array($direct,['queued','not_ready'],true))return $direct;
         if(vp3_initiative_canvas_discovery_pending_v1($pdo,$owner,$binding))return 'already_handled';
-        if(!vp3_initiative_canvas_readiness_v1($pdo,$live,$binding)['ready'])return 'not_ready';
+        if(!vp3_initiative_canvas_readiness_v1($pdo,$live,$binding,true)['ready'])return 'not_ready';
 
         $coverage=[];$now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
         $available=[];

@@ -42,9 +42,22 @@ declare(strict_types=1);
     $interview=$upload($shots[0],$video,'video/webm');$retry=$review('retake',$reviewFields($interview,0,['instructions'=>'Repeat the answer.']));
     review_ok(array_column($read()['shots'],'state')===['retake_requested','completed','planned','planned','planned'],'reopening shows a live retake request and an approved take beside the three unsent shots');
     $replacement=$upload($shots[0],$video,'video/webm',$retry['retake']['request_ref']);$review('approve',$reviewFields($replacement,0));
+    $progress=$ownerCall('detail',['id'=>$pid]);
+    review_ok($progress['progress']['completed']===2 && $progress['progress']['required']===5 &&
+        $progress['progress']['unassigned']===3 && $progress['progress']['percent']===40 &&
+        array_column($progress['stories'],null,'id')[$sid]['progress']===$progress['progress'],
+        'two approved assignments leave three planned shots outstanding in both production and story progress');
     $ownerCall('shot_list_send',$send($read()['token'],[$shots[2]['id'],$shots[3]['id']]));
     $photo=$upload($shots[2],$png,'image/png');$review('approve',$reviewFields($photo,0));
     $upload($shots[3],$video,'video/webm');
+    $wrong=vp3_production_row_v1($pdo,1,'task',$shots[2]['id']);
+    $wrong['media_type']='video';
+    $mismatch=vp3_production_task_view_v1($pdo,1,$wrong);
+    review_ok($mismatch['state']==='type_mismatch'&&vp3_production_progress_v1([$mismatch])['needs_attention']===1,
+        'an approved photo does not complete a request for video');
+    $wrong['media_type']='photo';++$wrong['conversation_id'];
+    review_ok(vp3_production_task_view_v1($pdo,1,$wrong)['state']==='media_unavailable',
+        'a different private Chat cannot reuse the original receipt');
     $matchScope=$scope+['task_id'=>$shots[0]['id']];
     $match=static fn()=>$ownerCall('shot_match_read',$matchScope);
     $mark=$matchScope+['asset_id'=>$replacement['asset_id'],'expected_ms'=>0,'frame_ms'=>500];
@@ -72,6 +85,11 @@ declare(strict_types=1);
     $timeline=vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$draft['draft']['id']))['timeline'];
     review_ok($again['replayed'] && $again['draft']===$draft['draft'] && array_column($timeline,'source_id')===array_column($preview['takes'],'asset_id')
         && array_column($timeline,'start')===[0,1],'retry opens the same editable draft with the selected shot sequence on its native timeline');
+    $exportPlan=['clips'=>[['input'=>'asset:'.$replacement['asset_id'],'from'=>0,'to'=>30],
+        ['input'=>'asset:'.$wide['asset_id'],'from'=>30,'to'=>60],
+        ['input'=>'asset:'.$replacement['asset_id'],'from'=>90,'to'=>120]]];
+    $reviewCut=static fn($plan)=>vp3_cut_conflicts_v5($pdo,1,$draft['draft']['id'],$plan);
+    review_ok($reviewCut($exportPlan)===[],'an exact approved selection is current across repeated uses');
     $newOrder=[$shots[1],$shots[0],...array_slice($shots,2)];
     $ownerCall('shot_list_save',$save($read()['token'],$newOrder));
     review_reject(fn()=>$cut(array_replace($input,['operation_id'=>$id()]),$scope),409,'a reordered story requires a new preview before creating another draft');
@@ -107,6 +125,17 @@ declare(strict_types=1);
     review_reject(fn()=>$ownerCall('shot_pickup_choose',array_replace($choose,['task_id'=>$shots[1]['id']])),404,'a pickup cannot be selected from a different shot');
     review_reject(fn()=>vp3_production_owner_v1($pdo,2,'shot_pickup_choose',$choose,static fn()=>true),404,'another owner cannot choose a pickup');
     $selected=$ownerCall('shot_pickup_choose',$choose);
+    $obsolete=$reviewCut($exportPlan);
+    require_once dirname(__DIR__,2).'/includes/agent-specialist-creative-v5.php';
+    $affected=static function()use($pdo,$scopeShot){
+        $t=vp3_production_row_v1($pdo,1,'task',$scopeShot['task_id']);
+        return vp3_video_dependencies_v5($pdo,1,$t,vp3_cut_source_v5($pdo,1,$t));
+    };
+    review_ok(in_array('take_changed',array_column($affected(),'status'),true),
+        'Video independently discovers the affected passage in a saved private draft');
+    review_ok(array_column($obsolete,'from_frame')===[0,90]&&array_column($obsolete,'to_frame')===[30,120]
+        &&$reviewCut(['clips'=>[$exportPlan['clips'][1]]])===[],
+        'only the two affected passages need a new cut review, an independent use of the wide shot remains current');
     review_ok($selected['asset_id']!==$native && $ownerCall('shot_pickup_choose',$choose)['asset_id']===$selected['asset_id'],'one explicit choice selects the pickup and a retry preserves it');
     review_reject(fn()=>$ownerCall('shot_pickup_choose',array_replace($choose,['pickup_id'=>$first['pickup_id']])),409,'a second device cannot select an obsolete candidate');
     review_ok(in_array($selected['asset_id'],array_column(vp3_video_rough_cut_story_preview_v1($pdo,1,$scope)['takes'],'asset_id'),true)
@@ -126,6 +155,10 @@ declare(strict_types=1);
         'takes'=>array_map(static fn($r)=>array_intersect_key($r,$keys),$cutWithPickup['takes'])],$scope);
     $priorTimeline=vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$existing['draft']['id']))['timeline'];
     $restored=$select($h,$native);
+    $changedDrafts=array_column(array_filter($affected(),static fn($item)=>$item['status']==='take_changed'),'draft');
+    review_ok(!$reviewCut($exportPlan)&&!in_array($draft['draft']['id'],$changedDrafts,true)
+        &&in_array($existing['draft']['id'],$changedDrafts,true),
+        'restoring the original clears only that cut and flags the newer draft which uses the replacement');
     review_ok($restored['approved_asset']===$native && $select($h,$native)===$restored && $match()['frame_ms']===500,'restoring the original is idempotent and recovers its reference frame');
     $next=array_column(vp3_video_rough_cut_story_preview_v1($pdo,1,$scope)['takes'],'asset_id');
     review_ok(in_array($native,$next,true) && !in_array($picked,$next,true) && in_array($picked,array_column($priorTimeline,'source_id'),true)

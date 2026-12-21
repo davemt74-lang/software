@@ -20,6 +20,16 @@ canvas_pipeline_check($task!==null&&$task['subject']==='Confirm vendor delivery 
 canvas_pipeline_check(vp3_initiative_schedule_media_images_v1($pdo,$owner,$policy,$now)==='no_opportunity',
     'Watch keeps a verified report from scheduling a written concept');
 coordination_fixture_rule($pdo,$owner,'media','image_concept','ask');
+require_once dirname(__DIR__).'/includes/agent-specialist-creative-v5.php';
+$alternate=array_replace($task,['subject'=>'Confirm vendor DELIVERY, before rehearsal!','origin'=>'research']);
+canvas_pipeline_check(vp3_visual_subject_key_v5($task,7,11)===vp3_visual_subject_key_v5($alternate,7,11)
+    &&vp3_visual_subject_key_v5($task,7,11)!==vp3_visual_subject_key_v5($alternate,7,12),
+    'two sources for one brief share a private concept without crossing Chats');
+canvas_pipeline_check(vp3_visual_subject_key_v5($task,7,11)!==vp3_visual_subject_key_v5(array_replace($task,['scene'=>'a stage after the audience leaves']),7,11),
+    'a different visual treatment of the same subject remains a distinct private idea');
+[$coverageD,$reviewD]=vp3_creative_visuals_v5($pdo,['user'=>$owner,'agent_id'=>7,'conversation_id'=>11,'principal'=>$principal],$policy,$now);
+canvas_pipeline_check(in_array($coverageD,['ready','limited'],true)&&in_array($task['subject'],array_column($reviewD,'subject'),true)
+    &&!coordination_fixture_runs('image.prepare',$ref),'a private review discovers a grounded concept without scheduling a tool');
 canvas_pipeline_check(vp3_initiative_schedule_media_images_v1($pdo,$owner,$policy,$now)==='queued',
     'the regular scheduler admits a concept without playback');
 $run=coordination_fixture_runs('image.prepare',$ref)[0]??null;

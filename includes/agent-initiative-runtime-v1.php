@@ -70,7 +70,7 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     $recentFailure=$failuresOnly?'COALESCE(r.completed_at,r.updated_at) DESC,':'';
     // Queue timestamps use the database wall clock. Leases and retries are already UTC.
     $checkpoint=vp3_initiative_db_wall_epoch_sql_v1($pdo,'COALESCE(r.updated_at,r.created_at)');
-    $sql="SELECT r.*,$checkpoint AS checkpoint_epoch FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
+    $sql="SELECT r.*,$checkpoint AS checkpoint_epoch,$oldest AS created_epoch FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
         AND r.source_kind='agent_initiative' AND r.execution_target='cloud'
         AND r.capability_key IN ('initiative.plan','initiative.prepare')
         AND CAST(".$value('$.binding.conversation_id')." AS CHAR)=? AND ".$value('$.binding.revision')."=?
@@ -420,7 +420,7 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         default=>null,
     };
     $reasonCode=$reason!==null?$storedError:match($receipt['failure_cause']??null){
-        'access_changed','source_changed','conflict','invalid_data','storage_error'=>$receipt['failure_cause'],
+        'access_changed','source_changed','conflict','invalid_data','storage_error','context_limit'=>$receipt['failure_cause'],
         default=>'unconfirmed',
     };
     $reason??=match($reasonCode){
@@ -428,6 +428,7 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         'source_changed'=>'The source records changed before the result could be verified.',
         'conflict'=>'An execution check detected a conflict with current state.',
         'invalid_data'=>'Data failed validation at the recorded step.',
+        'context_limit'=>'The combined plan exceeded 200,000 bytes. VP3 kept the instructions intact and stopped before sending that request.',
         'storage_error'=>'A database operation failed at the recorded step.',
         default=>($receipt['effect_state']??null)==='tool_result_withheld'
             ?'The tool returned a result, but Initiative could not verify or deliver it.'
@@ -534,6 +535,7 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
                 $health['background_check']=vp3_initiative_wake_status_v1((int)$live['id'],$agentId,$cid,$policy['revision']);
             }
             $health['runner_last_attempt_at']=$runner['last_attempt_at']??'';
+            if(isset($runner['service_result']))$health['runner_service_result']=$runner['service_result'];
             $health['runner_state']=$runner['state'];$health['runner_last_success_at']=$runner['last_success_at'];
             $tick=vp3_initiative_foreground_tick_v1($live,$policy);
             $health['foreground_last_tick_at']=$tick['at']??'';

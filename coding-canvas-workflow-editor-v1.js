@@ -27,9 +27,10 @@
       box.hidden=!c?.canvasId;
       if(!busy())list.replaceChildren(...(c?.checks??[]).map((check,index)=>{
         const row=node('div','','vp3-coding-workflow-row');row.append(node('strong',check.name),node('p',check.steps.length+' actions · '+(check.persist?'checks saved data after reload':'temporary test data'),'vp3-coding-canvas-description'));
-        const remove=button('Remove '+check.name,()=>void saveChecks((context()?.checks??[]).filter((_,i)=>i!==index)));remove.disabled=!available||c.blocked||Boolean(cycle);row.append(remove);return row;
+        const remove=button('Remove '+check.name,()=>void saveChecks((context()?.checks??[]).filter((_,i)=>i!==index)));remove.disabled=!available||c.blocked||Boolean(cycle)||index<(c.change?.fixed??0);
+        if(c.change&&index<c.change.fixed)remove.textContent=index<c.change.inherited?'Prior check':'Requested change';row.append(remove);return row;
       }));
-      record.disabled=!available||c.blocked||Boolean(cycle)||busy()||(c.checks?.length??0)>=3;
+      record.disabled=!available||c.blocked||Boolean(cycle)||busy()||(c.checks?.length??0)>=(c.change?12:3);
       cancelButton.hidden=!cycle;cancelButton.textContent=cycle?.phase==='waiting'?'Stop repair':'Stop check';
       builder.hidden=!recording&&!saving;
       for(const input of [name.input,expected.input,persist.input])input.disabled=Boolean(saving);
@@ -75,7 +76,7 @@
       }finally{if(turn===generation){refresh();onChanged();}}
     }
     function startRecording(){
-      const c=context();if(!c?.editable||!c.ready||c.blocked||busy()||cycle||(c.checks?.length??0)>=3)return;
+      const c=context();if(!c?.editable||!c.ready||c.blocked||busy()||cycle||(c.checks?.length??0)>=(c.change?12:3))return;
       generation++;recording={context:c,steps:[]};message='Recording with empty app data and sample sources. The working app is kept.';
       name.input.value='';expected.input.value='';persist.input.checked=false;
       onReveal();preview({mode:'record',state:{}});refresh();onChanged();name.input.focus();

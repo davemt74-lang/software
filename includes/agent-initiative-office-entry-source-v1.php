@@ -6,16 +6,16 @@ require_once __DIR__.'/agent-initiative-task-lists-v1.php';
 require_once __DIR__.'/agent-commerce-recovery-pa2.php';
 
 /** The per-entry review reads one saved source, independent of proactive discovery. */
-function vp3_initiative_office_entry_source_v1(PDO $pdo,array $scope,array $binding,string $ref): ?array
+function vp3_initiative_office_entry_source_v1(PDO $pdo,array $scope,array $binding,string $ref,?int $detailAfter=null): ?array
 {
     $listId=vp3_initiative_task_list_id_v1($ref);
     $selector=$listId===null?vp3_initiative_office_ref_v1($ref):null;
     if($listId===null&&!in_array($selector['family']??null,['task','reminder'],true))return null;
 
-    $read=static function()use($pdo,$scope,$binding,$ref,$listId,$selector):?array{
+    $read=static function()use($pdo,$scope,$binding,$ref,$listId,$selector,$detailAfter):?array{
         if($listId!==null){
             $scope=vp3_initiative_task_list_scope_v1($pdo,$scope,$binding);
-            return vp3_initiative_office_entry_list_source_v1($pdo,$scope,$ref,$listId);
+            return vp3_initiative_office_entry_list_source_v1($pdo,$scope,$ref,$listId,$detailAfter);
         }
 
         $scope=vp3_initiative_office_scope_v1($pdo,$scope,$binding);
@@ -76,7 +76,7 @@ function vp3_initiative_office_entry_list_context_v1(PDO $pdo,array $scope,int $
 }
 
 /** Hash each authorized member while retaining only the possible model sample. */
-function vp3_initiative_office_entry_list_source_v1(PDO $pdo,array $scope,string $ref,int $id): ?array
+function vp3_initiative_office_entry_list_source_v1(PDO $pdo,array $scope,string $ref,int $id,?int $detailAfter=null): ?array
 {
     $list=vp3_initiative_task_list_row_v1($pdo,$scope,$id);
     if($list===null)return null;
@@ -90,7 +90,7 @@ function vp3_initiative_office_entry_list_source_v1(PDO $pdo,array $scope,string
     hash_update($digest,json_encode(['initiative-office-entry-list-v1',$ref,$owner,$agent,$list['name']],JSON_THROW_ON_ERROR)."\n");
     $members=vp3_initiative_task_list_member_rows_v1($pdo,$scope,$id,false);
     $counts=array_fill_keys(['open','in_progress','waiting','completed','cancelled'],0);
-    $total=0;$open=[];$closed=[];
+    $total=0;$open=[];$closed=[];$detail=[];
     while($row=$members->fetch(PDO::FETCH_ASSOC)){
         $row['_controls']=vp3_task_controls_state_v1($pdo,(int)$scope['user']['id'],$scope['agent_id'],'task',(int)$row['id']);if($row['_controls']['archived_at']!==null)continue;
         if(!vp3_task_list_task_allowed_v1($pdo,$scope['user'],$principal,(int)$row['id']))continue;
@@ -98,8 +98,10 @@ function vp3_initiative_office_entry_list_source_v1(PDO $pdo,array $scope,string
         hash_update($digest,json_encode($semantic,JSON_THROW_ON_ERROR)."\n");
         $counts[$item['status']]++;
         $item['assigned_to_someone_else']=$item['assigned_user_id']>0&&$item['assigned_user_id']!==$owner;
-        $item['content_truncated']=strlen($semantic['text'])>600;
+        $item['content_truncated']=strlen($semantic['text'])>600||strlen($semantic['title'])>500
+            ||strlen((string)$semantic['due_at'])>100;
         unset($item['assigned_user_id']);
+        if($detailAfter!==null&&$total>$detailAfter&&count($detail)<20)$detail[]=$item;
         if(in_array($item['status'],['completed','cancelled'],true)){
             if(count($closed)<20)$closed[]=$item;
         }elseif(count($open)<20){
@@ -114,6 +116,18 @@ function vp3_initiative_office_entry_list_source_v1(PDO $pdo,array $scope,string
         'members'=>[...$open,...$closed],'progress'=>$progress,'order'=>'canonical membership creation time, then task id'],true);
     $limited=$record['coverage']['item_sample']==='limited'||in_array(true,array_column($record['items'],'content_truncated'),true);
 
+    if($detailAfter!==null){
+        // A separate, contiguous view. Changing the planner position must not change an
+        // existing Office report, its source revision, its child task or its delivery.
+        $items=[];$bytes=0;
+        foreach($detail as $member){
+            $bytes+=strlen(json_encode($member,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))+1;
+            if($bytes>6400)break;
+            $items[]=$member;
+        }
+        $record['detail_page']=['after'=>$detailAfter,'through'=>$detailAfter+count($items),
+            'authorized_count'=>$total,'items'=>$items,'shortened'=>in_array(true,array_column($items,'content_truncated'),true)];
+    }
     return ['ref'=>$ref,'kind'=>'task_list','tool'=>'tasks.lists.read','revision'=>hash_final($digest),
         'title'=>mb_substr($title,0,170),'record'=>$record,'closed'=>$progress['unresolved']===0,
         'limited'=>$limited,'url'=>url('/chat.php')];

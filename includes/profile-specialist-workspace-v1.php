@@ -230,8 +230,7 @@ function vp3_profile_workspace_action_v1(PDO $pdo,array $scope,array $input,?cal
     if(($turnId===0)!==($revision===0)||($turnId===0&&$operation!=='reply'))throw new RuntimeException('These older conversations support manual replies.',422);
     if(isset($input['prepare_request_id'])&&($turnId===0||$operation!=='reply'))throw new RuntimeException('A reviewed draft requires its exact accepted visitor turn.',422);
     $scope=vp3_profile_workspace_fresh_v1($pdo,$scope,$sessionGuard);$owner=(int)$scope['user']['id'];
-    if(!$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-    $result=vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$scope,$cid,$turnId,$revision,$request,$operation,$message,$input,$owner,$sessionGuard){
+    $result=vp3_profile_owner_action_atomic_v1($pdo,function()use($pdo,$scope,$cid,$turnId,$revision,$request,$operation,$message,$input,$owner,$sessionGuard){
         if($turnId===0){
             $live=vp3_profile_owner_reply_lock_v1($pdo,$scope['user']);$conversation=vp3_profile_agent_owner_conversation_v390($pdo,$cid,$owner,true);
             if(!$conversation)throw new RuntimeException('Profile conversation not found.',404);

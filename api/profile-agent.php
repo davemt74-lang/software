@@ -251,8 +251,7 @@ if(in_array($action,$ownerActions,true)){
         $cid=max(0,(int)($input['conversation_id']??0));$reply=trim((string)($input['message']??''));if($reply===''||mb_strlen($reply)>4000)throw new VP3ProfileAgentPublicException('VALIDATION_FAILED','Enter a reply up to 4,000 characters.',422);
         require_once dirname(__DIR__).'/includes/profile-owner-reply-v1.php';
         $requestId=vp3_profile_owner_reply_request_v1($input['request_id']??null);
-        $pdo->beginTransaction();
-        try{
+        [$user,$receipt]=vp3_profile_owner_action_atomic_v1($pdo,static function()use($pdo,$user,$cid,$uid,$requestId,$reply){
             $user=vp3_profile_owner_reply_lock_v1($pdo,$user);
             $conversation=vp3_profile_agent_owner_conversation_v390($pdo,$cid,$uid,true);if(!$conversation)throw new VP3ProfileAgentPublicException('CONVERSATION_NOT_FOUND','Conversation not found.',404);
             $receipt=vp3_profile_owner_reply_recover_v1($pdo,$user,$cid,$requestId,$reply);
@@ -262,8 +261,8 @@ if(in_array($action,$ownerActions,true)){
                     $receipt=vp3_profile_owner_reply_legacy_save_v1($pdo,$user,$conversation,$requestId,$reply);
                 }else $receipt=['message_id'=>(int)$handoff['message_id'],'duplicate'=>$handoff['duplicate']===true];
             }
-            $pdo->commit();
-        }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+            return [$user,$receipt];
+        });
         $messages=profile_agent_messages($pdo,$cid);
         if(personal_capability_has_v242('profile_chat.access',$user))$messages=vp3_profile_chat_attachment_messages_v1($pdo,$messages);
         if(personal_capability_has_v242('profile_chat.access',$user))$messages=vp3_profile_image_edit_messages_v1($pdo,$uid,$cid,$messages,true);

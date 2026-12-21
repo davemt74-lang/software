@@ -7,28 +7,42 @@ require_once __DIR__.'/agent-profile-specialist-v1.php';
 require_once __DIR__.'/agent-product-marketing-summary-v1.php';
 require_once __DIR__.'/agent-specialist-catalog-v1.php';
 
+const VP3_INITIATIVE_EXECUTORS_V3=[
+    'brainstorm.explore'=>'brainstorm',
+    'curiosity.analyze'=>'curiosity',
+    'gmail.prepare_reply'=>'gmail',
+    'tasks.read'=>'tasks',
+    'tasks.lists.read'=>'tasks',
+    'calendar.read'=>'planning',
+    'reminders.read'=>'planning',
+    'artist.research'=>'research',
+    'topic.research'=>'research',
+    'knowledge.search'=>'research',
+    'youtube.playback_offer'=>'media',
+    'playlist.prepare'=>'media',
+    'connected-sites.scan'=>'connected-sites',
+    'canvas.prepare'=>'coding',
+    'image.prepare'=>'image-generator',
+    'workbench.screen.review'=>'image-generator',
+    'missions.prepare'=>'mission',
+    'missions.evidence.read'=>'mission',
+    'workbench.mission.review'=>'mission',
+    'transcripts.read'=>'transcripts',
+    'products.content.prepare'=>'commerce',
+    'workbench.product.review'=>'commerce',
+    'workbench.marketing.review'=>'marketing',
+    'initiative.plan'=>'ob1',
+    'coordination.review'=>'ob1',
+    'work.prepare_private'=>'ob1',
+    'chat.check_in'=>'ob1',
+    'brain.read'=>'ob1',
+    'live.context.read'=>'ob1',
+];
+
 /** Identify the specialist that owns an existing executor. Tool admission stays with its adapter. */
 function vp3_initiative_tool_specialist_v1(string $tool): ?string
 {
-    return match ($tool) {
-        'brainstorm.explore' => 'brainstorm',
-        'curiosity.analyze' => 'curiosity',
-        'gmail.prepare_reply' => 'gmail',
-        'tasks.read', 'tasks.lists.read' => 'tasks',
-        'calendar.read', 'reminders.read' => 'planning',
-        'artist.research', 'topic.research', 'knowledge.search' => 'research',
-        'youtube.playback_offer', 'playlist.prepare' => 'media',
-        'connected-sites.scan' => 'connected-sites',
-        'canvas.prepare' => 'coding',
-        'image.prepare', 'workbench.screen.review' => 'image-generator',
-        'missions.prepare', 'missions.evidence.read', 'workbench.mission.review' => 'mission',
-        'transcripts.read' => 'transcripts',
-        'products.content.prepare', 'workbench.product.review' => 'commerce',
-        'workbench.marketing.review' => 'marketing',
-        'initiative.plan', 'coordination.review', 'work.prepare_private', 'chat.check_in', 'brain.read',
-        'live.context.read' => 'ob1',
-        default => null,
-    };
+    return VP3_INITIATIVE_EXECUTORS_V3[$tool]??null;
 }
 
 /** Attribute a persisted assignment after its existing scope and receipt checks. */
@@ -112,7 +126,8 @@ function vp3_initiative_specialist_catalog_v1(array $tools): array
     }
     foreach ($tools as $id => $tool) {
         if (!is_string($id) || !is_array($tool) || ($tool['ready'] ?? null) !== true) continue;
-        $specialist = vp3_initiative_tool_specialist_v1($id);
+        $specialist = $id==='canvas.prepare'&&($tool['specialist']??null)==='app-suggestions'
+            &&($tool['capability']??null)==='initiative.prepare'?'app-suggestions':vp3_initiative_tool_specialist_v1($id);
         if ($specialist === null) continue;
         $catalog[$specialist]['ready_tools'][] = $id;
         if ($catalog[$specialist]['state'] !== 'coordinator') $catalog[$specialist]['state'] = 'ready';
@@ -121,9 +136,9 @@ function vp3_initiative_specialist_catalog_v1(array $tools): array
 }
 
 /** Label a handoff using only an already verified snapshot and an admitted tool. */
-function vp3_initiative_handoff_view_v1(string $tool,array $sources,array $evidence): ?array
+function vp3_initiative_handoff_view_v1(string $tool,array $sources,array $evidence,bool $appProposal=false): ?array
 {
-    $to=vp3_initiative_tool_specialist_v1($tool);
+    $to=$appProposal&&$tool==='canvas.prepare'?'app-suggestions':vp3_initiative_tool_specialist_v1($tool);
     if($to===null)return null;
     $specialists=vp3_initiative_specialist_catalog_v1([]);
     $from=[];

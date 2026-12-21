@@ -152,9 +152,19 @@ function vp3_ad_live_sql(string $joins=''): string
         WHERE c.status='active' AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id) AND (c.product_id IS NULL OR p.is_active=1)";
 }
 
+// Keep option tracking optional for campaigns with no configured variants.
+// Filter before choosing a winner. Restock watches and owner previews can still open.
+function vp3_ad_stock_blocked_sql_v5():string
+{
+    if(!table_exists('vp3_ad_variants'))return '0';
+    $same='v.campaign=c.id AND v.revision=c.revision AND v.brand=c.owner_user_id';
+    return "(EXISTS(SELECT 1 FROM vp3_ad_variants v WHERE $same)
+        AND NOT EXISTS(SELECT 1 FROM vp3_ad_variants v WHERE $same AND v.active=1 AND v.stock>0))";
+}
+
 const AD_DELIVERY_BLOCKERS = [
     'account'=>'Brand account inactive','draft'=>'Unpublished draft','paused'=>'Campaign paused',
-    'hold'=>'Admin hold','product'=>'Catalog product unavailable','funds'=>'Insufficient brand balance',
+    'hold'=>'Admin hold','stock'=>'No listed option in stock','product'=>'Catalog product unavailable','funds'=>'Insufficient brand balance',
     'budget_pause'=>'Budget delivery paused','daily'=>'Daily limit','lifetime'=>'Lifetime limit',
 ];
 
@@ -163,6 +173,7 @@ function ad_owner_delivery_status(PDO $db, int $owner, int $now): array
 {
     $rows = ad_query($db, 'SELECT c.id,c.revision,c.brief,c.status,c.product_id,c.ppr,c.ppc,
         u.is_active AS owner_active,p.is_active AS product_active,h.reason AS hold_reason,w.balance,
+        '.vp3_ad_stock_blocked_sql_v5().' AS stock_blocked,
         b.paused,b.daily_cap,b.lifetime_cap,b.spent,b.day_start,b.day_spent
         FROM vp3_ad_campaigns_v1 c JOIN users u ON u.id=c.owner_user_id
         LEFT JOIN agent_commerce_products_v800 p ON p.id=c.product_id AND p.owner_user_id=c.owner_user_id
@@ -179,6 +190,7 @@ function ad_owner_delivery_status(PDO $db, int $owner, int $now): array
         if ($row['status'] !== 'active') $blocked[] = $row['status'] === 'paused' ? 'paused' : 'draft';
         if ($row['hold_reason'] !== null) $blocked[] = 'hold';
         if ($row['product_id'] !== null && !(int)$row['product_active']) $blocked[] = 'product';
+        if (!empty($row['stock_blocked'])) $blocked[]='stock';
         if ($cost > 0 && $cost > (int)$row['balance']) $blocked[] = 'funds';
         $row['blockers'] = array_merge($blocked, ad_budget_blockers($row, $cost, $day));
         $row['cost'] = $cost;
@@ -214,6 +226,7 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replac
         EXISTS(SELECT 1 FROM vp3_ad_deals d WHERE d.campaign=c.id AND d.status=\'accepted\' AND d.artist=?) artist_view';
     $exclude=!$testCampaign&&$shopper>0&&table_exists('vp3_ad_muted_campaigns');
     $q=$db->prepare('SELECT c.id,c.owner_user_id,c.revision,c.brief,c.category,c.ppr,c.ppc'.$fields.vp3_ad_live_sql($budgetJoin).' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')'
+        .($testCampaign?'':' AND NOT '.vp3_ad_stock_blocked_sql_v5())
         .($exclude?' AND NOT EXISTS (SELECT 1 FROM vp3_ad_muted_campaigns muted WHERE muted.campaign=c.id AND muted.shopper=?)':''));
     $q->execute($testCampaign?array_keys($terms):[$shopper,...array_keys($terms),...($exclude?[$shopper]:[])]);$eligible=[];
     $day=ad_utc_day(time());$brand=vp3_ad_term($match['observed_brand']??'');

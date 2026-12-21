@@ -251,6 +251,9 @@ function vp3_initiative_office_entry_v1(string $ref,array $selector,array $state
         'title'=>$title,'detail'=>$detail,'office_tool'=>$tool,'record_id'=>$selector['id'],
         'url'=>$selector['family']==='calendar'?($state['prep']['review_url']??url('/calendar.php')):url('/chat.php'),
         'revision'=>hash('sha256',json_encode(['office-records-v1',$ref,$state],JSON_THROW_ON_ERROR))];
+    if($selector['family']==='calendar'){
+        $entry['review_window']=array_intersect_key($state,array_flip(['start_at_utc','end_at_utc','all_day','content_truncated']));
+    }
     if($selector['family']==='task'&&$taskNow!==null){
         $entry['task_status']=$state['status'];
         $entry['due_at']=$state['due_at'];

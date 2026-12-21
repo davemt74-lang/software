@@ -100,9 +100,29 @@ function ad_affiliate_destination(string $url,string $parameter,string $token): 
     return $parts[0].(str_contains($parts[0],'?')?'&':'?').$parameter.'='.$token.(isset($parts[1])?'#'.$parts[1]:'');
 }
 /** Called inside the same transaction as the newly delivered chat card. */
+/** Only configured options on this exact campaign revision constrain new placements.
+ * Saved watches still need to open a sold-out option for restock tracking.
+ */
+function ad_revision_stock_v5(PDO $db,int $brand,string $id,int $revision,bool $lock=false):array
+{
+    if(!table_exists('vp3_ad_variants'))return ['state'=>'untracked','options'=>[]];
+    $rows=ad_query($db,'SELECT id,version,price_cents,active,stock FROM vp3_ad_variants
+        WHERE campaign=? AND revision=? AND brand=? ORDER BY id LIMIT 101'.($lock?ad_lock($db):''),[$id,$revision,$brand])->fetchAll(PDO::FETCH_ASSOC);
+    if(count($rows)>100)return ['state'=>'unavailable','options'=>[]];
+    $state=$rows?'unavailable':'untracked';
+    foreach($rows as $row)if((int)$row['active']===1&&(int)$row['stock']>0)$state='listed';
+    return ['state'=>$state,'options'=>$rows];
+}
+
 function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool $personal,bool $publicLink=false,bool $prepareOnly=false): array
 {
     $cid=$campaign['id'];$brand=(int)$campaign['owner_user_id'];$owner=(int)$row['owner_user_id'];
+    // Reacquire the same campaign lock used by option edits before any budget or wallet write.
+    $current=vp3_ad_live($db,vp3_ad_key($campaign),false,true);
+    if(!$current||(int)$current['owner_user_id']!==$brand||
+        ad_revision_stock_v5($db,$brand,$cid,(int)$campaign['revision'],true)['state']==='unavailable'){
+        throw new AdRenderBudgetUnavailable('Campaign or stock changed before delivery.');
+    }
     $deal=ad_row($db,"SELECT id,artist,render_bp,affiliate_bp,title FROM vp3_ad_deals WHERE campaign=? AND status='accepted'".ad_lock($db),[$cid]);
     $token=ad_id();$p=['id'=>$token,'campaign'=>$cid,'artist'=>(int)($deal['artist']??0)];
     $charge=$owner!==$brand&&$owner!==$p['artist'];

@@ -99,6 +99,9 @@ function vp3_eyes_record(PDO $pdo,array $user,array $input,?int $now=null): arra
         if($ownTransaction&&$pdo->inTransaction())$pdo->rollBack();
         throw $e;
     }
+    if(($visit['status']??null)==='ended'&&$event['event_type']!=='departure'){
+        return ['event'=>$event,'stored_id'=>$id,'duplicate'=>$duplicate,'visit'=>$visit];
+    }
     if(function_exists('agent_brain_v122_upsert_system_memory')){
         $previousScope=vp3_agent_memory_scope_current_context_v410();
         $agentId=preg_match('/^agent:([1-9][0-9]*)$/D',(string)($event['agent_namespace']??''),$match)?(int)$match[1]:0;

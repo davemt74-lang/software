@@ -30,6 +30,18 @@ $roster=static fn()=>vp3_learning_roster_v1($pdo,$owner);
 $history=static fn()=>vp3_learning_diagnostics_v1($pdo,$owner,7,11);
 $snapshot=static fn()=>vp3_initiative_in_scope_v1($owner,7,static fn()=>vp3_curiosity_analysis_snapshot_v1($pdo,$owner,$binding));
 canvas_pipeline_check($roster()['reason']==='education_on_request'&&!$snapshot()['learning']['extra'],'Education is opt-in and performs no automatic source selection before activation');
+require_once dirname(__DIR__).'/includes/agent-specialist-apps-v5.php';
+$mode("education","on_request");
+$educationReview=static function()use($pdo,$owner,$binding){
+    $stamp=vp3_specialist_runtime_stamp_v1(vp3_specialist_runtime_access_v1($pdo,$owner,'education',true));
+    return vp3_app_discovery_v5($pdo,$owner,$binding,'education',['stamp'=>$stamp]);
+};
+try{
+    $educationReview();
+    throw new LogicException('On-request lessons cannot run proactively.');
+}catch(Vp3SpecialistUnavailableV1 $e){
+    canvas_pipeline_check($edu('home')['available'],'On-request Education remains available without starting a background lesson');
+}
 $mode('education','proactive');
 $mode('curiosity','proactive');
 $policy=$roster();
@@ -67,7 +79,18 @@ canvas_pipeline_check(!vp3_learning_brainstorm_v1($project,$limited,11)&&!vp3_le
 $before=canvas_pipeline_count('chat_messages');
 canvas_pipeline_check(vp3_curiosity_analysis_schedule_v1($pdo,$owner,$binding)==='queued','Normal worker schedules the review without a manual exercise request');
 $runs=canvas_pipeline_runs('initiative.prepare');$run=(int)end($runs)['id'];$calls=0;
-$done=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($run),static function($prompt,$protocol)use(&$calls,$trial,$demoLesson,$mediaRef,$chatRef){
+$busy=canvas_pipeline_claim($run);
+$savedExercise=['marker'=>'continuing-private-lesson','activity'=>$trial,'from'=>['chat'],'share'=>'Demonstration','teach'=>'Test'];
+$pdo->exec("INSERT INTO knowledge_items(id,file_name,file_type,visibility,is_published,created_by_user_id,knowledge_scope)
+    VALUES(71011,'continuing-private-lesson','personal_note','private',0,1,'personal')");
+$pdo->prepare('INSERT INTO agent_education_lessons_v1(knowledge_id,owner_user_id,agent_id,conversation_id,revision,lesson_json,progress_json,updated_epoch)
+    VALUES(71011,1,7,11,5,?,?,?)')->execute([json_encode($savedExercise),json_encode(['attempts'=>[],'checks'=>0,'correct'=>0]),time()+60]);
+$pendingView=$edu('home');$review=$educationReview();
+canvas_pipeline_check($review['found']>=1&&$pendingView['next']['id']===71011&&$edu('open',['knowledge'=>71011])['item']['version']===5
+    &&!str_contains(json_encode($review),'continuing-private-lesson')&&canvas_pipeline_count('chat_messages')===$before,
+    'Education resumes exact private practice while Curiosity holds a worker lease, without a new invitation');
+$pdo->exec('DELETE FROM agent_education_lessons_v1 WHERE knowledge_id=71011;DELETE FROM knowledge_items WHERE id=71011');
+$done=vp3_initiative_execute_v1($pdo,$owner,$busy,static function($prompt,$protocol)use(&$calls,$trial,$demoLesson,$mediaRef,$chatRef){
     ++$calls;$input=json_decode($prompt,true,32,JSON_THROW_ON_ERROR);
     canvas_pipeline_check(in_array([$chatRef,$mediaRef],$input['possible_connections'],true)
         &&$input['selected_activity'][$mediaRef]['subject']==='Mic placement'&&isset($input['specialist_methods']['commerce'])
@@ -134,7 +157,10 @@ canvas_pipeline_check($history()['state']==='curiosity_off'&&!$snapshot()['learn
 $mode('curiosity','proactive');$mode('education','on_request');
 canvas_pipeline_check($history()['state']==='education_on_request'&&!$snapshot()['discovery_ready'],'Education On request cannot create an automatic lesson');
 $baseStep=['topic'=>'Studio acoustics','kind'=>'snippet','correct'=>2,'stage'=>'completed'];
-$steps=vp3_learning_adapt_v1(['learning_progress'=>[$baseStep+['last_correct'=>false],$baseStep+['last_correct'=>true]]],'Acoustics for vocals');
+canvas_pipeline_check(!vp3_learning_adapt_v1(['learning_progress'=>[['topic'=>'Bass guitar']]],'Bass fishing')
+    &&vp3_learning_adapt_v1(['learning_progress'=>[$baseStep]],'Studio acoustics')[0]['next']==='variation',
+    'A shared word or an old score alone cannot establish transfer to a new example');
+$steps=vp3_learning_adapt_v1(['learning_progress'=>[$baseStep+['last_correct'=>false],$baseStep+['last_correct'=>true,'fresh_example'=>true]]],'Studio acoustics for vocals');
 canvas_pipeline_check(array_column($steps,'next')===['worked_example','transfer']&&
     !vp3_learning_guidance_v1(['learning_progress'=>[$baseStep]],'Layout design'),'Only related topics adapt and the latest missed answer takes priority');
 $hard=vp3_education_problem_v1($trial,2,['correct'=>2,'last_check'=>['correct'=>true]]);

@@ -113,11 +113,38 @@ vp3_opportunity_announce($pdo,$owner,$binding);
 vp3_opportunity_announce($pdo,$owner,$binding);
 canvas_pipeline_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_specialist_events_v1 WHERE kind='opportunity'")->fetchColumn()===1,
     'Repeated scans enqueue a single high-priority announcement');
+$pdo->exec('CREATE TABLE IF NOT EXISTS agent_main_feeds_v1(owner_user_id INTEGER PRIMARY KEY,conversation_id INTEGER UNIQUE)');
+$pdo->exec('DELETE FROM agent_main_feeds_v1');
+$pdo->exec('INSERT INTO agent_main_feeds_v1 VALUES(1,9999)');
+$blocked=vp3_specialist_events_drain_v1($pdo,10);
+canvas_pipeline_check($blocked['retry']===1&&!(int)$pdo->query("SELECT message_id FROM vp3_specialist_events_v1 WHERE kind='opportunity'")->fetchColumn(),
+    'An unverified Main Feed leaves the original opportunity pending');
+$pdo->prepare('UPDATE agent_main_feeds_v1 SET conversation_id=? WHERE owner_user_id=1')->execute([$chat]);
+$pdo->exec("UPDATE vp3_specialist_events_v1 SET next_epoch=0 WHERE kind='opportunity'");
 $stats=vp3_specialist_events_drain_v1($pdo,10);
 $event=$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE kind='opportunity'")->fetch(PDO::FETCH_ASSOC);
 $post=$pdo->query('SELECT * FROM chat_messages WHERE id='.(int)$event['message_id'])->fetch(PDO::FETCH_ASSOC);
 canvas_pipeline_check($stats['posted']===1&&$post&&str_contains(vp3_specialist_event_history_v1($pdo,$owner,7,$chat,$post,
     json_decode($post['context_json'],true)),$idea['objective']),'The worker delivers one verified opportunity in the correct private Chat');
+$ownerRow=vp3_owner_lookup_v6($pdo,vp3_role_scope_v3($owner,$binding),vp3_owner_event_id_v6($event));
+canvas_pipeline_check($ownerRow['report_id']===vp3_owner_opportunity_ref_v6($idea)
+    &&(int)$ownerRow['message_id']===(int)$post['id'],'A posted opportunity carries the exact evidence revision');
+require_once dirname(__DIR__).'/includes/agent-owner-experience-v6.php';
+$ownerScope=vp3_role_scope_v3($owner,$binding);
+$feedback=static fn($action,$version)=>vp3_initiative_in_scope_v1($owner,7,
+    static fn()=>vp3_owner_change_v6($pdo,$owner,['agent_id'=>7,'conversation_id'=>$chat,'revision'=>$binding['revision'],
+        'decision_id'=>$ownerRow['decision_id'],'version'=>$version,'action'=>$action]));
+$version=$feedback('decline',(int)$ownerRow['version_no']);
+$newRef=vp3_owner_opportunity_ref_v6(array_replace($idea,['revision'=>'later']));
+$later=vp3_owner_record_v6($pdo,$ownerScope,'brainstorm','opportunity',$newRef,$idea['id'],$ownerRow['authority'],
+    'opportunity','high',time(),time()+3600);
+$other=vp3_owner_record_v6($pdo,$ownerScope,'brainstorm','opportunity',hash('sha256','unrelated'),'unrelated',
+    $ownerRow['authority'],'opportunity','high',time(),time()+3600);
+canvas_pipeline_check(vp3_owner_gate_v6($pdo,$ownerScope,$later,time())==='prior_decline'
+    &&vp3_owner_gate_v6($pdo,$ownerScope,$other,time())==='','A declined offer holds its next revision and leaves unrelated work available');
+$feedback('forget',$version);
+canvas_pipeline_check(vp3_owner_gate_v6($pdo,$ownerScope,$later,time())===''
+    &&!(int)$pdo->query('SELECT COUNT(*) FROM vp3_owner_feedback_v6')->fetchColumn(),'Forgetting a choice removes retained feedback and restores eligibility');
 $beforeMessages++;
 vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'alerts','enabled'=>false]);
 canvas_pipeline_check(!vp3_opportunity_board($pdo,$owner,7,$chat)['alerts']&&vp3_opportunity_digest($pdo,$owner,7,$chat)===[],
@@ -125,6 +152,8 @@ canvas_pipeline_check(!vp3_opportunity_board($pdo,$owner,7,$chat)['alerts']&&vp3
 vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'revisit','id'=>$idea['id'],'revision'=>$idea['revision']]);
 canvas_pipeline_check(!in_array($idea['id'],array_column(vp3_opportunity_board($pdo,$owner,7,$chat)['items'],'id'),true),
     'Wait for a change suppresses the exact current opportunity');
+canvas_pipeline_check(vp3_owner_rows_v6($pdo,$ownerScope,time(),$ownerRow['decision_id'])===[],
+    'The native revisit control removes the same revision from owner review');
 $conflict=false;
 try{vp3_opportunity_action($pdo,$owner,7,$chat,['action'=>'dismiss','id'=>$idea['id'],'revision'=>$idea['revision']]);}
 catch(RuntimeException $error){$conflict=$error->getCode()===409;}
@@ -213,8 +242,22 @@ foreach([2,3] as $depth){
     $paid=false;
     $retry=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim((int)$fresh['id']),
         static function()use(&$paid):string{$paid=true;return '{}';},null,false);
-    canvas_pipeline_check(!$paid&&!$retry['ok']&&($retry['receipt']['source_refresh']??null)===($depth===2?'queued':'already_handled'),
+    canvas_pipeline_check(!$paid&&!$retry['ok']&&($retry['receipt']['source_refresh']??null)===($depth===2?'queued':'held_for_new_brief'),
         'stale inputs detected before inference, at most two automatic replacements');
     $next=canvas_pipeline_runs('initiative.prepare');$fresh=end($next);
 }
+$clock=vp3_brainstorm_progress_v5($pdo,$owner,$binding,time());
+canvas_pipeline_check($clock['state']==='held_for_new_brief'&&$clock['replacement_count']===2
+    &&vp3_brainstorm_schedule_v1($pdo,$owner,$binding)==='held_for_new_brief'
+    &&count(canvas_pipeline_runs('initiative.prepare'))===count($next),
+    'the next ordinary sweep preserves the explicit hold instead of opening a fresh retry chain');
+$pdo->prepare('UPDATE agent_memory_items SET memory_text=? WHERE id=?')->execute(['A different source after the hold.',$id]);
+canvas_pipeline_check(vp3_brainstorm_schedule_v1($pdo,$owner,$binding)==='queued'
+    &&vp3_brainstorm_schedule_v1($pdo,$owner,$binding)==='already_handled','a changed brief releases exactly one successor');
+$updated=canvas_pipeline_runs('initiative.prepare');$scheduled=end($updated);
+$pdo->prepare('UPDATE agent_workflow_runs SET created_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()-54),$scheduled['id']]);
+$clock=vp3_brainstorm_progress_v5($pdo,$owner,$binding,time());
+canvas_pipeline_check(is_int($clock['queued_seconds'])&&$clock['queued_seconds']>=54&&array_key_exists('oldest_dated_source_seconds',$clock)
+    &&vp3_brainstorm_clock_v5(['reports'=>[['checked_at'=>gmdate(DATE_ATOM,time()-900)]],'evidence'=>[]],time())['oldest_dated_source']<=time()-900,
+    'time waiting in the queue is distinct from the age of the dated evidence');
 echo 'INITIATIVE_BRAINSTORM_SPECIALIST=PASS ('.($checks-$creativeStart).' cases)'.PHP_EOL;

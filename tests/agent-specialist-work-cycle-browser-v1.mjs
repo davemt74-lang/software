@@ -21,8 +21,9 @@ try{
       observed_epoch:now,interval_seconds:300,outcome:'no_work'};
     const rows=()=>[
       {id:'tasks',state:'idle',detail:'Ready to look for useful work.',progress:4,work_cycle:cycle,
-        recent_tasks:[9,8,7,6,5,4,3].map(id=>task(id,id===9))},
-      {id:'gmail',state:'checked',detail:'Inbox check complete.',progress:null,work_cycle:cycle,recent_tasks:[]},
+        recent_tasks:[9,8,7,6,5,4,3].map(id=>({...task(id,id===9),assignment_reason:id===9?'office_reminder':'executor'}))},
+      {id:'gmail',state:'checked',detail:'Inbox check complete.',progress:null,report_progress:{report_status:'unavailable',waiting_reports:2},work_cycle:{...cycle,coverage:'limited',checked_epoch:null,
+          retry_epoch:now+50,awaiting_ob1:true,outcome:'assigned'},recent_tasks:[]},
       {id:'research',state:'working',work_phase:'researching',detail:'Researching the selected source.',progress:37,
         lease_expires_at:new Date((expired?now-60:now+180)*1000).toISOString(),work_cycle:{...cycle,idle_since_epoch:null},
         recent_tasks:[{...task(15,true),state:'working',phase:'researching',lease_expires_epoch:now+180}]},
@@ -72,8 +73,14 @@ try{
     assert.match(await tasks.locator('.vp3-specialist-cycle').textContent(),/Idle for 6m.*Last work check 20s ago.*Next work check in 4m/);checks++;
     assert.equal(await tasks.getByRole('progressbar').count(),0);
     assert.equal(await hub.locator('[data-activity-specialist="gmail"]').getByRole('progressbar').count(),0);checks++;
+    const mail=hub.locator('[data-activity-specialist="gmail"] .vp3-specialist-cycle');
+    assert.match(await mail.textContent(),/No verified inspection yet.*partial.*Waiting for OB1.*Retry scheduled.*assigned/);checks++;
+    assert.doesNotMatch(await mail.textContent(),/Last work check|Last verified inspection/);checks++;
+    assert.match(await mail.textContent(),/Report source unavailable.*2 reports awaiting OB1/);checks++;
+    assert.doesNotMatch(await tasks.textContent(),/Report source unavailable/);checks++;
     const summary=tasks.locator('[data-specialist-task-summary]');
     await summary.focus();await page.keyboard.press('Enter');
+    assert.match(await tasks.textContent(),/Office reminder review/);checks++;
     assert.equal(await tasks.locator('details').getAttribute('open'),'');
     assert.equal(await tasks.locator('[data-specialist-task]').count(),5);checks++;
     assert.match(await tasks.locator('[data-specialist-task="workflow:9"]').textContent(),/Last engagement 2m ago/);

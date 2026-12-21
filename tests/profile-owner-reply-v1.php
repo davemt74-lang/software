@@ -131,12 +131,25 @@ if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
     finally{if($second->inTransaction())$second->rollBack();$pdo->rollBack();}
     pa3_check($blocked,'MySQL current owner row serializes a concurrent reply transaction');
     $second->beginTransaction();$second->query('SELECT id FROM users WHERE id=1 FOR UPDATE')->fetchColumn();$second->rollBack();
-    $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->beginTransaction();
-    $pdo->query('SELECT COUNT(*) FROM profile_agent_messages')->fetchColumn(); // Start an older consistent snapshot.
-    $lateRequest=str_repeat('e',32);$lateMid=reply_history_save($cid,$lateRequest,$message,1,$second);
-    $live=vp3_profile_owner_reply_lock_v1($pdo,pa3_owner());vp3_profile_agent_owner_conversation_v390($pdo,$cid,1,true);
-    $late=vp3_profile_owner_reply_recover_v1($pdo,$live,$cid,$lateRequest,$message);$pdo->rollBack();
-    pa3_check($late===['message_id'=>$lateMid,'duplicate'=>true],'MySQL locking recovery sees a committed receipt newer than the transaction snapshot');
+    $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    $lateRequest=str_repeat('e',32);$lateMid=0;
+    $before=(int)$pdo->query('SELECT COUNT(*) FROM profile_agent_messages')->fetchColumn();
+    $late=vp3_profile_owner_action_atomic_v1($pdo,static function()use($pdo,$cid,$lateRequest,$message,$second,&$lateMid){
+        $pdo->query('SELECT COUNT(*) FROM profile_agent_messages')->fetchColumn();
+        $lateMid=reply_history_save($cid,$lateRequest,$message,1,$second);
+        $live=vp3_profile_owner_reply_lock_v1($pdo,pa3_owner());
+        vp3_profile_agent_owner_conversation_v390($pdo,$cid,1,true);
+        return vp3_profile_owner_reply_recover_v1($pdo,$live,$cid,$lateRequest,$message);
+    });
+    pa3_check($late===['message_id'=>$lateMid,'duplicate'=>true]
+        &&(int)$pdo->query('SELECT COUNT(*) FROM profile_agent_messages')->fetchColumn()===$before+1,
+        'The shared reply transaction recovers the one message committed after its initial read');
+    $pdo->beginTransaction();
+    $priorCount=(int)$pdo->query('SELECT COUNT(*) FROM profile_agent_messages')->fetchColumn();
+    reply_history_save($cid,str_repeat('f',32),$message,1,$second);
+    $still=vp3_profile_owner_action_atomic_v1($pdo,static fn()=>[(int)$pdo->query('SELECT COUNT(*) FROM profile_agent_messages')->fetchColumn()]);
+    pa3_check($pdo->inTransaction()&&$still===[$priorCount],'No change to the next snapshot or a caller-owned transaction');
+    $pdo->rollBack();
 }else echo "SKIP MySQL row-lock/current-read checks on sqlite; the MySQL CI invocation executes them.\n";
 
 $pdo->exec('DROP TABLE profile_agent_handoff_deliveries_pa3');

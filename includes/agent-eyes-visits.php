@@ -83,8 +83,11 @@ function vp3_eyes_advance_visit(PDO $pdo,array $user,array $event,bool $duplicat
     $find->execute([$owner,$hash]);
     $row=$find->fetch(PDO::FETCH_ASSOC)?:[];
     $visit=vp3_eyes_visit_payload($row);
-    if(!$visit&&($duplicate||$type!=='arrival'))return null;
-    if($visit&&($duplicate||$type==='arrival'||$observedAt<$visit['last_observed_at']||in_array($visit['status'],['ended','departed'],true))){
+    // Stop may arrive before an earlier network request. Save the closed
+    // track even then, so delayed arrivals cannot open that capture again.
+    $stop=$type==='departure'&&!empty($event['capture_ended']);
+    if(!$visit&&!$stop&&($duplicate||$type!=='arrival'))return null;
+    if($visit&&($duplicate||$type==='arrival'||(!$stop&&$observedAt<$visit['last_observed_at'])||in_array($visit['status'],['ended','departed'],true))){
         return vp3_eyes_visit_receipt($row['event_uuid'],$visit);
     }
 

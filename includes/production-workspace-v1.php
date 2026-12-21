@@ -31,6 +31,8 @@ function vp3_production_schema_v1(PDO $pdo,string $options): void
         created_epoch BIGINT NOT NULL,updated_epoch BIGINT NOT NULL,
         FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE
     )".$options);
+    require_once __DIR__.'/production-cut-inputs-v5.php';
+    vp3_cut_inputs_schema_v5($pdo,$options);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_production_operations_v1 (
         operation_id CHAR(32) PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,actor VARCHAR(80) NOT NULL,
         signature CHAR(64) NOT NULL,entity_id CHAR(32) NOT NULL,action VARCHAR(24) NOT NULL,created_epoch BIGINT NOT NULL
@@ -100,9 +102,9 @@ function vp3_production_task_view_v1(PDO $pdo,int $owner,array $task,bool $holde
     $state=$task['state'];$review=null;
     if((int)$task['latest_asset_id']>0){
         try{$s=vp3_phone_media_review_source_v1($pdo,$owner,(int)$task['latest_asset_id']);$r=vp3_phone_media_review_row_v1($pdo,$owner,(int)$task['latest_asset_id']);
-            if(!$r)throw new RuntimeException('Media review unavailable.',404);
+            if(!$r||!vp3_story_take_matches_v5($task,$s,$r))throw new RuntimeException('Media review unavailable.',404);
             $review=vp3_phone_media_review_view_v1($pdo,$owner,$s,$r,$holder,false);
-            if($state!=='cancelled')$state=match($review['state']){'approved'=>'completed','retake_requested'=>'retake_requested','retake_expired'=>'retake_expired',default=>'submitted'};
+            if($state!=='cancelled')$state=match($review['state']){'approved'=>$task['media_type']===$review['media_type']?'completed':'type_mismatch','retake_requested'=>'retake_requested','retake_expired'=>'retake_expired',default=>'submitted'};
         }catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404,409],true))throw $e;if($state!=='cancelled')$state='media_unavailable';}
     }
     $available=false;$phoneName='Unassigned';
@@ -119,12 +121,12 @@ function vp3_production_task_view_v1(PDO $pdo,int $owner,array $task,bool $holde
     return $out;
 }
 
-function vp3_production_progress_v1(array $tasks): array
+function vp3_production_progress_v1(array $tasks,int $unassigned=0): array
 {
-    $counts=['total'=>count($tasks),'completed'=>0,'cancelled'=>0,'submitted'=>0,'needs_attention'=>0];
+    $counts=['total'=>count($tasks)+$unassigned,'unassigned'=>$unassigned,'completed'=>0,'cancelled'=>0,'submitted'=>0,'needs_attention'=>$unassigned];
     foreach($tasks as $t){if($t['state']==='completed')$counts['completed']++;elseif($t['state']==='cancelled')$counts['cancelled']++;
         elseif(in_array($t['state'],['submitted','retake_requested','retake_expired'],true))$counts['submitted']++;
-        if($t['state']!=='cancelled'&&($t['overdue']||!empty($t['project_unavailable'])||in_array($t['state'],['declined','retake_requested','retake_expired','media_unavailable'],true)||!$t['available']&&!in_array($t['state'],['draft','completed'],true)))$counts['needs_attention']++;}
+        if($t['state']!=='cancelled'&&($t['overdue']||!empty($t['project_unavailable'])||in_array($t['state'],['declined','retake_requested','retake_expired','media_unavailable','type_mismatch'],true)||!$t['available']&&!in_array($t['state'],['draft','completed'],true)))$counts['needs_attention']++;}
     $counts['required']=$counts['total']-$counts['cancelled'];
     $counts['percent']=$counts['required']?intdiv(100*$counts['completed'],$counts['required']):0;
     return $counts;
@@ -135,10 +137,11 @@ function vp3_production_detail_v1(PDO $pdo,int $owner,string $id): array
     $p=vp3_production_row_v1($pdo,$owner,'production',$id);
     $tasks=[];foreach(vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_production_tasks_v1 WHERE owner_user_id=? AND production_id=? ORDER BY created_epoch,id',[$owner,$id])->fetchAll(PDO::FETCH_ASSOC) as $t)$tasks[]=vp3_production_task_view_v1($pdo,$owner,$t);
     $stories=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_production_stories_v1 WHERE owner_user_id=? AND production_id=? ORDER BY created_epoch,id',[$owner,$id])->fetchAll(PDO::FETCH_ASSOC);
-    foreach($stories as &$s){unset($s['owner_user_id']);$s['revision']=(int)$s['revision'];$s['project_id']=(int)$s['project_id'];$s['project_available']=$s['project_id']<1||schema_metadata_table_exists($pdo,'video_editor_projects')&&vp3_video_project_row_v1($pdo,$owner,$s['project_id'])!==null;$s['progress']=vp3_production_progress_v1(array_values(array_filter($tasks,static fn($t)=>$t['story_id']===$s['id'])));}unset($s);
+    $unassigned=vp3_story_unassigned_v5($pdo,$owner,$id);
+    foreach($stories as &$s){unset($s['owner_user_id']);$s['revision']=(int)$s['revision'];$s['project_id']=(int)$s['project_id'];$s['project_available']=$s['project_id']<1||schema_metadata_table_exists($pdo,'video_editor_projects')&&vp3_video_project_row_v1($pdo,$owner,$s['project_id'])!==null;$s['progress']=vp3_production_progress_v1(array_values(array_filter($tasks,static fn($t)=>$t['story_id']===$s['id'])),$unassigned[$s['id']]??0);}unset($s);
     unset($p['owner_user_id']);$p['revision']=(int)$p['revision'];$p['project_id']=(int)$p['project_id'];$p['project_available']=$p['project_id']<1||schema_metadata_table_exists($pdo,'video_editor_projects')&&vp3_video_project_row_v1($pdo,$owner,$p['project_id'])!==null;
     $events=vp3_phone_sql_v1($pdo,'SELECT e.task_id,e.label,e.note,e.created_epoch FROM vp3_production_events_v1 e JOIN vp3_production_tasks_v1 t ON t.id=e.task_id WHERE e.owner_user_id=? AND t.production_id=? ORDER BY e.created_epoch DESC,e.id DESC LIMIT 50',[$owner,$id])->fetchAll(PDO::FETCH_ASSOC);
-    return ['production'=>$p,'stories'=>$stories,'tasks'=>$tasks,'progress'=>vp3_production_progress_v1($tasks),'recent_activity'=>$events];
+    return ['production'=>$p,'stories'=>$stories,'tasks'=>$tasks,'progress'=>vp3_production_progress_v1($tasks,array_sum($unassigned)),'recent_activity'=>$events];
 }
 
 function vp3_production_event_v1(PDO $pdo,array $task,string $label,string $note='',?int $mediaMessage=null): void

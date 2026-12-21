@@ -42,7 +42,15 @@ function snapshot() {
       active_jobs:names.map((id,i)=>({id:'workflow:'+(i+1),specialist:id,expiresAt:now+expiry,kind:'preparation',
         step:phase,phase:'preparing',progress_percent:percent,at:iso(-3000-1000*i)})),
       latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8}},
-    engagement:{gate:'ready',specialist_scan:{at:iso(-22000),specialists:Object.fromEntries(Object.keys(labels).map(id=>[id,{coverage:'ready'}]))},
+    engagement:{gate:'ready',owner_review:{state:'ready',quiet:true,
+      roles:{tasks:{state:'quiet',checked:1766000000},research:{state:'retrying',attempt:1766000050}},
+      items:[{id:'fbe876a5140c',role:'tasks',priority:'high',route:'posted',response:'accepted',outcome:'unknown',
+        execution:'executed',verified:true,channels:{main_push:['opened','failed'],phone_push:['accepted'],voice:'suppressed'},
+        objective:'SECRET_PRIVATE_BENEFIT',token:'SECRET_DO_NOT_SEND'}]},role_reviews:{overdue:2,oldest_wait_seconds:327,awaiting_ob1:1,invalid:1,
+      roles:{gmail:{coverage:'limited',attempt:iso(-3000),checked:iso(-530000),due:iso(-230000),retry:iso(27000),
+        awaiting_ob1:true,pending:true,lease:'SECRET_NOT_FOR_CLIPBOARD'},research:{coverage:'invalid'},
+        brainstorm:{coverage:'limited',brief:{state:'queued',queued_seconds:27,oldest_dated_source_seconds:940,
+          replacement_count:1,source:'SECRET_PRIVATE_BRIEF'}}}},specialist_scan:{at:iso(-22000),specialists:Object.fromEntries(Object.keys(labels).map(id=>[id,{coverage:'ready'}]))},
       specialist_jobs:Object.fromEntries(names.map((id,i)=>[id,{action:phase,state:'working',phase:'preparing',run_id:i+1,at:iso(-3000-1000*i),expires_at:iso(expiry)}])),
       recent_posts:[{at:iso(-1200),message_id:77,delivery:'posted',proof:'receipt'}],specialist_assignments:{gmail:{status:'queued',at:iso(-2300)}}}};
 }
@@ -276,6 +284,7 @@ try {
   await settle(520);
   await suite('Waveforms and connectors',async check=>{
     check(await locator('.ddd-tile').count()===Object.keys(labels).length+1,'full catalog plus OB1');
+    assert.match(await locator('.ddd-tile[data-id=tasks]').getAttribute('aria-label'),/fbe876a5140c · high · posted/);
     check(await locator('.ddd-person').evaluate(img=>img.naturalHeight>900),'transparent high resolution asset');
     check(await active()===3 && await wires()===3,'one curve per visible active source');
     check(correct(await measure()),'wires measured to visible sources');
@@ -356,6 +365,12 @@ try {
     await locator('.ddd-return').click();await locator('[data-initiative-debug-copy]').click();
     const copied=await page.evaluate(()=>window.report);
     check(/Initiative Debug/.test(copied) && copied.includes('Specialists in this build') && !/SECRET_/.test(copied),'safe clipboard report');
+    assert.ok(copied.includes('327s oldest wait')&&copied.includes('Coverage Partial')&&copied.includes('Original deadline')
+      &&copied.includes('Waiting for OB1')&&copied.includes('Record unavailable'),'role review timing and incomplete evidence survive copy');
+    assert.match(copied,/fbe876a5140c · tasks · high · posted · accepted · unknown · Preparation executed · Result verified · Voice suppressed · Main push opened, failed · Phone accepted/);
+    assert.ok(copied.includes('Checked · Quiet')&&copied.includes('Review retry scheduled')&&!copied.includes('SECRET_PRIVATE_BENEFIT'));
+    assert.ok(copied.includes('Time in queue 27s')&&copied.includes('Oldest dated source 940s')
+      &&copied.includes('Replacements 1'),'the copied report distinguishes a new job from its older evidence');
     const [download]=await Promise.all([page.waitForEvent('download'),locator('[data-initiative-debug-download]').click()]);
     check((await fs.readFile(await download.path(),'utf8')).includes('Specialists in this build'),'download report');
   });

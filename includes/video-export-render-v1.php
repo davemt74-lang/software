@@ -228,6 +228,7 @@ function vp3_video_export_check_inputs_v1(PDO $pdo, array $job, array $user, arr
     if (!vp3_video_project_row_v1($pdo,(int)$user['id'],(int)$job['project_id'])) {
         throw new RuntimeException('The source project was deleted before the export finished.');
     }
+    vp3_cut_check_plan_v5($pdo,(int)$user['id'],(int)$job['project_id'],$plan);
     $sources=[];
     foreach ($plan['inputs'] as $key=>$saved) {
         $current=vp3_video_export_input_v1($pdo,$user,$saved['kind'],$saved['id']);

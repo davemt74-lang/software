@@ -33,7 +33,14 @@ const server=http.createServer((req,res)=>{
       enrollEyes:async({isCurrent,signal})=>{await new Promise(r=>window.finishPhotoSave=r);
         if(!isCurrent()||signal.aborted)throw Error('Capture cancelled.');
         window.unexpectedPhotoSave=true;return {id:'7',saved:true,portraitsSaved:3};},
-      recordEyes:async e=>{events.push(e);return {};},
+      recordEyes:async e=>{
+        events.push(e);
+        if(window.holdSample&&!e.capture_ended){
+          window.holdSample=false;await new Promise(resolve=>window.finishSample=resolve);
+          throw Error('Delayed sample failed');
+        }
+        return {};
+      },
       creativePhoto:async(id,data)=>{
         window.photoCalls??=[];photoCalls.push({id,data});
         if(!('allow' in data))return window.photoGrant||{enabled:false,revision:'',style:'surprise'};
@@ -181,6 +188,18 @@ try{
     assert.equal(await page.locator('#chatThread .message').count(),0);assert.equal(await page.evaluate(()=>acquired),1);
     const data=await page.evaluate(()=>JSON.stringify([events,presence]));
     for(const forbidden of ['data:image','embeddings','Prefers morning shoots.','Note for'])assert.ok(!data.includes(forbidden));
+  });
+  await test('Stop passes a stalled sample and its late failure cannot replay a capture',async()=>{
+    await page.reload();await page.waitForFunction(()=>window.VP3AgentEyes);
+    await page.evaluate(()=>{window.holdSample=true;return VP3AgentEyes.start();});
+    await page.waitForFunction(()=>window.finishSample&&presence.some(p=>p.active&&p.capture_id&&p.capture_generation>0));
+    await page.evaluate(()=>document.querySelector('[data-eyes-stop]').click());
+    await page.waitForFunction(()=>events.some(e=>e.capture_ended&&e.capture_id===events[0].capture_id));
+    const sent=await page.evaluate(()=>{finishSample();return events.filter(e=>!e.capture_ended).length;});
+    assert.equal(sent,1);
+    // Cross the existing five-second retry interval with the camera off.
+    await page.waitForTimeout(5200);
+    assert.deepEqual(await page.evaluate(()=>[events.filter(e=>!e.capture_ended).length,presence.at(-1).active,acquired]),[1,false,1]);
   });
   assert.deepEqual(errors,[]);console.log('AGENT_EYES_LIVE_PARTICIPANTS_BROWSER=PASS ('+checks+' cases)');
 }catch(error){

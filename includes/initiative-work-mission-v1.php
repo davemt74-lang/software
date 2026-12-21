@@ -15,6 +15,30 @@ function initiative_work_mission_user_v1(int $owner,array $scope): array
     return $user;
 }
 
+/** Shared by the brief and proactive review. A duplicate success is ambiguous, even with identical bytes. */
+function initiative_work_mission_step_v1(PDO $pdo,array $user,array $mission,array $action):array
+{
+    $receipt=$pdo->prepare("SELECT id,result_json FROM agent_workflow_receipts WHERE run_id=? AND action_id=?
+        AND owner_user_id=? AND status='completed' AND executor='cloud' LIMIT 2");
+    $receipt->execute([(int)$mission['run_id'],(int)$action['id'],(int)$user['id']]);
+    $saved=$receipt->fetch(PDO::FETCH_ASSOC);
+    if($action['status']!=='completed'||!$saved||$receipt->fetch(PDO::FETCH_ASSOC)
+        ||!is_string($saved['result_json'])||$saved['result_json']!==$action['result_json'])
+        throw new DomainException('Completed Mission evidence is unavailable.',409);
+    $result=json_decode($saved['result_json'],true,24,JSON_THROW_ON_ERROR);
+    if(!is_array($result))throw new DomainException('Completed Mission result is missing.',409);
+    cloud_mission_result_authority_v1($pdo,$user,$mission,$result);
+    $proof=[[(int)$action['id'],(int)$saved['id'],hash('sha256',$saved['result_json'])]];
+    $collectionId=(string)($result['web_collection']??'');
+    if($collectionId==='')return [$proof,null,null];
+    $collection=cloud_mission_web_row_v1($pdo,$user,$collectionId);
+    if(!$collection||$collection['action_key']!==$action['action_key'])
+        throw new DomainException('Completed Mission evidence is unavailable.',409);
+    $snapshot=cloud_mission_web_snapshot_v1($pdo,$user,$mission,$collectionId);
+    $proof[]=[$collectionId,$snapshot['evidence_hash'],$snapshot['collected_at'],hash('sha256',$collection['sources_json'])];
+    return [$proof,$snapshot,$collectionId];
+}
+
 function initiative_work_mission_evidence_v1(PDO $pdo,int $owner,array $scope,string $sourceId): array
 {
     $user=initiative_work_mission_user_v1($owner,$scope);
@@ -41,26 +65,13 @@ function initiative_work_mission_evidence_v1(PDO $pdo,int $owner,array $scope,st
 
         $actions=agent_workflow_actions_v1400($pdo,$owner,(int)$run['id']);
         if(!$actions||count($actions)>8)throw new DomainException('Completed Mission evidence is unavailable.',409);
-        $receipt=$pdo->prepare("SELECT id,result_json FROM agent_workflow_receipts WHERE run_id=? AND action_id=? AND owner_user_id=? AND status='completed' AND executor='cloud' ORDER BY id DESC LIMIT 1");
         $revisionParts=[$sourceId,$owner,$agent,$conversation,(int)$mission['revision'],(int)$run['id'],(string)$run['goal']];
         $sources=[];
         $captured=0;
         foreach($actions as $action){
-            $receipt->execute([(int)$run['id'],(int)$action['id'],$owner]);
-            $saved=$receipt->fetch(PDO::FETCH_ASSOC);
-            if($action['status']!=='completed'||!$saved||!is_string($saved['result_json'])||$saved['result_json']!==$action['result_json'])
-                throw new DomainException('Completed Mission evidence is unavailable.',409);
-            $result=json_decode($saved['result_json'],true,24,JSON_THROW_ON_ERROR);
-            cloud_mission_result_authority_v1($pdo,$user,$mission,$result);
-            $revisionParts[]=[(int)$action['id'],(int)$saved['id'],hash('sha256',$saved['result_json'])];
-            $collectionId=(string)($result['web_collection']??'');
-            if($collectionId==='')continue;
-
-            $collection=cloud_mission_web_row_v1($pdo,$user,$collectionId);
-            if(!$collection||$collection['action_key']!==$action['action_key'])
-                throw new DomainException('Completed Mission evidence is unavailable.',409);
-            $snapshot=cloud_mission_web_snapshot_v1($pdo,$user,$mission,$collectionId);
-            $revisionParts[]=[$collectionId,$snapshot['evidence_hash'],$snapshot['collected_at'],hash('sha256',$collection['sources_json'])];
+            [$proof,$snapshot,$collectionId]=initiative_work_mission_step_v1($pdo,$user,$mission,$action);
+            array_push($revisionParts,...$proof);
+            if(!$snapshot)continue;
             foreach($snapshot['sources'] as $source){
                 $captured++;
                 if(($source['status']??null)!=='read'||!is_string($source['excerpt']??null)||trim($source['excerpt'])==='')continue;

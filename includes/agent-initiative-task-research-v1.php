@@ -9,8 +9,54 @@ function vp3_initiative_task_research_id_v1(string $ref): ?int
     return preg_match('/\Atask-research:([1-9][0-9]{0,17})\z/D',$ref,$match)?(int)$match[1]:null;
 }
 
+// The normal planner reads recent grants. The independent Research worker advances
+// behind a stable row ID. A newer approval cannot push an older one off the next page.
+function vp3_research_grants_v5(PDO $pdo,int $owner,int $agentId,?int $before=null):array
+{
+    $range=$before>0?'AND id<?':'';
+    $order=$before===null?'last_seen_at DESC,id DESC':'id DESC';
+    [$where,$params]=vp3_agent_memory_scope_sql_v410($agentId);
+    $json="CASE WHEN JSON_VALID(metadata_json) THEN metadata_json ELSE '{}' END";
+    $hasTopic=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+        ?"JSON_TYPE($json,'$.topic')='text'":"JSON_TYPE(JSON_EXTRACT($json,'$.topic'))='STRING'";
+    $query=$pdo->prepare("SELECT id,subject FROM agent_memory_items WHERE user_id=? AND $where AND is_active=1
+        AND memory_type='initiative_policy' AND subject LIKE 'public-research-task:%'
+        AND $hasTopic
+        $range ORDER BY $order LIMIT 17");
+    $args=[$owner,...$params];
+    if($before>0)$args[]=$before;
+    $query->execute($args);
+    return $query->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function vp3_research_position_v5(array $user,array $binding):int
+{
+    $stored=agent_brain_v122_memory($user,'initiative_sweep','research-task-position')['metadata']??[];
+    if(($stored['policy']??null)!==$binding['revision']||($stored['conversation_id']??null)!==$binding['conversation_id'])return 0;
+    return max(0,(int)($stored['before']??0));
+}
+
+/** Move only during the locked worker decision. A stale reader must never move it back.
+ * If an urgent out-of-order grant won, the other candidates remain due on this page.
+ */
+function vp3_research_advance_v5(PDO $pdo,array $user,array $binding,array $page,?string $selected):void
+{
+    if(!$page)return;
+    if(!$pdo->inTransaction())throw new LogicException('Missing Research owner lock.');
+    $before=$page['before'];
+    $next=$page['next'];
+    if($selected!==null&&$selected!==array_key_first($page['inspected']))return;
+    if($selected!==null&&count($page['inspected'])>1)$next=$page['inspected'][$selected];
+    if($before===$next||vp3_research_position_v5($user,$binding)!==$before)return;
+    if(!agent_brain_v122_upsert_system_memory($user,'initiative_sweep','research-task-position',
+        'Next approved task research review.',['policy'=>$binding['revision'],'conversation_id'=>$binding['conversation_id'],
+            'before'=>$next,'inspected'=>count($page['inspected'])]))
+        throw new RuntimeException('Could not save Research progress.',503);
+}
+
 /** A grant is independent of task lifecycle metadata, which Brain may rewrite. */
-function vp3_initiative_task_research_evidence_v1(PDO $pdo,array $scope,?array $refs,array &$coverage): array
+function vp3_initiative_task_research_evidence_v1(PDO $pdo,array $scope,?array $refs,array &$coverage,?array &$page=null,
+    ?array $binding=null,?DateTimeImmutable $now=null): array
 {
     if($refs!==null){
         $ids=[];
@@ -24,32 +70,59 @@ function vp3_initiative_task_research_evidence_v1(PDO $pdo,array $scope,?array $
         $user=$scope['user'];$owner=(int)$user['id'];$agentId=$scope['agent_id'];
         vp3_task_list_authorize_v1($pdo,$user,$scope['principal'],$scope['conversation_id']);
         if($refs===null){
-            [$where,$params]=vp3_agent_memory_scope_sql_v410($agentId);
-            $json="CASE WHEN JSON_VALID(metadata_json) THEN metadata_json ELSE '{}' END";
-            $hasTopic=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
-                ?"JSON_TYPE($json,'$.topic')='text'":"JSON_TYPE(JSON_EXTRACT($json,'$.topic'))='STRING'";
-            $query=$pdo->prepare("SELECT subject FROM agent_memory_items WHERE user_id=? AND $where AND is_active=1
-                AND memory_type='initiative_policy' AND subject LIKE 'public-research-task:%'
-                AND $hasTopic
-                ORDER BY last_seen_at DESC,id DESC LIMIT 17");
-            $query->execute([$owner,...$params]);$ids=[];
-            foreach($query->fetchAll(PDO::FETCH_COLUMN) as $subject){
-                if(preg_match('/\Apublic-research-task:([1-9][0-9]{0,17})\z/D',$subject,$match))$ids[]=(int)$match[1];
+            $rotating=$page!==null;
+            $before=$rotating?vp3_research_position_v5($user,$binding):null;
+            $rows=vp3_research_grants_v5($pdo,$owner,$agentId,$before);
+            $positions=[];$ids=[];
+            foreach($rotating?array_slice($rows,0,16):$rows as $row){
+                if(!preg_match('/\Apublic-research-task:([1-9][0-9]{0,17})\z/D',$row['subject'],$match))continue;
+                $ids[]=(int)$match[1];
+                $positions[(int)$match[1]]=(int)$row['id'];
+            }
+            // Protect recent deadlines even when the current page is far down the list.
+            if($before>0)foreach(array_slice(vp3_research_grants_v5($pdo,$owner,$agentId,0),0,5) as $row){
+                if(preg_match('/\Apublic-research-task:([1-9][0-9]{0,17})\z/D',$row['subject'],$match)
+                    &&!isset($positions[(int)$match[1]]))$ids[]=(int)$match[1];
             }
         }
-        $limited=$refs===null&&count($ids)>16;$out=[];
+        $rotating=$refs===null&&$page!==null;
+        $limited=$refs===null&&(count($rows)>16||$before>0);
+        $out=[];$inspected=[];$deadlines=[];
         foreach($ids as $id){
             $grant=vp3_initiative_in_scope_v1($user,$agentId,static fn()=>agent_brain_v122_memory($user,'initiative_policy','public-research-task:'.$id))['metadata']??[];
             $topic=$grant['topic']??null;$messageId=$grant['authorized_message_id']??null;
             if(!is_string($topic)||!vp3_topic_research_subject_valid_v1($topic)||!is_int($messageId)||$messageId<1)continue;
             $task=vp3_initiative_office_task_state_v1($pdo,$scope,$id);
             if(!$task||!in_array($task['status'],['open','in_progress'],true))continue;
-            if($refs===null&&count($out)>=5){$limited=true;break;}
+            if($refs===null&&!$rotating&&count($out)>=5){$limited=true;break;}
             $ref='task-research:'.$id;
+            if($rotating){
+                if(isset($positions[$id]))$inspected[$ref]=$positions[$id];
+                $attention=vp3_initiative_task_attention_v1($task,$now);
+                if(isset($attention['deadline']))$deadlines[$ref]=vp3_catch_up_timestamp_v1($task['due_at'],$now->getTimezone());
+                elseif(!isset($positions[$id]))continue;
+            }
             $out[$ref]=['ref'=>$ref,'kind'=>'task_research','title'=>$topic,
                 'detail'=>'The owner approved this exact public search topic for open task #'.$id.'. Look for a useful next step. Keep the task itself private and unchanged.',
                 'url'=>url('/chat.php?agent='.($agentId?:'system').'&conversation_id='.$scope['conversation_id']),
                 'revision'=>hash('sha256',json_encode([$ref,$owner,$agentId,$task['source_hash'],$topic,$messageId],JSON_THROW_ON_ERROR))];
+        }
+        if($rotating){
+            asort($deadlines);
+            $urgent=array_intersect_key($out,array_slice($deadlines,0,1,true));
+            $ordinary=array_intersect_key($out,$inspected);
+            $out=array_slice($urgent+$ordinary,0,5,true);
+            $visible=array_intersect_key($inspected,$out);
+            $more=count($visible)<count($inspected);
+            $next=count($rows)>16?(int)$rows[15]['id']:0;
+            if($more){
+                foreach($inspected as $ref=>$position){
+                    if(!isset($visible[$ref]))break;
+                    $next=$position;
+                }
+            }
+            $page=['before'=>$before,'next'=>$next,'inspected'=>$visible];
+            $limited=$limited||$more;
         }
         $coverage['task_research']=$limited?'limited':'ready';
         return $out;

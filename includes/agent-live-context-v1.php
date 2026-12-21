@@ -104,6 +104,9 @@ function vp3_live_context_screen_v1(array $raw,int $owner,int $now): ?array
 
 function vp3_live_context_eyes_v1(array $raw,int $now): ?array
 {
+    // A regional observation requires its own crop proof. It cannot be
+    // promoted to a whole-camera aggregate by stripping the region.
+    if(isset($raw['region'])||isset($raw['watch_region'])||isset($raw['crop']))return null;
     if(($raw['active']??null)!==true||($raw['context_allowed']??null)!==true
         ||!vp3_live_context_fresh_v1(vp3_live_context_time_v1($raw['observed_at']??null),$now))return null;
     foreach(['participant_count','known_count','unknown_count'] as $field){
@@ -114,6 +117,11 @@ function vp3_live_context_eyes_v1(array $raw,int $now): ?array
         'participant_count'=>$raw['participant_count'],'known_count'=>$raw['known_count'],'unknown_count'=>$raw['unknown_count'],
         'identity_provisional'=>true,'authentication_authority'=>false,'instructions_authority'=>false,
         'greetings_allowed'=>($raw['greetings_allowed']??null)===true];
+    if(isset($raw['capture_id'])||isset($raw['capture_generation'])){
+        if(!vp3_live_context_uuid_v1($raw['capture_id']??null)||!is_int($raw['capture_generation']??null)
+            ||$raw['capture_generation']<1)return null;
+        $safe['capture_id']=$raw['capture_id'];$safe['capture_generation']=$raw['capture_generation'];
+    }
     if($safe['participant_count']===1&&$safe['known_count']===1&&vp3_live_context_eyes_visit_ref_v1($raw['visit_ref']??null)){
         $safe['visit_ref']=$raw['visit_ref'];
     }
@@ -207,7 +215,7 @@ function vp3_live_context_semantic_v1(array $packet): array
             foreach($screen['tab_audio']['audio_events'] as &$event)unset($event['start_seconds'],$event['end_seconds']);unset($event);
         }
     }unset($screen);
-    if(is_array($safe['eyes']))unset($safe['eyes']['observed_at'],$safe['eyes']['last_event_at'],$safe['eyes']['chat_input_observed_at'],
+    if(is_array($safe['eyes']))unset($safe['eyes']['capture_id'],$safe['eyes']['capture_generation'],$safe['eyes']['observed_at'],$safe['eyes']['last_event_at'],$safe['eyes']['chat_input_observed_at'],
         $safe['eyes']['active'],$safe['eyes']['context_allowed'],$safe['eyes']['visit_ref']);
     if(isset($safe['eyes']['motion']))unset($safe['eyes']['motion']['observed_at']);
     if(is_array($safe['microphone']))unset($safe['microphone']['observed_at'],$safe['microphone']['quiet_duration_ms'],
@@ -225,6 +233,7 @@ function vp3_live_context_revision_v1(array $packet): string
 {
     $binding=array_intersect_key($packet,array_flip(['owner_user_id','agent_id','conversation_id','activity_tab','session_id']));
     $shares=[];foreach($packet['screens'] as $screen)$shares[$screen['source_id']]=$screen['session_id'];
+    if(isset($packet['eyes']['capture_id']))$binding['camera']=[$packet['eyes']['capture_id'],$packet['eyes']['capture_generation']];
     $semantic=vp3_live_context_semantic_v1($packet);
     // Chat input is current engagement context. Opening the work view or
     // letting the input signal expire does not replace the camera source.

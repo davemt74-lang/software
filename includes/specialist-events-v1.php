@@ -3,9 +3,14 @@ declare(strict_types=1);
 
 require_once __DIR__.'/private-owner-chat-v1.php';
 require_once __DIR__.'/schema-metadata.php';
+require_once __DIR__.'/agent-role-journal-v3.php';
+require_once __DIR__.'/agent-owner-decisions-v6.php';
 
 function vp3_specialist_events_install_v1(PDO $db): void
 {
+    vp3_role_install_v3($db);
+    require_once __DIR__.'/agent-ob1-commitments-v4.php';
+    vp3_ob1_install_v4($db);
     $mysql=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     $key=$mysql?'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY':'INTEGER PRIMARY KEY AUTOINCREMENT';
     $index=$mysql?', INDEX pending_events(state,next_epoch,id), INDEX private_history(owner_id,agent_id,chat_id,id)':'';
@@ -42,6 +47,7 @@ function vp3_specialist_event_record_v1(PDO $db,int $owner,string $family,string
     if(!schema_metadata_table_exists($db,'vp3_specialist_events_v1'))return;
     $binding??=vp3_specialist_event_binding_v1($db,$owner);
     if(!$binding)return;
+    $binding=['agent'=>(int)$binding['agent'],'chat'=>(int)$binding['chat'],'revision'=>$binding['revision']];
     if($kind==='budget'||$kind==='assignment'){
         $pending=$db->prepare("SELECT id FROM vp3_specialist_events_v1 WHERE owner_id=? AND agent_id=? AND chat_id=? AND policy_revision=?
             AND kind=? AND source_key=? AND state='pending' LIMIT 1");
@@ -57,6 +63,11 @@ function vp3_specialist_event_record_v1(PDO $db,int $owner,string $family,string
         $q=$db->prepare('SELECT id FROM vp3_specialist_events_v1 WHERE dedupe=?');$q->execute([$key]);
         if(!$q->fetchColumn())throw $error;
     }
+    if($message>0&&vp3_role_ready_v3($db)){
+        $q=$db->prepare('SELECT * FROM vp3_specialist_events_v1 WHERE dedupe=?');
+        $q->execute([$key]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if($row&&$row['message_id']>0)vp3_role_event_v3($db,$row,(int)$row['message_id']);
+    }
 }
 
 function vp3_specialist_event_scope_v1(PDO $db,array $row): array
@@ -68,7 +79,9 @@ function vp3_specialist_event_scope_v1(PDO $db,array $row): array
     if(($policy['enabled']??null)!==true||$policy['conversation_id']!==$cid||$policy['revision']!==$row['policy_revision'])
         throw new RuntimeException('Initiative destination changed.',403);
     require_once __DIR__.'/agent-specialist-runtime-v1.php';
-    vp3_specialist_runtime_assert_v1($db,$scope['user'],$row['specialist']);
+    if($row['kind']==='ob1_adjustment'&&$row['specialist']==='ob1'){
+        require_once __DIR__.'/agent-ob1-commitments-v4.php';
+    }else vp3_specialist_runtime_assert_v1($db,$scope['user'],$row['specialist']);
     return $scope;
 }
 
@@ -90,11 +103,20 @@ function vp3_specialist_event_chat_v1(PDO $db,array $row,string $text): int
 {
     $metadata=['source'=>'specialist_event_v1','specialist_event_id'=>(int)$row['id'],'skip_brain_archive'=>true];
     if($row['kind']==='opportunity')$metadata['priority_opportunity']=true;
+    if($row['kind']==='ob1_adjustment')$metadata['priority_adjustment']=true;
+    if(vp3_owner_interruption_v6($row)&&vp3_owner_ready_v6($db)){
+        $key=vp3_owner_event_id_v6($row);
+        if(vp3_owner_lookup_v6($db,vp3_owner_event_scope_v6($row),$key)){
+            $metadata['owner_decision_id']=$key;
+            $metadata['owner_report_id']=$row['source_key'];
+        }
+    }
     $context=json_encode($metadata,JSON_THROW_ON_ERROR);
     $now=gmdate('Y-m-d H:i:s');
     $db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")
         ->execute([$row['chat_id'],$text,$context,$now]);
     $id=(int)$db->lastInsertId();
+    if(isset($metadata['owner_decision_id']))vp3_owner_message_v6($db,vp3_owner_event_scope_v6($row),$key,$id);
     require_once __DIR__.'/cloud-alert-wake-v1.php';
     vp3_cloud_alert_wake_v1($db);
     $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$row['chat_id'],$row['owner_id']]);
@@ -115,6 +137,8 @@ function vp3_specialist_event_deliver_v1(PDO $db,array $row,array $scope): array
 {
     $recovery=time()-(int)$row['created_epoch']>=900;
     switch($row['kind']){
+        case 'ob1_adjustment':
+            return vp3_ob1_deliver_v4($db,$row,$scope);
         case 'opportunity':
             require_once __DIR__.'/agent-opportunity-board.php';
             if(!vp3_opportunity_event_card($db,$row,$scope['user']))return ['superseded',0];
@@ -151,7 +175,45 @@ function vp3_specialist_events_drain_v1(PDO $db,int $limit): array
             $q=$db->prepare("SELECT * FROM vp3_specialist_events_v1 WHERE id=? AND state='pending'".vp3_private_owner_chat_lock_v1($db,true));
             $q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
             if(!$row){$db->commit();continue;}
-            try{[$state,$mid]=vp3_specialist_event_deliver_v1($db,$row,vp3_specialist_event_scope_v1($db,$row));}
+            try{
+                if($row['kind']==='ob1_adjustment'){
+                    require_once __DIR__.'/agent-ob1-commitments-v4.php';
+                    if(!vp3_ob1_target_v4($db,$row)){
+                        $decision=vp3_ob1_decision_v4($db,[(int)$row['owner_id'],(int)$row['agent_id'],(int)$row['chat_id'],$row['policy_revision']],$row['source_key']);
+                        if(($decision['disposition']??'')==='pending'&&$decision['expiry_epoch']>time())
+                            throw new RuntimeException('Original Main Feed unavailable.',503);
+                        throw new RuntimeException('Suggestion expired.',410);
+                    }
+                }
+                $scope=vp3_specialist_event_scope_v1($db,$row);
+                $prior=vp3_role_event_v3($db,$row,(int)$row['message_id']);
+                if($prior){$state='recovered';$mid=$prior;}
+                else{
+                    if(vp3_owner_interruption_v6($row)&&vp3_owner_ready_v6($db)){
+                        if($row['kind']==='opportunity'&&!vp3_owner_opportunity_allowed_v6($db,$row,$scope['user']))
+                            throw new RuntimeException('Opportunity authority changed.',410);
+                        $bound=vp3_owner_event_scope_v6($row);
+                        $key=vp3_owner_event_id_v6($row);
+                        $hold=vp3_owner_gate_v6($db,$bound,$key,time());
+                        if($hold==='expired'||($row['kind']==='opportunity'&&(int)$row['created_epoch']+604800<=time()))
+                            throw new RuntimeException('Review expired.',410);
+                        if($hold!==''){
+                            // Keep this occurrence reversible until it expires. Owner choices
+                            // are not failed sends and never increment the attempt counter.
+                            $db->prepare("UPDATE vp3_specialist_events_v1 SET next_epoch=?,checked_epoch=? WHERE id=?")
+                                ->execute([time()+(in_array($hold,['quiet','deferred'],true)?60:900),time(),$id]);
+                            $db->commit();
+                            continue;
+                        }
+                        require_once __DIR__.'/agent-ob1-commitments-v4.php';
+                        if(!vp3_ob1_target_v4($db,$row)){
+                            throw new RuntimeException('Waiting for the original Main Feed.',503);
+                        }
+                    }
+                    [$state,$mid]=vp3_specialist_event_deliver_v1($db,$row,$scope);
+                    if($mid>0)vp3_role_event_v3($db,$row,$mid);
+                }
+            }
             catch(RuntimeException $error){
                 if(!in_array($error->getCode(),[403,404,410],true))throw $error;
                 $state='superseded';$mid=0;
@@ -185,6 +247,7 @@ function vp3_specialist_event_history_v1(PDO $db,array $user,int $agent,int $cha
             $card=vp3_opportunity_event_card($db,$row,$user);
             return $card?'High priority · '.$card['lead']."\n".$card['objective']."\n".$card['rationale']."\nTop of Mind → Opportunities":$hidden;
         }
+        if($row['kind']==='ob1_adjustment')return vp3_ob1_history_v4($db,$row,$user);
         if($row['kind']==='test')return $post['message'];
         if($row['kind']==='finding_due')return 'A deferred finding reached its review time. '.url('/agent-finding-report.php?'.http_build_query([
             'agent_id'=>$agent,'conversation_id'=>$chat,'specialist'=>$row['specialist']])).'#finding-'.explode('/',$row['source_key'])[0];

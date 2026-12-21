@@ -10,7 +10,7 @@ require_once __DIR__.'/agent-coordination-planning-material-v1.php';
 
 /** The same scoped adapters discover new reports and re-read exact saved references. */
 function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?array $selectedRefs = null,
-    ?DateTimeImmutable $now = null, bool $usePostedCasual = true, ?string $specialistOnly = null, ?int $officeBefore = null, bool $findingReport = false): array
+    ?DateTimeImmutable $now = null, bool $usePostedCasual = true, ?string $specialistOnly = null, ?int $officeBefore = null, bool $findingReport = false, ?array $canvasPage = null): array
 {
     $agent = vp3_initiative_binding_agent_v1($binding);
     $conversation = $binding['conversation_id'] ?? null;
@@ -33,7 +33,7 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
             $selected[$family][$native] = true;
         }
     }
-    $read = static function () use ($pdo,$user,$agent,$conversation,$binding,$now,$registry,$selectedRefs,$selected,$usePostedCasual,$specialistOnly,$officeBefore,$findingReport): array {
+    $read = static function () use ($pdo,$user,$agent,$conversation,$binding,$now,$registry,$selectedRefs,$selected,$usePostedCasual,$specialistOnly,$officeBefore,$findingReport,$canvasPage): array {
         $scope = ['verification_only'=>true,'finding_report'=>$findingReport] + vp3_agent_activity_scope_v1($pdo,$user,$agent,$conversation);
         $out = ['items'=>[],'coverage'=>[]];
         foreach ($registry as $family=>$adapter) {
@@ -44,7 +44,13 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
                 || ($adapter['sweep'] === 'enabled' && ($binding['enabled']??false)!==true))) continue;
             $refs = $selectedRefs === null ? null : array_keys($selected[$family]);
             try {
-                $result = $adapter['read']($pdo,$scope,$binding,$refs,$now,$officeBefore,$usePostedCasual);
+                $readScope=$scope;
+                if($specialist==='canvas'&&$canvasPage!==null&&$refs===null){
+                    if(!vp3_specialist_runtime_access_v1($pdo,$user,'canvas',true)['allowed'])continue;
+                    $readScope['canvas_page']=$canvasPage;
+                }
+                $result = $adapter['read']($pdo,$readScope,$binding,$refs,$now,$officeBefore,$usePostedCasual);
+                $result = vp3_coordination_verified_source_v4($family,$result);
             } catch (Throwable $error) {
                 if (!$pdo->inTransaction()||($error instanceof PDOException
                     && (in_array((int)($error->errorInfo[1]??0),[1020,1205,1213],true)||(string)$error->getCode()==='40001'))) throw $error;
@@ -66,6 +72,10 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
             $out['coverage'][$specialist] = $result['coverage'];
             if (isset($result['failure'])) $out['failures'][$specialist] = $result['failure'];
             if (isset($result['offer_gate'])) $out['offer_gates'][$specialist] = $result['offer_gate'];
+            if($specialist==='canvas'&&isset($result['page'],$result['scan'])){
+                $out['canvas_page']=$result['page'];
+                $out['canvas_scan']=$result['scan'];
+            }
             if (isset($result['older_page'])) $out['office_page'] = $result['older_page'];
         }
         return $out;
@@ -85,6 +95,7 @@ function vp3_coordination_discovery_summary_v1(array $snapshot): array
         if (!in_array($coverage,['ready','limited','unavailable','unconfigured'],true)) continue;
         if (in_array($specialist,['canvas','connected-sites','operator'],true) && $coverage==='unconfigured') continue;
         $summary[$specialist] = ['coverage'=>$coverage,'found'=>0];
+        if($specialist==='canvas'&&isset($snapshot['canvas_scan']))$summary[$specialist]['scan']=$snapshot['canvas_scan'];
         $failure = $snapshot['failures'][$specialist]??null;
         if ($failure !== null) $summary[$specialist]['failure'] = $failure;
         $offerGate = $snapshot['offer_gates'][$specialist]??null;
@@ -95,22 +106,6 @@ function vp3_coordination_discovery_summary_v1(array $snapshot): array
         if (isset($summary[$specialist])) $summary[$specialist]['found']++;
     }
     return $summary;
-}
-
-function vp3_coordination_source_ref_valid_v1(string $ref): bool
-{
-    [$family,$native] = array_pad(explode(':',$ref,2),2,'');
-    $pattern = vp3_coordination_source_registry_v1()[$family]['native_ref'] ?? null;
-    if($pattern === null || preg_match('/\A(?:'.$pattern.')\z/D',$native) !== 1)return false;
-    if($family==='profile'){
-        require_once __DIR__.'/agent-profile-specialist-v1.php';
-        return vp3_profile_specialist_ref_kind_v1($ref)!==null;
-    }
-    if($family==='marketing'&&!str_starts_with($native,'campaign-')){
-        require_once __DIR__.'/agent-product-marketing-summary-v1.php';
-        return vp3_product_marketing_ref_kind_v1($ref)!==null;
-    }
-    return true;
 }
 
 function vp3_coordination_curiosity_sources_v1(PDO $pdo,array $scope,?array $refs,DateTimeImmutable $now): array
@@ -497,6 +492,7 @@ function vp3_coordination_office_sources_v1(PDO $pdo, array $scope, array $bindi
             continue;
         }
         if ($record === null) continue;
+        if(!empty($record['limited']))$coverage='limited';
         $records[$ref] = $record;
         $cards[] = ['id'=>$record['kind']==='task_list'?'list:'.substr($ref,strlen('task-list:')):$ref,
             'kind'=>$record['kind'],'ref'=>$ref];
@@ -543,6 +539,11 @@ function vp3_coordination_office_item_v1(array $scope,array $record,array $repor
     }
     if ($child !== '') $item['agent_task_result'] = vp3_agent_activity_text_v1($child,750);
     if (($record['limited'] ?? false) === true) $item['limited'] = true;
+    if($record['kind']==='task_list')$item['inventory_revision']=$record['revision'];
+    if($record['kind']==='task'&&$status==='ready'&&empty($record['record']['assigned_to_someone_else'])
+        &&in_array($record['record']['status']??null,['open','in_progress'],true)
+        &&preg_match('/\b(?:setup|set up|soundcheck)\b/i',$record['title'].' '.($record['record']['text']??'')))
+        $item['owner_setup']=true;
     if ($record['kind'] === 'task_list' && $status === 'ready' && empty($item['limited'])) {
         $item['member_task_refs'] = [];
         foreach ($record['record']['items'] as $member) {
@@ -776,6 +777,11 @@ function vp3_coordination_calendar_sources_v1(PDO $pdo, array $scope, ?array $re
         $item['end_at'] = $end->format(DATE_ATOM);
         $item['timezone'] = $zone->getName();
         if ($state['all_day']) $item['all_day'] = true;
+        if(!$state['all_day']&&!$state['content_truncated']&&$state['description']!==''){
+            require_once __DIR__.'/agent-ob1-commitments-v4.php';
+            $duration=vp3_ob1_preparation_v4($state['description']);
+            if($duration!==null)$item['preparation_minutes']=$duration;
+        }
         if ($timeChanged) $item['trigger'] = 'changed';
         elseif (!empty($prep['actionable_items'])) $item['trigger'] = 'followup';
         if ($state['content_truncated']) $item['limited'] = true;

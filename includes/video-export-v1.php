@@ -5,6 +5,7 @@ require_once __DIR__.'/video-project-state-v1.php';
 require_once __DIR__.'/media-studio-v86.php';
 require_once __DIR__.'/music-media.php';
 require_once __DIR__.'/schema-metadata.php';
+require_once __DIR__.'/production-cut-inputs-v5.php';
 
 const VP3_VIDEO_EXPORT_LEASE_V1 = 90;
 const VP3_VIDEO_EXPORT_ATTEMPTS_V1 = 3;
@@ -139,7 +140,9 @@ function vp3_video_export_plan_v1(PDO $pdo, array $user, array $project): array
     }
     $clips = array_values(array_filter($clips,static fn(array $clip): bool => !$clip['muted'] && (!$solo[$clip['group']] || $clip['solo'])));
     $inputs = array_intersect_key($inputs,array_fill_keys(array_column($clips,'input'),true));
-    return ['title'=>$project['title'],'width'=>$width,'height'=>$height,'fps'=>$fps,'frames'=>$frames,'clips'=>$clips,'inputs'=>$inputs];
+    $plan=['title'=>$project['title'],'width'=>$width,'height'=>$height,'fps'=>$fps,'frames'=>$frames,'clips'=>$clips,'inputs'=>$inputs];
+    vp3_cut_check_plan_v5($pdo,(int)$user['id'],(int)$project['project_id'],$plan);
+    return $plan;
 }
 
 function vp3_video_export_enqueue_v1(PDO $pdo, int $owner, int $projectId, string $revision, callable $authority, ?array $origin=null): array

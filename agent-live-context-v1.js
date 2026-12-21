@@ -13,7 +13,10 @@
   const pageBinding=String(pageChat?.workingAttentionBinding||window.VP3_ORB_CONFIG?.workingAttentionBinding||'');
   let activityTab='',session='',identityKey='',cutoff=Date.now(),eyes=null,microphone=null,clockOffset=0;
   let sequence=0,lastSemantic='null',pending=[],refreshing=false,closed=false,eyeOrder=[0,-1],microphoneOrder=[0,-1],energySince=0;
-  let recentChatInputAt=0;
+  let recentChatInputAt=0,cameraGeneration=0,stoppedGeneration=0,cameraId='';
+  function clearCamera(){
+    eyes=null;recentChatInputAt=0;snapshot();
+  }
   const integer=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
   const clean=(value,max)=>typeof value==='string'?[...value.replace(/[\u0000-\u001f\u007f]/g,' ')].slice(0,max).join(''):'';
   const clone=value=>value===null?null:JSON.parse(JSON.stringify(value));
@@ -134,15 +137,37 @@
     const current=binding();
     if(current&&JSON.stringify(current)===identityKey)recentChatInputAt=Date.now();
   }
+  // A newer timestamp cannot reinstate a stopped stream. Keep this watermark
+  // across focus and conversation resets for the lifetime of the camera runtime.
+  window.addEventListener('vp3:agent-eyes-stopped',event=>{
+    const stopped=event.detail?.capture_generation;
+    stoppedGeneration=Math.max(stoppedGeneration,cameraGeneration,Number.isSafeInteger(stopped)?stopped:0);
+    clearCamera();
+  });
   window.addEventListener('vp3:participant-presence',event=>{
-    const value=event.detail;if(!eventBinding(value)||!newer(value,eyeOrder))return;eyeOrder=[stamp(value.observed_at),value.sequence];
-    if(value.active!==true||value.context_allowed!==true){eyes=null;recentChatInputAt=0;snapshot();return;}
+    const value=event.detail;if(!eventBinding(value)||!newer(value,eyeOrder))return;
+    const generation=value.capture_generation;
+    if(value.active!==true||value.context_allowed!==true){
+      if(Number.isSafeInteger(generation)&&generation<cameraGeneration)return;
+      eyeOrder=[stamp(value.observed_at),value.sequence];clearCamera();return;
+    }
+    if(generation!==undefined||value.capture_id!==undefined||cameraGeneration||stoppedGeneration){
+      if(!integer(generation,1,Number.MAX_SAFE_INTEGER)||generation<=stoppedGeneration||generation<cameraGeneration
+        ||!UUID.test(value.capture_id||'')||(generation===cameraGeneration&&cameraId!==value.capture_id))return;
+      if(generation>cameraGeneration)recentChatInputAt=0;
+      cameraGeneration=generation;cameraId=value.capture_id;
+    }
+    eyeOrder=[stamp(value.observed_at),value.sequence];
+    if(value.region!=null||value.watch_region!=null||value.crop!=null){clearCamera();return;}
     if(!fresh(value.observed_at)||!Array.isArray(value.rows))return;
     const rows=value.rows.slice(0,8);const known=rows.filter(row=>typeof row?.participant_id==='string'&&row.participant_id!=='').length;
     if(!rows.length)recentChatInputAt=0;
     eyes={active:true,context_allowed:true,observed_at:value.observed_at,participant_count:rows.length,known_count:known,unknown_count:rows.length-known,
       identity_provisional:true,authentication_authority:false,greetings_allowed:value.greetings_allowed===true,
       last_event:['arrival','departure','steady','unknown'].includes(value.last_event)?value.last_event:'unknown'};
+    if(UUID.test(value.capture_id||'')&&Number.isSafeInteger(value.capture_generation)&&value.capture_generation>0){
+      eyes.capture_id=value.capture_id;eyes.capture_generation=value.capture_generation;
+    }
     if(rows.length===1&&known===1&&rows[0].identity_source==='local_visual_similarity'&&visitRef(rows[0].visit_ref)){
       eyes.visit_ref=rows[0].visit_ref;
     }

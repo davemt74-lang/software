@@ -7,36 +7,11 @@ require_once __DIR__.'/agent-specialist-task-history-v1.php';
 
 const VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1=300;
 
-/** A worker-owned checkpoint. Reading a panel, typing or switching Chat never writes it. */
+require_once __DIR__.'/agent-specialist-review-v2.php';
+
 function vp3_specialist_cycle_read_v1(PDO $pdo,int $owner,int $agentId): array
 {
-    if($owner<1||$agentId<0)throw new InvalidArgumentException('Invalid specialist cycle scope.');
-    $q=$pdo->prepare("SELECT metadata_json FROM agent_memory_items WHERE user_id=? AND CAST(COALESCE(user_agent_id,0) AS CHAR)=?
-        AND memory_type='initiative_sweep' AND subject='specialist-work-cycle' AND is_active=1 ORDER BY id DESC LIMIT 1");
-    $q->execute([$owner,(string)$agentId]);$raw=$q->fetchColumn();
-    if($raw===false)return [];
-    $state=json_decode((string)$raw,true,16);
-    if(!is_array($state)||($state['contract']??null)!=='vp3.specialist-cycle.v1'
-        ||($state['owner_user_id']??null)!==$owner||($state['agent_id']??null)!==$agentId
-        ||!is_array($state['specialists']??null)||!is_int($state['next_review_epoch']??null)){
-        throw new RuntimeException('Specialist review checkpoint is unavailable.',503);
-    }
-    foreach($state['specialists'] as $id=>$row){
-        if(!isset(vp3_specialist_catalog_v1()[$id])||!is_array($row)||!is_array($row['stamp']??null))
-            throw new RuntimeException('Specialist review checkpoint is unavailable.',503);
-        if(($row['stamp']['id']??null)!==$id||!is_string($row['stamp']['entitlement_revision']??null)
-            ||!in_array($row['outcome']??null,['resting','on_request','paused','assigned','work_checked','review_queued','work_found','no_work'],true)
-            ||isset($row['assessment_run_id'])&&(!is_int($row['assessment_run_id'])||$row['assessment_run_id']<1))
-            throw new RuntimeException('Specialist review checkpoint is unavailable.',503);
-        foreach(['generation','global_generation','account_generation'] as $field){
-            if(!is_int($row['stamp'][$field]??null)||$row['stamp'][$field]<0)
-                throw new RuntimeException('Specialist review checkpoint is unavailable.',503);
-        }
-        foreach(['idle_since_epoch','last_work_epoch','checked_epoch','next_review_epoch'] as $field){
-            if(!is_int($row[$field]??null)||$row[$field]<0)throw new RuntimeException('Specialist review checkpoint is unavailable.',503);
-        }
-    }
-    return $state;
+    return vp3_review_load_v2($pdo,$owner,$agentId);
 }
 
 function vp3_specialist_cycle_access_v1(PDO $pdo,array $user,bool $background=true): array
@@ -58,60 +33,38 @@ function vp3_specialist_cycle_access_v1(PDO $pdo,array $user,bool $background=tr
     return $out;
 }
 
-/** No inference here. The native scheduler checks each due specialist, then OB1 may assign bounded work. */
 function vp3_specialist_cycle_reduce_v1(array $previous,array $access,array $work,int $now): array
 {
     $rows=[];$due=[];
     foreach($access as $id=>$permission){
         if(!isset(vp3_specialist_catalog_v1()[$id]))continue;
         $stamp=vp3_specialist_runtime_stamp_v1($permission);
-        $old=$previous[$id]??null;
-        $row=is_array($old)&&($old['stamp']??null)===$stamp?$old:
-            ['stamp'=>$stamp,'idle_since_epoch'=>$now,'last_work_epoch'=>0,'checked_epoch'=>0,
-                'next_review_epoch'=>$now+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1,'outcome'=>'resting'];
+        $row=$previous[$id]??null;
+        if(($row['stamp']??null)!==$stamp||in_array($row['outcome']??null,['paused','on_request'],true))
+            $row=vp3_review_initial_v2($stamp,$now);
         if(($permission['allowed']??false)!==true){
-            $row['outcome']=($permission['reason']??null)==='on_request_only'?'on_request':'paused';
-            $row['next_review_epoch']=0;$rows[$id]=$row;continue;
-        }
-        // Switching automation back on starts a fresh bounded wait; it does not replay an old due tick.
-        if(in_array($row['outcome']??null,['on_request','paused'],true)){
-            $row['idle_since_epoch']=$now;$row['next_review_epoch']=$now+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1;
-            $row['outcome']='resting';
-        }
-        $latest=$work[$id]??[];
-        $lastWork=min($now,max(0,(int)($latest['last_work_epoch']??0)));
-        if($lastWork>$row['last_work_epoch']){
-            $row['last_work_epoch']=$lastWork;
-            if($lastWork>$row['idle_since_epoch']){
-                $row['idle_since_epoch']=$lastWork;
-                $row['next_review_epoch']=$lastWork+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1;
-            }
-        }
-        if(($latest['pending']??false)===true){
-            $row['outcome']='assigned';
-            $row['next_review_epoch']=$now+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1;
-        }elseif($row['next_review_epoch']<=$now){
-            $due[]=$id;$row['checked_epoch']=$now;
-            $row['next_review_epoch']=$now+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1;
-            $row['outcome']='work_checked';
-            unset($row['assessment_run_id']);
+            $row=vp3_review_initial_v2($stamp,0);
+            $row['outcome']=in_array($permission['reason']??null,['on_request_only','on_request'],true)?'on_request':'paused';
+            $row['next_review_epoch']=0;
+        }else{
+            $latest=$work[$id]??[];
+            $row['last_work_epoch']=max($row['last_work_epoch'],min($now,max(0,(int)($latest['last_work_epoch']??0))));
+            $row['idle_since_epoch']=max($row['idle_since_epoch'],$row['last_work_epoch']);
+            $row['pending']=($latest['pending']??false)===true;
+            // Waiting, running and failed work never buy five more minutes of discovery time.
+            if(vp3_review_eligible_at_v2($row)<=$now)$due[]=$id;
         }
         $rows[$id]=$row;
     }
-    $times=array_filter(array_column($rows,'next_review_epoch'),static fn(int $at):bool=>$at>0);
-    return ['specialists'=>$rows,'due'=>$due,'next_review_epoch'=>$times?min($times):$now+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1];
+    // Oldest eligible deadline first. Bounded retries go behind roles that have never had a turn.
+    usort($due,static fn($a,$b)=>[vp3_review_eligible_at_v2($rows[$a]),$rows[$a]['attempt_epoch'],$a]
+        <=>[vp3_review_eligible_at_v2($rows[$b]),$rows[$b]['attempt_epoch'],$b]);
+    return ['specialists'=>$rows,'due'=>$due,'next_review_epoch'=>vp3_review_next_v2($rows,$now)];
 }
 
 function vp3_specialist_cycle_write_v1(PDO $pdo,array $user,int $agentId,array $state): void
 {
-    if(!$pdo->inTransaction()||vp3_agent_memory_scope_current_v410($user)!==$agentId)
-        throw new LogicException('Specialist checkpoints require the native locked owner/Agent scope.');
-    $record=['contract'=>'vp3.specialist-cycle.v1','owner_user_id'=>(int)$user['id'],'agent_id'=>$agentId,
-        'specialists'=>$state['specialists'],'next_review_epoch'=>$state['next_review_epoch']];
-    // Reuse the operational namespace excluded by native background Brain recall.
-    // A review timestamp must never become fresh evidence for its own next job.
-    if(agent_brain_v122_upsert_system_memory($user,'initiative_sweep','specialist-work-cycle','Specialist work discovery checkpoint.',$record)<1)
-        throw new RuntimeException('Specialist review checkpoint could not be saved.',503);
+    vp3_review_save_v2($pdo,$user,$agentId,$state);
 }
 
 function vp3_specialist_cycle_due_v1(PDO $pdo,array $user,int $agentId,int $now): bool
@@ -120,28 +73,37 @@ function vp3_specialist_cycle_due_v1(PDO $pdo,array $user,int $agentId,int $now)
     return !$state||$state['next_review_epoch']<=$now;
 }
 
-/** Only native task timestamps affect the resting clock. No owner activity clock is consulted. */
-function vp3_specialist_cycle_tick_v1(PDO $pdo,array $user,array $binding,int $now): array
+function vp3_specialist_cycle_tick_v1(PDO $pdo,array $user,array $binding,int $now,bool $persist=true): array
 {
-    require_once __DIR__.'/agent-specialist-task-history-v1.php';
     $agentId=vp3_initiative_binding_agent_v1($binding);
     $previous=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
-    $access=vp3_specialist_cycle_access_v1($pdo,$user);
+    $access=array_diff_key(vp3_specialist_cycle_access_v1($pdo,$user),$previous['invalid']??[]);
     $work=vp3_specialist_task_activity_v1($pdo,(int)$user['id'],$agentId,$access,$binding);
-    $state=vp3_specialist_cycle_reduce_v1($previous['specialists']??[],$access,$work,$now);
-    vp3_specialist_cycle_write_v1($pdo,$user,$agentId,$state);
+    $expired=!empty($previous['binding_revision'])&&$previous['binding_revision']!==($binding['revision']??'');
+    $state=vp3_specialist_cycle_reduce_v1($expired?[]:($previous['specialists']??[]),$access,$work,$now);
+    $state['binding_revision']=$binding['revision']??'';
+    $state['invalid']=$previous['invalid']??[];
+    if($persist)vp3_specialist_cycle_write_v1($pdo,$user,$agentId,$state);
     return $state;
 }
 
-/** An assessment is shared; a timer alone never marks a specialist Thinking or Working. */
+/** Only acknowledge the latest persisted handoff. Never rewrite a clock from a caller's old snapshot. */
 function vp3_specialist_cycle_assigned_v1(PDO $pdo,array $user,array $binding,array $cycle,int $runId): void
 {
     if($runId<1||!$cycle['due'])return;
+    $agentId=vp3_initiative_binding_agent_v1($binding);
+    $current=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
+    if(!$current||$current['binding_revision']!==($binding['revision']??''))return;
     foreach($cycle['due'] as $id){
-        $cycle['specialists'][$id]['outcome']='review_queued';
-        $cycle['specialists'][$id]['assessment_run_id']=$runId;
+        if(!isset($current['specialists'][$id])||($cycle['specialists'][$id]['stamp']??null)!==$current['specialists'][$id]['stamp'])continue;
+        $row=&$current['specialists'][$id];
+        $row['outcome']='review_queued';
+        $row['assignment']='queued';
+        $row['assessment_run_id']=$runId;
+        $row['handoff']=false;
+        unset($row);
     }
-    vp3_specialist_cycle_write_v1($pdo,$user,vp3_initiative_binding_agent_v1($binding),$cycle);
+    vp3_specialist_cycle_write_v1($pdo,$user,$agentId,$current);
 }
 
 /** Complete only the current generation's exact queued review. Revocation or a newer review wins. */
@@ -149,21 +111,16 @@ function vp3_specialist_cycle_complete_v1(PDO $pdo,array $user,array $binding,in
 {
     $agentId=vp3_initiative_binding_agent_v1($binding);
     $cycle=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
-    if(!$cycle)return;
+    if(!$cycle||$cycle['binding_revision']!==($binding['revision']??''))return;
     $access=vp3_specialist_cycle_access_v1($pdo,$user);$changed=false;
     foreach($cycle['specialists'] as $id=>&$row){
         if(($row['assessment_run_id']??null)!==$runId||($access[$id]['allowed']??false)!==true
             ||$row['stamp']!==vp3_specialist_runtime_stamp_v1($access[$id]))continue;
-        $row['outcome']=isset($admitted[$id])?'work_found':'no_work';
-        $row['checked_epoch']=$now;$row['next_review_epoch']=$now+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1;
-        unset($row['assessment_run_id']);$changed=true;
+        vp3_review_assignment_v2($row,$runId,isset($admitted[$id]));
+        $changed=true;
     }
     unset($row);
-    if($changed){
-        $times=array_filter(array_column($cycle['specialists'],'next_review_epoch'),static fn(int $at):bool=>$at>0);
-        $cycle['next_review_epoch']=$times?min($times):$now+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1;
-        vp3_specialist_cycle_write_v1($pdo,$user,$agentId,$cycle);
-    }
+    if($changed)vp3_specialist_cycle_write_v1($pdo,$user,$agentId,$cycle);
 }
 
 /** Read-only presentation, after the caller's native owner/Agent/conversation checks. */
@@ -196,7 +153,8 @@ function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $
         if(!$permission['allowed']){unset($rows[$id]);continue;}
         $rows[$id]??=['id'=>$id,'state'=>'idle','detail'=>'','progress'=>null];
         $checkpoint=$cycle['specialists'][$id]??null;
-        if(is_array($checkpoint)&&$checkpoint['stamp']!==vp3_specialist_runtime_stamp_v1($permission))$checkpoint=null;
+        if(is_array($checkpoint)&&($checkpoint['stamp']!==vp3_specialist_runtime_stamp_v1($permission)
+            ||(!empty($cycle['binding_revision'])&&($policy['revision']??'')!==$cycle['binding_revision'])))$checkpoint=null;
         $review=$reviewStates[$checkpoint['assessment_run_id']??0]??null;
         if(is_array($review)&&in_array($review['status'],['failed','cancelled','paused'],true))$checkpoint['outcome']='review_failed';
         elseif(is_array($review)&&$review['status']==='executing'
@@ -204,19 +162,24 @@ function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $
         $enabled=($policy['enabled']??false)===true&&($permission['activity_mode']??null)==='proactive';
         $rows[$id]['work_cycle']=['enabled'=>$enabled,'observed_epoch'=>$now,'interval_seconds'=>300,
             'idle_since_epoch'=>$checkpoint['idle_since_epoch']??null,
-            'checked_epoch'=>$checkpoint['checked_epoch']??null,
+            'checked_epoch'=>($checkpoint['checked_epoch']??0)?:null,
+            'coverage'=>isset($cycle['invalid'][$id])?'invalid':($checkpoint['coverage']??'unobserved'),
+            'attempt_epoch'=>($checkpoint['attempt_epoch']??0)?:null,
+            'retry_epoch'=>($checkpoint['retry_epoch']??0)?:null,
+            'checking'=>$enabled&&($checkpoint['lease_until']??0)>$now,
+            'assignment'=>$checkpoint['assignment']??'none',
+            'pending'=>$includeTasks?($activity[$id]['pending']??false):($checkpoint['pending']??false),
+            'awaiting_ob1'=>$enabled&&($checkpoint['handoff']??false),
             'next_review_epoch'=>$enabled?($checkpoint['next_review_epoch']??null):null,
             'outcome'=>$enabled?($checkpoint['outcome']??'worker_not_observed'):
                 (($permission['activity_mode']??null)==='on_request'?'on_request':'paused')];
         if(is_array($checkpoint)&&!empty($activity[$id]['pending'])){
             $rows[$id]['work_cycle']['idle_since_epoch']=null;
-            $rows[$id]['work_cycle']['next_review_epoch']=null;
-            if($enabled)$rows[$id]['work_cycle']['outcome']='assigned';
+            if($enabled&&!in_array($rows[$id]['work_cycle']['outcome'],['review_failed','review_interrupted'],true))
+                $rows[$id]['work_cycle']['outcome']='assigned';
         }elseif(is_array($checkpoint)&&($activity[$id]['last_work_epoch']??0)>($checkpoint['idle_since_epoch']??0)
             &&$activity[$id]['last_work_epoch']<=$now){
             $rows[$id]['work_cycle']['idle_since_epoch']=$activity[$id]['last_work_epoch'];
-            if($enabled)$rows[$id]['work_cycle']['next_review_epoch']=max((int)($checkpoint['next_review_epoch']??0),
-                $activity[$id]['last_work_epoch']+VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1);
         }
         if($includeTasks)$rows[$id]['recent_tasks']=$tasks[$id]??[];
         if(in_array($rows[$id]['state'],['working','thinking'],true)){
@@ -224,6 +187,13 @@ function vp3_specialist_cycle_present_v1(PDO $pdo,array $user,int $agentId,int $
             foreach($tasks[$id]??[] as $task){
                 if($task['state']==='working'){$rows[$id]['work_phase']=$task['phase'];break;}
             }
+        }
+    }
+    if($agentId===($policy['agent_id']??0)&&$cid===($policy['conversation_id']??0)){
+        foreach(vp3_role_progress_v3($pdo,$user,$policy,$access,$now) as $id=>$summary){
+            if(!isset($rows[$id]))continue;
+            $rows[$id]['report_progress']=$summary;
+            if(!empty($summary['waiting_inspection'])&&isset($rows[$id]['work_cycle']))$rows[$id]['work_cycle']['awaiting_ob1']=true;
         }
     }
     if(isset($rows['ob1'])&&$includeTasks)$rows['ob1']['recent_tasks']=$tasks['ob1']??[];

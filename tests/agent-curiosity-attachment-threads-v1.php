@@ -6,6 +6,8 @@ require __DIR__.'/agent-curiosity-analysis-v1.php';
 require_once dirname(__DIR__).'/includes/agent-gmail-documents-v1.php';
 // The portable pipeline supplies schema availability; the native Gmail suite covers the disk Soul store.
 function agent_brain_user_dir(int $id): string {return STONEFELLOW_ROOT.'/private/owner-'.$id;}
+function agent_brain_default_soul():string{return 'Account default operating instructions.';}
+function agent_brain_user_soul_path(int $id):string{return agent_brain_user_dir($id).'/SOUL.md';}
 require_once dirname(__DIR__).'/includes/agent-coordination-sources-v1.php';
 $threadChecks=$checks;
 $gmailMode=str_starts_with($argv[1]??'','gmail');
@@ -137,6 +139,24 @@ $reply=vp3_initiative_followthrough_reply_v1($pdo,$owner,$principal,11,$mid,
     ['message_id'=>$post,'reply_ref'=>$state['reply_ref'],'revision'=>$state['revision']],$answer,null,$gmailMode?$GLOBALS['pipelineModel']:null);
 canvas_pipeline_check(!empty($reply['handled'])&&vp3_curiosity_question_v1($pdo,$owner,7,11,$threadId,$questionId)['state']==='answered',
     'the authenticated owner reply closes the existing thread through canonical follow-through');
+// Push this answer outside the activity window. Its original thread must still win
+// over a repeated selection from the same document.
+$curiosityScope=vp3_curiosity_private_scope_v1($pdo,$owner,7,11);
+$media=vp3_curiosity_new_thread_v1($curiosityScope,['id'=>'media','title'=>'Music and video'],time());
+$media['state']='skipped';
+vp3_curiosity_write_thread_v1($curiosityScope,$media);
+for($n=0;$n<52;$n++){
+    $noise=vp3_curiosity_new_thread_v1($curiosityScope,['id'=>'earlier-test-'.$n,'title'=>'Other topic'],time());
+    $noise['state']='skipped';
+    vp3_curiosity_write_thread_v1($curiosityScope,$noise);
+}
+canvas_pipeline_check(!isset(vp3_curiosity_read_threads_v1($pdo,$curiosityScope)[$threadId]),
+    'the supplier answer has left the 48 recent threads');
+$history=vp3_curiosity_history_v5($pdo,$curiosityScope,time());
+[$next]=vp3_curiosity_select_v1($pdo,$curiosityScope,[['id'=>'media','title'=>'Music and video'],
+    ['id'=>'new-subject','title'=>'Unrelated interest']],$history,time());
+canvas_pipeline_check(isset($history[$media['id']])&&$next['id']===vp3_curiosity_thread_id_v1($curiosityScope,'new-subject'),
+    'an earlier closed topic stays closed without blocking the next unrelated question');
 $fresh=vp3_curiosity_analysis_snapshot_v1($pdo,$owner,$binding);
 canvas_pipeline_check($fresh['revision']!==$snapshot['revision']&&count($fresh['owner_answers'])===1
     &&$fresh['owner_answers'][0]['answer']===vp3_curiosity_safe_text_v1($answer,400),'the verified answer supplies fresh, source-bound analysis context');
@@ -211,7 +231,8 @@ $done=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($newAnalysis),
     'draft'=>'The owner has already supplied the requested delivery date. Keep the question closed.',
     'questions'=>[['source_ref'=>$newRef,'question_index'=>0]]]),['gmail_http'=>$http],false);
 canvas_pipeline_check($done['ok']&&vp3_curiosity_question_v1($pdo,$owner,7,11,$threadId,$questionId)['state']==='answered'
-    &&count(vp3_curiosity_read_threads_v1($pdo,$scope))===1,'a new review ID and repeated selection cannot recreate the same closed gap');
+    &&(int)$pdo->query("SELECT COUNT(*) FROM agent_memory_items WHERE user_id=1 AND user_agent_id=7 AND memory_type='initiative_sweep'
+        AND is_active=1 AND subject LIKE 'curiosity-thread:%'")->fetchColumn()===54,'a new review ID and repeated selection cannot recreate the same closed gap');
 vp3_initiative_in_scope_v1($owner,7,static fn()=>agent_brain_v122_upsert_system_memory($GLOBALS['owner'],'task',
     'Supplier reply review','Review the prepared supplier wording before responding.',['task_status'=>'open']));
 canvas_pipeline_check(vp3_curiosity_analysis_schedule_v1($pdo,$owner,$binding)==='queued','a genuinely new specialist source can admit another assessment');

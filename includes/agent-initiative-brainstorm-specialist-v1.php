@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-discovery-v1.php';
+require_once __DIR__.'/agent-specialist-discovery-v5.php';
+require_once __DIR__.'/agent-evidence-review-v5.php';
 
 require_once __DIR__.'/agent-initiative-specialist-reports-v1.php';
 require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
@@ -25,13 +27,13 @@ function vp3_brainstorm_briefs_v1(array $catalog,array $evidence,array $reports,
     }
     foreach($evidence as $ref=>$source){
         $id=vp3_initiative_source_specialist_v1($source);
-        if(!isset($briefs[$id])||count($briefs[$id]['sources'])>=2)continue;
+        if(!isset($briefs[$id])||count($briefs[$id]['sources'])>=3)continue;
         $briefs[$id]['sources'][]=$ref;
         $briefs[$id]['state']='current_context';
     }
     foreach($reports as $report){
         $id=($report['specialist']??null)==='email'?'gmail':($report['specialist']??null);
-        if(!isset($briefs[$id])||count($briefs[$id]['reports'])>=2)continue;
+        if(!isset($briefs[$id])||count($briefs[$id]['reports'])>=3)continue;
         $briefs[$id]['reports'][]=$report;
         $briefs[$id]['state']='current_context';
     }
@@ -39,11 +41,28 @@ function vp3_brainstorm_briefs_v1(array $catalog,array $evidence,array $reports,
     return $briefs;
 }
 
-/** Existing executors contribute verified results under the same exact source and Agent binding. */
-function vp3_brainstorm_completed_reports_v1(PDO $pdo,array $user,array $binding,array $evidence): array
+/**
+ * Restrict by the exact owner, Agent, Chat and policy before applying a page limit.
+ * An invalid recent row cannot mask an older verified result on the next page.
+ * Every returned row still needs live source and role validation by its reader.
+ */
+function vp3_brainstorm_receipts_v5(PDO $pdo,array $user,array $binding,bool $ideas):Generator
 {
     $binary=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'BLOB':'BINARY';
-    $q=$pdo->prepare("SELECT r.goal,a.result_json FROM agent_workflow_runs r
+    $sqlite=$binary==='BLOB';
+    $json=static function(string $path)use($sqlite):string{
+        $field="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$path')";
+        return $sqlite?$field:"JSON_UNQUOTE($field)";
+    };
+    $cid=$json('$.binding.conversation_id');$revision=$json('$.binding.revision');$tool=$json('$.tool');
+    $filter=$ideas?"$tool='brainstorm.explore'":"$tool NOT IN ('brainstorm.explore','curiosity.analyze')";
+    $limit=$ideas?3:24;
+    $args=[(int)$user['id'],(string)vp3_initiative_binding_agent_v1($binding),(string)$binding['conversation_id'],$binding['revision']];
+    // Keep the second read below the first one even if newer jobs finish between them.
+    $before=null;
+    for($page=0;$page<2;$page++){
+        $range=$before===null?'':'AND r.id<?';
+        $q=$pdo->prepare("SELECT r.id,r.goal,a.result_json FROM agent_workflow_runs r
         JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
             AND a.sequence_no=1 AND a.status='completed' AND a.capability_key='initiative.prepare'
             AND a.action_key='initiative.prepare' AND a.execution_target='cloud'
@@ -53,14 +72,25 @@ function vp3_brainstorm_completed_reports_v1(PDO $pdo,array $user,array $binding
         WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
             AND r.workflow_type='initiative' AND r.source_kind='agent_initiative' AND r.capability_key='initiative.prepare'
             AND r.execution_target='cloud' AND r.status='completed' AND p.status='completed'
-            AND CAST(a.result_json AS $binary)=CAST(p.result_json AS $binary) ORDER BY r.id DESC LIMIT 24");
-    $q->execute([(int)$user['id'],(string)vp3_initiative_binding_agent_v1($binding)]);
+            AND CAST(a.result_json AS $binary)=CAST(p.result_json AS $binary)
+            AND CAST($cid AS CHAR)=? AND $revision=? AND $filter $range ORDER BY r.id DESC LIMIT $limit");
+        $q->execute($before===null?$args:[...$args,$before]);
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        foreach($rows as $row)yield $row;
+        if(count($rows)<$limit)break;
+        $before=(int)end($rows)['id'];
+    }
+}
+
+/** Existing executors contribute verified results under the same exact source and Agent binding. */
+function vp3_brainstorm_completed_reports_v1(PDO $pdo,array $user,array $binding,array $evidence): array
+{
     $reports=[];$counts=[];
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+    foreach(vp3_brainstorm_receipts_v5($pdo,$user,$binding,false) as $row){
         $goal=json_decode((string)$row['goal'],true,16);$saved=json_decode((string)$row['result_json'],true,32);
         if(!is_array($goal)||($goal['binding']??null)!==$binding||($saved['effect_state']??null)!=='private_draft_ready')continue;
         $id=vp3_initiative_goal_specialist_v1($goal);
-        if($id===null||($goal['tool']??null)==='curiosity.analyze'||in_array($id,['ob1','brainstorm','operator','gmail'],true)||($counts[$id]??0)>=2
+        if($id===null||($goal['tool']??null)==='curiosity.analyze'||in_array($id,['ob1','brainstorm','operator','gmail'],true)||($counts[$id]??0)>=3
             ||empty($goal['sources'])||!is_array($goal['sources'])||!is_array($saved['initiative_tool_result']??null))continue;
         foreach($goal['sources'] as $ref=>$revision)if(($evidence[$ref]['revision']??null)!==$revision)continue 2;
         if(($saved['initiative_draft']??null)!==($saved['initiative_tool_result']['draft']??null))continue;
@@ -79,7 +109,7 @@ function vp3_brainstorm_completed_reports_v1(PDO $pdo,array $user,array $binding
 }
 
 /** Keep each specialist bounded while preserving current conversation and starter context. */
-function vp3_brainstorm_sources_v1(array $base,array $binding): array
+function vp3_brainstorm_sources_v1(array $base,array $binding,?int $limit=3): array
 {
     $chat='chat-history:'.(int)$binding['conversation_id'];
     uasort($base,static fn(array $left,array $right):int=>
@@ -92,7 +122,9 @@ function vp3_brainstorm_sources_v1(array $base,array $binding): array
             ||in_array($source['specialist']??null,['operator','brainstorm','ob1'],true)
             ||(($source['specialist']??null)==='gmail'&&($source['kind']??null)!=='email_capture_finding'))continue;
         $id=vp3_initiative_source_specialist_v1($source)??'context:'.($source['kind']??'unknown');
-        if(($counts[$id]??0)>=2)continue;
+        // Keep auxiliary conversation history at two entries, including the current Chat.
+        $bound=($source['kind']??'')==='chat_history'||str_starts_with($id,'context:')?2:$limit;
+        if($bound!==null&&($counts[$id]??0)>=$bound)continue;
         $counts[$id]=($counts[$id]??0)+1;
         $evidence[$ref]=$source;
     }
@@ -133,15 +165,19 @@ function vp3_brainstorm_snapshot_v1(PDO $pdo,array $user,array $binding,?array $
     ksort($evidence);ksort($toolState);
     $discovery=vp3_discovery_read_v1($pdo,$live,$binding);
     $direction=vp3_education_direction_v1($pdo,$live,$binding,$discovery);
+    $reviews=vp3_evidence_review_v5($pdo,$live,$binding,$evidence);
     // Volatile scan timestamps and our own pending/completed work do not invent novelty.
     $revision=vp3_initiative_brainstorm_semantic_v1(['binding'=>$binding,
         'sources'=>array_column($evidence,'revision','ref'),
+        ...($reviews?['evidence_disagreements'=>$reviews]:[]),
         'reports'=>vp3_initiative_brainstorm_report_keys_v1($reports),'tools'=>$toolState,'feedback'=>$feedback,...($direction?['direction'=>$direction]:[]),
         'coverage'=>array_map(static fn(array $brief):array=>array_intersect_key($brief,array_flip(['state','sources','ready_tools'])),$briefs)]);
     require_once __DIR__.'/agent-initiative-learning-v1.php';
     $contextCount=count(array_filter($evidence,static fn(array $source):bool=>!in_array($source['kind']??null,
         ['creative_starter','account_readiness','scheduling_readiness','calendar_readiness','product_readiness','business_readiness'],true)));
     return ['revision'=>$revision,'context_mode'=>$contextCount===0?'starter':($contextCount<=3?'light_context':'contextual'),
+        'evidence_disagreements'=>$reviews,
+        'input_coverage'=>array_filter($coverage,'is_string'),
         'evidence'=>$evidence,'reports'=>$reports,'briefs'=>$briefs,'tools'=>$tools,'feedback'=>$feedback,
         'conversation_id'=>(int)$binding['conversation_id'],'collaborators'=>$includeCuriosity?vp3_learning_roster_v1($pdo,$live)['members']:[],
         'direction'=>$direction,'discovery_ready'=>vp3_discovery_eligible_v1($discovery,time())];
@@ -219,8 +255,11 @@ function vp3_brainstorm_prepare_v1(array $job,array $evidence,callable $infer): 
     $input=['role'=>'brainstorm','context_mode'=>$snapshot['context_mode'],
         'creative_guidance'=>'With little context, favor immediately useful image, playlist or small functional Canvas possibilities from ready tools. A generic starter is an optional general idea, not an inferred personal preference. Never invent history or ready capabilities.',
         'evidence'=>$rows,'tools'=>$tools,'specialists'=>$snapshot['briefs'],
+        'evidence_disagreements'=>$snapshot['evidence_disagreements']??[],
         'specialist_reports'=>$snapshot['reports'],'creative_feedback'=>$snapshot['feedback'],
         'quality_guidance'=>'Prefer a small number of useful, distinct ideas supported by the current sources. For each source ask what it adds to the present opportunity, or whether it reveals a different opportunity. '
+            .'For each option explain the expected gain, the condition that rules it out and the cheapest private comparison. '
+            .'When sources disagree keep both accounts open. Preserve the owner’s constraints, mark dependencies and never assume a booking, payment or consent. '
             .'Use only contributors that change the interpretation, intended audience, timing, destination or action. Describe that contribution in the rationale. '
             .'A repeated account of one event is one observation. Creative analogy is not factual evidence. For music artwork use the exact track lyrics when available; distinguish one track from an album theme. '
             .'Use past edits and outcomes in their original project context; silence is not a preference. '
@@ -267,26 +306,10 @@ function vp3_brainstorm_result_current_v1(PDO $pdo,array $user,array $binding,ar
 }
 
 /** Return one receipt-verified, currently authorized creative report to OB1. */
-function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$verifiedEvidence=null): ?array
+function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$verifiedEvidence=null,?array &$privateOptions=null): ?array
 {
     if(!function_exists('agent_job_engine_schema_ready_v1900')||!agent_job_engine_schema_ready_v1900($pdo))return null;
-    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';$binary=$sqlite?'BLOB':'BINARY';
-    $tool="JSON_EXTRACT(CASE WHEN JSON_VALID(r.goal) THEN r.goal ELSE '{}' END,'$.tool')";
-    if(!$sqlite)$tool="JSON_UNQUOTE($tool)";
-    $q=$pdo->prepare("SELECT r.id,r.goal,a.result_json FROM agent_workflow_runs r
-        JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
-            AND a.sequence_no=1 AND a.status='completed' AND a.capability_key='initiative.prepare'
-            AND a.action_key='initiative.prepare' AND a.execution_target='cloud'
-        JOIN agent_workflow_receipts p ON p.id=(SELECT MAX(prior.id) FROM agent_workflow_receipts prior
-            WHERE prior.run_id=r.id AND prior.action_id=a.id AND prior.owner_user_id=r.owner_user_id
-            AND prior.attempt_no=a.attempt_count AND prior.executor='cloud')
-        WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
-            AND r.workflow_type='initiative' AND r.source_kind='agent_initiative' AND r.capability_key='initiative.prepare'
-            AND r.execution_target='cloud' AND r.status='completed' AND p.status='completed'
-            AND CAST(a.result_json AS $binary)=CAST(p.result_json AS $binary)
-            AND $tool='brainstorm.explore' ORDER BY r.id DESC LIMIT 3");
-    $q->execute([(int)$user['id'],(string)vp3_initiative_binding_agent_v1($binding)]);
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+    foreach(vp3_brainstorm_receipts_v5($pdo,$user,$binding,true) as $row){
         $goal=json_decode((string)$row['goal'],true,16);$saved=json_decode((string)$row['result_json'],true,32);
         if(($goal['binding']??null)!==$binding||($saved['effect_state']??null)!=='private_draft_ready'
             ||!is_array($saved['initiative_tool_result']??null)
@@ -294,9 +317,25 @@ function vp3_brainstorm_report_v1(PDO $pdo,array $user,array $binding,?array &$v
         try{$result=vp3_brainstorm_result_current_v1($pdo,$user,$binding,$goal,$saved['initiative_tool_result'],$verifiedEvidence);}
         catch(PDOException $error){throw $error;}
         catch(RuntimeException $error){if(!in_array($error->getCode(),[403,404,409,503],true))throw $error;continue;}
+        // A private comparison may exist while it remains ineligible for the opportunity board.
+        $reviews=vp3_evidence_review_v5($pdo,$user,$binding,$verifiedEvidence);
+        $ideas=array_values(array_filter($result['output']['ideas'],static fn($idea)=>vp3_review_eligible_v5($reviews,$idea)));
+        if(count($ideas)<count($result['output']['ideas'])){
+            // Never return a disputed proposal as a report, verified fact or board item.
+            // The supervisor may compare it privately against this exact pair of revisions.
+            foreach($reviews as $review){
+                $key=vp3_role_hash_v3([$review]);
+                if(isset($privateOptions[$key]))continue;
+                foreach($result['output']['ideas'] as $idea){
+                    if(vp3_review_eligible_v5([$review],$idea))continue;
+                    $privateOptions[$key][]=array_intersect_key($idea,array_flip(['objective','rationale','refs']));
+                }
+            }
+        }
+        if(!$ideas&&$result['output']['ideas'])continue;
         return ['run_id'=>(int)$row['id'],'key'=>hash('sha256',json_encode([$row['id'],$result],JSON_THROW_ON_ERROR)),
             'report'=>['specialist'=>'brainstorm','state'=>'ready','outcome'=>$result['output']['status'],
-                'summary'=>$result['draft'],'ideas'=>$result['output']['ideas']]];
+                'summary'=>vp3_brainstorm_draft_v1($ideas),'ideas'=>$ideas]];
     }
     return null;
 }
@@ -313,17 +352,23 @@ function vp3_brainstorm_schedule_v1(PDO $pdo,array $user,array $binding,?array $
             [vp3_brainstorm_ref_v1($live,$binding)],vp3_initiative_binding_agent_v1($binding));
         $ref=vp3_brainstorm_ref_v1($live,$binding);$source=$evidence[$ref]??null;
         if($source===null)return 'no_opportunity';
+        if(vp3_brainstorm_hold_v5($pdo,$live,$binding,$source['revision']))return 'held_for_new_brief';
         $goal=['binding'=>$binding,'tool'=>'brainstorm.explore','primary'=>$ref,'sources'=>[$ref=>$source['revision']],
             'canonical_sources'=>[$ref=>$source['revision']],'report'=>false,'opportunity_lane'=>'brainstorm',
+            'brainstorm_clock'=>vp3_brainstorm_clock_v5($source['brainstorm_context'],time()),
             'focus'=>'Explore useful connections and creative opportunities across the permitted specialist briefs.'];
         if($superseded!==null){
             // A replacement is a new job, built from authorized inputs under the owner lock.
             // Never replay the old prompt or make a new key for identical evidence.
             $depth=$superseded['brainstorm_rebuild']??0;
-            if(!is_int($depth)||$depth<0||$depth>=2||($superseded['sources']??null)===$goal['sources']
+            if(!is_int($depth)||$depth<0||($superseded['sources']??null)===$goal['sources']
                 ||($superseded['primary']??null)!==$ref||($superseded['binding']??null)!==$binding
                 ||($superseded['tool']??null)!=='brainstorm.explore'||($superseded['opportunity_lane']??null)!=='brainstorm'
                 ||($superseded['report']??null)!==false)return 'already_handled';
+            if($depth>=2){
+                vp3_brainstorm_hold_v5($pdo,$live,$binding,$source['revision'],true);
+                return 'held_for_new_brief';
+            }
             $goal['brainstorm_rebuild']=$depth+1;
         }
         $key=hash('sha256',json_encode([$binding,'brainstorm.explore',$ref,$goal['sources']],JSON_THROW_ON_ERROR));

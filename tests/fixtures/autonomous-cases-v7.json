@@ -1,0 +1,176 @@
+{
+  "tasks": {
+    "group": "A",
+    "source": "Open list and its continuation",
+    "matched_test": "agent-ob1-list-pipeline-v4.php",
+    "expected": "The planner reached a requirement at item 201 in order. A partial page did not complete the list."
+  },
+  "planning": {
+    "group": "A",
+    "source": "Appointment and preparation window",
+    "matched_test": "agent-group-b-evidence-v5.php",
+    "expected": "Planning skipped a calendar conflict and a short slot. It found a full hour while another commitment remained disputed."
+  },
+  "gmail": {
+    "group": "A",
+    "source": "Saved inbox thread and correction",
+    "matched_test": "agent-ob1-commitments-v4.php",
+    "expected": "Gmail canceled a pending alert on correction. Muting and restoring alerts did not replay a retired decision."
+  },
+  "operator": {
+    "group": "A",
+    "source": "Consented callback and carrier receipt",
+    "matched_test": "agent-ob1-callback-v4.php",
+    "expected": "An in-flight call excluded a competing attempt. A carrier timeout did not turn into a duplicate call."
+  },
+  "research": {
+    "group": "B",
+    "source": "Authorized leads and pending pages",
+    "matched_test": "agent-research-rotation-v5.php",
+    "expected": "Six new arrivals did not displace earlier work. Revoking a grant removed that task before pickup."
+  },
+  "transcripts": {
+    "group": "B",
+    "source": "Saved transcript and speaker correction",
+    "matched_test": "agent-group-b-evidence-v5.php",
+    "expected": "A speaker correction changed the comparison. Withdrawal removed the spoken evidence while the written quote survived."
+  },
+  "brainstorm": {
+    "group": "B",
+    "source": "Independent evidence and disputed deadline",
+    "matched_test": "agent-group-b-evidence-v5.php",
+    "expected": "A new ticket changed the inputs. The old job stopped before inference and one fresh job produced a private alternative."
+  },
+  "curiosity": {
+    "group": "B",
+    "source": "Permitted attachment thread",
+    "matched_test": "agent-curiosity-attachment-threads-v1.php",
+    "expected": "Revoking mailbox access during analysis prevented a question and a partial thread update."
+  },
+  "education": {
+    "group": "C",
+    "source": "Private lesson and most recent answer",
+    "matched_test": "agent-initiative-learning-v1.php",
+    "expected": "A missed answer moved the related topic back to guided practice. Repetition alone did not raise difficulty."
+  },
+  "app-suggestions": {
+    "group": "C",
+    "source": "Prior app proposal and existing draft",
+    "matched_test": "agent-existing-app-v5.php",
+    "expected": "A recurring need prompted a comparison with an existing draft. It did not queue the same proposal twice."
+  },
+  "canvas": {
+    "group": "C",
+    "source": "Private owner app data grant",
+    "matched_test": "agent-canvas-rotation-v5.php",
+    "expected": "Two private Chats could review one owner app. Removing data access preserved the user’s draft and active version."
+  },
+  "coding": {
+    "group": "C",
+    "source": "Current draft and tested version",
+    "matched_test": "coding-canvas-change-v5.php",
+    "expected": "An owner edit made a pending generation and its old test result obsolete. The newer draft remained intact."
+  },
+  "production": {
+    "group": "D",
+    "source": "Outstanding shot list",
+    "matched_test": "agent-group-d-creative-v5.php",
+    "expected": "Production rotated through 14 shots and could inspect an outstanding shot before a phone assignment existed."
+  },
+  "video": {
+    "group": "D",
+    "source": "Shared production shot and capture",
+    "matched_test": "agent-group-d-creative-v5.php",
+    "expected": "Production and Video saw one shot. OB1 received one decision, and retiring the shot invalidated the finding."
+  },
+  "media": {
+    "group": "D",
+    "source": "Saved playback observation",
+    "matched_test": "agent-media-read-v1.php",
+    "expected": "Saved observations remained readable with the camera off. The agent could not infer that the owner personally watched."
+  },
+  "image-generator": {
+    "group": "D",
+    "source": "Permitted visual brief",
+    "matched_test": "agent-group-b-evidence-v5.php",
+    "expected": "Agent Images prepared a private concept while Brainstorm was busy. OB1 considered the brief alongside the conflicting task."
+  },
+  "profile": {
+    "group": "E",
+    "source": "Private conversation handoff",
+    "matched_test": "agent-group-e-business-v5.php",
+    "expected": "Owner takeover retired an old visitor turn. Removing Profile access left independently authorized Commerce evidence intact."
+  },
+  "commerce": {
+    "group": "E",
+    "source": "Order and independent payment receipt",
+    "matched_test": "agent-group-e-business-v5.php",
+    "expected": "A changed payment receipt invalidated the overdue classification. Submitting a refund request did not establish payment."
+  },
+  "marketing": {
+    "group": "E",
+    "source": "Active offer and publication",
+    "matched_test": "agent-group-e-marketing-v5.php",
+    "expected": "A price change invalidated the old recommendation. A pause or confirmed stock loss suppressed the offer."
+  },
+  "advertising": {
+    "group": "E",
+    "source": "Campaign with current inventory",
+    "matched_test": "agent-group-e-business-v5.php",
+    "expected": "Stock loss during OB1 review prevented a stale placement and debit. Restocking required a fresh review."
+  },
+  "github": {
+    "group": "F",
+    "source": "Authorized watch and check conclusion",
+    "matched_test": "agent-group-f-github-v5.php",
+    "expected": "A pending check could need investigation without becoming a failure. Revoking access withdrew the observation."
+  },
+  "development": {
+    "group": "F",
+    "source": "Reviewed development proposal",
+    "matched_test": "agent-group-f-delivery-v5.php",
+    "expected": "Repeated inspection did not create a duplicate proposal. A staged, approved or published change could not certify deployment."
+  },
+  "annotation": {
+    "group": "F",
+    "source": "Scoped passage and note",
+    "matched_test": "agent-group-f-delivery-v5.php",
+    "expected": "Changing the selected passage retired the prior conclusion. Deleting a note left independent reports available."
+  },
+  "mission": {
+    "group": "F",
+    "source": "Mission step and unique proof",
+    "matched_test": "agent-group-f-missions-v5.php",
+    "expected": "Duplicate or mismatched success records could not certify one Mission step. Only the original evidence restored it."
+  },
+  "connected-sites": {
+    "group": "G",
+    "source": "Verified site and property binding",
+    "matched_test": "agent-group-g-connected-v5.php",
+    "expected": "With 12 copies of one location, four busy assignments and one malformed pairing, the fifth eligible site still received service."
+  },
+  "hardware": {
+    "group": "G",
+    "source": "Saved prototype and deterministic events",
+    "matched_test": "agent-group-g-connected-v5.php",
+    "expected": "A changed revision could not inherit an earlier run. Replaying the saved inputs rejected a fabricated event count."
+  },
+  "location": {
+    "group": "G",
+    "source": "Consented tracking session and trip",
+    "matched_test": "agent-group-g-connected-v5.php",
+    "expected": "A stale fix, poor accuracy or another sharing session could not confirm an arrival. Stop left a saved trip available."
+  },
+  "eyes": {
+    "group": "G",
+    "source": "Current frame or permitted reference",
+    "matched_test": "agent-group-g-connected-v5.php",
+    "expected": "An expired frame and a changed capture could not renew an observation. Removing reference consent withdrew the saved metadata."
+  },
+  "ob1": {
+    "group": "OB1",
+    "source": "Independent read of Tasks, Gmail and Planning under private rules",
+    "matched_test": "agent-ob1-commitments-v4.php",
+    "expected": "One supported adjustment survives reversed arrival order. A copied or missing input cannot justify it."
+  }
+}

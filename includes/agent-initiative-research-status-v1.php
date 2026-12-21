@@ -82,11 +82,13 @@ function vp3_initiative_research_status_completion_v1(PDO $pdo,int $owner,int $a
         ||($output['source_revision']??null)!==$goal['sources'][$goal['primary']]
         ||!empty($output['public_topic_unavailable'])
         ||($result['initiative_draft']??null)!==$research['draft'])return null;
+    require_once __DIR__.'/agent-initiative-research-artifact-v1.php';
+    $proof=vp3_research_evidence_review_v5($research);
     $delivery=$result['initiative_delivery']??null;
     if($delivery==='pending'){
         $ended=vp3_top_of_mind_lease_time_v1($row['action_completed_at']);
         return $ended>0&&$ended<=$now&&($persistent||$ended>$now-120)
-            ?['state'=>'ready','expires_at'=>gmdate(DATE_ATOM,$ended+120)]:null;
+            ?['state'=>'ready','expires_at'=>gmdate(DATE_ATOM,$ended+120)]+$proof:null;
     }
     $messageId=filter_var($result['initiative_message_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if($delivery!=='delivered'||$messageId===false)return null;
@@ -106,7 +108,7 @@ function vp3_initiative_research_status_completion_v1(PDO $pdo,int $owner,int $a
         ||($context['initiative_work']['conversation_id']??null)!==$cid
         ||($context['initiative_work']['run_id']??null)!==$runId
         ||vp3_initiative_research_canvas_card_v1($goal,$result,$context,$message['message'])===null)return null;
-    return ['state'=>'completed','message_id'=>$messageId,'expires_at'=>gmdate(DATE_ATOM,$posted+120)];
+    return ['state'=>'completed','message_id'=>$messageId,'expires_at'=>gmdate(DATE_ATOM,$posted+120)]+$proof;
 }
 
 /** Current private Chat status only. Polling neither starts work nor delivers it. */

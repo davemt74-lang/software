@@ -37,7 +37,7 @@ export async function checkStoryCut({context,origin,owner,ownerCall,tracking,hol
     assert.deepEqual(await phonePlan.getByLabel('Shot title').evaluateAll(inputs=>inputs.map(i=>i.value)),['Interview','Wide','Closing']);
     check(!(await request('detail',{id:pid})).tasks.length,'a saved, reordered desktop list opens on a separate phone-width session before any assignment');
     for(const n of [0,1]){
-      await phonePlan.getByLabel('Include this shot').nth(n).check();
+      await phonePlan.getByLabel('Send this shot').nth(n).check();
       await phonePlan.getByLabel('Connected phone').nth(n).selectOption(binding.device_id);
     }
     await phonePlan.getByRole('button',{name:'Send selected capture requests'}).click();

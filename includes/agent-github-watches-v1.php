@@ -201,6 +201,46 @@ function vp3_github_watch_claim_v1(PDO $pdo,array $candidate,int $now):?array
         $row['lease_token']=$token;$row['lease_until']=$now+VP3_GITHUB_WATCH_LEASE_V1;return $row;
     });
 }
+/**
+ * Keep one bounded comparison in the existing private cache. The watch still
+ * owns its original evidence hash. A new head or missing job cannot clear a fault.
+ */
+function vp3_github_watch_comparison_v5(array $prior,array $row,array $record,int $now):array
+{
+    $identity=[$row['id'],$row['revision'],$row['grant_stamp'],$record['head'],$record['base_sha']??''];
+    $scope=hash('sha256',json_encode(array_slice($identity,0,3),JSON_THROW_ON_ERROR));
+    $revision=hash('sha256',json_encode($identity,JSON_THROW_ON_ERROR));
+    if(($prior['scope']??null)!==$scope)$prior=[];
+    $jobs=[];
+    foreach(array_merge($record['checks'],$record['workflows']) as $job){
+        $key=hash('sha256',json_encode([$job['kind']??'workflow',$job['name'],$job['workflow_id']??0,$job['event']??''],JSON_THROW_ON_ERROR));
+        $jobs[$key]=isset($jobs[$key])?'ambiguous':$job['state'];
+    }
+    ksort($jobs);
+    $progress=hash('sha256',json_encode([$revision,$record['state'],$record['counts'],$jobs],JSON_THROW_ON_ERROR));
+    $previous=$prior['failure']??null;
+    $same=($previous['revision']??null)===$revision;
+    $unchanged=($prior['progress']??null)===$progress&&is_int($prior['since']??null)&&$prior['since']<=$now;
+    $comparison=['scope'=>$scope,'progress'=>$progress,'since'=>$unchanged?$prior['since']:$now];
+    if(!empty($prior['rechecked'])&&(!$same||$record['state']!=='passed'))$previous=null;
+    // Retain the original unresolved test even if a later head fails differently.
+    if($record['state']==='failure'&&(!$previous||$same)){
+        $failed=array_keys(array_filter($jobs,static fn($state)=>$state==='failure'||$state==='cancelled'));
+        $required=array_unique(array_merge($previous['jobs']??[],$failed));
+        sort($required);
+        $comparison['failure']=['revision'=>$revision,'head'=>$record['head'],'base'=>$record['base_sha']??'',
+            'jobs'=>array_slice($required,0,120),'partial'=>!empty($previous['partial'])||count($required)>120
+                ||!empty($record['checks_omitted'])||count($record['workflows'])>=40||in_array('ambiguous',$jobs,true)];
+    }elseif($previous){
+        $comparison['failure']=$previous;
+        $comparison['same_revision']=$same;
+        $comparison['rechecked']=$comparison['same_revision']&&$record['state']==='passed'
+            &&!$previous['partial']&&$previous['jobs']&&empty($record['checks_omitted'])&&count($record['workflows'])<40
+            &&!array_diff($previous['jobs'],array_keys(array_filter($jobs,static fn($state)=>$state==='success')));
+    }
+    return $comparison;
+}
+
 function vp3_github_watch_complete_v1(PDO $pdo,array $claimed,array $ctx,array $record,int $now,?array $investigation=null,int $investigationRetry=0):bool
 {
     $owner=(int)$claimed['owner_user_id'];
@@ -228,7 +268,15 @@ function vp3_github_watch_complete_v1(PDO $pdo,array $claimed,array $ctx,array $
                 }
             }
         }
-        vp3_github_save_setting_v1($pdo,vp3_github_cache_key_v1($owner,(int)$row['repository_id'],(int)$row['number']),$cache);
+        $key=vp3_github_cache_key_v1($owner,(int)$row['repository_id'],(int)$row['number']);
+        if(!empty($current['policy']['agent_read'])){
+            try{
+                $prior=vp3_github_setting_v1($pdo,$key)['comparison']??[];
+                $candidate=$cache+['comparison'=>vp3_github_watch_comparison_v5($prior,$row,$record,$now)];
+                if(strlen(json_encode($candidate,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))<=60000)$cache=$candidate;
+            }catch(JsonException|TypeError){/* An unreadable prior cache cannot invalidate the new observation. */}
+        }
+        vp3_github_save_setting_v1($pdo,$key,$cache);
         if(vp3_github_escalations_ready_v1($pdo)){
             require_once __DIR__.'/agent-github-escalations-v1.php';
             vp3_github_escalation_observe_v1($pdo,$row,$claimed,$current,$record,$hash,$now);

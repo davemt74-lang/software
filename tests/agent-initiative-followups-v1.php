@@ -5,6 +5,8 @@ require_once dirname(__DIR__).'/includes/agent-initiative-followup-origin-v1.php
 $actionFixtureAgent=7;$actionFixtureCid=10;$principal=vp3_initiative_principal_v1($pdo,$user,7);
 reminder_schema_v1($pdo);
 $pdo->exec('CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,user_id INTEGER,source_type TEXT,source_id INTEGER,is_read INTEGER)');
+require_once dirname(__DIR__).'/includes/agent-role-journal-v3.php';
+vp3_role_install_v3($pdo);
 $followupChecks=0;
 function revisit_check(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);$GLOBALS['followupChecks']++;echo 'PASS '.$label.PHP_EOL;}
 $source=initiative_action_task('Verify product launch assets');$root=initiative_action_seed('task:'.$source,'Review launch assets again at an explicit time');
@@ -65,6 +67,8 @@ $pdo->exec("DELETE FROM agent_reminders_v1 WHERE title LIKE 'Capacity item %'");
 $newPost=vp3_initiative_followthrough_load_v1($pdo,$user,$principal,10,(int)$occurrence['message_id']);
 $chainWhen=(new DateTimeImmutable($when,new DateTimeZone('UTC')))->modify('+2 days')->format('Y-m-d\TH:i:s');
 $review=initiative_action_reply($newPost,['action'=>['adapter'=>'proposal.revisit.create','arguments'=>['focus'=>'Reassess that same launch item again','start_local'=>$chainWhen,'timezone'=>'UTC']]],'Revisit this same item again at the later time.');initiative_action_ack($review);
+revisit_check($pdo->query("SELECT status FROM vp3_role_journal_v3 WHERE kind='promise' AND message_id=".(int)$occurrence['message_id'])->fetchColumn()==='answered',
+    'explicit owner reply resolves the delivered occurrence and preserves its proof');
 $chain=initiative_action_reply(initiative_action_load($newPost),['action_decision'=>'approve'],'Yes, schedule that later reassessment.');$chainId=$chain['advisory_context']['domain_result']['record_id'];
 reminder_execute_v1($pdo,1,'unit-old-timer','delete-old-timer-123','Owner removes the old completed timer',['operation'=>'delete','id'=>$wakeId],reminder_rows_v1($pdo,1),10);
 $chainOrigin=vp3_initiative_followup_origin_v1($pdo,$user,$principal,$chainId);
@@ -89,6 +93,18 @@ $at=(new DateTimeImmutable($updated['reminder']['next_at']))->modify('+1 second'
 revisit_check(($GLOBALS['VP3_FOLLOWUP_TICK_V1']['blocked']??0)>0&&(int)$pdo->query('SELECT COUNT(*) FROM agent_workflow_runs')->fetchColumn()===$before&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$messages,'revocation before wake withholds private work and reports limited status rather than a generic reminder');
 $pdo->exec("INSERT INTO role_permissions(role,permission_key) VALUES('artist','agent_brain.access')");reminder_tick_v1($pdo,1,$at->modify('+61 seconds'));
 revisit_check(($GLOBALS['VP3_FOLLOWUP_TICK_V1']['queued']??0)===1,'restored actual permission can reassess the still-pending occurrence without recreating a reminder');
+$snoozeAt=$at->modify('+62 seconds');
+$prior=$pdo->query("SELECT * FROM agent_reminder_occurrences_v1 WHERE reminder_id=".(int)$id)->fetch(PDO::FETCH_ASSOC);
+reminder_execute_v1($pdo,1,'phase3','snooze-eight-days-v3','Remind me in eight days.',
+    ['operation'=>'snooze','id'=>(int)$id,'minutes'=>8*1440],reminder_rows_v1($pdo,1),10,$snoozeAt);
+$after=$pdo->query('SELECT * FROM agent_reminder_occurrences_v1 WHERE id='.(int)$prior['id'])->fetch(PDO::FETCH_ASSOC);
+revisit_check($after['scheduled_at']===$prior['scheduled_at']&&strtotime($after['wake_at'])===$snoozeAt->getTimestamp()+8*86400
+    &&$after['message_id']===null&&$after['status']==='pending','a second linked promise retains its identity and original due date through an eight-day snooze');
+$promiseCounts=$pdo->query("SELECT status,COUNT(*) FROM vp3_role_journal_v3 WHERE kind='promise' GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
+revisit_check(($promiseCounts['answered']??0)==1&&($promiseCounts['snoozed']??0)==1,'an answered promise stays closed while another is snoozed');
+reminder_tick_v1($pdo,1,$snoozeAt->modify('+8 days +1 second'));
+revisit_check((int)$pdo->query("SELECT COUNT(*) FROM vp3_role_journal_v3 WHERE kind='promise' AND status='pending'")->fetchColumn()>=1,
+    'a later schedule version wakes with its own delivery proof');
 $actionFixtureAgent=0;$actionFixtureCid=14;$principal=vp3_initiative_principal_v1($pdo,$user,0);
 $systemTask=initiative_action_task('System scheduled follow-up');$systemRoot=initiative_action_seed('task:'.$systemTask,'Reassess the System item');
 $review=initiative_action_reply($systemRoot,['action'=>['adapter'=>'proposal.revisit.create','arguments'=>['focus'=>'Reassess the System item','start_local'=>$when,'timezone'=>'UTC']]],'Revisit this System item at the exact time.');initiative_action_ack($review);

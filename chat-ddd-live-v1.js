@@ -231,8 +231,12 @@ function project(input, options, roster, previous) {
     const state = expired ? 'stale' : s.state;
     const label = expired ? 'Status out of date' : clean(s.label);
     const work = expired ? '' : clean(s.work || job?.step);
-    const key = [state,label,work,job?.id,projected?.run_id].join('|');
-    return {id,name,state,label,work,key,at,changed: prior?.key === key ? prior.changed : now,
+    const decision=fresh&&Array.isArray(engagement?.owner_review?.items)
+      ?engagement.owner_review.items.find(item=>item?.role===id&&/^[a-f0-9]{12}$/.test(item.id)):null;
+    const review=decision&&/^[a-z_]{2,25}$/.test(decision.route)&&/^[a-z]{2,16}$/.test(decision.priority)
+      ?'Decision '+decision.id+' · '+decision.priority+' · '+decision.route.replaceAll('_',' '):'';
+    const key = [state,label,work,job?.id,projected?.run_id,review].join('|');
+    return {id,name,state,label,work,review,key,at,changed: prior?.key === key ? prior.changed : now,
       workflow:job?.id, progress:job && state==='working' ? s.progress ?? null : null,
       next: clean(s.details?.find(([field]) => field === 'Waiting for')?.[1] ||
         s.details?.find(([field]) => field === 'Work destination')?.[1]),
@@ -575,7 +579,7 @@ function slider(root, roster, onMove, reduced, signal) {
       const before = frame?.byId.get(id);
       if (lane.key===before?.key && lane.intensity===before.intensity) continue;
       tile.dataset.state = lane.state;
-      tile.title = [lane.name,lane.label,lane.work].filter(Boolean).join(' · ');
+      tile.title = [lane.name,lane.label,lane.work,lane.review].filter(Boolean).join(' · ');
       tile.setAttribute('aria-label',tile.title);
       const d=waveform(index,lane.state,lane.intensity);
       tile.querySelectorAll('.ddd-wave path').forEach(p=>p.setAttribute('d',d));
@@ -1036,6 +1040,13 @@ export function mount(panel,options) {
       parent.append(row);
     };
     render(inside,worker);
+    const reviews=snapshot.lanes.filter(lane=>lane.review);
+    if(reviews.length){
+      const list=el('details','ddd-owner-review');
+      list.append(el('summary','','OB1 decisions · '+reviews.length+' roles'));
+      for(const lane of reviews)list.append(el('p','ddd-caption',lane.name+' · '+lane.review));
+      inside.append(list);
+    }
     if(active.length){
       inside.append(el('h4','ddd-group-title','Needs review · '+active.length));
       for(const item of active)render(inside,item);

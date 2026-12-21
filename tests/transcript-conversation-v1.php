@@ -20,6 +20,20 @@ ck(!$a['complete']&&$a['covered_characters']===48000&&$a['covered_characters']+$
 $q=vp3_transcript_evidence_v1($map,'discuss','What is the termination penalty?');ck(in_array(12,array_column($q['segments'],'id'),true),'question retrieval can reach evidence at the end of a long recording');
 $r=vp3_transcript_chat_v1($pdo,$u,$p,'Summarize this transcript',['transcript_session_id'=>1],[],static fn($prompt)=>str_starts_with($prompt,'VP3_TRANSCRIPT_ANSWER_V1')?['ok'=>true,'answer'=>'{"answer":"Unverified output","citations":[999]}']:['ok'=>true,'answer'=>'{"operation":"summarize"}']);
 ck($r['tool_receipt']['status']==='failed'&&!str_contains($r['answer'],'Unverified output'),'an invented citation prevents the proposed answer from being returned');
+$pdo->exec("UPDATE artist_transcript_segments_v172 SET segment_type='note',transcript_text='I promise to pay tomorrow.' WHERE id=1");
+$ask=static fn($ids)=>vp3_transcript_chat_v1($pdo,$u,$p,'Who promised to pay in the recording?',['transcript_session_id'=>1],[],
+    static fn($prompt)=>str_starts_with($prompt,'VP3_TRANSCRIPT_ANSWER_V1')
+        ?['ok'=>true,'answer'=>json_encode(['answer'=>'A fabricated promise','citations'=>$ids])]
+        :['ok'=>true,'answer'=>'{"operation":"summarize","session_id":1}']);
+$notes=$ask([1]);
+ck(($notes['tool_receipt']['status']??null)==='failed'&&!str_contains($notes['answer'],'fabricated'),'a typed note alone cannot establish a spoken promise');
+$mixed=$ask([1,3]);
+ck(str_contains($mixed['answer'],'Follow up tomorrow.')&&!str_contains($mixed['answer'],'promise')&&!str_contains($mixed['answer'],'segment #1'),
+    'a mixed citation returns only the original spoken words, never the proposed promise');
+$pdo->exec("UPDATE artist_transcript_segments_v172 SET segment_type='transcript',transcript_text='The pizza price is twenty dollars.' WHERE id=1");
+ck(vp3_transcript_origin_v5([])['kind']==='unknown'&&vp3_transcript_origin_v5(['segment_type'=>'marker'])['attribution']==='not_speech'
+    &&vp3_transcript_origin_v5(['segment_type'=>'transcript','speaker_label'=>'Host','overlap'=>true])['attribution']==='uncertain',
+    'missing source kinds, markers and overlapping speech retain uncertainty');
 $r=$call(['operation'=>'summarize','session_id'=>1],static function(){$GLOBALS['denied']['artist_listening.access']=true;});ck($r['tool_receipt']['status']==='failed'&&!str_contains($r['answer'],'discussion covers'),'permission revocation during generation prevents the answer');unset($GLOBALS['denied']['artist_listening.access']);
 $r=$call(['operation'=>'summarize','session_id'=>1],static function()use($pdo){$pdo->exec("UPDATE artist_transcript_segments_v172 SET transcript_text='Edited during inference' WHERE id=1");});ck($r['tool_receipt']['status']==='failed'&&!str_contains($r['answer'],'discussion covers'),'editing the source during generation invalidates the proposed answer');
 $pdo->exec('CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id INTEGER,role TEXT,context_json TEXT)');

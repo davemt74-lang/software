@@ -48,11 +48,21 @@ function voice_saved(int $run): array
     voice_check($action!==''&&hash_equals($action,$receipt),'canonical action and receipt retain byte-identical voice state');
     return json_decode($action,true,32,JSON_THROW_ON_ERROR);
 }
+require_once dirname(__DIR__).'/includes/specialist-events-v1.php';
+vp3_specialist_events_install_v1(db());
 $input=voice_seed();$models=count($GLOBALS['scopeInference']);$messages=count(scope_messages());$changes=(int)db()->query('SELECT total_changes()')->fetchColumn();
 $candidates=voice_call('voice_candidates',$input);
 voice_check($candidates['candidates']===[['run_id'=>$input['run_id'],'message_id'=>$input['message_id']]]
     &&!str_contains(json_encode($candidates),'supplier decision')&&(int)db()->query('SELECT total_changes()')->fetchColumn()===$changes,
     'candidate polling exposes exact identifiers only and performs zero writes or inference');
+$decisionV6=db()->query("SELECT * FROM vp3_owner_decisions_v6 WHERE message_id=".(int)$input['message_id'])->fetch(PDO::FETCH_ASSOC);
+$scopeV6=[1,17,170,$decisionV6['policy_revision']];
+$proofV6=static fn()=>vp3_owner_channels_v6(db(),$scopeV6,[$input['message_id']])[$input['message_id']];
+voice_check($decisionV6['reason']==='check_in'&&$proofV6()['work']==='verified'&&$proofV6()['voice']==='unconfirmed',
+    'the intended check-in, exact action, receipt and Chat post agree before speech');
+db()->exec("UPDATE vp3_owner_decisions_v6 SET response='dismissed'");
+voice_reject(fn()=>voice_call('voice_claim',$input),409,'dismissing the exact check-in stops an unclaimed voice turn');
+db()->exec("UPDATE vp3_owner_decisions_v6 SET response='suggested'");
 $claimed=voice_call('voice_claim',$input);$token=$claimed['claim']['token'];$saved=voice_saved($input['run_id']);
 voice_check($claimed['claim']['text']===$saved['initiative_draft']&&preg_match('/\A[a-f0-9]{64}\z/D',$token)===1
     &&!str_contains(json_encode($saved['initiative_voice']),$token)&&$saved['initiative_voice']['status']==='claimed',
@@ -68,6 +78,7 @@ voice_reject(fn()=>voice_call('voice_claim',$other),409,'another focused tab can
 voice_presence();$finish=$input+['token'=>$token,'outcome'=>'spoken'];
 voice_check(voice_call('voice_finish',$finish)['status']==='spoken','matching token completion marks the existing voice claim final');
 voice_check(voice_call('voice_finish',$finish)['status']==='spoken','the same finish acknowledgement is idempotent');
+voice_check($proofV6()['voice']==='spoken'&&$decisionV6['outcome']==='unknown','spoken receipt does not mean the owner found the result useful');
 voice_reject(fn()=>voice_call('voice_finish',array_replace($finish,['outcome'=>'suppressed'])),409,'terminal spoken state cannot be changed by a later contradictory completion');
 voice_reject(fn()=>voice_call('voice_claim',$input),409,'a completed voice claim cannot speak again');
 voice_check(voice_call('voice_candidates',$input)['candidates']===[]&&count($GLOBALS['scopeInference'])===$models&&count(scope_messages())===$messages,

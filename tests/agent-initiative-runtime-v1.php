@@ -1011,6 +1011,15 @@ runtime_check($work[$ownerFailure]['summary']==='Keep the user task summary.'&&$
     'Open Work preserves genuine failures and approvals while never exposing Initiative binding JSON');
 require_once dirname(__DIR__).'/includes/agent-coordination-schedule-v1.php';
 $operatorRef='operator:followup:'.str_repeat('a',32);
+$revision7=str_repeat('c',64);
+$linked7=['annotation:note:1'=>$revision7,'office:task:1002'=>$revision7,'planning:calendar:event:701'=>$revision7];
+runtime_check(vp3_coordination_valid_refs_v1($linked7+['github:'.str_repeat('d',64)=>$revision7,
+    'annotation:browser:'.str_repeat('e',32)=>$revision7]),'registered references survive mixed Top of Mind handoffs');
+foreach([$operatorRef,'unknown:1','annotation:note:0','annotation:note:1/2','github:123','planning:task:1','office:calendar:event:1'] as $invalid7)
+    runtime_check(!vp3_coordination_valid_refs_v1($linked7+[$invalid7=>$revision7]),'malformed, relabeled or history-only material is not actionable');
+runtime_check(!vp3_coordination_valid_refs_v1(['annotation:note:1'=>'changed'])&&
+    !vp3_coordination_valid_refs_v1($linked7+['office:task:2'=>$revision7,'office:task:3'=>$revision7,'office:task:4'=>$revision7]),
+    'mixed reviews still require exact revisions and at most five records');
 $operatorItem=['ref'=>$operatorRef,'revision'=>str_repeat('b',64),'specialist'=>'operator','trigger'=>'followup_review','priority'=>'normal','history_only'=>true];
 runtime_check(vp3_coordination_source_ref_valid_v1($operatorRef)&&!vp3_coordination_source_ref_valid_v1('operator:followup:invalid'),
     'Operator registers only exact saved recording references');

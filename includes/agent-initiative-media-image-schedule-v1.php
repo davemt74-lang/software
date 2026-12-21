@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-initiative-runtime-v1.php';
 require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 require_once __DIR__.'/agent-initiative-media-image-source-v1.php';
+require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
 
 /** Admit one current finding or qualified play and suppress repeated concepts. */
 function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $binding,?DateTimeImmutable $now=null): string
@@ -14,6 +15,7 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
     $agent=vp3_initiative_binding_agent_v1($binding);
     return vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$binding,$now,$agent):string{
         $live=vp3_initiative_access_v1($pdo,$user,$binding);
+        if(!vp3_specialist_runtime_access_v1($pdo,$live,'image-generator',true)['allowed'])return 'blocked';
         $owner=(int)$live['id'];
         require_once __DIR__.'/agent-image-concept-actions.php';
         $pref=vp3_image_auto_preference($live,$agent,$binding['conversation_id']);
@@ -43,7 +45,6 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
         if(vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)){
             require_once __DIR__.'/media-library-lyrics.php';
             $candidates+=vp3_lyrics_evidence($pdo,$live,$principal,null);
-            require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
             if(!vp3_visual_chat_waiting_for_owner_v1($pdo,$live,$binding)){
                 $candidates=vp3_visual_finding($pdo,$live,$binding,$now)+$candidates;
             }
@@ -52,6 +53,7 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
             vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$live,$binding,$candidates,$now,$owner,$agent,$cid):string{
             vp3_initiative_owner_lock_v1($pdo,$live);
             $fresh=vp3_initiative_access_v1($pdo,$live,$binding);
+            if(!vp3_specialist_runtime_access_v1($pdo,$fresh,'image-generator',true)['allowed'])return 'blocked';
             if(vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,opportunityLane:'media_images'))return 'already_handled';
             $principal=vp3_initiative_principal_v1($pdo,$fresh,$agent);
             $proof=[];
@@ -67,7 +69,14 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
             foreach($candidates as $ref=>$pick){
                 if(($current[$ref]['revision']??null)!==$pick['revision'])continue;
                 $sources=[$ref=>$pick['revision']];
-                $hash=isset($pick['asset'])?hash('sha256','media-image-concept-v1|'.$pick['asset']):hash('sha256','visual-idea|'.$agent.'|'.$cid.'|'.$pick['origin'].'|'.$pick['subject']);
+                $hash=vp3_visual_subject_key_v5($pick,$agent,$cid);
+                if(!isset($pick['asset'])){
+                    // Respect pre-upgrade concepts created with the origin-specific identity.
+                    $legacy=hash('sha256','visual-idea|'.$agent.'|'.$cid.'|'.$pick['origin'].'|'.$pick['subject']);
+                    $exists=$pdo->prepare('SELECT 1 FROM agent_workflow_runs WHERE owner_user_id=? AND dedupe_key=?');
+                    $exists->execute([$owner,hash('sha256','initiative.prepare|'.$legacy)]);
+                    if($exists->fetchColumn()){$handled=true;continue;}
+                }
                 $work=['binding'=>$binding,'sources'=>$sources,'canonical_sources'=>$sources,'capability_sources'=>[],
                     'tool'=>'image.prepare','primary'=>$ref,'report'=>true,'opportunity_lane'=>'media_images',
                     'focus'=>'Prepare an original visual concept from this verified source for private review.'];

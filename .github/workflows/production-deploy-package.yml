@@ -999,7 +999,9 @@ jobs:
                       includes/agent-specialist-management-schema-v1.php includes/agent-specialist-management-http-v1.php \
                       includes/agent-specialist-package-v1.php includes/agent-specialist-installer-v1.php \
                       includes/agent-specialist-souls-v1.php includes/agent-specialist-runtime-v1.php \
-                      includes/agent-specialist-operating-outline-v1.php includes/agent-specialist-work-cycle-v1.php \
+                      includes/agent-specialist-operating-outline-v1.php includes/agent-specialist-work-cycle-v1.php includes/agent-specialist-review-v2.php includes/agent-role-continuity-v3.php includes/agent-role-journal-v3.php includes/agent-ob1-review-v4.php includes/agent-ob1-commitments-v4.php \
+                      includes/agent-specialist-discovery-v5.php includes/agent-evidence-review-v5.php includes/agent-specialist-apps-v5.php includes/agent-specialist-creative-v5.php includes/agent-specialist-evidence-v5.php includes/agent-specialist-business-v5.php includes/agent-specialist-delivery-v5.php includes/agent-specialist-connected-v5.php includes/production-cut-inputs-v5.php \
+                      includes/agent-owner-decisions-v6.php includes/agent-owner-experience-v6.php api/agent-owner-decision-v6.php \
                       includes/agent-specialist-task-history-v1.php docs/SPECIALIST-WORK-CYCLE-DEPLOY.txt \
                       includes/agent-specialist-native-v1.php docs/SPECIALIST-MANAGEMENT-DEPLOY.txt; do
             test -s "_deploy/$path"

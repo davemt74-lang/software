@@ -379,6 +379,17 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                 try{$out['catchup']=vp3_decision_catchup_v1($pdo,(int)$live['id'],$agentId,$cid);}
                 catch(PDOException){$out['catchup']=[];}
             }
+            if($out['state']==='ready'&&$cid>0&&$cid===($policy['conversation_id']??null)){
+                require_once __DIR__.'/agent-owner-experience-v6.php';
+                $out['owner_review']=vp3_owner_read_v6($pdo,$live,$policy);
+                foreach($out['owner_review']['phone']??[] as $i=>$phone){
+                    $out['owner_review']['phone'][$i]['chat_url']=vp3_top_of_mind_media_href_v1($agentId,$cid,$phone['message']);
+                }
+                foreach($out['owner_review']['items']??[] as $i=>$review){
+                    if($review['message']>0)$out['owner_review']['items'][$i]['chat_url']=
+                        vp3_top_of_mind_media_href_v1($agentId,$cid,$review['message']);
+                }
+            }
             $out['decisions']=vp3_decision_rank_v1($out['specialists'],$focus,$now);
             $out['coordination']=vp3_top_of_mind_coordination_v1($health,$out['specialists'],$now,$out['items']);
             if(isset($out['coordination_finding'])){
@@ -500,7 +511,7 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                 if($specialist!=='')$item['specialist_id']=$specialist;
                 $canvasSuggestion=($goal['tool']??null)==='canvas.prepare'&&($goal['opportunity_lane']??null)==='app_suggestions';
                 if(!$assessment&&is_string($goal['tool']??null)){
-                    $handoff=vp3_initiative_handoff_view_v1($goal['tool'],$goal['sources'],$sources);
+                    $handoff=vp3_initiative_handoff_view_v1($goal['tool'],$goal['sources'],$sources,$canvasSuggestion);
                     if($handoff!==null){
                         $handoff['status']=match($state){
                             'queued'=>'Awaiting acceptance','working'=>'Accepted and working',

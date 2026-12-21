@@ -116,6 +116,16 @@ function opportunity_reject(callable $work): void
 {
     try{$work();}catch(Throwable){opportunity_check(true,'Rejected');return;}throw new RuntimeException('Expected opportunity scope/reference rejection.');
 }
+require_once dirname(__DIR__).'/includes/agent-specialist-apps-v5.php';
+$pdo->readOnly=true;
+$match=vp3_canvas_existing_v5($pdo,$user,$principal,'Canvas 1');
+$unpublished=vp3_canvas_existing_v5($pdo,$user,$principal,'Canvas 2');
+opportunity_check(($match['next']??null)==='check_existing_route'&&$match['active']===1&&$match['draft']===null
+    &&($unpublished['next']??null)==='inspect_private_draft'&&$unpublished['active']===null&&$unpublished['draft']===1,
+    'Authorized metadata distinguishes saved software from an unfinished draft without relying on annotations.');
+opportunity_check(!vp3_canvas_existing_v5($pdo,$user,$principal,'Canvas 7')&&!vp3_canvas_existing_v5($pdo,$user,$principal,'Canvas 8')
+    &&!vp3_canvas_existing_v5($pdo,$user,$principal,'Canvas 5'),'No match through a different Agent, owner or inaccessible version');
+$pdo->readOnly=false;
 [$rows,$coverage]=opportunity_read();
 $nativeCoverage=['chat_history'=>'ready','canvas_work'=>'ready','song_history'=>'ready'];
 opportunity_check($coverage===$nativeCoverage+['media'=>'ready'],'Canonical sources were not all ready: '.json_encode($coverage));

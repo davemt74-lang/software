@@ -340,7 +340,14 @@ function vp3_coding_canvas_execute_v1(PDO $pdo, array $user, array $claim, ?call
         $attribution = ['agent_id'=>$agentId,'conversation_id'=>$cid];
         if($specialistRuntime->receipt())$attribution['_specialist_runtime']=$specialistRuntime;
         $requireChecks=isset($goal['initiative_origin'])||!empty($source['revision']['requires_checks']);
-        if($requireChecks)$attribution['require_outcome']=true;
+        // Only a repair of this exact failed report may reuse the same acceptance cases alone.
+        $previous=$source['revision']??[];
+        $inherited=$previous['workflow_checks']??[];
+        $retry=($previous['workflow_result']['repair_run_id']??null)===$runId;
+        $change=$previous['change_check']??null;
+        $newRequest=$source!==null&&!$retry;
+        if($requireChecks||$newRequest)$attribution['require_outcome']=true;
+        if($newRequest)$attribution['new_requirement']=true;
         if($source!==null)$attribution['workflow_checks']=$source['revision']['workflow_checks'];
         require_once __DIR__.'/coding-canvas-response-v1.php';
         $lastHeartbeat=microtime(true);
@@ -386,12 +393,18 @@ function vp3_coding_canvas_execute_v1(PDO $pdo, array $user, array $claim, ?call
         }
         $user = vp3_coding_canvas_scope_v1($pdo, $user, $agentId, $cid);
         $user = vp3_coding_canvas_sources_current_v1($pdo, $user, $agentId, $goal, $runId);
+        $returned=vp3_coding_canvas_checks_v1($draft['workflow_checks']??[]);
+        $checks=$source===null?$returned:$inherited;
+        if($newRequest){
+            $checks=vp3_canvas_change_cases_v5($inherited,$returned);
+            $change=['target'=>$previous['id'],'request'=>hash('sha256',$goal['prompt']),
+                'inherited'=>count($inherited),'fixed'=>count($checks)];
+        }
         $saved = vp3_coding_canvas_save_draft_v1(
             $pdo, $user, $agentId, $source['canvas']['conversation_id'] ?? $cid, $canvasId,
             $source['canvas']['title'] ?? $draft['title'], $draft['artifact'], [], $runId,
             $goal['expected_draft'], $goal['expected_active'], $commands,
-            ($source!==null&&(!$requireChecks||$source['revision']['workflow_checks']))?$source['revision']['workflow_checks']:vp3_coding_canvas_checks_v1($draft['workflow_checks']??[]),
-            $requireChecks
+            $checks,$requireChecks,$change
         );
         $result = [
             'canvas_id' => $canvasId, 'canvas_revision' => $saved['revision']['id'],

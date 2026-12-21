@@ -75,7 +75,10 @@ function request_performance_snapshot_v1(): bool
         $action=$_GET['action']??'';
         return match($route){
             'chat.php','upgrade.php','admin/process-debug-v1.php','api/agent-top-of-mind-v1.php',
-            'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php'=>true,
+            'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php',
+            'api/agent-activity-hub-v1.php','api/agent-coordination-rules-v1.php',
+            'api/specialist-management-v1.php','api/homeserver-status.php'=>true,
+            'api/agent-page-engagement-v1.php'=>in_array($action,['','state'],true),
             'api/profile-calls-pa3c.php','api/profile-speech-pa4a.php'=>$action==='owner_state',
             'api/chat-notifications-brain-v240.php'=>in_array($action,['attention','profile_attention_state','history'],true),
             'api/reward-tray-v110.php'=>in_array($action,['','state'],true),
@@ -92,6 +95,8 @@ function request_performance_snapshot_v1(): bool
         'api/cognitive-presentation-v510.php'=>['initiative_tick','voice_candidates','voice_claim','voice_finish'],
         'api/agent-activity-v94.php'=>['heartbeat','snapshot','voice_health'],
         'api/agent-proactive-v93.php'=>['list','tasks'],
+        'api/agent-discovery-v1.php'=>['read'],
+        'api/agent-page-engagement-v1.php'=>['pulse'],
         'api/agent-phone-shell-v1.php','api/chat-v236.php'=>['activity'],
         'api/chat-notifications-brain-v240.php'=>['doorbell_list','profile_attention_state','state','doorbell_presence'],
         // These actions only write database state. The controllers still check

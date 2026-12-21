@@ -72,3 +72,21 @@ check(vp3_agent_memory_scope_current_v410($user)===0,'Eyes memory recording rest
 $replayed=vp3_eyes_record($pdo,$user,array_replace($linkedEvent,['conversation_id'=>42]));
 check($replayed['duplicate']&&$replayed['event']['conversation_id']===43&&$replayed['event']['agent_namespace']==='agent:7','a retried event retains its original validated Chat association');
 echo "AGENT_EYES_CHAT_CONTEXT=PASS\n";
+
+// A delayed camera request must not reopen a capture whose Stop arrived first.
+$now=time();
+$first=array_replace($linkedEvent,['capture_id'=>'33333333-1111-4111-8111-222222222222',
+    'track_id'=>'33333333-1111-4111-8111-333333333333','event_id'=>'33333333-1111-4111-8111-444444444444',
+    'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-1)]);
+$stop=array_replace($first,['event_id'=>'33333333-1111-4111-8111-555555555555','event_type'=>'departure',
+    'capture_ended'=>true,'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now)]);
+$end=vp3_eyes_record($pdo,$user,$stop,$now);
+$count=count($memories);
+$late=vp3_eyes_record($pdo,$user,$first,$now);
+check($end['visit']['status']==='ended'&&$late['visit']['status']==='ended'&&$late['visit']['ref']===$end['visit']['ref']
+    &&count($memories)===$count,'a delayed arrival after Stop cannot create an active visit or new memory');
+check(vp3_eyes_visit($pdo,$user,$end['visit']['ref'],43,'agent:7',$now)===null,'the stopped track is unavailable as live evidence');
+$next=array_replace($first,['event_id'=>'33333333-1111-4111-8111-666666666666','capture_id'=>'33333333-1111-4111-8111-777777777777']);
+$fresh=vp3_eyes_record($pdo,$user,$next,$now);
+check($fresh['visit']['status']==='active'&&$fresh['visit']['ref']!==$end['visit']['ref'],'a separately started capture receives its own visit');
+echo "AGENT_EYES_CAPTURE_ORDER=PASS\n";

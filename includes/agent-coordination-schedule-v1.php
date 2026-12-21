@@ -124,6 +124,7 @@ function vp3_coordination_scan_items_v1(array $snapshot,array $families=VP3_COOR
     $items=[];
     foreach($snapshot['items']??[] as $ref=>$item){
         if(!is_string($ref)||!vp3_coordination_source_ref_valid_v1($ref)||!is_array($item)||($item['ref']??null)!==$ref
+            ||vp3_coordination_source_owner_v4($ref)!==($item['specialist']??null)
             ||!in_array($item['specialist']??null,$families,true)
             ||($item['history_only']??false)===true
             ||!is_string($item['revision']??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$item['revision']))continue;
@@ -263,11 +264,29 @@ function vp3_coordination_scan_recover_refs_v1(PDO $pdo,array $user,array $bindi
 }
 
 /** Run inside the existing Initiative owner transaction, with one admission per pass. */
+/** Persist progress only with the worker transaction. Exact rechecks and browser reads never advance it. */
+function vp3_coordination_scan_page_v5(PDO $pdo,array $user,array $binding,int $before):array
+{
+    if(!$pdo->inTransaction())throw new LogicException('A worker transaction is required.');
+    $key='coordination-canvas-page';
+    $prior=agent_brain_v122_memory($user,'initiative_sweep',$key)['metadata']??[];
+    $scope=['conversation_id'=>$binding['conversation_id'],'revision'=>$binding['revision']];
+    $page=($prior['conversation_id']??null)===$scope['conversation_id']&&($prior['revision']??null)===$scope['revision']
+        &&is_array($prior['position']??null)?$prior['position']:[];
+    $snapshot=vp3_coordination_sources_v1($pdo,$user,$binding,officeBefore:$before,canvasPage:$page);
+    if(isset($snapshot['canvas_page'])&&$snapshot['canvas_page']!==$page&&($page||$snapshot['canvas_page']['after']||$snapshot['canvas_page']['positions'])){
+        if(agent_brain_v122_upsert_system_memory($user,'initiative_sweep',$key,'Canvas review position.',
+            $scope+['position'=>$snapshot['canvas_page']])<1)throw new RuntimeException('Canvas position could not be saved.',503);
+    }
+    unset($snapshot['canvas_page']);
+    return $snapshot;
+}
+
 function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $executionReady=true,?string &$phase=null,
-    bool $observeOnly=false,bool $allowDelivery=true): string
+    bool $observeOnly=false,bool $allowDelivery=true,?array &$observations=null): string
 {
     if(!$pdo->inTransaction()||!vp3_coordination_scan_due_v1($user,$binding))return 'not_due';
-    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($pdo,$user,$binding,$executionReady,&$phase,$observeOnly,$allowDelivery):string{
+    return vp3_initiative_in_scope_v1($user,vp3_initiative_binding_agent_v1($binding),static function()use($pdo,$user,$binding,$executionReady,&$phase,$observeOnly,$allowDelivery,&$observations):string{
         $live=vp3_initiative_access_v1($pdo,$user,$binding);
         // Gmail invalidates the shared scan checkpoint when a finding changes. Keep the
         // older Tasks page separate so frequent mail cannot restart its progress.
@@ -280,7 +299,8 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
         $decisions=[];
         if($observeOnly){
             $phase='specialist_scan';
-            $snapshot=vp3_coordination_sources_v1($pdo,$live,$binding,officeBefore:$before);
+            $snapshot=vp3_coordination_scan_page_v5($pdo,$live,$binding,$before);
+            if($observations!==null)$observations=vp3_review_observations_v2($snapshot);
             $discovery=vp3_coordination_discovery_summary_v1($snapshot);
             $settings=vp3_coordination_rules_v1($pdo,$live,vp3_initiative_binding_agent_v1($binding));
             $items=vp3_coordination_scan_items_v1($snapshot,VP3_COORDINATION_REPORT_FAMILIES_V1);
@@ -294,7 +314,7 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
             $pending=vp3_coordination_pending_v1($pdo,$live,$binding,!$executionReady);
             $phase='candidate_selection';
             $discovery=[];
-            $outcome=vp3_coordination_admit_v1($pdo,$live,$binding,$executionReady,$pending,$discovery,$before,$next,$matches,$allowDelivery,$decisions);
+            $outcome=vp3_coordination_admit_v1($pdo,$live,$binding,$executionReady,$pending,$discovery,$before,$next,$matches,$allowDelivery,$decisions,$observations);
             if($pending&&$outcome==='no_candidate')$outcome='queued_work';
         }
         foreach(vp3_coordination_scan_dispositions_v1($matches) as $family=>$rows){
@@ -316,9 +336,10 @@ function vp3_coordination_schedule_v1(PDO $pdo,array $user,array $binding,bool $
 }
 
 function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $executionReady,bool $pending,array &$discovery,
-    int $officeBefore,int &$nextOfficeBefore,array &$matches,bool $allowDelivery,array &$decisions=[]): string
+    int $officeBefore,int &$nextOfficeBefore,array &$matches,bool $allowDelivery,array &$decisions=[],?array &$observations=null): string
 {
-    $snapshot=vp3_coordination_sources_v1($pdo,$user,$binding,officeBefore:$officeBefore);
+    $snapshot=vp3_coordination_scan_page_v5($pdo,$user,$binding,$officeBefore);
+    if($observations!==null)$observations=vp3_review_observations_v2($snapshot);
     $officePage=$snapshot['office_page']??null;
     if($officePage!==null)$nextOfficeBefore=$officePage['next']??0;
     $discovery=vp3_coordination_discovery_summary_v1($snapshot);
@@ -327,9 +348,26 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
     }
     unset($family);
     $items=vp3_coordination_scan_items_v1($snapshot);
+    // Review commitments on a worker scan, even while another planning job is busy.
+    // A grouped discretionary alert never replaces required mail, calls or reminders.
+    $grouped=[];
+    if($observations!==null){
+        require_once __DIR__.'/agent-ob1-commitments-v4.php';
+        $pdo->exec('SAVEPOINT ob1_decisions_v4');
+        try{
+            $grouped=vp3_ob1_review_commitments_v4($pdo,$user,$binding,$items,$allowDelivery&&$executionReady,time());
+        }catch(Throwable $error){
+            if(!$pdo->inTransaction()||($error instanceof PDOException
+                &&(in_array((int)($error->errorInfo[1]??0),[1020,1205,1213],true)||(string)$error->getCode()==='40001')))throw $error;
+            $pdo->exec('ROLLBACK TO SAVEPOINT ob1_decisions_v4');
+            if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.ob1_review_unavailable',
+                ['error_class'=>get_class($error)]);
+        }
+        $pdo->exec('RELEASE SAVEPOINT ob1_decisions_v4');
+    }
     // GitHub is a watch-only report source. A cached PR observation never admits new work.
-    $observations=vp3_coordination_scan_items_v1($snapshot,['github']);
-    $decisions=vp3_coordination_finding_routes_v1($observations,array_fill_keys(array_keys($observations),['action'=>'watch']));
+    $watchItems=vp3_coordination_scan_items_v1($snapshot,['github']);
+    $decisions=vp3_coordination_finding_routes_v1($watchItems,array_fill_keys(array_keys($watchItems),['action'=>'watch']));
     $coverage=vp3_coordination_scan_coverage_v1($snapshot['coverage']??null);
     $baselines=[];
     foreach(vp3_coordination_runs_v1($pdo,$user,$binding) as $run){
@@ -509,6 +547,10 @@ function vp3_coordination_admit_v1(PDO $pdo,array $user,array $binding,bool $exe
     $briefPriorityChecked=false;$recurringChecked=false;$idleMediaChecked=false;$historyChecked=false;$pendingSpecialists=[];
     foreach($candidates as $candidate){
         $primary=$candidate['primary'];$route=$routes[$primary];
+        if(($grouped[$primary]??null)===$items[$primary]['revision']&&vp3_coordination_chat_route_v1($route)){
+            vp3_coordination_scan_mark_v1($matches,$primary,'shared_question');
+            continue;
+        }
         if(isset($covered[$primary])||isset($transcriptHolds[$primary]))continue;
         if(vp3_coordination_native_presentation_owned_v1(['primary'=>$primary],$items)){
             vp3_coordination_scan_mark_v1($matches,$primary,'native_presentation');

@@ -197,7 +197,7 @@ function vp3_initiative_task_activity_research_v1(PDO $pdo,array $scope,int $now
     return array_values($reviews);
 }
 
-function vp3_initiative_task_reports_v1(PDO $pdo,array $user,array $binding,int $now,array &$proofs): array
+function vp3_initiative_task_reports_v1(PDO $pdo,array $user,array $binding,int $now,array &$proofs,?array &$keys=null): array
 {
     $reports=[];$seen=[];
     $rows=vp3_initiative_task_report_candidates_v1($pdo,$user,$binding,$now);
@@ -210,7 +210,8 @@ function vp3_initiative_task_reports_v1(PDO $pdo,array $user,array $binding,int 
         catch(RuntimeException|JsonException $error){continue;}
         if($verified===null)continue;
         $reports[]=$verified['report'];$proofs[$runId]=$verified['proof'];
-        if(count($reports)>=2)break;
+        if($keys!==null)$keys[$verified['proof']]=$verified['report'];
+        elseif(count($reports)>=2)break;
     }
     return $reports;
 }
