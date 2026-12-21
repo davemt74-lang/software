@@ -44,7 +44,12 @@ try{
       'visible'=>$context['visible']??null,'focused'=>$context['focused']??null];
   }
   $state=in_array((string)($input['state']??''),['working','paused','idle'],true)?(string)$input['state']:'idle';
-  $activity=agent_activity_v94_record($user,$surface,$state,$context,(string)($input['reason']??'heartbeat'));
+  // A heartbeat never needs a full InnoDB lock timeout. Keep the existing
+  // transaction and observation ordering, including live-context fencing.
+  $pdo=db();
+  $record=static fn()=>agent_activity_v94_record($user,$surface,$state,$context,(string)($input['reason']??'heartbeat'));
+  $activity=$pdo instanceof PDO?request_performance_poll_transaction_v1($pdo,$record):$record();
+  if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('activity_saved');
   $GLOBALS['STONEFELLOW_BACKGROUND_DRAIN_V125']=true;
   agent_runtime_v125_trace('activity.heartbeat',['user_id'=>(int)$user['id'],'surface'=>$surface,'state'=>$state]);
   $core=[];
@@ -62,7 +67,9 @@ try{
       if(!$pdo instanceof PDO)throw new RuntimeException('Core storage is unavailable.',503);
       require_once dirname(__DIR__).'/includes/agent-initiative-runtime-v1.php';
       require_once dirname(__DIR__).'/includes/agent-initiative-lifecycle-v1.php';
-      $adoption=vp3_initiative_adopt_activity_v1($pdo,$user,['surface'=>$surface]+$context);
+      $adoption=request_performance_poll_transaction_v1($pdo,
+        static fn()=>vp3_initiative_adopt_activity_v1($pdo,$user,['surface'=>$surface]+$context));
+      if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('adoption');
       if(!empty($adoption['accepted'])){
         $agentId=(int)$adoption['agent_id'];$conversationId=(int)$adoption['conversation_id'];
         $core['agent_core_context']=['owner_user_id'=>(int)$user['id'],'agent_id'=>$agentId,
@@ -70,14 +77,14 @@ try{
           'health'=>vp3_initiative_worker_health_v1($pdo,$user,$agentId,$conversationId)];
         try{
           require_once dirname(__DIR__).'/includes/ad-budget-alerts.php';
-          $core['agent_core_context']['recovery_cards_posted']=ad_recovery_announce($pdo,$user,$agentId,$conversationId,time());
-          $core['agent_core_context']['budget_cards_posted']=ad_budget_announce($pdo,$user,$agentId,$conversationId,time());
+          $core['agent_core_context']['recovery_cards_posted']=request_performance_poll_transaction_v1($pdo,static fn()=>ad_recovery_announce($pdo,$user,$agentId,$conversationId,time()));
+          $core['agent_core_context']['budget_cards_posted']=request_performance_poll_transaction_v1($pdo,static fn()=>ad_budget_announce($pdo,$user,$agentId,$conversationId,time()));
         }catch(Throwable $error){
           agent_runtime_v125_trace('advertising.budget_notice_unavailable',['user_id'=>(int)$user['id'],'error_class'=>get_class($error)]);
         }
         try{
           require_once dirname(__DIR__).'/includes/agent-token-balance-notice-v1.php';
-          vp3_token_balance_notice_sync_v1($pdo,$user);
+          request_performance_poll_transaction_v1($pdo,static fn()=>vp3_token_balance_notice_sync_v1($pdo,$user));
         }catch(Throwable $error){
           agent_runtime_v125_trace('account.token_notice_unavailable',['user_id'=>(int)$user['id'],'error_class'=>get_class($error)]);
         }
@@ -91,6 +98,13 @@ try{
       if($eligibleCore)$core['agent_core_context_error']=$coreFailure('runtime_unavailable');
     }
   }
+  if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('notices');
   echo json_encode(['ok'=>true,'activity'=>$activity,'server_time_ms'=>(int)floor(microtime(true)*1000),
     'owner_user_id'=>(int)$user['id'],'trace_id'=>agent_runtime_v125_trace_id()]+$core,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-}catch(Throwable $e){agent_runtime_v125_trace('activity.error',['error_class'=>get_class($e)]);http_response_code(in_array($e->getCode(),[403,409,503],true)?$e->getCode():400);echo json_encode(['ok'=>false,'error'=>$e->getMessage(),'trace_id'=>agent_runtime_v125_trace_id()]);}
+}catch(Throwable $e){
+  if($e instanceof PDOException&&request_performance_poll_busy_v1($e)){
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('busy');
+    http_response_code(409);header('Retry-After: 2');
+    echo json_encode(['ok'=>false,'code'=>'activity_busy']);exit;
+  }
+  agent_runtime_v125_trace('activity.error',['error_class'=>get_class($e)]);http_response_code(in_array($e->getCode(),[403,409,503],true)?$e->getCode():400);echo json_encode(['ok'=>false,'error'=>$e->getMessage(),'trace_id'=>agent_runtime_v125_trace_id()]);}

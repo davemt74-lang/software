@@ -186,4 +186,11 @@ observer_check($record['state']==='busy'&&strtotime($record['last_success'])===$
 vp3_minute_checkpoint_v1($late,$clock-1,'database');
 observer_check(vp3_minute_status_v1($clock+89,$late)['completion_overdue']===true,'a later startup without completion is visible after ninety seconds');
 observer_check(!isset(vp3_minute_status_v1($clock+89,$late,true)['pending_seconds']),'backup cannot inherit a primary launch');
+$entry=$healthRoot.'/entries';
+observer_check(vp3_runner_readiness_v1($entry,time())['storage']==='missing'&&!is_dir($entry),'runner probes have no write side effects');
+observer_check(vp3_runner_entry_v1($entry,'cloud')&&vp3_runner_readiness_v1($entry,time())['entry']==='cloud'
+    &&vp3_minute_status_v1(time(),$entry)['state']==='never_seen','an actual non-minute entry cannot report a successful minute sweep');
+observer_check(!vp3_runner_entry_v1($entry,'PRIVATE_PATH'),'never store raw arguments');
+file_put_contents($entry.'/runner-entry-v1.json','{"mode":"PRIVATE_PATH"}');
+observer_check(vp3_runner_readiness_v1($entry,time())['entry']==='unreadable','refuse unrecognized CLI startup evidence');
 echo 'AGENT_WORKER_HEALTH_V1=PASS ('.$healthChecks.' cases)'.PHP_EOL;

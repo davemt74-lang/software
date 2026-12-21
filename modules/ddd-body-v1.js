@@ -103,7 +103,7 @@ export function bodyMask(mask){
  }
  ctx.putImageData(im,0,0);return canvas;
 }
-export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,onPose,onChange,signal}){
+export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,onPose,onChange,signal,paintFrame}){
  const primary=poseSources(local).find(([name])=>name==='pinch')?.[1];
  let check=null,health='Not checked',issues=[],pinchHealth=primary?'Not checked':'',pinchIssues=[];
  async function verify(manual=true){
@@ -190,16 +190,21 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   }
   poseSource='';poseFailure='';
   const began=performance.now();
-  attempt={frames:0,mapped:0,anchors:0,loadMs:null,firstMs:null,reason:'loading',ended:''};
+  attempt={frames:0,mapped:0,anchors:0,empty:0,partial:0,multiple:0,upper:0,recovery:false,loadMs:null,firstMs:null,reason:'loading',ended:''};
   const session=token=new AbortController(),active=()=>token===session&&getSource()?.capture_id===src.capture_id;
   waiting=true;poseStage='runtime';say('Loading MediaPipe…');
+  // The retry uses the same authorized stream, WASM instance and model.
+  // Never send a frame or lower the rig's landmark validity requirements.
+  let misses=0,adjusting=false,adjusted=false,buffer;
   let tracker,timer,watch,prev=null,previousTime=-1,good=0,lastFrame=0;
   const timeout=setTimeout(()=>{if(token===session){
    poseFailure=poseSource+' '+poseStage;
    off('MediaPipe timed out during '+poseStage+' loading. Retry tracking.','timeout');
   }},37000);
   session.signal.addEventListener('abort',()=>{
-   clearTimeout(timeout);clearTimeout(timer);clearTimeout(watch);prev=null;tracker?.close();tracker=null;
+   clearTimeout(timeout);clearTimeout(timer);clearTimeout(watch);prev=null;
+   if(buffer)buffer.width=buffer.height=0;
+   if(!adjusting)tracker?.close();tracker=null;
   },{once:true});
   try{
    let pose;
@@ -231,7 +236,9 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    attempt.reason=reason;
    const msg={
     multiple:'One person at a time',
-    no_pose:'No person detected. Face the camera and step back into good light.',
+    no_pose:attempt.light==='dark'?'No person detected. Add light in front of you or check for a covered lens.':
+     attempt.recovery?'No person detected. Check the Agent Eyes preview and center your head and shoulders.':
+     'No person detected. Face the camera and step back into good light.',
     framing:'Move back until both shoulders and hips are in view.',
     stalled:'No fresh camera frames. Check the camera preview or restart the camera.',
     queued:'Waiting for camera processing. Restart the camera if this continues.'
@@ -247,11 +254,40 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    }
    previousTime=video.currentTime;
    lastFrame=performance.now();
-   const result=tracker.detectForVideo(video,performance.now());
+   attempt.samplingMs=Math.max(1,Math.round(lastFrame-began-attempt.loadMs));
+   attempt.width=video.videoWidth;attempt.height=video.videoHeight;
+   // Use a fresh, bounded 2D copy on recovery. Some browser video textures
+   // give the detector an empty plane even though the preview is playing.
+   let input=video;
+   if(attempt.recovery){
+    try{
+     buffer??=document.createElement('canvas');
+     const ratio=Math.min(1,720/Math.max(video.videoWidth,video.videoHeight));
+     const w=Math.max(1,Math.round(video.videoWidth*ratio)),h=Math.max(1,Math.round(video.videoHeight*ratio));
+     if(buffer.width!==w||buffer.height!==h){buffer.width=w;buffer.height=h}
+     const ctx=buffer.getContext('2d',{willReadFrequently:true});
+     ctx.drawImage(video,0,0,w,h);
+     if(attempt.frames%10===6||!attempt.light){
+      const pixels=ctx.getImageData(0,0,w,h).data;
+      let sum=0,n=0;
+      for(let i=0;i<pixels.length;i+=4*131){sum+=pixels[i]+pixels[i+1]+pixels[i+2];n++}
+      attempt.light=sum/n<90?'dark':sum/n>705?'bright':'normal';
+     }
+     input=buffer;
+    }catch{ /* Keep the original input on browsers without canvas readback. */ }
+   }
+   const result=tracker.detectForVideo(input,performance.now());
    try{
     attempt.frames++;
+    if(active()&&(result.landmarks?.length||0)<=1)paintFrame?.(video);
     const mapped=rig.track(result,prev,aspect);
-    if(!mapped){missing(result.landmarks?.length>1?'multiple':result.landmarks?.length?'framing':'no_pose');return true}
+    if(!mapped){
+     const count=result.landmarks?.length||0;
+     misses=count?0:misses+1;
+     if(count>1)attempt.multiple++;else if(count)attempt.partial++;else attempt.empty++;
+     missing(count>1?'multiple':count?'framing':'no_pose');return true;
+    }
+    misses=0;
     if(!active())return null;
     good=performance.now();
     const mask=bodyMask(result.segmentationMasks?.[0]);
@@ -259,7 +295,8 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
     attempt.firstMs??=Math.round(good-began);
     attempt.mapped++;attempt.anchors=mapped.pairs.length;attempt.reason='tracking';
     poseStage='tracking';
-    const msg=mask?'Tracking':'Tracking · no mask';
+    if(mapped.upper)attempt.upper++;
+    const msg=mapped.upper?'Tracking upper body · step back to include hips and legs':mask?'Tracking':'Tracking · no mask';
     if(lastMessage!==msg)say(msg);
     return true;
    }finally{result.close?.()}
@@ -275,7 +312,19 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
     clearTimeout(watch);
     if(token!==session)return;
     if(!ok||!active()){lostSource();return}
-    if(ok==='multiple')missing('multiple');
+    if(ok==='multiple'){misses=0;missing('multiple')}
+    if(misses>=6&&!adjusted){
+     adjusted=true;attempt.recovery=true;
+     const current=tracker;
+     if(current.setOptions){
+      adjusting=true;
+      try{
+       await current.setOptions({minPoseDetectionConfidence:.35,minPosePresenceConfidence:.4});
+      }catch{ /* The canvas input still works with the original thresholds. */ }
+      finally{adjusting=false;if(token!==session)current.close()}
+      if(token!==session)return;
+     }
+    }
     timer=setTimeout(tick,Math.max(20,74-(performance.now()-start)));
    }catch{if(token===session)off('Tracking stopped. Check camera and retry.','frame_error')}
   }
@@ -294,5 +343,5 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  document.addEventListener('visibilitychange',()=>{if(document.hidden)release()},{signal});
  window.addEventListener('pagehide',release,{signal});
  signal.addEventListener('abort',release,{once:true});
- return {verify,toggleCamera,toggle,off,release,metrics,tracking:()=>!!token,status:()=>({...camera(),health,issues,pinchHealth,pinchIssues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
+ return {verify,toggleCamera,toggle,off,release,metrics,tracking:()=>!!token,status:()=>({...camera(),reason:attempt?.reason,health,issues,pinchHealth,pinchIssues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
 }

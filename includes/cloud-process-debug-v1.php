@@ -14,7 +14,8 @@ final class Vp3CloudProcessV1
     private static string $route='',$id='',$phase='entry',$issue='';
     private static bool $page=false;
     private const MARKERS=['opening','identity','features','account','gates','runtime','maintenance_begin',
-        'runtime_jobs','commerce','referrals','cognition','outcomes','radar','signal_scan','owner_lock','owner_locked'];
+        'runtime_jobs','commerce','referrals','cognition','outcomes','radar','signal_scan','owner_lock','owner_locked',
+        'account_read','session_rechecked','activity_saved','adoption','notices','diagnostic_core','specialist_read'];
     public static function canView():bool
     {
         if(!function_exists('current_user')||!function_exists('user_has_role')||!function_exists('has_permission'))return false;
@@ -107,6 +108,10 @@ final class Vp3CloudProcessV1
         if(isset(self::$clock['session']))$latency.=', vp3_session;dur='.self::$clock['session'];
         if(isset(self::$clock['bootstrap']))$latency.=', vp3_init;dur='.self::$clock['bootstrap'];
         if(isset(self::$clock['held']))$latency.=', vp3_held;dur='.self::$clock['held'];
+        if(isset(self::$clock['owner_lock'],self::$clock['owner_locked']))
+            $latency.=', vp3_owner;dur='.max(0,self::$clock['owner_locked']-self::$clock['owner_lock']);
+        if(isset(self::$clock['account_read'],self::$clock['session_rechecked']))
+            $latency.=', vp3_recheck;dur='.max(0,self::$clock['session_rechecked']-self::$clock['account_read']);
         if(self::$route==='chat.php'||self::$route==='upgrade.php'||str_starts_with(self::$route,'admin/')){
             $latency.=', vp3_trace;desc="'.self::$id.'"';
         }
@@ -179,6 +184,9 @@ final class Vp3CloudProcessV1
                     $item['timing']['held_min']=max(0,$item['ms']-self::$clock['session']);
                 }
             }
+            // Keep page and slow observations through several poll-log
+            // rotations. The reader still scopes exports to this session.
+            if(!$cli&&(self::$page||$item['ms']>=2000))self::write('navigation',$item);
             self::write($cli?'jobs':'requests',$item);
         }catch(Throwable){} // Never change a response because observation failed.
         finally{self::$start=0;self::$clock=[];self::$locations=[];self::$prior='';self::$issue='';self::$phase='entry';}
@@ -211,8 +219,8 @@ final class Vp3CloudProcessV1
     /** Installation-wide records are available to administrators only. */
     public static function recent():array
     {
-        $rows=[];
-        foreach(['jobs','requests'] as $bucket){
+        $rows=[];$seen=[];
+        foreach(['jobs','requests','navigation'] as $bucket){
             $file=self::path($bucket);
             if(!is_file($file)||is_link($file)||is_link(dirname($file)))continue;
             $fp=@fopen($file,'rb');
@@ -227,6 +235,8 @@ final class Vp3CloudProcessV1
                     ||!is_int($v['ms']??null)||!is_int($v['status']??null))continue;
                 foreach(['route','action','trace','method','phase','issue'] as $key)
                     if(!is_string($v[$key]??null)||!preg_match('~\A[a-zA-Z0-9_./:-]{0,115}\z~D',$v[$key]))continue 2;
+                if(isset($seen[$v['trace']]))continue;
+                $seen[$v['trace']]=true;
                 $stages=[];
                 $marks=[];
                 foreach([...self::MARKERS,'controller','followups','inbox','initiative','maintenance','dispatch','complete'] as $stage){

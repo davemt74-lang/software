@@ -158,18 +158,24 @@ function track(result,previous,aspect){
  if(result.landmarks?.length!==1||frame?.length!==33||xyz?.length!==33)return null;
  const valid=i=>[xyz[i]?.x,xyz[i]?.y,xyz[i]?.z,frame[i]?.x,frame[i]?.y].every(Number.isFinite)&&
    (frame[i].visibility??xyz[i].visibility??1)>.48&&(frame[i].presence??1)>.45;
- if(![11,12,23,24].every(valid))return null;
+ // A laptop camera often ends above the hips. Require strong, in-frame
+ // shoulders and a head before mapping a partial pose. Do not infer legs.
+ const inside=i=>valid(i)&&frame[i].x>=0&&frame[i].x<=1&&frame[i].y>=0&&frame[i].y<=1;
+ if(![11,12].every(inside))return null;
+ const upper=![23,24].every(inside);
+ if(upper&&(!inside(0)||frame[0].y>=Math.max(frame[11].y,frame[12].y)||
+   Math.hypot((frame[11].x-frame[12].x)*aspect,frame[11].y-frame[12].y)<.06))return null;
  const v=xyz.map(p=>p?[p.x,-p.y,-p.z]:[0,0,0]), mid=(i,j)=>mul(add(v[i],v[j]),.5);
- const hips=mid(23,24),chest=mid(11,12),up=unit(sub(chest,hips));
- if(len(sub(chest,hips))<.12||len(sub(v[23],v[24]))<.045)return null;
+ const chest=mid(11,12),hips=upper?null:mid(23,24),up=upper?[0,1,0]:unit(sub(chest,hips));
+ if(len(sub(v[11],v[12]))<.08||(!upper&&(len(sub(chest,hips))<.12||len(sub(v[23],v[24]))<.045)))return null;
  function basis(x,y){
   const side=unit(x),fwd=unit(cross(side,y));
   if(len(fwd)<.5)return [0,0,0,1];
   const a=align([1,0,0],side);
   return product(align(rotate(a,[0,1,0]),unit(cross(fwd,side))),a);
  }
- const hipQ=basis(sub(v[23],v[24]),add(up,[0,1.8,0])),chestQ=basis(sub(v[11],v[12]),up);
- loc.set(previous||rest);
+ const hipQ=upper?[0,0,0,1]:basis(sub(v[23],v[24]),add(up,[0,1.8,0])),chestQ=basis(sub(v[11],v[12]),up);
+ loc.set(upper?rest:(previous||rest));
  setWorld('Hips',hipQ);
  setWorld('Spine',slerp(hipQ,chestQ,.65));
  setWorld('Spine1',slerp(hipQ,chestQ,.88));
@@ -183,7 +189,7 @@ function track(result,previous,aspect){
  for(const [s,k] of [['.L',0],['.R',1]]){
   for(const [a,b,i,j] of [['UpperArm','Forearm',11,13],['Forearm','Hand',13,15],
    ['Hand','Middle1',15,19],['Thigh','Shin',23,25],['Shin','Foot',25,27],['Foot','Toe',29,31]]){
-   if(valid(i+k)&&valid(j+k)){
+   if((!upper||i<23)&&inside(i+k)&&inside(j+k)){
     const dir=sub(v[j+k],v[i+k]);
     if(len(dir)<.015)continue;
     const base=a==='Thigh'||a==='Shin'||a==='Foot'?hipQ:chestQ;
@@ -192,7 +198,7 @@ function track(result,previous,aspect){
   }
  }
  solve(loc);
- const visibleFeet=[27,28].filter(valid);
+ const visibleFeet=upper?[]:[27,28].filter(inside);
  if(visibleFeet.length){
   const y=.083+Math.max(...visibleFeet.map(i=>pos('Hips')[1]-pos(i===27?'Foot.L':'Foot.R')[1]));
   loc[8]=Math.min(1.15,Math.max(.32,y));
@@ -201,9 +207,9 @@ function track(result,previous,aspect){
  // the projected skeleton by least squares, respecting the camera aspect.
  const pairs=[];
  for(const [k,s] of [[0,'.L'],[1,'.R']])for(const [b,j] of [['UpperArm',11],['Forearm',13],['Hand',15],['Thigh',23],['Shin',25],['Foot',27]]){
-  if(valid(j+k))pairs.push([b+s,frame[j+k].x*aspect,-frame[j+k].y]);
+  if((!upper||j<23)&&inside(j+k))pairs.push([b+s,frame[j+k].x*aspect,-frame[j+k].y]);
  }
- return {pose:loc.slice(),pairs};
+ return {pose:loc.slice(),pairs,upper};
 }
 function fit(pose,pairs){
  solve(pose);

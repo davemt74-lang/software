@@ -25,6 +25,40 @@ function vp3_initiative_plan_v1(string $answer,array $evidence,array $allowedToo
     return vp3_initiative_assessment_v1($answer,$evidence,$allowedTools)['jobs'];
 }
 
+/**
+ * Produce single-source choices with the actual job validator. A ready
+ * adapter alone does not grant use of a private brief, report or result.
+ * Group equivalent choices so references only occur once in this menu.
+ * These hints never participate in dispatch or relax final validation.
+ */
+function vp3_initiative_assignment_menu_v1(array $evidence,array $tools):array
+{
+    $groups=[];
+    foreach($evidence as $key=>$source){
+        if(!is_string($key)||($source['ref']??null)!==$key)continue;
+        $choices=[];
+        foreach($tools as $tool=>$entry){
+            if(empty($entry['ready'])||!is_string($tool))continue;
+            if(isset($entry['source_refs'])&&!in_array($key,$entry['source_refs'],true))continue;
+            $modes=[];
+            foreach([false,true] as $report){
+                $job=['tool'=>$tool,'primary'=>$key,'refs'=>[$key],'focus'=>'Check eligibility','report'=>$report];
+                try{
+                    $candidate=vp3_initiative_jobs_v1(json_encode(['jobs'=>[$job]],JSON_THROW_ON_ERROR),$evidence,[$tool])[0];
+                    vp3_initiative_brainstorm_tool_scope_v1($candidate,$tools);
+                    if($candidate['report']===$report)$modes[]=$report;
+                }catch(Vp3InitiativePlanValidationV1){continue;}
+            }
+            if($modes)$choices[$tool]=$modes;
+        }
+        if(!$choices)continue;
+        $id=json_encode($choices,JSON_THROW_ON_ERROR);
+        $groups[$id]['primary'][]=$key;
+        $groups[$id]['tools']=$choices;
+    }
+    return array_values($groups);
+}
+
 /** Normalize the bounded assessment without granting execution to its ideas. */
 function vp3_initiative_assessment_v1(string $answer,array $evidence,array $allowedTools=['work.prepare_private'],array $tools=[],array $reports=[]): array
 {
@@ -78,6 +112,7 @@ function vp3_initiative_jobs_v1(string $answer,array $evidence,array $allowedToo
         }
         $primary=$job['primary'];
         foreach($job['refs'] as $sourceRef){
+            if(!is_string($sourceRef))throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Invalid reference.',sourceIssue:'unknown_reference');
             if(($evidence[$sourceRef]['kind']??null)==='curiosity_context'
                 &&($job['tool']!=='curiosity.analyze'||$job['report']!==false||$job['refs']!==[$primary])){
                 throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Specialist analysis context is private Curiosity input only.');
@@ -2090,6 +2125,9 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     .'Include at most one job, for the strongest idea worth preparing for owner review now, with the exact same primary and refs and report set to true.';
             }
             $allowed=array_keys(array_filter($tools,static fn(array $entry):bool=>!empty($entry['ready'])));
+            if($allowed&&$request['budget']['max_jobs']>0){
+                $request['assignment_menu']=vp3_initiative_assignment_menu_v1($evidence,$tools);
+            }
             $assessment=vp3_ai_with_budget_v1(55,static function()use($request,$infer,$verifySources,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback):array{
                 $assess=static function(array $input)use($infer,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback):array{
                     $answer=$infer(json_encode($input,JSON_THROW_ON_ERROR),'vp3.initiative-plan.v1');
@@ -2098,7 +2136,25 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                         $plan=vp3_initiative_assessment_v1($answer,$evidence,$allowed,$tools,$input['specialist_reports']??[]);
                         return $canvasDiscovery?vp3_initiative_canvas_assessment_v1($plan):$plan;
                     }catch(InvalidArgumentException|JsonException $error){
-                        throw new Vp3InitiativeInvalidAssessmentV1($error,strlen($answer));
+                        $rejection=new Vp3InitiativeInvalidAssessmentV1($error,strlen($answer));
+                        if($rejection->sourceIssue==='source_policy'){
+                            // Recheck each entry independently to name only a known
+                            // adapter and source category. Never store model text or IDs.
+                            $raw=json_decode(trim($answer),true,16);
+                            foreach(is_array($raw['jobs']??null)?$raw['jobs']:[] as $row){
+                                if(!is_array($row)||!in_array($row['tool']??null,$allowed,true)||!is_string($row['primary']??null))continue;
+                                try{
+                                    $one=vp3_initiative_jobs_v1(json_encode(['jobs'=>[$row]],JSON_THROW_ON_ERROR),$evidence,$allowed);
+                                    vp3_initiative_brainstorm_tool_scope_v1($one[0],$tools);
+                                }catch(Vp3InitiativePlanValidationV1 $issue){
+                                    if($issue->diagnostic!=='invalid_job_sources'||$issue->sourceIssue!=='source_policy')continue;
+                                    $rejection->conflict=Vp3InitiativeInvalidAssessmentV1::conflict(
+                                        $row['tool'],$evidence[$row['primary']]['kind']??null);
+                                    break;
+                                }
+                            }
+                        }
+                        throw $rejection;
                     }
                 };
                 try{
@@ -2117,6 +2173,10 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                         default=>' Observe each tool restriction. Omit any job with incompatible evidence.',
                     };
                     if($error->diagnostic==='invalid_job')$request['source_repair'].=' Return jobs only in the required schema, with an available tool and a boolean report field. If no valid job fits, return an empty jobs array.';
+                    if(isset($request['assignment_menu'])){
+                        $request['source_repair'].=' Pick one listed primary and one tool from the SAME assignment_menu group, with a listed report boolean. Do not add supporting sources. If no eligible pair fits, omit the assignment.';
+                        if($error->conflict)$request['source_repair'].=' Recheck the rejected pairing of '.$error->conflict['tool'].' with primary category '.$error->conflict['kind'].'.';
+                    }
                     return $assess($request);
                 }
             });
@@ -2459,6 +2519,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         if($e instanceof Vp3InitiativeOfficeReportFormatV1)$withheld['office_report_error']=$e->format;
         if($reason==='assessment_unverified'&&$e instanceof Vp3InitiativeInvalidAssessmentV1){
             $withheld['assessment_error']=$e->diagnostic;
+            if($e->conflict)$withheld['assessment_conflict']=$e->conflict;
             if($e->sourceIssue!==null)$withheld['assessment_source_issue']=$e->sourceIssue;
             if($e->outputBytes<=65536)$withheld['assessment_output_bytes']=$e->outputBytes;
         }

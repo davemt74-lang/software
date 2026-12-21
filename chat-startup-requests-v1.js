@@ -81,9 +81,20 @@
   const isStatus=read=>read.action==='status'&&
     ['main-feed-push-v1.php','gmail-inbox-initial-v1.php'].includes(read.name);
   const sharedReads=new Set(['team-chat-v109.php','team-chat-v320.php','chat-notifications-brain-v240.php',
-    'agent-chat-read-v1.php','phone-workspace-v1.php','cognitive-presentation-v510.php','profile-calls-pa3c.php',
+    'agent-chat-read-v1.php','phone-workspace-v1.php','cognitive-presentation-v510.php','homeserver-status.php',
+    'specialist-management-v1.php','agent-discovery-v1.php','studio-participants.php','initiative-research-status-v1.php','profile-calls-pa3c.php',
     'profile-speech-pa4a.php','agent-top-of-mind-v1.php','artist-recordings-v198.php','studio-voice-profile.php']);
-  let longestSource='',lastTimeout='';
+  let longestSource='',lastTimeout='',cooling=0;
+  // Only passive polling can back off. User actions, calls, alerts, worker
+  // wakes, and live DDD reads always retain their normal schedule.
+  const passive=new Set(['team-chat-v109.php','team-chat-v320.php','homeserver-status.php','artist-recordings-v198.php']);
+  const backoff=new Map();
+  function observePoll(name,failed){
+    if(!passive.has(name))return;
+    if(!failed){backoff.delete(name);return;}
+    const misses=Math.min(4,(backoff.get(name)?.misses||0)+1);
+    backoff.set(name,{misses,until:performance.now()+(misses<2?0:Math.min(30000,6000*2**(misses-2)))});
+  }
   function requestKey(input,init,read){
     const method=(init?.method||'GET').toUpperCase();
     if(method!=='GET'&&(method!=='POST'||!isStatus(read)))return '';
@@ -178,7 +189,7 @@
   },{passive:true});
   window.addEventListener('vp3:participant-selection-changed',retire,{once:true});
   window.addEventListener('stonefellow:chat-context-changing',()=>{
-    inflight.clear();
+    inflight.clear();backoff.clear();
     if(ready)for(const job of queue)job.cancel();
   });
   function schedule(input,init){
@@ -190,6 +201,10 @@
     const {name,action}=read;
     const caller=init?.signal,key=requestKey(input,init,read),at=performance.now();
     if(caller?.aborted)return Promise.reject(caller.reason||new DOMException('Cancelled','AbortError'));
+    if((backoff.get(name)?.until||0)>at){
+      cooling++;
+      return Promise.reject(deferred('Polling will resume after a slow response'));
+    }
     const existing=key&&inflight.get(key);
     if(existing){joined++;return subscribe(existing,caller);}
     if(!isStatus(read)&&(init?.method||'GET').toUpperCase()!=='GET')inflight.clear();
@@ -212,7 +227,7 @@
     const send=()=>{
       if((init?.method||'GET').toUpperCase()==='GET')runningReads.add(control);
       // Bound the slot even if an older fetch wrapper ignores abort.
-      const guard=setTimeout(()=>{if(!signal.aborted){timedOut++;lastTimeout=name;control.abort();}},12000);
+      const guard=setTimeout(()=>{if(!signal.aborted){timedOut++;lastTimeout=name;observePoll(name,true);control.abort();}},12000);
       return new Promise((resolve,reject)=>{
         const abort=()=>reject(signal.reason||new DOMException('Cancelled','AbortError'));
         if(signal.aborted){abort();return;}
@@ -244,7 +259,11 @@
         if(wait>waitMax){waitMax=wait;longestSource=name;}
         active++;peak=Math.max(peak,active);
         try{
-          resolve(send().then(response=>{active--;drain();return response;},error=>{
+          resolve(send().then(response=>{
+            // Release the slot even when a fetch adapter has no status.
+            try{observePoll(name,response?.status>=500||response?.status===429);}
+            finally{active--;drain()}
+            return response;},error=>{
             active--;
             // WebKit can cancel network activity before it dispatches pagehide.
             // Never start the rest of a poll queue inside a rejection microtask.
@@ -296,6 +315,6 @@
       },error=>{if(!done){finish();reject(error);}});
     });
   }
-  window.VP3ChatStartupRequestsV1=Object.freeze({snapshot:()=>({active,queued:queue.size,peak,scheduled,joined,cancelled,timedOut,waitMax,overflow,longestSource,lastTimeout})});
+  window.VP3ChatStartupRequestsV1=Object.freeze({snapshot:()=>({active,queued:queue.size,peak,scheduled,joined,cancelled,timedOut,waitMax,overflow,cooling,longestSource,lastTimeout})});
   window.fetch=schedule;
 })();

@@ -32,6 +32,16 @@ function vp3_phone_test_tab_v1(PDO $pdo,int $owner,array $input,int $now): void
 {
     $tab=$input['tab_id']??null;$sequence=$input['sequence']??null;$closed=$input['closed']??null;
     vp3_phone_test_need_v1(is_string($tab)&&preg_match('/\A[a-f0-9]{32}\z/D',$tab)&&is_int($sequence)&&$sequence>0&&$sequence<=2147483647&&is_bool($closed),'Invalid workspace-tab observation.',422);
+    // Renew only a tab that is still open with ample time before expiry.
+    // A single conditional write can extend its lease without contending
+    // with unrelated work on users. A first sighting, reopening, closing or
+    // expired lease still serializes with the countdown and dispatch.
+    if(!$closed&&!$pdo->inTransaction()){
+        $renew=$pdo->prepare('UPDATE vp3_phone_test_tabs_v1 SET sequence_no=?,seen_epoch=?,expires_epoch=?
+            WHERE owner_user_id=? AND tab_id=? AND closed=0 AND sequence_no<? AND expires_epoch>? AND seen_epoch<=?');
+        $renew->execute([$sequence,$now,$now+VP3_PHONE_TEST_TAB_TTL_V1,$owner,$tab,$sequence,$now+5,$now]);
+        if($renew->rowCount()===1)return;
+    }
     vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$tab,$sequence,$closed,$now):array{
         $pdo->prepare('SELECT id FROM users WHERE id=?'.vp3_phone_workspace_lock_v1($pdo))->execute([$owner]);
         $q=$pdo->prepare('SELECT sequence_no FROM vp3_phone_test_tabs_v1 WHERE owner_user_id=? AND tab_id=?');$q->execute([$owner,$tab]);$previous=$q->fetchColumn();

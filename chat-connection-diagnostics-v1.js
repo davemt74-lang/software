@@ -63,7 +63,7 @@
       const fault=response.headers.get('X-VP3-Work-Failure');
       if(row.endpoint==='agent-top-of-mind-v1.php'&&/^(?:storage_(?:schema|contention|collation|duplicate|error)|invalid_internal_type|invalid_data|verification_unavailable|code_error|unconfirmed)$/.test(fault||''))row.fault=fault;
       if(row.endpoint==='agent-top-of-mind-v1.php'&&/^(?:planning|curiosity|annotation|hardware|location|operator|profile|transcripts|tasks|checkpoints|engagements|cycle|coordination|image|gmail|connected-sites|opportunities)(?:,(?:planning|curiosity|annotation|hardware|location|operator|profile|transcripts|tasks|checkpoints|engagements|cycle|coordination|image|gmail|connected-sites|opportunities)){0,15}$/.test(note||''))row.component=note;
-      for(const [,key,value] of (response.headers.get('Server-Timing')||'').matchAll(/(?:^|,)\s*vp3_(session|init|total);dur=(\d{1,8})(?=,|$)/g))row[key]=+value;
+      for(const [,key,value] of (response.headers.get('Server-Timing')||'').matchAll(/(?:^|,)\s*vp3_(session|init|total|owner|recheck);dur=(\d{1,8})(?=,|$)/g))row[key]=+value;
     }catch{}
   }
   function processLog(){
@@ -258,6 +258,31 @@
     taskObserver?.disconnect();longTasks.length=0;
     return startupDelays;
   }
+  // DOMContentLoaded can precede the end of the tab spinner by seconds.
+  // Include late images, frames, media and scripts. Resource timing shows
+  // correlation, not causality. Never export URLs, titles or private filenames.
+  let finishedWindow;
+  function loadWindow(nav){
+    if(finishedWindow)return finishedWindow;
+    const start=nav.domContentLoadedEventEnd;
+    if(!start)return {};
+    const end=nav.loadEventStart||performance.now(),items=[];
+    const kinds=['script','link','css','img','image','iframe','audio','video','object','embed','fetch','xmlhttprequest'];
+    for(const entry of performance.getEntriesByType('resource')){
+      if(!kinds.includes(entry.initiatorType)||entry.responseEnd<=start||entry.responseEnd>end+1)continue;
+      const name=filename(entry.name);
+      const label=endpoints.has(name)||(/\.(?:css|js)$/.test(name)&&['script','link'].includes(entry.initiatorType))?name:'';
+      items.push({kind:entry.initiatorType,file:label,at:Math.round(entry.startTime),end:Math.round(entry.responseEnd),
+        duration:Math.round(entry.duration),queue:entry.requestStart>0?Math.max(0,Math.round(entry.requestStart-entry.startTime)):null});
+    }
+    const late=items.sort((a,b)=>b.end-a.end);
+    const polls=late.filter(row=>['fetch','xmlhttprequest'].includes(row.kind));
+    const resources=late.filter(row=>!['fetch','xmlhttprequest'].includes(row.kind));
+    const result={afterDom:Math.max(0,Math.round(end-start)),late:resources.slice(0,8),lateTotal:resources.length,
+      lateCalls:polls.length,latePolls:polls.slice(0,3)};
+    if(nav.loadEventStart)finishedWindow=result;
+    return result;
+  }
   function navigationTiming(){
     const nav=performance.getEntriesByType?.('navigation')?.[0];
     if(!nav)return null;
@@ -265,7 +290,7 @@
     const server=Object.fromEntries(Array.from(nav.serverTiming||[]).filter(t=>['bootstrap','vp3_session','vp3_held','chat_shell','chat_assembly'].includes(t.name)&&Number.isFinite(t.duration)).map(t=>[t.name,Math.round(t.duration)]));
     const trace=Array.from(nav.serverTiming||[]).find(t=>t.name==='vp3_trace')?.description;
     if(/^[0-9a-f]{16}$/.test(trace||''))server.trace=trace;
-    return {server,...startupDetails(nav),requestDelay:elapsed(nav.startTime,nav.requestStart),
+    return {server,...startupDetails(nav),...loadWindow(nav),requestDelay:elapsed(nav.startTime,nav.requestStart),
       afterDownload:elapsed(nav.responseEnd,nav.domInteractive),downloadEnd:elapsed(nav.startTime,nav.responseEnd),
       dns:elapsed(nav.domainLookupStart,nav.domainLookupEnd),connect:elapsed(nav.connectStart,nav.connectEnd),
       worker:nav.workerStart>0?elapsed(nav.workerStart,nav.requestStart):null,beforeListeners:elapsed(nav.domInteractive,nav.domContentLoadedEventStart),
@@ -280,7 +305,8 @@
     for(const row of log.entries){
       lines.push([row.at,row.method,row.endpoint,row.action,row.status?'HTTP '+row.status:row.reason,
         (row.durationMs??row.waitMs)+' ms',row.component?'Partial · '+row.component+(row.fault?' · '+row.fault:''):'',
-        ...['session','init','total'].filter(key=>Number.isFinite(row[key])).map(key=>key+' '+row[key]+' ms'),
+        ...['session','recheck','owner','init','total'].filter(key=>Number.isFinite(row[key])&&(row[key]||!['recheck','owner'].includes(key)))
+          .map(key=>(key==='owner'?'account row lock':key==='recheck'?'session recheck':key)+' '+row[key]+' ms'),
         row.trace?'Trace '+row.trace:''].filter(Boolean).join(' · '));
     }
     return lines;

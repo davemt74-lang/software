@@ -103,9 +103,11 @@
     window.dispatchEvent(new CustomEvent('vp3:agent-core-context-error',{detail:{owner_user_id:pageOwner,
       agent_id:pageAgent,conversation_id:sentContext.conversation_id,working_attention_binding:pageBinding,reason}}));
   }
+  let retryObservation;
   async function heartbeat(reason='timer',force=false){
     if(closed||window.VP3PageLeavingV1?.()||!currentBinding())return;
     const state=classify();if(sending)return;if(!force&&state===lastState&&reason!=='timer')return;
+    clearTimeout(retryObservation);
     sending=true;const sentContext=context(),sentKey=contextKey(sentContext),sentAvailability=availabilityKey(sentContext);lastSentContext=sentKey;lastSentAvailability=sentAvailability;
     const controller=new AbortController();heartbeatController=controller;
     const requestTimeout=window.setTimeout(()=>controller.abort(),15000);
@@ -116,6 +118,13 @@
         body:JSON.stringify({action:'heartbeat',csrf_token:pageCsrf,surface:cfg.surface||'chat',state,reason,context:{...sentContext,...observation()}})});
       const d=await r.json().catch(()=>null);
       if(controller.signal.aborted){publishCoreError('timeout',sentContext,sentKey);return;}
+      if(r.status===409&&d?.code==='activity_busy'){
+        // Send one fresh observation, never reapply an old tab's state.
+        if(reason!=='busy_retry')retryObservation=setTimeout(()=>{
+          if(!closed&&currentBinding()&&contextKey(context())===sentKey)void heartbeat('busy_retry',true);
+        },2000);
+        return;
+      }
       if(r.ok&&d?.ok&&pageOwner&&Number.isSafeInteger(d.owner_user_id)&&d.owner_user_id!==pageOwner){closed=true;return;}
       if(r.ok&&d?.ok&&currentBinding()){
         acceptClock(d);publishCoreContext(d,sentContext,sentKey);

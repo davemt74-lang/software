@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/request-performance.php';
 
 function agent_activity_v94_schema_ready(): bool
 {
@@ -92,7 +93,9 @@ function agent_activity_v94_record(array $user,string $surface,string $state,arr
     // The same owner lock used by Initiative serializes observation ordering
     // with report delivery, including the first activity row for this owner.
     $ownerLock=$pdo->prepare('SELECT id FROM users WHERE id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' FOR UPDATE'));
-    $ownerLock->execute([$uid]);
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('owner_lock');
+    try{$ownerLock->execute([$uid]);}
+    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('owner_locked');}
     if(!$ownerLock->fetchColumn())throw new RuntimeException('Activity owner is unavailable.',403);
     $s=$pdo->prepare('SELECT *,CURRENT_TIMESTAMP AS checked_at FROM agent_activity_state WHERE user_id=? LIMIT 1');$s->execute([$uid]);$prev=$s->fetch()?:null;
     $prevDetails=json_decode((string)($prev['details_json']??''),true);if(!is_array($prevDetails))$prevDetails=[];

@@ -91,6 +91,49 @@ function agent_worker_health_observe_v1(bool $success,?string $directory=null,?i
 
 // A separate checkpoint survives an interrupted bootstrap or database wait.
 // Neither the normal worker nor the optional phone backup writes this file.
+// Independent of bootstrap and SQL. A different executor must never count
+// as a minute pass. Only store fixed labels, time and runtime capabilities.
+function vp3_runner_entry_v1(string $dir,string $mode):bool
+{
+    if(PHP_SAPI!=='cli'||!in_array($mode,VP3_RUNNER_MODES_V1,true))return false;
+    try{
+        if(is_link($dir)||(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir)))return false;
+        $path=$dir.'/runner-entry-v1.json';
+        if(is_link($path)||!($file=@fopen($path,'c+')))return false;
+        try{
+            if(!flock($file,LOCK_EX|LOCK_NB))return false;
+            $data=json_encode(['at'=>time(),'mode'=>$mode,'php'=>PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION,
+                'mysql'=>extension_loaded('pdo_mysql'),'mb'=>extension_loaded('mbstring')],JSON_THROW_ON_ERROR);
+            return ftruncate($file,0)&&rewind($file)&&fwrite($file,$data)===strlen($data)&&fflush($file);
+        }finally{fclose($file);}
+    }catch(Throwable){return false;}
+}
+const VP3_RUNNER_MODES_V1=['all','profile','cloud','homeserver','minute','missing_arguments','invalid_executor'];
+function vp3_runner_readiness_v1(string $dir,int $now):array
+{
+    $out=['storage'=>'unreadable','entry'=>'unreadable'];
+    try{
+        if(is_link($dir))return $out;
+        $out['storage']=!is_dir($dir)?'missing':(is_writable($dir)?'writable':'read_only');
+        $path=$dir.'/runner-entry-v1.json';
+        if(is_link($path))return $out;
+        if(!is_file($path)){
+            if(!is_dir($dir)||is_readable($dir))$out['entry']='unrecorded';
+            return $out;
+        }
+        if(!($file=@fopen($path,'r')))return $out;
+        try{
+            if(!flock($file,LOCK_SH|LOCK_NB))return $out;
+            $row=json_decode((string)stream_get_contents($file,257),true);
+        }finally{fclose($file);}
+        if(!is_int($row['at']??null)||$row['at']<=0||$row['at']>$now||!in_array($row['mode']??null,VP3_RUNNER_MODES_V1,true)
+            ||!is_string($row['php']??null)||!preg_match('/\A[0-9]{1,2}\.[0-9]{1,2}\z/D',$row['php'])
+            ||!is_bool($row['mysql']??null)||!is_bool($row['mb']??null))return $out;
+        $out['entry']=$row['mode'];
+        return $out+['at'=>gmdate(DATE_ATOM,$row['at']),'php'=>$row['php'],'mysql'=>$row['mysql'],'mb'=>$row['mb']];
+    }catch(Throwable){return $out;}
+}
+
 const VP3_MINUTE_STAGES_V1=[
     'bootstrap'=>'Starting Cloud', 'database'=>'Connecting to the database',
     'delivery'=>'Checking alerts', 'lock'=>'Acquiring the worker lock',

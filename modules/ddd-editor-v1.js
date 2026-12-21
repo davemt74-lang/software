@@ -1,4 +1,4 @@
-import {humanRig,mixPose,sequence} from './ddd-rig-v1.js';
+const {humanRig,mixPose,sequence}=await import('./ddd-rig-v1.js'+new URL(import.meta.url).search);
 const {bodyController}=await import('./ddd-body-v1.js'+new URL(import.meta.url).search);
 
 const views={'Front':[0,0],'Three-quarter':[40,6],'Left':[90,0],'Back':[180,0],'Right':[-90,0],'Overhead':[0,90],'Below':[0,-90]};
@@ -272,7 +272,7 @@ export function studio(config){
   if(embedded)config.status(s,text);
   dirty=true;
  }
- const body=bodyController({eyes,allowed:()=>!suspended&&live()&&(opened||!config.paused()),owner,agent,conversation,local:base,rig,signal,onChange:showStatus,
+ const body=bodyController({eyes,paintFrame:config.paintFrame,allowed:()=>!suspended&&live()&&(opened||!config.paused()),owner,agent,conversation,local:base,rig,signal,onChange:showStatus,
   onPose(data,mask,aspect){
    if(!data){camPose=outline=null;dirty=true;return null}
    camPose=camPose?mixPose(camPose,data.pose,.54):data.pose;
