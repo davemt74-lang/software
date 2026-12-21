@@ -58,6 +58,7 @@
     window.dispatchEvent(new CustomEvent('vp3:personal-phone-activity',{detail:{owner_id:Number(cfg.owner_id),message_id:row.message_id,conversation_id:row.conversation_id,agent_id:row.agent_id,speech:row.speech,url:url.href}}));
     void voiceReady.then(()=>window.STONEFELLOW_NOTIFICATION_CENTER?.announceWhen?.(row.speech,()=>foreground()&&!window.VP3PhoneWorkspaceV1?.attention?.(),{autoReply:false}));
   }
+  let deferred=false;
   async function poll(){
     if(cfg.enabled!==true||window.VP3PageLeavingV1?.()||!foreground()||inFlight||Date.now()<nextAttempt)return;
     const controller=new AbortController();inFlight=controller;const timer=setTimeout(()=>controller.abort(),15000);
@@ -65,10 +66,16 @@
       headers:{'Content-Type':'application/json','X-VP3-Working-Attention':cfg.binding},body:JSON.stringify({action:'activity',csrf_token:cfg.csrf})});
       if([401,403,419].includes(response.status)){window.VP3PhoneWorkspaceV1?.dispose?.();dispose();return;}const data=await response.json();
       if(!response.ok||data.ok!==true||data.owner_user_id!==Number(cfg.owner_id)||!Array.isArray(data.updates))throw Error('Phone activity unavailable');
-      failures=0;nextAttempt=0;
+      failures=0;nextAttempt=0;deferred=false;
       if(!foreground())return;
       for(const row of data.updates.slice(0,20))present(row);
-    }catch(_){if(!disposed){failures=Math.min(failures+1,5);nextAttempt=Date.now()+Math.min(300000,10000*2**failures);}}
+    }catch(error){
+      if(!disposed){
+        deferred=error?.vp3QueueDeferred===true&&!controller.signal.aborted;
+        if(deferred)nextAttempt=0; // Normal poll interval. No server attempt was made.
+        else{failures=Math.min(failures+1,5);nextAttempt=Date.now()+Math.min(300000,10000*2**failures);}
+      }
+    }
     finally{clearTimeout(timer);if(inFlight===controller)inFlight=null;window.dispatchEvent(new Event('vp3:chat-connection-diagnostics-changed'));}
   }
   function addPhoneButtons(){if(!window.VP3_PHONE_WORKSPACE_V1)return;
@@ -86,5 +93,5 @@
   window.addEventListener('vp3:phone-reply-sent',event=>{if(update?.message_id===event.detail?.message_id){update.reply=null;update.replySent=true;render();}});
   window.VP3AgentPhoneShellV1=Object.freeze({ownerId:Number(cfg.owner_id),activityEnabled:cfg.enabled===true,refresh:poll,dispose,
     activityStatus:()=>({enabled:cfg.enabled===true,stopped:disposed,delegated:parentOwnsActivity(),checking:Boolean(inFlight),
-      failures,retryAt:nextAttempt?new Date(nextAttempt).toISOString():null})});wake();
+      failures,deferred,retryAt:nextAttempt?new Date(nextAttempt).toISOString():null})});wake();
 })();

@@ -112,6 +112,15 @@ try{
    await page.clock.runFor(10000);await page.waitForTimeout(50);assert.equal(requests,3);
    working=true;await page.clock.runFor(80000);await page.waitForTimeout(50);assert.equal(requests,4);
    await page.clock.runFor(10000);await page.waitForTimeout(50);assert.equal(requests,5);checks++;
+   const deferred=await page.evaluate(async()=>{
+    const fetch=window.fetch;
+    window.fetch=async()=>{throw Object.assign(new DOMException('Background queue full','AbortError'),{vp3QueueDeferred:true});};
+    try{await VP3AgentPhoneShellV1.refresh();return VP3AgentPhoneShellV1.activityStatus();}
+    finally{window.fetch=fetch;}
+   });
+   assert.equal(deferred.deferred,true);assert.equal(deferred.failures,0);assert.equal(deferred.retryAt,null);
+   await page.clock.runFor(10000);await page.waitForTimeout(50);assert.equal(requests,6);
+   assert.equal(await page.evaluate(()=>VP3AgentPhoneShellV1.activityStatus().deferred),false);checks++;
   }finally{await context.close();}
  }
  console.log('CHAT_STARTUP_RECOVERY=PASS ('+checks+' browser journeys)');

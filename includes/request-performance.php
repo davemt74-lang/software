@@ -83,6 +83,7 @@ function request_performance_snapshot_v1(): bool
             'api/cognitive-presentation-v510.php'=>in_array($action,['','state','initiative_diagnostics'],true),
             'api/team-chat-v109.php','api/team-chat-v320.php'=>in_array($action,['','poll'],true),
             'api/phone-workspace-v1.php'=>in_array($action,['','state'],true),
+            'api/studio-participants.php'=>in_array($action,['','profiles','context'],true),
             default=>false,
         };
     }
@@ -100,6 +101,7 @@ function request_performance_snapshot_v1(): bool
         'api/main-feed-push-v1.php','api/agent-development-chat-v1.php','api/gmail-inbox-initial-v1.php'=>['status'],
         'api/coding-canvas-v1.php'=>['list','resume'],
         'api/agent-task-controls-v1.php'=>['replacement_pending'],
+        'api/chat-email-v1.php'=>['specialist_status'],
         default=>[],
     };
     if(!$reads)return false;

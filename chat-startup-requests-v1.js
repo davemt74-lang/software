@@ -74,6 +74,8 @@
     'agent-development-chat-v1.php','chat-email-v1.php','gmail-inbox-initial-v1.php'
   ]);
   const maxQueue=12,queueBudget=5000;
+  // Distinguish a locally deferred read from an HTTP or transport failure.
+  const deferred=message=>Object.assign(new DOMException(message,'AbortError'),{vp3QueueDeferred:true});
   // Only share identical in-flight reads. These two status endpoints
   // require POST. Keep their scoped request bodies in memory only.
   const isStatus=read=>read.action==='status'&&
@@ -201,7 +203,7 @@
       'profile-calls-pa3c.php','profile-speech-pa4a.php','agent-phone-shell-v1.php','chat-v236.php'].includes(name))&&!timely.has(name);
     if(!first&&!prompt&&queue.size-initial.size-timely.size>=(starting?32:maxQueue)){
       overflow++;cancelled++;
-      return Promise.reject(new DOMException('Background queue full','AbortError'));
+      return Promise.reject(deferred('Background queue full'));
     }
     const control=new AbortController();
     const signal=control.signal;
@@ -235,7 +237,7 @@
       const job={signal,at,budget,cancel(){
         if(first)setup.add(name);
         remove();cancelled++;
-        reject(signal?.reason||new DOMException('Background read cancelled.','AbortError'));
+        reject(signal?.reason||deferred('Background read cancelled.'));
       },start(){
         remove();
         const wait=Math.round(performance.now()-at);

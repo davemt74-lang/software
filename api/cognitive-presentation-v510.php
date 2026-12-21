@@ -87,7 +87,14 @@ try{
                 $live=vp3_initiative_access_v1($pdo,$context['user'],$policy);
                 $assessment=vp3_initiative_runtime_assessments_v1($pdo,(int)$live['id'],$agentId,$policy,time());
                 $latest=$assessment['latest_assessment_run'];
-                return ['state'=>$latest['status']??'waiting','run_id'=>$latest['run_id']??null,
+                // Tiny local receipts only. A queued wake, worker check-in or
+                // successful scan is never evidence of a completed assessment.
+                $worker=agent_worker_health_read_v1();
+                $minute=vp3_minute_status_v1(time());
+                require_once dirname(__DIR__).'/includes/agent-initiative-wake-v1.php';
+                $wake=vp3_initiative_wake_status_v1((int)$live['id'],$agentId,$liveConversationId,$policy['revision']);
+                return ['state'=>$latest['status']??'waiting','run_id'=>$latest['run_id']??null,'run_at'=>$latest['at']??null,
+                    'worker'=>$worker['state'],'last_sweep'=>$worker['last_success_at']??'','minute'=>$minute['state'],'wake'=>$wake['state'],
                     'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']];
             });
             vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'checkpoint'=>$checkpoint+[

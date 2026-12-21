@@ -401,6 +401,7 @@
 /* Shared display box keeps the flow endpoints attached through every orbit. */
 .ddd .ddd-interactive .ddd-person {visibility:hidden}
 .ddd .ddd-interactive .ddd-body {bottom:65px}
+.ddd .ddd-interactive:has(.pose-meters:not([hidden])) .ddd-body {bottom:118px}
 .ddd .ddd-interactive .pose-stage {
   position:absolute;height:min(100%,85cqw);width:auto;aspect-ratio:2/3;top:50%;left:50%;
   transform:translate(-48.85%,-50%);max-width:none;user-select:none;
@@ -410,8 +411,21 @@
 .ddd .pose-dots:active {cursor:grabbing}
 .ddd .ddd-motion {position:absolute;inset:auto 0 5px;display:flex;align-items:center;justify-content:center;gap:5px;z-index:3}
 .ddd .ddd-motion>span {display:flex;gap:5px;align-items:center;justify-content:center}
-.ddd .ddd-motion>small {position:absolute;bottom:calc(100% + 3px);font-size:11px;color:#17416e;max-width:100%;text-align:center;background:#f4f9ffeb;border-radius:7px;padding:1px 6px}
-.ddd .ddd-motion>small:empty {display:none}
+.ddd .ddd-feedback {position:absolute;bottom:calc(100% + 5px);width:min(100%,410px);text-align:center;pointer-events:none}
+.ddd .ddd-feedback small {display:inline-block;font:600 12px/1.35 system-ui,sans-serif;color:#17416e;background:#f4f9fff5;border-radius:7px;padding:2px 7px;overflow-wrap:anywhere}
+.ddd .ddd-feedback small:empty,.ddd .pose-meters[hidden],.ddd .pose-meter[hidden] {display:none}
+.ddd .pose-meters {display:flex;justify-content:center;gap:5px;margin-bottom:3px}
+.ddd .pose-meter {flex:1 1 0;max-width:210px;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:4px;
+  padding:6px 9px;border:1px solid #bad3ee;border-radius:9px;background:#f8fbfffa;box-shadow:0 2px 8px #15437814;
+  color:#173960;font:600 clamp(10px,2.9cqw,12px)/1.25 system-ui,sans-serif}
+.ddd .pose-meter span {color:#1255aa;text-align:right;overflow-wrap:anywhere}
+.ddd .pose-meter progress {grid-column:1/-1;width:100%;height:7px;margin:0;accent-color:#1369e0}
+.ddd .pose-meter[data-ready=true] span {color:#04644e}
+.ddd .pose-meter[data-ready=true] progress {accent-color:#078469}
+@media (prefers-reduced-motion:no-preference){
+  .ddd .pose-meter[data-ready=false] span {animation:ddd-prepare 1.5s ease-in-out infinite alternate}
+  @keyframes ddd-prepare {to{color:#173960}}
+}
 .ddd .ddd-motion select,.ddd .ddd-motion button {
   font:600 clamp(11px,1.8cqw,14px)/1.15 system-ui,sans-serif;
   border:1px solid #aecae7;border-radius:8px;background:#f6fbff;color:#143865;min-width:0;
@@ -430,6 +444,7 @@
   .ddd .ddd-motion select,.ddd .ddd-motion button {height:30px;padding:0 7px;font-size:12px}
   .ddd .ddd-motion select[data-angle]{max-width:86px}
   .ddd .ddd-interactive .ddd-body {bottom:88px}
+  .ddd .ddd-interactive:has(.pose-meters:not([hidden])) .ddd-body {bottom:153px}
 }
 @media(max-width:960px){
   .ddd .ddd-interactive .pose-stage {height:min(100%,90cqw)}

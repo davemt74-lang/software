@@ -76,7 +76,10 @@ try{
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'failed');
  await page.evaluate(()=>{fault='face_delay';void VP3AgentEyes.start();});await page.waitForFunction(()=>typeof releaseFace==='function');
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'retrying');
+ const meter=()=>page.locator('[data-eyes-progress]').evaluate(el=>[el.hidden,el.value,el.max]);
+ assert.deepEqual(await meter(),[false,3,7]);
  await page.evaluate(()=>VP3AgentEyes.stop());
+ assert.equal((await meter())[0],true);
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'cancelled');
  await page.evaluate(()=>{fault='';releaseFace();});await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>acquisitions),0);
  await start();assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'recovered');
@@ -87,6 +90,8 @@ try{
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.failure.asset),'facemesh.json');
  await page.evaluate(()=>fault='');await start();assert.equal(await off(),false);pass('silent provider model failures are detected and repaired by explicit Retry');
  assert.match(await page.locator('[data-eyes-startup-status]').innerText(),/ready/);
+ assert.deepEqual(await meter(),[false,7,7]);
+ assert.ok(await page.evaluate(()=>Number.isSafeInteger(VP3AgentEyes.diagnostics().startup.elapsed_ms)));
 
  await fresh('missing_stats');await start();assert.equal(await page.evaluate(()=>acquisitions),0);
  await page.evaluate(()=>fault='');await start();assert.equal(await off(),false);pass('missing provider readiness metadata cannot bypass model validation');
@@ -149,6 +154,7 @@ try{
  await page.evaluate(()=>fault='');await start();assert.equal(await off(),false);pass('permission denial has a bounded public reason and an explicit retry');
 
  await fresh('permission_delay');await page.evaluate(()=>void VP3AgentEyes.start());await page.waitForFunction(()=>typeof releaseCamera==='function');
+ assert.deepEqual(await meter(),[false,4,7]);
  await page.evaluate(()=>VP3AgentEyes.stop());await page.evaluate(()=>{fault='';releaseCamera();});await page.waitForTimeout(100);
  assert.equal(await page.evaluate(()=>streams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))),true);assert.equal(await off(),true);
  await start();assert.equal(await page.evaluate(()=>streams.filter(s=>s.active).length),1);pass('late camera grants are released and retry leaves only one active stream');
@@ -157,6 +163,7 @@ try{
  await page.evaluate(()=>void VP3AgentEyes.start());await page.waitForFunction(()=>typeof releaseFirstInference==='function');
  await page.clock.runFor(15500);
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.stage),'inference');
+ assert.deepEqual(await meter(),[false,6,7]);
  await page.clock.runFor(19600);
  await page.waitForFunction(()=>VP3AgentEyes.diagnostics().startup.failure?.code==='stage_timeout');
  assert.equal(await off(),true);

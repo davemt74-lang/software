@@ -32,6 +32,41 @@ function download(blob,name){
 const playIcon='<svg viewBox="0 0 24 24"><path d="M6 3v18l15-9z" fill="currentColor"/></svg>';
 const pauseIcon='<svg viewBox="0 0 24 24"><path d="M7 4v16m10-16v16" stroke-width="5"/></svg>';
 const eyeIcon='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+// These are real startup milestones, not estimates of bytes or time left.
+// Use the same indicators for the dashboard and its shadow-DOM editor.
+export function startupMeters(container){
+ const meters=document.createElement('div');
+ meters.className='pose-meters';
+ container.prepend(meters);
+ function make(name,steps){
+  const item=document.createElement('div'),title=document.createElement('strong');
+  const label=document.createElement('span'),bar=document.createElement('progress');
+  item.className='pose-meter';
+  title.textContent=name;
+  bar.setAttribute('aria-label',name+' startup');
+  bar.max=steps.length;
+  item.append(title,label,bar);meters.append(item);
+  return (stage,detail)=>{
+   item.hidden=!stage;
+   if(!stage){bar.value=0;return}
+   const index=steps.findIndex(([key])=>key===stage);
+   const text=steps[index]?.[1]||'Starting';
+   bar.value=index+1;
+   item.dataset.ready=String(stage==='ready');
+   label.textContent=text;
+   bar.setAttribute('aria-valuetext',text+(detail?' · '+detail:''));
+  };
+ }
+ const camera=make('Camera',[['runtime','Software'],['backend','Graphics'],['participant_models','Models'],
+  ['camera','Permission'],['video','Preview'],['inference','First frame'],['ready','Ready']]);
+ const tracker=make('MediaPipe',[['runtime','Runtime'],['wasm','WebAssembly'],['model','Pose model'],['ready','Loaded']]);
+ return s=>{
+  const busy=s.starting||s.busy;
+  meters.hidden=!busy&&!s.active&&!s.enabled;
+  camera(busy?s.cameraStage||'runtime':s.active?'ready':'');
+  tracker(!s.enabled?'':s.waiting?s.poseStage:'ready',s.poseSource);
+ };
+}
 function editorHTML(embedded){
  return `<section class="studio">
  <header><strong><svg viewBox="0 0 28 28"><circle cx="14" cy="5" r="2.7"/><path d="M3 10l11 2 11-2M14 12v6l-6 8m6-8 6 8"/></svg> Pose Studio</strong>
@@ -44,7 +79,7 @@ function editorHTML(embedded){
  <button id="orbit" aria-pressed="false">360°</button><button id="home" title="Reset view" aria-label="Reset view">⌖</button>
  <button id="xray" aria-pressed="false">X-ray</button><button id="joints" aria-pressed="true">Joints</button></div>
  <div class="bar low"><button id="camera">${eyeIcon} <span></span></button><button id="pipe" role="switch" aria-checked="false"></button><button hidden id="mask">Outline</button></div>
- <p id="status" role="status"></p></section>
+ <div id="feedback"><p id="status" role="status"></p></div></section>
  <aside>
  <div class="group modes"><button data-clip="Idle">Idle</button><button data-clip="Walk">Walk</button><button data-clip="Run">Run</button></div>
  <h3>Pose</h3>
@@ -220,14 +255,16 @@ export function studio(config){
    s.poseFailure||s.issues.length?'Check file paths and MIME types. Toggle MediaPipe off and on to retry.':''
   ].filter(Boolean).join('\n');
  }
+ const showMeters=startupMeters($('feedback'));
  let mappedCount=0;
  function showStatus(){
   const s=body.status();
+  showMeters(s);
   $('retryCheck').disabled=s.checking;
   $('result').textContent=diagnostics(s);
   const text=s.starting||s.busy?'Cancel start':s.active?'Stop camera':embedded?'Start Agent Eyes camera':'Start camera';
   $('camera').querySelector('span').textContent=text;
-  $('pipe').textContent='MediaPipe '+(s.enabled?'On':'Off');
+  $('pipe').textContent=s.waiting?'Cancel load':'MediaPipe '+(s.enabled?'On':'Off');
   $('pipe').setAttribute('aria-checked',String(s.enabled));
   $('mask').hidden=!s.enabled;$('mask').setAttribute('aria-pressed',String(wantMask));
   if(previousStatus!==s.message){tipUntil=0;previousStatus=s.message}
@@ -426,7 +463,7 @@ export function studio(config){
  },{once:true});
  if(embedded){animating=true;view.yaw=rad*15;view.elev=rad*4}
  selected=7;list();resize();showStatus();render();raf=requestAnimationFrame(tick);
- return {open,close,pipe,camera:()=>void body.toggleCamera(),mask:actions.mask,view:cameraView,
+ return {open,close,pipe,camera:()=>void body.toggleCamera(),mask:actions.mask,view:cameraView,metrics:body.metrics,
   choose:name=>{choose(name,false);animating=true},
   suspend:value=>{suspended=value;if(value){body.release();if(opened)close()}dirty=true},
   haltTracking:()=>body.off()};

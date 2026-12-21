@@ -102,7 +102,7 @@ try {
         reads.push(url);
         if(url.searchParams.get('scope')==='assessment' && fault!==403){
           return route.fulfill({json:{ok:true,checkpoint:{agent_id:2,conversation_id:wrong?61:59,
-            observed_at:new Date().toISOString(),run_id:13268,verified_run_id:12920,
+            observed_at:new Date().toISOString(),run_id:13268,verified_run_id:12920,wake:'queued',worker:'fresh',minute:'never_seen',
             revision:'a'.repeat(32),state:'completed'}}});
         }
         if(fault)return route.fulfill({status:fault,json:{ok:false,error:'SECRET_RESPONSE'}});
@@ -119,6 +119,7 @@ try {
     {cwd:new URL('../',import.meta.url),encoding:'utf8'});
   assert.ok(embedded.includes('data-ddd-embedded'));
   const blocked=[],scopes=[];
+  let beganFull=0;
   let unstick;
   const stalled=new Promise(resolve=>{unstick=resolve;});
   const offline=async route=>{
@@ -127,6 +128,8 @@ try {
     if(url.pathname.startsWith('/chat-ddd-')){blocked.push(url.pathname);return route.abort();}
     if(url.searchParams.get('action')==='initiative_diagnostics'&&scopes.length<2){
       scopes.push(url.searchParams.get('scope')||'full');
+      if(scopes.length===1)beganFull=Date.now();
+      else assert.ok(Date.now()-beganFull<6500,'OB1 check starts before the full report times out');
       await stalled;
       return route.abort().catch(()=>{});
     }
@@ -169,6 +172,28 @@ try {
   await page.evaluate(()=>{window.cid=61;window.dispatchEvent(new Event('vp3:chat-context-ready'));});
   assert.equal(await locator('.chat-initiative-debug').count(),0,'new id clears old diagnostics');
   await page.unroute(origin+'/**',offline);
+  // A small scoped result can arrive before a slow full report and never
+  // claims the stale assessment was verified or supplies a snapshot time.
+  let releaseFull;
+  const waitForFull=new Promise(resolve=>{releaseFull=resolve;});
+  const slowFull=async route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if(params.get('action')==='initiative_diagnostics'&&!params.has('scope'))await waitForFull;
+    return route.fallback();
+  };
+  await page.route('**/cognitive-presentation-v510.php*',slowFull);
+  await page.reload();await open();
+  await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-read]')?.textContent.includes('Run 13268'),null,{timeout:6500});
+  assert.equal(await locator('[data-initiative-debug-refresh]').isDisabled(),true);
+  await locator('[data-initiative-debug-copy]').click();
+  const earlyReport=await page.evaluate(()=>window.report);
+  assert.match(earlyReport,/No snapshot received/);
+  assert.match(earlyReport,/Run 13268 · unverified/);
+  assert.doesNotMatch(earlyReport,/SECRET_/);
+  releaseFull();
+  await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled);
+  assert.equal(await locator('[data-initiative-debug-read]').textContent(),'');
+  await page.unroute('**/cognitive-presentation-v510.php*',slowFull);
   // A standalone module may finish after the compact fallback is already usable.
   const delayed=async route=>{await settle(12500);return route.fallback();};
   await page.route('**/chat-ddd-live-v1.js*',delayed);
@@ -216,7 +241,7 @@ try {
     check((await text('.ddd-fields')).includes('59'),'current conversation');
     check((await text('.ddd-fields')).includes('Automated'),'mode');
     check(await title.innerText()===phase,'actual job');
-    check(await locator('progress').evaluate(p=>p.value)===75,'progress');
+    check(await locator('.ddd-objective progress').evaluate(p=>p.value)===75,'progress');
     check((await text('.ddd-runtime')).includes('Verified'),'delivery');
     check((await text('.ddd-metrics')).includes('3 active specialists'),'active count');
     check((await text('.ddd-metrics')).includes('$0.08'),'ledger estimate');
@@ -346,6 +371,7 @@ try {
     check(await text('.ddd-status')==='Read failed' && await active()===0,'failed snapshot');
     const notice=()=>text('[data-initiative-debug-read]');
     assert.match(await notice(),/Last full snapshot .*OB1 check · Run 13268 · unverified/);
+    assert.match(await notice(),/Chat wake queued · Server worker fresh · Minute worker never seen/);
     assert.equal(reads.at(-1).searchParams.get('scope'),'assessment');
     assert.equal(reads.at(-1).searchParams.get('conversation_id'),'59');
     fault=0;wrong=true;phase='Wrong conversation';await refresh();
@@ -837,24 +863,31 @@ try {
       const context={owner_user_id:7,agent_id:2,conversation_id:59};
       window.probe={starts:0,stops:0,loads:0,frames:0,closed:0,context};
       window.VP3AgentEyes={
-        start(){probe.starts++;running=true;gen++},
+        async start(){
+          probe.starts++;gen++;
+          if(probe.slow)await new Promise(r=>probe.grant=r);
+          running=true;
+        },
         stop(){probe.stops++;running=false;dispatchEvent(new Event('vp3:agent-eyes-stopped'))},
-        diagnostics:()=>({...context,capture_generation:gen,startup:{state:running?'ready':'idle'}}),
+        diagnostics:()=>({...context,capture_generation:gen,state:probe.grant&&probe.slow&&!running?'starting':'off',
+          startup:{version:'eyes-startup-v1',state:running?'ready':'idle',stage:running?'ready':'camera',elapsed_ms:running?321:undefined}}),
         motionSource:()=>running?{capture_id:gen,context}:null,
-        detectBodyFrame:(id,signal,fn)=>running&&id===gen&&!signal.aborted&&fn({videoWidth:640,videoHeight:480,readyState:4,currentTime:++probe.frames})
+        detectBodyFrame:(id,signal,fn)=>running&&id===gen&&!signal.aborted&&fn({videoWidth:640,videoHeight:480,readyState:4,currentTime:probe.frozen?probe.frames:++probe.frames})
       };
     });
     body.set('/assets/mediapipe/vision_bundle.mjs',`
       export const FilesetResolver={forVisionTasks:async()=>({})};
       export const PoseLandmarker={createFromOptions:async(_,options)=>{
         probe.loads++;probe.options=options;
+        if(probe.slow)await new Promise(r=>probe.finish=r);
         const p=Array.from({length:33},()=>({x:0,y:0,z:0,visibility:0}));
         for(const [i,x,y] of [[11,.2,-.48],[13,.31,-.24],[15,.31,.02],[23,.09,0],[25,.1,.4],[27,.1,.8]]){
           for(const k of [0,1])p[i+k]={x:k?-x:x,y,z:0,visibility:1};
         }
         const plane=p.map(v=>({...v,x:.5+v.x*.41,y:.5+v.y*.55}));
         return {detectForVideo(){
-          return {landmarks:probe.multi?[plane,plane]:[plane],worldLandmarks:[p],
+          plane[23].visibility=probe.hipsHidden?0:1;
+          return {landmarks:probe.empty?[]:probe.multi?[plane,plane]:[plane],worldLandmarks:[p],
             segmentationMasks:[{width:4,height:4,getAsFloat32Array(){probe.masks=(probe.masks||0)+1;return new Float32Array(16).fill(1)}}],
             close(){probe.closed++}};
         },close(){probe.disposed=true}};
@@ -886,6 +919,54 @@ try {
     await page.evaluate(()=>probe.context.conversation_id=59);await camera.click();
     await locator('[data-initiative-debug-close]').click();
     check(await page.evaluate(()=>probe.stops===2),'close releases DDD-owned camera');
+  });
+  await suite('Camera and MediaPipe startup progress',async check=>{
+    await open();
+    const bar=locator('.ddd-motion'),camera=bar.locator('[data-camera]'),pipe=bar.locator('[data-pipe]');
+    const progress=name=>bar.locator('progress[aria-label="'+name+' startup"]');
+    const value=name=>progress(name).evaluate(el=>el.value+'/'+el.max);
+    await camera.waitFor();
+    check((await report()).includes('Previous MediaPipe attempt in this Chat: Cloud assets'),'last result survives closing DDD');
+    await page.evaluate(()=>{probe.empty=true;probe.slow=true});
+    await camera.click();
+    check(await value('Camera')==='4/7'&&!await progress('MediaPipe').isVisible(),'permission is not readiness');
+    await page.evaluate(()=>probe.grant());
+    await page.waitForFunction(()=>document.querySelector('.ddd-motion [data-camera]').textContent==='Stop camera');
+    check(await value('Camera')==='7/7'&&await page.evaluate(()=>probe.loads===1),'no automatic tracking');
+    await pipe.click();
+    await page.waitForFunction(()=>typeof probe.finish==='function');
+    check(await value('MediaPipe')==='3/4'&&await value('Camera')==='7/7','model opens separately');
+    await shot('loading-pose');
+    await page.setViewportSize({width:390,height:844});
+    await bar.scrollIntoViewIfNeeded();
+    check(await bar.locator('.pose-meters').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().right<=innerWidth),'mobile progress fits');
+    await shot('loading-mobile');
+    await page.evaluate(()=>{probe.slow=false;probe.finish()});
+    const waitForHint=message=>page.waitForFunction(m=>document.querySelector('.ddd-motion small').textContent.includes(m),message);
+    await waitForHint('No person');
+    check(await value('MediaPipe')==='4/4'&&(await report()).includes('No person detected'),'loaded with no body');
+    await page.evaluate(()=>{probe.empty=false;probe.hipsHidden=true});
+    await waitForHint('shoulders and hips');
+    check((await report()).includes('Shoulders or hips unclear'),'partial body guidance');
+    await page.evaluate(()=>probe.frozen=true);
+    await waitForHint('No fresh camera frames');
+    check((await report()).includes('No fresh frames'),'frozen video is distinct from a missing pose');
+    await page.evaluate(()=>{probe.frozen=probe.hipsHidden=false});
+    await waitForHint('Tracking');
+    const text=await report();
+    check(/MediaPipe body frames: \d+ processed · [1-9]\d* mapped/.test(text)&&text.includes('MediaPipe first pose:')&&text.includes('Camera startup duration: 321 ms'),'live recovery and timing');
+    await page.setViewportSize({width:1366,height:860});
+    await bar.locator('[data-editor]').click();
+    assert.equal(await locator('.ddd-studio progress:visible').count(),2);
+    await shot('tracking-editor');
+    await locator('.ddd-studio #close').click();
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    check(!await progress('MediaPipe').isVisible()&&(await report()).includes('Window lost focus'),'blur preserves the stop reason');
+    await camera.click();
+    assert.equal(await bar.locator('progress:visible').count(),0);
+    await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));
+    await open();await camera.waitFor();
+    assert.doesNotMatch(await report(),/Previous MediaPipe attempt|MediaPipe body frames/);
   });
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');

@@ -23,13 +23,26 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .space{display:grid;grid-template-columns:1fr clamp(255px,25%,310px)}
 #work{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at center,#152e42 0,#0a1625 65%,#070f19 100%)}
 .pose-stage{position:absolute;inset:42px 0 51px}
+#work:has(.pose-meters:not([hidden])) .pose-stage{bottom:116px}
 canvas{position:absolute;inset:0;width:100%;height:100%}
 .pose-dots{touch-action:none;cursor:grab}
 .pose-dots:active{cursor:grabbing}
 .bar{position:absolute;left:50%;transform:translateX(-50%);z-index:2;max-width:99%;justify-content:center}
 .bar button,.bar select{height:32px;font-size:12px;background-color:#102233e8;padding:0 10px}
 .bar.top{top:10px}.bar.low{bottom:10px}
-#status{position:absolute;bottom:46px;margin:0 auto;width:100%;text-align:center;pointer-events:none;color:#d8f9ff;font-size:12px;text-shadow:1px 1px 4px #07111b}
+#feedback{position:absolute;bottom:46px;left:50%;transform:translateX(-50%);width:min(98%,422px);pointer-events:none;text-align:center;z-index:2}
+#status{display:inline-block;background:#081624eb;margin:0 auto;padding:2px 7px;border-radius:6px;color:#e3f6ff;font-size:12px}
+#status:empty{display:none}
+.pose-meters{display:flex;gap:5px;justify-content:center;margin-bottom:3px}
+.pose-meter{flex:1 1 0;display:grid;grid-template-columns:auto 1fr;gap:4px;max-width:210px;font-size:12px;padding:6px 9px;border-radius:9px;border:1px solid #39536d;background:#102438f7}
+.pose-meter span{color:#a5d3ff;text-align:right;overflow-wrap:anywhere}
+.pose-meter progress{grid-column:1/-1;width:100%;height:7px;accent-color:#72b6ff}
+.pose-meter[data-ready=true] span{color:var(--a)}
+.pose-meter[data-ready=true] progress{accent-color:var(--a)}
+@media(prefers-reduced-motion:no-preference){
+ .pose-meter[data-ready=false] span{animation:preparing 1.5s ease-in-out infinite alternate}
+ @keyframes preparing{to{color:#f4faff}}
+}
 aside{border-left:1px solid var(--line);display:flex;flex-direction:column;padding:22px 17px;gap:14px;overflow:auto}
 aside .line>:first-child,.axes select,.modes button{flex:1}
 aside h3{font-size:12px;text-transform:uppercase;letter-spacing:.11em;color:var(--dim);margin:4px 0 0}
@@ -62,7 +75,9 @@ footer{border-top:1px solid var(--line);padding:10px 17px 14px}
  .bar{gap:3px;width:100%}
  .bar button,.bar select{padding:0 6px;height:30px;font-size:11px}
  .bar.top{top:5px}.bar.low{bottom:5px}
- #status{bottom:36px;font-size:11px}
+ #feedback{bottom:36px}
+ #status,.pose-meter{font-size:11px}
+ .pose-meter{padding:5px 6px}
  .pose-stage{inset:34px 0 41px}
  .line,.group{gap:4px}
  #duration{width:43px}

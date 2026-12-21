@@ -1,4 +1,4 @@
-const {studio}=await import('./ddd-editor-v1.js'+new URL(import.meta.url).search);
+const {studio,startupMeters}=await import('./ddd-editor-v1.js'+new URL(import.meta.url).search);
 
 export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  const stage=root.querySelector('.ddd-stage'),dock=root.querySelector('.ddd-body');
@@ -15,7 +15,8 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
   '<button type="button" data-pipe role="switch" aria-checked="false" title="Follow one body with local pose tracking">MediaPipe Off</button></span>'+
   '<span><select aria-label="Wireframe animation" data-animation><option>Idle</option><option>Walk</option><option>Run</option><option disabled>Custom</option></select>'+
   '<select aria-label="Wireframe view" data-angle><option>Front</option><option>Three-quarter</option><option>Left</option><option>Back</option><option>Right</option><option>Overhead</option><option>Below</option><option>360°</option><option disabled selected>Orbit</option></select>'+
-  '<button type="button" data-editor>Pose Studio</button></span><small role="status"></small>';
+  '<button type="button" data-editor>Pose Studio</button></span><div class="ddd-feedback"><small role="status"></small></div>';
+ const showMeters=startupMeters(bar.querySelector('.ddd-feedback'));
  const $=a=>bar.querySelector(a),camera=$('[data-camera]'),pipe=$('[data-pipe]'),clip=$('[data-animation]'),angle=$('[data-angle]'),editor=$('[data-editor]');
  const scope=new AbortController();
  signal.addEventListener('abort',()=>scope.abort(),{once:true});
@@ -30,12 +31,13 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
    changeView(name){angle.value=name},
    changeClip(name,count){clip.options[3].disabled=!count;clip.value=name},
    status(s,text){
+    showMeters(s);
     bar.dataset.poseStage=s.poseStage;bar.dataset.poseSource=s.poseSource;bar.dataset.poseFailure=s.poseFailure;
     bar.dataset.pinchHeaders=s.pinchHealth||'';bar.dataset.cloudHeaders=s.health||'';
     bar.dataset.pinchTypeMissing=String(s.pinchIssues.some(issue=>issue.endsWith('model present, content type missing')));
     camera.textContent=text;camera.title=text+' · shared with Agent Eyes and Pinch';
     camera.setAttribute('aria-pressed',String(s.active));
-    pipe.textContent='MediaPipe '+(s.enabled?'On':'Off');pipe.setAttribute('aria-checked',String(s.enabled));
+    pipe.textContent=s.waiting?'Cancel load':'MediaPipe '+(s.enabled?'On':'Off');pipe.setAttribute('aria-checked',String(s.enabled));
     pipe.title=[s.poseSource,s.poseStage,s.poseFailure&&'Load issue · '+s.poseFailure,s.pinchHealth&&'Pinch · '+s.pinchHealth,
       ...s.pinchIssues,'Cloud · '+s.health,...s.issues].filter(Boolean).join('\n');
     clip.disabled=s.enabled;bar.querySelector('small').textContent=s.message;
@@ -43,6 +45,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
    focus(){editor.focus({preventScroll:true})}
   });
  }catch(err){scope.abort();throw err}
+ bar.poseMetrics=studioView.metrics;
  stage.append(bar);stage.classList.add('ddd-interactive');
  const on=(node,type,fn)=>node.addEventListener(type,fn,{signal});
  on(camera,'click',studioView.camera);
