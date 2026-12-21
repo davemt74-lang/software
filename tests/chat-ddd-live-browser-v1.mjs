@@ -794,6 +794,11 @@ try {
     await bar.locator('[data-angle]').selectOption('Overhead');
     await bar.locator('[data-editor]').click();
     check(await button('view').inputValue()==='Overhead'&&await button('motion').inputValue()==='Walk','view and motion carry into editor');
+    await button('verify').click();
+    await page.waitForFunction(()=>document.querySelector('.ddd-studio .studio-host').shadowRoot.getElementById('result').textContent.includes('/6 file headers'));
+    assert.match(await button('result').innerText(),/Camera · off/);
+    assert.match(await button('result').innerText(),/vision_bundle.mjs/);
+    await button('dismiss').click();
     await button('home').click();await button('neutral').click();await draws();
     check(await button('joint').locator('option').count()===21,'editable joints');
     await button('name').fill('Stand');await button('add').click();await draws();
@@ -862,6 +867,13 @@ try {
     check(await checked()&&await page.evaluate(()=>probe.loads===1&&probe.options.outputSegmentationMasks&&probe.closed>=2),'one tracker, mask and result cleanup');
     assert.ok((await report()).includes('MediaPipe body tracking: Tracking one person · Cloud assets'),'scoped body tracker source and state in DDD export');
     await page.waitForFunction(()=>document.querySelector('.ddd-body .pose-surface').style.opacity==='0');
+    await locator('.ddd-motion [data-editor]').click();
+    const studio=locator('.ddd-studio');
+    await studio.locator('#verify').click();
+    assert.match(await studio.locator('#result').innerText(),/12 of 12 anchors/);
+    assert.match(await studio.locator('#result').innerText(),/fitted to front view/);
+    await studio.locator('#dismiss').click();
+    await studio.locator('#close').click();
     await locator('.ddd-motion [data-angle]').selectOption('Back');await draws();await settle(150);
     check(await locator('.ddd-body .pose-surface').evaluate(n=>n.style.opacity==='1'),'mask only in front view');
     await page.evaluate(()=>probe.multi=true);await page.waitForFunction(()=>document.querySelector('.ddd-motion small').textContent==='One person at a time');

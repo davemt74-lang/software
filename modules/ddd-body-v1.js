@@ -10,6 +10,46 @@ function poseSources(local){
  sources.push(['public',null]);
  return sources;
 }
+// Header checks are independent of camera permission and inference. They never
+// request the public fallback, follow redirects or transfer video.
+const poseFiles=['vision_bundle.mjs','pose_landmarker_lite.task',
+ ...['internal','nosimd_internal'].flatMap(s=>['js','wasm'].map(ext=>'wasm/vision_wasm_'+s+'.'+ext))];
+export async function checkCloudPose(base,signal){
+ const root=new URL(base,location.href);
+ if(root.origin!==location.origin||!/^https?:$/.test(root.protocol))return ['Cloud path unavailable'];
+ const ctrl=new AbortController(),stop=()=>ctrl.abort();
+ if(signal.aborted)return [];
+ signal.addEventListener('abort',stop,{once:true});
+ const timeout=setTimeout(stop,5000);
+ try{
+  return await Promise.all(poseFiles.map(async file=>{
+   const types=file.endsWith('.wasm')?['application/wasm']:file.endsWith('.task')?['application/octet-stream']:['text/javascript','application/javascript'];
+   try{
+    const r=await fetch(root.href+'/'+file,{method:'HEAD',mode:'same-origin',redirect:'error',cache:'no-store',signal:ctrl.signal});
+    const mime=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+    const issue=r.status!==200?'HTTP '+r.status:r.headers.get('content-length')==='0'?'empty':
+     !types.includes(mime)?'expected '+types[0]+', got '+(mime||'no type'):'';
+    return issue?file+' · '+issue:'';
+   }catch{return file+(ctrl.signal.aborted?' · timed out':' · unreachable')}
+  }));
+ }finally{clearTimeout(timeout);signal.removeEventListener('abort',stop)}
+}
+// Give a stalled model its own deadline. A late tracker cannot claim a
+// different session or leak a WASM instance after cancellation.
+async function trySource(dir,parent,stage){
+ const child=new AbortController(),stop=()=>child.abort();
+ parent.addEventListener('abort',stop,{once:true});
+ const timer=setTimeout(stop,12000);
+ try{
+  return await Promise.race([
+   loadPose(dir,child.signal,stage).then(pose=>{
+    if(child.signal.aborted){pose.close();child.signal.throwIfAborted()}
+    return pose;
+   }),
+   new Promise((_,reject)=>child.signal.addEventListener('abort',()=>reject(child.signal.reason),{once:true}))
+  ]);
+ }finally{clearTimeout(timer);parent.removeEventListener('abort',stop)}
+}
 // Module failures are cached by URL in the document. Retry only a failed
 // import with a new URL. A stalled script must leave time for the fallback.
 const importRetries=new Map();
@@ -62,6 +102,18 @@ export function bodyMask(mask){
  ctx.putImageData(im,0,0);return canvas;
 }
 export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,onPose,onChange,signal}){
+ let check=null,health='Not checked',issues=[];
+ async function verify(){
+  if(check||signal.aborted||!local)return;
+  check=checkCloudPose(local,signal);
+  health='Checking…';issues=[];onChange();
+  try{
+   const rows=await check;
+   issues=rows.filter(Boolean);
+   health=(rows.length-issues.length)+'/6 file headers OK';
+  }catch{health='Check unavailable'}
+  finally{check=null;if(!signal.aborted)onChange()}
+ }
  let token=null,owned=null,waiting=false,lastMessage='',starting=0;
  let poseStage='off',poseSource='',poseFailure='';
  const say=text=>{lastMessage=text;onChange()};
@@ -87,6 +139,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    ++starting;owned=null;off();await api.stop();starting=0;onChange();return;
   }
   if(!allowed()||document.hidden){say('Return to live activity to start the camera.');return}
+  if(!window.isSecureContext){say('Open Chat over HTTPS to start the camera.');return}
   const request=++starting;
   say('Starting camera…');
   try{
@@ -99,7 +152,12 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
     say(failure?.stage==='inference'&&failure.code==='stage_timeout'?'Camera opened but the first frame timed out. Start the camera again.':
      detail[failure?.code]||'Camera unavailable. Check Agent Eyes and retry.');
    }else say('');
-  }catch{say('Camera unavailable. Check permission and retry.')}
+  }catch(err){
+   if(request!==starting||signal.aborted)return;
+   say(({NotAllowedError:'Camera access denied. Allow this site in browser and Windows camera settings.',
+    NotFoundError:'Connect a camera and retry.',NotReadableError:'Close other camera apps and retry.',
+    SecurityError:'Use HTTPS and enable camera access.'})[err?.name]||'Camera unavailable. Check permission and retry.')
+  }
   finally{if(starting===request)starting=0;onChange()}
  }
  async function toggle(){
@@ -116,7 +174,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   const timeout=setTimeout(()=>{if(token===session){
    poseFailure=poseSource+' '+poseStage;
    off('MediaPipe timed out during '+poseStage+' loading. Retry tracking.','timeout');
-  }},30000);
+  }},37000);
   session.signal.addEventListener('abort',()=>{
    clearTimeout(timeout);clearTimeout(timer);prev=null;tracker?.close();tracker=null;
   },{once:true});
@@ -125,9 +183,10 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    for(const [name,dir] of poseSources(local)){
     if(!active())break;
     poseSource=name;poseStage='runtime';
+    if(name==="local")void verify();
     say(name==='pinch'?'Loading MediaPipe from Pinch…':'Loading MediaPipe…');
     try{
-     pose=await loadPose(dir,session.signal,step=>{poseStage=step;onChange()});
+     pose=await trySource(dir,session.signal,step=>{poseStage=step;onChange()});
      break;
     }catch{
      if(token!==session)return;
@@ -192,5 +251,5 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
  document.addEventListener('visibilitychange',()=>{if(document.hidden)release()},{signal});
  window.addEventListener('pagehide',release,{signal});
  signal.addEventListener('abort',release,{once:true});
- return {toggleCamera,toggle,off,release,tracking:()=>!!token,status:()=>({...camera(),busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
+ return {verify,toggleCamera,toggle,off,release,tracking:()=>!!token,status:()=>({...camera(),health,issues,checking:!!check,busy:!!starting,waiting,enabled:!!token,message:lastMessage,poseStage,poseSource,poseFailure})};
 }

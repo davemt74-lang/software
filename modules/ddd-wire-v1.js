@@ -34,6 +34,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
     camera.textContent=text;camera.title=text+' · shared with Agent Eyes and Pinch';
     camera.setAttribute('aria-pressed',String(s.active));
     pipe.textContent='MediaPipe '+(s.enabled?'On':'Off');pipe.setAttribute('aria-checked',String(s.enabled));
+    pipe.title=[s.poseSource,s.poseStage,s.poseFailure&&'Load issue · '+s.poseFailure,'Cloud · '+s.health,...s.issues].filter(Boolean).join('\n');
     clip.disabled=s.enabled;bar.querySelector('small').textContent=s.message;
    },
    focus(){editor.focus({preventScroll:true})}
