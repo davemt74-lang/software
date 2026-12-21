@@ -112,3 +112,61 @@ function trial_site_receipt_v7(PDO $db,array $claim,array $goal,array $result):b
         &&(int)$site['checked_at']>$target['checked_at']&&(int)$site['verified_at']>=$target['checked_at']
         &&(int)$site['tickets_checked']===0;
 }
+
+// Local transport only. Exercise the authorized GitHub list reader separately
+// from the watch receipt. A cached PR alone proves nothing about the list.
+function trial_github_setup_v7(PDO $pdo):void
+{
+    require_once dirname(__DIR__,2).'/includes/agent-github-specialist-v1.php';
+    require_once dirname(__DIR__,2).'/includes/agent-github-repairs-schema-v1.php';
+    require_once dirname(__DIR__,2).'/includes/chat-github-watches-schema-v1.php';
+    require_once dirname(__DIR__,2).'/includes/chat-github-dependencies-schema-v1.php';
+    vp3_github_repairs_install_v1($pdo);
+    vp3_chat_github_watches_install_v1($pdo);
+    vp3_github_dependencies_install_v1($pdo);
+    $pdo->prepare("UPDATE agent_connections_v1 SET access_token_enc=? WHERE owner_user_id=1 AND provider='github' AND id=81")
+        ->execute([ai_encrypt_secret('offline-only')]);
+}
+
+function trial_pull_v7():array
+{
+    return ['number'=>21,'state'=>'open','title'=>'Controlled watch','head'=>['sha'=>str_repeat('c',40)],
+        'base'=>['repo'=>['id'=>81,'full_name'=>'fixture/private-source'],'sha'=>str_repeat('a',40)]];
+}
+
+function trial_github_list_v7(PDO $pdo,array $one,?array $pulls=null,int $page=1):void
+{
+    $pulls??=[trial_pull_v7()];
+    vp3_github_discover_v1($pdo,$one,81,$page,static function(string $path,string $token)use($pulls,$page):array{
+        if($token!=='offline-only')throw new LogicException('Expected private GitHub fixture.');
+        return ['status'=>200,'body'=>match($path){
+            '/repos/fixture/private-source'=>['id'=>81],
+            '/repos/fixture/private-source/pulls?state=open&sort=updated&direction=desc&per_page=10&page='.$page=>$pulls,
+            default=>throw new LogicException('Unexpected GitHub request.'),
+        }];
+    });
+}
+
+function trial_github_transport_v7(string $path,string $token):array
+{
+    if($token!=='offline-only')throw new LogicException('Expected private GitHub fixture.');
+    $prefix='/repos/fixture/private-source';
+    $head=str_repeat('c',40);
+    return ['status'=>200,'body'=>match($path){
+        $prefix=>['id'=>81],
+        $prefix.'/pulls/21'=>trial_pull_v7(),
+        $prefix.'/commits/'.$head.'/check-runs?filter=latest&per_page=100&page=1'=>
+            ['total_count'=>1,'check_runs'=>[['id'=>1,'head_sha'=>$head,'name'=>'Controlled run','status'=>'in_progress']]],
+        $prefix.'/actions/runs?head_sha='.$head.'&per_page=100&page=1'=>['total_count'=>0,'workflow_runs'=>[]],
+        $prefix.'/pulls/21/reviews?per_page=100&page=1'=>[],
+        $prefix.'/commits/'.$head.'/status?per_page=100'=>['total_count'=>0,'statuses'=>[]],
+        $prefix.'/pulls?state=open&sort=updated&direction=desc&per_page=10&page=1'=>[trial_pull_v7()],
+        default=>throw new LogicException('Unexpected GitHub request.'),
+    }];
+}
+
+function trial_github_background_v7(PDO $pdo,array $one,array $watched):bool
+{
+    $ctx=vp3_github_repo_access_v1($pdo,$one,81,false,'trial_github_transport_v7');
+    return vp3_github_watch_inventory_v7($pdo,$ctx,$watched);
+}

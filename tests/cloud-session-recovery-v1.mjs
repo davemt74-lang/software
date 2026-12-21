@@ -95,6 +95,16 @@ try{
        if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Poll retained session');
        ${gate(entry)}`);
   }
+  // The Phone POST used to run unrelated housekeeping during bootstrap while
+  // still holding the session. Stall that stage on a separate PHP worker.
+  const phonePath='api/phone-workspace-v1.php';
+  cpSync(join(repo,phonePath),join(root,phonePath));
+  edit('includes/bootstrap.php',"agent_runtime_v125_boot();",`
+    if(basename($_SERVER['SCRIPT_FILENAME'])==='phone-workspace-v1.php' && isset($_GET['stallPhone'])){
+      if(!$vp3SnapshotRead||session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Phone retained session');
+      ${gate('operator')}
+    }
+    agent_runtime_v125_boot();`);
   edit('upgrade.php','$complete=vp3_upgrade_complete();',gate('schema')+'$complete=vp3_upgrade_complete();');
   for(const [file,name] of [['studio-participants','profiles'],['chat-email-v1','emailStatus']]){
     const boot=file==='studio-participants'?"require_once dirname(__DIR__) . '/includes/bootstrap.php';":"require_once dirname(__DIR__).'/includes/bootstrap.php';";
@@ -139,6 +149,34 @@ try{
   assert.equal((await request(1,diagnostics,{headers:{}})).status,403);
   assert.notEqual((await request(1,'upgrade.php?check=1',{headers:{}})).status,200);
   assert.equal((await tick(1,{policy_revision:'b'.repeat(32)})).status,409);
+  const phonePost=(params,csrf,action='operator_signal_claim')=>request(0,phonePath+params,{method:'POST',
+    headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({action,agent_id:7,conversation_id:8,csrf_token:csrf})});
+  const stalled=phonePost('?stallPhone=1','bad-csrf');
+  await started('operator');
+  const parallel=async(worker,path)=>{
+    const before=Date.now(),r=await request(worker,path,nav()),body=await r.text();
+    console.log('Phone blocked · '+path.split('?')[0]+' '+r.status+' · '+(Date.now()-before)+' ms');
+    assert.equal(r.status,200);assert.match(r.headers.get('server-timing'),/vp3_held;dur=/);
+    return body;
+  };
+  const duringPhone=async()=>{
+    const [chat,admin,ddd]=await Promise.all([parallel(1,'chat.php'),parallel(2,'admin/process-debug-v1.php'),parallel(3,diagnostics)]);
+    assert.match(chat,/id="chatThread"/);assert.match(admin,/class="active"[^>]*process-debug-v1.php/);
+    assert.equal(JSON.parse(ddd).diagnostics.conversation_id,8);
+  };
+  await duringPhone();
+  const replay=Number(process.env.VP3_PHONE_REPLAY_MS||0);
+  if(replay){await wait(replay);await duringPhone();}
+  release('operator');
+  const invalid=await stalled;
+  assert.equal(invalid.status,403);assert.equal((await invalid.json()).error,'csrf_failed');
+  assert.equal(invalid.headers.get('x-vp3-operation'),'operator_signal_claim');
+  const proc=(await (await request(1,diagnostics)).json()).diagnostics.processes;
+  const phoneRow=proc.rows.find(row=>row.trace===invalid.headers.get('x-vp3-process'));
+  assert.equal(phoneRow.action,'operator_signal_claim');assert.equal(phoneRow.status,403);
+  assert.ok(phoneRow.held<phoneRow.setup);assert.equal(phoneRow.marks.maintenance_begin,undefined);
+  assert.ok(!JSON.stringify(proc).includes('bad-csrf'));
+  assert.equal((await phonePost('','invalid','PRIVATE_BRIEF')).headers.get('x-vp3-operation'),null);
   const slowAccount=request(0,diagnostics+'&slowAccount=1');
   await started('slowAccount');
   assert.equal((await request(1,diagnostics,{signal:AbortSignal.timeout(5000)})).status,200);
@@ -270,6 +308,25 @@ try{
   assert.match(admin,/annotation · sample-fault\.php:\d+/);
   assert.match(admin,/image · sample-fault\.php:\d+/);
   assert.ok(!log.includes(temp));
+  const report=(await (await request(1,diagnostics)).json()).diagnostics.processes;
+  const receipt=report.rows.find(row=>row.trace===blocked.trace);
+  assert.equal(receipt.overlap.route,'hold.php');assert.equal(receipt.overlap.trace,blocked.prior);
+  assert.ok(receipt.overlap.ms>=250&&receipt.overlap.ms<=blocked.timing.session);
+  assert.ok(receipt.overlap.minimum);assert.doesNotMatch(JSON.stringify(report),/PRIVATE_BRIEF|csrf_token|sample-fault/);
+  execFileSync(php,['-r',String.raw`
+    $db=new PDO('sqlite:'.$argv[1]);
+    $db->exec("CREATE TABLE agent_workflow_runs(id INTEGER,status TEXT,updated_at TEXT,lease_expires_at TEXT,last_error_class TEXT);
+      INSERT INTO agent_workflow_runs VALUES
+        (1,'failed',datetime('now'),NULL,'assessment_sources_changed'),(2,'failed',datetime('now','-2 days'),NULL,'PRIVATE_BRIEF'),
+        (3,'approved',datetime('now'),NULL,''),(4,'executing',datetime('now'),datetime('now','-1 hour'),''),
+        (5,'failed',datetime('now'),NULL,'PRIVATE_BRIEF')");
+  `,join(temp,'data.sqlite')]);
+  const jobs=await (await request(1,'admin/process-debug-v1.php?trace='+blocked.trace)).text();
+  assert.match(jobs,/3 retained failures/);assert.match(jobs,/2 failed runs updated in 24h/);
+  assert.match(jobs,/1 queued or approved/);assert.match(jobs,/1 expired execution lease</);
+  assert.match(jobs,/Source changes or validation · 1/);assert.doesNotMatch(jobs,/PRIVATE_BRIEF/);
+  assert.ok(jobs.includes('value="'+blocked.trace+'"'));
+  execFileSync(php,['-r',"(new PDO('sqlite:'.$argv[1]))->exec('DROP TABLE agent_workflow_runs');",join(temp,'data.sqlite')]);
   const warm=agent=>request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
     body:JSON.stringify({action:'warm',agent,csrf_token:owner.csrf})});
   const voice=warm(7);

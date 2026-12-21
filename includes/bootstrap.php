@@ -14,6 +14,7 @@ if (!headers_sent()) {
 if (session_status() !== PHP_SESSION_ACTIVE) {
     $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
     session_set_cookie_params(['httponly'=>true,'secure'=>$secure,'samesite'=>'Lax','path'=>'/']);
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('opening');
     session_start();
 }
 
@@ -43,6 +44,7 @@ if($vp3SnapshotRead && session_status()===PHP_SESSION_ACTIVE){
     }
 }
 
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('identity');
 require_once __DIR__.'/homeserver-vp3.php';
 require_once __DIR__.'/homeserver-account-pairing-v1210.php';
 require_once __DIR__.'/homeserver-https-relay-v1300.php';
@@ -373,23 +375,34 @@ $specialistUsageReadOnly = defined('VP3_SPECIALIST_USAGE_READ_ONLY')
     && VP3_SPECIALIST_USAGE_READ_ONLY === true;
 $specialistPricingRequest = defined('VP3_SPECIALIST_PRICING_REQUEST')
     && VP3_SPECIALIST_PRICING_REQUEST === true;
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('features');
 if (!$specialistUsageReadOnly && !$specialistPricingRequest) {
 subscription_lifecycle_boot();
 artist_workspace_v104_boot_contextual_roles();
 }
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('account');
 subscription_request_gate();
 permission_v105_enforce_request_gates();
 artist_admin_routing_v185_apply();
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('gates');
 if (!$specialistUsageReadOnly && !$specialistPricingRequest) {
 agent_runtime_v125_boot();
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('runtime');
 if (!$vp3SnapshotRead && !request_performance_media_read() && !request_performance_chat_history_read() && !request_performance_phone_state_read() && !request_performance_interactive_agent_request()) {
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('maintenance_begin');
 agent_runtime_v126_housekeeping_maybe();
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('runtime_jobs');
 if (request_performance_appointment_housekeeping()) agent_appointment_lifecycle_housekeeping_maybe_v700();
 agent_commerce_housekeeping_maybe_v800();
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('commerce');
 vp3_agent_referral_request_boot();
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('referrals');
 agent_cognitive_loop_v310_boot();
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('cognition');
 agent_task_outcome_v314_boot();
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('outcomes');
 agent_radar_outcome_v315_boot();
+if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('radar');
 }
 }
 if (!headers_sent()) header('Server-Timing: bootstrap;dur='.number_format((microtime(true)-$GLOBALS['STONEFELLOW_BOOTSTRAP_STARTED'])*1000, 2, '.', ''));

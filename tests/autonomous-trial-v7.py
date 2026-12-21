@@ -3,6 +3,7 @@
 There is no speed control, continuation mode or way to count a rehearsal as a day.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -28,7 +29,7 @@ LIMITS = dict(normal_s=300, attempt_gap_s=360, recovery_s=120, worker_s=24, firs
 # Standalone native cases never receive primary-owner inspection credit.
 EVENTS = {
     0: ['agent-specialist-isolation-v2', 'agent-role-continuity-v3', 'agent-handoff-v7',
-        'agent-source-recovery-v7', 'agent-trial-inputs-v7', 'agent-github-specialist-v1'],
+        'agent-source-recovery-v7', 'agent-trial-inputs-v7', 'agent-integrated-coverage-v7', 'agent-github-specialist-v1'],
     2: ['agent-ob1-commitments-v4', 'agent-ob1-callback-v4', 'agent-ob1-tasks-v4',
         'agent-ob1-list-pipeline-v4', 'agent-initiative-followups-v1'],
     6: ['agent-group-b-evidence-v5', 'agent-initiative-brainstorm-specialist-v1',
@@ -79,7 +80,7 @@ def revision_copy(root):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=ROOT)
     branch = git('branch', '--show-current').decode().strip()
-    require(branch in ('phase2/specialist-isolation','phase7/ob1-specialist-handoffs'), 'Use the isolated branch')
+    require(branch in ('phase2/specialist-isolation','phase7/ob1-specialist-handoffs','phase7/cloud-integration'), 'Use the isolated branch')
     require(not git('status', '--porcelain'), 'Commit the exact work under test first')
     revision = git('rev-parse', 'HEAD').decode().strip()
     manifest, absent = {}, 0
@@ -90,6 +91,8 @@ def revision_copy(root):
         mode, oid, stage = meta.split()
         src = ROOT / name
         if not src.is_file():
+            require(name.startswith(('tests/', 'docs/', '.github/', 'tools/', 'integrations/')),
+                    'Missing runtime file ' + name)
             absent += 1
             continue
         require(mode in ('100644', '100755') and stage == '0' and not src.is_symlink(), name)
@@ -116,18 +119,25 @@ def verify_copy(root, files):
     require(not extra, 'Unexpected trial files ' + repr(extra[:3]))
 
 
-def clean_env():
-    names = ['PATH', 'HOME', 'LD_LIBRARY_PATH', 'PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH',
+def clean_env(private=None):
+    names = ['PATH', 'LD_LIBRARY_PATH', 'PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH',
              'QAHOME', 'VP3_CHROMIUM', 'VP3_CHROMIUM_EXECUTABLE']
-    return {**{key: os.environ[key] for key in names if key in os.environ},
-            'TZ': 'UTC', 'LANG': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1'}
+    env = {**{key: os.environ[key] for key in names if key in os.environ},
+           'TZ': 'UTC', 'LANG': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1'}
+    if private is not None:
+        private = Path(private).resolve()
+        env.update(HOME=str(private), TMPDIR=str(private))
+        env.setdefault('PLAYWRIGHT_BROWSERS_PATH', str(Path.home()/'.cache/ms-playwright'))
+    return env
 
 
 class Worker:
     def __init__(self, root, out, label):
+        private = out / (label + '-private')
+        private.mkdir(mode=0o700)
         self.errors = (out / (label + '.err')).open('xb')
         self.p = subprocess.Popen(['php', '-d', 'display_errors=stderr', 'tests/autonomous-worker-v7.php', '--stdio'],
-                                  cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors, env=clean_env())
+                                  cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors, env=clean_env(private))
 
     def request(self, command=None):
         if command:
@@ -173,7 +183,7 @@ def run_case(root, out, index, case):
             work = shutil.copytree(root, Path(scratch)/'web', copy_function=shutil.copyfile)
         try:
             rc = subprocess.run(command(case), cwd=work, stdout=stream, stderr=subprocess.STDOUT,
-                                env=clean_env(), timeout=480).returncode
+                                env=clean_env(scratch), timeout=480).returncode
         except subprocess.TimeoutExpired:
             rc = 124
     data = log.read_bytes()
@@ -192,7 +202,40 @@ def run_case(root, out, index, case):
     return result
 
 
+def host_probe(root, out):
+    # Prove that the copied tree can start the same PHP CLI and local browser
+    # the scheduled cases will use, before accepting any elapsed time.
+    with tempfile.TemporaryDirectory(dir=out) as private:
+        env = clean_env(private)
+        probe = """
+            if (PHP_SAPI!=='cli'||ini_get('auto_prepend_file')||ini_get('auto_append_file')
+                ||realpath(sys_get_temp_dir())!==realpath(getenv('TMPDIR')))exit(1);
+            foreach(['pdo_sqlite','mbstring','openssl','sodium','dom','curl','fileinfo','pcntl'] as $ext){
+                if(!extension_loaded($ext)){fwrite(STDERR,'Missing PHP extension '.$ext.PHP_EOL);exit(1);}
+            }
+            $db=new PDO('sqlite:'.sys_get_temp_dir().'/probe.sqlite');
+            $db->exec('CREATE TABLE probe(id INTEGER PRIMARY KEY)');
+            echo PHP_VERSION;
+        """
+        php = subprocess.check_output(['php', '-r', probe], cwd=root, env=env, timeout=20, text=True)
+        smoke = """
+            import {chromium} from 'playwright';
+            const browser=await chromium.launch({headless:true,
+                executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+            try {
+                const page=await browser.newPage();
+                await page.setContent('<title>isolated</title>');
+                if(await page.title()!=='isolated')throw new Error('Browser unavailable');
+                console.log(browser.version());
+            } finally { await browser.close(); }
+        """
+        chrome = subprocess.check_output(['node', '--input-type=module', '-e', smoke],
+                                         cwd=root, env=env, timeout=60, text=True)
+    return dict(php=php.strip(), chromium=chrome.strip(), database='private SQLite', free_bytes=shutil.disk_usage(out).free)
+
+
 def preflight(root, out, roles):
+    host = host_probe(root, out)
     sample = Worker(root, out, 'preflight')
     try:
         config = sample.request()
@@ -213,7 +256,7 @@ def preflight(root, out, roles):
     require(policy['rc']==0 and policy['details']['selection']=='full_when_due','Policy replay failed')
     return dict(inspection={r['role']: r['status'] for r in primary}, busy_ack=turns[1]['opening_ack'],
                 read_slots=len(primary)+len(turns[0]['secondary']), worker_ms=[t['worker_ms'] for t in turns],
-                policy=policy, schema=config['schema'])
+                policy=policy, schema=config['schema'], host=host)
 
 
 class Evidence:
@@ -294,8 +337,8 @@ def review(out, live=False):
                 if value['totals'][1]!=config['runtime']['baseline'][1]: faults['unplanned post']+=1
                 phases.update(value['arrivals'])
                 for name in value['inputs']:
-                    require(name in ('profile_event','marketing_catalog','watch_observation'),'Unexpected test input')
-                    delay = {'profile_event':7245,'marketing_catalog':7305,'watch_observation':45}[name]
+                    require(name in ('profile_event','marketing_catalog','watch_observation','github_inventory'),'Unexpected test input')
+                    delay = {'profile_event':7245,'marketing_catalog':7305,'watch_observation':45,'github_inventory':7365}[name]
                     if value['elapsed']<delay or (not input_events[name] and value['elapsed']>delay+LIMITS['heartbeat_gap_s']):
                         faults['mistimed input '+name]+=1
                     input_events[name]+=1
@@ -324,6 +367,16 @@ def review(out, live=False):
                             faults['watch scope']+=1
                         elif value.get('exact_watch') and first_receipts[r]['detail'].get('watch')=='awaiting_first_observation':
                             scoped.setdefault('exact_watch',v['receipt'])
+                    if r=='github' and status=='ready':
+                        if input_events['github_inventory']<2 or not value.get('inventory_confirmed') or not value.get('exact_watch'):
+                            faults['unconfirmed GitHub inventory']+=1
+                        else:
+                            scoped.setdefault('github_inventory',v['receipt'])
+                    if r=='brainstorm' and status=='ready':
+                        if input_events['github_inventory']<2 or not v['count']:
+                            faults['unconfirmed complete briefs']+=1
+                        else:
+                            scoped.setdefault('complete_briefs',v['receipt'])
                     if r=='brainstorm' and detail.get('briefs')=='reviewed' and v['count'] and status=='limited':
                         scoped.setdefault('available_briefs',v['receipt'])
                     if v['status']=='ready':latest_details.pop(r,None)
@@ -418,6 +471,7 @@ def review(out, live=False):
         if not samples or samples[0]>LIMITS['worker_s'] or len(samples)!=DAY//PERIOD:faults['turn count']+=1
         if any(s=='failed' for s in workflow.values()):faults['failed primary workflow']+=1
         require(end and end>=DAY and kind=='end','Missing 24-hour closure')
+        require(len(samples)==DAY//PERIOD,'Missing a scheduled turn')
         require(json.loads((out/'latest.json').read_bytes())['last']==prev,'Missing final digest')
         require(config['limits']==LIMITS,'Limits do not match')
         require(config['preflight']['policy']['sha256']==digest((out/'case-999.log').read_bytes()),'Changed preflight')
@@ -427,7 +481,7 @@ def review(out, live=False):
             faults['missing event']+=1
         if input_events['profile_event']!=1 or input_events['marketing_catalog']!=1 or not input_events['watch_observation']:
             faults['source arrival']+=1
-        if set(scoped)!={'profile_event','marketing_catalog','exact_watch','available_briefs'}:
+        if set(scoped)!={'profile_event','marketing_catalog','exact_watch','available_briefs','github_inventory','complete_briefs'}:
             faults['unverified scoped review']+=1
         if any(x['status']!='approval_pending' for x in active.values()):faults['unexpected unfinished work']+=1
         if remaining:faults['unread handoffs']+=len(remaining)
@@ -466,10 +520,28 @@ def review(out, live=False):
 
 
 def run(out, rehearse=False):
-    from concurrent.futures import ThreadPoolExecutor
     os.umask(0o077)
+    out = out.resolve()
+    for path in (ROOT, out):
+        require(not set(part.lower() for part in path.parts).intersection({'public_html','htdocs','www','wwwroot','httpdocs'}),
+                'Use a private directory outside the web server')
     require(ROOT not in out.parents and out != ROOT,'Evidence belongs outside the checkout')
-    out.mkdir(parents=True, exist_ok=False)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # One supervisor per evidence parent. Never resume or overwrite old runs.
+    lock = os.open(out.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('There is already an active trial in this evidence parent') from error
+        run_isolated(out, rehearse)
+    finally:
+        os.close(lock)
+
+
+def run_isolated(out, rehearse):
+    from concurrent.futures import ThreadPoolExecutor
+    out.mkdir(mode=0o700, exist_ok=False)
     source = out/'source'
     code = revision_copy(source)
     verify_copy(source,code['files'])

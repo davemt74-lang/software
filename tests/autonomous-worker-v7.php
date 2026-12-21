@@ -278,6 +278,12 @@ while(($line=fgets(STDIN))!==false){
         trial_catalog_v7($pdo);
         $out['inputs'][]='marketing_catalog';
     }
+    // Keep the first watch-only window distinct from actual repository discovery.
+    // Re-observe a controlled pull list on its own clock, before proof expires.
+    if($elapsed>=7365&&floor(($elapsed-7365)/120)>floor(($last-7365)/120)){
+        check7(trial_github_background_v7($pdo,$one,$watched),'Background inventory unavailable');
+        $out['inputs'][]='github_inventory';
+    }
     if($out['inputs']){
         $liveRoster=vp3_specialist_cycle_access_v1($pdo,$one);
         check7(count(array_filter($liveRoster,static fn($r)=>$r['allowed']&&$r['activity_mode']==='proactive'))===28,
@@ -307,12 +313,6 @@ while(($line=fgets(STDIN))!==false){
         $out['arrivals']=['mail_access_withdrawn'=>1];
     }
     $out['primary']=inspect7($pdo,$one,$binding);
-    foreach($out['primary'] as $r){
-        if($r['role']==='github'&&($r['detail']['watch']??null)==='observed_current'){
-            $out['exact_watch']=trial_exact_observation_v7($pdo,$one,$binding);
-            check7($out['exact_watch'],'Watch lacks independent confirmation of the exact reference');
-        }
-    }
     $out['secondary']=inspect7($pdo,$two,$secondary);
     if($last<0){
         $initial=array_column($out['primary'],'receipt','role');
@@ -345,6 +345,18 @@ while(($line=fgets(STDIN))!==false){
             $current=array_column(vp3_role_rows_v3($pdo,$scope,'inspection',time()),'id','role_id');
             $out['opening_current_ack']=count(array_intersect_assoc(array_flip($current),$acked));
             $initial=[];
+        }
+    }
+    // Include inspections made by the scheduler as well as the initial pass.
+    foreach($out['primary'] as $r){
+        if($r['role']!=='github'||($r['status']!=='ready'&&($r['detail']['watch']??null)!=='observed_current'))continue;
+        $out['exact_watch']=trial_exact_observation_v7($pdo,$one,$binding);
+        check7($out['exact_watch'],'Watch lacks independent confirmation of the exact reference');
+        if($r['status']==='ready'){
+            $scope7=vp3_initiative_tools_scope_v1($pdo,$one,$binding);
+            $current7=vp3_coordination_github_sources_v1($pdo,$scope7,null,new DateTimeImmutable());
+            $out['inventory_confirmed']=$current7['coverage']==='ready'&&count($current7['items'])===1;
+            check7($out['inventory_confirmed'],'Catalog evidence missing');
         }
     }
     // Preserve each change of dashboard sample. Only a direct read can clear a receipt.

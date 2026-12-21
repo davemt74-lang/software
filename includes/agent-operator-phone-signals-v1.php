@@ -61,13 +61,35 @@ function vp3_operator_phone_signal_summary_v1(PDO $pdo,array $scope): array
     }return $out;
 }
 
+function vp3_operator_phone_signal_due_v1(array $row,int $now):bool
+{
+    $signal=$row['signal'];
+    if((int)($signal['announced_epoch']??0)>0||(int)($signal['lease_until']??0)>$now
+        ||($signal['voice_state']??'')==='unknown')return false;
+    // Expired claims still need their terminal, unconfirmed receipt recorded.
+    return isset($signal['claim'])||$signal['kind']!=='voicemail'
+        ||$row['source']['transcript']!==''||$row['source']['playable'];
+}
+
 /** Only completed playback consumes a signal; a short owner-locked lease fences competing tabs. */
 function vp3_operator_phone_signal_action_v1(PDO $pdo,array $scope,array $input): array
 {
     vp3_phone_voicemail_require_private_v1();
     if(array_diff(array_keys($input),['action','agent_id','conversation_id','csrf_token','message_id','claim','spoken']))throw new InvalidArgumentException('Choose a current Operator signal.');
+    // Most background checks have no work. Never lock the owner for those.
+    // This non-locking read cannot authorize a claim. Revalidate under lock.
+    if($input['action']==='operator_signal_claim'){
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('signal_scan');
+        $due=false;
+        foreach(vp3_operator_phone_signal_rows_v1($pdo,$scope,20) as $row){
+            if(vp3_operator_phone_signal_due_v1($row,time())){$due=true;break;}
+        }
+        if(!$due)return ['signal'=>null];
+    }
     return vp3_phone_workspace_atomic_v1($pdo,function()use($pdo,$scope,$input){
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('owner_lock');
         $q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.vp3_phone_workspace_lock_v1($pdo));$q->execute([$scope['owner_user_id']]);if(!$q->fetchColumn())vp3_phone_workspace_error_v1();
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('owner_locked');
         $scope=vp3_phone_workspace_scope_v1($pdo,$scope['user'],['agent_id'=>$scope['agent_id'],'conversation_id'=>$scope['conversation_id']]);
         foreach(array_reverse(vp3_operator_phone_signal_rows_v1($pdo,$scope,20)) as $row){
             $mid=(int)$row['chat_message_id'];$signal=$row['signal'];$now=time();
@@ -78,14 +100,12 @@ function vp3_operator_phone_signal_action_v1(PDO $pdo,array $scope,array $input)
                 $signal['voice_state']=$input['spoken']?'spoken':'deferred';
                 unset($signal['claim'],$signal['lease_until']);
             }else{
-                if((int)($signal['announced_epoch']??0)>0||(int)($signal['lease_until']??0)>$now)continue;
-                if(($signal['voice_state']??'')==='unknown')continue;
+                if(!vp3_operator_phone_signal_due_v1($row,$now))continue;
                 if(isset($signal['claim'])){
                     $signal['voice_state']='unknown';$context=$row['context'];$context['phone_v1']['operator_signal']=$signal;
                     $pdo->prepare("UPDATE chat_messages SET context_json=? WHERE id=? AND conversation_id=? AND role='assistant'")->execute([json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),$mid,$scope['conversation_id']]);
                     continue; // An absent playback receipt is not permission to speak it twice.
                 }
-                if($signal['kind']==='voicemail'&&$row['source']['transcript']===''&&!$row['source']['playable'])continue;
                 $signal['claim']=bin2hex(random_bytes(16));$signal['lease_until']=$now+90;$signal['voice_state']='claimed';
             }
             $context=$row['context'];$context['phone_v1']['operator_signal']=$signal;

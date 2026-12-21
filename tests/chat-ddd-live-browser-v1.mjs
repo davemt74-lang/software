@@ -22,6 +22,10 @@ const html = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
   'window.VP3_COGNITIVE_PRESENTATION_V510={debugCanvas:"/chat-ddd-live-v1.js?v=test",agentId:2,workingAttentionBinding:"SECRET_BINDING",initiativeRuntime:true,liveContext:true,debugKeySettings:{account:"/settings-ai-providers.php",installation:"/admin/ai.php"},specialistLabels:'+JSON.stringify(labels)+'};'+
   'window.STONEFELLOW_CHAT_CONTINUITY_V87={agentId:()=>2,conversationId:()=>cid,isReady:()=>true,isRestoring:()=>false,chatCanvasStatus:()=>({view:"chat",ready:true,renderedMessageIds:[77]})};'+
   'window.VP3AgentEyes={diagnostics:()=>({owner_user_id:7,agent_id:2,conversation_id:59})};window.VP3AgentMotion={diagnostics:()=>({enabled:false})};'+
+  'window.VP3_COGNITIVE_PRESENTATION_V510.cloudProcesses={url:"/admin/process-debug-v1.php",trace:"1111111111111111",rows:['+
+  '{trace:"1111111111111111",route:"chat.php",method:"GET",session:74709,held:3,setup:74732,ms:null,'+
+  'overlap:{trace:"2222222222222222",route:"api/phone-workspace-v1.php",action:"operator_signal_claim",method:"POST",ms:74700,held:89875,minimum:true,setup:89866,total:89875,marks:{features:99,other:"SECRET_MARK"}}}]};'+
+  'window.VP3PhoneWorkspaceV1={operatorHealth:()=>({groups:[{title:"Workers",rows:[{name:"Scheduled calls",value:"Stale"}]}],reads:[]})};'+
   'window.VP3VoiceDiagnostics={snapshot:()=>({})};</script>'+
   '<script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat-cognitive-presentation-v510.js"></script></body></html>';
 
@@ -165,6 +169,10 @@ try {
   const stalledReport=await page.evaluate(()=>window.report);
   assert.match(stalledReport,/No snapshot received/);
   assert.match(stalledReport,/DDD display · Dashboard/);
+  assert.match(stalledReport,/Session overlap · POST api\/phone-workspace-v1\.php operator_signal_claim · 74700 ms of 74709 ms · held at least 89875 ms/);
+  assert.match(stalledReport,/Phone Operator[\s\S]*Scheduled calls · Stale/);
+  assert.match(stalledReport,/Holder milestones in ms · features \+99/);
+  assert.match(await locator('a[href*="process-debug-v1.php"]').first().getAttribute('href'),/trace=1111111111111111$/);
   assert.doesNotMatch(stalledReport,/SECRET_/);
   unstick();
   await page.waitForFunction(()=>document.querySelector('.ddd-objective')?.innerText.includes('Prepare morning briefing'),null,{timeout:9500});

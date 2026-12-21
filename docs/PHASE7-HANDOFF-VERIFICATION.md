@@ -30,14 +30,16 @@ Run `php tests/agent-handoff-v7.php` against its disposable SQLite fixture. The 
 
 The timed worker starts with a saved Profile reply whose matching event has yet to arrive, an empty Marketing catalog and an unobserved watch. The worker checks its standing watch when the lease is due. The Profile event and Marketing catalog arrive during hours 2–6, leaving the opening two hours free of new owner activity. The import preserves the account role, Chat binding and schema. Only the scheduler can advance review clocks. The fixture uses a temporary SQLite database and supplies no live provider credentials.
 
-The recorder distinguishes four positive results on the same account.
+The recorder distinguishes six results on the same account.
 
 | Observation | Evidence required | Remaining limit |
 | --- | --- | --- |
 | Profile | A fresh nonempty read after the matching authority event arrives | A later change requires a fresh read. |
 | Marketing | A fresh nonempty read of the new catalog and eligible offer | No sale or delivery is inferred. |
-| GitHub | A current native watch and a separate reread of the precise repository, pull number and head | The repository catalog remains limited. |
-| Brainstorm | A complete rotation through the available, permitted brief set | Missing source inputs remain visible. |
+| GitHub watch | A current native watch and a separate read of its repository, number and head | One watch cannot establish the open pull request list. |
+| GitHub inventory | Two matching recent lists for each authorized repository and matching observations for every head and base | More than eight findings, stale rows or missing repair or dependency evidence keep the result partial. |
+| Available briefs | A complete rotation through available, permitted inputs while another source is missing | Missing source inputs remain visible. |
+| Complete briefs | All permitted contributors reviewed with current source coverage and a stable set of revisions | A changed record, missing ledger or truncated binding list breaks the proof. |
 
 Each result retains its inspection receipt and separate OB1 acknowledgment. The broad source requirement remains in force for all 28 roles. A scoped success cannot remove a role from `missing_complete_read`.
 
@@ -45,12 +47,44 @@ A Brainstorm cursor rotates independently for each contributor. Only the counts,
 
 Run `php tests/agent-trial-inputs-v7.php` for the same source imports on an independent fixture. It also seeds an overdue Connected Sites report and executes the actual scheduled read against a simulated point-of-sale transport. In the full trial the normal five-minute deadline applies. Verification requires a matching action, receipt and refreshed report for the same owner, site, location and grant. A successful workflow with an unavailable report fails this check.
 
-The immutable copy records both the commit and Git tree, plus a checksum per included file. Run the following from a clean isolated checkout with the PHP and browser test dependencies installed. Supply a distinct unused evidence directory outside the checkout for each start.
+## Combined Cloud trial
+
+The local integration work starts with the repair tree at `776dd1434c1b` and includes the Operator and DDD changes from `b0988b9dafef`. Keep both earlier trial recordings intact. Neither recording establishes a continuous day. Run `php tests/agent-integrated-coverage-v7.php` for a separate rehearsal of the native GitHub worker, eleven pages of Brainstorm input in the controlled account and all 28 statuses delivered to OB1. It earns no elapsed time.
+
+The proactive GitHub worker may request one additional open pull request list after an authorized watch succeeds. It reuses the watch client and time budget, checks the current grant, respects provider backoff and suppresses repeat requests on the same repository for 110 seconds. The first list supplies a candidate. The next matching list must arrive within five minutes. A failed refresh, changed head or base, missing repository, overflow or expired observation cannot certify the list. An exact watch may still be useful. Coverage refers to the permitted open pull requests and the current private conversation's saved repairs and dependencies. It does not establish a repository code audit.
+
+The ordinary product tool still exposes at most six products. Brainstorm can check an owner inventory of up to 25 products in exact batches of five while preserving its two-source rotation per contributor. The Marketing workbench checks up to 20 products and four linked images, with an overflow check. Unreadable records and exceeding these bounds remain partial. The trial supplies isolated Office, meeting, history and product ledgers at setup. Missing test sources are exercised separately. No live provider credentials are used.
+
+## Where to run it
+
+Use a persistent Linux VM separate from VP3.me, with a dedicated non-root account and no web server serving the checkout or evidence. A subfolder or a different database on the live hosting account still shares CPU, memory, disk I/O and process limits. Keep production secrets, mail, push, payment providers, deployment hooks, cron and the live database out of this environment. After provisioning, restrict networking to loopback. The browser scenarios run PHP servers on loopback.
+
+The primary PHP worker creates its own disposable SQLite database in a private temporary directory. It never needs cPanel database credentials. The two-connection MariaDB regression is a separate exercise that requires an expendable database server. Never point it at production.
+
+Use a clean checkout of `phase7/cloud-integration`. The Linux rehearsal used PHP CLI 8.4 with PDO SQLite, mbstring, curl, sodium, DOM, OpenSSL, fileinfo and pcntl, Python 3, Git, Node.js 24 and Playwright with Chromium. Install Playwright in the private parent of both the checkout and the evidence directories so the frozen copy can resolve it. Install the browser for the test user. Use a tested Chromium executable path if needed. Keep enough disk space for the checkout, frozen copy, browser copies, logs and temporary data.
+
+## Commands
+
+Run these commands as the test user from the private checkout. The preflight exercises the private SQLite directory, a real headless browser launch, owner setup, the busy OB1 handoff and the policy tests. It cannot detect every web root alias or guarantee server capacity.
 
 ```sh
-python3 tests/autonomous-trial-v7.py preflight ../phase7-preflight
-python3 tests/autonomous-trial-v7.py run ../phase7-day
-python3 tests/autonomous-trial-v7.py verify ../phase7-day
+umask 077
+python3 tests/autonomous-trial-v7.py preflight ../evidence/preflight-01
 ```
 
-Run the day on a host that stays awake for the full interval. A separate shell can read progress with `python3 tests/autonomous-trial-v7.py status ../phase7-day`. A stale heartbeat, missing closure or interrupted worker invalidates the attempt. Retain its evidence directory and start any subsequent attempt in a new one.
+Start the following command once in a persistent service or terminal session on the isolated VM. Configure the service to stop on failure. Do not use recurring cron or automatic restarts. Keep the machine awake through final verification.
+
+```sh
+python3 tests/autonomous-trial-v7.py run ../evidence/day-01
+```
+
+Read progress from another terminal, then verify after the runner closes.
+
+```sh
+python3 tests/autonomous-trial-v7.py status ../evidence/day-01
+python3 tests/autonomous-trial-v7.py verify ../evidence/day-01
+```
+
+The runner freezes the commit and tree, hashes the included files, and permits one active run per evidence parent. It checks every 30 seconds for 2,880 turns. An interruption, incomplete evidence, changed source, missing closure, missing receipt or failed acceptance check invalidates the attempt. Retain the failed directory and choose a fresh name for any new run. Do not combine partial days.
+
+Require all seven windows, 203 participant-window observations, all scheduled cases, zero faults and no missing complete reads or unacknowledged inspections. Review the individual results and perform separate live-provider validation with authorization before any release. Controlled responses cannot establish live AI accuracy or production hosting performance.

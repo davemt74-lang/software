@@ -102,14 +102,22 @@ function vp3_initiative_tools_evidence_v1(PDO $pdo,array $user,array $binding,?a
                 $ids=vp3_initiative_tools_screen_ids_v1($pdo,$scope,$selectedRefs===null?null:$ids);
                 $coverage[$family]=count($ids)>=4?'limited':'ready';
             }elseif($tool==='marketing'&&$selectedRefs===null){
-                $query=$pdo->prepare('SELECT id,metadata_json FROM agent_commerce_products_v800 WHERE owner_user_id=? ORDER BY id DESC LIMIT 20');
+                $query=$pdo->prepare('SELECT id,metadata_json FROM agent_commerce_products_v800 WHERE owner_user_id=? ORDER BY id DESC LIMIT 21');
                 $query->execute([$owner]);
-                foreach($query->fetchAll(PDO::FETCH_ASSOC) as $product){
-                    $meta=profile_commerce_metadata_v900($product);
-                    $asset=(string)($meta['source_asset_id']??'');
-                    if(preg_match('/\A[1-9][0-9]{0,18}\z/D',$asset))$ids[]=$product['id'].'-'.$asset;
+                $products=$query->fetchAll(PDO::FETCH_ASSOC);
+                $partial=count($products)>20;
+                foreach(array_slice($products,0,20) as $product){
+                    $raw=trim((string)$product['metadata_json']);
+                    $meta=$raw===''?[]:json_decode($raw,true);
+                    if(!is_array($meta)){$partial=true;continue;}
+                    $asset=$meta['source_asset_id']??'';
+                    if($asset==='')continue;
+                    if(!(is_string($asset)||is_int($asset))||(int)$asset<1||(string)(int)$asset!==(string)$asset){
+                        $partial=true;continue;
+                    }
+                    $ids[]=$product['id'].'-'.$asset;
                 }
-                $coverage[$family]='limited';
+                $coverage[$family]=$partial||count($ids)>4?'limited':'ready';
                 $ids=array_slice($ids,0,4);
             }elseif($selectedRefs===null){
                 $sources=($handler.'_sources_v1')($pdo,$owner,$scope);
@@ -124,8 +132,15 @@ function vp3_initiative_tools_evidence_v1(PDO $pdo,array $user,array $binding,?a
                     $input=['source_id'=>$pair[2],'product_id'=>(int)$pair[1]];
                 }
                 try{$preview=($handler.'_preview_v1')($pdo,$owner,$scope,$input);}
-                catch(DomainException $e){if(in_array($e->getCode(),[404,409,422],true))continue;throw $e;}
-                if($tool==='marketing'&&empty($preview['details']['linked_product_image']))continue;
+                catch(DomainException $e){
+                    if(!in_array($e->getCode(),[404,409,422],true))throw $e;
+                    if($tool==='marketing'&&$selectedRefs===null)$coverage[$family]='limited';
+                    continue;
+                }
+                if($tool==='marketing'&&empty($preview['details']['linked_product_image'])){
+                    if($selectedRefs===null)$coverage[$family]='limited';
+                    continue;
+                }
                 $sourceId=$tool==='marketing'?(string)$id:(string)$preview['source_id'];
                 $ref=$prefix.$sourceId;
                 $detail=match($tool){

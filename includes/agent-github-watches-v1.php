@@ -455,7 +455,12 @@ function vp3_github_watch_tick_v1(PDO $pdo,?int $clock=null,?callable $http=null
                 }
             }
             $done=$now+(int)(microtime(true)-$started);
-            $counts[vp3_github_watch_complete_v1($pdo,$claimed,$ctx,$record,$done,$investigation,$investigationRetry)?'updated':'superseded']++;
+            $committed=vp3_github_watch_complete_v1($pdo,$claimed,$ctx,$record,$done,$investigation,$investigationRetry);
+            $counts[$committed?'updated':'superseded']++;
+            if($committed&&!$investigationRetry&&microtime(true)-$started<20){
+                try{vp3_github_watch_inventory_v7($pdo,$ctx,$claimed);}
+                catch(Throwable){error_log('VP3 GitHub inventory refresh deferred.');}
+            }
         }catch(Throwable $error){
             $counts['errors']++;$done=$now+(int)(microtime(true)-$started);
             if($claimed){try{$outcome=vp3_github_watch_fail_v1($pdo,$claimed,$error,$done);$counts[$outcome]++;}catch(Throwable){/* The expiring lease permits a later worker to recover. */}}

@@ -219,6 +219,15 @@ try {
   assert.match(report,/id="processDebug"/);
   assert.match(report,/chat-v236.php/);
   assert.doesNotMatch(report,/PRIVATE_UNKNOWN|PRIVATE_TOKEN|Existing Main Feed post/);
+  const processes=await account.newPage();
+  await processes.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  await processes.setViewportSize({width:320,height:700});
+  await processes.goto(debug,{waitUntil:'domcontentloaded'});
+  assert.equal(await processes.locator('#admin-nav-overview .active').textContent(),'Cloud processes');
+  await processes.locator('#processDebug input').fill('chat-v236.php');
+  assert.ok(await processes.locator('#processDebug tbody tr:visible').count()>0);
+  assert.ok(await processes.locator('#processDebug').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'process rows fit a small phone');
+  await processes.close();
   await account.close();
   console.log('PASS authenticated Chat and SQLite history, held CSS and media, DDD without a server snapshot, single load, Send, trace and server timing');
 }finally{

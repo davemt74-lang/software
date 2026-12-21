@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/agent-connection-github-v1.php';
 require_once __DIR__.'/agent-github-investigation-v1.php';
+require_once __DIR__.'/agent-github-inventory-v7.php';
 
 function vp3_github_cache_key_v1(int $owner,int $repo,int $number):string{return 'agent_github_cache_v1.'.$owner.'.'.$repo.'.'.$number;}
 function vp3_github_events_v1(PDO $pdo,array $actor):array
@@ -95,9 +96,24 @@ function vp3_github_read_pr_v1(PDO $pdo,array $actor,int $repository,int $number
 function vp3_github_discover_v1(PDO $pdo,array $actor,int $repository,int $page=1,?callable $http=null):array
 {
     if($page<1||$page>100)throw new Vp3DevelopmentGitHubErrorV1('Choose a PR page.',422);
-    $ctx=vp3_github_repo_access_v1($pdo,$actor,$repository,false,$http);$name=$ctx['repository']['full_name'];$list=$ctx['client']->get('/repos/'.$name.'/pulls?state=open&sort=updated&direction=desc&per_page=10&page='.$page);
+    $grant=vp3_github_grant_v1($pdo,$actor);
+    if(!in_array($repository,array_column($grant['policy']['repositories'],'id'),true))
+        throw new Vp3DevelopmentGitHubErrorV1('This repository is not enabled in Connections.',403);
+    $request=vp3_github_inventory_begin_v7($pdo,$grant,$repository);
+    $ctx=vp3_github_repo_access_v1($pdo,$actor,$repository,false,$http);
+    if($ctx['stamp']!==$grant['stamp'])throw new Vp3DevelopmentGitHubErrorV1('GitHub permissions changed.',409);
+    return vp3_github_inventory_page_v7($pdo,$ctx,$request,$page);
+}
+function vp3_github_inventory_page_v7(PDO $pdo,array $ctx,array $request,int $page):array
+{
+    $name=$ctx['repository']['full_name'];
+    $list=$ctx['client']->get('/repos/'.$name.'/pulls?state=open&sort=updated&direction=desc&per_page=10&page='.$page);
     if(!array_is_list($list))throw new Vp3DevelopmentGitHubErrorV1('The PR list was incomplete.',503);
-    $rows=array_map(static fn($p)=>vp3_dev_pr_summary_v1($p,$name),$list);vp3_github_grant_v1($pdo,$actor,$ctx['policy']['revision']);return ['items'=>$rows,'next_page'=>count($rows)===10?$page+1:null];
+    $rows=array_map(static fn($p)=>vp3_dev_pr_summary_v1($p,$name),$list);
+    $current=vp3_github_grant_v1($pdo,$ctx['user'],$ctx['policy']['revision']);
+    if($current['stamp']!==$ctx['stamp'])throw new Vp3DevelopmentGitHubErrorV1('GitHub permissions changed.',409);
+    vp3_github_inventory_finish_v7($pdo,$ctx,$request,$page,$list,$rows);
+    return ['items'=>$rows,'next_page'=>count($rows)===10?$page+1:null];
 }
 /**
  * The small discovery sample cannot answer whether a named observation still
@@ -131,14 +147,20 @@ function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,D
     if(!$ctx['policy']['agent_read'])return ['items'=>[],'coverage'=>'unconfigured'];
     $owner=(int)$actor['id'];$items=[];
     $repositories=array_column($ctx['policy']['repositories'],'id','full_name');
+    $seen=[];$inspected=0;$complete=true;
     foreach(vp3_github_cache_rows_v7($pdo,$owner,$refs!==null) as $key=>$saved){
+        ++$inspected;
         $r=$saved['record']??null;
         if(!is_array($r)||($saved['stamp']??null)!==$ctx['stamp']||!is_int($r['observed_epoch']??null)
             ||$r['observed_epoch']<$now->getTimestamp()-300||$r['observed_epoch']>$now->getTimestamp()
             ||!is_string($r['repository']??null)||!isset($repositories[$r['repository']])
             ||!is_int($r['number']??null)||$r['number']<1||!is_string($r['head']??null)
             ||!preg_match('/^[a-f0-9]{40}$/D',$r['head'])
-            ||$key!==vp3_github_cache_key_v1($owner,(int)$repositories[$r['repository']],$r['number']))continue;
+            ||$key!==vp3_github_cache_key_v1($owner,(int)$repositories[$r['repository']],$r['number'])||!is_string($r['state']??null)||!is_string($r['title']??null)
+            ||!is_int($r['counts']['success']??null)||!is_int($r['counts']['failure']??null)
+            ||!is_array($r['checks']??null)||!is_array($r['workflows']??null)){$complete=false;continue;}
+        if(!is_string($r['base_sha']??null)||!preg_match('/^[a-f0-9]{40}$/D',$r['base_sha']))$complete=false;
+        else $seen[$repositories[$r['repository']]][$r['number']]=[$r['head'],$r['base_sha']];
         $ref=hash('sha256',$r['repository'].'|'.$r['number'].'|'.$r['head']);if($refs!==null&&!in_array($ref,$refs,true))continue;
         $summary='PR #'.$r['number'].' in '.$r['repository'].': '.$r['state'].'. '.$r['counts']['success'].' checks passed; '.$r['counts']['failure'].' failed. Observed head '.$r['head'].'.';
         $investigation=$saved['investigation']??null;$nextStep='Review the current GitHub evidence. Coding changes use the existing reviewed coding workflow.';
@@ -165,5 +187,7 @@ function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,D
     }catch(Vp3DevelopmentGitHubErrorV1){return ['items'=>[],'coverage'=>'unconfigured'];}
     $exact=$refs!==null&&count($items)===count($refs)&&count($items)<=8;
     if($exact)foreach($refs as $ref)if(!is_string($ref)||!isset($items['github:'.$ref]))$exact=false;
-    return ['items'=>array_slice($items,0,8,true),'coverage'=>$exact?'ready':'limited'];
+    $inventory=$refs===null&&$complete&&$inspected<100
+        &&vp3_github_inventory_complete_v7($pdo,$scope,$current,$now->getTimestamp(),$seen,count($items));
+    return ['items'=>array_slice($items,0,8,true),'coverage'=>($exact||$inventory)?'ready':'limited'];
 }

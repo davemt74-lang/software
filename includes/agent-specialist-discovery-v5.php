@@ -45,6 +45,38 @@ function vp3_brainstorm_review_page_v5(array $pool,array $positions,array $prior
         'scan'=>$scan,'signature'=>$signature];
 }
 
+/**
+ * Ordinary tool discovery exposes six products. For a private Brainstorm scan,
+ * resolve the complete small owner inventory through the same exact readers.
+ * Preserve the limit for missing rows, changed sources and truncated bindings.
+ */
+function vp3_brainstorm_products_v5(PDO $db,array $user,array $binding,DateTimeImmutable $now,array &$base,array &$coverage):void
+{
+    if(($coverage['product_context']??null)!=='limited')return;
+    require_once __DIR__.'/agent-initiative-product-context-v1.php';
+    $scope=vp3_initiative_tools_scope_v1($db,$user,$binding);
+    $q=$db->prepare('SELECT id FROM agent_commerce_products_v800 WHERE owner_user_id=? ORDER BY id LIMIT 26');
+    $inventory=static function()use($q,$user):array{
+        $q->execute([(int)$user['id']]);
+        return array_map(static fn($id)=>'product-context:'.$id,$q->fetchAll(PDO::FETCH_COLUMN));
+    };
+    $refs=$inventory();
+    if(!$refs||count($refs)>25)return;
+    $resolved=[];
+    foreach(array_chunk($refs,5) as $batch){
+        $verified=[];
+        $page=vp3_initiative_product_capabilities_evidence_v1($db,$scope,$binding,$now,$batch,$verified);
+        if(($verified['product_context']??null)!=='ready'||array_keys($page)!==$batch)return;
+        $resolved+=$page;
+    }
+    foreach($base as $ref=>$original){
+        if(str_starts_with($ref,'product-context:')&&($resolved[$ref]['revision']??null)!==$original['revision'])return;
+    }
+    if($inventory()!==$refs)return;
+    $base+=$resolved;
+    $coverage['product_context']='ready';
+}
+
 /** Discovery only. These roles have native planners, not generic coordination routes.
  * No URL request, model call, assignment or permission change occurs in this reader.
  */
@@ -76,6 +108,7 @@ function vp3_specialist_discovery_v5(PDO $db,array $user,array $binding,string $
         }else{
             require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
             $base=vp3_initiative_evidence_v1($db,$live,$now,false,[],$coverage,null,vp3_initiative_binding_agent_v1($binding),false);
+            vp3_brainstorm_products_v5($db,$live,$binding,$now,$base,$coverage);
             $snapshot=vp3_brainstorm_snapshot_v1($db,$live,$binding,$base,$coverage);
             $briefPage=vp3_brainstorm_review_page_v5(vp3_brainstorm_sources_v1($base,$binding,null),
                 $claim['brief_positions']??[],$claim['brief_scan']??[],$claim['epoch']??'');

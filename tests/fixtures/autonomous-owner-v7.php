@@ -103,6 +103,9 @@ $pdo->exec("CREATE TABLE agent_commerce_promotions_v1(id TEXT PRIMARY KEY,owner_
 if(defined('VP3_TRIAL_RECOVERY_V7')){
     require __DIR__.'/autonomous-inputs-v7.php';
     $pendingEvent7=trial_profile_start_v7($pdo);
+    require __DIR__.'/autonomous-office-v7.php';
+    trial_office_v7($pdo);
+    trial_github_setup_v7($pdo);
     trial_site_setup_v7($pdo);
 }
 $secondary=vp3_initiative_policy_v1($two,19);

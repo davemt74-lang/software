@@ -548,7 +548,16 @@ function vp3_phone_workspace_action_v1(PDO $pdo,array $user,array $input): array
     if($action==='operator_decision')return vp3_operator_decision_choose_v1($pdo,$scope,$input);
     if($action==='operator_review')return vp3_call_review_request_v1($pdo,$scope,$input);
     if(in_array($action,['operator_signal_claim','operator_signal_ack'],true)){
-        require_once __DIR__.'/agent-operator-phone-signals-v1.php';return vp3_operator_phone_signal_action_v1($pdo,$scope,$input);
+        require_once __DIR__.'/agent-operator-phone-signals-v1.php';
+        $work=static fn()=>vp3_operator_phone_signal_action_v1($pdo,$scope,$input);
+        if($action==='operator_signal_ack'||!function_exists('request_performance_poll_transaction_v1'))return $work();
+        try{return request_performance_poll_transaction_v1($pdo,$work);}
+        catch(PDOException $error){
+            if(!request_performance_poll_busy_v1($error))throw $error;
+            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('busy');
+            if(!headers_sent())header('Retry-After: 2');
+            vp3_phone_workspace_error_v1('phone_busy',409,'Phone is busy. The next check can try again.');
+        }
     }
     if(in_array($action,['owner_phone_settings','save_owner_phone','save_owner_call_preferences','confirm_owner_test'],true))return vp3_owner_phone_chat_action_v1($pdo,$scope,$input);
     if(in_array($action,['brief_callback_review','brief_callback_schedule','brief_callback_reschedule','brief_callback_dismiss'],true)){
