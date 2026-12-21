@@ -1073,14 +1073,16 @@
   async function api(payload, signal) {
     const headers = {'Content-Type':'application/json'};
     if (cfg.workingAttentionBinding) headers['X-VP3-Working-Attention'] = cfg.workingAttentionBinding;
-    const response = await fetch(cfg.endpoint, {
+    const options = {
       method: 'POST',
       ...(['load','send','new','messages_after'].includes(payload.action)?{priority:'high'}:{}),
       headers,
       credentials: 'same-origin',
       signal,
       body: JSON.stringify({...payload, csrf_token: cfg.csrf})
-    });
+    };
+    const opening=payload.start_main_feed&&signal?window.VP3TakeOpeningFeed?.(cfg,options):null;
+    const response=await (opening||fetch(cfg.endpoint,options));
     signal?.throwIfAborted();
     if(payload.action==='load'&&!payload.before_message_id&&!payload.after_message_id&&signal===conversationHistoryRead?.signal)window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'response',conversationId:Number(payload.conversation_id),status:response.status});
 

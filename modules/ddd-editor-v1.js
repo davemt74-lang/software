@@ -212,7 +212,8 @@ export function studio(config){
   return ['Camera · '+state,s.message,
    'Tracker · '+s.poseStage+(source?' · '+source:''),
    s.poseFailure?'Load issue · '+s.poseFailure:'',
-   'Cloud · '+s.health,...s.issues,
+   s.pinchHealth?'Pinch · '+s.pinchHealth:'',
+   ...s.pinchIssues,'Cloud · '+s.health,...s.issues,
    camPose?'Mapped joints · '+mappedCount+' of 12 anchors':'',
    camPose?'Outline · '+(!outline?'no mask':!outline.fit?'fit unavailable':!wantMask?'off':
     view.yaw||view.elev?'return to Front':'fitted to front view'):'',

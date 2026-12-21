@@ -973,6 +973,10 @@ jobs:
       - run: |
           npm install --no-save --ignore-scripts playwright@1.62.1
           bash tools/install-ci-chromium.sh
+      - name: Chat readiness and background reads with optional media stalled
+        run: |
+          node tests/chat-background-reads-v1.mjs
+          node tests/chat-fast-open-v1.mjs
       - name: DDD Cloud installation, camera and pose recovery
         run: |
           node tests/ddd-cloud-install-v1.mjs

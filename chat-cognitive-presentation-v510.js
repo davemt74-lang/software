@@ -980,6 +980,8 @@
     if(startup)lines.push('Background reads on this page: '+startup.scheduled+' scheduled · '+startup.peak+' peak concurrent · '+startup.queued+' waiting');
     if(Number.isInteger(startup?.overflow))lines.push('Background reads skipped at capacity: '+startup.overflow);
     if(Number.isInteger(startup?.joined))lines.push('Background reads since opening: '+startup.joined+' duplicates shared · '+startup.cancelled+' cancelled in queue · '+startup.timedOut+' timed out · '+startup.waitMax+' ms longest queue wait');
+    for(const [label,name] of [['Longest queue wait',startup?.longestSource],['Last timed-out read',startup?.lastTimeout]])
+      if(typeof name==='string'&&/^[a-z0-9-]{1,60}\.php$/.test(name))lines.push(label+' · '+name);
     const failure=connection.workFailure;
     if(failure)lines.push('Last Top of Mind work error: HTTP 503 · '+(failure.stage||'No VP3 stage reported')+
       (failure.code?' · '+failure.code:'')+' · '+initiativeDebugTime(failure.at)+(failure.recovered?' · Recovered on a later read':''));
@@ -1173,6 +1175,15 @@
         ? 'Linked to this Chat' : capture.waiting_for_chat === true ? 'Waiting for saved Chat' : 'Local to this browser'}`);
     }
     lines.push(...eyesStartupDebugLines(capture?.startup));
+    const push=window.VP3MainPushHealthV1?.();
+    if(push?.checked){
+      const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
+        opened:'Opened on this device',not_displayed:'Display failed',failed:'Delivery failed',expired:'Expired',
+        retry:'Retry pending',unconfirmed:'Opening unconfirmed'};
+      lines.push('Main Feed push on this browser · '+(push.subscribed?'Subscribed':'Not subscribed'));
+      if(push.subscribed&&Object.hasOwn(states,push.stage)&&Number.isSafeInteger(push.seconds)&&push.seconds>=0&&push.seconds<=86400)
+        lines.push('Main Feed test · '+states[push.stage]+' · '+push.seconds+' seconds since test');
+    }
     const poseBar=document.querySelector?.('.ddd-motion[data-pose-stage]')?.dataset;
     if(poseBar){
       const stages={off:'Off',camera:'Waiting for the authorized camera',runtime:'Loading runtime',wasm:'Resolving WebAssembly',model:'Opening model and WebAssembly',ready:'Ready, waiting for one person',multiple:'Multiple people',tracking:'Tracking one person',failed:'Load failed',timeout:'Load timed out',frame_error:'Frame processing failed'};
@@ -1180,6 +1191,10 @@
       if(Object.hasOwn(stages,poseBar.poseStage)){
         lines.push('MediaPipe body tracking: '+stages[poseBar.poseStage]+(Object.hasOwn(sources,poseBar.poseSource)?' · '+sources[poseBar.poseSource]:''));
         const failure=/^(pinch|local|public) (runtime|wasm|model)$/.exec(poseBar.poseFailure);
+        for(const [source,summary] of [['Pinch',poseBar.pinchHeaders],['Cloud',poseBar.cloudHeaders]]){
+          if(/^[0-6]\/6 file headers OK$/.test(summary))
+            lines.push('MediaPipe '+source+' · '+summary+(source==='Pinch'&&poseBar.pinchTypeMissing==='true'?' · model returned without a content type':''));
+        }
         if(failure)lines.push('MediaPipe load issue: '+sources[failure[1]]+' · '+stages[failure[2]]);
       }
     }
@@ -1418,6 +1433,8 @@
       if(Object.hasOwn(stages,launch?.stage)){
         rows.push(['Minute command started',time(launch.at)],['Last minute checkpoint',stages[launch.stage]]);
       }
+      if(Number.isSafeInteger(minute.pending_seconds)&&minute.pending_seconds>=0)
+        rows.push(['Latest minute command',minute.pending_seconds+' seconds without a result'+(minute.completion_overdue===true?' · check cron output at the last checkpoint':'')]);
       if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check',
         launch?.stage==='invalid_loop'?'Remove --loop from the existing minute job.':
         Number.isInteger(launch?.age)&&launch.age<=150?'Minute command started. Check the last checkpoint and cron output for completion.':

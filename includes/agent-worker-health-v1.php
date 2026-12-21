@@ -151,16 +151,35 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
             @chmod($path,0600);
             $old=json_decode((string)stream_get_contents($file,1024),true);
             $at=(int)$started;
-            if((int)($old['at']??0)>$at&&(int)$old['at']<=time())return;
             $last=(int)($old['success']??0);
             $previous=(int)($old['previous_success']??0);
-            $record=['at'=>$at,'outcome'=>$outcome,'duration_ms'=>max(0,(int)round((microtime(true)-$started)*1000)),
+            if((int)($old['at']??0)>$at&&(int)$old['at']<=time()){
+                // A slow pass can finish after the next cron has seen a
+                // busy lock. Preserve the latest attempt and proven success.
+                if($outcome!=='completed'||$at<=$last||!in_array($old['outcome']??null,['busy','limited','failed'],true))return;
+                $record=['at'=>$old['at'],'outcome'=>$old['outcome'],'duration_ms'=>$old['duration_ms']??0,
+                    'previous_success'=>$last,'success'=>$at];
+            }else $record=['at'=>$at,'outcome'=>$outcome,'duration_ms'=>max(0,(int)round((microtime(true)-$started)*1000)),
                 'previous_success'=>$outcome==='completed'&&$last>0&&$last<$at?$last:$previous,
                 'success'=>$outcome==='completed'?$at:$last];
             rewind($file);
             if(ftruncate($file,0))fwrite($file,json_encode($record,JSON_THROW_ON_ERROR));
         }finally{fclose($file);}
     }catch(Throwable){}
+}
+
+function vp3_minute_pending_v1(array $status,int $now,string $directory,bool $recovery):array
+{
+    if($recovery)return $status;
+    $launch=vp3_minute_launch_v1($now,$directory);
+    if(isset($launch['age'])&&$launch['age']<($status['age']??PHP_INT_MAX)){
+        $status['pending_seconds']=$launch['age'];
+        if($launch['age']>=90){
+            $status['completion_overdue']=true;
+            $status['cadence_verified']=false;
+        }
+    }
+    return $status;
 }
 
 function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=false):array
@@ -173,7 +192,7 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
         }
         $path=$directory.($recovery?'/minute-recovery-v1.json':'/minute-v1.json');
         if(is_link($path))return $none;
-        if(!is_file($path))return ['state'=>'never_seen'];
+        if(!is_file($path))return vp3_minute_pending_v1(['state'=>'never_seen'],$now,$directory,$recovery);
         $file=@fopen($path,'r');
         if(!$file)return $none;
         try{
@@ -185,10 +204,10 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
         if(!$row['at']||$row['at']>$now||$row['success']>$row['at'])return $none;
         $previous=$row['previous_success']??0;
         $gap=is_int($previous)&&$previous>0&&$previous<$row['success']?$row['success']-$previous:null;
-        return ['state'=>$now-$row['at']>150?'overdue':$row['outcome'],'age'=>$now-$row['at'],
+        return vp3_minute_pending_v1(['state'=>$now-$row['at']>150?'overdue':$row['outcome'],'age'=>$now-$row['at'],
             'interval_seconds'=>$gap,
             'cadence_verified'=>!$recovery&&$row['outcome']==='completed'&&$gap!==null&&$gap>=40&&$gap<=90&&$now-$row['success']<=150,
-            'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null];
+            'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null],$now,$directory,$recovery);
     }catch(Throwable){return $none;}
 }
 

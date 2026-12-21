@@ -955,10 +955,17 @@ async function testInitiativeLoop(){
     await historyReport.waitFor({state:'hidden'});
     assert.match(await historyReport.textContent(),/Earlier assessment rejection: invalid_json\nPlan rejected at: .+\nPlanner response bytes: 801/);
     assert.doesNotMatch(await historyReport.textContent(),/PRIVATE_/);
-    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{ window.copiedDebug=text; }}}));
+    // Copy refreshes the browser observation. Sample the visible report at
+    // write time so a one-second tick between render and click is harmless.
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{
+      window.copiedDebug=text;
+      window.reportAtCopy=document.querySelector('[data-initiative-debug-report]').textContent;
+    }}}));
     await panel.getByRole('button',{name:'Copy report',exact:true}).click();
     await panel.getByRole('status').getByText('Copied.').waitFor();
-    assert.equal(await page.evaluate(()=>window.copiedDebug),'Initiative Debug\n'+report+'\n\nHistory\n'+await historyReport.textContent());
+    const atCopy=await page.evaluate(()=>window.reportAtCopy);
+    assert.deepEqual(atCopy.split('\n').slice(1),report.split('\n').slice(1));
+    assert.equal(await page.evaluate(()=>window.copiedDebug),'Initiative Debug\n'+atCopy+'\n\nHistory\n'+await historyReport.textContent());
     await shortcut.press();
     assert.equal(await panel.count(),0);
     await page.getByRole('button',{name:'Open diagnostics',exact:true}).click();

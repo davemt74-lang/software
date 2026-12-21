@@ -225,6 +225,15 @@ declare(strict_types=1);
             throw new RuntimeException('Expected an authorized conversation activity item');
         };
         $before=$conversationInput();
+        $which=static function(array $old,array $new)use($policy):string{
+            $ref=$old['ref'];
+            $trace=new Vp3Ob1PlanChangesV1($policy['revision'],[$ref=>$old['revision']]);
+            $trace->stage='before_request';
+            $trace->source($ref,'activity_situations','ready',$old,$new);
+            $audit=Vp3Ob1PlanChangesV1::diagnostics($trace->receipt());
+            runtime_check(!str_contains(json_encode($audit),$old['activity_revisions']['history']),'activity revisions stay private');
+            return $audit['input_changes'][0]['channel']??'';
+        };
         $kinds=array_column($before['activity_context']['sources'],'kind');
         runtime_check(in_array('brain',$kinds,true)&&in_array('history',$kinds,true),'real history and memory are grouped under one recent activity item');
         agent_brain_v122_refresh_conversation($user,809);
@@ -233,7 +242,12 @@ declare(strict_types=1);
             'a duplicate background refresh does not move the activity date or invalidate the assessment');
         $pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(809,1,'user','Change the launch date')");
         $newLast=(int)$pdo->lastInsertId();
+        $pdo->exec("INSERT INTO agent_chat_archive VALUES(9002,1,809,$newLast,'user',CURRENT_TIMESTAMP)");
+        $historyOnly=$conversationInput();
+        runtime_check($which($before,$historyOnly)==='history','an additional archive row in the same second identifies history only');
         agent_brain_v122_refresh_conversation($user,809);
+        runtime_check($which($historyOnly,$conversationInput())==='brain','an updated summary identifies Agent Brain only');
+        runtime_check($which($before,$conversationInput())==='combined','editing both inputs reports both sources');
         $changed=agent_brain_v122_memory($user,'conversation_summary','conversation:809');
         runtime_check($changed['metadata']['last_message_id']===$newLast&&$conversationInput()['revision']!==$before['revision'],
             'a real message still invalidates the old activity revision');

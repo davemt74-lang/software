@@ -103,7 +103,27 @@ function vp3_main_push_control_v1(PDO $pdo,array $user,array $input,int $now):ar
                 $row=$lookup();
             }
         }
+        // Ordinary alerts can replace last_result before the test is opened.
+        // Keep the result tied to this registration and this specific test.
+        $test=null;
+        if($active&&$expanded&&(int)$row['test_at']>0&&(int)$row['test_at']>=$now-86400
+            &&schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','opened_epoch')){
+            $attempt=vp3_phone_sql_v1($pdo,"SELECT outcome,opened_epoch,observed_epoch,accepted_epoch FROM vp3_main_receipts_v2
+                WHERE installation=? AND category='test' AND post_epoch=? AND attempt_epoch>=?
+                ORDER BY attempt_epoch DESC LIMIT 1",[$row['installation'],$row['test_at'],$row['test_at']])->fetch(PDO::FETCH_ASSOC);
+            $test=['age'=>max(0,$now-(int)$row['test_at']),'stage'=>match(true){
+                !empty($attempt['opened_epoch'])=>'opened',
+                !empty($row['test_pending'])=>'queued',
+                !$attempt=>'unconfirmed',
+                $attempt['outcome']==='not_displayed'=>'not_displayed',
+                $attempt['outcome']==='shown'&&!empty($attempt['observed_epoch'])=>'shown',
+                !empty($attempt['accepted_epoch'])=>'accepted',
+                in_array($attempt['outcome'],['failed','expired','retry'],true)=>$attempt['outcome'],
+                default=>'unconfirmed'
+            }];
+        }
         return ['state'=>$delivery['state']==='ready'&&!$canEnroll&&!$active?'enrollment_off':$delivery['state'],
+            'last_test'=>$test,
             'subscribed'=>(bool)$active,'installation'=>$row['installation']??null,
             'expanded'=>$expanded,'preview'=>$active&&!empty($row['allow_preview']),
             'display_seconds'=>$row&&!empty($row['post_epoch'])&&(int)$row['observed_at']>=(int)$row['post_epoch']
