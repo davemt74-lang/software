@@ -51,6 +51,10 @@ try{
   check(f.requests.filter(r=>r.action==='operator_signal_claim').length>=1,'Operator claims an exact native high-priority receipt at '+width);
   for(let i=0;i<3;i++)await f.refresh();
   check(await f.page.evaluate(()=>operatorEvidence.speech.length===1),'refresh does not repeat a completed announcement at '+width);
+  const report=await f.page.evaluate(()=>JSON.stringify(VP3PhoneWorkspaceV1.operatorHealth(10,2)));
+  assert.match(report,/playback recorded/);assert.match(report,/operator_signal_ack/);
+  assert.doesNotMatch(report,/\+1602|Call me tomorrow|aaaaaaa|bbbbbbb|csrf/i);
+  assert.equal(await f.page.evaluate(()=>VP3PhoneWorkspaceV1.operatorHealth(11,2)),null);
   check(f.requests.some(r=>r.action==='operator_signal_ack'&&r.message_id===42&&r.spoken===true),'only confirmed completed playback acknowledges the source at '+width);
   check(await f.page.evaluate(()=>operatorEvidence.microphones===0),'announcing an incoming signal starts no microphone or call at '+width);
   await f.page.evaluate(call=>{

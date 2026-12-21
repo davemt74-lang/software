@@ -141,6 +141,7 @@ try{
         vp3_cognitive_presentation_api_json_v510(200,['ok'=>true,'diagnostics'=>[
             'agent_id'=>$agentId,'conversation_id'=>$liveConversationId,'observed_at'=>gmdate(DATE_ATOM),
             'release'=>$build,
+            'processes'=>method_exists('Vp3CloudProcessV1','report')?Vp3CloudProcessV1::report():null,
             'initiative'=>$health,
             'engagement'=>$engagement,
             'eyes'=>$eyes,

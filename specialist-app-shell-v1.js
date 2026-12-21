@@ -21,6 +21,7 @@
     automations:'M14 2 4 14h7l-1 8 10-12h-7Z',
     training:'M2 9 12 4l10 5-10 5Z M6 12v5q6 5 12 0v-5 M22 9v7',
     activity:'M2 12h5l3-9 4 18 3-9h5',
+    diagnostics:'M3 19h18 M5 15v-4 M10 15V5 M15 15V9 M20 15V3',
     settings:'M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7ZM13 16h4v4h-4Z',
     developer:'m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
     customize:'M4 5h16v14H4Z M10 5v14m0-8h10',
@@ -183,6 +184,7 @@
       if(!live()||busy||!Object.hasOwn(links,id))return;
       const selected=links[id];
       if(selected.run){selected.run();return;}
+      options.leaveView?.(view);
       view=id;menuOpen=false;setMenu();
       for(const [key,b] of navButtons){
         if(key===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');

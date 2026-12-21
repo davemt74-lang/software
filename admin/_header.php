@@ -59,6 +59,7 @@ $adminUserMenuLinks[]=['label'=>'Sign out','url'=>url('/logout.php'),'group'=>'s
         <button class="admin-nav-group-toggle" type="button" aria-expanded="true" aria-controls="admin-nav-overview"><span>Overview</span><span class="admin-nav-group-chevron">⌄</span></button>
         <div class="admin-nav-group-links" id="admin-nav-overview">
           <?php if (has_permission('admin.access')): ?><a class="<?= $adminActive === 'dashboard' ? 'active' : '' ?>" href="<?= e(url('/admin/index.php')) ?>"><span>Dashboard</span></a><?php endif; ?>
+          <?php if (method_exists('Vp3CloudProcessV1','canView') && Vp3CloudProcessV1::canView()): ?><a class="<?= $adminActive === 'cloud-processes' ? 'active' : '' ?>" href="<?= e(url('/admin/process-debug-v1.php')) ?>"><span>Cloud processes</span></a><?php endif; ?>
         </div>
       </section>
 
