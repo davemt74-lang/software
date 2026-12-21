@@ -27,7 +27,8 @@ LIMITS = dict(normal_s=300, attempt_gap_s=360, recovery_s=120, worker_s=24, firs
               batch=6, lease_s=90, retry_s=[30, 60, 120, 240, 300], load_ms=2000)
 # Standalone native cases never receive primary-owner inspection credit.
 EVENTS = {
-    0: ['agent-specialist-isolation-v2', 'agent-role-continuity-v3', 'agent-handoff-v7'],
+    0: ['agent-specialist-isolation-v2', 'agent-role-continuity-v3', 'agent-handoff-v7',
+        'agent-source-recovery-v7', 'agent-trial-inputs-v7', 'agent-github-specialist-v1'],
     2: ['agent-ob1-commitments-v4', 'agent-ob1-callback-v4', 'agent-ob1-tasks-v4',
         'agent-ob1-list-pipeline-v4', 'agent-initiative-followups-v1'],
     6: ['agent-group-b-evidence-v5', 'agent-initiative-brainstorm-specialist-v1',
@@ -101,7 +102,8 @@ def revision_copy(root):
         dest.chmod(0o555 if mode == '100755' else 0o444)
         manifest[name] = digest(blob)
     require(git('rev-parse', 'HEAD').decode().strip() == revision, 'Revision changed during freeze')
-    return dict(branch=branch, revision=revision, files=manifest, absent=absent)
+    return dict(branch=branch, revision=revision, tree=git('rev-parse', revision+'^{tree}').decode().strip(),
+                files=manifest, absent=absent)
 
 
 def verify_copy(root, files):
@@ -244,6 +246,9 @@ def review(out, live=False):
     replacements = Counter()
     outstanding, original_ids, verified_opening = set(), set(), set()
     latest_details = {}
+    input_events, scoped = Counter(), {}
+    first_receipts = {}
+    site_reads = []
     independent_plans = 0
     faults, active, seen, remaining = Counter(), {}, {}, set()
     rows, phases, samples, timings, matches = {}, {}, [], {}, {}
@@ -288,6 +293,12 @@ def review(out, live=False):
                 if value['worker_ms']>=LIMITS['worker_s']*1000: faults['slow worker']+=1
                 if value['totals'][1]!=config['runtime']['baseline'][1]: faults['unplanned post']+=1
                 phases.update(value['arrivals'])
+                for name in value['inputs']:
+                    require(name in ('profile_event','marketing_catalog','watch_observation'),'Unexpected test input')
+                    delay = {'profile_event':7245,'marketing_catalog':7305,'watch_observation':45}[name]
+                    if value['elapsed']<delay or (not input_events[name] and value['elapsed']>delay+LIMITS['heartbeat_gap_s']):
+                        faults['mistimed input '+name]+=1
+                    input_events[name]+=1
                 for v in value['primary']+value['secondary']:
                     owner, r, status = v['owner'],v['role'],v['status']
                     if v['due']>v['attempt'] or v['attempt']-v['due']>LIMITS['oldest_due_s']:
@@ -297,7 +308,24 @@ def review(out, live=False):
                         secondary_times[r].append(t)
                         continue
                     require(owner==1 and r in roles and r!='ob1','Out-of-scope receipt')
-                    if len(samples)==1:original_ids.add(v['receipt'])
+                    if len(samples)==1:
+                        original_ids.add(v['receipt'])
+                        first_receipts[r]=v
+                    # Count positive work on a limited source separately. It cannot
+                    # supply a missing complete read or bypass an acknowledgment.
+                    detail=v.get('detail',{})
+                    if r in ('profile','marketing') and status=='ready' and v['count']:
+                        name='profile_event' if r=='profile' else 'marketing_catalog'
+                        if not input_events[name]:faults['credit before import '+r]+=1
+                        elif first_receipts[r]['status']=='limited' and first_receipts[r]['source']!=v['source']:
+                            scoped.setdefault(name,v['receipt'])
+                    if r=='github' and detail.get('watch')=='observed_current':
+                        if not input_events['watch_observation'] or status!='limited' or detail.get('catalog')!='limited':
+                            faults['watch scope']+=1
+                        elif value.get('exact_watch') and first_receipts[r]['detail'].get('watch')=='awaiting_first_observation':
+                            scoped.setdefault('exact_watch',v['receipt'])
+                    if r=='brainstorm' and detail.get('briefs')=='reviewed' and v['count'] and status=='limited':
+                        scoped.setdefault('available_briefs',v['receipt'])
                     if v['status']=='ready':latest_details.pop(r,None)
                     else:latest_details[r]=v.get('detail',{})
                     cell=windows[w][r]
@@ -348,6 +376,7 @@ def review(out, live=False):
                 for x in value['private']:
                     calls+=x['calls']
                     if not x['ok']:faults['unconfirmed '+x['tool']]+=1
+                    elif x['tool']=='connected-sites.scan':site_reads.append(t)
                 if calls!=value['fixture_calls']:faults['fixture cost discrepancy']+=1
                 for entry in value['reconcile']:workflow[entry['id']]=entry['status']
                 if len(workflow)!=value['workflow_count']:faults['unexplained workflow removal']+=1
@@ -396,6 +425,10 @@ def review(out, live=False):
         if len(matches)!=len(config['cases_due']):faults['missing scenarios']+=1
         if set(phases)!={'mail','secondary_backlog','calendar_change','correction','mail_access_withdrawn'}:
             faults['missing event']+=1
+        if input_events['profile_event']!=1 or input_events['marketing_catalog']!=1 or not input_events['watch_observation']:
+            faults['source arrival']+=1
+        if set(scoped)!={'profile_event','marketing_catalog','exact_watch','available_briefs'}:
+            faults['unverified scoped review']+=1
         if any(x['status']!='approval_pending' for x in active.values()):faults['unexpected unfinished work']+=1
         if remaining:faults['unread handoffs']+=len(remaining)
         if outstanding:faults['unreviewed prior revisions']+=len(outstanding)
@@ -406,6 +439,7 @@ def review(out, live=False):
         points=[0,*series,elapsed]
         return round(max(b-a for a,b in zip(points,points[1:])),3)
     if gap(samples)>LIMITS['heartbeat_gap_s']:faults['lost heartbeat']+=1
+    if gap(site_reads)>LIMITS['attempt_gap_s']:faults['missed connected site scan']+=1
     gaps={r:gap(rows.get(r,[])) for r in roles}
     for r,g in gaps.items():
         if g>LIMITS['attempt_gap_s']:faults['role gap '+r]+=1
@@ -416,7 +450,9 @@ def review(out, live=False):
     missing=[r for r in roles if r!='ob1' and not any(c[r]['ready'] for c in windows.values())]
     # Timed coverage is never a substitute for user-level positive or semantic proof.
     state='in progress' if live else ('failed' if faults or missing else 'elapsed, individual acceptance review required')
-    return dict(state=state,revision=config['code']['revision'],through=latest,seconds=elapsed,turns=len(samples),
+    return dict(state=state,revision=config['code']['revision'],tree=config['code'].get('tree'),
+                through=latest,seconds=elapsed,turns=len(samples),source_arrivals=input_events,
+                scoped_reviews={name:dict(receipt=ident,acknowledged=ident not in remaining) for name,ident in scoped.items()},
                 oldest_heartbeat_gap=gap(samples),assessment_count=completed,opening_ack=opening,
                 opening_latest_ack=current_ack, superseded_before_read=replacements,
                 superseded_unread=sorted(outstanding), app_suggestion_plans=independent_plans,
@@ -424,6 +460,7 @@ def review(out, live=False):
                 max_db_probe_ms=max(db_ms,default=0),peak_bytes=peak,cpu_seconds=latest_cpu,role_gaps=gaps,
                 secondary_gaps={r:gap(s) for r,s in secondary_times.items()},attempts=len(seen),unread=sorted(remaining),
                 missing_complete_read=missing,coverage_details=latest_details,approved_or_pending=active,provider_fixture_calls=calls,external_spend=0,
+                verified_site_scans=len(site_reads),max_site_gap=gap(site_reads),
                 observations=observed,expected=203,elapsed_cases=len(matches),faults=faults,cold=timings,
                 windows=windows,last_digest=prev)
 

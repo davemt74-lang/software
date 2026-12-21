@@ -48,7 +48,7 @@ scope_check($claim&&vp3_github_watch_complete_v1($pdo,$claim,vp3_github_grant_v1
 [$state,$reports]=vp3_delivery_github_v5($pdo,['user'=>$one],0);
 $observed=$read('github');
 scope_check($state==='ready'&&count($reports)===1&&reset($reports)['observed']==='running'
-    &&$observed['coverage']==='limited'&&$observed['coverage_detail']===['catalog'=>'limited']
+    &&$observed['coverage']==='limited'&&$observed['coverage_detail']===['watch'=>'observed_current','catalog'=>'limited']
     &&$observed['evidence']!==$pending['evidence'],
     'one verified watch clears the pending flag while repository coverage stays limited');
 

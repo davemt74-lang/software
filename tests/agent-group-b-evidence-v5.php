@@ -374,6 +374,38 @@ $report['evidence']=vp3_role_hash_v3([$page2['items']]);
 scope_check(vp3_review_finish_v2($row,$lease,$report,$when+1)&&array_keys($page1['items'])===['task:1000','task:1001']
     &&array_keys($page2['items'])===['task:1002'],
     'two successful two-slot reads reach the third eligible brief without a new event');
+// Per-role groups wrap independently. Count each authorized member once
+// before certifying the current brief pool. No prior source texts persist.
+$epoch=hash('sha256','current brainstorm authority');
+$many=$tasks;
+foreach([1003,1004] as $task){
+    $id='task:'.$task;
+    $many[$id]=array_replace($tasks['task:1000'],['ref'=>$id,'record_id'=>$task,'revision'=>hash('sha256',$id)]);
+}
+$many['extra:1']=['ref'=>'extra:1','kind'=>'context','revision'=>hash('sha256','other')];
+$advance=static fn(array $pool,array $previous)=>vp3_brainstorm_review_page_v5($pool,$previous['positions'],$previous['scan']??[],$epoch);
+$firstPage=vp3_brainstorm_review_page_v5($many,[],[],$epoch);
+$middlePage=$advance($many,$firstPage);
+$lastPage=$advance($many,$middlePage);
+scope_check($firstPage['limited']&&$middlePage['limited']&&!$lastPage['limited']&&$lastPage['scan']===null
+    &&count($firstPage['items']+$middlePage['items']+$lastPage['items'])===6
+    &&!str_contains(json_encode($middlePage['scan']),'task:')&&$advance($many,$lastPage)['limited'],
+    'Brainstorm closes only a whole stable rotation and starts the next review without inherited credit');
+$changedPool=$many;
+$changedPool['task:1000']['revision']=hash('sha256','corrected after inspection');
+$resetPage=$advance($changedPool,$middlePage);
+scope_check($resetPage['limited']&&$advance($changedPool,$resetPage)['limited']
+    &&!$advance($changedPool,$advance($changedPool,$resetPage))['limited'],
+    'an edited earlier brief restarts coverage, retaining the position for fair discovery');
+$scopeChanged=vp3_brainstorm_review_page_v5($many,$middlePage['positions'],$middlePage['scan'],hash('sha256','new epoch'));
+$missingPosition=$middlePage;unset($missingPosition['positions']['tasks']);
+$expired=$middlePage;$expired['scan']['at']-=361;
+$modified=$middlePage;$modified['scan']['counts']['tasks']=5;
+scope_check($scopeChanged['limited']&&$advance($many,$missingPosition)['limited']&&$advance($many,$expired)['limited']
+    &&$advance($many,$modified)['limited'],'a changed authority, cursor, age or saved count cannot complete a brief rotation');
+$invalidPool=$many;unset($invalidPool['task:1000']['revision']);
+try{$advance($invalidPool,$middlePage);$rejected=false;}catch(InvalidArgumentException){$rejected=true;}
+scope_check($rejected,'a missing earlier revision invalidates the whole rotation even on a later page');
 $now=time();
 $event=static function(int $i,string $label,int $from,int $to)use($now){
     return vp3_initiative_office_entry_v1('calendar:event:'.$i,['id'=>$i,'family'=>'calendar','tool'=>'calendar.read'],

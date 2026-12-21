@@ -17,8 +17,17 @@ function vp3_evidence_discovery_v5(PDO $db,array $user,array $binding,string $ro
     $pageComplete=$page[4]??false;
     $detail=[];
     if(!$pageComplete&&$state!=='ready')$detail['native']=$state;
-    if($role==='github'&&in_array('awaiting_first_observation',array_column($reports,'observed'),true))
-        $detail['watch']='awaiting_first_observation';
+    if($role==='github'&&$reports){
+        $health=array_column($reports,'observed');
+        foreach(['awaiting_first_observation','watch_deferred','worker_busy','snapshot_unavailable'] as $reason){
+            if(in_array($reason,$health,true)){$detail['watch']=$reason;break;}
+        }
+        // Only a single, complete watch page proves the current watched set.
+        // This is independent of repository, dependency and repair discovery.
+        if($state==='ready'&&$pageComplete&&!$next&&!$offset
+            &&array_unique(array_column($reports,'source_kind'))===['watched_pull_request'])
+            $detail['watch']='observed_current';
+    }
     $count=count($reports);
     if($withCatalog){
         if(!$catalog){

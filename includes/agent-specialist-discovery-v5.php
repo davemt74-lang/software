@@ -8,18 +8,41 @@ require_once __DIR__.'/agent-role-journal-v3.php';
  * from currently permitted rows every time. Only hashes travel to the worker
  * commit, so an older position never supplies access or resurrects old text.
  */
-function vp3_brainstorm_review_page_v5(array $pool,array $positions):array
+function vp3_brainstorm_review_page_v5(array $pool,array $positions,array $prior=[],string $epoch=''):array
 {
     require_once __DIR__.'/agent-role-continuity-v3.php';
     require_once __DIR__.'/agent-initiative-specialist-evidence-v1.php';
-    $rows=[];$next=[];
+    $rows=[];$next=[];$manifest=[];$sizes=[];$now=time();
     foreach($pool as $ref=>$source){
+        if(!is_string($ref)||$ref!==($source['ref']??null)||!is_string($source['revision']??null)
+            ||!preg_match('/^[a-f0-9]{64}$/D',$source['revision']))
+            throw new InvalidArgumentException('Invalid brief revision.');
         $id=vp3_initiative_source_specialist_v1($source)??'context';
         $rows[$ref]=['specialist'=>$id];
+        $manifest[]=[$id,$ref,$source['revision']];
+        $sizes[$id]=($sizes[$id]??0)+1;
+    }
+    // Each group wraps independently. Only contiguous pages of the same ordered
+    // inputs count. Keep the cursor for fairness even when the proof has to restart.
+    $signature=vp3_role_hash_v3([$epoch,$manifest]);
+    $continuing=$epoch!==''&&is_int($prior['at']??null)&&$prior['at']<=$now
+        &&$now-$prior['at']<=VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1+60&&is_array($prior['counts']??null)
+        &&($prior['seal']??null)===vp3_role_hash_v3([$signature,$positions,$prior['counts'],$prior['at']]);
+    $counts=[];
+    foreach($sizes as $id=>$size){
+        $n=$continuing?($prior['counts'][$id]??0):0;
+        $counts[$id]=is_int($n)&&$n>=0&&$n<=$size?$n:0;
     }
     $page=vp3_role_page_v3($rows,$positions,2);
-    foreach($page as $ref=>$row)$next[$row['specialist']]=hash('sha256',$ref);
-    return ['items'=>array_intersect_key($pool,$page),'positions'=>$next,'limited'=>count($rows)>count($page)];
+    foreach($page as $ref=>$row){
+        $id=$row['specialist'];
+        $next[$id]=hash('sha256',$ref);
+        $counts[$id]=min($sizes[$id],$counts[$id]+1);
+    }
+    $limited=$counts!==$sizes;
+    $scan=$limited?['counts'=>$counts,'at'=>$now,'seal'=>vp3_role_hash_v3([$signature,$next,$counts,$now])]:null;
+    return ['items'=>array_intersect_key($pool,$page),'positions'=>$next,'limited'=>$limited,
+        'scan'=>$scan,'signature'=>$signature];
 }
 
 /** Discovery only. These roles have native planners, not generic coordination routes.
@@ -54,12 +77,12 @@ function vp3_specialist_discovery_v5(PDO $db,array $user,array $binding,string $
             require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
             $base=vp3_initiative_evidence_v1($db,$live,$now,false,[],$coverage,null,vp3_initiative_binding_agent_v1($binding),false);
             $snapshot=vp3_brainstorm_snapshot_v1($db,$live,$binding,$base,$coverage);
-            $briefPage=vp3_brainstorm_review_page_v5(vp3_brainstorm_sources_v1($base,$binding,null),$claim['brief_positions']??[]);
+            $briefPage=vp3_brainstorm_review_page_v5(vp3_brainstorm_sources_v1($base,$binding,null),
+                $claim['brief_positions']??[],$claim['brief_scan']??[],$claim['epoch']??'');
             $items=$briefPage['items'];
-            $proofs=[$snapshot['revision']];
+            $proofs=[$snapshot['revision'],$briefPage['signature']];
             $coverage=$snapshot['input_coverage'];
             // A current brief is not proof of every item in the underlying specialist's archive.
-            $coverage['briefs']=$briefPage['limited']?'limited':'ready';
         }
         foreach($items as $ref=>$item){
             if(!is_string($ref)||$ref!==($item['ref']??null)||!preg_match('/^[a-f0-9]{64}$/D',$item['revision']??''))
@@ -71,6 +94,7 @@ function vp3_specialist_discovery_v5(PDO $db,array $user,array $binding,string $
         $state=match(true){
             in_array('unavailable',$coverage,true)=>$available?'limited':'unavailable',
             in_array('limited',$coverage,true)=>'limited',
+            !empty($briefPage['limited'])=>'limited',
             !$available=>'unconfigured',
             default=>'ready',
         };
@@ -78,9 +102,11 @@ function vp3_specialist_discovery_v5(PDO $db,array $user,array $binding,string $
         foreach(['unavailable','limited','unconfigured'] as $status){
             if(in_array($status,$coverage,true)){$detail['inputs']=$status;break;}
         }
+        if(isset($briefPage))$detail['briefs']=$briefPage['limited']?'scanning':($items?'reviewed':'empty');
         return ['role'=>$role,'coverage'=>$state,'found'=>count($items),'coverage_detail'=>$detail,
-            'evidence'=>vp3_role_hash_v3([$role,$versions,$coverage,$proofs])]
-            +(isset($briefPage)?['brief_positions'=>$briefPage['positions']]:[]);
+            'evidence'=>vp3_role_hash_v3([$role,$versions,$coverage,$proofs,$state])]
+            +(isset($briefPage)?['brief_positions'=>$briefPage['positions'],'brief_scan'=>$briefPage['scan'],
+                'more_records'=>$briefPage['limited']]:[]);
     });
 }
 

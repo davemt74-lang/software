@@ -25,7 +25,7 @@ $binding=vp3_initiative_policy_v1($one,17);
 $scope=vp3_role_scope_v3($one,$binding);
 vp3_specialist_events_install_v1($pdo);
 vp3_discovery_install_v1($pdo);
-require __DIR__.'/business-profile-v5.php';
+if(!defined('VP3_TRIAL_RECOVERY_V7'))require __DIR__.'/business-profile-v5.php';
 require __DIR__.'/business-orders-v5.php';
 require __DIR__.'/business-placement-v5.php';
 require __DIR__.'/venue-transcript-v5.php';
@@ -100,6 +100,11 @@ $pdo->exec("CREATE TABLE agent_commerce_promotions_v1(id TEXT PRIMARY KEY,owner_
     agent_id INTEGER,conversation_id INTEGER,publication_revision INTEGER,public_key TEXT,status TEXT);
     CREATE TABLE agent_promotion_publications_v1(publication_id TEXT PRIMARY KEY,promotion_id TEXT,
     owner_user_id INTEGER,product_id INTEGER,agent_id INTEGER,conversation_id INTEGER)");
+if(defined('VP3_TRIAL_RECOVERY_V7')){
+    require __DIR__.'/autonomous-inputs-v7.php';
+    $pendingEvent7=trial_profile_start_v7($pdo);
+    trial_site_setup_v7($pdo);
+}
 $secondary=vp3_initiative_policy_v1($two,19);
 foreach([$one,$two] as $owner){
     vp3_agent_memory_scope_set_current_v410($owner['id'],$owner['id']===1?17:19);

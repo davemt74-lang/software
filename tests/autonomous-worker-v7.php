@@ -7,6 +7,7 @@ declare(strict_types=1);
  * review cursor. Only the product's readers, scheduler and journal do that.
  */
 if(PHP_SAPI!=='cli'||($argv[1]??null)!=='--stdio')exit(64);
+define('VP3_TRIAL_RECOVERY_V7',true);
 require __DIR__.'/fixtures/autonomous-owner-v7.php';
 
 function check7(bool $ok,string $why):void {
@@ -183,9 +184,11 @@ function prepare7(PDO $db,array $owner):array {
     foreach($jobs->fetchAll() as $job){
         $goal=json_decode($job['goal'],true,32,JSON_THROW_ON_ERROR);
         $tool=$goal['tool']??'';
-        if(!in_array($tool,['coordination.review','tasks.read','calendar.read','curiosity.analyze','image.prepare','brainstorm.explore'],true))continue;
+        if(!in_array($tool,['coordination.review','tasks.read','calendar.read','curiosity.analyze','image.prepare','brainstorm.explore',
+            'connected-sites.scan','work.prepare_private'],true))continue;
         $calls=0;
-        $result=vp3_initiative_execute_v1($db,$owner,scope_claim($owner,(int)$job['id']),
+        $claim=scope_claim($owner,(int)$job['id']);
+        $result=vp3_initiative_execute_v1($db,$owner,$claim,
             static function(string $prompt,string $protocol)use(&$calls,$db,$tool):string{
                 check7(!$db->inTransaction()&&!str_contains($prompt,'Other owner task'),'Private preparation boundary');
                 spend7();
@@ -202,8 +205,9 @@ function prepare7(PDO $db,array $owner):array {
                     default=>throw new LogicException('Unexpected provider request'),
                 };
                 return json_encode($answer,JSON_THROW_ON_ERROR);
-            },allowDelivery:false);
-        $records[]=['run'=>(int)$job['id'],'tool'=>$tool,'calls'=>$calls,'ok'=>!empty($result['ok']),
+            },allowDelivery:false,connectedSitesTransport:'trial_site_transport_v7');
+        $verified=$tool==='connected-sites.scan'?trial_site_receipt_v7($db,$claim,$goal,$result):!empty($result['ok']);
+        $records[]=['run'=>(int)$job['id'],'tool'=>$tool,'calls'=>$calls,'ok'=>$verified,
             'reason'=>$result['reason']??'unknown'];
     }
     return $records;
@@ -262,6 +266,25 @@ while(($line=fgets(STDIN))!==false){
         check7($out['executive_heartbeat'],'Executive lease unavailable');
         check7(vp3_ob1_assessment_pending_v1($pdo,$one,$binding,true),'No executive claim');
     }
+    // Leave the opening reads and their first retries undisturbed. Only add
+    // inputs. The ordinary scheduler determines when a source is checked again.
+    $out['inputs']=[];
+    if($last<7245&&$elapsed>=7245){
+        profile_analytics_period_fixture_row_v1($pdo,'profile_events',$pendingEvent7);
+        $out['inputs'][]='profile_event';
+    }
+    if($elapsed>=45&&trial_watch_v7($pdo,$one,$watched))$out['inputs'][]='watch_observation';
+    if($last<7305&&$elapsed>=7305){
+        trial_catalog_v7($pdo);
+        $out['inputs'][]='marketing_catalog';
+    }
+    if($out['inputs']){
+        $liveRoster=vp3_specialist_cycle_access_v1($pdo,$one);
+        check7(count(array_filter($liveRoster,static fn($r)=>$r['allowed']&&$r['activity_mode']==='proactive'))===28,
+            'Source import changed the active roster');
+        check7($pdo->query("SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")->fetchAll()===$schema,
+            'Source import changed the schema');
+    }
     if($last<7200&&$elapsed>=7200){
         // Silent arrival. No browser heartbeat, visibility change or owner prompt.
         coordination_fixture_gmail_observe($pdo,$one);
@@ -284,6 +307,12 @@ while(($line=fgets(STDIN))!==false){
         $out['arrivals']=['mail_access_withdrawn'=>1];
     }
     $out['primary']=inspect7($pdo,$one,$binding);
+    foreach($out['primary'] as $r){
+        if($r['role']==='github'&&($r['detail']['watch']??null)==='observed_current'){
+            $out['exact_watch']=trial_exact_observation_v7($pdo,$one,$binding);
+            check7($out['exact_watch'],'Watch lacks independent confirmation of the exact reference');
+        }
+    }
     $out['secondary']=inspect7($pdo,$two,$secondary);
     if($last<0){
         $initial=array_column($out['primary'],'receipt','role');

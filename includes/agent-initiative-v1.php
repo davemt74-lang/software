@@ -1908,7 +1908,8 @@ function vp3_initiative_failure_cause_v1(Throwable $error): string
 }
 
 /** Use the existing leased worker and commit the result with its workflow receipt. */
-function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $model=null,?array $researchTransport=null,bool $allowDelivery=true): array
+function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $model=null,?array $researchTransport=null,
+    bool $allowDelivery=true,?callable $connectedSitesTransport=null): array
 {
     $run=agent_worker_cloud_active_row_v1910($pdo,$user,$claim);
     if(!$run||$run['source_kind']!=='agent_initiative'||!in_array($run['action_capability_key'],['initiative.plan','initiative.prepare'],true)){
@@ -1923,10 +1924,10 @@ function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $
             vp3_initiative_specialist_background_v1($payload),$payload['_specialist_management']??null,true);
         vp3_role_assert_v3($pdo,$user,$payload,$run['action_capability_key']);
         if(($run['agent_id']===null?0:(int)$run['agent_id'])!==$agentId)throw new RuntimeException('Initiative Agent changed.',403);
-        return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery):array{
+        return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery,$connectedSitesTransport):array{
             if(($payload['tool']??null)==='connected-sites.scan'){
                 require_once __DIR__.'/agent-initiative-connected-sites-v1.php';
-                return vp3_initiative_connected_sites_execute_v1($pdo,$user,$claim,$run,$payload);
+                return vp3_initiative_connected_sites_execute_v1($pdo,$user,$claim,$run,$payload,$connectedSitesTransport);
             }
             return vp3_initiative_execute_scoped_v1($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery);
         });

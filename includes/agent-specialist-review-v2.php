@@ -194,10 +194,11 @@ function vp3_review_result_v2(string $id,array $snapshot):array
 function vp3_review_detail_v7(array $data):array
 {
     $safe=[];
-    foreach(['native','catalog','inputs','watch','pages'] as $field){
+    foreach(['native','catalog','inputs','watch','briefs','pages'] as $field){
         $code=$data[$field]??null;
         $allowed=match($field){
-            'watch'=>['awaiting_first_observation'],
+            'watch'=>['awaiting_first_observation','observed_current','worker_busy','watch_deferred','snapshot_unavailable'],
+            'briefs'=>['scanning','reviewed','empty'],
             'pages'=>['scanning','confirming'],
             default=>['limited','unconfigured','unavailable','queue_only'],
         };
@@ -225,6 +226,9 @@ function vp3_review_finish_v2(array &$row,string $lease,array $result,int $now):
                 ||!is_string($hash)||!preg_match('/^[a-f0-9]{64}$/D',$hash))return false;
         }
         $row['brief_positions']=$result['brief_positions'];
+        $row['brief_scan']=$result['brief_scan']??null;
+    }elseif($result['role']==='brainstorm'){
+        unset($row['brief_positions'],$row['brief_scan']);
     }
     unset($row['lease'],$row['lease_until']);
     $row['coverage']=$result['coverage'];$row['found']=$result['found'];
@@ -289,8 +293,10 @@ function vp3_review_reserve_v2(PDO $pdo,array $user,array $policy):array
                 $saved=$cycle['specialists'][$id];
                 if(in_array($id,VP3_REVIEW_PAGED_V5,true)&&($saved['role_epoch']??null)===$epoch)
                     $claims[$id]['review_offset']=$saved['review_offset']??0;
-                if($id==='brainstorm'&&($saved['role_epoch']??null)===$epoch&&is_array($saved['brief_positions']??null))
+                if($id==='brainstorm'&&($saved['role_epoch']??null)===$epoch&&is_array($saved['brief_positions']??null)){
                     $claims[$id]['brief_positions']=$saved['brief_positions'];
+                    if(is_array($saved['brief_scan']??null))$claims[$id]['brief_scan']=$saved['brief_scan'];
+                }
             }
         }
         $cycle['next_review_epoch']=vp3_review_next_v2($cycle['specialists'],$now);

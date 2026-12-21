@@ -99,14 +99,46 @@ function vp3_github_discover_v1(PDO $pdo,array $actor,int $repository,int $page=
     if(!array_is_list($list))throw new Vp3DevelopmentGitHubErrorV1('The PR list was incomplete.',503);
     $rows=array_map(static fn($p)=>vp3_dev_pr_summary_v1($p,$name),$list);vp3_github_grant_v1($pdo,$actor,$ctx['policy']['revision']);return ['items'=>$rows,'next_page'=>count($rows)===10?$page+1:null];
 }
+/**
+ * The small discovery sample cannot answer whether a named observation still
+ * exists. A targeted reread can search ten ordered pages, releasing each batch
+ * before loading another. An exhausted bound still means limited coverage.
+ */
+function vp3_github_cache_rows_v7(PDO $pdo,int $owner,bool $targeted):Generator
+{
+    $prefix='agent_github_cache_v1.'.$owner.'.';
+    $like=str_replace(['!','_','%'],['!!','!_','!%'],$prefix).'%';
+    $q=$pdo->prepare("SELECT setting_key,setting_value FROM settings
+        WHERE setting_key LIKE ? ESCAPE '!' AND setting_key>? ORDER BY setting_key LIMIT 100");
+    $after=$prefix;
+    for($page=0;$page<($targeted?10:1);++$page){
+        $q->execute([$like,$after]);
+        $batch=$q->fetchAll(PDO::FETCH_KEY_PAIR);$q->closeCursor();
+        foreach($batch as $key=>$value){
+            $after=$key;
+            yield $key=>json_decode((string)$value,true);
+        }
+        if(count($batch)<100)break;
+        unset($batch);
+    }
+}
+
 /** Native specialist discovery only reads recent, permitted observations; it never polls GitHub or starts work. */
 function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,DateTimeImmutable $now):array
 {
     require_once __DIR__.'/agent-specialist-management-v1.php';$actor=$scope['user'];
     try{$ctx=vp3_github_grant_v1($pdo,$actor);$access=vp3_specialist_management_access_v1($pdo,$actor,'github',true);if(($access['allowed']??false)!==true)return ['items'=>[],'coverage'=>'unconfigured'];}catch(Vp3DevelopmentGitHubErrorV1){return ['items'=>[],'coverage'=>'unconfigured'];}
-    if(!$ctx['policy']['agent_read'])return ['items'=>[],'coverage'=>'unconfigured'];$owner=(int)$actor['id'];$prefix='agent_github_cache_v1.'.$owner.'.';
-    $q=$pdo->prepare("SELECT setting_value FROM settings WHERE setting_key LIKE ? ESCAPE '!' LIMIT 100");$q->execute([str_replace(['!','_','%'],['!!','!_','!%'],$prefix).'%']);$items=[];
-    foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){$saved=json_decode($raw,true);$r=$saved['record']??null;if(!$r||!hash_equals($saved['stamp']??'',$ctx['stamp'])||($r['observed_epoch']??0)<$now->getTimestamp()-300)continue;
+    if(!$ctx['policy']['agent_read'])return ['items'=>[],'coverage'=>'unconfigured'];
+    $owner=(int)$actor['id'];$items=[];
+    $repositories=array_column($ctx['policy']['repositories'],'id','full_name');
+    foreach(vp3_github_cache_rows_v7($pdo,$owner,$refs!==null) as $key=>$saved){
+        $r=$saved['record']??null;
+        if(!is_array($r)||($saved['stamp']??null)!==$ctx['stamp']||!is_int($r['observed_epoch']??null)
+            ||$r['observed_epoch']<$now->getTimestamp()-300||$r['observed_epoch']>$now->getTimestamp()
+            ||!is_string($r['repository']??null)||!isset($repositories[$r['repository']])
+            ||!is_int($r['number']??null)||$r['number']<1||!is_string($r['head']??null)
+            ||!preg_match('/^[a-f0-9]{40}$/D',$r['head'])
+            ||$key!==vp3_github_cache_key_v1($owner,(int)$repositories[$r['repository']],$r['number']))continue;
         $ref=hash('sha256',$r['repository'].'|'.$r['number'].'|'.$r['head']);if($refs!==null&&!in_array($ref,$refs,true))continue;
         $summary='PR #'.$r['number'].' in '.$r['repository'].': '.$r['state'].'. '.$r['counts']['success'].' checks passed; '.$r['counts']['failure'].' failed. Observed head '.$r['head'].'.';
         $investigation=$saved['investigation']??null;$nextStep='Review the current GitHub evidence. Coding changes use the existing reviewed coding workflow.';
@@ -116,6 +148,7 @@ function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,D
         $material=[$ctx['stamp'],$r['repository'],$r['number'],$r['head'],$r['state'],$r['counts'],$r['checks'],$r['workflows']];if($investigation!==null)$material[]=$investigation;
         $items['github:'.$ref]=['specialist'=>'github','ref'=>'github:'.$ref,'revision'=>hash('sha256',json_encode($material,JSON_THROW_ON_ERROR)),'title'=>vp3_dev_pr_text_v1($r['title'],160),'summary'=>$summary,
             'trigger'=>'progress','status'=>$r['state'],'priority'=>in_array($r['state'],['failure','conflict','changes_requested'],true)?'high':'normal','next_step'=>$nextStep,'question'=>'','url'=>url('/github-workspace.php'),'presentation_owner'=>'coordination'];
+        if($refs!==null&&count($items)===count($refs))break;
     }
     require_once __DIR__.'/agent-github-repair-tracking-v1.php';
     $items=vp3_coordination_github_repairs_v1($pdo,$scope,$refs)+$items;
@@ -124,5 +157,13 @@ function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,D
         require_once __DIR__.'/chat-github-dependencies-v1.php';
         $items=vp3_coordination_github_dependencies_v1($pdo,$scope,$refs)+$items;
     }
-    return ['items'=>array_slice($items,0,8,true),'coverage'=>$refs!==null&&count($items)===count($refs)&&count($items)<=8?'ready':'limited'];
+    try{
+        $current=vp3_github_grant_v1($pdo,$actor);
+        if($current['stamp']!==$ctx['stamp']||empty($current['policy']['agent_read'])
+            ||empty(vp3_specialist_management_access_v1($pdo,$actor,'github',true)['allowed']))
+            return ['items'=>[],'coverage'=>'unconfigured'];
+    }catch(Vp3DevelopmentGitHubErrorV1){return ['items'=>[],'coverage'=>'unconfigured'];}
+    $exact=$refs!==null&&count($items)===count($refs)&&count($items)<=8;
+    if($exact)foreach($refs as $ref)if(!is_string($ref)||!isset($items['github:'.$ref]))$exact=false;
+    return ['items'=>array_slice($items,0,8,true),'coverage'=>$exact?'ready':'limited'];
 }

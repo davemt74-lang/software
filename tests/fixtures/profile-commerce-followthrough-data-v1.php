@@ -6,10 +6,8 @@ require_once __DIR__.'/profile-analytics-period-data-v1.php';
 require_once dirname(__DIR__,2).'/includes/profile-commerce-followthrough-ref-v1.php';
 require_once dirname(__DIR__,2).'/includes/profile-promotion-capture-v1.php';
 
-function profile_commerce_followthrough_fixture_v1(PDO $pdo,int $owner=1,int $privateAgent=7,int $privateChat=11): array
+function profile_commerce_fixture_schema_v7(PDO $pdo): void
 {
-    $base=profile_analytics_period_fixture_v1($pdo,$owner,$privateAgent,$privateChat);
-    $publicAgent=$privateAgent>0?$privateAgent:99007;
     $integer='BIGINT NOT NULL DEFAULT 0';$text="VARCHAR(255) NOT NULL DEFAULT ''";$json='TEXT NULL';
     $tables=[
         'user_media_assets'=>['id'=>'BIGINT PRIMARY KEY','user_id'=>$integer,'media_type'=>$text,'mime_type'=>$text,'source'=>$text,'title'=>$text,'file_path'=>$text,
@@ -26,9 +24,15 @@ function profile_commerce_followthrough_fixture_v1(PDO $pdo,int $owner=1,int $pr
     ];
     foreach($tables as $table=>$columns)profile_analytics_period_fixture_table_v1($pdo,$table,$columns);
     profile_promotion_capture_install_v1($pdo);
+}
+
+/** Seed the offer independently of account permissions, historic payments and Profile replies. */
+function profile_commerce_fixture_catalog_v7(PDO $pdo,int $owner,int $privateAgent,int $privateChat,int $cutoff): array
+{
+    profile_commerce_fixture_schema_v7($pdo);
     $date=static fn(int $stamp):string=>gmdate('Y-m-d H:i:s',intdiv($stamp,1000));
     $jsonEncode=static fn(array $value):string=>json_encode($value,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-    $cutoff=$base['cutoff'];$current=($cutoff-86400+36000)*1000;$previous=($cutoff-172800+36000)*1000;
+    $current=($cutoff-86400+36000)*1000;$previous=($cutoff-172800+36000)*1000;
     $pub=str_repeat('1',32);$newPub=str_repeat('2',32);$creative=substr(hash('sha256','followthrough-original-creative'),0,32);$newCreative=substr(hash('sha256','followthrough-current-creative'),0,32);
     $draft=hash('sha256','followthrough-original-draft');$newDraft=hash('sha256','followthrough-current-draft');$product=992101;
     foreach([[996001,'old product photo','product_source','old source'],[996002,'old reviewed creative','promotion_design','old output'],
@@ -60,6 +64,18 @@ function profile_commerce_followthrough_fixture_v1(PDO $pdo,int $owner=1,int $pr
     }
     profile_analytics_period_fixture_row_v1($pdo,'agent_product_launches_v1',['product_id'=>$product,'owner_user_id'=>$owner,'agent_id'=>$privateAgent,'conversation_id'=>$privateChat,'draft_key'=>$newDraft,'creative_id'=>$newCreative,'last_stage'=>'published'],'product_id');
 
+    return compact('product','pub','newPub','creative','newCreative','draft','newDraft');
+}
+
+function profile_commerce_followthrough_fixture_v1(PDO $pdo,int $owner=1,int $privateAgent=7,int $privateChat=11): array
+{
+    $base=profile_analytics_period_fixture_v1($pdo,$owner,$privateAgent,$privateChat);
+    $publicAgent=$privateAgent>0?$privateAgent:99007;
+    $date=static fn(int $stamp):string=>gmdate('Y-m-d H:i:s',intdiv($stamp,1000));
+    $jsonEncode=static fn(array $value):string=>json_encode($value,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    $cutoff=$base['cutoff'];$current=($cutoff-86400+36000)*1000;$previous=($cutoff-172800+36000)*1000;
+    ['product'=>$product,'pub'=>$pub,'newPub'=>$newPub,'creative'=>$creative,'newCreative'=>$newCreative,
+        'draft'=>$draft,'newDraft'=>$newDraft]=profile_commerce_fixture_catalog_v7($pdo,$owner,$privateAgent,$privateChat,$cutoff);
     // Native session keys are canonical browser hashes, never mutable CRM identity.
     $session=['id'=>990011,'owner_user_id'=>$owner,'session_key'=>hash('sha256','followthrough-native-session'),'visitor_user_id'=>98002,'identity_disclosed'=>1];
     profile_analytics_period_fixture_row_v1($pdo,'profile_visit_sessions',$session);

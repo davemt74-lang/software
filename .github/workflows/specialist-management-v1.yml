@@ -12,6 +12,10 @@ on:
       - '**/agent-group-*'
       - 'tests/agent-handoff-v7.php'
       - 'tests/agent-source-recovery-v7.php'
+      - 'tests/agent-trial-inputs-v7.php'
+      - 'tests/fixtures/autonomous-inputs-v7.php'
+      - 'tests/autonomous-worker-v7.php'
+      - 'tests/autonomous-trial-v7.py'
       - 'tests/fixtures/inspection-inbox-v7.php'
       - 'tests/fixtures/autonomous-owner-v7.php'
       - '**/agent-owner-*-v6.php'
@@ -133,6 +137,7 @@ jobs:
         run: |
           php tests/agent-handoff-v7.php
           php tests/agent-source-recovery-v7.php
+          php tests/agent-trial-inputs-v7.php
           php tests/agent-research-leads-v5.php
           php tests/agent-research-rotation-v5.php
           php tests/transcript-conversation-v1.php
