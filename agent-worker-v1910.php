@@ -8,6 +8,7 @@ if(PHP_SAPI!=='cli'){
 
 require_once __DIR__.'/includes/agent-worker-health-v1.php';
 if(!defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY')){
+    define('VP3_CLOUD_RUNNER_ACTIVE_V1',true);
     $vp3RunnerDir=__DIR__.'/private/runtime-v125/workers';
     if(!isset($argv)||!is_array($argv)){
         vp3_runner_entry_v1($vp3RunnerDir,'missing_arguments');
@@ -32,6 +33,13 @@ if(!defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY')){
     if(count($vp3Executors)>1||!in_array($vp3Entry,['all','profile','minute','cloud','homeserver'],true)){
         vp3_runner_entry_v1($vp3RunnerDir,'invalid_executor');
         fwrite(STDERR,"Invalid --executor. Use one executor per command.\n");
+        exit(2);
+    }
+    // A normal minute sweep is never permission to dial. This flag is
+    // explicitly set by an operator in place of a separate dispatch cron.
+    $callOptions=array_values(array_filter($argv,static fn($v)=>str_starts_with($v,'--scheduled-calls')));
+    if($callOptions&&($vp3Entry!=='minute'||$callOptions!==['--scheduled-calls=dispatch'])){
+        fwrite(STDERR,"Use --scheduled-calls=dispatch only with --executor=minute.\n");
         exit(2);
     }
     if($vp3Entry==='minute'&&!in_array('--loop',$argv,true)){
@@ -96,7 +104,14 @@ function agent_worker_runner_owner_ids_v1910(PDO $pdo,int $limit=50): array
 function agent_worker_runner_lock_v1910(string $executor='all'): mixed
 {
     $dir=agent_runtime_v125_dir('workers');
-    $path=$dir.($executor==='profile'?'/profile-handoff-pa3.lock':'/distributed-v1910.lock');
+    // The primary and backup short pass exclude each other. The broad job
+    // runner still serializes mission scheduling and general Cloud dispatch.
+    $path=$dir . match($executor){
+        'profile'=>'/profile-handoff-pa3.lock',
+        'minute'=>'/minute-sweep-v1.lock',
+        default=>'/distributed-v1910.lock',
+    };
+    if(is_link($path))return null;
     $fh=@fopen($path,'c+');
     if(!$fh)return null;
     @chmod($path,0600);
@@ -174,7 +189,7 @@ function agent_worker_full_maintenance_v1910(PDO $pdo,int $ownerLimit,array &$co
     $counts['profile_reply_notifications']=agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit);
 }
 
-function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLimit): array
+function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLimit,?callable $releaseSweep=null): array
 {
     if($executor==='profile'){
         require_once __DIR__.'/includes/profile-agent-handoff-pa3.php';
@@ -186,7 +201,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
     $ready=false;
     $minute=$executor==='minute';
     if($minute){
-        // Same queue, locking and permissions as the full Cloud pass. No profile
+        // Same durable claims and permissions as the full Cloud pass. No profile
         // calls, test mode, publishing, retention, or HomeServer work here.
         $ownerLimit=min(3,$ownerLimit);
         $executor='cloud';
@@ -231,6 +246,20 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 $counts['failed']++;
                 agent_runtime_v125_trace('worker.maintenance_failed',['error_class'=>get_class($e)]);
             }
+        }
+    }
+    if($minute){
+        // Followups, mailbox claims and the Initiative sweep are committed.
+        // Never hold the short lock across a provider call. A concurrent full
+        // run continues to own the general queue, while private Chat handoffs
+        // below can proceed under their own guard and durable workflow lease.
+        $dispatch=agent_worker_runner_lock_v1910('cloud');
+        if($releaseSweep!==null)$releaseSweep();
+        if(!$dispatch){
+            $counts['dispatch_deferred']=true;
+            $counts['completion_alerts']=vp3_agent_runner_push_tick_v1($pdo,'event');
+            $counts['completed_at']=gmdate('c');
+            return $counts;
         }
     }
     agent_worker_runner_observe_v1910('dispatch');
@@ -414,12 +443,26 @@ $pdo=db();
 $started=$executor==='minute'?$vp3MinuteStart:microtime(true);
 if($executor==='minute')$vp3MinuteStep('delivery');
 $pushCheck=vp3_agent_runner_push_tick_v1($pdo,$executor);
+// Scheduled calls are independently authorized and observed. Run them
+// outside the agent lock so a model or a stalled sweep cannot delay a call.
+$scheduledCalls=null;
+if($executor==='minute'&&!empty($callOptions)){
+    try{
+        require_once __DIR__.'/includes/agent-operator-schedule-runner-v1.php';
+        $scheduledCalls=vp3_operator_schedule_run_v1($pdo,'dispatch');
+    }catch(Throwable){
+        $scheduledCalls=['errors'=>1];
+        if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();
+        vp3_phone_worker_observe_v1(true,'failed','dispatch');
+        fwrite(STDERR,"Operator scheduling unavailable. Check the Phone worker status.\n");
+    }
+}
 if($executor==='minute')$vp3MinuteStep('lock');
 $lock=agent_worker_runner_lock_v1910($executor);
 if(!$lock){
     agent_worker_runner_observe_v1910('busy','busy');
     if($executor==='minute'){$vp3MinuteStep('result');vp3_minute_observe_v1('busy',$started);}
-    fwrite(STDOUT,json_encode(['ok'=>true,'reason'=>'runner_already_active','build'=>VP3_AGENT_WORKER_RUNNER_V1910]).PHP_EOL);exit(0);}
+    fwrite(STDOUT,json_encode(['ok'=>true,'reason'=>'runner_already_active','build'=>VP3_AGENT_WORKER_RUNNER_V1910]).PHP_EOL);exit(empty($scheduledCalls['errors'])?0:1);}
 
 if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
     agent_worker_runner_observe_v1910('bootstrap','unavailable');
@@ -436,7 +479,11 @@ if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
 
 if($executor==='minute')$vp3MinuteStep('sweep');
 do{
-    try{$cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit);}
+    try{
+        $cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit,static function()use(&$lock):void{
+            if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
+        });
+    }
     catch(Throwable $e){
         if($executor==='minute'){$vp3MinuteStep('result');vp3_minute_observe_v1('failed',$started);}
         throw $e;
@@ -444,20 +491,21 @@ do{
     if($executor==='minute'){
         $limited=$cycle['failed']>0 || array_intersect([$pushCheck,$cycle['inbox_alerts'],$cycle['completion_alerts']],['unavailable','transport_unavailable']);
         $vp3MinuteStep('result');
-        vp3_minute_observe_v1($limited?'limited':'completed',$started);
+        vp3_minute_observe_v1($limited?'limited':'completed',$started,dispatchDeferred:!empty($cycle['dispatch_deferred']));
     }
     agent_worker_runner_observe_v1910('complete',$cycle['failed']>0||($executor==='minute'&&$limited)?'partial':'');
+    if($scheduledCalls!==null)$cycle['scheduled_calls']=$scheduledCalls;
     if($pushCheck!==null)$cycle['notification_backup']=$pushCheck;
     fwrite(STDOUT,json_encode(['ok'=>true,'executor'=>$executor,'cycle'=>$cycle,'build'=>VP3_AGENT_WORKER_RUNNER_V1910],JSON_UNESCAPED_SLASHES).PHP_EOL);
     // Never keep the shared runner lock during a Chat handoff. Chat work
     // rechecks its own lock, durable claims and permissions independently.
-    flock($lock,LOCK_UN);fclose($lock);
+    if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
     if(in_array($executor,['all','cloud','minute'],true)){
         try{
             require_once __DIR__.'/includes/agent-initiative-runtime-v1.php';
             require_once __DIR__.'/includes/agent-initiative-wake-v1.php';
-            if($executor==='minute'&&function_exists('vp3_response_minute_v1')){
-                try{vp3_response_minute_v1($pdo);}
+            if(function_exists('vp3_response_minute_v1')){
+                try{vp3_response_minute_v1($pdo,immediate:true);}
                 catch(Throwable){agent_runtime_v125_trace('initiative.short_handoff_deferred',[]);}
             }
             vp3_initiative_wake_drain_v1($pdo);
@@ -473,3 +521,4 @@ do{
         $pushCheck=vp3_agent_runner_push_tick_v1($pdo,$executor);
     }
 }while($loop);
+if(!empty($scheduledCalls['errors']))exit(1);

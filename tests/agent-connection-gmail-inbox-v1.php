@@ -219,6 +219,29 @@ try {
     inbox_check($completedScan['total'] === 5 && $completedScan['important'] === 1 && $completedScan['replies'] === 1
         && is_string($completedScan['at']) && !$completedScan['in_progress'],
         'the completed scan reports deduplicated totals across all verified provider pages');
+    $conflict=static function(){
+        $e=new PDOException('PRIVATE_DATABASE_DETAIL');
+        $e->errorInfo=['HY000',1205,'PRIVATE_SQL'];
+        throw $e;
+    };
+    $due();
+    $historyResponses=[$conflict,$conflict];
+    $beforeConflict=count($notices());
+    $sweep();
+    $busy=$reviewRow();
+    $retryAt=agent_commerce_date_pa2($busy['next_check_at']);
+    inbox_check($busy['scan_failure']==='storage_busy'&&$busy['history_id']===$latest&&empty($busy['claim_key'])
+        &&$retryAt>time()&&$retryAt<=time()+31&&!$historyResponses&&count($notices())===$beforeConflict,
+        'two contention failures retain the cursor and make the original mailbox due next minute');
+    $retryDetail=agent_connection_gmail_diagnostics_scan_v1($pdo,['policy'=>$busy],['state'=>'retrying']);
+    inbox_check(str_contains($retryDetail[1],'database was busy')&&!str_contains(json_encode([$retryDetail,$monitor()]),'PRIVATE_'),
+        'only a safe storage category reaches the scan report');
+    $due();
+    $historyResponses=[$conflict,$history([],$latest)];
+    $sweep();
+    inbox_check(!$historyResponses&&$reviewRow()['last_status']==='checked'&&empty($reviewRow()['scan_failure'])
+        &&$reviewRow()['history_id']===$latest&&count($notices())===$beforeConflict,
+        'one transient conflict recovers in the same claim with no duplicated delivery');
     $beforeUpgradeCursor = $reviewRow()['history_id'];
     $pdo->exec('ALTER TABLE agent_connection_gmail_inbox_v1 DROP COLUMN scan_result_json, DROP COLUMN scheduled_scan_result_json');
     inbox_check(!array_key_exists('scheduled_scan',$monitor()),'pre-upgrade inbox status remains readable');

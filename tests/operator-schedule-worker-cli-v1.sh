@@ -6,7 +6,7 @@ php_bin="${PHP_BINARY:-php}"
 fixture="$(mktemp -d)"
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir "$fixture/includes"
-cp "$root/phone-operator-schedule-worker.php" "$fixture/"
+cp "$root/phone-operator-schedule-worker.php" "$root/agent-worker-v1910.php" "$fixture/"
 for file in "$root"/includes/*; do
     ln -s "$file" "$fixture/includes/"
 done
@@ -42,6 +42,28 @@ cmp prepare-health.json "$heartbeat"
 if worker --preview-dispatch extra; then exit 1; else test "$?" = 2; fi
 cmp prepare-health.json "$heartbeat"
 worker --dispatch > dispatch.json
+# The minute worker can run the authorized schedule even if the general job
+# schema is not installed. Carrier and networking functions stay disabled.
+cp "$heartbeat" before-combined.json
+minute() {
+    "$php_bin" -d session.save_path="$fixture" -d display_errors=stderr -d allow_url_fopen=0 \
+        -d disable_functions=curl_init,fsockopen,stream_socket_client agent-worker-v1910.php --executor=minute "$@"
+}
+if minute --scheduled-calls > bad.json; then exit 1; else test "$?" = 2; fi
+if minute > ordinary.json; then exit 1; else test "$?" = 3; fi
+cmp before-combined.json "$heartbeat"
+rm "$heartbeat"
+if minute --scheduled-calls=dispatch > combined.json; then exit 1; else test "$?" = 3; fi
+"$php_bin" -r '$h=json_decode(file_get_contents("private/phone-recordings-v1/schedule-worker-health.json"),true);
+    if($h["mode"]!=="dispatch"||$h["outcome"]!=="completed")exit(1);'
+"$php_bin" -d session.save_path="$fixture" -r '
+    require "includes/bootstrap.php";require "includes/agent-operator-schedule-runner-v1.php";
+    $dir="private/phone-recordings-v1/";
+    $lock=fopen($dir."schedule-worker.lock","c");flock($lock,LOCK_EX);
+    $prior=file_get_contents($dir."schedule-worker-health.json");
+    if(empty(vp3_operator_schedule_run_v1(db(),"prepare")["busy"])||file_get_contents($dir."schedule-worker-health.json")!==$prior)exit(1);
+'
+echo 'PASS explicit combined schedule, no implicit calls, shared dispatch guard and independent receipt'
 worker --dispatch > repeat.json
 "$php_bin" -r '
     function readJson($file){return json_decode(file_get_contents($file),true,512,JSON_THROW_ON_ERROR);}

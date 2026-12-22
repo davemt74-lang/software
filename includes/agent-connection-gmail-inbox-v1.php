@@ -591,7 +591,14 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
         }
         $next = match ($status) {
             'restart_required'=>null,
-            'retrying'=>($scan['failure'] ?? '') === 'page_expired' ? $now : gmdate('Y-m-d H:i:s',time()+900),
+            'retrying'=>match($scan['failure']??''){
+                'page_expired'=>$now,
+                // A single lock conflict used to cost an entire 15-minute
+                // provider cooldown. Keep repeated failures on bounded backoff.
+                'storage_busy','storage_connection','storage'=>gmdate('Y-m-d H:i:s',time()+
+                    (($live['scan_failure']??null)===$scan['failure']?300:30)),
+                default=>gmdate('Y-m-d H:i:s',time()+900),
+            },
             default=>gmdate('Y-m-d H:i:s',time()+(!empty($scan['more']) || !empty($scan['resume_catchup']) ? 0 : 300)),
         };
         // A signal can arrive while the timer owns the claim, after its
@@ -688,6 +695,33 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
     });
 }
 
+// Only classify driver codes. SQL text, account identifiers and message content
+// must never enter DDD or the scheduled scan receipt.
+function vp3_gmail_storage_failure_v1(PDOException $error):string
+{
+    $state=(string)($error->errorInfo[0]??$error->getCode());
+    $number=(int)($error->errorInfo[1]??0);
+    return match(true){
+        $state==='40001',in_array($number,[5,6,1205,1213,3572],true)=>'storage_busy',
+        in_array($state,['42S02','42S22'],true),in_array($number,[1054,1146],true)=>'storage_schema',
+        str_starts_with($state,'08'),in_array($number,[2002,2006,2013],true)=>'storage_connection',
+        default=>'storage',
+    };
+}
+
+/** The only replayable stages are read-only scans and a rolled-back receipt
+ * transaction. Keep the original claim, cursor, grant and expiry throughout. */
+function vp3_gmail_claimed_step_v1(PDO $pdo,array $policy,string $claim,callable $step):mixed
+{
+    try{return $step();}
+    catch(PDOException $error){
+        if($pdo->inTransaction()||vp3_gmail_storage_failure_v1($error)!=='storage_busy')throw $error;
+        usleep(50000);
+        if(!agent_connection_gmail_inbox_claim_current_v1($pdo,$policy,$claim))throw $error;
+        return $step();
+    }
+}
+
 /** Process one exact due checkpoint outside inbox state locks. Null means the claim changed. */
 function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?callable $http=null, bool $background=true,
     bool $checkArrivalsNow=false, ?array &$outcome=null): ?bool
@@ -734,22 +768,29 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
                     // A pending Database Upgrade or watch outage must leave polling operational.
                     error_log('VP3 Gmail watch renewal unavailable ('.get_class($error).')');
                 }
-                $scan = agent_connection_gmail_inbox_scan_v1($pdo,$policy,$claim,$access['access_token'],$http,$connection['account_email'],$catchupRetry);
+                $scan=vp3_gmail_claimed_step_v1($pdo,$policy,$claim,
+                    static function()use($pdo,$policy,$claim,$access,$http,$connection,&$catchupRetry):array{
+                        $catchupRetry=null;
+                        return agent_connection_gmail_inbox_scan_v1($pdo,$policy,$claim,$access['access_token'],$http,
+                            $connection['account_email'],$catchupRetry);
+                    });
                 if (agent_connection_gmail_inbox_triage_enabled_v1($pdo,$policy)) {
                     require_once __DIR__.'/agent-email-triage-inbox-v1.php';
-                    $scan = agent_email_triage_enrich_inbox_v1($pdo,$policy,$scan,$access['access_token'],$http,$claim);
+                    $scan=vp3_gmail_claimed_step_v1($pdo,$policy,$claim,
+                        static fn()=>agent_email_triage_enrich_inbox_v1($pdo,$policy,$scan,$access['access_token'],$http,$claim));
                     if (($scan['status'] ?? null) === 'checked' && empty($scan['more']) && empty($scan['activity_deferred'])) {
                         require_once __DIR__.'/agent-connection-gmail-inbox-activity-v1.php';
-                        $scan['activity'] = agent_connection_gmail_inbox_activity_scan_v1($pdo,$policy,$access['access_token'],
-                            $connection['account_email'],
-                            static fn(): bool => agent_connection_gmail_inbox_claim_current_v1($pdo,$policy,$claim),$http);
+                        $scan['activity']=vp3_gmail_claimed_step_v1($pdo,$policy,$claim,
+                            static fn()=>agent_connection_gmail_inbox_activity_scan_v1($pdo,$policy,$access['access_token'],
+                                $connection['account_email'],
+                                static fn():bool=>agent_connection_gmail_inbox_claim_current_v1($pdo,$policy,$claim),$http));
                     }
                 }
             }
         }
     } catch (Throwable $error) {
         $failure = match (true) {
-            $error instanceof PDOException => 'storage',
+            $error instanceof PDOException => vp3_gmail_storage_failure_v1($error),
             $error instanceof AgentConnectionGmailExceptionV1 => match ($error->getCode()) {
                 429 => 'provider_throttled', 401,403 => 'provider_access',
                 500,502,503,504 => $error->providerError === 'upstream_server' ? 'provider_unavailable' : 'provider_read',
@@ -766,7 +807,10 @@ function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?calla
     }
     try {
         if ($catchupRetry !== null) $scan['catchup_retry'] = $catchupRetry;
-        return agent_connection_gmail_inbox_finish_v1($pdo,$policy,$claim,$scan,$outcome);
+        return vp3_gmail_claimed_step_v1($pdo,$policy,$claim,
+            static function()use($pdo,$policy,$claim,$scan,&$outcome):bool{
+                return agent_connection_gmail_inbox_finish_v1($pdo,$policy,$claim,$scan,$outcome);
+            });
     } catch (Throwable $error) {
         // Finalization rolled back. Only the still-current lease may record this outcome.
         [$fields,$values] = agent_connection_gmail_scan_result_write_v1($policy,$trigger,

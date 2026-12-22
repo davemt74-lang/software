@@ -199,7 +199,7 @@ function vp3_minute_launch_v1(int $now,string $directory): array
 
 /** The minute runner has its own evidence. Event wakes and web polls cannot
  * mask a missed scheduled run. Busy is a check-in, never a successful sweep. */
-function vp3_minute_observe_v1(string $outcome,float $started,?string $directory=null,bool $recovery=false,?int $expectedSeconds=null):void
+function vp3_minute_observe_v1(string $outcome,float $started,?string $directory=null,bool $recovery=false,?int $expectedSeconds=null,bool $dispatchDeferred=false):void
 {
     $period=$recovery?60:($expectedSeconds??(defined('VP3_SCHEDULE_SECONDS_V1')?VP3_SCHEDULE_SECONDS_V1:60));
     if(!in_array($period,[60,300,900],true))return;
@@ -231,6 +231,7 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
             }else $record=['at'=>$at,'outcome'=>$outcome,'duration_ms'=>max(0,(int)round((microtime(true)-$started)*1000)),
                 'previous_success'=>$outcome==='completed'&&$last>0&&$last<$at?$last:$previous,
                 'success'=>$outcome==='completed'?$at:$last];
+            if($record['at']===$at?$dispatchDeferred:!empty($old['dispatch_deferred']))$record['dispatch_deferred']=true;
             $record['expected_seconds']=$period;
             if($revision!=='')$record['revision']=$revision;
             rewind($file);
@@ -296,7 +297,7 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
         $regular=$gap!==null&&($period===60?($gap>=40&&$gap<=90):abs($gap-$period)<=min(60,$period/10));
         return vp3_minute_pending_v1(['state'=>$now-$row['at']>$expires?'overdue':$row['outcome'],'age'=>$now-$row['at'],
             'expected_seconds'=>$period,
-            'interval_seconds'=>$gap,
+            'interval_seconds'=>$gap,'dispatch_deferred'=>($row['dispatch_deferred']??false)===true,
             'cadence_verified'=>!$recovery&&$row['outcome']==='completed'&&$regular&&$now-$row['success']<=$expires,
             'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null],$now,$directory,$recovery,$row['revision']??null);
     }catch(Throwable){return $none;}

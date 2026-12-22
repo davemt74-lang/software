@@ -156,7 +156,7 @@ function vp3_initiative_wake_consume_v1(PDO $pdo,string $key):string
                 $record['replacement']=$replacement;
                 try{
                     require_once __DIR__.'/agent-initiative-response-v1.php';
-                    $result=vp3_response_execute_v1($pdo,$user,$agent,$cid,$revision,$replacement,false);
+                    $result=vp3_response_refreshed_v1($pdo,$user,$agent,$cid,$revision,$replacement);
                 }catch(Throwable){$record['continuation']='deferred';}
             }elseif(!empty($result['ok'])&&($result['step']??'')==='assessment'&&$record['run']>0){
                 // One bounded continuation, using the current Chat lock. The

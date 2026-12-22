@@ -1650,6 +1650,7 @@
         if(minute.host_overdue===true)
           rows.push(['Host schedule','The host is checking less often than requested. Check the cron interval.']);
       }
+      if(minute.dispatch_deferred===true)rows.push(['General queue','Another worker held the dispatch lock during the short sweep']);
       rows.push([shared?(period/60)+'-minute worker':minute.state==='never_seen'?'Scheduled short worker':'One-minute worker',minute.state.replaceAll('_',' ')],
         ['Last complete short pass',time(minute.last_success)]);
       if(Number.isSafeInteger(minute.interval_seconds)&&minute.interval_seconds>0)

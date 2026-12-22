@@ -93,7 +93,11 @@ function request_performance_snapshot_v1(): bool
     }
     if($method!=='POST')return false;
     $reads=match($route){
-        'api/cognitive-presentation-v510.php'=>['initiative_tick','voice_candidates','voice_claim','voice_finish'],
+        // Receipt and activity updates persist in SQL. Authenticate and recheck the
+        // live session, then keep all DB work and maintenance outside its lock.
+        'api/agent-chat-read-v1.php'=>['acknowledge'],
+        'api/cognitive-presentation-v510.php'=>['initiative_tick','voice_candidates','voice_claim','voice_finish',
+            'interaction','digest_ack','voice_delivered','voice_suppressed'],
         'api/agent-activity-v94.php'=>['heartbeat','snapshot','voice_health'],
         'api/agent-proactive-v93.php'=>['list','tasks'],
         'api/agent-phone-shell-v1.php'=>['activity'],

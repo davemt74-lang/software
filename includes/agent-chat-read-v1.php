@@ -103,7 +103,7 @@ function vp3_chat_read_scope_v1(PDO $pdo,array $user,int $agentId,int $conversat
     $principal=vp3_agent_chat_principal_v380($user,$agent);
     $live=vp3_capability_live_user_v1($pdo,$user,$principal,[],null);
     if(!has_permission('account.access',$live))throw new RuntimeException('forbidden',403);
-    if(!vp3_agent_chat_conversation_v380($pdo,$conversationId,(int)$live['id'],$agent,$forUpdate)){
+    if(!vp3_agent_chat_conversation_v380($pdo,$conversationId,(int)$live['id'],$agent,$forUpdate&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')){
         throw new RuntimeException('conversation_not_found',404);
     }
     return $live;

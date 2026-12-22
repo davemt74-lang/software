@@ -28,7 +28,7 @@ function vp3_initiative_runtime_context_v1(PDO $pdo,array $user,int $agentId,int
 
 /** Server-only selector: never release another Agent, policy or job family. */
 function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $policy,bool $pending=false,bool $executingOnly=false,
-    bool $savedOnly=false,bool $coordinationOnly=false,bool $claimableOnly=false,?string $opportunityLane=null,bool $failuresOnly=false): array
+    bool $savedOnly=false,bool $coordinationOnly=false,bool $claimableOnly=false,?string $opportunityLane=null,bool $failuresOnly=false,int $exactRun=0): array
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $value=static function(string $path)use($sqlite):string{
@@ -49,13 +49,19 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     $order=$pending?'ASC':'DESC';
     $lane=$value('$.opportunity_lane');
     if($opportunityLane!==null)$states.=" AND $lane=?";
+    // Filter an approved handoff before LIMIT. A busy Chat may have more than
+    // 25 due rows. All owner, binding, due and lease predicates still apply.
+    if($exactRun>0)$states.=' AND r.id=?';
     $oldest=vp3_initiative_db_wall_epoch_sql_v1($pdo,'r.created_at');
     $agedCutoff=time()-120;
     $longWaitCutoff=time()-3600;
+    $briefCutoff=time()-60;
     $priority=$pending?"CASE
         WHEN ".$value('$.followthrough')." IS NOT NULL THEN 0
-        WHEN $lane IN ('brainstorm','curiosity_analysis') AND ($oldest+0)<=$longWaitCutoff THEN 1
-        WHEN $lane IN ('brainstorm','curiosity_analysis') THEN CASE WHEN ($oldest+0)<=$agedCutoff THEN 8 ELSE 10 END
+        WHEN $lane='brainstorm' THEN CASE WHEN ($oldest+0)<=$agedCutoff THEN 1
+            WHEN ($oldest+0)<=$briefCutoff THEN 7 ELSE 9 END
+        WHEN $lane='curiosity_analysis' AND ($oldest+0)<=$longWaitCutoff THEN 1
+        WHEN $lane='curiosity_analysis' THEN CASE WHEN ($oldest+0)<=$agedCutoff THEN 8 ELSE 10 END
         WHEN ($oldest+0)<=$agedCutoff THEN 1
         WHEN r.source_key LIKE 'coordination:%' AND ".$value('$.coordination_route.specialist')."='casual' THEN 9
         WHEN r.source_key LIKE 'connected-sites-scan:%' THEN 9
@@ -78,6 +84,7 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     $stmt=$pdo->prepare($sql);
     $params=[$uid,(string)$agentId,(string)($policy['conversation_id']??0),(string)($policy['revision']??'')];
     if($opportunityLane!==null)$params[]=$opportunityLane;
+    if($exactRun>0)$params[]=$exactRun;
     $stmt->execute($params);
     return array_values(array_filter($stmt->fetchAll(PDO::FETCH_ASSOC),static function(array $run)use($policy):bool{
         $payload=json_decode((string)($run['goal']??''),true);

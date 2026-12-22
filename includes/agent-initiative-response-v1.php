@@ -8,7 +8,7 @@ declare(strict_types=1);
 function vp3_response_due_v1(PDO $pdo,int $owner,int $agent,array $binding,int $exact=0,int $parent=0): int
 {
     if($pdo->inTransaction()||empty($binding['enabled']))return 0;
-    $runs=vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,claimableOnly:true);
+    $runs=vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,claimableOnly:true,exactRun:$exact);
     foreach($runs as $run){
         $id=(int)$run['id'];
         if($run['status']!=='approved'||$id<1||($exact&&$id!==$exact)
@@ -88,6 +88,20 @@ function vp3_response_execute_v1(PDO $pdo,array $user,int $agent,int $cid,string
     });
 }
 
+/**
+ * The caller owns the Chat guard. A second revision may have arrived while a
+ * first replacement was queued. Follow only a forward, freshly committed ID
+ * from a pre-inference failure. No retries of provider calls or partial work.
+ */
+function vp3_response_refreshed_v1(PDO $pdo,array $user,int $agent,int $cid,string $revision,int $replacement):array
+{
+    $result=vp3_response_execute_v1($pdo,$user,$agent,$cid,$revision,$replacement,false);
+    $next=$result['replacement_run_id']??null;
+    if(empty($result['ok'])&&is_int($next)&&$next>$replacement)
+        return vp3_response_execute_v1($pdo,$user,$agent,$cid,$revision,$next,false);
+    return $result;
+}
+
 /** Follow one freshly assigned specialist, on the same CLI pass, after OB1
  * commits its result. No recursion, no sleep, no unrelated queue scan. */
 function vp3_response_child_v1(PDO $pdo,array $user,int $agent,int $cid,string $revision,int $parent,bool $deliver):?array
@@ -119,15 +133,19 @@ function vp3_response_assignment_v1(PDO $pdo,int $owner,int $agent,array $bindin
     return 0;
 }
 
-/** Remember at most one OB1 assignment or fresh Brainstorm job per short pass.
- * Reuse its existing one-hint drain after the shared lock has been released.
- * No additional timer, loop or recursive worker launch. */
-function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,int $parent=0,int $replacement=0):void
+/**
+ * Keep one continuation per runner pass. A new private replacement takes
+ * precedence over a general OB1 hint. On the scheduled CLI, use the same
+ * Chat guard after releasing the runner lock, without waiting behind an
+ * unrelated .pending file. A miss leaves the durable row claimable.
+ */
+function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,int $parent=0,int $replacement=0,bool $immediate=false):void
 {
     static $candidate=null;
-    if(PHP_SAPI!=='cli'||!defined('VP3_SCHEDULE_SECONDS_V1')||$pdo->inTransaction())return;
+    if(PHP_SAPI!=='cli'||(!defined('VP3_SCHEDULE_SECONDS_V1')&&!defined('VP3_CLOUD_RUNNER_ACTIVE_V1'))||$pdo->inTransaction())return;
     if($user!==null){
-        if($binding!==null&&($parent>0||$replacement>0))$candidate??=[$user,$binding,$parent,$replacement];
+        if($binding!==null&&($parent>0||$replacement>0)&&(!$candidate||($replacement>0&&!$candidate[3])))
+            $candidate=[$user,$binding,$parent,$replacement];
         return;
     }
     if(!$candidate)return;
@@ -135,7 +153,22 @@ function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,
     $candidate=null;
     $agent=vp3_initiative_binding_agent_v1($policy);
     $child=$replacement?:vp3_response_assignment_v1($pdo,(int)$live['id'],$agent,$policy,$id);
-    if($child)vp3_initiative_wake_request_v1($pdo,$live,$agent,$policy['conversation_id'],$policy['revision'],true,true,$child);
+    if(!$child)return;
+    $cid=$policy['conversation_id'];
+    if($immediate&&$replacement){
+        $guard=request_performance_tick_guard_v1((int)$live['id'],$agent,$cid,false);
+        if(!$guard)return;
+        try{
+            vp3_response_refreshed_v1($pdo,$live,$agent,$cid,$policy['revision'],$replacement);
+        }finally{
+            fclose($guard);
+            // The inner source check may itself have registered the second
+            // revision. It was already considered in this bounded attempt.
+            $candidate=null;
+        }
+        return;
+    }
+    vp3_initiative_wake_request_v1($pdo,$live,$agent,$cid,$policy['revision'],true,true,$child);
 }
 
 /** A bounded projection for the current authenticated DDD view. The caller
