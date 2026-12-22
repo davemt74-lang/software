@@ -8,6 +8,12 @@ require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
 function vp3_initiative_recovery_assignment_current_v1(PDO $pdo,array $user,mixed $saved,array $work): bool
 {
     if(!is_array($saved))return false;
+    if(isset($saved['_role_guard_v3'])){
+        require_once __DIR__.'/agent-role-continuity-v3.php';
+        try{vp3_role_assert_v3($pdo,$user,$saved,isset($work['office_entry'])?'initiative.prepare':'initiative.plan');}
+        catch(RuntimeException $error){return false;}
+        unset($saved['_role_guard_v3']);
+    }
     $specialist=vp3_initiative_goal_specialist_v1($work);
     if($specialist===null||$specialist==='ob1')return $saved===$work;
     $stamp=$saved['_specialist_management']??null;

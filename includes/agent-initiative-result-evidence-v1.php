@@ -113,6 +113,7 @@ function vp3_initiative_result_evidence_v1(PDO $pdo,array $user,array $binding,D
             'title'=>'Research excerpts for '.mb_substr((string)$current[$primary]['title'],0,135),
             'detail'=>'Verified quotations from public pages. The quoted values apply only to the exact product, quantity and unit stated in the source.',
             'artifact'=>$artifact,'parent_source'=>$primary,'url'=>$current[$primary]['url'],
+            'decision_limit'=>'The excerpt establishes only the quoted terms. Verify applicability and timing before recommending a change. Keep existing commitments unchanged while other evidence is missing.',
             'revision'=>hash('sha256',json_encode([$ref,$goal['tool'],$goal['sources'],$artifact],JSON_THROW_ON_ERROR)),
         ];
         if($ids===null&&count($evidence)>=4)break;

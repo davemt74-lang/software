@@ -1,0 +1,22 @@
+[Unit]
+Description=VP3 independent Phase 7 observer for run %i
+After=local-fs.target
+
+[Service]
+Type=exec
+User=vp3-observer
+Group=vp3-observer
+ExecStart=/usr/bin/python3 -B /srv/vp3-observer/watch.py /mnt/vp3-mirror/%i/pulse.json --state /var/lib/vp3-observer --run-id %i
+UMask=0077
+StateDirectory=vp3-observer
+StateDirectoryMode=0700
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateNetwork=true
+ReadOnlyPaths=-/mnt/vp3-mirror
+Restart=on-failure
+RestartSec=15

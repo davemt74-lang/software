@@ -119,6 +119,8 @@ function vp3_initiative_opportunity_canvases_v1(PDO $pdo,array $user,array $prin
             ||!user_data_policy_can_use_v236($pdo,$principal,$owner,'knowledge',(string)$row['code_item_id'],false)))continue;
         $ref='canvas-work:'.$row['id'];$revision=(int)$row['revision'];
         $evidence[$ref]=['ref'=>$ref,'kind'=>'canvas_work','title'=>vp3_initiative_opportunity_text_v1($row['title'],170),
+            'draft_version'=>$row['draft_revision']===null?null:(int)$row['draft_revision'],
+            'active_version'=>$row['active_revision']===null?null:(int)$row['active_revision'],
             'detail'=>($row['draft_revision']!==null?'Private draft':'Saved private Canvas').' version '.$revision
                 .'. Consider a useful review or improvement based on its metadata; its code and collected data have not been read.',
             'url'=>url('/chat.php?agent='.($aid?:'system').'&conversation_id='.(int)$row['conversation_id']

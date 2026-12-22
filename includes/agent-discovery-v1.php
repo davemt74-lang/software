@@ -202,7 +202,11 @@ function vp3_education_direction_v1(PDO $pdo,array $user,array $binding,?array $
     require_once __DIR__.'/agent-education-v1.php';
     if(!vp3_specialist_runtime_access_v1($pdo,$user,'education',$background)['allowed'])return $context;
     $aid=vp3_initiative_binding_agent_v1($binding);
-    $items=vp3_education_lessons_v1($pdo,$user,$aid,(int)$binding['conversation_id']);
+    $cid=(int)$binding['conversation_id'];
+    $items=vp3_education_lessons_v1($pdo,$user,$aid,$cid,0,0,false,true);
+    foreach(vp3_education_lessons_v1($pdo,$user,$aid,$cid) as $past){
+        if($past['stage']==='completed')$items[]=$past;
+    }
     $allowed=[];
     foreach($items as $item){
         foreach($item['from'] as $source){
@@ -211,7 +215,7 @@ function vp3_education_direction_v1(PDO $pdo,array $user,array $binding,?array $
             $allowed[$source]??=vp3_specialist_runtime_access_v1($pdo,$user,$source,$background)['allowed'];
             if(!$allowed[$source])continue 2;
         }
-        $context['learning_progress'][]=array_intersect_key($item,array_flip(['topic','kind','from','stage','checks','correct','last_correct']));
+        $context['learning_progress'][]=array_intersect_key($item,array_flip(['topic','kind','from','stage','checks','correct','last_correct','fresh_example']));
         if(count($context['learning_progress'])>=4)break;
     }
     return $context;

@@ -48,7 +48,9 @@ function specialist_email_edit(array $changes): void
 specialist_email_setup_v1($pdo);
 $state=vp3_specialist_management_state_v1($pdo,$owner);
 vp3_specialist_management_update_v1($pdo,$owner,'gmail',$state['revision'],['enabled'=>true,'activity_mode'=>'proactive']);
+if(defined('VP3_PROPOSAL_ONLY_V5'))return;
 specialist_email_edit(['enabled'=>true,'activity_mode'=>'on_request']);
+vp3_role_install_v3($pdo);
 $state=vp3_specialist_runtime_access_v1($pdo,$owner,'coding');
 canvas_pipeline_check($state['ready']&&$state['management_mode']==='managed'&&$state['allowed']
     && !vp3_specialist_runtime_access_v1($pdo,$owner,'coding',true)['allowed'],

@@ -37,6 +37,10 @@ observer_check(agent_worker_health_observe_v1(false,null,1450)
     &&agent_worker_health_read_v1(null,1500)===['state'=>'failed','observation_scope'=>'server',
         'last_attempt_at'=>gmdate(DATE_ATOM,1450),'last_success_at'=>gmdate(DATE_ATOM,1000)],
     'a failed real sweep retains the prior verified success while reporting failure');
+observer_check(agent_worker_health_observe_v1(true,null,1495,['visited'=>2,'failed'=>1])
+    &&agent_worker_health_read_v1(null,1500)['state']==='fresh'
+    &&agent_worker_health_read_v1(null,1500)['service_result']==='partial',
+    'a fresh server heartbeat and partial service can coexist');
 chmod(dirname($path),0777);chmod($path,0644);clearstatcache();
 $beforeMode=[fileperms(dirname($path))&0777,fileperms($path)&0777];$before=file_get_contents($path);
 agent_worker_health_read_v1(null,1500);clearstatcache();

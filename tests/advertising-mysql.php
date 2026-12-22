@@ -74,6 +74,22 @@ $db->beginTransaction();
 $row = vp3_ad_live($db,$key,true,true);
 verify($row['artwork']===$photo && $row['mime']==='image/jpeg', 'MySQL returns exact versioned artwork under row lock');
 $db->commit();
+// The shopper chose this revision while stock was available. Drop the last option
+// on a different connection before the original delivery commits.
+$inventoryDb=new PDO(getenv('AD_TEST_DSN'),'root',getenv('AD_TEST_PASSWORD'),[
+    PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+vp3_option_save($inventoryDb,17,$campaign['id'],['option_id'=>$variant,'option_version'=>'2','stock'=>'0','promo'=>'74.99']+$input);
+$unavailable=vp3_ad_rank($db,['analysis'=>'complete','advertising_keywords'=>['brown espresso cup']]);
+verify(empty($unavailable['winner'])&&in_array('stock',ad_owner_delivery_status($db,17,time())[$campaign['id']]['blockers'],true),
+    'Sold-out inventory is excluded from live ranking and explained in the owner view');
+$stockBlocked=false;
+try{
+    ad_placement_tx($db,fn()=>ad_record_delivery($db,$row,['owner_user_id'=>18,'generation_id'=>ad_id()],[],false));
+}catch(AdRenderBudgetUnavailable $error){$stockBlocked=true;}
+verify($stockBlocked&&(int)$db->query('SELECT COUNT(*) FROM vp3_ad_placements')->fetchColumn()===0
+    &&(int)$db->query('SELECT COUNT(*) FROM vp3_ad_wallet_entries')->fetchColumn()===0
+    &&(int)$db->query('SELECT balance FROM vp3_ad_wallets WHERE brand=17')->fetchColumn()===10000,
+    'A competing stock change leaves the original placement and wallet untouched');
 $campaign['status']='paused';
 $campaign['revision']=1;
 vp3_ad_save($db,17,$campaign,null);

@@ -9,6 +9,8 @@ const portfolio=read('includes/cognitive-portfolio-v2480.php');
 const replan=read('includes/cognitive-replanning-v2530.php');
 const resource=read('includes/cognitive-resource-budget-v2520.php');
 const jobs=read('includes/agent-job-engine-v1900.php');
+const claimWindow=jobs.match(/function agent_job_claim_next_v1900\b[\s\S]*?\n\}/)?.[0]??'';
+const filterCandidates=claimWindow.indexOf('$rows=vp3_cognitive_budget_filter_claim_candidates_v2560(');
 const accounting=read('includes/ai-usage-accounting-v032.php');
 const quota=read('includes/subscription-quota.php');
 const upgrade=read('upgrade.php');
@@ -102,9 +104,9 @@ const checks=[
    &&/request_budget_approval/.test(replan)
    &&/!\$budgetHardHold/.test(replan)],
  ['Phase 19 reads id and status then applies v25.60 before actual claim',
-   /SELECT id,status FROM agent_workflow_runs/.test(jobs)
-   &&/vp3_cognitive_budget_filter_claim_candidates_v2560/.test(jobs)
-   &&jobs.indexOf('vp3_cognitive_budget_filter_claim_candidates_v2560')<jobs.indexOf('foreach($rows as $r){$claim=agent_job_claim_run_v1900')],
+   /SELECT id,status FROM agent_workflow_runs/.test(claimWindow)
+   &&filterCandidates>claimWindow.indexOf('SELECT id,status FROM agent_workflow_runs')
+   &&filterCandidates<claimWindow.search(/foreach\(\$rows as \$r\)\{\s*\$claim=agent_job_claim_run_v1900\(/)],
  ['already-executing multi-step runs pass through budget claim guard',
    /\$row\['status'\].*==='executing'/.test(budget)
    &&/\$passthrough\[\]=\$row/.test(budget)

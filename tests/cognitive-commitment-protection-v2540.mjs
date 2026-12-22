@@ -12,6 +12,8 @@ const portfolio=read('includes/cognitive-portfolio-v2480.php');
 const replanning=read('includes/cognitive-replanning-v2530.php');
 const resource=read('includes/cognitive-resource-budget-v2520.php');
 const jobs=read('includes/agent-job-engine-v1900.php');
+const claimWindow=jobs.match(/function agent_job_claim_next_v1900\b[\s\S]*?\n\}/)?.[0]??'';
+const rank=claimWindow.indexOf('$rows=vp3_cognitive_commitment_rank_claims_v2540(');
 const bootstrap=read('includes/bootstrap.php');
 const context=read('includes/cognitive-context-v2420.php');
 const presentation=read('includes/cognitive-presentation-v510.php');
@@ -76,9 +78,10 @@ const checks=[
    /commitment_protection_score/.test(resource)
    &&/\$commitment\*0\.12/.test(resource)],
  ['Phase 19 may reorder only its existing candidate window',
-   /vp3_cognitive_commitment_rank_claims_v2540/.test(jobs)
-   &&/\$rows=\$s->fetchAll\(\)\?:\[\]/.test(jobs)
-   &&/foreach\(\$rows as \$r\)\{\$claim=agent_job_claim_run_v1900/.test(jobs)
+   /\$rows=\$s->fetchAll\(\)\?:\[\]/.test(claimWindow)
+   &&claimWindow.indexOf('if($more)array_pop($rows)')>claimWindow.indexOf('$rows=$s->fetchAll()')
+   &&rank>claimWindow.indexOf('if($more)array_pop($rows)')
+   &&rank<claimWindow.search(/foreach\(\$rows as \$r\)\{\s*\$claim=agent_job_claim_run_v1900\(/)
    &&/'only_existing_claim_candidates_may_be_reordered'=>true/.test(release)],
  ['commitment ranking does not claim jobs or create leases',
    !/agent_job_claim_(?:run|next)_v1900\(/.test(commitment)

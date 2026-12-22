@@ -17,15 +17,35 @@ function vp3_coordination_canvas_sources_v1(PDO $pdo,array $scope,?array $refs,D
             $selected[$app][$key]=true;
         }
     }
+    $page=$refs===null?($scope['canvas_page']??null):null;
+    $after=$page['after']??'';
+    if(!is_string($after)||!preg_match('/^[a-f0-9-]{36}$/D',$after))$after='';
     $where=$selected?' AND c.id IN ('.implode(',',array_fill(0,count($selected),'?')).')':'';
+    $order='c.updated_at DESC,c.id';
+    if($page!==null){
+        // Stable app keys prevent a stream of edits from continually resetting this scan.
+        $order='c.id';
+        if($after!=='')$where.=' AND c.id>?';
+        $out['page']=['after'=>'','positions'=>$page['positions']??[]];
+        $out['scan']=['apps'=>0,'skipped'=>0,'ambiguous'=>0,'remaining'=>0,'more_apps'=>false];
+    }
     $query=$pdo->prepare("SELECT c.id,c.conversation_id,c.active_revision FROM vp3_coding_canvases_v1 c
         JOIN vp3_coding_canvas_command_grants_v1 g ON g.canvas_id=c.id AND g.owner_user_id=c.owner_user_id
             AND g.agent_id=c.agent_id AND g.conversation_id=c.conversation_id
         WHERE c.owner_user_id=? AND c.agent_id=? AND c.active_revision IS NOT NULL AND g.app_data_review=1$where
-        ORDER BY c.updated_at DESC,c.id LIMIT 25");
-    $query->execute([$owner,$agent,...array_keys($selected)]);
+        ORDER BY $order LIMIT 25");
+    $query->execute([$owner,$agent,...array_keys($selected),...($after!==''?[$after]:[])]);
     $apps=$query->fetchAll(PDO::FETCH_ASSOC);
     if(!$apps)return $out;
+    $batches=[];
+    if($page!==null){
+        if(count($apps)>24){
+            array_pop($apps);
+            $out['scan']['more_apps']=true;
+            $out['page']['after']=end($apps)['id'];
+        }
+        $out['scan']['apps']=count($apps);
+    }
 
     $out['coverage']=count($apps)>=25&&$refs===null?'limited':'ready';
     foreach($apps as $app){
@@ -33,15 +53,56 @@ function vp3_coordination_canvas_sources_v1(PDO $pdo,array $scope,?array $refs,D
         try{
             $grant=vp3_coding_canvas_command_grant_v1($pdo,$scope['user'],$agent,$origin,$id,$revision,'app-data','specialist_review');
             $row=vp3_coding_canvas_require_row_v1($pdo,$owner,$agent,$id);
-            if((int)$row['active_revision']!==$revision||(int)$row['conversation_id']!==$origin)continue;
+            if((int)$row['active_revision']!==$revision||(int)$row['conversation_id']!==$origin)
+                throw new RuntimeException('Canvas revision changed.',409);
             $state=vp3_coding_canvas_state_v1($pdo,$row)['value'];
         }catch(RuntimeException $error){
             if($error instanceof PDOException)throw $error;
-            if(in_array($error->getCode(),[403,404,409],true))continue;
+            if(in_array($error->getCode(),[403,404,409],true)){
+                if($page!==null)++$out['scan']['skipped'];
+                continue;
+            }
             throw $error;
         }
-        $items=vp3_coordination_canvas_items_v1($row,$state,(int)$grant['generation'],$now,$selected[$id]??null);
-        $out['items']+=$items;
+        $duplicates=0;
+        $items=vp3_coordination_canvas_items_v1($row,$state,(int)$grant['generation'],$now,$selected[$id]??null,$duplicates);
+        if($page===null){$out['items']+=$items;continue;}
+        $out['scan']['ambiguous']+=$duplicates;
+        $key=substr(hash('sha256',$id),0,24);
+        $last=$out['page']['positions'][$key]??'';
+        unset($out['page']['positions'][$key]);
+        // Record hashes are independent of changing due dates, priorities, titles and list order.
+        ksort($items);
+        foreach($items as $ref=>$item){
+            if(strcmp(substr($ref,-64),$last)>0)$batches[$key][]=$item;
+        }
+        if($last!==''&&$items)$out['coverage']='limited';
+    }
+    if($page!==null){
+        // Reserve two thirds for unfinished lists. The other slots stay available to new work.
+        // Rotate once per app before taking a second record from an equally eligible list.
+        $next=[];
+        foreach([16,24] as $limit){
+            $pool=$limit===16?array_intersect_key($batches,array_filter($page['positions']??[])):$batches;
+            while($pool&&count($out['items'])<$limit){
+                foreach($pool as $key=>$batch){
+                    $i=$next[$key]??0;
+                    $item=$batch[$i];$ref=$item['ref'];
+                    $out['items'][$ref]=$item;
+                    $next[$key]=++$i;
+                    if(!isset($batch[$i]))unset($pool[$key],$batches[$key]);
+                    if(count($out['items'])===$limit)break;
+                }
+            }
+        }
+        foreach($batches as $key=>$batch){
+            $i=$next[$key]??0;
+            $out['page']['positions'][$key]=$i?substr($batch[$i-1]['ref'],-64):($page['positions'][$key]??'');
+        }
+        if(count($out['page']['positions'])>64)$out['page']['positions']=array_slice($out['page']['positions'],-64,null,true);
+        $out['scan']['remaining']=count($out['page']['positions']);
+        if($after!==''||$out['scan']['remaining']||$out['scan']['more_apps']||$out['scan']['ambiguous']||$out['scan']['skipped'])
+            $out['coverage']='limited';
     }
     if($refs===null){
         uasort($out['items'],static function(array $left,array $right): int {
@@ -86,7 +147,7 @@ function vp3_coordination_canvas_feedback_target_v1(PDO $pdo,array $user,int $ag
 }
 
 /** The app chooses its interface and owns its records. Only the defined review fields leave storage. */
-function vp3_coordination_canvas_items_v1(array $app,stdClass $state,int $generation,DateTimeImmutable $now,?array $selected): array
+function vp3_coordination_canvas_items_v1(array $app,stdClass $state,int $generation,DateTimeImmutable $now,?array $selected,?int &$duplicates=null): array
 {
     $id=$app['id'];$agent=(int)$app['agent_id'];$origin=(int)$app['conversation_id'];$version=(int)$app['active_revision'];
     $appTitle=vp3_coordination_saved_text_v1(vp3_agent_activity_text_v1($app['title'],80),80);
@@ -103,7 +164,10 @@ function vp3_coordination_canvas_items_v1(array $app,stdClass $state,int $genera
             if(!preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,95}\z/D',$recordId))continue;
             $key=hash('sha256',$collection.':'.$recordId);$ref='canvas:'.$id.':'.$key;
             if($selected!==null&&!isset($selected[$key]))continue;
-            if(isset($seen[$ref])){unset($items[$ref]);continue;}
+            if(isset($seen[$ref])){
+                if($seen[$ref]===true){$duplicates=($duplicates??0)+1;$seen[$ref]='ambiguous';}
+                unset($items[$ref]);continue;
+            }
             $seen[$ref]=true;
             $candidate=vp3_coordination_canvas_item_v1($ref,$record,$appTitle,$link,$generation,$version,$today,$tomorrow);
             if($candidate!==null)$items[$ref]=$candidate;

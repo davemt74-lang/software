@@ -29,17 +29,26 @@ expect_media(str_contains($private[0]['message'],'Video Specialist · High prior
     'private Chat hydrates the specialist receipt, high priority and secure media canvas');
 $before=(int)$pdo->query('SELECT total_changes()')->fetchColumn();$pdo->exec('PRAGMA query_only=ON');
 $signals=vp3_top_of_mind_video_signals_v1($pdo,$user,$principal,0,8);
+require_once dirname(__DIR__).'/includes/agent-specialist-creative-v5.php';
+$review=static fn($cid)=>vp3_creative_video_page_v5($pdo,['user'=>$user,'agent_id'=>0,'conversation_id'=>$cid,'principal'=>$principal],0);
+[$coverage,$inbox]=$review(8);
+expect_media($coverage==='ready'&&array_column($inbox,'message_id')===[$signals[0]['message_id']]&&!$review(10)[1]
+    &&!str_contains(json_encode($inbox),'editor_url'),'the private Video loop discovers an unassigned clip without exposing a title, URL or photo');
 expect_media(count($signals)===2 && $signals[0]['media_type']==='video' && $signals[1]['media_type']==='photo'
     && $signals[1]['message_id']===$photoMessage && $signals[1]['saved_in_chat']===true,
     'Top of Mind projects both saved media types without an open editor or an enabled add-on');
 expect_media((int)$pdo->query('SELECT total_changes()')->fetchColumn()===$before,'Top of Mind media reads are read only');
 $pdo->exec('PRAGMA query_only=OFF');
+$pdo->beginTransaction();
+$pdo->prepare("UPDATE vp3_phone_media_reviews_v1 SET state='approved' WHERE asset_id=?")->execute([$signals[0]['asset_id']]);
+expect_media(!$review(8)[1],'an approved standalone video leaves the queue without reposting its receipt');
+$pdo->rollBack();
 expect_media(vp3_video_specialist_submissions_v1($pdo,2,0,8)===[]
     && vp3_video_specialist_submissions_v1($pdo,1,7,8)===[]
     && vp3_video_specialist_submissions_v1($pdo,1,0,10)===[],
     'other owners, agents and conversations receive no submission signals');
 $GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['owner'=>1,'agent'=>0,'participant'=>2,'revision'=>1];
-expect_media(vp3_top_of_mind_video_signals_v1($pdo,$user,$principal,0,8)===[]
+expect_media(!$review(8)[1]&&vp3_top_of_mind_video_signals_v1($pdo,$user,$principal,0,8)===[]
     && vp3_phone_chat_history_v1($pdo,$user,0,8,$messages,[])===$messages,
     'participant views retain content-free history and no high-priority media signals');
 unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);

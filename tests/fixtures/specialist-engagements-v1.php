@@ -11,6 +11,13 @@ $testReceipt=$pdo->query("SELECT * FROM vp3_specialist_events_v1 WHERE kind='tes
 canvas_pipeline_check($firstDrain['posted']===1&&$secondDrain['posted']===0&&$testReceipt['attempts']==1
     &&(int)$testReceipt['chat_id']===$warmChat&&$testReceipt['message_id']>0,
     'a specialist test survives closed Chat and only one queue record, claim and exact Chat post are produced on retry');
+vp3_specialist_event_record_v1($pdo,1,'gmail','test','test','fixture-duplicate',array_reverse($eventBinding,true));
+$beforeCount=(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();
+$pdo->exec("UPDATE vp3_specialist_events_v1 SET state='pending',message_id=0 WHERE id=".(int)$testReceipt['id']);
+$recovered=vp3_specialist_events_drain_v1($pdo,10);
+canvas_pipeline_check($recovered['recovered']===1&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$beforeCount
+    &&(int)$pdo->query("SELECT message_id FROM vp3_specialist_events_v1 WHERE kind='test'")->fetchColumn()===(int)$testReceipt['message_id'],
+    'reordered duplicate and worker restart recover one original interruption from the native receipt');
 $pdo->prepare('DELETE FROM chat_messages WHERE id=?')->execute([$testReceipt['message_id']]);
 $obsolete=$eventBinding;$obsolete['revision']=str_repeat('f',32);
 vp3_specialist_event_record_v1($pdo,1,'gmail','test','test','fixture-revoked',$obsolete);

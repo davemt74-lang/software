@@ -32,8 +32,17 @@ function vp3_visual_chat_waiting_for_owner_v1(PDO $pdo,array $user,array $bindin
     return false;
 }
 
+/** Ignore case, punctuation and spacing when two specialist reports describe the same private subject. */
+function vp3_visual_subject_key_v5(array $source,int $agent,int $cid):string
+{
+    if(isset($source['asset']))return hash('sha256','media-image-concept-v1|'.$source['asset']);
+    $subject=trim(preg_replace('/[^\p{L}\p{N}]+/u',' ',mb_strtolower($source['subject']))??'');
+    if($subject==='')$subject=$source['subject'];
+    return hash('sha256',json_encode(['visual-idea-v5',$agent,$cid,$subject,$source['scene']??null],JSON_THROW_ON_ERROR));
+}
+
 /** Read scoped reports for discovery or revalidate the exact references selected by a job. */
-function vp3_visual_finding(PDO $pdo,array $user,array $binding,DateTimeImmutable $now,?array $refs=null): array
+function vp3_visual_finding(PDO $pdo,array $user,array $binding,DateTimeImmutable $now,?array $refs=null,?array &$issues=null): array
 {
     if(empty($binding['enabled'])||vp3_participant_scope_v1()!==null||!agent_job_engine_schema_ready_v1900($pdo))return [];
     $agent=vp3_initiative_binding_agent_v1($binding);
@@ -93,6 +102,7 @@ function vp3_visual_finding(PDO $pdo,array $user,array $binding,DateTimeImmutabl
                 $add($family,$source['ref'],$source['revision'],$source['title'],$source['detail'],$rank,$source['url']);
             }
         }catch(RuntimeException|DomainException $error){
+            if($issues!==null)$issues[]=$family;
             // An unavailable optional source cannot displace another verified source, including playback.
             if($error instanceof PDOException&&(in_array((int)($error->errorInfo[1]??0),[1020,1205,1213],true)||(string)$error->getCode()==='40001'))throw $error;
         }

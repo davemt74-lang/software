@@ -3,14 +3,39 @@ declare(strict_types=1);
 
 require_once __DIR__.'/profile-commerce-lifecycle-v1100.php';
 
+/**
+ * Apply the request predicate and clock before LIMIT, including for orders outside
+ * the recent-order window. Invalid legacy JSON has no authority. All writes still
+ * go through the existing seller workflow and its locked order recheck.
+ */
+function profile_commerce_request_page_v1100(PDO $pdo,int $owner,int $limit,int $offset=0,bool $open=false):array
+{
+    if($owner<1)return [];
+    $limit=max(1,min(200,$limit));$offset=max(0,$offset);
+    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $field=static function(string $path)use($sqlite):string{
+        $value="JSON_EXTRACT(CASE WHEN JSON_VALID(metadata_json) THEN metadata_json ELSE '{}' END,'$.$path')";
+        return $sqlite?$value:"JSON_UNQUOTE($value)";
+    };
+    $source=$field('source');$status=$field('customer_refund_request.status');$clock=$field('customer_refund_request.requested_at');
+    $statuses=$open?"'pending','seller_refund_submitted'":"'pending','seller_refund_submitted','declined'";
+    $q=$pdo->prepare("SELECT * FROM agent_commerce_orders_v800 WHERE owner_user_id=?
+        AND $source='profile_commerce_v900' AND $status IN ($statuses)
+        ORDER BY $clock DESC,id DESC LIMIT $limit OFFSET $offset");
+    $q->execute([$owner]);$out=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $order){
+        if(!profile_commerce_order_is_profile_v900($order))continue;
+        $request=profile_commerce_customer_refund_request_v1100($order);
+        if(!$request||($open&&$request['status']==='declined'))continue;
+        $order['refund_request']=$request;$out[]=$order;
+    }
+    return $out;
+}
+
 function profile_commerce_refund_requests_for_owner_v1100(PDO $pdo,int $ownerUserId,int $limit=100): array
 {
-    if($ownerUserId<1)return [];$limit=max(1,min(200,$limit));$out=[];
-    foreach(profile_commerce_orders_for_owner_v900($pdo,$ownerUserId,300) as $order){
-        $request=profile_commerce_customer_refund_request_v1100($order);if(!$request)continue;
-        $order['refund_request']=$request;$out[]=$order;if(count($out)>=$limit)break;
-    }
-    usort($out,static fn(array $a,array $b):int=>strcmp((string)($b['refund_request']['requested_at']??''),(string)($a['refund_request']['requested_at']??'')));
+    $out=profile_commerce_request_page_v1100($pdo,$ownerUserId,$limit);
+    foreach($out as $i=>$order)$out[$i]['items']=agent_commerce_order_items_v800($pdo,(int)$order['id']);
     return $out;
 }
 

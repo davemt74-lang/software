@@ -836,7 +836,11 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
     elseif(isset($profile['source_coverage']))$specialists['profile']['source_coverage']=$profile['source_coverage'];
     try{
         require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
-        return vp3_specialist_cycle_present_v1($pdo,$user,$agentId,$cid,$policy,array_values($specialists),$items,$now,$includeEngagements);
+        $presented=vp3_specialist_cycle_present_v1($pdo,$user,$agentId,$cid,$policy,array_values($specialists),$items,$now,$includeEngagements);
+        foreach($presented as $row){
+            if(($row['report_progress']['report_status']??null)==='unavailable')$issues[$row['id']]??='source_unavailable';
+        }
+        return $presented;
     }catch(Throwable $error){
         $issues['cycle']=vp3_initiative_coordination_failure_v1($error,'work_status')['code'];
         vp3_initiative_health_diagnostic_v1($error,'specialist_cycle_status_read',(int)$user['id'],$agentId,$cid);

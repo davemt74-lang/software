@@ -100,6 +100,12 @@ require_once dirname(__DIR__,2).'/includes/phone-push-cloud-v1.php';
         ppd_check($retryAt>=$rejectedAt+30&&$retryAt<=time()+30
             &&vp3_main_push_tick_v1($db,$retryAt-1,$send)==='idle'
             &&vp3_main_push_tick_v1($db,$retryAt,$send)==='accepted'&&count($writes)===3,'a confirmed temporary rejection retries exactly when backoff ends');
+        require_once dirname(__DIR__,2).'/includes/agent-owner-decisions-v6.php';
+        $message=(int)$db->query('SELECT MAX(id) FROM chat_messages WHERE conversation_id=11')->fetchColumn();
+        $receipt=vp3_owner_channels_v6($db,[1,0,11,str_repeat('a',32)],[$message]);
+        ppd_check(($receipt[$message]['main_push']??null)===['accepted']&&!$receipt[$message]['phone_push']
+            &&(int)$db->query("SELECT COUNT(*) FROM vp3_main_receipts_v2 WHERE message_id=".$message)->fetchColumn()===2,
+            'retry receipts share one Chat message, separate from companion and browser observation');
         require_once dirname(__DIR__,2).'/includes/cloud-delivery-status-v1.php';
         $scope=['owner_user_id'=>1,'user'=>$owner,'conversation_id'=>11,'agent_id'=>0];
         require_once dirname(__DIR__,2).'/includes/agent-specialist-catalog-v1.php';

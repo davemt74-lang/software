@@ -16,15 +16,21 @@ function vp3_annotation_cursor_v1(?string $raw): ?array
     if((int)$m[1]>9007199254740991||$m[2]==='note'&&filter_var(ltrim($m[3],'0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])===false)throw new InvalidArgumentException('Choose a saved Annotation history page.',422);
     return ['at'=>(int)$m[1],'kind'=>$m[2],'id'=>$m[3]];
 }
-/** Owner-authenticated history and current saved receipts; no inference, mailbox fetch, or schema write. */
-function vp3_annotation_page_v1(PDO $pdo,array $scope,?string $before=null): array
+function vp3_annotation_sources_v1(array $scope):array
 {
-    $scope=vp3_annotation_scope_v1($pdo,$scope);$cursor=vp3_annotation_cursor_v1($before);$owner=(int)$scope['user']['id'];$agent=$scope['agent_id'];$chat=$scope['conversation_id'];$raw=[];
-    $definitions=[
+    $owner=(int)$scope['user']['id'];$agent=$scope['agent_id'];$chat=$scope['conversation_id'];
+    return [
         'browser'=>['browser_page_captures_v1','SELECT c.* FROM browser_page_captures_v1 c','c.owner_user_id=? AND c.agent_id=? AND c.conversation_id=?','c.created_epoch','c.id',1000000,[$owner,$agent,$chat]],
         'email'=>['agent_gmail_captures_v1','SELECT c.* FROM agent_gmail_captures_v1 c','c.owner_user_id=? AND c.agent_id=? AND c.conversation_id=?','c.created_epoch','c.id',1,[$owner,$agent,$chat]],
         'note'=>['browser_capture_deliveries_r4','SELECT d.id,d.created_at,s.source_title,s.source_url,s.selected_text,s.user_note,d.chat_message_id FROM browser_capture_deliveries_r4 d JOIN browser_shares_v2010 s ON s.id=d.browser_share_id AND s.sender_user_id=d.owner_user_id AND s.deleted_at IS NULL','d.owner_user_id=? AND d.conversation_id=?','d.created_at','d.id',1000000,[$owner,$chat]],
     ];
+}
+
+/** Owner-authenticated history and current saved receipts; no inference, mailbox fetch, or schema write. */
+function vp3_annotation_page_v1(PDO $pdo,array $scope,?string $before=null): array
+{
+    $scope=vp3_annotation_scope_v1($pdo,$scope);$cursor=vp3_annotation_cursor_v1($before);$raw=[];
+    $definitions=vp3_annotation_sources_v1($scope);
     foreach($definitions as $kind=>[$table,$sql,$where,$time,$id,$unit,$args]){
         if(!table_exists($table)||$kind==='note'&&!table_exists('browser_shares_v2010'))continue;
         if($cursor){

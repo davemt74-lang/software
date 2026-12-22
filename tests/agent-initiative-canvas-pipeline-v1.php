@@ -234,6 +234,20 @@ function canvas_pipeline_model(int $task): Closure
         throw new RuntimeException('Unexpected pipeline model protocol '.$protocol);
     };
 }
+function canvas_pipeline_prepare_diagnostic_v5(int $task,int $job,array $prepared):string
+{
+    $diagnostic='';
+    if (empty($prepared['ok'])) {
+        $receipt=db()->prepare('SELECT status,error_class,result_json FROM agent_workflow_receipts WHERE run_id=? ORDER BY id DESC LIMIT 1');
+        $receipt->execute([$job]);$row=$receipt->fetch()?:[];
+        $result=json_decode((string)($row['result_json']??''),true);
+        $diagnostic=' '.json_encode(['task'=>$task,'run'=>$job,'reason'=>$prepared['reason']??null,
+            'receipt_status'=>$row['status']??null,'error_class'=>$row['error_class']??null,
+            'failure_phase'=>$result['failure_phase']??null,'failure_cause'=>$result['failure_cause']??null],JSON_THROW_ON_ERROR);
+    }
+    return $diagnostic;
+}
+
 function canvas_pipeline_prepare(int $task, bool $execute=true): int
 {
     $user=['id'=>1,'is_active'=>1];
@@ -251,19 +265,20 @@ function canvas_pipeline_prepare(int $task, bool $execute=true): int
     $rows=canvas_pipeline_runs('initiative.plan');
     canvas_pipeline_check(count($rows)===$plans+1, 'the real scheduler admits one fresh source-backed assessment');
     $id=(int)end($rows)['id'];
-    canvas_pipeline_check(vp3_initiative_execute_v1(db(),$user,canvas_pipeline_claim($id))['ok'], 'the actual planner completes through the governed inference wrapper');
+    $planned=vp3_initiative_execute_v1(db(),$user,canvas_pipeline_claim($id));
+    $diagnostic='';
+    if(!$planned['ok']){
+        $q=db()->prepare('SELECT result_json FROM agent_workflow_receipts WHERE run_id=? ORDER BY id DESC LIMIT 1');
+        $q->execute([$id]);
+        $receipt=json_decode((string)$q->fetchColumn(),true);
+        $diagnostic=' '.json_encode(['task'=>$task,'run'=>$id,'reason'=>$planned['reason']??null,
+            'phase'=>$receipt['failure_phase']??null,'cause'=>$receipt['failure_cause']??null],JSON_THROW_ON_ERROR);
+    }
+    canvas_pipeline_check($planned['ok'], 'the actual planner completes through the governed inference wrapper'.$diagnostic);
     $jobs=canvas_pipeline_runs('initiative.prepare');$job=(int)end($jobs)['id'];
     if ($execute) {
         $prepared=vp3_initiative_execute_v1(db(),$user,canvas_pipeline_claim($job));
-        $diagnostic='';
-        if (empty($prepared['ok'])) {
-            $receipt=db()->prepare('SELECT status,error_class,result_json FROM agent_workflow_receipts WHERE run_id=? ORDER BY id DESC LIMIT 1');
-            $receipt->execute([$job]);$row=$receipt->fetch()?:[];
-            $result=json_decode((string)($row['result_json']??''),true);
-            $diagnostic=' '.json_encode(['task'=>$task,'run'=>$job,'reason'=>$prepared['reason']??null,
-                'receipt_status'=>$row['status']??null,'error_class'=>$row['error_class']??null,
-                'failure_phase'=>$result['failure_phase']??null,'failure_cause'=>$result['failure_cause']??null],JSON_THROW_ON_ERROR);
-        }
+        $diagnostic=canvas_pipeline_prepare_diagnostic_v5($task,$job,$prepared);
         canvas_pipeline_check($prepared['ok'], 'the actual Canvas adapter commits with the canonical parent receipt'.$diagnostic);
     }
     return $job;
@@ -353,7 +368,9 @@ $pdo->beforeReceipt=static function(array $params) use ($autoRun,$beforeCoding,$
         'the coding request exists only inside the parent receipt transaction until commit');
 };
 $GLOBALS['pipelineModel']=canvas_pipeline_model(2001);
-canvas_pipeline_check(vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($autoRun))['ok'], 'opt-in Auto Build admission commits with the completed Initiative receipt');
+$automatic=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($autoRun));
+canvas_pipeline_check($automatic['ok'], 'opt-in Auto Build admission commits with the completed Initiative receipt'
+    .canvas_pipeline_prepare_diagnostic_v5(2001,$autoRun,$automatic));
 $autoResult=canvas_pipeline_result($autoRun);$autoCode=(int)$autoResult['initiative_tool_result']['output']['coding_run_id'];
 canvas_pipeline_check((int)$observer->query("SELECT COUNT(*) FROM agent_workflow_runs WHERE source_kind='coding_canvas'")->fetchColumn()===$beforeCoding+1,
     'another connection can observe the coding request after the canonical parent receipt commits');

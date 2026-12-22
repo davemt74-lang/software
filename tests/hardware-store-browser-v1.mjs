@@ -81,6 +81,12 @@ try{
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&document.getElementById('vp3HardwareStoreCanvas').scrollWidth<=document.getElementById('vp3HardwareStoreCanvas').clientWidth+1)&&await page.locator('#chatComposerShell').isVisible()&&await page.locator('.vp3-orb-ball').isVisible(),'The central product catalog fits a phone while preserving Chat and the orb');
   await page.screenshot({path:artifact+'/store-catalog-360.png',fullPage:true});await page.setViewportSize({width:1440,height:960});
   const controlId='c1000000-0000-4000-8000-000000000001';
+  await page.goto(storeUrl(2)+'&hardware_item='+controlId);
+  await panel.locator('[data-product-detail="'+controlId+'"]').waitFor();
+  check(await panel.getByRole('button',{name:'Back to products',exact:true}).isVisible(),'A signed-in DDD link opens the selected product directly');
+  await panel.getByRole('button',{name:'Back to products',exact:true}).click();
+  await panel.getByRole('heading',{name:'Shop VP3'}).waitFor();
+  await page.goto(storeUrl(2));
   await panel.locator('[data-product-id="'+controlId+'"]').getByRole('button',{name:'View product',exact:true}).click();
   const controlDetail=panel.locator('[data-product-detail="'+controlId+'"]');await controlDetail.waitFor();
   check((await controlDetail.textContent()).includes('Fixture Instruments')&&(await controlDetail.textContent()).includes('FIX-CONTROL-01')&&(await controlDetail.locator('.vps-specs').textContent()).includes('5 V DC'),'A component detail view exposes manufacturer MPN and technical specifications');

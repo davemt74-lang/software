@@ -1,0 +1,28 @@
+[Unit]
+Description=VP3 isolated Phase 7 rehearsal %i
+After=local-fs.target
+ConditionPathIsDirectory=/srv/vp3-lab/source
+ConditionPathExists=!/var/lib/vp3-lab/%i
+
+[Service]
+Type=exec
+User=vp3-lab
+Group=vp3-lab
+WorkingDirectory=/srv/vp3-lab/source
+Environment=HOME=/var/lib/vp3-lab PLAYWRIGHT_BROWSERS_PATH=/srv/vp3-lab/browsers
+ExecStart=/usr/bin/python3 -B tests/autonomous-trial-v7.py rehearse /var/lib/vp3-lab/%i
+UMask=0077
+StateDirectory=vp3-lab
+StateDirectoryMode=0700
+PrivateTmp=true
+PrivateNetwork=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadOnlyPaths=/srv/vp3-lab
+ReadWritePaths=/var/lib/vp3-lab
+KillMode=control-group
+Restart=no

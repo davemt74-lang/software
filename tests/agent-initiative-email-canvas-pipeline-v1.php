@@ -88,6 +88,10 @@ function canvas_pipeline_email_model(string $ref): Closure
         canvas_pipeline_check(!str_contains($prompt,'EMAIL_CANVAS_PRIVATE_') && !str_contains($prompt,'canvas-fixture@example.test')
             && !str_contains($prompt,'email_canvas_fixture_thread_'), 'email discovery and preparation use minimal facts instead of private email content');
         if ($protocol==='vp3.initiative-canvas.v1') {
+            if(defined('VP3_PROPOSAL_ONLY_V5'))canvas_pipeline_check(
+                ($input['app_review']['work'][$ref]['next']??null)==='compare_recurring_work'
+                &&$input['app_review']['work'][$ref]['distinct_threads']>=3,
+                'Group A sends distinct verified occurrences into the proposal comparison');
             canvas_pipeline_check(($input['email_canvas']['workflow']??null)==='deadline_board'
                 && array_column($input['evidence']??[],'ref')===[$ref]
                 && ($input['mode']??null)==='propose_private_canvas' && !db()->inTransaction(),

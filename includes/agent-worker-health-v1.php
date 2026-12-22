@@ -38,6 +38,8 @@ function agent_worker_health_decode_v1(string $raw,int $clock): array
     if($success>$attempt||($data['outcome']==='success'&&$success<1))return agent_worker_health_empty_v1('unknown');
     $out['state']=$success>0?($clock-$success<=300?'fresh':'stale'):'never_seen';
     if($data['outcome']==='failed'&&$clock-$attempt<=300)$out['state']='failed';
+    if($data['outcome']==='success'&&in_array($data['service_result']??null,['partial','no_candidates','completed'],true))
+        $out['service_result']=$data['service_result'];
     return $out;
 }
 
@@ -72,7 +74,7 @@ function agent_worker_health_read_v1(?string $directory=null,?int $now=null): ar
 }
 
 /** Called only after a real CLI sweep attempt, never by a browser read/pump. */
-function agent_worker_health_observe_v1(bool $success,?string $directory=null,?int $now=null): bool
+function agent_worker_health_observe_v1(bool $success,?string $directory=null,?int $now=null,?array $service=null): bool
 {
     try{
         if($directory===null){
@@ -91,6 +93,11 @@ function agent_worker_health_observe_v1(bool $success,?string $directory=null,?i
             $at=gmdate(DATE_ATOM,$clock);
             $data=['source'=>'initiative_cli_sweep','last_attempt_at'=>$at,
                 'last_success_at'=>$success?$at:$old['last_success_at'],'outcome'=>$success?'success':'failed'];
+            if($success&&$service!==null){
+                // The CLI reached the end of its pass. Do not infer coverage from its heartbeat.
+                $data['service_result']=!empty($service['failed'])?'partial':
+                    (empty($service['visited'])?'no_candidates':'completed');
+            }
             $json=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
             rewind($file);
             if(!ftruncate($file,0))return false;

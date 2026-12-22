@@ -557,6 +557,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_story_shot_ready_v1($schemaConnection)
         && schema_metadata_table_exists($schemaConnection,'vp3_shot_match_frames_v1')
         && schema_metadata_table_exists($schemaConnection,'vp3_specialist_events_v1')
+        && schema_metadata_column_exists($schemaConnection,'vp3_ob1_decisions_v4','due_epoch')
+        && schema_metadata_column_exists($schemaConnection,'vp3_role_journal_v3','superseded_by')
         && schema_metadata_table_exists($schemaConnection,'vp3_finding_deferrals_v1')
         && vp3_pickup_ready_v1($schemaConnection)
         && schema_metadata_table_exists($schemaConnection,'vp3_shot_take_frames_v1')

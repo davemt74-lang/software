@@ -82,6 +82,10 @@ if(empty($run['ok']))throw new RuntimeException('Creative image worker failed: '
 scope_check($providerCalls===1&&$counters()===[1,1],'one real image worker transaction stores one private image and posts one Chat card');
 $msg=$pdo->query("SELECT * FROM chat_messages WHERE role='assistant' AND context_json LIKE '%canvas_media%'")->fetch();
 $asset=(int)$pdo->query('SELECT id FROM user_media_assets WHERE user_id=1')->fetchColumn();
+require_once dirname(__DIR__).'/includes/production-cut-inputs-v5.php';
+$portraitPlan=['clips'=>[['input'=>'asset:'.$asset]]];
+vp3_cut_check_artwork_v5($pdo,1,$portraitPlan);
+scope_check($counters()===[1,1],'a private portrait can be reviewed without generating another asset');
 scope_check((int)$msg['conversation_id']===170&&json_decode($msg['context_json'],true)['canvas_media']['asset_ids']===[$asset]
     &&str_contains($msg['message'],'our Chat'),'the finished image is linked in the chosen conversation and credits its inspiration');
 require_once dirname(__DIR__).'/includes/cognitive-runtime-v500.php';
@@ -99,6 +103,10 @@ $attempt=static function()use($pdo,$tick,$jobs,$one){
     return scope_claim($one,(int)$jobs()[0]['run_id']);
 };
 $claim=$attempt();$withdraw();
+$held=false;
+try{vp3_cut_check_artwork_v5($pdo,1,$portraitPlan);}catch(RuntimeException $e){$held=$e->getCode()===409;}
+vp3_cut_check_artwork_v5($pdo,1,['clips'=>[['input'=>'asset:99999']],'inputs'=>['asset:'.$asset=>[]]]);
+scope_check($held&&$counters()===[1,1]&&$providerCalls===1,'a withdrawn portrait blocks the old cut without blocking a separate replacement or calling the provider');
 $unexpected=static fn()=>throw new LogicException('Revoked reference reached provider');
 $stopped=vp3_image_execute_v1($pdo,$one,$claim,$unexpected);
 scope_check(empty($stopped['ok'])&&$counters()===[1,1]&&$pdo->query('SELECT photo IS NULL FROM vp3_participant_creative_photos_v1')->fetchColumn()==1,

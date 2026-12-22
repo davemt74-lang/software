@@ -52,6 +52,13 @@ try{
   assert.equal((await run({state:{},verifyOnly:true})).reason,'expectation_failed','Persistence is verified against reloaded sample data');
   const checked=await run({check:{name:'Mark done',steps:[{action:'check',selector:'#done',value:true}],expect:{kind:'text',selector:'#status',value:'Done',match:'equals'},persist:false}});
   assert.equal(checked.passed,true,'Checkbox workflows use the real worker callback bridge');
+  const undo={name:'Reopen a completed item',steps:[{action:'check',selector:'#done',value:true},{action:'check',selector:'#done',value:false}],
+    expect:{kind:'text',selector:'#status',value:'Open',match:'equals'},persist:false};
+  const broken={...artifact,js:artifact.js.replace("event.checked?'Done':'Open'","'Done'")};
+  const oldBehavior={...undo,steps:undo.steps.slice(0,1),expect:{...undo.expect,value:'Done'}};
+  assert.equal((await run({artifact:broken,check:oldBehavior})).passed,true,'The original completion action still works');
+  assert.equal((await run({artifact:broken,check:undo})).reason,'expectation_failed','The requested reverse action fails even though completion is green');
+  assert.equal((await run({check:undo})).passed,true,'The corrected reverse action passes on a new disposable instance');
   const missing=await run({artifact:{...artifact,js:''},check:{...plan,persist:false}});assert.equal(missing.reason,'handler_missing');
   assert.equal((await run({check:{...plan,steps:[{action:'click',selector:'#missing'}]}})).reason,'target_missing');
   assert.equal((await run({check:{...plan,steps:[{action:'fill',selector:'#add',value:'wrong'}]}})).reason,'wrong_control');

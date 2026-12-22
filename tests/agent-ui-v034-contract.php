@@ -54,8 +54,9 @@ $check(!str_contains($sidebar, 'class="agent-sidebar-avatar"'), 'Bottom user men
 $footerStart = strpos($sidebar, '<footer class="agent-sidebar-footer"');
 $footerEnd = $footerStart === false ? false : strpos($sidebar, '</footer>', $footerStart);
 $footer = ($footerStart !== false && $footerEnd !== false) ? substr($sidebar, $footerStart, $footerEnd - $footerStart) : '';
+$check(substr_count($footer, 'id="vp3AgentChatModel"')===1 && str_contains($footer,'data-chat-model-owner'), 'Keep a separate owner Chat model selector.');
 $check(str_contains($footer, 'vp3AgentUserMenuButton'), 'Compact footer must retain the account menu.');
-$check(str_contains($footer, '<label for="vp3CodingAgentModel">Model</label>'), 'Compact footer must retain one Model row.');
+$check(str_contains($footer, '<label for="vp3CodingAgentModel">Coding</label>'), 'Keep the Coding Agent selector clearly labeled.');
 $check(str_contains($footer, 'data-coding-balance-label>Tokens</span>'), 'Compact footer must retain one Tokens row.');
 $check(str_contains($footer, 'data-coding-token-meter'), 'Compact footer must retain the monthly token gauge.');
 foreach (['vp3AgentRuntime','data-coding-funding','data-coding-credits','data-coding-reserved','data-coding-period','coding-sidebar-auto-help'] as $clutter) {

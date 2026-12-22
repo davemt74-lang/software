@@ -45,6 +45,22 @@ $pdo->prepare("INSERT INTO agent_gmail_captures_v1(id,owner_user_id,agent_id,con
 annotation_writable(false);$before=$mysql?0:(int)$pdo->query('SELECT total_changes()')->fetchColumn();$seen=[];$cursor=null;$pageCount=0;
 do{$page=vp3_annotation_page_v1($pdo,$scope,$cursor);activity_check(count($page['items'])<=8,'Each merged page is bounded');activity_check($page['coverage']==='ready','Native local Gmail proof is readable without fetching or locks');foreach($page['items'] as $item){activity_check(!in_array($item['id'],$seen,true),'Pagination has no duplicate saved capture');$seen[]=$item['id'];} $cursor=$page['next_cursor'];activity_check(++$pageCount<=10,'Pagination progresses');}while($cursor!==null);
 sort($seen);sort($all);activity_check($seen===$all,'Browser readings, email selections and manual notes appear exactly once across tied pages');
+require_once dirname(__DIR__).'/includes/agent-specialist-delivery-v5.php';
+$inspect=static function()use($pdo,$scope){
+    $offset=0;$observations=[];
+    do{
+        [,$reports,$next]=vp3_delivery_annotation_v5($pdo,$scope,$offset);
+        activity_check(count($reports)<=12&&(!$next||$next>$offset),'the specialist advances a bounded page of each approved source');
+        $observations+=$reports;
+        $offset=$next;
+    }while($offset);
+    return $observations;
+};
+$observations=$inspect();
+activity_check(count($observations)===count($all)&&in_array('quotation_matches_capture',array_column($observations,'observed'),true)
+    &&in_array('reading_failed',array_column($observations,'observed'),true)
+    &&!str_contains(json_encode($observations),$gmailGrant)&&!str_contains(json_encode($observations),'literal quote')
+    &&!str_contains(json_encode($observations),'Historical email'),'OB1 separates matched quotations and failed readings without exposing selected text');
 $first=vp3_annotation_page_v1($pdo,$scope);$emailCard=array_values(array_filter($first['items'],static fn($x)=>$x['annotation']['source_kind']==='email'))[0];
 activity_check($emailCard['annotation']['historical']===true&&!str_contains(json_encode($emailCard),$gmailGrant),'Saved email is explicitly historical and carries no source grant or mailbox token');
 $manualCard=vp3_annotation_exact_v1($pdo,$scope,'email:'.$manualId);
@@ -74,12 +90,18 @@ activity_check(vp3_annotation_exact_v1($pdo,$scope,'browser:'.str_pad(dechex(17)
 activity_rejects(403,static fn()=>vp3_annotation_page_v1($pdo,['user'=>$user,'agent_id'=>11,'conversation_id'=>12]));
 activity_check($pdo->writeAttempts===0&&($mysql||(int)$pdo->query('SELECT total_changes()')->fetchColumn()===$before),'History and OB1 reads make zero attempted or successful writes');
 annotation_writable(true);$pdo->exec('UPDATE agent_connections_v1 SET read_enabled=0');annotation_writable(false);
+$withoutEmail=array_filter($observations,static fn($row)=>$row['source_kind']!=='saved_email');
+activity_check(count($withoutEmail)<count($observations)&&$inspect()===$withoutEmail,
+    'revoking Gmail withdraws exactly the dependent evidence and keeps the same browser and note revisions');
 $revoked=vp3_annotation_page_v1($pdo,$scope);activity_check($revoked['coverage']==='limited'&&count(array_filter($revoked['items'],static fn($x)=>$x['annotation']['source_kind']==='email'))===0,'Revoking Gmail hides saved email selections while preserving permitted browser and manual history');
 $revokedHub=vp3_agent_activity_hub_request_v1($pdo,$user,'GET','11','13',vp3_catch_up_page_binding_v1($user),'annotation');activity_check($revokedHub['coverage']['annotations']==='limited','Partial source coverage is carried through to the native workspace');
 activity_check(vp3_annotation_exact_v1($pdo,$scope,$emailCard['id'])===null,'An exact old email reference cannot bypass source revocation');
 activity_rejects(403,static fn()=>gmail_email_capture_highlights_v1($pdo,$user,$scope['principal'],13,$manualSource,null,$highlightGuard));
 $cursor=$revoked['next_cursor'];$older=vp3_annotation_page_v1($pdo,$scope,$cursor);activity_check($older['items']!==[],'Older permitted work remains reachable across revoked source gaps');
 annotation_writable(true);$pdo->exec('UPDATE browser_shares_v2010 SET deleted_at=CURRENT_TIMESTAMP WHERE id=1');annotation_writable(false);
+$afterRemoval=$inspect();
+activity_check(count($afterRemoval)===count($withoutEmail)-1&&!array_diff_key($afterRemoval,$withoutEmail)
+    &&$pdo->writeAttempts===0,'withdrawal removes just the deleted note across every page without writing to any source');
 activity_check(vp3_annotation_exact_v1($pdo,$scope,'note:1')===null&&vp3_coordination_annotation_sources_v1($pdo,$scope,['note:1'])['items']===[],'Deleted manual annotations are withdrawn from exact history and OB1 rereads');
 activity_check(!in_array('note:1',array_column(vp3_annotation_page_v1($pdo,$scope)['items'],'id'),true),'Deleted manual annotations cannot reappear in the merged workspace');
 $GLOBALS['activity_denied'][1]=['chat.access'];activity_rejects(403,static fn()=>vp3_annotation_page_v1($pdo,$scope));$GLOBALS['activity_denied']=[];

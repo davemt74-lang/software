@@ -35,7 +35,7 @@ function vp3_casual_checkin_allowed_v1(PDO $pdo,array $user,int $cid,?string $ki
     $starter=$kind===null||isset(VP3_SPECIALIST_STARTERS_V1[$kind]);
     $delivery=vp3_casual_checkin_delivery_v1($pdo,$owner);
     if($starter&&($kind===null||!isset(vp3_casual_starter_offers_v1($delivery)[$kind]))
-        &&vp3_casual_starter_may_offer_v1($pdo,$user,$cid,$delivery))return true;
+        &&vp3_casual_starter_may_offer_v1($pdo,$user,$cid,$delivery,$kind))return true;
     if($kind!==null&&$starter)return false;
     $preference=vp3_casual_checkin_preference_v1($pdo,$owner);
     $media=$kind!==null&&in_array($kind,VP3_CASUAL_MEDIA_KINDS_V1,true);
@@ -235,6 +235,7 @@ function vp3_casual_checkin_sources_v1(PDO $pdo,array $scope,array $binding,?arr
     $discovery=$refs===null;
     $historyGate=$allowYoutube&&($discovery||in_array('casual:youtube_history',$refs,true))
         ?vp3_casual_checkin_history_gate_v1($pdo,$scope['user'],$scope['agent_id']):'disabled';
+    $eligibleStarters=null;
     if($discovery){
         $result['media_enabled']=$allowMusic||$allowYoutube;
         $cid=$scope['conversation_id'];
@@ -252,7 +253,7 @@ function vp3_casual_checkin_sources_v1(PDO $pdo,array $scope,array $binding,?arr
                 &&(in_array($kind,VP3_CASUAL_MEDIA_KINDS_V1,true)?$canMedia:$canCasual));
         }
         if($historyGate==='ready')array_unshift($kinds,'youtube_history');
-        if(!$historyOnly&&$starter&&vp3_casual_starter_may_offer_v1($pdo,$scope['user'],$cid,$delivery)){
+        if(!$historyOnly&&$starter&&($eligibleStarters=vp3_casual_starter_eligible_roles_v2($pdo,$scope['user'],$cid,$delivery))){
             $offers=vp3_casual_starter_offers_v1($delivery);
             $examples=array_keys(array_diff_key(VP3_SPECIALIST_STARTERS_V1,$offers));
             $lastCasual=vp3_casual_checkin_last_message_v1($pdo,$owner,$delivery);
@@ -268,7 +269,10 @@ function vp3_casual_checkin_sources_v1(PDO $pdo,array $scope,array $binding,?arr
         if($example!==null){
             if(!$starter)continue;
             if($result['coverage']==='unconfigured')$result['coverage']='ready';
-            try{$available=vp3_casual_starter_available_v1($pdo,$scope,$kind);}
+            try{
+                $eligibleStarters??=vp3_casual_starter_eligible_roles_v2($pdo,$scope['user'],$scope['conversation_id'],$delivery);
+                $available=isset($eligibleStarters[$example['specialist']])
+                    &&vp3_casual_starter_available_v1($pdo,$scope,$kind);}
             catch(Throwable $error){
                 if(!$discovery&&!in_array((int)$error->getCode(),[403,404,409],true))$result['coverage']='unavailable';
                 continue;

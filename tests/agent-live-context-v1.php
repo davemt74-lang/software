@@ -8,14 +8,7 @@ require defined('VP3_LIVE_CONTEXT_FIXTURE_ONLY')
 require_once dirname(__DIR__).'/includes/agent-live-context-v1.php';
 require_once dirname(__DIR__).'/includes/agent-initiative-live-context-v1.php';
 
-/** Keep the foundation's unrelated routing transport shim; load this exact production SQL-only helper. */
-if(!function_exists('vp3_agent_runtime_preference_readonly_v420')){
-    $source=file_get_contents(dirname(__DIR__).'/includes/agent-runtime-routing-v420.php');
-    $begin=strpos($source,'function vp3_agent_runtime_preference_readonly_v420(');
-    $end=strpos($source,"\nfunction vp3_agent_runtime_cloud_state_v420(",$begin);
-    if($begin===false||$end===false)throw new RuntimeException('Canonical readonly compute helper missing.');
-    eval(str_replace('__DIR__',var_export(dirname(__DIR__).'/includes',true),substr($source,$begin,$end-$begin)));
-}
+require_once __DIR__.'/fixtures/initiative-live-route-v5.php';
 
 $liveChecks=0;
 function live_check(bool $ok,string $label):void
@@ -75,6 +68,14 @@ $packet=vp3_live_context_sanitize_v1($raw,$binding,$now);
 live_check($packet!==null&&$packet['received_at_ms']===$now&&count($packet['screens'])===1
     &&$packet['eyes']['identity_provisional']===true&&$packet['microphone']['unclassified']===true,
     'the exact typed current packet retains bounded source-provenance and explicit uncertainty');
+$capture=$raw;
+$capture['eyes']+=['capture_id'=>'22222222-1111-4111-8111-111111111111','capture_generation'=>3];
+$bound=vp3_live_context_sanitize_v1($capture,$binding,$now);
+$region=$capture;$region['eyes']['region']=['x'=>1,'y'=>2];
+live_check($bound['eyes']['capture_generation']===3&&vp3_live_context_revision_v1($bound)!==vp3_live_context_revision_v1($packet)
+    &&!str_contains(json_encode(vp3_live_context_semantic_v1($bound)),$capture['eyes']['capture_id'])
+    &&empty(vp3_live_context_sanitize_v1($region,$binding,$now)['eyes']),
+    'camera revisions are bound privately and an unverified crop cannot become a full observation');
 $withInput=$raw;$withInput['eyes']['recent_chat_input']=true;$withInput['eyes']['chat_input_observed_at']=live_iso($now-1000);
 $activeInput=vp3_live_context_sanitize_v1($withInput,$binding,$now);
 $semanticInput=vp3_live_context_semantic_v1($activeInput);

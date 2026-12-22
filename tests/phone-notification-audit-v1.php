@@ -120,9 +120,18 @@ try{
     $ref=$notices[0]['source_id'];$target=vp3_phone_notification_owner_v1($pdo,1,'push_notice',['notice_ref'=>$ref],$now,$key);
     ppd_check(str_contains($target['target_url'],'chat.php?')&&str_contains($target['target_url'],'conversation_id=8'),'private owner tap resolves its original Chat');
     ppd_reject(404,fn()=>vp3_phone_notification_owner_v1($pdo,2,'push_notice',['notice_ref'=>$ref],$now,$key),'owner tap never crosses account boundary');
+    require_once dirname(__DIR__).'/includes/agent-owner-decisions-v6.php';
+    $scopeV6=[1,0,8,str_repeat('a',32)];
+    $phoneV6=static function()use($pdo,$scopeV6,$now,$marker){
+        $ids=vp3_owner_paired_v6($pdo,$scopeV6,$now);
+        return vp3_owner_channels_v6($pdo,$scopeV6,$ids,$ids)[$marker['id']]??[];
+    };
+    ppd_check(count($phoneV6()['phone_push']??[])===1&&!$phoneV6()['main_push'],
+        'exact paired turn shows the companion grant independently of Main Feed push');
     $source=vp3_phone_push_delivery_event_source_v1($notices[0]);
     ppd_check(vp3_phone_push_source_current_v1($pdo,$rd,$source,$now),'current owner grant validates owner alert');
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_agent_enrollments_v1 SET notifications_enabled=0 WHERE device_id=?',[$rd['id']]);
+    ppd_check($phoneV6()['phone_push']===[],'owner review reflects a revoked recipient grant');
     ppd_check(!vp3_phone_push_source_current_v1($pdo,$rd,$source,$now),'withdrawn owner receiving grant fences a queued owner alert');
     $session=vp3_phone_camera_owner_v1($pdo,1,0,8,'request',['device_id'=>$id])['camera'];
     vp3_phone_camera_holder_v1($pdo,$a['token'],'start',['session_id'=>$session['session_id']]);

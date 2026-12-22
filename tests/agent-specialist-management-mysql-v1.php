@@ -201,13 +201,19 @@ function sm_mysql_snapshot(PDO $pdo,PDO $other,callable $mutate,callable $assert
         $pdo->query('SELECT * FROM agent_specialist_management_v1')->fetchAll();
         $pdo->query('SELECT * FROM agent_specialist_management_admin_v1')->fetchAll();
         $mutate($other);
-        sm_mysql_check($assert($pdo),$label);
+        sm_mysql_check($assert($pdo) && $pdo->inTransaction(),$label);
     } finally { if ($pdo->inTransaction()) $pdo->rollBack(); }
 }
 sm_mysql_snapshot($pdo,$other,static fn(PDO $b)=>$b->exec("UPDATE package_entitlements SET is_enabled=0 WHERE capability_key='specialist.gmail.access'"),
-    static fn(PDO $a):bool=>vp3_specialist_management_access_v1($a,['id'=>2],'gmail')['reason']==='package_unavailable',
+    static function(PDO $a):bool {
+        $decision=vp3_specialist_management_access_v1($a,['id'=>2],'gmail');
+        return !$decision['allowed'] && $decision['reason']==='package_unavailable'
+            && (empty($decision['policy_conflict']) || (!$decision['ready'] && $decision['entitlement_revision']===''));
+    },
     'native transaction current reads reject eligibility revoked after its REPEATABLE READ snapshot');
 $pdo->exec("UPDATE package_entitlements SET is_enabled=1 WHERE capability_key='specialist.gmail.access'");
+sm_mysql_check(vp3_specialist_management_access_v1($pdo,['id'=>2],'gmail')['allowed'],
+    'a fresh transaction can read the restored permission without reusing a stale denial');
 sm_mysql_snapshot($pdo,$other,static fn(PDO $b)=>$b->exec("UPDATE package_entitlements SET limit_value=0 WHERE capability_key='specialists.extra_slots'"),
     static fn(PDO $a):bool=>!vp3_specialist_management_access_v1($a,['id'=>2],'gmail')['allowed'],
     'a current slot reduction overrides an older native transaction snapshot');

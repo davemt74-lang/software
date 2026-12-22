@@ -24,7 +24,7 @@ function vp3_pickup_ready_v1(PDO $pdo): bool
 function vp3_pickup_selected_v1(PDO $pdo,int $owner,array $task,int $original): ?array
 {
     if (!schema_metadata_table_exists($pdo,'vp3_story_pickups_v1')) return null;
-    $row=vp3_phone_sql_v1($pdo,"SELECT p.asset_id,a.title,a.duration_seconds,a.file_path FROM vp3_story_pickups_v1 p
+    $row=vp3_phone_sql_v1($pdo,"SELECT p.asset_id,a.title,a.duration_seconds,a.file_path,a.media_type FROM vp3_story_pickups_v1 p
         LEFT JOIN user_media_assets a ON a.id=p.asset_id AND a.user_id=p.owner_user_id AND a.source='production_pickup'
         WHERE p.owner_user_id=? AND p.story_id=? AND p.task_id=? AND p.original_asset=? AND p.state='selected'",
         [$owner,$task['story_id'],$task['id'],$original])->fetch(PDO::FETCH_ASSOC);

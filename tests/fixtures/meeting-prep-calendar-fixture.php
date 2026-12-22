@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /** Controlled meeting records shared by the local PHP, HTTP and worker fixtures. */
-function vp3_test_meeting_prep_seed_v1(PDO $pdo,DateTimeImmutable $now,int $agentId=0): array
+function vp3_test_meeting_prep_schema_v1(PDO $pdo): void
 {
     $pdo->exec("CREATE TABLE IF NOT EXISTS user_calendar_events(id INTEGER PRIMARY KEY,owner_user_id INTEGER,
         title TEXT,description TEXT,location TEXT,start_at_utc TEXT,end_at_utc TEXT,timezone TEXT,all_day INTEGER,
@@ -35,6 +35,11 @@ function vp3_test_meeting_prep_seed_v1(PDO $pdo,DateTimeImmutable $now,int $agen
     CREATE TABLE IF NOT EXISTS user_data_policies(owner_user_id INTEGER,resource_type TEXT,resource_id TEXT,audience_scope TEXT,
         owner_agents_allowed INTEGER,profile_agent_allowed INTEGER,stonefellow_shared INTEGER);
     CREATE TABLE IF NOT EXISTS user_agent_data_rules(agent_id INTEGER,resource_type TEXT,resource_id TEXT,access_mode TEXT);");
+}
+
+function vp3_test_meeting_prep_seed_v1(PDO $pdo,DateTimeImmutable $now,int $agentId=0): array
+{
+    vp3_test_meeting_prep_schema_v1($pdo);
     $utc=$now->setTimezone(new DateTimeZone('UTC'));
     $at=static fn(string $offset):string=>$utc->modify($offset)->format('Y-m-d H:i:s');
     $priorPublic='11111111111111111111111111111111';$nextPublic='22222222222222222222222222222222';

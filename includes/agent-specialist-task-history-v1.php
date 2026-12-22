@@ -13,18 +13,18 @@ function vp3_specialist_task_sql_id_v1(PDO $pdo): string
     };
     $tool=$value('tool');$primary=$value('primary');$stamp=$value('_specialist_management.id');
     $cases=[];
-    $groups=['brainstorm'=>['brainstorm.explore'],'curiosity'=>['curiosity.analyze'],'gmail'=>['gmail.prepare_reply'],
-        'tasks'=>['tasks.read','tasks.lists.read'],'planning'=>['calendar.read','reminders.read'],
-        'research'=>['artist.research','topic.research','knowledge.search'],'media'=>['youtube.playback_offer','playlist.prepare'],
-        'connected-sites'=>['connected-sites.scan'],'coding'=>['canvas.prepare'],'image-generator'=>['image.prepare','workbench.screen.review'],
-        'mission'=>['missions.prepare','missions.evidence.read','workbench.mission.review'],'transcripts'=>['transcripts.read'],
-        'commerce'=>['products.content.prepare','workbench.product.review'],'marketing'=>['workbench.marketing.review']];
+    require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
+    $groups=[];
+    foreach(VP3_INITIATIVE_EXECUTORS_V3 as $name=>$id)if($id!=='ob1')$groups[$id][]=$name;
     foreach($groups as $id=>$tools)$cases[]="WHEN $tool IN ('".implode("','",$tools)."') THEN '$id'";
     $ids="'".implode("','",array_keys(vp3_specialist_catalog_v1()))."'";
     $starters=[];
     foreach(vp3_specialist_catalog_v1() as $id=>$row)$starters[]="WHEN $primary='casual:starter-$id' THEN '$id'";
     return "CASE WHEN ".$value('opportunity_lane')."='app_suggestions' THEN 'app-suggestions'
+        WHEN ".$value('_role_guard_v3.role')." IN ($ids,'ob1') AND length(".$value('_role_guard_v3.digest').")=64 THEN ".$value('_role_guard_v3.role')."
         WHEN $stamp IN ($ids) THEN $stamp
+        WHEN $tool='connected-sites.scan' AND ".$value('connected_site_target.provider')."='stoneward' THEN 'media'
+        WHEN $tool='reminders.read' AND CAST(".$value('office_entry')." AS CHAR) IN ('true','1') THEN 'tasks'
         WHEN ".$value('eyes_visit_ref')." IS NOT NULL THEN 'eyes'
         WHEN $tool='coordination.review' AND ".$value('coordination_route.specialist')."='casual' THEN CASE
             ".implode(' ',$starters)."
@@ -35,7 +35,7 @@ function vp3_specialist_task_sql_id_v1(PDO $pdo): string
         WHEN $tool='coordination.review' AND ".$value('coordination_route.specialist')." IN ($ids) THEN ".$value('coordination_route.specialist')."
         WHEN r.capability_key='initiative.plan' THEN 'ob1'
         ".implode(' ',$cases)."
-        WHEN $tool IN ('work.prepare_private','chat.check_in') AND $primary LIKE 'task:%' THEN 'tasks'
+        WHEN $tool IN ('work.prepare_private','chat.check_in') AND ($primary LIKE 'task:%' OR $primary LIKE 'task-list:%') THEN 'tasks'
         WHEN $tool IN ('work.prepare_private','chat.check_in') AND ($primary LIKE 'calendar:event:%' OR $primary LIKE 'reminder:%') THEN 'planning'
         ELSE NULL END";
 }
@@ -96,32 +96,43 @@ function vp3_specialist_task_activity_v1(PDO $pdo,int $owner,int $agentId,array 
         }
         $fences[]=$clause;
     }
-    $pending=$access?'('.($fences?implode(' OR ',$fences):'0=1').')':'1=1';
+    $authorized=$access?'('.($fences?implode(' OR ',$fences):'0=1').')':'1=1';
     if($binding!==null){
-        $pending.=" AND (r.source_kind<>'agent_initiative' OR (CAST(".$value('binding.conversation_id')." AS CHAR)=?
-            AND ".$value('binding.revision')."=?))";
+        $authorized.=" AND CAST({$native['cid']} AS CHAR)=?
+            AND (r.source_kind<>'agent_initiative' OR ".$value('binding.revision')."=?)";
         $params[]=(string)($binding['conversation_id']??0);$params[]=(string)($binding['revision']??'');
     }
     $q=$pdo->prepare("SELECT $id AS specialist_id,
-        MAX(CASE WHEN a.started_at IS NOT NULL THEN COALESCE(a.completed_at,a.heartbeat_at,a.started_at) END) AS last_work_at,
-        MAX(CASE WHEN r.status IN ('queued','approved','executing','paused') AND $pending THEN 1 ELSE 0 END) AS pending
+        MAX(CASE WHEN a.started_at IS NOT NULL AND a.status IN ('executing','completed')
+            THEN COALESCE(a.completed_at,a.heartbeat_at,a.started_at) END) AS last_work_at,
+        MAX(CASE WHEN a.started_at IS NOT NULL THEN COALESCE(a.completed_at,a.heartbeat_at,a.started_at) END) AS last_attempt_at,
+        MAX(CASE WHEN r.status IN ('queued','approved','executing','paused') THEN 1 ELSE 0 END) AS pending
         FROM agent_workflow_runs r {$native['join']} LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
-        WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
+        WHERE ($authorized) AND r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
             AND r.execution_target='cloud' GROUP BY $id");
-    $q->execute([...$params,$owner,(string)$agentId]);$out=[];
+    $q->execute([...$params,$owner,(string)$agentId]);
+    // A filtered-out job must not leave stale activity or an undefined entry for the caller.
+    $empty=['last_work_epoch'=>0,'last_attempt_epoch'=>0,'pending'=>false];
+    $out=array_fill_keys(array_keys(array_intersect_key($access,vp3_specialist_catalog_v1())),$empty);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         if(!isset(vp3_specialist_catalog_v1()[$row['specialist_id']??'']))continue;
         $out[$row['specialist_id']]=['last_work_epoch'=>vp3_specialist_task_epoch_v1($row['last_work_at']),
-            'pending'=>(int)$row['pending']>0];
+            'last_attempt_epoch'=>vp3_specialist_task_epoch_v1($row['last_attempt_at']),'pending'=>(int)$row['pending']>0];
     }
     if(vp3_specialist_task_usage_ready_v1($pdo)){
-        $q=$pdo->prepare("SELECT specialist_key,MAX(created_at) AS worked_at FROM ai_execution_ledger
+        $conversation=$binding===null?'':' AND conversation_id=?';
+        $ledgerParams=[$owner,(string)$agentId];
+        if($binding!==null)$ledgerParams[]=(int)($binding['conversation_id']??0);
+        $q=$pdo->prepare("SELECT specialist_key,MAX(CASE WHEN service_status='completed' THEN created_at END) AS worked_at,
+            MAX(created_at) AS attempted_at FROM ai_execution_ledger
             WHERE user_id=? AND CAST(COALESCE(agent_id,0) AS CHAR)=?
-                AND service_status IN ('completed','failed','unknown','rejected') GROUP BY specialist_key");
-        $q->execute([$owner,(string)$agentId]);
+                AND service_status IN ('completed','failed','unknown','rejected') $conversation GROUP BY specialist_key");
+        $q->execute($ledgerParams);
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
             $id=$row['specialist_key'];if(!isset(vp3_specialist_catalog_v1()[$id]))continue;
-            $out[$id]??=['last_work_epoch'=>0,'pending'=>false];
+            if($access&&!isset($access[$id]))continue;
+            $out[$id]??=$empty;
+            $out[$id]['last_attempt_epoch']=max($out[$id]['last_attempt_epoch'],vp3_specialist_task_epoch_v1($row['attempted_at']));
             $out[$id]['last_work_epoch']=max($out[$id]['last_work_epoch'],vp3_specialist_task_epoch_v1($row['worked_at']));
         }
     }
@@ -223,6 +234,17 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
                 'phase'=>$state==='working'?match($run['source_kind']){
                     'coding_canvas'=>'coding','image_generation'=>'generating',default=>vp3_initiative_runtime_job_phase_v1($run),
                 }:null];
+            if($run['source_kind']==='agent_initiative'){
+                // A historical stamp identifies who accepted the work even if today's routing differs.
+                $task['assignment_reason']=match(true){
+                    !isset($goal['_role_guard_v3'])&&isset($goal['_specialist_management']['id'])
+                        &&vp3_initiative_goal_specialist_v1($goal)!==$id=>'historical',
+                    $id==='tasks'&&($goal['tool']??'')==='reminders.read'=>'office_reminder',
+                    $id==='media'&&($goal['tool']??'')==='connected-sites.scan'=>'stoneward',
+                    $id==='app-suggestions'&&($goal['opportunity_lane']??'')==='app_suggestions'=>'app_proposal',
+                    default=>'executor',
+                };
+            }
             if($state==='working')$task['lease_expires_epoch']=vp3_specialist_task_epoch_v1($run['lease_expires_at']);
             if(is_array($safe)&&is_string($safe['result_url']??null))$task['result_url']=$safe['result_url'];
             $out[$id][]=$task;$runIds[]=$runId;

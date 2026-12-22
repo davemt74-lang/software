@@ -31,7 +31,7 @@ function vp3_initiative_principal_v1(PDO $pdo,array $user,int $agentId): array
     return vp3_agent_chat_principal_v380($user,$agent);
 }
 
-/** Runtime bounds constrain cost and output, rather than limiting feature kinds. */
+/** max_jobs constrains OB1 selection. Independent source reviews have their own bounded batch. */
 function vp3_initiative_limits_v1(): array
 {
     $jobs=filter_var(getenv('VP3_INITIATIVE_MAX_JOBS')?:3,FILTER_VALIDATE_INT);

@@ -25,6 +25,21 @@ function vp3_profile_owner_reply_marker_v1(int $owner, int $conversation, string
         'request_hash'=>hash('sha256', json_encode([$owner, $conversation, $message], JSON_THROW_ON_ERROR))];
 }
 
+/**
+ * Use the same transaction for Profile Activity and the specialist workspace.
+ * A competing reply can commit between a nonlocking read and the owner lock.
+ * MariaDB can reject that newer receipt under a repeatable snapshot (error 1020).
+ * Set only the next transaction, leaving caller-owned transactions untouched.
+ */
+function vp3_profile_owner_action_atomic_v1(PDO $pdo, callable $work): array
+{
+    require_once __DIR__.'/profile-agent-handoff-pa3.php';
+    if (!$pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql') {
+        $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    }
+    return vp3_profile_handoff_atomic_pa3($pdo,$work);
+}
+
 /** All legacy owner replies lock in owner/conversation order, including retries. */
 function vp3_profile_owner_reply_lock_v1(PDO $pdo, array $user): array
 {
@@ -42,8 +57,7 @@ function vp3_profile_owner_reply_lock_v1(PDO $pdo, array $user): array
 
 /**
  * Caller has reauthorized and locked the exact owned conversation. Recover before
- * reading a new turn revision or rotating responder authority. Locking reads also
- * see a concurrent committed reply under MySQL's default REPEATABLE READ.
+ * reading a new turn revision or rotating responder authority. Retain the row locks through the decision.
  */
 function vp3_profile_owner_reply_recover_v1(PDO $pdo, array $user, int $conversation, string $request, string $message): ?array
 {

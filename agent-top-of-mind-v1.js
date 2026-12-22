@@ -138,17 +138,29 @@
     const resting=['idle','checked','completed','assessed','scheduled'].includes(row.state);
     const idle=resting&&validEpoch(cycle.idle_since_epoch,cycle.observed_epoch)
       ?'Idle for '+taskTime(cycle.idle_since_epoch,cycle.observed_epoch,'elapsed')+'. ':'';
+    if(cycle.coverage==='invalid')return '<p class="vp3-specialist-cycle">Review record unavailable for this specialist.</p>';
+    const coverage={ready:'Source inspection complete. ',limited:'Source inspection partial. ',unconfigured:'Source inactive. ',
+      queue_only:'Work queue checked. Source coverage unverified. ',unavailable:'Source inspection failed. ',unobserved:''};
+    const status=cycle.checking?'Inspection in progress. ':Object.hasOwn(coverage,cycle.coverage)?coverage[cycle.coverage]:'';
+    const reports=row.report_progress;
+    const statusText={unavailable:'Report source unavailable. ',empty:'No current reports. ',unconfigured:'Report source inactive. '};
+    const reportState=Object.hasOwn(statusText,reports?.report_status)?statusText[reports.report_status]:'';
+    const waiting=Number.isSafeInteger(reports?.waiting_reports)&&reports.waiting_reports>0
+      ?reports.waiting_reports+(reports.waiting_reports===1?' report':' reports')+' awaiting OB1. ':'';
+    const handoff=reportState+waiting+(cycle.awaiting_ob1?'Waiting for OB1. ':'');
+    const retry=Number.isSafeInteger(cycle.retry_epoch)&&cycle.retry_epoch>cycle.observed_epoch
+      ?'Retry scheduled for '+esc(new Date(cycle.retry_epoch*1000).toLocaleTimeString())+'. ':'';
     const checked=validEpoch(cycle.checked_epoch,cycle.observed_epoch)
-      ?'Last work check '+taskTime(cycle.checked_epoch,cycle.observed_epoch,'elapsed')+' ago. '
-      :'No specialist review check-in recorded. ';
+      ?(cycle.coverage?'Last verified inspection ':'Last work check ')+taskTime(cycle.checked_epoch,cycle.observed_epoch,'elapsed')+' ago. '
+      :'No verified inspection yet. ';
     const outcomes={no_work:'No new task was assigned. ',work_found:'Useful work was assigned. ',review_queued:'Work review is queued. ',
       work_checked:'Existing work and availability checked. ',assigned:'An existing task is still assigned. ',
       review_failed:'The last work review stopped; check the worker, route or permissions. ',
       review_interrupted:'The work review was interrupted. '};
-    const next=Number.isSafeInteger(cycle.next_review_epoch)&&cycle.next_review_epoch>0
+    const next=!retry&&!cycle.checking&&Number.isSafeInteger(cycle.next_review_epoch)&&cycle.next_review_epoch>0
       ?`<span data-specialist-next-review="${cycle.next_review_epoch}" data-specialist-observed="${cycle.observed_epoch}"
           data-specialist-rendered="${performance.now()}">${cycle.next_review_epoch>cycle.observed_epoch?'Next work check in '+elapsedLabel(cycle.next_review_epoch-cycle.observed_epoch)+'.':'Work check due · waiting for the server worker.'}</span>`:'';
-    return `<p class="vp3-specialist-cycle">${idle}${checked}${outcomes[cycle.outcome]||''}${next}</p>`;
+    return `<p class="vp3-specialist-cycle">${idle}${checked}${status}${handoff}${retry}${outcomes[cycle.outcome]||''}${next}</p>`;
   }
   function specialistTasksMarkup(row){
     if(!Object.hasOwn(specialistNames,row?.id))return '';
@@ -167,8 +179,11 @@
       const state=taskState==='working'&&Object.hasOwn(workPhases,task.phase)?workPhases[task.phase]
         :taskLabels[taskState];
       const href=safeUrl(task.result_url);
+      const explanations={historical:'Original assignment under an earlier routing rule',office_reminder:'Office reminder review',
+        stoneward:'Stoneward listening review',app_proposal:'App proposal before a separate Coding assignment'};
+      const reason=Object.hasOwn(explanations,task.assignment_reason)?'<small>'+explanations[task.assignment_reason]+'</small>':'';
       return `<li data-specialist-task="${task.id}"><strong>${esc(task.title)}</strong><span>${esc(state)}</span>
-        <small>${engagement}</small>${href?`<a href="${esc(href)}">View task in Chat</a>`:''}</li>`;
+        ${reason}<small>${engagement}</small>${href?`<a href="${esc(href)}">View task in Chat</a>`:''}</li>`;
     }).join('');
     return `<details class="vp3-specialist-recent-tasks" data-specialist-tasks="${esc(row.id)}">
       <summary data-specialist-task-summary="${esc(row.id)}">Recent tasks${loaded?' ('+tasks.length+'/5)':''}</summary>
@@ -838,6 +853,92 @@
     }
     return items.length?'<section class="agent-top-of-mind-context agent-top-of-mind-video" aria-label="Production video reviews"><strong>Video Specialist · Reviews awaiting you</strong><ul>'+items.join('')+'</ul></section>':'';
   }
+  let ownerSaving=false,ownerStatus='',ownerStatusScope='';
+  function renderOwnerReview(current,stale){
+    const view=snapshot.owner_review;
+    if(!view||view.state==='inactive')return '';
+    if(!['ready','partial'].includes(view.state))return '<p>OB1 review '+(view.state==='upgrade_required'?'needs the database upgrade.':'is unavailable. Your choices are unchanged.')+'</p>';
+    const terms=v=>esc(String(v||'').replaceAll('_',' '));
+    const hours=view.quiet;
+    const muted=hours.start&&hours.end;
+    const timezone=hours.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const button=(action,label)=>'<button type="button" data-owner-choice="'+action+'"'+
+      (stale||!current.csrf||ownerSaving?' disabled':'')+'>'+label+'</button>';
+    const items=view.items.filter(item=>/^[a-f0-9]{64}$/.test(item.id)&&Number.isSafeInteger(item.version));
+    const device=(label,list)=>label+' · '+(list?.length?list.map((v,i)=>'#'+(i+1)+' '+terms(v)).join(', '):'no receipt');
+    const phones=(view.phone||[]).map(entry=>'<details data-owner-fold="phone-'+Number(entry.message)+'">'+
+      '<summary>Paired phone · Message '+Number(entry.message)+'</summary><small>'+
+      device('Main Feed push',entry.channels.main_push)+'</small><small>'+device('Paired phone',entry.channels.phone_push)+
+      '</small>'+sourceLink(current,{message_id:entry.message,conversation_id:snapshot.conversation_id,chat_url:entry.chat_url},'Open exact post')+'</details>').join('');
+    const cards=items.map(item=>{
+      const role=item.role==='ob1'?'OB1':specialistNames[item.role]||'Specialist';
+      const link=item.message?sourceLink(current,{message_id:item.message,conversation_id:snapshot.conversation_id,
+          chat_url:item.chat_url},item.kind==='work'?'Review work in Chat':'Open exact post'):'';
+      const channels=item.channels;
+      const work=item.execution?'<small>Preparation · '+terms(item.execution)+' · '+(item.verified?'Result verified':'Result unconfirmed')+'</small>':'';
+      const proof=channels?'<small>Chat · '+terms(channels.chat)+' · Voice · '+terms(channels.voice)+'</small><small>'+
+        device('Main Feed push',channels.main_push)+'</small><small>'+device('Paired phone',channels.phone_push)+'</small>':'';
+      const until=item.until>0&&item.until>view.observed?' until '+esc(new Date(item.until*1000).toLocaleString()):'';
+      return '<details data-owner-fold="'+item.id+'" data-version="'+item.version+'"><summary><b>'+esc(role)+'</b> · '+
+        terms(item.priority)+' · '+terms(item.route)+'<span>'+esc(item.summary)+'</span></summary>'+
+        '<small>'+esc(new Date(item.at*1000).toLocaleString())+' · Decision '+item.id.slice(0,12)+' · Original priority '+terms(item.original)+'</small>'+
+        '<small>Response · '+terms(item.response)+until+' · Feedback · '+terms(item.outcome)+'</small>'+work+proof+link+
+        (item.route==='prior_decline'?'<small>Held because you declined a matching idea or marked it unhelpful. Reset choices to reconsider.</small>':'')+
+        '<small>Review through '+esc(new Date(item.expires*1000).toLocaleString())+'</small>'+
+        '<div>'+button('accept','Accept idea')+button('snooze','Later')+button('decline','Decline')+button('dismiss','Dismiss')+'</div>'+
+        '<div>Priority '+button('priority_high','High')+button('priority_medium','Medium')+button('priority_low','Low')+'</div>'+
+        '<div>'+button('useful','Useful')+button('unhelpful','Not useful')+button('restore','Reset choices')+button('forget','Forget feedback')+'</div></details>';
+    }).join('');
+    return '<details class="vp3-owner-review" data-owner-fold="review"><summary>OB1 review · '+items.length+
+      (hours.active?' · Quiet hours':'')+'</summary><p>Choices affect suggestions only. Accepting an idea never starts work. Later holds it for up to one hour. Reset restores the defaults. Forget clears the feedback history for this item.</p>'+
+      '<small>Accepted push means the provider accepted it. Observed and opened are separate device receipts.</small>'+
+      (view.state==='partial'?'<p>Some evidence is unavailable.</p>':'')+
+      '<p role="status" data-owner-status>'+esc(ownerStatusScope===key(current)?ownerStatus:'')+'</p>'+
+      '<details data-owner-fold="hours"><summary>Quiet hours · '+(muted?esc(hours.start+' – '+hours.end+' '+timezone):'Off')+'</summary>'+
+      '<div data-owner-hours data-version="'+hours.version+'"><label>From <input type="time" value="'+esc(hours.start||'22:00')+'"></label>'+
+      '<label>Until <input type="time" value="'+esc(hours.end||'07:00')+'"></label>'+button('hours','Save hours')+button('off','Turn off')+'</div>'+
+      '<small>'+esc(timezone)+' · Applies to discretionary OB1 alerts. Required notices continue.</small></details>'+
+      (cards||'<p>No recent decisions in this Chat.</p>')+phones+'</details>';
+  }
+  document.addEventListener('input',event=>{
+    const form=event.target.closest?.('[data-owner-hours]');
+    if(form&&host?.contains(form))form.dataset.edited='yes';
+  });
+  async function saveOwnerChoice(current,button){
+    if(ownerSaving||!current.csrf||!snapshot?.owner_review)return;
+    const view=snapshot.owner_review,action=button.dataset.ownerChoice;
+    const payload={agent_id:current.agent,conversation_id:snapshot.conversation_id,csrf_token:current.csrf,revision:view.revision};
+    const form=button.closest('[data-owner-hours]');
+    if(form){
+      const [from,to]=form.querySelectorAll('input');
+      if(action==='hours'&&(!from.value||!to.value||from.value===to.value)){
+        host.querySelector('[data-owner-status]').textContent='Choose different start and end times.';return;
+      }
+      Object.assign(payload,{action:'quiet_hours',version:view.quiet.version,timezone:view.quiet.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',
+        start:action==='off'?'00:00':from.value,end:action==='off'?'00:00':to.value});
+    }else{
+      const row=button.closest('[data-owner-fold]'),id=row.dataset.ownerFold;
+      if(!view.items.some(i=>i.id===id&&i.version===Number(row.dataset.version)))return;
+      Object.assign(payload,{action,decision_id:id,version:Number(row.dataset.version)});
+    }
+    const url=new URL('agent-owner-decision-v6.php',new URL(current.endpoint,location.href));
+    if(url.origin!==location.origin)return;
+    const sent=key(current),abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),10000);
+    ownerSaving=true;ownerStatusScope=sent;ownerStatus='Saving…';
+    host.querySelector('[data-owner-status]').textContent=ownerStatus;
+    try{
+      const response=await fetch(url,{method:'POST',cache:'no-store',credentials:'same-origin',signal:abort.signal,
+        headers:{'Content-Type':'application/json','X-VP3-Working-Attention':current.binding},body:JSON.stringify(payload)});
+      const data=await response.json();
+      ownerStatus=response.ok&&data.ok&&data.version===payload.version+1?'Saved.':
+        response.status===409?'Another update arrived. Review the latest choice.':'Could not save your choice.';
+    }catch{ownerStatus='Save could not be confirmed. Checking the latest choice.';}
+    finally{
+      clearTimeout(timeout);ownerSaving=false;
+      if(sent===key(scope())&&visible()){stop();void refresh();}
+    }
+  }
+
   function decisionSummary(current,specialists){
     const questions=new Map();
     for(const row of specialists.values()){
@@ -923,6 +1024,7 @@
           report.searchParams.set('conversation_id',String(snapshot.conversation_id));
           markup+=`<p><a href="${esc(report.pathname+report.search)}">Catch me up · Specialist engagement report</a></p>`;
         }
+        markup+=renderOwnerReview(current,staleSnapshot);
         markup+=decisionSummary(current,specialists);
         markup+=renderVideoSubmissions(current,snapshot.video_submissions);
         markup+=renderVideoExports(current,snapshot.video_exports);
@@ -1011,7 +1113,16 @@
     if(renderedHost!==host||content!==renderedMarkup){
       const openTasks=new Set(Array.from(host.querySelectorAll('[data-specialist-tasks][open]'),entry=>entry.dataset.specialistTasks));
       const taskFocus=host.contains(document.activeElement)?document.activeElement.dataset.specialistTaskSummary:null;
+      const expanded=new Set(Array.from(host.querySelectorAll('[data-owner-fold][open]'),d=>d.dataset.ownerFold));
+      const hours=host.querySelector('[data-owner-hours]');
+      const editing=hours&&hours.dataset.edited==='yes'?[hours.dataset.version,...Array.from(hours.querySelectorAll('input'),i=>i.value)]:null;
       host.innerHTML=markup;
+      for(const entry of host.querySelectorAll('[data-owner-fold]'))entry.open=expanded.has(entry.dataset.ownerFold);
+      const form=host.querySelector('[data-owner-hours]');
+      if(editing&&form&&form.dataset.version===editing[0]){
+        form.dataset.edited='yes';
+        form.querySelectorAll('input').forEach((input,i)=>{input.value=editing[i+1];});
+      }
       for(const details of host.querySelectorAll('[data-specialist-tasks]'))details.open=openTasks.has(details.dataset.specialistTasks);
       if(taskFocus)Array.from(host.querySelectorAll('[data-specialist-task-summary]'))
         .find(summary=>summary.dataset.specialistTaskSummary===taskFocus)?.focus({preventScroll:true});
@@ -1321,6 +1432,13 @@
     if(!host?.contains(event.target))return;
     if(event.target.closest('[data-top-of-mind-retry]')){error='';stop();render();void refresh();return;}
     const current=actionScope();
+    const choice=event.target.closest('[data-owner-choice]');
+    if(choice){
+      event.preventDefault();
+      if(current)void saveOwnerChoice(current,choice);
+      else void refresh();
+      return;
+    }
     const youtube=event.target.closest('[data-top-of-mind-youtube-expires] a');
     if(youtube&&(!current||Number(youtube.closest('li').dataset.topOfMindYoutubeExpires)<=Date.now()/1000)){
       event.preventDefault();

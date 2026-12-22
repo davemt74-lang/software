@@ -6,6 +6,7 @@ const {chromium,webkit} = createRequire(import.meta.url)(process.env.VP3_PLAYWRI
 const origin = 'https://ddd.test';
 const source = path => fs.readFile(new URL('../'+path,import.meta.url));
 const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive-presentation-v510.css','chat-connection-diagnostics-v1.js',
+  'chat-model-picker-v1.js','coding-canvas-sidebar-v1.css',
   'chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
   'assets/ddd-human-v1.glb','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-editor-v1.js',
   'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css',
@@ -56,7 +57,15 @@ function snapshot() {
       minute_schedule:{state:'completed',configured_seconds:300,expected_seconds:300,setting_applied:true,
         host_interval:60,host_age:20,interval_seconds:300,cadence_verified:true,revision:'SECRET_INTERVAL'},
       latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8}},
-    engagement:{gate:'ready',specialist_scan:{at:iso(-22000),specialists:Object.fromEntries(Object.keys(labels).map(id=>[id,{coverage:'ready'}]))},
+    engagement:{gate:'ready',owner_review:{state:'ready',quiet:true,
+      roles:{tasks:{state:'quiet',checked:1766000000},research:{state:'retrying',attempt:1766000050}},
+      items:[{id:'fbe876a5140c',role:'tasks',priority:'high',route:'posted',response:'accepted',outcome:'unknown',
+        execution:'executed',verified:true,channels:{main_push:['opened','failed'],phone_push:['accepted'],voice:'suppressed'},
+        objective:'SECRET_PRIVATE_BENEFIT',token:'SECRET_DO_NOT_SEND'}]},role_reviews:{overdue:2,oldest_wait_seconds:327,awaiting_ob1:1,invalid:1,
+      roles:{gmail:{coverage:'limited',attempt:iso(-3000),checked:iso(-530000),due:iso(-230000),retry:iso(27000),
+        awaiting_ob1:true,pending:true,lease:'SECRET_NOT_FOR_CLIPBOARD'},research:{coverage:'invalid'},
+        brainstorm:{coverage:'limited',brief:{state:'queued',queued_seconds:27,oldest_dated_source_seconds:940,
+          replacement_count:1,source:'SECRET_PRIVATE_BRIEF'}}}},specialist_scan:{at:iso(-22000),specialists:Object.fromEntries(Object.keys(labels).map(id=>[id,{coverage:'ready'}]))},
       specialist_jobs:Object.fromEntries(names.map((id,i)=>[id,{action:phase,state:'working',phase:'preparing',run_id:i+1,at:iso(-3000-1000*i),expires_at:iso(expiry)}])),
       recent_posts:[{at:iso(-1200),message_id:77,delivery:'posted',proof:'receipt'}],specialist_assignments:{gmail:{status:'queued',at:iso(-2300)}}}};
 }
@@ -69,9 +78,10 @@ const open=async()=>{
 };
 const countWires=n=>page.waitForFunction(n=>document.querySelectorAll('.ddd-flow').length===n,n);
 const centered=key=>page.waitForFunction(key=>{
-  const r=document.querySelector('.ddd-rail').getBoundingClientRect();
-  const c=document.querySelector('.ddd-tile[data-id="'+key+'"]').getBoundingClientRect();
-  return c.left>=r.left-1 && c.right<=r.right+1 && !!document.querySelector('[data-wire="energy-'+key+'"]');
+  // The report shell can appear before the canvas and the requested tile mount.
+  const r=document.querySelector('.ddd-rail')?.getBoundingClientRect();
+  const c=document.querySelector('.ddd-tile[data-id="'+key+'"]')?.getBoundingClientRect();
+  return !!r && !!c && c.left>=r.left-1 && c.right<=r.right+1 && !!document.querySelector('[data-wire="energy-'+key+'"]');
 },key);
 const refresh=async()=>{
   const n=reads.length;
@@ -86,12 +96,14 @@ async function measure() {
     const box=node=>node.getBoundingClientRect();
     const rail=box(root.querySelector('.ddd-rail'));
     const body=box(root.querySelector('.ddd-person'));
+    const expanded=root.classList.contains('ddd-expanded');
     const wires=[...root.querySelectorAll('.ddd-flow')].map(g=>{
       const id=g.dataset.wire.slice(7);
-      const tile=box(root.querySelector('.ddd-tile[data-id="'+id+'"] .ddd-wave'));
+      const tile=box(root.querySelector('.ddd-tile[data-id="'+id+'"] '+(expanded?'.ddd-icon':'.ddd-wave')));
       const p=g.querySelector('path'), start=p.getPointAtLength(0), end=p.getPointAtLength(p.getTotalLength());
       const x=tile.x+tile.width/2;
-      return {id,visible:x>=rail.left&&x<=rail.right,aligned:Math.abs(start.x+box(root).x-x)<1,
+      return {id,visible:x>=rail.left&&x<=rail.right,aligned:Math.abs(start.x+box(root).x-x)<1 &&
+        (!expanded || Math.abs(start.y+box(root).y-tile.bottom)<1),
         attached:end.x+box(root).x>=body.left&&end.x+box(root).x<=body.right&&end.y+box(root).y>body.y&&end.y+box(root).y<body.bottom};
     });
     const rects=[...root.querySelectorAll('.ddd-bubble')].map(box);
@@ -99,7 +111,7 @@ async function measure() {
     const runtimeFits=[...root.querySelectorAll('.ddd-state span,.ddd-state b')].every(n=>n.scrollWidth<=n.clientWidth+1);
     return {width:innerWidth, runtimeFits, overflow:dialog.scrollWidth-dialog.clientWidth, height:dialog.scrollHeight-dialog.clientHeight,
       overlap, wires, joins:root.querySelectorAll('.ddd-lead').length,
-      clipped:rects.some(r=>r.left<0||r.right>innerWidth||r.bottom>box(root.querySelector('.ddd-replay')).top)};
+      clipped:rects.some(r=>r.left<0||r.right>innerWidth||r.bottom>box(root.querySelector(expanded?'.ddd-motion':'.ddd-replay')).top)};
   });
 }
 page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
@@ -237,10 +249,16 @@ try {
   assert.match(await locator('[data-initiative-debug-read]').textContent(),/unavailable for this snapshot/);
   await page.unroute('**/cognitive-presentation-v510.php*',split);
   // A standalone module may finish after the compact fallback is already usable.
-  const delayed=async route=>{await settle(12500);return route.fallback();};
+  // Release the pending module only after observing the fallback. A fixed
+  // delay gave the browser just 500 ms to sample the visible retry control.
+  let releaseCanvas;
+  const canvasPending=new Promise(resolve=>{releaseCanvas=resolve;});
+  const delayed=async route=>{await canvasPending;return route.fallback();};
   await page.route('**/chat-ddd-live-v1.js*',delayed);
-  await page.reload();await open();
-  await locator('.vp3-ddd-compact button').waitFor({timeout:14500});
+  try{
+    await page.reload();await open();
+    await locator('.vp3-ddd-compact button').waitFor({timeout:14500});
+  }finally{releaseCanvas();}
   await locator('.ddd-viz').waitFor();
   assert.ok(!await locator('.vp3-ddd-compact').isVisible(),'late dashboard attaches without manual retry');
   await page.unroute('**/chat-ddd-live-v1.js*',delayed);
@@ -318,6 +336,7 @@ try {
   await settle(520);
   await suite('Waveforms and connectors',async check=>{
     check(await locator('.ddd-tile').count()===Object.keys(labels).length+1,'full catalog plus OB1');
+    assert.match(await locator('.ddd-tile[data-id=tasks]').getAttribute('aria-label'),/fbe876a5140c · high · posted/);
     check(await locator('.ddd-person').evaluate(img=>img.naturalHeight>900),'transparent high resolution asset');
     check(await active()===3 && await wires()===3,'one curve per visible active source');
     check(correct(await measure()),'wires measured to visible sources');
@@ -330,6 +349,53 @@ try {
     check(await dashboard.evaluate(n=>n.getAnimations({subtree:true}).length===0),'reduced motion');
     check(await wires()===3 && await locator('[data-do=motion]').isDisabled(),'still connections');
     await page.emulateMedia({reducedMotion:'no-preference'});await draws();
+  });
+  await suite('Expanded wireframe',async check=>{
+    const stage=locator('.ddd-stage'),before=await stage.boundingBox();
+    const controls=locator('.ddd-motion :is([data-camera],[data-pipe],[data-animation],[data-angle],[data-editor]):visible');
+    const bubbles=locator('.ddd-bubble');
+    const dimmed=()=>bubbles.evaluateAll(nodes=>nodes.length===4 && nodes.every(n=>Number(getComputedStyle(n).opacity)<1));
+    await click('expand');await page.mouse.move(2,2);await draws();
+    check(!await locator('.ddd-replay:visible,.ddd-strip > .ddd-row:visible,.ddd-info:visible,.ddd-events:visible').count(),'hide replay, strip heading, settings and sidebars');
+    check(!await locator('.ddd-wave:visible,.ddd-tile span:visible').count() && await locator('.ddd-tile').evaluateAll(nodes=>
+      nodes.every(n=>n.title && n.title===n.getAttribute('aria-label') && n.querySelector('.ddd-icon').getBoundingClientRect().width>0)),
+      'icon-only buttons retain names and tooltips');
+    check((await locator('.ddd-strip').boundingBox()).height<=44 && (await stage.boundingBox()).height>before.height,'reclaim space for wireframe');
+    for(const [width,height] of [[1536,1024],[390,844],[320,568]]) {
+      await page.setViewportSize({width,height});await settle(520);await draws();
+      const view=await measure();
+      assert.equal(await controls.count(),5,'camera, tracking, motion, view and Pose Studio at '+width);
+      assert.equal(await locator('.ddd-metrics > :visible').count(),8,'status bar at '+width);
+      check(view.overflow<=1 && view.height<=1 && !view.clipped && !view.overlap && view.joins===4 &&
+        view.wires.length===3 && correct(view),'cards, controls and live icon connectors fit '+width+' '+JSON.stringify(view));
+      assert.ok(await dimmed(),'subdued cards at '+width);
+      if(width===320){
+        // Wide system fonts used to push the camera row up over the lower cards.
+        const style=await page.addStyleTag({content:'.ddd .ddd-camera-controls button {font-family:"DejaVu Sans",system-ui,sans-serif;letter-spacing:.4px}'});
+        try {
+          await draws();
+          const wide=await measure();
+          assert.ok(!wide.clipped && !wide.overlap && wide.overflow<=1 && wide.height<=1,'wide camera labels leave all cards visible');
+          assert.ok(await locator('.ddd-camera-controls button:visible').evaluateAll(buttons=>
+            buttons.length===2 && buttons[0].offsetTop===buttons[1].offsetTop &&
+            buttons.every(b=>b.scrollWidth<=b.clientWidth+1 && b.scrollHeight<=b.clientHeight+1)),
+          'the camera and tracking labels fit side by side');
+        } finally {
+          await style.evaluate(node=>node.remove());
+        }
+      }
+      if(process.env.DDD_QA) await page.screenshot({path:process.env.DDD_QA+'/expanded-'+width+'.png'});
+    }
+    await page.setViewportSize({width:1536,height:1024});await draws();
+    await bubbles.first().hover();
+    check(await bubbles.first().evaluate(n=>getComputedStyle(n).opacity==='1'),'hover restores contrast');
+    await page.mouse.move(2,2);await page.keyboard.press('Tab');await bubbles.first().focus();
+    check(await bubbles.first().evaluate(n=>getComputedStyle(n).opacity==='1'),'keyboard focus restores contrast');
+    await click('expand');await settle(500);await draws();
+    check(await locator('.ddd-replay').isVisible() && await locator('[data-do=motion]').isVisible() &&
+      await locator('.ddd-tile span').first().isVisible() && await locator('.ddd-wave').first().isVisible(),'restore replay, names and waveforms');
+    check(await controls.count()===5 && await bubbles.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).opacity==='1')) &&
+      await wires()===3 && correct(await measure()),'restore full contrast and waveform connections');
   });
   await suite('Active specialist slider',async check=>{
     names=['development'];phase='Review source changes';percent=42;
@@ -405,6 +471,12 @@ try {
     assert.match(copied,/Last host check: 20 seconds ago · 60 seconds between checks/);
     assert.match(copied,/Last two completed short passes: 300 seconds apart · recent/);
     check(/Initiative Debug/.test(copied) && copied.includes('Specialists in this build') && !/SECRET_/.test(copied),'safe clipboard report');
+    assert.ok(copied.includes('327s oldest wait')&&copied.includes('Coverage Partial')&&copied.includes('Original deadline')
+      &&copied.includes('Waiting for OB1')&&copied.includes('Record unavailable'),'role review timing and incomplete evidence survive copy');
+    assert.match(copied,/fbe876a5140c · tasks · high · posted · accepted · unknown · Preparation executed · Result verified · Voice suppressed · Main push opened, failed · Phone accepted/);
+    assert.ok(copied.includes('Checked · Quiet')&&copied.includes('Review retry scheduled')&&!copied.includes('SECRET_PRIVATE_BENEFIT'));
+    assert.ok(copied.includes('Time in queue 27s')&&copied.includes('Oldest dated source 940s')
+      &&copied.includes('Replacements 1'),'the copied report distinguishes a new job from its older evidence');
     const [download]=await Promise.all([page.waitForEvent('download'),locator('[data-initiative-debug-download]').click()]);
     check((await fs.readFile(await download.path(),'utf8')).includes('Specialists in this build'),'download report');
   });
@@ -955,6 +1027,10 @@ try {
     await locator('.ddd-motion [data-viewfinder]').click();
     await preview.waitFor({state:'visible'});
     assert.equal(await preview.evaluate(el=>el.width),360);
+    await click('expand');await draws();
+    assert.ok(await preview.isVisible() && await checked() && await locator('.ddd-motion [data-viewfinder]').isVisible());
+    await click('expand');await draws();
+    assert.ok(await checked() && await preview.isVisible() && await page.evaluate(()=>probe.starts===1 && probe.stops===0));
     await locator('.ddd-motion [data-viewfinder]').click();
     assert.ok(await preview.isHidden()&&await preview.evaluate(el=>el.width===0));
     check(await checked()&&await page.evaluate(()=>probe.loads===1&&probe.options.outputSegmentationMasks&&probe.closed>=2),'one tracker, mask and result cleanup');
@@ -1062,6 +1138,65 @@ try {
       await page.evaluate(n=>probe.frames===n,captured),'chat boundary cancels before capture or upload');
     await page.evaluate(()=>probe.context.conversation_id=59);
     await camera.click();await locator('[data-initiative-debug-close]').click();
+  });
+  await suite('Connected equipment and Chat model choices',async check=>{
+    let owned=false,connected=true,bad=false,inventories=0;
+    const connectedHtml=html.replace('</body>',
+      '<link rel="stylesheet" href="/coding-canvas-sidebar-v1.css"><div hidden data-chat-model-owner="7"><span>Agent Chat</span><button id="vp3AgentChatModel">Automatic</button></div>'+
+      '<script src="/chat-model-picker-v1.js"></script></body>').replace('debugCanvas:',
+      'csrf:"test",connections:{owner:7,url:"/api/ddd-connections-v1.php",inventory:"/api/homeserver-model-inventory-v1.php"},debugCanvas:');
+    await page.route(origin+'/',route=>route.fulfill({contentType:'text/html',body:connectedHtml}));
+    await page.route(origin+'/api/ddd-connections-v1.php',route=>{
+      const data=new URLSearchParams(route.request().postData());
+      assert.equal(data.get('csrf_token'),'test');assert.equal(data.get('owner'),'7');
+      if(bad)return route.fulfill({status:503,json:{ok:false}});
+      const home={connected,inventory:connected,state:connected?'Connected':'Offline',brain:connected,transport:'VP3 HTTPS',
+        installed:'1.4.1',latest:'1.5.0',seen:new Date().toISOString(),update:'Update available',settings:'/settings-homeserver.php'};
+      const hardware=owned?{state:'1/1 online',count:1,devices:[{name:'Entryway',product:'Welcome mat',state:'Connected',
+        setup:'installed',firmware:'1.2.3',sdk:'2.0.0',contact:new Date().toISOString(),report:new Date().toISOString(),
+        revision:'A',current_revision:'B',url:'/chat.php?hardware_owned=1&hardware_unit_id=one'}]}:
+        {count:0,state:'None owned',products:[{title:'Audio starter kit',price:'USD 89.00',url:'/shop.php?item=kit'},
+          {title:'Camera kit',price:'Request a quote',url:'/chat.php?hardware_store=1&hardware_item=camera'}]};
+      hardware.manage='/chat.php?hardware_owned=1';
+      return route.fulfill({json:{ok:true,owner:7,agent:2,pref:'auto',home,hardware,checked:new Date().toISOString(),
+        cloud:[{provider:'anthropic',funding:'own_key',model:'example-cloud',label:'Cloud example'}]}});
+    });
+    await page.route(origin+'/api/homeserver-model-inventory-v1.php',route=>{
+      inventories++;
+      return route.fulfill({json:{ok:true,inventory:{state:'reported',chat_models:[{model:'small:7b',proof:'SECRET_PIN'},{model:'large:14b',proof:'SECOND'}]}}});
+    });
+    names=['tasks','research','commerce'];phase='Prepare morning briefing';percent=75;fault=0;wrong=false;failAsset=false;
+    adjustSnapshot=value=>value;
+    await page.setViewportSize({width:1440,height:900});await page.reload();await open();
+    const panel=locator('.ddd-inspect'),inside=locator('.ddd-connection-body');
+    await locator('[data-do=home] small:text-is("Connected")').waitFor();
+    await locator('.pose-dots').waitFor();await click('expand');await settle(600);
+    check(await locator('.ddd-metrics > :visible').count()===8 && await locator('.ddd-motion').isVisible() && inventories===0,'live status without inventory traffic');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/connected.png'});
+    await click('home');await inside.getByText('Update available').waitFor();
+    check((await inside.innerText()).includes('1.4.1')&&await inside.locator('a').getAttribute('href')===origin+'/settings-homeserver.php','installed version and latest release');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/server.png'});
+    await click('dismiss');await click('hardware');await inside.getByText('Audio starter kit').waitFor();
+    check((await inside.locator('a.ddd-product').evaluateAll(all=>all.map(n=>n.getAttribute('href')))).join()===origin+'/shop.php?item=kit,'+origin+'/chat.php?hardware_store=1&hardware_item=camera','actual product destinations');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/store.png'});
+    owned=true;await locator('[data-refresh-connections]').click();await inside.getByText('1.2.3').waitFor();
+    check(await inside.locator('.ddd-product').count()===0&&(await inside.innerText()).includes('Store revision B'),'paired hardware replaces products');
+    const report=await locator('[data-initiative-debug-report]').textContent();
+    check(report.includes('HomeServer · Connected')&&report.includes('Hardware · 1/1 online')&&!report.includes('Entryway')&&!report.includes('SECRET_PIN'),'minimal status in report');
+    await page.setViewportSize({width:390,height:844});await draws();
+    check(await panel.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().right<=innerWidth),'phone modal fit');
+    bad=true;await locator('[data-refresh-connections]').click();await inside.getByText(/records are unavailable/).waitFor();
+    check(!await inside.locator('a').count(),'failed read never offers products');
+    bad=false;await click('dismiss');await locator('[data-initiative-debug-close]').click();
+    const picker=locator('#vp3AgentChatModel'),menu=locator('.vp3-model-menu');
+    await picker.click();await menu.getByText('large:14b',{exact:true}).click();
+    const selection=()=>page.evaluate(()=>VP3ChatModelV1.selection());
+    check((await selection()).model==='large:14b'&&(await selection()).route==='homeserver','individual HomeServer model');
+    await picker.click();await menu.getByText('Cloud example',{exact:true}).click();
+    check((await selection()).provider==='anthropic'&&(await selection()).route==='vp3_cloud','explicit Cloud even with HomeServer online');
+    connected=false;await picker.click();await menu.getByText('Offline',{exact:true}).waitFor();
+    check(!await menu.getByText('small:7b',{exact:true}).count()&&await menu.getByText('Cloud example',{exact:true}).isVisible(),'remove stale inventory, keep Cloud');
+    await menu.getByText('Automatic',{exact:true}).click();assert.equal(await selection(),null);
   });
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');

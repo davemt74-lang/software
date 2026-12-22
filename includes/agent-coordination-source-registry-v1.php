@@ -118,3 +118,43 @@ function vp3_coordination_source_registry_v1(): array
         ],
     ];
 }
+
+function vp3_coordination_source_ref_valid_v1(string $ref): bool
+{
+    [$family,$native] = array_pad(explode(':',$ref,2),2,'');
+    $pattern = vp3_coordination_source_registry_v1()[$family]['native_ref'] ?? null;
+    if($pattern === null || preg_match('/\A(?:'.$pattern.')\z/D',$native) !== 1)return false;
+    if($family==='profile'){
+        require_once __DIR__.'/agent-profile-specialist-v1.php';
+        return vp3_profile_specialist_ref_kind_v1($ref)!==null;
+    }
+    if($family==='marketing'&&!str_starts_with($native,'campaign-')){
+        require_once __DIR__.'/agent-product-marketing-summary-v1.php';
+        return vp3_product_marketing_ref_kind_v1($ref)!==null;
+    }
+    return true;
+}
+
+/** A source reader is not an assignment or an executor. Office and Transcript are
+ * native namespaces. Casual Check-in is a separate, exact-read-only route.
+ */
+function vp3_coordination_source_owner_v4(string $ref):?string
+{
+    $family=explode(':',$ref,2)[0];
+    return vp3_coordination_source_registry_v1()[$family]['specialist']??null;
+}
+
+function vp3_coordination_verified_source_v4(string $family,array $result):array
+{
+    $role=vp3_coordination_source_registry_v1()[$family]['specialist']??null;
+    if(!$role||!is_array($result['items']??null)||!in_array($result['coverage']??null,['ready','limited','unavailable','unconfigured'],true))
+        throw new InvalidArgumentException('Missing source evidence.');
+    foreach($result['items'] as $ref=>$item){
+        if(!is_string($ref)||!str_starts_with($ref,$family.':')||!vp3_coordination_source_ref_valid_v1($ref)
+            ||!is_array($item)||($item['ref']??null)!==$ref||($item['specialist']??null)!==$role
+            ||!is_string($item['revision']??null)||!preg_match('/^[a-f0-9]{64}$/D',$item['revision']))
+            throw new InvalidArgumentException('Source family or revision changed.');
+        if(!empty($item['limited'])&&$result['coverage']==='ready')$result['coverage']='limited';
+    }
+    return $result;
+}

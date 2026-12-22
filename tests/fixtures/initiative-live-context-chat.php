@@ -78,7 +78,8 @@ class LiveBrowserBufferedStatementV1 extends PDOStatement
         }
         return $out;
     }
-    public function setFetchMode(int $mode,mixed ...$args): bool
+    #[\ReturnTypeWillChange]
+    public function setFetchMode(int $mode,mixed ...$args)
     {
         $ok=parent::setFetchMode($mode,...$args);$this->defaultMode=$mode;$this->defaultArgs=$args;return $ok;
     }

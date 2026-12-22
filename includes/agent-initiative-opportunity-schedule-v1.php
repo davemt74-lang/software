@@ -5,7 +5,7 @@ require_once __DIR__.'/agent-initiative-followthrough-v1.php';
 
 const VP3_INITIATIVE_OPPORTUNITY_LANES_V1=['app_suggestions','research','missions','media_images','curiosity_analysis','brainstorm'];
 const VP3_INITIATIVE_OPPORTUNITY_INTERVAL_V1=120;
-const VP3_INITIATIVE_OPPORTUNITY_STATES_V1=['checking','queued','already_handled','no_opportunity','not_ready','blocked','failed'];
+const VP3_INITIATIVE_OPPORTUNITY_STATES_V1=['checking','queued','already_handled','no_opportunity','not_ready','blocked','failed','held_for_new_brief'];
 
 /** Only fixed failure codes and bounded SQL metadata belong in a diagnostic checkpoint. */
 function vp3_initiative_opportunity_failure_v1(mixed $value): ?array
@@ -32,6 +32,9 @@ function vp3_initiative_opportunity_checkpoint_v1(array $user,array $policy): ar
         if(!is_int($entry['checked_at']??null)||$entry['checked_at']<1||$entry['checked_at']>time()
             ||!in_array($entry['state']??null,VP3_INITIATIVE_OPPORTUNITY_STATES_V1,true))continue;
         $lanes[$lane]=['checked_at'=>$entry['checked_at'],'state'=>$entry['state']];
+        // checked_at is the legacy reservation field and must remain readable during rollback.
+        if(is_int($entry['verified_at']??null)&&$entry['verified_at']>0&&$entry['verified_at']<=time())
+            $lanes[$lane]['verified_at']=$entry['verified_at'];
         if($entry['state']==='failed'&&($failure=vp3_initiative_opportunity_failure_v1($entry['failure']??null))!==null){
             $lanes[$lane]['failure']=$failure;
         }
@@ -67,7 +70,9 @@ function vp3_initiative_schedule_opportunities_v1(PDO $pdo,array $user,array $po
                     &&($oldest===null||$checked<($lanes[$oldest]['checked_at']??0)))$oldest=$id;
             }
             if($oldest===null)return null;
+            $priorSuccess=$lanes[$oldest]['verified_at']??null;
             $lanes[$oldest]=['checked_at'=>$now,'state'=>'checking'];
+            if($priorSuccess!==null)$lanes[$oldest]['verified_at']=$priorSuccess;
             vp3_initiative_opportunity_save_v1($live,$policy,$lanes);
             return $oldest;
         });
@@ -117,7 +122,8 @@ function vp3_initiative_schedule_opportunities_v1(PDO $pdo,array $user,array $po
             vp3_initiative_owner_lock_v1($pdo,$user);
             $live=vp3_initiative_access_v1($pdo,$user,$policy);
             $lanes=vp3_initiative_opportunity_checkpoint_v1($live,$policy);
-            if(($lanes[$lane]['checked_at']??null)!==$now)return;
+            if(($lanes[$lane]['checked_at']??null)!==$now||$lanes[$lane]['state']!=='checking')return;
+            if(in_array($state,['queued','already_handled','no_opportunity'],true))$lanes[$lane]['verified_at']=time();
             $lanes[$lane]['state']=$state;
             if($failure!==null)$lanes[$lane]['failure']=$failure;
             vp3_initiative_opportunity_save_v1($live,$policy,$lanes);

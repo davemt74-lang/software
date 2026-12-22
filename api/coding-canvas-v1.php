@@ -327,7 +327,7 @@ try {
                 'can_edit'=>!defined('VP3_PHONE_AGENT_NATIVE_V1')&&personal_capability_has_v242('personal_knowledge.manage',$user)];
         }
     if(defined('VP3_PHONE_AGENT_NATIVE_V1')&&isset($result['revision'])){
-        unset($result['revision']['workflow_checks'],$result['revision']['workflow_result']);
+        unset($result['revision']['workflow_checks'],$result['revision']['workflow_result'],$result['revision']['change_check']);
     }
     echo json_encode(['ok' => true] + $result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 } catch (Throwable $error) {

@@ -53,7 +53,7 @@ function profile_analytics_period_fixture_hash_v1(array $row,array $keys):string
     $values=[];foreach($keys as $key)$values[$key]=(string)($row[$key]??'');
     return hash('sha256',json_encode($values,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
 }
-function profile_analytics_period_fixture_v1(PDO $pdo,int $owner=1,int $privateAgent=7,int $privateChat=11): array
+function profile_analytics_period_fixture_schema_v1(PDO $pdo): void
 {
     if($pdo->inTransaction())throw new RuntimeException('Analytics test data needs an isolated fixture transaction boundary.');
     $pk='BIGINT PRIMARY KEY';$text="VARCHAR(255) NOT NULL DEFAULT ''";$integer='BIGINT NOT NULL DEFAULT 0';$json='TEXT NULL';
@@ -96,6 +96,11 @@ function profile_analytics_period_fixture_v1(PDO $pdo,int $owner=1,int $privateA
         'agent_commerce_refunds_v800'=>['id'=>$pk,'order_id'=>$integer,'payment_id'=>'BIGINT NULL','checkout_attempt_id'=>'BIGINT NULL','provider'=>$text,'external_refund_id'=>$text,'status'=>$text,'amount_cents'=>$integer,'completed_at'=>'DATETIME NULL'],
     ];
     foreach($schemas as $table=>$columns)profile_analytics_period_fixture_table_v1($pdo,$table,$columns);
+}
+
+function profile_analytics_period_fixture_v1(PDO $pdo,int $owner=1,int $privateAgent=7,int $privateChat=11): array
+{
+    profile_analytics_period_fixture_schema_v1($pdo);
     $q=$pdo->prepare('SELECT * FROM users WHERE id=?');$q->execute([$owner]);$existing=$q->fetch(PDO::FETCH_ASSOC);
     if(!$existing)profile_analytics_period_fixture_row_v1($pdo,'users',['id'=>$owner,'role'=>'fan','is_active'=>1,'display_name'=>'Analytics owner','email'=>'analytics-owner@example.invalid','password_hash'=>'fixture-owner-password','timezone'=>'UTC']);
     else $pdo->prepare("UPDATE users SET role='fan',timezone='UTC' WHERE id=?")->execute([$owner]);

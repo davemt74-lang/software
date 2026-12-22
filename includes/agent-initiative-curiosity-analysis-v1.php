@@ -42,13 +42,15 @@ function vp3_curiosity_analysis_snapshot_v1(PDO $pdo,array $user,array $binding)
     if($locations&&!in_array('location',$inputs,true))$inputs[]='location';
     sort($inputs);
     require_once __DIR__.'/agent-initiative-learning-v1.php';
+    $reviews=$base['evidence_disagreements']??[];
     $learning=vp3_learning_review_v1($pdo,$user,$binding,$base,vp3_learning_roster_v1($pdo,$user));
     return ['revision'=>vp3_initiative_brainstorm_semantic_v1(['binding'=>$binding,
         'sources'=>array_column($base['evidence'],'revision','ref'),
-        'learning'=>$learning['signature'],
+        'learning'=>$learning['signature'],...($reviews?['evidence_disagreements'=>$reviews]:[]),
         'reports'=>vp3_initiative_brainstorm_report_keys_v1($base['reports']),'email_activity'=>$activity,'email_candidates'=>$mail,'screens'=>$screens,'live_screen'=>$liveScreen,
         'attachment_reviews'=>$documents,...($captures?['email_captures'=>$captures]:[]),'owner_answers'=>$answers,'email_replies'=>$replies,'location_checkins'=>$locations,'feedback'=>$base['feedback'],
         ...($base['direction']?['direction'=>$base['direction']]:[])]),
+        'evidence_disagreements'=>$reviews,
         'learning'=>$learning,'direction'=>$base['direction'],
         'discovery_ready'=>$base['discovery_ready']&&$learning['reason']==='ready'&&!empty($learning['sources']),
         'ready'=>(bool)($meaningful||$learning['extra']||array_filter($base['evidence'],static fn($s)=>($s['kind']??'')==='chat_history')||isset($base['direction']['focus'])||isset($base['direction']['learning_goal'])||$mail||$activity||$screens||$liveScreen||$documents||$captures||$locations),
@@ -176,6 +178,8 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
         .'Return a concise private analysis in draft, at most 2000 characters. Optionally return questions as at most two selections '
         .'with exactly source_ref and zero-based question_index from attachment_reviews. Select only important unresolved gaps that the combined context does not answer. '
         .'Do not invent a question, source, action or quota. These selections create private Curiosity threads and use existing delivery spacing, never send an email.',
+        'evidence_disagreements'=>$snapshot['evidence_disagreements']??[],
+        'question_rule'=>'Only flag a missing answer if it changes a decision. A resolved or immaterial gap needs no question. Do not invent an attachment question or a preference.',
         'specialists'=>$snapshot['briefs'],'specialist_reports'=>$snapshot['reports'],'creative_feedback'=>$snapshot['feedback'],
         'screen_findings'=>$snapshot['screen_findings'],
         'current_shared_screen'=>$snapshot['live_screen'],

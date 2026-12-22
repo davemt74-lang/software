@@ -48,6 +48,8 @@ $before=artist_music_v185_track($pdo,1,1);
 $input=music_integrity_song_input(['id'=>1,'title'=>'Edited','genre'=>'Rock','duration_seconds'=>'123','track_number'=>'2','album_id'=>1,'cover_photo_id'=>1,'visibility'=>'public','is_published'=>1,'revision'=>music_catalog_revision($before)]);
 music_catalog_write($pdo,1,$manager,'track','save',$input);
 $row=artist_music_v185_track($pdo,1,1);$source=(int)$row['source_track_id'];check($source>0,'New catalog save has no real backing');
+// Make a stale initial row reproducible even if this test finishes in one second.
+$pdo->exec("UPDATE tracks SET updated_at='2000-01-01 00:00:00' WHERE id=".$source);
 $backing=$pdo->query('SELECT * FROM tracks WHERE id='.$source)->fetch();check($backing['title']==='Edited'&&$backing['duration']==='2:03','Backing metadata not synchronized');
 check(music_workspace_resources_v330_ensure_production_track($pdo,1,1,$owner)['id']===$source,'Duplicate Studio backing was created');
 check((int)$pdo->query('SELECT COUNT(*) FROM tracks')->fetchColumn()===1,'Repeated materialization duplicated track');
@@ -82,6 +84,11 @@ $pdo->exec('UPDATE artist_catalog_tracks_v181 SET is_published=1 WHERE id=1');ch
 $pdo->exec('UPDATE tracks SET is_published=1 WHERE id='.$source.';UPDATE artist_catalog_tracks_v181 SET is_published=1 WHERE id=1');
 check(get_track_by_id($source)['title']==='Edited','Detail source differs from Player list');
 check(get_track_by_id(1000000001)['id']===1000000001,'Historical artist reference lost its identity');
+// Materializing the track again can advance updated_at. Build the cache
+// from the current row so both playlist reads use the same revision.
+$initialTimestamp=$backing['updated_at'];
+$backing=$pdo->query('SELECT * FROM tracks WHERE id='.$source)->fetch();
+check($backing['updated_at']!==$initialTimestamp,'Playlist fixture did not exercise a refreshed backing track');
 $merged=merge_player_track_catalogs([$backing],[artist_music_v185_track($pdo,1,1),artist_music_v185_track($pdo,1,2)]);
 check(count($merged)===2&&(int)$merged[0]['artist_track_id']===1,'Native art metadata missing from deduplicated backing');
 check(music_catalog_player_id(array_column($merged,null,'id'),1)===$source,'Artist favorites lost after Studio materialization');

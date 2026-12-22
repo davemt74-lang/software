@@ -9,6 +9,45 @@ on:
       - 'chat-try-on.*'
       - '**/specialist*'
       - '**/agent-specialist*'
+      - '**/agent-group-*'
+      - 'tests/agent-handoff-v7.php'
+      - 'tests/agent-source-recovery-v7.php'
+      - 'tests/agent-trial-inputs-v7.php'
+      - 'tests/fixtures/autonomous-inputs-v7.php'
+      - 'tests/autonomous-worker-v7.php'
+      - 'tests/autonomous-trial-v7.py'
+      - 'tests/fixtures/inspection-inbox-v7.php'
+      - 'tests/fixtures/autonomous-owner-v7.php'
+      - '**/agent-owner-*-v6.php'
+      - 'tests/fixtures/owner-review-v6.php'
+      - 'includes/agent-opportunity-board.php'
+      - 'includes/agent-initiative-voice-v1.php'
+      - 'tests/fixtures/business-profile-v5.php'
+      - 'tests/fixtures/connected-sources-v5.php'
+      - 'tests/fixtures/initiative-live-route-v5.php'
+      - 'tests/fixtures/specialist-controls-v5.php'
+      - '**/connected-sites-*'
+      - '**/connected-gelato-*'
+      - '**/agent-eyes*'
+      - '**/agent-live-context-*'
+      - '**/hardware-builds-*'
+      - '**/phone-tracking-*'
+      - 'tests/fixtures/delivery-annotations-v5.php'
+      - 'tests/fixtures/delivery-sources-v5.php'
+      - 'tests/fixtures/specialist-soul-v5.php'
+      - 'includes/agent-github-watches-v1.php'
+      - 'includes/agent-annotation-workspace-v1.php'
+      - 'includes/initiative-work-mission-v1.php'
+      - 'includes/agent-development-v1.php'
+      - 'includes/cloud-process-debug-v1.php'
+      - '**/profile-commerce-refund-requests*'
+      - '**/profile-owner-reply*'
+      - 'includes/profile-specialist-workspace-v1.php'
+      - 'api/profile-agent.php'
+      - '**/agent-ob1-*'
+      - '**/agent-role-*'
+      - '**/agent-coordination-*'
+      - '**/agent-initiative-*'
       - '**/ai-usage*'
       - '**/ai-service*'
       - '**/pricing*'
@@ -88,6 +127,40 @@ jobs:
           php tests/agent-specialist-email-canvas-v1.php
           php tests/agent-specialist-initiative-recovery-v1.php
           php tests/agent-specialist-work-cycle-v1.php
+          php tests/agent-specialist-isolation-v2.php
+          php tests/agent-role-continuity-v3.php
+          php tests/agent-ob1-commitments-v4.php
+          php tests/agent-ob1-tasks-v4.php
+          php tests/agent-ob1-list-pipeline-v4.php
+          php tests/agent-ob1-callback-v4.php
+      - name: Groups A through G reviews and OB1 handoffs
+        run: |
+          php tests/agent-handoff-v7.php
+          php tests/agent-source-recovery-v7.php
+          php tests/agent-trial-inputs-v7.php
+          php tests/agent-research-leads-v5.php
+          php tests/agent-research-rotation-v5.php
+          php tests/transcript-conversation-v1.php
+          php tests/agent-curiosity-attachment-threads-v1.php
+          php tests/agent-initiative-brainstorm-specialist-v1.php
+          php tests/agent-group-b-evidence-v5.php
+          php tests/agent-initiative-learning-v1.php
+          php tests/agent-app-suggestions-v5.php
+          php tests/agent-existing-app-v5.php
+          php tests/agent-group-d-creative-v5.php
+          php tests/agent-group-e-business-v5.php
+          php tests/agent-group-e-marketing-v5.php
+          php tests/agent-group-f-delivery-v5.php
+          php tests/agent-group-f-github-v5.php
+          php tests/agent-group-f-missions-v5.php
+          php tests/agent-group-g-connected-v5.php
+          php tests/agent-group-g-native-v5.php
+          php tests/agent-eyes-service.php
+          php tests/agent-live-context-v1.php
+          php tests/profile-owner-reply-v1.php
+          node tests/profile-commerce-products-shell-v1310-contract.mjs
+          php tests/agent-canvas-rotation-v5.php
+          php tests/coding-canvas-change-v5.php
       - name: Read-only usage, balances and retained accounting contracts
         run: |
           php tests/agent-specialist-usage-v1.php
@@ -142,6 +215,11 @@ jobs:
         run: |
           php tests/agent-specialist-management-mysql-v1.php
           php tests/agent-specialist-work-cycle-mysql-v1.php
+          php tests/agent-group-e-refund-mysql-v5.php
+          php tests/agent-group-f-github-v5.php
+          php tests/agent-group-g-native-v5.php
+          php tests/profile-owner-reply-v1.php
+          php tests/agent-ob1-commitments-v4.php
           php tests/specialist-permissions-current-mysql-v1.php
           node tests/annotation-http-v1.mjs
           php tests/annotation-gmail-native-v1.php

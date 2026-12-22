@@ -146,6 +146,8 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
             vp3_phone_sql_v1($pdo,'INSERT INTO vp3_main_receipts_v2
                 (event_ref,installation,proof_hash,category,post_epoch,attempt_epoch) VALUES(?,?,?,?,?,?)',
                 [$event,$id,hash('sha256',$proof),$category,$posted,$now]);
+            if($message&&schema_metadata_column_exists($pdo,'vp3_main_receipts_v2','message_id'))
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET message_id=? WHERE event_ref=?',[$message,$event]);
             if($tap!==null)vp3_phone_sql_v1($pdo,'UPDATE vp3_main_receipts_v2 SET open_hash=? WHERE event_ref=?',
                 [hash('sha256',$tap),$event]);
         }

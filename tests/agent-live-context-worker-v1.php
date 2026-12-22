@@ -176,6 +176,58 @@ live_worker_check($busy['exit']===0&&str_contains($busy['output'],'runner_alread
 
 live_worker_check($fixedBusy['exit']===0&&str_contains($fixedBusy['output'],'runner_already_active'),'dedicated cron shares the same short lock');
 live_worker_check(live_worker_run('agent-scheduled-worker-v1.php',$brainFile,'minute',['--executor=all'])['exit']===2,'dedicated script rejects mode changes');
+
+// Exercise the same lock boundary as the CLI. The callback simulates only the
+// claimed job's slow section. The nested minute pass is the unchanged CLI.
+file_put_contents($workerRoot.'/overlap.php',$prefix."\n".<<<'PHP'
+$runner=agent_worker_runner_lock_v1910('cloud');
+$other=null;$yielded=false;
+$result=agent_worker_runner_dispatch_v2(2,$runner,static function($authorized)use(&$other):array{
+    $before=agent_worker_runner_lock_v1910('cloud');
+    $authorized();
+    $proc=proc_open([PHP_BINARY,__DIR__.'/agent-worker-v1910.php','--executor=minute'],
+        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,__DIR__);
+    fclose($pipes[0]);
+    $data=json_decode(stream_get_contents($pipes[1]),true);
+    fclose($pipes[1]);fclose($pipes[2]);
+    $exit=proc_close($proc);
+    $other=agent_worker_runner_lock_v1910('cloud');
+    $nested=false;
+    $same=agent_worker_runner_dispatch_v2(2,$other,static fn()=>['reason'=>'duplicate'],$nested);
+    $next=agent_worker_runner_dispatch_v2(3,$other,static function($ready){
+        $ready();
+        return ['held'=>agent_worker_runner_lock_v1910('cloud')===null];
+    },$nested);
+    return ['locked_before'=>$before===null,'ran'=>$exit===0&&isset($data['cycle'])&&empty($data['cycle']['dispatch_deferred'])&&$data['executor']==='minute',
+        'same_owner'=>$same['reason'],'other_owner'=>$next['held']??false];
+},$yielded);
+fclose($other);
+$recovered=agent_worker_runner_lock_v1910('cloud');
+$lost=false;
+try{
+    agent_worker_runner_dispatch_v2(2,$recovered,static function($ready){$ready();throw new RuntimeException('fixture');},$lost);
+}catch(RuntimeException $error){if($error->getMessage()!=='fixture')throw $error;}
+$result['safe_return']=$yielded&&!$lost&&agent_worker_runner_lock_v1910('cloud')===null;
+fclose($recovered);
+$db=db();
+$db->exec('CREATE TEMPORARY TABLE waiting(id INTEGER PRIMARY KEY);INSERT INTO waiting VALUES(1),(2),(3),(4),(5),(6),(7),(8)');
+$visited=[];
+for($pass=1;$pass<=7;$pass++){
+    $rows=agent_job_fair_owners_v2($db,'SELECT id FROM waiting ORDER BY id',[],3,'fixture-owners');
+    if($rows[0]['id']!=1||count(array_unique(array_column($rows,'id')))!==3)throw new RuntimeException('bad owner order');
+    $visited[]=(int)$rows[1]['id'];
+}
+$result['fair']=$visited===range(2,8);
+echo json_encode($result,JSON_THROW_ON_ERROR);
+PHP);
+$overlap=live_worker_run('overlap.php',$brainFile);
+live_worker_check($overlap['exit']===0,'overlap fixture exits cleanly '.substr($overlap['error'],0,260));
+$proof=json_decode(trim($overlap['output']),true,32,JSON_THROW_ON_ERROR);
+live_worker_check($proof['locked_before']&&$proof['ran'],'the Cloud dispatch stays locked until a claim and the nested minute worker completes');
+live_worker_check($proof['same_owner']==='owner_busy'&&$proof['other_owner'],'one more owner can run while the busy owner and a third execution stay protected');
+live_worker_check($proof['safe_return'],'a competing pass keeps its lock and an interrupted action recovers its own scheduling guard');
+live_worker_check($proof['fair'],'oldest owner stays first and the second slot covers all seven remaining owners in seven passes');
+
 $fixed=live_worker_run('agent-scheduled-worker-v1.php',$brainFile);
 $fixedReport=json_decode(trim($fixed['output']),true,32,JSON_THROW_ON_ERROR);
 require_once $production.'/includes/agent-worker-health-v1.php';

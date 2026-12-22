@@ -21,7 +21,15 @@ for($id=1;$id<=15;$id++){
         'operator_brief'=>['count'=>1,'items'=>[['caller'=>'Maria','line'=>'Office','attempts'=>2,'message_id'=>12,'through'=>15,'number_id'=>1]]]]:[]);
     $q->execute([$id,'Saved message '.$id,json_encode($context)]);
 }
-$w=vp3_chat_history_window_v1($db,35,json_decode($argv[1],true));
+$input=json_decode($argv[1],true);
+if($input['action']==='history_findings'){
+    if(($input['conversation_id']??null)!==35||($input['agent_context']['user_agent_id']??null)!==0
+        ||empty($input['briefs'])||$input['message_ids']!==[7])throw new RuntimeException('Unexpected brief scope');
+    $row=$db->query('SELECT * FROM chat_messages WHERE conversation_id=35 AND id=7')->fetch(PDO::FETCH_ASSOC);
+    echo json_encode(['ok'=>true,'agent_id'=>0,'messages'=>[$row],'conversation_id'=>35]);
+    exit;
+}
+$w=vp3_chat_history_window_v1($db,35,$input);
 echo json_encode(['ok'=>true,'messages'=>$w['rows'],'history_page'=>$w['page'],'conversation_id'=>35]);`;
 let variant='after';
 const server=createServer(async(req,res)=>{
@@ -31,7 +39,7 @@ const server=createServer(async(req,res)=>{
   if(files.has(url.pathname))return send(url.pathname.endsWith('js')?'application/javascript':'text/css',
     variant==='before'&&url.pathname==='/chat.js'?oldClient:files.get(url.pathname),'public,max-age=600');
   let raw='';for await(const chunk of req)raw+=chunk;
-  if(raw.startsWith('{')&&JSON.parse(raw).action==='load'){
+  if(raw.startsWith('{')&&['load','history_findings'].includes(JSON.parse(raw).action)){
     const out=execFileSync('php',['-r',history,raw],{encoding:'utf8'});
     if(JSON.parse(out).messages.some(m=>m.id===7))await new Promise(resolve=>setTimeout(resolve,211));
     return send('application/json',out);
@@ -76,6 +84,7 @@ try {
           const stats=await page.evaluate(()=>({...window.timings,requests:performance.getEntriesByType('resource').length,
             ids:[...document.querySelectorAll('[data-chat-message-id]')].map(x=>+x.dataset.chatMessageId)}));
           assert.deepEqual(stats.ids,Array.from({length:15},(_,i)=>i+1));
+          if(cache==='cold')console.log('COLD '+width+' '+JSON.stringify(stats));
           const key=width+' '+cache;
           ((data[key]??={})[build]??=[]).push(stats);
         }

@@ -9,9 +9,9 @@ require_once __DIR__.'/agent-initiative-transcript-research-v1.php';
 
 /** Use the same scoped evidence readers that protect ordinary research assignments. */
 function vp3_initiative_research_candidates_v1(PDO $pdo,array $scope,array $binding,DateTimeImmutable $now,
-    ?array $refs,array &$coverage): array
+    ?array $refs,array &$coverage,?array &$taskPage=null): array
 {
-    $evidence=vp3_initiative_task_research_evidence_v1($pdo,$scope,$refs,$coverage)
+    $evidence=vp3_initiative_task_research_evidence_v1($pdo,$scope,$refs,$coverage,$taskPage,$binding,$now)
         +vp3_initiative_transcript_research_evidence_v1($pdo,$scope,$binding,$now,$refs,$coverage)
         +vp3_initiative_research_evidence_v1($pdo,$scope,$now,$refs,$coverage);
     return array_filter($evidence,static fn(array $row):bool=>in_array($row['kind'],
@@ -56,9 +56,11 @@ function vp3_initiative_schedule_research_v1(PDO $pdo,array $user,array $binding
             if(!empty(vp3_initiative_research_last_assignment_v1($pdo,$owner,$binding)['active']))return 'already_handled';
             $coverage=[];
             // Meeting-origin transcripts may need live policy proof. Prime it before SQL locks.
-            $evidence=vp3_initiative_research_candidates_v1($pdo,$scope,$binding,$now,null,$coverage);
-            if(!$evidence)return in_array('unavailable',$coverage,true)?'failed':'no_opportunity';
-            return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$now,$owner,$evidence):string{
+            $taskPage=[];
+            $evidence=vp3_initiative_research_candidates_v1($pdo,$scope,$binding,$now,null,$coverage,$taskPage);
+            $incomplete=in_array('unavailable',$coverage,true);
+            if(!$evidence&&!$taskPage)return $incomplete?'failed':'no_opportunity';
+            return vp3_initiative_followthrough_transaction_v1($pdo,static function()use($pdo,$user,$binding,$now,$owner,$evidence,$taskPage,$incomplete):string{
                 vp3_initiative_owner_lock_v1($pdo,$user);
                 $scope=vp3_initiative_tools_scope_v1($pdo,$user,$binding);
                 $last=vp3_initiative_research_last_assignment_v1($pdo,$owner,$binding);
@@ -93,11 +95,16 @@ function vp3_initiative_schedule_research_v1(PDO $pdo,array $user,array $binding
                             $work['transcript_research_queue_key']=vp3_initiative_transcript_research_queue_key_v1($binding,
                                 $current,vp3_transcript_research_grant_v1($pdo,$owner));
                         }
-                        if(vp3_initiative_enqueue_v1($pdo,$scope['user'],'initiative.prepare',$work,$hash))return 'queued';
+                        if(vp3_initiative_enqueue_v1($pdo,$scope['user'],'initiative.prepare',$work,$hash)){
+                            if($kind==='task_research')vp3_research_advance_v5($pdo,$scope['user'],$binding,$taskPage,$ref);
+                            return 'queued';
+                        }
                         $handled=true;
                     }
+                    if($kind==='task_research'&&($coverage['task_research']??null)!=='unavailable')
+                        vp3_research_advance_v5($pdo,$scope['user'],$binding,$taskPage,null);
                 }
-                if(in_array('unavailable',$coverage,true))return 'failed';
+                if($incomplete||in_array('unavailable',$coverage,true))return 'failed';
                 return $handled?'already_handled':'no_opportunity';
             });
         });

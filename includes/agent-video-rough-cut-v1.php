@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/phone-media-review-v1.php';
 require_once __DIR__.'/schema-metadata.php';
+require_once __DIR__.'/production-cut-inputs-v5.php';
 
 const VP3_VIDEO_ROUGH_CUT_MAX_CLIPS_V1 = 300;
 const VP3_VIDEO_ROUGH_CUT_MAX_MS_V1 = 86400000;
@@ -107,24 +108,9 @@ function vp3_video_rough_cut_story_context_v1(PDO $pdo,int $owner,array $scope,b
     foreach ($plan['rows'] as $id=>$shot) {
         $task=$plan['tasks'][$id]??null;
         if (!$task || $task['state']==='cancelled' || !$task['latest_asset_id']) continue;
-        $asset=(int)$task['latest_asset_id'];
-        $review=vp3_phone_media_review_row_v1($pdo,$owner,$asset);
-        if (!$review || $review['state']!=='approved' || (int)$review['root_asset_id']!==(int)$task['root_asset_id']) continue;
-        $pickup=vp3_pickup_selected_v1($pdo,$owner,$task,$asset);
-        if ($pickup) {
-            if (!is_file(STONEFELLOW_ROOT.'/'.$pickup['file_path'])) continue;
-            // Check the original signed source even when it was a still image.
-            try { $original=vp3_phone_media_review_source_v1($pdo,$owner,$asset); }
-            catch (RuntimeException $e) { if ($e->getCode()===404) continue; throw $e; }
-            if (!hash_equals($review['source_binding'],$original['binding'])) continue;
-            $asset=(int)$pickup['asset_id'];
-            $take=['asset_id'=>$asset,'title'=>$pickup['title'],'duration_ms'=>vp3_video_rough_cut_ms_v1($pickup['duration_seconds']),
-                'receipt_id'=>(int)$original['receipt_id'],'review_revision'=>(int)$review['revision']];
-        } else {
-            if ($task['media_type']!=='video') continue;
-            $take=vp3_video_rough_cut_candidate_v1($pdo,$owner,$asset,$review);
-            if (!$take) continue;
-        }
+        $take=vp3_cut_source_v5($pdo,$owner,$task);
+        if(!$take)continue;
+        $asset=$take['asset_id'];
         $take['shot_title']=$shot['title'];
         $takes[$asset]=$take;
     }
@@ -168,7 +154,7 @@ function vp3_video_rough_cut_prepare_v1(array $project,array $takes,bool $shotOr
         $take['in_ms'] = $valid ? $start : 0;
         $take['out_ms'] = $valid ? $end : $duration;
         $take['media_url'] = media_studio_asset_url($take['asset_id']);
-        unset($take['receipt_id']);
+        unset($take['receipt_id'],$take['task_id'],$take['source_revision']);
     }
     unset($take);
     return ['project'=>['id'=>$project['project_id'],'title'=>$project['title'],'revision'=>$project['revision']],'takes'=>array_values($takes)];
@@ -265,6 +251,7 @@ function vp3_video_rough_cut_save_v1(PDO $pdo, int $owner, int $projectId, array
             'height'=>max(240,min(2160,(int)($settings['height']??1080))),
             'fps'=>max(12,min(60,(int)($settings['fps']??30))),
         ],$timeline,'');
+        if($storyScope!==null)vp3_cut_save_inputs_v5($pdo,$owner,$draft['project_id'],$selected,$current);
         $save = $pdo->prepare('INSERT INTO vp3_video_rough_cut_saves_v1(owner_user_id,operation_id,request_hash,draft_project_id) VALUES(?,?,?,?)');
         $save->execute([$owner,$operation,$hash,$draft['project_id']]);
         return vp3_video_rough_cut_result_v1($draft,false);

@@ -223,7 +223,8 @@ function vp3_initiative_transcript_capabilities_snapshot_v1(PDO $pdo,array $scop
     $metadata=['analysis_state'=>$state,'review_counts'=>$counts,'reviewed_actions'=>$actions,
         'plugin_count'=>count($attention['modules']??[]),'pending_suggestions'=>$suggestions,
         'page_count'=>(int)$map['page_count'],'source_hash'=>(string)$map['source_hash']];
-    $revision=hash('sha256',json_encode([VP3_INITIATIVE_TRANSCRIPTS_V1,(int)$scope['user']['id'],
+    require_once __DIR__.'/transcript-conversation-v1.php';
+    $revision=hash('sha256',json_encode([VP3_INITIATIVE_TRANSCRIPTS_V1,vp3_transcript_locator_revision_v5($map),(int)$scope['user']['id'],
         $scope['agent_id'],$scope['conversation_id'],vp3_initiative_transcript_capabilities_semantic_session_v1($pdo,$scope,$session),$map['source_hash'],$saved,$metadata,
         (string)($analysis['text']??'')],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
     return ['session'=>$session,'map'=>$map,'analysis'=>$analysis,'metadata'=>$metadata,'revision'=>$revision];
@@ -326,8 +327,10 @@ function vp3_initiative_transcript_capabilities_passages_v1(array $map,string $f
     $packet=vp3_transcript_evidence_v1($map,'discuss',$focus,0,4000);
     $text='';$covered=0;$segments=0;
     foreach(array_slice($packet['segments'],0,24) as $segment){
-        $label='[segment #'.$segment['id'].'; page '.$segment['page'].'; '.$segment['at'].'; '
-            .mb_substr((string)$segment['speaker'],0,60).'; offset '.$segment['character_offset']."] ";
+        $speaker=$segment['kind']==='transcript'?mb_substr($segment['speaker'],0,60):'not speech';
+        $label='[segment #'.$segment['id'].'; '.$segment['kind'].'; page '.$segment['page'].'; '.$segment['at'].'; '
+            .$segment['started_ms'].'–'.$segment['ended_ms'].' ms; '.$speaker.' ('.$segment['attribution'].'); offset '
+            .$segment['character_offset'].'; revision '.$segment['correction_revision']."] ";
         $remaining=4000-mb_strlen($text)-mb_strlen($label)-2;
         if($remaining<1)break;
         $prefix=$text.($text===''?'':"\n\n").$label;
@@ -372,7 +375,8 @@ function vp3_initiative_transcript_capabilities_read_v1(PDO $pdo,array $scope,ar
         $url=url('/artist-listening.php?session='.$id);
         $passages=vp3_initiative_transcript_capabilities_passages_v1($snapshot['map'],$job['focus']);
         $records[]=['source'=>$ref,'title'=>$title,'text'=>$passages['text'],'url'=>$url,
-            'data'=>['kind'=>'saved_transcript','coverage'=>$passages['coverage'],'source_hash'=>$snapshot['map']['source_hash']]];
+            'data'=>['kind'=>'saved_transcript','coverage'=>$passages['coverage'],'source_hash'=>$snapshot['map']['source_hash'],
+                'revision'=>$snapshot['revision'],'speech_rule'=>'Only transcript segments are speech. A label is not consent. Check uncertain attribution against the original.']];
         $sources[]=['source'=>$ref,'title'=>$title,'url'=>$url];
         $analysis=$snapshot['analysis'];$state=$snapshot['metadata']['analysis_state'];
         $analysisText=$state==='fresh'?(string)($analysis['text']??''):'';

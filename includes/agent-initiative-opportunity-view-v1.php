@@ -123,7 +123,7 @@ function vp3_initiative_canvas_review_v1(PDO $pdo,array $user,array $principal,i
                 $sources=array_intersect_key($verified['evidence'],$row['source_revisions']);
                 $items[]=['id'=>'canvas-idea:'.$row['id'],'title'=>$row['objective'],'detail'=>$row['rationale'],
                     'state'=>'considered','sources'=>vp3_initiative_canvas_review_sources_v1($sources),
-                    'handoff'=>vp3_initiative_handoff_view_v1('canvas.prepare',$row['source_revisions'],$sources)];
+                    'handoff'=>vp3_initiative_handoff_view_v1('canvas.prepare',$row['source_revisions'],$sources,true)];
             }
         }catch(RuntimeException|JsonException $error){$coverage='limited';}
         if(vp3_initiative_runtime_context_v1($pdo,$live,$agentId,$cid)['policy']!==$policy){
@@ -157,7 +157,7 @@ function vp3_initiative_canvas_review_work_v1(PDO $pdo,array $user,array $princi
     if($state==='')return null;
     $item=['id'=>'canvas-work:'.$runId,'state'=>$state,'title'=>$goal['focus']??'Canvas proposal','detail'=>'',
         'sources'=>vp3_initiative_canvas_review_sources_v1($sources),
-        'handoff'=>vp3_initiative_handoff_view_v1('canvas.prepare',$goal['sources'],$sources)];
+        'handoff'=>vp3_initiative_handoff_view_v1('canvas.prepare',$goal['sources'],$sources,true)];
     if($state!=='completed')return $item;
     $result=json_decode($action['receipt'],true,32,JSON_THROW_ON_ERROR);
     if(($result['effect_state']??null)!=='private_draft_ready'||!in_array($result['initiative_delivery']??null,['pending','delivered'],true))return null;

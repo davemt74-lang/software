@@ -109,7 +109,8 @@ function homeserver_agent_v025_chat(
     array $agentContext,
     bool $cloudAllowed=true,
     bool $knowledgeAllowed=true,
-    array $projectKnowledge=[]
+    array $projectKnowledge=[],
+    ?array $localChoice=null
 ): ?array {
     homeserver_agent_v018_set_last_attempt(['attempted'=>false,'success'=>false,'failure_class'=>'none']);
     $userId=(int)($user['id']??0);
@@ -120,6 +121,7 @@ function homeserver_agent_v025_chat(
         if(!in_array('knowledge.context.scoped.r6',$features,true))return null;
     }
     if(!homeserver_agent_v025_supported($userId)){
+        if($localChoice!==null)return null;
         // Legacy delegation cannot enforce Cloud folder/Knowledge opt-out.
         if(!$knowledgeAllowed||$projectKnowledge)return null;
         $legacy=homeserver_agent_v018_chat($user,$query,$conversationId,$cloudAllowed);
@@ -153,6 +155,11 @@ function homeserver_agent_v025_chat(
     ];
 
     if($projectKnowledge)$payload['project_knowledge_r6']=$projectKnowledge;
+    if($localChoice!==null){
+        if($cloudAllowed||($credentials['transport']??'')!=='vp3_https')return null;
+        $payload['chat_model_v1']=$localChoice['model'];
+        $payload['_inventory_proof']=$localChoice['proof'];
+    }
     $started=microtime(true);
     homeserver_agent_v018_set_last_attempt(['attempted'=>true,'success'=>false,'failure_class'=>'none']);
     try{
@@ -179,6 +186,14 @@ function homeserver_agent_v025_chat(
         return null;
     }
 
+    if($localChoice!==null){
+        vp3_chat_verify_local_v1($userId,homeserver_https_v1300_session($userId),$localChoice['model'],$localChoice['proof']);
+        if(($result['provider']??null)!=='ollama'||($result['model']??null)!==$localChoice['model']
+            ||($result['chat_model_v1']??null)!==$localChoice['model']||($result['compute_source']??null)!=='homeserver_local'
+            ||($result['cloud_tokens_debited']??null)!==0){
+            throw new RuntimeException('HomeServer did not verify the selected model. No Cloud fallback was used.',409);
+        }
+    }
     if($projectKnowledge){
         $receipt=$result['project_knowledge_r6']??null;
         if(!is_array($receipt)||($receipt['contract']??'')!=='vp3.project-knowledge.r6'||!is_string($receipt['fingerprint']??null)||!hash_equals((string)$projectKnowledge['fingerprint'],$receipt['fingerprint'])){homeserver_agent_v018_set_last_attempt(['attempted'=>true,'success'=>false,'latency_ms'=>$latency,'failure_class'=>'project_knowledge_receipt_mismatch']);return null;}

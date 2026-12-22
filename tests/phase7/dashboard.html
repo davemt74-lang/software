@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>VP3 Cloud · Phase 7 evidence</title>
+<style>
+:root{--ink:#132f33;--muted:#536c71;--line:#d7e3df;--pale:#f1f6f4;--green:#086952;--teal:#079673;--amber:#955b07;--red:#a12d36;--paper:#fff;--gold:#fff1cf;--mint:#def5e9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--pale);color:var(--ink);font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:9px;padding:10px 13px;cursor:pointer}
+button:hover{border-color:#72a497;background:#eff9f5}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #399cbd;outline-offset:2px}
+input{cursor:text;width:100%}b,strong{font-weight:680}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,3.3vw,38px);letter-spacing:-1.2px;line-height:1.2;margin:7px 0 10px}
+h2{font-size:21px;letter-spacing:-.5px}h3{font-size:16px}small,.note{font-size:13px;color:var(--muted)}p+p{margin-top:9px}
+main,.bar{max-width:1320px;margin:auto;padding:0 32px}
+header{background:#102f32;color:white}.bar,.line,.tabs,nav,.filter{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar{padding-block:17px;justify-content:space-between}.logo{font-weight:770;letter-spacing:-.7px;font-size:19px;display:flex;align-items:center;gap:10px}.logo i{width:26px;height:25px;background:linear-gradient(120deg,#86eab7 49%,transparent 50%),linear-gradient(300deg,#5bceb3 40%,transparent 41%);border-radius:5px}
+.logo span{font-size:14px;color:#afc8c5;padding-left:12px;border-left:1px solid #4b6e6b;font-weight:500;letter-spacing:0}
+#mode{font-size:12px;color:#bbddd7;letter-spacing:.35px}
+main{padding-bottom:35px}
+.eyebrow{font-size:11px;letter-spacing:1.4px;font-weight:750;text-transform:uppercase;color:var(--green)}
+.intro{margin:28px 0 22px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}.intro p{max-width:840px;color:var(--muted)}
+.badge{font-weight:650;font-size:12px;display:inline-block;padding:5px 10px;line-height:1.35;background:#eaf0f1;color:#465f64;border-radius:7px}
+.good,.pass,.verified,.observed{color:var(--green);background:var(--mint)}.wait,.limited,.scoped,.awaiting{background:var(--gold);color:var(--amber)}.fail,.failed{background:#ffe3e4;color:var(--red)}
+#warning:not(:empty){padding:13px 15px;margin-bottom:15px;border-radius:10px;overflow-wrap:anywhere}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}
+.kpi,article,aside,details{border:1px solid var(--line);border-radius:14px;background:var(--paper);min-width:0}
+.kpi,article,aside{padding:18px 20px}.kpi strong{display:block;font-size:27px;letter-spacing:-.8px;margin:6px 0 1px;line-height:1.22}.kpi strong span{font-size:15px;color:var(--muted);font-weight:500}
+.kpi .eyebrow{color:var(--muted);letter-spacing:.6px}.kpi small{display:block}
+nav{border-bottom:1px solid #cddbd6;margin:19px 0;gap:20px}
+nav button{padding:12px 4px;background:none;border:none;border-bottom:3px solid transparent;border-radius:0;font-weight:600;color:var(--muted)}
+nav button[aria-pressed=true]{border-color:var(--teal);color:var(--green)}
+[hidden]{display:none!important}
+.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr);gap:16px;align-items:start}
+aside{position:sticky;top:10px;overflow-wrap:anywhere}.line{justify-content:space-between}
+.filter{margin:15px 0 11px;flex-wrap:nowrap;gap:8px}.filter select{max-width:50%}
+.person{display:grid;grid-template-columns:minmax(135px,1fr) 6em 154px 50px;align-items:center;gap:8px;text-align:left;width:100%;padding:10px 6px 10px 10px;border:1px solid transparent;border-bottom:1px solid var(--line);font-size:14px;border-radius:0}
+button.person[aria-pressed=true]{background:#ebfaf3;border:1px solid #84c6ad;border-radius:9px}
+.person>b:last-child{text-align:right}.person .badge{text-align:center;line-height:1.25;font-size:11px;padding:5px 2px}
+.person.head{font-size:11px;color:var(--muted);font-weight:600}
+.blocks{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.blocks i{font-style:normal;text-align:center;height:23px;border-radius:4px;font-size:12px;line-height:23px;font-weight:650}
+.pending{background:#eef2f3;color:#5e767b}.blocks .observed{background:#d5f0eb;color:#13735f}.blocks .verified{background:#18715b;color:white}
+.rule{padding:9px 0;display:flex;gap:9px;align-items:center;justify-content:space-between;font-size:13px;border-top:1px solid #edf1ef}
+.rule .badge{font-size:11px}.proof{background:var(--pale);border-radius:10px;padding:13px;margin:13px 0;overflow-wrap:anywhere;font-size:13px}
+.proof b{display:block;margin-bottom:5px}.proof p{margin-top:5px}code{overflow-wrap:anywhere;color:#285059;font:12px/1.5 ui-monospace,monospace}
+.legend,.foot{color:var(--muted);font-size:12px;margin-top:14px}.foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;overflow-wrap:anywhere}
+#detail h2{font-size:25px}#detail h3{margin:18px 0 7px}.close{display:none}
+details{padding:10px 14px;margin:8px 0;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:620}summary .badge{float:right;margin-left:6px}
+details[open] summary{margin-bottom:12px}.list{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.list article{padding:16px}.list details{margin:0}
+.price{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:17px 0}.price label{font-size:13px;color:var(--muted)}
+.price input{margin-top:6px}.chart{width:100%;height:70px;margin-top:12px;background:linear-gradient(180deg,#fff,#f1f8f4);border-radius:5px}
+.stack>*+*{margin-top:14px}.trace{font-size:12px;display:grid;grid-template-columns:90px minmax(0,1fr);gap:7px;margin-top:8px;color:var(--muted)}
+#attention{margin:12px 0;display:block}#rates{margin-top:14px}#evidence{margin-top:16px}.empty{padding:25px;color:var(--muted);text-align:center}
+@media(max-width:1120px){.person{grid-template-columns:minmax(110px,1fr) 82px 116px 45px;font-size:13px;gap:4px}.cols{grid-template-columns:minmax(0,1.45fr) minmax(315px,1fr)}.kpi,article,aside{padding:15px}main,.bar{padding-inline:20px}}
+@media(max-width:880px){.cols,.list{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.close{display:block}aside{position:static}.person{grid-template-columns:minmax(130px,1fr) 90px 150px 48px}.intro{margin-top:21px}.intro p{font-size:14px}}
+@media(max-width:560px){.bar,main{padding-inline:12px}.bar{gap:8px}.logo{font-size:17px;gap:7px}.logo span{font-size:12px;padding-left:8px}#mode{font-size:10px}.kpi,article,aside{padding:12px}.kpi strong{font-size:23px}.kpi small{font-size:11px}.eyebrow{font-size:10px}.kpis{gap:8px}nav{gap:0;justify-content:space-between;margin:14px 0}nav button{font-size:12px;padding:10px 1px}.person{grid-template-columns:minmax(90px,1fr) 62px 90px 34px;gap:3px;padding:10px 1px;font-size:12px}.person .badge{font-size:10px}.blocks{gap:2px}.blocks i{font-size:10px;height:19px;line-height:19px}.person.head{font-size:10px}.person.head b{white-space:nowrap}.person b{overflow-wrap:anywhere}.filter>*{font-size:13px;padding:10px 6px}.filter input{min-width:0}h2{font-size:19px}.trace{grid-template-columns:75px minmax(0,1fr)}}
+@media(max-width:365px){.person{grid-template-columns:minmax(66px,1fr) 54px 82px 32px}.person .badge{font-size:9px}.logo span{display:none}}
+</style>
+</head>
+<body>
+<header><div class="bar"><div class="logo"><i></i>VP3 Cloud <span>Phase 7</span></div><div id="mode"></div></div></header>
+<main>
+<div class="intro"><div><div class="eyebrow">Specialist reliability</div><h1>Testing &amp; certification</h1><p id="summary"></p></div><div id="hold"></div></div>
+<div role="alert" id="warning" class="fail"></div>
+<div class="kpis" id="stats"></div>
+<nav aria-label="Evidence sections">
+<button data-tab="team" aria-pressed="true">Team</button>
+<button data-tab="cases" aria-pressed="false">Scenarios</button>
+<button data-tab="cost" aria-pressed="false">Resources</button>
+<button data-tab="proof" aria-pressed="false">Evidence</button>
+</nav>
+<section id="team" class="cols">
+<article id="roster">
+<div class="line"><h2>Participant scorecards</h2><small id="count"></small></div>
+<div class="filter"><input type="search" aria-label="Find participant" id="find" placeholder="Search team">
+<select id="scope" aria-label="Show participants"><option value="">All participants</option><option value="limited">Partial coverage</option><option value="ready">Complete read</option><option value="fail">Failed checks</option></select></div>
+<div class="person head"><span>Participant</span><span>Latest</span><span>7 windows</span><b>Score</b></div>
+<div id="people"></div>
+<div class="legend">✓ observed &nbsp; ◐ limited or waiting &nbsp; – pending &nbsp; × failed<br>Windows begin at hours 0, 2, 6, 10, 14, 18 and 22. A check mark in an open window shows an observation. Final credit requires closure.</div>
+</article>
+<aside id="detail" tabindex="-1"></aside>
+</section>
+<section id="cases" hidden><article>
+<div class="line"><h2>Scenario results</h2><small id="casecount"></small></div>
+<div class="filter"><input type="search" id="casefind" aria-label="Filter scenarios" placeholder="Filter by test name"><select id="outcome" aria-label="Filter outcome"><option value="">All outcomes</option><option value="fail">Failures</option><option value="pass">Passed</option></select></div>
+<p class="note">Each row links a native fixture to its recorded output digest. Repeated names represent separate executions.</p><div id="caseitems"></div>
+</article></section>
+<section id="cost" hidden><div id="metrics" class="list"></div>
+<article id="rates"><h2>AI cost estimate</h2><p class="note" id="usage"></p>
+<div class="price"><label>Input USD per million tokens<input type="number" min="0" max="1000000" step="any" placeholder="Enter rate" id="inputrate"></label><label>Output USD per million tokens<input type="number" min="0" max="1000000" step="any" placeholder="Enter rate" id="outputrate"></label></div>
+<h3 id="estimate" aria-live="polite"></h3>
+<div class="price"><label>Plan for this many similar calls<input type="number" id="planned" step="1" min="1" max="1000000" value="100"></label><div><small>Estimated usage</small><p id="forecast" aria-live="polite"></p></div></div><small>Uses one token per four bytes of fixture data. Real model output and provider billing can differ. The projection uses the sample average per call. It does not predict a full day.</small>
+</article></section>
+<section id="proof" class="stack" hidden><article id="ledger"></article><div id="audit"></div><article id="evidence"></article></section>
+<div class="foot"><span>Private SQLite · Simulated AI · No live deliveries</span><span id="identity"></span></div>
+</main>
+<script type="application/json" id="data">@@SUMMARY@@</script>
+<script>
+'use strict';
+const live=@@LIVE@@, $=id=>document.getElementById(id);
+let d=JSON.parse($('data').textContent), chosen='ob1';
+const esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const badge=(t,cls='')=>'<span class="badge '+esc(cls)+'">'+esc(t)+'</span>';
+const nice=r=>({ob1:'OB1',github:'GitHub',gmail:'Gmail','app-suggestions':'App Suggestions'}[r]||r.replace(/-/g,' ').replace(/\b\w/g,c=>c.toUpperCase()));
+const num=n=>Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(n);
+const sec=n=>num(n)+' s',mb=n=>num(n/1048576)+' MiB';
+const when=x=>x?new Date(x).toLocaleString('en-US',{timeZone:'America/Phoenix',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'})+' MST':'Pending';
+const kpi=(name,val,unit,desc)=>`<div class="kpi"><div class="eyebrow">${esc(name)}</div><strong>${esc(val)} <span>${esc(unit)}</span></strong><small>${esc(desc)}</small></div>`;
+const title=r=>r.failed?'Failed':r.latest?.status==='verified'?'Verified':r.latest?.status==='ready'?'Ready':r.latest?'Limited':'Pending';
+const color=r=>r.failed?'fail':r.latest?.status==='limited'?'wait':r.latest?'good':'';
+const line=(a,b)=>`<div class="rule"><span>${esc(a)}</span>${b}</div>`;
+const trace=(a,b)=>`<div class="trace"><span>${esc(a)}</span><code>${esc(b)}</code></div>`;
+function participants(){
+ const query=$('find').value.toLowerCase(),scope=$('scope').value;
+ const rows=Object.values(d.cards).sort((a,b)=>(b.role==='ob1')-(a.role==='ob1')||a.role.localeCompare(b.role)).filter(r=>
+  (nice(r.role)+' '+r.role).toLowerCase().includes(query)&&(!scope||(scope==='fail'?r.failed:r.latest?.status===scope)));
+ $('count').textContent=rows.length+' of '+Object.keys(d.cards).length;
+ $('people').innerHTML=rows.map(r=>`<button class="person" data-role="${esc(r.role)}" aria-pressed="${r.role===chosen}"><b>${esc(nice(r.role))}</b>${badge(title(r),color(r))}<span class="blocks">${
+  r.windows.map(w=>`<i class="${esc(w.state)}" title="${esc(w.start+'–'+w.end+' h · '+w.state)}">${({pending:'–',failed:'×',observed:'✓',verified:'✓'}[w.state]||'◐')}</i>`).join('')
+ }</span><b>${r.earned}/10</b></button>`).join('')||'<p class="empty">No matching participants</p>';
+}
+function detail(){
+ const r=d.cards[chosen],o=chosen==='ob1',last=r.latest;
+ const hints={profile:'Waiting for the controlled Profile import.',marketing:'Waiting for the controlled catalog.',github:'Watching one reference does not establish full inventory coverage.',brainstorm:'Available briefs cannot establish broad source coverage.',commerce:'Page scans still require matching traversals.'};
+ $('detail').innerHTML=`<div class="line"><span class="eyebrow">${o?'Executive review':'Group '+esc(r.group)}</span><button class="close" id="back">↑ Team</button></div>
+ <div class="line"><h2>${esc(nice(r.role))}</h2>${badge(r.earned+' of 10 passed',r.failed?'fail':'')}</div>
+ <p class="note">${esc(r.source)}</p>
+ <div class="proof"><b>${o?'Verified assessments':'Inspection receipts'} · ${r.reads}</b>
+ ${o?'Inspections acknowledged':'Acknowledged by OB1'} · ${r.accepted}${o?'':' &nbsp; Complete · '+r.ready}
+ ${last?trace(o?'Assessment':'Receipt','#'+last.id+' · '+sec(last.time))+trace(o?'Run':'OB1 proof',o?'#'+last.run:last.assessment?'#'+last.assessment+' · '+sec(last.ack):'Awaiting acknowledgment'):''}
+ ${!o&&r.original?trace('Original','#'+r.original.id+(r.original.assessment?' → #'+r.original.assessment:' · awaiting review')):''}
+ ${last?.status==='limited'&&hints[chosen]?'<p>'+esc(hints[chosen])+'</p>':''}</div>
+ ${Object.entries(r.checks).map(([name,status])=>line(name,badge(status,status))).join('')}
+ <details><summary>Seven windows</summary>${r.windows.map(w=>line(w.start+'–'+w.end+' h · '+w.reads+' observed',badge(w.state,w.state))).join('')}</details>
+ <h3>Expected behavior</h3><p class="note">${esc(r.expected)}</p><div class="proof"><code>${esc(r.scenario)}</code><p>${r.case_ids.length?'Cases '+r.case_ids.join(', '):'Fixture pending'} · Largest observed gap ${sec(r.gap)}</p></div>
+ <button id="showcase">View matching scenarios →</button>`;
+ $('back').onclick=()=>$('roster').scrollIntoView();
+ $('showcase').onclick=()=>{$('casefind').value=r.scenario.replace(/\.php$/,'');$('outcome').value='';showCases();switchView('cases');$('cases').scrollIntoView()};
+}
+function showCases(){
+ const q=$('casefind').value.toLowerCase(),f=$('outcome').value;
+ const rows=d.scenarios.filter(x=>x.case.toLowerCase().includes(q)&&(!f||(x.rc?'fail':'pass')===f));
+ $('casecount').textContent=rows.length+' of '+d.expected_cases;
+ $('caseitems').innerHTML=rows.map(x=>`<details><summary>${badge(x.rc?'Failed':'Passed',x.rc?'fail':'good')}#${x.index} · ${esc(x.case)}</summary>${trace('Duration',num(x.ms)+' ms')+trace('Exit code',x.rc)+trace('Output',x.lines+' lines')+trace('SHA-256',x.sha256)}</details>`).join('')||'<p class="empty">No matching scenarios</p>';
+}
+function chart(key,label,val,desc){
+ const points=d.resources.series.filter(p=>p[key]!=null);
+ const max=Math.max(...points.map(p=>p[key]),0.00001);
+ const xy=points.map((p,i)=>[(i*296/Math.max(1,points.length-1)+2).toFixed(1),(58-52*p[key]/max).toFixed(1)].join(',')).join(' ');
+ return `<article><div class="eyebrow">${esc(label)}</div><h2>${esc(val)}</h2><svg role="img" aria-label="${esc(label)} by sample" class="chart" viewBox="0 0 300 62" preserveAspectRatio="none"><polyline points="${xy}" fill="none" stroke="#098562" stroke-width="2.3" vector-effect="non-scaling-stroke"/></svg><small>${esc(desc)}</small></article>`;
+}
+function cost(){
+ const a=$('inputrate'),b=$('outputrate'),p=d.resources.projection;
+ if(!p)return;
+ const valid=[a,b].every(v=>v.value!==''&&v.validity.valid);
+ const planned=$('planned'),n=planned.valueAsNumber,total=d.resources.calls;
+ const factor=n/total;
+ $('forecast').textContent=total&&planned.validity.valid&&n>0?num(Math.ceil((p.input_tokens+p.output_tokens)*factor))+' tokens'+(valid?' · $'+(factor*(p.input_tokens*a.valueAsNumber+p.output_tokens*b.valueAsNumber)/1e6).toFixed(5):''):'Enter a positive number after the first sample.';
+ $('estimate').textContent=valid?'Estimated sample cost · $'+((p.input_tokens*a.valueAsNumber+p.output_tokens*b.valueAsNumber)/1e6).toFixed(6):'No rate assumed · $0 actual spend';
+}
+function render(){
+ const isShort=d.mode==='rehearsal',cards=Object.values(d.cards),faults=Object.entries(d.faults),r=d.resources;
+ if(d.audit){
+  const passed=Object.values(d.audit).flatMap(v=>Object.values(v)).filter(Boolean).length;
+  document.querySelector('[data-tab=proof]').textContent='Evidence ('+passed+'/60)';
+ }
+ $('mode').textContent=live?'LIVE · READ ONLY':'SAVED SNAPSHOT';
+ $('hold').innerHTML=badge(isShort?'24-hour test on hold':d.state,isShort?'wait':faults.length?'fail':'');
+ $('summary').textContent=isShort?'Short rehearsal with controlled inputs. Participant scores remain provisional until the full-day test.':'Primary worker and independent scenario results. Release approval requires a separate review.';
+ $('warning').textContent=faults.map(([k,n])=>k+' × '+n).join('  ·  ');
+ $('stats').innerHTML=kpi('Opening handoffs',d.opening_ack??'–','/ 28','Original reports read by OB1')+
+  kpi('Scenarios passed',d.scenarios.filter(x=>!x.rc).length,'/ '+d.expected_cases,d.scenarios.length+' recorded executions')+
+  kpi('Worker activity',d.turns,'turns',sec(d.seconds)+' sampled · '+sec(d.oldest_heartbeat_gap)+' max gap')+
+  kpi('Full-day checks',isShort?0:cards.filter(c=>c.earned===10).length,'/ 29',isShort?'Day has not started':'Individual review required');
+ participants();detail();showCases();
+ if(r.projection){
+  $('metrics').innerHTML=chart('cpu','Worker CPU',sec(r.cpu_seconds),'Cumulative PHP CPU time. Interval p95 '+(r.cpu_p95_pct==null?'pending':num(r.cpu_p95_pct)+'% of one core'))+
+   chart('peak','Peak PHP memory',mb(r.peak_bytes),'Allocated PHP heap. Excludes browser and host overhead.')+
+   chart('db','SQLite footprint',mb(r.db_peak_bytes),'Peak allocated pages. Database probe p95 '+num(r.db_p95_ms)+' ms.')+
+   chart('worker','Worker duration',num(r.worker_p95_ms)+' ms p95','Median '+num(r.worker_median_ms)+' ms · Peak '+num(r.worker_max_ms)+' ms');
+  const p=r.projection;
+  $('usage').textContent=num(r.calls)+' of '+num(r.budget)+' fixture calls · '+num(p.input_tokens)+' estimated input tokens · '+num(p.output_tokens)+' estimated output tokens · No paid requests.';
+  cost();
+ }
+ $('ledger').innerHTML=`<div class="line"><h2>Recording history</h2>${badge(d.monitor,d.healthy?'good':'fail')}</div>${
+  line('First event',esc(when(d.started)))+line('Last worker heartbeat',esc(when(d.heartbeat)))+line('Latest evidence',esc(when(d.through)))+
+  line('Storage',esc(d.platform))+line('OB1 assessments',d.assessment_count)+line('App Suggestions plans',d.app_suggestion_plans)+line('Unread receipts',d.unread)
+ }<p class="note">${isShort?'Rehearsal time ends with the sample. Scenario execution time earns no day credit.':'A heartbeat gap over 60 seconds invalidates continuity.'}</p>`;
+ $('audit').innerHTML=d.audit?'<h2 style="margin-bottom:10px">Certification tooling</h2><div class="list">'+Object.entries(d.audit).map(([t,checks])=>`<details><summary>${badge(Object.values(checks).filter(Boolean).length+'/10',Object.values(checks).every(Boolean)?'good':'fail')}${esc(t)}</summary>${Object.entries(checks).map(([k,v])=>line(k,badge(v?'Pass':'Fail',v?'good':'fail'))).join('')}</details>`).join('')+'</div>':'';
+ const cold=Object.entries(d.cold).map(([k,v])=>{
+  const series=v.all||v;
+  const limit=v.all?d.load_limits.chat_ms:d.load_limits.page_ms;
+  const info=series.length?series.filter(t=>t<limit).length+'/'+series.length+' under '+num(limit/1000)+' s · '+num(Math.max(...series))+' ms max':'No samples';
+  const full=v.all&&d.load_limits.full_ms;
+  const samples=full?(v.stages||[]).map(s=>s.full).filter(t=>Number.isFinite(t)&&t>0):[];
+  const doc=full?line(k+' · Full page',esc(samples.filter(t=>t<full).length+'/10 under '+num(full/1000)+' s'+
+    (samples.length?' · '+num(Math.max(...samples))+' ms max':''))):'';
+  const traceRows=(v.stages||[]).map(s=>line('Run '+s.trial,[s.firstByte,s.html,s.visible,s.action,...(full?[s.full??'—']:[])].join(' / ')+' ms')).join('');
+  return line(k+' · '+(v.all?'Chat':'Page'),esc(info))+doc+(traceRows?'<details><summary>Chat timings at '+esc(k)+' px</summary><small>First byte / HTML received / Chat visible / Send usable'+(full?' / Full page':'')+'. Elapsed from navigation in milliseconds.</small>'+traceRows+'</details>':'');
+ }).join('');
+ $('evidence').innerHTML='<h2>Source &amp; integrity</h2>'+trace('Run ID',d.run)+trace('Commit',d.revision)+trace('Git tree',d.tree)+trace('Last digest',d.last_digest)+(cold?'<br><h3>Local cold loads</h3>'+cold:'');
+ $('identity').textContent='Tree '+d.tree.slice(0,12)+' · '+when(d.through);
+}
+function switchView(tab){
+ document.querySelectorAll('nav button').forEach(btn=>{const active=btn.dataset.tab===tab;btn.setAttribute('aria-pressed',String(active));$(btn.dataset.tab).hidden=!active});
+}
+document.querySelectorAll('nav button').forEach(btn=>btn.onclick=()=>switchView(btn.dataset.tab));
+$('people').onclick=event=>{
+ const item=event.target.closest('button[data-role]');if(!item)return;
+ chosen=item.dataset.role;participants();detail();
+ if(innerWidth<=880){$('detail').focus({preventScroll:true});$('detail').scrollIntoView()}else $('people').querySelector('[aria-pressed=true]').focus({preventScroll:true});
+};
+$('find').oninput=$('scope').onchange=participants;
+$('casefind').oninput=$('outcome').onchange=showCases;
+$('planned').oninput=$('inputrate').oninput=$('outputrate').oninput=cost;
+const rates=d.resources.projection?.prices;
+if(rates){$('inputrate').value=rates[0];$('outputrate').value=rates[1]}
+render();
+if(live){
+ const update=async()=>{
+  try{
+   const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();
+   const next=await r.json();if(next.run!==d.run)throw Error();
+   if(d.last_digest!==next.last_digest||d.monitor!==next.monitor||$('warning').dataset.offline){
+    d=next;render();delete $('warning').dataset.offline;
+   }
+  }catch{$('warning').dataset.offline='true';$('warning').textContent='Evidence unavailable. Showing the last verified snapshot.'}
+  setTimeout(update,10000);
+ };
+ setTimeout(update,10000);
+}
+</script>
+</body>
+</html>

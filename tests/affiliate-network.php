@@ -35,9 +35,14 @@ $db->exec("CREATE TABLE users(id INT PRIMARY KEY,is_active INT);
 function linkFor(string $store,string $item,bool $public=false):string{
     global $db;
     $id=ad_id();ad_query($db,'INSERT INTO vp3_ad_deals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[ad_id(),$id,2,3,7,'Intro',0,4,2000,3500,2,'accepted',1,'',time()]);
-    $campaign=['id'=>$id,'owner_user_id'=>2,'brand'=>'Test brand','product'=>'Shirt','revision'=>1,'ppr'=>25,'ppc'=>10,'affiliate_mode'=>'vp3',
+    $brief=['brand'=>'Test brand','product'=>'Shirt','affiliate_mode'=>'vp3',
         'affiliate_url'=>'https://shop.example/shirt?style=a','affiliate_subid'=>'vp3_click','store'=>$store,'store_item'=>$item,'commission_bp'=>1000];
-    if($store==='native')$campaign['product_id']=19;
+    // Delivery locks and validates the stored revision, including for public affiliate links.
+    ad_query($db,"INSERT INTO vp3_ad_campaigns_v1
+        (id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at)
+        VALUES(?,2,1,'active','shirt',?,?,25,10,'image/jpeg',?,CURRENT_TIMESTAMP)",
+        [$id,$store==='native'?19:null,json_encode($brief,JSON_THROW_ON_ERROR),file_get_contents(__DIR__.'/fixtures/advertising-shirt.jpg')]);
+    $campaign=vp3_ad_live($db,'ad-'.$id.'-1')??throw new LogicException('Affiliate campaign is not live');
     $p=ad_tx($db,fn()=>ad_record_delivery($db,$campaign,['generation_id'=>ad_id(),'owner_user_id'=>1],[],false,$public));
     $destination=ad_visit($db,1,$p['id'],true);
     if($destination!=='https://shop.example/shirt?style=a&vp3_click='.$p['id'])throw new LogicException('Wrong store destination');

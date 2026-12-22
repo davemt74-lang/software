@@ -20,7 +20,7 @@ $principal=vp3_agent_chat_principal_v380($user,null);
 vp3_initiative_chat_v1($pdo,$user,$principal,['conversation_id'=>42],'on',null);
 $policy=vp3_initiative_policy_v1($user,0);$now=time();
 $pdo->exec("DELETE FROM agent_workflow_events; DELETE FROM agent_workflow_receipts; DELETE FROM agent_workflow_actions; DELETE FROM agent_workflow_runs;
-    DELETE FROM agent_memory_items WHERE memory_type='initiative_sweep' AND subject='specialist-work-cycle'");
+    DELETE FROM agent_memory_items WHERE memory_type='initiative_sweep' AND (subject='specialist-work-cycle' OR subject LIKE 'specialist-review-v2:%')");
 $runtimeTypes=['job_execution','initiative_policy','initiative_sweep','cognitive_state'];
 $fallbackBefore=agent_brain_context($user,'unmatched-specialist-regression',1,false,$runtimeTypes);
 $strictBefore=agent_brain_context($user,'Specialist work discovery checkpoint',1,true,$runtimeTypes);
@@ -49,10 +49,10 @@ $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message) V
 $due=cycle_tick($pdo,$user,$policy,$now+300);
 cycle_check(in_array('research',$due['due'],true)&&$due['specialists']['research']['idle_since_epoch']===$now,
     'typing elsewhere does not postpone a specialist’s work discovery');
-cycle_check($due['specialists']['research']['checked_epoch']===$now+300&&$due['specialists']['research']['next_review_epoch']===$now+600,
-    'a bounded source review records its real time and the next review without pretending to be active');
-cycle_check(cycle_tick($pdo,$user,$policy,$now+301)['due']===[],
-    'another worker tick cannot create a repeated review during the same interval');
+cycle_check($due['specialists']['research']['checked_epoch']===0&&$due['specialists']['research']['next_review_epoch']===$now+300,
+    'becoming due preserves the deadline and leaves the inspection unverified');
+cycle_check(cycle_tick($pdo,$user,$policy,$now+301)['due']===$due['due'],
+    'a repeated eligibility read cannot hide unclaimed work');
 
 $permission=vp3_specialist_runtime_access_v1($pdo,$user,'research',true);
 $access=['research'=>$permission];
@@ -73,11 +73,11 @@ $freshWithHistory=vp3_specialist_cycle_reduce_v1($old,['research'=>$changed],
 cycle_check($freshWithHistory['due']===[]&&$freshWithHistory['specialists']['research']['idle_since_epoch']===$now+700,
     'old historical work cannot backdate the fresh resting period after a permission change');
 $busy=vp3_specialist_cycle_reduce_v1($old,$access,['research'=>['pending'=>true,'last_work_epoch'=>$now+450]],$now+700);
-cycle_check($busy['due']===[]&&$busy['specialists']['research']['outcome']==='assigned',
-    'existing queued, paused or running native work prevents a duplicate idle assignment');
+cycle_check($busy['due']===['research']&&$busy['specialists']['research']['pending'],
+    'native work remains visible while independent discovery is still due');
 $finished=vp3_specialist_cycle_reduce_v1($busy['specialists'],$access,['research'=>['pending'=>false,'last_work_epoch'=>$now+650]],$now+700);
-cycle_check($finished['specialists']['research']['idle_since_epoch']===$now+650&&$finished['specialists']['research']['next_review_epoch']===$now+950,
-    'actual specialist work completion restarts that specialist’s resting period');
+cycle_check($finished['specialists']['research']['idle_since_epoch']===$now+650&&$finished['specialists']['research']['next_review_epoch']===$now+300,
+    'completion changes work history without delaying discovery');
 
 foreach(vp3_specialist_catalog_v1() as $id=>$definition){
     $outline=vp3_specialist_operating_outline_v1($id);
@@ -138,10 +138,10 @@ cycle_check($activity['planning']['pending']&&$activity['planning']['last_work_e
 $planningPermission=vp3_specialist_runtime_access_v1($pdo,$user,'planning',true);
 $superseded=vp3_specialist_task_activity_v1($pdo,1,0,['planning'=>$planningPermission],
     array_replace($policy,['revision'=>'superseded-chat-binding']));
-cycle_check(!$superseded['planning']['pending'],'queued work from a different Chat binding cannot prevent current specialist discovery');
+cycle_check(!$superseded['planning']['pending']&&$superseded['planning']['last_work_epoch']===0,'queued work from a different Chat binding cannot prevent current specialist discovery');
 $planningPermission['ready']=true;$planningPermission['generation']++;
 $revoked=vp3_specialist_task_activity_v1($pdo,1,0,['planning'=>$planningPermission],$policy);
-cycle_check(!$revoked['planning']['pending'],'queued work from an obsolete permission generation cannot keep a specialist permanently waiting');
+cycle_check(!$revoked['planning']['pending']&&$revoked['planning']['last_work_epoch']===0,'queued work from an obsolete permission generation cannot keep a specialist permanently waiting');
 
 vp3_initiative_in_scope_v1($user,0,static function()use($pdo,$user,$policy,$due,$now):void{
     $pdo->beginTransaction();
@@ -151,8 +151,8 @@ vp3_initiative_in_scope_v1($user,0,static function()use($pdo,$user,$policy,$due,
         'a different assessment cannot acknowledge a specialist review');
     vp3_specialist_cycle_complete_v1($pdo,$user,$policy,98765,['research'=>true],$now+400);
     $state=vp3_specialist_cycle_read_v1($pdo,1,0);
-    cycle_check($state['specialists']['research']['outcome']==='work_found'&&$state['specialists']['tasks']['outcome']==='no_work',
-        'the exact completed assessment distinguishes admitted work from a review with no new assignment');
+    cycle_check($state['specialists']['research']['outcome']==='work_found'&&$state['specialists']['tasks']['assignment']==='unassigned'&&$state['specialists']['tasks']['checked_epoch']===0,
+        'assessment admission and no assignment both leave the inspection clock unchanged');
     $pdo->commit();
 });
 $before=(int)$pdo->query('SELECT total_changes()')->fetchColumn();$pdo->exec('PRAGMA query_only=ON');
@@ -208,6 +208,12 @@ cycle_tick($pdo,$newUser,$newPolicy,time());
 cycle_check(!vp3_casual_starter_may_offer_v1($pdo,$newUser,43,[]),
     'a new opted-in Chat starts with a resting interval rather than an immediate onboarding flood');
 $newCheckpoint=vp3_specialist_cycle_read_v1($pdo,2,0);
+$newCheckpoint['specialists']['tasks']['idle_since_epoch']=time()-301;
+vp3_initiative_in_scope_v1($newUser,0,static function()use($pdo,$newUser,$newCheckpoint):void{
+    $pdo->beginTransaction();vp3_specialist_cycle_write_v1($pdo,$newUser,0,$newCheckpoint);$pdo->commit();
+});
+cycle_check(!vp3_casual_starter_may_offer_v1($pdo,$newUser,43,[],'starter-gmail'),
+    'Tasks finishing its first idle interval cannot unlock a Gmail invitation');
 foreach($newCheckpoint['specialists'] as &$row)$row['idle_since_epoch']=time()-301;
 unset($row);
 vp3_initiative_in_scope_v1($newUser,0,static function()use($pdo,$newUser,$newCheckpoint):void{
@@ -227,6 +233,11 @@ cycle_check(isset($gmailIntro()['items']['casual:starter-gmail']),
     'installed global Gmail tables and another owner’s mailbox cannot block private new-account setup');
 
 $pdo->prepare("UPDATE agent_memory_items SET metadata_json='{}' WHERE memory_type='initiative_sweep' AND subject='specialist-work-cycle'")->execute();
+$rebuilt=cycle_tick($pdo,$user,$policy,$now+900);
+cycle_check(isset($rebuilt['specialists']['planning'])&&$rebuilt['specialists']['planning']['checked_epoch']===0,
+    'a broken index can be rebuilt from independently verified role records without inventing checks');
+$pdo->exec("DELETE FROM agent_memory_items WHERE subject LIKE 'specialist-review-v2:%';
+    UPDATE agent_memory_items SET metadata_json='{}' WHERE subject='specialist-work-cycle'");
 try{cycle_tick($pdo,$user,$policy,$now+900);throw new LogicException('Expected a corrupt checkpoint rejection.');}
-catch(RuntimeException $error){cycle_check($error->getCode()===503,'damaged saved cycle state fails closed instead of silently reactivating work');}
+catch(RuntimeException $error){cycle_check($error->getCode()===503,'if neither storage format is readable the scheduler fails closed');}
 echo "SPECIALIST_WORK_CYCLE_V1=PASS ($cycleChecks cases)\n";

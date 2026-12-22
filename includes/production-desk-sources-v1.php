@@ -153,9 +153,10 @@ function vp3_desk_source_v1(PDO $pdo, array $s, array $n): array
         $out['execution_enabled']=false; // Attaching a call never dispatches it.
     } elseif ($kind==='story') {
         $out['summary']=mb_substr((string)$r['brief'],0,600);
-        $tasks=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_production_tasks_v1 WHERE production_id=? AND story_id=?',[$n['production_id'],$n['source_id']])->fetchAll(PDO::FETCH_ASSOC);
+        $tasks=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_production_tasks_v1 WHERE production_id=? AND story_id=? AND owner_user_id=?',[$n['production_id'],$n['source_id'],$owner])->fetchAll(PDO::FETCH_ASSOC);
         $views=array_map(static fn($t)=>vp3_production_task_view_v1($pdo,$owner,$t),$tasks);
-        $out['progress']=vp3_production_progress_v1($views);
+        $unassigned=vp3_story_unassigned_v5($pdo,$owner,$n['production_id'],$n['source_id']);
+        $out['progress']=vp3_production_progress_v1($views,$unassigned[$n['source_id']]??0);
     }
     return $out;
 }

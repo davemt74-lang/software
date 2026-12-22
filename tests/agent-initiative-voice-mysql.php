@@ -67,6 +67,20 @@ function voice_mysql_owner_wait(PDO $observer,int $waiter,int $blocker,string $d
 {
     // Require the actual live edge on users(1), with both connection identities.
     // A transaction snapshot or a still-running process is not lock evidence.
+    if(stripos((string)$observer->getAttribute(PDO::ATTR_SERVER_VERSION),'MariaDB')!==false){
+        // Let MariaDB refresh its cached lock views between samples. Only the verified
+        // record and both live transaction identities below can satisfy the barrier.
+        usleep(135000);
+        $q=$observer->prepare("SELECT 1 FROM information_schema.INNODB_LOCK_WAITS w
+            JOIN information_schema.INNODB_TRX requester ON requester.trx_id=w.requesting_trx_id
+            JOIN information_schema.INNODB_TRX blocker ON blocker.trx_id=w.blocking_trx_id
+            JOIN information_schema.INNODB_LOCKS requested ON requested.lock_id=w.requested_lock_id
+            WHERE requester.trx_mysql_thread_id=? AND blocker.trx_mysql_thread_id=?
+                AND requested.lock_table=? AND requested.lock_index='PRIMARY'
+                AND requested.lock_type='RECORD' AND requested.lock_data='1' LIMIT 1");
+        $q->execute([$waiter,$blocker,'`'.$database.'`.`users`']);
+        return $q->fetchColumn()!==false;
+    }
     $q=$observer->prepare("SELECT 1 FROM performance_schema.data_lock_waits w
         JOIN performance_schema.threads requester ON requester.THREAD_ID=w.REQUESTING_THREAD_ID
         JOIN performance_schema.threads blocker ON blocker.THREAD_ID=w.BLOCKING_THREAD_ID

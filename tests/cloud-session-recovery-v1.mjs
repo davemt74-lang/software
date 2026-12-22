@@ -37,6 +37,23 @@ try{
       CREATE TABLE IF NOT EXISTS cognitive_presentation_state_v510(test_id INTEGER);
       CREATE TABLE IF NOT EXISTS cognitive_return_digests_v510(test_id INTEGER)");
   `,join(temp,'data.sqlite')]);
+  const sessionCases=[
+    ['agent-activity-hub-v1','GET','',true],['agent-coordination-rules-v1','GET','',true],
+    ['specialist-management-v1','GET','',true],['homeserver-status','GET','',true],
+    ['specialist-management-v1','GET','save',false],
+    ['agent-discovery-v1','GET','read',true],['agent-discovery-v1','GET','save',false],
+    ['agent-page-engagement-v1','GET','state',true],['agent-page-engagement-v1','POST','pulse',true],
+    ['agent-discovery-v1','POST','read',true],['agent-discovery-v1','POST','save',false],
+    ['agent-page-engagement-v1','GET','pulse',false],['agent-page-engagement-v1','POST','state',false],
+    ['specialist-management-v1','POST','save',false],['agent-coordination-rules-v1','POST','save',false],
+    ['phone-test-mode-v1','POST','arm',false],['phone-test-mode-v1','POST','cancel',false],
+    ...['chat','chat-v236'].flatMap(name=>[['GET','load',false],['POST','load',true],['POST','send',false],
+      ['POST','load',true,'form'],['POST','send',false,'form']].map(row=>[name,...row]))
+  ];
+  for(const [name] of sessionCases){
+    const dest=join(root,'api',name+'.php');
+    if(!existsSync(dest))cpSync(join(repo,'api',name+'.php'),dest);
+  }
   // Delay only the user lookup, before authorization is handed to the API.
   edit('includes/auth.php',"$pdo = db();",`
     if(isset($_GET['slowAccount'])){${gate('slowAccount')}}
@@ -45,6 +62,10 @@ try{
   writeFileSync(join(root,'change-binding.php'),`<?php session_start(); $_SESSION['csrf_token']='changed'; session_write_close();`);
   // Even feature loading must not serialize simultaneous signed-in navigations.
   edit('includes/bootstrap.php', "require_once __DIR__.'/homeserver-vp3.php';", `
+    // In the temporary site only, inspect the session at the exact feature-load boundary.
+    if(isset($_SERVER['HTTP_X_FIXTURE_SESSION_PROBE'])){
+        exit(empty($_SESSION['user_id'])?'anonymous':(session_status()===PHP_SESSION_ACTIVE?'held':'released'));
+    }
     if(defined('STONEFELLOW_ROOT') && !empty($_SESSION['user_id']) &&
         ($_SERVER['REQUEST_METHOD']??'')==='GET' &&
         in_array(basename($_SERVER['SCRIPT_FILENAME']),['chat.php','upgrade.php','cognitive-presentation-v510.php'],true) &&
@@ -191,11 +212,21 @@ try{
   assert.equal(accepted.status,202);
   assert.equal((await accepted.json()).reason,'queued');
   await started('tick');
+  const stallStart=performance.now();
   const polls=['tab','claim'].map((action,index)=>request(index,'api/'+(index?'agent-reminders':'phone-test-mode')+'-v1.php',
     {method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({action,csrf_token:owner.csrf})}));
   await Promise.all(['tab','claim'].map(started));
   assert.match(await (await request(3,'chat.php',nav())).text(),/id="chatThread"/);
   release('tab');release('claim');await Promise.all(polls);
+  for(const [name,method,action,released,encoding] of sessionCases){
+    const form=encoding==='form';
+    const uri='api/'+name+'.php'+(method==='GET'&&action?'?action='+action:'');
+    const body=method==='GET'?undefined:form?new URLSearchParams({action}):JSON.stringify({action});
+    const probe=await request(1,uri,{method,body,headers:{...headers,'X-Fixture-Session-Probe':'1',
+      'Content-Type':form?'application/x-www-form-urlencoded':'application/json'}});
+    assert.equal(await probe.text(),released?'released':'held',[uri,method,action,encoding].join(' '));
+  }
+  console.log('PASS authenticated pre-include session boundaries for '+sessionCases.length+' method/action pairs');
   const second=await tick(1);
   assert.equal((await second.json()).reason,'already_running');
   const check=request(2,'upgrade.php?check=1');await started('schema');
@@ -213,7 +244,10 @@ try{
   release('schema');assert.deepEqual(await (await check).json(),{complete:false});
   // Check loadEventEnd separately. Saved history can look ready for many
   // seconds while optional styles and scripts are stuck behind background work.
-  if(process.env.VP3_REPLAY_BROWSER){
+  if(process.argv.includes('--phase7')){
+    const {autonomousColdStarts}=await import('./fixtures/autonomous-cold-v7.mjs');
+    await autonomousColdStarts(urls[3].slice(0,-1),owner.session,read,diagnostics,stallStart);
+  }else if(process.env.VP3_REPLAY_BROWSER){
     const {chromium}=await import('playwright');
     const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
     try{
@@ -249,7 +283,7 @@ try{
     }finally{await browser.close();}
     await fetch(urls[3]+'health.txt');
   }
-  if(process.env.VP3_REPLAY_SECONDS){
+  if(!process.argv.includes('--phase7') && process.env.VP3_REPLAY_SECONDS){
     await wait(Math.min(150,Number(process.env.VP3_REPLAY_SECONDS))*1000);
     assert.match(await (await read('chat.php')).text(),/id="chatThread"/);
     assert.equal((await (await read(diagnostics)).json()).diagnostics.conversation_id,8);
@@ -260,7 +294,7 @@ try{
   for(let i=0;i<100&&status().state==='running';i++)await wait(50);
   assert.equal(status().state,'no_work');
   const holder=request(0,'hold.php');await started('hold');
-  const waiting=request(3,'upgrade.php',nav());await wait(850);release('hold');
+  const waiting=request(3,'upgrade.php',nav());await wait(2250);release('hold');
   const prior=await holder,delayed=await waiting;
   assert.equal(delayed.status,200);
   assert.equal(await (await request(1,'fault.php')).text(),'observed');
@@ -268,7 +302,20 @@ try{
   const rows=log.trim().split('\n').map(l=>JSON.parse(l));
   const blocked=rows.find(r=>r.trace===delayed.headers.get('x-vp3-process'));
   assert.equal(blocked.prior,prior.headers.get('x-vp3-process'));
-  assert.ok(blocked.timing.session>=250);
+  assert.ok(blocked.timing.session>=2000);
+  const reviewed=JSON.parse(execFileSync(php,['-r',`
+    require $argv[1].'/includes/cloud-process-debug-v1.php';
+    require $argv[1].'/includes/agent-specialist-delivery-v5.php';
+    $sample=Vp3CloudProcessV1::recent(pageTimingsOnly:true);
+    echo json_encode(array_values(vp3_delivery_timings_v5($sample)), JSON_THROW_ON_ERROR);
+  `,root],{encoding:'utf8'}));
+  const upgrade=reviewed.find(r=>r.page==='upgrade');
+  assert.ok(upgrade && upgrade.peak_ms>=blocked.ms);
+  assert.equal(Object.values(upgrade.phases).reduce((a,b)=>a+b,0),upgrade.peak_ms);
+  assert.equal(upgrade.queue_ms,null);
+  assert.equal(upgrade.deployed_revision,null);
+  assert.ok(!JSON.stringify(reviewed).includes(blocked.trace));
+  console.log('PASS a measured session wait contributes to one private diagnostic without disclosing a trace or inventing a queue delay');
   assert.doesNotMatch(log,/PRIVATE_BRIEF|csrf_token/);
   for(const secret of [owner.csrf,owner.binding,owner.session])assert.ok(!log.includes(secret));
   const admin=await (await request(1,'admin/process-debug-v1.php')).text();

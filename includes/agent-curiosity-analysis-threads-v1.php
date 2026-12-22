@@ -66,11 +66,11 @@ function vp3_curiosity_analysis_threads_commit_v1(PDO $pdo,array $user,array $bi
     $scope=vp3_curiosity_private_scope_v1($pdo,$user,vp3_initiative_binding_agent_v1($binding),(int)$binding['conversation_id']);
     $documents=vp3_curiosity_document_reports_v1($pdo,$user,$binding);
     if(vp3_curiosity_analysis_questions_v1($choices,$documents)===null)throw new Vp3InitiativeSourcesChangedV1();
-    $threads=vp3_curiosity_read_threads_v1($pdo,$scope);
+    $threads=[];
     foreach($choices as $choice){
         $doc=$documents[$choice['source_ref']];$prompt=$doc['questions'][$choice['question_index']];
         $id=vp3_curiosity_thread_id_v1($scope,'attachment:'.$scope['conversation_id'].':'.$doc['document_key'].':'.mb_strtolower(trim($prompt),'UTF-8'));
-        $thread=$threads[$id]??null;
+        $thread=$threads[$id]??vp3_curiosity_read_threads_v1($pdo,$scope,[$id])[$id]??null;
         // Reanalysis, a changed request ID and another worker cannot reopen an owner-closed gap.
         if($thread!==null&&$thread['state']!=='open')continue;
         if($thread!==null&&($thread['analysis_origin']['revision']??null)===$doc['revision'])continue;
@@ -99,7 +99,8 @@ function vp3_curiosity_analysis_answers_v1(PDO $pdo,array $user,array $binding,a
     $scope=vp3_curiosity_private_scope_v1($pdo,$user,vp3_initiative_binding_agent_v1($binding),(int)$binding['conversation_id']);
     if(!agent_brain_schema_ready())return [];
     $out=[];
-    foreach(vp3_curiosity_read_threads_v1($pdo,$scope) as $thread){
+    $threads=vp3_curiosity_document_threads_v5($pdo,$scope,vp3_curiosity_read_threads_v1($pdo,$scope),$documents);
+    foreach($threads as $thread){
         if(!isset($thread['analysis_origin'])||!vp3_curiosity_analysis_thread_current_v1($pdo,$scope,$thread,$documents))continue;
         foreach($thread['questions'] as $question){
             if(!in_array($question['state'],['answered','skipped','deferred'],true)||!isset($question['reply_hash'])
@@ -113,4 +114,21 @@ function vp3_curiosity_analysis_answers_v1(PDO $pdo,array $user,array $binding,a
         }
     }
     return $out;
+}
+
+/** The six current document reviews each offer at most eight questions. Reconstruct
+ * their actual conversation-specific identities without scanning the thread archive.
+ */
+function vp3_curiosity_document_threads_v5(PDO $pdo,array $scope,array $threads,array $documents):array
+{
+    if(count($threads)<48)return $threads;
+    // Fetch the exact offered identities even when the response has left recent history.
+    $ids=[];
+    foreach($documents as $doc){
+        foreach(array_slice($doc['questions']??[],0,8) as $prompt){
+            $ids[]=vp3_curiosity_thread_id_v1($scope,'attachment:'.$scope['conversation_id'].':'.$doc['document_key'].':'.mb_strtolower(trim($prompt),'UTF-8'));
+        }
+    }
+    foreach(array_chunk(array_diff($ids,array_keys($threads)),32) as $batch)$threads+=vp3_curiosity_read_threads_v1($pdo,$scope,$batch);
+    return $threads;
 }

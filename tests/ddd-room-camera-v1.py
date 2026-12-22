@@ -9,7 +9,7 @@ from pathlib import Path
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
 root=Path(os.environ.get('DDD_SITE_ROOT',Path(__file__).resolve().parents[1])).resolve()
-damage=False
+damage=None
 photo=Path(sys.argv[1]).read_bytes()
 pose=Path(sys.argv[2]).read_bytes() if len(sys.argv)>2 else None
 class Handler(SimpleHTTPRequestHandler):
@@ -29,7 +29,10 @@ class Handler(SimpleHTTPRequestHandler):
    if not f.is_relative_to(root) or not f.is_file():return self.send_error(404)
    mime={'.mjs':'text/javascript','.wasm':'application/wasm','.js':'text/javascript'}.get(f.suffix,self.guess_type(str(f)))
    body=f.read_bytes()
-   if damage and f.name=='metric-2.bin':body=bytes([body[0]^1])+body[1:]
+   if f.name=='metric-2.bin':
+    if damage=='missing':return self.send_error(404)
+    if damage=='truncated':body=body[:-1]
+    if damage=='corrupt':body=bytes([body[0]^1])+body[1:]
   self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(body)));self.end_headers()
   if self.command=='HEAD':return
   try:self.wfile.write(body)
@@ -91,13 +94,16 @@ with sync_playwright() as pw:
  assert not any('metric-' in u or 'depth-worker' in u for _,u in reqs)
  p.evaluate("sim.c.drawImage(img,0,0,640,480)");p.wait_for_timeout(380)
  print('PASS inactive and wrong chat, multi-person, dark image, lazy model',flush=True)
- damage=True
- p.locator('[data-room]').click();p.locator('[data-now]').click()
- p.get_by_text('Room model missing or damaged',exact=False).wait_for()
- assert not any(u.endswith('.wasm') for _,u in reqs)
- damage=False
- p.get_by_role('button',name='Close',exact=True).click()
- print('PASS same-size corrupt model rejected before inference',flush=True)
+ for damage in ('missing','truncated','corrupt'):
+  start_request=len(reqs)
+  p.locator('[data-room]').click();p.locator('[data-now]').click()
+  p.get_by_text('Room model missing or damaged',exact=False).wait_for()
+  assert any(u.endswith('metric-2.bin') for _,u in reqs[start_request:])
+  assert not any(u.endswith('.wasm') for _,u in reqs)
+  assert p.locator('[data-sample]').is_visible()
+  p.get_by_role('button',name='Close',exact=True).click()
+  print('PASS',damage,'model part rejected before inference',flush=True)
+ damage=None
  p.locator('[data-room]').click();p.locator('[data-now]').click();p.evaluate('cid=current=81')
  p.locator('[aria-label="Agent Eyes room mesh"]').wait_for(state='detached')
  print('PASS active chat changed while processing',flush=True)
@@ -106,6 +112,7 @@ with sync_playwright() as pw:
  p.locator('[aria-label="Agent Eyes room mesh"]').wait_for(state='detached')
  print('PASS camera replaced during countdown',flush=True)
  before=p.evaluate('total')
+ start_request=len(reqs)
  start=p.evaluate('performance.now()')
  p.locator('[data-room]').click()
  try:
@@ -114,7 +121,7 @@ with sync_playwright() as pw:
   print('PAGE',p.evaluate('document.querySelector("dialog[open]")?.firstElementChild?.shadowRoot?.textContent?.slice(-500)'),errors);raise
  assert p.evaluate('performance.now()')-start>=4950
  assert p.evaluate('total')==before+1
- assert set(u.rsplit('/',1)[1] for _,u in reqs if '/metric-' in u)=={f'metric-{i}.bin' for i in range(7)}
+ assert sorted(u.rsplit('/',1)[1] for _,u in reqs[start_request:] if '/metric-' in u)==[f'metric-{i}.bin' for i in range(7)]
  p.wait_for_timeout(330)
  print('PASS mapped a real photo through a generated video stream',p.locator('.dims').inner_text(),p.locator('#coords').inner_text(),flush=True)
  p.locator('[data-cam="Top"]').click();p.wait_for_timeout(250)

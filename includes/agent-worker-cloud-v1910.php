@@ -61,8 +61,8 @@ function agent_worker_cloud_poll_v1910(PDO $pdo,array $user,int $limit=25): arra
     if($uid<1||!agent_job_engine_schema_ready_v1900($pdo))return ['ok'=>false,'reason'=>'job_engine_not_ready','claim'=>null,'recovery'=>['recovered'=>0,'failed'=>0],'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
     $limit=max(1,min(100,$limit));
     $recovery=agent_job_recover_expired_v1900($pdo,$user,$limit);
-    $claim=agent_job_claim_next_v1900($pdo,$user,'cloud',agent_worker_cloud_worker_id_v1910($uid),$limit);
-    if(!$claim)return ['ok'=>true,'reason'=>'no_work','claim'=>null,'recovery'=>$recovery,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
+    $claim=agent_job_claim_next_v1900($pdo,$user,'cloud',agent_worker_cloud_worker_id_v1910($uid),$limit,$selection);
+    if(!$claim)return ['ok'=>true,'reason'=>$selection,'claim'=>null,'recovery'=>$recovery,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
     $row=agent_worker_cloud_active_row_v1910($pdo,$user,$claim);
     if(!$row){
         $runId=(int)($claim['run_id']??0);$actionId=(int)($claim['action']['id']??0);$attempt=max(1,(int)($claim['action']['attempt_count']??1));
@@ -89,7 +89,7 @@ function agent_worker_cloud_result_v1910(PDO $pdo,array $user,array $claim,bool 
     return agent_job_record_result_v1900($pdo,$user,$runId,$actionId,(string)($claim['lease_token']??''),'v1910-cloud-'.$runId.'-'.$actionId.'-'.$attempt,$success,$summary,$result,$errorClass,$retryable);
 }
 
-function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=25): array
+function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=25,?callable $onAuthorized=null): array
 {
     $poll=agent_worker_cloud_poll_v1910($pdo,$user,$limit);
     $claim=is_array($poll['claim']??null)?$poll['claim']:null;
@@ -99,6 +99,9 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,'Cloud execution was denied by the server-side lease boundary.',[],'cloud_authorization_denied',false);
         return ['ok'=>false,'reason'=>'authorization_denied','receipt'=>$receipt,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
     }
+
+    // The durable transaction has committed and the exact owner, approval, target and lease were rechecked.
+    if($onAuthorized!==null&&!$pdo->inTransaction())$onAuthorized();
 
     if(($run['action_capability_key']??'')==='profile.call.cleanup'&&($run['source_kind']??'')==='profile_call_cleanup_pa3c'){require_once __DIR__.'/profile-calls-pa3c.php';return vp3_profile_call_execute_claim_pa3c($pdo,$user,$claim);}
 

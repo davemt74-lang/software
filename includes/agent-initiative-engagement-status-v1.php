@@ -27,6 +27,20 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
             $view['latest_tick']=vp3_initiative_foreground_tick_v1($live,$policy);
             $view['tick_checked']=true;
             try{
+                $projection=null;
+                $view['role_reviews']=vp3_review_diagnostics_v2($pdo,$live,$policy,time(),$projection);
+            }catch(Throwable $error){
+                $view['role_reviews']=null;
+                vp3_initiative_engagement_trace_v1('initiative.role_reviews_unavailable',$error);
+            }
+            try{
+                require_once __DIR__.'/agent-owner-experience-v6.php';
+                $view['owner_review']=vp3_owner_read_v6($pdo,$live,$policy,true,$projection);
+            }catch(Throwable $error){
+                $view['owner_review']=['state'=>'unavailable'];
+            }
+            unset($projection);
+            try{
                 require_once __DIR__.'/agent-coordination-schedule-v1.php';
                 $view['specialist_scan']=vp3_coordination_scan_checkpoint_v1($live,$policy);
             }catch(Throwable $error){
@@ -39,6 +53,7 @@ function vp3_initiative_engagement_status_v1(PDO $pdo,array $user,int $agentId,i
                     $runs=vp3_initiative_runtime_runs_v1($pdo,$owner,$agentId,$policy,opportunityLane:$lane);
                     $work=isset($runs[0])?vp3_initiative_engagement_preparation_v1($pdo,$owner,$runs[0]):null;
                     $view['opportunity_checks'][$lane]=['state'=>$check['state'],'at'=>gmdate(DATE_ATOM,$check['checked_at']),
+                        'verified_at'=>isset($check['verified_at'])?gmdate(DATE_ATOM,$check['verified_at']):null,
                         'assignment'=>$work,'failure'=>$check['failure']??null];
                 }
             }catch(Throwable $error){

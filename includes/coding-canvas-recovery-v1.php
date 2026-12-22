@@ -64,6 +64,8 @@ function vp3_canvas_validate_preview_v1(array $version): void
     if($version['can_rollback']&&empty($version['compatible'])){
         throw new RuntimeException('This version needs a different data format. Create a recovery draft or edit the code for the current data.',409);
     }
+    if(!empty($version['change_check'])&&vp3_canvas_change_missing_v5($version))
+        throw new RuntimeException('Add a distinct workflow check for the requested change before testing.',409);
     if(empty($version['requires_checks'])||!empty($version['startup_only'])||!empty($version['sample_verified']))return;
     $checks=$version['workflow_checks'];
     if(!$checks)throw new RuntimeException('Add an action and expected result to the proposed change before using it.',409);
@@ -106,6 +108,6 @@ function vp3_canvas_recover_copy_v1(PDO $pdo,array $user,int $aid,int $cid,strin
         $point=vp3_canvas_recovery_point_v1($pdo,$id,$revision);
         $state=json_decode($point['state_json'],false,25,JSON_THROW_ON_ERROR);
         return vp3_coding_canvas_save_draft_v1($pdo,$user,$aid,$cid,$copy,'Recovered v'.$revision.' · '.$row['title'],
-            $v['artifact'],(array)$state,commands:$v['commands'],workflowChecks:$v['workflow_checks'],requireChecks:$v['requires_checks']);
+            $v['artifact'],(array)$state,commands:$v['commands'],workflowChecks:$v['workflow_checks'],requireChecks:$v['requires_checks'],changeCheck:$v['change_check']??null);
     });
 }

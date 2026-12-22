@@ -37,3 +37,33 @@ function vp3_initiative_research_artifact_v1(array $toolResult): ?array
     if(!$facts)return null;
     return ['artifact_type'=>'public_research_excerpts','checked_at'=>$research['output']['checked_at'],'facts'=>$facts];
 }
+/** The search receipt describes the operation. Only evidence recovered from a verified
+ * page can support a quotation. Two copies of one excerpt count as one observation.
+ */
+function vp3_research_evidence_review_v5(array $research):array
+{
+    $opened=[];$leads=0;
+    foreach($research['sources'] as $source){
+        if($source['coverage']==='page_excerpt')$opened[$source['url']]=$source['evidence_hash'];
+        else ++$leads;
+    }
+    $artifact=vp3_initiative_research_artifact_v1($research);
+    $passages=[];
+    foreach($artifact['facts']??[] as $fact){
+        $digest=$opened[$fact['source_url']]??null;
+        if($digest!==null)$passages[$digest]=true;
+    }
+    $state=match(true){
+        (bool)$passages=>'quoted',
+        (bool)$opened=>'page_without_quote',
+        $leads>0=>'leads_only',
+        default=>'no_evidence',
+    };
+    return ['page_excerpts'=>count($opened),'search_leads'=>$leads,'distinct_excerpts'=>count($passages),
+        'verification'=>$state,'source_date'=>'unknown','next_check'=>match($state){
+            'quoted'=>'Compare the original passage, publication date and scope with the specific claim. Keep conflicting evidence.',
+            'page_without_quote'=>'Find the exact supporting words in an opened original page.',
+            'leads_only'=>'Open an original page and locate the supporting passage before relying on these links.',
+            default=>'Check for a current primary source before drawing a conclusion.',
+        }];
+}

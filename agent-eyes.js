@@ -25,7 +25,7 @@
   async function boot(){
     const adapter=window.VP3_ORB_ADAPTER;if(!adapter||window.VP3AgentEyes||new URLSearchParams(location.search).get('orb_embed')==='1')return;
     const core=window.VP3EyesCore.create(),session=crypto.randomUUID();
-    let generation=0,stream=null,engine=null,timer=0,profiles=[],observations=[],currentRows=[],starting=false,enrolling=false,pendingEnrollment=false,pending=[],flushing=false,profileSignature='',introduction=null,savingIntroduction=false,recognitionOffer=null,refreshing=false,stablePhoto=null;const photoRetry=new Map();
+    let generation=0,stream=null,engine=null,timer=0,profiles=[],observations=[],currentRows=[],starting=false,enrolling=false,pendingEnrollment=false,pending=[],flushing=false,flushGeneration=0,profileSignature='',introduction=null,savingIntroduction=false,recognitionOffer=null,refreshing=false,stablePhoto=null;const photoRetry=new Map();
     let presenceSequence=0,presenceBinding=null,presenceCaptureBinding=null,pendingCaptureBinding=null,captureId='',presenceObservedAt='',presenceTransition='unknown',presenceTransitionAt='',presenceObjectLabels=[],presenceObjectDetection=false;
     let greetingRevision=0,previousDiagnostics='',motionModelState='unloaded';
     let profileLookup=null,profileCheckedAt=-Infinity,nextProfileCheck=0,profileFailures=0,profilesUnavailable=false,photoEnrollment=null;
@@ -415,6 +415,7 @@
     const historyStats={busy:0,delayed:0,recovered:0,discarded:0};
     async function flush(){
       if(flushing||!pending.length||performance.now()<historyDeadline)return;flushing=true;
+      const batch=flushGeneration;
       try{
         while(pending.length){
           const entry=pending[0],{body,revision}=entry;
@@ -425,10 +426,12 @@
           const control=new AbortController(),timeout=setTimeout(()=>control.abort(),8000);
           try{
             const receipt=await adapter.recordEyes(entry.payload,control.signal);
+            if(batch!==flushGeneration)return;
             if(pending[0]===entry)pending.shift();
             if(entry.attempts)historyStats.recovered++;
             acceptVisit(body,receipt?.visit,revision);
           }catch(error){
+            if(batch!==flushGeneration)return;
             if(pending[0]!==entry)continue;
             const status=Number(error?.status)||0;
             if(status===409)historyStats.busy++;
@@ -447,7 +450,7 @@
           }finally{clearTimeout(timeout)}
         }
       }
-      finally{flushing=false;}
+      finally{if(batch===flushGeneration)flushing=false;}
     }
     function log(event,observedAt=new Date().toISOString(),captureEnded=false){
       if(!event)return;
@@ -831,7 +834,7 @@
         if(visit&&greetingAllowed()&&visit.greetings_allowed&&visit.greeting_revision===greetingRevision&&identity_source==='local_visual_similarity'&&participant_id===visit.participant_id)row.visit_ref=visit.ref;
         return row;
       }):[];
-      window.dispatchEvent(new CustomEvent('vp3:participant-presence',{detail:{active,context_allowed:active&&!!context,rows:visibleRows,context,observed_at:presenceObservedAt,sequence:++presenceSequence,capture_generation:generation,greetings_allowed:greetingAllowed(),last_event:presenceTransition,last_event_at:presenceTransitionAt,object_detection_active:active&&presenceObjectDetection,object_labels:active?presenceObjectLabels:[],motion:active?window.VP3AgentMotion?.observation?.()||null:null}}));
+      window.dispatchEvent(new CustomEvent('vp3:participant-presence',{detail:{active,context_allowed:active&&!!context,rows:visibleRows,context,observed_at:presenceObservedAt,sequence:++presenceSequence,capture_generation:generation,capture_id:active?captureId:null,greetings_allowed:greetingAllowed(),last_event:presenceTransition,last_event_at:presenceTransitionAt,object_detection_active:active&&presenceObjectDetection,object_labels:active?presenceObjectLabels:[],motion:active?window.VP3AgentMotion?.observation?.()||null:null}}));
       const mirrored=q('[data-eyes-mirror]').checked;video.style.transform=mirrored?'scaleX(-1)':'';
       window.VP3AgentOrb?.follow?.(q('[data-eyes-follow]').checked?rows:[],{mirrored});
       for(const [id,node] of boxNodes)if(!rows.some(r=>r.track_id===id)){node.remove();boxNodes.delete(id);}
@@ -872,10 +875,16 @@
       if(startup.state==='loading')startup={...startup,state:'cancelled',failure:null,recovery_result:startup.recovery_result==='retrying'?'cancelled':startup.recovery_result};
       else if(startup.state==='ready')startup={...startup,state:'idle',stage:'off'};
       void window.VP3TVWatching?.stop();
-      window.dispatchEvent(new Event('vp3:agent-eyes-stopped'));
+      window.dispatchEvent(new CustomEvent('vp3:agent-eyes-stopped',{detail:{capture_generation:generation}}));
       introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');
       generation++;starting=false;pendingEnrollment=false;stablePhoto=null;cameraIndicator(false);q('[data-eyes-consent]').checked=false;clearTimeout(timer);timer=0;
       if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}video.srcObject=null;observations=[];currentRows=[];presenceObjectLabels=[];presenceObjectDetection=false;
+      // Stop takes priority even if a previous sample is waiting for a response.
+      // A late response from the old loop cannot drain the new queue or start a visit.
+      if(captureId){
+        pending=pending.filter(entry=>entry.body.capture_id!==captureId||entry.body.capture_ended);
+        flushGeneration++;flushing=false;clearTimeout(retryHistory);historyDeadline=0;
+      }
       const endedAt=new Date().toISOString();core.clear().forEach(event=>log(event,endedAt,true));
       presenceCaptureBinding=null;pendingCaptureBinding=null;captureId='';arrivedTracks.clear();savedVisits.clear();draw([]);savedPortraits();say(reason);q('[data-eyes-start]').disabled=false;q('[data-eyes-stop]').disabled=true;startupChanged();
     }

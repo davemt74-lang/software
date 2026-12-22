@@ -3,7 +3,7 @@
   window.VP3PhoneProductionTasksV1=({request,submission,openEditor})=>{
     const hosts=['phone-production-tasks','phone-production-requests'].map(id=>document.getElementById(id)).filter(Boolean);if(!hosts.length)return null;
     const make=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
-    const labels={assigned:'Assigned',accepted:'Accepted',submitted:'Submitted · awaiting approval',completed:'Completed · approved',declined:'Declined',cancelled:'Cancelled',retake_requested:'Retake requested',retake_expired:'Retake expired',media_unavailable:'Submitted media unavailable'};
+    const labels={assigned:'Assigned',accepted:'Accepted',submitted:'Submitted · awaiting approval',completed:'Completed · approved',declined:'Declined',cancelled:'Cancelled',retake_requested:'Retake requested',retake_expired:'Retake expired',type_mismatch:'Wrong media type',media_unavailable:'Submitted media unavailable'};
     let device=null,enabled=false,scope='',serial=0,busy=false,last=0,rows=[],key='',focus='',cursor='',next='';const notes=new Map(),intents=new Map();
     const visible=()=>enabled&&!document.hidden&&navigator.onLine!==false;
     const available=()=>visible()&&hosts.some(h=>!h.closest('[role="tabpanel"]')?.hidden);
