@@ -34,14 +34,26 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $audit = ['provider'=>str_ends_with($action, '_youtube') ? 'youtube' : 'gmail'];
     $auditStatus = 'success';
     $flashType = 'notice';
+    $workerSaved = false;
     try {
         if (!verify_csrf()) {
             throw new DomainException('Session expired. Refresh and try again.');
         }
-        if (!$schemaReady) {
+        if (!$schemaReady && $action !== 'save_worker_interval') {
             throw new DomainException('Run Database Upgrade before managing connections.');
         }
         switch ($action) {
+            case 'save_worker_interval':
+                if (!$actor || !user_has_role('admin', $actor, true)
+                    || (function_exists('vp3_participant_scope_v1') && vp3_participant_scope_v1() !== null)) {
+                    throw new DomainException('Only an administrator can change the Cloud worker interval.');
+                }
+                $interval = vp3_worker_interval_save_v1(STONEFELLOW_ROOT.'/private/runtime-v125/workers',
+                    $_POST['worker_minutes'] ?? null, $_POST['interval_revision'] ?? null);
+                $audit = ['worker'=>'cloud', 'interval_seconds'=>$interval['seconds']];
+                $workerSaved = true;
+                $notice = 'Worker interval saved. The short worker reads it on the next scheduled launch.';
+                break;
             case 'save_gmail_push':
             case 'clear_gmail_push':
                 vp3_gmail_push_admin_v1($pdo,$_POST,$action==='clear_gmail_push');
@@ -151,9 +163,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         flash('error', $e->getMessage());
     } catch (Throwable $e) {
         error_log('Admin Connections settings update failed ('.get_class($e).').');
-        flash('error', 'The Connections change could not be saved. Check server readiness and try again.');
+        flash('error', $action === 'save_worker_interval'
+            ? 'The interval could not be saved. Check private worker storage and try again.'
+            : 'The Connections change could not be saved. Check server readiness and try again.');
     }
-    redirect($adminPath.($filters ? '?'.http_build_query($filters) : ''));
+    redirect($adminPath.($filters ? '?'.http_build_query($filters) : '')
+        .($workerSaved ? '#background-delivery' : ''));
 }
 
 $oauthConfig = agent_connection_gmail_config_v1();
@@ -271,6 +286,23 @@ require __DIR__.'/_header.php';
 .admin-connections .connection-account small { display:block; overflow-wrap:anywhere; }
 .admin-connections .connection-account summary { cursor:pointer; }
 .admin-connections .connection-account form { margin-top:8px; }
+.admin-connections #background-delivery { scroll-margin-top:5rem; }
+#background-delivery .worker-interval { grid-template-columns:minmax(0, 15rem) auto; align-items:end; width:fit-content; max-width:100%; margin:16px 0 10px; }
+#background-delivery .worker-interval :is(select,button) { min-height:44px!important; font-size:.875rem!important; }
+#background-delivery .worker-info { font-size:.9rem; line-height:1.45; }
+#background-delivery .worker-status { border-left:3px solid #6e8198; background:#f5f7fa; color:#203852; padding:10px 12px; }
+#background-delivery .worker-status strong { display:block; margin-bottom:2px; }
+#background-delivery .worker-status.warning { border-color:#b46516; background:#fff7ed; color:#713b14; }
+#background-delivery .worker-status.verified { border-color:#237559; background:#effaf4; color:#17543f; }
+#background-delivery details { margin:12px 0; }
+#background-delivery summary { cursor:pointer; font-weight:650; }
+#background-delivery code { color:#233d5f; overflow-wrap:anywhere; }
+#background-delivery details > code { display:block; padding:10px; background:#f0f4f8; border-radius:6px; user-select:all; }
+@media(max-width:520px) {
+  #background-delivery .worker-interval { width:100%; grid-template-columns:minmax(0,1fr) auto; }
+  #background-delivery .worker-interval select { font-size:1rem!important; }
+}
+@media(max-width:355px) { #background-delivery .worker-interval { grid-template-columns:minmax(0,1fr); } }
 .admin-connections .connection-clear { margin-top:14px; }
 @media(max-width:520px) { .admin-connections dl { grid-template-columns:1fr; gap:3px; } .admin-connections dd { margin-bottom:8px; } }
 </style>

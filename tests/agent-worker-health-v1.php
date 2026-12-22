@@ -169,6 +169,55 @@ observer_check($fiveStatus['cadence_verified']&&$fiveStatus['expected_seconds']=
 observer_check(vp3_minute_status_v1($clock+71,$five)['state']==='overdue','five-minute mode still detects missed runs');
 vp3_minute_observe_v1('completed',$clock-260,$five,false,300);
 observer_check(!vp3_minute_status_v1($clock,$five)['cadence_verified'],'a one-minute gap cannot verify a five-minute schedule');
+// Compare independent host starts with the selected worker interval. The
+// lightweight check runs before bootstrap and never writes a success receipt.
+$managed=$healthRoot.'/managed';
+observer_check(vp3_worker_interval_tick_v1($managed,$clock)===[]&&!file_exists($managed),
+    'no saved interval preserves existing schedules and creates no files');
+foreach(['0','2','1.0','-5','05','60','5 ',5,['15'],null] as $bad){
+    try{vp3_worker_interval_save_v1($managed,$bad,'');throw new RuntimeException('Accepted an invalid interval');}
+    catch(DomainException){}
+}
+observer_check(!file_exists($managed),'malformed interval submissions cannot create a setting');
+$intervalRevision='';
+foreach([1,5,15,1] as $minutes){
+    $interval=vp3_worker_interval_save_v1($managed,(string)$minutes,$intervalRevision);
+    try{vp3_worker_interval_save_v1($managed,'15',$intervalRevision);throw new RuntimeException('Stale save accepted');}
+    catch(DomainException){}
+    $intervalRevision=$interval['revision'];
+    $expected=$interval['saved']+$minutes*60+90;
+    observer_check(!vp3_minute_status_v1($expected,$managed)['host_overdue']
+        &&vp3_minute_status_v1($expected+1,$managed)['host_overdue'],
+        "missing host starts become visible after the $minutes minute interval and grace period");
+    $start=$clock-$clock%60-3600;
+    $decisions=[];
+    for($index=0;$index<=$minutes*2;$index++){
+        $time=$start+$index*60+($index%2?1:3);
+        $decision=vp3_worker_interval_tick_v1($managed,$time);
+        if($decision['due'])$decisions[]=$index;
+        if(vp3_worker_interval_tick_v1($managed,$time+2)['due'])throw new RuntimeException('Double launch');
+        if($index===0)vp3_worker_interval_save_v1($managed,(string)$minutes,$intervalRevision);
+    }
+    $status=vp3_minute_status_v1($time,$managed);
+    observer_check($decisions===[0,$minutes,2*$minutes]&&$status['configured_seconds']===$minutes*60
+        &&$status['state']==='never_seen'&&!$status['cadence_verified']&&!$status['setting_applied'],
+        "host jitter, duplicate starts and repeated saves preserve the $minutes minute interval without claiming a pass");
+}
+observer_check(vp3_worker_interval_tick_v1($managed,$clock)['due']
+    &&!vp3_worker_interval_tick_v1($managed,$clock)['due'],'missed host checks resume with a single opportunity');
+observer_check(vp3_minute_status_v1($clock,$managed)['host_overdue'],
+    'a late host check is visible even when the short worker can start');
+vp3_minute_observe_v1('completed',$clock-65,$managed);
+vp3_minute_observe_v1('completed',$clock-5,$managed);
+observer_check(!vp3_minute_status_v1($clock,$managed)['cadence_verified'],
+    'matching legacy receipts cannot verify a new Admin choice');
+file_put_contents($managed.'/worker-interval-v1.json','{"seconds":0}');
+try{vp3_worker_interval_tick_v1($managed,$clock+60);throw new LogicException('Unreadable preference accepted');}
+catch(RuntimeException){}
+observer_check(!empty(vp3_minute_status_v1($clock,$managed)['interval_error'])
+    &&vp3_worker_interval_save_v1($managed,'5','')['seconds']===300,
+    'a broken setting blocks early work and can be repaired by an explicit save');
+
 $shared=$healthRoot.'/shared';
 mkdir($shared,0700);
 vp3_minute_observe_v1('completed',$clock-1820,$shared,false,900);

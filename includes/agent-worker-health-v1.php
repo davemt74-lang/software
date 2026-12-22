@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-worker-interval-v1.php';
+
 /** Observations only. These timestamps never authorize a durable job claim. */
 function agent_worker_health_path_v1(?string $directory=null): string
 {
@@ -166,7 +168,9 @@ function vp3_minute_checkpoint_v1(string $directory,float $started,string $stage
             // An older run finishing after the next invocation must not hide it.
             if(is_int($last['at_us']??null)&&$last['at_us']>$at&&$last['at_us']<=microtime(true)*1000000)return true;
             $record=json_encode(['at_us'=>$at,'stage'=>$stage,
-                'source'=>defined('VP3_SCHEDULE_SECONDS_V1')?(VP3_SCHEDULE_SECONDS_V1===900?'quarter_hour':'five_minutes'):'arguments'],JSON_THROW_ON_ERROR);
+                'source'=>match(defined('VP3_SCHEDULE_SECONDS_V1')?VP3_SCHEDULE_SECONDS_V1:60){
+                    900=>'quarter_hour',300=>'five_minutes',default=>'arguments',
+                }],JSON_THROW_ON_ERROR);
             return rewind($file)&&ftruncate($file,0)&&fwrite($file,$record)===strlen($record)&&fflush($file);
         }finally{fclose($file);}
     }catch(Throwable){return false;}
@@ -211,7 +215,8 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
             $at=(int)$started;
             // Never combine receipts across schedules, even when a previous
             // worker finishes after an administrator has switched commands.
-            if(($old['expected_seconds']??60)!==$period){
+            $revision=!$recovery&&defined('VP3_SCHEDULE_REVISION_V1')?VP3_SCHEDULE_REVISION_V1:'';
+            if(($old['expected_seconds']??60)!==$period||($old['revision']??'')!==$revision){
                 if(($old['at']??0)>$at&&($old['at']??0)<=time())return;
                 $old=[];
             }
@@ -227,15 +232,31 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
                 'previous_success'=>$outcome==='completed'&&$last>0&&$last<$at?$last:$previous,
                 'success'=>$outcome==='completed'?$at:$last];
             $record['expected_seconds']=$period;
+            if($revision!=='')$record['revision']=$revision;
             rewind($file);
             if(ftruncate($file,0))fwrite($file,json_encode($record,JSON_THROW_ON_ERROR));
         }finally{fclose($file);}
     }catch(Throwable){}
 }
 
-function vp3_minute_pending_v1(array $status,int $now,string $directory,bool $recovery):array
+function vp3_minute_pending_v1(array $status,int $now,string $directory,bool $recovery,mixed $revision=null):array
 {
     if($recovery)return $status;
+    $configured=vp3_worker_interval_read_v1($directory);
+    if($configured===null){
+        $status['interval_error']=true;
+        $status['cadence_verified']=false;
+    }elseif($configured){
+        $status['configured_seconds']=$configured['seconds'];
+        $status['setting_applied']=$revision===$configured['revision']&&($status['expected_seconds']??0)===$configured['seconds'];
+        if(!$status['setting_applied'])$status['cadence_verified']=false;
+        if($configured['seen']>0&&$configured['seen']<=$now){
+            $status['host_age']=$now-$configured['seen'];
+            if($configured['gap']>0)$status['host_interval']=$configured['gap'];
+        }
+        $elapsed=$status['host_age']??($now-($configured['saved']??$now));
+        $status['host_overdue']=$elapsed>$configured['seconds']+90||$configured['gap']>$configured['seconds']+30;
+    }
     $launch=vp3_minute_launch_v1($now,$directory);
     if(isset($launch['age'])&&$launch['age']<($status['age']??PHP_INT_MAX)){
         $status['pending_seconds']=$launch['age'];
@@ -277,7 +298,7 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
             'expected_seconds'=>$period,
             'interval_seconds'=>$gap,
             'cadence_verified'=>!$recovery&&$row['outcome']==='completed'&&$regular&&$now-$row['success']<=$expires,
-            'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null],$now,$directory,$recovery);
+            'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null],$now,$directory,$recovery,$row['revision']??null);
     }catch(Throwable){return $none;}
 }
 
