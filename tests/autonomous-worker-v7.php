@@ -13,12 +13,18 @@ require __DIR__.'/fixtures/autonomous-owner-v7.php';
 function check7(bool $ok,string $why):void {
     if(!$ok)throw new RuntimeException($why);
 }
-function spend7():void {
+function spend7(string $prompt):void {
+    $GLOBALS['trialInput7']=($GLOBALS['trialInput7']??0)+strlen($prompt);
     static $spent=0;
     // Provider fixtures can return only private, non-executing JSON. Keep a separate
     // count even when a request fails before its journal entry is acknowledged.
     if(++$spent>6000)throw new RuntimeException('Test owner budget exhausted');
     $GLOBALS['trialCalls7']=$spent;
+}
+
+function answer7(string $answer):string {
+    $GLOBALS['trialOutput7']=($GLOBALS['trialOutput7']??0)+strlen($answer);
+    return $answer;
 }
 
 function emit7(array $value):void {
@@ -118,7 +124,7 @@ function execute7(PDO $db,array $owner,array $claim):array {
             check7(!$db->inTransaction()&&$protocol==='vp3.initiative-plan.v1','Unexpected model call');
             check7(!str_contains($prompt,'OTHER_OWNER_CALENDAR_FIXTURE')&&!str_contains($prompt,'Other owner task'),
                 'Cross-owner data in the model context');
-            spend7();
+            spend7($prompt);
             $packet=json_decode($prompt,true,64,JSON_THROW_ON_ERROR);
             $roles=$packet['specialists']??[];
             check7(!array_diff_key($definitions,$roles)&&isset($roles['ob1']),'Planner roster incomplete');
@@ -136,7 +142,7 @@ function execute7(PDO $db,array $owner,array $claim):array {
                 'reports'=>count($packet['specialist_reports']??[]),'simulated'=>true,'spend'=>0];
             // This provider is deliberately read-only. Team decisions run in matched native
             // fixtures. An empty model answer is never proof of an independent discovery.
-            return '{"jobs":[]}';
+            return answer7('{"jobs":[]}');
         },allowDelivery:false);
     $run=(int)$claim['run_id'];
     // App discovery also uses initiative.plan. Require the actual owner, lane, action and
@@ -191,10 +197,10 @@ function prepare7(PDO $db,array $owner):array {
         $result=vp3_initiative_execute_v1($db,$owner,$claim,
             static function(string $prompt,string $protocol)use(&$calls,$db,$tool):string{
                 check7(!$db->inTransaction()&&!str_contains($prompt,'Other owner task'),'Private preparation boundary');
-                spend7();
+                spend7($prompt);
                 ++$calls;
                 $input=json_decode($prompt,true,64,JSON_THROW_ON_ERROR);
-                if($tool==='brainstorm.explore'&&$protocol==='vp3.initiative-plan.v1')return '{"jobs":[],"opportunities":[]}';
+                if($tool==='brainstorm.explore'&&$protocol==='vp3.initiative-plan.v1')return answer7('{"jobs":[],"opportunities":[]}');
                 $answer=match($input['response_kind']??null){
                     'proactive_image_concept'=>['purpose'=>'','draft'=>''],
                     'private_preparation'=>['draft'=>'Review the current evidence before drawing a conclusion.','questions'=>[]],
@@ -204,7 +210,7 @@ function prepare7(PDO $db,array $owner):array {
                         'next_step'=>'Check the existing record before changing it.','owner_attention'=>false],
                     default=>throw new LogicException('Unexpected provider request'),
                 };
-                return json_encode($answer,JSON_THROW_ON_ERROR);
+                return answer7(json_encode($answer,JSON_THROW_ON_ERROR));
             },allowDelivery:false,connectedSitesTransport:'trial_site_transport_v7');
         $verified=$tool==='connected-sites.scan'?trial_site_receipt_v7($db,$claim,$goal,$result):!empty($result['ok']);
         $records[]=['run'=>(int)$job['id'],'tool'=>$tool,'calls'=>$calls,'ok'=>$verified,
@@ -377,6 +383,9 @@ while(($line=fgets(STDIN))!==false){
     $dbStart=hrtime(true);
     $out['totals']=snapshot7($pdo,$scope);
     $out['db_probe_ms']=round((hrtime(true)-$dbStart)/1e6,3);
+    $out['db_bytes']=(int)$pdo->query("PRAGMA page_count")->fetchColumn()*(int)$pdo->query("PRAGMA page_size")->fetchColumn();
+    $out['prompt_bytes']=$GLOBALS['trialInput7']??0;
+    $out['answer_bytes']=$GLOBALS['trialOutput7']??0;
     $out['fixture_calls']=$GLOBALS['trialCalls7']??0;
     $out['reconcile']=[];
     $current=$pdo->query("SELECT id,capability_key,status FROM agent_workflow_runs WHERE owner_user_id=1 AND agent_id=17 ORDER BY id")->fetchAll();

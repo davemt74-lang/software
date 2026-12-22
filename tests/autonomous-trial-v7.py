@@ -19,6 +19,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT/'tests') not in sys.path:
+    sys.path.insert(0, str(ROOT/'tests'))
+from phase7.score import Book, TEAM
+from phase7.watch import make_pulse
+
+LAB_BRANCH = 'phase7/testing-certification'
 DAY = 86400
 PERIOD = 30
 BOUNDS = (0, 2, 6, 10, 14, 18, 22, 24)
@@ -32,7 +38,7 @@ EVENTS = {
         'agent-source-recovery-v7', 'agent-trial-inputs-v7', 'agent-integrated-coverage-v7', 'agent-github-specialist-v1'],
     2: ['agent-ob1-commitments-v4', 'agent-ob1-callback-v4', 'agent-ob1-tasks-v4',
         'agent-ob1-list-pipeline-v4', 'agent-initiative-followups-v1'],
-    6: ['agent-group-b-evidence-v5', 'agent-initiative-brainstorm-specialist-v1',
+    6: ['agent-team-decisions-v7', 'agent-group-b-evidence-v5', 'agent-initiative-brainstorm-specialist-v1',
         'agent-ob1-executive-v1', 'agent-research-rotation-v5', 'agent-existing-app-v5'],
     10: ['autonomous-fault-v7 timestamp', 'agent-specialist-isolation-v2'],
     11: ['autonomous-fault-v7 late', 'agent-initiative-followthrough-v1'],
@@ -80,7 +86,7 @@ def revision_copy(root):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=ROOT)
     branch = git('branch', '--show-current').decode().strip()
-    require(branch in ('phase2/specialist-isolation','phase7/ob1-specialist-handoffs','phase7/cloud-integration'), 'Use the isolated branch')
+    require(branch in ('phase2/specialist-isolation','phase7/ob1-specialist-handoffs','phase7/cloud-integration',LAB_BRANCH), 'Use the isolated branch')
     require(not git('status', '--porcelain'), 'Commit the exact work under test first')
     revision = git('rev-parse', 'HEAD').decode().strip()
     manifest, absent = {}, 0
@@ -186,18 +192,25 @@ def run_case(root, out, index, case):
                                 env=clean_env(scratch), timeout=480).returncode
         except subprocess.TimeoutExpired:
             rc = 124
+    return case_record(log,index,case,rc,round((time.monotonic()-begin)*1000))
+
+
+def case_record(log,index,case,rc,elapsed_ms):
     data = log.read_bytes()
     lines = data.decode(errors='replace').splitlines()
-    result = dict(case=case, index=index, rc=rc, ms=round((time.monotonic()-begin)*1000),
+    result = dict(case=case, index=index, rc=rc, ms=elapsed_ms,
                   file=log.name, sha256=digest(data), lines=len(lines))
     if case.endswith('--phase7'):
         starts = [line.split() for line in lines if line.startswith('COLD7 ')]
         result['starts'] = {w: [int(x[3]) for x in starts if x[1] == w] for w in ('1280','390')}
+        stages = [json.loads(line.split(' ',1)[1]) for line in lines if line.startswith('STAGES7 ')]
+        if stages:
+            result['stages'] = stages
         result['pages'] = {p: [int(x.split()[2]) for x in lines if x.startswith('PAGE7 ' + p + ' ')]
                            for p in ('Upgrade', 'DDD')}
         result['stall'] = next((int(x.split()[1]) for x in lines if x.startswith('STALL7 ')), 0)
     for line in lines:
-        if line.startswith(('RECOVERY7 ', 'FAULT7 ', 'POLICY7 ')):
+        if line.startswith(('RECOVERY7 ', 'FAULT7 ', 'POLICY7 ', 'TEAM7 ')):
             result['details'] = json.loads(line.split(' ', 1)[1])
     return result
 
@@ -262,6 +275,8 @@ def preflight(root, out, roles):
 class Evidence:
     def __init__(self, out):
         self.out = out
+        self.config = json.loads((out/'trial.json').read_bytes())
+        self.pulse = None
         self.log = (out/'events.jsonl').open('xb')
         self.count, self.previous = 0, '0'*64
         self.t0 = time.monotonic()
@@ -277,11 +292,21 @@ class Evidence:
         self.previous = digest(encoded)
         save(self.out/'latest.json', dict(sequence=self.count-1, time=record['time'], seconds=record['seconds'],
                                           kind=kind, last=self.previous))
+        pulse = make_pulse(self.pulse,record,self.previous,self.config)
+        if pulse is not self.pulse:
+            save(self.out/'pulse.json',pulse)
+            self.pulse = pulse
 
 
 def review(out, live=False):
     config = json.loads((out/'trial.json').read_bytes())
     require(not (out/'DISCARDED').exists(),'Discarded run')
+    rehearsal = config['mode']=='rehearsal'
+    require(config['mode'] in ('day','rehearsal') and (live or not rehearsal),
+            'A rehearsal cannot supply a day of evidence')
+    require(config['platform']['duration']==(None if rehearsal else DAY) and
+            config['platform']['live_connections'] is False,'Wrong trial mode')
+    require(config['limits']==LIMITS and config['platform']['period']==PERIOD,'Changed limits or cadence')
     root = out/'source'
     verify_copy(root, config['code']['files'])
     prev, total = '0'*64, 0
@@ -295,7 +320,16 @@ def review(out, live=False):
     independent_plans = 0
     faults, active, seen, remaining = Counter(), {}, {}, set()
     rows, phases, samples, timings, matches = {}, {}, [], {}, {}
-    roles = config['cases']
+    # The canonical evidence serializer sorts keys. Use the frozen roster's
+    # declaration order when rebuilding the numbered fixture schedule.
+    roles = json.loads((root/'tests/fixtures/autonomous-cases-v7.json').read_bytes())
+    require(len(roles)==29 and set(config['runtime']['ready'])==set(roles)-{'ob1'},'Roster mismatch')
+    require(roles==config['cases'],'Wrong cases')
+    require(list(map(tuple,config['cases_due']))==schedule(roles),'Wrong schedule')
+    require(config['preflight']['policy']['sha256']==digest((out/'case-999.log').read_bytes()),'Changed preflight')
+    book = Book(roles, BOUNDS, LIMITS)
+    pulse = None
+    rehearsal_end = suite_end = False
     secondary = set(config['runtime']['secondary'])
     windows = {str(w):{r:Counter() for r in roles} for w in BOUNDS[:-1]}
     secondary_times = defaultdict(list)
@@ -314,6 +348,8 @@ def review(out, live=False):
             prev, total = digest(raw.rstrip(b'\n')), total+1
             t, kind, value = event['seconds'], event['kind'], event['data']
             latest = event['time']
+            require(not suite_end and end is None and not faults['aborted'],'Evidence after closure')
+            pulse = make_pulse(pulse,event,prev,config)
             require(t>=last_t,'Non-monotonic event')
             last_t=t
             if kind=='start':
@@ -324,7 +360,11 @@ def review(out, live=False):
                 faults['clock discontinuity']+=1
             w = str(max(h for h in BOUNDS[:-1] if t>=h*3600))
             if kind=='turn':
+                require(not rehearsal_end,'Turn after closure')
                 samples.append(t)
+                book.turn(t,value,w)
+                if not rehearsal and not (0<=t-(len(samples)-1)*PERIOD<=LIMITS['worker_s']):
+                    faults['missed turn slot']+=1
                 if value['chat_open']: faults['primary Chat activated']+=1
                 if 'opening_ack' in value:
                     opening=value['opening_ack']
@@ -414,6 +454,7 @@ def review(out, live=False):
                             {r:len(ids) for r,ids in (e['read'] or {}).items()}!=(e['provider']['history'] or {})):
                         faults['unverified OB1 assessment']+=1
                         continue
+                    book.assessment(t,w,e)
                     completed+=1
                     rows.setdefault('ob1',[]).append(t)
                     windows[w]['ob1']['assessments']+=1
@@ -440,14 +481,22 @@ def review(out, live=False):
                 db_ms.append(value['db_probe_ms'])
                 latest_cpu=value['cpu_seconds']
                 peak=max(peak,value['peak_bytes'])
-            elif kind=='case':
+            elif kind in ('case','fixture'):
+                require((kind=='fixture')==rehearsal and (not rehearsal or rehearsal_end),'Mixed evidence modes')
                 targets=config['cases_due']
                 idx=value['index']
+                require(type(idx) is int and 0<=idx<len(targets) and value['file']=='case-%03d.log'%idx,
+                        'Invalid case identity')
                 start,name=targets[idx]
                 require(idx not in matches and name==value['case'],'Wrong matched scenario')
-                require(value['sha256']==digest((out/value['file']).read_bytes()),'Changed case log')
+                log = out/value['file']
+                require(not log.is_symlink() and case_record(log,idx,name,value['rc'],value['ms'])==value,
+                        'Changed case log or metrics')
                 matches[idx]=value
-                if value['rc'] or not value['lines'] or not start<=t<start+3600:faults['scenario '+name]+=1
+                if value['rc'] or not value['lines'] or (not rehearsal and not start<=t<start+3600):
+                    faults['scenario '+name]+=1
+                if name=='agent-team-decisions-v7' and value.get('details')!={'checks':list(TEAM),'orders':6}:
+                    faults['incomplete team scenarios']+=1
                 if name.endswith('--crash-boundaries'):
                     details=value.get('details',{})
                     if details.get('effects')!=1 or details.get('ms',float('inf'))>=LIMITS['urgent_fixture_s']*1000:
@@ -456,26 +505,42 @@ def review(out, live=False):
                     for width, values in value['starts'].items():
                         if len(values)!=10 or max(values)>=LIMITS['load_ms']:faults['cold '+width]+=1
                         if values: timings[width]=dict(median=statistics.median(values),worst=max(values),all=values)
+                    for width,values in value['starts'].items():
+                        stages=[x for x in value.get('stages',[]) if str(x['width'])==width]
+                        if ([x['trial'] for x in stages]!=list(range(1,11)) or [x['action'] for x in stages]!=values
+                                or any(not 0<=x['firstByte']<=x['html']<=x['visible']<=x['action'] for x in stages)):
+                            faults['incomplete browser trace '+width]+=1
+                        if values and stages:timings[width]['stages']=stages
                     for page,values in value['pages'].items():
                         if len(values)!=3 or max(values)>=LIMITS['load_ms']:faults[page]+=1
                         timings[page]=values
                     if value['stall']<125000:faults['short stall']+=1
+            elif kind=='rehearsal_end':
+                require(rehearsal and not rehearsal_end and len(samples)==4,'Wrong rehearsal length')
+                rehearsal_end = True
+            elif kind=='suite_end':
+                require(rehearsal and rehearsal_end and len(matches)==len(config['cases_due']),'Incomplete rehearsal')
+                suite_end = True
             elif kind=='end':
+                require(not rehearsal,'Rehearsal cannot be closed as a day')
                 end=t
                 v=value['views']
                 if value['before']!=value['after'] or len(v)!=4 or v[:2]!=v[2:] or v[1]['roles']!=29 or any(x['state']!='ready' for x in v):
                     faults['reopen']+=1
             elif kind=='aborted':faults['aborted']+=1
+            elif kind!='start':raise ValueError('Unknown evidence type')
+    require(first is not None,'No evidence')
+    if suite_end or not live:
+        require(json.loads((out/'pulse.json').read_bytes())==pulse,'Mismatched heartbeat')
+        expected=dict(sequence=total-1,time=latest,seconds=last_t,kind=kind,last=prev)
+        require(json.loads((out/'latest.json').read_bytes())==expected,'Missing or altered final pointer')
     elapsed=end if end else (samples[-1] if samples else 0)
     if not live:
         if not samples or samples[0]>LIMITS['worker_s'] or len(samples)!=DAY//PERIOD:faults['turn count']+=1
         if any(s=='failed' for s in workflow.values()):faults['failed primary workflow']+=1
-        require(end and end>=DAY and kind=='end','Missing 24-hour closure')
+        require(end and end>=DAY and kind=='end' and
+                datetime.fromisoformat(latest).timestamp()-first>=DAY,'Missing 24-hour closure')
         require(len(samples)==DAY//PERIOD,'Missing a scheduled turn')
-        require(json.loads((out/'latest.json').read_bytes())['last']==prev,'Missing final digest')
-        require(config['limits']==LIMITS,'Limits do not match')
-        require(config['preflight']['policy']['sha256']==digest((out/'case-999.log').read_bytes()),'Changed preflight')
-        require(sorted(tuple(x) for x in config['cases_due'])==sorted(schedule(roles)),'Changed case list')
         if len(matches)!=len(config['cases_due']):faults['missing scenarios']+=1
         if set(phases)!={'mail','secondary_backlog','calendar_change','correction','mail_access_withdrawn'}:
             faults['missing event']+=1
@@ -486,13 +551,13 @@ def review(out, live=False):
         if any(x['status']!='approval_pending' for x in active.values()):faults['unexpected unfinished work']+=1
         if remaining:faults['unread handoffs']+=len(remaining)
         if outstanding:faults['unreviewed prior revisions']+=len(outstanding)
-    if (not live or elapsed>LIMITS['first_ob1_s']) and (opening!=28 or len(verified_opening)!=28):
+    if (not live or rehearsal_end or elapsed>LIMITS['first_ob1_s']) and (opening!=28 or len(verified_opening)!=28):
         faults['initial backlog']+=1
     if calls>LIMITS['owner_calls']:faults['cost ceiling']+=1
     def gap(series):
         points=[0,*series,elapsed]
         return round(max(b-a for a,b in zip(points,points[1:])),3)
-    if gap(samples)>LIMITS['heartbeat_gap_s']:faults['lost heartbeat']+=1
+    if max(gap(samples),pulse['max_gap'])>LIMITS['heartbeat_gap_s']:faults['lost heartbeat']+=1
     if gap(site_reads)>LIMITS['attempt_gap_s']:faults['missed connected site scan']+=1
     gaps={r:gap(rows.get(r,[])) for r in roles}
     for r,g in gaps.items():
@@ -502,12 +567,20 @@ def review(out, live=False):
     observed=sum(bool(c) for cells in windows.values() for c in cells.values())
     if not live and observed!=203:faults['incomplete window coverage']+=1
     missing=[r for r in roles if r!='ob1' and not any(c[r]['ready'] for c in windows.values())]
+    cards = book.finish(elapsed,not live,gaps,matches.values(),faults,verified_opening)
+    if not live and any(c['earned']!=10 for c in cards.values()):
+        faults['individual checks']+=1
     # Timed coverage is never a substitute for user-level positive or semantic proof.
     state='in progress' if live else ('failed' if faults or missing else 'elapsed, individual acceptance review required')
-    return dict(state=state,revision=config['code']['revision'],tree=config['code'].get('tree'),
+    if rehearsal:
+        state = 'rehearsal complete' if suite_end else 'rehearsal in progress'
+    if faults:state='failed'
+    return dict(state=state,mode=config['mode'],pulse=pulse,cards=cards,resources=book.resources(),
+                scenarios=[matches[i] for i in sorted(matches)],expected_cases=len(config['cases_due']),
+                revision=config['code']['revision'],tree=config['code'].get('tree'),
                 through=latest,seconds=elapsed,turns=len(samples),source_arrivals=input_events,
                 scoped_reviews={name:dict(receipt=ident,acknowledged=ident not in remaining) for name,ident in scoped.items()},
-                oldest_heartbeat_gap=gap(samples),assessment_count=completed,opening_ack=opening,
+                oldest_heartbeat_gap=max(gap(samples),pulse['max_gap']),assessment_count=completed,opening_ack=opening,
                 opening_latest_ack=current_ack, superseded_before_read=replacements,
                 superseded_unread=sorted(outstanding), app_suggestion_plans=independent_plans,
                 workflow_balance=Counter(workflow.values()),max_worker_ms=max(timings_ms,default=0),
@@ -519,8 +592,48 @@ def review(out, live=False):
                 windows=windows,last_digest=prev)
 
 
+def run_suite(source,out,worker,evidence,entries,code):
+    """Four native turns including a real retry interval. Fixture time never advances the trial."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    try:
+        for i in range(4):
+            if i==1:
+                time.sleep(PERIOD+1)
+            turn=worker.request('turn')
+            evidence.add('turn',turn)
+            print('Sample',i+1,'reads',len(turn['primary']),'ack',turn.get('opening_ack'),flush=True)
+        worker.close()
+        evidence.add('rehearsal_end',{})
+        # Avoid distorting cold load timings by racing the browser with the PHP suite.
+        native=[(idx,name) for idx,(_,name) in enumerate(entries) if '.mjs' not in name]
+        web=[(idx,name) for idx,(_,name) in enumerate(entries) if '.mjs' in name]
+        for group, parallel in ((native,3),(web,1)):
+            with ThreadPoolExecutor(max_workers=parallel) as pool:
+                pending=[pool.submit(run_case,source,out,idx,name) for idx,name in group]
+                for future in as_completed(pending):
+                    result=future.result()
+                    evidence.add('fixture',result)
+                    print('Case',result['index'],result['case'],result['rc'],result['ms'],flush=True)
+        verify_copy(source,code['files'])
+        evidence.add('suite_end',{})
+    except BaseException as error:
+        evidence.add('aborted',dict(type=type(error).__name__))
+        raise
+    finally:
+        evidence.log.close()
+        if worker.p.poll() is None:
+            worker.p.terminate()
+            worker.p.wait(timeout=5)
+    report=review(out,live=True)
+    save(out/'rehearsal.json',report)
+    print(report['state'],len(report['scenarios']),'cases',dict(report['faults']),flush=True)
+    require(not report['faults'] and report['state']=='rehearsal complete','Rehearsal failed')
+
+
 def run(out, rehearse=False):
     os.umask(0o077)
+    branch = subprocess.check_output(['git','branch','--show-current'],cwd=ROOT,text=True).strip()
+    require(rehearse or branch!=LAB_BRANCH,'Day on hold on the certification branch')
     out = out.resolve()
     for path in (ROOT, out):
         require(not set(part.lower() for part in path.parts).intersection({'public_html','htdocs','www','wwwroot','httpdocs'}),
@@ -553,21 +666,27 @@ def run_isolated(out, rehearse):
     save(out/'preflight.json',bench)
     verify_copy(source,code['files'])
     print('Preflight completed',bench['busy_ack'],flush=True)
-    if rehearse:
+    if rehearse is True:
         return
+    require(code['absent']==0,'Incomplete test checkout')
+    require(rehearse or code['branch']!=LAB_BRANCH,'Day on hold')
+    short = rehearse=='suite'
     worker = Worker(source,out,'primary')
     config = worker.request()
     require(config['schema']==bench['schema'],'Schema inconsistent across owners')
-    save(out/'trial.json',dict(code=code, runtime=config, cases=roles, limits=LIMITS, preflight=bench,
+    save(out/'trial.json',dict(mode='rehearsal' if short else 'day', nonce=os.urandom(16).hex(),
+         code=code, runtime=config, cases=roles, limits=LIMITS, preflight=bench,
          platform={'server':'isolated CLI SQLite and local HTTP PHP workers','timer':'monotonic',
-                   'period':PERIOD,'browser_timezone':'America/Phoenix','duration':DAY,'batches':5,
+                   'period':PERIOD,'browser_timezone':'America/Phoenix','duration':None if short else DAY,'batches':5,
                    'model':'controlled read-only responses','live_connections':False,
                    'python':sys.version.split()[0],'node':subprocess.check_output(['node','-v'],text=True).strip(),
                    'cpus':len(os.sched_getaffinity(0)),'free_bytes':shutil.disk_usage(out).free}, cases_due=entries))
     evidence = Evidence(out)
     evidence.add('start',digest((out/'trial.json').read_bytes()))
     start=evidence.t0
-    print('Day started',stamp(),flush=True)
+    print('Rehearsal' if short else 'Day started',stamp(),'run ID',evidence.pulse['run'],flush=True)
+    if short:
+        return run_suite(source,out,worker,evidence,entries,code)
     last, pending, launched = start, {}, set()
     try:
         with ThreadPoolExecutor(max_workers=1) as tasks:
@@ -575,12 +694,12 @@ def run_isolated(out, rehearse):
                 require(not (out/'DISCARDED').exists(),'Abandoned test directory')
                 target=start+slot*PERIOD
                 time.sleep(max(0,target-time.monotonic()))
-                require(time.monotonic()-last<LIMITS['heartbeat_gap_s'],'Continuity interrupted')
+                require(time.monotonic()-last<=LIMITS['heartbeat_gap_s'],'Continuity interrupted')
                 if slot and slot%10==0:verify_copy(source,code['files'])
                 turn=worker.request('turn')
                 now=time.monotonic()
                 evidence.add('turn',turn)
-                require(now-last<LIMITS['heartbeat_gap_s'],'Lost a heartbeat during the worker call')
+                require(now-last<=LIMITS['heartbeat_gap_s'],'Lost a heartbeat during the worker call')
                 last=now
                 for idx,(due,case) in enumerate(entries):
                     if idx not in launched and now-start>=due:
@@ -594,7 +713,7 @@ def run_isolated(out, rehearse):
                           'initial ack',turn.get('opening_ack'),'cases queued',len(pending),flush=True)
             require(len(launched)==len(entries) and not pending,'Unfinished matched cases')
             time.sleep(max(0,start+DAY+10-time.monotonic()))
-            require(time.monotonic()-last<LIMITS['heartbeat_gap_s'],'No final heartbeat')
+            require(time.monotonic()-last<=LIMITS['heartbeat_gap_s'],'No final heartbeat')
             verify_copy(source,code['files'])
             result=worker.request('reopen')
             worker.close()
@@ -614,15 +733,23 @@ def run_isolated(out, rehearse):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['run','preflight','status','verify'])
+    parser.add_argument('action',choices=['run','preflight','status','verify','rehearse'])
     parser.add_argument('directory',type=Path)
     options=parser.parse_args()
     path=options.directory.resolve()
-    if options.action in ('run','preflight'):
-        run(path,options.action=='preflight')
+    if options.action in ('run','preflight','rehearse'):
+        run(path,'suite' if options.action=='rehearse' else options.action=='preflight')
     else:
-        report=review(path,options.action=='status')
-        if options.action=='status':
-            age=time.time()-datetime.fromisoformat(report['through']).timestamp()
-            if age>LIMITS['heartbeat_gap_s']:report['state']='stale or ended, verify closure'
+        status=options.action=='status'
+        closed=status and json.loads((path/'latest.json').read_bytes())['kind']=='end'
+        report=review(path,status and not closed)
+        if options.action=='status' and report['pulse']['state'] in ('starting','recording'):
+            pulse=report['pulse']
+            age=time.time()-datetime.fromisoformat(pulse['heartbeat'] or pulse['started']).timestamp()
+            if age>LIMITS['heartbeat_gap_s']:
+                report['state']='stale worker heartbeat'
+            elif age < -LIMITS['max_clock_drift_s']:
+                report['state']='clock mismatch'
         print(json.dumps(report,indent=2))
+        if (not status or closed) and report['state']=='failed':
+            raise SystemExit(2)

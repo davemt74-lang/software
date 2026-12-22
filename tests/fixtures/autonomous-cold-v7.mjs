@@ -29,15 +29,23 @@ export async function autonomousColdStarts(origin, session, read, diagnostics, s
             const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87;
             const row=document.querySelector('[data-chat-message-id="103"]'),box=document.querySelector('#chatInput');
             const visible=el=>{const r=el?.getBoundingClientRect();return r?.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight;};
-            return chat?.conversationId?.()===8 && chat.isReady() && !chat.isRestoring() &&
+            const ready=chat?.conversationId?.()===8 && chat.isReady() && !chat.isRestoring() &&
               visible(row)&&row.textContent.includes('Connected message')&&visible(box)&&!box.disabled&&!box.readOnly;
+            if(ready)performance.mark('vp3-test-visible');
+            return ready;
           },null,{timeout:6500});
           await page.locator('#chatInput').fill('Private test draft',{timeout:3000});
           // Require Playwright actionability including hit testing. Do not create messages.
           await page.locator('#sendChatButton').click({trial:true,timeout:3000});
-          const ms=await page.evaluate(()=>Math.ceil(performance.now()));
-          timings.push(ms);
-          console.log('COLD7',width,trial,ms);
+          const stages=await page.evaluate(()=>{
+            const action=Math.ceil(performance.now());
+            const nav=performance.getEntriesByType('navigation')[0];
+            return {action,firstByte:Math.ceil(nav.responseStart),html:Math.ceil(nav.responseEnd),
+              visible:Math.ceil(performance.getEntriesByName('vp3-test-visible','mark')[0].startTime)};
+          });
+          timings.push(stages.action);
+          console.log('COLD7',width,trial,stages.action);
+          console.log('STAGES7',JSON.stringify({width,trial,...stages}));
         }finally{await ctx.close();}
       }
       if(trial===1||trial===10){await check('upgrade.php');await check(diagnostics);}
