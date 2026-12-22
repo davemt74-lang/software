@@ -40,6 +40,8 @@ try{
   const sessionCases=[
     ['agent-activity-hub-v1','GET','',true],['agent-coordination-rules-v1','GET','',true],
     ['specialist-management-v1','GET','',true],['homeserver-status','GET','',true],
+    ['specialist-management-v1','GET','save',false],
+    ['agent-discovery-v1','GET','read',true],['agent-discovery-v1','GET','save',false],
     ['agent-page-engagement-v1','GET','state',true],['agent-page-engagement-v1','POST','pulse',true],
     ['agent-discovery-v1','POST','read',true],['agent-discovery-v1','POST','save',false],
     ['agent-page-engagement-v1','GET','pulse',false],['agent-page-engagement-v1','POST','state',false],

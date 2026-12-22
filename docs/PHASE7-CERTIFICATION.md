@@ -23,6 +23,8 @@ The rehearsal takes four worker samples with one real retry interval. It then cl
 
 The six feature scores each use ten named checks. The audit records separate booleans for the kit and the scenario results. A failed application check still returns a nonzero suite and audit exit code even when all 60 tooling checks pass. Preserve failures and inspect the report. Do not relax a threshold or silently substitute another run. A failed suite with a complete log can still be audited and exported. A partial suite cannot receive a full audit.
 
+Run `php tests/agent-team-rotation-v7.php` separately to check all 28 readers on one fully configured test account. Allow about six minutes for real retry intervals. The fixture refreshes the same simulated watch while Commerce and Brainstorm finish reading their pages. It compares the ordered histories sent to OB1 and the exact receipt keys acknowledged by that run. This supplemental exercise earns no time or participant credit in the day trial.
+
 ## Isolated services and monitoring
 
 The service templates are optional Linux deployment definitions. They are deliberately separate from the Cloud package. Neither is installed or started by the test scripts.
