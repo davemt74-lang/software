@@ -53,6 +53,7 @@
   let initiativeBusy = false;
   let initiativeSettingBusy = false;
   let initiativeLastTick = 0;
+  const initiativePickupHints = new Set();
   let lastWorkerSync = '';
   let initiativePumpHealth = null;
   let initiativeError = '';
@@ -1550,9 +1551,12 @@
       if(['delayed','overdue'].includes(pass.state))rows.push(['Worker pickup','Check Background delivery and Cloud processes in Admin.']);
     }
     if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
-      rows.push(['One-minute worker',minute.state.replaceAll('_',' ')],['Last complete minute pass',time(minute.last_success)]);
+      if(Number.isSafeInteger(health.pickup_run_id)&&health.pickup_run_id>0)rows.push(['Queue pickup','Approved run '+health.pickup_run_id+' · worker rechecks eligibility']);
+      const shared=minute.expected_seconds===900||minute.launch?.source==='quarter_hour';
+      rows.push([shared?'15-minute worker':minute.state==='never_seen'?'Scheduled short worker':'One-minute worker',minute.state.replaceAll('_',' ')],
+        ['Last complete short pass',time(minute.last_success)]);
       if(Number.isSafeInteger(minute.interval_seconds)&&minute.interval_seconds>0)
-        rows.push(['Last two completed minute passes',minute.interval_seconds+' seconds apart'+(minute.cadence_verified?' · recent':'')]);
+        rows.push(['Last two completed short passes',minute.interval_seconds+' seconds apart'+(minute.cadence_verified?' · recent':'')]);
       const runner=minute.runner;
       if(['writable','read_only','unreadable','missing'].includes(runner?.storage)){
         rows.push(['Worker folder as seen by the website',runner.storage.replaceAll('_',' ')]);
@@ -1562,24 +1566,23 @@
           rows.push(['Last agent worker invocation',modes[runner.entry]+(runner.at?' · '+time(runner.at):'')]);
           if(/^\d{1,2}\.\d{1,2}$/.test(runner.php))rows.push(['Worker PHP',runner.php+' · MySQL '+(runner.mysql?'available':'missing')+' · mbstring '+(runner.mb?'available':'missing')]);
           if(minute.state==='never_seen'&&['cloud','all','profile','homeserver'].includes(runner.entry))
-            rows.push(['Worker command check','Another executor reached this installation. Check --executor=minute on the existing job.']);
+            rows.push(['Worker command check','The full and profile workers are separate. No short pass has finished on this installation.']);
         }
       }
       const launch=minute.launch;
-      if(['arguments','dedicated'].includes(launch?.source))
-        rows.push(['Minute startup method',launch.source==='dedicated'?'Dedicated minute script':'Worker with --executor=minute']);
-      if(minute.state==='never_seen'&&launch?.stage==='unrecorded')
-        rows.push(['Minute recovery','If the existing command never starts, check its path and cron output. Admin offers agent-minute-worker-v1.php without arguments for the same job. Do not schedule both.']);
+      if(['arguments','quarter_hour'].includes(launch?.source))
+        rows.push(['Scheduled startup method',launch.source==='quarter_hour'?'Shared hosting · 15 minutes':'Worker with --executor=minute']);
       const stages={bootstrap:'Starting Cloud',database:'Connecting to database',delivery:'Checking alerts',lock:'Acquiring worker lock',sweep:'Running scheduled work',result:'Recording result',invalid_loop:'Invalid --loop option',unreadable:'Unreadable checkpoint',unrecorded:'No startup recorded'};
       if(Object.hasOwn(stages,launch?.stage)){
-        rows.push(['Minute command started',time(launch.at)],['Last minute checkpoint',stages[launch.stage]]);
+        rows.push(['Short worker started',time(launch.at)],['Last scheduled checkpoint',stages[launch.stage]]);
       }
       if(Number.isSafeInteger(minute.pending_seconds)&&minute.pending_seconds>=0)
-        rows.push(['Latest minute command',minute.pending_seconds+' seconds without a result'+(minute.completion_overdue===true?' · check cron output at the last checkpoint':'')]);
+        rows.push(['Latest scheduled command',minute.pending_seconds+' seconds without a result'+(minute.completion_overdue===true?' · check cron output at the last checkpoint':'')]);
       if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check',
-        launch?.stage==='invalid_loop'?'Remove --loop from the existing minute job.':
-        Number.isInteger(launch?.age)&&launch.age<=150?'Minute command started. Check the last checkpoint and cron output for completion.':
-        'Verify the existing agent-worker-v1910.php --executor=minute job, its PHP path and cron output. Keep only one copy.']);
+        launch?.stage==='invalid_loop'?'Remove --loop from the scheduled job.':
+        Number.isInteger(launch?.age)&&launch.age<=150?'Worker started. Check the last checkpoint and cron output for completion.':
+        shared?'Verify the agent-scheduled-worker-v1.php job every 15 minutes, PHP path and cron output.':
+        'Check Background delivery in Admin. Shared hosting can use agent-scheduled-worker-v1.php every 15 minutes. Only schedule one short worker.']);
     }
     rows.push(...initiativeDebugCheckRows(health.runtime_diagnostic,'Runtime status check','Runtime database code'));
     if (initiativeDebugValues.policy_reason.includes(health.policy_reason)) rows.push(['AI service policy',health.policy_reason]);
@@ -2450,7 +2453,7 @@
       const state=check.state==='completed'&&check.verified_run_id!==check.run_id?'unverified':check.state;
       const facts=['OB1 check',hasRun?'Run '+check.run_id:'No run recorded',state.replaceAll('_',' ')];
       if(hasRun&&Number.isFinite(Date.parse(check.run_at)))facts.push('Run time '+initiativeDebugTime(check.run_at));
-      for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],['Minute worker','minute']]){
+      for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],[check.schedule_seconds===900?'15-minute worker':'Minute worker','minute']]){
         if(typeof check[key]==='string'&&/^[a-z_]{2,32}$/.test(check[key]))facts.push(label+' '+check[key].replaceAll('_',' '));
       }
       if(Number.isFinite(Date.parse(check.last_sweep)))facts.push('Last sweep '+initiativeDebugTime(check.last_sweep));
@@ -3152,7 +3155,12 @@
     const pumpAvailable = health?.pump_available === true || (health?.pump_available === undefined && executionReady);
     // Only readiness changes the work interval. Focus gates speech and
     // interactive suggestions separately, never an authorized work check.
-    const interval = executionReady ? initiativeCheckMs : initiativeCheckMs * 2;
+    // One quicker check per newly reported approved run. Repeated activity
+    // snapshots must never turn an idle tab into a high-frequency poller.
+    const pickup=Number.isSafeInteger(health?.pickup_run_id)&&health.pickup_run_id>0
+      ?[cid,revision,health.pickup_run_id].join('/'):'';
+    const expedite=pickup&&!initiativePickupHints.has(pickup)&&!health?.active_jobs?.length;
+    const interval = expedite ? 5000 : executionReady ? initiativeCheckMs : initiativeCheckMs * 2;
     // A bound Chat can receive saved text while its composer or tab is inactive.
     // Speaking and interactive suggestions keep their independent readiness checks.
     if (cfg.initiativeRuntime !== true || cid === null || pageController.signal.aborted || initiativeBusy
@@ -3168,6 +3176,10 @@
     }
     initiativeBusy = true;
     initiativeLastTick = now;
+    if(expedite){
+      initiativePickupHints.add(pickup);
+      if(initiativePickupHints.size>64)initiativePickupHints.delete(initiativePickupHints.values().next().value);
+    }
     scheduleInitiativeCheck();
     initiativeError = '';
     if (!document.hidden) renderLiveContext(liveState);

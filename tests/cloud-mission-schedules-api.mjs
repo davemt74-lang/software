@@ -38,6 +38,7 @@ try{
   const again=await post('schedule.create',{...request,request_id:crypto.randomUUID()});assert.equal(again.status,200);
   const setup=spawnSync(php,['-r','require '+JSON.stringify(root+'/tests/fixtures/cloud-mission-schedules-v1.php')+'; db()->exec("DELETE FROM agent_workflow_runs WHERE source_kind<>\'cloud_mission\'; UPDATE agent_cloud_mission_schedules_v1 SET next_run_at=\'2000-01-01 00:00:00\' WHERE status=\'active\'");'],{env,encoding:'utf8'});assert.equal(setup.status,0,setup.stderr);
   const worker=path.join(tmp,'worker');fs.mkdirSync(worker);fs.mkdirSync(path.join(worker,'includes'));
+  fs.copyFileSync('agent-scheduled-worker-v1.php',path.join(worker,'agent-scheduled-worker-v1.php'));
   fs.copyFileSync('agent-worker-v1910.php',path.join(worker,'agent-worker-v1910.php'));
   fs.writeFileSync(path.join(worker,'includes/bootstrap.php'),'<?php define("STONEFELLOW_ROOT",'+JSON.stringify(worker)+'); '+scopeFixture+'require '+JSON.stringify(root+'/includes/agent-runtime-v125.php')+';');
   // This Cloud-only journey excludes unrelated HomeServer transport setup.
@@ -48,7 +49,8 @@ try{
   const next=spawnSync(php,['-r','require '+JSON.stringify(root+'/tests/fixtures/cloud-mission-schedules-v1.php')+'; db()->exec("UPDATE agent_cloud_mission_schedules_v1 SET next_run_at=\'2001-01-01 00:00:00\' WHERE status=\'active\'");'],{env,encoding:'utf8'});
   assert.equal(next.status,0,next.stderr);
   for(let i=0;i<2;i++){
-    const r=spawnSync(php,[path.join(worker,'agent-worker-v1910.php'),'--executor=minute'],{env,encoding:'utf8'});
+    const command=i===0?[path.join(worker,'agent-worker-v1910.php'),'--executor=minute']:[path.join(worker,'agent-scheduled-worker-v1.php')];
+    const r=spawnSync(php,command,{env,encoding:'utf8'});
     assert.equal(r.status,0,r.stderr+r.stdout);
     const result=JSON.parse(r.stdout.trim());
     assert.equal(result.cycle.cloud_completed,1,r.stdout);assert.equal(result.cycle.homeserver_completed,0);

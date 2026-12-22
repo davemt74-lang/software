@@ -94,7 +94,7 @@ try{
                 require_once dirname(__DIR__).'/includes/agent-initiative-wake-v1.php';
                 $wake=vp3_initiative_wake_status_v1((int)$live['id'],$agentId,$liveConversationId,$policy['revision']);
                 return ['state'=>$latest['status']??'waiting','run_id'=>$latest['run_id']??null,'run_at'=>$latest['at']??null,
-                    'worker'=>$worker['state'],'last_sweep'=>$worker['last_success_at']??'','minute'=>$minute['state'],'wake'=>$wake['state'],
+                    'worker'=>$worker['state'],'last_sweep'=>$worker['last_success_at']??'','minute'=>$minute['state'],'schedule_seconds'=>$minute['expected_seconds']??null,'wake'=>$wake['state'],
                     'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']];
             });
             if(method_exists('Vp3CloudProcessV1','report')&&($processes=Vp3CloudProcessV1::report())!==null)

@@ -597,7 +597,29 @@ async function testBackgroundCadence(){
   }
 }
 
+async function testFreshPickup(){
+  const f=await fixture(17,{enabled:true});
+  try{
+    const page=await f.open();
+    await page.waitForFunction(()=>window.StonefellowAgentActivity?.coreContext()?.health);
+    await page.waitForFunction(()=>!document.querySelector('[data-agent-worker-details] .vp3-orb-initiative-actions button')?.disabled);
+    assert.equal(f.ticks.length,1);
+    const hint=()=>page.evaluate(()=>{
+      const core=window.StonefellowAgentActivity.coreContext();
+      window.dispatchEvent(new CustomEvent('vp3:agent-core-context',{detail:{...core,health:{...core.health,pickup_run_id:317}}}));
+    });
+    const tick=page.waitForRequest(isInitiativeTick);
+    await hint();await page.clock.runFor(5300);await tick;
+    await page.waitForFunction(()=>!document.querySelector('[data-agent-worker-details] .vp3-orb-initiative-actions button')?.disabled);
+    assert.equal(f.ticks.length,2);
+    await hint();await page.clock.runFor(5500);
+    assert.equal(f.ticks.length,2,'repeating a queue hint must not start another early pass');
+    console.log('PASS a new scoped approval advances one Chat check within five seconds and repeated hints coalesce');
+  }finally{await f.context.close();}
+}
+
 async function testInitiativeLoop(){
+  await testFreshPickup();
   await testBackgroundCadence();
   const github=await fixture(17,{paused:true});
   try{
