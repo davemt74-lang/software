@@ -181,6 +181,26 @@ $receipt15=vp3_minute_launch_v1(time(),$workerRoot.'/private/runtime-v125/worker
 live_worker_check($fixed15['exit']===0&&$receipt15['source']==='quarter_hour','a configured 15-minute pass is labelled separately');
 live_worker_check(live_worker_run('agent-scheduled-worker-v1.php',$brainFile,'minute',['--interval=2'])['exit']===2,'reject ambiguous schedule overrides');
 
+$intervalDir=$workerRoot.'/private/runtime-v125/workers';
+$settingRevision='';
+foreach(['5','15','1'] as $minutes){
+    $saved=vp3_worker_interval_save_v1($intervalDir,$minutes,$settingRevision);
+    $settingRevision=$saved['revision'];
+    $before=vp3_minute_status_v1(time(),$intervalDir);
+    live_worker_check(!$before['setting_applied']&&!$before['cadence_verified'],'saving is separate from verifying the interval');
+    $configured=live_worker_run('agent-scheduled-worker-v1.php',$brainFile);
+    $actual=vp3_minute_status_v1(time(),$intervalDir);
+    live_worker_check($configured['exit']===0&&$actual['setting_applied']&&$actual['expected_seconds']===(int)$minutes*60
+        &&!$actual['cadence_verified']&&$actual['interval_seconds']===null,
+        "the argument-free worker reads the saved $minutes minute interval on the next invocation");
+    $started=vp3_worker_interval_read_v1($intervalDir)['started'];
+    $record=file_get_contents($intervalDir.'/minute-v1.json');
+    $repeat=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
+    live_worker_check($repeat['exit']===0&&(intdiv(time(),60)!==intdiv($started,60)
+        ||($repeat['output']===''&&$record===file_get_contents($intervalDir.'/minute-v1.json'))),
+        'the original minute command shares the same interval and cannot duplicate a scheduled pass');
+}
+
 // An optional mission scheduler failure and an incomplete first-review install
 // must not prevent independent inbox and report work in the same CLI pass.
 require_once $production.'/includes/agent-connection-gmail-inbox-initial-v1.php';

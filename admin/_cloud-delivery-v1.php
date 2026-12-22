@@ -13,12 +13,20 @@ $launch=vp3_minute_launch_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/work
 $period=match($launch['source']??''){
     'five_minutes'=>300,'quarter_hour'=>900,'arguments'=>60,default=>$minute['expected_seconds']??0,
 };
+$preference=vp3_worker_interval_read_v1(STONEFELLOW_ROOT.'/private/runtime-v125/workers');
+$selection=$preference['seconds']??($period?:300);
+$hostGap=$minute['host_interval']??0;
+$hostSlow=!empty($minute['host_overdue']);
+$intervalStyle=$hostSlow||$preference===null?'warning':(!empty($minute['cadence_verified'])?'verified':'');
 $launchText=VP3_MINUTE_STAGES_V1[$launch['stage']]??($launch['stage']==='unreadable'?'Checkpoint unreadable':'No startup recorded');
 $minuteText=match($minute['state']){
     'never_seen'=>'No short pass recorded', 'overdue'=>'Overdue', 'completed'=>'Completed',
     'busy'=>'Another agent run was active', 'limited'=>'Some checks need attention',
     'failed'=>'Last run failed', default=>'Could not verify',
 };
+if($preference===null)$minuteText='Check interval settings';
+elseif($hostSlow)$minuteText='Check host schedule';
+elseif($preference&&empty($minute['setting_applied']))$minuteText='Awaiting worker';
 $wakeReady=false;
 try {
     require_once dirname(__DIR__).'/includes/phone-push-cron-v1.php';
@@ -33,7 +41,44 @@ try {
     <h2 id="delivery-heading">Background delivery</h2>
     <p>Check scheduled work, Gmail arrivals and Main Feed alerts while Chat is closed.</p>
   </div><span class="status"><?= e($minuteText) ?></span></div>
+  <form method="post" action="<?= e($adminPath) ?>" class="admin-form worker-interval">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="save_worker_interval">
+    <input type="hidden" name="interval_revision" value="<?= e($preference['revision']??'') ?>">
+    <label>Cloud worker interval
+      <select name="worker_minutes" aria-describedby="worker-interval-help" required>
+        <?php foreach ([1,5,15] as $minutes): ?>
+        <option value="<?= $minutes ?>" <?= $selection===$minutes*60?'selected':'' ?>><?= $minutes===1?'1 minute':$minutes.' minutes' ?></option>
+        <?php endforeach; ?>
+      </select>
+    </label>
+    <button type="submit" class="button primary">Save interval</button>
+  </form>
+  <p id="worker-interval-help" class="worker-info">Applies to the short worker for all accounts. Open Chat, maintenance, profile and phone schedules stay the same.</p>
+  <p role="status" class="worker-info worker-status <?= $intervalStyle ?>">
+    <?php if($preference===null): ?>
+      Saved settings are unreadable. Check private worker storage or save the interval again.
+    <?php elseif(!$preference): ?>
+      The current cron command controls the interval until you save a choice.
+    <?php else: ?>
+      <strong>Saved interval · <?= (int)($selection/60) ?> <?= $selection===60?'minute':'minutes' ?></strong>
+      <?php if($hostSlow&&!isset($minute['host_age'])): ?>
+        No host check detected. Review the cPanel setup below.
+      <?php elseif($hostSlow): ?>
+        The host is checking less often than requested. Check your cron schedule and the PHP command below.
+      <?php elseif(empty($minute['setting_applied'])): ?>
+        Waiting for the short worker to report this setting.
+      <?php elseif(empty($minute['cadence_verified'])): ?>
+        Waiting for two successful passes at this interval.
+      <?php else: ?>
+        Verified by two completed passes, <?= (int)$minute['interval_seconds'] ?> seconds apart.
+      <?php endif; ?>
+    <?php endif; ?>
+  </p>
   <dl>
+    <?php if(isset($minute['host_age'])): ?>
+    <dt>Last host check</dt><dd><?= (int)$minute['host_age'] ?> seconds ago<?= $hostGap?' · last two checks '.$hostGap.' seconds apart':'' ?></dd>
+    <?php endif; ?>
     <dt>Last short worker startup</dt><dd><?= e(isset($launch['age'])?$launch['age'].' seconds ago · '.$launchText:$launchText) ?></dd>
     <?php if(isset($minute['pending_seconds'])): ?>
     <dt>Awaiting result</dt><dd><?= (int)$minute['pending_seconds'] ?> seconds since launch.
@@ -44,22 +89,27 @@ try {
     <dt>Optional backup</dt><dd><?= isset($backup['age'])?e(ucfirst($backup['state']).' · '.$backup['age'].' seconds ago'):'No backup pass recorded' ?></dd>
     <dt>Immediate alerts</dt><dd><?= $wakeReady?'Server supports background startup after a response.':'Scheduled delivery only. Check PHP CLI access and FastCGI or LiteSpeed support.' ?> <a href="<?= e(url('/admin/phone.php#phone-push')) ?>">Check notification delivery</a></dd>
   </dl>
-  <p><?= !empty($minute['cadence_verified'])?'Two recent completed passes, '.(int)$minute['interval_seconds'].' seconds apart.':'Two completed passes at the configured interval verify the schedule. Chat activity and full maintenance runs are tracked separately.' ?></p>
-  <details<?= empty($minute['cadence_verified'])?' open':'' ?>><summary>Verify the scheduled Cloud worker</summary>
-    <p>Open Chat requests work directly. This separate, bounded pass checks due jobs, retries and mailbox scans even when Chat is closed. It does not place calls. Keep the full maintenance and profile workers.</p>
+  <?php if(!$preference&&!empty($minute['cadence_verified'])): ?>
+    <p>Two recent completed passes, <?= (int)$minute['interval_seconds'] ?> seconds apart.</p>
+  <?php endif; ?>
+  <details class="worker-info"<?= !$preference||empty($minute['setting_applied'])||$hostSlow?' open':'' ?>><summary>Set up the short worker in cPanel</summary>
+    <p>Keep one short job. Edit it if present. Leave the full and profile jobs alone.</p>
+    <p>Save the interval above. If your plan allows it, set all five cron fields to <code>*</code> so VP3 checks once a minute. It exits before opening the database when no pass is due.</p>
     <?php if($minuteCommand!==''): ?>
-      <?php if($period): ?><p>Worker expects a run every <?= (int)($period/60) ?> min.</p><?php endif; ?>
-      <p>Use one short job. Choose an interval supported by your plan. If you already have a short worker, edit its schedule and command together. Keep Hour, Day, Month and Weekday set to <code>*</code>.</p>
-      <p><strong>5 minutes</strong> · Set Minute to <code>*/5</code> or choose five-minute offsets that avoid the full worker.</p>
       <code style="overflow-wrap:anywhere"><?= e($fixedMinute) ?></code>
-      <details><summary>Other intervals</summary>
-        <p><strong>1 minute</strong> · Set Minute to <code>*</code>.</p>
+    <?php else: ?>
+      <p>Check your PHP CLI path and the location of <code>agent-scheduled-worker-v1.php</code>.</p>
+    <?php endif; ?>
+    <p>Saving here leaves cPanel unchanged. If your host checks every 5 minutes, choose 5 or 15. If it checks every 15 minutes, choose 15.</p>
+    <?php if($minuteCommand!==''): ?>
+      <details><summary>Existing short worker commands</summary>
+        <p>The minute command below also reads the saved interval. Use only one short worker.</p>
         <code style="overflow-wrap:anywhere"><?= e($minuteCommand) ?></code>
-        <p><strong>15 minutes</strong> · Set Minute to <code>*/15</code>.</p>
-        <code style="overflow-wrap:anywhere"><?= e($fixedMinute.' --interval=15') ?></code>
+        <p>Before you save an interval, this command expects a one-minute schedule. The short script above expects five minutes, or 15 minutes with <code>--interval=15</code>. A saved choice overrides those defaults.</p>
+        <?php if($period&&!$preference): ?><p>Worker expects a run every <?= (int)($period/60) ?> min.</p><?php endif; ?>
       </details>
     <?php endif; ?>
-    <p>Refresh after two runs. If no startup is recorded, check the job, PHP CLI path, deployed script path and cron output.</p>
+    <p>Refresh after two completed passes to verify the interval. This worker checks due work, retries and inbox activity. It does not place calls.</p>
   </details>
   <?php if($minuteCommand!==''): ?>
   <details><summary>Optional backup for missed Cloud runs</summary>

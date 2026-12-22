@@ -34,6 +34,18 @@ if(!defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY')){
         fwrite(STDERR,"Invalid --executor. Use one executor per command.\n");
         exit(2);
     }
+    if($vp3Entry==='minute'&&!in_array('--loop',$argv,true)){
+        try{
+            $interval=vp3_worker_interval_tick_v1($vp3RunnerDir,time());
+        }catch(Throwable){
+            fwrite(STDERR,"Cannot check the worker interval. Check Admin > Connections and private worker storage.\n");
+            exit(2);
+        }
+        // A skipped invocation must not bootstrap, touch SQL or claim success.
+        if(isset($interval['due'])&&!$interval['due'])exit(0);
+        if($interval)define('VP3_SCHEDULE_REVISION_V1',$interval['revision']);
+        define('VP3_SCHEDULE_SECONDS_V1',$interval['seconds']??(defined('VP3_SCHEDULE_DEFAULT_V1')?VP3_SCHEDULE_DEFAULT_V1:60));
+    }
     if(!vp3_runner_entry_v1($vp3RunnerDir,$vp3Entry))fwrite(STDERR,"Cannot record CLI startup. Check private runtime storage.\n");
     $vp3MinuteStart=microtime(true);
     $vp3MinuteStep=static function(string $stage)use($vp3MinuteStart):void{

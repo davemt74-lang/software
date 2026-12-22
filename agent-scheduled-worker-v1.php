@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// One bounded pass. The expected interval only affects the health receipt.
+// Without an Admin setting, the CLI interval only labels the health receipt.
 // The host starts each run. There is no timer or persistent loop here.
 // Delegate the lock, permissions, checkpoints and queue to the existing runner.
 if(PHP_SAPI!=='cli'){
@@ -18,7 +18,7 @@ if($expected===null){
     fwrite(STDERR,"Use the default five-minute interval or --interval=15. No other options are accepted.\n");
     exit(2);
 }
-define('VP3_SCHEDULE_SECONDS_V1',$expected);
+define('VP3_SCHEDULE_DEFAULT_V1',$expected);
 $argv=[__FILE__,'--executor=minute'];
 $argc=count($argv);
 require __DIR__.'/agent-worker-v1910.php';

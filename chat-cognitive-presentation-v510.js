@@ -1571,6 +1571,18 @@
       const period=minute.launch?.source==='quarter_hour'?900:minute.launch?.source==='five_minutes'?300:
         minute.launch?.source==='arguments'?60:minute.expected_seconds;
       const shared=[300,900].includes(period);
+      const configured=[60,300,900].includes(minute.configured_seconds)?minute.configured_seconds:0;
+      if(minute.interval_error)rows.push(['Admin interval','Unreadable. Check the saved worker setting.']);
+      if(configured){
+        rows.push(['Admin interval',configured/60+' min · '+(minute.setting_applied?
+          (minute.cadence_verified?'verified':'awaiting two successful passes'):'awaiting a worker report')]);
+        if(Number.isSafeInteger(minute.host_age)&&minute.host_age>=0){
+          const gap=Number.isSafeInteger(minute.host_interval)&&minute.host_interval>0?minute.host_interval:0;
+          rows.push(['Last host check',minute.host_age+' seconds ago'+(gap?' · '+gap+' seconds between checks':'')]);
+        }
+        if(minute.host_overdue===true)
+          rows.push(['Host schedule','The host is checking less often than requested. Check the cron interval.']);
+      }
       rows.push([shared?(period/60)+'-minute worker':minute.state==='never_seen'?'Scheduled short worker':'One-minute worker',minute.state.replaceAll('_',' ')],
         ['Last complete short pass',time(minute.last_success)]);
       if(Number.isSafeInteger(minute.interval_seconds)&&minute.interval_seconds>0)
@@ -1589,7 +1601,8 @@
       }
       const launch=minute.launch;
       if(['arguments','five_minutes','quarter_hour'].includes(launch?.source))
-        rows.push(['Scheduled startup method',shared?'Short pass · every '+(period/60)+' minutes':'Worker with --executor=minute']);
+        rows.push(['Scheduled startup method',minute.setting_applied?'Admin interval · '+period/60+' min':
+          shared?'Short pass · every '+(period/60)+' minutes':'Worker with --executor=minute']);
       const stages={bootstrap:'Starting Cloud',database:'Connecting to database',delivery:'Checking alerts',lock:'Acquiring worker lock',sweep:'Running scheduled work',result:'Recording result',invalid_loop:'Invalid --loop option',unreadable:'Unreadable checkpoint',unrecorded:'No startup recorded'};
       if(Object.hasOwn(stages,launch?.stage)){
         rows.push(['Short worker started',time(launch.at)],['Last scheduled checkpoint',stages[launch.stage]]);
@@ -1599,6 +1612,7 @@
       if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check',
         launch?.stage==='invalid_loop'?'Remove --loop from the scheduled job.':
         Number.isInteger(launch?.age)&&launch.age<=150?'Worker started. Check the last checkpoint and cron output for completion.':
+        configured?'Check the short worker command and host interval in Admin → Connections → Background delivery.':
         shared?'Verify the agent-scheduled-worker-v1.php job every '+(period/60)+' minutes, PHP path and cron output.':
         'Check Background delivery in Admin. The default agent-scheduled-worker-v1.php command expects a five-minute schedule. Only schedule one short worker.']);
     }
