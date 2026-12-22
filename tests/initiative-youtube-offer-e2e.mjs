@@ -718,10 +718,11 @@ try{
 
   // Delivery invalidates the discovery checkpoint. A new scan must enforce
   // the recorded cooldown while the original audio is still playing.
-  // Isolate this Media cooldown check using the real owner routing setting.
-  // Another eligible Curiosity question can invalidate the shared scan
-  // before diagnostics read it. Restore the rule after both Media checks.
-  const priorDuringPlayback=await setCuriosityRoute('watch',16);
+  // Curiosity is Agent-scoped. A competing question can invalidate the
+  // playback scan or take the first slot in the following Chat. Keep the
+  // owner's Watch fixture until the entire Media and email sequence ends.
+  const previousCuriosityRoute=await setCuriosityRoute('watch',16);
+  assert.equal(previousCuriosityRoute,'ask');
   const wake=await page.request.post(base+'/fixture-coordination-wake');
   assert.ok(wake.ok(),await wake.text());
   assert.ok((await catalogTick()).ok());
@@ -810,7 +811,6 @@ try{
   assert.equal(idleReport.offer_gate,'new_activity_required',
     'An acceptance and a cooldown expiry cannot cause an idle Chat to work through the catalog.');
   assert.equal(idleReport.queued,0);
-  assert.equal(await setCuriosityRoute(priorDuringPlayback,16),'watch');
   assert.ok((await page.request.post(base+'/fixture-catalog-after-cooldown?activity=owner')).ok());
   const laterResponse=await catalogTick();
   assert.ok(laterResponse.ok(),await laterResponse.text());
@@ -1198,11 +1198,8 @@ try{
   await fixturePost('/fixture-catalog-availability?published=1');
   console.log('PASS Media activity distinguishes playable report-only picks from a verified empty source check');
 
-  // Curiosity questions legitimately outrank pending casual invitations. Keep
-  // this focused Media/email sequence under the owner's saved Watch preference,
-  // retaining every other rule and source; restore Ask after its final assertion.
-  const previousCuriosityRoute=await setCuriosityRoute('watch');
-  assert.equal(previousCuriosityRoute,'ask');
+  // Keep the real Watch preference through Check-ins. Restore it after
+  // the last assertion, including when crossing the two private Chats.
   await post('Create a VP3 music playlist for ambient.');
   await fixturePost('/fixture-casual-enable');
   // Complete verified onboarding before playback can admit a starter that competes with the music offer.
