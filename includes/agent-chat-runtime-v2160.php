@@ -1316,6 +1316,9 @@ if(!empty($toolResult['handled'])){
 }else{
     $runtimePlan=vp3_agent_runtime_plan_v420($pdo,$user,$activeAgentId,'chat',$serviceContext);
     if($gmailCapture!==null&&$currentAuthority)$currentAuthority();
+    // Native playback and other tools finish issuing their session-bound
+    // grants above. A plain reply can now wait for inference without blocking Chat.
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     if(!empty($runtimePlan['try_homeserver'])&&!empty($runtimePlan['home']['supported'])){
         $homeAttempted=true;
         $homeResult=homeserver_agent_v025_chat($user,$query,$conversationId,$history,$principal,$activeAgent,$agentContext,!empty($runtimePlan['homeserver_cloud_allowed']),knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null)['mode']==='all'&&($r6Packet['state']['scope']['mode']??'all')!=='off',!empty($r6Packet['active'])&&$r6Packet['state']['scope']['mode']!=='off'?['conversation_id'=>$conversationId,'agent_id'=>$activeAgentId,'state_revision'=>$r6Packet['state']['revision'],'attachments'=>$r6Packet['attachments'],'query'=>$query,'fingerprint'=>$r6Packet['fingerprint']]:[]);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 // The same projection pipeline serves streaming replies and saved history.
 // Loading the Main Feed does not need the send and inference stack.
 require_once __DIR__.'/agent-chat-boundary-v380.php';
+require_once __DIR__.'/participant-chat-v1.php';
 require_once __DIR__.'/agent-tool-receipts-v1.php';
 require_once __DIR__.'/admin-agent-report-v1.php';
 require_once __DIR__.'/phone-tracking-chat-v1.php';

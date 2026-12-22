@@ -85,8 +85,8 @@ try{
     await context.close();
   }
   const musicResponse=await poll;
-  console.log('music history HTTP',musicResponse.status);
-  assert.ok(musicResponse.status<500);
+  assert.equal(musicResponse.status,200);
+  assert.equal((await musicResponse.json()).ok,true);
   const [status,response]=await write;
   assert.equal(status,200,response+writerLog);
   assert.deepEqual(JSON.parse(response).message_ids,[102]);

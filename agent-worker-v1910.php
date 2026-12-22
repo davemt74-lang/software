@@ -503,7 +503,9 @@ do{
     $localRecorded=false;
     try{
         $cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit,static function(array $local)use(&$lock,$started,&$localRecorded,$deliver):void{
-            $ok=$local['failed']===0&&($local['scheduled_followups']['state']??'')!=='limited';
+            $followups=$local['scheduled_followups']??[];
+            $ok=$local['failed']===0&&($followups['state']??'')!=='limited'
+                &&($followups['reason']??'')!=='followup_tick_unavailable';
             vp3_minute_observe_v1($ok?'completed':'limited',$started,background:true);
             $localRecorded=true;
             if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}

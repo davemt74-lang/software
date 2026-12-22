@@ -76,6 +76,14 @@ $old=$retryRows()[0];
 canvas_pipeline_check(!vp3_response_brief_retry_v1($pdo,['id'=>2],$old)&&count($retryRows())===1,'Another owner cannot recover a brief');
 canvas_pipeline_check(!vp3_response_brief_retry_v1($pdo,$owner,$old)&&!$retryRows()
     &&!agent_worker_cloud_active_row_v1910($pdo,$owner,$lost),'A lost lease returns to backoff without authorizing the old worker');
+$briefStatus=static function(array $policy)use($pdo,$run):?array{
+    $proof=vp3_response_checkpoint_v1($pdo,1,7,$policy,time());
+    return array_column($proof,null,'run_id')[$run]??null;
+};
+$waiting=$briefStatus($binding);
+canvas_pipeline_check(($waiting['retry']??null)==='lease_expired'&&!$waiting['receipt']&&isset($waiting['due_at']),
+    'A stalled dashboard gets the actual pending retry and its deadline');
+canvas_pipeline_check(!$briefStatus(['conversation_id'=>9999]+$binding),'Another Chat cannot see the retry');
 $pdo->exec("UPDATE agent_workflow_runs SET next_attempt_at='2001-01-01 00:00:00' WHERE id=$run");
 canvas_pipeline_check(count($retryRows())===1,'The recovered lease is discoverable once the run deadline passes');
 $due=$retryRows()[0];
@@ -88,6 +96,9 @@ canvas_pipeline_check(!vp3_response_brief_retry_v1($pdo,$owner,$due)&&!$retryRow
 $result=vp3_initiative_execute_v1($pdo,$owner,$reclaimed,$model,null,false);
 canvas_pipeline_check(!$retryRows()&&$calls===1,'Recovered private work finishes once and leaves the retry queue');
 canvas_pipeline_check($result['ok']&&$calls===1,'One leased creative assignment commits one verified report');
+$finished=$briefStatus($binding);
+canvas_pipeline_check(($finished['delivery']??null)==='private'&&$finished['receipt']&&!isset($finished['retry'])
+    &&!isset($finished['goal'])&&!isset($finished['result_json']),'DDD verifies a single private result without exposing its contents');
 $saved=canvas_pipeline_result($run);
 canvas_pipeline_check(($saved['initiative_tool_result']['output']['type']??null)==='initiative_brainstorm_report'
     &&$saved['initiative_delivery']==='private'&&canvas_pipeline_count('chat_messages')===$beforeMessages,

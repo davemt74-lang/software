@@ -2123,7 +2123,6 @@
         node.className = 'vp3-chat-app-result-' + slot;
         node.alt = '';
         if (slot === 'icon') node.width = node.height = 15;
-        else node.loading = 'lazy';
         container.prepend(node);
       }
       node.loading = 'lazy';

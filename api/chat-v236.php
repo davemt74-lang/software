@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__) . '/includes/bootstrap.php';
-$history=request_performance_chat_history_read();
+$history=function_exists('request_performance_chat_history_read') && request_performance_chat_history_read();
 if($history){
     $input=json_decode((string)file_get_contents('php://input'),true);
     if(!is_array($input))$input=$_POST;
@@ -140,8 +140,6 @@ if($action==='messages_after' || $action==='history_findings'){
 }
 if($action==='delete'){$conversationId=(int)($input['conversation_id']??0);if(!chat_v236_conversation($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');vp3_main_feed_guard_v1($pdo,$userId,$conversationId);homeserver_agent_v018_forget($userId,$conversationId);$pdo->prepare('DELETE FROM chat_conversations WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);echo json_encode(['ok'=>true]);exit;}
 if($action==='send'){
-    // The authenticated send can wait for a provider. It persists in SQL.
-    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $brainAllowed=personal_capability_has_v242('agent_brain.access',$user);
     $payload=vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,allowConnectedSites:true);
     echo json_encode($payload,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
