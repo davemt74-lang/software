@@ -447,6 +447,13 @@
   .ddd .ddd-interactive .ddd-body {bottom:88px}
   .ddd .ddd-interactive:has(.pose-meters:not([hidden])) .ddd-body {bottom:153px}
 }
+@container (max-width:420px) {
+  /* Keep the camera and tracking controls together even with a wide system font. */
+  .ddd .ddd-motion .ddd-camera-controls {
+    display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);width:100%
+  }
+  .ddd .ddd-camera-controls button {padding-inline:3px;white-space:normal;text-wrap:balance}
+}
 @media(max-width:960px){
   .ddd .ddd-interactive .pose-stage {height:min(100%,90cqw)}
   .ddd dialog.ddd-studio {width:100vw;height:100dvh;border-radius:0}
@@ -513,6 +520,13 @@
   .ddd .ddd-expanded .ddd-bubble span {-webkit-line-clamp:2}
   .ddd .ddd-expanded .ddd-bubble:is([data-slot="0"],[data-slot="1"]) {top:0}
   .ddd .ddd-expanded .ddd-bubble:is([data-slot="2"],[data-slot="3"]) {top:auto;bottom:0}
+  /* Map room and Preview occupy a second camera row while tracking. */
+  .ddd .ddd-expanded .ddd-stage:has(.ddd-camera-controls :is([data-room],[data-viewfinder]):not([hidden])) .ddd-chats {
+    bottom:107px
+  }
+  .ddd .ddd-expanded .ddd-stage:has(.ddd-camera-controls :is([data-room],[data-viewfinder]):not([hidden])) .ddd-bubble span {
+    -webkit-line-clamp:1
+  }
 }
 
 .ddd .ddd-metrics button[data-connected] {

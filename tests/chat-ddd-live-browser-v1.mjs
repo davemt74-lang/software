@@ -367,8 +367,23 @@ try {
       assert.equal(await controls.count(),5,'camera, tracking, motion, view and Pose Studio at '+width);
       assert.equal(await locator('.ddd-metrics > :visible').count(),8,'status bar at '+width);
       check(view.overflow<=1 && view.height<=1 && !view.clipped && !view.overlap && view.joins===4 &&
-        view.wires.length===3 && correct(view),'cards, controls and live icon connectors fit '+width);
+        view.wires.length===3 && correct(view),'cards, controls and live icon connectors fit '+width+' '+JSON.stringify(view));
       assert.ok(await dimmed(),'subdued cards at '+width);
+      if(width===320){
+        // Wide system fonts used to push the camera row up over the lower cards.
+        const style=await page.addStyleTag({content:'.ddd .ddd-camera-controls button {font-family:"DejaVu Sans",system-ui,sans-serif;letter-spacing:.4px}'});
+        try {
+          await draws();
+          const wide=await measure();
+          assert.ok(!wide.clipped && !wide.overlap && wide.overflow<=1 && wide.height<=1,'wide camera labels leave all cards visible');
+          assert.ok(await locator('.ddd-camera-controls button:visible').evaluateAll(buttons=>
+            buttons.length===2 && buttons[0].offsetTop===buttons[1].offsetTop &&
+            buttons.every(b=>b.scrollWidth<=b.clientWidth+1 && b.scrollHeight<=b.clientHeight+1)),
+          'the camera and tracking labels fit side by side');
+        } finally {
+          await style.evaluate(node=>node.remove());
+        }
+      }
       if(process.env.DDD_QA) await page.screenshot({path:process.env.DDD_QA+'/expanded-'+width+'.png'});
     }
     await page.setViewportSize({width:1536,height:1024});await draws();
