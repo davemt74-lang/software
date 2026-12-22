@@ -62,9 +62,10 @@ const open=async()=>{
 };
 const countWires=n=>page.waitForFunction(n=>document.querySelectorAll('.ddd-flow').length===n,n);
 const centered=key=>page.waitForFunction(key=>{
-  const r=document.querySelector('.ddd-rail').getBoundingClientRect();
-  const c=document.querySelector('.ddd-tile[data-id="'+key+'"]').getBoundingClientRect();
-  return c.left>=r.left-1 && c.right<=r.right+1 && !!document.querySelector('[data-wire="energy-'+key+'"]');
+  // The report shell can appear before the canvas and the requested tile mount.
+  const r=document.querySelector('.ddd-rail')?.getBoundingClientRect();
+  const c=document.querySelector('.ddd-tile[data-id="'+key+'"]')?.getBoundingClientRect();
+  return !!r && !!c && c.left>=r.left-1 && c.right<=r.right+1 && !!document.querySelector('[data-wire="energy-'+key+'"]');
 },key);
 const refresh=async()=>{
   const n=reads.length;
@@ -229,10 +230,16 @@ try {
   assert.match(await locator('[data-initiative-debug-read]').textContent(),/unavailable for this snapshot/);
   await page.unroute('**/cognitive-presentation-v510.php*',split);
   // A standalone module may finish after the compact fallback is already usable.
-  const delayed=async route=>{await settle(12500);return route.fallback();};
+  // Release the pending module only after observing the fallback. A fixed
+  // delay gave the browser just 500 ms to sample the visible retry control.
+  let releaseCanvas;
+  const canvasPending=new Promise(resolve=>{releaseCanvas=resolve;});
+  const delayed=async route=>{await canvasPending;return route.fallback();};
   await page.route('**/chat-ddd-live-v1.js*',delayed);
-  await page.reload();await open();
-  await locator('.vp3-ddd-compact button').waitFor({timeout:14500});
+  try{
+    await page.reload();await open();
+    await locator('.vp3-ddd-compact button').waitFor({timeout:14500});
+  }finally{releaseCanvas();}
   await locator('.ddd-viz').waitFor();
   assert.ok(!await locator('.vp3-ddd-compact').isVisible(),'late dashboard attaches without manual retry');
   await page.unroute('**/chat-ddd-live-v1.js*',delayed);
