@@ -209,7 +209,14 @@ function track(result,previous,aspect){
  for(const [k,s] of [[0,'.L'],[1,'.R']])for(const [b,j] of [['UpperArm',11],['Forearm',13],['Hand',15],['Thigh',23],['Shin',25],['Foot',27]]){
   if((!upper||j<23)&&inside(j+k))pairs.push([b+s,frame[j+k].x*aspect,-frame[j+k].y]);
  }
- return {pose:loc.slice(),pairs,upper};
+ // A visible ankle alone can be above the floor. Prefer the heel or tip on each side.
+ const soles=upper?null:[0,1].map(k=>{
+  if(!inside(27+k)||!inside(25+k))return null;
+  const foot=[29+k,31+k].filter(inside);
+  if(!foot.length)return null;
+  return [frame[27+k].x,Math.max(...foot.map(i=>frame[i].y))];
+ });
+ return {pose:loc.slice(),pairs,upper,soles};
 }
 function fit(pose,pairs){
  solve(pose);
@@ -263,6 +270,32 @@ function exportAnimation(keys){
  doc.animations.unshift({name:'Custom',channels,samplers});doc.buffers[0].byteLength=length;
  const json=new TextEncoder().encode(JSON.stringify(doc)),pad=new Uint8Array((-json.length)&3).fill(32),n=json.length+pad.length;
  return new Blob([new Uint32Array([0x46546c67,2,28+n+length,n,0x4e4f534a]),json,pad,new Uint32Array([length,0x004e4942]),...chunks],{type:'model/gltf-binary'});
+}
+
+// Skin the original mannequin into the room's reusable position buffer.
+// The lowest point defines the contact plane, including during a crouch.
+// Never overwrite a bind vertex or a pose owned by the DDD editor.
+function groundMesh(pose,out,baseY){
+ if(!pose||pose.length!==rest.length||!pose.every(Number.isFinite)||out.length!==positions.length)return null;
+ solve(pose);
+ let low=Infinity;
+ for(let i=0,j=0;i<positions.length;i+=3,j+=4){
+  const x=positions[i],y=positions[i+1],z=positions[i+2];
+  let X=0,Y=0,Z=0;
+  for(let k=j;k<j+4;k++){
+   const w=weights[k];if(w<.000001)continue;
+   const b=16*bones[k];
+   X+=w*(skin[b]*x+skin[b+4]*y+skin[b+8]*z+skin[b+12]);
+   Y+=w*(skin[b+1]*x+skin[b+5]*y+skin[b+9]*z+skin[b+13]);
+   Z+=w*(skin[b+2]*x+skin[b+6]*y+skin[b+10]*z+skin[b+14]);
+  }
+  out[i]=X;out[i+1]=Y;out[i+2]=Z;low=Math.min(low,Y);
+ }
+ const correction=-low-baseY;
+ if(!Number.isFinite(correction))return null;
+ for(let i=1;i<out.length;i+=3)out[i]+=correction;
+ const adjusted=pose.slice();adjusted[8]+=correction;
+ return adjusted;
 }
 
 function renderer(stage){
@@ -413,5 +446,5 @@ function software(canvas){
   draw(Math.cos(view.yaw),Math.sin(view.yaw),Math.cos(view.elev),Math.sin(view.elev),scale,width);
  },free(){if(!cpu)canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()}};
 }
-return {sample,rest,clips,points,drag,turn,track,fit,handles,renderer,exportAnimation};
+return {sample,rest,clips,points,drag,turn,track,fit,handles,renderer,exportAnimation,groundMesh};
 }

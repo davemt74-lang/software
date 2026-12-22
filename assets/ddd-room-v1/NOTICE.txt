@@ -1,0 +1,19 @@
+VP3 DDD room mapping dependencies
+
+The indoor depth model is the small Depth Anything V2 indoor model. This package
+includes the quantized ONNX graph from Rishabh12j under the Apache License 2.0.
+The original model was released by the Depth Anything authors. The ONNX weights
+are unchanged. Join metric-0.bin through metric-6.bin in numerical order to
+recover the original model. The worker checks its length and SHA-256 before use.
+
+https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf
+https://huggingface.co/Rishabh12j/depth-anything-v2-metric-indoor-small-ONNX
+Repository version inspected • 9997d351b740748a0e9d6fa9ccd307a2d7553732
+Model path • onnx/model_quantized.onnx
+SHA-256 • 8f2f0517c453c2f92020ba69bd954557d58e318a2aec9bb76dd8bbfd507b386e
+The license is in APACHE.txt.
+
+The WebAssembly inference runtime is ONNX Runtime Web 1.22.0 from Microsoft.
+The files are distributed unchanged from the npm package onnxruntime-web.
+The MIT license and third-party notices are in ORT-LICENSE.txt and ORT-THIRD-PARTY.txt.
+https://github.com/microsoft/onnxruntime/tree/v1.22.0

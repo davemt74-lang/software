@@ -3,6 +3,7 @@ import json
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 from collections import Counter
 from pathlib import Path
 
@@ -24,6 +25,18 @@ class Controls(unittest.TestCase):
 
     def cards(self,t):
         return self.book.finish(t,False,{r:0 for r in self.roles},[],self.faults,set())
+
+    def test_room_candidate_cannot_start_a_day(self):
+        branch = 'phase7/combined-room-motion-1345'
+        self.assertIn(branch, T['REHEARSAL_BRANCHES'])
+        with tempfile.TemporaryDirectory() as parent:
+            out = Path(parent) / 'unused'
+            with patch('subprocess.check_output', return_value=branch + '\n'), \
+                 patch.dict(T['run'].__globals__, run_isolated=self.fail), \
+                 patch('os.umask'):
+                with self.assertRaisesRegex(RuntimeError, 'Day on hold'):
+                    T['run'](out)
+            self.assertFalse(out.exists())
 
     def test_handoff_across_boundary(self):
         self.book.turn(7199,self.turn,'0')

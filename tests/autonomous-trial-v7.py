@@ -24,7 +24,11 @@ if str(ROOT/'tests') not in sys.path:
 from phase7.score import Book, TEAM
 from phase7.watch import make_pulse
 
-REHEARSAL_BRANCHES = ('phase7/testing-certification', 'phase7/combined-certification-1345')
+REHEARSAL_BRANCHES = (
+    'phase7/testing-certification',
+    'phase7/combined-certification-1345',
+    'phase7/combined-room-motion-1345',
+)
 DAY = 86400
 PERIOD = 30
 BOUNDS = (0, 2, 6, 10, 14, 18, 22, 24)

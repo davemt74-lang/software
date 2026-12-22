@@ -9,7 +9,9 @@ const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive
   'chat-model-picker-v1.js','coding-canvas-sidebar-v1.css',
   'chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
   'assets/ddd-human-v1.glb','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-editor-v1.js',
-  'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css'];
+  'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css',
+  'modules/ddd-room-v1.js','modules/ddd-room-view-v1.js','modules/ddd-room-mesh-v1.js',
+  'modules/ddd-room-motion-v1.js','assets/ddd-room-v1/studio.glb'];
 const body = new Map(await Promise.all(assets.map(async path => ['/'+path,await source(path)])));
 const catalog = (await source('includes/agent-specialist-catalog-v1.php')).toString().split('$rows = [')[1].split('];')[0];
 const labels = Object.fromEntries(Array.from(catalog.matchAll(/'([\w-]+)'=>\['([^']+)'/g),m=>[m[1],m[2]]));
@@ -1086,6 +1088,35 @@ try {
     await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));
     await open();await camera.waitFor();
     assert.doesNotMatch(await report(),/Previous MediaPipe attempt|MediaPipe body frames/);
+  });
+  await suite('Room controls in live DDD',async check=>{
+    const camera=locator('.ddd-motion [data-camera]'),room=locator('.ddd-motion [data-room]');
+    const viewer=locator('dialog[aria-label="Agent Eyes room mesh"]');
+    check(await room.isHidden(),'mapping is opt-in and requires a camera');
+    const before=await page.evaluate(()=>[probe.starts,probe.frames,probe.loads]);
+    await camera.click();await room.waitFor();
+    check(await room.isEnabled(),'camera unlocks mapping');
+    await page.setViewportSize({width:390,height:844});
+    await room.scrollIntoViewIfNeeded();
+    check(await room.evaluate(el=>{const box=el.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&el.scrollWidth<=el.clientWidth+1}),'mobile control fits');
+    await room.click();await viewer.waitFor();
+    check(await viewer.locator('[role=status]').innerText().then(t=>t.includes('Snapshot in')),'visible countdown');
+    await page.keyboard.press('Escape');await viewer.waitFor({state:'detached'});
+    check(await dashboard.isVisible()&&await room.isEnabled(),'Escape leaves dashboard and camera open');
+    await room.click();await viewer.locator('[data-sample]').click();
+    await viewer.locator('#track').waitFor();
+    check(await viewer.locator('.meta b').innerText()==='Sample studio','sample studio before capture');
+    check(await page.evaluate(([n,f,l])=>probe.starts===n+1&&probe.frames===f&&probe.loads===l,before),'no new camera, frame or pose request');
+    await viewer.locator('#track').click();
+    await page.waitForFunction(()=>document.querySelector('.ddd-motion').dataset.poseStage==='tracking');
+    check(await viewer.locator('#track').getAttribute('aria-pressed')==='true','room shares the DDD tracker');
+    await viewer.locator('#backBtn').click();
+    check(await locator('.ddd-motion [data-pipe]').getAttribute('aria-checked')==='false'&&await room.isEnabled(),'return to DDD releases the room tracker');
+    await room.click();await page.evaluate(()=>probe.context.conversation_id=60);
+    await viewer.waitFor({state:'detached'});
+    check(await dashboard.isVisible()&&!mutations.length,'chat boundary cancels without uploads');
+    await page.evaluate(()=>probe.context.conversation_id=59);
+    await camera.click();await locator('[data-initiative-debug-close]').click();
   });
   await suite('Connected equipment and Chat model choices',async check=>{
     let owned=false,connected=true,bad=false,inventories=0;

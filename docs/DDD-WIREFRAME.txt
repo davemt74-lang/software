@@ -114,3 +114,34 @@ Windows webcam acceptance
 7. To exercise the Cloud copy on vp3.me, block only */pinch/vendor/* in
    DevTools on a fresh page before enabling tracking. Confirm Cloud in
    diagnostics and no public pose requests. Remove the block and reload.
+
+Room mapping and motion
+In a saved Chat, open live DDD and start the Agent Eyes camera. Select Map room.
+Choose Use sample room during the five-second countdown to try the studio
+without taking a room snapshot. To map your own room, point the camera at a
+well-lit area with open floor. Step to one side and let the timer finish, or
+select Capture now. Cancel stops the countdown or the running worker.
+
+Keep the camera still and return to the same spot for Track motion. Stand
+still briefly with both feet visible. Shoulder and arm motion can continue
+while seated. The avatar stays in place when feet are hidden. Recenter sets
+your current stance as the reference. The sample studio uses relative motion.
+If the camera moves, map again. The mesh only estimates visible surfaces from
+one view. It cannot measure safe walking space, exact room sizes or distances.
+A frame without a clear floor can still produce an exportable mesh.
+
+Switch between Camera, Top and 3D on a captured room. Drag to orbit, pinch or
+scroll to zoom. Save GLB downloads a copy of the mesh with the current pose.
+This can reveal the shape of your room. The mapping tool stores no video,
+landmark history or snapshot on the server. Agent Eyes keeps its usual
+independent permissions and behavior. Closing the room stops tracking it
+started. Unlink motion leaves a previously running DDD tracker active.
+
+The room files load only after Map room. Keep assets/ddd-room-v1/ intact,
+including .htaccess, all seven metric-*.bin parts, the WebAssembly runtime,
+studio.glb and the license files. Serve .bin as application/octet-stream and
+.js, .mjs and .wasm as described above. The worker checks the assembled
+27,284,935-byte model before inference. A missing or corrupt part is reported
+and the sample studio remains available. New room tracking uses same-origin
+Pinch or the bundled Cloud MediaPipe installation. A tracker already running
+in DDD is shared. No second camera connection is requested.

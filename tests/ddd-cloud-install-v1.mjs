@@ -108,3 +108,27 @@ try{
  assert.equal(await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));return ctrl.status().enabled}),false);
  console.log('PASS six assets, header faults, repair, permission denial, local inference, blur');
 }finally{await browser.close()}
+
+// Keep these checks in Cloud's existing DDD installation job. Check the model
+// as delivered, including order, independently of the per-file manifest.
+const room='assets/ddd-room-v1/';
+const roomSums=(await read(room+'SHA256SUMS.txt')).toString().trim().split('\n');
+const digest=createHash('sha256');
+const components=new Map();
+for(const line of roomSums){
+ const [expected,name]=line.split('  '),bytes=await read(room+name);
+ assert.equal(createHash('sha256').update(bytes).digest('hex'),expected,name);
+ components.set(name,bytes);
+}
+for(let index=0;index<7;index++)digest.update(components.get('metric-'+index+'.bin'));
+const expected='8f2f0517c453c2f92020ba69bd954557d58e318a2aec9bb76dd8bbfd507b386e';
+assert.equal(digest.digest('hex'),expected);
+const worker=(await read(room+'depth-worker.js')).toString();
+assert.ok(worker.includes(expected)&&!worker.includes('metric.onnx'));
+assert.equal(components.get('studio.glb').toString('ascii',0,4),'glTF');
+assert.ok(WebAssembly.validate(components.get('ort-wasm-simd-threaded.wasm')));
+const roomRules=(await read(room+'.htaccess')).toString();
+for(const rule of ['text/javascript .mjs .js','application/wasm .wasm','application/octet-stream .bin'])assert.ok(roomRules.includes('AddType '+rule));
+console.log('PASS indoor model, runtime, sample scene and room MIME types');
+await import('./ddd-room-mesh-v1.mjs');
+await import('./ddd-room-motion-v1.mjs');

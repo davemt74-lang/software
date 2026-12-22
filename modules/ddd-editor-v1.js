@@ -257,6 +257,7 @@ export function studio(config){
  }
  const showMeters=startupMeters($('feedback'));
  let mappedCount=0;
+ let roomListener=null;
  function showStatus(){
   const s=body.status();
   showMeters(s);
@@ -270,18 +271,21 @@ export function studio(config){
   if(previousStatus!==s.message){tipUntil=0;previousStatus=s.message}
   if(performance.now()>=tipUntil)$('status').textContent=s.message;
   if(embedded)config.status(s,text);
+  roomListener?.status(s);
   dirty=true;
  }
  let poseAt=0;
- const body=bodyController({eyes,maskVisible:()=>wantMask,paintFrame:config.paintFrame,allowed:()=>!suspended&&live()&&(opened||!config.paused()),owner,agent,conversation,local:base,rig,signal,onChange:showStatus,
+ const body=bodyController({eyes,maskVisible:()=>wantMask&&!roomListener,paintFrame:config.paintFrame,allowed:()=>!suspended&&live()&&(opened||!config.paused()),owner,agent,conversation,local:base,rig,signal,onChange:showStatus,
   onPose(data,mask,aspect){
-   if(!data){camPose=outline=null;dirty=true;return null}
+   if(!data){camPose=outline=null;dirty=true;roomListener?.frame(null);return null}
    // A fixed blend adds visible lag to slow webcam feeds. Use elapsed
    // time so a stale shoulder pose cannot pull a fresh pose backwards.
    const now=performance.now(),blend=Math.min(1,1-Math.exp(-Math.max(1,now-poseAt)/94));
    camPose=camPose?mixPose(camPose,data.pose,blend):data.pose;
    poseAt=now;
    outline=mask?{mask,aspect,fit:rig.fit(camPose,data.pairs)}:null;
+   // A single in-memory subscriber shares the existing solve. No mask, RGB or video leaves the tracker.
+   roomListener?.frame({pose:camPose,pairs:data.pairs,upper:data.upper,soles:data.soles,aspect});
    mappedCount=data.pairs.length;
    dirty=true;return camPose;
   }});
@@ -352,7 +356,8 @@ export function studio(config){
   if(tipUntil&&now>=tipUntil){tipUntil=0;showStatus()}
   const enabled=!document.hidden&&live()&&(opened||config.enabled());
   if(body.tracking()&&(!live()||document.hidden||suspended||(!opened&&config.paused())))body.off();
-  if(!visible||!live()||document.hidden||suspended)return;
+  // A full-screen room owns drawing while subscribed. Keep acquisition running.
+  if(!visible||!live()||document.hidden||suspended||roomListener)return;
   const moving=enabled&&(opened?playing:animating)&&!body.tracking();
   if(moving&&duration()>0){phase=(phase+delta*rate/duration())%1;pose=sample();dirty=true}
   if(rotation&&enabled){view.yaw+=delta*.56;dirty=true}
@@ -468,7 +473,23 @@ export function studio(config){
  },{once:true});
  if(embedded){animating=true;view.yaw=rad*15;view.elev=rad*4}
  selected=7;list();resize();showStatus();render();raf=requestAnimationFrame(tick);
- return {open,close,pipe,camera:()=>void body.toggleCamera(),mask:actions.mask,view:cameraView,metrics:body.metrics,
+ const roomMotion={
+  rig,
+  connect(consumer,life){
+   if(life.aborted||signal.aborted||roomListener||!live())throw Error('Return to your active DDD camera.');
+   const owned=!body.tracking();
+   roomListener=consumer;
+   life.addEventListener('abort',()=>{
+    if(roomListener!==consumer)return;
+    roomListener=null;dirty=true;
+    if(owned&&body.tracking())body.off();
+   },{once:true});
+   if(owned)void body.toggle(true);
+   else consumer.status(body.status());
+   return owned
+  }
+ };
+ return {open,close,pipe,roomMotion,camera:()=>void body.toggleCamera(),mask:actions.mask,view:cameraView,metrics:body.metrics,
   choose:name=>{choose(name,false);animating=true},
   suspend:value=>{suspended=value;if(value){body.release();if(opened)close()}dirty=true},
   haltTracking:()=>body.off()};

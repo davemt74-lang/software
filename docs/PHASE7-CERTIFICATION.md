@@ -1,6 +1,6 @@
 # VP3 Cloud • Phase 7 testing and certification
 
-Both `phase7/testing-certification` and `phase7/combined-certification-1345` accept short rehearsals and block the day command. Keep all prior recordings intact. The combined branch contains the Cloud application, DDD, reliability updates and the test kit.
+The branches `phase7/testing-certification`, `phase7/combined-certification-1345` and `phase7/combined-room-motion-1345` accept short rehearsals and block the day command. Keep all prior recordings intact. The Room Motion candidate adds camera and depth processing to the combined Cloud application, DDD, reliability updates and test kit.
 
 ## Rehearsal
 
