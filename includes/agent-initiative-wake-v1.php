@@ -44,14 +44,15 @@ function vp3_initiative_wake_launch_v1(string $key):bool
     if(!$php['detected'])return false;
     // Use literal shell source. Pass each argument separately, close all HTTP
     // descriptors and wait only for the launcher. Cron can collect a missed wake.
-    $command=['/bin/sh','-c','"$1" "$2" "$3" </dev/null >/dev/null 2>&1 &',
+    $command=['/bin/sh','-c','"$1" -d register_argc_argv=1 "$2" "$3" </dev/null >/dev/null 2>&1 &',
         'vp3-initiative',$php['path'],STONEFELLOW_ROOT.'/agent-initiative-worker-v1.php',$key];
     $io=[['file','/dev/null','r'],['file','/dev/null','a'],['file','/dev/null','a']];
     $process=@proc_open($command,$io,$pipes,STONEFELLOW_ROOT);
     return is_resource($process)&&proc_close($process)===0;
 }
 
-function vp3_initiative_wake_request_v1(PDO $pdo,array $user,int $agent,int $cid,string $revision,bool $privateOnly):array
+function vp3_initiative_wake_request_v1(PDO $pdo,array $user,int $agent,int $cid,string $revision,bool $privateOnly,
+    bool $pickup=false,int $committedId=0):array
 {
     $context=vp3_initiative_in_scope_v1($user,$agent,
         static fn()=>vp3_initiative_runtime_context_v1($pdo,$user,$agent,$cid));
@@ -60,6 +61,12 @@ function vp3_initiative_wake_request_v1(PDO $pdo,array $user,int $agent,int $cid
     if(($policy['conversation_id']??null)!==$cid||($policy['revision']??null)!==$revision)
         throw new RuntimeException('Initiative settings changed.',409);
     $owner=(int)$context['user']['id'];
+    $approval=0;
+    if($pickup){
+        require_once __DIR__.'/agent-initiative-response-v1.php';
+        $approval=vp3_response_due_v1($pdo,$owner,$agent,$policy,$committedId);
+        if(!$approval)return ['ok'=>true,'reason'=>'no_work'];
+    }
     $path=vp3_initiative_wake_path_v1($owner,$agent,$cid);
     // One lock across tabs and delivery modes. Never upgrade a private request.
     $guard=request_performance_tick_guard_v1($owner,$agent,$cid,false);
@@ -74,15 +81,23 @@ function vp3_initiative_wake_request_v1(PDO $pdo,array $user,int $agent,int $cid
         $old=vp3_initiative_wake_read_v1($path.'.pending');
         $last=vp3_initiative_wake_read_v1($path.'.status');
         $same=($old['revision']??null)===$revision;
-        if($same&&($old['attempt']??0)>$now-15)return ['ok'=>true,'reason'=>'queued'];
+        // Promote one ordinary pending check to a scoped approval. An older
+        // pending approval retains its place and its original privacy mode.
+        $pending=$same&&($old['queued']??0)>$now-300;
+        if($pending&&!empty($old['approval']))$approval=$old['approval'];
+        $promote=$approval>0&&empty($old['approval']);
+        if($pending&&!$promote&&($old['attempt']??0)>$now-15)return ['ok'=>true,'reason'=>'queued'];
         // A completed step may have queued another approved action. Keep
         // the normal cooldown after a failure, idle check or unavailable route.
         $cooldown=($last['state']??null)==='completed'?5:10;
-        if(($last['revision']??null)===$revision&&($last['finished']??0)>$now-$cooldown)
+        $fresh=$approval>0&&($last['approval']??0)!==$approval;
+        if(!$fresh&&($last['revision']??null)===$revision&&($last['finished']??0)>$now-$cooldown)
             return ['ok'=>true,'reason'=>'already_running']+vp3_initiative_wake_delivery_v1($last,$privateOnly);
-        $queued=$same&&($old['queued']??0)>$now-300?$old['queued']:$now;
-        $private=$privateOnly||($same&&$queued!==$now&&!empty($old['private']));
-        vp3_initiative_wake_write_v1($path.'.pending',compact('owner','agent','cid','revision','private','queued')+['attempt'=>$now]);
+        $queued=$pending?$old['queued']:$now;
+        $private=$privateOnly||($pending&&!empty($old['private']));
+        $hint=compact('owner','agent','cid','revision','private','queued')+['attempt'=>$now];
+        if($approval)$hint['approval']=$approval;
+        vp3_initiative_wake_write_v1($path.'.pending',$hint);
         $delivery=($last['revision']??null)===$revision?vp3_initiative_wake_delivery_v1($last,$privateOnly):[];
     }finally{fclose($guard);}
     try{$launched=vp3_initiative_wake_launch_v1(basename($path));}
@@ -117,14 +132,36 @@ function vp3_initiative_wake_consume_v1(PDO $pdo,string $key):string
             ||!is_int($hint['queued']??null)||$hint['queued']<time()-300||$hint['queued']>time()){
             @unlink($path.'.pending');return 'expired';
         }
+        $approval=$hint['approval']??0;
+        if(!is_int($approval)||$approval<0){@unlink($path.'.pending');return 'invalid';}
         $started=time();
-        vp3_initiative_wake_write_v1($path.'.status',compact('revision','started')+['state'=>'running']);
+        $queued=$hint['queued'];
+        $record=compact('revision','queued','started','approval');
+        vp3_initiative_wake_write_v1($path.'.status',$record+['state'=>'running']);
         if(!@unlink($path.'.pending'))throw new RuntimeException('Cannot claim work.');
         $state='failed';$sync=false;
         try{
             $user=agent_cognitive_loop_v310_user($owner);
             if(!$user||!has_permission('chat.access',$user))return $state='revoked';
-            $result=vp3_initiative_pump_v1($pdo,$user,$agent,$cid,$revision,allowDelivery:!$hint['private']);
+            if($approval){
+                require_once __DIR__.'/agent-initiative-response-v1.php';
+                $result=vp3_response_execute_v1($pdo,$user,$agent,$cid,$revision,$approval,!$hint['private']);
+            }else{
+                $result=vp3_initiative_pump_v1($pdo,$user,$agent,$cid,$revision,allowDelivery:!$hint['private']);
+            }
+            $record['run']=(int)($result['run_id']??0);
+            if(!empty($result['ok'])&&($result['step']??'')==='assessment'&&$record['run']>0){
+                // One bounded continuation, using the current Chat lock. The
+                // original worker remains the fallback on interruption.
+                try{
+                    require_once __DIR__.'/agent-initiative-response-v1.php';
+                    $child=vp3_response_child_v1($pdo,$user,$agent,$cid,$revision,$record['run'],!$hint['private']);
+                    if($child!==null){
+                        $record['child']=(int)($child['run_id']??0);
+                        $result=$child;
+                    }
+                }catch(Throwable){$record['continuation']='deferred';}
+            }
             $state=vp3_initiative_tick_reason_v1($result['reason']??null);
             $sync=!$hint['private']&&($result['ok']??false)===true&&in_array($result['step']??null,['preparation','saved_delivery'],true);
             return $state;
@@ -136,7 +173,7 @@ function vp3_initiative_wake_consume_v1(PDO $pdo,string $key):string
             }
             return $state;
         }finally{
-            vp3_initiative_wake_write_v1($path.'.status',compact('revision','started','state','sync')+['finished'=>time()]);
+            vp3_initiative_wake_write_v1($path.'.status',$record+compact('state','sync')+['finished'=>time()]);
         }
     }finally{fclose($lock);}
 }
@@ -175,5 +212,15 @@ function vp3_initiative_wake_status_v1(int $owner,int $agent,int $cid,string $re
             :vp3_initiative_tick_reason_v1($last['state']??null);
         if(in_array($last['state']??null,['failed','revoked'],true))$state=$last['state'];
     }
-    return ['state'=>$state,'at'=>$at>0?gmdate(DATE_ATOM,$at):''];
+    $out=['state'=>$state,'at'=>$at>0?gmdate(DATE_ATOM,$at):''];
+    if(($last['revision']??null)===$revision){
+        foreach(['run','child','approval'] as $key)if(is_int($last[$key]??null)&&$last[$key]>0)$out[$key]=$last[$key];
+        if(($last['continuation']??'')==='deferred')$out['continuation']='deferred';
+        $queue=$last['queued']??0;$start=$last['started']??0;$done=$last['finished']??0;
+        if(is_int($queue)&&is_int($start)&&$queue>0&&$start>=$queue&&$start<=time()){
+            $out['dispatch_seconds']=$start-$queue;
+            if(is_int($done)&&$done>=$start&&$done<=time())$out['work_seconds']=$done-$start;
+        }
+    }
+    return $out;
 }

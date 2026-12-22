@@ -571,6 +571,14 @@ function vp3_initiative_enqueue_v1(PDO $pdo,array $user,string $capability,array
         require_once __DIR__.'/agent-meeting-research-v1.php';
         vp3_meeting_research_link_new_run_v1($pdo,$live,$run,$payload);
     }
+    // The surrounding transaction may still roll back. Dispatch only after
+    // the write request finishes and the exact approved row can be read back.
+    if(PHP_SAPI!=='cli'&&($_SERVER['REQUEST_METHOD']??'')==='POST'){
+        try{
+            require_once __DIR__.'/agent-initiative-response-v1.php';
+            vp3_response_after_commit_v1($pdo,$live,$payload['binding'],$run);
+        }catch(Throwable){} // A missed hint never invalidates a durable job.
+    }
     return true;
 }
 
@@ -2458,6 +2466,12 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $receipt=vp3_initiative_followthrough_transaction_v1($pdo,$commit);
         }
         else{$pdo->beginTransaction();$receipt=$commit();$pdo->commit();}
+        if(defined('VP3_SCHEDULE_SECONDS_V1')&&$run['capability_key']==='initiative.plan'&&!isset($payload['opportunity_lane'])){
+            try{
+                require_once __DIR__.'/agent-initiative-response-v1.php';
+                vp3_response_minute_v1($pdo,$user,$payload['binding'],(int)$run['id']);
+            }catch(Throwable){} // The completed assessment and jobs are already durable.
+        }
         return ['ok'=>true,'reason'=>'completed','receipt'=>$receipt];
     }catch(Throwable $e){
         if($pdo->inTransaction())$pdo->rollBack();

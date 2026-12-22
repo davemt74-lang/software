@@ -88,12 +88,20 @@ function vp3_chat_fast_open_v1(string $html):string
     foreach($scripts as $file)$sources[parse_url(url('/'.$file),PHP_URL_PATH)]=$file;
     $optional=[];
     foreach($styles as $file)$optional[parse_url(url('/'.$file),PHP_URL_PATH)]=true;
+    // Leave network slots for saved history, the composer and the first
+    // activity check. Keep deferred modules in their original execution order.
+    $secondary=[];
+    foreach(['chat-email-composer-v1.js','chat-email-followthrough-v1.js','gmail-email-display-v1.js',
+        'gmail-inbox-initial-v1.js','gmail-email-capture-v1.js','chat-gmail-capture-v1.js','gmail-documents-v1.js',
+        'chat-email-v1.js','email-writing-preferences-v1.js','chat-agent-development-v1.js',
+        'production-video-v1.js','production-shot-match.js','production-specialist-v1.js'] as $file)
+        $secondary[parse_url(url('/'.$file),PHP_URL_PATH)]=true;
     $main=parse_url(url('/chat.js'),PHP_URL_PATH);
     $youtube=parse_url(url('/chat-youtube-v1.js'),PHP_URL_PATH);
     $hasChatYoutube=str_contains($html,'<script src="'.url('/chat-youtube-v1.js').'?');
     $lateStyles=[];$latePlayer='';
     $out=preg_replace_callback('~<script\b([^<>]*?) src="([^"]+)"([^<>]*)></script>|<link rel="stylesheet"[^<>]*? href="([^"]+)">~i',
-        static function(array $m)use($sources,$optional,$critical,$main,&$seen,$last,$youtube,$hasChatYoutube,&$lateStyles,&$latePlayer):string{
+        static function(array $m)use($sources,$optional,$critical,$secondary,$main,&$seen,$last,$youtube,$hasChatYoutube,&$lateStyles,&$latePlayer):string{
             $end=$m[0][1]+strlen($m[0][0]);
             $m=array_column($m,0);
             if(isset($m[4])){
@@ -119,6 +127,8 @@ function vp3_chat_fast_open_v1(string $html):string
                 $seen[$path]=true;
             }
             if($path===$main)return '<script fetchpriority="high" '.substr($m[0],8);
+            if(isset($secondary[$path])&&str_contains($m[0],' defer')&&!str_contains($m[0],'fetchpriority'))
+                return '<script fetchpriority="low" '.substr($m[0],8);
             if(!isset($sources[$path])||preg_match('/\b(?:async|defer|type)\b/i',$m[1].$m[3]))return $m[0];
             $file=dirname(__DIR__).'/'.$sources[$path];
             $body=is_readable($file)?file_get_contents($file):false;

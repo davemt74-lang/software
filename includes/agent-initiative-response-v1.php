@@ -1,0 +1,220 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Pick only committed, due work from the same priority order as the existing
+ * pump. A hint does not authorize a claim. Do not project a goal or a lease.
+ */
+function vp3_response_due_v1(PDO $pdo,int $owner,int $agent,array $binding,int $exact=0,int $parent=0): int
+{
+    if($pdo->inTransaction()||empty($binding['enabled']))return 0;
+    $runs=vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,claimableOnly:true);
+    foreach($runs as $run){
+        $id=(int)$run['id'];
+        if($run['status']!=='approved'||$id<1||($exact&&$id!==$exact)
+            ||!empty($run['pause_requested_at'])||!empty($run['lease_owner'])||!empty($run['current_action_id']))continue;
+        if($parent){
+            $goal=json_decode((string)$run['goal'],true);
+            if($run['capability_key']!=='initiative.prepare'||($goal['ob1_assessment_run_id']??null)!==$parent)continue;
+            // Voice check-ins need the next live activity sample. Multi-call
+            // research needs its own pass and transport budget.
+            if(in_array($goal['tool']??null,['chat.check_in','topic.research'],true))continue;
+        }
+        return $id;
+    }
+    return 0;
+}
+
+/** One attempt per request and Chat. Rollbacks, superseded policies and already
+ * claimed rows are discarded at shutdown. The HTTP process never runs a job. */
+function vp3_response_after_commit_v1(PDO $pdo,array $user,array $binding,int $id):void
+{
+    static $scheduled=[];
+    if(PHP_SAPI==='cli'||($_SERVER['REQUEST_METHOD']??'')!=='POST'||$id<1)return;
+    $agent=vp3_initiative_binding_agent_v1($binding);
+    $cid=$binding['conversation_id'];
+    $revision=$binding['revision'];
+    $key=$user['id'].'/'.$agent.'/'.$cid.'/'.$revision;
+    if(isset($scheduled[$key])||count($scheduled)>=3)return;
+    $scheduled[$key]=true;
+    register_shutdown_function(static function()use($pdo,$user,$agent,$cid,$revision,$id):void{
+        try{
+            if($pdo->inTransaction())return;
+            if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+            require_once __DIR__.'/agent-initiative-runtime-v1.php';
+            require_once __DIR__.'/request-performance.php';
+            require_once __DIR__.'/agent-initiative-wake-v1.php';
+            vp3_initiative_wake_request_v1($pdo,$user,$agent,$cid,$revision,true,true,$id);
+        }catch(Throwable){
+            // The durable queue and scheduled worker remain authoritative.
+        }
+    });
+}
+
+/** CLI only. Never use a stale approval to discover or start other work. */
+function vp3_response_execute_v1(PDO $pdo,array $user,int $agent,int $cid,string $revision,int $runId,bool $deliver):array
+{
+    if(PHP_SAPI!=='cli'||$runId<1||$pdo->inTransaction())return ['ok'=>false,'reason'=>'blocked'];
+    return vp3_initiative_in_scope_v1($user,$agent,static function()use($pdo,$user,$agent,$cid,$revision,$runId,$deliver):array{
+        $context=vp3_initiative_runtime_context_v1($pdo,$user,$agent,$cid);
+        $binding=$context['policy'];
+        if(empty($binding['enabled']))return ['ok'=>true,'reason'=>'off'];
+        if(($binding['conversation_id']??null)!==$cid||($binding['revision']??null)!==$revision)
+            throw new RuntimeException('Initiative settings changed.',409);
+        $live=vp3_initiative_access_v1($pdo,$context['user'],$binding);
+        $owner=(int)$live['id'];
+        if(!has_permission('chat.access',$live))return ['ok'=>false,'reason'=>'blocked'];
+        if(!vp3_response_due_v1($pdo,$owner,$agent,$binding,$runId))return ['ok'=>true,'reason'=>'no_work'];
+        $active=$pdo->prepare("SELECT COUNT(*) FROM agent_workflow_runs WHERE owner_user_id=? AND status='executing'
+            AND lease_owner LIKE ? AND lease_expires_at>=UTC_TIMESTAMP()");
+        $active->execute([$owner,'cloud:u'.$owner.':%']);
+        if((int)$active->fetchColumn()>=4)return ['ok'=>true,'reason'=>'at_capacity'];
+        // Preserve the saved-only path for locally verified findings. Block
+        // model work until a real preflight approves the configured route.
+        if(!function_exists('vp3_initiative_inference_health_v1'))require_once __DIR__.'/agent-initiative-model-v1.php';
+        $route=vp3_initiative_inference_health_v1($pdo,$live,$agent,true,false);
+        if(empty($route['ready'])){
+            $saved=vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$binding,pending:true,savedOnly:true,coordinationOnly:true,claimableOnly:true);
+            if(!in_array($runId,array_map('intval',array_column($saved,'id')),true))
+                return ['ok'=>false,'reason'=>$route['reason']??'blocked'];
+        }
+        $live=vp3_initiative_access_v1($pdo,$live,$binding);
+        $claim=agent_job_claim_run_v1900($pdo,$live,$runId,'cloud',agent_worker_cloud_worker_id_v1910($owner),180);
+        if(!$claim)return ['ok'=>true,'reason'=>'already_running'];
+        $result=vp3_initiative_execute_v1($pdo,$live,$claim,allowDelivery:$deliver);
+        $step=($claim['action']['capability_key']??'')==='initiative.plan'?'assessment':'preparation';
+        return ['ok'=>!empty($result['ok']),'reason'=>$result['reason']??'failed','step'=>$step,'run_id'=>$runId];
+    });
+}
+
+/** Follow one freshly assigned specialist, on the same CLI pass, after OB1
+ * commits its result. No recursion, no sleep, no unrelated queue scan. */
+function vp3_response_child_v1(PDO $pdo,array $user,int $agent,int $cid,string $revision,int $parent,bool $deliver):?array
+{
+    if(PHP_SAPI!=='cli'||$parent<=0||$pdo->inTransaction())return null;
+    $binding=vp3_initiative_policy_v1($user,$agent);
+    if(empty($binding['enabled'])||$binding['revision']!==$revision||$binding['conversation_id']!==$cid)return null;
+    $child=vp3_response_assignment_v1($pdo,(int)$user['id'],$agent,$binding,$parent);
+    if(!$child)return null;
+    return vp3_response_execute_v1($pdo,$user,$agent,$cid,$revision,$child,$deliver);
+}
+
+/** Both sides of the handoff must agree. A reference inside a child goal alone
+ * cannot turn another job into a continuation of a successful assessment. */
+function vp3_response_assignment_v1(PDO $pdo,int $owner,int $agent,array $binding,int $parent):int
+{
+    if($parent<1||$pdo->inTransaction())return 0;
+    $child=vp3_response_due_v1($pdo,$owner,$agent,$binding,parent:$parent);
+    if(!$child)return 0;
+    foreach(vp3_initiative_runtime_assessment_rows_v1($pdo,$owner,$agent,$binding,true,false) as $row){
+        if((int)$row['id']!==$parent)continue;
+        $assessment=vp3_initiative_runtime_assessment_v1($row);
+        $assigned=json_decode((string)$row['result_json'],true)['ob1_assignment_run_ids']??null;
+        if(!$assessment||!is_array($assigned)||!array_is_list($assigned)||count($assigned)!==$assessment['queued']
+            ||count(array_unique($assigned))!==count($assigned)
+            ||array_filter($assigned,static fn($id)=>!is_int($id)||$id<1))return 0;
+        return in_array($child,$assigned,true)?$child:0;
+    }
+    return 0;
+}
+
+/** Remember at most one completed OB1 assessment in the short scheduled pass.
+ * Reuse its existing one-hint drain after the shared lock has been released.
+ * No additional timer, loop or recursive worker launch. */
+function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,int $parent=0):void
+{
+    static $candidate=null;
+    if(PHP_SAPI!=='cli'||!defined('VP3_SCHEDULE_SECONDS_V1')||$pdo->inTransaction())return;
+    if($user!==null){
+        if($parent>0&&$binding!==null)$candidate??=[$user,$binding,$parent];
+        return;
+    }
+    if(!$candidate)return;
+    [$live,$policy,$id]=$candidate;
+    $candidate=null;
+    $agent=vp3_initiative_binding_agent_v1($policy);
+    $child=vp3_response_assignment_v1($pdo,(int)$live['id'],$agent,$policy,$id);
+    if($child)vp3_initiative_wake_request_v1($pdo,$live,$agent,$policy['conversation_id'],$policy['revision'],true,true,$child);
+}
+
+/** A bounded projection for the current authenticated DDD view. The caller
+ * supplies the same exact policy-filtered rows as the work display. */
+function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array $runs,int $now):array
+{
+    $rows=array_slice(array_column($runs,null,'id'),0,8,true);
+    if(!$rows)return [];
+    $marks=implode(',',array_fill(0,count($rows),'?'));
+    $q=$pdo->prepare("SELECT a.run_id,a.status,a.capability_key,a.attempt_count,a.completed_at,a.error_class,
+            p.id AS proof,p.result_json FROM agent_workflow_actions a
+        LEFT JOIN agent_workflow_receipts p ON p.owner_user_id=a.owner_user_id AND p.run_id=a.run_id
+            AND p.action_id=a.id AND p.executor='cloud' AND p.attempt_no=a.attempt_count
+            AND p.error_class=a.error_class AND p.status=a.status
+            AND (HEX(p.result_json)=HEX(a.result_json) OR (p.result_json IS NULL AND a.result_json IS NULL))
+        WHERE a.owner_user_id=? AND a.run_id IN ($marks) AND a.sequence_no=1 AND a.execution_target='cloud'");
+    $q->execute([$owner,...array_keys($rows)]);
+    $actions=array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'run_id');
+    $result=$posts=[];
+    $date=static fn(int $at):string=>gmdate(DATE_ATOM,$at);
+    foreach($rows as $id=>$run){
+        if((int)$run['owner_user_id']!==$owner||(int)$run['agent_id']!==$agent
+            ||(json_decode((string)$run['goal'],true)['binding']['conversation_id']??null)!==$cid)continue;
+        $state=$run['status'];
+        if(!in_array($state,['approved','executing','completed','failed','paused','cancelled','approval_pending','queued'],true))continue;
+        $action=$actions[$id]??[];
+        $entry=['run_id'=>(int)$id,'specialist'=>vp3_initiative_runtime_job_specialist_v1($run),
+            'kind'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation',
+            'state'=>$state,'attempts'=>(int)$run['attempt_count'],'receipt'=>false];
+        $queued=(int)($run['created_epoch']??0);
+        $start=agent_job_utc_timestamp_v1900($run['started_at']??null);
+        $end=agent_job_utc_timestamp_v1900($action['completed_at']??null);
+        $due=agent_job_utc_timestamp_v1900($run['next_attempt_at']??null);
+        if($queued>0&&$queued<=$now){
+            $entry['queued_at']=$date($queued);
+            if($start>=$queued&&$start<=$now)$entry['pickup_seconds']=$start-$queued;
+            elseif(!$start&&$state==='approved'&&$due<=$now)$entry['waiting_seconds']=$now-max($queued,$due);
+        }
+        if($start>0&&$start<=$now)$entry['started_at']=$date($start);
+        if($state==='approved'&&$due>$now)$entry['due_at']=$date($due);
+        if(in_array($state,['completed','failed'],true)&&!empty($action['proof'])&&$action['status']===$state
+            &&$action['capability_key']===$run['capability_key']&&(int)$action['attempt_count']===$entry['attempts']
+            &&($state==='completed'?($action['error_class']===''&&$end===agent_job_utc_timestamp_v1900($run['completed_at']??null)):
+                ($action['error_class']!==''&&$action['error_class']===$run['last_error_class']))
+            &&$end>0&&$end<=$now&&$end>=max($start,$queued)){
+            $entry['receipt']=true;
+            $entry['finished_at']=$date($end);
+            if($start>0)$entry['elapsed_seconds']=$end-$start;
+            $data=json_decode((string)$action['result_json'],true);
+            if($state==='completed'&&$entry['kind']==='preparation'){
+                $delivery=$data['initiative_delivery']??null;
+                $entry['delivery']=in_array($delivery,['pending','private','withheld'],true)?$delivery:'unverified';
+                $msg=$data['initiative_message_id']??null;
+                if($delivery==='delivered'&&(is_int($msg)||is_string($msg))&&(int)$msg>0&&(string)(int)$msg===(string)$msg)
+                    $posts[(int)$msg]=$id;
+            }
+            if($state==='failed')$entry['reason']=vp3_initiative_tick_reason_v1($action['error_class']);
+        }
+        $result[$id]=$entry;
+    }
+    if($posts){
+        $marks=implode(',',array_fill(0,count($posts),'?'));
+        $sent=vp3_initiative_db_wall_epoch_sql_v1($pdo,'m.created_at');
+        $q=$pdo->prepare("SELECT m.id,m.context_json,$sent AS posted_epoch FROM chat_messages m
+            JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=?
+            WHERE m.conversation_id=? AND m.role='assistant' AND m.user_id IS NULL AND m.id IN ($marks)");
+        $q->execute([$owner,$cid,...array_keys($posts)]);
+        foreach($q as $post){
+            $id=$posts[(int)$post['id']];
+            $info=json_decode((string)$post['context_json'],true);
+            $work=$info['initiative_work']??null;
+            $at=(int)$post['posted_epoch'];
+            if(($info['source']??null)!=='agent_initiative'||($info['initiative_run_id']??null)!==$id
+                ||($work['run_id']??null)!==$id||($work['owner_user_id']??null)!==$owner
+                ||($work['agent_id']??null)!==$agent||($work['conversation_id']??null)!==$cid
+                ||$at<=0||$at>$now||$at<(int)($rows[$id]['created_epoch']??0))continue;
+            $result[$id]['delivery']='posted';
+            $result[$id]['posted_at']=$date($at);
+            $result[$id]['message_id']=(int)$post['id'];
+        }
+    }
+    return array_values($result);
+}

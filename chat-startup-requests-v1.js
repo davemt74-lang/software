@@ -60,7 +60,7 @@
   const samePage=()=>window.STONEFELLOW_CHAT?.userId===owner&&window.STONEFELLOW_CHAT?.agentId===agent
     &&window.STONEFELLOW_CHAT?.workingAttentionBinding===binding;
   let ready=false,active=0,peak=0,scheduled=0,retired=false;
-  let nextShortcut=0,openedAt=Infinity,leaving=false,ramp,resumeTimer,navigationTimer;
+  let firstActivity=true,nextShortcut=0,openedAt=Infinity,leaving=false,ramp,resumeTimer,navigationTimer;
   const warming=()=>performance.now()<openedAt+2000;
   let joined=0,cancelled=0,timedOut=0,waitMax=0,overflow=0;
   const runningReads=new Set(),queue=new Set(),inflight=new Map(),initial=new Set(),timely=new Map();
@@ -138,7 +138,10 @@
       // Limit this preference so repeated list refreshes cannot starve polls.
       const now=performance.now();
       const shortcuts=now>=nextShortcut&&timely.get('coding-canvas-v1.php');
-      let job=shortcuts||(now-oldest.at>=1500 ? oldest :
+      // Give the first authorized activity heartbeat one reserved turn
+      // after visible app icons. Later heartbeats cannot jump the queue.
+      const activity=firstActivity&&warming()&&timely.get('agent-activity-v94.php');
+      let job=shortcuts||activity||(now-oldest.at>=1500 ? oldest :
         (timely.size?timely:initial.size?initial:queue).values().next().value);
       // Two long polls must not take the last place needed for Chat status.
       // Expired, duplicate and already cooling polls do not get a second turn.
@@ -151,6 +154,7 @@
       }
       if(!samePage()||job.signal?.aborted||performance.now()-job.at>=job.budget){job.cancel();continue;}
       if(shortcuts)nextShortcut=now+1500;
+      if(job===activity||!warming())firstActivity=false;
       job.start();
     }
   }
@@ -225,7 +229,7 @@
     // optional configuration. All still share the same active-request limit.
     const shortcutList=name==='coding-canvas-v1.php'&&action==='list';
     const statusRead=!first&&['main-feed-push-v1.php','phone-workspace-v1.php','gmail-inbox-initial-v1.php'].includes(name);
-    const prompt=(shortcutList||statusRead||name==='phone-workspace-v1.php'||['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
+    const prompt=(shortcutList||(firstActivity&&starting&&name==='agent-activity-v94.php')||statusRead||name==='phone-workspace-v1.php'||['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
       'profile-calls-pa3c.php','profile-speech-pa4a.php','agent-phone-shell-v1.php','chat-v236.php'].includes(name))&&!timely.has(name);
     if(!first&&!prompt&&queue.size-initial.size-timely.size>=(starting?32:maxQueue)){
       overflow++;cancelled++;
@@ -247,7 +251,7 @@
         Promise.resolve().then(()=>{
           if(signal.aborted||retired||leaving||window.VP3PageLeavingV1?.()||!samePage())
             throw new DOMException('Background read cancelled.','AbortError');
-          return original.call(this,input,{...init,signal,priority:'low'});
+          return original.call(this,input,{...init,signal,priority:starting&&name==='agent-activity-v94.php'?'auto':'low'});
         })
           .then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
       })

@@ -312,7 +312,8 @@ try{
         // Return after a scoped handoff. Only CLI may execute the model or tools.
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         require_once dirname(__DIR__).'/includes/agent-initiative-wake-v1.php';
-        $result=vp3_initiative_wake_request_v1($pdo,$user,$agentId,$conversationId,$revision,$privateOnly);
+        // No client-supplied run selector. Only a committed server row can advance the check.
+        $result=vp3_initiative_wake_request_v1($pdo,$user,$agentId,$conversationId,$revision,$privateOnly,($input['pickup']??false)===true);
         vp3_cognitive_presentation_api_json_v510($result['reason']==='queued'?202:200,$result);
     }
 

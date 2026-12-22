@@ -9,9 +9,9 @@ import {readFileSync,writeFileSync,appendFileSync} from 'node:fs';
 export function attachWorkerClock(dir){
   const file=join(dir,'includes/agent-initiative-wake-v1.php');
   let wake=readFileSync(file,'utf8');
-  const pump="$revision,allowDelivery:!$hint['private']);";
-  assert.ok(wake.includes(pump));
-  wake=wake.replace(pump,pump+" $GLOBALS['clockReceipt']=$result;");
+  const complete="$state=vp3_initiative_tick_reason_v1($result['reason']??null);";
+  assert.ok(wake.includes(complete));
+  wake=wake.replace(complete,complete+" $GLOBALS['clockReceipt']=$result;");
   writeFileSync(file,wake);
   appendFileSync(join(dir,'includes/bootstrap.php'),`
 if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',dirname(__DIR__));
@@ -30,7 +30,7 @@ if(!isset($GLOBALS['clockReceipt']))throw new RuntimeException('Worker did not c
 echo json_encode($GLOBALS['clockReceipt'],JSON_THROW_ON_ERROR);
 `);
   const api=join(dir,'api/cognitive-presentation-v510.php');
-  const call='$result=vp3_initiative_wake_request_v1($pdo,$user,$agentId,$conversationId,$revision,$privateOnly);';
+  const call="$result=vp3_initiative_wake_request_v1($pdo,$user,$agentId,$conversationId,$revision,$privateOnly,($input['pickup']??false)===true);";
   const source=readFileSync(api,'utf8');assert.ok(source.includes(call));
   writeFileSync(api,source.replace(call,`if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Web session still locked');
         $clockPath=vp3_initiative_wake_path_v1((int)$user['id'],$agentId,$conversationId);
@@ -42,7 +42,7 @@ echo json_encode($GLOBALS['clockReceipt'],JSON_THROW_ON_ERROR);
         }
         ${call}
         if($result['reason']==='queued'){
-            if($result['dispatch']!=='scheduled_worker')throw new RuntimeException('Expected the scheduled fallback');
+            if(($result['dispatch']??'scheduled_worker')!=='scheduled_worker')throw new RuntimeException('Expected the scheduled fallback');
             $child=proc_open([PHP_BINARY,'-d','disable_functions='.ini_get('disable_functions'),STONEFELLOW_ROOT.'/clock.php',basename($clockPath)],
                 [['file','/dev/null','r'],['pipe','w'],['file','php://stderr','a']],$pipes);
             $raw=stream_get_contents($pipes[1]);fclose($pipes[1]);

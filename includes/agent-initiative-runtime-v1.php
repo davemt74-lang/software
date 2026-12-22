@@ -70,7 +70,7 @@ function vp3_initiative_runtime_runs_v1(PDO $pdo,int $uid,int $agentId,array $po
     $recentFailure=$failuresOnly?'COALESCE(r.completed_at,r.updated_at) DESC,':'';
     // Queue timestamps use the database wall clock. Leases and retries are already UTC.
     $checkpoint=vp3_initiative_db_wall_epoch_sql_v1($pdo,'COALESCE(r.updated_at,r.created_at)');
-    $sql="SELECT r.*,$checkpoint AS checkpoint_epoch FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
+    $sql="SELECT r.*,$checkpoint AS checkpoint_epoch,$oldest AS created_epoch FROM agent_workflow_runs r WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=?
         AND r.source_kind='agent_initiative' AND r.execution_target='cloud'
         AND r.capability_key IN ('initiative.plan','initiative.prepare')
         AND CAST(".$value('$.binding.conversation_id')." AS CHAR)=? AND ".$value('$.binding.revision')."=?
@@ -576,6 +576,13 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
                 catch(PDOException $e){$health['verified_work']=[];}
             }
             $executing=vp3_initiative_runtime_runs_v1($pdo,(int)$live['id'],$agentId,$policy,executingOnly:true);
+            if($includeProgress){
+                try{
+                    require_once __DIR__.'/agent-initiative-response-v1.php';
+                    $health['execution_timeline']=vp3_response_timeline_v1($pdo,(int)$live['id'],$agentId,$cid,
+                        array_merge($executing,$recent),time());
+                }catch(Throwable){$health['execution_timeline']=null;}
+            }
             foreach(array_replace(array_column($recent,null,'id'),array_column($executing,null,'id')) as $run){
                 // A queue hint can advance the next authorized Chat check once.
                 // Never use it as a claim. The worker rechecks lease, next action,
@@ -727,7 +734,7 @@ function vp3_initiative_tick_reason_v1(mixed $reason): string
 {
     return in_array($reason,['completed','no_work','blocked','at_capacity','already_running','retry_scheduled',
         'schedule_unavailable','assessment_sources_changed','assessment_unverified','source_unavailable','model_unavailable','quota_exhausted',
-        'route_unavailable','public_search_unavailable','review_failed','execution_no_longer_active','off'],true)?$reason:'unverified';
+        'route_unavailable','public_search_unavailable','review_failed','execution_no_longer_active','off','source_changed','specialist_unavailable'],true)?$reason:'unverified';
 }
 
 function vp3_initiative_tick_coordination_v1(mixed $value): ?string

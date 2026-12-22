@@ -64,4 +64,87 @@ $submit(false);
 scope_command($one,17,170,'off');
 vp3_initiative_wake_drain_v1($pdo);
 scope_check($state()==='off'&&count($GLOBALS['scopeInference'])===1,'turning Initiative off stops an already queued pass');
+// A real approval arriving between an ordinary wake and its pickup.
+require_once dirname(__DIR__).'/includes/agent-initiative-response-v1.php';
+scope_check(scope_control($one,17,170,'on',vp3_initiative_policy_v1($one,17)['revision'])['ok'],'re-enable current Chat');
+$binding=vp3_initiative_policy_v1($one,17);
+$revision=$binding['revision'];
+// SQLite's reduced fixture omits the production created_at default.
+$pdo->exec("CREATE TRIGGER set_created AFTER INSERT ON agent_workflow_runs WHEN NEW.created_at=''
+    BEGIN UPDATE agent_workflow_runs SET created_at=CURRENT_TIMESTAMP WHERE id=NEW.id; END;
+    CREATE TRIGGER first_claim AFTER UPDATE OF status ON agent_workflow_runs WHEN NEW.status='executing' AND NEW.started_at=''
+    BEGIN UPDATE agent_workflow_runs SET started_at=CURRENT_TIMESTAMP WHERE id=NEW.id; END");
+$plan=scope_make_plan($one,17,'New launch objective');
+$scopeModel=static function(string $prompt,string $protocol):string{
+    if($protocol==='vp3.initiative-draft.v1')return '{"draft":"Prepare launch review questions from the private calendar."}';
+    $ref=json_decode($prompt,true,16,JSON_THROW_ON_ERROR)['evidence'][0]['ref'];
+    return json_encode(['jobs'=>[['tool'=>'work.prepare_private','primary'=>$ref,'refs'=>[$ref],
+        'focus'=>'Prepare the next concrete step from this evidence','report'=>true]]],JSON_THROW_ON_ERROR);
+};
+$before=count($scopeInference);
+$pickup=static fn(int $id=0)=>vp3_initiative_wake_request_v1($pdo,$one,17,170,$revision,false,true,$id);
+$pdo->beginTransaction();
+scope_check(vp3_response_due_v1($pdo,1,17,$binding)===0,'uncommitted work is never eligible');
+$pdo->rollBack();
+scope_check($pickup($plan+100000)['reason']==='no_work'&&!file_exists($path.'.pending'),'a stale target cannot start unrelated work');
+vp3_initiative_wake_request_v1($pdo,$one,17,170,$revision,true);
+scope_check($pickup($plan)['dispatch']==='scheduled_worker','an existing wake promotes an approved assignment');
+$hint=vp3_initiative_wake_read_v1($path.'.pending');
+scope_check($hint['approval']===$plan&&$hint['private']&&!str_contains(json_encode($hint),'objective'),
+    'target selection preserves private mode and omits the goal');
+scope_check($pickup($plan)['reason']==='queued'&&vp3_initiative_wake_read_v1($path.'.pending')===$hint,
+    'two tabs share exactly one scheduled token');
+$scopeRouteBlocked=true;
+scope_check(vp3_initiative_wake_consume_v1($pdo,$key)==='route_unavailable'&&count($scopeInference)===$before,
+    'a blocked route remains blocked without a paid request');
+$scopeRouteBlocked=false;
+unlink($path.'.status');
+vp3_initiative_wake_request_v1($pdo,$one,17,170,$revision,true,true,$plan);
+$outcome=vp3_initiative_wake_consume_v1($pdo,$key);
+$pass=vp3_initiative_wake_status_v1(1,17,170,$revision);
+scope_check($outcome==='completed'&&($pass['run']??0)===$plan&&!empty($pass['child'])&&count($scopeInference)===$before+2,
+    'OB1 and exactly one receipt-backed assignment complete in the same CLI wake');
+scope_check($pass['dispatch_seconds']<=5&&$pass['work_seconds']>=0&&vp3_initiative_wake_consume_v1($pdo,$key)==='absent'
+    &&$pickup($plan)['reason']==='no_work'&&count($scopeInference)===$before+2,'no replay after committed work');
+$view=vp3_initiative_worker_health_v1($pdo,$one,17,170,includeProgress:true);
+$timeline=array_column($view['execution_timeline'],null,'run_id');
+scope_check($timeline[$plan]['receipt']&&$timeline[$pass['child']]['receipt']&&$timeline[$plan]['pickup_seconds']>=0
+    &&isset($timeline[$pass['child']]['elapsed_seconds'])&&scope_messages()===[],'scoped timestamps and receipts without public delivery');
+scope_check(!isset(vp3_initiative_worker_health_v1($pdo,$one,17,170)['execution_timeline'])
+    &&!str_contains(json_encode($timeline),'calendar')&&!str_contains(json_encode($timeline),'lease'),
+    'normal status reads omit the timeline and DDD omits private data');
+$pdo->prepare("INSERT INTO agent_activity_state VALUES(1,'chat','chat:170','paused',NOW(),NULL,?)")
+    ->execute([json_encode(['visible'=>true,'conversation_id'=>170],JSON_THROW_ON_ERROR)]);
+scope_check($timeline[$pass['child']]['delivery']==='pending'&&vp3_initiative_deliver_pending_v1($pdo,$one,17),
+    'private wake defers a requested delivery until Chat authorizes it');
+$read=static fn()=>array_column(vp3_initiative_worker_health_v1($pdo,$one,17,170,includeProgress:true)['execution_timeline'],null,'run_id');
+$sent=$read()[$pass['child']];
+scope_check($sent['delivery']==='posted'&&$sent['message_id']>0&&isset($sent['posted_at'])&&count(scope_messages())===1,
+    'DDD confirms delivery only from a matching receipt and persisted Chat message');
+$pdo->exec("UPDATE chat_messages SET conversation_id=171 WHERE id=".$sent['message_id']);
+scope_check($read()[$pass['child']]['delivery']==='unverified','a post in another Chat cannot certify delivery');
+$pdo->exec("UPDATE agent_workflow_receipts SET result_json='{}' WHERE run_id=".$pass['child']);
+$invalid=$read()[$pass['child']];
+scope_check(!$invalid['receipt']&&!isset($invalid['finished_at'],$invalid['delivery']),'mismatched receipt cannot certify completion');
+// The one-pass scheduler can hand off one child after releasing its
+// runner lock, without creating a second polling loop.
+define('VP3_SCHEDULE_SECONDS_V1',60);
+$scheduled=scope_make_plan($one,17,'Quarterly planning');
+$started=count($scopeInference);
+scope_check(vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$scheduled),allowDelivery:false)['ok']
+    &&!file_exists($path.'.pending'),'a short pass commits its assessment before dispatch');
+$assigned=vp3_response_assignment_v1($pdo,1,17,$binding,$scheduled);
+scope_check($assigned>0&&!vp3_response_assignment_v1($pdo,1,17,$binding,$plan),
+    'a previous assessment cannot adopt a newly assigned job');
+$receipt=$pdo->query("SELECT result_json FROM agent_workflow_receipts WHERE run_id=".$scheduled)->fetchColumn();
+$replace=$pdo->prepare("UPDATE agent_workflow_receipts SET result_json=? WHERE run_id=?");
+$replace->execute(['{}',$scheduled]);
+scope_check(!vp3_response_assignment_v1($pdo,1,17,$binding,$scheduled),'handoff refuses a mismatched parent receipt');
+$replace->execute([$receipt,$scheduled]);
+vp3_response_minute_v1($pdo);
+scope_check((vp3_initiative_wake_read_v1($path.'.pending')['approval']??0)===$assigned,'one scheduled hint for a committed assignment');
+vp3_initiative_wake_drain_v1($pdo);
+vp3_response_minute_v1($pdo);
+scope_check(!file_exists($path.'.pending')&&count($scopeInference)===$started+2&&$read()[$assigned]['receipt'],
+    'one scheduled drain completes its assignment without replay');
 echo "CHAT_BACKGROUND_WAKE_V1=PASS ($checks cases)\n";

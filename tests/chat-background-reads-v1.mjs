@@ -201,3 +201,22 @@ assert.ok((await cancelledQueue).every(item=>item.status==='rejected'));
 assert.equal(calls.length,beforeLeave+3);
 assert.equal(snap().queued,0);
 console.log('PASS duplicate reads, cloned bodies, burst at 25 minutes, Send bypass, abort, no sharing across writes or bindings, timeout and cleanup');
+
+// The first activity check cannot spend seconds behind optional startup work.
+{
+  const tab=new EventTarget(), issued=[], timers=new Map();
+  tab.document={readyState:'complete'};
+  tab.STONEFELLOW_CHAT={userId:3,agentId:4,mainFeedConversationId:9,workingAttentionBinding:'session'};
+  tab.fetch=async(url,options)=>{issued.push([url,options.priority]);return Response.json({ok:true});};
+  runInNewContext(source,{window:tab,performance:{now:()=>0},location:new URL('https://example.test/chat.php'),
+    setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+    URL,Headers,AbortController,AbortSignal,DOMException,requestAnimationFrame:fn=>fn()});
+  const icons='/api/coding-canvas-v1.php?action=list', beat='/api/agent-activity-v94.php?action=heartbeat';
+  const jobs=[tab.fetch(read),tab.fetch(beat),tab.fetch(icons)];
+  tab.dispatchEvent(new Event('vp3:chat-context-ready'));
+  for(const [fn,ms] of timers)if(ms===500)fn();
+  await Promise.all(jobs);
+  assert.deepEqual(issued,[[icons,'low'],[beat,'auto'],[read,'low']]);
+  tab.dispatchEvent(new Event('pagehide'));
+  console.log('PASS first Chat heartbeat follows visible shortcuts before the optional queue');
+}

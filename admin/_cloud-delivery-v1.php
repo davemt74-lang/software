@@ -45,7 +45,7 @@ try {
     <?= csrf_field() ?>
     <input type="hidden" name="action" value="save_worker_interval">
     <input type="hidden" name="interval_revision" value="<?= e($preference['revision']??'') ?>">
-    <label>Cloud worker interval
+    <label>Requested worker interval
       <select name="worker_minutes" aria-describedby="worker-interval-help" required>
         <?php foreach ([1,5,15] as $minutes): ?>
         <option value="<?= $minutes ?>" <?= $selection===$minutes*60?'selected':'' ?>><?= $minutes===1?'1 minute':$minutes.' minutes' ?></option>
@@ -54,7 +54,7 @@ try {
     </label>
     <button type="submit" class="button primary">Save interval</button>
   </form>
-  <p id="worker-interval-help" class="worker-info">Applies to the short worker for all accounts. Open Chat, maintenance, profile and phone schedules stay the same.</p>
+  <p id="worker-interval-help" class="worker-info">The short worker checks approved agent tasks, retries and alerts for all accounts. Use one cron job. For all three choices to work, your host must start it every minute. With a 15-minute cron, it can only run every 15 minutes. Open Chat, maintenance, profile and phone schedules stay the same.</p>
   <p role="status" class="worker-info worker-status <?= $intervalStyle ?>">
     <?php if($preference===null): ?>
       Saved settings are unreadable. Check private worker storage or save the interval again.
@@ -78,6 +78,9 @@ try {
   <dl>
     <?php if(isset($minute['host_age'])): ?>
     <dt>Last host check</dt><dd><?= (int)$minute['host_age'] ?> seconds ago<?= $hostGap?' · last two checks '.$hostGap.' seconds apart':'' ?></dd>
+    <?php endif; ?>
+    <?php if(!empty($minute['interval_seconds'])): ?>
+    <dt>Actual interval between the last two completed passes</dt><dd><?= (int)$minute['interval_seconds'] ?> seconds apart</dd>
     <?php endif; ?>
     <dt>Last short worker startup</dt><dd><?= e(isset($launch['age'])?$launch['age'].' seconds ago · '.$launchText:$launchText) ?></dd>
     <?php if(isset($minute['pending_seconds'])): ?>
