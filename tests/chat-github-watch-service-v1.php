@@ -105,7 +105,8 @@ $group=vp3_chat_github_watch_group_v1($pdo,$f['scope'],$id,$now);
 $report=$group['members'][0]['watch']['record']['investigation']??null;
 csg_check($tick['updated']===1&&$investigationReads===6&&is_array($report)&&$report['classification']==='code_hint'&&$report['raw_logs_read']&&$report['candidate_files']===['src/app.php'],'a failed watch automatically investigates the exact job and projects its report into the original private card');
 csg_check(!str_contains(json_encode($group),'PRIVATE_FIXTURE_LOG')&&!str_contains(json_encode($group),'PRIVATE_FIXTURE_ANNOTATION')&&cgs_count('chat_messages')===1,'the native projection excludes raw error text and duplicate messages');
-$items=vp3_coordination_github_sources_v1($pdo,$f['scope'],null,new DateTimeImmutable('@'.$now))['items'];
+// The provider records its observation during the tick, after the fixture clock was sampled.
+$items=vp3_coordination_github_sources_v1($pdo,$f['scope'],null,new DateTimeImmutable('@'.time()))['items'];
 csg_check(count($items)===1&&str_contains(reset($items)['summary'],'Possible code defect'),'Top of Mind receives the provisional finding through existing coordination');
 $row=vp3_github_watch_row_v1($pdo,1,$watch['id']);$decoded=json_decode(ai_decrypt_secret($row['record_enc']),true,32,JSON_THROW_ON_ERROR);
 csg_check(isset($decoded['investigation'])&&!str_contains(json_encode($decoded),'PRIVATE_FIXTURE_LOG')&&!str_contains(json_encode($decoded),'PRIVATE_FIXTURE_ANNOTATION'),'saved encrypted observation contains bounded findings and no raw log or annotation');
