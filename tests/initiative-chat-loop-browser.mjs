@@ -607,6 +607,9 @@ async function testFreshPickup(){
     const hint=()=>page.evaluate(()=>{
       const core=window.StonefellowAgentActivity.coreContext();
       window.dispatchEvent(new CustomEvent('vp3:agent-core-context',{detail:{...core,health:{...core.health,pickup_run_id:317}}}));
+      // Replay the earlier same-policy activity reply before the deadline.
+      // Its view of the queue predates this approval.
+      window.dispatchEvent(new CustomEvent('vp3:agent-core-context',{detail:core}));
     });
     const tick=page.waitForRequest(isInitiativeTick);
     await hint();await page.clock.runFor(5300);await tick;

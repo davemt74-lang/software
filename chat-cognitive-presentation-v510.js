@@ -54,6 +54,7 @@
   let initiativeSettingBusy = false;
   let initiativeLastTick = 0;
   const initiativePickupHints = new Set();
+  let pendingInitiativePickup = null;
   let lastWorkerSync = '';
   let initiativePumpHealth = null;
   let initiativeError = '';
@@ -219,6 +220,7 @@
     if (!keepInitiative) {
       initiativeController?.abort();
       initiativePumpHealth = null;
+      pendingInitiativePickup = null;
     }
     initiativeError = '';
     initiativeHealthError = '';
@@ -286,6 +288,20 @@
     const prior = String(previous?.policy_revision || ''), current = String(next?.policy_revision || '');
     if (initiativeSupersededRevisions.has(current)) return;
     initiativePumpHealth = next;
+    // A concurrent activity/Brief read can return an older queue snapshot.
+    // Preserve only the early check, never a permission or the previous health.
+    const scope = [next.agent_id,next.conversation_id,current].join('/');
+    if (!next.enabled || !next.execution_ready || next.pump_available === false || next.active_jobs?.length) {
+      pendingInitiativePickup = null;
+    } else {
+      if (pendingInitiativePickup?.scope !== scope) pendingInitiativePickup = null;
+      if (Number.isSafeInteger(next.pickup_run_id) && next.pickup_run_id > 0) {
+        const key = scope+'/'+next.pickup_run_id;
+        if (!initiativePickupHints.has(key) && pendingInitiativePickup?.key !== key) {
+          pendingInitiativePickup = {scope,key,expires:Date.now()+initiativeCheckMs};
+        }
+      }
+    }
     if (/^[a-f0-9]{32}$/.test(prior) && /^[a-f0-9]{32}$/.test(current) && prior !== current) {
       initiativeSupersededRevisions.add(prior);
       if (initiativeSupersededRevisions.size > 64) initiativeSupersededRevisions.delete(initiativeSupersededRevisions.values().next().value);
@@ -3155,16 +3171,12 @@
     const revision = String(health?.policy_revision || '');
     const executionReady = health?.execution_ready === true;
     const pumpAvailable = health?.pump_available === true || (health?.pump_available === undefined && executionReady);
-    // Only readiness changes the work interval. Focus gates speech and
-    // interactive suggestions separately, never an authorized work check.
-    // One quicker check per newly reported approved run. Repeated activity
-    // snapshots must never turn an idle tab into a high-frequency poller.
-    const pickup=Number.isSafeInteger(health?.pickup_run_id)&&health.pickup_run_id>0
-      ?[cid,revision,health.pickup_run_id].join('/'):'';
-    const expedite=pickup&&!initiativePickupHints.has(pickup)&&!health?.active_jobs?.length;
+    // A new approval advances one check in its own Chat and policy revision.
+    // Keep the usual intervals for other work and for delivery-only checks.
+    const pickup = pendingInitiativePickup;
+    const expedite = executionReady && !health.active_jobs?.length
+      && pickup?.scope === [pageAgent,cid,revision].join('/') && pickup.expires > Date.now();
     const interval = expedite ? 5000 : executionReady ? initiativeCheckMs : initiativeCheckMs * 2;
-    // A bound Chat can receive saved text while its composer or tab is inactive.
-    // Speaking and interactive suggestions keep their independent readiness checks.
     if (cfg.initiativeRuntime !== true || cid === null || pageController.signal.aborted || initiativeBusy
       || initiativeSettingBusy || health?.enabled !== true || !pumpAvailable
       || !/^[a-f0-9]{32}$/.test(revision)) return;
@@ -3178,9 +3190,10 @@
     }
     initiativeBusy = true;
     initiativeLastTick = now;
-    if(expedite){
-      initiativePickupHints.add(pickup);
-      if(initiativePickupHints.size>64)initiativePickupHints.delete(initiativePickupHints.values().next().value);
+    pendingInitiativePickup = null;
+    if (expedite) {
+      initiativePickupHints.add(pickup.key);
+      if (initiativePickupHints.size > 64) initiativePickupHints.delete(initiativePickupHints.values().next().value);
     }
     scheduleInitiativeCheck();
     initiativeError = '';
@@ -3216,10 +3229,14 @@
       if (currentTick() && error?.name !== 'AbortError') {
         // A missing acknowledgement may still have reached the worker.
         // Wait a full interval before issuing another wake after a timeout.
-        if(error?.name==='TimeoutError')initiativeLastTick=Date.now();
+        if (error?.name === 'TimeoutError') {
+          initiativeLastTick = Date.now();
+          pendingInitiativePickup = null;
+        }
         initiativeError = 'The background connection was interrupted. The next check will retry.';
         if (error.message === 'initiative_settings_changed' || error.message === 'initiative_context_changed') {
           initiativePumpHealth = null;
+          pendingInitiativePickup = null;
           if (!document.hidden) void refresh();
         }
       }
@@ -3227,7 +3244,7 @@
       initiativeBusy = false;
       advanceInitiativeVoice();
       if (currentTick() && !document.hidden) renderLiveContext(liveState);
-      if (!pageController.signal.aborted && (!currentTick() || initiativeLastTick === 0)) void advanceInitiative();
+      if (!pageController.signal.aborted && (pendingInitiativePickup || !currentTick() || initiativeLastTick === 0)) void advanceInitiative();
     }
   }
 
