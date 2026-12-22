@@ -504,6 +504,8 @@
 .ddd .ddd-expanded .ddd-bubble:not(:hover,:focus-visible) {
   opacity:.76;background-color:rgba(255,255,255,.68);box-shadow:0 2px 6px #2b589511;
 }
+/* An entering card must gain full contrast immediately, even mid-animation. */
+.ddd .ddd-expanded .ddd-bubble:is(:hover,:focus-visible) {opacity:1!important}
 .ddd .ddd-expanded .ddd-lead {opacity:.6}
 @media (pointer:coarse) {
   .ddd .ddd-viz.ddd-expanded {--strip:42px}

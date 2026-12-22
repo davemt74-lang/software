@@ -765,10 +765,18 @@ function showProfile(root, frame, cid, links) {
       label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
       label.setAttribute('aria-label',title+' · '+(state||tooltip));
     }
-    label.title=tooltip;label.innerHTML=icon(symbol);label.append(title);
+    label.title=tooltip;
+    // A live update can run during pointerdown. Keep each equipment button's
+    // icon and status mounted so the browser can finish the same click.
+    if(!connection || !label.parentNode){
+      label.innerHTML=icon(symbol);
+      label.append(title);
+      if(connection)label.append(el('small','',state));
+    }
     if(connection){
       label.dataset.connected=String(connection==='home'?links.home.connected===true:parseInt(state,10)>0&&state.includes('/'));
-      label.append(el('small','',state));
+      const status=label.lastElementChild;
+      if(status.textContent!==state)status.textContent=state;
     }
     if (!label.parentNode) metrics.append(label);
   });
