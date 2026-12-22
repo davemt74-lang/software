@@ -367,6 +367,11 @@ function homeserver_https_v1300_queue(int $userId,string $operation,array $paylo
     if($transientContext&&$pdo->inTransaction())throw new RuntimeException('Transient HomeServer inference cannot queue inside a transaction.');
     $session=homeserver_https_v1300_session($userId);
     if(!$session||(string)$session['status']!=='active')throw new RuntimeException('HomeServer HTTPS session is not active.');
+    if($operation==='agent.chat'&&array_key_exists('chat_model_v1',$payload)){
+        require_once __DIR__.'/homeserver-model-inventory-v1.php';
+        vp3_chat_verify_local_v1($userId,$session,$payload['chat_model_v1'],$payload['_inventory_proof']??null);
+        unset($payload['_inventory_proof']);
+    }
     $last=!empty($session['last_seen_at'])?strtotime((string)$session['last_seen_at'].' UTC'):false;
     if(!$last||(time()-$last)>VP3_HOMESERVER_HTTPS_ONLINE_SECONDS)throw new RuntimeException('HomeServer is offline.');
     $json=json_encode($payload,JSON_UNESCAPED_SLASHES);if(!is_string($json))throw new RuntimeException('HomeServer request payload is invalid.');

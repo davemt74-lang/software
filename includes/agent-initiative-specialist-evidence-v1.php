@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-coordination-sources-v1.php';
 require_once __DIR__.'/agent-coordination-work-v1.php';
+require_once __DIR__.'/agent-role-continuity-v3.php';
 
 /** Project current reports into the same revision-bound evidence used by Initiative jobs. */
 function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $binding,DateTimeImmutable $now,
@@ -30,12 +31,13 @@ function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $bindi
             $coverageBySpecialist[$specialist]=$state;
         }
     }
-    $coverage['specialist_reports']='ready';
+    $coverage['specialist_reports']=in_array('ready',$coverageBySpecialist,true)?'ready':
+        (in_array('limited',$coverageBySpecialist,true)?'limited':'unavailable');
     foreach($coverageBySpecialist as $specialist=>$state)$coverage['specialist_'.$specialist]=$state;
     $rank=['high'=>0,'normal'=>1,'low'=>2];
     uasort($items,static fn(array $a,array $b):int=>
         ($rank[$a['priority']]??2)<=>($rank[$b['priority']]??2));
-    $evidence=[];$counts=[];
+    $evidence=[];
     foreach($items as $ref=>$item){
         $specialist=$item['specialist'];
         // Gmail content requires its dedicated mailbox path. Proposed Curiosity
@@ -44,8 +46,6 @@ function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $bindi
         $route=vp3_coordination_item_route_v1($settings,$item);
         $ownedProduct=$specialist==='marketing'&&vp3_product_marketing_ref_kind_v1($ref)!==null;
         if(($route['action']==='watch'&&$specialist!=='profile'&&!$ownedProduct)||$route['trigger']==='start_plan')continue;
-        if($nativeRefs===null&&($counts[$specialist]??0)>=$perSpecialist)continue;
-        $counts[$specialist]=($counts[$specialist]??0)+1;
         $key=$prefix.$ref;
         $evidence[$key]=[
             'ref'=>$key,'kind'=>'specialist_finding','specialist'=>$specialist,
@@ -55,6 +55,10 @@ function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $bindi
             'private_summary_only'=>in_array($specialist,['canvas','connected-sites','marketing','profile'],true),
             'revision'=>vp3_coordination_source_hash_v1([$item['revision'],$route]),
         ];
+        if(!empty($item['limited']))$evidence[$key]['coverage']='limited';
+        if($specialist==='tasks'&&!empty($item['limited'])&&isset($item['inventory_revision'])){
+            $evidence[$key]['inventory_revision']=$item['inventory_revision'];
+        }
         if($specialist==='profile'){
             $evidence[$key]['public_evidence_untrusted']=true;
             $evidence[$key]['profile_presentation_owned']=($item['profile_presentation_owned']??false)===true;
@@ -73,7 +77,7 @@ function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $bindi
             $evidence[$key]['canonical_revision']=$item['canonical_revision'];
         }
     }
-    return $evidence;
+    return $nativeRefs===null?vp3_role_page_v3($evidence,vp3_role_positions_v3($pdo,$user,$binding),$perSpecialist):$evidence;
 }
 
 /** Use private app, site, and campaign reports only for preparation in the bound Agent. */
@@ -128,7 +132,7 @@ function vp3_initiative_source_specialist_v1(array $source): ?string
 }
 
 /** Supply the planner with current source references and exact, already assigned work. */
-function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $binding,array $tools,array $evidence,array $idleReviews=[]): array
+function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $binding,array $tools,array $evidence,array $idleReviews=[],?array &$epochs=null): array
 {
     require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
     require_once __DIR__.'/agent-initiative-runtime-v1.php';
@@ -188,14 +192,15 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
         if(isset($guidance[$id]))$catalog[$id]['operating_outline']['private_response_style']=$guidance[$id];
         $catalog[$id]['idle_review_due']=in_array($id,$idleReviews,true);
         $catalog[$id]['cooperation']=$outline['cooperation'];
-        if($access['ready']){
-            require_once __DIR__.'/agent-brain-soul-v1.php';
-            $soul=agent_brain_soul_profile_v1($user,$definition['soul_role']);
-            // Packaged instructions are represented above. Preserve and supply an owner's actual edited preferences.
-            if($soul['version']>0)$catalog[$id]['owner_soul_preferences']=['version'=>$soul['version'],
-                'revision'=>$soul['revision'],'text'=>mb_substr($soul['content'],0,1600)];
-        }
+        $profile=vp3_role_profile_v3($user,$id);
+        $epochs[$id]=vp3_role_epoch_v3($user,$id,$access,$profile);
+        $preferences=vp3_role_preferences_v3($profile);
+        if($preferences!==null)$catalog[$id]['owner_soul_preferences']=$preferences;
     }
+    $main=vp3_role_profile_v3($user,'ob1');
+    $epochs['ob1']=vp3_role_epoch_v3($user,'ob1',null,$main);
+    $preferences=vp3_role_preferences_v3($main);
+    if($preferences!==null)$catalog['ob1']['owner_soul_preferences']=$preferences;
     return $catalog;
 }
 

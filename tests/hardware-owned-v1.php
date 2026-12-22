@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__).'/includes/hardware-owned-v1.php';
+require_once dirname(__DIR__).'/includes/ddd-connections-v1.php';
+function url(string $path):string{return '/test'.$path;}
 
 $checks=0;$participant=null;$enabled=true;$sequence=1;
 function setting(string $key,mixed $default=null):mixed{return $key==='vp3_hardware_builds_enabled_v1'?($GLOBALS['enabled']?'1':'0'):$default;}
@@ -36,14 +38,21 @@ ho_check(!vp3_hardware_owned_ready_v1($pdo),'Missing owned-hardware schema is de
 ho_reject(503,fn()=>ho_call($pdo,$a,'list'),'Ordinary list never installs missing tables');
 vp3_hardware_owned_install_v1($pdo);vp3_hardware_owned_install_v1($pdo);ho_check(vp3_hardware_owned_ready_v1($pdo),'Repeated additive upgrade installs My hardware');
 ho_check(ho_call($pdo,$a,'list')['items']===[],'An empty account does not manufacture hardware');
+ho_check(vp3_ddd_hardware_v1($pdo,$a,true)['state']==='None owned','DDD checks an empty registry without registering devices');
 
 $unpaid=ho_order($pdo,1,[ho_line('kit',1)],'unpaid',null);$fakePaid=ho_order($pdo,1,[ho_line('kit',1)],'paid',null);
 $late=ho_order($pdo,1,[ho_line('kit',1)],'review_required','late_payment_review');$initialRefund=ho_order($pdo,1,[ho_line('kit',1)],'refunded','payment_refunded');
 $quote=ho_order($pdo,1,[ho_line('kit',1)],'paid','payment_verified','quote');
 foreach([$unpaid,$fakePaid,$late,$initialRefund,$quote] as $invalid)ho_check(vp3_hardware_owned_register_order_v1($pdo,$invalid['id'])===0,'Unpaid, unverified, late, initially reversed and quote records do not become owned hardware');
 $order=ho_order($pdo,1,[ho_line('kit',2),ho_line('accessory',7),ho_line('manufactured',2)]);
+ho_check(vp3_ddd_hardware_v1($pdo,$a,true)['state']==='Registering','Verified purchases awaiting registration suppress store offers');
 $frozen=$order['snapshot_json'];ho_check(vp3_hardware_owned_register_order_v1($pdo,$order['id'])===5,'Two kits, two manufactured units and seven grouped loose parts create five records');
 ho_check(vp3_hardware_owned_register_order_v1($pdo,$order['id'])===0,'Registration retry is idempotent');
+$details=vp3_ddd_hardware_v1($pdo,$a,true);
+ho_check(count($details['devices'])===5&&$details['products']===[]&&$details['devices'][0]['revision']==='Purchased revision A','DDD shows owned hardware and purchased revisions');
+ho_check(!isset(vp3_ddd_hardware_v1($pdo,$a)['devices'][0]['name']),'Report omits private unit names');
+ho_check(vp3_ddd_hardware_v1($pdo,$b,true)['devices']===[],'Another account cannot see owned units');
+$participant=['owner_user_id'=>1];ho_reject(403,fn()=>vp3_ddd_hardware_v1($pdo,$a,true),'DDD denies participant access');$participant=null;
 $items=ho_call($pdo,$a,'list')['items'];ho_check(count($items)===5,'Refresh returns the five records exactly once');
 $kits=array_values(array_filter($items,static fn($item)=>$item['purchase']['kind']==='kit'));usort($kits,static fn($x,$y)=>$x['purchase']['unit_ordinal']<=>$y['purchase']['unit_ordinal']);[$first,$second]=$kits;
 ho_check($first['id']!==$second['id']&&$first['purchase']['unit_ordinal']===1&&$second['purchase']['unit_ordinal']===2,'Identical purchased kits retain independent unit identities');

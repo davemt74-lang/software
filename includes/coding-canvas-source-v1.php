@@ -69,7 +69,7 @@ function vp3_coding_canvas_source_save_v1(PDO $pdo,array $user,int $agentId,int 
         || ($expectedDraft!==null&&$expectedDraft<1) || ($expectedActive!==null&&$expectedActive<1)) throw new InvalidArgumentException('Open the saved source again.',422);
     $id=vp3_coding_canvas_id_v1($id);$requestId=vp3_coding_canvas_id_v1($requestId);
     $artifact=vp3_coding_canvas_artifact_v1($artifact);
-    if($workflowChecks!==null)$workflowChecks=vp3_coding_canvas_checks_v1($workflowChecks);
+    if($workflowChecks!==null)$workflowChecks=vp3_coding_canvas_checks_v1($workflowChecks,true);
     $owner=(int)$user['id'];
     return vp3_coding_canvas_atomic_v1($pdo,$owner,static function()use($pdo,$user,$agentId,$cid,$id,$base,$sourceHash,$requestId,$artifact,$expectedDraft,$expectedActive,$owner,$workflowChecks):array{
         $row=vp3_coding_canvas_require_row_v1($pdo,$owner,$agentId,$id,true);
@@ -98,11 +98,17 @@ function vp3_coding_canvas_source_save_v1(PDO $pdo,array $user,int $agentId,int 
             throw new RuntimeException('Open the original Chat to edit this email-connected Canvas.',409);
         }
         $checks=$workflowChecks??$selected['revision']['workflow_checks'];
+        $change=$selected['revision']['change_check']??null;
+        if($change){
+            if(array_slice($checks,0,$change['fixed'])!==array_slice($selected['revision']['workflow_checks'],0,$change['fixed']))
+                throw new RuntimeException('Keep the existing checks for this change.',409);
+            if(count($checks)>$change['fixed']&&count($checks)>$change['inherited'])$change['fixed']=count($checks);
+        }else vp3_coding_canvas_checks_v1($checks);
         if ($artifact===$selected['revision']['artifact']&&$checks===$selected['revision']['workflow_checks']) return $selected+['source_saved'=>false];
         $q=$pdo->prepare('SELECT edit_origin_revision FROM vp3_coding_canvas_versions_v1 WHERE canvas_id=? AND revision=?');
         $q->execute([$id,$base]);$origin=$q->fetchColumn();$origin=$origin===null||$origin===false?$base:(int)$origin;
         if ($origin<1||$origin>$base)throw new RuntimeException('This source history could not be verified.',409);
-        $saved=vp3_coding_canvas_save_draft_v1($pdo,$user,$agentId,(int)$row['conversation_id'],$id,$row['title'],$artifact,[],0,$expectedDraft,$expectedActive,$selected['revision']['commands'],$checks,$selected['revision']['requires_checks']);
+        $saved=vp3_coding_canvas_save_draft_v1($pdo,$user,$agentId,(int)$row['conversation_id'],$id,$row['title'],$artifact,[],0,$expectedDraft,$expectedActive,$selected['revision']['commands'],$checks,$selected['revision']['requires_checks'],$change);
         $q=$pdo->prepare('UPDATE vp3_coding_canvas_versions_v1 SET edit_base_revision=?,edit_origin_revision=?,edit_request_id=?,edit_request_hash=? WHERE canvas_id=? AND revision=? AND run_id IS NULL');
         $q->execute([$base,$origin,$requestId,$hash,$id,$saved['revision']['id']]);
         return vp3_coding_canvas_details_v1($pdo,vp3_coding_canvas_require_row_v1($pdo,$owner,$agentId,$id),$saved['revision']['id'])+['source_saved'=>true];

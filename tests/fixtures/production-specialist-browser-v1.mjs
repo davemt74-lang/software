@@ -44,7 +44,7 @@ export async function checkProductionSpecialist({origin,ownerContext,member,prod
     await desk.getByRole('button',{name:'Draft shot list from brief'}).click();await desk.getByLabel('Source brief').selectOption(story);
     await desk.getByLabel('Shot title').nth(1).waitFor();
     check(await desk.getByLabel('Shot title').first().inputValue()==='Record the entrance.','the editable draft comes from the selected saved story brief');
-    await desk.getByLabel('Include this shot').nth(1).uncheck();await desk.getByLabel('Shot title').first().fill('Establish the entrance');
+    await desk.getByLabel('Send this shot').nth(1).uncheck();await desk.getByLabel('Shot title').first().fill('Establish the entrance');
     await desk.getByLabel('Connected phone').first().selectOption(binding.device_id);
     const before=(await production('detail',{id:pid})).tasks;
     check(before.length===0,'drafting and selecting a phone creates no capture assignment');
@@ -53,7 +53,9 @@ export async function checkProductionSpecialist({origin,ownerContext,member,prod
     const received=await holder('production_task_read',{...binding,task_id:after[0].id});
     check(after.length===1&&received.task.title==='Establish the entrance'&&received.task.story_title==='Venue interview','only the selected edited shot reaches the exact phone and story');
     await desk.getByRole('button',{name:'Back to briefing'}).click();
-    await desk.getByText('0 / 1 required captures approved').waitFor();
+    await desk.getByText('0 / 2 required captures approved · 1 unassigned',{exact:true}).waitFor();
+    const plan=(await production('detail',{id:pid})).progress;
+    check(plan.required===2&&plan.unassigned===1&&plan.total===2,'sending only one capture preserves both requirements and shows the outstanding assignment');
     const memberContext=await ownerContext.browser().newContext();
     try{
       await memberContext.addCookies([{name:'PHPSESSID',value:member.session,url:origin}]);

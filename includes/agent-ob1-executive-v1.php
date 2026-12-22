@@ -154,3 +154,47 @@ function vp3_ob1_executive_cycle_v1(PDO $pdo,array $user,array $binding): ?array
     }
     return $fallback;
 }
+/** Add independent work to the same fair owner sweep. The predicate only selects owners.
+ * The locked worker and the native readers repeat every permission and evidence check.
+ */
+function vp3_ob1_due_clause_v4(PDO $db,int $now,string $floor,array &$values):string
+{
+    if(!vp3_role_ready_v3($db))return '';
+    $json="CASE WHEN JSON_VALID(p.metadata_json) THEN p.metadata_json ELSE '{}' END";
+    $revision="JSON_EXTRACT($json,'$.revision')";
+    if($db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$revision="JSON_UNQUOTE($revision)";
+    $binding="d.owner_id=p.user_id AND d.agent_id=COALESCE(p.user_agent_id,0)
+        AND d.chat_id=CAST(JSON_EXTRACT($json,'$.conversation_id') AS UNSIGNED) AND d.policy_revision=$revision";
+    $clauses=["(s.last_seen_at<? AND EXISTS(SELECT 1 FROM vp3_role_journal_v3 d WHERE $binding
+        AND d.kind='report' AND d.ob1_epoch=0 AND d.status='verified' AND d.expiry_epoch>? AND d.observed_epoch>?))"];
+    array_push($values,$floor,$now,$now-1800);
+    $clauses[]="(s.last_seen_at<? AND EXISTS(SELECT 1 FROM vp3_role_journal_v3 d WHERE $binding AND "
+        .VP3_INSPECTION_OPEN_V7." AND d.observed_epoch<=?))";
+    array_push($values,$floor,$now,$now-VP3_INSPECTION_WAIT_V7);
+    if(schema_metadata_column_exists($db,'vp3_ob1_decisions_v4','due_epoch')){
+        $clauses[]="EXISTS(SELECT 1 FROM vp3_ob1_decisions_v4 d WHERE $binding
+            AND d.disposition<>'withdrawn' AND d.due_epoch<=? AND d.expiry_epoch>?)";
+        array_push($values,$now,$now);
+    }
+    // A newly completed important scan can wake only the linked private Main Feed.
+    // A counter is not message coverage. The grant and connection are verified by Gmail.
+    if(schema_metadata_column_exists($db,'agent_email_matter_scans_v1','important')
+        &&schema_metadata_table_exists($db,'agent_main_feeds_v1')){
+        $clauses[]="EXISTS(SELECT 1 FROM agent_email_matter_scans_v1 e
+            JOIN agent_main_feeds_v1 f ON f.owner_user_id=e.owner_user_id
+            WHERE e.owner_user_id=p.user_id AND e.important>0 AND e.completed_at>s.last_seen_at
+            AND e.completed_at>=? AND f.conversation_id=CAST(JSON_EXTRACT($json,'$.conversation_id') AS UNSIGNED))";
+        $values[]=gmdate('Y-m-d H:i:s',$now-1800);
+    }
+    return ' OR '.implode(' OR ',$clauses);
+}
+
+/** Keep the executive's own review independent of a specialist's job or model slot. */
+function vp3_ob1_questions_v4():string
+{
+    return 'Review existing commitments, owner preferences, unfinished work and contradictory evidence. '
+        .'Look for useful adjustments across ordinary reports independently of the Brainstorm queue. '
+        .'Consider deadlines, harm, confidence, relevance and whether the owner can act. A copied fact is one source. '
+        .'Cite only supplied current sources. Counts are not proof of details. Preserve dissent and unresolved questions. '
+        .'Propose a private option when justified. This review grants no permission to contact anyone or change a commitment.';
+}

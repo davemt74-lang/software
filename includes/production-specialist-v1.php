@@ -94,6 +94,7 @@ function vp3_production_record_delivery_v1(PDO $pdo,array $s,array $in): array
     vp3_desk_revision_v1($n,$in['expected_revision']??null);
     $v=vp3_desk_video_row_v1($pdo,$id);
     if ($v['review_state']!=='approved'||$s['production']['state']!=='active') throw new RuntimeException('Choose the current approved cut of an active production.',409);
+    vp3_cut_require_current_v5($pdo,(int)$v['source_owner_id'],(int)$v['project_id'],$v['project_revision'],$v['export_id']);
     if (($in['confirmed']??null)!==true) throw new RuntimeException('Confirm that you delivered this exact cut.',422);
     $destination=vp3_production_text_v1($in['destination']??null,200,true);
     $url=vp3_production_text_v1($in['receipt_url']??'',1000);

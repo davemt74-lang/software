@@ -53,8 +53,10 @@ function vp3_education_note_links_v1(PDO $pdo,int $uid,array $items): array
 }
 
 /** One lesson has its own revision so a second tab cannot overwrite a later attempt. */
-function vp3_education_lessons_v1(PDO $pdo,array $user,int $aid,int $cid,int $id=0,int $offset=0,bool $lock=false): array
+function vp3_education_lessons_v1(PDO $pdo,array $user,int $aid,int $cid,int $id=0,int $offset=0,bool $lock=false,
+    bool $unfinished=false,?array &$coverage=null,bool $stableOrder=false): array
 {
+    $coverage=['scanned'=>0,'invalid'=>0,'more'=>false];
     if(!personal_knowledge_available($user)||!table_exists('agent_education_lessons_v1'))return [];
     $params=[(int)$user['id'],$aid,$cid];
     if($id)$params[]=$id;
@@ -62,17 +64,30 @@ function vp3_education_lessons_v1(PDO $pdo,array $user,int $aid,int $cid,int $id
         JOIN knowledge_items k ON k.id=l.knowledge_id AND k.created_by_user_id=l.owner_user_id
         WHERE l.owner_user_id=? AND l.agent_id=? AND l.conversation_id=?
         AND k.visibility='private' AND k.knowledge_scope='personal' AND k.is_published=0 AND k.file_type='personal_note'"
-        .($id?' AND l.knowledge_id=?':'').' ORDER BY l.updated_epoch DESC,l.knowledge_id DESC LIMIT 13 OFFSET '.max(0,$offset)
+        // Find unfinished work before limiting the page. Completed lessons keep their normal history order.
+        .($unfinished?" AND JSON_EXTRACT(CASE WHEN JSON_VALID(l.progress_json) THEN l.progress_json ELSE '{}' END,'$.reflection') IS NULL":'')
+        .($id?' AND l.knowledge_id=?':'').($stableOrder?' ORDER BY l.knowledge_id':' ORDER BY l.updated_epoch DESC,l.knowledge_id DESC')
+        .' LIMIT 13 OFFSET '.max(0,$offset)
         .($lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
     $q->execute($params);$records=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
-        $lesson=json_decode($r['lesson_json'],true,16,JSON_THROW_ON_ERROR);
-        if($lesson['marker']!==$r['file_name']||!vp3_discovery_trial_v1($lesson['activity']))continue;
+        ++$coverage['scanned'];
+        $coverage['more']=$coverage['scanned']>12;
+        $lesson=json_decode((string)$r['lesson_json'],true,16);
+        $progress=json_decode((string)$r['progress_json'],true,16);
+        if(!is_array($lesson)||($lesson['marker']??null)!==$r['file_name']||!vp3_discovery_trial_v1($lesson['activity']??null)
+            ||!is_array($lesson['from']??null)||array_filter($lesson['from'],static fn($v)=>!is_string($v))
+            ||!is_array($progress['attempts']??null)||!is_int($progress['checks']??null)||!is_int($progress['correct']??null)
+            ||(isset($progress['examples_seen'])&&!is_array($progress['examples_seen']))
+            ||$progress['correct']<0||$progress['correct']>$progress['checks']){
+            ++$coverage['invalid'];
+            continue;
+        }
+        if(!$id&&$coverage['scanned']>12)break;
         unset($lesson['marker']);
-        $progress=json_decode($r['progress_json'],true,16,JSON_THROW_ON_ERROR);
         $item=['id'=>(int)$r['knowledge_id'],'version'=>(int)$r['revision'],'updated'=>(int)$r['updated_epoch'],
             'title'=>$lesson['activity']['title'],'topic'=>$lesson['activity']['topic'],'kind'=>$lesson['activity']['kind'],
-            'stage'=>vp3_education_stage_v1($progress),'checks'=>$progress['checks'],'correct'=>$progress['correct'],
+            'stage'=>vp3_education_stage_v1($progress),'fresh_example'=>!empty($progress['fresh_example']),'checks'=>$progress['checks'],'correct'=>$progress['correct'],
             'examples'=>(int)($progress['example_requests']??0),'practice'=>count($progress['attempts']),'from'=>$lesson['from'],'last_correct'=>$progress['last_check']['correct']??null,
             'url'=>url('/knowledge.php?folder='.((int)$r['folder_id']?:'unfiled'))];
         if($id)$item+=['lesson'=>$lesson,'progress'=>$progress];
@@ -171,6 +186,15 @@ function vp3_education_progress_v1(PDO $pdo,array $user,array $item,array $input
             $right=abs($value-$problem['expected'])<0.00005;
             $assisted=!empty($item['example_first'])||($p['example_round']??-1)===$p['checks']
                 ||($p['last_check']['correct']??null)===false;
+            // Count a new, independently solved problem only after a previous correct prediction.
+            // A replay, example request, reflection or a second view cannot supply that evidence.
+            $example=hash('sha256',$problem['prompt']);
+            $seen=$p['examples_seen']??[];
+            if($right&&!$assisted&&!empty($p['first_solved'])&&!isset($seen[$example])&&count($seen)<128)
+                $p['fresh_example']=true;
+            if(empty($p['fresh_example'])&&count($seen)<128)$p['examples_seen'][$example]=true;
+            if(!empty($p['fresh_example']))unset($p['examples_seen']);
+            if($right)$p['first_solved']=true;
             if(!$assisted){
                 $p['unassisted_checks']=1+($p['unassisted_checks']??0);
                 $p['unassisted_correct']=(int)$right+($p['unassisted_correct']??0);
@@ -192,6 +216,7 @@ function vp3_education_progress_v1(PDO $pdo,array $user,array $item,array $input
         WHERE owner_user_id=? AND knowledge_id=? AND revision=?');
     $q->execute([$now,json_encode($p,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),(int)$user['id'],$item['id'],$item['version']]);
     if($q->rowCount()!==1)throw new RuntimeException('Lesson changed.',409);
+    $item['fresh_example']=!empty($p['fresh_example']);
     $item['progress']=$p;$item['version']++;$item['stage']=vp3_education_stage_v1($p);$item['notice']=$notice;
     $item['practice']=count($p['attempts']);$item['checks']=$p['checks'];$item['correct']=$p['correct'];
     return $item;
@@ -229,14 +254,15 @@ function vp3_education_controls_v1(PDO $pdo,array $user,array $binding,array $ro
         $state['order']=vp3_education_order_v1($pdo,$user,$state,$access,null,$input);
         $offset=$input['offset']??0;
         vp3_discovery_require_v1(is_int($offset)&&$offset>=0&&$offset<=1000000);
-        $items=vp3_education_lessons_v1($pdo,$user,$aid,$cid,0,$offset);
+        $items=vp3_education_lessons_v1($pdo,$user,$aid,$cid,0,$offset,false,false,$page);
+        $pending=vp3_education_lessons_v1($pdo,$user,$aid,$cid,0,0,false,true,$practice);
         $active=$row['body']['trial']??null;
         if($active&&!vp3_learning_current_v1($pdo,$user,$aid,$active))$active=null;
         $canSuggest=vp3_specialist_runtime_access_v1($pdo,$user,'education',true)['allowed']
             &&vp3_specialist_runtime_access_v1($pdo,$user,'curiosity',true)['allowed'];
         require_once __DIR__.'/agent-education-workshops-v1.php';
         $menu=!$active&&empty($row['body']['paused'])?vp3_education_workshop_menu_v1($pdo,$user):[];
-        return $state+['workshops'=>$menu,'next'=>vp3_education_next_v1(array_slice($items,0,12)),'active'=>$active['activity']['title']??null,'can_suggest'=>$canSuggest,'items'=>array_slice($items,0,12),'more'=>count($items)>12,'offset'=>$offset,
+        return $state+['workshops'=>$menu,'next'=>vp3_education_next_v1($pending),'coverage'=>['history'=>$page,'practice'=>$practice],'active'=>$active['activity']['title']??null,'can_suggest'=>$canSuggest,'items'=>array_slice($items,0,12),'more'=>$page['more'],'offset'=>$offset,
             'goal'=>$row['body']['goal']??'','paused'=>!empty($row['body']['paused']),'next_at'=>$row['body']['next_at']??0];
     }
     $id=$input['knowledge']??0;

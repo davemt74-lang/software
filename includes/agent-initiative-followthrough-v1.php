@@ -558,6 +558,10 @@ function vp3_initiative_followthrough_store_v1(PDO $pdo,array &$loaded,array $st
     if(isset($state['specialist_decision_v1'])&&$state['specialist_decision_v1']['linked_reply_message_id']!==$state['last_reply_message_id']){
         unset($state['specialist_decision_v1']);
     }
+    if(isset($loaded['goal']['followup'])){
+        require_once __DIR__.'/agent-role-journal-v3.php';
+        vp3_role_answer_v3($pdo,$loaded,$state);
+    }
     $context=$loaded['context'];$context['initiative_followthrough_state']=$state;
     $context['initiative_work']['followthrough']=array_intersect_key($state,array_flip(['reply_ref','revision','state']));
     $pdo->prepare('UPDATE chat_messages SET context_json=? WHERE id=? AND conversation_id=?')

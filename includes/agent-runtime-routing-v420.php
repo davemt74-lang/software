@@ -176,6 +176,16 @@ function vp3_agent_runtime_plan_v420(PDO $pdo,array $user,int $agentId,string $s
 
     $effective=(string)($policy['effective_preference']??$requested);
     if(!in_array($effective,['auto','homeserver_only','vp3_cloud'],true))$effective='auto';
+    if(isset($serviceContext['chat_route_v1'])){
+        $selection=$serviceContext['chat_route_v1'];
+        if($surface!=='chat'||$observeOnly||($serviceContext['service']??'')!=='conversation'
+            ||!in_array($selection,['homeserver_only','vp3_cloud'],true)
+            ||($effective!=='auto'&&$selection!==$effective)){
+            throw new RuntimeException('This Agent’s compute settings do not permit the selected model.',403);
+        }
+        $effective=$selection;
+        $policy['effective_preference']=$selection;
+    }
 
     // HomeServer may delegate to VP3 Cloud only when Automatic routing is in
     // effect, the authenticated wrapper scope allows cloud, and VP3 confirms

@@ -15,6 +15,7 @@ function vp3_hardware_store_chat_runtime_v1(array $user, int $agentId, string $p
     $kitId = $_GET['hardware_kit_id'] ?? null;
     if ($kitId !== null && (!is_string($kitId) || preg_match('/\A[a-z0-9][a-z0-9-]{0,79}\z/D', $kitId) !== 1)) $kitId = 'invalid-kit';
     $cfg = ['endpoint'=>url('/api/hardware-store-v1.php'), 'csrf'=>csrf_token(), 'ownerId'=>(int)$user['id'],
+        'storeItem'=>is_string($_GET['hardware_item']??null)&&preg_match('/\A[0-9a-f-]{36}\z/iD',$_GET['hardware_item'])?$_GET['hardware_item']:null,
         'agentId'=>$agentId, 'pageBinding'=>$pageBinding, 'autoOpen'=>($_GET['hardware_store'] ?? null) === '1',
         'buildId'=>$buildId, 'orderId'=>$orderId, 'kitId'=>$kitId,
         'kits'=>array_map(static fn(array $kit):array=>['id'=>$kit['id'],'title'=>$kit['title']],vp3_hardware_catalog_v1()['kits']),

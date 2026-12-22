@@ -284,9 +284,15 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
         <span class="agent-sidebar-user-chevron" aria-hidden="true">⌃</span>
       </button>
       <?php if ($mainSidebarCanChat): ?>
+        <?php if($mainSidebarIsChat): ?>
+          <div class="vp3-chat-model" hidden data-chat-model-owner="<?= (int)$mainSidebarUser['id'] ?>">
+            <span>Agent Chat</span>
+            <button type="button" aria-haspopup="dialog" id="vp3AgentChatModel" aria-label="Agent Chat model">Automatic</button>
+          </div>
+        <?php endif; ?>
         <section class="coding-sidebar-control" aria-label="Coding Agent and token balance" data-coding-sidebar="<?= e(url('/api/coding-canvas-settings-v1.php')) ?>" data-coding-owner="<?= (int)$mainSidebarUser['id'] ?>" data-coding-auto-endpoint="<?= e(url('/api/initiative-canvas-settings-v1.php')) ?>">
           <div class="coding-sidebar-model">
-            <label for="vp3CodingAgentModel">Model</label>
+            <label for="vp3CodingAgentModel">Coding</label>
             <select id="vp3CodingAgentModel" aria-label="Coding Agent model" aria-describedby="vp3CodingSidebarStatus" title="Coding Agent model" disabled>
               <option>Checking…</option>
             </select>

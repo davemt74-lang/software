@@ -134,4 +134,124 @@ $pdo->exec('SET TRANSACTION READ ONLY');$pdo->beginTransaction();
 vp3_specialist_recent_tasks_v1($pdo,$user,7,42,[],$now);vp3_specialist_cycle_read_v1($pdo,1,7);$pdo->commit();
 cycle_mysql_check($pdo->query('SELECT COUNT(*) FROM agent_workflow_events')->fetchColumn()===$before,
     'history and cycle reads run successfully inside a native read-only transaction');
+
+$usage->execute([1,7,42,null,'gmail','gmail_inbox',hash('sha256','later-reject'),'rejected',gmdate('Y-m-d H:i:s',$now)]);
+$activity=vp3_specialist_task_activity_v1($pdo,1,7,[],['conversation_id'=>42,'revision'=>'fixture'])['gmail'];
+cycle_mysql_check($activity['last_work_epoch']===$now-2&&$activity['last_attempt_epoch']===$now,
+    'rejection changes only attempt history');
+
+// Model an upgrade on the same native table, with fabricated legacy success and one bad sibling.
+$pdo->beginTransaction();
+$legacy=json_decode($pdo->query("SELECT metadata_json FROM agent_memory_items WHERE subject='specialist-work-cycle' AND user_id=1")
+    ->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
+unset($legacy['split'],$legacy['binding_revision'],$legacy['quarantined']);
+$legacy['specialists']['planning']['checked_epoch']=$now;
+$legacy['specialists']['planning']['outcome']='no_work';
+$legacy['specialists']['research']['stamp']['id']='wrong';
+$pdo->exec("DELETE FROM agent_memory_items WHERE subject LIKE 'specialist-review-v2:%' AND user_id=1");
+$pdo->prepare("UPDATE agent_memory_items SET metadata_json=? WHERE subject='specialist-work-cycle' AND user_id=1")
+    ->execute([json_encode($legacy,JSON_THROW_ON_ERROR)]);
+$old=vp3_specialist_cycle_read_v1($pdo,1,7);
+cycle_mysql_check($old['specialists']['planning']['checked_epoch']===0&&$old['specialists']['planning']['next_review_epoch']===$now+300,
+    'legacy success without evidence is discarded while the original deadline survives');
+for($pass=1;$pass<=2;$pass++){
+    vp3_initiative_in_scope_v1($user,7,static fn()=>vp3_specialist_cycle_write_v1($pdo,$user,7,$old));
+    $old=vp3_specialist_cycle_read_v1($pdo,1,7);
+    cycle_mysql_check($old['split']&&array_keys($old['invalid'])===['research']&&count($old['specialists'])===27,
+        'migration pass '.$pass.' isolates the damaged role without losing its siblings');
+}
+$pdo->rollBack();
+
+// Two independent connections compete for the same owner, then a crashed reservation expires.
+$peer=new PDO($dsn,getenv('VP3_TEST_MYSQL_USER')?:'root',$password,$options);
+$peer->exec('SET SESSION innodb_lock_wait_timeout=1');
+$peer->exec("SET time_zone='+00:00'");
+$pdo->beginTransaction();
+vp3_initiative_owner_lock_v1($pdo,$user);
+$peer->beginTransaction();
+$contended=false;
+try{vp3_initiative_owner_lock_v1($peer,$user);}
+catch(PDOException $error){$contended=($error->errorInfo[1]??null)===1205;}
+$peer->rollBack();
+cycle_mysql_check($contended,'second worker cannot reserve the same owner until the first commits');
+$role='planning';
+$at=$now+300;
+$first=vp3_review_claim_v2($saved['specialists'][$role],$at);
+cycle_mysql_check(is_string($first),'first claim reserved');
+$persist=static function(PDO $conn,array $state)use($user):void{
+    $old=$GLOBALS['pdo'];
+    $GLOBALS['pdo']=$conn;
+    try{
+        vp3_initiative_in_scope_v1($user,7,static fn()=>vp3_specialist_cycle_write_v1($conn,$user,7,$state));
+        $conn->commit();
+    }finally{$GLOBALS['pdo']=$old;}
+};
+$persist($pdo,$saved);
+$peer->beginTransaction();
+vp3_initiative_owner_lock_v1($peer,$user);
+$loaded=vp3_specialist_cycle_read_v1($peer,1,7);
+cycle_mysql_check(vp3_review_claim_v2($loaded['specialists'][$role],$at+1)===null,'the peer sees the active lease');
+$at+=VP3_REVIEW_LEASE_V2;
+$second=vp3_review_claim_v2($loaded['specialists'][$role],$at);
+cycle_mysql_check($second!==null&&$second!==$first,'expiry permits one replacement');
+$persist($peer,$loaded);
+$pdo->beginTransaction();
+vp3_initiative_owner_lock_v1($pdo,$user);
+$loaded=vp3_specialist_cycle_read_v1($pdo,1,7);
+$proof=vp3_review_result_v2($role,['coverage'=>[$role=>'ready'],'items'=>[]]);
+cycle_mysql_check(!vp3_review_finish_v2($loaded['specialists'][$role],$first,$proof,$at+1)
+    &&!$loaded['specialists'][$role]['checked_epoch'],'late first worker cannot write an inspection');
+cycle_mysql_check(vp3_review_finish_v2($loaded['specialists'][$role],$second,$proof,$at+2)
+    &&!vp3_review_finish_v2($loaded['specialists'][$role],$second,$proof,$at+3),'only one completion is accepted');
+$loaded['next_review_epoch']=vp3_review_next_v2($loaded['specialists'],$at+2);
+$persist($pdo,$loaded);
+$peer->exec("UPDATE agent_memory_items SET metadata_json='bad' WHERE subject='specialist-review-v2:research' AND user_id=1");
+$loaded=vp3_specialist_cycle_read_v1($peer,1,7);
+cycle_mysql_check(array_keys($loaded['invalid'])===['research']&&$loaded['specialists'][$role]['checked_epoch']===$at+2,
+    'one damaged child does not conceal the saved inspection');
+$peer->exec("UPDATE agent_memory_items SET metadata_json='{}' WHERE subject='specialist-work-cycle' AND user_id=1");
+$loaded=vp3_specialist_cycle_read_v1($pdo,1,7);
+cycle_mysql_check($loaded['specialists'][$role]['checked_epoch']===$at+2,'a damaged index can be rebuilt from the individual rows');
+
+// A full first window of future actions must not hide a runnable job or reorder its steps.
+$pdo->exec("UPDATE agent_workflow_runs SET status='cancelled' WHERE owner_user_id=2");
+$actor=['id'=>2,'is_active'=>1];
+for($i=1;$i<=26;$i++){
+    $pageRun=cycle_mysql_run(2,7,42,'planning','calendar.read');
+    if($i<=25)$pdo->exec("UPDATE agent_workflow_actions SET available_at='2099-01-01 00:00:00' WHERE run_id=".$pageRun);
+}
+$found=agent_job_claim_next_v1900($pdo,$actor,'cloud','cloud-fixture',25,$selection);
+cycle_mysql_check(($found['run_id']??null)===$pageRun&&$selection==='claimed','26th candidate is serviceable behind 25 future actions');
+cycle_mysql_check(!agent_job_claim_next_v1900($pdo,$actor,'cloud','different-worker',25,$selection)
+    &&$selection==='no_eligible_work','ineligible candidates differ from an empty queue and cannot replay');
+cycle_mysql_check((int)$pdo->query("SELECT COUNT(*) FROM agent_workflow_actions WHERE available_at>'2098-01-01' AND status='executing'")->fetchColumn()===0,
+    'future actions were untouched');
+for($i=26;$i<=51;$i++){
+    $farRun=cycle_mysql_run(2,7,42,'planning','calendar.read');
+    if($i<51)$pdo->exec("UPDATE agent_workflow_actions SET available_at='2099-01-01 00:00:00' WHERE run_id=".$farRun);
+}
+cycle_mysql_check(!agent_job_claim_next_v1900($pdo,$actor,'cloud','first-pass',25,$selection)
+    &&$selection==='search_deferred','a bounded scan ending before the 51st action reports deferred search');
+$far=agent_job_claim_next_v1900($peer,$actor,'cloud','second-pass',25,$selection);
+cycle_mysql_check(($far['run_id']??null)===$farRun&&$selection==='claimed','the next pass resumes beyond two blocked pages');
+vp3_role_install_v3($pdo);vp3_role_install_v3($peer);
+$scope=[1,7,42,str_repeat('b',32)];
+$keys=[];
+foreach(array_merge(array_keys(vp3_specialist_catalog_v1()),['ob1']) as $id){
+    $hash=hash('sha256',$id);
+    $keys[]=vp3_role_record_v3($pdo,$scope,$id,'report',$hash,$hash,$hash,'verified',1,$now,$now,$now+600);
+    vp3_role_record_v3($peer,$scope,$id,'report',$hash,$hash,$hash,'verified',1,$now,$now+1,$now+600);
+}
+cycle_mysql_check(count(vp3_role_rows_v3($peer,$scope,'report',$now))===29,'two connections replay 29 unique records after an idempotent migration');
+$pdo->beginTransaction();vp3_role_accept_v3($pdo,$scope,$keys,'ob1',$now,72);$pdo->rollBack();
+vp3_role_accept_v3($peer,$scope,$keys,'mind',$now+1);
+$records=vp3_role_rows_v3($pdo,$scope,'report',$now);
+cycle_mysql_check(!array_sum(array_column($records,'ob1_epoch'))&&array_sum(array_column($records,'mind_epoch'))===29*($now+1),
+    'a failed OB1 transaction leaves all 29 Top of Mind positions independent');
+vp3_role_accept_v3($pdo,$scope,array_slice($keys,0,2),'ob1',$now+2,73);
+vp3_role_accept_v3($peer,$scope,array_slice($keys,0,2),'ob1',$now+3,74);
+cycle_mysql_check(array_sum(array_column(vp3_role_rows_v3($pdo,$scope,'report',$now),'run_id'))===146,
+    'an exact retry preserves the first two OB1 run receipts');
+require __DIR__.'/fixtures/inspection-inbox-v7.php';
+inspection_inbox_cases_v7($pdo,$peer,'cycle_mysql_check');
 echo "SPECIALIST_WORK_CYCLE_MYSQL_V1=PASS ($checks cases)\n";

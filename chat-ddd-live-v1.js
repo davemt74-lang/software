@@ -231,8 +231,12 @@ function project(input, options, roster, previous) {
     const state = expired ? 'stale' : s.state;
     const label = expired ? 'Status out of date' : clean(s.label);
     const work = expired ? '' : clean(s.work || job?.step);
-    const key = [state,label,work,job?.id,projected?.run_id].join('|');
-    return {id,name,state,label,work,key,at,changed: prior?.key === key ? prior.changed : now,
+    const decision=fresh&&Array.isArray(engagement?.owner_review?.items)
+      ?engagement.owner_review.items.find(item=>item?.role===id&&/^[a-f0-9]{12}$/.test(item.id)):null;
+    const review=decision&&/^[a-z_]{2,25}$/.test(decision.route)&&/^[a-z]{2,16}$/.test(decision.priority)
+      ?'Decision '+decision.id+' · '+decision.priority+' · '+decision.route.replaceAll('_',' '):'';
+    const key = [state,label,work,job?.id,projected?.run_id,review].join('|');
+    return {id,name,state,label,work,review,key,at,changed: prior?.key === key ? prior.changed : now,
       workflow:job?.id, progress:job && state==='working' ? s.progress ?? null : null,
       next: clean(s.details?.find(([field]) => field === 'Waiting for')?.[1] ||
         s.details?.find(([field]) => field === 'Work destination')?.[1]),
@@ -575,7 +579,7 @@ function slider(root, roster, onMove, reduced, signal) {
       const before = frame?.byId.get(id);
       if (lane.key===before?.key && lane.intensity===before.intensity) continue;
       tile.dataset.state = lane.state;
-      tile.title = [lane.name,lane.label,lane.work].filter(Boolean).join(' · ');
+      tile.title = [lane.name,lane.label,lane.work,lane.review].filter(Boolean).join(' · ');
       tile.setAttribute('aria-label',tile.title);
       const d=waveform(index,lane.state,lane.intensity);
       tile.querySelectorAll('.ddd-wave path').forEach(p=>p.setAttribute('d',d));
@@ -593,7 +597,7 @@ function slider(root, roster, onMove, reduced, signal) {
 
 
 // Paths live in the same coordinate space as the scrolling scene. Measure the
-// actual waveform, bubble and image boxes after scrolling, zoom and rotation.
+// visible specialist source, bubble and image boxes after scrolling, zoom and rotation.
 const anchors = [[.41,.08],[.596,.216],[.255,.405],[.731,.54],[.488,.32],[.61,.4],[.35,.215]];
 function drawWires(root, strip, frame) {
   if (!frame || root.hidden || !root.isConnected) return;
@@ -630,18 +634,22 @@ function drawWires(root, strip, frame) {
       c.setAttribute('cy',y);
     }
   }
+  const expanded = root.classList.contains('ddd-expanded');
   for (const [i,item] of active.entries()) {
-    const wave = strip.cells.get(item.id).querySelector('.ddd-wave').getBoundingClientRect();
-    const x = wave.left+wave.width/2-origin.left, y = wave.top+wave.height*.65-origin.top;
+    const source = strip.cells.get(item.id).querySelector(expanded ? '.ddd-icon' : '.ddd-wave').getBoundingClientRect();
+    const x = source.left+source.width/2-origin.left;
+    const y = (expanded ? source.bottom : source.top+source.height*.65)-origin.top;
     const [endX,endY] = point(dock[i%dock.length]);
     const side = x < origin.width/2 ? -1 : 1;
     const margin = Math.min(origin.width*.47,goal.width*.5+14+(side<0?active.length-i-1:i)*14);
     const bend = origin.width*.5 + side*margin;
     const shoulder = goal.bottom-origin.top-20;
-    const apex = Math.min(32,(shoulder-y)*.35);
+    // The compact strip leaves very little space above the objective.
+    const apex = Math.min(expanded ? 8 : 32,(shoulder-y)*.35);
     const underGoal = origin.width < 611;
+    const turn = shoulder + (expanded && underGoal ? 21 : 32);
     const d = ['M',x,y,'C',x,y+apex,bend,y+apex,bend,shoulder,
-      'C',bend,shoulder+32,underGoal?endX:endX+side*56,underGoal?shoulder+32:endY-5,endX,endY].join(' ');
+      'C',bend,turn,underGoal?endX:endX+side*56,underGoal?turn:endY-5,endX,endY].join(' ');
     paths.push(['energy-'+item.id,d,strip.cells.get(item.id).style.getPropertyValue('--tone'),endX,endY,true]);
   }
   for (const bubble of root.querySelectorAll('.ddd-bubble')) {
@@ -658,13 +666,15 @@ function drawWires(root, strip, frame) {
 
 const timeText = seconds => seconds < 60 ? seconds + 's' :
   (seconds>=3600 ? Math.floor(seconds/3600)+'h ' : '') + Math.floor(seconds/60)%60+'m';
-const metricData = frame => [
+const metricData = (frame,links) => [
   frame.worker ? ['TriangleAlert','Worker '+frame.worker,frame.workerInfo.title] :
     ['Timer','Uptime '+timeText(frame.uptime),frame.workerInfo.title+' · View server checks'],
   ['Activity','Latency '+ms(frame.latency),'Most recent response · '+frame.latencySource],
   ['Users',frame.active.length+' active specialist'+(frame.active.length===1?'':'s'),'Verified active work'],
   ['Hourglass',frame.waiting+' pending','Specialists waiting for a next step'],
   ['Coins','API cost '+frame.cost,'30-day ledger estimate. + means some requests are unpriced.'],
+  ['Monitor','HomeServer','HomeServer connection and updates','home',links.home.state],
+  ['Cpu','Hardware','Hardware connections and updates','hardware',links.hardware.state],
   [frame.incidentCount?'TriangleAlert':'CircleCheck',frame.incidentCount?
     frame.incidentCount+' to review':'Recovery', 'View failures, server checks and verified recoveries']
 ];
@@ -692,7 +702,7 @@ function renderEvent(item,slot=null) {
   node.append(heading,time,text);
   return node;
 }
-function showProfile(root, frame, cid) {
+function showProfile(root, frame, cid, links) {
   const $ = selector=>root.querySelector(selector);
   const set = (where,value)=>{const node=$(where);node.textContent=value;node.title=value;};
   set('.ddd-profile strong',frame.name);
@@ -748,14 +758,18 @@ function showProfile(root, frame, cid) {
   const metrics=$('.ddd-metrics');
   metrics.toggleAttribute('data-worker-warning',!!frame.worker);
   metrics.toggleAttribute('data-issues',!!frame.incidentCount);
-  metricData(frame).forEach(([symbol,title,tooltip],index)=>{
-    const key=index===0?'worker':index===5?'recovery':'';
+  metricData(frame,links).forEach(([symbol,title,tooltip,connection,state],index)=>{
+    const key=connection||(index===0?'worker':index===7?'recovery':'');
     const label=metrics.children[index]||el(key?'button':'span','');
     if (key) {
       label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
-      label.setAttribute('aria-label',title+' · '+tooltip);
+      label.setAttribute('aria-label',title+' · '+(state||tooltip));
     }
     label.title=tooltip;label.innerHTML=icon(symbol);label.append(title);
+    if(connection){
+      label.dataset.connected=String(connection==='home'?links.home.connected===true:parseInt(state,10)>0&&state.includes('/'));
+      label.append(el('small','',state));
+    }
     if (!label.parentNode) metrics.append(label);
   });
 }
@@ -937,7 +951,7 @@ export function mount(panel,options) {
       }
     }
     strip.update(frame,seek);
-    showProfile(root,frame,options.conversationId);
+    showProfile(root,frame,options.conversationId,links);
     if (seek || frame.events!==before?.events) {
       const chats=$('.ddd-chats');
       const bubbles=latestChannels(frame.events);
@@ -1036,6 +1050,13 @@ export function mount(panel,options) {
       parent.append(row);
     };
     render(inside,worker);
+    const reviews=snapshot.lanes.filter(lane=>lane.review);
+    if(reviews.length){
+      const list=el('details','ddd-owner-review');
+      list.append(el('summary','','OB1 decisions · '+reviews.length+' roles'));
+      for(const lane of reviews)list.append(el('p','ddd-caption',lane.name+' · '+lane.review));
+      inside.append(list);
+    }
     if(active.length){
       inside.append(el('h4','ddd-group-title','Needs review · '+active.length));
       for(const item of active)render(inside,item);
@@ -1128,7 +1149,7 @@ export function mount(panel,options) {
     if (btn?.dataset.specialist) diagnostics(btn.dataset.specialist);
     if (btn?.dataset.event) inspect(logItems.find(v=>v.key===btn.dataset.event));
   });
-  on(detail,'close',()=>{logItems=[];});
+  on(detail,'close',()=>{logItems=[];connectionPanel='';});
   on(detail,'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   on($('.ddd-filter select'),'change',e=>{filter=e.target.value;displayList();});
   on($('input'),'input',e=>choose(frames.findLast(f=>f.now<=Number(e.target.value)) || frames[0]));
@@ -1145,6 +1166,7 @@ export function mount(panel,options) {
     switch (btn.dataset.do) {
       case 'recovery': recoveryList();break;
       case 'worker': inspect(current.workerInfo);break;
+      case 'home': case 'hardware': openConnection(btn.dataset.do);break;
       case 'assessment': {
         const info=current.assessmentInfo;
         inspect({...info,type:'ob1',title:'Assessment'+(info.run?' · Run '+info.run:'')});
@@ -1154,9 +1176,10 @@ export function mount(panel,options) {
       case 'pause': choose(paused?null:current);break;
       case 'expand': {
         const expanded=root.classList.toggle('ddd-expanded');
-        btn.title=expanded?'Restore sidebars':'Expand live ticker';
+        btn.title=expanded?'Restore full dashboard':'Expand live ticker';
         btn.setAttribute('aria-label',btn.title);
         btn.innerHTML=icon(expanded?'Minimize2':'Maximize2');
+        requestDraw();
         break;
       }
       case 'back': choose(frames.findLast(f=>f.now<current.now)||frames[0]);break;
@@ -1167,6 +1190,118 @@ export function mount(panel,options) {
       case 'details': diagnostics();break;
     }
   });
+  const unavailable=state=>({home:{state},hardware:{state}});
+  let links=unavailable(options.connections?'Checking…':'Unavailable'),linkRequest,connectionPanel='';
+  const displayTime=iso=>iso&&Number.isFinite(Date.parse(iso))?new Date(iso).toLocaleString():'Not reported';
+  function connectionReport(){
+    const home=links.home;
+    return ['Current connections · '+displayTime(links.checked),
+      ['HomeServer',home.state,home.transport,home.installed&&'Installed '+home.installed,
+        home.latest&&'Latest '+home.latest,home.update,home.seen&&'Last seen '+displayTime(home.seen)].filter(Boolean).join(' · '),
+      'Hardware · '+links.hardware.state,
+      ...(links.hardware.devices||[]).map((unit,i)=>['Unit '+(i+1),unit.state,unit.firmware&&'Firmware '+unit.firmware,
+        unit.sdk&&'SDK '+unit.sdk,unit.contact&&'Last contact '+displayTime(unit.contact)].filter(Boolean).join(' · '))
+    ].join('\n');
+  }
+  function connectionLink(value,label,kind='ddd-settings'){
+    if(!value)return '';
+    const url=new URL(value,location.href);
+    if(url.origin!==location.origin||!['http:','https:'].includes(url.protocol))return '';
+    const link=el('a',kind,label);
+    link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';
+    link.addEventListener('click',event=>event.stopPropagation());
+    return link;
+  }
+  function facts(rows){
+    const list=el('dl','ddd-facts');
+    for(const [name,value] of rows)list.append(el('dt','',name),el('dd','',value||'Not reported'));
+    return list;
+  }
+  function describeConnection(){
+    const body=detail.querySelector('.ddd-connection-body');
+    if(!body||!connectionPanel)return;
+    const data=links[connectionPanel];
+    body.replaceChildren();
+    if(data.state==='Unavailable'){
+      body.append(el('p','ddd-next','Connection records are unavailable. Refresh to try again.'));return;
+    }
+    if(connectionPanel==='home'){
+      body.append(facts([['Connection',data.state],['Transport',data.transport],['Last seen',displayTime(data.seen)],
+        ['Installed version',data.installed],['Latest stable',data.latest],['Update status',data.update],
+        ['Agent Brain',data.brain?'Ready':'Unavailable']]),connectionLink(data.settings,'Open HomeServer settings'));
+    }else{
+      if(data.state==='Registering')body.append(el('p','ddd-next','Your purchase is being registered. Open My hardware to finish setup.'));
+      else if(data.count===0){
+        body.append(el('p','ddd-caption','No hardware purchases are registered to this account.'),
+          el('h4','ddd-group-title','Available in the VP3 Store'));
+        if(!data.products?.length)body.append(el('p','ddd-next','No products are currently available.'));
+        for(const product of data.products||[]){
+          const link=connectionLink(product.url,product.title,'ddd-issue ddd-product');
+          if(link){link.append(el('strong','',product.price+' ↗'));body.append(link);}
+        }
+      }else{
+        body.append(el('p','ddd-caption',data.count+' registered · '+data.state));
+        for(const unit of data.devices||[]){
+          const hardware=unit.revision&&unit.current_revision?
+            unit.revision===unit.current_revision?'Matches current hardware revision':'Store revision '+unit.current_revision:'Not reported';
+          body.append(connectionLink(unit.url,unit.name+' ↗','ddd-unit-link'),
+            facts([['Product',unit.product],['Connection',unit.state],['Setup',unit.setup],
+              ['Last contact',displayTime(unit.contact)],['Last report',displayTime(unit.report)],
+              ['Reported firmware',unit.firmware],['Reported SDK',unit.sdk],['Hardware revision',unit.revision],
+              ['Revision check',hardware]]));
+        }
+        body.append(el('p','ddd-caption','Firmware update status is unverified. VP3 has no published firmware version to compare.'));
+        if(data.count>data.devices.length)body.append(el('p','ddd-caption','Showing the latest '+data.devices.length+' units. Open My hardware for the full list.'));
+      }
+      body.append(connectionLink(data.manage,'Open My hardware'));
+    }
+  }
+  async function refreshConnections(){
+    if(!options.connections||!options.live())return;
+    linkRequest?.abort();
+    const request=linkRequest=new AbortController();
+    const timeout=setTimeout(()=>request.abort(),8500);
+    const {owner,url}=options.connections;
+    const action=connectionPanel==='hardware'?'hardware':'status';
+    const refresh=detail.querySelector('[data-refresh-connections]');
+    if(refresh){refresh.disabled=true;refresh.textContent='Checking…';}
+    let next;
+    try{
+      const endpoint=new URL(url,location.href);
+      if(endpoint.origin!==location.origin)throw new Error();
+      const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:request.signal,
+        body:new URLSearchParams({action,owner,csrf_token:options.csrf})});
+      const item=await response.json();
+      if(!response.ok||!item.ok||item.owner!==owner||!item.home?.state||!item.hardware?.state)throw new Error();
+      next=item;
+    }catch{next=unavailable('Unavailable');}
+    finally{clearTimeout(timeout);}
+    if(request!==linkRequest||signal.aborted||!options.live())return;
+    links=next;linkRequest=null;
+    if(refresh){refresh.disabled=false;refresh.textContent='Refresh status';}
+    const time=detail.querySelector('.ddd-connection-time');
+    if(time)time.textContent=links.checked?'Checked '+displayTime(links.checked):'Check failed';
+    describeConnection();
+    if(current)showProfile(root,current,options.conversationId,links);
+    options.connectionChanged?.();
+  }
+  function openConnection(key){
+    connectionPanel=key;
+    detail.querySelector('h3').textContent=key==='home'?'HomeServer connection':'Hardware connections';
+    const row=el('div','ddd-row');
+    const refresh=el('button','ddd-link-refresh','Refresh status');
+    refresh.type='button';refresh.dataset.refreshConnections='';
+    refresh.addEventListener('click',refreshConnections);
+    row.append(el('span','ddd-caption ddd-connection-time','Checking current status…'),refresh);
+    detail.querySelector('.ddd-inside').replaceChildren(row,el('div','ddd-connection-body'));
+    detail.showModal();detail.scrollTop=0;
+    if(options.connections)void refreshConnections();
+    else{refresh.disabled=true;describeConnection();}
+  }
+  on(header.querySelector('[data-initiative-debug-refresh]'),'click',refreshConnections);
+  const linkTimer=options.connections?setInterval(()=>{if(!connectionPanel&&!linkRequest)void refreshConnections();},20000):0;
+  if(options.connections)void refreshConnections();
+
   const clockTimer=setInterval(()=>{
     if (!current || paused || root.hidden || !options.live()) return;
     const now=Date.now();
@@ -1180,6 +1315,7 @@ export function mount(panel,options) {
   },1000);
   function destroy() {
     stopPlayback();
+    clearInterval(linkTimer);linkRequest?.abort();
     clearInterval(clockTimer);scope.abort();observer.disconnect();cancelAnimationFrame(raf);
     if (detail.open) detail.close();
     detail.remove(); root.remove();back.remove();tag.remove();mark.remove();badge.remove();
@@ -1187,5 +1323,5 @@ export function mount(panel,options) {
     old.hidden=false; panel.classList.remove('ddd','ddd-details');
     frames=[]; events=[];current=paused=null;known.clear();
   }
-  return {update,destroy,diagnostics};
+  return {update,destroy,diagnostics,connectionReport};
 }

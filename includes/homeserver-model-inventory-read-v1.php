@@ -43,6 +43,7 @@ function vp3_homeserver_inventory_read_v1(int $owner): array
         if(!$row||$row['status']!=='completed'||(int)$row['response_status']<200||(int)$row['response_status']>=300)
             throw new RuntimeException('Model inventory response is unavailable.',503);
         $view=vp3_homeserver_model_inventory_v1($raw['model_inventory']??null);
+        $view['chat_models']=vp3_chat_local_choices_v1($current,$view,$raw['model_inventory']['chat_selection_v1']??null);
         // Delete this exact read receipt before returning private metadata.
         $q=$pdo->prepare("DELETE FROM homeserver_https_requests WHERE public_id=? AND user_id=? AND device_id=? AND operation='inference.status'");
         $q->execute([$id,$owner,$session['device_id']]);

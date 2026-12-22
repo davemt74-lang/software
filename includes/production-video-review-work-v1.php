@@ -123,6 +123,16 @@ function vp3_desk_video_review_work_view_v1(PDO $pdo,array $s,array $v): ?array
     $available=vp3_desk_video_revision_source_v1($pdo,$s,$v['node_id'])!==null;
     $pending=$available&&$v['review_state']==='pending';
     $active=$s['production']['state']==='active';
+    $inputWarning='';$audio=[];
+    if($available&&$v['review_state']==='approved'){
+        try{
+            $plan=vp3_cut_require_current_v5($pdo,(int)$v['source_owner_id'],(int)$v['project_id'],$v['project_revision'],$v['export_id']);
+            if($s['actor']===(int)$v['source_owner_id'])$audio=vp3_cut_audio_spans_v5($plan);
+        }catch(RuntimeException $e){
+            if($e->getCode()!==409)throw $e;
+            $inputWarning=$e->getMessage();
+        }
+    }
     $deliveryCount=$available&&$v['review_state']==='approved'&&schema_metadata_table_exists($pdo,'vp3_desk_delivery_receipts_v1')
         ?(int)vp3_desk_q_v1($pdo,'SELECT COUNT(*) FROM vp3_desk_delivery_receipts_v1 WHERE delivery_node_id=?',[$v['node_id']])->fetchColumn():0;
     return ['available'=>$available,'delivery_count'=>$deliveryCount,'delivery_id'=>$v['node_id'],'state'=>$available?$v['review_state']:'unavailable',
@@ -135,8 +145,9 @@ function vp3_desk_video_review_work_view_v1(PDO $pdo,array $s,array $v): ?array
         'checklist'=>($available&&$v['review_state']==='approved')?[
             'preview'=>(bool)($w['preview_checked']??false),'version'=>(bool)($w['version_checked']??false),
             'destination'=>(bool)($w['destination_checked']??false),'destination_note'=>$w['destination_note']??'',
-            'ready'=>(bool)($w['checklist_ready']??false),'saved_epoch'=>(int)($w['checklist_epoch']??0),
-            'can_edit'=>$active]:null];
+            'input_warning'=>$inputWarning,'audio'=>$audio,
+            'ready'=>$inputWarning===''&&(bool)($w['checklist_ready']??false),'saved_epoch'=>(int)($w['checklist_epoch']??0),
+            'can_edit'=>$active&&$inputWarning==='']:null];
 }
 
 /** Settings use the delivery and task's independent versions. No task edit can act as approval. */
@@ -156,6 +167,7 @@ function vp3_desk_video_review_work_mutate_v1(PDO $pdo,array $s,string $action,a
         $note=vp3_production_text_v1($in['destination_note']??'',200);
         if ($destination&&$note==='') throw new RuntimeException('Record the intended delivery destination.',422);
         $ready=$preview&&$version&&$destination;
+        if($ready)vp3_cut_require_current_v5($pdo,(int)$v['source_owner_id'],(int)$v['project_id'],$v['project_revision'],$v['export_id']);
         vp3_desk_video_review_work_ensure_v1($pdo,$s,$v,false,false);
         vp3_desk_q_v1($pdo,'UPDATE vp3_desk_video_review_work_v1 SET preview_checked=?,version_checked=?,destination_checked=?,
             destination_note=?,checklist_ready=?,checklist_epoch=? WHERE delivery_node_id=?',[(int)$preview,(int)$version,(int)$destination,$note,(int)$ready,time(),$id]);
@@ -207,6 +219,7 @@ function vp3_desk_video_review_work_replay_v1(PDO $pdo,array $s,string $action,a
     if ((int)$n['revision']!==(int)$saved['revision']) throw new RuntimeException('The review changed. Open its current version.',409);
     if ($action==='video_release_checklist') {
         if ($v['review_state']!=='approved') throw new RuntimeException('This cut is no longer the current approved version.',409);
+        if(!empty($saved['ready']))vp3_cut_require_current_v5($pdo,(int)$v['source_owner_id'],(int)$v['project_id'],$v['project_revision'],$v['export_id']);
     } else {
         $w=vp3_desk_video_review_work_view_v1($pdo,$s,$v);
         if (!$w['can_schedule']||$w['task_revision']!==$saved['task_revision']) throw new RuntimeException('The review schedule changed. Refresh the review.',409);

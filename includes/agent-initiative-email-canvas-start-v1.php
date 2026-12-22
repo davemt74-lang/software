@@ -98,6 +98,7 @@ function vp3_initiative_email_canvas_start_v1(PDO $pdo, array $user, int $aid, i
         // independently rechecks this state before persisting the same goal.
         $goal['_specialist_management']=vp3_specialist_runtime_stamp_v1(
             vp3_specialist_runtime_assert_v1($pdo,$live,'coding',false));
+        if(vp3_role_ready_v3($pdo))$goal['_role_guard_v3']=vp3_role_guard_v3($live,$goal,'initiative.prepare');
         $goal['owner_canvas_start']=['request_id'=>$requestId,'proof'=>vp3_initiative_email_canvas_start_proof_v1($scope,$goal,$requestId)];
         vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$goal,$hash);
         $row=vp3_initiative_email_canvas_start_replay_v1($pdo,$owner,$binding,$workKey,$requestId);

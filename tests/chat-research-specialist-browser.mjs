@@ -111,7 +111,7 @@ try {
   await panel.getByText('Researching public sources',{exact:true}).waitFor();
   assert.equal(await page.locator('#chatThread .message').count(),0,'Progress stays outside saved message history');
 
-  concurrent = [{...job,state:'completed',message_id:62,expires_at:new Date(Date.now()+60000).toISOString()}];
+  concurrent = [{...job,state:'completed',verification:'leads_only',message_id:62,expires_at:new Date(Date.now()+60000).toISOString()}];
   await page.evaluate(() => {
     const row=document.createElement('div');
     row.dataset.chatMessageId='62';
@@ -133,15 +133,19 @@ try {
   const mobileResult=page.locator('[data-chat-mobile-specialist="research:27"]');
   await mobileResult.getByText(`Meeting follow-up · ${commitment}`,{exact:true}).waitFor();
   assert.equal(await mobileResult.locator('img').count(),0);
+  assert.match(await mobileResult.textContent(),/Search links only · No page verified/);
   await mobileResult.getByRole('button',{name:'Open activity',exact:true}).click();
   await panel.getByRole('button',{name:'Open result',exact:true}).click();
   assert.equal(await page.locator('[data-chat-message-id="62"]').getAttribute('data-result-opened'),'1');
   await page.locator('[data-chat-message-id="62"]').evaluate(row => delete row.dataset.resultOpened);
   await page.setViewportSize({width:1280,height:900});
   await button.waitFor();
+  concurrent[0].verification='quoted';
+  await refresh();
   assert.equal(await button.count(),1,'Desktop retains the same research indicator for the linked result');
   assert.equal(await button.evaluate(element => getComputedStyle(element,'::after').display),'none');
   await button.click();
+  await panel.getByText('Source excerpt ready to review',{exact:true}).waitFor();
   await panel.getByRole('button',{name:'Open result',exact:true}).click();
   assert.equal(await page.locator('[data-chat-message-id="62"]').getAttribute('data-result-opened'),'1');
 

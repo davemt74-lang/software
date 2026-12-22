@@ -168,6 +168,20 @@ function vp3_opportunity_action(PDO $pdo,array $user,int $agent,int $chat,array 
                     $key=hash('sha256',json_encode([$binding,$work['tool'],$work['primary'],$work['sources']],JSON_THROW_ON_ERROR));
                     if(!vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$work,$key))throw new RuntimeException('Preparation is already queued or unavailable.',409);
                 }
+                // Keep the native opportunity board and owner review on the same occurrence.
+                require_once __DIR__.'/agent-owner-decisions-v6.php';
+                if(vp3_owner_ready_v6($pdo)&&!$card['native']){
+                    $scope=vp3_role_scope_v3($live,$binding);
+                    $id=vp3_owner_key_v6($scope,'brainstorm','opportunity',vp3_owner_opportunity_ref_v6($card));
+                    if($action==='snooze'){
+                        $pdo->prepare("UPDATE vp3_owner_decisions_v6 SET response='deferred',snooze_until=?,changed_epoch=?,
+                            version_no=version_no+1 WHERE ".VP3_ROLE_WHERE_V3.' AND decision_id=?')
+                            ->execute([$control['until'],time(),...$scope,$id]);
+                    }else{
+                        $pdo->prepare("UPDATE vp3_owner_decisions_v6 SET expiry_epoch=?,changed_epoch=?,version_no=version_no+1
+                            WHERE ".VP3_ROLE_WHERE_V3.' AND decision_id=?')->execute([time(),time(),...$scope,$id]);
+                    }
+                }
                 vp3_opportunity_save_control($live,$binding,$card['id'],$control);
                 return;
             }
@@ -181,11 +195,33 @@ function vp3_opportunity_announce(PDO $pdo,array $user,array $binding):void
     $agent=vp3_initiative_binding_agent_v1($binding);$chat=$binding['conversation_id'];
     if(!schema_metadata_table_exists($pdo,'vp3_specialist_events_v1'))return;
     $board=vp3_opportunity_board($pdo,$user,$agent,$chat);
-    if(!$board['alerts'])return;
+    require_once __DIR__.'/agent-owner-decisions-v6.php';
+    $track=vp3_owner_ready_v6($pdo);
+    if(!$track&&!$board['alerts'])return;
+    $now=time();
     foreach($board['items'] as $card){
-        if($card['priority']!=='high'||$card['native'])continue;
+        if($card['native'])continue;
+        $ref=$card['id'];
+        if($track){
+            require_once __DIR__.'/agent-role-continuity-v3.php';
+            require_once __DIR__.'/agent-specialist-runtime-v1.php';
+            $access??=vp3_specialist_runtime_access_v1($pdo,$user,'brainstorm',true);
+            if(empty($access['allowed']))return;
+            $scope??=vp3_role_scope_v3($user,$binding);
+            $authority??=vp3_role_epoch_v3($user,'brainstorm',$access);
+            $ref=vp3_owner_opportunity_ref_v6($card);
+            // An in-place upgrade may already have delivered the previous stable-ID event.
+            $prior??=$pdo->prepare("SELECT message_id FROM vp3_specialist_events_v1 WHERE ".VP3_ROLE_WHERE_V3."
+                AND specialist='brainstorm' AND kind='opportunity' AND source_key=?
+                AND state IN ('pending','posted','recovered') LIMIT 1");
+            $prior->execute([...$scope,$card['id']]);
+            if($prior->fetchColumn()!==false)continue;
+            vp3_owner_record_v6($pdo,$scope,'brainstorm','opportunity',$ref,$card['id'],$authority,
+                'opportunity',$card['priority'],$now,$now+604800,(int)$card['run']);
+        }
+        if(!$board['alerts']||$card['priority']!=='high')continue;
         require_once __DIR__.'/specialist-events-v1.php';
-        vp3_specialist_event_record_v1($pdo,(int)$user['id'],'brainstorm','opportunity',$card['id'],$card['id'],
+        vp3_specialist_event_record_v1($pdo,(int)$user['id'],'brainstorm','opportunity',$ref,$ref,
             ['agent'=>$agent,'chat'=>$chat,'revision'=>$binding['revision']]);
     }
 }
@@ -195,9 +231,10 @@ function vp3_opportunity_event_card(PDO $pdo,array $row,array $user):?array
     $board=vp3_opportunity_board($pdo,$user,(int)$row['agent_id'],(int)$row['chat_id']);
     if(!$board['alerts'])return null;
     foreach($board['items'] as $card){
-        if($row['source_key']===$card['id']&&$card['priority']==='high'&&!$card['native']){
+        require_once __DIR__.'/agent-owner-decisions-v6.php';
+        if(in_array($row['source_key'],[$card['id'],vp3_owner_opportunity_ref_v6($card)],true)&&$card['priority']==='high'&&!$card['native']){
             $binding=['agent'=>(int)$row['agent_id'],'chat'=>(int)$row['chat_id'],'revision'=>$row['policy_revision']];
-            $hash=hash('sha256',json_encode([(int)$row['owner_id'],'brainstorm','opportunity',$card['id'],$binding],JSON_THROW_ON_ERROR));
+            $hash=hash('sha256',json_encode([(int)$row['owner_id'],'brainstorm','opportunity',$row['source_key'],$binding],JSON_THROW_ON_ERROR));
             if(hash_equals($hash,$row['dedupe']))return $card;
         }
     }
@@ -207,6 +244,20 @@ function vp3_opportunity_event_card(PDO $pdo,array $row,array $user):?array
 function vp3_opportunity_digest(PDO $pdo,array $user,int $agent,int $chat):array
 {
     $board=vp3_opportunity_board($pdo,$user,$agent,$chat);
-    return !$board['alerts']?[]:array_slice(array_values(array_filter($board['items'],
-        static fn(array $card):bool=>$card['priority']==='normal'&&!$card['native'])),0,3);
+    if(!$board['alerts'])return [];
+    require_once __DIR__.'/agent-owner-decisions-v6.php';
+    $track=vp3_owner_ready_v6($pdo);$out=[];$now=time();
+    foreach($board['items'] as $card){
+        if($card['native']||$card['priority']!=='normal')continue;
+        if($track){
+            $scope??=vp3_role_scope_v3($user,vp3_initiative_policy_v1($user,$agent));
+            $id=vp3_owner_key_v6($scope,'brainstorm','opportunity',vp3_owner_opportunity_ref_v6($card));
+            $row=vp3_owner_lookup_v6($pdo,$scope,$id);
+            if($row&&(vp3_owner_hold_v6($row,$now)!=='private'||vp3_owner_preference_v6($pdo,$scope,$row,$now)
+                ||vp3_owner_importance_v6($row['owner_priority']?:$row['importance'])!=='medium'))continue;
+        }
+        $out[]=$card;
+        if(count($out)===3)break;
+    }
+    return $out;
 }

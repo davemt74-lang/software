@@ -10,7 +10,7 @@ function vp3_initiative_brainstorm_slot_v1(?DateTimeImmutable $now=null): int
 /** Stable object order, while retaining ordered arrays and all semantic fields. */
 function vp3_initiative_brainstorm_semantic_v1(array $payload): string
 {
-    unset($payload['reassessment_slot']);
+    unset($payload['reassessment_slot'],$payload['_role_guard_v3']);
     $sort=static function(mixed $value)use(&$sort):mixed{
         if(!is_array($value))return $value;
         if(!array_is_list($value))ksort($value);
@@ -40,11 +40,11 @@ function vp3_initiative_brainstorm_pending_v1(PDO $pdo,array $user,array $payloa
     // Enqueue appends this execution fence after the scheduler builds its work.
     // Compare work identity here only; saved goals and their runtime authority
     // checks retain the complete immutable fence.
-    unset($payload['_specialist_management']);
+    unset($payload['_specialist_management'],$payload['_role_guard_v3']);
     $semantic=vp3_initiative_brainstorm_semantic_v1($payload);
     foreach($q->fetchAll(PDO::FETCH_COLUMN) as $json){
         $pending=json_decode((string)$json,true,16);
-        if(is_array($pending))unset($pending['_specialist_management']);
+        if(is_array($pending))unset($pending['_specialist_management'],$pending['_role_guard_v3']);
         if(is_array($pending)&&is_array($pending['binding']??null)
             &&vp3_initiative_brainstorm_semantic_v1($pending)===$semantic)return true;
     }

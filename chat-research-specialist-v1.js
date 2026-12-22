@@ -93,12 +93,20 @@
       const linkedResult = Boolean(followup && messageId && expiresAt > now);
       if (status.state === 'completed' && (!Number.isSafeInteger(messageId) || messageId < 1)) continue;
       const resultReady = status.state === 'ready' || status.state === 'completed';
-      const signature = JSON.stringify([status.state,status.kind,status.subject,expiresAt,messageId,followup]);
+      const evidenceLabels = {
+        leads_only:'Search links only · No page verified',
+        page_without_quote:'Page opened · Supporting quote missing',
+        no_evidence:'Search complete · No supporting evidence',
+        quoted:'Source excerpt ready to review'
+      };
+      const progress = resultReady && Object.hasOwn(evidenceLabels,status.verification)
+        ? evidenceLabels[status.verification] : statuses[status.state];
+      const signature = JSON.stringify([status.state,status.kind,status.subject,expiresAt,messageId,followup,progress]);
       const row = {status,expiresAt,signature};
       next.set(id,row);
       if (assignments.get(id)?.signature === signature) continue;
       window.VP3ChatSpecialists?.update(keyFor(id), {
-        type:'research', state:status.state, label, title:status.subject, status:statuses[status.state], expiresAt,
+        type:'research', state:status.state, label, title:status.subject, status:progress, expiresAt,
         desktop:status.state === 'running' || resultReady, desktopResult:resultReady,
         detail:followup ? `Meeting follow-up · ${followup}` : status.kind === 'artist' ? 'Artist research' : 'Topic research',
         ...(resultReady ? {viewLabel:'Open result', onView:() => showResult(conversationId,messageId,id)} : {})

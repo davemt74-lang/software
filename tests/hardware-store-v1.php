@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__).'/includes/hardware-store-payments-v1.php';
+require_once dirname(__DIR__).'/includes/ddd-connections-v1.php';
+function url(string $path):string{return '/test'.$path;}
 // Simulate sellable inventory using a dummy mode prefix. All payment traffic uses the local fixture.
 $config=['site'=>['base_url'=>'https://vp3.example.test'],'billing'=>['stripe'=>['secret_key'=>'rk_live_mock_only']],
     'hardware_store'=>['stripe_webhook_secret'=>'whsec_hardware_unit']];
@@ -63,6 +65,16 @@ $kitRefs=[['product_id'=>$component['id'],'quantity'=>1,'included_with_product_i
 hs_denied(0,fn()=>hs_call($admin,'product_save',['expected_revision'=>1,'product'=>hs_product($p,['status'=>'published','availability'=>'in_stock','price_cents'=>12500,'stock_on_hand'=>5,'ready'=>true,'kit_items'=>[]])]),'Named BOM alone cannot publish a new checkout-ready kit');
 $p=hs_call($admin,'product_save',['expected_revision'=>1,'product'=>hs_product($p,['status'=>'published','availability'=>'in_stock','price_cents'=>12500,'stock_on_hand'=>5,'ready'=>true,'hardware_revision'=>'Board 1.2 / kit A','image_url'=>'https://images.example.test/kit.png','kit_items'=>$kitRefs,'bom'=>[]])])['product'];
 hs_check($p['revision']===2&&$p['available_quantity']===5,'Admin publishes deliberately priced stock');
+$oldSettings=$pdo->query('SELECT data_json FROM vp3_hardware_store_settings_v1 WHERE id=1')->fetchColumn();
+$changeSettings=$pdo->prepare('UPDATE vp3_hardware_store_settings_v1 SET data_json=? WHERE id=1');
+foreach([false,true] as $isPublic){
+    $changeSettings->execute([json_encode(['public_shop'=>$isPublic]+json_decode($oldSettings,true))]);
+    $offers=vp3_ddd_products_v1($pdo,$buyer);
+    $destination='/test/'.($isPublic?'shop.php?item=':'chat.php?hardware_store=1&hardware_item=');
+    hs_check(in_array($destination.$p['id'],array_column($offers,'url'),true),'DDD links to the product in the configured storefront');
+    hs_check(!str_contains(json_encode($offers),'Private fixture supplier'),'DDD omits private product details');
+}
+$changeSettings->execute([$oldSettings]);
 hs_check($p['inventory_policy']==='prepacked_kit'&&$p['kit_contents_ready']&&count($p['kit_contents'])===2,'A kit resolves canonical published products even when loose products need quotes');
 hs_check($component['price_cents']===null&&$component['stock_on_hand']===null&&$component['details']['supplier_offers'][0]['unit_price_cents']===321,'Supplier research never supplies VP3 retail price or owned stock');
 hs_check($p['hardware_revision']==='Board 1.2 / kit A'&&$p['image_url']==='https://images.example.test/kit.png','Optional hardware revision and photo are explicit catalog data');

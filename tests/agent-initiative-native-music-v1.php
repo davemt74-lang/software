@@ -70,10 +70,26 @@ scope_check(array_keys($evidence)===[$native]&&$evidence[$native]['title']==='Da
     &&str_contains($evidence[$native]['detail'],'2 separate listening sessions')&&!str_contains(json_encode($evidence),'Private demo metadata'),
     'two separate authorized listening sittings expose the exact public artist with private metadata excluded');
 $revision=$evidence[$native]['revision'];
+require_once dirname(__DIR__).'/includes/agent-specialist-creative-v5.php';
+$groupD=static fn()=>vp3_creative_listening_v5($pdo,['user'=>$user,'agent_id'=>17,'conversation_id'=>170,
+    'principal'=>scope_principal($user,17)],$instant);
+[$state,$findings]=$groupD();
+scope_check($state==='ready'&&array_column($findings,'artist')===['Dawn Ensemble']
+    &&!str_contains(json_encode($findings),'Private demo metadata'),'Media keeps one private listening pattern without a playback action');
+$pdo->exec("CREATE TABLE music_preferences_v1(owner_user_id INTEGER,source TEXT,source_key TEXT,preference TEXT);
+    CREATE TABLE music_deliberate_skips_v1(owner_user_id INTEGER,source TEXT,source_key TEXT,agent_id INTEGER,conversation_id INTEGER,created_at INTEGER)");
+$pdo->prepare("INSERT INTO music_preferences_v1 VALUES(1,'vp3',?,'dislike')")->execute([hash('sha256','32')]);
+scope_check(!$groupD()[1],'an explicit dislike cannot be turned into fresh evidence of interest');
+$pdo->exec('DELETE FROM music_preferences_v1');
+$pdo->prepare("INSERT INTO music_deliberate_skips_v1 VALUES(1,'vp3',?,17,171,?)")->execute([hash('sha256','32'),$now-60]);
+scope_check($groupD()[1]===$findings,'a separate private conversation cannot bias the current review');
+$pdo->exec('UPDATE music_deliberate_skips_v1 SET conversation_id=170');
+scope_check(!$groupD()[1],'a deliberate skip excludes that track without changing a like or dislike');
+$pdo->exec('DELETE FROM music_deliberate_skips_v1');
 $record(32,1,120,70);
 scope_check($read([$native])[$native]['revision']===$revision,'subsequent plays do not replace the qualifying source revision');
 $pdo->exec("INSERT INTO user_agent_data_rules VALUES(17,'knowledge','playback-history','deny')");
-scope_check($read([$native])===[],'the current named Agent playback-history rule can revoke the source');
+scope_check($read([$native])===[]&&!$groupD()[1],'the current named Agent playback-history rule can revoke the source');
 $pdo->exec("DELETE FROM user_agent_data_rules WHERE agent_id=17");
 scope_check($read([$native],['id'=>2,'is_active'=>1],19)===[],'the listener owner is isolated');
 

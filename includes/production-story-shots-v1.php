@@ -33,6 +33,29 @@ function vp3_story_shot_ready_v1(PDO $pdo): bool
     return schema_metadata_table_exists($pdo,'vp3_story_shot_lists_v1') && schema_metadata_table_exists($pdo,'vp3_story_shots_v1');
 }
 
+// A saved shot belongs to the brief before any phone assignment exists. Count it once.
+function vp3_story_unassigned_v5(PDO $pdo,int $owner,string $production,?string $story=null):array
+{
+    if(!vp3_story_shot_ready_v1($pdo))return [];
+    $sql='SELECT p.story_id,COUNT(*) AS missing FROM vp3_story_shots_v1 p
+        JOIN vp3_production_stories_v1 s ON s.id=p.story_id
+        LEFT JOIN vp3_production_tasks_v1 t ON t.id=p.id AND t.story_id=s.id
+            AND t.production_id=s.production_id AND t.owner_user_id=s.owner_user_id
+        WHERE s.owner_user_id=? AND s.production_id=? AND t.id IS NULL'
+        .($story!==null?' AND s.id=?':'').' GROUP BY p.story_id';
+    return array_map('intval',vp3_phone_sql_v1($pdo,$sql,$story===null?[$owner,$production]:[$owner,$production,$story])
+        ->fetchAll(PDO::FETCH_KEY_PAIR));
+}
+
+/** The signed receipt must still belong to this assignment and its current take chain. */
+function vp3_story_take_matches_v5(array $task,array $source,array $review):bool
+{
+    return (int)$task['latest_asset_id']===(int)$source['asset']['id']
+        && (int)$task['root_asset_id']===(int)$review['root_asset_id']
+        && (int)$task['agent_id']===(int)$source['agent_id'] && (int)$task['conversation_id']===(int)$source['conversation_id']
+        && $task['device_id']===$source['device_id'] && hash_equals($review['source_binding'],$source['binding']);
+}
+
 function vp3_story_shot_scope_v1(PDO $pdo,int $owner,array $input,bool $write): array
 {
     $production=vp3_production_row_v1($pdo,$owner,'production',vp3_phone_camera_id_v1($input['production_id']??null));

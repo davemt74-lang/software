@@ -40,6 +40,33 @@
     return link(label,url.href,'/production-desk.php',newTab);
   }
   function field(host,label,input){const l=el('label',label);input.setAttribute('aria-label',label);l.append(input);host.append(l);return input;}
+  // Compare one change with all audible inserts of the selected source. End frames are exclusive.
+  function audioReview(audio){
+    const details=el('details'),sources=Object.keys(audio.sources);
+    details.append(el('summary','Compare a soundtrack change'),el('p','Use a change time from the original recording. This compares the saved edit only. Verify the master and the actual MP4 separately.'));
+    const select=field(details,'Source in this export',el('select'));
+    for(const key of sources){
+      const option=el('option',key.replace('track:','Track ').replace('asset:','Audio asset '));
+      option.value=key;select.append(option);
+    }
+    const second=field(details,'Change at source second',el('input'));
+    second.type='number';second.step='0.001';second.min='0';second.max='86400';second.required=true;
+    const exact=field(details,'Brief requires the exact master',el('input'));exact.type='checkbox';
+    const result=el('p');result.setAttribute('role','status');details.append(result);
+    const compare=()=>{
+      if(!second.checkValidity()){result.textContent='Enter a source time in seconds.';return;}
+      const at=Math.round(second.valueAsNumber*1000),hits=[];
+      for(const clip of audio.sources[select.value]){
+        const frames=(at-clip.trim_ms)*audio.fps;
+        if(frames>=0&&frames<(clip.to-clip.from)*1000)hits.push((clip.from*1000+frames)/(audio.fps*1000));
+      }
+      const positions=hits.sort((a,b)=>a-b).map(time=>Number(time.toFixed(3))+' s');
+      const overlap=positions.length?'Review the export at '+positions.join(', ')+'.':'This change falls outside the selected excerpts.';
+      result.textContent=overlap+(exact.checked?' Verify the exact master even for changes outside the excerpts. Hold delivery until the version matches.':' Confirm the approved scope before delivery.');
+    };
+    details.addEventListener('input',compare);compare();
+    return details;
+  }
   function daysOptions(select,zero=false){
     if(zero)select.append(new Option('Once','0'));
     for(let i=1;i<=30;i++)select.append(new Option(zero?(i===1?'Daily':'Every '+i+' days'):String(i),String(i)));
@@ -143,6 +170,12 @@
       }
       if(w.checklist){
         const c=w.checklist;article.append(el('strong',w.delivery_count?w.delivery_count+(w.delivery_count===1?' delivery recorded':' deliveries recorded'):c.ready?'Ready for delivery — not published':'Approved — delivery preparation needed'));
+        if(c.input_warning){
+          article.append(el('p',c.input_warning));
+          if(window.VP3ProductionSpecialistV1)article.append(window.VP3ProductionSpecialistV1.receipts(item.production_id,item.id,live));
+          return article;
+        }
+        if(c.audio?.sources)article.append(audioReview(c.audio));
         const form=el('form','','vp3-review-checklist');
         const check=(text,value)=>{const l=el('label'),n=el('input');n.type='checkbox';n.checked=value;l.append(n,document.createTextNode(text));form.append(l);return n;};
         const preview=check('I previewed this exact MP4',c.preview),version=check('Correct approved version confirmed',c.version),destination=check('Delivery destination confirmed',c.destination);

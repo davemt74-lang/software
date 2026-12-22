@@ -59,6 +59,9 @@ function vp3_initiative_specialist_research_reports_v1(PDO $pdo,array $user,arra
     // Scheduled assessments exclude already assigned transcript questions from dispatchable evidence.
     $sources=$evidence+vp3_initiative_specialist_research_sources_v1($pdo,$user,$binding,array_keys($missingRefs),$now);
     $reports=[];
+    // Preserve the old display limit. The durable planner must also be able to select a
+    // previously staged fourth result from the same bounded, authorized candidate set.
+    $journal= !$completedOnly&&function_exists('vp3_role_ready_v3')&&vp3_role_ready_v3($pdo);
     foreach($candidates as ['row'=>$row,'goal'=>$goal,'primary'=>$primary]){
         if(isset($reports[$primary])||($sources[$primary]['revision']??null)!==$goal['sources'][$primary])continue;
         $state=match($row['run_status']){'executing'=>'running','failed'=>'failed','completed'=>'ready',default=>'queued'};
@@ -74,31 +77,39 @@ function vp3_initiative_specialist_research_reports_v1(PDO $pdo,array $user,arra
             $report['state']=$completion['state'];
             $report['outcome']=$research['output']['status'];
             $report['checked_at']=$research['output']['checked_at'];
-            $report['page_excerpts']=count(array_filter($research['sources'],static fn(array $source):bool=>$source['coverage']==='page_excerpt'));
-            $report['search_leads']=count($research['sources'])-$report['page_excerpts'];
+            require_once __DIR__.'/agent-initiative-research-artifact-v1.php';
+            $report+=vp3_research_evidence_review_v5($research);
             $report['summary']=vp3_top_of_mind_text_v1($research['draft'],750);
             if($report['outcome']==='read_complete'){
+                if(!$report['distinct_excerpts']){
+                    $report['outcome']='unverified';
+                    $report['summary']='The search finished without a verified quotation. '.$report['next_check'];
+                }
                 $key=hash('sha256',json_encode(['research',(int)$row['run_id'],$research],JSON_THROW_ON_ERROR));
                 $reportKeys[$key]=$report;
             }
         }
+        if(!$completedOnly&&count($reports)>=3&&!in_array($report,$reportKeys,true))continue;
         $reports[$primary]=$report;
         if(!isset($evidence[$primary]))$extraSources[$primary]=$sources[$primary]['revision'];
-        if(!$completedOnly&&count($reports)>=3)break;
+        if(!$completedOnly&&!$journal&&count($reports)>=3)break;
     }
-    return array_values($reports);
+    return array_values($completedOnly?$reports:array_slice($reports,0,3,true));
 }
 
 /** Private planning context only. This reads bounded facts and never schedules, delivers, or grants a tool. */
 function vp3_initiative_specialist_reports_v1(PDO $pdo,array $user,array $binding,array $evidence,array &$authority,bool $completedOnly=false,bool $includeBrainstorm=true,bool $includeMail=true): array
 {
     $reports=[];$authority=['research'=>[],'gmail'=>null,'tasks'=>[],'report_keys'=>[],'brainstorm'=>null];$now=time();
+    $coverage=['research'=>'empty'];
     try{$reports=vp3_initiative_specialist_research_reports_v1($pdo,$user,$binding,$evidence,$now,$authority['research'],$authority['report_keys'],$completedOnly);}
-    catch(RuntimeException|JsonException $error){$authority['research']=[];$authority['report_keys']=[];}
+    catch(Throwable $error){$authority['research']=[];$authority['report_keys']=[];$coverage['research']='unavailable';}
     if($includeMail){
+        $coverage['gmail']='unconfigured';
         try{
             $scope=vp3_initiative_specialist_gmail_scope_v1($pdo,$user,$binding);
             if($scope!==null){
+                $coverage['gmail']='empty';
                 $monitor=agent_connection_gmail_inbox_background_view_v1($pdo,$scope,null,new DateTimeImmutable('@'.$now),false);
                 $report=['specialist'=>'email','state'=>$monitor['state'],'last_checked_at'=>$monitor['last_checked_at']];
                 // Read scan totals directly. Do not load subject, body, sender or thread records for Initiative.
@@ -112,22 +123,35 @@ function vp3_initiative_specialist_reports_v1(PDO $pdo,array $user,array $bindin
                 if(($scan['total']??0)>0&&$scannedAt!==false&&$scannedAt>=$now-1800&&$scannedAt<=$now){
                     $key=hash('sha256',json_encode(['email',$authority['gmail'],$report['latest_completed_scan']],JSON_THROW_ON_ERROR));
                     $authority['report_keys'][$key]=$report;
+                    // This index is a singleton. It can supersede the previous scan without
+                    // declaring that every message, thread and draft has been inspected.
+                    $authority['current_scan']=$key;
                 }
                 $reports[]=$report;
             }
-        }catch(RuntimeException|JsonException $error){}
+        }catch(Throwable $error){$coverage['gmail']='unavailable';}
         require_once __DIR__.'/agent-curiosity-gmail-draft-v1.php';
-        $drafts=vp3_curiosity_gmail_progress_v1($pdo,$user,$binding);
+        try{$drafts=vp3_curiosity_gmail_progress_v1($pdo,$user,$binding);}
+        catch(Throwable $error){$drafts=[];$coverage['curiosity']='unavailable';}
         if($drafts){
             $authority['curiosity_reply_drafts']=$drafts;
             $reports=array_merge($reports,array_values($drafts));
             foreach($drafts as $report)$authority['report_keys'][hash('sha256',json_encode($report,JSON_THROW_ON_ERROR))]=$report;
         }
     }
-    if(!$completedOnly){
+    $journal=function_exists('vp3_role_ready_v3')&&vp3_role_ready_v3($pdo);
+    if(!$completedOnly||($journal&&$includeMail)){
         require_once __DIR__.'/agent-initiative-task-reports-v1.php';
-        try{$reports=array_merge($reports,vp3_initiative_task_reports_v1($pdo,$user,$binding,$now,$authority['tasks']));}
-        catch(RuntimeException|JsonException $error){$authority['tasks']=[];}
+        $coverage['tasks']='empty';
+        try{
+            $keys=$journal?[]:null;
+            $tasks=vp3_initiative_task_reports_v1($pdo,$user,$binding,$now,$authority['tasks'],$keys);
+            if($journal)$authority['report_keys']+=$keys;
+            $reports=array_merge($reports,$completedOnly?$tasks:array_slice($tasks,0,2));
+        }
+        catch(Throwable $error){$authority['tasks']=[];$coverage['tasks']='unavailable';}
+    }
+    if(!$completedOnly){
         // These are already among the current assessment sources. The same
         // saved revisions guard their inclusion and any resulting finding.
         $confirmed=array_filter($evidence,static fn(array $source):bool=>($source['kind']??null)==='curiosity_finding');
@@ -138,20 +162,46 @@ function vp3_initiative_specialist_reports_v1(PDO $pdo,array $user,array $bindin
     }
     if($includeBrainstorm){
         require_once __DIR__.'/agent-initiative-curiosity-analysis-v1.php';
-        $analysis=vp3_curiosity_analysis_report_v1($pdo,$user,$binding);
+        $coverage['curiosity']??='empty';
+        try{$analysis=vp3_curiosity_analysis_report_v1($pdo,$user,$binding);}
+        catch(Throwable $error){$analysis=null;$coverage['curiosity']='unavailable';}
         if($analysis!==null){
             $reports[]=$analysis['report'];
             $authority['curiosity_analysis']=array_intersect_key($analysis,array_flip(['run_id','key']));
             $authority['report_keys'][$analysis['key']]=$analysis['report'];
         }
         require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
-        $creative=vp3_brainstorm_report_v1($pdo,$user,$binding);
+        $coverage['brainstorm']='empty';
+        $privateOptions=[];
+        try{
+            $creative=vp3_brainstorm_report_v1($pdo,$user,$binding,privateOptions:$privateOptions);
+            if($privateOptions)$authority['private_options']=$privateOptions;
+        }catch(Throwable $error){$creative=null;$coverage['brainstorm']='unavailable';}
         if($creative!==null){
             $reports[]=$creative['report'];
             $authority['brainstorm']=array_intersect_key($creative,array_flip(['run_id','key']));
             $authority['report_keys'][$creative['key']]=$creative['report'];
         }
     }
+    foreach($reports as $report){
+        $id=$report['specialist']==='email'?'gmail':$report['specialist'];
+        // Neither a bounded result window nor a mailbox total establishes full source coverage.
+        if(($coverage[$id]??null)!=='unavailable')$coverage[$id]=in_array($id,['tasks','research','gmail'],true)?'limited':'complete';
+    }
+    if($journal&&$includeMail&&$includeBrainstorm){
+        require_once __DIR__.'/agent-specialist-review-v2.php';
+        require_once __DIR__.'/agent-specialist-creative-v5.php';
+        $assets=vp3_creative_decisions_v5(vp3_creative_reports_v5($pdo,$user,$binding,$coverage));
+        require_once __DIR__.'/agent-specialist-business-v5.php';
+        $assets+=vp3_business_reports_v5($pdo,$user,$binding,$coverage);
+        require_once __DIR__.'/agent-specialist-delivery-v5.php';
+        $assets+=vp3_delivery_reports_v5($pdo,$user,$binding,$coverage);
+        require_once __DIR__.'/agent-specialist-connected-v5.php';
+        $assets+=vp3_connected_reports_v5($pdo,$user,$binding,$coverage);
+        $authority['report_keys']+=$assets;
+        $reports=array_merge($reports,array_values($assets));
+    }
+    $authority['coverage']=$coverage;
     return $reports;
 }
 

@@ -93,12 +93,13 @@ function vp3_coordination_text_v1(mixed $value,int $limit): ?string
 function vp3_coordination_valid_refs_v1(mixed $sources): bool
 {
     if(!is_array($sources)||!$sources||count($sources)>5)return false;
+    require_once __DIR__.'/agent-coordination-source-registry-v1.php';
     foreach($sources as $ref=>$revision){
-        if(!is_string($ref)||!preg_match('/\A(?:gmail|office|planning|media|canvas|curiosity|casual|connected-sites|transcript|marketing|profile):[a-zA-Z0-9:@_-]{1,155}\z/D',$ref)
+        // Use the same exact native identifiers as the scheduler and re-reader.
+        // Operator recordings stay history-only even when their format is valid.
+        if(!is_string($ref)||strlen($ref)>180||!vp3_coordination_source_ref_valid_v1($ref)
+            ||vp3_coordination_source_owner_v4($ref)==='operator'
             ||!is_string($revision)||!preg_match('/\A[a-f0-9]{64}\z/D',$revision))return false;
-        if(str_starts_with($ref,'profile:')&&vp3_profile_specialist_ref_kind_v1($ref)===null)return false;
-        if(str_starts_with($ref,'marketing:')&&!str_starts_with($ref,'marketing:campaign-')
-            &&vp3_product_marketing_ref_kind_v1($ref)===null)return false;
     }
     return true;
 }

@@ -605,6 +605,10 @@ if(empty($reminderTool['handled'])&&knowledge_retrieval_v162_owner_session($user
 }
 $toolResult=!empty($reminderTool['handled'])?vp3_agent_tool_authorize_result_v400($reminderTool,$user,$query,$agentContext,$principal):agent_runtime_v125_span('chat.tools',static fn():array=>vp3_agent_chat_tool_query_v1($query,$user,$conversationId,$agentContext),['conversation_id'=>$conversationId,'user_id'=>$userId,'agent_id'=>$agentScopeId]);
 $serviceContext=['service'=>'conversation','agent_id'=>$agentScopeId,'conversation_id'=>$conversationId,'job_key'=>'chat:'.$userMessageId];
+if(empty($toolResult['handled'])&&array_key_exists('chat_model_v1',$input)){
+    require_once dirname(__DIR__).'/includes/agent-chat-model-v1.php';
+    $serviceContext+=vp3_chat_choice_v1($pdo,$user,$agentScopeId,$input['chat_model_v1'],$participantActor);
+}
 $runtimePlan=!empty($toolResult['handled'])?vp3_agent_runtime_tool_plan_v420($userId,$agentScopeId,'chat'):vp3_agent_runtime_plan_v420($pdo,$user,$agentScopeId,'chat',$serviceContext);
 $stmt=$pdo->prepare("INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,NULL,'assistant','','{}')");$stmt->execute([$conversationId]);$assistantMessageId=(int)$pdo->lastInsertId();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();while(ob_get_level()>0)@ob_end_flush();chat_v121_emit(['type'=>'start','conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentScopeId,'agent_name'=>(string)$principal['display_name'],'runtime'=>vp3_agent_runtime_public_plan_v420($runtimePlan)]);
 $everyday=$brainAllowed&&$participantActor===null&&empty($input['ephemeral_protocol'])&&!isset($input['working_context_ref'])
@@ -628,7 +632,7 @@ if(!empty($toolResult['handled'])){
         $capabilityRoute=['version'=>'v4.20','capability'=>'tools','planned_source'=>'vp3_tool','actual_source'=>'vp3_tool','supported'=>true,'ready'=>true,'fallback_used'=>false,'reason'=>'vp3_tool_handled'];
     }
 }else{
-    if(!empty($runtimePlan['try_homeserver'])&&!empty($runtimePlan['home']['supported'])){$homeAttempted=true;$homeResult=homeserver_agent_v025_chat($user,$query,$conversationId,$history,$principal,$activeAgent,$agentContext,!empty($runtimePlan['homeserver_cloud_allowed']),knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null)['mode']==='all');}
+    if(!empty($runtimePlan['try_homeserver'])&&!empty($runtimePlan['home']['supported'])){$homeAttempted=true;$homeResult=homeserver_agent_v025_chat($user,$query,$conversationId,$history,$principal,$activeAgent,$agentContext,!empty($runtimePlan['homeserver_cloud_allowed']),knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null)['mode']==='all',[],$serviceContext['chat_local_v1']??null);}
     if($homeAttempted&&!$homeResult)homeserver_agent_v018_require_safe_fallback(homeserver_agent_v018_last_attempt());
     if($homeResult){
         $answer=(string)$homeResult['answer'];$emitText($answer,true);$execution=vp3_agent_runtime_homeserver_execution_v420($homeResult);$execution['brain_delegation']=homeserver_agent_v025_public_state($homeResult);$execution=vp3_agent_runtime_finalize_v420($runtimePlan,$execution,'homeserver');

@@ -92,6 +92,27 @@ function vp3_connected_sites_report_row_v1(PDO $pdo,int $owner,string $id,int $l
     return $query->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
+/** Use the same grant view for scheduling and review. Keep a broken pairing
+ * local to its connection. Repeated identical locations count only once. */
+function vp3_connected_sites_pairing_v1(array $row): ?array
+{
+    try {
+        $site = vp3_gelato_public_v1($row);
+        if (!is_array($site['scopes']) || !array_is_list($site['scopes'])
+            || !is_array($site['locations']) || !array_is_list($site['locations']) || count($site['locations']) > 50) return null;
+        $places = [];
+        foreach ($site['locations'] as $place) {
+            $id = $place['id'] ?? null;
+            if (!is_int($id) || $id < 1 || (isset($places[$id]) && $places[$id] !== $place)) return null;
+            $places[$id] = $place;
+        }
+        $site['locations'] = vp3_gelato_locations_v1(array_values($places));
+        return $site;
+    } catch (JsonException|RuntimeException) {
+        return null;
+    }
+}
+
 /** Select due locations without a source request. The shared worker owns the job lease. */
 function vp3_connected_sites_due_v1(PDO $pdo, array $user, DateTimeImmutable $now): array
 {
@@ -101,7 +122,8 @@ function vp3_connected_sites_due_v1(PDO $pdo, array $user, DateTimeImmutable $no
     $sales = vp3_connected_sites_sales_rows_v1($pdo,$owner);
     $targets = [];
     foreach (vp3_connected_sites_report_connections_v1($pdo,$owner) as $private) {
-        $connection = vp3_gelato_public_v1($private);
+        $connection = vp3_connected_sites_pairing_v1($private);
+        if (!$connection) continue;
         $ticketsAllowed = in_array('tickets.open.read',$connection['scopes'],true);
         $salesAllowed = in_array('sales.daily.read',$connection['scopes'],true);
         $grant = vp3_connected_sites_report_grant_v1($private);
@@ -332,7 +354,12 @@ function vp3_connected_sites_report_v1(
     $savedSales = $ready ? vp3_connected_sites_sales_rows_v1($pdo,$owner) : [];
     $reports = [];
     foreach ($connections as $private) {
-        $connection = vp3_gelato_public_v1($private);
+        $connection = vp3_connected_sites_pairing_v1($private);
+        if (!$connection) {
+            $reports[$private['id']] = ['state'=>'unavailable','lastCheckedAt'=>null,'lastVerifiedAt'=>null,
+                'datasets'=>[],'locations'=>[],'findings'=>[]];
+            continue;
+        }
         $id = $connection['id'];
         $grant = vp3_connected_sites_report_grant_v1($private);
         $proactive = in_array('tickets.open.read',$connection['scopes'],true);

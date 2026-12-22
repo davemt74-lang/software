@@ -837,6 +837,8 @@ $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-
         'workingAttentionBinding'=>$workingAttentionBinding,
         'specialistLabels'=>array_column(vp3_specialist_catalog_v1(),'label','id'),
         'debugCanvas'=>url('/chat-ddd-live-v1.js?v=' . $cognitivePresentationAssetBuild),
+        'connections'=>['owner'=>(int)$user['id'],'url'=>url('/api/ddd-connections-v1.php'),
+            'inventory'=>url('/api/homeserver-model-inventory-v1.php')],
         'debugKeySettings'=>[
             'account'=>url('/settings-ai-providers.php'),
             'installation'=>has_permission('ai.manage',$user)?url('/admin/ai.php'):null,
@@ -851,7 +853,8 @@ $cognitivePresentationPre = '<link rel="stylesheet" data-cognitive-presentation-
     ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
     . ';</script>';
 $cognitivePresentationPost = '<script data-initiative-voice-v1 src="' . e(url('/chat-initiative-voice-v1.js?v=' . substr(hash_file('sha256',__DIR__.'/chat-initiative-voice-v1.js'),0,12))) . '"></script>'
-    . '<script data-cognitive-presentation-v510 src="' . e(url('/chat-cognitive-presentation-v510.js?v=' . $cognitivePresentationAssetBuild)) . '"></script>';
+    . '<script data-cognitive-presentation-v510 src="' . e(url('/chat-cognitive-presentation-v510.js?v=' . $cognitivePresentationAssetBuild)) . '"></script>'
+    . '<script defer src="' . e(url('/chat-model-picker-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-model-picker-v1.js'),0,12))) . '"></script>';
 
 $agentTeamsA3Build = 'agent-teams-' . substr(hash('sha256', (string)hash_file('sha256', __DIR__.'/chat-agent-teams-a3.js') . (string)hash_file('sha256', __DIR__.'/chat-agent-teams-a3.css')), 0, 12);
 $agentTeamsA3Runtime = '<link rel="stylesheet" data-agent-teams-a3 href="' . e(url('/chat-agent-teams-a3.css?v=' . $agentTeamsA3Build)) . '">'

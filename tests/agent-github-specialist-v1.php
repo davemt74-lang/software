@@ -17,7 +17,7 @@ $policy=['connection_id'=>1,'grant'=>hash('sha256',str_repeat('a',64)),'revision
 $scope=['user'=>$owner,'agent_id'=>0,'conversation_id'=>11];$now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
 sm_check(vp3_coordination_github_sources_v1($pdo,$scope,null,$now)['coverage']==='unconfigured','Repository connection alone grants no specialist data reading');
 $policy['agent_read']=true;vp3_github_save_setting_v1($pdo,vp3_github_policy_key_v1(4),$policy);$ctx=vp3_github_grant_v1($pdo,$owner);
-$r=['repository'=>'fixture/project','number'=>12,'head'=>str_repeat('c',40),'title'=>'Review source evidence','state'=>'failure','counts'=>['success'=>4,'failure'=>1],'checks'=>[],'workflows'=>[],'observed_epoch'=>time()];
+$r=['repository'=>'fixture/project','number'=>12,'head'=>str_repeat('c',40),'title'=>'Review source evidence','state'=>'failure','counts'=>['success'=>4,'failure'=>1],'checks'=>[],'workflows'=>[],'observed_epoch'=>$now->getTimestamp()-2];
 $key=vp3_github_cache_key_v1(4,7,12);vp3_github_save_setting_v1($pdo,$key,['stamp'=>$ctx['stamp'],'record'=>$r]);$read=vp3_coordination_github_sources_v1($pdo,$scope,null,$now);$item=array_values($read['items'])[0];
 sm_check(count($read['items'])===1&&$item['specialist']==='github'&&$item['trigger']==='progress','Native source registry receives a scoped GitHub finding');
 sm_check($read['coverage']==='limited','Saved observations never imply a complete repository scan');
@@ -28,6 +28,29 @@ sm_check(vp3_coordination_github_sources_v1($pdo,$scope,[str_repeat('f',64)],$no
 sm_check(vp3_coordination_github_sources_v1($pdo,['user'=>sm_user(2)],null,$now)['items']===[],'Another account cannot inherit cached repository evidence');
 sm_save(4,'github',['activity_mode'=>'on_request']);sm_check(vp3_coordination_github_sources_v1($pdo,$scope,null,$now)['coverage']==='unconfigured','On-request mode does not start proactive GitHub work');sm_save(4,'github',['activity_mode'=>'proactive']);
 $r['observed_epoch']=time()-1000;vp3_github_save_setting_v1($pdo,$key,['stamp'=>$ctx['stamp'],'record'=>$r]);sm_check(vp3_coordination_github_sources_v1($pdo,$scope,null,$now)['items']===[],'Stale observations are excluded from current specialist evidence');
+// Keep the broad result bounded. A named, recent observation can still be
+// verified past the first 100 saved entries and the eight visible results.
+$sample=$r;$sample['observed_epoch']=$now->getTimestamp();
+foreach([...range(100,210),999] as $number){
+    $sample['number']=$number;
+    vp3_github_save_setting_v1($pdo,vp3_github_cache_key_v1(4,7,$number),['stamp'=>$ctx['stamp'],'record'=>$sample]);
+}
+$target=hash('sha256',$sample['repository'].'|999|'.$sample['head']);
+$broad=vp3_coordination_github_sources_v1($pdo,$scope,null,$now);
+$exact=vp3_coordination_github_sources_v1($pdo,$scope,[$target],$now);
+sm_check(count($broad['items'])===8&&$broad['coverage']==='limited'&&!isset($broad['items']['github:'.$target])
+    &&$exact['coverage']==='ready'&&array_keys($exact['items'])===['github:'.$target],
+    'A later exact observation is recoverable without a broad completeness claim');
+sm_check(vp3_coordination_github_sources_v1($pdo,$scope,[$target,$target],$now)['coverage']==='limited',
+    'A duplicate request cannot supply a second observation');
+foreach([['number'=>998],['repository'=>'fixture/unlisted'],['head'=>str_repeat('b',40)],
+    ['observed_epoch'=>$now->getTimestamp()+60],['observed_epoch'=>$now->getTimestamp()-301]] as $change){
+    $bad=array_replace($sample,$change);
+    vp3_github_save_setting_v1($pdo,vp3_github_cache_key_v1(4,7,999),['stamp'=>$ctx['stamp'],'record'=>$bad]);
+    $badRef=isset($change['head'])?$target:hash('sha256',$bad['repository'].'|'.$bad['number'].'|'.$bad['head']);
+    $held=vp3_coordination_github_sources_v1($pdo,$scope,[$badRef],$now);
+    sm_check(!$held['items']&&$held['coverage']==='limited','A changed, stale, future or misfiled source stays unverified');
+}
 $pdo->exec("CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INT,is_default INT,is_active INT,retired_at DATETIME,is_profile_agent INT,agent_role TEXT);INSERT INTO user_agents VALUES(17,4,1,1,NULL,0,'personal');CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INT,user_agent_id INT,updated_at DATETIME);INSERT INTO chat_conversations VALUES(11,4,17,CURRENT_TIMESTAMP),(12,2,17,CURRENT_TIMESTAMP);CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id INT,user_id INT,role TEXT,message TEXT,context_json TEXT)");
 $policy['updates']=true;vp3_github_save_setting_v1($pdo,vp3_github_policy_key_v1(4),$policy);$r['state']='running';vp3_github_milestone_v1($pdo,$owner,7,$r);$r['state']='passed';$r['url']='https://github.com/fixture/project/pull/12';vp3_github_milestone_v1($pdo,$owner,7,$r);vp3_github_milestone_v1($pdo,$owner,7,$r);
 $posts=$pdo->query('SELECT * FROM chat_messages')->fetchAll(PDO::FETCH_ASSOC);sm_check(count($posts)===1&&(int)$posts[0]['conversation_id']===11,'A permitted new milestone reaches exactly the existing private owner Chat once');

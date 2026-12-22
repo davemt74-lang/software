@@ -4,7 +4,7 @@
   const endpoint=new URL(root.dataset.endpoint,location.href);if(endpoint.origin!==location.origin)return;
   const base=new URL(root.dataset.base,location.href),status=document.getElementById('production-status'),host=document.getElementById('production-detail'),list=document.getElementById('production-list');
   const make=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;},id=()=>crypto.randomUUID().replaceAll('-','');
-  const labels={draft:'Draft',assigned:'Assigned',accepted:'Accepted',submitted:'Submitted · awaiting review',completed:'Completed · approved',declined:'Declined',cancelled:'Cancelled',retake_requested:'Retake requested',retake_expired:'Retake expired',media_unavailable:'Submitted media unavailable'};
+  const labels={draft:'Draft',assigned:'Assigned',accepted:'Accepted',submitted:'Submitted · awaiting review',completed:'Completed · approved',declined:'Declined',cancelled:'Cancelled',retake_requested:'Retake requested',retake_expired:'Retake expired',type_mismatch:'Wrong media type',media_unavailable:'Submitted media unavailable'};
   let selected=root.dataset.production||'',detail=null,choices={projects:[],phones:[]},next='',dirty=false,serial=0,busy=false,loading=false;const intents=new Map(),controllers=new Set();
   async function request(action,fields={}){
     const c=new AbortController();controllers.add(c);const timer=setTimeout(()=>c.abort(),20000);

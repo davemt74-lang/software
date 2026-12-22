@@ -96,8 +96,8 @@ function agent_worker_runner_owner_ids_v1910(PDO $pdo,int $limit=50): array
             AND (next_attempt_at IS NULL OR next_attempt_at<=UTC_TIMESTAMP())
             AND (current_action_id IS NULL OR lease_expires_at IS NULL OR lease_expires_at<=UTC_TIMESTAMP())
           {$pause}
-          GROUP BY owner_user_id ORDER BY MIN(COALESCE(next_attempt_at,created_at)),owner_user_id LIMIT ".$limit;
-    $rows=$pdo->query($sql)->fetchAll()?:[];
+          GROUP BY owner_user_id ORDER BY MIN(COALESCE(next_attempt_at,created_at)),owner_user_id";
+    $rows=agent_job_fair_owners_v2($pdo,$sql,[],$limit,'worker-owners');
     return array_values(array_filter(array_map(static fn(array $r):int=>(int)($r['owner_user_id']??0),$rows),static fn(int $id):bool=>$id>0));
 }
 
@@ -189,7 +189,40 @@ function agent_worker_full_maintenance_v1910(PDO $pdo,int $ownerLimit,array &$co
     $counts['profile_reply_notifications']=agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit);
 }
 
-function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLimit,?callable $releaseSweep=null): array
+/**
+ * Let another pass schedule unrelated work during a slow, claimed Cloud action.
+ * Keep an owner guard and at most one detached action per host. All scheduling
+ * and unclaimed maintenance still require the shared runner lock.
+ */
+function agent_worker_runner_dispatch_v2(int $uid,mixed $runner,callable $dispatch,bool &$yielded):array
+{
+    $yielded=false;
+    if(!is_resource($runner))return $dispatch(null);
+    $dir=agent_runtime_v125_dir('workers');
+    $path=$dir.'/dispatch-'.hash('sha256',(string)$uid).'.lock';
+    if(is_link($path)||!($owner=@fopen($path,'c+')))return ['ok'=>false,'reason'=>'guard_unavailable'];
+    $slot=null;
+    $released=false;
+    try{
+        if(!flock($owner,LOCK_EX|LOCK_NB))return ['ok'=>true,'reason'=>'owner_busy'];
+        @chmod($path,0600);
+        $authorized=static function()use($runner,$dir,&$slot,&$released):void{
+            $path=$dir.'/cloud-in-flight-v2.lock';
+            if(is_link($path)||!($slot=@fopen($path,'c+')))return;
+            if(!flock($slot,LOCK_EX|LOCK_NB))return;
+            @chmod($path,0600);
+            $released=flock($runner,LOCK_UN);
+        };
+        return $dispatch($authorized);
+    }finally{
+        // Never wait for another scheduler or run a second unguarded sweep.
+        if($released)$yielded=!flock($runner,LOCK_EX|LOCK_NB);
+        if(is_resource($slot))fclose($slot);
+        fclose($owner);
+    }
+}
+
+function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLimit,?callable $releaseSweep=null,mixed $runnerLock=null): array
 {
     if($executor==='profile'){
         require_once __DIR__.'/includes/profile-agent-handoff-pa3.php';
@@ -213,9 +246,11 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         $runInitiative=static function()use($pdo,$ownerLimit,&$ready,&$counts):void{
             agent_worker_runner_observe_v1910('initiative');
             try{
-                vp3_initiative_sweep_v1($pdo,$ownerLimit);
+                $service=vp3_initiative_sweep_v1($pdo,$ownerLimit);
+                $counts['initiative_service']=$service;
+                $counts['failed']+=$service['failed'];
                 $ready=agent_brain_schema_ready()&&agent_job_engine_schema_ready_v1900($pdo);
-                agent_worker_health_observe_v1($ready);
+                agent_worker_health_observe_v1($ready,null,null,$service);
                 if(!$ready)$counts['failed']++;
             }catch(Throwable $e){$counts['failed']++;agent_worker_health_observe_v1(false);agent_runtime_v125_trace('initiative.sweep_failed',['error_class'=>get_class($e)]);}
         };
@@ -270,8 +305,8 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         // Never hold the short lock across a provider call. A concurrent full
         // run continues to own the general queue, while private Chat handoffs
         // below can proceed under their own guard and durable workflow lease.
-        $dispatch=agent_worker_runner_lock_v1910('cloud');
-        if(!$dispatch){
+        $runnerLock=agent_worker_runner_lock_v1910('cloud');
+        if(!$runnerLock){
             $counts['dispatch_deferred']=true;
             $counts['completion_alerts']=vp3_agent_runner_push_tick_v1($pdo,'event');
             $counts['completed_at']=gmdate('c');
@@ -317,14 +352,29 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         if(!$user)continue;
         $counts['owners']++;
         if($executor==='all'||$executor==='cloud'){
+            $yielded=false;
             try{
-                if($schedulesReady)cloud_mission_schedule_tick_v1($pdo,$user);
-                $result=agent_worker_cloud_execute_once_v1910($pdo,$user,25);
-                if($schedulesReady)cloud_mission_schedule_tick_v1($pdo,$user);
+                $result=agent_worker_runner_dispatch_v2($uid,$runnerLock,
+                    static function(?callable $authorized)use($schedulesReady,$pdo,$user):array{
+                        if($schedulesReady)cloud_mission_schedule_tick_v1($pdo,$user);
+                        return agent_worker_cloud_execute_once_v1910($pdo,$user,25,$authorized);
+                    },$yielded);
+                if($schedulesReady&&!$yielded&&!in_array($result['reason']??'',['owner_busy','guard_unavailable'],true))
+                    cloud_mission_schedule_tick_v1($pdo,$user);
                 if(($result['reason']??'')==='completed')$counts['cloud_completed']++;
+                elseif(in_array($result['reason']??'',['no_eligible_work','search_deferred','owner_busy'],true)){
+                    $reason=$result['reason'];
+                    $counts[$reason]=($counts[$reason]??0)+1;
+                }
                 elseif(($result['reason']??'')==='no_work')$counts['no_work']++;
                 elseif(empty($result['ok']))$counts['failed']++;
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.cloud.failed',['user_id'=>$uid,'error_class'=>get_class($e)]);}
+            if($yielded){
+                $counts['dispatch_yielded']=true;
+                if($minute)$counts['completion_alerts']='deferred';
+                $counts['completed_at']=gmdate('c');
+                return $counts;
+            }
         }
         if($executor==='all'||$executor==='homeserver'){
             try{
@@ -510,7 +560,7 @@ do{
             $localRecorded=true;
             if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
             $deliver();
-        });
+        },$lock);
     }
     catch(Throwable $e){
         if($executor==='minute'){
@@ -521,7 +571,7 @@ do{
         throw $e;
     }
     if($executor==='minute'){
-        $limited=$cycle['failed']>0 || array_intersect([$pushCheck,$cycle['inbox_alerts'],$cycle['completion_alerts']],['unavailable','transport_unavailable']);
+        $limited=$cycle['failed']>0 || !empty($cycle['dispatch_yielded']) || array_intersect([$pushCheck,$cycle['inbox_alerts'],$cycle['completion_alerts']],['unavailable','transport_unavailable']);
         $vp3MinuteStep('result');
         $limited=$limited||!empty($scheduledCalls['errors']);
         vp3_minute_background_v1($started,$limited?'limited':'completed',!empty($cycle['dispatch_deferred']));

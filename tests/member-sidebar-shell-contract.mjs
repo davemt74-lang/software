@@ -62,7 +62,7 @@ const footerEnd = footerStart < 0 ? -1 : mainSidebar.indexOf('</footer>', footer
 assert.ok(footerStart >= 0 && footerEnd > footerStart, 'canonical sidebar must expose the compact user footer');
 const footer = mainSidebar.slice(footerStart, footerEnd);
 assert.match(footer, /id="vp3AgentUserMenuButton"/, 'compact footer must retain its account menu');
-assert.match(footer, /<label for="vp3CodingAgentModel">Model<\/label>/, 'compact footer must retain its coding-model row');
+assert.match(footer, /<label for="vp3CodingAgentModel">Coding<\/label>/, 'compact footer must retain its coding-model row');
 assert.match(footer, /class="coding-sidebar-balance"[^>]*href="<\?= e\(url\('\/ai-usage\.php'\)\)/, 'compact Tokens row must open the existing usage page');
 assert.match(footer, /data-coding-token-meter/, 'compact footer must retain the token gauge');
 assert.doesNotMatch(footer, /vp3AgentRuntime|data-coding-funding|data-coding-credits|data-coding-reserved|data-coding-period|coding-sidebar-auto-help/, 'compact footer must exclude runtime, billing and help rows');

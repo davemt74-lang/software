@@ -23,17 +23,22 @@ function vp3_initiative_connected_sites_schedule_v1(PDO $pdo,array $user,array $
         $query=$pdo->prepare("SELECT goal FROM agent_workflow_runs
             WHERE owner_user_id=? AND source_kind='agent_initiative' AND source_key=?
             AND status IN ('approved','executing') ORDER BY id DESC LIMIT 8");
-        foreach(array_slice($due,0,4) as $target){
+        // Spend the four slots on new assignments. Due lists already bound
+        // discovery, but their first entries can share a key or still be busy.
+        $seen=[];$queued=0;
+        foreach($due as $target){
             $key=vp3_initiative_connected_sites_key_v1($target);
+            if(isset($seen[$key]))continue;
+            $seen[$key]=true;
             $query->execute([(int)$live['id'],$key]);
             $pending=$query->fetchAll(PDO::FETCH_COLUMN);
             if(array_filter($pending,static fn(string $goal):bool=>(json_decode($goal,true)['binding']??null)===$binding))continue;
             $slot=intdiv($now->getTimestamp(),VP3_CONNECTED_SITES_CHECK_INTERVAL_V1);
             $hash=hash('sha256',json_encode([$key,$target['checked_at'],$slot,$binding],JSON_THROW_ON_ERROR));
-            vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',[
+            if(vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',[
                 'binding'=>$binding,'sources'=>[],'tool'=>'connected-sites.scan',
                 'connected_site_target'=>$target,'report'=>false,
-            ],$hash);
+            ],$hash)&&++$queued===4)break;
         }
         $pdo->commit();
     }catch(Throwable $error){
@@ -74,6 +79,7 @@ function vp3_initiative_connected_sites_execute_v1(PDO $pdo,array $user,array $c
     }
     $authorize=static function()use($pdo,$user,$claim,$goal):array{
         $live=vp3_initiative_access_v1($pdo,$user,$goal['binding']);
+        vp3_role_assert_v3($pdo,$live,$goal,'initiative.prepare');
         vp3_specialist_runtime_assert_v1($pdo,$live,vp3_initiative_goal_specialist_v1($goal),true,$goal['_specialist_management']??null,true);
         if(!agent_worker_cloud_active_row_v1910($pdo,$live,$claim,$pdo->inTransaction())){
             throw new RuntimeException('Connected Sites assignment lease changed.',409);

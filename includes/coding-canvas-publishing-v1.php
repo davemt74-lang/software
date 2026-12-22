@@ -137,6 +137,9 @@ function vp3_coding_canvas_publishing_source_v1(PDO $pdo, array $canvas, ?int $r
     if (!$version || (!$preview && (int)$version['ever_activated'] !== 1)) return $unavailable;
     try {
         $source = vp3_coding_canvas_artifact_projection_v1($pdo, $canvas, $version);
+        if(!empty($source['change_check'])&&!vp3_canvas_change_proof_v5($source+[
+            'source_hash'=>$version['artifact_hash'],'workflow_result'=>vp3_coding_canvas_check_report_v1($version['workflow_result_json']??null)]))
+            return ['source'=>null,'reason'=>'Verify the requested change on this revision before publishing.'];
         $image = vp3_coding_canvas_library_image_manifest_v1($pdo,$canvas,$revision)['image'];
     } catch (RuntimeException|InvalidArgumentException|JsonException $error) {
         if ($error instanceof PDOException) throw $error;

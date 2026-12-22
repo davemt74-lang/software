@@ -118,3 +118,18 @@
 .vp3-decisions summary{cursor:pointer;font-weight:600}
 .vp3-decisions a,.vp3-decision-recap a{display:inline-flex;align-items:center;min-height:36px;padding:5px 10px;border:1px solid #9eb0bf75;border-radius:8px;font-weight:600;max-width:100%}
 .vp3-decision-focus{justify-content:space-between;overflow-wrap:anywhere}
+
+.vp3-owner-review {
+  margin-block: .75rem;
+  border-block: 1px solid color-mix(in srgb,currentColor 18%,transparent);
+  padding: .65rem 0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.vp3-owner-review details {border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);padding: .55rem 0;}
+.vp3-owner-review summary {cursor:pointer;line-height:1.45;font-weight:600;}
+.vp3-owner-review summary span,.vp3-owner-review small {display:block;margin:.25rem 0;font-weight:400;line-height:1.5;}
+.vp3-owner-review div {display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;margin-top:.45rem;}
+.vp3-owner-review button,.vp3-owner-review input {min-height:2.35rem;max-width:100%;padding:.35rem .6rem;font:inherit;}
+.vp3-owner-review [data-owner-status]:empty {display:none;}
+.vp3-owner-review :focus-visible {outline:2px solid currentColor;outline-offset:2px;}

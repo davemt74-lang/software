@@ -59,7 +59,7 @@ const inertScripts=html=>html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
 const styles=['chat-cognitive-presentation-v510.css','chat-tools.css','chat-specialist-rail-v1.css','agent-orb.css',
   'agent-orb-particles.css','agent-activity-hub-v1.css','agent-top-of-mind-v1.css','chat-transcription-canvas.css',
   'profile-activity-chat.css','reward-tray-v110.css'];
-const scripts=['chat.js','chat-tools.js','chat-agent-identity-v236.js','agent-ui-v034.js','coding-canvas-sidebar-v1.js',
+const scripts=['chat.js','chat-tools.js','chat-agent-identity-v236.js','agent-ui-v034.js','coding-canvas-sidebar-v1.js','chat-model-picker-v1.js',
   'agent-eyes-core.js','chat-specialist-rail-v1.js','chat-mobile-specialists-v1.js','agent-activity-hub-v1.js','agent-top-of-mind-v1.js',
   'agent-orb.js','agent-orb-particles.js','chat-cognitive-presentation-v510.js','reward-tray-v110.js'];
 const origin='https://clean-chat.test';
@@ -122,7 +122,8 @@ try{
     const config=`<script>
       window.STONEFELLOW_CHAT={userId:1,agentId:7,initialConversationId:42,initialView:'chat',endpoint:'/api/chat-v236.php',csrf:'layout-fixture',workingAttentionBinding:'layout-binding'};
       window.STONEFELLOW_AGENT_IDENTITY_V236={displayName:'Longfellow',systemName:'Longfellow',showOnboarding:false,agentId:7};
-      window.VP3_COGNITIVE_PRESENTATION_V510={endpoint:'/api/presentation',agentId:7,csrf:'layout-fixture',workingAttentionBinding:'layout-binding',liveContext:false,initiativeRuntime:false};
+      window.VP3_COGNITIVE_PRESENTATION_V510={endpoint:'/api/presentation',agentId:7,csrf:'layout-fixture',workingAttentionBinding:'layout-binding',liveContext:false,initiativeRuntime:false,
+        connections:{owner:1,url:'/api/ddd-connections-v1.php',inventory:'/api/homeserver-model-inventory-v1.php'}};
       window.VP3_ORB_CONFIG={ownerKey:'1',agentId:7,shape:'orbit',workingAttentionBinding:'layout-binding',activityEndpoint:'/api/hub'};
       window.VP3_REWARD_TRAY_V110={endpoint:'/api/reward-tray-v110.php',csrf:'layout-fixture'};
       window.VP3ParticipantContinuity={selectedContext:()=>null};
@@ -156,7 +157,8 @@ try{
     assert.equal(await page.locator('#chatAgentBriefButton,[data-orb-chat]').count(),0);
     assert.equal(await page.locator('.vp3-orb-root').count(),1);
     const footer=page.locator('.agent-sidebar-footer');
-    assert.ok((await footer.boundingBox()).height<=120,'Actual Chat CSS keeps the permanent three-row footer compact.');
+    assert.ok(await footer.locator('#vp3AgentChatModel').isVisible(),'Chat model control is independent of Coding Agent availability');
+    assert.ok((await footer.boundingBox()).height<=120,'Chat and Coding choices fit the compact footer.');
     assert.equal(await footer.locator('[data-coding-funding],[data-coding-credits],[data-coding-period],#vp3AgentRuntimeStrip').count(),0);
     assert.equal(await footer.locator('[data-coding-balance]').textContent(),limited?'Unlimited':'700,000');
     if(limited){

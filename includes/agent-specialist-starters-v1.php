@@ -130,26 +130,36 @@ function vp3_casual_starter_offers_v1(array $delivery): array
         static fn(mixed $message): bool=>is_int($message)&&$message>0);
 }
 
-function vp3_casual_starter_may_offer_v1(PDO $pdo,array $user,int $cid,array $delivery): bool
+function vp3_casual_starter_eligible_roles_v2(PDO $pdo,array $user,int $cid,array $delivery): array
 {
-    if(count(vp3_casual_starter_offers_v1($delivery))===count(VP3_SPECIALIST_STARTERS_V1))return false;
+    if(count(vp3_casual_starter_offers_v1($delivery))===count(VP3_SPECIALIST_STARTERS_V1))return [];
     $json="CASE WHEN JSON_VALID(context_json) THEN context_json ELSE '{}' END";
     // A genuine Chat turn starts onboarding. Pending replies to other specialists do not end it.
     $turn=$pdo->prepare("SELECT 1 FROM chat_messages WHERE conversation_id=? AND user_id=? AND role='user'
         AND JSON_EXTRACT($json,'$.casual_checkin_reply_v1') IS NULL
         AND JSON_EXTRACT($json,'$.initiative_reply_anchor_v1') IS NULL LIMIT 1");
     $turn->execute([$cid,(int)$user['id']]);
-    if($turn->fetchColumn()!==false)return true;
+    if($turn->fetchColumn()!==false)return array_fill_keys(array_column(VP3_SPECIALIST_STARTERS_V1,'specialist'),true);
     // A new opted-in account can begin onboarding after its worker-owned resting interval,
     // without first knowing which Chat command to type. Status GETs cannot create this checkpoint.
     require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
     $agentId=vp3_agent_memory_scope_current_v410($user);
     $policy=vp3_initiative_policy_v1($user,$agentId);
-    if(($policy['enabled']??false)!==true||($policy['conversation_id']??null)!==$cid)return false;
+    if(($policy['enabled']??false)!==true||($policy['conversation_id']??null)!==$cid)return [];
     $cycle=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
-    foreach($cycle['specialists']??[] as $row){
-        if(($row['idle_since_epoch']??PHP_INT_MAX)<=time()-300
-            &&!in_array($row['outcome']??null,['paused','on_request'],true))return true;
+    if(($cycle['binding_revision']??null)!==$policy['revision'])return [];
+    $access=vp3_specialist_cycle_access_v1($pdo,$user);
+    $eligible=[];
+    foreach($cycle['specialists']??[] as $id=>$row){
+        if(!empty($access[$id]['allowed'])&&$row['stamp']===vp3_specialist_runtime_stamp_v1($access[$id])
+            &&$row['idle_since_epoch']<=time()-VP3_SPECIALIST_IDLE_REVIEW_SECONDS_V1
+            &&!in_array($row['outcome'],['paused','on_request'],true))$eligible[$id]=true;
     }
-    return false;
+    return $eligible;
+}
+
+function vp3_casual_starter_may_offer_v1(PDO $pdo,array $user,int $cid,array $delivery,?string $kind=null): bool
+{
+    $eligible=vp3_casual_starter_eligible_roles_v2($pdo,$user,$cid,$delivery);
+    return $kind===null?(bool)$eligible:isset($eligible[VP3_SPECIALIST_STARTERS_V1[$kind]['specialist']??'']);
 }

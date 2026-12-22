@@ -780,7 +780,7 @@
   const artworkAttempts = new Set();
   let job = null;
   let observedJob = null;
-  let poll = 0;
+  let poll = 0, jobStatus = null;
   let resumePoll = 0;
   let resumeTimer = 0;
   let resuming = false;
@@ -1751,7 +1751,7 @@
     hideApp.textContent = current?.canvas.hidden === true ? 'Show app in shortcuts' : 'Hide app from shortcuts';
     const prior=current?.revision?.can_rollback===true;
     const incompatible=prior&&current.revision.compatible===false;
-    const needsOutcome=current?.revision?.requires_checks&&!current.email_source&&(!current.revision.workflow_checks?.length||
+    const needsOutcome=current?.revision?.needs_change_check||current?.revision?.requires_checks&&!current.email_source&&(!current.revision.workflow_checks?.length||
       (current.revision.commands?.includes('app-data')&&!current.revision.workflow_checks.some(check=>check.persist)));
     recoverCopy.hidden=!prior||current.revision.can_recover_copy!==true||current.email_source===true||!current.source_editor?.can_edit;
     recoverCopy.disabled=locked||working||Boolean(sourceEditor?.dirty())||recoverCopy.hidden;
@@ -1780,7 +1780,7 @@
     if(!current?.revision)return null;
     return {owner,agent,conversation:scope(),epoch,canvasId:current.canvas.id,revision:current.revision.id,
       sourceHash:current.revision.source_hash,stateRevision:current.state.revision,expectedActive:current.canvas.active_revision,
-      expectedDraft:current.canvas.draft_revision,checks:current.revision.workflow_checks??[],report:current.revision.workflow_result??null,
+      expectedDraft:current.canvas.draft_revision,checks:current.revision.workflow_checks??[],change:current.revision.change_check,report:current.revision.workflow_result??null,
       imageToken:libraryImageSettings()?.token??null,emailSource:current.email_source===true,
       ready:current.workflow_testing?.ready===true,editable:current.workflow_testing?.can_edit===true,
       canTest:current.revision.status==='draft'||(current.revision.can_rollback&&current.revision.compatible!==false),visible:editing()&&shown()&&matches()&&!document.hidden,
@@ -2283,7 +2283,8 @@
       const v=data.revision;
       if(v.can_rollback&&v.compatible===false)revisionBadges.append(node('span',v.can_recover_copy?'Data format changed · recover a separate draft':'No compatible snapshot · adapt the source in a new draft','vp3-canvas-badge'));
       else if(v.can_rollback&&!v.test_passed)revisionBadges.append(node('span','Test with current data before restoring','vp3-canvas-badge'));
-      if(v.requires_checks&&!data.email_source&&(!v.workflow_checks?.length||(v.commands?.includes('app-data')&&!v.workflow_checks.some(check=>check.persist))))
+      if(v.needs_change_check)revisionBadges.append(node('span','New check required for this change','vp3-canvas-badge'));
+      else if(v.requires_checks&&!data.email_source&&(!v.workflow_checks?.length||(v.commands?.includes('app-data')&&!v.workflow_checks.some(check=>check.persist))))
         revisionBadges.append(node('span',v.commands?.includes('app-data')?'Action and reload check required':'Action check required','vp3-canvas-badge'));
       if(data.canvas.active_revision)revisionBadges.append(node('span','v'+data.canvas.active_revision+' Active','vp3-canvas-badge active'));
     }
@@ -2606,7 +2607,7 @@
     }
     clearTimeout(poll);
     if (activeJob(next)) {
-      poll = setTimeout(() => void pollJob(next.run_id,version,conversation),900);
+      poll = setTimeout(() => void pollJob(next.run_id,version,conversation),next.state==='paused'?15000:900);
     } else if (newlyTerminal) {
       window.dispatchEvent(new Event('vp3-coding-usage-change'));
       if (next.state === 'ready') {
@@ -2626,23 +2627,34 @@
     workflowEditor?.jobStopped(next);
   }
 
+  // Focus returns, timers and manual checks share the same pending read. A newer job state wins.
+  function readJob(running,version,conversation) {
+    if (jobStatus?.running===running && jobStatus.version===version && jobStatus.conversation===conversation) return jobStatus.request;
+    const read={running,version,conversation};
+    jobStatus=read;
+    read.request=api('job',{run_id:running.run_id},conversation).finally(()=>{ if(jobStatus===read)jobStatus=null; });
+    return read.request;
+  }
+
   async function pollJob(runId,version,conversation) {
     if (suspended || version !== epoch || conversation !== scope() || !matches() || job?.run_id !== runId || !activeJob(job)) return;
+    const running=job;
     try {
-      const data = await api('job',{run_id:runId},conversation);
-      if (job?.run_id !== runId) return;
+      const data = await readJob(running,version,conversation);
+      if (job!==running || version!==epoch || conversation!==scope()) return;
       const recovered = pollingError;
       pollingError = false;
       pollingBlocked = false;
       await advance(data.job,version,conversation,recovered);
     } catch (error) {
-      if (suspended || version !== epoch || job?.run_id !== runId || !activeJob(job)) return;
+      if (suspended || version !== epoch || job!==running || !activeJob(job)) return;
       window.VP3ChatSpecialists?.remove(specialistKey(job));
       pollingBlocked = [401,403,404,419,422].includes(error.status);
       if (!pollingError || pollingBlocked) report(error.message + (pollingBlocked ? ' Restore access, then check build status.' : ' Checking again…'));
       pollingError = true;
       updateControls();
-      if (!pollingBlocked) poll = setTimeout(() => void pollJob(runId,version,conversation),2600);
+      clearTimeout(poll);
+      if (!pollingBlocked) poll = setTimeout(() => void pollJob(runId,version,conversation),running.state==='paused'?15000:2600);
     }
   }
 
@@ -2684,8 +2696,8 @@
     try {
       if (attempt?.pending) await recoverAdmission(attempt,version,conversation);
       else if (running) {
-        const data = await api('job',{run_id:running.run_id},conversation);
-        if (version === epoch && job?.run_id === running.run_id) {
+        const data = await readJob(running,version,conversation);
+        if (version === epoch && job===running) {
           pollingError = false;
           pollingBlocked = false;
           await advance(data.job,version,conversation,true);

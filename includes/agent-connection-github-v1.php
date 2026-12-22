@@ -140,7 +140,7 @@ function vp3_github_store_grant_v1(PDO $pdo,array $actor,array $token,array $ide
 }
 function vp3_github_clear_derived_v1(PDO $pdo,int $owner):void
 {
-    foreach(['agent_development_github_v1.'.$owner.'.','agent_github_cache_v1.'.$owner.'.','agent_github_event_v1.'.$owner.'.','agent_github_baseline_v1.'.$owner.'.'] as $prefix){
+    foreach(['agent_development_github_v1.'.$owner.'.','agent_github_cache_v1.'.$owner.'.','agent_github_inventory_v7.'.$owner.'.','agent_github_event_v1.'.$owner.'.','agent_github_baseline_v1.'.$owner.'.'] as $prefix){
         $escaped=str_replace(['!','_','%'],['!!','!_','!%'],$prefix).'%';$pdo->prepare("DELETE FROM settings WHERE setting_key LIKE ? ESCAPE '!'")->execute([$escaped]);
     }
 }

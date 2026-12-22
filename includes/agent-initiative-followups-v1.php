@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-initiative-followup-origin-v1.php';
+require_once __DIR__.'/agent-role-journal-v3.php';
 
 function vp3_initiative_followups_ready_v1(PDO $pdo): bool
 {
@@ -39,6 +40,7 @@ function vp3_initiative_followup_due_v1(PDO $pdo,array $reminder,array $occurren
         'capability_sources'=>vp3_initiative_capability_source_map_v1($evidence,[$ref]),'tool'=>'work.prepare_private',
         'primary'=>$ref,'focus'=>$fresh['focus'],'report'=>true,'followup'=>$followup];
     $key=hash('sha256',json_encode(['proposal-revisit-v1',$binding,$followup],JSON_THROW_ON_ERROR));
+    vp3_role_promise_v3($pdo,$fresh['user'],$goal);
     $queued=vp3_initiative_enqueue_v1($pdo,$fresh['user'],'initiative.prepare',$goal,$key);
     if(!$queued){
         $q=$pdo->prepare('SELECT status FROM agent_workflow_runs WHERE owner_user_id=? AND dedupe_key=?');$q->execute([$uid,hash('sha256','initiative.prepare|'.$key)]);
@@ -83,6 +85,7 @@ function vp3_initiative_followup_delivered_v1(PDO $pdo,array $user,array $goal,i
     $q=$pdo->prepare('UPDATE agent_reminder_occurrences_v1 SET message_id=?,notified_at=?,presented_at=?,lease_token=?,lease_until=NULL WHERE id=? AND reminder_id=? AND owner_user_id=? AND status=? AND message_id IS NULL AND wake_at=?');
     $stamp=gmdate('Y-m-d\TH:i:s\Z');$q->execute([$messageId,$stamp,$stamp,'',$o['id'],$o['reminder_id'],(int)$user['id'],'pending',$o['wake_at']]);
     if($q->rowCount()!==1)throw new RuntimeException('Follow-up delivery changed.',409);
+    vp3_role_promise_v3($pdo,$user,$goal,$runId,$messageId);
     agent_workflow_event_v1400($pdo,(int)$user['id'],$runId,'proposal_revisit_delivered','executing','executing','system','Scheduled reassessment reached its exact owner Chat.',
         ['reminder_id'=>(int)$o['reminder_id'],'occurrence_id'=>(int)$o['id'],'message_id'=>$messageId]);
 }

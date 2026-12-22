@@ -127,6 +127,21 @@ try{
   await inputPage.evaluate(()=>presence({rows:[]}));
   assert.equal((await eyes()).recent_chat_input,undefined);
  });
+ await check('Stop excludes late frames even with a fresh timestamp and a new capture resets the input marker',async()=>{
+  const sample={capture_id:'22222222-1111-4111-8111-111111111111',capture_generation:1};
+  const send=async value=>inputPage.evaluate(data=>{presence(data);return VP3LiveContext.snapshot()?.eyes||null;},value);
+  assert.equal((await send(sample)).capture_id,sample.capture_id);
+  await inputPage.locator('#chatInput').click();
+  await inputPage.evaluate(()=>window.dispatchEvent(new CustomEvent('vp3:agent-eyes-stopped',{detail:{capture_generation:1}})));
+  await inputPage.clock.runFor(50);
+  assert.equal(await send(sample),null);
+  assert.equal(await send({}),null);
+  const next={capture_id:'33333333-1111-4111-8111-111111111111',capture_generation:3};
+  assert.equal((await send(next)).recent_chat_input,false);
+  assert.equal((await send(sample)).capture_id,next.capture_id);
+  assert.equal((await send({...sample,capture_generation:3})).capture_id,next.capture_id);
+  assert.equal(await send({...next,region:{x:1,y:1}}),null);
+ });
  await inputPage.close();
  const many=await open();await many.getByRole('button',{name:'Share screen',exact:true}).click();await many.waitForFunction(()=>VP3LiveContext.snapshot()?.screens.length===1);
  for(let index=1;index<3;index++){

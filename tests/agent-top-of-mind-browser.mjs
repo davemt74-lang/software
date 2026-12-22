@@ -16,6 +16,9 @@ const base='http://127.0.0.1:'+port;
 mkdirSync(join(temp,'api'));mkdirSync(join(temp,'includes'));
 copyFileSync(join(source,'api/agent-top-of-mind-v1.php'),join(temp,'api/agent-top-of-mind-v1.php'));
 writeFileSync(join(temp,'includes/agent-top-of-mind-v1.php'),'<?php require_once '+JSON.stringify(join(source,'includes/agent-top-of-mind-v1.php'))+';');
+copyFileSync(join(source,'api/agent-owner-decision-v6.php'),join(temp,'api/agent-owner-decision-v6.php'));
+for(const file of ['agent-initiative-v1.php','agent-owner-experience-v6.php'])
+  writeFileSync(join(temp,'includes',file),'<?php require_once '+JSON.stringify(join(source,'includes',file))+';');
 writeFileSync(join(temp,'includes/bootstrap.php'),[
   '<?php require_once '+JSON.stringify(join(source,'tests/fixtures/initiative-ai-settings-v1.php'))+';',
   'session_start(); require '+JSON.stringify(join(source,'tests/fixtures/initiative-chat-loop-http.php'))+';',
@@ -32,7 +35,7 @@ writeFileSync(join(temp,'router.php'),[
   '$assets='+JSON.stringify(assets)+';',
   'if(in_array(ltrim($path,"/"),$assets,true)){header("Content-Type: ".(str_ends_with($path,".css")?"text/css":"text/javascript"));readfile($source.ltrim($path,"/"));return;}',
   'if(in_array($path,["/agent-finding-report.php","/specialist-engagements.php"],true)){if(!function_exists("e")){function e($v){return htmlspecialchars($v,ENT_QUOTES);}}if(!function_exists("verify_csrf")){function verify_csrf(){return ($_POST["csrf_token"]??"")===csrf_token();}}require __DIR__.$path;return;}',
-  'if($path==="/api/agent-top-of-mind-v1.php"){require __DIR__.$path;return;}',
+  'if($path==="/api/agent-top-of-mind-v1.php"||$path==="/api/agent-owner-decision-v6.php"){require __DIR__.$path;return;}',
   'require __DIR__."/includes/bootstrap.php";',
   'if($path==="/session"){header("Content-Type:application/json");echo json_encode(["binding"=>vp3_catch_up_page_binding_v1(current_user())]);return;}',
   'if($path==="/counts"){header("Content-Type:application/json");echo json_encode(["models"=>(int)db()->query("SELECT COUNT(*) FROM fixture_model_calls")->fetchColumn(),"runs"=>(int)db()->query("SELECT COUNT(*) FROM agent_workflow_runs")->fetchColumn()]);return;}',
@@ -43,6 +46,7 @@ writeFileSync(join(temp,'router.php'),[
   'if($path==="/source-change"){db()->exec("UPDATE agent_memory_items SET subject=\'Changed launch task\',memory_text=\'Changed launch facts\' WHERE id=100");echo "{}";return;}',
   'if($path==="/expire"){db()->exec("UPDATE agent_workflow_runs SET lease_expires_at=\'2000-01-01 00:00:00\' WHERE status=\'executing\'");echo "{}";return;}',
   'vp3_initiative_chat_v1(db(),$u,$p,["conversation_id"=>11],"on",null);$policy=vp3_initiative_policy_v1($u,7);$coverage=[];',
+  '$ref=hash("sha256","private evidence");vp3_owner_record_v6(db(),vp3_role_scope_v3($u,$policy),"ob1","work",$ref,$ref,vp3_role_epoch_v3($u,"ob1"),"prepared_work","normal",time(),time()+86400);',
   '$e=vp3_initiative_evidence_v1(db(),$u,new DateTimeImmutable("now",new DateTimeZone("UTC")),false,[],$coverage,["task:100"],7);$row=$e["task:100"];',
   '$goal=["binding"=>$policy,"sources"=>["task:100"=>$row["revision"]],"canonical_sources"=>["task:100"=>$row["canonical_source_revision"]??$row["revision"]],"tool"=>"work.prepare_private","primary"=>"task:100","focus"=>"Prepare the saved launch details","report"=>true];',
   'vp3_initiative_enqueue_v1(db(),$u,"initiative.prepare",$goal,hash("sha256","top-of-mind-http"));$r=db()->query("SELECT id FROM agent_workflow_runs ORDER BY id DESC LIMIT 1")->fetchColumn();$claim=agent_job_claim_run_v1900(db(),$u,(int)$r,"cloud",agent_worker_cloud_worker_id_v1910(1),180);',
@@ -99,6 +103,7 @@ try{
   const cookie=session.headers.get('set-cookie').split(';')[0],binding=(await session.json()).binding;
   const headers={'Cookie':cookie,'X-VP3-Working-Attention':binding};
   const seed=await fetch(base+'/seed',{method:'POST',headers:{...headers,'X-Fixture-CSRF':'fixture'}});assert.equal(seed.status,200,await seed.clone().text());
+  assert.match(await seed.clone().text(),/^\s*\{/);
   const {run_id:runId,interest_run_id:interestRunId,artist_report_id:artistReportId,topic_message_id:topicMessageId,calendar_boundaries:calendarBoundaries}=await seed.json();
   assert.equal(Date.parse(calendarBoundaries.after_midnight.at)-Date.parse(calendarBoundaries.before_midnight.at),2000);
   const engagement=base+'/specialist-engagements.php?agent_id=7&conversation_id=11';
@@ -138,6 +143,17 @@ try{
     assert.equal(data.state.calendar[0].title,'Fixture planning session');assert.equal(data.state.calendar[0].agenda_status,'unknown');
     assert.equal(data.state.calendar[0].meeting_url,'https://example.com/meeting');
     assert.ok(!JSON.stringify(data).includes('FOREIGN SECRET'));assert.ok(!JSON.stringify(data).includes('lease_token'));
+  }
+  const review=(await (await fetch(endpoint,{headers})).json()).state.owner_review;
+  assert.equal(review?.state,'ready',JSON.stringify(review));
+  assert.equal(review.items[0].outcome,'unknown');
+  const ownerEndpoint=base+'/api/agent-owner-decision-v6.php';
+  const decision={csrf_token:'fixture',revision:review.revision,agent_id:7,conversation_id:11,
+    action:'useful',decision_id:review.items[0].id,version:review.items[0].version};
+  for(const [change,extra,status] of [[{csrf_token:'wrong'},{},419],[{conversation_id:12},{},403],
+    [{},{'X-VP3-Working-Attention':'other'},403],[{},{'X-Fixture-Participant':'1'},403],[{version:0},{},409]]){
+    const result=await fetch(ownerEndpoint,{method:'POST',headers:{...headers,...extra,'Content-Type':'application/json'},body:JSON.stringify({...decision,...change})});
+    assert.equal(result.status,status,JSON.stringify(change)+' '+await result.text());
   }
   const unsaved=await fetch(endpoint.replace('conversation_id=11','conversation_id=0&scope=chat'),{headers});
   assert.equal(unsaved.status,200);
@@ -257,6 +273,17 @@ try{
     await page.goto(base+(outside?'/outside':'/'),{waitUntil:'domcontentloaded'});
     await openBrain(page);
     const feed=page.locator('[data-agent-top-of-mind]');await feed.locator('[data-top-of-mind-run]').getByText('Prepare the saved launch details',{exact:true}).waitFor();
+    const ownerPanel=feed.locator('[data-owner-fold="review"]');
+    await ownerPanel.locator(':scope > summary').click();
+    const reviewRow=ownerPanel.locator('[data-owner-fold="'+decision.decision_id+'"]');
+    await reviewRow.locator('summary').click();
+    await reviewRow.getByText('Response · suggested · Feedback · '+(outside?'useful':'unknown'),{exact:true}).waitFor();
+    await reviewRow.getByRole('button',{name:outside?'Reset choices':'Useful',exact:true}).click();
+    await ownerPanel.getByText('Saved.',{exact:true}).waitFor();
+    await reviewRow.getByText('Response · suggested · Feedback · '+(outside?'unknown':'useful'),{exact:true}).waitFor();
+    assert.ok(await ownerPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'review fits its drawer');
+    await ownerPanel.locator(':scope > summary').click();
+    console.log('PASS owner feedback saved and reread at '+width+'px');
     const coordination=feed.getByRole('region',{name:'Agent coordination'});
     await coordination.getByText('Planning',{exact:true}).waitFor();
     await coordination.getByText('Research found a supplier option <img src=bad>.',{exact:true}).waitFor();

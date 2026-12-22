@@ -138,6 +138,7 @@ function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $
         require_once __DIR__.'/specialist-events-v1.php';
         try{
             vp3_specialist_event_scope_v1($pdo,$event);
+            if(vp3_owner_interruption_v6($event)&&!vp3_owner_alert_current_v6($pdo,$event,$user,$now))return null;
             if($event['kind']==='assignment'&&!vp3_specialist_event_task_v1($pdo,$event))return null;
         }catch(RuntimeException $e){
             if($e instanceof PDOException||!in_array($e->getCode(),[401,403,404,410],true))throw $e;
@@ -145,6 +146,7 @@ function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $
         }
         $label=vp3_specialist_catalog_v1()[$event['specialist']]['label']??'Specialist';
         return match($event['kind']){
+            'ob1_adjustment'=>'A time-sensitive schedule adjustment needs review.',
             'opportunity'=>$label.' has a high-priority opportunity for you.',
             'assignment'=>'You have a new production assignment.',
             'test'=>$label.' delivered your test to Chat.',

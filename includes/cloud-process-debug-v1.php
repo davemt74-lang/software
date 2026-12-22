@@ -220,10 +220,10 @@ final class Vp3CloudProcessV1
         }finally{fclose($fp);}
     }
     /** Installation-wide records are available to administrators only. */
-    public static function recent():array
+    public static function recent(bool $pageTimingsOnly=false):array
     {
         $rows=[];$seen=[];
-        foreach(['jobs','requests','navigation'] as $bucket){
+        foreach(($pageTimingsOnly?['requests','navigation']:['jobs','requests','navigation']) as $bucket){
             $file=self::path($bucket);
             if(!is_file($file)||is_link($file)||is_link(dirname($file)))continue;
             $fp=@fopen($file,'rb');
@@ -240,6 +240,15 @@ final class Vp3CloudProcessV1
                     if(!is_string($v[$key]??null)||!preg_match('~\A[a-zA-Z0-9_./:-]{0,115}\z~D',$v[$key]))continue 2;
                 if(isset($seen[$v['trace']]))continue;
                 $seen[$v['trace']]=true;
+                // Background diagnostics need only slow page timings. Avoid constructing
+                // traces of unrelated requests or walking the session history in the worker.
+                if($pageTimingsOnly){
+                    if($v['method']==='GET'&&in_array($v['route'],['chat.php','upgrade.php'],true)&&$v['ms']>=2000){
+                        $rows[]=array_intersect_key($v,array_flip(['at','route','trace','method','ms']))+
+                            ['session'=>$v['timing']['session']??null,'setup'=>$v['timing']['bootstrap']??null];
+                    }
+                    continue;
+                }
                 $stages=[];
                 $marks=[];
                 foreach([...self::MARKERS,'controller','followups','inbox','initiative','maintenance','dispatch','complete'] as $stage){
@@ -265,6 +274,7 @@ final class Vp3CloudProcessV1
                      'session'=>(int)($v['timing']['session']??0),'setup'=>(int)($v['timing']['bootstrap']??0)];
             }
         }
+        if($pageTimingsOnly)return $rows;
         // A queue can have many short readers after the actual slow holder.
         // Walk only overlapping, measured locks in this same session chain.
         $byTrace=array_column($rows,null,'trace');

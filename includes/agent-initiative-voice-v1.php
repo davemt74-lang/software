@@ -225,8 +225,9 @@ function vp3_initiative_voice_notice_record_v1(PDO $pdo,array $context,int $run,
     $originalId=vp3_initiative_followthrough_id_v1($reminder['message_id']??null);
     $isReminder=($post['source']??null)==='agent_initiative_reminder'&&$originalId>0&&$originalId<$message;
     $isGmail=($post['source']??null)==='agent_connection_gmail_inbox_update'&&is_array($post['gmail_inbox_priority_v1']??null);
+    $isAdjustment=($post['source']??null)==='specialist_event_v1'&&($post['priority_adjustment']??false)===true;
     $isOpportunity=($post['source']??null)==='specialist_event_v1'&&($post['priority_opportunity']??false)===true;
-    if($run!==$message||!$row||(!$isBrief&&!$isReminder&&!$isGmail&&!$isOpportunity)||!is_string($row['message'])||trim($row['message'])===''
+    if($run!==$message||!$row||(!$isBrief&&!$isReminder&&!$isGmail&&!$isOpportunity&&!$isAdjustment)||!is_string($row['message'])||trim($row['message'])===''
         ||mb_strlen($row['message'])>vp3_initiative_limits_v1()['max_draft_chars'])
         throw new Vp3InitiativeVoiceRefusalV1('post_unverified','Only a verified proactive Chat post may start a voice turn.');
     if($claim){
@@ -241,10 +242,16 @@ function vp3_initiative_voice_notice_record_v1(PDO $pdo,array $context,int $run,
         }elseif(($policy['enabled']??false)!==true||($policy['conversation_id']??null)!==$cid
             ||vp3_initiative_binding_agent_v1($policy)!==$scope['agent_id'])
             throw new Vp3InitiativeVoiceRefusalV1('post_changed','The Chat post is no longer current.');
-        if($isOpportunity){
+        if($isOpportunity||$isAdjustment){
             require_once __DIR__.'/specialist-events-v1.php';
+            $q=$pdo->prepare("SELECT * FROM vp3_specialist_events_v1 WHERE id=? AND owner_id=? AND agent_id=?
+                AND chat_id=? AND message_id=? AND state='posted'");
+            $q->execute([$post['specialist_event_id']??0,$scope['user']['id'],$scope['agent_id'],$cid,$message]);
+            $event=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$event||!vp3_owner_alert_current_v6($pdo,$event,$scope['user'],time()))
+                throw new Vp3InitiativeVoiceRefusalV1('post_changed','The decision is no longer current.');
             $verified=vp3_specialist_event_history_v1($pdo,$scope['user'],$scope['agent_id'],$cid,['id'=>$message]+$row,$post);
-            if(!str_starts_with($verified,'High priority · '))throw new Vp3InitiativeVoiceRefusalV1('post_changed','The opportunity is no longer current.');
+            if(!str_starts_with($verified,$isAdjustment?'Check whether':'High priority · '))throw new Vp3InitiativeVoiceRefusalV1('post_changed','The opportunity is no longer current.');
             $row['message']=$verified;
         }
         if($isBrief){
@@ -317,6 +324,9 @@ function vp3_initiative_voice_live_record_v1(PDO $pdo,array $context,int $run,in
         if($claim&&((($context['policy']['enabled']??null)!==true)||$proof['goal']['binding']!==$context['policy']
             ||!empty($proof['state']['coordination_source_changed'])))
             throw new Vp3InitiativeVoiceRefusalV1('post_changed','The Chat post is no longer current.');
+        require_once __DIR__.'/agent-owner-decisions-v6.php';
+        if($claim&&vp3_owner_work_hold_v6($pdo,$scope['user'],$proof['goal'],$run,time()))
+            throw new Vp3InitiativeVoiceRefusalV1('post_changed','This suggestion is quiet.');
         if($claim&&$readOnlyResearch){
             if(($proof['goal']['tool']??null)!==$researchTool)
                 throw new Vp3InitiativeVoiceRefusalV1('post_unverified','The Research post does not match its voice receipt.');
@@ -415,6 +425,9 @@ function vp3_initiative_voice_v1(PDO $pdo,array $user,int $agentId,int $conversa
                 if(!$latest||$latest['run_id']!==$run||$latest['message_id']!==$message)throw new RuntimeException('A newer check-in replaced this voice candidate.',409);
                 $fresh=vp3_initiative_voice_record_v1($pdo,$current,$run,$message);
                 vp3_initiative_voice_sources_v1($pdo,$current,$fresh);
+                require_once __DIR__.'/agent-owner-decisions-v6.php';
+                if(vp3_owner_work_hold_v6($pdo,$current['scope']['user'],$fresh['goal'],$run,time()))
+                    throw new Vp3InitiativeVoiceRefusalV1('post_changed','This check-in is quiet.');
             }
             $token=vp3_initiative_voice_token_v1($current,$run,$message,$request);$result=$fresh['result'];
             if(isset($result['initiative_voice'])){

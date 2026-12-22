@@ -186,6 +186,14 @@ try{
   await page.waitForTimeout(3000);
   assert.equal(records('job').length,unauthorizedReads,'A revoked session stops automatic polling instead of looping forever');
   failPoll=false;
+  job={...job,state:'paused'};
+  await clickRecovery('Check build status');
+  await status.getByText('Build paused · fixture-coder',{exact:true}).waitFor();
+  const pausedReads=records('job').length;
+  const pausedTicks=records('tick').length;
+  await page.waitForTimeout(2200);
+  assert.equal(records('job').length,pausedReads,'A paused job must not keep a subsecond status timer');
+  assert.equal(records('tick').length,pausedTicks,'Reading pause state never dispatches extra work');
   job={...job,state:'failed',can_retry:true,reason:'The Coding Agent run expired.'};
   await clickRecovery('Check build status');
   await status.getByText('The Coding Agent run expired.',{exact:false}).waitFor();

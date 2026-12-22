@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/video-project-state-v1.php';
+require_once __DIR__.'/production-cut-inputs-v5.php';
 
 function vp3_desk_video_need_v1(PDO $pdo): void
 {
@@ -56,6 +57,7 @@ function vp3_desk_video_origin_v1(PDO $pdo,int $actor,array $in): array
         || ($metadata['project_revision']??null)!==$job['revision']) {
         throw new RuntimeException('The exact exported video is no longer available.',409);
     }
+    vp3_cut_require_current_v5($pdo,$actor,(int)$job['project_id'],$job['revision'],$export);
     return ['job'=>$job,'asset'=>$asset];
 }
 
@@ -233,6 +235,7 @@ function vp3_desk_video_review_v1(PDO $pdo,array $s,array $in): array
     $note=vp3_production_text_v1($in['note']??'',1000,$decision==='request_revisions');
     $state=$decision==='approve'?'approved':'changes_requested';
     if ($state==='approved') {
+        vp3_cut_require_current_v5($pdo,(int)$v['source_owner_id'],(int)$v['project_id'],$v['project_revision'],$v['export_id']);
         $previous=vp3_desk_q_v1($pdo,"SELECT node_id FROM vp3_desk_video_deliveries_v1 WHERE production_id=?
             AND source_owner_id=? AND project_id=? AND story_id=? AND review_state='approved'",
             vp3_desk_video_group_args_v1($v))->fetchAll(PDO::FETCH_COLUMN);

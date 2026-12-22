@@ -10,6 +10,14 @@ function vp3_specialist_management_lock_v1(PDO $pdo): string
     return $pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
 }
 
+/** MariaDB may reject a current locking read instead of returning a changed row. */
+final class Vp3SpecialistPolicyConflictV1 extends RuntimeException {}
+
+function vp3_specialist_snapshot_conflict_v1(PDO $pdo, PDOException $error): bool
+{
+    return (int)($error->errorInfo[1] ?? 0) === 1020 && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+}
+
 /** Owner locks serialize edits; current reads avoid cross-owner missing-row gap locks. */
 function vp3_specialist_management_begin_v1(PDO $pdo): void
 {
@@ -31,8 +39,13 @@ function vp3_specialist_management_owner_v1(PDO $pdo, array $user, bool $lock = 
     if ($lock && !$pdo->inTransaction()) throw new LogicException('Lock specialist owners inside a transaction.');
     if (!function_exists('has_permission')) throw new RuntimeException('Specialist authorization is unavailable.', 503);
     $q = $pdo->prepare('SELECT * FROM users WHERE id=?'.($lock ? vp3_specialist_management_lock_v1($pdo) : ''));
-    $q->execute([(int)$id]);
-    $live = $q->fetch(PDO::FETCH_ASSOC);
+    try {
+        $q->execute([(int)$id]);
+        $live = $q->fetch(PDO::FETCH_ASSOC);
+    } catch (PDOException $error) {
+        if (!$lock || !vp3_specialist_snapshot_conflict_v1($pdo, $error)) throw $error;
+        throw new RuntimeException('Specialist account access changed.', 403, $error);
+    }
     if (!$live || (int)($live['is_active'] ?? 0) !== 1 || !has_permission('account.access', $live, true)
         || !has_permission('chat.access', $live, true)) throw new RuntimeException('Specialist account access changed.', 403);
     return $live;
@@ -349,7 +362,13 @@ function vp3_specialist_management_admin_record_v1(PDO $pdo, string $scope, bool
 /** Compose a private projection; this does not claim a connection, model or approved job is ready. */
 function vp3_specialist_management_project_v1(PDO $pdo, array $user, ?array $rollout, array $record): array
 {
-    $policy = vp3_specialist_management_policy_v1($pdo,$user);
+    $locking = $pdo->inTransaction();
+    try {
+        $policy = vp3_specialist_management_policy_v1($pdo,$user);
+    } catch (PDOException $error) {
+        if (!$locking || !vp3_specialist_snapshot_conflict_v1($pdo, $error)) throw $error;
+        throw new Vp3SpecialistPolicyConflictV1('Specialist eligibility changed during this transaction.', 409, $error);
+    }
     $package = vp3_specialist_management_package_v1($pdo, $user, $policy);
     $legacy = $record['origin'] === 'legacy' && !$package['configured'];
     $global = $rollout === null ? ['rules'=>[]] : vp3_specialist_management_admin_record_v1($pdo, 'global', $pdo->inTransaction());
@@ -420,7 +439,17 @@ function vp3_specialist_management_state_v1(PDO $pdo, array $user): array
 function vp3_specialist_management_access_v1(PDO $pdo, array $user, string $specialist, bool $background = false): array
 {
     $id = vp3_specialist_management_id_v1($specialist);
-    $state = vp3_specialist_management_state_v1($pdo, $user);
+    try {
+        $state = vp3_specialist_management_state_v1($pdo, $user);
+    } catch (Vp3SpecialistPolicyConflictV1 $error) {
+        // No consistent current permission. Do not retry on an old snapshot, change
+        // isolation, write a decision or take ownership of the caller's transaction.
+        $definition = vp3_specialist_catalog_v1()[$id];
+        return $definition + ['allowed'=>false, 'active'=>false, 'enabled'=>false, 'available'=>false,
+            'ready'=>false, 'reason'=>'package_unavailable', 'policy_conflict'=>true, 'display_name'=>$definition['label'],
+            'activity_mode'=>'on_request', 'generation'=>0, 'global_generation'=>0, 'account_generation'=>0,
+            'entitlement_revision'=>'', 'management_mode'=>'managed'];
+    }
     foreach ($state['specialists'] as $row) {
         if ($row['id'] !== $id) continue;
         if ($row['allowed'] && $background && $row['activity_mode'] !== 'proactive') {

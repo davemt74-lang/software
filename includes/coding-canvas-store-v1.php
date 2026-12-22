@@ -237,9 +237,11 @@ function vp3_coding_canvas_artifact_projection_v1(PDO $pdo, array $canvas, array
     }
     $artifact = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
     $commands = vp3_coding_canvas_command_list_v1($artifact['commands'] ?? []);
-    $checks = vp3_coding_canvas_checks_v1($artifact['workflow_checks'] ?? []);
+    $checks = vp3_coding_canvas_checks_v1($artifact['workflow_checks'] ?? [],true);
+    $change=$artifact['change_check']??null;
+    unset($artifact['change_check']);
     unset($artifact['commands'],$artifact['workflow_checks']);
-    return ['artifact' => vp3_coding_canvas_artifact_v1($artifact), 'commands' => $commands, 'workflow_checks'=>$checks];
+    return ['artifact' => vp3_coding_canvas_artifact_v1($artifact), 'commands' => $commands, 'workflow_checks'=>$checks]+($change?['change_check'=>$change]:[]);
 }
 
 /** Load only the exact artifact for an already authorized Canvas row. */
@@ -274,6 +276,7 @@ function vp3_coding_canvas_details_v1(PDO $pdo, array $row, ?int $version = null
                 && !empty(vp3_coding_canvas_command_settings_v1($pdo,$row)['app_data']['app_access']);
         }
         $selected['workflow_result']=vp3_coding_canvas_check_report_v1($candidate['workflow_result_json']??null);
+        if(!empty($selected['change_check']))$selected['needs_change_check']=vp3_canvas_change_missing_v5($selected);
     }
     if ($selected === null) throw new RuntimeException('Coding Canvas revision not found.', 404);
     $canvas += vp3_coding_canvas_artwork_urls_v1($pdo, (int)$row['owner_user_id'], $canvas['agent_id'], $canvas['id'], $version);
@@ -346,7 +349,7 @@ function vp3_coding_canvas_create_folder_v1(PDO $pdo, array $user, string $id, s
 
 function vp3_coding_canvas_save_draft_v1(
     PDO $pdo, array $user, int $agentId, int $cid, string $canvasId, string $title, array $code, array $initialState,
-    int $runId = 0, ?int $expectedDraft = null, ?int $expectedActive = null, array $commands = [], array $workflowChecks = [], bool $requireChecks = false
+    int $runId = 0, ?int $expectedDraft = null, ?int $expectedActive = null, array $commands = [], array $workflowChecks = [], bool $requireChecks = false, ?array $changeCheck = null
 ): array {
     $agent = vp3_coding_canvas_authority_v1($pdo, $user, $agentId, true);
     $id = vp3_coding_canvas_id_v1($canvasId);
@@ -356,7 +359,11 @@ function vp3_coding_canvas_save_draft_v1(
     $source=vp3_coding_canvas_artifact_v1($code);
     $commands=vp3_coding_canvas_command_list_v1($commands);
     if($commands)$source['commands']=$commands;
-    $workflowChecks=vp3_coding_canvas_checks_v1($workflowChecks);
+    $workflowChecks=vp3_coding_canvas_checks_v1($workflowChecks,$changeCheck!==null);
+    if($changeCheck!==null){
+        $source['change_check']=$changeCheck;
+        $requireChecks=true;
+    }
     if($workflowChecks)$source['workflow_checks']=$workflowChecks;
     $json=json_encode($source,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
 
@@ -428,6 +435,7 @@ function vp3_coding_canvas_mark_tested_v1(
         }
         vp3_coding_canvas_library_image_assert_version_v1($pdo,$row,$revision,$expectedImage);
         if($details['revision']['can_rollback'])vp3_canvas_validate_preview_v1($details['revision']+['startup_only'=>true]);
+        if(!vp3_canvas_change_proof_v5($details['revision']))throw new RuntimeException('Verify the requested change on this exact draft first.',409);
         if($details['revision']['workflow_checks']){
             $report=$details['revision']['workflow_result'];
             if(($report['status']??null)!=='passed'||!hash_equals($stateRevision,(string)($report['state_revision']??''))
@@ -461,6 +469,7 @@ function vp3_coding_canvas_activate_v1(
         if($revision['requires_checks']&&!$revision['workflow_checks']){
             $revision['sample_verified']=vp3_canvas_email_outcome_v1($pdo,$user,$agentId,$details);
         }
+        if(!vp3_canvas_change_proof_v5($revision))throw new RuntimeException('Verify the requested change before activation.',409);
         vp3_canvas_validate_preview_v1($revision);
         if ((!$revision['can_rollback'] && !$isDraft) || !$revision['test_passed']) {
             throw new RuntimeException('Test the current draft against the current app data before applying it.', 409);

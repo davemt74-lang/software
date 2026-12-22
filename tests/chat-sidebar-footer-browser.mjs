@@ -92,7 +92,7 @@ try {
     });
     assert.doesNotMatch(permanentText,/Funding|Extra credits|Reserved|Period ends|Plan resets|Runtime details|View AI usage|Uses this model|Auto Build|Saved for new runs/,
       'The permanent footer has no settings, help paragraphs or billing-detail rows.');
-    assert.equal(await accountFooter.locator('label[for="vp3CodingAgentModel"]').textContent(),'Model');
+    assert.equal(await accountFooter.locator('label[for="vp3CodingAgentModel"]').textContent(),'Coding');
     assert.equal(await accountFooter.locator('[data-coding-balance-label]').textContent(),'Tokens');
     assert.equal(await accountFooter.locator('.coding-sidebar-runtime,#vp3AgentRuntimeStrip,[data-coding-funding],[data-coding-credits],[data-coding-reserved],[data-coding-period]').count(),0);
     assert.equal(await accountFooter.locator('[data-coding-token-meter]').evaluate(node=>node.value),650000,

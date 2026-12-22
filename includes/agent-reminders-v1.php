@@ -344,6 +344,15 @@ function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key
             if((int)$r['revision']!==(int)$expected['revision'])throw new RuntimeException('That reminder changed. Please ask again.',409);
             if(!empty($r['followup_condition_json'])&&in_array($op,['update','snooze'],true))throw new RuntimeException('Cancel this conditional revisit before replacing its milestone or timing.',409);
             $focus=$id;
+            $linked=!empty($r['followup_action_id']);
+            if($linked){
+                require_once __DIR__.'/agent-role-journal-v3.php';
+                if(in_array($op,['delete','cancel','update'],true)){
+                    $pendingIds=$pdo->prepare("SELECT id FROM agent_reminder_occurrences_v1 WHERE reminder_id=? AND owner_user_id=? AND status='pending'");
+                    $pendingIds->execute([$id,$uid]);
+                    foreach($pendingIds->fetchAll(PDO::FETCH_COLUMN) as $pendingId)vp3_role_promise_action_v3($pdo,$r,(int)$pendingId,$op);
+                }
+            }
             if($op==='delete'){
                 $pdo->prepare('DELETE FROM notifications WHERE user_id=? AND source_type=? AND source_id IN (SELECT id FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=?)')->execute([$uid,'personal_reminder',$uid,$id]);
                 $pdo->prepare('DELETE FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=?')->execute([$uid,$id]);$pdo->prepare('DELETE FROM agent_reminders_v1 WHERE owner_user_id=? AND id=?')->execute([$uid,$id]);
@@ -363,10 +372,14 @@ function reminder_execute_locked_v1(PDO $pdo,int $uid,string $thread,string $key
                 $q->execute($occurrenceId===null?[$uid,$id]:[$uid,$id,$occurrenceId]);$o=$q->fetch(PDO::FETCH_ASSOC);
                 if($occurrenceId!==null&&!$o)throw new RuntimeException('This reminder occurrence changed.',409);
                 if(!$o)throw new InvalidArgumentException('That reminder has no current occurrence to '.$op.'.');
+                if($linked)vp3_role_promise_action_v3($pdo,$r,(int)$o['id'],$op);
                 if($op==='snooze'){
-                    $minutes=$plan['minutes']??null;if(!is_int($minutes)||$minutes<1||$minutes>10080)throw new InvalidArgumentException('Snooze for 1 minute to 7 days.');
+                    $minutes=$plan['minutes']??null;$days=$linked?30:7;
+                    if(!is_int($minutes)||$minutes<1||$minutes>$days*1440)throw new InvalidArgumentException("Snooze for 1 minute to $days days.");
                     $wake=reminder_utc_v1($now->modify('+'.$minutes.' minutes'));
-                    $pdo->prepare("UPDATE agent_reminder_occurrences_v1 SET wake_at=?,notified_at=NULL,presented_at=NULL,lease_token='',lease_until=NULL WHERE id=?")->execute([$wake,$o['id']]);
+                    $reset=$linked?'message_id=NULL,':'';
+                    $pdo->prepare("UPDATE agent_reminder_occurrences_v1 SET {$reset}wake_at=?,notified_at=NULL,presented_at=NULL,lease_token='',lease_until=NULL WHERE id=? AND reminder_id=? AND owner_user_id=?")
+                        ->execute([$wake,$o['id'],$id,$uid]);
                     $result['answer']='Snoozed reminder #'.$id.' for '.$minutes.' minutes.';
                 }else{
                     $pdo->prepare("UPDATE agent_reminder_occurrences_v1 SET status=?,lease_token='',lease_until=NULL WHERE id=?")->execute([$op==='complete'?'done':'dismissed',$o['id']]);

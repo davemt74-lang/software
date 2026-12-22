@@ -115,11 +115,11 @@ function vp3_learning_adapt_v1(array $context,string $subject=''): array
     $signals=vp3_learning_terms_v1($subject);
     $out=[];
     foreach($context['learning_progress']??[] as $item){
-        if($subject!==''&&!array_intersect_key($signals,vp3_learning_terms_v1($item['topic']))
+        if($subject!==''&&count(array_intersect_key($signals,vp3_learning_terms_v1($item['topic'])))<2
             &&mb_strtolower($subject)!==mb_strtolower($item['topic']))continue;
         $stage=match(true){
             ($item['last_correct']??null)===false=>'worked_example',
-            $item['stage']==='completed'&&$item['correct']>=2=>'transfer',
+            $item['stage']==='completed'&&!empty($item['fresh_example'])=>'transfer',
             $item['stage']==='completed'=>'variation',
             $item['correct']>0=>'apply',
             $item['stage']==='check'=>'predict',

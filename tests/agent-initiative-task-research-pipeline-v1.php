@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require __DIR__.'/fixtures/initiative-scope-ready-v1.php';
+require_once __DIR__.'/fixtures/initiative-scope-ready-v1.php';
 require_once dirname(__DIR__).'/includes/agent-artist-research-v1.php';
 require_once dirname(__DIR__).'/includes/agent-initiative-research-status-v1.php';
 require_once dirname(__DIR__).'/includes/agent-initiative-research-canvas-v1.php';
@@ -82,6 +82,7 @@ scope_check($planned['ok']&&count($jobs)===$beforeJobs+1&&array_keys($job['sourc
     &&vp3_initiative_research_status_v1($pdo,$user,17,170)['specialist']===['run_id'=>$runId,'kind'=>'topic','state'=>'queued','subject'=>$topic],
     'one canonical task research job is reportable and queued in the linked Chat rail');
 
+if(defined('VP3_TASK_RESEARCH_READY_V5'))return;
 $url='https://example.org/commercial-ovens/ventilation';
 $quote='Commercial ovens need ventilation designed for the equipment and building.';
 $searches=0;

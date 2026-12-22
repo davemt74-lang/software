@@ -198,6 +198,24 @@ function vp3_curiosity_read_threads_v1(PDO $pdo,array $scope,?array $ids=null): 
     return $threads;
 }
 
+/** Recent activity is a display window. Consult the exact owner/Agent keys for every
+ * possible recurring topic and today's slots before proposing or recording a question.
+ */
+function vp3_curiosity_history_v5(PDO $pdo,array $scope,?int $now=null):array
+{
+    $threads=vp3_curiosity_read_threads_v1($pdo,$scope);
+    if(count($threads)<48)return $threads;
+    $topics=array_keys(vp3_curiosity_theme_definitions_v1());
+    if($now!==null){
+        require_once __DIR__.'/agent-morning-brief-v1.php';
+        $day=vp3_morning_brief_local_v1($pdo,$scope['user'],new DateTimeImmutable('@'.$now))->format('Y-m-d');
+        foreach(VP3_CURIOSITY_DAILY_SLOTS_V1 as $slot)$topics[]='daily-checkin:'.$day.':'.$slot;
+    }
+    $ids=array_map(static fn($theme)=>vp3_curiosity_thread_id_v1($scope,$theme),$topics);
+    $missing=array_values(array_diff($ids,array_keys($threads)));
+    return $threads+vp3_curiosity_read_threads_v1($pdo,$scope,$missing);
+}
+
 function vp3_curiosity_write_thread_v1(array $scope,array $thread): void
 {
     $written=vp3_initiative_in_scope_v1($scope['user'],$scope['agent_id'],static fn()=>agent_brain_v122_upsert_system_memory(
@@ -314,11 +332,14 @@ function vp3_curiosity_thread_source_current_v1(PDO $pdo,array $scope,array $thr
 }
 
 /** Share one current document projection inside a read; never cache it across authority checks. */
-function vp3_curiosity_thread_documents_v1(PDO $pdo,array $scope,array $threads): array
+function vp3_curiosity_thread_documents_v1(PDO $pdo,array $scope,array &$threads): array
 {
-    if(!array_filter($threads,static fn(array $thread):bool=>isset($thread['analysis_origin'])))return [];
+    if(count($threads)<48&&!array_filter($threads,static fn(array $thread):bool=>isset($thread['analysis_origin'])))return [];
+    if(!table_exists('agent_gmail_document_reviews_v1'))return [];
     require_once __DIR__.'/agent-initiative-curiosity-analysis-v1.php';
-    return vp3_curiosity_document_reports_v1($pdo,$scope['user'],vp3_initiative_policy_v1($scope['user'],$scope['agent_id']));
+    $documents=vp3_curiosity_document_reports_v1($pdo,$scope['user'],vp3_initiative_policy_v1($scope['user'],$scope['agent_id']));
+    if($documents)$threads=vp3_curiosity_document_threads_v5($pdo,$scope,$threads,$documents);
+    return $documents;
 }
 
 /** Keep earlier questions replyable without letting them block later check-ins. */
@@ -382,7 +403,7 @@ function vp3_curiosity_report_v1(PDO $pdo,array $user,int $agentId,int $conversa
     $now??=time();$scope=vp3_curiosity_private_scope_v1($pdo,$user,$agentId,$conversationId);
     $empty=['themes'=>[],'threads'=>[],'next_question'=>null,'pending_question'=>null,'source_coverage'=>'unavailable','attention'=>null];
     try{
-        $threads=vp3_curiosity_read_threads_v1($pdo,$scope);
+        $threads=vp3_curiosity_history_v5($pdo,$scope,$now);
         $documents=vp3_curiosity_thread_documents_v1($pdo,$scope,$threads);
         $themes=vp3_curiosity_observed_v1($pdo,$scope,$now);
         [$proposed,$attention,$pending,$source]=vp3_curiosity_select_v1($pdo,$scope,$themes,$threads,$now,$includeEarlierTopics,$documents);
@@ -418,7 +439,7 @@ function vp3_curiosity_status_v1(PDO $pdo,array $user,int $agentId,int $conversa
         $scope=vp3_curiosity_private_scope_v1($pdo,$user,$agentId,$conversationId);
         require_once __DIR__.'/agent-morning-brief-v1.php';
         $local=vp3_morning_brief_local_v1($pdo,$scope['user'],new DateTimeImmutable());
-        $threads=vp3_curiosity_read_threads_v1($pdo,$scope);$documents=vp3_curiosity_thread_documents_v1($pdo,$scope,$threads);
+        $threads=vp3_curiosity_history_v5($pdo,$scope,time());$documents=vp3_curiosity_thread_documents_v1($pdo,$scope,$threads);
         foreach($threads as $thread){
             if(!vp3_curiosity_thread_source_current_v1($pdo,$scope,$thread,$documents))continue;
             $last=end($thread['questions']);
@@ -462,13 +483,15 @@ function vp3_curiosity_record_offer_v1(PDO $pdo,array $user,int $agentId,int $co
     if(!$pdo->inTransaction()||$assistantMessageId<1)throw new RuntimeException('The Curiosity post needs a saved Chat message.',409);
     $now??=time();$ref=vp3_curiosity_ref_v1($threadId,$questionId);
     $scope=vp3_curiosity_private_scope_v1($pdo,$user,$agentId,$conversationId);
-    $threads=vp3_curiosity_read_threads_v1($pdo,$scope);
+    $threads=vp3_curiosity_history_v5($pdo,$scope,$now);
+    if(!isset($threads[$threadId]))$threads+=vp3_curiosity_read_threads_v1($pdo,$scope,[$threadId]);
     if(isset($threads[$threadId])){
         foreach($threads[$threadId]['questions'] as $saved){
             if($saved['id']===$questionId&&$saved['message_id']===$assistantMessageId&&$saved['conversation_id']===$conversationId)return;
         }
     }
-    [$thread]=vp3_curiosity_select_v1($pdo,$scope,vp3_curiosity_observed_v1($pdo,$scope,$now),$threads,$now);
+    $documents=vp3_curiosity_thread_documents_v1($pdo,$scope,$threads);
+    [$thread]=vp3_curiosity_select_v1($pdo,$scope,vp3_curiosity_observed_v1($pdo,$scope,$now),$threads,$now,false,$documents);
     if(($thread['id']??null)!==$threadId)throw new RuntimeException('The current Curiosity topic changed.',409);
     $index=count($thread['questions'])-1;$question=$thread['questions'][$index];
     if($question['id']!==$questionId)throw new RuntimeException('The current Curiosity question changed.',409);
@@ -634,7 +657,8 @@ function vp3_curiosity_confirmed_v1(PDO $pdo,array $user,int $agentId,int $conve
 {
     if(!in_array($kind,['goal','taste'],true))throw new InvalidArgumentException('Choose a Curiosity finding type.');
     $scope=vp3_curiosity_private_scope_v1($pdo,$user,$agentId,$conversationId);$out=[];
-    $threads=vp3_curiosity_read_threads_v1($pdo,$scope,$threadIds);$documents=vp3_curiosity_thread_documents_v1($pdo,$scope,$threads);
+    $threads=$threadIds===null?vp3_curiosity_history_v5($pdo,$scope):vp3_curiosity_read_threads_v1($pdo,$scope,$threadIds);
+    $documents=vp3_curiosity_thread_documents_v1($pdo,$scope,$threads);
     foreach($threads as $id=>$thread){
         $row=vp3_curiosity_confirmed_row_v1($pdo,$scope,$thread,$kind,true,$documents);
         if($row!==null)$out[$id]=$row;

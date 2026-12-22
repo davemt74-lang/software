@@ -103,6 +103,9 @@ function vp3_eyes_record(PDO $pdo,array $user,array $input,?int $now=null): arra
         throw $e;
     }
     if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('eyes_saved');
+    if(($visit['status']??null)==='ended'&&$event['event_type']!=='departure'){
+        return ['event'=>$event,'stored_id'=>$id,'duplicate'=>$duplicate,'visit'=>$visit];
+    }
     if(function_exists('agent_brain_v122_upsert_system_memory')){
         if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('eyes_memory');
         $previousScope=vp3_agent_memory_scope_current_context_v410();
