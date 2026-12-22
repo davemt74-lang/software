@@ -183,8 +183,9 @@ if($path==='/fixture-curiosity-route'){
     require_once __DIR__.'/includes/agent-coordination-rules-v1.php';
     $action=$_GET['action']??null;
     if(!in_array($action,['ask','watch'],true))throw new InvalidArgumentException('Expected an explicit Curiosity route.');
-    $before=vp3_coordination_rule_settings_v1(db(),current_user(),7,17);
-    $saved=vp3_coordination_rule_settings_v1(db(),current_user(),7,17,$before['revision'],
+    $chat=($_GET['chat']??'')==='16'?16:17;
+    $before=vp3_coordination_rule_settings_v1(db(),current_user(),7,$chat);
+    $saved=vp3_coordination_rule_settings_v1(db(),current_user(),7,$chat,$before['revision'],
         ['curiosity'=>['open_question'=>$action]]);
     header('Content-Type:application/json');echo json_encode([
         'owner_user_id'=>$saved['owner_user_id'],'agent_id'=>$saved['agent_id'],'conversation_id'=>$saved['conversation_id'],
@@ -637,6 +638,15 @@ try{
     ?route.fulfill({json:{ok:false,reason:'blocked'}}):route.fallback();
   await page.route(presentation,holdAutomaticTick);
   await page.goto('about:blank');
+  const setCuriosityRoute=async(action,chat=17)=>{
+    const response=await page.request.post(base+'/fixture-curiosity-route?chat='+chat+'&action='+action);
+    assert.ok(response.ok(),await response.text());
+    const rules=await response.json();
+    assert.deepEqual([rules.owner_user_id,rules.agent_id,rules.conversation_id],[1,7,chat]);
+    const expected=structuredClone(rules.before);expected.curiosity.open_question=action;
+    assert.deepEqual(rules.saved,expected,'Only the selected Curiosity preference changes; Media rules stay intact.');
+    return rules.before.curiosity.open_question;
+  };
   const coldArm=await page.request.post(base+'/fixture-media-arm-cold-catalog');
   assert.ok(coldArm.ok(),await coldArm.text());
   const coldRef='media:track:42';
@@ -708,6 +718,10 @@ try{
 
   // Delivery invalidates the discovery checkpoint. A new scan must enforce
   // the recorded cooldown while the original audio is still playing.
+  // Isolate this Media cooldown check using the real owner routing setting.
+  // Another eligible Curiosity question can invalidate the shared scan
+  // before diagnostics read it. Restore the rule after both Media checks.
+  const priorDuringPlayback=await setCuriosityRoute('watch',16);
   const wake=await page.request.post(base+'/fixture-coordination-wake');
   assert.ok(wake.ok(),await wake.text());
   assert.ok((await catalogTick()).ok());
@@ -796,6 +810,7 @@ try{
   assert.equal(idleReport.offer_gate,'new_activity_required',
     'An acceptance and a cooldown expiry cannot cause an idle Chat to work through the catalog.');
   assert.equal(idleReport.queued,0);
+  assert.equal(await setCuriosityRoute(priorDuringPlayback,16),'watch');
   assert.ok((await page.request.post(base+'/fixture-catalog-after-cooldown?activity=owner')).ok());
   const laterResponse=await catalogTick();
   assert.ok(laterResponse.ok(),await laterResponse.text());
@@ -868,15 +883,6 @@ try{
     const ref=JSON.parse(row.goal).primary;
     return ref?.startsWith('casual:')&&!ref.startsWith('casual:starter-');
   }));
-  const setCuriosityRoute=async(action)=>{
-    const response=await page.request.post(base+'/fixture-curiosity-route?action='+action);
-    assert.ok(response.ok(),await response.text());
-    const rules=await response.json();
-    assert.deepEqual([rules.owner_user_id,rules.agent_id,rules.conversation_id],[1,7,17]);
-    const expected=structuredClone(rules.before);expected.curiosity.open_question=action;
-    assert.deepEqual(rules.saved,expected,'Only the selected Curiosity preference changes; Media rules stay intact.');
-    return rules.before.curiosity.open_question;
-  };
   const waitForCasualIdle=async()=>{
     // The fixture's elapsed-message setup does not age actual foreground
     // interactions or quiet_chat_since. Observe the real 30-second gate before
