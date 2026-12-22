@@ -53,6 +53,8 @@
   let initiativeBusy = false;
   let initiativeSettingBusy = false;
   let initiativeLastTick = 0;
+  const initiativePickupHints = new Set();
+  let pendingInitiativePickup = null;
   let lastWorkerSync = '';
   let initiativePumpHealth = null;
   let initiativeError = '';
@@ -218,6 +220,7 @@
     if (!keepInitiative) {
       initiativeController?.abort();
       initiativePumpHealth = null;
+      pendingInitiativePickup = null;
     }
     initiativeError = '';
     initiativeHealthError = '';
@@ -285,6 +288,20 @@
     const prior = String(previous?.policy_revision || ''), current = String(next?.policy_revision || '');
     if (initiativeSupersededRevisions.has(current)) return;
     initiativePumpHealth = next;
+    // A concurrent activity/Brief read can return an older queue snapshot.
+    // Preserve only the early check, never a permission or the previous health.
+    const scope = [next.agent_id,next.conversation_id,current].join('/');
+    if (!next.enabled || !next.execution_ready || next.pump_available === false || next.active_jobs?.length) {
+      pendingInitiativePickup = null;
+    } else {
+      if (pendingInitiativePickup?.scope !== scope) pendingInitiativePickup = null;
+      if (Number.isSafeInteger(next.pickup_run_id) && next.pickup_run_id > 0) {
+        const key = scope+'/'+next.pickup_run_id;
+        if (!initiativePickupHints.has(key) && pendingInitiativePickup?.key !== key) {
+          pendingInitiativePickup = {scope,key,expires:Date.now()+initiativeCheckMs};
+        }
+      }
+    }
     if (/^[a-f0-9]{32}$/.test(prior) && /^[a-f0-9]{32}$/.test(current) && prior !== current) {
       initiativeSupersededRevisions.add(prior);
       if (initiativeSupersededRevisions.size > 64) initiativeSupersededRevisions.delete(initiativeSupersededRevisions.values().next().value);
@@ -966,13 +983,13 @@
       /^[a-z_0-9-]{1,64}$/.test(row.action||'')?row.action:''].filter(Boolean).join(' ');
     const held=row=>(row.minimum?'at least ':'')+ms(row.held);
     const marks=row=>Object.entries(row?.marks||{}).filter(([k,v])=>
-      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|adoption|notices|diagnostic_core|specialist_read|complete)$/.test(k)&&ms(v)!=='unknown')
+      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|eyes_write|eyes_saved|eyes_memory|adoption|notices|diagnostic_core|specialist_read|complete)$/.test(k)&&ms(v)!=='unknown')
       .map(([k,v])=>k+' +'+v).join(' · ');
     const lines=[],phone=['Phone Operator'];
     const observed=new Map();
     if(validTrace(opening?.trace)){
       for(const rows of [opening.rows,current.checkpoint?.processes?.rows,snapshot?.processes?.rows]){
-        if(Array.isArray(rows))for(const row of rows.slice(0,22))if(route(row))observed.set(row.trace,row);
+        if(Array.isArray(rows))for(const row of rows.slice(0,28))if(route(row))observed.set(row.trace,row);
       }
       lines.push('Cloud processes · this browser session'+(current.readFailed?' · last available snapshot':''));
       if(validTrace(trace)&&!observed.has(trace))lines.push('Chat trace '+trace+' · completed process record unavailable');
@@ -992,7 +1009,7 @@
       }else if(row.session>=250){
         out.push('  Overlap unverified'+(validTrace(row.prior)?' · previous trace '+row.prior:''));
       }
-      if((workspace||row.ms>=2000||row.trace===trace)&&marks(row))out.push('  Milestones in ms · '+marks(row));
+      if((workspace||row.ms>=2000||row.trace===trace||['api/agent-eyes.php','api/agent-activity-v94.php'].includes(row.route))&&marks(row))out.push('  Milestones in ms · '+marks(row));
     }
     let health=null;
     try{health=window.VP3PhoneWorkspaceV1?.operatorHealth?.(current.conversationId,pageAgent);}catch(_){}
@@ -1056,6 +1073,7 @@
     }
     const startup=connection.startup;
     if(startup)lines.push('Background reads on this page: '+startup.scheduled+' scheduled · '+startup.peak+' peak concurrent · '+startup.queued+' waiting');
+    if(Number.isSafeInteger(startup?.passiveExpired)&&startup.passiveExpired>0)lines.push('Passive polls dropped before network dispatch: '+startup.passiveExpired);
     if(startup?.cooling)lines.push('Repeated slow polls deferred: '+startup.cooling);
     if(Number.isInteger(startup?.overflow))lines.push('Background reads skipped at capacity: '+startup.overflow);
     if(Number.isInteger(startup?.joined))lines.push('Background reads since opening: '+startup.joined+' duplicates shared · '+startup.cancelled+' cancelled in queue · '+startup.timedOut+' timed out · '+startup.waitMax+' ms longest queue wait');
@@ -1217,12 +1235,20 @@
     const models={unavailable:'Unavailable',unloaded:'Not loaded',loading:'Loading',ready:'Ready',failed:'Failed'};
     const lines=['Camera readiness: '+(states[startup.state]||'Unavailable')+' · '+(stages[startup.stage]||'Unavailable'),
       'Camera runtime: Human '+(startup.runtime_version==='3.3.6'?'3.3.6':'unavailable')+' · eyes-startup-v1',
-      'Camera startup attempt: '+(Number.isSafeInteger(startup.attempt)&&startup.attempt>=0?startup.attempt:0)+' · manual retry',
+      'Camera startup attempt: '+(Number.isSafeInteger(startup.attempt)&&startup.attempt>=0?startup.attempt:0)+(startup.attempt>1?' · manual retry':''),
       'Camera models: participants '+(models[startup.participant_models]||'Unavailable')+' · hands '+(models[startup.hand_models]||'Unavailable'),
       'Camera model cache: '+(startup.cache_mode==='fresh_network'?'Fresh network recovery':'Browser cache')];
     const recovery={not_attempted:'No retry attempted',retrying:'Retry in progress',recovered:'Recovered',failed:'Retry failed',cancelled:'Retry stopped'};
     if(Number.isSafeInteger(startup.elapsed_ms)&&startup.elapsed_ms>=0&&startup.elapsed_ms<86400000)
       lines.push('Camera startup duration: '+startup.elapsed_ms+' ms');
+    const origin={ddd:'DDD controls',eyes:'Agent Eyes controls',enrollment:'Enrollment',integration:'App integration'};
+    if(Object.hasOwn(origin,startup.origin))lines.push('Camera start requested by: '+origin[startup.origin]);
+    const times=[];
+    for(const [key,name] of Object.entries({runtime:'runtime',backend:'WebGL',participant_models:'participant models',camera:'permission and device',video:'preview',inference:'first detection'})){
+      const ms=startup.timings?.[key];
+      if(Number.isSafeInteger(ms)&&ms>=0&&ms<86400000)times.push(name+' '+ms+' ms');
+    }
+    if(times.length)lines.push('Camera startup steps: '+times.join(' · '));
     if(Object.hasOwn(recovery,startup.recovery_result))lines.push('Camera recovery: '+recovery[startup.recovery_result]);
     if(startup.failure||startup.last_failure){
       const failure=startup.failure||startup.last_failure,detail=[reasons[failure.code]||'Unavailable'];
@@ -1256,6 +1282,10 @@
         ? 'Linked to this Chat' : capture.waiting_for_chat === true ? 'Waiting for saved Chat' : 'Local to this browser'}`);
     }
     lines.push(...eyesStartupDebugLines(capture?.startup));
+    const h=capture?.history;
+    if(h&&[h.waiting,h.busy,h.delayed,h.recovered,h.discarded].every(n=>Number.isSafeInteger(n)&&n>=0&&n<10000000)){
+      lines.push('Camera event history: '+h.waiting+' waiting · '+h.busy+' lock conflicts · '+h.delayed+' retries scheduled · '+h.recovered+' recovered · '+h.discarded+' discarded');
+    }
     const push=window.VP3MainPushHealthV1?.();
     if(push?.checked){
       const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
@@ -1303,6 +1333,10 @@
         const light=['dark','normal','bright'].includes(pose.light)?' · lighting '+pose.light:'';
         lines.push('MediaPipe input: '+pose.width+'×'+pose.height+(pose.recovery?' · recovery enabled':' · standard')+light,
           'MediaPipe results: '+pose.empty+' no landmarks · '+pose.partial+' unclear · '+pose.multiple+' multiple · '+pose.upper+' upper body');
+      }
+      if(count(pose.frames)&&pose.frames&&[pose.sparse,pose.peak,pose.queueMs,pose.computeMs,pose.scaled].every(count)){
+        lines.push('MediaPipe coverage: '+pose.peak+' of 12 best · '+pose.sparse+' shoulder-only frames · '+pose.scaled+' reduced inputs',
+          'MediaPipe average per frame: '+Math.round(pose.queueMs/pose.frames)+' ms waiting · '+Math.round(pose.computeMs/pose.frames)+' ms processing');
       }
       if(count(pose.firstMs))lines.push('MediaPipe first pose: '+pose.firstMs+' ms after start');
     }
@@ -1533,9 +1567,14 @@
       if(['delayed','overdue'].includes(pass.state))rows.push(['Worker pickup','Check Background delivery and Cloud processes in Admin.']);
     }
     if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
-      rows.push(['One-minute worker',minute.state.replaceAll('_',' ')],['Last complete minute pass',time(minute.last_success)]);
+      if(Number.isSafeInteger(health.pickup_run_id)&&health.pickup_run_id>0)rows.push(['Queue pickup','Approved run '+health.pickup_run_id+' · worker rechecks eligibility']);
+      const period=minute.launch?.source==='quarter_hour'?900:minute.launch?.source==='five_minutes'?300:
+        minute.launch?.source==='arguments'?60:minute.expected_seconds;
+      const shared=[300,900].includes(period);
+      rows.push([shared?(period/60)+'-minute worker':minute.state==='never_seen'?'Scheduled short worker':'One-minute worker',minute.state.replaceAll('_',' ')],
+        ['Last complete short pass',time(minute.last_success)]);
       if(Number.isSafeInteger(minute.interval_seconds)&&minute.interval_seconds>0)
-        rows.push(['Last two completed minute passes',minute.interval_seconds+' seconds apart'+(minute.cadence_verified?' · recent':'')]);
+        rows.push(['Last two completed short passes',minute.interval_seconds+' seconds apart'+(minute.cadence_verified?' · recent':'')]);
       const runner=minute.runner;
       if(['writable','read_only','unreadable','missing'].includes(runner?.storage)){
         rows.push(['Worker folder as seen by the website',runner.storage.replaceAll('_',' ')]);
@@ -1545,20 +1584,23 @@
           rows.push(['Last agent worker invocation',modes[runner.entry]+(runner.at?' · '+time(runner.at):'')]);
           if(/^\d{1,2}\.\d{1,2}$/.test(runner.php))rows.push(['Worker PHP',runner.php+' · MySQL '+(runner.mysql?'available':'missing')+' · mbstring '+(runner.mb?'available':'missing')]);
           if(minute.state==='never_seen'&&['cloud','all','profile','homeserver'].includes(runner.entry))
-            rows.push(['Worker command check','Another executor reached this installation. Check --executor=minute on the existing job.']);
+            rows.push(['Worker command check','The full and profile workers are separate. No short pass has finished on this installation.']);
         }
       }
       const launch=minute.launch;
+      if(['arguments','five_minutes','quarter_hour'].includes(launch?.source))
+        rows.push(['Scheduled startup method',shared?'Short pass · every '+(period/60)+' minutes':'Worker with --executor=minute']);
       const stages={bootstrap:'Starting Cloud',database:'Connecting to database',delivery:'Checking alerts',lock:'Acquiring worker lock',sweep:'Running scheduled work',result:'Recording result',invalid_loop:'Invalid --loop option',unreadable:'Unreadable checkpoint',unrecorded:'No startup recorded'};
       if(Object.hasOwn(stages,launch?.stage)){
-        rows.push(['Minute command started',time(launch.at)],['Last minute checkpoint',stages[launch.stage]]);
+        rows.push(['Short worker started',time(launch.at)],['Last scheduled checkpoint',stages[launch.stage]]);
       }
       if(Number.isSafeInteger(minute.pending_seconds)&&minute.pending_seconds>=0)
-        rows.push(['Latest minute command',minute.pending_seconds+' seconds without a result'+(minute.completion_overdue===true?' · check cron output at the last checkpoint':'')]);
+        rows.push(['Latest scheduled command',minute.pending_seconds+' seconds without a result'+(minute.completion_overdue===true?' · check cron output at the last checkpoint':'')]);
       if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check',
-        launch?.stage==='invalid_loop'?'Remove --loop from the existing minute job.':
-        Number.isInteger(launch?.age)&&launch.age<=150?'Minute command started. Check the last checkpoint and cron output for completion.':
-        'Verify the existing agent-worker-v1910.php --executor=minute job, its PHP path and cron output. Keep only one copy.']);
+        launch?.stage==='invalid_loop'?'Remove --loop from the scheduled job.':
+        Number.isInteger(launch?.age)&&launch.age<=150?'Worker started. Check the last checkpoint and cron output for completion.':
+        shared?'Verify the agent-scheduled-worker-v1.php job every '+(period/60)+' minutes, PHP path and cron output.':
+        'Check Background delivery in Admin. The default agent-scheduled-worker-v1.php command expects a five-minute schedule. Only schedule one short worker.']);
     }
     rows.push(...initiativeDebugCheckRows(health.runtime_diagnostic,'Runtime status check','Runtime database code'));
     if (initiativeDebugValues.policy_reason.includes(health.policy_reason)) rows.push(['AI service policy',health.policy_reason]);
@@ -2429,7 +2471,7 @@
       const state=check.state==='completed'&&check.verified_run_id!==check.run_id?'unverified':check.state;
       const facts=['OB1 check',hasRun?'Run '+check.run_id:'No run recorded',state.replaceAll('_',' ')];
       if(hasRun&&Number.isFinite(Date.parse(check.run_at)))facts.push('Run time '+initiativeDebugTime(check.run_at));
-      for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],['Minute worker','minute']]){
+      for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],[[300,900].includes(check.schedule_seconds)?(check.schedule_seconds/60)+'-minute worker':'Minute worker','minute']]){
         if(typeof check[key]==='string'&&/^[a-z_]{2,32}$/.test(check[key]))facts.push(label+' '+check[key].replaceAll('_',' '));
       }
       if(Number.isFinite(Date.parse(check.last_sweep)))facts.push('Last sweep '+initiativeDebugTime(check.last_sweep));
@@ -3129,11 +3171,12 @@
     const revision = String(health?.policy_revision || '');
     const executionReady = health?.execution_ready === true;
     const pumpAvailable = health?.pump_available === true || (health?.pump_available === undefined && executionReady);
-    // Only readiness changes the work interval. Focus gates speech and
-    // interactive suggestions separately, never an authorized work check.
-    const interval = executionReady ? initiativeCheckMs : initiativeCheckMs * 2;
-    // A bound Chat can receive saved text while its composer or tab is inactive.
-    // Speaking and interactive suggestions keep their independent readiness checks.
+    // A new approval advances one check in its own Chat and policy revision.
+    // Keep the usual intervals for other work and for delivery-only checks.
+    const pickup = pendingInitiativePickup;
+    const expedite = executionReady && !health.active_jobs?.length
+      && pickup?.scope === [pageAgent,cid,revision].join('/') && pickup.expires > Date.now();
+    const interval = expedite ? 5000 : executionReady ? initiativeCheckMs : initiativeCheckMs * 2;
     if (cfg.initiativeRuntime !== true || cid === null || pageController.signal.aborted || initiativeBusy
       || initiativeSettingBusy || health?.enabled !== true || !pumpAvailable
       || !/^[a-f0-9]{32}$/.test(revision)) return;
@@ -3147,6 +3190,11 @@
     }
     initiativeBusy = true;
     initiativeLastTick = now;
+    pendingInitiativePickup = null;
+    if (expedite) {
+      initiativePickupHints.add(pickup.key);
+      if (initiativePickupHints.size > 64) initiativePickupHints.delete(initiativePickupHints.values().next().value);
+    }
     scheduleInitiativeCheck();
     initiativeError = '';
     if (!document.hidden) renderLiveContext(liveState);
@@ -3181,10 +3229,14 @@
       if (currentTick() && error?.name !== 'AbortError') {
         // A missing acknowledgement may still have reached the worker.
         // Wait a full interval before issuing another wake after a timeout.
-        if(error?.name==='TimeoutError')initiativeLastTick=Date.now();
+        if (error?.name === 'TimeoutError') {
+          initiativeLastTick = Date.now();
+          pendingInitiativePickup = null;
+        }
         initiativeError = 'The background connection was interrupted. The next check will retry.';
         if (error.message === 'initiative_settings_changed' || error.message === 'initiative_context_changed') {
           initiativePumpHealth = null;
+          pendingInitiativePickup = null;
           if (!document.hidden) void refresh();
         }
       }
@@ -3192,7 +3244,7 @@
       initiativeBusy = false;
       advanceInitiativeVoice();
       if (currentTick() && !document.hidden) renderLiveContext(liveState);
-      if (!pageController.signal.aborted && (!currentTick() || initiativeLastTick === 0)) void advanceInitiative();
+      if (!pageController.signal.aborted && (pendingInitiativePickup || !currentTick() || initiativeLastTick === 0)) void advanceInitiative();
     }
   }
 

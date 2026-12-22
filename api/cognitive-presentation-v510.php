@@ -95,7 +95,8 @@ try{
                 $wake=vp3_initiative_wake_status_v1((int)$live['id'],$agentId,$liveConversationId,$policy['revision']);
                 return ['state'=>$latest['status']??'waiting','run_id'=>$latest['run_id']??null,'run_at'=>$latest['at']??null,
                     'worker'=>$worker['state'],'last_sweep'=>$worker['last_success_at']??'','minute'=>$minute['state'],'wake'=>$wake['state'],
-                    'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']];
+                    'verified_run_id'=>$assessment['last_assessment']['run_id']??null,'revision'=>$policy['revision']]
+                    +(in_array($minute['expected_seconds']??0,[300,900],true)?['schedule_seconds'=>$minute['expected_seconds']]:[]);
             });
             if(method_exists('Vp3CloudProcessV1','report')&&($processes=Vp3CloudProcessV1::report())!==null)
                 $checkpoint['processes']=$processes;

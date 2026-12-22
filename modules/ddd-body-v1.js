@@ -42,6 +42,13 @@ async function trySource(dir,parent,stage){
  const child=new AbortController(),stop=()=>child.abort();
  parent.addEventListener('abort',stop,{once:true});
  const timer=setTimeout(stop,12000);
+ // Once tracking is explicitly enabled, let same-origin model download
+ // overlap module evaluation. Preserve the usual loader and fallback rules.
+ let hint;
+ if(dir&&document.head&&new URL(dir,location.href).origin===location.origin){
+  hint=document.createElement('link');hint.rel='preload';hint.as='fetch';
+  hint.crossOrigin='anonymous';hint.href=dir+'/pose_landmarker_lite.task';document.head.append(hint);
+ }
  try{
   return await Promise.race([
    loadPose(dir,child.signal,stage).then(pose=>{
@@ -50,7 +57,7 @@ async function trySource(dir,parent,stage){
    }),
    new Promise((_,reject)=>child.signal.addEventListener('abort',()=>reject(child.signal.reason),{once:true}))
   ]);
- }finally{clearTimeout(timer);parent.removeEventListener('abort',stop)}
+ }finally{hint?.remove();clearTimeout(timer);parent.removeEventListener('abort',stop)}
 }
 // Module failures are cached by URL in the document. Retry only a failed
 // import with a new URL. A stalled script must leave time for the fallback.
@@ -90,12 +97,16 @@ async function loadPose(local,signal,stage){
  });
 }
 // Preserve only a bounded, transient alpha plane. Never store camera frames.
-export function bodyMask(mask){
+export function bodyMask(mask,cache={},limit=384){
  if(!mask?.width||!mask.height)return null;
  const {width:w,height:h}=mask,src=mask.getAsFloat32Array();
- const ratio=Math.min(1,384/Math.max(w,h)),width=Math.max(1,Math.round(w*ratio)),height=Math.max(1,Math.round(h*ratio));
- const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
- const ctx=canvas.getContext('2d'),im=ctx.createImageData(width,height);
+ const ratio=Math.min(1,limit/Math.max(w,h)),width=Math.max(1,Math.round(w*ratio)),height=Math.max(1,Math.round(h*ratio));
+ const canvas=cache.canvas??=document.createElement('canvas');
+ const ctx=canvas.getContext('2d');
+ if(!cache.image||canvas.width!==width||canvas.height!==height){
+  canvas.width=width;canvas.height=height;cache.image=ctx.createImageData(width,height);
+ }
+ const im=cache.image;
  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
   const k=(y*width+x)*4;
   im.data[k]=84;im.data[k+1]=205;im.data[k+2]=255;
@@ -103,7 +114,7 @@ export function bodyMask(mask){
  }
  ctx.putImageData(im,0,0);return canvas;
 }
-export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,onPose,onChange,signal,paintFrame}){
+export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,onPose,onChange,signal,paintFrame,maskVisible=()=>true}){
  const primary=poseSources(local).find(([name])=>name==='pinch')?.[1];
  let check=null,health='Not checked',issues=[],pinchHealth=primary?'Not checked':'',pinchIssues=[];
  async function verify(manual=true){
@@ -164,7 +175,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   const request=++starting;
   say('Starting camera…');
   try{
-   const pending=api.start();owned=camera().generation;
+   const pending=api.start('ddd');owned=camera().generation;
    await pending;
    if(signal.aborted||request!==starting)return;
    if(!camera().active){
@@ -190,12 +201,14 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   }
   poseSource='';poseFailure='';
   const began=performance.now();
-  attempt={frames:0,mapped:0,anchors:0,empty:0,partial:0,multiple:0,upper:0,recovery:false,loadMs:null,firstMs:null,reason:'loading',ended:''};
+  attempt={frames:0,mapped:0,anchors:0,peak:0,sparse:0,queueMs:0,computeMs:0,scaled:0,empty:0,partial:0,multiple:0,upper:0,recovery:false,loadMs:null,firstMs:null,reason:'loading',ended:''};
   const session=token=new AbortController(),active=()=>token===session&&getSource()?.capture_id===src.capture_id;
   waiting=true;poseStage='runtime';say('Loading MediaPipe…');
   // The retry uses the same authorized stream, WASM instance and model.
   // Never send a frame or lower the rig's landmark validity requirements.
   let misses=0,adjusting=false,adjusted=false,buffer;
+  let slow=0,fast=0,reduce=false,queuedAt=0;
+  const maskCache={};
   let tracker,timer,watch,prev=null,previousTime=-1,good=0,lastFrame=0;
   const timeout=setTimeout(()=>{if(token===session){
    poseFailure=poseSource+' '+poseStage;
@@ -204,6 +217,8 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   session.signal.addEventListener('abort',()=>{
    clearTimeout(timeout);clearTimeout(timer);clearTimeout(watch);prev=null;
    if(buffer)buffer.width=buffer.height=0;
+   if(maskCache.canvas)maskCache.canvas.width=maskCache.canvas.height=0;
+   maskCache.image=null;
    if(!adjusting)tracker?.close();tracker=null;
   },{once:true});
   try{
@@ -259,10 +274,11 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
    // Use a fresh, bounded 2D copy on recovery. Some browser video textures
    // give the detector an empty plane even though the preview is playing.
    let input=video;
-   if(attempt.recovery){
+   attempt.queueMs+=Math.round(Math.max(0,lastFrame-queuedAt));
+   if(attempt.recovery||reduce||Math.max(video.videoWidth,video.videoHeight)>960){
     try{
      buffer??=document.createElement('canvas');
-     const ratio=Math.min(1,720/Math.max(video.videoWidth,video.videoHeight));
+     const ratio=Math.min(1,(reduce?480:720)/Math.max(video.videoWidth,video.videoHeight));
      const w=Math.max(1,Math.round(video.videoWidth*ratio)),h=Math.max(1,Math.round(video.videoHeight*ratio));
      if(buffer.width!==w||buffer.height!==h){buffer.width=w;buffer.height=h}
      const ctx=buffer.getContext('2d',{willReadFrequently:true});
@@ -273,7 +289,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
       for(let i=0;i<pixels.length;i+=4*131){sum+=pixels[i]+pixels[i+1]+pixels[i+2];n++}
       attempt.light=sum/n<90?'dark':sum/n>705?'bright':'normal';
      }
-     input=buffer;
+     input=buffer;if(ratio<1)attempt.scaled++;
     }catch{ /* Keep the original input on browsers without canvas readback. */ }
    }
    const result=tracker.detectForVideo(input,performance.now());
@@ -290,16 +306,28 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
     misses=0;
     if(!active())return null;
     good=performance.now();
-    const mask=bodyMask(result.segmentationMasks?.[0]);
+    const mask=maskVisible()?bodyMask(result.segmentationMasks?.[0],maskCache,reduce?256:384):null;
     prev=onPose(mapped,mask,aspect);
     attempt.firstMs??=Math.round(good-began);
     attempt.mapped++;attempt.anchors=mapped.pairs.length;attempt.reason='tracking';
+    attempt.peak=Math.max(attempt.peak,attempt.anchors);
+    if(attempt.anchors<=2)attempt.sparse++;
     poseStage='tracking';
     if(mapped.upper)attempt.upper++;
-    const msg=mapped.upper?'Tracking upper body · step back to include hips and legs':mask?'Tracking':'Tracking · no mask';
+    const msg=attempt.anchors<=2?'Shoulders only · bring both elbows into view or step back':mapped.upper?'Tracking upper body · step back to include hips and legs':mask?'Tracking':'Tracking · no mask';
     if(lastMessage!==msg)say(msg);
     return true;
-   }finally{result.close?.()}
+   }finally{
+    result.close?.();
+    const ms=performance.now()-lastFrame;
+    attempt.computeMs+=Math.round(ms);
+    // Never pile up frames. Adapt the next input after sustained slow
+    // inference. Keep full precision for reacquisition on missing poses.
+    slow=ms>105?slow+1:0;fast=ms<60?fast+1:0;
+    if(misses>=3){reduce=false;slow=0}
+    else if(slow>=3)reduce=true;
+    else if(fast>=20)reduce=false;
+   }
   }
   async function tick(){
    if(!active()){if(token===session)lostSource();return}
@@ -308,6 +336,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
     // A blocked shared inference queue may never call detect(). Surface that
     // separately from a working model which found nobody in a fresh frame.
     watch=setTimeout(()=>{if(token===session)missing('queued')},3000);
+    queuedAt=performance.now();
     const ok=await eyes().detectBodyFrame(src.capture_id,session.signal,detect);
     clearTimeout(watch);
     if(token!==session)return;
@@ -325,7 +354,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
       if(token!==session)return;
      }
     }
-    timer=setTimeout(tick,Math.max(20,74-(performance.now()-start)));
+    timer=setTimeout(tick,Math.max(6,74-(performance.now()-start)));
    }catch{if(token===session)off('Tracking stopped. Check camera and retry.','frame_error')}
   }
   void tick();

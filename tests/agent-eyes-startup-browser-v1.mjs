@@ -65,6 +65,13 @@ try{
  const start=()=>page.evaluate(()=>VP3AgentEyes.start());
  const off=()=>page.evaluate(()=>!VP3AgentEyes.isActive());
 
+ await fresh('');await page.evaluate(()=>VP3AgentEyes.start('ddd'));
+ const ddd=await page.evaluate(()=>VP3AgentEyes.diagnostics().startup);
+ assert.equal(ddd.origin,'ddd');assert.equal(ddd.recovery_result,'not_attempted');
+ for(const key of ['runtime','backend','participant_models','camera','video','inference'])
+  assert.ok(Number.isInteger(ddd.timings[key])&&ddd.timings[key]>=0,'startup timing for '+key);
+ assert.equal(await page.evaluate(()=>acquisitions),1);
+ pass('DDD launch records bounded stage timings and starts a single camera without a false retry');
  await fresh('face_throw');await start();assert.equal(await page.evaluate(()=>acquisitions),0);
  await page.evaluate(()=>fault='');await start();
  assert.equal(await page.evaluate(()=>loads.filter(x=>x==='participants').length),2,'Retry must explicitly reload participants after the first load failed');

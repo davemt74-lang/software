@@ -43,7 +43,7 @@ try{
   const rig=humanRig(await (await fetch('/assets/ddd-human-v1.glb')).arrayBuffer());
   const canvas=document.createElement('canvas');
   let active=false;
-  window.starts=0;
+  window.starts=0;window.showMask=true;
   const eyes={start(){starts++;throw new DOMException('test','NotAllowedError')},stop(){},
    motionSource:()=>active?{capture_id:1,context:{owner_user_id:1,agent_id:2,conversation_id:3}}:null,
    detectBodyFrame:(id,s,fn)=>{canvas.currentTime+=.1;return fn(canvas)}};
@@ -64,7 +64,7 @@ try{
    return ctrl.status();
   };
   window.ctrl=bodyController({eyes:()=>eyes,owner:1,agent:2,conversation:3,allowed:()=>true,rig,
-   signal:new AbortController().signal,local:location.origin+'/assets/mediapipe',onChange(){},
+   maskVisible:()=>window.showMask,signal:new AbortController().signal,local:location.origin+'/assets/mediapipe',onChange(){},
    onPose(data,mask){
     if(!data)return;
     const fit=rig.fit(data.pose,data.pairs);
@@ -86,6 +86,14 @@ try{
   const result=await page.evaluate(()=>outcome);
   assert.ok(result.anchors>=8&&result.scale>0&&result.maskWidth>0&&result.finite);
   console.log('Real frame',result);
+  await page.waitForFunction(()=>ctrl.metrics().mapped>=3);
+  const liveStats=await page.evaluate(()=>ctrl.metrics());
+  assert.ok(liveStats.peak>=8&&liveStats.computeMs>0&&liveStats.queueMs>=0);
+  if(Math.max(liveStats.width,liveStats.height)>960)assert.ok(liveStats.scaled>0);
+  await page.evaluate(()=>{window.showMask=false;window.outcome=null});
+  await page.waitForFunction(()=>window.outcome?.anchors>=8);
+  assert.equal(await page.evaluate(()=>outcome.maskWidth),undefined,'no mask readback when hidden');
+  await page.evaluate(()=>window.showMask=true);
   await page.evaluate(async()=>{ctrl.off();window.outcome=null;await run('upper')});
   await page.waitForFunction(()=>ctrl.metrics().upper>0,null,{timeout:6000});
   const crop=await page.evaluate(()=>({outcome,metrics:ctrl.metrics()}));
@@ -95,7 +103,7 @@ try{
  await page.evaluate(async()=>{ctrl.off();window.outcome=null;await run('empty')});
  await page.waitForFunction(()=>ctrl.metrics().empty>=9,null,{timeout:8000});
  const empty=await page.evaluate(()=>ctrl.metrics());
- assert.equal(empty.mapped,0);assert.equal(empty.recovery,true);assert.equal(empty.light,'dark');
+ assert.equal(empty.peak,0);assert.ok(empty.computeMs>0);assert.equal(empty.mapped,0);assert.equal(empty.recovery,true);assert.equal(empty.light,'dark');
  assert.equal(external,0);
  assert.equal(await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));return ctrl.status().enabled}),false);
  console.log('PASS six assets, header faults, repair, permission denial, local inference, blur');

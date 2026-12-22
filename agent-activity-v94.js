@@ -103,10 +103,14 @@
     window.dispatchEvent(new CustomEvent('vp3:agent-core-context-error',{detail:{owner_user_id:pageOwner,
       agent_id:pageAgent,conversation_id:sentContext.conversation_id,working_attention_binding:pageBinding,reason}}));
   }
-  let retryObservation;
+  let retryObservation,busyCount=0,busyUntil=0,busyAvailability='';
   async function heartbeat(reason='timer',force=false){
     if(closed||window.VP3PageLeavingV1?.()||!currentBinding())return;
     const state=classify();if(sending)return;if(!force&&state===lastState&&reason!=='timer')return;
+    // Coalesce noisy frame/typing changes while the account is busy.
+    // Never defer a different conversation or a focus/privacy transition.
+    if(performance.now()<busyUntil&&availabilityKey(context())===busyAvailability&&
+      ['timer','live_context_changed','busy_retry','interaction'].includes(reason))return;
     clearTimeout(retryObservation);
     sending=true;const sentContext=context(),sentKey=contextKey(sentContext),sentAvailability=availabilityKey(sentContext);lastSentContext=sentKey;lastSentAvailability=sentAvailability;
     const controller=new AbortController();heartbeatController=controller;
@@ -119,14 +123,19 @@
       const d=await r.json().catch(()=>null);
       if(controller.signal.aborted){publishCoreError('timeout',sentContext,sentKey);return;}
       if(r.status===409&&d?.code==='activity_busy'){
-        // Send one fresh observation, never reapply an old tab's state.
-        if(reason!=='busy_retry')retryObservation=setTimeout(()=>{
-          if(!closed&&currentBinding()&&contextKey(context())===sentKey)void heartbeat('busy_retry',true);
-        },2000);
+        busyCount=busyAvailability===sentAvailability?Math.min(busyCount+1,4):1;
+        const delay=Math.min(12000,2000*2**(busyCount-1));
+        busyUntil=performance.now()+delay;busyAvailability=sentAvailability;
+        // Generate the observation again (including current sensory state).
+        // After three retries the regular heartbeat is the recovery path.
+        if(busyCount<=3)retryObservation=setTimeout(()=>{
+          if(!closed&&currentBinding()&&availabilityKey(context())===sentAvailability)void heartbeat('busy_retry',true);
+        },delay+20);
         return;
       }
       if(r.ok&&d?.ok&&pageOwner&&Number.isSafeInteger(d.owner_user_id)&&d.owner_user_id!==pageOwner){closed=true;return;}
       if(r.ok&&d?.ok&&currentBinding()){
+        busyCount=0;busyUntil=0;busyAvailability='';
         acceptClock(d);publishCoreContext(d,sentContext,sentKey);
         const failed=d.agent_core_context_error;
         if(failed&&failed.owner_user_id===pageOwner&&failed.conversation_id===sentContext.conversation_id

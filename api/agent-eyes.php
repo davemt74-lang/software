@@ -23,7 +23,15 @@ try{
     if($csrf===''||!hash_equals(csrf_token(),$csrf))vp3_eyes_json(419,['ok'=>false,'error'=>'Refresh your session.']);
     $s=$pdo->prepare("SELECT COUNT(*) FROM agent_event_inbox WHERE owner_user_id=? AND source='agent_eyes' AND received_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 MINUTE)");$s->execute([(int)$user['id']]);
     if((int)$s->fetchColumn()>=120)vp3_eyes_json(429,['ok'=>false,'error'=>'Agent Eyes history is busy. Retry shortly.']);
-    vp3_eyes_json(200,['ok'=>true]+vp3_eyes_record($pdo,$user,$input));
+    // A poll may race a long-running job or a participant edit. Use the
+    // original event ID on retry, including a lost reply after a commit.
+    $result=request_performance_poll_transaction_v1($pdo,static fn()=>vp3_eyes_record($pdo,$user,$input));
+    vp3_eyes_json(200,['ok'=>true]+$result);
 }catch(Throwable $e){
+    if(request_performance_poll_busy_v1($e)){
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::issue('busy');
+        header('Retry-After: 2');
+        vp3_eyes_json(409,['ok'=>false,'code'=>'eyes_busy','error'=>'Camera history is busy.']);
+    }
     vp3_eyes_json($e instanceof PDOException?503:($e instanceof RuntimeException?422:500),['ok'=>false,'error'=>$e instanceof RuntimeException && !$e instanceof PDOException?$e->getMessage():'Agent Eyes history unavailable.']);
 }

@@ -75,7 +75,10 @@ function vp3_initiative_wake_request_v1(PDO $pdo,array $user,int $agent,int $cid
         $last=vp3_initiative_wake_read_v1($path.'.status');
         $same=($old['revision']??null)===$revision;
         if($same&&($old['attempt']??0)>$now-15)return ['ok'=>true,'reason'=>'queued'];
-        if(($last['revision']??null)===$revision&&($last['finished']??0)>$now-10)
+        // A completed step may have queued another approved action. Keep
+        // the normal cooldown after a failure, idle check or unavailable route.
+        $cooldown=($last['state']??null)==='completed'?5:10;
+        if(($last['revision']??null)===$revision&&($last['finished']??0)>$now-$cooldown)
             return ['ok'=>true,'reason'=>'already_running']+vp3_initiative_wake_delivery_v1($last,$privateOnly);
         $queued=$same&&($old['queued']??0)>$now-300?$old['queued']:$now;
         $private=$privateOnly||($same&&$queued!==$now&&!empty($old['private']));

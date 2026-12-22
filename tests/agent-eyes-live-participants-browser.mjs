@@ -33,7 +33,12 @@ const server=http.createServer((req,res)=>{
       enrollEyes:async({isCurrent,signal})=>{await new Promise(r=>window.finishPhotoSave=r);
         if(!isCurrent()||signal.aborted)throw Error('Capture cancelled.');
         window.unexpectedPhotoSave=true;return {id:'7',saved:true,portraitsSaved:3};},
-      recordEyes:async e=>{events.push(e);return {};},
+      recordEyes:async(e,signal)=>{
+        if(!(signal instanceof AbortSignal))throw Error('missing deadline');
+        events.push(structuredClone(e));
+        if(events.length===1)throw Object.assign(Error('busy'),{status:409});
+        return {};
+      },
       creativePhoto:async(id,data)=>{
         window.photoCalls??=[];photoCalls.push({id,data});
         if(!('allow' in data))return window.photoGrant||{enabled:false,revision:'',style:'surprise'};
@@ -68,6 +73,14 @@ try{
   });
   await page.evaluate(()=>VP3AgentEyes.start());
   await avatar('David').waitFor();await avatar('Alex').waitFor();
+  await test('a busy visit retries exactly the same event before later events and keeps both faces live',async()=>{
+    await page.waitForFunction(()=>VP3AgentEyes.diagnostics().history.recovered===1);
+    const [history,rows]=await page.evaluate(()=>[VP3AgentEyes.diagnostics().history,events]);
+    assert.equal(history.busy,1);assert.equal(history.delayed,1);assert.equal(history.discarded,0);
+    assert.ok(rows[0].event_id&&rows[0].observed_at);assert.deepEqual(rows[0],rows[1]);
+    assert.ok(rows.length>=3);assert.notEqual(rows[2].event_id,rows[0].event_id);
+    assert.equal(await people().count(),2);
+  });
   await test('owner Chat renders one live canvas card and two circular, keyboard-accessible composer avatars',async()=>{
     assert.equal(await card.count(),1);assert.equal(await people().count(),2);
     assert.equal(await rail.locator('[role=status]').textContent(),'Tracking 2 participants');

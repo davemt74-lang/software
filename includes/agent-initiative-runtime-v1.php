@@ -577,6 +577,14 @@ function vp3_initiative_worker_health_v1(PDO $pdo,array $user,int $agentId,int $
             }
             $executing=vp3_initiative_runtime_runs_v1($pdo,(int)$live['id'],$agentId,$policy,executingOnly:true);
             foreach(array_replace(array_column($recent,null,'id'),array_column($executing,null,'id')) as $run){
+                // A queue hint can advance the next authorized Chat check once.
+                // Never use it as a claim. The worker rechecks lease, next action,
+                // provider, current policy and permissions when it actually runs.
+                if(!isset($health['pickup_run_id'])&&$run['status']==='approved'&&empty($run['pause_requested_at'])
+                    &&empty($run['current_action_id'])&&empty($run['lease_owner'])
+                    &&(empty($run['next_attempt_at'])||agent_job_utc_timestamp_v1900($run['next_attempt_at'])<=time())){
+                    $health['pickup_run_id']=(int)$run['id'];
+                }
                 if($health['failure_detail']===null){
                     $health['failure_detail']=vp3_initiative_runtime_failure_v1($pdo,(int)$live['id'],$run,$latest);
                 }

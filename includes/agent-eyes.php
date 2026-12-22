@@ -5,6 +5,7 @@ require_once __DIR__.'/participant-updates-v1.php';
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/agent-memory-scope-v410.php';
 require_once __DIR__.'/agent-eyes-visits.php';
+require_once __DIR__.'/request-performance.php';
 
 function vp3_eyes_conversation_context(PDO $pdo,array $user,int $conversationId): array
 {
@@ -79,9 +80,11 @@ function vp3_eyes_record(PDO $pdo,array $user,array $input,?int $now=null): arra
     try{
         if($visitEligible&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
             // Serialize overlapping capture transitions for this account.
-            $lock=$pdo->prepare('SELECT id FROM users WHERE id=? FOR UPDATE');
-            $lock->execute([(int)$user['id']]);
+            if(!request_performance_poll_owner_v1($pdo,(int)$user['id'],$ownTransaction)){
+                throw new RuntimeException('Camera account unavailable.');
+            }
         }
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('eyes_write');
         $result=agent_event_ingest_v1920($pdo,(int)$user['id'],'agent_eyes','agent_eyes.'.$event['event_type'],$event,[
             'external_event_id'=>$event['session_id'].':'.$event['event_id'],
             'correlation_id'=>$event['session_id'],'verification_status'=>'trusted',
@@ -99,7 +102,9 @@ function vp3_eyes_record(PDO $pdo,array $user,array $input,?int $now=null): arra
         if($ownTransaction&&$pdo->inTransaction())$pdo->rollBack();
         throw $e;
     }
+    if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('eyes_saved');
     if(function_exists('agent_brain_v122_upsert_system_memory')){
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('eyes_memory');
         $previousScope=vp3_agent_memory_scope_current_context_v410();
         $agentId=preg_match('/^agent:([1-9][0-9]*)$/D',(string)($event['agent_namespace']??''),$match)?(int)$match[1]:0;
         vp3_agent_memory_scope_set_current_v410((int)$user['id'],$agentId);

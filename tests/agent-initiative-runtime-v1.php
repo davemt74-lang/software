@@ -210,6 +210,8 @@ runtime_check($queued['tick_checked']&&($queued['latest_tick']['reason']??null)=
     &&($queued['latest_preparation']['status']??null)==='approved'&&$queued['last_post']===null,
     'debug identifies an actual foreground check and a queued assignment without pretending Chat received it');
 $assignment=$queued['latest_preparation'];
+runtime_check((vp3_initiative_worker_health_v1($pdo,$user,0,42)['pickup_run_id']??0)>0,
+    'an approved scoped preparation can request one early Chat check');
 $heartbeat=gmdate('Y-m-d H:i:s',time()-2);
 $expires=gmdate('Y-m-d H:i:s',time()+120);
 $wallClock=gmdate('Y-m-d H:i:s',time()-21600);
