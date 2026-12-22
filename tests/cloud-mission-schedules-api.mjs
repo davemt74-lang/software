@@ -43,16 +43,38 @@ try{
   fs.writeFileSync(path.join(worker,'includes/bootstrap.php'),'<?php define("STONEFELLOW_ROOT",'+JSON.stringify(worker)+'); '+scopeFixture+'require '+JSON.stringify(root+'/includes/agent-runtime-v125.php')+';');
   // This Cloud-only journey excludes unrelated HomeServer transport setup.
   fs.writeFileSync(path.join(worker,'includes/agent-job-worker-v1900.php'),'<?php');
-  for(const name of ['agent-worker-cloud-v1910.php','agent-worker-health-v1.php','agent-initiative-runtime-v1.php','agent-initiative-wake-v1.php','specialist-events-v1.php','cloud-mission-schedules-v1.php','agent-initiative-v1.php','agent-initiative-followups-v1.php','agent-connection-youtube-playback-v1.php','profile-calls-pa3c.php','profile-visitor-speech-pa4a.php','profile-speech-elevenlabs-pa4a.php','profile-attention-pa4b.php','profile-event-projection-pa4b.php','profile-visitor-replies-v1.php'])fs.writeFileSync(path.join(worker,'includes',name),'<?php require_once '+JSON.stringify(root+'/includes/'+name)+';');
+  // Load the same short-sweep lock budget and CLI handoff as the deployed minute worker.
+  for(const name of ['request-performance.php','agent-initiative-response-v1.php','agent-worker-cloud-v1910.php','agent-worker-health-v1.php','agent-initiative-runtime-v1.php','agent-initiative-wake-v1.php','specialist-events-v1.php','cloud-mission-schedules-v1.php','agent-initiative-v1.php','agent-initiative-followups-v1.php','agent-connection-youtube-playback-v1.php','profile-calls-pa3c.php','profile-visitor-speech-pa4a.php','profile-speech-elevenlabs-pa4a.php','profile-attention-pa4b.php','profile-event-projection-pa4b.php','profile-visitor-replies-v1.php'])fs.writeFileSync(path.join(worker,'includes',name),'<?php require_once '+JSON.stringify(root+'/includes/'+name)+';');
   for(let i=0;i<2;i++){const r=spawnSync(php,[path.join(worker,'agent-worker-v1910.php'),'--executor=cloud'],{env,encoding:'utf8'});assert.equal(r.status,0,r.stderr+r.stdout);const result=JSON.parse(r.stdout.trim());assert.equal(result.cycle.cloud_completed,1,r.stdout);}
   const list=(await post('schedule.list')).data;assert.equal(list.cloud_scheduler_health.background_ready,true);assert.ok(list.schedules.some(s=>s.status==='active'&&s.runs[0]?.report_state==='saved'));
   const next=spawnSync(php,['-r','require '+JSON.stringify(root+'/tests/fixtures/cloud-mission-schedules-v1.php')+'; db()->exec("UPDATE agent_cloud_mission_schedules_v1 SET next_run_at=\'2001-01-01 00:00:00\' WHERE status=\'active\'");'],{env,encoding:'utf8'});
   assert.equal(next.status,0,next.stderr);
+  // Observe the real CLI worker at the boundary to the slow transport.
+  // A second launcher must be able to obtain the short lock at this point.
+  const push=spawnSync(php,['-r','require '+JSON.stringify(root+'/tests/fixtures/cloud-mission-schedules-v1.php')+'; db()->exec("CREATE TABLE IF NOT EXISTS vp3_phone_push_delivery_config_v1(id INTEGER PRIMARY KEY)");'],{env,encoding:'utf8'});
+  assert.equal(push.status,0,push.stderr);
+  fs.writeFileSync(path.join(worker,'includes/phone-push-cloud-v1.php'),`<?php
+    function vp3_cloud_alert_drain_v2(){return 'idle';}
+    function vp3_cloud_alert_run_v1(){
+      $dir=agent_runtime_v125_dir('workers');
+      $sweep=json_decode(file_get_contents($dir.'/minute-v1.json'),true);
+      $lock=fopen($dir.'/minute-sweep-v1.lock','r+');
+      $free=flock($lock,LOCK_EX|LOCK_NB);
+      fclose($lock);
+      return $free && in_array($sweep['outcome'],['completed','limited'],true) && $sweep['background']==='running'
+        ? 'sweep_released' : 'sweep_unavailable';
+    }`);
   for(let i=0;i<2;i++){
     const command=i===0?[path.join(worker,'agent-worker-v1910.php'),'--executor=minute']:[path.join(worker,'agent-scheduled-worker-v1.php')];
     const r=spawnSync(php,command,{env,encoding:'utf8'});
     assert.equal(r.status,0,r.stderr+r.stdout);
     const result=JSON.parse(r.stdout.trim());
+    assert.equal(result.cycle.notification_backup,'sweep_released',r.stdout+r.stderr);
+    const sweep=JSON.parse(fs.readFileSync(path.join(worker,'private/runtime-v125/workers/minute-v1.json'),'utf8'));
+    // The mission-only fixture omits the optional Brain tables. Never turn
+    // partial maintenance into a successful sweep just because push returned.
+    assert.equal(sweep.outcome,'limited');
+    assert.equal(sweep.background,'limited');
     assert.equal(result.cycle.cloud_completed,1,r.stdout);assert.equal(result.cycle.homeserver_completed,0);
     assert.equal(result.cycle.profile_calls,undefined);
   }

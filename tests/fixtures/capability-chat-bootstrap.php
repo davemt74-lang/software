@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 // Infrastructure/model fixtures only. Endpoints, Chat runtime, discovery and reminder executors are production files.
+// The deployed bootstrap establishes its own root before any route checks.
+// This copy runs from the isolated site's includes directory.
+if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',dirname(__DIR__));
 if(isset($_SERVER['HTTP_X_FIXTURE_PROFILE_READY'])&&session_status()!==PHP_SESSION_ACTIVE)session_start();
 require_once __DIR__.'/ai-usage-accounting-v032.php';
 require_once __DIR__.'/player-v76.php';
@@ -301,7 +304,6 @@ function image_capability_png_v1(bool $changed=false): string{
         .$chunk('IDAT',gzcompress(str_repeat("\0".str_repeat($pixel,16),16))).$chunk('IEND','');
 }
 function image_capability_fixture_v1(PDO $pdo): void{
-    if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',dirname(__DIR__));
     workflow_agent_fixture_v1($pdo);
     foreach(['capability_key TEXT','action_key TEXT','action_type TEXT','label TEXT','summary TEXT','attempt_count INTEGER DEFAULT 0','result_summary TEXT','result_json TEXT','error_class TEXT','started_at TEXT','completed_at TEXT','updated_at TEXT'] as $c){$name=explode(' ',$c)[0];if(!column_exists('agent_workflow_actions',$name))$pdo->exec('ALTER TABLE agent_workflow_actions ADD COLUMN '.$c);}
     foreach(['run_id INTEGER','owner_user_id INTEGER','action_id INTEGER','depends_on_action_id INTEGER'] as $c){$name=explode(' ',$c)[0];if(!column_exists('agent_workflow_action_dependencies',$name))$pdo->exec('ALTER TABLE agent_workflow_action_dependencies ADD COLUMN '.$c);}

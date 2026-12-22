@@ -8,8 +8,8 @@ import {chromium} from 'playwright';
 import {prepareMainFeedSite} from './fixtures/main-feed-site-v1.mjs';
 import {localPort} from './fixtures/phone-site-v1.mjs';
 
-// Two independent web processes with the same PHP session. Pause only the
-// receipt write in the isolated copy, after the genuine bootstrap and gates.
+// Stall an authenticated receipt and a pre-lookup music poll on separate
+// processes with one session. The instrumentation only exists in our copy.
 const tmp=mkdtempSync(join(tmpdir(),'chat-reload-')),site=join(tmp,'site'),sessions=join(tmp,'sessions');
 const php=process.env.VP3_PHP_BINARY||'php',servers=[];
 const hold=Math.max(8,Math.min(90,Number(process.env.VP3_HOLD_SECONDS||8)));
@@ -38,7 +38,15 @@ try{
     }`);
   assert.notEqual(fixture,original);
   writeFileSync(read,fixture);
-  const writer=await serve(),shell=await serve();
+  const auth=join(site,'includes/auth.php'),code=readFileSync(auth,'utf8');
+  const stalled=code.replace('    $pdo = db();',`    if(isset($_SERVER['HTTP_X_TEST_POLL'])&&!file_exists(dirname(__DIR__).'/poll')){
+        file_put_contents(dirname(__DIR__).'/poll',(string)session_status());
+        sleep((int)getenv('VP3_TEST_HOLD'));
+    }
+    $pdo = db();`);
+  assert.notEqual(stalled,code);
+  writeFileSync(auth,stalled);
+  const writer=await serve(),shell=await serve(),music=await serve();
   browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
   const write=fetch(writer+'/api/agent-chat-read-v1.php',{method:'POST',
     headers:{cookie:'PHPSESSID='+user.session,'content-type':'application/json','X-Test-Hold':'1','X-VP3-Working-Attention':user.binding},
@@ -47,6 +55,11 @@ try{
   for(let i=0;i<200&&!existsSync(join(site,'started'));i++)await sleep(25);
   if(!existsSync(join(site,'started')))throw Error(JSON.stringify(await write)+logs);
   const held=readFileSync(join(site,'started'),'utf8')==='2';
+  const poll=fetch(music+'/api/player-library-v76.php',{method:'POST',
+    headers:{cookie:'PHPSESSID='+user.session,'content-type':'application/json','X-Test-Poll':'1'},
+    body:JSON.stringify({action:'recent_history',csrf_token:user.csrf})});
+  for(let i=0;i<200&&!existsSync(join(site,'poll'));i++)await sleep(25);
+  assert.equal(readFileSync(join(site,'poll'),'utf8'),'1','music poll holds the session during account lookup');
   for(const width of [1280,390]){
     const context=await browser.newContext({viewport:{width,height:844}});
     await context.addCookies([{name:'PHPSESSID',value:user.session,url:shell,httpOnly:true,sameSite:'Lax'}]);
@@ -71,6 +84,9 @@ try{
         link.sheet && new URL(link.href).pathname.endsWith('/'+file))),null,{timeout:8000});
     await context.close();
   }
+  const musicResponse=await poll;
+  assert.equal(musicResponse.status,200);
+  assert.equal((await musicResponse.json()).ok,true);
   const [status,response]=await write;
   assert.equal(status,200,response+writerLog);
   assert.deepEqual(JSON.parse(response).message_ids,[102]);

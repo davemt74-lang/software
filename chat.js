@@ -1742,7 +1742,7 @@
         data-media-index="${index}"
       >
         <img
-          class="chat-audio-cover"
+          class="chat-audio-cover" loading="lazy" decoding="async"
           src="${escapeHtml(media.cover)}"
           alt=""
         >
@@ -2123,9 +2123,10 @@
         node.className = 'vp3-chat-app-result-' + slot;
         node.alt = '';
         if (slot === 'icon') node.width = node.height = 15;
-        else node.loading = 'lazy';
         container.prepend(node);
       }
+      node.loading = 'lazy';
+      node.decoding = 'async';
       node.src = image.href;
     }
   }
@@ -8272,7 +8273,7 @@
         const id=Number(track.id)||0,resume=Math.max(0,Number(track.last_position_seconds)||0),date=new Date(track.last_played_at);
         const when=Number.isNaN(date.getTime())?'Recently':date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
         return `<article class="chat-player-recent-card" data-player-search-text="${escapeHtml((track.title||'')+' '+(track.album||''))}">
-          <img src="${escapeHtml(track.cover||'')}" alt="">
+          <img loading="lazy" decoding="async" src="${escapeHtml(track.cover||'')}" alt="">
           <div><span>Last played ${escapeHtml(when)}</span><strong>${escapeHtml(track.title||'')}</strong><small>${escapeHtml(track.album||'')}</small></div>
           <button type="button" data-resume-track="${id}" data-resume-position="${resume}">${resume>5?'Continue':'Play'}</button>
           <audio class="chat-audio-player" preload="none" data-track-id="${id}" data-player-title="${escapeHtml(track.title||'')}" data-player-album="${escapeHtml(track.album||'')}" data-player-cover="${escapeHtml(track.cover||'')}" data-player-detail="${escapeHtml(track.detail||'')}" src="${escapeHtml(track.audio||'')}"></audio>
@@ -9160,7 +9161,7 @@
         ${related.map((track,index) => `
           <article class="chat-drawer-track-row">
             <span>${index + 1}</span>
-            <img src="${escapeHtml(track.cover)}" alt="">
+            <img loading="lazy" decoding="async" src="${escapeHtml(track.cover)}" alt="">
             <div>
               <strong>${escapeHtml(track.title)}</strong>
               <small>${escapeHtml(track.album || 'Stonefellow')}</small>
@@ -9539,7 +9540,7 @@
           (track,index) => `
             <article class="chat-drawer-track-row">
               <span>${index + 1}</span>
-              <img src="${escapeHtml(track.cover)}" alt="">
+              <img loading="lazy" decoding="async" src="${escapeHtml(track.cover)}" alt="">
               <div>
                 <strong>${escapeHtml(track.title)}</strong>
                 <small>${escapeHtml(track.duration || '')}</small>
@@ -9692,7 +9693,7 @@
               data-playlist-order="${index}"
             >
               <span class="drag">⋮⋮</span>
-              <img src="${escapeHtml(track.cover)}" alt="">
+              <img loading="lazy" decoding="async" src="${escapeHtml(track.cover)}" alt="">
               <div>
                 <strong>${escapeHtml(track.title)}</strong>
                 <small>${escapeHtml(track.album)}</small>
@@ -9711,7 +9712,7 @@
               type="button"
               data-editor-add-track="${Number(track.id)}"
             >
-              <img src="${escapeHtml(track.cover)}" alt="">
+              <img loading="lazy" decoding="async" src="${escapeHtml(track.cover)}" alt="">
               <span>
                 <strong>${escapeHtml(track.title)}</strong>
                 <small>${escapeHtml(track.album)}</small>
@@ -10816,7 +10817,7 @@
           String(id);
         row.innerHTML = `
           <span class="drag">⋮⋮</span>
-          <img src="${escapeHtml(track.cover)}" alt="">
+          <img loading="lazy" decoding="async" src="${escapeHtml(track.cover)}" alt="">
           <div>
             <strong>${escapeHtml(track.title)}</strong>
             <small>${escapeHtml(track.album)}</small>

@@ -115,6 +115,9 @@ try {
         if(url.searchParams.get('scope')==='assessment' && fault!==403){
           return route.fulfill({json:{ok:true,checkpoint:{agent_id:2,conversation_id:wrong?61:59,
             observed_at:new Date().toISOString(),run_id:13268,verified_run_id:12920,wake:'queued',worker:'fresh',minute:'never_seen',
+            execution_timeline:[{run_id:13846,specialist:'brainstorm',kind:'preparation',state:'approved',
+              attempts:1,retry:'lease_expired',due_at:new Date(Date.now()+60000).toISOString(),goal:'PRIVATE_GOAL'},
+              {run_id:13841,specialist:'github',kind:'preparation',state:'completed',delivery:'private',receipt:false}],
             revision:'a'.repeat(32),state:'completed'}}});
         }
         if(fault)return route.fulfill({status:fault,json:{ok:false,error:'SECRET_RESPONSE'}});
@@ -416,6 +419,9 @@ try {
     const notice=()=>text('[data-initiative-debug-read]');
     assert.match(await notice(),/Last full snapshot .*OB1 check · Run 13268 · unverified/);
     assert.match(await notice(),/Chat wake queued · Server worker fresh · Minute worker never seen/);
+    assert.match(await notice(),/Run 13846 · Brainstorm · approved · attempts 1 · lease expired, retry scheduled/);
+    assert.match(await notice(),/Run 13841 · GitHub · completed · receipt unverified/);
+    assert.doesNotMatch(await notice(),/PRIVATE_GOAL|delivery private/);
     assert.equal(reads.at(-1).searchParams.get('scope'),'assessment');
     assert.equal(reads.at(-1).searchParams.get('conversation_id'),'59');
     fault=0;wrong=true;phase='Wrong conversation';await refresh();

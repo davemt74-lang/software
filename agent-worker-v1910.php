@@ -210,15 +210,38 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
     if($executor==='all'||$executor==='cloud'){
         // Service due reminders and inbox work before unrelated model and media work
         // can use the entire scheduled invocation. Each uses its own durable claim.
-        agent_worker_runner_observe_v1910('followups');
-        try{
-            require_once __DIR__.'/includes/agent-initiative-followups-v1.php';
-            $counts['scheduled_followups']=vp3_initiative_followup_worker_maintenance_v1($pdo,$ownerLimit);
-        }catch(Throwable $e){
-            if($pdo->inTransaction())throw $e;
-            $counts['failed']++;
-            agent_runtime_v125_trace('worker.followups.sweep_failed',['error_class'=>get_class($e)]);
-        }
+        $runInitiative=static function()use($pdo,$ownerLimit,&$ready,&$counts):void{
+            agent_worker_runner_observe_v1910('initiative');
+            try{
+                vp3_initiative_sweep_v1($pdo,$ownerLimit);
+                $ready=agent_brain_schema_ready()&&agent_job_engine_schema_ready_v1900($pdo);
+                agent_worker_health_observe_v1($ready);
+                if(!$ready)$counts['failed']++;
+            }catch(Throwable $e){$counts['failed']++;agent_worker_health_observe_v1(false);agent_runtime_v125_trace('initiative.sweep_failed',['error_class'=>get_class($e)]);}
+        };
+        $runFollowups=static function()use($pdo,$ownerLimit,&$counts):void{
+            agent_worker_runner_observe_v1910('followups');
+            try{
+                require_once __DIR__.'/includes/agent-initiative-followups-v1.php';
+                $counts['scheduled_followups']=vp3_initiative_followup_worker_maintenance_v1($pdo,$ownerLimit);
+            }catch(Throwable $e){
+                if($pdo->inTransaction())throw $e;
+                $counts['failed']++;
+                agent_runtime_v125_trace('worker.followups.sweep_failed',['error_class'=>get_class($e)]);
+            }
+        };
+        if($minute){
+            // Exclude only concurrent local sweeps. Network delivery, mailbox
+            // scans and model dispatch have separate guards and durable claims.
+            $local=static function()use($runFollowups,$runInitiative):void{
+                $runFollowups();
+                $runInitiative();
+            };
+            require_once __DIR__.'/includes/request-performance.php';
+            request_performance_poll_transaction_v1($pdo,$local);
+            if($pdo->inTransaction())throw new RuntimeException('Uncommitted short sweep.');
+            if($releaseSweep!==null)$releaseSweep($counts);
+        }else $runFollowups();
         agent_worker_runner_observe_v1910('inbox');
         if(table_exists('agent_connection_gmail_inbox_v1')){
             try{
@@ -230,13 +253,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         if($minute || !empty($counts['gmail_inbox_review']['processed'])){
             $counts['inbox_alerts']=vp3_agent_runner_push_tick_v1($pdo,'event');
         }
-        agent_worker_runner_observe_v1910('initiative');
-        try{
-            vp3_initiative_sweep_v1($pdo,$ownerLimit);
-            $ready=agent_brain_schema_ready()&&agent_job_engine_schema_ready_v1900($pdo);
-            agent_worker_health_observe_v1($ready);
-            if(!$ready)$counts['failed']++;
-        }catch(Throwable $e){$counts['failed']++;agent_worker_health_observe_v1(false);agent_runtime_v125_trace('initiative.sweep_failed',['error_class'=>get_class($e)]);}
+        if(!$minute)$runInitiative();
         // Optional retention and publishing cannot hold the worker heartbeat.
         if(!$minute){
             agent_worker_runner_observe_v1910('maintenance');
@@ -254,7 +271,6 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         // run continues to own the general queue, while private Chat handoffs
         // below can proceed under their own guard and durable workflow lease.
         $dispatch=agent_worker_runner_lock_v1910('cloud');
-        if($releaseSweep!==null)$releaseSweep();
         if(!$dispatch){
             $counts['dispatch_deferred']=true;
             $counts['completion_alerts']=vp3_agent_runner_push_tick_v1($pdo,'event');
@@ -441,30 +457,35 @@ $ownerLimit=max(1,min(250,(int)agent_worker_runner_option_v1910($argv,'max-owner
 if($executor==='minute')$vp3MinuteStep('database');
 $pdo=db();
 $started=$executor==='minute'?$vp3MinuteStart:microtime(true);
-if($executor==='minute')$vp3MinuteStep('delivery');
-$pushCheck=vp3_agent_runner_push_tick_v1($pdo,$executor);
-// Scheduled calls are independently authorized and observed. Run them
-// outside the agent lock so a model or a stalled sweep cannot delay a call.
+$pushCheck=$executor==='minute'?null:vp3_agent_runner_push_tick_v1($pdo,$executor);
 $scheduledCalls=null;
-if($executor==='minute'&&!empty($callOptions)){
-    try{
-        require_once __DIR__.'/includes/agent-operator-schedule-runner-v1.php';
-        $scheduledCalls=vp3_operator_schedule_run_v1($pdo,'dispatch');
-    }catch(Throwable){
-        $scheduledCalls=['errors'=>1];
-        if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();
-        vp3_phone_worker_observe_v1(true,'failed','dispatch');
-        fwrite(STDERR,"Operator scheduling unavailable. Check the Phone worker status.\n");
+$deliver=static function()use($pdo,$executor,&$scheduledCalls,&$pushCheck,$callOptions,$vp3MinuteStep):void{
+    if($executor!=='minute')return;
+    $vp3MinuteStep('delivery');
+    // A separate dispatch authorization is still required. No call is made
+    // with the short lock held, even if storage or transport is slow.
+    if($executor==='minute'&&!empty($callOptions)){
+        try{
+            require_once __DIR__.'/includes/agent-operator-schedule-runner-v1.php';
+            $scheduledCalls=vp3_operator_schedule_run_v1($pdo,'dispatch');
+        }catch(Throwable){
+            $scheduledCalls=['errors'=>1];
+            if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();
+            vp3_phone_worker_observe_v1(true,'failed','dispatch');
+            fwrite(STDERR,"Operator scheduling unavailable. Check the Phone worker status.\n");
+        }
     }
-}
+    $pushCheck=vp3_agent_runner_push_tick_v1($pdo,'minute');
+};
 if($executor==='minute')$vp3MinuteStep('lock');
 $lock=agent_worker_runner_lock_v1910($executor);
 if(!$lock){
     agent_worker_runner_observe_v1910('busy','busy');
-    if($executor==='minute'){$vp3MinuteStep('result');vp3_minute_observe_v1('busy',$started);}
+    if($executor==='minute'){$deliver();$vp3MinuteStep('result');vp3_minute_observe_v1('busy',$started);}
     fwrite(STDOUT,json_encode(['ok'=>true,'reason'=>'runner_already_active','build'=>VP3_AGENT_WORKER_RUNNER_V1910]).PHP_EOL);exit(empty($scheduledCalls['errors'])?0:1);}
 
 if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
+    if($executor==='minute'){flock($lock,LOCK_UN);fclose($lock);$deliver();}
     agent_worker_runner_observe_v1910('bootstrap','unavailable');
     if($executor==='minute'){$vp3MinuteStep('result');vp3_minute_observe_v1('failed',$started);}
     if(in_array($executor,['cloud','all','minute'],true))agent_worker_health_observe_v1(false);
@@ -472,26 +493,38 @@ if(!$pdo||!agent_job_engine_schema_ready_v1900($pdo)){
         try{vp3_initiative_sweep_v1($pdo,$ownerLimit);}
         catch(Throwable $e){agent_runtime_v125_trace('live_context.cleanup_unavailable',['error_class'=>get_class($e)]);}
     }
-    flock($lock,LOCK_UN);fclose($lock);
+    if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
     fwrite(STDERR,"Phase 19.0 durable job schema is not ready.\n");
     exit(3);
 }
 
 if($executor==='minute')$vp3MinuteStep('sweep');
 do{
+    $localRecorded=false;
     try{
-        $cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit,static function()use(&$lock):void{
+        $cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit,static function(array $local)use(&$lock,$started,&$localRecorded,$deliver):void{
+            $followups=$local['scheduled_followups']??[];
+            $ok=$local['failed']===0&&($followups['state']??'')!=='limited'
+                &&($followups['reason']??'')!=='followup_tick_unavailable';
+            vp3_minute_observe_v1($ok?'completed':'limited',$started,background:true);
+            $localRecorded=true;
             if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
+            $deliver();
         });
     }
     catch(Throwable $e){
-        if($executor==='minute'){$vp3MinuteStep('result');vp3_minute_observe_v1('failed',$started);}
+        if($executor==='minute'){
+            if($localRecorded)vp3_minute_background_v1($started,'failed');
+            else vp3_minute_observe_v1('failed',$started);
+            $vp3MinuteStep('result');
+        }
         throw $e;
     }
     if($executor==='minute'){
         $limited=$cycle['failed']>0 || array_intersect([$pushCheck,$cycle['inbox_alerts'],$cycle['completion_alerts']],['unavailable','transport_unavailable']);
         $vp3MinuteStep('result');
-        vp3_minute_observe_v1($limited?'limited':'completed',$started,dispatchDeferred:!empty($cycle['dispatch_deferred']));
+        $limited=$limited||!empty($scheduledCalls['errors']);
+        vp3_minute_background_v1($started,$limited?'limited':'completed',!empty($cycle['dispatch_deferred']));
     }
     agent_worker_runner_observe_v1910('complete',$cycle['failed']>0||($executor==='minute'&&$limited)?'partial':'');
     if($scheduledCalls!==null)$cycle['scheduled_calls']=$scheduledCalls;
@@ -504,6 +537,8 @@ do{
         try{
             require_once __DIR__.'/includes/agent-initiative-runtime-v1.php';
             require_once __DIR__.'/includes/agent-initiative-wake-v1.php';
+            if($executor==='minute'&&is_file(__DIR__.'/includes/agent-initiative-response-v1.php'))
+                require_once __DIR__.'/includes/agent-initiative-response-v1.php';
             if(function_exists('vp3_response_minute_v1')){
                 try{vp3_response_minute_v1($pdo,immediate:true);}
                 catch(Throwable){agent_runtime_v125_trace('initiative.short_handoff_deferred',[]);}

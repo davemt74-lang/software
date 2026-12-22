@@ -1,21 +1,30 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__) . '/includes/bootstrap.php';
-require_once dirname(__DIR__) . '/includes/chat-execution-v019.php';
-require_once dirname(__DIR__) . '/includes/homeserver-agent-v025.php';
-require_once dirname(__DIR__) . '/includes/agent-chat-boundary-v380.php';
-require_once dirname(__DIR__) . '/includes/agent-tool-authorization-v400.php';
-require_once dirname(__DIR__) . '/includes/agent-work-control-v173.php';
-require_once dirname(__DIR__) . '/includes/user-calendar-v1300.php';
-require_once dirname(__DIR__) . '/includes/user-calendar-agent-v1300.php';
-require_once dirname(__DIR__) . '/includes/knowledge-retrieval-v162.php';
-require_once dirname(__DIR__) . '/includes/browser-context-v2130.php';
-require_once dirname(__DIR__) . '/includes/video-meetings-memory-v18120.php';
-require_once dirname(__DIR__) . '/includes/video-meetings-commitment-command-v18230-chat.php';
-require_once dirname(__DIR__) . '/includes/agent-chat-runtime-v2160.php';
-require_once dirname(__DIR__) . '/includes/initiative-product-launch-v1.php';
-require_once dirname(__DIR__) . '/includes/agent-initiative-research-canvas-v1.php';
-require_once dirname(__DIR__) . '/includes/agent-connection-gmail-inbox-initial-v1.php';
+$history=function_exists('request_performance_chat_history_read') && request_performance_chat_history_read();
+if($history){
+    $input=json_decode((string)file_get_contents('php://input'),true);
+    if(!is_array($input))$input=$_POST;
+}
+if($history&&($input['action']??null)==='load'){
+    require_once dirname(__DIR__).'/includes/agent-chat-replay-v1.php';
+}else{
+    require_once dirname(__DIR__) . '/includes/chat-execution-v019.php';
+    require_once dirname(__DIR__) . '/includes/homeserver-agent-v025.php';
+    require_once dirname(__DIR__) . '/includes/agent-chat-boundary-v380.php';
+    require_once dirname(__DIR__) . '/includes/agent-tool-authorization-v400.php';
+    require_once dirname(__DIR__) . '/includes/agent-work-control-v173.php';
+    require_once dirname(__DIR__) . '/includes/user-calendar-v1300.php';
+    require_once dirname(__DIR__) . '/includes/user-calendar-agent-v1300.php';
+    require_once dirname(__DIR__) . '/includes/knowledge-retrieval-v162.php';
+    require_once dirname(__DIR__) . '/includes/browser-context-v2130.php';
+    require_once dirname(__DIR__) . '/includes/video-meetings-memory-v18120.php';
+    require_once dirname(__DIR__) . '/includes/video-meetings-commitment-command-v18230-chat.php';
+    require_once dirname(__DIR__) . '/includes/agent-chat-runtime-v2160.php';
+    require_once dirname(__DIR__) . '/includes/initiative-product-launch-v1.php';
+    require_once dirname(__DIR__) . '/includes/agent-initiative-research-canvas-v1.php';
+    require_once dirname(__DIR__) . '/includes/agent-connection-gmail-inbox-initial-v1.php';
+}
 header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store');
 $user=current_user();if(!$user||!has_permission('chat.access',$user)){http_response_code(403);echo json_encode(['ok'=>false,'error'=>'Chat access is not available for this account.']);exit;}
 if(isset($_SERVER['HTTP_X_VP3_WORKING_ATTENTION'])&&!hash_equals(vp3_catch_up_page_binding_v1($user),(string)$_SERVER['HTTP_X_VP3_WORKING_ATTENTION'])){
@@ -26,7 +35,12 @@ $userId=(int)$user['id'];
 $requestedAgentId=max(0,(int)($_GET['agent']??0));
 try{$activeAgent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$requestedAgentId);}catch(RuntimeException $e){http_response_code(404);echo json_encode(['ok'=>false,'error'=>$e->getMessage()]);exit;}
 $principal=vp3_agent_chat_principal_v380($user,$activeAgent,$pdo);
-$input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($input))$input=$_POST;$csrf=(string)($input['csrf_token']??'');if($csrf===''||!hash_equals(csrf_token(),$csrf)){http_response_code(419);echo json_encode(['ok'=>false,'error'=>'Session expired. Refresh the page and try again.']);exit;}$action=(string)($input['action']??'send');
+if(!$history){
+    $input=json_decode((string)file_get_contents('php://input'),true);
+    if(!is_array($input))$input=$_POST;
+}
+$action=(string)($input['action']??'send');
+$csrf=(string)($input['csrf_token']??'');if($csrf===''||!hash_equals(csrf_token(),$csrf)){http_response_code(419);echo json_encode(['ok'=>false,'error'=>'Session expired. Refresh the page and try again.']);exit;}
 // Authentication, page binding and CSRF have been verified. Release the session
 // before history checks and activity polls wait for storage or source proofs.
 if(in_array($action,['list','load','messages_after','history_findings','activity'],true)&&session_status()===PHP_SESSION_ACTIVE)session_write_close();

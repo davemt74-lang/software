@@ -977,6 +977,7 @@ jobs:
       - name: Chat readiness and background reads with optional media stalled
         run: |
           node tests/chat-background-reads-v1.mjs
+          node tests/chat-session-contention-v1.mjs
           VP3_SPEED_OPCACHE=1 VP3_TRACE_TIMES=1 node tests/chat-fast-open-v1.mjs
       - name: DDD Cloud installation, camera and pose recovery
         run: |

@@ -183,8 +183,9 @@ if($path==='/fixture-curiosity-route'){
     require_once __DIR__.'/includes/agent-coordination-rules-v1.php';
     $action=$_GET['action']??null;
     if(!in_array($action,['ask','watch'],true))throw new InvalidArgumentException('Expected an explicit Curiosity route.');
-    $before=vp3_coordination_rule_settings_v1(db(),current_user(),7,17);
-    $saved=vp3_coordination_rule_settings_v1(db(),current_user(),7,17,$before['revision'],
+    $chat=($_GET['chat']??'')==='16'?16:17;
+    $before=vp3_coordination_rule_settings_v1(db(),current_user(),7,$chat);
+    $saved=vp3_coordination_rule_settings_v1(db(),current_user(),7,$chat,$before['revision'],
         ['curiosity'=>['open_question'=>$action]]);
     header('Content-Type:application/json');echo json_encode([
         'owner_user_id'=>$saved['owner_user_id'],'agent_id'=>$saved['agent_id'],'conversation_id'=>$saved['conversation_id'],
@@ -637,6 +638,15 @@ try{
     ?route.fulfill({json:{ok:false,reason:'blocked'}}):route.fallback();
   await page.route(presentation,holdAutomaticTick);
   await page.goto('about:blank');
+  const setCuriosityRoute=async(action,chat=17)=>{
+    const response=await page.request.post(base+'/fixture-curiosity-route?chat='+chat+'&action='+action);
+    assert.ok(response.ok(),await response.text());
+    const rules=await response.json();
+    assert.deepEqual([rules.owner_user_id,rules.agent_id,rules.conversation_id],[1,7,chat]);
+    const expected=structuredClone(rules.before);expected.curiosity.open_question=action;
+    assert.deepEqual(rules.saved,expected,'Only the selected Curiosity preference changes; Media rules stay intact.');
+    return rules.before.curiosity.open_question;
+  };
   const coldArm=await page.request.post(base+'/fixture-media-arm-cold-catalog');
   assert.ok(coldArm.ok(),await coldArm.text());
   const coldRef='media:track:42';
@@ -708,6 +718,11 @@ try{
 
   // Delivery invalidates the discovery checkpoint. A new scan must enforce
   // the recorded cooldown while the original audio is still playing.
+  // Curiosity is Agent-scoped. A competing question can invalidate the
+  // playback scan or take the first slot in the following Chat. Keep the
+  // owner's Watch fixture until the entire Media and email sequence ends.
+  const previousCuriosityRoute=await setCuriosityRoute('watch',16);
+  assert.equal(previousCuriosityRoute,'ask');
   const wake=await page.request.post(base+'/fixture-coordination-wake');
   assert.ok(wake.ok(),await wake.text());
   assert.ok((await catalogTick()).ok());
@@ -868,15 +883,6 @@ try{
     const ref=JSON.parse(row.goal).primary;
     return ref?.startsWith('casual:')&&!ref.startsWith('casual:starter-');
   }));
-  const setCuriosityRoute=async(action)=>{
-    const response=await page.request.post(base+'/fixture-curiosity-route?action='+action);
-    assert.ok(response.ok(),await response.text());
-    const rules=await response.json();
-    assert.deepEqual([rules.owner_user_id,rules.agent_id,rules.conversation_id],[1,7,17]);
-    const expected=structuredClone(rules.before);expected.curiosity.open_question=action;
-    assert.deepEqual(rules.saved,expected,'Only the selected Curiosity preference changes; Media rules stay intact.');
-    return rules.before.curiosity.open_question;
-  };
   const waitForCasualIdle=async()=>{
     // The fixture's elapsed-message setup does not age actual foreground
     // interactions or quiet_chat_since. Observe the real 30-second gate before
@@ -1192,11 +1198,8 @@ try{
   await fixturePost('/fixture-catalog-availability?published=1');
   console.log('PASS Media activity distinguishes playable report-only picks from a verified empty source check');
 
-  // Curiosity questions legitimately outrank pending casual invitations. Keep
-  // this focused Media/email sequence under the owner's saved Watch preference,
-  // retaining every other rule and source; restore Ask after its final assertion.
-  const previousCuriosityRoute=await setCuriosityRoute('watch');
-  assert.equal(previousCuriosityRoute,'ask');
+  // Keep the real Watch preference through Check-ins. Restore it after
+  // the last assertion, including when crossing the two private Chats.
   await post('Create a VP3 music playlist for ambient.');
   await fixturePost('/fixture-casual-enable');
   // Complete verified onboarding before playback can admit a starter that competes with the music offer.

@@ -1,12 +1,11 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/agent-media-research-v1.php';
-
 /** A transport cache stores only this reference. Every display reads the
  * canonical saved tool result again under the current private Chat scope. */
 function vp3_media_research_chat_project_v1(PDO $pdo,array $user,int $agentId,int $cid,int $messageId,?array $expected=null): array
 {
+    require_once __DIR__.'/agent-media-research-v1.php';
     $reference=['kind'=>'chat','message_id'=>$messageId];
     if($expected!==null&&(($expected['owner_user_id']??null)!==(int)$user['id']
         ||($expected['agent_id']??null)!==$agentId||($expected['conversation_id']??null)!==$cid
@@ -29,6 +28,7 @@ function vp3_media_research_chat_history_v1(PDO $pdo,array $user,int $agentId,in
         $direct=($context['artist_research_v1']['mode']??null)==='direct'||($context['topic_research_v1']['mode']??null)==='direct';
         $hadReference=array_key_exists('media_research_v1',$context);
         if(!$direct&&!$hadReference)continue;
+        require_once __DIR__.'/agent-media-research-v1.php';
         unset($context['media_research_v1']);
         if($direct)unset($context['research_canvas_v1']);
         try{
