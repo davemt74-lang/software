@@ -68,6 +68,19 @@ function vp3_chat_fast_open_v1(string $html):string
         'agent-activity-hub-v1.css','agent-email-call-settings-v1.css','task-workspace-v1.css','video-rough-cut-v1.css',
         'participant-updates-v1.css','agent-page-engagement-v1.css',
         'agent-eyes-photoshoot.css','agent-motion-v1.css','chat-voice-enrollment-v1.css'];
+    // None of these specialist panels is open when Main Feed paints. Keep
+    // the original URLs and cascade slots, without blocking the composer,
+    // history or the page load event on their individual stylesheets.
+    $styles=[...$styles,'hardware-builds-production-v3.css','hardware-builds-cost-v2.css',
+        'hardware-builds-lab-v1.css','hardware-builds-v1.css','hardware-store-v1.css','hardware-store-sales-v7.css',
+        'hardware-owned-v1.css','hardware-device-v1.css','hardware-store-dispatch-v4.css',
+        'chat-marketing-workspace-v1.css','chat-marketing-editor-v1.css','chat-marketing-canvas-link-v1.css',
+        'chat-marketing-product-media-v1.css','chat-marketing-activation-v1.css','production-email-v1.css',
+        'production-task-queue-v1.css','production-review-inbox-v1.css','production-specialist-v1.css',
+        'production-video-v1.css','chat-try-on.css','chat-image-studio-v1.css','media-library-picker-v1.css',
+        'profile-agent-analytics.css','profile-specialist-workspace-v1.css','chat-settings-v237.css',
+        'chat-specialist-management-v1.css','specialist-usage-v1.css','chat-initiative-workbench-v1.css',
+        'email-writing-preferences-v1.css','chat-email-composer-v1.css'];
     // The footer and the full Chat template both supply these singleton
     // assets. Keep the first execution and the final CSS cascade position.
     $single=['companion-remote-host.js','agent-top-of-mind-v1.js','agent-image-concept-controls.js',
@@ -81,7 +94,9 @@ function vp3_chat_fast_open_v1(string $html):string
         $last[$path]=strrpos($html,'href="'.url('/'.$file).'?');
     }
     $critical=[];
-    foreach(['chat-sidebar-unread-v1.css','agent-composer-v1.css','chat-rail-controls-v132.css'] as $file){
+    foreach(['chat-sidebar-unread-v1.css','agent-composer-v1.css','chat-rail-controls-v132.css',
+        'chat-message-unread-v1.css','chat-browser-context-v2130.css','profile-owner-reply-status-v1.css',
+        'phone-camera-chat-preview-v1.css','chat-browser-research-v1.css','call-image-followups-v1.css'] as $file){
         $critical[parse_url(url('/'.$file),PHP_URL_PATH)]=$file;
     }
     $sources=[];

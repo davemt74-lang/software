@@ -331,6 +331,9 @@ $adminTitle='Phone & Messaging';$adminActive='phone';require __DIR__.'/_header.p
       <p>Use one entry per worker, every minute. Replace /path/to/php82 with your PHP CLI path. Check existing entries first.</p>
       <p><strong>Dispatch can place real calls</strong> for authorized schedules and outreach. Without --dispatch the worker only prepares calls. A recent dispatch run cannot confirm a carrier connection.</p>
       <p><code style="overflow-wrap:anywhere">/path/to/php82 <?= e(escapeshellarg(STONEFELLOW_ROOT.'/phone-operator-schedule-worker.php')) ?> --dispatch</code></p>
+      <p>If you already run the one-minute Agent worker, you can combine dispatch with it. Use only one dispatch schedule.
+        Append <code>--scheduled-calls=dispatch</code> to the <code>--executor=minute</code> command and remove the separate dispatch entry.
+        This enables real calls under the same permissions. The ordinary Agent worker cannot dial without this option.</p>
       <p>Recording processing handles one queued recording per run. Check each recording for the transcription result.</p>
       <p><code style="overflow-wrap:anywhere">/path/to/php82 <?= e(escapeshellarg(STONEFELLOW_ROOT.'/phone-recording-worker-v1.php')) ?></code></p>
     </details>

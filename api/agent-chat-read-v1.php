@@ -44,6 +44,8 @@ try{
         if(!is_string($csrf)||!hash_equals(csrf_token(),$csrf))vp3_chat_read_api_json_v1(419,['ok'=>false,'error'=>'csrf']);
         if(($input['action']??null)!=='acknowledge')throw new InvalidArgumentException('invalid_action');
     }
+    // Also cover a legacy session without the early account snapshot.
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $agent=vp3_chat_read_id_v1($input['agent_id']??null,true);
     $conversation=vp3_chat_read_id_v1($input['conversation_id']??null);
     $ids=$input['message_ids']??null;

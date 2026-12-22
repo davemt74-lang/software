@@ -531,6 +531,19 @@ runtime_check(!empty($sourceRepairPrompts[0]['assignment_menu'])
     &&in_array('calendar:event:42',array_merge(...array_column($sourceRepairPrompts[0]['assignment_menu'],'primary')),true),
     'the live planner receives eligible references before its first attempt');
 $restricted=['b'=>['ref'=>'b','kind'=>'brainstorm_context'],'a'=>['ref'=>'a','kind'=>'eyes_visit']];
+$repairTools=['brainstorm.explore'=>['ready'=>true,'source_refs'=>['b']],
+    'work.prepare_private'=>['ready'=>true,'source_refs'=>['c']]];
+$repairEvidence=$restricted+['c'=>['ref'=>'c','kind'=>'calendar']];
+$wrong=['primary'=>'b','refs'=>['b'],'focus'=>'Prepare a private task','tool'=>'work.prepare_private','report'=>true];
+$right=array_replace($wrong,['primary'=>'c','refs'=>['c']]);
+$repairSet=static fn($jobs)=>vp3_initiative_repaired_jobs_v1(json_encode(['jobs'=>$jobs,'finding'=>'do not copy']),
+    $repairEvidence,array_keys($repairTools),$repairTools);
+$subset=$repairSet([$wrong,$right]);
+runtime_check(($subset['jobs_discarded']??0)===1&&array_column($subset['jobs'],'primary')===['c']
+    &&!isset($subset['finding'])&&!$subset['opportunities'],'verified independent work survives an incompatible private brief');
+runtime_check($repairSet([$wrong])===null&&$repairSet([$wrong,$right,$right])===null
+    &&$repairSet([$wrong,$right,array_replace($right,['refs'=>['c','invented']])])===null,
+    'repair cannot approve an all-invalid, duplicate or unknown-source set');
 $menu=vp3_initiative_assignment_menu_v1($restricted,['brainstorm.explore'=>['ready'=>true,'source_refs'=>['b']],
     'chat.check_in'=>['ready'=>true],'work.prepare_private'=>['ready'=>true],'canvas.prepare'=>['ready'=>false]]);
 runtime_check($menu===[['primary'=>['b'],'tools'=>['brainstorm.explore'=>[false]]],

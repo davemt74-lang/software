@@ -162,12 +162,19 @@ live_worker_check($short['executor']==='minute'&&$short['cycle']['owners']===0&&
 live_worker_check(live_worker_run('agent-worker-v1910.php',$brainFile,'minute',['--loop'])['exit']===2,'minute mode forbids accidental persistent loops');
 live_worker_check($minuteStage()==='invalid_loop','an invalid cron command is distinguishable from no startup');
 $lock=fopen($workerRoot.'/private/runtime-v125/workers/distributed-v1910.lock','c+');flock($lock,LOCK_EX);
+$alongside=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
+$guarded=json_decode(trim($alongside['output']),true,32,JSON_THROW_ON_ERROR);
+live_worker_check($alongside['exit']===0&&!empty($guarded['cycle']['dispatch_deferred'])
+    &&isset($guarded['cycle']['scheduled_followups'])&&$guarded['cycle']['owners']===0&&$minuteStage()==='result',
+    'a full worker cannot block the short sweep or permit a duplicate general dispatch');
+fclose($lock);
+$lock=fopen($workerRoot.'/private/runtime-v125/workers/minute-sweep-v1.lock','c+');flock($lock,LOCK_EX);
 $busy=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
 $fixedBusy=live_worker_run('agent-scheduled-worker-v1.php',$brainFile);
 fclose($lock);
-live_worker_check($busy['exit']===0&&str_contains($busy['output'],'runner_already_active'),'minute pass cannot overlap a full agent run');
+live_worker_check($busy['exit']===0&&str_contains($busy['output'],'runner_already_active'),'a second short pass cannot overlap the short sweep');
 
-live_worker_check($fixedBusy['exit']===0&&str_contains($fixedBusy['output'],'runner_already_active'),'dedicated cron shares the distributed lock');
+live_worker_check($fixedBusy['exit']===0&&str_contains($fixedBusy['output'],'runner_already_active'),'dedicated cron shares the same short lock');
 live_worker_check(live_worker_run('agent-scheduled-worker-v1.php',$brainFile,'minute',['--executor=all'])['exit']===2,'dedicated script rejects mode changes');
 $fixed=live_worker_run('agent-scheduled-worker-v1.php',$brainFile);
 $fixedReport=json_decode(trim($fixed['output']),true,32,JSON_THROW_ON_ERROR);

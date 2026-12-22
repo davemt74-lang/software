@@ -156,6 +156,33 @@ $scopeModel=static function(string $prompt,string $protocol):string{
 };
 scope_check(vp3_brainstorm_schedule_v1($pdo,$one,$binding,null,$staleRun)==='queued'&&$staleRun>0,
     'a private Brainstorm job receives an exact durable identity');
+$priority=$pdo->query("SELECT work_priority FROM agent_workflow_runs WHERE id=$staleRun")->fetchColumn();
+scope_check((int)$priority===1,'Brainstorm starts at the same nonzero priority as casual check-ins');
+$firstSynthetic=(int)$pdo->query('SELECT MAX(id) FROM agent_workflow_runs')->fetchColumn()+1;
+try{
+    $insert=$pdo->prepare("INSERT INTO agent_workflow_runs
+        (owner_user_id,agent_id,source_kind,source_key,status,execution_target,capability_key,goal,work_priority,
+        current_action_id,next_attempt_at,lease_expires_at,pause_requested_at)
+        VALUES (1,17,'agent_initiative',?,'approved','cloud','initiative.prepare',?,10,NULL,NULL,NULL,NULL)");
+    for($i=0;$i<28;$i++){
+        $insert->execute(['routine-'.$i,json_encode(['binding'=>$binding])]);
+        $last=(int)$pdo->lastInsertId();
+        $pdo->exec("INSERT INTO agent_workflow_actions(run_id,owner_user_id,status,execution_target,sequence_no)
+            VALUES ($last,1,'queued','cloud',1)");
+    }
+    $ordered=static fn()=>array_map('intval',array_column(vp3_initiative_runtime_runs_v1($pdo,1,17,$binding,
+        pending:true,claimableOnly:true),'id'));
+    scope_check(!in_array($staleRun,$ordered(),true)&&vp3_response_due_v1($pdo,1,17,$binding,$staleRun)===$staleRun,
+        'an exact approved handoff survives a 28-job queue without jumping the general priority order');
+    $pdo->exec("UPDATE agent_workflow_runs SET created_at=datetime('now','-65 seconds') WHERE id=$staleRun");
+    scope_check($ordered()[0]===$staleRun,'an older brief joins regular work at the next minute');
+    $pdo->exec("UPDATE agent_workflow_runs SET next_attempt_at=datetime('now','+5 minutes') WHERE id=$staleRun");
+    scope_check(!vp3_response_due_v1($pdo,1,17,$binding,$staleRun),'an aged exact handoff still observes backoff');
+}finally{
+    $pdo->exec("DELETE FROM agent_workflow_actions WHERE run_id>=$firstSynthetic;
+        DELETE FROM agent_workflow_runs WHERE id>=$firstSynthetic;
+        UPDATE agent_workflow_runs SET created_at=CURRENT_TIMESTAMP,next_attempt_at=CURRENT_TIMESTAMP WHERE id=$staleRun");
+}
 $pdo->exec("UPDATE initiative_scope_calendar SET title='Updated objective for Brainstorm' WHERE owner_id=1");
 vp3_initiative_wake_request_v1($pdo,$one,17,170,$revision,true,true,$staleRun);
 $state=vp3_initiative_wake_consume_v1($pdo,$key);
@@ -183,4 +210,35 @@ scope_check((vp3_initiative_wake_read_v1($path.'.pending')['approval']??0)===$ne
 vp3_initiative_wake_drain_v1($pdo);
 scope_check($read()[$next]['receipt']&&$read()[$next]['delivery']==='private'&&count($scopeInference)===$before+2
     &&vp3_initiative_wake_consume_v1($pdo,$key)==='absent','closed Chat completes the new private brief exactly once');
+
+$pdo->exec("UPDATE initiative_scope_calendar SET title='Older revision A' WHERE owner_id=1");
+scope_check(vp3_brainstorm_schedule_v1($pdo,$one,$binding,null,$original)==='queued','create the first real source revision');
+$pdo->exec("UPDATE initiative_scope_calendar SET title='Older revision B' WHERE owner_id=1");
+$stale=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$original));
+$intermediate=$stale['receipt']['replacement_run_id']??0;
+scope_check($intermediate>$original,'first preflight rejection commits a replacement');
+$pdo->exec("UPDATE initiative_scope_calendar SET title='Updated objective for Brainstorm C' WHERE owner_id=1");
+$before=count($scopeInference);
+vp3_response_minute_v1($pdo,immediate:true);
+$timeline=$read();
+$latest=max(array_keys($timeline));
+scope_check($latest>$intermediate&&$timeline[$intermediate]['reason']==='source_changed'
+    &&$timeline[$latest]['receipt']&&$timeline[$latest]['delivery']==='private'&&count($scopeInference)===$before+1,
+    'two successive source revisions complete one fresh private result without waiting another minute');
+vp3_response_minute_v1($pdo,immediate:true);
+scope_check(count($scopeInference)===$before+1&&!file_exists($path.'.pending'),'rechecking the runner cannot repeat that inference');
+// Simulate a still-pending brief from the previous release. Use the actual
+// Cloud claim query with one available slot and a newer ordinary job.
+$pdo->exec("UPDATE initiative_scope_calendar SET title='Pre-upgrade queued brief' WHERE owner_id=1");
+scope_check(vp3_brainstorm_schedule_v1($pdo,$one,$binding,null,$legacy)==='queued','queue a brief to test Cloud priority across upgrades');
+$pdo->exec("UPDATE agent_workflow_runs SET work_priority=0,current_action_id=NULL,pause_requested_at=NULL,lease_expires_at=NULL,
+    created_at=datetime('now','-75 seconds'),
+    next_attempt_at=datetime('now','-75 seconds') WHERE id=$legacy");
+$insert->execute(['new-normal',json_encode(['binding'=>$binding])]);
+$later=(int)$pdo->lastInsertId();
+$pdo->exec("INSERT INTO agent_workflow_actions(run_id,owner_user_id,status,execution_target,sequence_no)
+    VALUES ($later,1,'queued','cloud',1)");
+$worker=agent_worker_cloud_worker_id_v1910(1);
+$claim=agent_job_claim_next_v1900($pdo,$one,'cloud',$worker,1);
+scope_check(($claim['run_id']??0)===$legacy,'the next Cloud claim also ages a priority-zero brief left over from an earlier release');
 echo "CHAT_BACKGROUND_WAKE_V1=PASS ($checks cases)\n";
