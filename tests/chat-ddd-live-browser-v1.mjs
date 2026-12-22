@@ -1051,9 +1051,15 @@ try {
     check(await viewer.locator('#track').getAttribute('aria-pressed')==='true','room shares the DDD tracker');
     await viewer.locator('#backBtn').click();
     check(await locator('.ddd-motion [data-pipe]').getAttribute('aria-checked')==='false'&&await room.isEnabled(),'return to DDD releases the room tracker');
-    await room.click();await page.evaluate(()=>probe.context.conversation_id=60);
+    // The room module opens asynchronously. A detached dialog before it mounts
+    // is not evidence that changing chats cancelled the countdown.
+    const captured=await page.evaluate(()=>probe.frames);
+    await room.click();
+    await viewer.locator('[data-now]').waitFor({state:'visible'});
+    await page.evaluate(()=>probe.context.conversation_id=60);
     await viewer.waitFor({state:'detached'});
-    check(await dashboard.isVisible()&&!mutations.length,'chat boundary cancels without uploads');
+    check(await dashboard.isVisible()&&await room.isEnabled()&&!mutations.length&&
+      await page.evaluate(n=>probe.frames===n,captured),'chat boundary cancels before capture or upload');
     await page.evaluate(()=>probe.context.conversation_id=59);
     await camera.click();await locator('[data-initiative-debug-close]').click();
   });
