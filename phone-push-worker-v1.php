@@ -104,12 +104,14 @@ if(count($argv)===2&&$argv[1]==='--recover-minute'){
         $runner=agent_worker_runner_lock_v1910('minute');
         if($runner){
             try{
-                $outcome=vp3_minute_backup_v1(static function()use($pdo):array{
+                $outcome=vp3_minute_backup_v1(static function()use($pdo,&$runner):array{
                     if(!agent_job_engine_schema_ready_v1900($pdo))throw new RuntimeException('Worker upgrade required.');
-                    return agent_worker_runner_cycle_v1910($pdo,'minute',3);
+                    return agent_worker_runner_cycle_v1910($pdo,'minute',3,static function()use(&$runner):void{
+                        fclose($runner);
+                    });
                 });
                 if($outcome==='failed')fwrite(STDERR,"Cloud backup pass failed. Check Background delivery.\n");
-            }finally{flock($runner,LOCK_UN);fclose($runner);}
+            }finally{if(is_resource($runner))fclose($runner);}
         }
     }catch(Throwable){fwrite(STDERR,"Cloud backup pass unavailable.\n");}
 }

@@ -199,7 +199,7 @@ function vp3_minute_launch_v1(int $now,string $directory): array
 
 /** The minute runner has its own evidence. Event wakes and web polls cannot
  * mask a missed scheduled run. Busy is a check-in, never a successful sweep. */
-function vp3_minute_observe_v1(string $outcome,float $started,?string $directory=null,bool $recovery=false,?int $expectedSeconds=null,bool $dispatchDeferred=false):void
+function vp3_minute_observe_v1(string $outcome,float $started,?string $directory=null,bool $recovery=false,?int $expectedSeconds=null,bool $dispatchDeferred=false,bool $background=false):void
 {
     $period=$recovery?60:($expectedSeconds??(defined('VP3_SCHEDULE_SECONDS_V1')?VP3_SCHEDULE_SECONDS_V1:60));
     if(!in_array($period,[60,300,900],true))return;
@@ -232,10 +232,37 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
                 'previous_success'=>$outcome==='completed'&&$last>0&&$last<$at?$last:$previous,
                 'success'=>$outcome==='completed'?$at:$last];
             if($record['at']===$at?$dispatchDeferred:!empty($old['dispatch_deferred']))$record['dispatch_deferred']=true;
+            if($background&&$record['at']===$at){
+                $record['background']='running';
+                $record['started_us']=(int)round($started*1000000);
+            }elseif($record['at']!==$at&&isset($old['background'],$old['started_us'])){
+                $record['background']=$old['background'];
+                $record['started_us']=$old['started_us'];
+            }
             $record['expected_seconds']=$period;
             if($revision!=='')$record['revision']=$revision;
             rewind($file);
             if(ftruncate($file,0))fwrite($file,json_encode($record,JSON_THROW_ON_ERROR));
+        }finally{fclose($file);}
+    }catch(Throwable){}
+}
+
+// A provider finishing late must not replace a more recent sweep's
+// timing, success evidence or dispatch outcome, even in the same second.
+function vp3_minute_background_v1(float $started,string $outcome,bool $deferred=false,?string $directory=null):void
+{
+    if(PHP_SAPI!=='cli'||!in_array($outcome,['completed','failed','limited'],true))return;
+    try{
+        $path=($directory??agent_runtime_v125_dir('workers')).'/minute-v1.json';
+        if(is_link($path)||!($file=@fopen($path,'r+')))return;
+        try{
+            if(!flock($file,LOCK_EX|LOCK_NB))return;
+            $record=json_decode((string)stream_get_contents($file,1024),true);
+            if(($record['started_us']??null)!==(int)round($started*1000000)||($record['background']??'')!=='running')return;
+            $record['background']=$outcome;
+            if($deferred)$record['dispatch_deferred']=true;
+            $data=json_encode($record,JSON_THROW_ON_ERROR);
+            if(rewind($file)&&ftruncate($file,0))fwrite($file,$data);
         }finally{fclose($file);}
     }catch(Throwable){}
 }
@@ -297,6 +324,7 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
         $regular=$gap!==null&&($period===60?($gap>=40&&$gap<=90):abs($gap-$period)<=min(60,$period/10));
         return vp3_minute_pending_v1(['state'=>$now-$row['at']>$expires?'overdue':$row['outcome'],'age'=>$now-$row['at'],
             'expected_seconds'=>$period,
+            'background'=>in_array($row['background']??null,['running','completed','failed','limited'],true)?$row['background']:null,
             'interval_seconds'=>$gap,'dispatch_deferred'=>($row['dispatch_deferred']??false)===true,
             'cadence_verified'=>!$recovery&&$row['outcome']==='completed'&&$regular&&$now-$row['success']<=$expires,
             'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null],$now,$directory,$recovery,$row['revision']??null);
@@ -304,7 +332,7 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
 }
 
 /** Only an opted-in CLI cron may cover a missed run. The caller must hold the
- * shared runner lock for the entire recheck, sweep and receipt. */
+ * shared runner lock for the recheck and local sweep. Delivery has its own claims. */
 function vp3_minute_backup_v1(callable $sweep,?string $directory=null):string
 {
     if(PHP_SAPI!=='cli')return 'off';

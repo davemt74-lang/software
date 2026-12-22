@@ -134,6 +134,47 @@ function vp3_response_assignment_v1(PDO $pdo,int $owner,int $agent,array $bindin
 }
 
 /**
+ * At most one overdue private brief may use an otherwise empty CLI handoff.
+ * Discovery does not authorize work. The engine alone recovers the lease,
+ * enforces the attempt limit and sets BOTH deadlines. No expiry is a claim.
+ */
+function vp3_response_brief_candidates_v1(PDO $pdo):array
+{
+    if(PHP_SAPI!=='cli'||$pdo->inTransaction()||!agent_job_engine_schema_ready_v1900($pdo))return [];
+    $control=agent_job_control_ready_v1900($pdo)?" AND TRIM(COALESCE(pause_requested_at,''))=''":'';
+    $goal="CASE WHEN JSON_VALID(goal) THEN goal ELSE '{}' END";
+    $lane="JSON_EXTRACT($goal,'$.opportunity_lane')";
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$lane="JSON_UNQUOTE($lane)";
+    $q=$pdo->prepare("SELECT id,owner_user_id,goal,status FROM agent_workflow_runs
+        WHERE source_kind='agent_initiative' AND capability_key='initiative.prepare' AND execution_target='cloud'
+        AND ((status='executing' AND lease_expires_at<UTC_TIMESTAMP())
+          OR (status='approved' AND last_error_class='lease_expired' AND next_attempt_at<=UTC_TIMESTAMP()
+              AND current_action_id IS NULL $control))
+        AND $lane='brainstorm' ORDER BY COALESCE(next_attempt_at,lease_expires_at),id LIMIT 3");
+    $q->execute();
+    return $q->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function vp3_response_brief_retry_v1(PDO $pdo,array $user,array $row):?array
+{
+    $owner=(int)($user['id']??0);$id=(int)($row['id']??0);
+    if(PHP_SAPI!=='cli'||$pdo->inTransaction()||$owner<1||$id<1||$owner!==(int)$row['owner_user_id'])return null;
+    $goal=json_decode((string)$row['goal'],true);
+    $policy=$goal['binding']??null;
+    if(!is_array($policy)||($goal['tool']??null)!=='brainstorm.explore'||($goal['report']??null)!==false
+        ||($goal['opportunity_lane']??null)!=='brainstorm'||empty($policy['enabled'])
+        ||!is_int($policy['conversation_id']??null)||!is_string($policy['revision']??null))return null;
+    if($row['status']==='executing'){
+        agent_job_recover_expired_v1900($pdo,$user,1,$id);
+        return null;
+    }
+    $agent=vp3_initiative_binding_agent_v1($policy);
+    // A different worker may have claimed, finished or paused it since discovery.
+    if(vp3_response_due_v1($pdo,$owner,$agent,$policy,$id)!==$id)return null;
+    return [$user,$policy,0,$id];
+}
+
+/**
  * Keep one continuation per runner pass. A new private replacement takes
  * precedence over a general OB1 hint. On the scheduled CLI, use the same
  * Chat guard after releasing the runner lock, without waiting behind an
@@ -147,6 +188,12 @@ function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,
         if($binding!==null&&($parent>0||$replacement>0)&&(!$candidate||($replacement>0&&!$candidate[3])))
             $candidate=[$user,$binding,$parent,$replacement];
         return;
+    }
+    if(!$candidate&&$immediate&&defined('VP3_SCHEDULE_SECONDS_V1')){
+        foreach(vp3_response_brief_candidates_v1($pdo) as $row){
+            $owner=agent_cognitive_loop_v310_user((int)$row['owner_user_id']);
+            if($owner&&($candidate=vp3_response_brief_retry_v1($pdo,$owner,$row)))break;
+        }
     }
     if(!$candidate)return;
     [$live,$policy,$id,$replacement]=$candidate;
@@ -209,6 +256,12 @@ function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array 
         }
         if($start>0&&$start<=$now)$entry['started_at']=$date($start);
         if($state==='approved'&&$due>$now)$entry['due_at']=$date($due);
+        if($state==='approved'&&($action['status']??'')==='queued'
+            &&($run['last_error_class']??'')==='lease_expired'&&($action['error_class']??'')==='lease_expired'
+            &&(int)$action['attempt_count']===$entry['attempts']){
+            $entry['retry']='lease_expired';
+            if($due>0&&$due<=$now)$entry['waiting_seconds']=$now-$due;
+        }
         if(in_array($state,['completed','failed'],true)&&!empty($action['proof'])&&$action['status']===$state
             &&$action['capability_key']===$run['capability_key']&&(int)$action['attempt_count']===$entry['attempts']
             &&($state==='completed'?($action['error_class']===''&&$end===agent_job_utc_timestamp_v1900($run['completed_at']??null)):
@@ -252,4 +305,26 @@ function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array 
         }
     }
     return array_values($result);
+}
+
+
+/** A bounded read for DDD when the full specialist scan is unavailable.
+ * Use only the policy-scoped workflow rows and the usual receipt verifier.
+ * No rerouting, claiming, provider activity or raw job fields. */
+function vp3_response_checkpoint_v1(PDO $pdo,int $owner,int $agent,array $policy,int $now):array
+{
+    $cid=$policy['conversation_id']??0;
+    if(empty($policy['enabled'])||!is_int($cid)||$cid<1||vp3_initiative_binding_agent_v1($policy)!==$agent)return [];
+    $recent=vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$policy);
+    $latest=[];
+    foreach($recent as $run){
+        $key=vp3_initiative_runtime_job_specialist_v1($run);
+        if($key!==null&&$key!=='ob1')$latest[$key]??=$run;
+        if(count($latest)>=7)break;
+    }
+    if(!isset($latest['brainstorm'])){
+        $brief=vp3_initiative_runtime_runs_v1($pdo,$owner,$agent,$policy,opportunityLane:'brainstorm');
+        if($brief)$latest['brainstorm']=$brief[0];
+    }
+    return vp3_response_timeline_v1($pdo,$owner,$agent,$cid,array_values($latest),$now);
 }

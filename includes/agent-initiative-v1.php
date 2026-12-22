@@ -2059,7 +2059,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }
         $beforeInference=$planning||$verifyBeforeInference||$specialistReports||$preparationHistory
             ?static function()use($verifySources,$specialistReports,$pdo,&$live,$binding,$specialistAuthority,$reportOnly,$checkLease,
-                $preparationHistory,$evidence,$planning,$creativeFeedback,$direction,&$sourcePreflightPassed,&$sourcePreflightBlocked,$changes):void{
+                $preparationHistory,$evidence,$planning,$creativeFeedback,$direction,&$sourcePreflightPassed,&$sourcePreflightBlocked,$changes,$stage,$payload):void{
                 try{
                     $verifySources();
                     if($planning)vp3_initiative_check_guidance_v2($pdo,$live,$binding,$evidence,$creativeFeedback,$direction);
@@ -2073,6 +2073,11 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     // A later repair or Cloud fallback can follow an already attempted request.
                     $sourcePreflightBlocked=!$sourcePreflightPassed;
                     throw $error;
+                }
+                // A large brief may spend much of its lease proving current
+                // sources. Renew only the live claim at the actual model boundary.
+                if(($payload['tool']??null)==='brainstorm.explore'){
+                    $stage('Brainstorming useful opportunities.',3);
                 }
                 $sourcePreflightPassed=true;
                 if($changes)$changes->stage='recheck';
@@ -2109,7 +2114,12 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $checkLease();
             $stage($inferenceStage,3);
             if($model!==null&&$beforeInference!==null)$beforeInference();
-            return $provider($prompt,$protocol);
+            $answer=$provider($prompt,$protocol);
+            if(($payload['tool']??null)==='brainstorm.explore'){
+                $checkLease();
+                $stage('Checking the Brainstorm response.',3);
+            }
+            return $answer;
         };
         $limits=vp3_initiative_limits_v1();
         $tools=$reportOnly!==null?[]:['work.prepare_private'=>['id'=>'work.prepare_private','ready'=>true,'mode'=>'prepare',

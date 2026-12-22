@@ -76,9 +76,23 @@ function request_performance_snapshot_v1(): bool
     // Do not dispatch unrelated request housekeeping on a Phone poll.
     if(in_array($route,['api/phone-workspace-v1.php','api/agent-eyes.php'],true))return in_array($method,['GET','POST'],true);
     if($method==='GET'&&$route==='admin/index.php')return empty($_SESSION['flash']);
+    if(request_performance_media_read() && !str_contains($route,'/'))return true;
     if($method==='GET'){
         $action=$_GET['action']??'';
         return match($route){
+            // The initial application reads use the authenticated session only
+            // for identity. Close it before account lookup and maintenance,
+            // including controllers that already close it after bootstrap.
+            'api/artist-listening.php','api/artist-listening-v172.php'=>in_array($action,['','bootstrap','recording','session'],true),
+            'api/coding-canvas-artwork-v1.php'=>true,
+            'api/chat-settings-v237.php','api/studio-voice-profile.php'=>in_array($action,['','state'],true),
+            'api/participant-updates-v1.php'=>$action==='settings',
+            'api/agent-screen-sessions-v1.php'=>in_array($action,['list','initiative_status'],true),
+            'api/tv-watching-v1.php'=>$action==='status',
+            'api/agent-discovery-v1.php','api/music-session-v1.php'=>$action==='read',
+            'api/ui-permissions-v187.php','api/user-agent-system-v236.php','api/phone-cloud-v100.php',
+            'api/knowledge-scopes-v162.php','api/chat-onboarding-v241.php','api/specialist-management-v1.php',
+            'api/coding-canvas-settings-v1.php','api/initiative-canvas-settings-v1.php'=>$action==='',
             'chat.php','upgrade.php','admin/process-debug-v1.php','api/agent-top-of-mind-v1.php',
             'api/agent-chat-read-v1.php','api/initiative-research-status-v1.php','api/homeserver-status.php'=>true,
             'api/profile-calls-pa3c.php','api/profile-speech-pa4a.php'=>$action==='owner_state',
@@ -95,6 +109,13 @@ function request_performance_snapshot_v1(): bool
     $reads=match($route){
         // Receipt and activity updates persist in SQL. Authenticate and recheck the
         // live session, then keep all DB work and maintenance outside its lock.
+        'api/player-library-v76.php'=>['recent_history'],
+        'api/phone-location-v1.php'=>empty($_GET)?['camera_status','chat_status']:[],
+        'api/chat-settings-v237.php','api/studio-voice-profile.php'=>['state'],
+        'api/tv-watching-v1.php'=>['status'],
+        'api/participant-updates-v1.php'=>['settings'],
+        'api/agent-discovery-v1.php','api/music-session-v1.php'=>['read'],
+        'api/agent-screen-sessions-v1.php'=>['list','initiative_status'],
         'api/agent-chat-read-v1.php'=>['acknowledge'],
         'api/cognitive-presentation-v510.php'=>['initiative_tick','voice_candidates','voice_claim','voice_finish',
             'interaction','digest_ack','voice_delivered','voice_suppressed'],
@@ -127,7 +148,9 @@ function request_performance_snapshot_v1(): bool
  */
 function request_performance_account_snapshot_v1(): bool
 {
-    if(!str_starts_with((string)realpath((string)($_SERVER['SCRIPT_FILENAME']??'')),STONEFELLOW_ROOT.'/api/')
+    $script=(string)realpath((string)($_SERVER['SCRIPT_FILENAME']??''));
+    $document=$script===STONEFELLOW_ROOT.'/chat.php'||request_performance_media_read();
+    if((!$document && !str_starts_with($script,STONEFELLOW_ROOT.'/api/'))
         || empty($_SESSION['user_id']) || empty($_SESSION['auth_password_fingerprint'])
         || empty($_SESSION['csrf_token']) || headers_sent())return false;
     $binding=static fn()=>[$_SESSION['user_id']??null,$_SESSION['auth_password_fingerprint']??null,$_SESSION['csrf_token']??null];

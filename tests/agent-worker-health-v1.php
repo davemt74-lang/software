@@ -266,6 +266,18 @@ observer_check($record['state']==='busy'&&strtotime($record['last_success'])===$
 vp3_minute_checkpoint_v1($late,$clock-1,'database');
 observer_check(vp3_minute_status_v1($clock+89,$late)['completion_overdue']===true,'a later startup without completion is visible after ninety seconds');
 observer_check(!isset(vp3_minute_status_v1($clock+89,$late,true)['pending_seconds']),'backup cannot inherit a primary launch');
+$separate=$healthRoot.'/separate';
+mkdir($separate,0700);
+vp3_minute_observe_v1('completed',$clock-61.25,$separate,background:true);
+$inFlight=vp3_minute_status_v1($clock-10,$separate);
+observer_check($inFlight['state']==='completed'&&$inFlight['background']==='running','local sweep is visible before delivery completes');
+vp3_minute_observe_v1('completed',$clock-1.25,$separate,background:true);
+vp3_minute_background_v1($clock-61.25,'failed',false,$separate);
+$stillRunning=vp3_minute_status_v1($clock,$separate);
+observer_check($stillRunning['background']==='running'&&$stillRunning['cadence_verified'],'prior delivery cannot replace a newer minute');
+vp3_minute_background_v1($clock-1.25,'failed',false,$separate);
+$failedDelivery=vp3_minute_status_v1($clock,$separate);
+observer_check($failedDelivery['background']==='failed'&&$failedDelivery['state']==='completed','report a failed delivery separately from a completed sweep');
 $entry=$healthRoot.'/entries';
 observer_check(vp3_runner_readiness_v1($entry,time())['storage']==='missing'&&!is_dir($entry),'runner probes have no write side effects');
 observer_check(vp3_runner_entry_v1($entry,'cloud')&&vp3_runner_readiness_v1($entry,time())['entry']==='cloud'

@@ -1024,6 +1024,7 @@
         out.push('  Session overlap · '+operation(prior)+' · '+ms(prior.ms)+' of '+ms(row.session)+' · held '+held(prior)+
           ' · startup '+ms(prior.setup)+' · total '+ms(prior.total)+' · '+prior.trace);
         if(marks(prior))out.push('  Holder milestones in ms · '+marks(prior));
+        if(row.session-prior.ms>=250)out.push('  Session wait outside this overlap · '+ms(row.session-prior.ms)+' · cause unverified');
       }else if(row.session>=250){
         out.push('  Overlap unverified'+(validTrace(row.prior)?' · previous trace '+row.prior:''));
       }
@@ -1543,6 +1544,7 @@
     const titles = new Map(debugSpecialists);
     return failures.slice(0,16).filter(failure => debugDashboardId(failure?.run_id) && titles.has(failure.specialist)).map(failure => ({
       specialist:failure.specialist,title:`${titles.get(failure.specialist)} · Run ${failure.run_id}`,
+      retrying:failure.status==='approved'&&failure.reason_code==='lease_expired',
       recovered:recoveryEvidence(failure,snapshot.initiative).recovered,pairs:debugWorkflowFailureRows(failure,snapshot.initiative)
     }));
   }
@@ -1568,6 +1570,8 @@
       if (seconds(run.pickup_seconds)) parts.push('pickup '+run.pickup_seconds+'s');
       if (seconds(run.waiting_seconds)) parts.push('waiting '+run.waiting_seconds+'s');
       if (seconds(run.attempts)) parts.push('attempts '+run.attempts);
+      if(run.state==='approved'&&run.retry==='lease_expired')
+        parts.push(run.due_at?'lease expired, retry scheduled':'lease expired, awaiting eligible pickup');
       when('due',run.due_at);
       if (run.receipt === true && ['completed','failed'].includes(run.state)) {
         when('finished',run.finished_at);
@@ -1650,6 +1654,8 @@
         if(minute.host_overdue===true)
           rows.push(['Host schedule','The host is checking less often than requested. Check the cron interval.']);
       }
+      if(['running','completed','limited','failed'].includes(minute.background))
+        rows.push(['After the short sweep','Notifications, inbox and dispatch · '+minute.background]);
       if(minute.dispatch_deferred===true)rows.push(['General queue','Another worker held the dispatch lock during the short sweep']);
       rows.push([shared?(period/60)+'-minute worker':minute.state==='never_seen'?'Scheduled short worker':'One-minute worker',minute.state.replaceAll('_',' ')],
         ['Last complete short pass',time(minute.last_success)]);
@@ -2446,7 +2452,7 @@
       const failures=failuresBySpecialist.filter(failure=>failure.specialist===id);
       const detail=debugSpecialistStatus(current,id,failures,signal);
       const rows=(detail.pairs||[]).map(([key,value])=>'  '+key+': '+value);
-      for(const failure of failures)rows.push((failure.recovered?'  Recovered: ':'  Recorded failure: ')+failure.title);
+      for(const failure of failures)rows.push((failure.recovered?'  Recovered: ':failure.retrying?'  Retry pending · ':'  Recorded failure: ')+failure.title);
       if(!rows.length&&!read&&parts.length===2&&signal?.label==='Waiting for a snapshot'){
         waitingSpecialists.push(name);
         return '';
@@ -2558,7 +2564,11 @@
       }
       if(Number.isFinite(Date.parse(check.last_sweep)))facts.push('Last sweep '+initiativeDebugTime(check.last_sweep));
       facts.push('Checked '+initiativeDebugTime(check.observed_at));
-      current.checkpoint={text:facts.join(' · ')+'.',revision:check.revision,processes:check.processes};
+      // These observations never turn a stale dashboard into a live one.
+      const jobs=executionTimelineRows(check);
+      const details=jobs.length?'\nRecent specialist runs at '+initiativeDebugTime(check.observed_at)+'\n'
+        +jobs.map(([key,value])=>key+' · '+value).join('\n'):'';
+      current.checkpoint={text:facts.join(' · ')+'.'+details,revision:check.revision,processes:check.processes};
       updateInitiativeDebug();
     }catch{/* Keep the last good snapshot and its actual observation time. */}
     finally{
@@ -2582,7 +2592,7 @@
     // Give a slow first snapshot a short head start. One independent scoped
     // read can report OB1 while the expensive specialist panels are pending.
     let checkpoint=null;
-    const early=current.snapshot?null:window.setTimeout(()=>{
+    const early=current.snapshot&&!current.readFailed?null:window.setTimeout(()=>{
       if(!controller.signal.aborted)checkpoint=readAssessmentCheckpoint(current,controller);
     },700);
     if (!automatic || !current.snapshot) {
@@ -2662,7 +2672,12 @@
         current.readStatus+=' Last full snapshot · '+initiativeDebugTime(current.snapshot?.observed_at)+'.';
         current.readFailed=true;
         updateInitiativeDebug();
-        if(navigator.onLine!==false)await (checkpoint||readAssessmentCheckpoint(current,controller));
+        if(navigator.onLine!==false){
+          if(checkpoint)await checkpoint;
+          // A timeout of the overview does not invalidate a separately scoped
+          // checkpoint. Give it one chance after congestion clears.
+          if(!current.checkpoint&&canRefreshInitiativeDebug(current))await readAssessmentCheckpoint(current,controller);
+        }
       }
       if (initiativeDebug === current) {
         current.request = null;

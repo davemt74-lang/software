@@ -66,7 +66,7 @@ a.abort();await assert.rejects(p1,{name:'AbortError'});
 calls[number].resolve();assert.equal((await p2).status,200);
 for(let n=0;n<2;n++){
   const stalled=page.fetch('/api/homeserver-status.php');
-  await flush();for(const [cb,ms] of [...timeouts])if(ms===12000)cb();
+  await flush();for(const [cb,ms] of [...timeouts])if(ms===4000)cb();
   await assert.rejects(stalled,{name:'AbortError'});
 }
 await assert.rejects(page.fetch('/api/homeserver-status.php'),{vp3QueueDeferred:true});
@@ -170,6 +170,18 @@ for(const name of ['main-feed-push-v1.php','gmail-inbox-initial-v1.php']){
   const writes=[1,2].map(()=>page.fetch(endpoint,{method:'POST',body:JSON.stringify({action:'test'})}));
   assert.equal(calls.length,base+5,'mutations cannot join');calls.slice(-2).forEach(c=>c.resolve());await Promise.all(writes);
 }
+for(const [file,action] of [['player-library-v76','recent_history'],['agent-phone-shell-v1','activity']]){
+  const endpoint='/api/'+file+'.php',begin=calls.length,cancel=new AbortController();
+  const request={method:'POST',body:JSON.stringify({action,csrf_token:'PRIVATE_TOKEN'})};
+  const cancelOne=page.fetch(endpoint,{...request,signal:cancel.signal});
+  const burst=Array.from({length:20},()=>page.fetch(endpoint,request));
+  await flush();assert.equal(calls.length,begin+1);
+  cancel.abort();await assert.rejects(cancelOne,{name:'AbortError'});
+  calls.at(-1).resolve();
+  assert.ok((await Promise.all(burst)).every(response=>response.ok));
+  assert.ok(!JSON.stringify(snap()).includes('PRIVATE_TOKEN'));
+}
+console.log('PASS shared read-only Phone and music requests with independent cancellation');
 const leavingRead=page.fetch('/api/cognitive-presentation-v510.php?action=state');
 const leavingCopy=page.fetch('/api/cognitive-presentation-v510.php?action=state');
 await flush();

@@ -1,0 +1,68 @@
+<?php
+declare(strict_types=1);
+
+// Public classic scripts only. Each is a standalone closure with no
+// currentScript dependency. Keep external libraries and modules separate.
+return [
+    'phone-tracking-nav-v1'=>[
+        'phone-tracking-nav-v1.js','homeserver-vp3.js','agent-ui-v034.js',
+        'coding-canvas-sidebar-v1.js','coding-canvas-thumbnail-v1.js','coding-canvas-icon-v1.js',
+        'coding-canvas-runtime-v1.js','coding-canvas-workflow-runtime-v1.js','coding-canvas-workflow-editor-v1.js',
+        'coding-canvas-diff-v1.js',
+    ],
+    'coding-canvas-source-editor-v1'=>[
+        'coding-canvas-source-editor-v1.js','coding-canvas-live-source-v1.js','coding-canvas-image-selections-v1.js',
+        'coding-canvas-images-v1.js','coding-canvas-image-gallery-v1.js','chat-coding-canvas-v1.js',
+    ],
+    'footer-media-v1'=>[
+        'footer-media-v1.js','agent-eyes-core.js','agent-email-call-settings-v1.js',
+        'task-controls-voice-v1.js','task-workspace-v1.js','phone-stop-voice-review-v1.js',
+        'phone-route-errands-v1.js','task-chat-actions-v1.js',
+    ],
+    'agent-activity-hub-v1'=>[
+        'agent-activity-hub-v1.js','agent-top-of-mind-v1.js','agent-orb-adapter.js',
+        'agent-live-context-v1.js','participant-updates-v1.js','participant-recovery-v1.js',
+        'agent-participant-continuity.js','agent-orb.js','chat-loading-progress-v1.js',
+        'phone-reply-composer-v1.js','agent-phone-shell-v1.js','chat-sidebar-unread-v1.js',
+        'agent-page-engagement-v1.js',
+    ],
+    'agent-orb-particles'=>[
+        'agent-orb-particles.js','agent-eyes-profile-guide.js','agent-eyes-creative-photos.js',
+        'agent-eyes-live-participants.js',
+    ],
+    'agent-screen-review-v1'=>[
+        'agent-screen-review-v1.js','agent-screen-watch-zone.js','agent-screen-share.js',
+        'agent-trained-voice.js','agent-voice-guard.js','agent-tv-watching.js',
+        'agent-orb-motion.js','agent-welcome.js','agent-response-window.js',
+        'agent-reminders.js','chat-voice-enrollment-v1.js','chat-participant-setup-v2.js',
+        'chat-needs-answer-v1.js','chat-phone-projects-v1.js',
+    ],
+    'chat-browser-research-v1'=>[
+        'chat-browser-research-v1.js','project-knowledge-r5.js','project-knowledge-r6.js',
+        'project-knowledge-r7.js','knowledge-actions-r8.js','agent-discovery-v1.js',
+        'agent-education-v1.js','chat-mobile-specialists-v1.js','hardware-builds-explorer-v1.js',
+        'hardware-builds-live-v1.js','hardware-builds-production-v3.js','hardware-builds-cost-v2.js',
+        'hardware-builds-lab-scene-v1.js','hardware-builds-lab-v1.js','hardware-builds-v1.js',
+        'hardware-store-dispatch-v4.js',
+    ],
+    'hardware-store-sales-v7'=>[
+        'hardware-store-sales-v7.js','hardware-store-v1.js','hardware-device-guide-v1.js',
+        'hardware-device-products-v5.js','hardware-device-v1.js','hardware-owned-v1.js',
+        'chat-source-commands-v1.js','chat-github-watches-v1.js','github-release-coordination-v1.js',
+        'github-releases-v1.js','chat-media-research-v1.js','media-library-picker-v1.js',
+        'chat-marketing-creative-render-v1.js','chat-marketing-canvas-v1.js','chat-initiative-workbench-v1.js',
+    ],
+    'chat-marketing-followthrough-v1'=>[
+        'chat-marketing-followthrough-v1.js','chat-marketing-workspace-v1.js','chat-marketing-editor-v1.js',
+        'chat-marketing-canvas-link-v1.js','chat-marketing-product-media-v1.js','chat-marketing-activation-v1.js',
+        'chat-media-commands-v1.js','production-email-v1.js','production-task-queue-v1.js',
+        'production-review-inbox-v1.js','production-pickup.js','production-take-history.js',
+        'production-shot-match.js','production-specialist-v1.js','production-video-v1.js',
+        'gmail-documents-v1.js','gmail-email-capture-v1.js','gmail-email-display-v1.js',
+        'phone-draft-review-v1.js','chat-email-v1.js','chat-email-followthrough-v1.js',
+        'chat-gmail-capture-v1.js','email-writing-preferences-v1.js',
+    ],
+    'chat-email-composer-v1'=>[
+        'chat-email-composer-v1.js','gmail-inbox-initial-v1.js','chat-message-unread-v1.js',
+    ],
+];

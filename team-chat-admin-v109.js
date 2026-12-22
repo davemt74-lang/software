@@ -27,6 +27,10 @@
 
   function loadBrowserShareAddon(endpoint) {
     if (!endpoint || document.querySelector('script[data-team-chat-browser-share-v2020]')) return;
+    if (window.STONEFELLOW_CHAT && document.readyState !== 'complete') {
+      window.addEventListener('load', () => loadBrowserShareAddon(endpoint), {once:true});
+      return;
+    }
     try {
       const endpointUrl = new URL(endpoint, window.location.href);
       const assetBase = new URL('../', endpointUrl);

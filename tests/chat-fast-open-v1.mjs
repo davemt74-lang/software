@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, readFileSync, cpSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {runInNewContext} from 'node:vm';
+import {runInNewContext,Script} from 'node:vm';
 import {chromium} from 'playwright';
 import {prepareMainFeedSite} from './fixtures/main-feed-site-v1.mjs';
 import {localPort} from './fixtures/phone-site-v1.mjs';
@@ -46,6 +46,19 @@ try {
     assert.equal(requests[0].signal.aborted,key!=='match');
     assert.ok(!window.VP3TakeOpeningFeed);
     owner.abort();assert.ok(requests[0].signal.aborted);
+  }
+  const groups=JSON.parse(execFileSync(php,['-r',"echo json_encode(require 'includes/chat-module-groups-v1.php');"],{cwd:repo,encoding:'utf8'}));
+  for(const [group,files] of Object.entries(groups)){
+    const bundle=execFileSync(php,['-r',`$_SERVER['REQUEST_METHOD']='GET';$_GET=['group'=>$argv[1],'v'=>'0123456789abcdef'];require 'chat-modules-v1.php';`,group],
+      {cwd:repo,encoding:'utf8',maxBuffer:8388608});
+    new Script(bundle,{filename:group});
+    for(const file of files){
+      assert.match(file,/^[a-z0-9-]+[.]js$/);
+      const code=readFileSync(path.join(repo,file),'utf8');
+      assert.ok(bundle.includes(code));
+      assert.doesNotMatch(code,/document[.]currentScript/);
+      assert.match(code.replace(/^(?:\s+|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)+/,'').trimStart(),/^\((?:async|function|\s*\()/);
+    }
   }
   const owner=prepareMainFeedSite(repo,site,sessions,php,temp);
   // Put an inaccessible Morning Brief in the first six rows, where it
@@ -119,7 +132,13 @@ try {
           assert.ok(html.includes('data-chat-embedded="chat-startup-requests-v1.js"'));
           assert.ok(html.indexOf('/chat.js?v=')<html.indexOf('/chat-youtube-v1.js?v='));
           assert.ok(!html.includes('data-chat-embedded="chat.js"'));
-          const assets=[...html.matchAll(/<(?:script[^<>]+src|link rel="stylesheet"[^<>]* href)="([^"?]+)/g)].map(m=>m[1]);
+          const assets=[...html.matchAll(/<(?:script[^<>]+src|link rel="stylesheet"[^<>]* href)="([^"]+)"/g)].flatMap(m=>{
+            const url=new URL(m[1].replaceAll('&amp;','&'),origin);
+            if(url.pathname!=='/chat-modules-v1.php')return [url.pathname];
+            assert.ok(m[0].includes(' defer '));
+            return groups[url.searchParams.get('group')].map(file=>'/'+file);
+          });
+          assert.ok(html.includes('/chat-modules-v1.php?group=')&&assets.includes('/chat-coding-canvas-v1.js'));
           assert.deepEqual(assets.filter((a,i)=>assets.indexOf(a)!==i),[],'no duplicate script or stylesheet tags');
         }
         await wait((action?621:705)-(Date.now()-at));

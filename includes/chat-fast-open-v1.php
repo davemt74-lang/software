@@ -56,7 +56,7 @@ JS;
  */
 function vp3_chat_fast_open_v1(string $html):string
 {
-    $scripts=['agent-image-concept-controls.js','assets/js/music-listening-v1.js','phone-chat-owner-reply-v1.js',
+    $scripts=['member-agent-voice-menu.js','agent-image-concept-controls.js','assets/js/music-listening-v1.js','phone-chat-owner-reply-v1.js',
         'phone-media-review-owner-v1.js','ad-offer-chat.js','page-navigation-v1.js',
         'chat-connection-diagnostics-v1.js','chat-startup-requests-v1.js','chat-voice-diagnostics-v1.js'];
     $styles=['chat-media-v86.css','chat-media-v91.css','chat-media-v93.css','agent-proactive-v93.css',
@@ -80,7 +80,13 @@ function vp3_chat_fast_open_v1(string $html):string
         'production-video-v1.css','chat-try-on.css','chat-image-studio-v1.css','media-library-picker-v1.css',
         'profile-agent-analytics.css','profile-specialist-workspace-v1.css','chat-settings-v237.css',
         'chat-specialist-management-v1.css','specialist-usage-v1.css','chat-initiative-workbench-v1.css',
-        'email-writing-preferences-v1.css','chat-email-composer-v1.css'];
+        'email-writing-preferences-v1.css','chat-email-composer-v1.css',
+        'assets/css/music-discovery-v1.css','assets/css/music-history-v1.css','assets/css/music-preferences-v1.css',
+        'assets/css/music-session-v1.css','chat-music-performance-v1.css','chat-image-composer-v1.css',
+        'agent-education-v1.css','agent-discovery-v1.css','chat-media-research-v1.css','chat-source-commands-v1.css',
+        'chat-github-watches-v1.css','github-releases-v1.css','chat-media-commands-v1.css','chat-task-notes-v1.css',
+        'chat-screen-insights-v1.css','gmail-documents-v1.css','gmail-email-display-v1.css','gmail-email-capture-v1.css',
+        'chat-gmail-capture-v1.css','chat-email-followthrough-v1.css','chat-email-v1.css'];
     // The footer and the full Chat template both supply these singleton
     // assets. Keep the first execution and the final CSS cascade position.
     $single=['companion-remote-host.js','agent-top-of-mind-v1.js','agent-image-concept-controls.js',
@@ -151,6 +157,11 @@ function vp3_chat_fast_open_v1(string $html):string
             return '<script'.$m[1].' data-chat-embedded="'.$sources[$path].'"'.$m[3].'>'.$body."\n</script>";
         },$html,-1,$count,PREG_OFFSET_CAPTURE);
     if($out===null)return $html;
+    $out=vp3_chat_group_modules_v1($out);
+    // Album art is cosmetic. Native lazy images cannot delay window.load.
+    $out=preg_replace_callback('~<img\b[^<>]*\bsrc="[^"<>]*/media[.]php[?][^"<>]*"[^<>]*>~i',
+        static fn($tag)=>preg_match('~\bloading=~i',$tag[0])?$tag[0]:'<img loading="lazy" decoding="async" '.substr($tag[0],5),
+        $out)??$out;
     if(!$lateStyles&&$latePlayer==='')return $out;
     $end=strrpos($out,'</body>');
     if($end===false)return $html;
@@ -211,4 +222,41 @@ window.VP3BundledDDD=Object.freeze({
 });
 </script>
 JS;
+}
+
+/**
+ * Group only exact, contiguous sequences in the deferred execution order.
+ * A changed permission set, custom tag, or missing file keeps its original
+ * tags. The browser still executes these before DOMContentLoaded.
+ */
+function vp3_chat_group_modules_v1(string $html):string
+{
+    if(!is_file(__DIR__.'/chat-module-groups-v1.php')||!is_file(dirname(__DIR__).'/chat-modules-v1.php'))return $html;
+    $groups=require __DIR__.'/chat-module-groups-v1.php';
+    $pattern='~<script\b[^<>]*\b(?:defer|type="module")[^<>]*></script>~i';
+    if(!preg_match_all($pattern,$html,$tags))return $html;
+    $prefix=url('/');
+    $names=[];
+    foreach($tags[0] as $tag){
+        $names[]=preg_match('~^<script (?:fetchpriority="low" )?(?:defer src="([^"]+)"|src="([^"]+)" defer)></script>$~D',$tag,$m)
+            ?explode('?',($m[1]?:$m[2]),2)[0]:'';
+    }
+    $replace=[];
+    foreach($groups as $group=>$files){
+        $i=array_search($prefix.$files[0],$names,true);
+        if($i===false)continue;
+        $key='';
+        foreach($files as $n=>$file){
+            $path=dirname(__DIR__).'/'.$file;
+            if(($names[$i+$n]??null)!==$prefix.$file||!is_file($path)||is_link($path))continue 2;
+            $key.=$tags[0][$i+$n].'|'.filemtime($path).'|'.filesize($path);
+        }
+        $src=url('/chat-modules-v1.php?group='.$group.'&v='.substr(hash('sha256',$key),0,16));
+        $replace[$i]='<script defer fetchpriority="low" src="'.htmlspecialchars($src,ENT_QUOTES,'UTF-8').'"></script>';
+        for($k=1;$k<count($files);$k++)$replace[$i+$k]='';
+    }
+    $idx=0;
+    return preg_replace_callback($pattern,static function($match)use(&$idx,$replace){
+        return $replace[$idx++]??$match[0];
+    },$html)??$html;
 }

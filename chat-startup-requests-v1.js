@@ -76,10 +76,12 @@
   const maxQueue=12,queueBudget=5000;
   // Distinguish a locally deferred read from an HTTP or transport failure.
   const deferred=message=>Object.assign(new DOMException(message,'AbortError'),{vp3QueueDeferred:true});
-  // Only share identical in-flight reads. These two status endpoints
-  // require POST. Keep their scoped request bodies in memory only.
-  const isStatus=read=>read.action==='status'&&
-    ['main-feed-push-v1.php','gmail-inbox-initial-v1.php'].includes(read.name);
+  // Allow only known, read-only POST actions. Never share writes, heartbeats
+  // or a response with a different body, binding or request policy.
+  const isStatus=({name,action})=>
+    (action==='status'&&['main-feed-push-v1.php','gmail-inbox-initial-v1.php'].includes(name))||
+    (name==='agent-phone-shell-v1.php'&&action==='activity')||
+    (name==='player-library-v76.php'&&action==='recent_history');
   const sharedReads=new Set(['team-chat-v109.php','team-chat-v320.php','chat-notifications-brain-v240.php',
     'agent-chat-read-v1.php','phone-workspace-v1.php','cognitive-presentation-v510.php','homeserver-status.php',
     'specialist-management-v1.php','agent-discovery-v1.php','studio-participants.php','initiative-research-status-v1.php','profile-calls-pa3c.php',
@@ -87,7 +89,7 @@
   let longestSource='',lastTimeout='',cooling=0;
   // Only passive polling can back off. User actions, calls, alerts, worker
   // wakes, and live DDD reads always retain their normal schedule.
-  const passive=new Set(['team-chat-v109.php','team-chat-v320.php','homeserver-status.php','artist-recordings-v198.php']);
+  const passive=new Set(['team-chat-v109.php','team-chat-v320.php','homeserver-status.php','artist-recordings-v198.php','player-library-v76.php']);
   const backoff=new Map();
   let passiveActive=0,passiveExpired=0;
   const pauseError=()=>deferred('Slow background refresh deferred');
@@ -241,9 +243,15 @@
     const cancelCaller=()=>control.abort(caller?.reason);
     if(!key)caller?.addEventListener('abort',cancelCaller,{once:true});
     const send=()=>{
-      if((init?.method||'GET').toUpperCase()==='GET')runningReads.add(control);
+      if((init?.method||'GET').toUpperCase()==='GET'||isStatus(read))runningReads.add(control);
       // Bound the slot even if an older fetch wrapper ignores abort.
-      const guard=setTimeout(()=>{if(!signal.aborted){timedOut++;lastTimeout=name;observePoll(name,true);control.abort();}},12000);
+      const guard=setTimeout(()=>{
+        if(!signal.aborted){
+          timedOut++;lastTimeout=name;
+          control.abort(new DOMException('Background read timed out','AbortError'));
+          observePoll(name,true);
+        }
+      },low?4000:12000);
       return new Promise((resolve,reject)=>{
         const abort=()=>reject(signal.reason||new DOMException('Cancelled','AbortError'));
         if(signal.aborted){abort();return;}
@@ -283,7 +291,7 @@
             try{observePoll(name,response?.status>=500||response?.status===429);}
             finally{release();drain()}
             return response;},error=>{
-            if(low&&!signal.aborted&&!leaving&&!retired)observePoll(name,true);
+            if(low&&!leaving&&!retired&&(!signal.aborted||signal.reason?.name==='TimeoutError'))observePoll(name,true);
             release();
             // WebKit can cancel network activity before it dispatches pagehide.
             // Never start the rest of a poll queue inside a rejection microtask.
