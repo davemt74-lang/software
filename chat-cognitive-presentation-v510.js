@@ -2411,6 +2411,7 @@
       'DDD display · '+(current.visual?'Dashboard':current.canvasLoading?'Opening':'Compact')+
         (current.assetIssues?.size?' · '+[...current.assetIssues].join(', ')+' unavailable':''),...connectionLines,'',...processes.phone,'','Specialists in this build',...roster,
       ...(features.length?['','Recent feature requests',...features]:[]),'',report.current].join('\n');
+    if(current.visual?.connectionReport)report.current+='\n\n'+current.visual.connectionReport();
     if(current.gmailTrace)report.current+='\n\n'+current.gmailTrace;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
     if (current.historyReport.textContent !== report.history) current.historyReport.textContent = report.history;
@@ -2670,6 +2671,7 @@
       current.visual = mount(current.panel, {
         get conversationId() { return current.conversationId; }, agentId: pageAgent,
         specialists: debugSpecialists, live, recoveryEvidence, assessmentChanges, keySettings:cfg.debugKeySettings,
+        connections:cfg.connections,csrf:cfg.csrf,connectionChanged:()=>{if(live())updateInitiativeDebug();},
         assetIssue(name) {
           if(!live()||!['portrait','icons'].includes(name))return;
           current.assetIssues.add(name);

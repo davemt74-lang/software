@@ -56,3 +56,34 @@ function vp3_homeserver_model_inventory_v1(mixed $raw): array
     $out['models'] = array_values($models);
     return $out;
 }
+
+/** Bind manual picks to a private inventory from this exact pairing. No credentials leave Cloud. */
+function vp3_chat_local_proof_v1(array $session,string $model):string
+{
+    return hash_hmac('sha256',json_encode(['vp3.chat-model.v1',(int)$session['user_id'],$session['device_id'],$model],JSON_THROW_ON_ERROR),
+        $session['session_token_hash']);
+}
+
+function vp3_chat_local_choices_v1(array $session,array $view,mixed $selection):?array
+{
+    if($view['state']!=='reported'||!is_array($selection)||!array_is_list($selection)
+        ||count($selection)>VP3_HOMESERVER_MODEL_INVENTORY_MAX_V1)return null;
+    $installed=array_column($view['models'],'model');
+    $options=[];
+    foreach($selection as $model){
+        if(!vp3_homeserver_model_id_v1($model)||!in_array($model,$installed,true)||preg_match('/[:-]cloud$/iD',$model))continue;
+        $options[$model]=['model'=>$model,'proof'=>vp3_chat_local_proof_v1($session,$model)];
+    }
+    return array_values($options);
+}
+
+function vp3_chat_verify_local_v1(int $owner,?array $session,mixed $model,mixed $proof):void
+{
+    $last=strtotime((string)($session['last_seen_at']??'').' UTC')?:0;
+    if(!vp3_homeserver_model_id_v1($model)||!is_string($proof)||empty($session['session_token_hash'])
+        ||empty($session['device_id'])||(int)$session['user_id']!==$owner||$session['status']!=='active'
+        ||empty($session['last_seen_at'])||$last>time()+5||time()-$last>VP3_HOMESERVER_HTTPS_ONLINE_SECONDS
+        ||!hash_equals(vp3_chat_local_proof_v1($session,$model),$proof)){
+        throw new RuntimeException('Check HomeServer and reselect the installed model. No Cloud fallback was used.',409);
+    }
+}

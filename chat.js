@@ -6478,6 +6478,8 @@
         message:message.trim(),
         input_mode:inputMode === 'voice' ? 'voice' : 'text'
       };
+      const modelChoice=window.VP3ChatModelV1?.selection();
+      if(modelChoice)payload.chat_model_v1=modelChoice;
       if(gmailCaptureRequest)payload.gmail_capture_v1=gmailCaptureRequest;
       if(sourceRequest)payload.chat_sources_v1=sourceRequest;
       if(workingContextRef)payload.working_context_ref=workingContextRef;

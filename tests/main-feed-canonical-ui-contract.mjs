@@ -67,7 +67,7 @@ const footerEnd = footerStart < 0 ? -1 : mainSidebar.indexOf('</footer>', footer
 assert.ok(footerStart >= 0 && footerEnd > footerStart, 'Canonical sidebar must expose the combined bottom footer');
 const footer = mainSidebar.slice(footerStart, footerEnd);
 assert.match(footer, /id="vp3AgentUserMenuButton"/, 'Canonical footer retains the account menu');
-assert.match(footer, /<label for="vp3CodingAgentModel">Model<\/label>/, 'Canonical footer retains one compact coding-model row');
+assert.match(footer, /<label for="vp3CodingAgentModel">Coding<\/label>/, 'Canonical footer retains one compact coding-model row');
 assert.match(footer, /data-coding-balance-label>Tokens<\/span>/, 'Canonical footer retains one compact token row');
 assert.match(footer, /data-coding-token-meter/, 'Canonical footer retains the monthly token gauge');
 assert.doesNotMatch(footer, /vp3AgentRuntime|data-coding-funding|data-coding-credits|data-coding-reserved|data-coding-period|coding-sidebar-auto-help/, 'Canonical footer must not expand into runtime or billing details');

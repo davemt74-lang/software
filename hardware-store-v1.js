@@ -838,6 +838,12 @@
     const requestedTab=options.tab;tabState(s,'shop');
     if(['shop','cart','orders'].includes(requestedTab)||s.admin&&['catalog','admin-orders','settings'].includes(requestedTab))tabState(s,requestedTab);
     if(s.kitId){tabState(s,'shop');s.filter='all';}
+    if(options.storeItem&&s.tab==='shop'){
+      const product=s.catalog.find(p=>p.id===options.storeItem&&p.status==='published');
+      if(!product){render(s);notify(s,'This product is no longer available.',true);return;}
+      s.productView={id:product.id,back:()=>renderShop(s),build:null};
+      render(s);notify(s,'');return;
+    }
     if(['catalog','admin-orders','settings'].includes(s.tab))apply(s,await request(s,'admin_bootstrap'));
     if(options.readiness&&s.tab==='catalog'&&s.admin){await showReadiness(s);return;}
     if(options.sales&&s.tab==='catalog'&&s.admin){await showSales(s,{product:options.salesProduct||''});return;}
@@ -854,7 +860,7 @@
   }
   async function open(opener=null,options={}){
     if(!ownerCurrent())return false;
-    if(current){const s=current;s.heading.focus();if(options.kitId||options.buildId||options.orderId||options.tab)await operation(s,()=>loadDestination(s,options));return true;}
+    if(current){const s=current;s.heading.focus();if(options.storeItem||options.kitId||options.buildId||options.orderId||options.tab)await operation(s,()=>loadDestination(s,options));return true;}
     window.VP3HardwareOwnedV1?.close?.(false);window.VP3HardwareBuildsV1?.close?.(false,true);window.STONEFELLOW_CHAT_CONTINUITY_V87?.showChatView?.();if(thread.dataset.view&&thread.dataset.view!=='chat')return false;
     const panel=node('section',undefined,'vp3-hardware-store-canvas');panel.id='vp3HardwareStoreCanvas';panel.setAttribute('aria-labelledby','vp3HardwareStoreTitle');
     const header=node('header',undefined,'vp3-hardware-store-head'),heading=node('h1','VP3 Store');heading.id='vp3HardwareStoreTitle';heading.tabIndex=-1;const dismiss=button('Close',()=>close());dismiss.setAttribute('aria-label','Close VP3 Store');header.append(heading,dismiss);panel.append(header,template.content.cloneNode(true));main.insertBefore(panel,thread);main.classList.add('vp3-hardware-store-open');
@@ -870,7 +876,7 @@
   }
   document.addEventListener('click',event=>{const link=event.target.closest('[data-hardware-store-open],a[href]');if(!link)return;let target;try{target=new URL(link.href||location.href,location.href);}catch{return;}
     if(!link.hasAttribute('data-hardware-store-open')&&!(target.origin===location.origin&&target.pathname.endsWith('/chat.php')&&target.searchParams.get('hardware_store')==='1'))return;
-    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||!ownerCurrent())return;event.preventDefault();void open(link,{readiness:target.searchParams.get('hardware_readiness')==='1',sales:target.searchParams.get('hardware_sales')==='1',salesProduct:target.searchParams.get('hardware_product_id'),insights:target.searchParams.get('hardware_insights')==='1',tab:target.searchParams.get('hardware_store_tab')||'shop',kitId:target.searchParams.get('hardware_kit_id'),orderId:target.searchParams.get('hardware_order_id')});});
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||!ownerCurrent())return;event.preventDefault();void open(link,{storeItem:target.searchParams.get('hardware_item'),readiness:target.searchParams.get('hardware_readiness')==='1',sales:target.searchParams.get('hardware_sales')==='1',salesProduct:target.searchParams.get('hardware_product_id'),insights:target.searchParams.get('hardware_insights')==='1',tab:target.searchParams.get('hardware_store_tab')||'shop',kitId:target.searchParams.get('hardware_kit_id'),orderId:target.searchParams.get('hardware_order_id')});});
   window.addEventListener('vp3:chat-canvas-view-changed',()=>{if(current&&thread.dataset.view!=='chat')close(false);});
   window.addEventListener('vp3:participant-selection-changed',()=>{if(!ownerCurrent())close(false);});
   window.addEventListener('vp3:participant-task-context',event=>{participantActor=Number(event.detail?.participant_id)||0;if(!ownerCurrent())close(false);});
@@ -883,5 +889,5 @@
     if(!response.ok||!result.ok||!ownerCurrent())return {};
     return result.options;
   }
-  window.addEventListener('pagehide',()=>close(false));window.VP3HardwareStoreV1=Object.freeze({open,close,kitOptions});if(cfg.autoOpen)void open(null,{tab:cfg.initialTab,readiness:cfg.readiness,sales:cfg.sales,salesProduct:cfg.salesProduct,insights:cfg.insights,kitId:cfg.kitId,orderId:cfg.orderId});
+  window.addEventListener('pagehide',()=>close(false));window.VP3HardwareStoreV1=Object.freeze({open,close,kitOptions});if(cfg.autoOpen)void open(null,{tab:cfg.initialTab,storeItem:cfg.storeItem,readiness:cfg.readiness,sales:cfg.sales,salesProduct:cfg.salesProduct,insights:cfg.insights,kitId:cfg.kitId,orderId:cfg.orderId});
 })();

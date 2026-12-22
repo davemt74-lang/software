@@ -35,7 +35,12 @@ function ai_v100_service_policy(PDO $pdo, array $user, array $context): ?array
     $module = __DIR__ . '/ai-service-policy-v1.php';
     if (!function_exists('vp3_ai_service_policy_v1') && is_file($module)) require_once $module;
     if (!function_exists('vp3_ai_service_policy_v1')) return null;
-    return vp3_ai_service_policy_v1($pdo, $user, $service, !empty($context['background']));
+    $policy=vp3_ai_service_policy_v1($pdo, $user, $service, !empty($context['background']));
+    if($service==='conversation'&&isset($context['chat_target_v1'])&&empty($context['background'])){
+        require_once __DIR__.'/agent-chat-model-v1.php';
+        return vp3_chat_cloud_pin_v1($pdo,$user,$policy,$context['chat_target_v1']);
+    }
+    return $policy;
 }
 
 function ai_v100_service_setup(?array $user, string $scope, string $stage, array $context): array

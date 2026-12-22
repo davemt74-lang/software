@@ -6,6 +6,7 @@ const {chromium,webkit} = createRequire(import.meta.url)(process.env.VP3_PLAYWRI
 const origin = 'https://ddd.test';
 const source = path => fs.readFile(new URL('../'+path,import.meta.url));
 const assets = ['chat.css','chat-cognitive-presentation-v510.js','chat-cognitive-presentation-v510.css','chat-connection-diagnostics-v1.js',
+  'chat-model-picker-v1.js','coding-canvas-sidebar-v1.css',
   'chat-ddd-live-v1.js','chat-ddd-live-v1.css','chat-ddd-icons-v1.js','assets/ddd-agent-v1.webp',
   'assets/ddd-human-v1.glb','modules/ddd-body-v1.js','modules/ddd-rig-v1.js','modules/ddd-editor-v1.js',
   'modules/ddd-wire-v1.js','modules/ddd-editor-v1.css'];
@@ -337,7 +338,7 @@ try {
       await page.setViewportSize({width,height});await settle(520);await draws();
       const view=await measure();
       assert.equal(await controls.count(),5,'camera, tracking, motion, view and Pose Studio at '+width);
-      assert.equal(await locator('.ddd-metrics > :visible').count(),6,'status bar at '+width);
+      assert.equal(await locator('.ddd-metrics > :visible').count(),8,'status bar at '+width);
       check(view.overflow<=1 && view.height<=1 && !view.clipped && !view.overlap && view.joins===4 &&
         view.wires.length===3 && correct(view),'cards, controls and live icon connectors fit '+width);
       assert.ok(await dimmed(),'subdued cards at '+width);
@@ -1047,6 +1048,65 @@ try {
     await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));
     await open();await camera.waitFor();
     assert.doesNotMatch(await report(),/Previous MediaPipe attempt|MediaPipe body frames/);
+  });
+  await suite('Connected equipment and Chat model choices',async check=>{
+    let owned=false,connected=true,bad=false,inventories=0;
+    const connectedHtml=html.replace('</body>',
+      '<link rel="stylesheet" href="/coding-canvas-sidebar-v1.css"><div hidden data-chat-model-owner="7"><span>Agent Chat</span><button id="vp3AgentChatModel">Automatic</button></div>'+
+      '<script src="/chat-model-picker-v1.js"></script></body>').replace('debugCanvas:',
+      'csrf:"test",connections:{owner:7,url:"/api/ddd-connections-v1.php",inventory:"/api/homeserver-model-inventory-v1.php"},debugCanvas:');
+    await page.route(origin+'/',route=>route.fulfill({contentType:'text/html',body:connectedHtml}));
+    await page.route(origin+'/api/ddd-connections-v1.php',route=>{
+      const data=new URLSearchParams(route.request().postData());
+      assert.equal(data.get('csrf_token'),'test');assert.equal(data.get('owner'),'7');
+      if(bad)return route.fulfill({status:503,json:{ok:false}});
+      const home={connected,inventory:connected,state:connected?'Connected':'Offline',brain:connected,transport:'VP3 HTTPS',
+        installed:'1.4.1',latest:'1.5.0',seen:new Date().toISOString(),update:'Update available',settings:'/settings-homeserver.php'};
+      const hardware=owned?{state:'1/1 online',count:1,devices:[{name:'Entryway',product:'Welcome mat',state:'Connected',
+        setup:'installed',firmware:'1.2.3',sdk:'2.0.0',contact:new Date().toISOString(),report:new Date().toISOString(),
+        revision:'A',current_revision:'B',url:'/chat.php?hardware_owned=1&hardware_unit_id=one'}]}:
+        {count:0,state:'None owned',products:[{title:'Audio starter kit',price:'USD 89.00',url:'/shop.php?item=kit'},
+          {title:'Camera kit',price:'Request a quote',url:'/chat.php?hardware_store=1&hardware_item=camera'}]};
+      hardware.manage='/chat.php?hardware_owned=1';
+      return route.fulfill({json:{ok:true,owner:7,agent:2,pref:'auto',home,hardware,checked:new Date().toISOString(),
+        cloud:[{provider:'anthropic',funding:'own_key',model:'example-cloud',label:'Cloud example'}]}});
+    });
+    await page.route(origin+'/api/homeserver-model-inventory-v1.php',route=>{
+      inventories++;
+      return route.fulfill({json:{ok:true,inventory:{state:'reported',chat_models:[{model:'small:7b',proof:'SECRET_PIN'},{model:'large:14b',proof:'SECOND'}]}}});
+    });
+    names=['tasks','research','commerce'];phase='Prepare morning briefing';percent=75;fault=0;wrong=false;failAsset=false;
+    adjustSnapshot=value=>value;
+    await page.setViewportSize({width:1440,height:900});await page.reload();await open();
+    const panel=locator('.ddd-inspect'),inside=locator('.ddd-connection-body');
+    await locator('[data-do=home] small:text-is("Connected")').waitFor();
+    await locator('.pose-dots').waitFor();await click('expand');await settle(600);
+    check(await locator('.ddd-metrics > :visible').count()===8 && await locator('.ddd-motion').isVisible() && inventories===0,'live status without inventory traffic');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/connected.png'});
+    await click('home');await inside.getByText('Update available').waitFor();
+    check((await inside.innerText()).includes('1.4.1')&&await inside.locator('a').getAttribute('href')===origin+'/settings-homeserver.php','installed version and latest release');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/server.png'});
+    await click('dismiss');await click('hardware');await inside.getByText('Audio starter kit').waitFor();
+    check((await inside.locator('a.ddd-product').evaluateAll(all=>all.map(n=>n.getAttribute('href')))).join()===origin+'/shop.php?item=kit,'+origin+'/chat.php?hardware_store=1&hardware_item=camera','actual product destinations');
+    if(process.env.DDD_QA)await page.screenshot({path:process.env.DDD_QA+'/store.png'});
+    owned=true;await locator('[data-refresh-connections]').click();await inside.getByText('1.2.3').waitFor();
+    check(await inside.locator('.ddd-product').count()===0&&(await inside.innerText()).includes('Store revision B'),'paired hardware replaces products');
+    const report=await locator('[data-initiative-debug-report]').textContent();
+    check(report.includes('HomeServer · Connected')&&report.includes('Hardware · 1/1 online')&&!report.includes('Entryway')&&!report.includes('SECRET_PIN'),'minimal status in report');
+    await page.setViewportSize({width:390,height:844});await draws();
+    check(await panel.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().right<=innerWidth),'phone modal fit');
+    bad=true;await locator('[data-refresh-connections]').click();await inside.getByText(/records are unavailable/).waitFor();
+    check(!await inside.locator('a').count(),'failed read never offers products');
+    bad=false;await click('dismiss');await locator('[data-initiative-debug-close]').click();
+    const picker=locator('#vp3AgentChatModel'),menu=locator('.vp3-model-menu');
+    await picker.click();await menu.getByText('large:14b',{exact:true}).click();
+    const selection=()=>page.evaluate(()=>VP3ChatModelV1.selection());
+    check((await selection()).model==='large:14b'&&(await selection()).route==='homeserver','individual HomeServer model');
+    await picker.click();await menu.getByText('Cloud example',{exact:true}).click();
+    check((await selection()).provider==='anthropic'&&(await selection()).route==='vp3_cloud','explicit Cloud even with HomeServer online');
+    connected=false;await picker.click();await menu.getByText('Offline',{exact:true}).waitFor();
+    check(!await menu.getByText('small:7b',{exact:true}).count()&&await menu.getByText('Cloud example',{exact:true}).isVisible(),'remove stale inventory, keep Cloud');
+    await menu.getByText('Automatic',{exact:true}).click();assert.equal(await selection(),null);
   });
   assert.deepEqual(errors,[]);
   console.log('DDD_LIVE=PASS ('+sections.length+' sections, '+sections.reduce((n,s)=>n+s[1],0)+' checks)');

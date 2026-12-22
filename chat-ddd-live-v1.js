@@ -662,13 +662,15 @@ function drawWires(root, strip, frame) {
 
 const timeText = seconds => seconds < 60 ? seconds + 's' :
   (seconds>=3600 ? Math.floor(seconds/3600)+'h ' : '') + Math.floor(seconds/60)%60+'m';
-const metricData = frame => [
+const metricData = (frame,links) => [
   frame.worker ? ['TriangleAlert','Worker '+frame.worker,frame.workerInfo.title] :
     ['Timer','Uptime '+timeText(frame.uptime),frame.workerInfo.title+' · View server checks'],
   ['Activity','Latency '+ms(frame.latency),'Most recent response · '+frame.latencySource],
   ['Users',frame.active.length+' active specialist'+(frame.active.length===1?'':'s'),'Verified active work'],
   ['Hourglass',frame.waiting+' pending','Specialists waiting for a next step'],
   ['Coins','API cost '+frame.cost,'30-day ledger estimate. + means some requests are unpriced.'],
+  ['Monitor','HomeServer','HomeServer connection and updates','home',links.home.state],
+  ['Cpu','Hardware','Hardware connections and updates','hardware',links.hardware.state],
   [frame.incidentCount?'TriangleAlert':'CircleCheck',frame.incidentCount?
     frame.incidentCount+' to review':'Recovery', 'View failures, server checks and verified recoveries']
 ];
@@ -696,7 +698,7 @@ function renderEvent(item,slot=null) {
   node.append(heading,time,text);
   return node;
 }
-function showProfile(root, frame, cid) {
+function showProfile(root, frame, cid, links) {
   const $ = selector=>root.querySelector(selector);
   const set = (where,value)=>{const node=$(where);node.textContent=value;node.title=value;};
   set('.ddd-profile strong',frame.name);
@@ -752,14 +754,18 @@ function showProfile(root, frame, cid) {
   const metrics=$('.ddd-metrics');
   metrics.toggleAttribute('data-worker-warning',!!frame.worker);
   metrics.toggleAttribute('data-issues',!!frame.incidentCount);
-  metricData(frame).forEach(([symbol,title,tooltip],index)=>{
-    const key=index===0?'worker':index===5?'recovery':'';
+  metricData(frame,links).forEach(([symbol,title,tooltip,connection,state],index)=>{
+    const key=connection||(index===0?'worker':index===7?'recovery':'');
     const label=metrics.children[index]||el(key?'button':'span','');
     if (key) {
       label.type='button';label.dataset.do=key;label.setAttribute('aria-haspopup','dialog');
-      label.setAttribute('aria-label',title+' · '+tooltip);
+      label.setAttribute('aria-label',title+' · '+(state||tooltip));
     }
     label.title=tooltip;label.innerHTML=icon(symbol);label.append(title);
+    if(connection){
+      label.dataset.connected=String(connection==='home'?links.home.connected===true:parseInt(state,10)>0&&state.includes('/'));
+      label.append(el('small','',state));
+    }
     if (!label.parentNode) metrics.append(label);
   });
 }
@@ -941,7 +947,7 @@ export function mount(panel,options) {
       }
     }
     strip.update(frame,seek);
-    showProfile(root,frame,options.conversationId);
+    showProfile(root,frame,options.conversationId,links);
     if (seek || frame.events!==before?.events) {
       const chats=$('.ddd-chats');
       const bubbles=latestChannels(frame.events);
@@ -1132,7 +1138,7 @@ export function mount(panel,options) {
     if (btn?.dataset.specialist) diagnostics(btn.dataset.specialist);
     if (btn?.dataset.event) inspect(logItems.find(v=>v.key===btn.dataset.event));
   });
-  on(detail,'close',()=>{logItems=[];});
+  on(detail,'close',()=>{logItems=[];connectionPanel='';});
   on(detail,'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   on($('.ddd-filter select'),'change',e=>{filter=e.target.value;displayList();});
   on($('input'),'input',e=>choose(frames.findLast(f=>f.now<=Number(e.target.value)) || frames[0]));
@@ -1149,6 +1155,7 @@ export function mount(panel,options) {
     switch (btn.dataset.do) {
       case 'recovery': recoveryList();break;
       case 'worker': inspect(current.workerInfo);break;
+      case 'home': case 'hardware': openConnection(btn.dataset.do);break;
       case 'assessment': {
         const info=current.assessmentInfo;
         inspect({...info,type:'ob1',title:'Assessment'+(info.run?' · Run '+info.run:'')});
@@ -1172,6 +1179,118 @@ export function mount(panel,options) {
       case 'details': diagnostics();break;
     }
   });
+  const unavailable=state=>({home:{state},hardware:{state}});
+  let links=unavailable(options.connections?'Checking…':'Unavailable'),linkRequest,connectionPanel='';
+  const displayTime=iso=>iso&&Number.isFinite(Date.parse(iso))?new Date(iso).toLocaleString():'Not reported';
+  function connectionReport(){
+    const home=links.home;
+    return ['Current connections · '+displayTime(links.checked),
+      ['HomeServer',home.state,home.transport,home.installed&&'Installed '+home.installed,
+        home.latest&&'Latest '+home.latest,home.update,home.seen&&'Last seen '+displayTime(home.seen)].filter(Boolean).join(' · '),
+      'Hardware · '+links.hardware.state,
+      ...(links.hardware.devices||[]).map((unit,i)=>['Unit '+(i+1),unit.state,unit.firmware&&'Firmware '+unit.firmware,
+        unit.sdk&&'SDK '+unit.sdk,unit.contact&&'Last contact '+displayTime(unit.contact)].filter(Boolean).join(' · '))
+    ].join('\n');
+  }
+  function connectionLink(value,label,kind='ddd-settings'){
+    if(!value)return '';
+    const url=new URL(value,location.href);
+    if(url.origin!==location.origin||!['http:','https:'].includes(url.protocol))return '';
+    const link=el('a',kind,label);
+    link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';
+    link.addEventListener('click',event=>event.stopPropagation());
+    return link;
+  }
+  function facts(rows){
+    const list=el('dl','ddd-facts');
+    for(const [name,value] of rows)list.append(el('dt','',name),el('dd','',value||'Not reported'));
+    return list;
+  }
+  function describeConnection(){
+    const body=detail.querySelector('.ddd-connection-body');
+    if(!body||!connectionPanel)return;
+    const data=links[connectionPanel];
+    body.replaceChildren();
+    if(data.state==='Unavailable'){
+      body.append(el('p','ddd-next','Connection records are unavailable. Refresh to try again.'));return;
+    }
+    if(connectionPanel==='home'){
+      body.append(facts([['Connection',data.state],['Transport',data.transport],['Last seen',displayTime(data.seen)],
+        ['Installed version',data.installed],['Latest stable',data.latest],['Update status',data.update],
+        ['Agent Brain',data.brain?'Ready':'Unavailable']]),connectionLink(data.settings,'Open HomeServer settings'));
+    }else{
+      if(data.state==='Registering')body.append(el('p','ddd-next','Your purchase is being registered. Open My hardware to finish setup.'));
+      else if(data.count===0){
+        body.append(el('p','ddd-caption','No hardware purchases are registered to this account.'),
+          el('h4','ddd-group-title','Available in the VP3 Store'));
+        if(!data.products?.length)body.append(el('p','ddd-next','No products are currently available.'));
+        for(const product of data.products||[]){
+          const link=connectionLink(product.url,product.title,'ddd-issue ddd-product');
+          if(link){link.append(el('strong','',product.price+' ↗'));body.append(link);}
+        }
+      }else{
+        body.append(el('p','ddd-caption',data.count+' registered · '+data.state));
+        for(const unit of data.devices||[]){
+          const hardware=unit.revision&&unit.current_revision?
+            unit.revision===unit.current_revision?'Matches current hardware revision':'Store revision '+unit.current_revision:'Not reported';
+          body.append(connectionLink(unit.url,unit.name+' ↗','ddd-unit-link'),
+            facts([['Product',unit.product],['Connection',unit.state],['Setup',unit.setup],
+              ['Last contact',displayTime(unit.contact)],['Last report',displayTime(unit.report)],
+              ['Reported firmware',unit.firmware],['Reported SDK',unit.sdk],['Hardware revision',unit.revision],
+              ['Revision check',hardware]]));
+        }
+        body.append(el('p','ddd-caption','Firmware update status is unverified. VP3 has no published firmware version to compare.'));
+        if(data.count>data.devices.length)body.append(el('p','ddd-caption','Showing the latest '+data.devices.length+' units. Open My hardware for the full list.'));
+      }
+      body.append(connectionLink(data.manage,'Open My hardware'));
+    }
+  }
+  async function refreshConnections(){
+    if(!options.connections||!options.live())return;
+    linkRequest?.abort();
+    const request=linkRequest=new AbortController();
+    const timeout=setTimeout(()=>request.abort(),8500);
+    const {owner,url}=options.connections;
+    const action=connectionPanel==='hardware'?'hardware':'status';
+    const refresh=detail.querySelector('[data-refresh-connections]');
+    if(refresh){refresh.disabled=true;refresh.textContent='Checking…';}
+    let next;
+    try{
+      const endpoint=new URL(url,location.href);
+      if(endpoint.origin!==location.origin)throw new Error();
+      const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:request.signal,
+        body:new URLSearchParams({action,owner,csrf_token:options.csrf})});
+      const item=await response.json();
+      if(!response.ok||!item.ok||item.owner!==owner||!item.home?.state||!item.hardware?.state)throw new Error();
+      next=item;
+    }catch{next=unavailable('Unavailable');}
+    finally{clearTimeout(timeout);}
+    if(request!==linkRequest||signal.aborted||!options.live())return;
+    links=next;linkRequest=null;
+    if(refresh){refresh.disabled=false;refresh.textContent='Refresh status';}
+    const time=detail.querySelector('.ddd-connection-time');
+    if(time)time.textContent=links.checked?'Checked '+displayTime(links.checked):'Check failed';
+    describeConnection();
+    if(current)showProfile(root,current,options.conversationId,links);
+    options.connectionChanged?.();
+  }
+  function openConnection(key){
+    connectionPanel=key;
+    detail.querySelector('h3').textContent=key==='home'?'HomeServer connection':'Hardware connections';
+    const row=el('div','ddd-row');
+    const refresh=el('button','ddd-link-refresh','Refresh status');
+    refresh.type='button';refresh.dataset.refreshConnections='';
+    refresh.addEventListener('click',refreshConnections);
+    row.append(el('span','ddd-caption ddd-connection-time','Checking current status…'),refresh);
+    detail.querySelector('.ddd-inside').replaceChildren(row,el('div','ddd-connection-body'));
+    detail.showModal();detail.scrollTop=0;
+    if(options.connections)void refreshConnections();
+    else{refresh.disabled=true;describeConnection();}
+  }
+  on(header.querySelector('[data-initiative-debug-refresh]'),'click',refreshConnections);
+  const linkTimer=options.connections?setInterval(()=>{if(!connectionPanel&&!linkRequest)void refreshConnections();},20000):0;
+  if(options.connections)void refreshConnections();
+
   const clockTimer=setInterval(()=>{
     if (!current || paused || root.hidden || !options.live()) return;
     const now=Date.now();
@@ -1185,6 +1304,7 @@ export function mount(panel,options) {
   },1000);
   function destroy() {
     stopPlayback();
+    clearInterval(linkTimer);linkRequest?.abort();
     clearInterval(clockTimer);scope.abort();observer.disconnect();cancelAnimationFrame(raf);
     if (detail.open) detail.close();
     detail.remove(); root.remove();back.remove();tag.remove();mark.remove();badge.remove();
@@ -1192,5 +1312,5 @@ export function mount(panel,options) {
     old.hidden=false; panel.classList.remove('ddd','ddd-details');
     frames=[]; events=[];current=paused=null;known.clear();
   }
-  return {update,destroy,diagnostics};
+  return {update,destroy,diagnostics,connectionReport};
 }
