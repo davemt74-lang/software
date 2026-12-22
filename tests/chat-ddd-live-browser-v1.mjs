@@ -78,12 +78,14 @@ async function measure() {
     const box=node=>node.getBoundingClientRect();
     const rail=box(root.querySelector('.ddd-rail'));
     const body=box(root.querySelector('.ddd-person'));
+    const expanded=root.classList.contains('ddd-expanded');
     const wires=[...root.querySelectorAll('.ddd-flow')].map(g=>{
       const id=g.dataset.wire.slice(7);
-      const tile=box(root.querySelector('.ddd-tile[data-id="'+id+'"] .ddd-wave'));
+      const tile=box(root.querySelector('.ddd-tile[data-id="'+id+'"] '+(expanded?'.ddd-icon':'.ddd-wave')));
       const p=g.querySelector('path'), start=p.getPointAtLength(0), end=p.getPointAtLength(p.getTotalLength());
       const x=tile.x+tile.width/2;
-      return {id,visible:x>=rail.left&&x<=rail.right,aligned:Math.abs(start.x+box(root).x-x)<1,
+      return {id,visible:x>=rail.left&&x<=rail.right,aligned:Math.abs(start.x+box(root).x-x)<1 &&
+        (!expanded || Math.abs(start.y+box(root).y-tile.bottom)<1),
         attached:end.x+box(root).x>=body.left&&end.x+box(root).x<=body.right&&end.y+box(root).y>body.y&&end.y+box(root).y<body.bottom};
     });
     const rects=[...root.querySelectorAll('.ddd-bubble')].map(box);
@@ -91,7 +93,7 @@ async function measure() {
     const runtimeFits=[...root.querySelectorAll('.ddd-state span,.ddd-state b')].every(n=>n.scrollWidth<=n.clientWidth+1);
     return {width:innerWidth, runtimeFits, overflow:dialog.scrollWidth-dialog.clientWidth, height:dialog.scrollHeight-dialog.clientHeight,
       overlap, wires, joins:root.querySelectorAll('.ddd-lead').length,
-      clipped:rects.some(r=>r.left<0||r.right>innerWidth||r.bottom>box(root.querySelector('.ddd-replay')).top)};
+      clipped:rects.some(r=>r.left<0||r.right>innerWidth||r.bottom>box(root.querySelector(expanded?'.ddd-motion':'.ddd-replay')).top)};
   });
 }
 page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
@@ -319,6 +321,38 @@ try {
     check(await dashboard.evaluate(n=>n.getAnimations({subtree:true}).length===0),'reduced motion');
     check(await wires()===3 && await locator('[data-do=motion]').isDisabled(),'still connections');
     await page.emulateMedia({reducedMotion:'no-preference'});await draws();
+  });
+  await suite('Expanded wireframe',async check=>{
+    const stage=locator('.ddd-stage'),before=await stage.boundingBox();
+    const controls=locator('.ddd-motion :is([data-camera],[data-pipe],[data-animation],[data-angle],[data-editor]):visible');
+    const bubbles=locator('.ddd-bubble');
+    const dimmed=()=>bubbles.evaluateAll(nodes=>nodes.length===4 && nodes.every(n=>Number(getComputedStyle(n).opacity)<1));
+    await click('expand');await page.mouse.move(2,2);await draws();
+    check(!await locator('.ddd-replay:visible,.ddd-strip > .ddd-row:visible,.ddd-info:visible,.ddd-events:visible').count(),'hide replay, strip heading, settings and sidebars');
+    check(!await locator('.ddd-wave:visible,.ddd-tile span:visible').count() && await locator('.ddd-tile').evaluateAll(nodes=>
+      nodes.every(n=>n.title && n.title===n.getAttribute('aria-label') && n.querySelector('.ddd-icon').getBoundingClientRect().width>0)),
+      'icon-only buttons retain names and tooltips');
+    check((await locator('.ddd-strip').boundingBox()).height<=44 && (await stage.boundingBox()).height>before.height,'reclaim space for wireframe');
+    for(const [width,height] of [[1536,1024],[390,844],[320,568]]) {
+      await page.setViewportSize({width,height});await settle(520);await draws();
+      const view=await measure();
+      assert.equal(await controls.count(),5,'camera, tracking, motion, view and Pose Studio at '+width);
+      assert.equal(await locator('.ddd-metrics > :visible').count(),6,'status bar at '+width);
+      check(view.overflow<=1 && view.height<=1 && !view.clipped && !view.overlap && view.joins===4 &&
+        view.wires.length===3 && correct(view),'cards, controls and live icon connectors fit '+width);
+      assert.ok(await dimmed(),'subdued cards at '+width);
+      if(process.env.DDD_QA) await page.screenshot({path:process.env.DDD_QA+'/expanded-'+width+'.png'});
+    }
+    await page.setViewportSize({width:1536,height:1024});await draws();
+    await bubbles.first().hover();
+    check(await bubbles.first().evaluate(n=>getComputedStyle(n).opacity==='1'),'hover restores contrast');
+    await page.mouse.move(2,2);await page.keyboard.press('Tab');await bubbles.first().focus();
+    check(await bubbles.first().evaluate(n=>getComputedStyle(n).opacity==='1'),'keyboard focus restores contrast');
+    await click('expand');await settle(500);await draws();
+    check(await locator('.ddd-replay').isVisible() && await locator('[data-do=motion]').isVisible() &&
+      await locator('.ddd-tile span').first().isVisible() && await locator('.ddd-wave').first().isVisible(),'restore replay, names and waveforms');
+    check(await controls.count()===5 && await bubbles.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).opacity==='1')) &&
+      await wires()===3 && correct(await measure()),'restore full contrast and waveform connections');
   });
   await suite('Active specialist slider',async check=>{
     names=['development'];phase='Review source changes';percent=42;
@@ -937,6 +971,10 @@ try {
     await locator('.ddd-motion [data-viewfinder]').click();
     await preview.waitFor({state:'visible'});
     assert.equal(await preview.evaluate(el=>el.width),360);
+    await click('expand');await draws();
+    assert.ok(await preview.isVisible() && await checked() && await locator('.ddd-motion [data-viewfinder]').isVisible());
+    await click('expand');await draws();
+    assert.ok(await checked() && await preview.isVisible() && await page.evaluate(()=>probe.starts===1 && probe.stops===0));
     await locator('.ddd-motion [data-viewfinder]').click();
     assert.ok(await preview.isHidden()&&await preview.evaluate(el=>el.width===0));
     check(await checked()&&await page.evaluate(()=>probe.loads===1&&probe.options.outputSegmentationMasks&&probe.closed>=2),'one tracker, mask and result cleanup');

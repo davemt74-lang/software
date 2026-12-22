@@ -593,7 +593,7 @@ function slider(root, roster, onMove, reduced, signal) {
 
 
 // Paths live in the same coordinate space as the scrolling scene. Measure the
-// actual waveform, bubble and image boxes after scrolling, zoom and rotation.
+// visible specialist source, bubble and image boxes after scrolling, zoom and rotation.
 const anchors = [[.41,.08],[.596,.216],[.255,.405],[.731,.54],[.488,.32],[.61,.4],[.35,.215]];
 function drawWires(root, strip, frame) {
   if (!frame || root.hidden || !root.isConnected) return;
@@ -630,18 +630,22 @@ function drawWires(root, strip, frame) {
       c.setAttribute('cy',y);
     }
   }
+  const expanded = root.classList.contains('ddd-expanded');
   for (const [i,item] of active.entries()) {
-    const wave = strip.cells.get(item.id).querySelector('.ddd-wave').getBoundingClientRect();
-    const x = wave.left+wave.width/2-origin.left, y = wave.top+wave.height*.65-origin.top;
+    const source = strip.cells.get(item.id).querySelector(expanded ? '.ddd-icon' : '.ddd-wave').getBoundingClientRect();
+    const x = source.left+source.width/2-origin.left;
+    const y = (expanded ? source.bottom : source.top+source.height*.65)-origin.top;
     const [endX,endY] = point(dock[i%dock.length]);
     const side = x < origin.width/2 ? -1 : 1;
     const margin = Math.min(origin.width*.47,goal.width*.5+14+(side<0?active.length-i-1:i)*14);
     const bend = origin.width*.5 + side*margin;
     const shoulder = goal.bottom-origin.top-20;
-    const apex = Math.min(32,(shoulder-y)*.35);
+    // The compact strip leaves very little space above the objective.
+    const apex = Math.min(expanded ? 8 : 32,(shoulder-y)*.35);
     const underGoal = origin.width < 611;
+    const turn = shoulder + (expanded && underGoal ? 21 : 32);
     const d = ['M',x,y,'C',x,y+apex,bend,y+apex,bend,shoulder,
-      'C',bend,shoulder+32,underGoal?endX:endX+side*56,underGoal?shoulder+32:endY-5,endX,endY].join(' ');
+      'C',bend,turn,underGoal?endX:endX+side*56,underGoal?turn:endY-5,endX,endY].join(' ');
     paths.push(['energy-'+item.id,d,strip.cells.get(item.id).style.getPropertyValue('--tone'),endX,endY,true]);
   }
   for (const bubble of root.querySelectorAll('.ddd-bubble')) {
@@ -1154,9 +1158,10 @@ export function mount(panel,options) {
       case 'pause': choose(paused?null:current);break;
       case 'expand': {
         const expanded=root.classList.toggle('ddd-expanded');
-        btn.title=expanded?'Restore sidebars':'Expand live ticker';
+        btn.title=expanded?'Restore full dashboard':'Expand live ticker';
         btn.setAttribute('aria-label',btn.title);
         btn.innerHTML=icon(expanded?'Minimize2':'Maximize2');
+        requestDraw();
         break;
       }
       case 'back': choose(frames.findLast(f=>f.now<current.now)||frames[0]);break;
