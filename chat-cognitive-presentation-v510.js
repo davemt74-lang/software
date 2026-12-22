@@ -1552,8 +1552,10 @@
     }
     if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
       if(Number.isSafeInteger(health.pickup_run_id)&&health.pickup_run_id>0)rows.push(['Queue pickup','Approved run '+health.pickup_run_id+' · worker rechecks eligibility']);
-      const shared=minute.expected_seconds===900||minute.launch?.source==='quarter_hour';
-      rows.push([shared?'15-minute worker':minute.state==='never_seen'?'Scheduled short worker':'One-minute worker',minute.state.replaceAll('_',' ')],
+      const period=minute.launch?.source==='quarter_hour'?900:minute.launch?.source==='five_minutes'?300:
+        minute.launch?.source==='arguments'?60:minute.expected_seconds;
+      const shared=[300,900].includes(period);
+      rows.push([shared?(period/60)+'-minute worker':minute.state==='never_seen'?'Scheduled short worker':'One-minute worker',minute.state.replaceAll('_',' ')],
         ['Last complete short pass',time(minute.last_success)]);
       if(Number.isSafeInteger(minute.interval_seconds)&&minute.interval_seconds>0)
         rows.push(['Last two completed short passes',minute.interval_seconds+' seconds apart'+(minute.cadence_verified?' · recent':'')]);
@@ -1570,8 +1572,8 @@
         }
       }
       const launch=minute.launch;
-      if(['arguments','quarter_hour'].includes(launch?.source))
-        rows.push(['Scheduled startup method',launch.source==='quarter_hour'?'Shared hosting · 15 minutes':'Worker with --executor=minute']);
+      if(['arguments','five_minutes','quarter_hour'].includes(launch?.source))
+        rows.push(['Scheduled startup method',shared?'Short pass · every '+(period/60)+' minutes':'Worker with --executor=minute']);
       const stages={bootstrap:'Starting Cloud',database:'Connecting to database',delivery:'Checking alerts',lock:'Acquiring worker lock',sweep:'Running scheduled work',result:'Recording result',invalid_loop:'Invalid --loop option',unreadable:'Unreadable checkpoint',unrecorded:'No startup recorded'};
       if(Object.hasOwn(stages,launch?.stage)){
         rows.push(['Short worker started',time(launch.at)],['Last scheduled checkpoint',stages[launch.stage]]);
@@ -1581,8 +1583,8 @@
       if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check',
         launch?.stage==='invalid_loop'?'Remove --loop from the scheduled job.':
         Number.isInteger(launch?.age)&&launch.age<=150?'Worker started. Check the last checkpoint and cron output for completion.':
-        shared?'Verify the agent-scheduled-worker-v1.php job every 15 minutes, PHP path and cron output.':
-        'Check Background delivery in Admin. Shared hosting can use agent-scheduled-worker-v1.php every 15 minutes. Only schedule one short worker.']);
+        shared?'Verify the agent-scheduled-worker-v1.php job every '+(period/60)+' minutes, PHP path and cron output.':
+        'Check Background delivery in Admin. The default agent-scheduled-worker-v1.php command expects a five-minute schedule. Only schedule one short worker.']);
     }
     rows.push(...initiativeDebugCheckRows(health.runtime_diagnostic,'Runtime status check','Runtime database code'));
     if (initiativeDebugValues.policy_reason.includes(health.policy_reason)) rows.push(['AI service policy',health.policy_reason]);
@@ -2453,7 +2455,7 @@
       const state=check.state==='completed'&&check.verified_run_id!==check.run_id?'unverified':check.state;
       const facts=['OB1 check',hasRun?'Run '+check.run_id:'No run recorded',state.replaceAll('_',' ')];
       if(hasRun&&Number.isFinite(Date.parse(check.run_at)))facts.push('Run time '+initiativeDebugTime(check.run_at));
-      for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],[check.schedule_seconds===900?'15-minute worker':'Minute worker','minute']]){
+      for(const [label,key] of [['Chat wake','wake'],['Server worker','worker'],[[300,900].includes(check.schedule_seconds)?(check.schedule_seconds/60)+'-minute worker':'Minute worker','minute']]){
         if(typeof check[key]==='string'&&/^[a-z_]{2,32}$/.test(check[key]))facts.push(label+' '+check[key].replaceAll('_',' '));
       }
       if(Number.isFinite(Date.parse(check.last_sweep)))facts.push('Last sweep '+initiativeDebugTime(check.last_sweep));

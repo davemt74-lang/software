@@ -158,6 +158,17 @@ observer_check(vp3_minute_status_v1($clock+131,$healthRoot)['state']==='overdue'
 observer_check(vp3_minute_status_v1($clock-40,$healthRoot)['state']==='unknown','future evidence cannot claim readiness');
 observer_check(!$busy['cadence_verified'],'a busy invocation does not constitute a second pass');
 vp3_minute_observe_v1('completed',$clock-19,$healthRoot);
+$five=$healthRoot.'/five';
+mkdir($five,0700);
+vp3_minute_observe_v1('completed',$clock-620,$five,false,300);
+vp3_minute_observe_v1('completed',$clock-320,$five,false,300);
+agent_worker_health_observe_v1(true,$five,$clock-318);
+$fiveStatus=vp3_minute_status_v1($clock,$five);
+observer_check($fiveStatus['cadence_verified']&&$fiveStatus['expected_seconds']===300&&$fiveStatus['interval_seconds']===300
+    &&agent_worker_health_read_v1($five,$clock)['state']==='fresh','two genuine five-minute runs verify the short worker');
+observer_check(vp3_minute_status_v1($clock+71,$five)['state']==='overdue','five-minute mode still detects missed runs');
+vp3_minute_observe_v1('completed',$clock-260,$five,false,300);
+observer_check(!vp3_minute_status_v1($clock,$five)['cadence_verified'],'a one-minute gap cannot verify a five-minute schedule');
 $shared=$healthRoot.'/shared';
 mkdir($shared,0700);
 vp3_minute_observe_v1('completed',$clock-1820,$shared,false,900);

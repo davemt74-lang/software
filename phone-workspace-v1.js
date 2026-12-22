@@ -4643,7 +4643,7 @@
     const delivery=state?.delivery_status,notifications=state?.notification_health;
     const labels={never_seen:'No check-in',observed:'Checked in',stale:'Stale',completed:'Completed',overdue:'Overdue',limited:'Partial',
       busy:'Busy',failed:'Failed',processing:'Processing',idle:'Idle',dispatch:'Dispatch mode',prepare:'Preparation only'};
-    for(const [label,w] of [[delivery?.minute?.expected_seconds===900?'15-minute worker':'One-minute worker',delivery?.minute],['Backup sweep',delivery?.minute_backup],['Scheduled calls',state?.schedule_worker],
+    for(const [label,w] of [[[300,900].includes(delivery?.minute?.expected_seconds)?(delivery.minute.expected_seconds/60)+'-minute worker':'One-minute worker',delivery?.minute],['Backup sweep',delivery?.minute_backup],['Scheduled calls',state?.schedule_worker],
       ['Recordings',state?.processing_worker],['Push notifications',notifications?.worker]]){
       const key=w?.state;
       const detail=join(number(w?.age)?w.age+'s at check':'',number(w?.duration_ms)?w.duration_ms+' ms':'',
@@ -4856,7 +4856,7 @@
     if(minute&&Object.hasOwn(states,minute.state)){
       const age=Number.isSafeInteger(minute.age)?' · '+minute.age+'s ago':'';
       const duration=Number.isSafeInteger(minute.duration_ms)?' · '+minute.duration_ms+' ms':'';
-      pairs.push([minute.expected_seconds===900?'15-minute worker':'One-minute worker',states[minute.state]+age+duration]);
+      pairs.push([[300,900].includes(minute.expected_seconds)?(minute.expected_seconds/60)+'-minute worker':'One-minute worker',states[minute.state]+age+duration]);
       if(minute.last_success&&displayTime(minute.last_success))pairs.push(['Last complete short pass',displayTime(minute.last_success)]);
     }
     const results={not_subscribed:'No subscription',subscribed:'Subscribed',upgrade_required:'Database upgrade needed',queued:'Queued',retry:'Retry scheduled',accepted:'Provider accepted',shown:'Browser accepted · display unconfirmed',opened:'Test opened',not_displayed:'Device could not display',expired:'Expired',sending:'Sending',claimed:'Claimed',failed:'Failed',uncertain:'Outcome uncertain',cancelled:'Cancelled',unavailable:'Unavailable',unknown:'Unknown'};

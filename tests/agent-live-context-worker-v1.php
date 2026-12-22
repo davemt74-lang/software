@@ -173,8 +173,13 @@ $fixed=live_worker_run('agent-scheduled-worker-v1.php',$brainFile);
 $fixedReport=json_decode(trim($fixed['output']),true,32,JSON_THROW_ON_ERROR);
 require_once $production.'/includes/agent-worker-health-v1.php';
 $receipt=vp3_minute_launch_v1(time(),$workerRoot.'/private/runtime-v125/workers');
-live_worker_check($fixed['exit']===0&&$fixedReport['executor']==='minute'&&$receipt['stage']==='result'&&$receipt['source']==='quarter_hour',
+live_worker_check($fixed['exit']===0&&$fixedReport['executor']==='minute'&&$receipt['stage']==='result'&&$receipt['source']==='five_minutes',
     'with arguments disabled the dedicated script still completes the same single pass and reports its origin');
+
+$fixed15=live_worker_run('agent-scheduled-worker-v1.php',$brainFile,'minute',['--interval=15']);
+$receipt15=vp3_minute_launch_v1(time(),$workerRoot.'/private/runtime-v125/workers');
+live_worker_check($fixed15['exit']===0&&$receipt15['source']==='quarter_hour','a configured 15-minute pass is labelled separately');
+live_worker_check(live_worker_run('agent-scheduled-worker-v1.php',$brainFile,'minute',['--interval=2'])['exit']===2,'reject ambiguous schedule overrides');
 
 // An optional mission scheduler failure and an incomplete first-review install
 // must not prevent independent inbox and report work in the same CLI pass.

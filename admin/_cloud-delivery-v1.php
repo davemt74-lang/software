@@ -10,7 +10,9 @@ $pushReady=$pdo && vp3_gmail_push_storage_ready_v1($pdo);
 $minute=vp3_minute_status_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/workers');
 $backup=vp3_minute_status_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/workers',true);
 $launch=vp3_minute_launch_v1(time(),STONEFELLOW_ROOT.'/private/runtime-v125/workers');
-$sharedSchedule=($launch['source']??'')==='quarter_hour'||($minute['expected_seconds']??0)===900;
+$period=match($launch['source']??''){
+    'five_minutes'=>300,'quarter_hour'=>900,'arguments'=>60,default=>$minute['expected_seconds']??0,
+};
 $launchText=VP3_MINUTE_STAGES_V1[$launch['stage']]??($launch['stage']==='unreadable'?'Checkpoint unreadable':'No startup recorded');
 $minuteText=match($minute['state']){
     'never_seen'=>'No short pass recorded', 'overdue'=>'Overdue', 'completed'=>'Completed',
@@ -46,12 +48,16 @@ try {
   <details<?= empty($minute['cadence_verified'])?' open':'' ?>><summary>Verify the scheduled Cloud worker</summary>
     <p>Open Chat requests work directly. This separate, bounded pass checks due jobs, retries and mailbox scans even when Chat is closed. It does not place calls. Keep the full maintenance and profile workers.</p>
     <?php if($minuteCommand!==''): ?>
-      <p><strong>Shared hosting</strong> · Use one job every 15 minutes if your plan allows it. Set Minute to <code>12,27,42,57</code> and the other four fields to <code>*</code>. If a short worker already exists, edit it instead of adding another.</p>
+      <?php if($period): ?><p>Worker expects a run every <?= (int)($period/60) ?> min.</p><?php endif; ?>
+      <p>Use one short job. Choose an interval supported by your plan. If you already have a short worker, edit its schedule and command together. Keep Hour, Day, Month and Weekday set to <code>*</code>.</p>
+      <p><strong>5 minutes</strong> · Set Minute to <code>*/5</code> or choose five-minute offsets that avoid the full worker.</p>
       <code style="overflow-wrap:anywhere"><?= e($fixedMinute) ?></code>
-      <?php if(!$sharedSchedule): ?>
-        <p>Only on a host that permits one-minute jobs, you may use the following instead. Use <code>*</code> in all five fields. Never run both schedules.</p>
+      <details><summary>Other intervals</summary>
+        <p><strong>1 minute</strong> · Set Minute to <code>*</code>.</p>
         <code style="overflow-wrap:anywhere"><?= e($minuteCommand) ?></code>
-      <?php endif; ?>
+        <p><strong>15 minutes</strong> · Set Minute to <code>*/15</code>.</p>
+        <code style="overflow-wrap:anywhere"><?= e($fixedMinute.' --interval=15') ?></code>
+      </details>
     <?php endif; ?>
     <p>Refresh after two runs. If no startup is recorded, check the job, PHP CLI path, deployed script path and cron output.</p>
   </details>

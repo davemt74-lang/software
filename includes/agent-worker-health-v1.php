@@ -61,8 +61,8 @@ function agent_worker_health_read_v1(?string $directory=null,?int $now=null): ar
         // A later failed sweep must never be hidden by a prior good receipt.
         if($health['state']==='stale'&&$health['last_success_at']!==''&&$health['last_attempt_at']===$health['last_success_at']){
             $scheduled=vp3_minute_status_v1($clock,dirname($path));
-            if(($scheduled['expected_seconds']??0)===900&&$scheduled['state']==='completed'
-                &&empty($scheduled['completion_overdue'])&&$clock-strtotime($health['last_success_at'])<=990
+            if(in_array($scheduled['expected_seconds']??0,[300,900],true)&&$scheduled['state']==='completed'
+                &&empty($scheduled['completion_overdue'])&&$clock-strtotime($health['last_success_at'])<=$scheduled['expected_seconds']+90
                 &&strtotime($health['last_success_at'])>=strtotime($scheduled['last_success']??''))$health['state']='fresh';
         }
         return $health;
@@ -166,7 +166,7 @@ function vp3_minute_checkpoint_v1(string $directory,float $started,string $stage
             // An older run finishing after the next invocation must not hide it.
             if(is_int($last['at_us']??null)&&$last['at_us']>$at&&$last['at_us']<=microtime(true)*1000000)return true;
             $record=json_encode(['at_us'=>$at,'stage'=>$stage,
-                'source'=>defined('VP3_QUARTER_HOUR_WORKER_V1')?'quarter_hour':'arguments'],JSON_THROW_ON_ERROR);
+                'source'=>defined('VP3_SCHEDULE_SECONDS_V1')?(VP3_SCHEDULE_SECONDS_V1===900?'quarter_hour':'five_minutes'):'arguments'],JSON_THROW_ON_ERROR);
             return rewind($file)&&ftruncate($file,0)&&fwrite($file,$record)===strlen($record)&&fflush($file);
         }finally{fclose($file);}
     }catch(Throwable){return false;}
@@ -188,7 +188,7 @@ function vp3_minute_launch_v1(int $now,string $directory): array
         $at=intdiv($row['at_us'],1000000);
         if($at<=0||$at>$now)return $unknown;
         $out=['stage'=>$row['stage'],'at'=>gmdate(DATE_ATOM,$at),'age'=>$now-$at];
-        if(in_array($row['source']??null,['quarter_hour','arguments'],true))$out['source']=$row['source'];
+        if(in_array($row['source']??null,['five_minutes','quarter_hour','arguments'],true))$out['source']=$row['source'];
         return $out;
     }catch(Throwable){return $unknown;}
 }
@@ -197,7 +197,8 @@ function vp3_minute_launch_v1(int $now,string $directory): array
  * mask a missed scheduled run. Busy is a check-in, never a successful sweep. */
 function vp3_minute_observe_v1(string $outcome,float $started,?string $directory=null,bool $recovery=false,?int $expectedSeconds=null):void
 {
-    $period=!$recovery&&($expectedSeconds??(defined('VP3_QUARTER_HOUR_WORKER_V1')?900:60))===900?900:60;
+    $period=$recovery?60:($expectedSeconds??(defined('VP3_SCHEDULE_SECONDS_V1')?VP3_SCHEDULE_SECONDS_V1:60));
+    if(!in_array($period,[60,300,900],true))return;
     if(PHP_SAPI!=='cli'||!in_array($outcome,['completed','busy','limited','failed'],true))return;
     try{
         $directory??=agent_runtime_v125_dir('workers');
@@ -269,9 +270,9 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
         $previous=$row['previous_success']??0;
         $gap=is_int($previous)&&$previous>0&&$previous<$row['success']?$row['success']-$previous:null;
         $period=$row['expected_seconds']??60;
-        if(!in_array($period,[60,900],true)||($recovery&&$period!==60))return $none;
+        if(!in_array($period,[60,300,900],true)||($recovery&&$period!==60))return $none;
         $expires=$period+90;
-        $regular=$gap!==null&&($period===900?abs($gap-900)<=60:($gap>=40&&$gap<=90));
+        $regular=$gap!==null&&($period===60?($gap>=40&&$gap<=90):abs($gap-$period)<=min(60,$period/10));
         return vp3_minute_pending_v1(['state'=>$now-$row['at']>$expires?'overdue':$row['outcome'],'age'=>$now-$row['at'],
             'expected_seconds'=>$period,
             'interval_seconds'=>$gap,
