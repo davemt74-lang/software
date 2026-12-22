@@ -389,7 +389,21 @@ try {
     await page.setViewportSize({width:1536,height:1024});await draws();
     await bubbles.first().hover();
     check(await bubbles.first().evaluate(n=>getComputedStyle(n).opacity==='1'),'hover restores contrast');
-    await page.mouse.move(2,2);await page.keyboard.press('Tab');await bubbles.first().focus();
+    await page.mouse.move(2,2);
+    await bubbles.first().focus();
+    await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
+    // Refresh without taking focus. This fixture sends a new assessment
+    // on every poll, so keeping a stale card cannot pass the check.
+    const focused=await bubbles.first().elementHandle();
+    const previousKey=await focused.evaluate(n=>{
+      const key=n.dataset.event;
+      document.querySelector('[data-initiative-debug-refresh]').click();
+      return key;
+    });
+    await page.waitForFunction(()=>!document.querySelector('[data-initiative-debug-refresh]').disabled);
+    assert.ok(await focused.evaluate((n,key)=>n===document.activeElement &&
+      n.dataset.event!==key && n.matches(':focus-visible') && getComputedStyle(n).opacity==='1',previousKey),
+      'a live update must preserve keyboard focus and full contrast on the refreshed card');
     // Exercise the first frame as well as a settled card. A refresh can
     // insert a new bubble just before the keyboard reaches it.
     check(await bubbles.first().evaluate(n=>{

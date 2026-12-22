@@ -208,6 +208,7 @@
   box-shadow:0 4px 10px #2b58951c;pointer-events:auto;animation:ddd-enter .22s ease-out;
   gap:calc(7 * var(--u)) .45em;font-size:clamp(14px,17.5 * var(--u),23px);}
 .ddd .ddd-chats .ddd-bubble:hover {box-shadow:0 4px 18px #23559f26;border-color:var(--tone)}
+.ddd .ddd-chats .ddd-bubble > * {pointer-events:none}
 .ddd .ddd-bubble i,.ddd .ddd-bubble strong {color:color-mix(in srgb,var(--tone) 90%,#001549)}
 .ddd .ddd-bubble span {grid-column:1/4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:1.05em;line-height:1.23;letter-spacing:-.025em}
 .ddd .ddd-bubble[data-slot="0"] {left:2%;top:10%}
