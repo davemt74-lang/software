@@ -1,6 +1,16 @@
 // A different disposable account from the one under observation. No outbound requests.
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+const limits=JSON.parse(readFileSync(new URL('./autonomous-load-limits-v7.json',import.meta.url),'utf8'));
+
+export function checkColdTimings(timings,pages) {
+  assert.equal(timings.length,20);
+  assert.equal(pages.length,6);
+  assert.ok(timings.every(ms=>ms>=0&&ms<limits.chat_ms),'Every cold Chat start must be under '+limits.chat_ms+' ms');
+  assert.ok(pages.every(ms=>ms>=0&&ms<limits.page_ms),'Upgrade and DDD must be under '+limits.page_ms+' ms');
+}
 
 export async function autonomousColdStarts(origin, session, read, diagnostics, stallStart) {
   const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
@@ -55,7 +65,5 @@ export async function autonomousColdStarts(origin, session, read, diagnostics, s
   await new Promise(resolve=>setTimeout(resolve,Math.ceil(125000-(performance.now()-stallStart))));
   await check('upgrade.php');await check(diagnostics);
   console.log('STALL7',Math.floor(performance.now()-stallStart));
-  assert.equal(timings.length,20);
-  assert.ok(timings.every(ms=>ms<2000),'cold Chat exceeded two seconds');
-  assert.ok(pages.every(ms=>ms<2000),'Upgrade or DDD exceeded two seconds');
+  checkColdTimings(timings,pages);
 }

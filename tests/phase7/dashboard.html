@@ -192,7 +192,8 @@ function render(){
  $('audit').innerHTML=d.audit?'<h2 style="margin-bottom:10px">Certification tooling</h2><div class="list">'+Object.entries(d.audit).map(([t,checks])=>`<details><summary>${badge(Object.values(checks).filter(Boolean).length+'/10',Object.values(checks).every(Boolean)?'good':'fail')}${esc(t)}</summary>${Object.entries(checks).map(([k,v])=>line(k,badge(v?'Pass':'Fail',v?'good':'fail'))).join('')}</details>`).join('')+'</div>':'';
  const cold=Object.entries(d.cold).map(([k,v])=>{
   const series=v.all||v;
-  const info=series.length?series.filter(t=>t<2000).length+'/'+series.length+' under 2 s · '+num(Math.max(...series))+' ms max':'No samples';
+  const limit=v.all?d.load_limits.chat_ms:d.load_limits.page_ms;
+  const info=series.length?series.filter(t=>t<limit).length+'/'+series.length+' under '+num(limit/1000)+' s · '+num(Math.max(...series))+' ms max':'No samples';
   const traceRows=(v.stages||[]).map(s=>line('Run '+s.trial,[s.firstByte,s.html,s.visible,s.action].join(' / ')+' ms')).join('');
   return line(k+' · '+(v.all?'Chat':'Page'),esc(info))+(traceRows?'<details><summary>Chat timings at '+esc(k)+' px</summary><small>First byte / HTML received / Chat visible / Send usable. Elapsed from navigation in milliseconds.</small>'+traceRows+'</details>':'');
  }).join('');

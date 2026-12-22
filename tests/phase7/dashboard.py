@@ -25,7 +25,7 @@ def snapshot(root, prices=None):
     # Never export raw jobs, customer context, prompts, inputs, logs or filesystem paths.
     clean = {k:raw[k] for k in ('state','mode','tree','revision','seconds','turns','opening_ack',
         'through','assessment_count','app_suggestion_plans','resources','cards','faults','expected_cases',
-        'oldest_heartbeat_gap','last_digest','cold')}
+        'oldest_heartbeat_gap','last_digest','cold','load_limits')}
     clean.update(run=p['run'], heartbeat=p['heartbeat'], monitor=status, healthy=status in OK,
                  started=p['started'], unread=len(raw['unread']), platform=cfg['preflight']['host']['database'])
     if status not in OK:

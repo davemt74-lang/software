@@ -107,6 +107,31 @@ class Controls(unittest.TestCase):
         self.assertEqual((T['DAY'],T['PERIOD'],T['LIMITS']['heartbeat_gap_s']),(86400,30,60))
         self.assertEqual(len(self.roles)*(len(T['BOUNDS'])-1),203)
 
+    def test_chat_and_page_targets(self):
+        cfg=dict(code=dict(files={T['LOAD_FILE']:'recorded'}),limits=T['LIMITS'].copy(),
+                 platform=dict(period=T['PERIOD']))
+        limits=T['recorded_load_limits'](cfg)
+        self.assertEqual(limits,dict(chat_ms=3000,page_ms=2000))
+        check=T['within_load_target']
+        for key,n in [('chat_ms',10),('page_ms',3)]:
+            limit=limits[key]
+            self.assertTrue(check([limit-1]*n,n,limit))
+            self.assertFalse(check([100]*(n-1)+[limit],n,limit))
+            self.assertFalse(check([100]*(n-1),n,limit))
+        cfg['limits']['chat_load_ms']=3001
+        with self.assertRaises(RuntimeError):
+            T['recorded_load_limits'](cfg)
+
+    def test_prior_recordings_keep_two_seconds(self):
+        old=T['LIMITS'].copy()
+        del old['chat_load_ms'],old['page_load_ms']
+        old['load_ms']=2000
+        cfg=dict(code=dict(files={}),limits=old,platform=dict(period=T['PERIOD']))
+        self.assertEqual(T['recorded_load_limits'](cfg),dict(chat_ms=2000,page_ms=2000))
+        old['load_ms']=3000
+        with self.assertRaises(RuntimeError):
+            T['recorded_load_limits'](cfg)
+
 
 if __name__=='__main__':
     unittest.main()

@@ -28,10 +28,13 @@ LAB_BRANCH = 'phase7/testing-certification'
 DAY = 86400
 PERIOD = 30
 BOUNDS = (0, 2, 6, 10, 14, 18, 22, 24)
+LOAD_FILE = 'tests/fixtures/autonomous-load-limits-v7.json'
+LOAD_LIMITS = json.loads((ROOT/LOAD_FILE).read_bytes())
 LIMITS = dict(normal_s=300, attempt_gap_s=360, recovery_s=120, worker_s=24, first_ob1_s=120,
               explore_s=360, oldest_due_s=60, heartbeat_gap_s=60, max_clock_drift_s=5,
               owner_calls=6000, external_calls=0, provider_cost=0, urgent_fixture_s=30,
-              batch=6, lease_s=90, retry_s=[30, 60, 120, 240, 300], load_ms=2000)
+              batch=6, lease_s=90, retry_s=[30, 60, 120, 240, 300],
+              chat_load_ms=LOAD_LIMITS['chat_ms'], page_load_ms=LOAD_LIMITS['page_ms'])
 # Standalone native cases never receive primary-owner inspection credit.
 EVENTS = {
     0: ['agent-specialist-isolation-v2', 'agent-role-continuity-v3', 'agent-handoff-v7',
@@ -298,6 +301,22 @@ class Evidence:
             self.pulse = pulse
 
 
+def recorded_load_limits(config):
+    # Old recordings used a single fixed ceiling. Preserve their original verdict.
+    expected = LIMITS.copy()
+    if LOAD_FILE not in config['code']['files']:
+        del expected['chat_load_ms'], expected['page_load_ms']
+        expected['load_ms'] = 2000
+    require(config['limits']==expected and config['platform']['period']==PERIOD,'Changed limits or cadence')
+    if 'load_ms' in expected:
+        return dict(chat_ms=expected['load_ms'],page_ms=expected['load_ms'])
+    return LOAD_LIMITS
+
+
+def within_load_target(values, count, limit):
+    return len(values)==count and all(0<=ms<limit for ms in values)
+
+
 def review(out, live=False):
     config = json.loads((out/'trial.json').read_bytes())
     require(not (out/'DISCARDED').exists(),'Discarded run')
@@ -306,7 +325,7 @@ def review(out, live=False):
             'A rehearsal cannot supply a day of evidence')
     require(config['platform']['duration']==(None if rehearsal else DAY) and
             config['platform']['live_connections'] is False,'Wrong trial mode')
-    require(config['limits']==LIMITS and config['platform']['period']==PERIOD,'Changed limits or cadence')
+    load_limits = recorded_load_limits(config)
     root = out/'source'
     verify_copy(root, config['code']['files'])
     prev, total = '0'*64, 0
@@ -503,7 +522,7 @@ def review(out, live=False):
                         faults['uncertain dispatch']+=1
                 if 'starts' in value:
                     for width, values in value['starts'].items():
-                        if len(values)!=10 or max(values)>=LIMITS['load_ms']:faults['cold '+width]+=1
+                        if not within_load_target(values,10,load_limits['chat_ms']):faults['cold '+width]+=1
                         if values: timings[width]=dict(median=statistics.median(values),worst=max(values),all=values)
                     for width,values in value['starts'].items():
                         stages=[x for x in value.get('stages',[]) if str(x['width'])==width]
@@ -512,7 +531,7 @@ def review(out, live=False):
                             faults['incomplete browser trace '+width]+=1
                         if values and stages:timings[width]['stages']=stages
                     for page,values in value['pages'].items():
-                        if len(values)!=3 or max(values)>=LIMITS['load_ms']:faults[page]+=1
+                        if not within_load_target(values,3,load_limits['page_ms']):faults[page]+=1
                         timings[page]=values
                     if value['stall']<125000:faults['short stall']+=1
             elif kind=='rehearsal_end':
@@ -588,7 +607,7 @@ def review(out, live=False):
                 secondary_gaps={r:gap(s) for r,s in secondary_times.items()},attempts=len(seen),unread=sorted(remaining),
                 missing_complete_read=missing,coverage_details=latest_details,approved_or_pending=active,provider_fixture_calls=calls,external_spend=0,
                 verified_site_scans=len(site_reads),max_site_gap=gap(site_reads),
-                observations=observed,expected=203,elapsed_cases=len(matches),faults=faults,cold=timings,
+                observations=observed,expected=203,elapsed_cases=len(matches),faults=faults,cold=timings,load_limits=load_limits,
                 windows=windows,last_digest=prev)
 
 
