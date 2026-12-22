@@ -155,7 +155,8 @@ function vp3_minute_checkpoint_v1(string $directory,float $started,string $stage
             $at=(int)round($started*1000000);
             // An older run finishing after the next invocation must not hide it.
             if(is_int($last['at_us']??null)&&$last['at_us']>$at&&$last['at_us']<=microtime(true)*1000000)return true;
-            $record=json_encode(['at_us'=>$at,'stage'=>$stage],JSON_THROW_ON_ERROR);
+            $record=json_encode(['at_us'=>$at,'stage'=>$stage,
+                'source'=>defined('VP3_FIXED_MINUTE_ENTRY_V1')?'dedicated':'arguments'],JSON_THROW_ON_ERROR);
             return rewind($file)&&ftruncate($file,0)&&fwrite($file,$record)===strlen($record)&&fflush($file);
         }finally{fclose($file);}
     }catch(Throwable){return false;}
@@ -176,7 +177,9 @@ function vp3_minute_launch_v1(int $now,string $directory): array
         if(!is_int($row['at_us']??null)||!is_string($row['stage']??null)||!isset(VP3_MINUTE_STAGES_V1[$row['stage']]))return $unknown;
         $at=intdiv($row['at_us'],1000000);
         if($at<=0||$at>$now)return $unknown;
-        return ['stage'=>$row['stage'],'at'=>gmdate(DATE_ATOM,$at),'age'=>$now-$at];
+        $out=['stage'=>$row['stage'],'at'=>gmdate(DATE_ATOM,$at),'age'=>$now-$at];
+        if(in_array($row['source']??null,['dedicated','arguments'],true))$out['source']=$row['source'];
+        return $out;
     }catch(Throwable){return $unknown;}
 }
 

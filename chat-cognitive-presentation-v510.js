@@ -966,13 +966,13 @@
       /^[a-z_0-9-]{1,64}$/.test(row.action||'')?row.action:''].filter(Boolean).join(' ');
     const held=row=>(row.minimum?'at least ':'')+ms(row.held);
     const marks=row=>Object.entries(row?.marks||{}).filter(([k,v])=>
-      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|adoption|notices|diagnostic_core|specialist_read|complete)$/.test(k)&&ms(v)!=='unknown')
+      /^(opening|identity|features|account|gates|runtime|maintenance_begin|runtime_jobs|commerce|referrals|cognition|outcomes|radar|controller|signal_scan|owner_lock|owner_locked|account_read|session_rechecked|activity_saved|eyes_write|eyes_saved|eyes_memory|adoption|notices|diagnostic_core|specialist_read|complete)$/.test(k)&&ms(v)!=='unknown')
       .map(([k,v])=>k+' +'+v).join(' · ');
     const lines=[],phone=['Phone Operator'];
     const observed=new Map();
     if(validTrace(opening?.trace)){
       for(const rows of [opening.rows,current.checkpoint?.processes?.rows,snapshot?.processes?.rows]){
-        if(Array.isArray(rows))for(const row of rows.slice(0,22))if(route(row))observed.set(row.trace,row);
+        if(Array.isArray(rows))for(const row of rows.slice(0,28))if(route(row))observed.set(row.trace,row);
       }
       lines.push('Cloud processes · this browser session'+(current.readFailed?' · last available snapshot':''));
       if(validTrace(trace)&&!observed.has(trace))lines.push('Chat trace '+trace+' · completed process record unavailable');
@@ -992,7 +992,7 @@
       }else if(row.session>=250){
         out.push('  Overlap unverified'+(validTrace(row.prior)?' · previous trace '+row.prior:''));
       }
-      if((workspace||row.ms>=2000||row.trace===trace)&&marks(row))out.push('  Milestones in ms · '+marks(row));
+      if((workspace||row.ms>=2000||row.trace===trace||['api/agent-eyes.php','api/agent-activity-v94.php'].includes(row.route))&&marks(row))out.push('  Milestones in ms · '+marks(row));
     }
     let health=null;
     try{health=window.VP3PhoneWorkspaceV1?.operatorHealth?.(current.conversationId,pageAgent);}catch(_){}
@@ -1056,6 +1056,7 @@
     }
     const startup=connection.startup;
     if(startup)lines.push('Background reads on this page: '+startup.scheduled+' scheduled · '+startup.peak+' peak concurrent · '+startup.queued+' waiting');
+    if(Number.isSafeInteger(startup?.passiveExpired)&&startup.passiveExpired>0)lines.push('Passive polls dropped before network dispatch: '+startup.passiveExpired);
     if(startup?.cooling)lines.push('Repeated slow polls deferred: '+startup.cooling);
     if(Number.isInteger(startup?.overflow))lines.push('Background reads skipped at capacity: '+startup.overflow);
     if(Number.isInteger(startup?.joined))lines.push('Background reads since opening: '+startup.joined+' duplicates shared · '+startup.cancelled+' cancelled in queue · '+startup.timedOut+' timed out · '+startup.waitMax+' ms longest queue wait');
@@ -1217,12 +1218,20 @@
     const models={unavailable:'Unavailable',unloaded:'Not loaded',loading:'Loading',ready:'Ready',failed:'Failed'};
     const lines=['Camera readiness: '+(states[startup.state]||'Unavailable')+' · '+(stages[startup.stage]||'Unavailable'),
       'Camera runtime: Human '+(startup.runtime_version==='3.3.6'?'3.3.6':'unavailable')+' · eyes-startup-v1',
-      'Camera startup attempt: '+(Number.isSafeInteger(startup.attempt)&&startup.attempt>=0?startup.attempt:0)+' · manual retry',
+      'Camera startup attempt: '+(Number.isSafeInteger(startup.attempt)&&startup.attempt>=0?startup.attempt:0)+(startup.attempt>1?' · manual retry':''),
       'Camera models: participants '+(models[startup.participant_models]||'Unavailable')+' · hands '+(models[startup.hand_models]||'Unavailable'),
       'Camera model cache: '+(startup.cache_mode==='fresh_network'?'Fresh network recovery':'Browser cache')];
     const recovery={not_attempted:'No retry attempted',retrying:'Retry in progress',recovered:'Recovered',failed:'Retry failed',cancelled:'Retry stopped'};
     if(Number.isSafeInteger(startup.elapsed_ms)&&startup.elapsed_ms>=0&&startup.elapsed_ms<86400000)
       lines.push('Camera startup duration: '+startup.elapsed_ms+' ms');
+    const origin={ddd:'DDD controls',eyes:'Agent Eyes controls',enrollment:'Enrollment',integration:'App integration'};
+    if(Object.hasOwn(origin,startup.origin))lines.push('Camera start requested by: '+origin[startup.origin]);
+    const times=[];
+    for(const [key,name] of Object.entries({runtime:'runtime',backend:'WebGL',participant_models:'participant models',camera:'permission and device',video:'preview',inference:'first detection'})){
+      const ms=startup.timings?.[key];
+      if(Number.isSafeInteger(ms)&&ms>=0&&ms<86400000)times.push(name+' '+ms+' ms');
+    }
+    if(times.length)lines.push('Camera startup steps: '+times.join(' · '));
     if(Object.hasOwn(recovery,startup.recovery_result))lines.push('Camera recovery: '+recovery[startup.recovery_result]);
     if(startup.failure||startup.last_failure){
       const failure=startup.failure||startup.last_failure,detail=[reasons[failure.code]||'Unavailable'];
@@ -1256,6 +1265,10 @@
         ? 'Linked to this Chat' : capture.waiting_for_chat === true ? 'Waiting for saved Chat' : 'Local to this browser'}`);
     }
     lines.push(...eyesStartupDebugLines(capture?.startup));
+    const h=capture?.history;
+    if(h&&[h.waiting,h.busy,h.delayed,h.recovered,h.discarded].every(n=>Number.isSafeInteger(n)&&n>=0&&n<10000000)){
+      lines.push('Camera event history: '+h.waiting+' waiting · '+h.busy+' lock conflicts · '+h.delayed+' retries scheduled · '+h.recovered+' recovered · '+h.discarded+' discarded');
+    }
     const push=window.VP3MainPushHealthV1?.();
     if(push?.checked){
       const states={queued:'Queued',accepted:'Accepted by push service',shown:'Browser accepted, opening unconfirmed',
@@ -1303,6 +1316,10 @@
         const light=['dark','normal','bright'].includes(pose.light)?' · lighting '+pose.light:'';
         lines.push('MediaPipe input: '+pose.width+'×'+pose.height+(pose.recovery?' · recovery enabled':' · standard')+light,
           'MediaPipe results: '+pose.empty+' no landmarks · '+pose.partial+' unclear · '+pose.multiple+' multiple · '+pose.upper+' upper body');
+      }
+      if(count(pose.frames)&&pose.frames&&[pose.sparse,pose.peak,pose.queueMs,pose.computeMs,pose.scaled].every(count)){
+        lines.push('MediaPipe coverage: '+pose.peak+' of 12 best · '+pose.sparse+' shoulder-only frames · '+pose.scaled+' reduced inputs',
+          'MediaPipe average per frame: '+Math.round(pose.queueMs/pose.frames)+' ms waiting · '+Math.round(pose.computeMs/pose.frames)+' ms processing');
       }
       if(count(pose.firstMs))lines.push('MediaPipe first pose: '+pose.firstMs+' ms after start');
     }
@@ -1549,6 +1566,10 @@
         }
       }
       const launch=minute.launch;
+      if(['arguments','dedicated'].includes(launch?.source))
+        rows.push(['Minute startup method',launch.source==='dedicated'?'Dedicated minute script':'Worker with --executor=minute']);
+      if(minute.state==='never_seen'&&launch?.stage==='unrecorded')
+        rows.push(['Minute recovery','If the existing command never starts, check its path and cron output. Admin offers agent-minute-worker-v1.php without arguments for the same job. Do not schedule both.']);
       const stages={bootstrap:'Starting Cloud',database:'Connecting to database',delivery:'Checking alerts',lock:'Acquiring worker lock',sweep:'Running scheduled work',result:'Recording result',invalid_loop:'Invalid --loop option',unreadable:'Unreadable checkpoint',unrecorded:'No startup recorded'};
       if(Object.hasOwn(stages,launch?.stage)){
         rows.push(['Minute command started',time(launch.at)],['Last minute checkpoint',stages[launch.stage]]);

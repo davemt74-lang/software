@@ -272,10 +272,15 @@ export function studio(config){
   if(embedded)config.status(s,text);
   dirty=true;
  }
- const body=bodyController({eyes,paintFrame:config.paintFrame,allowed:()=>!suspended&&live()&&(opened||!config.paused()),owner,agent,conversation,local:base,rig,signal,onChange:showStatus,
+ let poseAt=0;
+ const body=bodyController({eyes,maskVisible:()=>wantMask,paintFrame:config.paintFrame,allowed:()=>!suspended&&live()&&(opened||!config.paused()),owner,agent,conversation,local:base,rig,signal,onChange:showStatus,
   onPose(data,mask,aspect){
    if(!data){camPose=outline=null;dirty=true;return null}
-   camPose=camPose?mixPose(camPose,data.pose,.54):data.pose;
+   // A fixed blend adds visible lag to slow webcam feeds. Use elapsed
+   // time so a stale shoulder pose cannot pull a fresh pose backwards.
+   const now=performance.now(),blend=Math.min(1,1-Math.exp(-Math.max(1,now-poseAt)/94));
+   camPose=camPose?mixPose(camPose,data.pose,blend):data.pose;
+   poseAt=now;
    outline=mask?{mask,aspect,fit:rig.fit(camPose,data.pairs)}:null;
    mappedCount=data.pairs.length;
    dirty=true;return camPose;

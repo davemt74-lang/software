@@ -176,12 +176,16 @@
     }
     async function bounded(work,stage,operation,timeout=30000,visible=true){
       checkWork(work);if(visible){startup={...startup,state:'loading',stage,failure:null};startupChanged();}
+      const timed=!work.cameraStarted&&work.timings&&cameraSteps.includes(stage),begin=performance.now();
       const controller=new AbortController();let timer,abort;
       const cancelled=new Promise((_,reject)=>{abort=()=>{controller.abort();reject(startupError(stage,'cancelled'));};work.controller.signal.addEventListener('abort',abort,{once:true});});
       const expired=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(startupError(stage,'stage_timeout'));},timeout);});
       try{const result=await Promise.race([Promise.resolve().then(()=>operation(controller.signal)),cancelled,expired]);checkWork(work,controller.signal);return result;}
       catch(error){const safe=error?.eyesCode?error:startupError(stage,stage==='runtime'?'runtime_unavailable':stage==='backend'?'backend_unavailable':stage==='camera'?(error?.name==='NotAllowedError'?'camera_denied':error?.name==='NotFoundError'?'camera_not_found':error?.name==='NotReadableError'?'camera_busy':'camera_unavailable'):stage==='video'?'camera_unavailable':stage==='inference'?'inference_failed':'model_unavailable',stage==='runtime'?'human.esm.js':null);if(stage==='inference'&&safe.eyesCode!=='cancelled')engineNeedsReset=true;markFailure(work,safe);throw safe;}
-      finally{clearTimeout(timer);work.controller.signal.removeEventListener('abort',abort);}
+      finally{
+        clearTimeout(timer);work.controller.signal.removeEventListener('abort',abort);
+        if(timed)work.timings[stage]=Math.max(0,Math.round(performance.now()-begin));
+      }
     }
     function queued(work,signal,operation){const next=detection.catch(()=>{}).then(()=>{checkWork(work,signal);return operation();});detection=next;return next;}
     function resetOwnedModels(){
@@ -212,6 +216,21 @@
       for(const [name,asset] of MODEL_ASSETS[stage]){
         if(!loaded.includes(name)||!stats.some(row=>row.name===asset.replace(/\.json$/,'')&&row.loaded===true))throw startupError(stage,'model_unavailable',fault?.asset||asset,fault?.status||null);
       }
+    }
+    // Only after an explicit start and the privacy check. The browser can
+    // fetch the three pinned manifests while the runtime compiles. It owns
+    // request reuse. Model validation and camera permission remain sequential.
+    function primeFaces(work){
+      if(faceReady||freshModels||engineNeedsReset||!document.head)return;
+      const links=[];
+      for(const [,asset] of MODEL_ASSETS.participant_models){
+        const link=document.createElement('link');
+        link.rel='preload';link.as='fetch';link.crossOrigin='anonymous';link.href=MODEL_BASE+asset;
+        document.head.append(link);links.push(link);
+      }
+      const clear=()=>links.forEach(link=>link.remove());
+      work.controller.signal.addEventListener('abort',clear,{once:true});
+      return ()=>{clear();work.controller.signal.removeEventListener('abort',clear)};
     }
     async function prepareModels(work,hands=false){
       if(work.cameraStarted&&engine&&!engineNeedsReset&&backendReady&&faceReady&&(!hands||motionPrepared))return;
@@ -244,7 +263,7 @@
     }
     function startupSnapshot(){
       if(adapter.isMainChat?.()===true&&startupScope&&(!sameIdentity(startupScope,chatIdentity())||(startupScope.conversation_id&&readyConversation()!==startupScope.conversation_id)))return null;
-      return {...startup,failure:startup.failure?{...startup.failure}:null,last_failure:startup.last_failure?{...startup.last_failure}:null,runtime_version:RUNTIME_VERSION,participant_models:faceReady?'ready':'unavailable',hand_models:motionModelState,cache_mode:freshModels?'fresh_network':'browser_cache'};
+      return {...startup,timings:{...startup.timings},failure:startup.failure?{...startup.failure}:null,last_failure:startup.last_failure?{...startup.last_failure}:null,runtime_version:RUNTIME_VERSION,participant_models:faceReady?'ready':'unavailable',hand_models:motionModelState,cache_mode:freshModels?'fresh_network':'browser_cache'};
     }
     const speakerStatus=document.createElement('p');speakerStatus.dataset.eyesSpeaker='';speakerStatus.setAttribute('role','status');speakerStatus.hidden=true;camera.after(speakerStatus);
     const legend=document.createElement('p');legend.textContent='Blue: tracked participant. Green: recent voice match (up to 3 seconds).';legend.hidden=true;speakerStatus.after(legend);
@@ -374,7 +393,7 @@
         else if(!profiles.some(localSamples))state='no_samples';
       }
       const binding=presenceBinding||presenceCaptureBinding||pendingCaptureBinding||chatIdentity();
-      return {state,chat_linked:!!presenceBinding,waiting_for_chat:!!pendingCaptureBinding,owner_user_id:binding?.owner_user_id||0,agent_id:binding?.agent_id??0,conversation_id:binding?.conversation_id||0,capture_generation:generation,motion_model:motionModelState,startup:startupSnapshot()};
+      return {state,chat_linked:!!presenceBinding,waiting_for_chat:!!pendingCaptureBinding,owner_user_id:binding?.owner_user_id||0,agent_id:binding?.agent_id??0,conversation_id:binding?.conversation_id||0,capture_generation:generation,motion_model:motionModelState,history:{...historyStats,waiting:pending.length},startup:startupSnapshot()};
     }
     function publishDiagnostics(){
       const next=JSON.stringify(diagnostics());if(next===previousDiagnostics)return;previousDiagnostics=next;
@@ -390,18 +409,44 @@
       savedVisits.set(body.track_id,{ref:visit.ref,participant_id:row.participant_id,greeting_revision:revision,greetings_allowed:visit.greetings_allowed===true});
       draw(currentRows);
     }
+    // Keep one FIFO per page. A burst of frames or a second event cannot
+    // bypass the current retry delay or create a second copy of an event.
+    let retryHistory=0,historyDeadline=0,historyLeaving=false;
+    const historyStats={busy:0,delayed:0,recovered:0,discarded:0};
     async function flush(){
-      if(flushing||!pending.length)return;flushing=true;
+      if(flushing||!pending.length||performance.now()<historyDeadline)return;flushing=true;
       try{
         while(pending.length){
           const entry=pending[0],{body,revision}=entry;
-          const observedAt=window.VP3LiveContext?.serverObservationTime?.(body.observed_at)||body.observed_at;
-          const receipt=await adapter.recordEyes({...body,observed_at:observedAt});
-          if(pending[0]===entry)pending.shift();
-          acceptVisit(body,receipt?.visit,revision);
+          if(entry.binding&&(!sameIdentity(entry.binding,chatIdentity())||body.conversation_id!==readyConversation())){
+            pending.shift();historyStats.discarded++;continue;
+          }
+          entry.payload??={...body,observed_at:window.VP3LiveContext?.serverObservationTime?.(body.observed_at)||body.observed_at};
+          const control=new AbortController(),timeout=setTimeout(()=>control.abort(),8000);
+          try{
+            const receipt=await adapter.recordEyes(entry.payload,control.signal);
+            if(pending[0]===entry)pending.shift();
+            if(entry.attempts)historyStats.recovered++;
+            acceptVisit(body,receipt?.visit,revision);
+          }catch(error){
+            if(pending[0]!==entry)continue;
+            const status=Number(error?.status)||0;
+            if(status===409)historyStats.busy++;
+            if((status>=400&&status<500&&![408,409,429].includes(status))||entry.attempts>=6){
+              pending.shift();historyStats.discarded++;
+              say('Camera is local. An event could not be saved. Check Chat access.');
+              if([401,403,419].includes(status)){historyStats.discarded+=pending.length;pending.length=0;break}
+              continue;
+            }
+            const delay=Math.min(16000,2000*2**entry.attempts++);
+            historyDeadline=performance.now()+delay;historyStats.delayed++;
+            say('Camera is local. History will retry automatically.');
+            clearTimeout(retryHistory);
+            if(!historyLeaving)retryHistory=setTimeout(()=>void flush(),delay+10);
+            break;
+          }finally{clearTimeout(timeout)}
         }
       }
-      catch(_){say('Camera status is local. Brain history could not be saved; it will retry.');}
       finally{flushing=false;}
     }
     function log(event,observedAt=new Date().toISOString(),captureEnded=false){
@@ -415,9 +460,9 @@
       if(sameCapture){
         const body={...event,session_id:session,capture_id:captureId,observed_at:observedAt,greetings_allowed:greetingAllowed()&&sameChat(presenceCaptureBinding,adapter.liveSensoryContext?.()),...(captureEnded?{capture_ended:true}:{})};
         if(conversationId>0)body.conversation_id=conversationId;
-        pending.push({body,revision:greetingRevision});
+        pending.push({body,revision:greetingRevision,binding:mainChat?chatIdentity():null,attempts:0});
       }
-      if(pending.length>100){pending.shift();say('Some earlier events could not be saved.');}
+      if(pending.length>100){pending.splice(flushing?1:0,1);historyStats.discarded++;say('Some earlier events could not be saved.');}
       const item=document.createElement('li');item.textContent=`${new Date().toLocaleTimeString()} · ${event.event_type.replaceAll('_',' ')} · ${event.display_name||'Unidentified participant'}`;history.prepend(item);while(history.children.length>40)history.lastChild.remove();void flush();
     }
     const profilesVerified=()=>performance.now()-profileCheckedAt<PROFILE_MAX_AGE_MS;
@@ -963,7 +1008,7 @@
       }catch(error){if(current()){finish('failed',String(error.message||'Photo could not be saved. Will retry later.'));enrollmentSay(String(error.message||'Photo could not be saved. Will retry later.'));}}
       finally{clearTimeout(deadline);refreshing=false;if(!terminal&&!document.hidden)finish('deferred','Photo refresh stopped before confirmation. Check the gallery before retrying.');}
     }
-    async function start(){
+    async function start(source='integration'){
       if(starting||stream)return;if(document.hidden)return;
       starting=true;const token=++generation;q('[data-eyes-start]').disabled=true;q('[data-eyes-stop]').disabled=false;
       profileCheckedAt=-Infinity;nextProfileCheck=0;
@@ -972,13 +1017,16 @@
       startupScope=presenceCaptureBinding?{...presenceCaptureBinding}:chatIdentity();
       const work={token,identity:chatIdentity(),conversation:presenceCaptureBinding?.conversation_id||0,controller:new AbortController(),cameraStarted:false};sessionWork=work;
       const lastFailure=startup.last_failure||startup.failure||null;
-      cameraStartedAt=performance.now();
-      startup={version:'eyes-startup-v1',state:'loading',stage:'runtime',attempt:startup.attempt+1,failure:null,last_failure:lastFailure,recovery_result:lastFailure?'retrying':'not_attempted'};startupChanged();
+      cameraStartedAt=performance.now();work.timings={};
+      startup={version:'eyes-startup-v1',state:'loading',stage:'runtime',origin:['ddd','eyes','enrollment'].includes(source)?source:'integration',timings:work.timings,attempt:startup.attempt+1,failure:null,last_failure:lastFailure,recovery_result:lastFailure?'retrying':'not_attempted'};startupChanged();
       presenceObservedAt='';presenceTransition='unknown';presenceTransitionAt='';publishDiagnostics();
       let acquired=null;
       try{
         if(!await cameraAllowed())throw Error('Camera is unavailable while privacy is enabled or another camera activity is running.');
-        await prepareModels(work);checkWork(work);
+        checkWork(work);
+        const clearHints=primeFaces(work);
+        try{await prepareModels(work);}finally{clearHints?.()}
+        checkWork(work);
         if(!await cameraAllowed())throw Error('Camera privacy or session changed.');
         acquired=await bounded(work,'camera',async signal=>{
           if(pendingCamera)await pendingCamera.catch(()=>{});checkWork(work,signal);
@@ -1050,10 +1098,10 @@
         enrolling=false;q('[data-eyes-enroll]').disabled=false;
       }
     }
-    async function requestEnrollment(startCamera=false){if(!q('[data-eyes-consent]').checked)return enrollmentSay('The participant must agree to local recognition samples.');closeRecognitionTest();pendingEnrollment=true;if(!stream&&startCamera&&!starting)await start();if(stream&&currentRows.length===1&&!enrolling&&!refreshing)await enroll();else if(!enrolling){const message='Authorized. Waiting for the camera and one clear participant; choose a participant or enter a name.';enrollmentSay(message);photoEvent('waiting',message);}}
+    async function requestEnrollment(startCamera=false){if(!q('[data-eyes-consent]').checked)return enrollmentSay('The participant must agree to local recognition samples.');closeRecognitionTest();pendingEnrollment=true;if(!stream&&startCamera&&!starting)await start('enrollment');if(stream&&currentRows.length===1&&!enrolling&&!refreshing)await enroll();else if(!enrolling){const message='Authorized. Waiting for the camera and one clear participant; choose a participant or enter a name.';enrollmentSay(message);photoEvent('waiting',message);}}
     q('[data-eyes-consent]').addEventListener('change',()=>{pendingEnrollment=q('[data-eyes-consent]').checked;if(pendingEnrollment)void requestEnrollment();else photoEnrollment?.abort();});
     q('[data-eyes-profile]').addEventListener('change',()=>{closeRecognitionTest();savedPortraits();});
-    q('[data-eyes-start]').addEventListener('click',()=>void start());q('[data-eyes-stop]').addEventListener('click',()=>void stop());q('[data-eyes-close]').addEventListener('click',close);q('[data-eyes-enroll]').addEventListener('click',()=>void requestEnrollment(true));
+    q('[data-eyes-start]').addEventListener('click',()=>void start('eyes'));q('[data-eyes-stop]').addEventListener('click',()=>void stop());q('[data-eyes-close]').addEventListener('click',close);q('[data-eyes-enroll]').addEventListener('click',()=>void requestEnrollment(true));
     q('[data-eyes-forget]').addEventListener('click',async()=>{const id=q('[data-eyes-profile]').value;if(!id)return say('Choose a participant.');closeRecognitionTest();q('[data-eyes-consent]').checked=false;pendingEnrollment=false;photoEnrollment?.abort();recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');try{await adapter.forgetEyes(id);window.dispatchEvent(new CustomEvent('vp3:participant-forgotten',{detail:{id,name:profiles.find(p=>String(p.id)===id)?.name||''}}));await loadProfiles({force:true});savedPortraits();const endedAt=new Date().toISOString();core.clear().forEach(event=>log(event,endedAt,true));currentRows=[];observations=[];introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');draw([]);window.VP3VoiceGuard?.clear();say('Local visual samples removed.');}catch(_){say('Local samples could not be removed.');}});
     q('[data-eyes-revoke]').addEventListener('click',async()=>{
       const id=q('[data-eyes-profile]').value;if(!id||revokingVisual.has(id))return;
@@ -1079,7 +1127,7 @@
       void stop('Camera stopped because the Chat context changed.');
     });
     const retry=setInterval(()=>void flush(),5000);
-    window.addEventListener('pagehide',()=>{closeRecognitionTest();void stop();clearInterval(retry);clearTimeout(speakerTimer);window.removeEventListener('vp3:active-speaker',paintSpeaker);document.removeEventListener('visibilitychange',hide);},{once:true});
+    window.addEventListener('pagehide',()=>{closeRecognitionTest();historyLeaving=true;clearTimeout(retryHistory);void stop();clearInterval(retry);clearTimeout(speakerTimer);window.removeEventListener('vp3:active-speaker',paintSpeaker);document.removeEventListener('visibilitychange',hide);},{once:true});
     function rejectCurrent(){cancelVisitEnrollment();if(!stream||currentRows.length!==1)return;const track=currentRows[0].track_id;const event=core.reject(track);currentRows=currentRows.map(row=>({...row,participant_id:'',display_name:'',identity_source:'unidentified'}));log(event);draw(currentRows);introduction={track,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');window.VP3AgentOrb?.bubble('Thanks for correcting me. Say “My name is” followed by your name.');}
     async function refreshProfiles(){await loadProfiles({force:true});if(!enrolling&&!refreshing)savedPortraits();}
     function acceptsPhotoReply(text){return !!recognitionOffer&&recognitionOffer.prompted&&!!stream&&!enrolling&&!savingIntroduction&&Date.now()<recognitionOffer.expires&&currentRows.length===1&&currentRows[0].track_id===recognitionOffer.track&&!!window.VP3EyesCore.visualReply(text);}

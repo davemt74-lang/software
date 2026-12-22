@@ -21,6 +21,7 @@ try {
     require_once dirname(__DIR__).'/includes/phone-push-cron-v1.php';
     $cliInfo=vp3_phone_push_cron_v1();
     $minuteCommand=str_replace('phone-push-worker-v1.php','agent-worker-v1910.php',$cliInfo['command']).' --executor=minute';
+    $fixedMinute=str_replace('phone-push-worker-v1.php','agent-minute-worker-v1.php',$cliInfo['command']);
     $wakeReady=vp3_cloud_alert_release_v1() && $cliInfo['can_run'];
 } catch(Throwable) { $minuteCommand=''; }
 ?>
@@ -44,6 +45,12 @@ try {
   <details<?= empty($minute['cadence_verified'])?' open':'' ?>><summary>Verify the one-minute Cloud worker</summary>
     <p>Compare your existing job with the command below. Use <code>*</code> for all five time fields if your host allows it. Keep one copy of this job. If no startup is recorded, check the PHP CLI path, the deployed script path and the last cron output. Keep the existing maintenance and phone jobs.</p>
     <?php if($minuteCommand!==''): ?><code style="overflow-wrap:anywhere"><?= e($minuteCommand) ?></code><?php endif; ?>
+    <?php if(($launch['source']??'')==='dedicated'): ?>
+      <p>The last minute startup used the dedicated script. Keep that single job.</p>
+    <?php elseif($minuteCommand!==''&&empty($minute['cadence_verified'])): ?>
+      <p>If the minute command never starts or PHP drops its arguments, replace the command in the <strong>existing</strong> minute job with the following. Keep the five schedule fields. Do not add a second job.</p>
+      <code style="overflow-wrap:anywhere"><?= e($fixedMinute) ?></code>
+    <?php endif; ?>
     <p>The worker checks due work, retries and mailbox scans. It does not place calls. Refresh this page after two runs to confirm the schedule.</p>
   </details>
   <?php if($minuteCommand!==''): ?>

@@ -15,7 +15,7 @@ final class Vp3CloudProcessV1
     private static bool $page=false;
     private const MARKERS=['opening','identity','features','account','gates','runtime','maintenance_begin',
         'runtime_jobs','commerce','referrals','cognition','outcomes','radar','signal_scan','owner_lock','owner_locked',
-        'account_read','session_rechecked','activity_saved','adoption','notices','diagnostic_core','specialist_read'];
+        'account_read','session_rechecked','activity_saved','eyes_write','eyes_saved','eyes_memory','adoption','notices','diagnostic_core','specialist_read'];
     public static function canView():bool
     {
         if(!function_exists('current_user')||!function_exists('user_has_role')||!function_exists('has_permission'))return false;
@@ -59,7 +59,8 @@ final class Vp3CloudProcessV1
             // No session id, hash, account or payload is logged.
             if(($_SESSION['vp3_trace_owner_v1']??null)!==$_SESSION['user_id']){
                 unset($_SESSION['vp3_previous_process_v1'],$_SESSION['vp3_page_traces_v1'],
-                    $_SESSION['vp3_phone_traces_v1'],$_SESSION['vp3_wait_traces_v1']);
+                    $_SESSION['vp3_phone_traces_v1'],$_SESSION['vp3_wait_traces_v1'],
+                    $_SESSION['vp3_activity_traces_v1'],$_SESSION['vp3_eyes_traces_v1']);
                 $_SESSION['vp3_trace_owner_v1']=$_SESSION['user_id'];
             }
             $prior=$_SESSION['vp3_previous_process_v1']??null;
@@ -68,6 +69,8 @@ final class Vp3CloudProcessV1
             $get=($_SERVER['REQUEST_METHOD']??'')==='GET';
             self::$page=$get && (in_array(self::$route,['chat.php','upgrade.php'],true)
                 ||str_starts_with(self::$route,'admin/')||($_SERVER['HTTP_SEC_FETCH_DEST']??'')==='document');
+            if(self::$route==='api/agent-activity-v94.php')self::remember('vp3_activity_traces_v1',3);
+            if(self::$route==='api/agent-eyes.php')self::remember('vp3_eyes_traces_v1',3);
             if(self::$page){
                 self::remember('vp3_page_traces_v1',8);
             }elseif(self::$route==='api/phone-workspace-v1.php'){
@@ -312,7 +315,8 @@ final class Vp3CloudProcessV1
                 $ids=[self::$id];
             }else{
                 $ids=[];
-                foreach(['vp3_page_traces_v1'=>8,'vp3_wait_traces_v1'=>4,'vp3_phone_traces_v1'=>10] as $key=>$max){
+                foreach(['vp3_page_traces_v1'=>8,'vp3_wait_traces_v1'=>4,'vp3_phone_traces_v1'=>10,
+                    'vp3_activity_traces_v1'=>3,'vp3_eyes_traces_v1'=>3] as $key=>$max){
                     if(is_array($_SESSION[$key]??null))$ids=array_merge($ids,array_slice($_SESSION[$key],-$max));
                 }
             }

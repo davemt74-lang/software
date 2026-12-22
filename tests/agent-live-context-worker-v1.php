@@ -26,6 +26,7 @@ foreach(glob($production.'/includes/*.php')?:[] as $path){
 }
 $source=file_get_contents($production.'/agent-worker-v1910.php');
 file_put_contents($workerRoot.'/agent-worker-v1910.php',$source);
+copy($production.'/agent-minute-worker-v1.php',$workerRoot.'/agent-minute-worker-v1.php');
 live_worker_check(hash_file('sha256',$workerRoot.'/agent-worker-v1910.php')===hash_file('sha256',$production.'/agent-worker-v1910.php'),
     'the fresh-process CLI entry is byte-identical production worker code');
 
@@ -96,7 +97,11 @@ function live_worker_run(string $script,string $database,string $executor='cloud
     $environment=array_replace(getenv(),['VP3_LIVE_WORKER_DSN'=>'sqlite:'.$database,
         'VP3_LIVE_WORKER_ROOT'=>$GLOBALS['workerRoot'],'VP3_LIVE_WORKER_PRODUCTION'=>dirname(__DIR__)]);
     $binary=getenv('VP3_PHP_BINARY')?:PHP_BINARY;
-    $process=proc_open([$binary,$GLOBALS['workerRoot'].'/'.$script,'--executor='.$executor,'--max-owners=20',...$extra],
+    $path=$GLOBALS['workerRoot'].'/'.$script;
+    $command=$script==='agent-minute-worker-v1.php'
+        ?[$binary,'-d','register_argc_argv='.($extra?'1':'0'),$path,...$extra]
+        :[$binary,$path,'--executor='.$executor,'--max-owners=20',...$extra];
+    $process=proc_open($command,
         [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,$GLOBALS['workerRoot'],$environment);
     if(!is_resource($process))throw new RuntimeException('Worker fixture process could not start.');
     fclose($pipes[0]);stream_set_blocking($pipes[1],false);stream_set_blocking($pipes[2],false);
@@ -158,8 +163,18 @@ live_worker_check(live_worker_run('agent-worker-v1910.php',$brainFile,'minute',[
 live_worker_check($minuteStage()==='invalid_loop','an invalid cron command is distinguishable from no startup');
 $lock=fopen($workerRoot.'/private/runtime-v125/workers/distributed-v1910.lock','c+');flock($lock,LOCK_EX);
 $busy=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
+$fixedBusy=live_worker_run('agent-minute-worker-v1.php',$brainFile);
 fclose($lock);
 live_worker_check($busy['exit']===0&&str_contains($busy['output'],'runner_already_active'),'minute pass cannot overlap a full agent run');
+
+live_worker_check($fixedBusy['exit']===0&&str_contains($fixedBusy['output'],'runner_already_active'),'dedicated cron shares the distributed lock');
+live_worker_check(live_worker_run('agent-minute-worker-v1.php',$brainFile,'minute',['--executor=all'])['exit']===2,'dedicated script rejects mode changes');
+$fixed=live_worker_run('agent-minute-worker-v1.php',$brainFile);
+$fixedReport=json_decode(trim($fixed['output']),true,32,JSON_THROW_ON_ERROR);
+require_once $production.'/includes/agent-worker-health-v1.php';
+$receipt=vp3_minute_launch_v1(time(),$workerRoot.'/private/runtime-v125/workers');
+live_worker_check($fixed['exit']===0&&$fixedReport['executor']==='minute'&&$receipt['stage']==='result'&&$receipt['source']==='dedicated',
+    'with arguments disabled the dedicated script still completes the same single pass and reports its origin');
 
 // An optional mission scheduler failure and an incomplete first-review install
 // must not prevent independent inbox and report work in the same CLI pass.

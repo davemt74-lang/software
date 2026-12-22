@@ -264,7 +264,7 @@
     },
     revokeLocalRecognition:(id,modality)=>participantApi({action:'revoke_local_'+modality+'_recognition',participant_id:Number(id)}),
     forgetVoice:id=>samples('forgetVoice',id),
-    forgetEyes:id=>samples('remove',id),recordEyes:event=>api(cfg.eyesEndpoint,event,true),
+    forgetEyes:id=>samples('remove',id),recordEyes:(event,signal)=>api(cfg.eyesEndpoint,event,true,signal),
   };
   if($('chatForm')&&$('chatThread'))adapter.attachChat=host=>{
     const thread=$('chatThread'),marker=document.createElement('div');

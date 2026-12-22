@@ -14,7 +14,7 @@
   const chats = new Map();
   const seen = new Set();
   let cursor = 0;
-  let polling = false, pollTimer = 0;
+  let polling = false, pollTimer = 0, missedPolls = 0;
   let stopped = false;
   let soundEnabled = cfg.soundEnabled !== false;
   let socialChatEnabled = cfg.socialChatEnabled !== false;
@@ -395,9 +395,12 @@
       renderDirectory(Array.isArray(data.users) ? data.users : []);
       if (Array.isArray(data.messages) && data.messages.length) await handleMessages(data.messages);
       cursor = Math.max(cursor, Number(data.cursor || 0));
+      missedPolls=0;
       (agentChatRail ? list : rail).classList.remove('offline');
     } catch (error) {
-      (agentChatRail ? list : rail).classList.add('offline');
+      // A locally deferred read says nothing about the user's connection.
+      missedPolls=Math.min(3,missedPolls+1);
+      if(!error.vp3QueueDeferred)(agentChatRail ? list : rail).classList.add('offline');
       if ([401,403].includes(Number(error.status || 0))) {
         stopped = true;
         if (agentChatRail) {
@@ -407,7 +410,10 @@
       }
     } finally {
       polling = false;
-      if (!stopped) pollTimer = window.setTimeout(poll, Number(cfg.pollMs || 3000));
+      if (!stopped) {
+        const base=Number(cfg.pollMs||3000);
+        pollTimer=window.setTimeout(poll,Math.max(base,Math.min(24000,base*2**missedPolls)));
+      }
     }
   }
 

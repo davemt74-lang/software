@@ -89,6 +89,8 @@
   // wakes, and live DDD reads always retain their normal schedule.
   const passive=new Set(['team-chat-v109.php','team-chat-v320.php','homeserver-status.php','artist-recordings-v198.php']);
   const backoff=new Map();
+  let passiveActive=0,passiveExpired=0;
+  const pauseError=()=>deferred('Slow background refresh deferred');
   function observePoll(name,failed){
     if(!passive.has(name))return;
     if(!failed){backoff.delete(name);return;}
@@ -136,8 +138,17 @@
       // Limit this preference so repeated list refreshes cannot starve polls.
       const now=performance.now();
       const shortcuts=now>=nextShortcut&&timely.get('coding-canvas-v1.php');
-      const job=shortcuts||(now-oldest.at>=1500 ? oldest :
+      let job=shortcuts||(now-oldest.at>=1500 ? oldest :
         (timely.size?timely:initial.size?initial:queue).values().next().value);
+      // Two long polls must not take the last place needed for Chat status.
+      // Expired, duplicate and already cooling polls do not get a second turn.
+      if(job.passive&&passiveActive>=2){
+        job=[...queue].find(item=>!item.passive);
+        if(!job)break;
+      }
+      if(job.passive&&(backoff.get(job.name)?.until||0)>now){
+        cooling++;job.cancel();continue;
+      }
       if(!samePage()||job.signal?.aborted||performance.now()-job.at>=job.budget){job.cancel();continue;}
       if(shortcuts)nextShortcut=now+1500;
       job.start();
@@ -214,12 +225,13 @@
     // optional configuration. All still share the same active-request limit.
     const shortcutList=name==='coding-canvas-v1.php'&&action==='list';
     const statusRead=!first&&['main-feed-push-v1.php','phone-workspace-v1.php','gmail-inbox-initial-v1.php'].includes(name);
-    const prompt=(shortcutList||statusRead||['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
+    const prompt=(shortcutList||statusRead||name==='phone-workspace-v1.php'||['agent-reminders-v1.php','agent-top-of-mind-v1.php','chat-notifications-brain-v240.php',
       'profile-calls-pa3c.php','profile-speech-pa4a.php','agent-phone-shell-v1.php','chat-v236.php'].includes(name))&&!timely.has(name);
     if(!first&&!prompt&&queue.size-initial.size-timely.size>=(starting?32:maxQueue)){
       overflow++;cancelled++;
       return Promise.reject(deferred('Background queue full'));
     }
+    const low=passive.has(name);
     const control=new AbortController();
     const signal=control.signal;
     const cancelCaller=()=>control.abort(caller?.reason);
@@ -248,29 +260,33 @@
         if(timely.get(name)===job)timely.delete(name);
         signal.removeEventListener('abort',job.cancel);clearTimeout(timer);
       };
-      const budget=starting||first?12000:queueBudget;
-      const job={signal,at,budget,cancel(){
+      const budget=low&&!starting?2200:starting||first?12000:queueBudget;
+      const job={signal,at,budget,name,passive:low,cancel(){
         if(first)setup.add(name);
         remove();cancelled++;
-        reject(signal?.reason||deferred('Background read cancelled.'));
+        if(low&&!signal.aborted)passiveExpired++;
+        reject(signal?.reason||(low?pauseError():deferred('Background read cancelled.')));
       },start(){
         remove();
         const wait=Math.round(performance.now()-at);
         if(wait>waitMax){waitMax=wait;longestSource=name;}
+        if(low)passiveActive++;
+        const release=()=>{active--;if(low)passiveActive--};
         active++;peak=Math.max(peak,active);
         try{
           resolve(send().then(response=>{
             // Release the slot even when a fetch adapter has no status.
             try{observePoll(name,response?.status>=500||response?.status===429);}
-            finally{active--;drain()}
+            finally{release();drain()}
             return response;},error=>{
-            active--;
+            if(low&&!signal.aborted&&!leaving&&!retired)observePoll(name,true);
+            release();
             // WebKit can cancel network activity before it dispatches pagehide.
             // Never start the rest of a poll queue inside a rejection microtask.
             if(!retired)setTimeout(drain,50);
             throw error;
           }));
-        }catch(error){active--;reject(error);setTimeout(drain,50);}
+        }catch(error){release();reject(error);setTimeout(drain,50);}
       }};
       // An old poll must not start minutes later with a stale context.
       const timer=setTimeout(job.cancel,budget);
@@ -315,6 +331,6 @@
       },error=>{if(!done){finish();reject(error);}});
     });
   }
-  window.VP3ChatStartupRequestsV1=Object.freeze({snapshot:()=>({active,queued:queue.size,peak,scheduled,joined,cancelled,timedOut,waitMax,overflow,cooling,longestSource,lastTimeout})});
+  window.VP3ChatStartupRequestsV1=Object.freeze({snapshot:()=>({active,queued:queue.size,peak,scheduled,joined,cancelled,timedOut,waitMax,overflow,cooling,passiveExpired,longestSource,lastTimeout})});
   window.fetch=schedule;
 })();

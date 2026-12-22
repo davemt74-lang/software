@@ -197,9 +197,33 @@ function request_performance_poll_transaction_v1(PDO $pdo,callable $work):mixed
     finally{$pdo->exec('SET SESSION innodb_lock_wait_timeout='.$previous);}
 }
 
+/**
+ * Preserve the owner-before-observation lock order, but never wait behind a
+ * long assessment on an interactive poll. Older servers use the enclosing
+ * one-second limit. Leave an existing caller's transaction policy alone.
+ */
+function request_performance_poll_owner_v1(PDO $pdo,int $owner,bool $canYield):bool
+{
+    $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    $clause=$driver==='sqlite'?'':' FOR UPDATE';
+    if($canYield&&$driver==='mysql'){
+        $server=(string)$pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+        $maria=stripos($server,'MariaDB')!==false;
+        if($maria&&str_starts_with($server,'5.5.5-'))$server=substr($server,6);
+        if(preg_match('/^[0-9]+[.][0-9]+[.][0-9]+/',$server,$v)&&version_compare($v[0],$maria?'10.3.0':'8.0.1','>='))$clause.=' NOWAIT';
+    }
+    $lock=$pdo->prepare('SELECT id FROM users WHERE id=?'.$clause);
+    $trace=class_exists('Vp3CloudProcessV1',false);
+    if($trace)Vp3CloudProcessV1::stage('owner_lock');
+    try{
+        $lock->execute([$owner]);
+        return (int)$lock->fetchColumn()===$owner&&$owner>0;
+    }finally{if($trace)Vp3CloudProcessV1::stage('owner_locked');}
+}
+
 function request_performance_poll_busy_v1(Throwable $error):bool
 {
-    return $error instanceof PDOException&&in_array((int)($error->errorInfo[1]??0),[1205,1213],true);
+    return $error instanceof PDOException&&in_array((int)($error->errorInfo[1]??0),[1205,1213,3572],true);
 }
 
 function request_performance_finish_response(): void
