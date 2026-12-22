@@ -4608,7 +4608,15 @@
   window.addEventListener('online',()=>{autoRegisterAfter=0;if(!disposed)void refresh();});
   pollTimer=setInterval(()=>{if((windowOwner||deviceSession||document.visibilityState==='visible')&&(opened||deviceSession||cards.size||config.operator_signals===true||state?.browser_calling?.enabled===true))void refresh(idlePhone());},10000);
   // Only these closed labels, counts and timings may be copied into DDD.
-  function operatorHealth(conversation,agent){
+  function workerObservation(conversation,agent,observation){
+    const local=state?.delivery_status?.minute;
+    const last=lastStateRead?.g===generation?lastStateRead.at:0;
+    if(observation?.agent!==agent||observation?.conversation!==conversation
+      ||!Number.isFinite(observation.at)||observation.at<=last||observation.at>Date.now()
+      ||Date.now()-observation.at>=40000||!['completed','overdue','limited','busy','failed'].includes(observation.minute?.state))return local;
+    return observation.minute;
+  }
+  function operatorHealth(conversation,agent,observation=null){
     if(!current(generation)||!context.ready||!positive(conversation)||context.conversation_id!==conversation||
       context.agent_id!==agent||viewScopeUnavailable||state?.training_private===false||
       window.VP3ParticipantContinuity?.selectedContext?.())return null;
@@ -4643,7 +4651,8 @@
     const delivery=state?.delivery_status,notifications=state?.notification_health;
     const labels={never_seen:'No check-in',observed:'Checked in',stale:'Stale',completed:'Completed',overdue:'Overdue',limited:'Partial',
       busy:'Busy',failed:'Failed',processing:'Processing',idle:'Idle',dispatch:'Dispatch mode',prepare:'Preparation only'};
-    for(const [label,w] of [[[300,900].includes(delivery?.minute?.expected_seconds)?(delivery.minute.expected_seconds/60)+'-minute worker':'One-minute worker',delivery?.minute],['Backup sweep',delivery?.minute_backup],['Scheduled calls',state?.schedule_worker],
+    const minute=workerObservation(conversation,agent,observation);
+    for(const [label,w] of [[[300,900].includes(minute?.expected_seconds)?(minute.expected_seconds/60)+'-minute worker':'One-minute worker',minute],['Backup sweep',delivery?.minute_backup],['Scheduled calls',state?.schedule_worker],
       ['Recordings',state?.processing_worker],['Push notifications',notifications?.worker]]){
       const key=w?.state;
       const detail=join(number(w?.age)?w.age+'s at check':'',number(w?.duration_ms)?w.duration_ms+' ms':'',
@@ -4844,14 +4853,14 @@
     document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',pause);
     refreshTimer=setInterval(paint,2000);paint();
   }
-  function operatorDiagnostics(conversation,agent){
+  function operatorDiagnostics(conversation,agent,observation=null){
     if(!current(generation)||stateError||!state||!context.ready||!positive(conversation)||context.conversation_id!==conversation||context.agent_id!==agent)return null;
 
     const ringSeconds=state.voicemail_settings?.ring_seconds??state.idle_ring_seconds;
     const pairs=[['Browser',deviceSession?.phase==='registered'?'Registered in this tab':'Unregistered in this tab'],
       ['Voicemail timeout',Number.isSafeInteger(ringSeconds)&&ringSeconds>0?ringSeconds+' seconds':'Unavailable'],
       ['Recording worker',state.processing_worker?recordingWorkerStatus(state.processing_worker).replace(/^Recording worker · /,''):'Status unavailable']];
-    const stats=state.delivery_status, minute=stats?.minute;
+    const stats=state.delivery_status, minute=workerObservation(conversation,agent,observation);
     const states={completed:'Completed',busy:'Another run was active',limited:'Partial',failed:'Failed',overdue:'Overdue',never_seen:'No run recorded',unknown:'Unknown'};
     if(minute&&Object.hasOwn(states,minute.state)){
       const age=Number.isSafeInteger(minute.age)?' · '+minute.age+'s ago':'';

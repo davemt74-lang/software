@@ -116,4 +116,50 @@ $result=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$eyesRun),static fu
 scope_check(!$result['ok']&&$result['reason']==='specialist_unavailable'&&$modelCalls===0
     &&$pdo->query('SELECT goal FROM agent_workflow_runs WHERE id='.$eyesRun)->fetchColumn()===$eyesJson,
     'semantic duplicate detection cannot refresh or authorize an Eyes assignment after disable and re-enable');
+// One owner, one queue, one frozen catalog. Exercise canonical specialist
+// admissions, priority selection, duplicate claims and durable receipts across
+// a queue longer than the 25-row page. Model results are controlled fixtures.
+require_once dirname(__DIR__).'/includes/agent-initiative-response-v1.php';
+scope_check(!vp3_specialist_runtime_access_v1($pdo,$one,'development')['allowed'],
+    'an ordinary member cannot use the admin-only specialist');
+$pdo->exec("ALTER TABLE users ADD COLUMN role TEXT; UPDATE users SET role='admin' WHERE id=1");
+$all=vp3_specialist_catalog_v1();
+scope_check(count($all)===28,'test every deployed specialist with OB1');
+$batch=[];
+$policy=vp3_initiative_policy_v1($one,18);
+foreach(['ob1',...array_keys($all)] as $name){
+    $hash=hash('sha256','combined-'.$name);
+    $goal=['binding'=>$policy,'sources'=>[]];
+    if($name!=='ob1'){
+        si_edit($name,['enabled'=>true,'activity_mode'=>'proactive']);
+        $goal+=['tool'=>'coordination.review','coordination_id'=>$hash,'coordination_route'=>['specialist'=>$name]];
+    }
+    $kind=$name==='ob1'?'initiative.plan':'initiative.prepare';
+    scope_check(vp3_initiative_enqueue_v1($pdo,$one,$kind,$goal,$hash,$next)
+        &&!vp3_initiative_enqueue_v1($pdo,$one,$kind,$goal,$hash),'unique admission for '.$name);
+    $batch[$next]=$name;
+}
+$pending=$batch;
+while($pending){
+    $run=vp3_response_due_v1($pdo,1,18,$policy);
+    scope_check(isset($pending[$run])&&!vp3_response_due_v1($pdo,1,17,$binding,$run)
+        &&!vp3_response_due_v1($pdo,2,18,$policy,$run),'due selection stays within this Chat and owner');
+    $name=$pending[$run];
+    $claim=scope_claim($one,$run);
+    scope_check(!agent_job_claim_run_v1900($pdo,$one,$run,'cloud','competing-worker')
+        &&!vp3_response_due_v1($pdo,1,18,$policy,$run),'one lease for '.$name);
+    $work=$name==='ob1'?['effect_state'=>'idle','jobs'=>0]:
+        ['effect_state'=>'private_draft_ready','initiative_delivery'=>'private','initiative_message_id'=>0];
+    agent_worker_cloud_result_v1910($pdo,$one,$claim,true,'Controlled result',$work);
+    $row=agent_workflow_row_v1400($pdo,1,$run);
+    $item=vp3_response_timeline_v1($pdo,1,18,180,[$row],time())[0];
+    scope_check($item['receipt']&&$item['specialist']===$name&&$item['attempts']===1
+        &&$item['state']==='completed'&&($name==='ob1'||$item['delivery']==='private'),
+        'verified result and execution identity for '.$name);
+    unset($pending[$run]);
+}
+$ids=implode(',',array_map('intval',array_keys($batch)));
+scope_check(count($batch)===29&&!vp3_response_due_v1($pdo,1,18,$policy)
+    &&(int)$pdo->query("SELECT COUNT(*) FROM agent_workflow_receipts WHERE run_id IN ($ids)")->fetchColumn()===29,
+    'OB1 and all 28 specialists complete with exactly 29 durable receipts and an empty queue');
 echo 'SPECIALIST_INITIATIVE_V1=PASS ('.$checks.' cases)'.PHP_EOL;

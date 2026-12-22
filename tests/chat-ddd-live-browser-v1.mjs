@@ -45,6 +45,12 @@ function snapshot() {
     initiative:{agent_id:2,conversation_id:59,enabled:true,state:'running',reason:'reviewing',policy_revision:'a'.repeat(32),
       active_jobs:names.map((id,i)=>({id:'workflow:'+(i+1),specialist:id,expiresAt:now+expiry,kind:'preparation',
         step:phase,phase:'preparing',progress_percent:percent,at:iso(-3000-1000*i)})),
+      background_check:{state:'completed',run:82,child:83,dispatch_seconds:0,work_seconds:2},
+      execution_timeline:[{run_id:83,specialist:'gmail',kind:'preparation',state:'completed',
+        queued_at:iso(-4000),started_at:iso(-3000),finished_at:iso(-2000),receipt:true,attempts:1,
+        pickup_seconds:1,elapsed_seconds:1,delivery:'posted',message_id:77,posted_at:iso(-1000),goal:'SECRET_GOAL'},
+        {run_id:82,kind:'assessment',specialist:'ob1',state:'completed',receipt:false,delivery:'SECRET_DELIVERY'},
+        {run_id:84,kind:'preparation',state:'approved',waiting_seconds:5,specialist:'SECRET_SPECIALIST'}],
       minute_schedule:{state:'completed',configured_seconds:300,expected_seconds:300,setting_applied:true,
         host_interval:60,host_age:20,interval_seconds:300,cadence_verified:true,revision:'SECRET_INTERVAL'},
       latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8}},
@@ -387,6 +393,10 @@ try {
     await locator('.ddd-return').click();await locator('[data-initiative-debug-copy]').click();
     const copied=await page.evaluate(()=>window.report);
     assert.match(copied,/Admin interval: 5 min · verified/);
+    assert.match(copied,/Last worker pickup: dispatch 0s · work 2s · run 82 · assignment 83/);
+    assert.match(copied,/Run 83: .*pickup 1s.*attempts 1.*elapsed 1s.*Chat message 77 posted/);
+    assert.match(copied,/Run 82: OB1 · completed · receipt unverified/);
+    assert.match(copied,/Run 84: Preparation · approved · waiting 5s/);
     assert.match(copied,/Last host check: 20 seconds ago · 60 seconds between checks/);
     assert.match(copied,/Last two completed short passes: 300 seconds apart · recent/);
     check(/Initiative Debug/.test(copied) && copied.includes('Specialists in this build') && !/SECRET_/.test(copied),'safe clipboard report');

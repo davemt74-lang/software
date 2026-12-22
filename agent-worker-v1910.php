@@ -456,6 +456,10 @@ do{
         try{
             require_once __DIR__.'/includes/agent-initiative-runtime-v1.php';
             require_once __DIR__.'/includes/agent-initiative-wake-v1.php';
+            if($executor==='minute'&&function_exists('vp3_response_minute_v1')){
+                try{vp3_response_minute_v1($pdo);}
+                catch(Throwable){agent_runtime_v125_trace('initiative.short_handoff_deferred',[]);}
+            }
             vp3_initiative_wake_drain_v1($pdo);
         }catch(Throwable $error){
             agent_runtime_v125_trace('initiative.wake_failed',['error_class'=>get_class($error)]);

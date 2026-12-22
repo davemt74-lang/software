@@ -171,6 +171,7 @@
       method:'POST',
       credentials:'same-origin',
       cache:'no-store',
+      ...(action === 'initiative_tick' && payload?.pickup === true ? {priority:'high'} : {}),
       headers:{'Content-Type':'application/json','Accept':'application/json','X-VP3-Working-Attention':pageBinding},
       signal,
       body:JSON.stringify(Object.assign({
@@ -283,6 +284,14 @@
       ? health : null;
   }
 
+  // A read-only status request deliberately skips the route preflight. An
+  // approved job can ask the CLI to perform that check, never bypass it.
+  function canRequestPickup(health) {
+    return health?.enabled === true && health.pump_available !== false
+      && (health.execution_ready === true || (health.pump_available === true && health.reason === 'route_check_required'))
+      && !health.active_jobs?.length;
+  }
+
   function rememberInitiativeRevision(previous, next) {
     previous ??= initiativePumpHealth;
     const prior = String(previous?.policy_revision || ''), current = String(next?.policy_revision || '');
@@ -291,7 +300,7 @@
     // A concurrent activity/Brief read can return an older queue snapshot.
     // Preserve only the early check, never a permission or the previous health.
     const scope = [next.agent_id,next.conversation_id,current].join('/');
-    if (!next.enabled || !next.execution_ready || next.pump_available === false || next.active_jobs?.length) {
+    if (!canRequestPickup(next)) {
       pendingInitiativePickup = null;
     } else {
       if (pendingInitiativePickup?.scope !== scope) pendingInitiativePickup = null;
@@ -972,6 +981,15 @@
     if(!configurationMatches()||participantContext())return null;
     try{return window.VP3ChatConnectionDiagnosticsV1?.snapshot?.({includeFeatures:true})||null;}catch{return null;}
   }
+  // The idle Phone read can be minutes older than a bound DDD observation.
+  // Share only fresh, scoped worker evidence and leave all call state alone.
+  function debugWorkerObservation(current) {
+    const clock=debugActivityClock(current), status=current.snapshot?.initiative?.minute_schedule;
+    if(!clock||!status||current.readFailed||clock.age>=debugSnapshotMaxAge
+      ||current.snapshot.agent_id!==pageAgent||current.snapshot.conversation_id!==current.conversationId)return null;
+    return {agent:pageAgent,conversation:current.conversationId,at:Date.now()-clock.age,minute:status};
+  }
+
   function processDiagnostics(snapshot,connection,current){
     const opening=cfg.cloudProcesses;
     const validTrace=v=>typeof v==='string'&&/^[a-f0-9]{16}$/.test(v);
@@ -1012,7 +1030,7 @@
       if((workspace||row.ms>=2000||row.trace===trace||['api/agent-eyes.php','api/agent-activity-v94.php'].includes(row.route))&&marks(row))out.push('  Milestones in ms · '+marks(row));
     }
     let health=null;
-    try{health=window.VP3PhoneWorkspaceV1?.operatorHealth?.(current.conversationId,pageAgent);}catch(_){}
+    try{health=window.VP3PhoneWorkspaceV1?.operatorHealth?.(current.conversationId,pageAgent,debugWorkerObservation(current));}catch(_){}
     if(health&&Array.isArray(health.groups)&&Array.isArray(health.reads)){
       for(const group of health.groups){
         phone.push(group.title);
@@ -1529,6 +1547,45 @@
     }));
   }
 
+  // Display evidence supplied by the scoped status read. Never interpolate raw
+  // goals, exception text, route data, or unrecognized timeline strings.
+  function executionTimelineRows(health) {
+    if (health.execution_timeline === null) return [['Run timeline','Temporarily unavailable']];
+    if (!Array.isArray(health.execution_timeline)) return [];
+    const names = new Map(debugSpecialists), rows = [];
+    const seconds = n => Number.isSafeInteger(n) && n >= 0;
+    for (const run of health.execution_timeline.slice(0,8)) {
+      if (!debugDashboardId(run?.run_id) || !['approved','executing','completed','failed','paused',
+          'cancelled','approval_pending','queued'].includes(run.state)) continue;
+      const parts = [names.get(run.specialist) || (run.kind === 'assessment' ? 'Assessment' : 'Preparation'),
+        run.state.replaceAll('_',' ')];
+      const when = (name, at) => {
+        const text = initiativeDebugTime(at);
+        if (text !== '—') parts.push(name+' '+text);
+      };
+      when('queued',run.queued_at);
+      when('first claim',run.started_at);
+      if (seconds(run.pickup_seconds)) parts.push('pickup '+run.pickup_seconds+'s');
+      if (seconds(run.waiting_seconds)) parts.push('waiting '+run.waiting_seconds+'s');
+      if (seconds(run.attempts)) parts.push('attempts '+run.attempts);
+      when('due',run.due_at);
+      if (run.receipt === true && ['completed','failed'].includes(run.state)) {
+        when('finished',run.finished_at);
+        if (seconds(run.elapsed_seconds)) parts.push('elapsed '+run.elapsed_seconds+'s');
+        if (run.state === 'failed' && ['source_changed','specialist_unavailable','assessment_sources_changed',
+          'quota_exhausted','review_failed','model_unavailable','route_unavailable','assessment_unverified',
+          'source_unavailable','public_search_unavailable'].includes(run.reason)) parts.push(run.reason.replaceAll('_',' '));
+        if (run.state === 'completed' && run.kind === 'preparation') {
+          if (run.delivery === 'posted' && debugDashboardId(run.message_id) && initiativeDebugTime(run.posted_at) !== '—')
+            when('Chat message '+run.message_id+' posted',run.posted_at);
+          else parts.push(['private','pending','withheld'].includes(run.delivery)?'delivery '+run.delivery:'delivery unverified');
+        }
+      } else if (['completed','failed'].includes(run.state)) parts.push('receipt unverified');
+      rows.push(['Run '+run.run_id,parts.join(' · ')]);
+    }
+    return rows;
+  }
+
   function initiativeDebugReport(health, snapshot, readStatus, browserVoice, browserEyes, browserCanvas, signals = null) {
     const voiceLines = browserVoiceDebugLines(browserVoice);
     const eyesLines = eyesDebugLines(browserEyes,snapshot?.eyes,browserVoice);
@@ -1564,8 +1621,18 @@
     const pass=health.background_check;
     if(/^[a-z_]{2,40}$/.test(pass?.state||'')){
       rows.push(['Background check',[pass.state.replaceAll('_',' '),time(pass.at)].join(' · ')]);
+      if(Number.isSafeInteger(pass.dispatch_seconds)&&pass.dispatch_seconds>=0){
+        const timing=['dispatch '+pass.dispatch_seconds+'s'];
+        if(Number.isSafeInteger(pass.work_seconds)&&pass.work_seconds>=0)timing.push('work '+pass.work_seconds+'s');
+        if(debugDashboardId(pass.run))timing.push('run '+pass.run);
+        if(debugDashboardId(pass.child))timing.push('assignment '+pass.child);
+        if(debugDashboardId(pass.replacement))timing.push('fresh inputs for run '+pass.replacement);
+        if(pass.continuation==='deferred')timing.push('assignment deferred');
+        rows.push(['Last worker pickup',timing.join(' · ')]);
+      }
       if(['delayed','overdue'].includes(pass.state))rows.push(['Worker pickup','Check Background delivery and Cloud processes in Admin.']);
     }
+    rows.push(...executionTimelineRows(health));
     if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
       if(Number.isSafeInteger(health.pickup_run_id)&&health.pickup_run_id>0)rows.push(['Queue pickup','Approved run '+health.pickup_run_id+' · worker rechecks eligibility']);
       const period=minute.launch?.source==='quarter_hour'?900:minute.launch?.source==='five_minutes'?300:
@@ -1877,7 +1944,7 @@
   function debugSpecialistActivity(current,id,clock) {
     const view = (state,label,expires = null,intensity = 0) => ({state,label,expires,intensity});
     if(id==='operator'){
-      const phone=window.VP3PhoneWorkspaceV1?.operatorDiagnostics?.(current.conversationId,pageAgent);
+      const phone=window.VP3PhoneWorkspaceV1?.operatorDiagnostics?.(current.conversationId,pageAgent,debugWorkerObservation(current));
       if(!phone)return view('inactive','Phone status unavailable');
       return {...view(phone.working?'working':phone.registered?'checked':'waiting',phone.working?'Call in progress':phone.registered?'Browser registered':'Browser offline'),details:phone.pairs};
     }
@@ -3188,7 +3255,7 @@
     // A new approval advances one check in its own Chat and policy revision.
     // Keep the usual intervals for other work and for delivery-only checks.
     const pickup = pendingInitiativePickup;
-    const expedite = executionReady && !health.active_jobs?.length
+    const expedite = canRequestPickup(health)
       && pickup?.scope === [pageAgent,cid,revision].join('/') && pickup.expires > Date.now();
     const interval = expedite ? 5000 : executionReady ? initiativeCheckMs : initiativeCheckMs * 2;
     if (cfg.initiativeRuntime !== true || cid === null || pageController.signal.aborted || initiativeBusy
@@ -3215,7 +3282,8 @@
     const lifecycle = pageController.signal;
     const currentTick = () => !lifecycle.aborted && cid === liveConversation(true) && initiativePumpHealth?.policy_revision === revision;
     try {
-      const result = await initiativeRequest('initiative_tick',{conversation_id:cid,policy_revision:revision});
+      const result = await initiativeRequest('initiative_tick',{conversation_id:cid,policy_revision:revision,
+        ...(expedite ? {pickup:true} : {})});
       if (!currentTick() || !requireCurrentConfiguration()) return;
       const health = initiativeHealth(result?.health,cid);
       if (health) {
