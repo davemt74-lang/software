@@ -192,7 +192,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   }
   finally{if(starting===request)starting=0;onChange()}
  }
- async function toggle(){
+ async function toggle(sameOriginOnly=false){
   if(token){off();return}
   const src=getSource();
   if(!src||!eyes()?.detectBodyFrame){
@@ -224,6 +224,7 @@ export function bodyController({eyes,allowed,owner,agent,conversation,local,rig,
   try{
    let pose;
    for(const [name,dir] of poseSources(local)){
+    if(sameOriginOnly&&(!dir||new URL(dir,location.href).origin!==location.origin))continue;
     if(!active())break;
     poseSource=name;poseStage='runtime';
     if(name==="local")void verify(false);

@@ -1,0 +1,6 @@
+<IfModule mod_mime.c>
+  AddType text/javascript .mjs .js
+  AddType application/wasm .wasm
+  AddType application/octet-stream .bin
+  AddType model/gltf-binary .glb
+</IfModule>

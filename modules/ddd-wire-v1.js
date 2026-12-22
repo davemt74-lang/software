@@ -13,6 +13,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  const bar=document.createElement('div');bar.className='ddd-motion';
  bar.innerHTML='<span class="ddd-camera-controls"><button type="button" data-camera>Start Agent Eyes camera</button>'+
   '<button type="button" data-pipe role="switch" aria-checked="false" title="Follow one body with local pose tracking">MediaPipe Off</button>'+
+  '<button type="button" data-room hidden title="Estimate a local wireframe from one camera frame">Map room</button>'+
   '<button type="button" data-viewfinder hidden aria-pressed="false" title="Show or hide a mirrored preview on this device">Preview</button></span>'+
   '<span><select aria-label="Wireframe animation" data-animation><option>Idle</option><option>Walk</option><option>Run</option><option disabled>Custom</option></select>'+
   '<select aria-label="Wireframe view" data-angle><option>Front</option><option>Three-quarter</option><option>Left</option><option>Back</option><option>Right</option><option>Overhead</option><option>Below</option><option>360°</option><option disabled selected>Orbit</option></select>'+
@@ -22,6 +23,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  const scope=new AbortController();
  signal.addEventListener('abort',()=>scope.abort(),{once:true});
  const enabled=()=>root.dataset.still!=='true'&&!root.hidden&&!root.hasAttribute('data-history');
+ const room=$('[data-room]');
  const preview=$('[data-viewfinder]'),mirror=document.createElement('canvas');
  mirror.hidden=true;mirror.className='ddd-mirror';mirror.setAttribute('aria-label','Local camera preview');
  let lastPaint=0;
@@ -49,6 +51,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
    changeClip(name,count){clip.options[3].disabled=!count;clip.value=name},
    status(s,text){
     showMeters(s);
+    room.hidden=!s.active||s.starting||s.busy;
     preview.hidden=!s.enabled||s.waiting;
     if(preview.hidden||s.poseStage==='multiple'||s.reason==='stalled'||s.reason==='queued')closePreview();
     bar.dataset.poseStage=s.poseStage;bar.dataset.poseSource=s.poseSource;bar.dataset.poseFailure=s.poseFailure;
@@ -70,6 +73,27 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  on(preview,'click',()=>{
   if(preview.getAttribute('aria-pressed')==='true')closePreview();
   else if(!preview.hidden)preview.setAttribute('aria-pressed','true');
+ });
+ on(room,'click',async()=>{
+  if(room.disabled||room.hidden||signal.aborted)return;
+  const api=window.VP3AgentEyes,id=api?.motionSource?.()?.capture_id;
+  const owner=Number(window.STONEFELLOW_CHAT?.userId),agent=Number(options.agentId),chat=Number(options.conversationId);
+  const valid=()=>{
+   const source=api?.motionSource?.(),ctx=source?.context;
+   return !signal.aborted&&!root.hidden&&!root.hasAttribute('data-history')&&options.live()&&
+     window.VP3AgentEyes===api&&!!id&&source?.capture_id===id&&ctx&&
+     owner>0&&agent>0&&chat>0&&owner===Number(window.STONEFELLOW_CHAT?.userId)&&
+     agent===Number(options.agentId)&&chat===Number(options.conversationId)&&
+     ctx.owner_user_id===owner&&ctx.agent_id===agent&&ctx.conversation_id===chat
+  };
+  if(!valid()||!api?.detectBodyFrame){$('small').textContent='Keep this live Chat in focus and wait for the camera.';return}
+  room.disabled=true;room.textContent='Preparing…';closePreview();
+  const done=()=>{room.disabled=false;room.textContent='Map room'};
+  try{
+   const {openSnapshot}=await import(asset('modules/ddd-room-v1.js'));
+   if(!valid()){done();return}
+   openSnapshot({raw,signal,asset,api,capture:id,valid,done,motion:studioView.roomMotion})
+  }catch{done();if(!signal.aborted)$('small').textContent='Room mapping unavailable. Check the room assets.'}
  });
  on(editor,'click',closePreview);
  on(camera,'click',studioView.camera);
