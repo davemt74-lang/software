@@ -65,6 +65,10 @@ try{
     console.log(JSON.stringify({width,hold,held,...times}));
     assert.equal(held,false,'Chat acknowledgment still holds the PHP session');
     assert.ok(times.ready<3000&&times.load>0&&times.load<5000,'Chat startup exceeded target');
+    // Secondary panels must regain their real styles after page load.
+    await page.waitForFunction(()=>['chat-settings-v237.css','hardware-store-v1.css','chat-email-composer-v1.css']
+      .every(file=>Array.from(document.querySelectorAll('link[data-chat-later]')).some(link=>
+        link.sheet && new URL(link.href).pathname.endsWith('/'+file))),null,{timeout:8000});
     await context.close();
   }
   const [status,response]=await write;

@@ -227,4 +227,18 @@ scope_check($latest>$intermediate&&$timeline[$intermediate]['reason']==='source_
     'two successive source revisions complete one fresh private result without waiting another minute');
 vp3_response_minute_v1($pdo,immediate:true);
 scope_check(count($scopeInference)===$before+1&&!file_exists($path.'.pending'),'rechecking the runner cannot repeat that inference');
+// Simulate a still-pending brief from the previous release. Use the actual
+// Cloud claim query with one available slot and a newer ordinary job.
+$pdo->exec("UPDATE initiative_scope_calendar SET title='Pre-upgrade queued brief' WHERE owner_id=1");
+scope_check(vp3_brainstorm_schedule_v1($pdo,$one,$binding,null,$legacy)==='queued','queue a brief to test Cloud priority across upgrades');
+$pdo->exec("UPDATE agent_workflow_runs SET work_priority=0,current_action_id=NULL,pause_requested_at=NULL,lease_expires_at=NULL,
+    created_at=datetime('now','-75 seconds'),
+    next_attempt_at=datetime('now','-75 seconds') WHERE id=$legacy");
+$insert->execute(['new-normal',json_encode(['binding'=>$binding])]);
+$later=(int)$pdo->lastInsertId();
+$pdo->exec("INSERT INTO agent_workflow_actions(run_id,owner_user_id,status,execution_target,sequence_no)
+    VALUES ($later,1,'queued','cloud',1)");
+$worker=agent_worker_cloud_worker_id_v1910(1);
+$claim=agent_job_claim_next_v1900($pdo,$one,'cloud',$worker,1);
+scope_check(($claim['run_id']??0)===$legacy,'the next Cloud claim also ages a priority-zero brief left over from an earlier release');
 echo "CHAT_BACKGROUND_WAKE_V1=PASS ($checks cases)\n";

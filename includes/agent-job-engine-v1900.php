@@ -145,13 +145,15 @@ function agent_job_claim_next_v1900(PDO $pdo,array $user,string $executor,string
     $uid=(int)($user['id']??0);if($uid<1||!agent_job_engine_schema_ready_v1900($pdo))return null;$limit=max(1,min(100,$limit));
     $control=agent_job_control_ready_v1900($pdo);$pauseSql=$control?' AND pause_requested_at IS NULL':'';$order=$control?'work_priority DESC,':'';
     // The same one-minute aging rule as Chat. Keep manually paused work,
-    // backoff, leases and higher priorities intact. Order ties by due time.
+    // backoff, leases and higher priorities intact. Also honor queued briefs
+    // from before the upgrade (priority 0) without rewriting existing rows.
     if($control&&$executor==='cloud'){
         $cutoff=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
             ?"datetime(CURRENT_TIMESTAMP,'-60 seconds')":"DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 60 SECOND)";
-        $order="CASE WHEN work_priority=1 AND source_kind='agent_initiative' AND capability_key='initiative.prepare'
-            AND created_at<=$cutoff AND JSON_EXTRACT(CASE WHEN JSON_VALID(goal) THEN goal ELSE '{}' END,'$.opportunity_lane')='brainstorm'
-            THEN 10 ELSE work_priority END DESC,";
+        $order="CASE WHEN work_priority IN (0,1) AND execution_target='cloud'
+            AND source_kind='agent_initiative' AND capability_key='initiative.prepare'
+            AND JSON_EXTRACT(CASE WHEN JSON_VALID(goal) THEN goal ELSE '{}' END,'$.opportunity_lane')='brainstorm'
+            THEN CASE WHEN created_at<=$cutoff THEN 10 ELSE 1 END ELSE work_priority END DESC,";
     }
     $s=$pdo->prepare("SELECT id,status FROM agent_workflow_runs WHERE owner_user_id=? AND status IN ('approved','executing') AND current_action_id IS NULL{$pauseSql} AND (next_attempt_at IS NULL OR next_attempt_at<=UTC_TIMESTAMP()) AND (lease_expires_at IS NULL OR lease_expires_at<=UTC_TIMESTAMP()) ORDER BY {$order}COALESCE(next_attempt_at,created_at),id LIMIT ".$limit);$s->execute([$uid]);$rows=$s->fetchAll()?:[];
     if(function_exists('vp3_cognitive_commitment_rank_claims_v2540')){
