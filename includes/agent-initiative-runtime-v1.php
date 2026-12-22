@@ -838,7 +838,8 @@ function vp3_initiative_pump_once_v1(PDO $pdo,array $user,int $agentId,int $cid,
                 $result=vp3_initiative_execute_v1($pdo,$live,$claim,$model,allowDelivery:$allowDelivery);
                 return ['ok'=>!empty($result['ok']),'reason'=>(string)($result['reason']??'failed'),
                     'step'=>$run['capability_key']==='initiative.plan'?'assessment':'preparation','run_id'=>(int)$run['id'],
-                    'health'=>vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)];
+                    'health'=>vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)]
+                    +array_intersect_key($result['receipt']??[],['replacement_run_id'=>true]);
             }
             return null;
         };

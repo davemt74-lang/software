@@ -202,6 +202,7 @@ $staleResult=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($stale)
 $q=$pdo->prepare('SELECT result_json FROM agent_workflow_actions WHERE run_id=?');$q->execute([$stale]);
 canvas_pipeline_check(!$staleResult['ok']&&!str_contains((string)$q->fetchColumn(),
     'Never commit this stale idea'),'A mid-inference source change cannot persist or dispatch a stale creative idea');
+canvas_pipeline_check(!isset($staleResult['receipt']['replacement_run_id']),'a change after inference never invites a second model call');
 canvas_pipeline_check(($staleResult['receipt']['source_refresh']??'')==='queued',
     'changed private context queues a new snapshot after rejecting the stale result');
 $next=canvas_pipeline_runs('initiative.prepare');$fresh=end($next);

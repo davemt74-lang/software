@@ -83,7 +83,8 @@ function vp3_response_execute_v1(PDO $pdo,array $user,int $agent,int $cid,string
         if(!$claim)return ['ok'=>true,'reason'=>'already_running'];
         $result=vp3_initiative_execute_v1($pdo,$live,$claim,allowDelivery:$deliver);
         $step=($claim['action']['capability_key']??'')==='initiative.plan'?'assessment':'preparation';
-        return ['ok'=>!empty($result['ok']),'reason'=>$result['reason']??'failed','step'=>$step,'run_id'=>$runId];
+        return ['ok'=>!empty($result['ok']),'reason'=>$result['reason']??'failed','step'=>$step,'run_id'=>$runId]
+            +array_intersect_key($result['receipt']??[],['replacement_run_id'=>true]);
     });
 }
 
@@ -118,22 +119,22 @@ function vp3_response_assignment_v1(PDO $pdo,int $owner,int $agent,array $bindin
     return 0;
 }
 
-/** Remember at most one completed OB1 assessment in the short scheduled pass.
+/** Remember at most one OB1 assignment or fresh Brainstorm job per short pass.
  * Reuse its existing one-hint drain after the shared lock has been released.
  * No additional timer, loop or recursive worker launch. */
-function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,int $parent=0):void
+function vp3_response_minute_v1(PDO $pdo,?array $user=null,?array $binding=null,int $parent=0,int $replacement=0):void
 {
     static $candidate=null;
     if(PHP_SAPI!=='cli'||!defined('VP3_SCHEDULE_SECONDS_V1')||$pdo->inTransaction())return;
     if($user!==null){
-        if($parent>0&&$binding!==null)$candidate??=[$user,$binding,$parent];
+        if($binding!==null&&($parent>0||$replacement>0))$candidate??=[$user,$binding,$parent,$replacement];
         return;
     }
     if(!$candidate)return;
-    [$live,$policy,$id]=$candidate;
+    [$live,$policy,$id,$replacement]=$candidate;
     $candidate=null;
     $agent=vp3_initiative_binding_agent_v1($policy);
-    $child=vp3_response_assignment_v1($pdo,(int)$live['id'],$agent,$policy,$id);
+    $child=$replacement?:vp3_response_assignment_v1($pdo,(int)$live['id'],$agent,$policy,$id);
     if($child)vp3_initiative_wake_request_v1($pdo,$live,$agent,$policy['conversation_id'],$policy['revision'],true,true,$child);
 }
 
@@ -191,7 +192,8 @@ function vp3_response_timeline_v1(PDO $pdo,int $owner,int $agent,int $cid,array 
                 if($delivery==='delivered'&&(is_int($msg)||is_string($msg))&&(int)$msg>0&&(string)(int)$msg===(string)$msg)
                     $posts[(int)$msg]=$id;
             }
-            if($state==='failed')$entry['reason']=vp3_initiative_tick_reason_v1($action['error_class']);
+            if($state==='failed')$entry['reason']=($data['failure_cause']??null)==='source_changed'
+                ?'source_changed':vp3_initiative_tick_reason_v1($action['error_class']);
         }
         $result[$id]=$entry;
     }

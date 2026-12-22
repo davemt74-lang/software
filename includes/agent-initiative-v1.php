@@ -2544,7 +2544,17 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             // Only a finalized failed attempt can schedule a fresh, deduplicated snapshot.
             try{
                 require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
-                $receipt['source_refresh']=vp3_brainstorm_schedule_v1($pdo,$user,$binding,$payload);
+                $receipt['source_refresh']=vp3_brainstorm_schedule_v1($pdo,$user,$binding,$payload,$fresh);
+                // Never repeat an inference. Only a rejection while gathering
+                // the initial inputs may hand off one newly committed replacement.
+                if($fresh&&$failurePhase==='sources'&&!$sourcePreflightPassed&&!$toolResult
+                    &&empty($payload['brainstorm_rebuild'])&&$withheld['failure_cause']==='source_changed'){
+                    $receipt['replacement_run_id']=$fresh;
+                    if(defined('VP3_SCHEDULE_SECONDS_V1')){
+                        require_once __DIR__.'/agent-initiative-response-v1.php';
+                        vp3_response_minute_v1($pdo,$user,$binding,replacement:$fresh);
+                    }
+                }
             }catch(Throwable $refreshError){
                 $receipt['source_refresh']='unavailable';
                 if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.brainstorm_refresh_unavailable',

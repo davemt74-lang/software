@@ -150,7 +150,15 @@ function vp3_initiative_wake_consume_v1(PDO $pdo,string $key):string
                 $result=vp3_initiative_pump_v1($pdo,$user,$agent,$cid,$revision,allowDelivery:!$hint['private']);
             }
             $record['run']=(int)($result['run_id']??0);
-            if(!empty($result['ok'])&&($result['step']??'')==='assessment'&&$record['run']>0){
+            $replacement=$result['replacement_run_id']??0;
+            if(empty($result['ok'])&&is_int($replacement)&&$replacement>$record['run']){
+                // A new private job, never a second attempt on the old source.
+                $record['replacement']=$replacement;
+                try{
+                    require_once __DIR__.'/agent-initiative-response-v1.php';
+                    $result=vp3_response_execute_v1($pdo,$user,$agent,$cid,$revision,$replacement,false);
+                }catch(Throwable){$record['continuation']='deferred';}
+            }elseif(!empty($result['ok'])&&($result['step']??'')==='assessment'&&$record['run']>0){
                 // One bounded continuation, using the current Chat lock. The
                 // original worker remains the fallback on interruption.
                 try{
@@ -163,7 +171,7 @@ function vp3_initiative_wake_consume_v1(PDO $pdo,string $key):string
                 }catch(Throwable){$record['continuation']='deferred';}
             }
             $state=vp3_initiative_tick_reason_v1($result['reason']??null);
-            $sync=!$hint['private']&&($result['ok']??false)===true&&in_array($result['step']??null,['preparation','saved_delivery'],true);
+            $sync=!isset($record['replacement'])&&!$hint['private']&&($result['ok']??false)===true&&in_array($result['step']??null,['preparation','saved_delivery'],true);
             return $state;
         }catch(Throwable $error){
             if(in_array($error->getCode(),[403,404,409],true))return $state='revoked';
@@ -214,7 +222,7 @@ function vp3_initiative_wake_status_v1(int $owner,int $agent,int $cid,string $re
     }
     $out=['state'=>$state,'at'=>$at>0?gmdate(DATE_ATOM,$at):''];
     if(($last['revision']??null)===$revision){
-        foreach(['run','child','approval'] as $key)if(is_int($last[$key]??null)&&$last[$key]>0)$out[$key]=$last[$key];
+        foreach(['run','child','approval','replacement'] as $key)if(is_int($last[$key]??null)&&$last[$key]>0)$out[$key]=$last[$key];
         if(($last['continuation']??'')==='deferred')$out['continuation']='deferred';
         $queue=$last['queued']??0;$start=$last['started']??0;$done=$last['finished']??0;
         if(is_int($queue)&&is_int($start)&&$queue>0&&$start>=$queue&&$start<=time()){

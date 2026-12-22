@@ -177,6 +177,17 @@ await test('ddd shows measured receipt timing and real check-ins in the idle vie
  const display=()=>JSON.stringify(b.window.VP3PhoneWorkspaceV1.operatorDiagnostics(10,2).pairs);
  assert.match(display(),/24 seconds/);assert.match(display(),/55 ms/);assert.match(display(),/Display unconfirmed/);
  assert.doesNotMatch(display(),/No check-in recorded|sensitive/);
+ b.state.delivery_status.minute={state:'never_seen'};
+ await b.window.VP3PhoneWorkspaceV1.refresh();
+ await new Promise(done=>setTimeout(done,5));
+ const latest={agent:2,conversation:10,at:Date.now(),minute:{state:'completed',expected_seconds:60,age:4,duration_ms:320}};
+ const api=b.window.VP3PhoneWorkspaceV1;
+ assert.match(JSON.stringify(api.operatorHealth(10,2,latest).groups),/320 ms/);
+ assert.match(JSON.stringify(api.operatorDiagnostics(10,2,latest).pairs),/320 ms/);
+ for(const mismatch of [{agent:3},{conversation:11},{at:latest.at-60000},{at:latest.at+60000}]){
+   assert.doesNotMatch(JSON.stringify(api.operatorDiagnostics(10,2,{...latest,...mismatch}).pairs),/320 ms/);
+ }
+ assert.match(display(),/No run recorded/,'the original Phone state remains unchanged');
  b.state.delivery_status.main.displayed_seconds=2;
  await b.window.VP3PhoneWorkspaceV1.refresh();
  assert.match(display(),/browser receipt \+2s/);assert.doesNotMatch(display(),/Display unconfirmed/);

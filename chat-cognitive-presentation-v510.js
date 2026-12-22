@@ -981,6 +981,15 @@
     if(!configurationMatches()||participantContext())return null;
     try{return window.VP3ChatConnectionDiagnosticsV1?.snapshot?.({includeFeatures:true})||null;}catch{return null;}
   }
+  // The idle Phone read can be minutes older than a bound DDD observation.
+  // Share only fresh, scoped worker evidence and leave all call state alone.
+  function debugWorkerObservation(current) {
+    const clock=debugActivityClock(current), status=current.snapshot?.initiative?.minute_schedule;
+    if(!clock||!status||current.readFailed||clock.age>=debugSnapshotMaxAge
+      ||current.snapshot.agent_id!==pageAgent||current.snapshot.conversation_id!==current.conversationId)return null;
+    return {agent:pageAgent,conversation:current.conversationId,at:Date.now()-clock.age,minute:status};
+  }
+
   function processDiagnostics(snapshot,connection,current){
     const opening=cfg.cloudProcesses;
     const validTrace=v=>typeof v==='string'&&/^[a-f0-9]{16}$/.test(v);
@@ -1021,7 +1030,7 @@
       if((workspace||row.ms>=2000||row.trace===trace||['api/agent-eyes.php','api/agent-activity-v94.php'].includes(row.route))&&marks(row))out.push('  Milestones in ms · '+marks(row));
     }
     let health=null;
-    try{health=window.VP3PhoneWorkspaceV1?.operatorHealth?.(current.conversationId,pageAgent);}catch(_){}
+    try{health=window.VP3PhoneWorkspaceV1?.operatorHealth?.(current.conversationId,pageAgent,debugWorkerObservation(current));}catch(_){}
     if(health&&Array.isArray(health.groups)&&Array.isArray(health.reads)){
       for(const group of health.groups){
         phone.push(group.title);
@@ -1617,6 +1626,7 @@
         if(Number.isSafeInteger(pass.work_seconds)&&pass.work_seconds>=0)timing.push('work '+pass.work_seconds+'s');
         if(debugDashboardId(pass.run))timing.push('run '+pass.run);
         if(debugDashboardId(pass.child))timing.push('assignment '+pass.child);
+        if(debugDashboardId(pass.replacement))timing.push('fresh inputs for run '+pass.replacement);
         if(pass.continuation==='deferred')timing.push('assignment deferred');
         rows.push(['Last worker pickup',timing.join(' · ')]);
       }
@@ -1934,7 +1944,7 @@
   function debugSpecialistActivity(current,id,clock) {
     const view = (state,label,expires = null,intensity = 0) => ({state,label,expires,intensity});
     if(id==='operator'){
-      const phone=window.VP3PhoneWorkspaceV1?.operatorDiagnostics?.(current.conversationId,pageAgent);
+      const phone=window.VP3PhoneWorkspaceV1?.operatorDiagnostics?.(current.conversationId,pageAgent,debugWorkerObservation(current));
       if(!phone)return view('inactive','Phone status unavailable');
       return {...view(phone.working?'working':phone.registered?'checked':'waiting',phone.working?'Call in progress':phone.registered?'Browser registered':'Browser offline'),details:phone.pairs};
     }

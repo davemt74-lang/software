@@ -147,4 +147,40 @@ vp3_initiative_wake_drain_v1($pdo);
 vp3_response_minute_v1($pdo);
 scope_check(!file_exists($path.'.pending')&&count($scopeInference)===$started+2&&$read()[$assigned]['receipt'],
     'one scheduled drain completes its assignment without replay');
+require_once dirname(__DIR__).'/includes/agent-initiative-brainstorm-specialist-v1.php';
+$before=count($scopeInference);
+$scopeModel=static function(string $prompt,string $protocol):string{
+    if($protocol!=='vp3.initiative-plan.v1'||!str_contains($prompt,'Updated objective for Brainstorm'))
+        throw new LogicException('Only fresh, authorized input may reach the creative worker.');
+    return '{"jobs":[],"opportunities":[]}';
+};
+scope_check(vp3_brainstorm_schedule_v1($pdo,$one,$binding,null,$staleRun)==='queued'&&$staleRun>0,
+    'a private Brainstorm job receives an exact durable identity');
+$pdo->exec("UPDATE initiative_scope_calendar SET title='Updated objective for Brainstorm' WHERE owner_id=1");
+vp3_initiative_wake_request_v1($pdo,$one,17,170,$revision,true,true,$staleRun);
+$state=vp3_initiative_wake_consume_v1($pdo,$key);
+$pickupState=vp3_initiative_wake_status_v1(1,17,170,$revision);
+$replacement=$pickupState['replacement']??0;
+$updates=$read();
+scope_check($state==='completed'&&$pickupState['run']===$staleRun&&$replacement>$staleRun
+    &&$updates[$staleRun]['state']==='failed'&&$updates[$staleRun]['reason']==='source_changed'
+    &&$updates[$replacement]['receipt']&&$updates[$replacement]['delivery']==='private',
+    'fresh replacement completes in the same wake and leaves the rejected original intact');
+scope_check(count($scopeInference)===$before+1&&vp3_initiative_wake_consume_v1($pdo,$key)==='absent',
+    'no inference on the stale snapshot, one on the replacement, no duplicate delivery');
+vp3_response_minute_v1($pdo);
+scope_check(!file_exists($path.'.pending'),'a closed-Chat fallback cannot replay the completed replacement');
+$pdo->exec("UPDATE initiative_scope_calendar SET title='Next private brief' WHERE owner_id=1");
+scope_check(vp3_brainstorm_schedule_v1($pdo,$one,$binding,null,$queuedBrief)==='queued','next distinct private brief is admitted');
+$pdo->exec("UPDATE initiative_scope_calendar SET title='Updated objective for Brainstorm again' WHERE owner_id=1");
+$attempt=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$queuedBrief));
+$next=$attempt['receipt']['replacement_run_id']??0;
+scope_check(!$attempt['ok']&&$next>$queuedBrief&&count($scopeInference)===$before+1,
+    'a short pass rejects stale sources before model transport');
+vp3_response_minute_v1($pdo);
+scope_check((vp3_initiative_wake_read_v1($path.'.pending')['approval']??0)===$next,
+    'a closed Chat can pick up the committed new brief after the shared lock is released');
+vp3_initiative_wake_drain_v1($pdo);
+scope_check($read()[$next]['receipt']&&$read()[$next]['delivery']==='private'&&count($scopeInference)===$before+2
+    &&vp3_initiative_wake_consume_v1($pdo,$key)==='absent','closed Chat completes the new private brief exactly once');
 echo "CHAT_BACKGROUND_WAKE_V1=PASS ($checks cases)\n";
