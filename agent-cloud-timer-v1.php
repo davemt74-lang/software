@@ -33,7 +33,7 @@ function vp3_timer_run_v1(string $by):int
         pcntl_signal(SIGINT,$stop);
     }
     $io=[['file','/dev/null','r'],['file','/dev/null','a'],['file','/dev/null','a']];
-    $lastBeat=0;$attempt=-1;$children=[];$state='running';
+    $lastBeat=0;$attempt=0;$children=[];$state='running';
     $since=time();
     $version=hash_file('sha256',__FILE__);
     try{
@@ -50,8 +50,9 @@ function vp3_timer_run_v1(string $by):int
             }
             $row=vp3_worker_interval_read_v1($dir);
             if(!$row||!($row['timer']??true))break;
-            $slot=intdiv($now,60);
-            if($attempt!==$slot&&vp3_worker_due_v1($row,$now)){
+            // Bound retries even when a child fails before writing its claim.
+            $next=max($attempt+60,$row['started']+$row['seconds']);
+            if($now>=$next&&vp3_worker_due_v1($row,$now)){
                 // An earlier worker can still be sending alerts. Bound the tail
                 // and let the existing short lock and durable job claims arbitrate.
                 if(count($children)>=2){
@@ -59,7 +60,7 @@ function vp3_timer_run_v1(string $by):int
                     $state='limited';
                 }
                 else{
-                    $attempt=$slot;
+                    $attempt=$now;
                     $child=@proc_open([PHP_BINARY,'-d','register_argc_argv=1',__FILE__,'--pass'],$io,$pipes,__DIR__);
                     if(is_resource($child)){$children[]=$child;$state='running';}
                     else $state='failed';
@@ -75,7 +76,9 @@ function vp3_timer_run_v1(string $by):int
                 $lastBeat=$now;
                 if(@hash_file('sha256',__FILE__)!==$version)break;
             }
-            usleep(max(10000,min(2000000,(int)(($slot*60+60-microtime(true))*1000000))));
+            // Wake at the requested second, with short sleeps for configuration edits.
+            $delay=$next>$now?$next-microtime(true):2;
+            usleep(max(10000,min(2000000,(int)($delay*1000000))));
         }
     }finally{
         fclose($lock);

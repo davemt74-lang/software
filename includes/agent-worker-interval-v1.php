@@ -60,8 +60,8 @@ function vp3_worker_interval_save_v1(string $directory,mixed $minutes,mixed $rev
         $seconds=(int)$minutes*60;
         if(($old['seconds']??0)===$seconds&&($old['timer']??true)===$timer)return [$old,$old];
         $row=['seconds'=>$seconds,'revision'=>bin2hex(random_bytes(8)),'saved'=>time(),'seen'=>0,'gap'=>0,'started'=>0,'timer'=>$timer];
-        // A configuration edit cannot authorize a second pass in this minute.
-        if($old&&intdiv($old['started'],60)===intdiv($row['saved'],60)){
+        // Changing the setting cannot reopen a pass started a few seconds ago.
+        if($old&&$old['started']>0&&$row['saved']-$old['started']>=0&&$row['saved']-$old['started']<60){
             $row['started']=$old['started'];
             $row['via']=$old['via']??'cron';
         }
@@ -71,10 +71,13 @@ function vp3_worker_interval_save_v1(string $directory,mixed $minutes,mixed $rev
 }
 
 
-/** Slot boundaries are aligned to UTC minutes. A missed interval is never replayed. */
-function vp3_worker_due_v1(array $row,int $now):bool
+/** A mid-minute timer startup must not run again a few seconds later at :00.
+ * Retain minute boundary tolerance between two host jobs with launch jitter. */
+function vp3_worker_due_v1(array $row,int $now,string $source='timer'):bool
 {
-    return !$row['started']||intdiv($now,60)-intdiv($row['started'],60)>=intdiv($row['seconds'],60);
+    if(!$row['started'])return true;
+    if($source==='timer'||($row['via']??null)==='timer')return $now-$row['started']>=$row['seconds'];
+    return intdiv($now,60)-intdiv($row['started'],60)>=intdiv($row['seconds'],60);
 }
 
 /** One durable slot for the independent timer, the host job and optional phone recovery.
@@ -98,7 +101,7 @@ function vp3_worker_interval_tick_v1(string $directory,int $now,string $source='
         $dispatch=$calls&&$source==='cron'&&(!isset($row['calls'])||
             intdiv($now,60)-intdiv($row['calls'],60)>=intdiv($row['seconds'],60));
         if($dispatch)$row['calls']=$now;
-        $due=vp3_worker_due_v1($row,$now);
+        $due=vp3_worker_due_v1($row,$now,$source);
         if($due){
             $row['started']=$now;
             $row['via']=$source;

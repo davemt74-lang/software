@@ -15,6 +15,23 @@ if(PHP_SAPI!=='cli'||!function_exists('observer_check'))exit(64);
         unset($row['timer']); // An existing Admin interval, saved before this release.
         return [$row,[]];
     });
+    $edge=$root.'/off-minute';
+    vp3_worker_interval_save_v1($edge,'1','');
+    observer_check(vp3_worker_interval_tick_v1($edge,$time+45,'timer')['due']
+        &&!vp3_worker_interval_tick_v1($edge,$time+60,'timer')['due']
+        &&!vp3_worker_interval_tick_v1($edge,$time+60,'cron')['due']
+        &&!vp3_worker_interval_tick_v1($edge,$time+104,'timer')['due']
+        &&vp3_worker_interval_tick_v1($edge,$time+105,'timer')['due'],
+        'a start at 45 seconds past the minute waits 60 seconds before the next pass');
+    observer_check(vp3_worker_interval_tick_v1($edge,$time+170,'cron')['due']
+        &&!vp3_worker_interval_tick_v1($edge,$time+180,'timer')['due']
+        &&vp3_worker_interval_tick_v1($edge,$time+230,'timer')['due'],
+        'the clock also waits a full minute after a late backup');
+    $near=vp3_worker_interval_read_v1($edge);
+    vp3_worker_interval_tick_v1($edge,time()-20,'timer');
+    $changed=vp3_worker_interval_save_v1($edge,'5',$near['revision']);
+    observer_check($changed['started']>0&&!vp3_worker_interval_tick_v1($edge,time(),'timer')['due'],
+        'an interval edit twenty seconds after a pass keeps the last start');
     $starts=[];
     for($slot=0;$slot<=30;$slot++){
         $now=$time+$slot*60;
