@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/agent-worker-interval-v1.php';
+require_once __DIR__.'/agent-worker-timer-v1.php';
 
 /** Observations only. These timestamps never authorize a durable job claim. */
 function agent_worker_health_path_v1(?string $directory=null): string
@@ -246,6 +246,15 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
                 $record['background']=$old['background'];
                 $record['started_us']=$old['started_us'];
             }
+            if(!$recovery&&$revision!==''){
+                $record['source']=$record['at']===$at?(defined('VP3_TIMER_PASS_V1')&&VP3_TIMER_PASS_V1?'timer':'cron'):($old['source']??'cron');
+            }
+            if($outcome==='completed'&&$record['at']===$at&&isset($record['source'])){
+                $record['success_source']=$record['source'];
+                if(isset($old['success_source']))$record['prior_source']=$old['success_source'];
+            }elseif($record['success']===$last&&isset($old['success_source'])){
+                $record['success_source']=$old['success_source'];
+            }
             $record['expected_seconds']=$period;
             if($revision!=='')$record['revision']=$revision;
             rewind($file);
@@ -276,13 +285,18 @@ function vp3_minute_background_v1(float $started,string $outcome,bool $deferred=
 
 function vp3_minute_pending_v1(array $status,int $now,string $directory,bool $recovery,mixed $revision=null):array
 {
-    if($recovery)return $status;
+    if($recovery){unset($status['timer_pair'],$status['pass_source']);return $status;}
     $configured=vp3_worker_interval_read_v1($directory);
     if($configured===null){
         $status['interval_error']=true;
         $status['cadence_verified']=false;
     }elseif($configured){
         $status['configured_seconds']=$configured['seconds'];
+        $status['timer']=($configured['timer']??true)?vp3_timer_status_v1($directory,$now):['state'=>'disabled'];
+        if($configured['started']&&$configured['started']<=$now){
+            $status['last_slot_age']=$now-$configured['started'];
+            $status['last_slot_source']=$configured['via']??'cron';
+        }
         $status['setting_applied']=$revision===$configured['revision']&&($status['expected_seconds']??0)===$configured['seconds'];
         if(!$status['setting_applied'])$status['cadence_verified']=false;
         if($configured['seen']>0&&$configured['seen']<=$now){
@@ -290,7 +304,10 @@ function vp3_minute_pending_v1(array $status,int $now,string $directory,bool $re
             if($configured['gap']>0)$status['host_interval']=$configured['gap'];
         }
         $elapsed=$status['host_age']??($now-($configured['saved']??$now));
-        $status['host_overdue']=$elapsed>$configured['seconds']+90||$configured['gap']>$configured['seconds']+30;
+        // Cron can legitimately check every 15 minutes while the clock serves every minute.
+        $status['host_overdue']=!in_array($status['timer']['state'],['running','limited'],true)
+            &&($elapsed>$configured['seconds']+90||$configured['gap']>$configured['seconds']+30);
+
     }
     $launch=vp3_minute_launch_v1($now,$directory);
     if(isset($launch['age'])&&$launch['age']<($status['age']??PHP_INT_MAX)){
@@ -300,6 +317,11 @@ function vp3_minute_pending_v1(array $status,int $now,string $directory,bool $re
             $status['cadence_verified']=false;
         }
     }
+    if($configured){
+        $status['timer_verified']=$status['timer']['state']==='running'&&!empty($status['cadence_verified'])
+            &&!empty($status['timer_pair'])&&($status['timer']['uptime']??0)>=$status['age']+$status['interval_seconds'];
+    }
+    unset($status['timer_pair']);
     return $status;
 }
 
@@ -329,7 +351,9 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
         if(!in_array($period,[60,300,900],true)||($recovery&&$period!==60))return $none;
         $expires=$period+90;
         $regular=$gap!==null&&($period===60?($gap>=40&&$gap<=90):abs($gap-$period)<=min(60,$period/10));
-        return vp3_minute_pending_v1(['state'=>$now-$row['at']>$expires?'overdue':$row['outcome'],'age'=>$now-$row['at'],
+        return vp3_minute_pending_v1(['pass_source'=>in_array($row['source']??null,['timer','cron'],true)?$row['source']:null,
+            'timer_pair'=>($row['success_source']??null)==='timer'&&($row['prior_source']??null)==='timer',
+            'state'=>$now-$row['at']>$expires?'overdue':$row['outcome'],'age'=>$now-$row['at'],
             'expected_seconds'=>$period,
             'background'=>in_array($row['background']??null,['running','completed','failed','limited'],true)?$row['background']:null,
             'interval_seconds'=>$gap,'dispatch_deferred'=>($row['dispatch_deferred']??false)===true,
@@ -349,6 +373,10 @@ function vp3_minute_backup_v1(callable $sweep,?string $directory=null):string
     if(!in_array($state['state'],['never_seen','overdue','failed'],true))return 'skipped';
     $backup=vp3_minute_status_v1($now,$directory,true);
     if($backup['state']==='unknown'||($backup['age']??60)<60)return 'cooldown';
+    if(!empty($state['configured_seconds'])){
+        $dir=$directory??agent_runtime_v125_dir('workers');
+        if(empty(vp3_worker_interval_tick_v1($dir,$now,'recovery')['due']))return 'skipped';
+    }
     try{
         $cycle=$sweep();
         $limited=($cycle['failed']??1)>0 || array_intersect(

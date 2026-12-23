@@ -48,11 +48,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     || (function_exists('vp3_participant_scope_v1') && vp3_participant_scope_v1() !== null)) {
                     throw new DomainException('Only an administrator can change the Cloud worker interval.');
                 }
+                $mode=$_POST['worker_mode']??'timer';
+                if(!in_array($mode,['timer','cron'],true))throw new DomainException('Choose a worker startup method.');
                 $interval = vp3_worker_interval_save_v1(STONEFELLOW_ROOT.'/private/runtime-v125/workers',
-                    $_POST['worker_minutes'] ?? null, $_POST['interval_revision'] ?? null);
-                $audit = ['worker'=>'cloud', 'interval_seconds'=>$interval['seconds']];
+                    $_POST['worker_minutes'] ?? null, $_POST['interval_revision'] ?? null, $mode==='timer');
+                if($interval['timer']??true)vp3_timer_request_v1('admin');
+                $audit = ['worker'=>'cloud', 'interval_seconds'=>$interval['seconds'], 'startup'=>$mode];
                 $workerSaved = true;
-                $notice = 'Worker interval saved. The short worker reads it on the next scheduled launch.';
+                $notice = ($interval['timer']??true)
+                    ? 'Interval saved. Check the Cloud timer and two completed passes below.'
+                    : 'Interval saved. The timer will stop and the host schedule will handle new passes.';
                 break;
             case 'save_gmail_push':
             case 'clear_gmail_push':
@@ -287,7 +292,7 @@ require __DIR__.'/_header.php';
 .admin-connections .connection-account summary { cursor:pointer; }
 .admin-connections .connection-account form { margin-top:8px; }
 .admin-connections #background-delivery { scroll-margin-top:5rem; }
-#background-delivery .worker-interval { grid-template-columns:minmax(0, 15rem) auto; align-items:end; width:fit-content; max-width:100%; margin:16px 0 10px; }
+#background-delivery .worker-interval { grid-template-columns:minmax(0, 15rem) minmax(0, 18rem) auto; align-items:end; width:fit-content; max-width:100%; margin:16px 0 10px; }
 #background-delivery .worker-interval :is(select,button) { min-height:44px!important; font-size:.875rem!important; }
 #background-delivery .worker-info { font-size:.9rem; line-height:1.45; }
 #background-delivery .worker-status { border-left:3px solid #6e8198; background:#f5f7fa; color:#203852; padding:10px 12px; }
@@ -299,10 +304,9 @@ require __DIR__.'/_header.php';
 #background-delivery code { color:#233d5f; overflow-wrap:anywhere; }
 #background-delivery details > code { display:block; padding:10px; background:#f0f4f8; border-radius:6px; user-select:all; }
 @media(max-width:520px) {
-  #background-delivery .worker-interval { width:100%; grid-template-columns:minmax(0,1fr) auto; }
+  #background-delivery .worker-interval { width:100%; grid-template-columns:minmax(0,1fr); }
   #background-delivery .worker-interval select { font-size:1rem!important; }
 }
-@media(max-width:355px) { #background-delivery .worker-interval { grid-template-columns:minmax(0,1fr); } }
 .admin-connections .connection-clear { margin-top:14px; }
 @media(max-width:520px) { .admin-connections dl { grid-template-columns:1fr; gap:3px; } .admin-connections dd { margin-bottom:8px; } }
 </style>

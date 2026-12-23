@@ -44,13 +44,27 @@ if(!defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY')){
     }
     if($vp3Entry==='minute'&&!in_array('--loop',$argv,true)){
         try{
-            $interval=vp3_worker_interval_tick_v1($vp3RunnerDir,time());
+            $fromTimer=defined('VP3_TIMER_PASS_V1')&&VP3_TIMER_PASS_V1===true;
+            if(!$fromTimer)vp3_timer_prefer_primary_v1($vp3RunnerDir);
+            $interval=vp3_worker_interval_tick_v1($vp3RunnerDir,time(),$fromTimer?'timer':'cron',(bool)$callOptions);
         }catch(Throwable){
             fwrite(STDERR,"Cannot check the worker interval. Check Admin > Connections and private worker storage.\n");
             exit(2);
         }
-        // A skipped invocation must not bootstrap, touch SQL or claim success.
-        if(isset($interval['due'])&&!$interval['due'])exit(0);
+        if(!$fromTimer&&!empty($interval['timer'])){
+            try{vp3_timer_ensure_v1(__DIR__,'cron');}
+            catch(Throwable){fwrite(STDERR,"Cloud timer startup unavailable. Keeping scheduled recovery.\n");}
+        }
+        if($interval&&empty($interval['dispatch']))$callOptions=[];
+        // A skipped short pass must not write a startup or completion receipt.
+        // Honor a separately authorized Operator command even if the timer won.
+        if(isset($interval['due'])&&!$interval['due']){
+            if(!$callOptions)exit(0);
+            require_once __DIR__.'/includes/bootstrap.php';
+            $calls=vp3_runner_scheduled_calls_v1(db());
+            fwrite(STDOUT,json_encode(['executor'=>'minute','scheduled_calls'=>$calls]).PHP_EOL);
+            exit(empty($calls['errors'])?0:1);
+        }
         if($interval)define('VP3_SCHEDULE_REVISION_V1',$interval['revision']);
         define('VP3_SCHEDULE_SECONDS_V1',$interval['seconds']??(defined('VP3_SCHEDULE_DEFAULT_V1')?VP3_SCHEDULE_DEFAULT_V1:60));
     }
@@ -487,6 +501,19 @@ function vp3_agent_runner_push_tick_v1(?PDO $pdo,string $executor):?string
     }
 }
 
+function vp3_runner_scheduled_calls_v1(?PDO $pdo):array
+{
+    try{
+        require_once __DIR__.'/includes/agent-operator-schedule-runner-v1.php';
+        return vp3_operator_schedule_run_v1($pdo,'dispatch');
+    }catch(Throwable){
+        if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();
+        vp3_phone_worker_observe_v1(true,'failed','dispatch');
+        fwrite(STDERR,"Operator scheduling unavailable. Check the Phone worker status.\n");
+        return ['errors'=>1];
+    }
+}
+
 // The optional second cron reuses the same bounded pass and lock. Loading
 // the definitions alone must never start a default all-executor sweep.
 if(defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY'))return;
@@ -515,15 +542,7 @@ $deliver=static function()use($pdo,$executor,&$scheduledCalls,&$pushCheck,$callO
     // A separate dispatch authorization is still required. No call is made
     // with the short lock held, even if storage or transport is slow.
     if($executor==='minute'&&!empty($callOptions)){
-        try{
-            require_once __DIR__.'/includes/agent-operator-schedule-runner-v1.php';
-            $scheduledCalls=vp3_operator_schedule_run_v1($pdo,'dispatch');
-        }catch(Throwable){
-            $scheduledCalls=['errors'=>1];
-            if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();
-            vp3_phone_worker_observe_v1(true,'failed','dispatch');
-            fwrite(STDERR,"Operator scheduling unavailable. Check the Phone worker status.\n");
-        }
+        $scheduledCalls=vp3_runner_scheduled_calls_v1($pdo);
     }
     $pushCheck=vp3_agent_runner_push_tick_v1($pdo,'minute');
 };

@@ -247,6 +247,16 @@ foreach(['5','15','1'] as $minutes){
     $settingRevision=$saved['revision'];
     $before=vp3_minute_status_v1(time(),$intervalDir);
     live_worker_check(!$before['setting_applied']&&!$before['cadence_verified'],'saving is separate from verifying the interval');
+    if($saved['started']>0){
+        // A change in the middle of a live minute may not replay its work.
+        $sameMinute=vp3_worker_interval_tick_v1($intervalDir,$saved['started'],'timer');
+        live_worker_check(!$sameMinute['due'],'switching schedules cannot reopen the current minute');
+        // Advance the fixture to the next due slot without sleeping 15 minutes.
+        vp3_worker_interval_update_v1($intervalDir,static function(array $row){
+            $row['started']-=$row['seconds'];
+            return [$row,[]];
+        });
+    }
     $configured=live_worker_run('agent-scheduled-worker-v1.php',$brainFile);
     $actual=vp3_minute_status_v1(time(),$intervalDir);
     live_worker_check($configured['exit']===0&&$actual['setting_applied']&&$actual['expected_seconds']===(int)$minutes*60

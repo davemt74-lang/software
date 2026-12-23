@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 // Without an Admin setting, the CLI interval only labels the health receipt.
-// The host starts each run. There is no timer or persistent loop here.
+// The Cloud timer and the existing host job share this single-pass entry.
 // Delegate the lock, permissions, checkpoints and queue to the existing runner.
 if(PHP_SAPI!=='cli'){
     http_response_code(404);

@@ -1683,19 +1683,32 @@
     rows.push(...executionTimelineRows(health));
     if(['completed','never_seen','limited','failed','overdue','busy','unknown'].includes(minute?.state)){
       if(Number.isSafeInteger(health.pickup_run_id)&&health.pickup_run_id>0)rows.push(['Queue pickup','Approved run '+health.pickup_run_id+' · worker rechecks eligibility']);
-      const period=minute.launch?.source==='quarter_hour'?900:minute.launch?.source==='five_minutes'?300:
+      const configured=[60,300,900].includes(minute.configured_seconds)?minute.configured_seconds:0;
+      const period=minute.setting_applied&&configured?configured:minute.launch?.source==='quarter_hour'?900:minute.launch?.source==='five_minutes'?300:
         minute.launch?.source==='arguments'?60:minute.expected_seconds;
       const shared=[300,900].includes(period);
-      const configured=[60,300,900].includes(minute.configured_seconds)?minute.configured_seconds:0;
+      const clock=minute.timer;
+      const primary=!!clock&&clock.state!=='disabled';
       if(minute.interval_error)rows.push(['Admin interval','Unreadable. Check the saved worker setting.']);
       if(configured){
+        const verified=primary?minute.timer_verified:minute.cadence_verified;
         rows.push(['Admin interval',configured/60+' min · '+(minute.setting_applied?
-          (minute.cadence_verified?'verified':'awaiting two successful passes'):'awaiting a worker report')]);
+          (verified?'verified':'awaiting two successful passes'):'awaiting a worker report')]);
+        const signals={running:'Running',disabled:'Cron only',starting:'Starting',stopped:'Stopped',
+          unavailable:'Unavailable',limited:'Busy',stalled:'Signal overdue',failed:'Worker failed'};
+        if(clock&&Object.hasOwn(signals,clock.state)){
+          const age=Number.isSafeInteger(clock.age)&&clock.age>=0?' · signal '+clock.age+' seconds ago':'';
+          rows.push(['Cloud timer',signals[clock.state]+age]);
+          if(primary&&!['running','starting'].includes(clock.state))
+            rows.push(['Timer check','Check Background delivery in Admin. Cron covers due work at its own interval.']);
+        }
+        if(['timer','cron'].includes(minute.pass_source))
+          rows.push(['Last short pass source',minute.pass_source==='timer'?'Cloud timer':primary?'Cron backup':'Cron']);
         if(Number.isSafeInteger(minute.host_age)&&minute.host_age>=0){
           const gap=Number.isSafeInteger(minute.host_interval)&&minute.host_interval>0?minute.host_interval:0;
-          rows.push(['Last host check',minute.host_age+' seconds ago'+(gap?' · '+gap+' seconds between checks':'')]);
+          rows.push([primary?'Last cron backup check':'Last host check',minute.host_age+' seconds ago'+(gap?' · '+gap+' seconds between checks':'')]);
         }
-        if(minute.host_overdue===true)
+        if(!primary&&minute.host_overdue===true)
           rows.push(['Host schedule','The host is checking less often than requested. Check the cron interval.']);
       }
       if(['running','completed','limited','failed'].includes(minute.background))
@@ -1729,6 +1742,7 @@
         rows.push(['Latest scheduled command',minute.pending_seconds+' seconds without a result'+(minute.completion_overdue===true?' · check cron output at the last checkpoint':'')]);
       if(['overdue','never_seen','failed'].includes(minute.state))rows.push(['Schedule check',
         launch?.stage==='invalid_loop'?'Remove --loop from the scheduled job.':
+        primary?'Check the Cloud timer and the last short worker checkpoint in Admin → Connections → Background delivery.':
         Number.isInteger(launch?.age)&&launch.age<=150?'Worker started. Check the last checkpoint and cron output for completion.':
         configured?'Check the short worker command and host interval in Admin → Connections → Background delivery.':
         shared?'Verify the agent-scheduled-worker-v1.php job every '+(period/60)+' minutes, PHP path and cron output.':

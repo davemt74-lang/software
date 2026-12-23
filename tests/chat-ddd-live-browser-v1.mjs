@@ -55,7 +55,8 @@ function snapshot() {
         {run_id:82,kind:'assessment',specialist:'ob1',state:'completed',receipt:false,delivery:'SECRET_DELIVERY'},
         {run_id:84,kind:'preparation',state:'approved',waiting_seconds:5,specialist:'SECRET_SPECIALIST'}],
       minute_schedule:{state:'completed',configured_seconds:300,expected_seconds:300,setting_applied:true,
-        host_interval:60,host_age:20,interval_seconds:300,cadence_verified:true,revision:'SECRET_INTERVAL'},
+        timer:{state:'running',age:4,by:'chat'},timer_verified:true,pass_source:'timer',
+        host_interval:900,host_age:20,interval_seconds:300,cadence_verified:true,revision:'SECRET_INTERVAL'},
       latest_assessment_run:{status:'completed',at:iso(-6000)},last_assessment:{at:iso(-6000),outcome:'idle',run_id:8}},
     engagement:{gate:'ready',owner_review:{state:'ready',quiet:true,
       roles:{tasks:{state:'quiet',checked:1766000000},research:{state:'retrying',attempt:1766000050}},
@@ -498,7 +499,10 @@ try {
     assert.match(copied,/Run 83: .*pickup 1s.*attempts 1.*elapsed 1s.*Chat message 77 posted/);
     assert.match(copied,/Run 82: OB1 · completed · receipt unverified/);
     assert.match(copied,/Run 84: Preparation · approved · waiting 5s/);
-    assert.match(copied,/Last host check: 20 seconds ago · 60 seconds between checks/);
+    assert.match(copied,/Last cron backup check: 20 seconds ago · 900 seconds between checks/);
+    assert.match(copied,/Cloud timer: Running · signal 4 seconds ago/);
+    assert.match(copied,/Last short pass source: Cloud timer/);
+    assert.doesNotMatch(copied,/The host is checking less often/);
     assert.match(copied,/Last two completed short passes: 300 seconds apart · recent/);
     check(/Initiative Debug/.test(copied) && copied.includes('Specialists in this build') && !/SECRET_/.test(copied),'safe clipboard report');
     assert.ok(copied.includes('327s oldest wait')&&copied.includes('Coverage Partial')&&copied.includes('Original deadline')
