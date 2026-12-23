@@ -420,6 +420,7 @@ function vp3_review_discover_v2(PDO $pdo,array $user,array $policy,array $claims
     $sources=array_column(vp3_coordination_source_registry_v1(),'sweep','specialist');
     $results=[];
     foreach($claims as $id=>$claim){
+        $reviewStart=hrtime(true);
         // There is no generic source permission. Respect the adapter, private scope and current grant.
         try{
             if(in_array($id,['research','brainstorm'],true)){
@@ -456,9 +457,13 @@ function vp3_review_discover_v2(PDO $pdo,array $user,array $policy,array $claims
             $results[$id]=vp3_review_result_v2($id,[]);
             if(function_exists('agent_runtime_v125_trace'))agent_runtime_v125_trace('initiative.role_read_failed',
                 ['specialist'=>$id,'error_class'=>get_class($error)]);
+        }finally{
+            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('review.'.$id,$reviewStart);
         }
     }
-    return vp3_review_commit_v2($pdo,$user,$policy,$claims,$results);
+    $saveStart=hrtime(true);
+    try{return vp3_review_commit_v2($pdo,$user,$policy,$claims,$results);}
+    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.review_save',$saveStart);}
 }
 
 /** The executive can consume checked handoffs later, including ones produced while it was busy. */

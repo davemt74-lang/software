@@ -1713,6 +1713,7 @@
       }
       if(['running','completed','limited','failed'].includes(minute.background))
         rows.push(['After the short sweep','Notifications, inbox and dispatch · '+minute.background]);
+      if(minute.initiative_deferred===true)rows.push(['Initiative review','Deferred because the previous review was still running']);
       if(minute.dispatch_deferred===true)rows.push(['General queue','Another worker held the dispatch lock during the short sweep']);
       rows.push([shared?(period/60)+'-minute worker':minute.state==='never_seen'?'Scheduled short worker':'One-minute worker',minute.state.replaceAll('_',' ')],
         ['Last complete short pass',time(minute.last_success)]);

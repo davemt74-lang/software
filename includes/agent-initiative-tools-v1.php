@@ -19,6 +19,10 @@ function vp3_initiative_tools_scope_v1(PDO $pdo,array $user,array $binding): arr
         ||(function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)){
         throw new RuntimeException('Initiative tool scope is unavailable.',403);
     }
+    // The current scheduler checks both the saved policy and the live Chat
+    // scope together. Older installations can supply a policy-only gate
+    // during extraction, in which case both checks must still run.
+    if(function_exists('vp3_initiative_checked_access_v1'))return vp3_initiative_checked_access_v1($pdo,$user,$binding);
     try{$agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$aid);}
     catch(RuntimeException $e){if($e instanceof PDOException)throw $e;throw new RuntimeException('Initiative Agent access changed.',403,$e);}
     $principal=vp3_agent_chat_principal_v380($user,$agent);

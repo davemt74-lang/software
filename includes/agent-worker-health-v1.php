@@ -269,7 +269,7 @@ function vp3_minute_observe_v1(string $outcome,float $started,?string $directory
 
 // A provider finishing late must not replace a more recent sweep's
 // timing, success evidence or dispatch outcome, even in the same second.
-function vp3_minute_background_v1(float $started,string $outcome,bool $deferred=false,?string $directory=null):void
+function vp3_minute_background_v1(float $started,string $outcome,bool $deferred=false,?string $directory=null,bool $initiativeDeferred=false):void
 {
     if(PHP_SAPI!=='cli'||!in_array($outcome,['completed','failed','limited'],true))return;
     try{
@@ -281,6 +281,7 @@ function vp3_minute_background_v1(float $started,string $outcome,bool $deferred=
             if(($record['started_us']??null)!==(int)round($started*1000000)||($record['background']??'')!=='running')return;
             $record['background']=$outcome;
             if($deferred)$record['dispatch_deferred']=true;
+            if($initiativeDeferred)$record['initiative_deferred']=true;
             $data=json_encode($record,JSON_THROW_ON_ERROR);
             if(rewind($file)&&ftruncate($file,0))fwrite($file,$data);
         }finally{fclose($file);}
@@ -361,6 +362,7 @@ function vp3_minute_status_v1(int $now,?string $directory=null,bool $recovery=fa
             'state'=>$now-$row['at']>$expires?'overdue':$row['outcome'],'age'=>$now-$row['at'],
             'expected_seconds'=>$period,
             'background'=>in_array($row['background']??null,['running','completed','failed','limited'],true)?$row['background']:null,
+            'initiative_deferred'=>($row['initiative_deferred']??false)===true,
             'interval_seconds'=>$gap,'dispatch_deferred'=>($row['dispatch_deferred']??false)===true,
             'cadence_verified'=>!$recovery&&$row['outcome']==='completed'&&$regular&&$now-$row['success']<=$expires,
             'duration_ms'=>$row['duration_ms'],'last_success'=>$row['success']?gmdate(DATE_ATOM,$row['success']):null],$now,$directory,$recovery,$row['revision']??null);
@@ -384,7 +386,7 @@ function vp3_minute_backup_v1(callable $sweep,?string $directory=null):string
     }
     try{
         $cycle=$sweep();
-        $limited=($cycle['failed']??1)>0 || array_intersect(
+        $limited=($cycle['failed']??1)>0 || !empty($cycle['initiative_deferred']) || array_intersect(
             [$cycle['inbox_alerts']??null,$cycle['completion_alerts']??null],['unavailable','transport_unavailable']);
         $outcome=$limited?'limited':'completed';
     }catch(Throwable){$outcome='failed';}

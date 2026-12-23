@@ -385,19 +385,28 @@ function vp3_initiative_policy_metadata_v1(array $metadata): array
 
 function vp3_initiative_access_v1(PDO $pdo,array $user,array $binding): array
 {
-    $uid=(int)$user['id'];$cid=(int)($binding['conversation_id']??0);$agentId=vp3_initiative_binding_agent_v1($binding);
-    if(!is_int($binding['conversation_id']??null)||$cid<1||!is_string($binding['revision']??null)
-        ||!preg_match('/\A[a-f0-9]{32}\z/D',$binding['revision']))throw new RuntimeException('Initiative binding is invalid.',403);
-    if(($agentId>0&&($binding['owner_user_id']??null)!==$uid)
-        ||(isset($binding['owner_user_id'])&&$binding['owner_user_id']!==$uid))throw new RuntimeException('Initiative owner changed.',403);
-    $principal=vp3_initiative_principal_v1($pdo,$user,$agentId);
-    $live=vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$cid],null);
-    $policy=vp3_initiative_policy_v1($live,$agentId);
-    if($cid<1||!has_permission('account.access',$live)||($policy['enabled']??false)!==true
-        ||$policy!==$binding||vp3_initiative_binding_agent_v1($policy)!==$agentId){
-        throw new RuntimeException('Initiative scope changed.',403);
-    }
-    return $live;
+    return vp3_initiative_checked_access_v1($pdo,$user,$binding)['user'];
+}
+
+/** One fresh check for either a user or a full tool scope. Never cache authority. */
+function vp3_initiative_checked_access_v1(PDO $pdo,array $user,array $binding): array
+{
+    $start=hrtime(true);
+    try{
+        $uid=(int)$user['id'];$cid=(int)($binding['conversation_id']??0);$agentId=vp3_initiative_binding_agent_v1($binding);
+        if(!is_int($binding['conversation_id']??null)||$cid<1||!is_string($binding['revision']??null)
+            ||!preg_match('/\A[a-f0-9]{32}\z/D',$binding['revision']))throw new RuntimeException('Initiative binding is invalid.',403);
+        if(($agentId>0&&($binding['owner_user_id']??null)!==$uid)
+            ||(isset($binding['owner_user_id'])&&$binding['owner_user_id']!==$uid))throw new RuntimeException('Initiative owner changed.',403);
+        $principal=vp3_initiative_principal_v1($pdo,$user,$agentId);
+        $live=vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$cid],null);
+        $policy=vp3_initiative_policy_v1($live,$agentId);
+        if($cid<1||!has_permission('account.access',$live)||($policy['enabled']??false)!==true
+            ||$policy!==$binding||vp3_initiative_binding_agent_v1($policy)!==$agentId){
+            throw new RuntimeException('Initiative scope changed.',403);
+        }
+        return ['user'=>$live,'principal'=>$principal,'agent_id'=>$agentId,'conversation_id'=>$cid];
+    }finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.chat_access',$start);}
 }
 
 function vp3_initiative_model_v1(PDO $pdo,array $user,string $prompt,string $protocol,?int $agentId=null,bool $transientContext=false,?callable $beforeInference=null,array $job=[]): string
@@ -632,9 +641,12 @@ function vp3_initiative_enqueue_v1(PDO $pdo,array $user,string $capability,array
 
 function vp3_initiative_owner_lock_v1(PDO $pdo,array $user): void
 {
-    $lock=$pdo->prepare('SELECT id FROM users WHERE id=? FOR UPDATE');
-    $lock->execute([(int)$user['id']]);
-    if(!$lock->fetchColumn())throw new RuntimeException('Initiative owner is unavailable.',403);
+    $start=hrtime(true);
+    try{
+        $lock=$pdo->prepare('SELECT id FROM users WHERE id=? FOR UPDATE');
+        $lock->execute([(int)$user['id']]);
+        if(!$lock->fetchColumn())throw new RuntimeException('Initiative owner is unavailable.',403);
+    }finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.owner_lock',$start);}
 }
 
 function vp3_initiative_schedule_v1(PDO $pdo,array $user,?int $agentId=null,bool $discoverSpecialists=true): array
@@ -642,7 +654,11 @@ function vp3_initiative_schedule_v1(PDO $pdo,array $user,?int $agentId=null,bool
     $agentId??=vp3_agent_memory_scope_current_v410($user);
     $service=['failed'=>0,'attempted'=>0,'verified'=>0];
     vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$discoverSpecialists,&$service){
-        vp3_initiative_schedule_scoped_v1($pdo,$user,null,$discoverSpecialists,$service);
+        // Only structural metadata is reused, for this owner pass. No grant,
+        // live row, conversation, policy or source result survives its check.
+        schema_metadata_review_v1($pdo,static function()use($pdo,$user,$discoverSpecialists,&$service){
+            vp3_initiative_schedule_scoped_v1($pdo,$user,null,$discoverSpecialists,$service);
+        });
     });
     return $service;
 }
@@ -695,6 +711,7 @@ function vp3_initiative_live_revision_v1(PDO $pdo,array $user,array $policy): st
 function vp3_initiative_schedule_coordination_v1(PDO $pdo,array $live,array $policy,bool $executionReady=true,
     ?string &$outcome=null,?array &$failure=null,bool $observeOnly=false,bool $allowDelivery=true,?array &$observations=null): bool
 {
+    $scanStart=hrtime(true);
     $phase='scan_setup';
     $failure=null;
     try{
@@ -724,7 +741,7 @@ function vp3_initiative_schedule_coordination_v1(PDO $pdo,array $live,array $pol
             catch(Throwable $ignored){}
         }
         return false;
-    }
+    }finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('coordination',$scanStart);}
 }
 
 /** Record bounded execution facts, never exception text, queries, or source data. */
@@ -873,6 +890,7 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
             vp3_initiative_transcript_research_evidence_v1($pdo,$scope,$policy,$now,$selectedRefs,$coverage);
         }catch(RuntimeException $error){if(!in_array($error->getCode(),[403,404,409,503],true))throw $error;}
     }
+    $assessmentStart=hrtime(true);
     $pdo->beginTransaction();
     try{
         vp3_initiative_owner_lock_v1($pdo,$live);
@@ -988,6 +1006,7 @@ function vp3_initiative_schedule_scoped_v1(PDO $pdo,array $user,?array $selected
         }
         $pdo->commit();
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('ob1',$assessmentStart);}
 }
 
 function vp3_initiative_sweep_v1(PDO $pdo,int $limit): array
@@ -1026,7 +1045,9 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit): array
                 OR (s.last_seen_at<? AND JSON_EXTRACT(CASE WHEN JSON_VALID(s.metadata_json)
                     THEN s.metadata_json ELSE '{}' END,'$.specialist_source_changed')=1) $executiveDue)
         ORDER BY COALESCE(c.last_seen_at,s.last_seen_at,p.last_seen_at),p.user_id,p.id";
-    $rows=agent_job_fair_owners_v2($pdo,$sql,$parameters,$limit,'initiative-policies');
+    $findStart=hrtime(true);
+    try{$rows=agent_job_fair_owners_v2($pdo,$sql,$parameters,$limit,'initiative-policies');}
+    finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.find_owners',$findStart);}
     foreach($rows as $row){
         $owner=(int)$row['user_id'];$agentId=(int)$row['agent_id'];
         $service['visited']++;

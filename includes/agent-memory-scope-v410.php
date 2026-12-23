@@ -14,10 +14,14 @@ const VP3_AGENT_MEMORY_SCOPE_VERSION_V410=410;
 
 function vp3_agent_memory_scope_index_exists_v410(PDO $pdo,string $table,string $index): bool
 {
+    $review=function_exists('schema_metadata_state')?schema_metadata_state($pdo)->review:null;
+    if(isset($review->indexes[$table][$index]))return true;
     try{
         $stmt=$pdo->prepare('SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=? LIMIT 1');
         $stmt->execute([$table,$index]);
-        return (bool)$stmt->fetchColumn();
+        $found=(bool)$stmt->fetchColumn();
+        if($found&&$review)$review->indexes[$table][$index]=true;
+        return $found;
     }catch(Throwable $e){return false;}
 }
 

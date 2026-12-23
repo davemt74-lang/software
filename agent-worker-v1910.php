@@ -115,21 +115,23 @@ function agent_worker_runner_owner_ids_v1910(PDO $pdo,int $limit=50): array
     return array_values(array_filter(array_map(static fn(array $r):int=>(int)($r['owner_user_id']??0),$rows),static fn(int $id):bool=>$id>0));
 }
 
-function agent_worker_runner_lock_v1910(string $executor='all'): mixed
+function agent_worker_runner_lock_v1910(string $executor='all',?bool &$contended=null): mixed
 {
+    $contended=false;
     $dir=agent_runtime_v125_dir('workers');
     // The primary and backup short pass exclude each other. The broad job
     // runner still serializes mission scheduling and general Cloud dispatch.
     $path=$dir . match($executor){
         'profile'=>'/profile-handoff-pa3.lock',
         'minute'=>'/minute-sweep-v1.lock',
+        'initiative'=>'/initiative-sweep-v1.lock',
         default=>'/distributed-v1910.lock',
     };
     if(is_link($path))return null;
     $fh=@fopen($path,'c+');
     if(!$fh)return null;
     @chmod($path,0600);
-    if(!flock($fh,LOCK_EX|LOCK_NB)){fclose($fh);return null;}
+    if(!flock($fh,LOCK_EX|LOCK_NB,$busy)){$contended=(bool)$busy;fclose($fh);return null;}
     ftruncate($fh,0);rewind($fh);
     fwrite($fh,json_encode(['pid'=>getmypid(),'started_at'=>gmdate('c'),'build'=>VP3_AGENT_WORKER_RUNNER_V1910],JSON_UNESCAPED_SLASHES));
     fflush($fh);
@@ -258,8 +260,23 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         // Service due reminders and inbox work before unrelated model and media work
         // can use the entire scheduled invocation. Each uses its own durable claim.
         $runInitiative=static function()use($pdo,$ownerLimit,&$ready,&$counts):void{
-            agent_worker_runner_observe_v1910('initiative');
+            // One planner across cron, timer, backup and general runners. A busy
+            // planner is neither a completed review nor a failed health check.
+            $planning=agent_worker_runner_lock_v1910('initiative',$busy);
+            if(!$planning){
+                if($busy){
+                    $counts['initiative_deferred']=true;
+                    agent_worker_runner_observe_v1910('initiative_busy');
+                }else{
+                    $counts['failed']++;
+                    agent_worker_runner_observe_v1910('initiative_unavailable','unavailable');
+                    agent_runtime_v125_trace('initiative.guard_unavailable',[]);
+                }
+                return;
+            }
+            $reviewStart=hrtime(true);
             try{
+                agent_worker_runner_observe_v1910('initiative');
                 $service=vp3_initiative_sweep_v1($pdo,$ownerLimit);
                 $counts['initiative_service']=$service;
                 $counts['failed']+=$service['failed'];
@@ -267,9 +284,14 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 agent_worker_health_observe_v1($ready,null,null,$service);
                 if(!$ready)$counts['failed']++;
             }catch(Throwable $e){$counts['failed']++;agent_worker_health_observe_v1(false);agent_runtime_v125_trace('initiative.sweep_failed',['error_class'=>get_class($e)]);}
+            finally{
+                fclose($planning);
+                if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('initiative',$reviewStart);
+            }
         };
         $runFollowups=static function()use($pdo,$ownerLimit,&$counts):void{
             agent_worker_runner_observe_v1910('followups');
+            $followupStart=hrtime(true);
             try{
                 require_once __DIR__.'/includes/agent-initiative-followups-v1.php';
                 $counts['scheduled_followups']=vp3_initiative_followup_worker_maintenance_v1($pdo,$ownerLimit);
@@ -277,21 +299,18 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 if($pdo->inTransaction())throw $e;
                 $counts['failed']++;
                 agent_runtime_v125_trace('worker.followups.sweep_failed',['error_class'=>get_class($e)]);
-            }
+            }finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('followups',$followupStart);}
         };
         if($minute){
             // Exclude only concurrent local sweeps. Network delivery, mailbox
             // scans and model dispatch have separate guards and durable claims.
-            $local=static function()use($runFollowups,$runInitiative):void{
-                $runFollowups();
-                $runInitiative();
-            };
             require_once __DIR__.'/includes/request-performance.php';
-            request_performance_poll_transaction_v1($pdo,$local);
+            request_performance_poll_transaction_v1($pdo,$runFollowups);
             if($pdo->inTransaction())throw new RuntimeException('Uncommitted short sweep.');
             if($releaseSweep!==null)$releaseSweep($counts);
         }else $runFollowups();
         agent_worker_runner_observe_v1910('inbox');
+        $inboxStart=hrtime(true);
         if(table_exists('agent_connection_gmail_inbox_v1')){
             try{
                 require_once __DIR__.'/includes/agent-connection-gmail-inbox-v1.php';
@@ -299,10 +318,14 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
                 $counts['failed']+=(int)($counts['gmail_inbox_review']['failed']??0);
             }catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
         }
+        if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('inbox',$inboxStart);
         if($minute || !empty($counts['gmail_inbox_review']['processed'])){
             $counts['inbox_alerts']=vp3_agent_runner_push_tick_v1($pdo,'event');
         }
-        if(!$minute)$runInitiative();
+        if($minute){
+            request_performance_poll_transaction_v1($pdo,$runInitiative);
+            if($pdo->inTransaction())throw new RuntimeException('Uncommitted Initiative run.');
+        }else $runInitiative();
         // Optional retention and publishing cannot hold the worker heartbeat.
         if(!$minute){
             agent_worker_runner_observe_v1910('maintenance');
@@ -315,7 +338,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         }
     }
     if($minute){
-        // Followups, mailbox claims and the Initiative sweep are committed.
+        // The local pass is committed. A busy planner can finish independently.
         // Never hold the short lock across a provider call. A concurrent full
         // run continues to own the general queue, while private Chat handoffs
         // below can proceed under their own guard and durable workflow lease.
@@ -573,8 +596,12 @@ do{
     try{
         $cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit,static function(array $local)use(&$lock,$started,&$localRecorded,$deliver):void{
             $followups=$local['scheduled_followups']??[];
+            // A partial install can service reminders without the Brain. Check
+            // cached table metadata before recording a complete local pass.
+            // The memory scan and full readiness check stay with the planner.
             $ok=$local['failed']===0&&($followups['state']??'')!=='limited'
-                &&($followups['reason']??'')!=='followup_tick_unavailable';
+                &&($followups['reason']??'')!=='followup_tick_unavailable'
+                &&table_exists('agent_chat_archive')&&table_exists('agent_memory_items');
             vp3_minute_observe_v1($ok?'completed':'limited',$started,background:true);
             $localRecorded=true;
             if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
@@ -590,12 +617,12 @@ do{
         throw $e;
     }
     if($executor==='minute'){
-        $limited=$cycle['failed']>0 || !empty($cycle['dispatch_yielded']) || array_intersect([$pushCheck,$cycle['inbox_alerts'],$cycle['completion_alerts']],['unavailable','transport_unavailable']);
+        $limited=$cycle['failed']>0 || !empty($cycle['initiative_deferred']) || !empty($cycle['dispatch_yielded']) || array_intersect([$pushCheck,$cycle['inbox_alerts'],$cycle['completion_alerts']],['unavailable','transport_unavailable']);
         $vp3MinuteStep('result');
         $limited=$limited||!empty($scheduledCalls['errors']);
-        vp3_minute_background_v1($started,$limited?'limited':'completed',!empty($cycle['dispatch_deferred']));
+        vp3_minute_background_v1($started,$limited?'limited':'completed',!empty($cycle['dispatch_deferred']),initiativeDeferred:!empty($cycle['initiative_deferred']));
     }
-    agent_worker_runner_observe_v1910('complete',$cycle['failed']>0||($executor==='minute'&&$limited)?'partial':'');
+    agent_worker_runner_observe_v1910('complete',$cycle['failed']>0||!empty($cycle['initiative_deferred'])||($executor==='minute'&&$limited)?'partial':'');
     if($scheduledCalls!==null)$cycle['scheduled_calls']=$scheduledCalls;
     if($pushCheck!==null)$cycle['notification_backup']=$pushCheck;
     fwrite(STDOUT,json_encode(['ok'=>true,'executor'=>$executor,'cycle'=>$cycle,'build'=>VP3_AGENT_WORKER_RUNNER_V1910],JSON_UNESCAPED_SLASHES).PHP_EOL);

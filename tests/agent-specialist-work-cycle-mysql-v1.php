@@ -262,4 +262,6 @@ cycle_mysql_check(array_sum(array_column(vp3_role_rows_v3($pdo,$scope,'report',$
     'an exact retry preserves the first two OB1 run receipts');
 require __DIR__.'/fixtures/inspection-inbox-v7.php';
 inspection_inbox_cases_v7($pdo,$peer,'cycle_mysql_check');
+require __DIR__."/fixtures/specialist-concurrency-v1.php";
+stress_workers_v1($pdo,$database,$runInsert,$actionInsert);
 echo "SPECIALIST_WORK_CYCLE_MYSQL_V1=PASS ($checks cases)\n";

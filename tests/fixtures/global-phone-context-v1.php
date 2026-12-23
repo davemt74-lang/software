@@ -26,7 +26,19 @@ c(vp3_agent_phone_shell_context_v1($pdo,$user,7)['conversation_id']===0,'deleted
 try{
     vp3_agent_phone_shell_context_v1($pdo,$user,7,true);
     throw new LogicException('Phone setup recreated a deleted chat');
-}catch(RuntimeException $error){c($error->getCode()===409,'only the owner can create the replacement chat');}
+}catch(VP3PhoneWorkspaceException $error){c($error->publicCode==='phone_chat_required'&&$error->getCode()===409,'only the owner can create the replacement chat');}
+$pdo->exec("ALTER TABLE chat_conversations ADD COLUMN is_shared INTEGER DEFAULT 0;
+    INSERT INTO chat_conversations(user_id,user_agent_id,title,is_shared) VALUES(1,7,'Shared',1)");
+$shared=$pdo->lastInsertId();
+$pdo->prepare('UPDATE phone_browser_contexts_v1 SET conversation_id=? WHERE owner_user_id=1 AND agent_id=7')->execute([$shared]);
+c(vp3_agent_phone_shell_context_v1($pdo,$user,7)['conversation_id']===0,'a shared conversation cannot restore a saved private context');
+try{
+    vp3_agent_phone_shell_context_v1($pdo,$user,7,true);
+    throw new LogicException('An unrelated scope was used for browser calls');
+}catch(VP3PhoneWorkspaceException $error){c($error->publicCode==='phone_chat_required','a missing private Agent Chat cannot borrow a shared or System Chat');}
+$pdo->exec("INSERT INTO chat_conversations(user_id,user_agent_id,title) VALUES(1,7,'Private')");
+$replacement=(int)$pdo->lastInsertId();
+c(vp3_agent_phone_shell_context_v1($pdo,$user,7,true)['conversation_id']===$replacement,'explicit setup recovers when a matching private Chat exists');
 $pdo->exec('UPDATE users SET is_active=0 WHERE id=1');
 denies(fn()=>vp3_agent_phone_shell_context_v1($pdo,$user,0,true),403,'revoked account permission blocks a cached enable choice');
 $pdo->exec('UPDATE users SET is_active=1 WHERE id=1');

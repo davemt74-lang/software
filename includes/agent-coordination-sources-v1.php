@@ -43,6 +43,7 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
             if ($selectedRefs === null && ($adapter['sweep'] === 'never'
                 || ($adapter['sweep'] === 'enabled' && ($binding['enabled']??false)!==true))) continue;
             $refs = $selectedRefs === null ? null : array_keys($selected[$family]);
+            $sourceStart=hrtime(true);
             try {
                 $readScope=$scope;
                 if($specialist==='canvas'&&$canvasPage!==null&&$refs===null){
@@ -66,6 +67,8 @@ function vp3_coordination_sources_v1(PDO $pdo, array $user, array $binding, ?arr
                     default => 'verification_unavailable',
                 };
                 $result = ['items'=>[],'coverage'=>$failure==='access_changed'?'unconfigured':'unavailable','failure'=>$failure];
+            } finally {
+                if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('source.'.$specialist,$sourceStart);
             }
             $out['items'] += $result['items'];
             if($findingReport&&$specialist==='gmail')$out['pending_trace']=$result['pending_trace']??[];

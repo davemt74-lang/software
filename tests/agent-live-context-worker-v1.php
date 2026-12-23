@@ -161,6 +161,21 @@ live_worker_check($short['executor']==='minute'&&$short['cycle']['owners']===0&&
     'empty minute pass skips profile calls and broad maintenance');
 live_worker_check(live_worker_run('agent-worker-v1910.php',$brainFile,'minute',['--loop'])['exit']===2,'minute mode forbids accidental persistent loops');
 live_worker_check($minuteStage()==='invalid_loop','an invalid cron command is distinguishable from no startup');
+$guardPath=$workerRoot.'/private/runtime-v125/workers/initiative-sweep-v1.lock';
+$planning=fopen($guardPath,'c+');flock($planning,LOCK_EX);
+try{
+    $shortPass=live_worker_run('agent-scheduled-worker-v1.php',$brainFile);
+    $during=json_decode(trim($shortPass['output']),true,32,JSON_THROW_ON_ERROR)['cycle'];
+    $record=json_decode(file_get_contents(dirname($guardPath).'/minute-v1.json'),true,8,JSON_THROW_ON_ERROR);
+    live_worker_check($shortPass['exit']===0&&isset($during['scheduled_followups'])&&array_key_exists('inbox_alerts',$during)
+        &&!empty($during['initiative_deferred'])&&!isset($during['initiative_service'])
+        &&$record['background']==='limited'&&!empty($record['initiative_deferred']),
+        'a busy planner permits the short checks and explicitly defers only the review');
+}finally{fclose($planning);}
+$resumed=live_worker_run('agent-scheduled-worker-v1.php',$brainFile);
+$after=json_decode(trim($resumed['output']),true,32,JSON_THROW_ON_ERROR)['cycle'];
+live_worker_check(isset($after['initiative_service'])&&empty($after['initiative_deferred']),
+    'the next eligible review resumes after the planner releases its guard');
 $lock=fopen($workerRoot.'/private/runtime-v125/workers/distributed-v1910.lock','c+');flock($lock,LOCK_EX);
 $alongside=live_worker_run('agent-worker-v1910.php',$brainFile,'minute');
 $guarded=json_decode(trim($alongside['output']),true,32,JSON_THROW_ON_ERROR);
@@ -292,5 +307,46 @@ $result=json_decode(trim($scheduled['output']),true,32,JSON_THROW_ON_ERROR);
 live_worker_check($result['brain_ready']===false&&$result['jobs_ready']===false&&$result['scope']===null,
     'direct scheduling retains real missing-schema results and restores the incoming Agent namespace');
 live_worker_verify($pdo,'actual direct schedule before job readiness');
+
+// The observer resolves its paths relative to its own installation.
+unlink($workerRoot.'/includes/cloud-process-debug-v1.php');
+copy($production.'/includes/cloud-process-debug-v1.php',$workerRoot.'/includes/cloud-process-debug-v1.php');
+file_put_contents($workerRoot.'/observe-worker.php',<<<'PHP'
+<?php
+require __DIR__.'/includes/cloud-process-debug-v1.php';
+require __DIR__.'/includes/agent-specialist-catalog-v1.php';
+require __DIR__.'/includes/schema-metadata.php';
+putenv('VP3_PROCESS_DEBUG=on');
+Vp3CloudProcessV1::begin();
+$db=new PDO('sqlite::memory:');
+$peer=new PDO('sqlite::memory:');
+$peer->exec('CREATE TABLE read_fixture (id INT)');
+try{
+    schema_metadata_review_v1($db,static function()use($db,$peer){
+        for($i=0;$i<10;$i++)if(schema_metadata_table_exists($db,'read_fixture'))throw new LogicException('Unexpected table');
+        if(!schema_metadata_table_exists($peer,'read_fixture'))throw new LogicException('Leaked metadata');
+        throw new RuntimeException('end pass');
+    });
+}catch(RuntimeException $e){if($e->getMessage()!=='end pass')throw $e;}
+$db->exec('CREATE TABLE read_fixture (id INT)');
+if(!schema_metadata_table_exists($db,'read_fixture'))throw new LogicException('Leaked missing table');
+$start=hrtime(true);
+foreach(array_keys(vp3_specialist_catalog_v1()) as $id)Vp3CloudProcessV1::duration('review.'.$id,$start);
+Vp3CloudProcessV1::duration('ob1',$start);
+Vp3CloudProcessV1::duration('db.owner_lock',$start);
+Vp3CloudProcessV1::duration('review.PRIVATE_SENTINEL',$start);
+Vp3CloudProcessV1::finish();
+$file=__DIR__.'/private/runtime-v125/processes/jobs.jsonl';
+$raw=file_get_contents($file);
+$row=array_values(array_filter(Vp3CloudProcessV1::recent(),static fn($row)=>$row['route']==='observe-worker.php'))[0];
+echo json_encode(['stages'=>$row['stages'],'private'=>str_contains($raw,'PRIVATE_SENTINEL')]);
+PHP);
+$observer=live_worker_run('observe-worker.php',$brainFile);
+$metrics=json_decode(trim($observer['output']),true,32,JSON_THROW_ON_ERROR);
+$details=implode("\n",$metrics['stages']);
+live_worker_check(!$metrics['private']&&substr_count($details,'review.')===28&&str_contains($details,'ob1 · ')
+    &&str_contains($details,'db.owner_lock · '),'all 28 specialist timings, OB1 and owner lock appear without arbitrary labels');
+live_worker_check(preg_match('/db[.]schema .*?3 calls/',$details)===1,
+    'a missing source is probed once, another connection is independent and an exception restores normal schema checks');
 
 echo 'AGENT_LIVE_CONTEXT_WORKER_V1=PASS ('.$workerChecks." cases; actual CLI entry/cycle/direct scheduling and partial-upgrade cleanup)\n";

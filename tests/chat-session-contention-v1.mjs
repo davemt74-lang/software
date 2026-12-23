@@ -55,10 +55,14 @@ try{
         file_put_contents(dirname(__DIR__).'/poll',(string)session_status());
         sleep((int)getenv('VP3_TEST_HOLD'));
     }
+    if(isset($_SERVER['HTTP_X_TEST_PHONE'])&&!file_exists(dirname(__DIR__).'/phone-poll')){
+        file_put_contents(dirname(__DIR__).'/phone-poll',(string)session_status());
+        sleep((int)getenv('VP3_TEST_HOLD'));
+    }
     $pdo = db();`);
   assert.notEqual(stalled,code);
   writeFileSync(auth,stalled);
-  const writer=await serve(),shell=await serve(),music=await serve();
+  const writer=await serve(),shell=await serve(),music=await serve(),phone=await serve();
   browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
   const profile=await fetch(writer+'/profile-v900.php',{method:'POST',headers:{cookie:'PHPSESSID='+user.session,'X-Test-Tasks':'1'}});
   assert.equal(await profile.text(),'ready');
@@ -76,6 +80,11 @@ try{
     body:JSON.stringify({action:'recent_history',csrf_token:user.csrf})});
   for(let i=0;i<200&&!existsSync(join(site,'poll'));i++)await sleep(25);
   assert.equal(readFileSync(join(site,'poll'),'utf8'),'1','music poll holds the session during account lookup');
+  const binding=fetch(phone+'/api/agent-phone-shell-v1.php',{method:'POST',
+    headers:{cookie:'PHPSESSID='+user.session,'content-type':'application/json','X-Test-Phone':'1','X-VP3-Working-Attention':user.binding},
+    body:JSON.stringify({action:'phone_context',csrf_token:'invalid',agent_id:7,create:true})});
+  for(let i=0;i<200&&!existsSync(join(site,'phone-poll'));i++)await sleep(25);
+  assert.equal(readFileSync(join(site,'phone-poll'),'utf8'),'1','phone context holds the session during account lookup');
   for(const width of [1280,390]){
     const context=await browser.newContext({viewport:{width,height:844}});
     await context.addCookies([{name:'PHPSESSID',value:user.session,url:shell,httpOnly:true,sameSite:'Lax'}]);
@@ -100,6 +109,7 @@ try{
         link.sheet && new URL(link.href).pathname.endsWith('/'+file))),null,{timeout:8000});
     await context.close();
   }
+  assert.equal((await binding).status,419,'detached phone context must still reject an invalid CSRF token');
   const musicResponse=await poll;
   assert.equal(musicResponse.status,200);
   assert.equal((await musicResponse.json()).ok,true);
