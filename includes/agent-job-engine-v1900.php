@@ -283,7 +283,9 @@ function agent_job_record_result_v1900(PDO $pdo,array $user,int $runId,int $acti
         $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);
         $writer=$ownsTransaction&&($run['status']??'')==='executing'
             &&(int)($run['current_action_id']??0)===$actionId&&hash_equals((string)($run['lease_token']??''),$leaseToken);
-        $e=$pdo->prepare('SELECT * FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1'.($writer?'':' FOR UPDATE'));
+        $e=$writer
+            ?$pdo->prepare('SELECT id FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1')
+            :$pdo->prepare('SELECT * FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1 FOR UPDATE');
         $e->execute([$uid,$receiptKey]);
         $receipt=$e->fetch();
         if(is_array($receipt)){
