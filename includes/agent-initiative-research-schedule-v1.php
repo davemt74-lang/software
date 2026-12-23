@@ -26,14 +26,13 @@ function vp3_initiative_research_last_assignment_v1(PDO $pdo,int $owner,array $b
         $value="JSON_EXTRACT(CASE WHEN JSON_VALID(goal) THEN goal ELSE '{}' END,'$path')";
         return $sqlite?$value:"JSON_UNQUOTE($value)";
     };
-    $lane=$json('$.opportunity_lane');$tool=$json('$.tool');$cid=$json('$.binding.conversation_id');$revision=$json('$.binding.revision');
+    $lane=$json('$.opportunity_lane');$cid=$json('$.binding.conversation_id');$revision=$json('$.binding.revision');
     $agent=vp3_initiative_binding_agent_v1($binding);
     $agentScope=$agent===0?'(agent_id IS NULL OR agent_id=?)':'agent_id=?';
     $query=$pdo->prepare("SELECT goal,CASE WHEN status IN ('approved','queued','executing') THEN 1 ELSE 0 END AS slot_held
         FROM agent_workflow_runs WHERE owner_user_id=? AND $agentScope
         AND source_kind='agent_initiative' AND capability_key='initiative.prepare'
-        AND execution_target='cloud' AND CAST($cid AS CHAR)=? AND $revision=?
-        AND ($lane='research' OR (status IN ('approved','queued','executing') AND $tool IN ('topic.research','artist.research')))
+        AND execution_target='cloud' AND $lane='research' AND CAST($cid AS CHAR)=? AND $revision=?
         ORDER BY slot_held DESC,id DESC LIMIT 1");
     $query->execute([$owner,$agent,(string)$binding['conversation_id'],$binding['revision']]);
     $row=$query->fetch(PDO::FETCH_ASSOC);

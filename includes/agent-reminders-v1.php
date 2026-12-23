@@ -146,9 +146,11 @@ function reminder_list_rows_v1(PDO $pdo,int $uid,string $view,string $timezone,D
     if($view==='overdue'){$sql.=' AND wake_at<?';$args[]=$stamp;}
     $order=' ORDER BY wake_at,id';
     if($attention){
-        $sql.=' AND wake_at<=?'.reminder_current_alert_sql_v1('agent_reminder_occurrences_v1');
+        // Retain a future snooze when it is the only pending occurrence.
+        // Otherwise the original schedule can reappear before the snooze ends.
+        $sql.=reminder_current_alert_sql_v1('agent_reminder_occurrences_v1');
         $args[]=$stamp;
-        $order=' ORDER BY wake_at DESC,id DESC';
+        $order=' ORDER BY CASE WHEN wake_at<=? THEN 0 ELSE 1 END,wake_at DESC,id DESC';
     }
     $q=$pdo->prepare($sql.$order.' LIMIT 1000');$q->execute($args);$occurrences=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $o)$occurrences[(int)$o['reminder_id']]??=$o;

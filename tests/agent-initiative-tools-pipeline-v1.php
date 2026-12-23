@@ -228,9 +228,6 @@ $researchGoal=json_decode((string)end($researchRuns)['goal'],true,24,JSON_THROW_
 pipeline_check($researchGoal['tool']==='topic.research'&&$researchGoal['primary']===$researchRef
     &&array_keys($researchGoal['sources'])===[$researchRef], 'research binds the one authorized topic source in the canonical queue');
 $researchRunId=(int)end($researchRuns)['id'];
-require_once dirname(__DIR__).'/includes/agent-initiative-research-schedule-v1.php';
-pipeline_check(vp3_initiative_schedule_research_v1($pdo,$user,$researchGoal['binding'])==='already_handled',
-    'an active planner research job occupies the matching Research slot');
 pipeline_check(!(new Vp3InitiativePublicSearchUnavailableV1('provider_refused'))->retryable()
     &&!(new Vp3InitiativePublicSearchUnavailableV1('missing_extension'))->retryable()
     &&(new Vp3InitiativePublicSearchUnavailableV1('timeout'))->retryable(),

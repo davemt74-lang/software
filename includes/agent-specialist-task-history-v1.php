@@ -155,15 +155,15 @@ function vp3_specialist_task_usage_ready_v1(PDO $pdo): bool
 function vp3_specialist_direct_task_steps_v1(PDO $pdo,int $owner,int $agentId,int $cid,int $now): array
 {
     if(!vp3_specialist_task_usage_ready_v1($pdo))return [];
-    $q=$pdo->prepare("WITH scoped_analyses AS (
-        SELECT specialist_key,MIN(id) AS id,MAX(id) AS last_id,MIN(created_at) AS created_at,MAX(created_at) AS updated_at
-        FROM ai_execution_ledger WHERE user_id=? AND CAST(COALESCE(agent_id,0) AS CHAR)=? AND conversation_id=?
-            AND COALESCE(run_id,0)=0 AND service_status<>'legacy'
-        GROUP BY specialist_key,service_key,COALESCE(NULLIF(service_job_key,''),CAST(id AS CHAR))
-    ), ranked_analyses AS (
+    $q=$pdo->prepare("SELECT s.*,l.service_status FROM (
         SELECT scoped_analyses.*,ROW_NUMBER() OVER(PARTITION BY specialist_key ORDER BY created_at DESC,id DESC) AS task_position
-        FROM scoped_analyses
-    ) SELECT s.*,l.service_status FROM ranked_analyses s JOIN ai_execution_ledger l ON l.id=s.last_id AND l.user_id=?
+        FROM (
+            SELECT specialist_key,MIN(id) AS id,MAX(id) AS last_id,MIN(created_at) AS created_at,MAX(created_at) AS updated_at
+            FROM ai_execution_ledger WHERE user_id=? AND CAST(COALESCE(agent_id,0) AS CHAR)=? AND conversation_id=?
+                AND COALESCE(run_id,0)=0 AND service_status<>'legacy'
+            GROUP BY specialist_key,service_key,COALESCE(NULLIF(service_job_key,''),CAST(id AS CHAR))
+        ) scoped_analyses
+    ) s JOIN ai_execution_ledger l ON l.id=s.last_id AND l.user_id=?
         WHERE s.task_position<=5 ORDER BY s.created_at DESC,s.id DESC");
     $out=[];
     $q->execute([$owner,(string)$agentId,$cid,$owner]);
@@ -187,18 +187,18 @@ function vp3_specialist_recent_tasks_v1(PDO $pdo,array $user,int $agentId,int $c
     if($cid<1)return [];
     $owner=(int)$user['id'];$native=vp3_specialist_task_native_sql_v1($pdo);
     $cidSql=$native['cid'];$attribution=$native['id'];
-    $q=$pdo->prepare("WITH scoped_tasks AS (
-        SELECT r.*,$attribution AS task_specialist_id,
-            ROW_NUMBER() OVER(PARTITION BY $attribution ORDER BY r.created_at DESC,r.id DESC) AS task_position
-        FROM agent_workflow_runs r {$native['join']}
-        WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
-            AND r.execution_target='cloud' AND CAST($cidSql AS CHAR)=?
-    ) SELECT r.*,a.id AS task_action_id,a.status AS task_action_status,a.result_json AS task_result_json,
+    $q=$pdo->prepare("SELECT r.*,a.id AS task_action_id,a.status AS task_action_status,a.result_json AS task_result_json,
         a.attempt_count AS task_attempt,a.completed_at AS task_completed_at,
         (SELECT p.result_json FROM agent_workflow_receipts p WHERE p.owner_user_id=r.owner_user_id AND p.run_id=r.id
             AND p.action_id=a.id AND p.attempt_no=a.attempt_count AND p.status='completed' AND p.executor='cloud'
             ORDER BY p.id DESC LIMIT 1) AS task_receipt_json
-        FROM scoped_tasks r LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
+        FROM (
+            SELECT r.*,$attribution AS task_specialist_id,
+                ROW_NUMBER() OVER(PARTITION BY $attribution ORDER BY r.created_at DESC,r.id DESC) AS task_position
+            FROM agent_workflow_runs r {$native['join']}
+            WHERE r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
+                AND r.execution_target='cloud' AND CAST($cidSql AS CHAR)=?
+        ) r LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
             AND a.sequence_no=1 AND a.execution_target='cloud'
         WHERE r.task_position<=5 AND r.task_specialist_id IS NOT NULL ORDER BY r.created_at DESC,r.id DESC");
     $verified=array_column($verifiedItems,null,'run_id');$out=[];$runIds=[];
