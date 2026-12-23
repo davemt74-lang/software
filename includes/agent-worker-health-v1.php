@@ -1,7 +1,11 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/agent-worker-timer-v1.php';
+require_once __DIR__.'/agent-worker-interval-v1.php';
+// During an in-place upgrade the short cron and Chat must remain usable even
+// before the new optional timer file has arrived.
+if(function_exists('vp3_worker_due_v1')&&is_file(__DIR__.'/agent-worker-timer-v1.php'))
+    require_once __DIR__.'/agent-worker-timer-v1.php';
 
 /** Observations only. These timestamps never authorize a durable job claim. */
 function agent_worker_health_path_v1(?string $directory=null): string
@@ -292,7 +296,8 @@ function vp3_minute_pending_v1(array $status,int $now,string $directory,bool $re
         $status['cadence_verified']=false;
     }elseif($configured){
         $status['configured_seconds']=$configured['seconds'];
-        $status['timer']=($configured['timer']??true)?vp3_timer_status_v1($directory,$now):['state'=>'disabled'];
+        $status['timer']=!($configured['timer']??true)?['state'=>'disabled']:
+            (function_exists('vp3_timer_status_v1')?vp3_timer_status_v1($directory,$now):['state'=>'unavailable']);
         if($configured['started']&&$configured['started']<=$now){
             $status['last_slot_age']=$now-$configured['started'];
             $status['last_slot_source']=$configured['via']??'cron';

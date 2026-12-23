@@ -45,13 +45,13 @@ if(!defined('VP3_CLOUD_RUNNER_DEFINITIONS_ONLY')){
     if($vp3Entry==='minute'&&!in_array('--loop',$argv,true)){
         try{
             $fromTimer=defined('VP3_TIMER_PASS_V1')&&VP3_TIMER_PASS_V1===true;
-            if(!$fromTimer)vp3_timer_prefer_primary_v1($vp3RunnerDir);
+            if(!$fromTimer&&function_exists('vp3_timer_prefer_primary_v1'))vp3_timer_prefer_primary_v1($vp3RunnerDir);
             $interval=vp3_worker_interval_tick_v1($vp3RunnerDir,time(),$fromTimer?'timer':'cron',(bool)$callOptions);
         }catch(Throwable){
             fwrite(STDERR,"Cannot check the worker interval. Check Admin > Connections and private worker storage.\n");
             exit(2);
         }
-        if(!$fromTimer&&!empty($interval['timer'])){
+        if(!$fromTimer&&!empty($interval['timer'])&&function_exists('vp3_timer_ensure_v1')){
             try{vp3_timer_ensure_v1(__DIR__,'cron');}
             catch(Throwable){fwrite(STDERR,"Cloud timer startup unavailable. Keeping scheduled recovery.\n");}
         }

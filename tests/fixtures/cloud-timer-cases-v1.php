@@ -67,6 +67,27 @@ if(PHP_SAPI!=='cli'||!function_exists('observer_check'))exit(64);
             "the clock respects the $minutes minute interval");
     }
 
+    // A partial upload must still admit cron without loading missing timer code.
+    $partial=$root.'/partial';
+    mkdir($partial.'/includes',0700,true);
+    foreach(['agent-worker-v1910.php','agent-scheduled-worker-v1.php',
+        'includes/agent-worker-interval-v1.php','includes/agent-worker-health-v1.php'] as $file){
+        copy(dirname(__DIR__,2).'/'.$file,$partial.'/'.$file);
+    }
+    $files=$partial.'/private/runtime-v125/workers';
+    vp3_worker_interval_save_v1($files,'1','');
+    file_put_contents($partial.'/includes/bootstrap.php', <<<'BOOT'
+<?php
+$status=vp3_minute_status_v1(time(),dirname(__DIR__).'/private/runtime-v125/workers');
+exit($status['timer']['state']==='unavailable'&&!$status['timer_verified']?0:1);
+BOOT
+    );
+    $p=proc_open([PHP_BINARY,$partial.'/agent-scheduled-worker-v1.php'],
+        [['file','/dev/null','r'],['file',$partial.'/output','w'],['file',$partial.'/errors','w']],$pipes,$partial);
+    observer_check(is_resource($p)&&proc_close($p)===0&&file_get_contents($partial.'/errors')===''
+        &&file_get_contents($partial.'/output')===''&&vp3_worker_interval_read_v1($files)['via']==='cron',
+        'cron can claim its interval and reach bootstrap if the optional timer is missing');
+
     // Run a real clock and fresh CLI child without booting a database or touching the network.
     $saved=vp3_worker_interval_save_v1($dir,'5',$saved['revision']);
     $script=$root.'/agent-cloud-timer-v1.php';

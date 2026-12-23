@@ -52,7 +52,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 if(!in_array($mode,['timer','cron'],true))throw new DomainException('Choose a worker startup method.');
                 $interval = vp3_worker_interval_save_v1(STONEFELLOW_ROOT.'/private/runtime-v125/workers',
                     $_POST['worker_minutes'] ?? null, $_POST['interval_revision'] ?? null, $mode==='timer');
-                if($interval['timer']??true)vp3_timer_request_v1('admin');
+                if(($interval['timer']??true)&&function_exists('vp3_timer_request_v1'))vp3_timer_request_v1('admin');
                 $audit = ['worker'=>'cloud', 'interval_seconds'=>$interval['seconds'], 'startup'=>$mode];
                 $workerSaved = true;
                 $notice = ($interval['timer']??true)

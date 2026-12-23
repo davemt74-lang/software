@@ -71,10 +71,9 @@ try{
         static fn()=>vp3_initiative_adopt_activity_v1($pdo,$user,['surface'=>$surface]+$context));
       if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('adoption');
       if(!empty($adoption['accepted'])){
-        if($eligibleCore){
-          require_once dirname(__DIR__).'/includes/agent-worker-timer-v1.php';
-          vp3_timer_request_v1('chat');
-        }
+        // Health already loads the optional clock. A partial deployment must
+        // still return the bound Chat context, even without the launcher.
+        if($eligibleCore&&function_exists('vp3_timer_request_v1'))vp3_timer_request_v1('chat');
         $agentId=(int)$adoption['agent_id'];$conversationId=(int)$adoption['conversation_id'];
         $core['agent_core_context']=['owner_user_id'=>(int)$user['id'],'agent_id'=>$agentId,
           'conversation_id'=>$conversationId,'working_attention_binding'=>$pageBinding,
