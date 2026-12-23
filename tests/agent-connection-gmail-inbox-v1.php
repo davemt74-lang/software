@@ -432,7 +432,13 @@ try {
     $lists = array_map(static fn(array $post):array => json_decode($post['context_json'],true)['gmail_inbox_review_v1'], $allProjected);
     $items = array_merge(...array_map(static fn(array $list):array => $list['review']['items'],$lists));
     $postedCount = count($allPosts);
-    inbox_check(count($notices())===1 && $postedCount===3 && array_column($lists,'arrival_list')===[true,true,true]
+    $scanNotices=$notices();
+    inbox_check(count($scanNotices)===3&&count(array_unique(array_column($scanNotices,'target_url')))===3,
+        'each nonempty live scan including routine mail produces one separate alert pointing to its own Chat post');
+    foreach($allPosts as $entry)inbox_check((bool)array_filter($scanNotices,static fn($notice)=>
+        str_ends_with($notice['target_url'],'&message_id='.$entry['id'])),
+        'the saved alert opens the verified Gmail message from the same scan');
+    inbox_check(count($notices())===3 && $postedCount===3 && array_column($lists,'arrival_list')===[true,true,true]
         && array_map(static fn(array $list):int => $list['review']['total'],$lists)===[10,10,5]
         && count(array_unique(array_column($items,'item_ref')))===25
         && in_array($dueDate,array_column(array_column($items,'triage'),'due_date'),true)
@@ -461,7 +467,7 @@ try {
         agent_connection_gmail_inbox_sweep_v1($pdo,1,$triageHttp);
     }
     agent_connection_gmail_inbox_update_deliver_v1($pdo,$owner,0,11);
-    inbox_check(count($notices())===1 && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$postedCount
+    inbox_check(count($notices())===3 && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$postedCount
         && agent_email_triage_summary_v1($pdo,$matterScope())===$classified
         && $bodyReads===['delivery_reply','renewal_notice'],
         'replaying the verified provider event repeats neither assessment, classification nor notification');
@@ -509,7 +515,7 @@ try {
     inbox_check(count($historicalItems)===2 && in_array('Earlier offer',array_column($historicalItems,'subject'),true),
         'the earlier message remains in the quiet catch-up group');
     $postedCount++;
-    inbox_check(count($notices())===1 && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$postedCount,
+    inbox_check(count($notices())===3 && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$postedCount,
         'missed live mail receives a quiet Chat digest while earlier historical mail stays in catch-up');
     inbox_check($scanStatus()===array_replace($beforeRecovery,['in_progress'=>false]),
         'recovery preserves the last verified live scan while discarding incomplete page counts');
@@ -522,7 +528,7 @@ try {
     $due();
     agent_connection_gmail_inbox_sweep_v1($pdo,1,$triageHttp);
     inbox_check(($scanStatus()['total']??null)===0 && ($scanStatus()['in_progress']??null)===false && $arrivalsView()===$recoveredArrival
-        && count($notices())===1 && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$postedCount,
+        && count($notices())===3 && (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$postedCount,
         'the next verified empty live scan reports zero and posts nothing');
 
     require_once dirname(__DIR__).'/includes/agent-initiative-email-canvas-v1.php';

@@ -31,6 +31,11 @@ function request_performance_chat_history_read(): bool
 function request_performance_interactive_agent_request(): bool
 {
     $script = realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    // Voice issues and consumes one-use tickets in a writable session.
+    // Keep that short write. Never run unrelated maintenance before it.
+    if ($script === STONEFELLOW_ROOT.'/api/agent-voice-v117.php') {
+        return in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','POST'], true);
+    }
     return match ($_SERVER['REQUEST_METHOD'] ?? '') {
         'POST' => in_array($script, [STONEFELLOW_ROOT.'/api/chat-email-v1.php', STONEFELLOW_ROOT.'/api/chat-image-studio-v1.php'], true),
         'GET' => in_array($script, [STONEFELLOW_ROOT.'/chat.php', STONEFELLOW_ROOT.'/api/agent-chat-read-v1.php', STONEFELLOW_ROOT.'/api/agent-top-of-mind-v1.php', STONEFELLOW_ROOT.'/api/agent-activity-hub-v1.php'], true),

@@ -498,7 +498,8 @@ function agent_connection_gmail_scan_result_write_v1(array $policy,string $trigg
 function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string $claim, array $scan, ?array &$outcome=null): bool
 {
     if (!agent_commerce_sqlite_pa2($pdo)) $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-    return agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$claim,$scan,&$outcome): bool {
+    $postedIds=[];$target=null;
+    $accepted=agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$claim,$scan,&$outcome,&$postedIds,&$target): bool {
         vp3_specialist_runtime_assert_v1($pdo,['id'=>$policy['owner_user_id']],'gmail',
             ($policy['_specialist_background']??true)!==false,$policy['_specialist_management']??null);
         $owner = (int)$policy['owner_user_id'];
@@ -633,11 +634,14 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
                 $scan['offset']??$live['pending_offset'],$next,$status === 'checked' ? $now : $live['last_checked_at'],$status,
                 $reviewJson,$owner]);
         if (!$historical && $review['total']>0) {
+            // One bell event per committed, nonempty live scan. Link it to the
+            // actual Chat carrier. The analysis record may never become a post.
+            $notice = agent_connection_gmail_inbox_notify_v1($pdo,$owner,$review,$live,true);
             if ($digest !== null) {
                 $routineRaw = json_encode($digest,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
-                agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$routineRaw);
+                agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$routineRaw,$priorityRaw===null?$notice:null);
+                if ($priorityRaw===null) $notice = null;
             }
-            $notice = agent_connection_gmail_inbox_notify_v1($pdo,$owner,$review,$live);
             agent_connection_gmail_inbox_batch_save_v1($pdo,$live,$reviewJson,$notice,retainArrivals:true);
         }
         if ($historical && $review['priority_count']>0) {
@@ -660,7 +664,7 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
             if ($scope['state'] === 'ready' && $scope['provider_ready'] && $scope['generation'] !== null
                 && agent_connection_gmail_inbox_batches_ready_v1($pdo) && agent_connection_gmail_inbox_update_has_pending_v1($pdo,$scope)) {
                 $target = agent_connection_gmail_inbox_arrival_destination_v1($pdo,$scope);
-                if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id'],$delivered);
+                if ($target) agent_connection_gmail_inbox_update_post_v1($pdo,$scope,$target['agent_id'],$target['conversation_id'],$delivered,$postedIds);
             }
         }
         $trigger = $policy['_scan_trigger'] ?? null;
@@ -693,6 +697,19 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
         $outcome = ['status'=>$status,'historical'=>$historical,'total'=>$review['total']];
         return $reviewed || $reviewJson !== null;
     });
+    // Prepare device events before the existing shutdown wake checks the outbox.
+    // A phone-only subscription has no Main Feed cursor to wake a sender.
+    if ($postedIds && $target && !$pdo->inTransaction()) {
+        try {
+            if (table_exists('vp3_phone_agent_enrollments_v1')) {
+                require_once __DIR__.'/phone-agent-workspace-worker-v1.php';
+                vp3_phone_gmail_alerts_v1($pdo,(int)$policy['owner_user_id'],(int)$target['agent_id'],$postedIds,time());
+            }
+        } catch (Throwable) {
+            error_log('VP3 saved the Gmail posts. Phone alerts will retry on the next sweep.');
+        }
+    }
+    return $accepted;
 }
 
 // Only classify driver codes. SQL text, account identifiers and message content

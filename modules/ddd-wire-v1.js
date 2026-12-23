@@ -24,6 +24,7 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  signal.addEventListener('abort',()=>scope.abort(),{once:true});
  const enabled=()=>root.dataset.still!=='true'&&!root.hidden&&!root.hasAttribute('data-history');
  const room=$('[data-room]');
+ let roomNotice='',roomRetry=0;
  const preview=$('[data-viewfinder]'),mirror=document.createElement('canvas');
  mirror.hidden=true;mirror.className='ddd-mirror';mirror.setAttribute('aria-label','Local camera preview');
  let lastPaint=0;
@@ -62,7 +63,8 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
     pipe.textContent=s.waiting?'Cancel load':'MediaPipe '+(s.enabled?'On':'Off');pipe.setAttribute('aria-checked',String(s.enabled));
     pipe.title=[s.poseSource,s.poseStage,s.poseFailure&&'Load issue · '+s.poseFailure,s.pinchHealth&&'Pinch · '+s.pinchHealth,
       ...s.pinchIssues,'Cloud · '+s.health,...s.issues].filter(Boolean).join('\n');
-    clip.disabled=s.enabled;bar.querySelector('small').textContent=s.message;
+    clip.disabled=s.enabled;if(room.hidden)roomNotice='';
+    bar.querySelector('small').textContent=roomNotice||s.message;
    },
    focus(){editor.focus({preventScroll:true})}
   });
@@ -82,18 +84,24 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
    const source=api?.motionSource?.(),ctx=source?.context;
    return !signal.aborted&&!root.hidden&&!root.hasAttribute('data-history')&&options.live()&&
      window.VP3AgentEyes===api&&!!id&&source?.capture_id===id&&ctx&&
-     owner>0&&agent>0&&chat>0&&owner===Number(window.STONEFELLOW_CHAT?.userId)&&
+     owner>0&&(agent>0||options.agentId===0||options.agentId==='0')&&chat>0&&owner===Number(window.STONEFELLOW_CHAT?.userId)&&
      agent===Number(options.agentId)&&chat===Number(options.conversationId)&&
      ctx.owner_user_id===owner&&ctx.agent_id===agent&&ctx.conversation_id===chat
   };
-  if(!valid()||!api?.detectBodyFrame){$('small').textContent='Keep this live Chat in focus and wait for the camera.';return}
+  roomNotice='';
+  if(!valid()||!api?.detectBodyFrame){$('small').textContent=roomNotice='Keep this live Chat in focus and wait for the camera.';return}
   room.disabled=true;room.textContent='Preparing…';closePreview();
   const done=()=>{room.disabled=false;room.textContent='Map room'};
   try{
-   const {openSnapshot}=await import(asset('modules/ddd-room-v1.js'));
-   if(!valid()){done();return}
-   openSnapshot({raw,signal,asset,api,capture:id,valid,done,motion:studioView.roomMotion})
-  }catch{done();if(!signal.aborted)$('small').textContent='Room mapping unavailable. Check the room assets.'}
+   // Browsers remember a failed module import, including failed dependencies.
+   const load=()=>{
+    const url=new URL(asset('modules/ddd-room-v1.js'),document.baseURI);
+    if(roomRetry)url.searchParams.set('retry',roomRetry);
+    return import(url.href)
+   };
+   await openSnapshot({raw,signal,asset,api,capture:id,valid,done,motion:studioView.roomMotion,load,
+    failedLoad:()=>{roomRetry=Date.now()}})
+  }catch{done();if(!signal.aborted)$('small').textContent=roomNotice='Unable to open the room viewer. Try Map room again.'}
  });
  on(editor,'click',closePreview);
  on(camera,'click',studioView.camera);
@@ -103,4 +111,132 @@ export async function mountWire({root,panel,asset,options,signal,requestDraw}){
  on(editor,'click',studioView.open);
  signal.addEventListener('abort',()=>{closePreview();mirror.remove();bar.remove();delete dock.poseAnchors;stage.classList.remove('ddd-interactive')},{once:true});
  return studioView;
+}
+
+// Open immediately, even on a slow connection. No frame is read while loading.
+async function openSnapshot({raw,signal,asset,api,capture,valid,done,motion,load,failedLoad}) {
+ if(!valid()||signal.aborted){done();return}
+ const dlg=document.createElement('dialog'),holder=document.createElement('div');
+ dlg.setAttribute('aria-label','Agent Eyes room mesh');
+ dlg.style.cssText='padding:0;margin:auto;width:100vw;height:100dvh;max-height:100%;max-width:100%;border:0;background:#080f19;overflow:hidden;color:#ecf4ff;';
+ holder.style.cssText='width:100%;height:100%;';dlg.append(holder);
+ const root=holder.attachShadow({mode:'open'});
+ root.innerHTML=`<style>
+   :host{font:15px/1.5 system-ui,sans-serif;color:#e6f2ff;color-scheme:dark}
+   main{height:100%;display:grid;align-items:safe center;justify-items:center;overflow:auto;
+     background:radial-gradient(ellipse at 50% 46%,#132a40,transparent 68%)}
+   section{display:grid;justify-items:center;gap:17px;text-align:center;padding:20px 0;width:min(90%,445px)}
+   h2{font-size:23px;letter-spacing:-.4px;margin:0}
+   small{color:#b3c7db;text-wrap:balance}
+   button{color:#d1e4f2;background:#132739;border:1px solid #385269;border-radius:9px;
+     font:600 14px system-ui;padding:11px 16px;cursor:pointer}
+   [data-now]{background:#68edd2;color:#032c2a;border-color:#68edd2}
+   [data-cancel]{background:none;border-color:transparent;color:#afc4dd}
+   nav{display:flex;align-items:center;gap:7px;justify-content:center;flex-wrap:wrap}
+   progress{accent-color:#68edd2;width:min(300px,90%);height:8px}
+   [role=status]{color:#85f1db;font-size:17px;font-variant-numeric:tabular-nums;text-wrap:balance}
+   [hidden]{display:none}
+   @media(max-height:420px){section{gap:10px}}
+ </style>
+ <main><section>
+  <h2>Map room</h2>
+  <span role="status"></span>
+  <progress aria-label="Room mapping progress" max="1"></progress>
+  <small>Point the camera at open floor and step out of view. One snapshot stays on this device. Dimensions are estimates.</small>
+  <nav><button data-now>Capture now</button><button data-sample>Use sample room</button><button data-cancel>Cancel</button></nav>
+ </section></main>`;
+ const $=selector=>root.querySelector(selector);
+ const bar=$('progress'),status=$('[role=status]'),now=$('[data-now]'),sample=$('[data-sample]'),cancel=$('[data-cancel]');
+ let deadline,gate,timer,closed=false,job=null;
+ function close(){
+  if(closed)return;
+  closed=true;clearTimeout(deadline);clearInterval(gate);clearInterval(timer);
+  job?.abort();signal.removeEventListener('abort',close);dlg.close();dlg.remove();done()
+ }
+ function progress(message,fraction){
+  status.textContent=message;
+  if(fraction==null)bar.removeAttribute('value');else bar.value=fraction
+ }
+ function failed(message){
+  clearTimeout(deadline);job?.abort();bar.hidden=true;progress(message);
+  cancel.textContent='Close';sample.hidden=false;
+  $('small').textContent='The sample room lets you track motion without taking another snapshot.'
+ }
+ async function begin(example){
+  if(closed||job&&!job.signal.aborted)return;
+  clearInterval(timer);
+  if(!valid()){close();return}
+  now.hidden=sample.hidden=true;cancel.textContent='Cancel';bar.hidden=false;
+  const current=job=new AbortController(),life=current.signal;
+  const live=()=>{
+   if(life.aborted||closed)return false;
+   if(!valid()){close();return false}
+   return true
+  };
+  deadline=setTimeout(()=>failed('Room processing timed out. Close and try a fresh snapshot.'),90000);
+  try{
+   let bytes,paths=[];
+   if(example){
+    progress('Opening the sample studio…');
+    $('small').textContent='No room snapshot needed. Movement in this studio is relative.';
+    const response=await fetch(asset('assets/ddd-room-v1/studio.glb'),{mode:'same-origin',redirect:'error',signal:life});
+    if(!response.ok)throw Error('Sample room unavailable. Check the studio file.');
+    bytes=new Uint8Array(await response.arrayBuffer());
+    if(bytes.length<20||new DataView(bytes.buffer).getUint32(0,true)!==0x46546c67)throw Error('Sample room file is invalid.');
+   }else{
+    progress('Taking one Agent Eyes snapshot…');
+    let issue='';
+    const frame=await api.detectBodyFrame(capture,life,video=>{
+     if(life.aborted||!valid())return null;
+     try{return sampleFrame(video)}catch(e){issue=e.message;return null}
+    });
+    if(!live()){frame?.rgba?.fill(0);return}
+    if(!frame||frame==='multiple'){
+     failed(frame==='multiple'?'More than one person in view. Try a clear room snapshot.':issue||'Camera frame unavailable. Wait for the camera, then try again.');return
+    }
+    $('small').textContent='You can step back into view. Keep the camera still. Only visible surfaces can be estimated.';
+    progress('Starting local depth processing…');
+    ({bytes,paths}=await makeMesh(frame,raw,life,progress,{worker:asset('assets/ddd-room-v1/depth-worker.js')}));
+   }
+   clearTimeout(deadline);
+   if(!live())return;
+   roomView(root,bytes,paths,life,close,null,motion)
+  }catch(e){
+   if(life.aborted)return;
+   if(!$('section')){close();return}
+   failed(e.message||'Unable to map this snapshot.')
+  }
+ }
+ signal.addEventListener('abort',close,{once:true});
+ // Escape dismisses only this child dialog, leaving the DDD dashboard running.
+ dlg.addEventListener('keydown',event=>{if(event.key==='Escape')event.stopPropagation()});
+ dlg.addEventListener('cancel',ev=>{ev.preventDefault();close()});
+ cancel.onclick=close;now.hidden=sample.hidden=true;
+ progress('Preparing room mapping…');
+ document.body.append(dlg);
+ try{dlg.showModal()}catch(error){close();throw error}
+ gate=setInterval(()=>{if(!valid())close()},250);
+ let sampleFrame,makeMesh,roomView;
+ try{
+  ({sampleFrame,makeMesh,roomView}=await Promise.race([load(),new Promise((_,reject)=>{
+   deadline=setTimeout(reject,20000)
+  })]));
+ }catch{
+  failedLoad();
+  if(closed||!valid()){close();return}
+  bar.hidden=true;cancel.textContent='Close';
+  progress('Room mapping could not load.');
+  $('small').textContent='No snapshot was taken. Close this window and select Map room to retry.';
+  return
+ }finally{clearTimeout(deadline)}
+ if(closed||!valid()){close();return}
+ now.hidden=sample.hidden=false;
+ now.onclick=()=>begin(false);sample.onclick=()=>begin(true);
+ const until=performance.now()+5000;
+ function count(){
+  const left=Math.ceil((until-performance.now())/1000);
+  if(left<=0){void begin(false);return}
+  progress('Snapshot in '+left+(left===1?' second':' seconds'),left/5)
+ }
+ count();timer=setInterval(count,200)
 }

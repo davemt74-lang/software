@@ -133,7 +133,9 @@ function agent_task_outcome_v314_reconcile(array $user): array
     if($userId<1||!function_exists('agent_memory_v123_tasks'))return $summary;
     $summary['ready']=true;
 
-    try{$tasks=agent_memory_v123_tasks($user,true);}catch(Throwable $e){return $summary;}
+    // Use already persisted lifecycle outcomes. A closure check must not
+    // reconcile 500 unrelated memory rows or change the source it verifies.
+    try{$tasks=agent_memory_v123_tasks($user,true,false);}catch(Throwable $e){return $summary;}
     $summary['examined']=count($tasks);
     foreach($tasks as $task){
         if(!is_array($task))continue;
@@ -162,10 +164,12 @@ function agent_task_outcome_v314_boot(): void
         $sessionKey='agent_task_outcome_v314_last_'.$userId;
         $last=max(0,(int)($_SESSION[$sessionKey]??0));
         if($last>0&&time()-$last<STONEFELLOW_AGENT_TASK_OUTCOME_SCAN_SECONDS_V314)return;
-        // Claim the cadence before reconciliation so nested application calls
-        // cannot recursively run the same closure scan.
+        // Every web entry point shares this hook. Only schedule here. The
+        // existing background drain runs after the session is released.
+        $agent=vp3_agent_memory_scope_current_v410($user);
+        agent_background_v125_enqueue('task-outcome-closure',['user_id'=>$userId,'agent_id'=>$agent],
+            'task-outcome-'.$userId.'-'.$agent);
         $_SESSION[$sessionKey]=time();
-        agent_task_outcome_v314_reconcile($user);
     }catch(Throwable $e){
         if(function_exists('agent_runtime_v125_trace')){
             agent_runtime_v125_trace('brain.task_outcome_auto_close_failed',['error_class'=>get_class($e)]);

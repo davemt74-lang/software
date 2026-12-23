@@ -76,6 +76,8 @@ try{
   edit('includes/agent-initiative-runtime-v1.php','if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){',
     `return ['user'=>$live,'policy'=>['enabled'=>true,'conversation_id'=>8,'revision'=>str_repeat('a',32)]];
      if(!agent_brain_schema_ready()||!agent_job_engine_schema_ready_v1900($pdo)){`);
+  edit('api/agent-voice-v117.php','[$apiKey, $credentialState] = ai_elevenlabs_credential();',
+    "[$apiKey, $credentialState] = ['fixture-only', 'ready'];");
   // Pause only the fake provider. A second PHP process must be able to
   // use the same session while the real warm controller waits.
   edit('includes/chat-settings-v237.php','if(!chat_settings_agent_voice_allowed_v237($user))return false;',
@@ -84,6 +86,10 @@ try{
     `if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Voice held the session');
      if($agentId===7){${gate('voice')}}else{${gate('revokedVoice')}}
      $verification=['ready'=>true,'verified'=>true,'status'=>200];`);
+  edit('api/agent-voice-v117.php',"$ticketSource=(string)($ticket['voice_source']??'elevenlabs');",
+    "if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('Stream held the session'); http_response_code(204);exit;");
+  edit('includes/bootstrap.php','agent_task_outcome_v314_boot();',
+    "if(basename($_SERVER['SCRIPT_FILENAME'])==='agent-voice-v117.php')throw new RuntimeException('Voice ran unrelated task maintenance'); agent_task_outcome_v314_boot();");
   const queue='includes/agent-initiative-wake-v1.php';
   edit(queue,'$php=vp3_github_cron_php_v1(PHP_VERSION,PHP_BINDIR);',
     `$php=['detected'=>true,'path'=>PHP_BINARY];`);
@@ -342,6 +348,17 @@ try{
   assert.match(jobs,/Source changes or validation · 1/);assert.doesNotMatch(jobs,/PRIVATE_BRIEF/);
   assert.ok(jobs.includes('value="'+blocked.trace+'"'));
   execFileSync(php,['-r',"(new PDO('sqlite:'.$argv[1]))->exec('DROP TABLE agent_workflow_runs');",join(temp,'data.sqlite')]);
+  // A ticket must persist across requests, and be consumed exactly once.
+  // Stop at the provider boundary in our temporary site without making an external request.
+  const voiceEndpoint='api/agent-voice-v117.php';
+  const ticket=await request(0,voiceEndpoint,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({action:'ticket',agent:7,text:'Fixture voice',csrf_token:owner.csrf})});
+  assert.equal(ticket.status,200);
+  const stream=voiceEndpoint+new URL((await ticket.json()).stream_url,urls[0]).search;
+  const spoken=await request(1,stream);
+  assert.equal(spoken.status,204);
+  assert.equal((await request(1,stream)).status,404);
+  console.log('PASS one-use voice ticket and playback skipped unrelated maintenance');
   const warm=agent=>request(0,'api/agent-voice-v117.php',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
     body:JSON.stringify({action:'warm',agent,csrf_token:owner.csrf})});
   const voice=warm(7);

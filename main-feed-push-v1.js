@@ -35,7 +35,9 @@
   }
   // No installation identifier, endpoint, message or proof enters DDD.
   window.VP3MainPushHealthV1=()=>({subscribed:!!data?.subscribed&&Notification.permission==='granted',
-    checked:!!data,stage:latestTest()?.stage||'',seconds:latestTest()?.age??null});
+    checked:!!data,stage:latestTest()?.stage||'',seconds:latestTest()?.age??null,
+    ...(data&&(!data.subscribed||Notification.permission!=='granted')?{reason:Notification.permission==='denied'?'blocked':
+      Notification.permission!=='granted'?'permission':data?.result==='expired'||sub?'reconnect':'off'}:{})});
   function hint(message){
     const bell=document.getElementById?.('chatNotificationButton');
     if(!bell)return;

@@ -72,9 +72,11 @@ function vp3_task_attention_target_v1(PDO $pdo,array $u,array $p,int $cid,mixed 
         ||!empty($r['followup_action_id']))throw new RuntimeException('Review the latest reminder in Tasks & Lists.',409);
     // Match reminder_list_rows_v1, including older reminders which have no Chat post yet.
     $q=$pdo->prepare("SELECT id,wake_at FROM agent_reminder_occurrences_v1 WHERE owner_user_id=? AND reminder_id=?
-        AND status='pending' ORDER BY wake_at,id LIMIT 1".reminder_lock_v1($pdo));
-    $q->execute([$owner,$id]);$o=$q->fetch(PDO::FETCH_ASSOC);
-    if(!$o){
+        AND status='pending' AND wake_at<=?".reminder_current_alert_sql_v1('agent_reminder_occurrences_v1')
+        ." ORDER BY wake_at DESC,id DESC LIMIT 1".reminder_lock_v1($pdo));
+    $stamp=reminder_utc_v1($now);
+    $q->execute([$owner,$id,$stamp]);$o=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$o||($r['next_at']!==null&&$r['next_at']<=$stamp&&$r['next_at']>$o['wake_at'])){
         $oid=reminder_materialize_due_locked_v1($pdo,$r,$now);
         $o=['id'=>$oid,'wake_at'=>$r['next_at']];
         $record=vp3_task_controls_record_v1($pdo,$u,$p,'reminder',$id);

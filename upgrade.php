@@ -14,6 +14,7 @@ require_once __DIR__.'/includes/media-library-lyrics.php';
 require_once __DIR__.'/includes/agent-discovery-schema-v1.php';
 require_once __DIR__.'/includes/companion-tools-schema.php';
 require_once __DIR__.'/includes/agent-specialist-installer-v1.php';
+require_once __DIR__.'/includes/agent-owner-decisions-v6.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
 require_once __DIR__.'/includes/music-preferences-v1.php';
 require_once __DIR__.'/includes/music-session-v1.php';
@@ -559,6 +560,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && schema_metadata_table_exists($schemaConnection,'vp3_specialist_events_v1')
         && schema_metadata_column_exists($schemaConnection,'vp3_ob1_decisions_v4','due_epoch')
         && schema_metadata_column_exists($schemaConnection,'vp3_role_journal_v3','superseded_by')
+        && vp3_owner_ready_v6($schemaConnection)
         && schema_metadata_table_exists($schemaConnection,'vp3_finding_deferrals_v1')
         && vp3_pickup_ready_v1($schemaConnection)
         && schema_metadata_table_exists($schemaConnection,'vp3_shot_take_frames_v1')

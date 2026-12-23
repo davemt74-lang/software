@@ -61,8 +61,11 @@ function vp3_specialist_task_native_sql_v1(PDO $pdo): array
     $join='';$config='r.goal';$scope="((r.source_kind='agent_initiative' AND r.capability_key IN ('initiative.plan','initiative.prepare'))
         OR (r.source_kind='coding_canvas' AND r.capability_key IN ('coding.build','coding.repair')))";
     if(table_exists('agent_image_generations_v1')){
+        // Generation IDs are opaque, case-sensitive bytes. The image table
+        // inherits the host default, which can differ from the workflow table.
+        $generation=$sqlite?'g.generation_id=r.source_key':'CAST(g.generation_id AS BINARY)=CAST(r.source_key AS BINARY)';
         $join="LEFT JOIN agent_image_generations_v1 g ON r.source_kind='image_generation' AND g.run_id=r.id
-            AND g.owner_user_id=r.owner_user_id AND g.agent_id=COALESCE(r.agent_id,0) AND g.generation_id=r.source_key";
+            AND g.owner_user_id=r.owner_user_id AND g.agent_id=COALESCE(r.agent_id,0) AND $generation";
         $mode=$value('g.config_json','mode');
         $id="CASE WHEN r.source_kind='image_generation' AND g.run_id IS NOT NULL THEN CASE
             WHEN $mode IN ('workspace','profile_owner_reference','canvas_app','canvas_icon') THEN NULL
@@ -109,7 +112,7 @@ function vp3_specialist_task_activity_v1(PDO $pdo,int $owner,int $agentId,array 
         MAX(CASE WHEN r.status IN ('queued','approved','executing','paused') THEN 1 ELSE 0 END) AS pending
         FROM agent_workflow_runs r {$native['join']} LEFT JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
         WHERE ($authorized) AND r.owner_user_id=? AND CAST(COALESCE(r.agent_id,0) AS CHAR)=? AND {$native['scope']}
-            AND r.execution_target='cloud' GROUP BY $id");
+            AND r.execution_target='cloud' GROUP BY specialist_id");
     $q->execute([...$params,$owner,(string)$agentId]);
     // A filtered-out job must not leave stale activity or an undefined entry for the caller.
     $empty=['last_work_epoch'=>0,'last_attempt_epoch'=>0,'pending'=>false];

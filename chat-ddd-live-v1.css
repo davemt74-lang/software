@@ -481,8 +481,12 @@
 }
 .ddd .ddd-interactive .ddd-body.ddd-no-portrait::before {display:none}
 
-/* Expand only the ticker. The wireframe controls and status bar stay mounted. */
+/* The expanded ticker keeps its own restore button. Show the header again
+   for the normal dashboard or whenever the text report replaces the ticker. */
+.chat-initiative-debug.ddd:has(> .ddd-viz.ddd-expanded:not([hidden])) > header {display:none}
 .ddd .ddd-viz.ddd-expanded {
+  min-height:100dvh;
+  padding-block-start:env(safe-area-inset-top);
   --strip:clamp(32px,36 * var(--u),44px);
   grid-template-rows:var(--strip) minmax(calc(644 * var(--u)),1fr) var(--stats);
 }
@@ -513,7 +517,6 @@
   .ddd .ddd-expanded .ddd-track .ddd-tile {flex-basis:42px}
 }
 @media (max-width:960px) {
-  .ddd .ddd-viz.ddd-expanded {min-height:calc(100dvh - var(--header) - env(safe-area-inset-top))}
   .ddd .ddd-expanded .ddd-stage {flex:1 0 512px;height:auto}
 }
 @media (max-width:610px) and (max-height:720px) {

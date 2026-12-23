@@ -133,6 +133,24 @@ function agent_background_v125_enqueue(string $kind,array $payload=[],string $de
 function agent_background_v125_handle(array $job): bool
 {
     $kind=(string)($job['kind']??'');$payload=is_array($job['payload']??null)?$job['payload']:[];
+    if($kind==='task-outcome-closure'){
+        if(session_status()===PHP_SESSION_ACTIVE)return false;
+        $uid=$payload['user_id']??null;$agentId=$payload['agent_id']??null;
+        if(!is_int($uid)||$uid<1||!is_int($agentId)||$agentId<0)return false;
+        $pdo=db();
+        if(!$pdo||$pdo->inTransaction())return false;
+        $user=agent_cognitive_loop_v310_user($uid);
+        if(!$user||!has_permission('chat.access',$user))return true;
+        if($agentId>0){
+            $agent=user_agent_get_v236($pdo,$uid,$agentId);
+            if(!$agent||empty($agent['is_active']))return true;
+        }
+        require_once __DIR__.'/agent-initiative-scope-v1.php';
+        require_once __DIR__.'/request-performance.php';
+        request_performance_poll_transaction_v1($pdo,static fn()=>
+            vp3_initiative_in_scope_v1($user,$agentId,static fn()=>agent_task_outcome_v314_reconcile($user)));
+        return true;
+    }
     if($kind==='memory-reconcile'&&function_exists('agent_memory_v123_reconcile_user')){$user=['id'=>(int)($payload['user_id']??0)];if($user['id']>0){agent_memory_v123_reconcile_user($user);return true;}}
     if($kind==='conversation-summary'&&function_exists('agent_brain_v122_refresh_conversation')){$user=['id'=>(int)($payload['user_id']??0)];$cid=(int)($payload['conversation_id']??0);if($user['id']>0&&$cid>0){agent_brain_v122_refresh_conversation($user,$cid);return true;}}
     if($kind==='cognitive-loop'&&function_exists('agent_cognitive_loop_v310_run')&&function_exists('agent_cognitive_loop_v310_user')){$uid=(int)($payload['user_id']??0);$user=$uid>0?agent_cognitive_loop_v310_user($uid):null;if($user){agent_cognitive_loop_v310_run($user);return true;}}

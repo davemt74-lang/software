@@ -38,12 +38,12 @@ function agent_connection_gmail_inbox_notice_current_v1(PDO $pdo, array $user): 
 }
 
 /** The verified inbox cursor transaction also owns this notification write. */
-function agent_connection_gmail_inbox_notify_v1(PDO $pdo, int $owner, array $review, ?array $policy = null): ?int
+function agent_connection_gmail_inbox_notify_v1(PDO $pdo, int $owner, array $review, ?array $policy = null, bool $liveArrival = false): ?int
 {
     $total = (int)($review['total'] ?? 0);
     $first = ($review['kind']??'')==='initial';
     $alerts = agent_connection_gmail_inbox_report_alert_count_v1($review);
-    if ($owner < 1 || (!$first && $alerts < 1) || !table_exists('notifications')) return null;
+    if ($owner < 1 || (!$first && ($liveArrival ? $total : $alerts) < 1) || !table_exists('notifications')) return null;
     if (!$pdo->inTransaction()) throw new LogicException('Inbox review notices require the cursor transaction.');
     if ($policy === null) {
         require_once __DIR__.'/agent-connection-gmail-inbox-settings-v1.php';
@@ -57,7 +57,9 @@ function agent_connection_gmail_inbox_notify_v1(PDO $pdo, int $owner, array $rev
     $body = $first ? 'Your first Gmail review is ready. Reviewed '.$total.' inbox message'.($total===1?'':'s').'.'
         : 'Reviewed '.$total.' new Gmail message'.($total === 1 ? '' : 's').'. '
             .$important.' marked important, '.$replies.' '.($replies === 1 ? 'reply' : 'replies').'.';
-    if (!$first && ($review['triage_enabled'] ?? false) === true) {
+    if ($liveArrival && $alerts===0) {
+        $body = $total === 1 ? '1 new Gmail message.' : $total.' new Gmail messages.';
+    } elseif (!$first && ($review['triage_enabled'] ?? false) === true) {
         $body = $alerts===1 ? 'One Gmail message needs your attention.' : $alerts.' Gmail messages need your attention.';
     } elseif (!$first) {
         $priority = count(array_filter((array)($review['items'] ?? []),static fn($item): bool => !empty($item['priority_signals'])));
