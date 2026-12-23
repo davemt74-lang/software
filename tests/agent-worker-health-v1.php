@@ -289,4 +289,5 @@ observer_check(vp3_runner_entry_v1($entry,'cloud')&&vp3_runner_readiness_v1($ent
 observer_check(!vp3_runner_entry_v1($entry,'PRIVATE_PATH'),'never store raw arguments');
 file_put_contents($entry.'/runner-entry-v1.json','{"mode":"PRIVATE_PATH"}');
 observer_check(vp3_runner_readiness_v1($entry,time())['entry']==='unreadable','refuse unrecognized CLI startup evidence');
+require __DIR__.'/fixtures/cloud-timer-cases-v1.php';
 echo 'AGENT_WORKER_HEALTH_V1=PASS ('.$healthChecks.' cases)'.PHP_EOL;
