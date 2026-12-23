@@ -32,6 +32,19 @@ if(PHP_SAPI!=='cli'||!function_exists('observer_check'))exit(64);
     $changed=vp3_worker_interval_save_v1($edge,'5',$near['revision']);
     observer_check($changed['started']>0&&!vp3_worker_interval_tick_v1($edge,time(),'timer')['due'],
         'an interval edit twenty seconds after a pass keeps the last start');
+    foreach(['1','5','15'] as $minutes){
+        $backups=$root.'/boundaries-'.$minutes;
+        $period=vp3_worker_interval_save_v1($backups,$minutes,'')['seconds'];
+        $late=$time+57;
+        $first=vp3_worker_interval_tick_v1($backups,$late,'cron',true);
+        // Two CLI commands just five seconds apart can span a wall-clock minute.
+        $repeat=vp3_worker_interval_tick_v1($backups,$late+$period-55,'cron',true);
+        $phone=vp3_worker_interval_tick_v1($backups,$late+$period-54,'recovery');
+        $resumed=vp3_worker_interval_tick_v1($backups,$late+$period,'cron',true);
+        observer_check($first['due']&&$first['dispatch']&&!$repeat['due']&&!$repeat['dispatch']
+            &&!$phone['due']&&$resumed['due']&&$resumed['dispatch'],
+            "a wall-clock boundary cannot shorten the $minutes minute backup interval by 55 seconds");
+    }
     $starts=[];
     for($slot=0;$slot<=30;$slot++){
         $now=$time+$slot*60;

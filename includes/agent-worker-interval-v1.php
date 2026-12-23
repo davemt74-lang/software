@@ -71,13 +71,19 @@ function vp3_worker_interval_save_v1(string $directory,mixed $minutes,mixed $rev
 }
 
 
-/** A mid-minute timer startup must not run again a few seconds later at :00.
- * Retain minute boundary tolerance between two host jobs with launch jitter. */
+/** Keep a small allowance for host launch jitter without allowing two cron
+ * commands a few seconds apart to consume consecutive calendar minutes. */
+function vp3_worker_cron_due_v1(int $last,int $now,int $seconds):bool
+{
+    return !$last||($now-$last>=$seconds-3&&intdiv($now,60)-intdiv($last,60)>=intdiv($seconds,60));
+}
+
 function vp3_worker_due_v1(array $row,int $now,string $source='timer'):bool
 {
     if(!$row['started'])return true;
-    if($source==='timer'||($row['via']??null)==='timer')return $now-$row['started']>=$row['seconds'];
-    return intdiv($now,60)-intdiv($row['started'],60)>=intdiv($row['seconds'],60);
+    if($source==='cron'&&($row['via']??'cron')==='cron')
+        return vp3_worker_cron_due_v1($row['started'],$now,$row['seconds']);
+    return $now-$row['started']>=$row['seconds'];
 }
 
 /** One durable slot for the independent timer, the host job and optional phone recovery.
@@ -98,8 +104,7 @@ function vp3_worker_interval_tick_v1(string $directory,int $now,string $source='
             $row['gap']=$row['seen']?$now-$row['seen']:0;
             $row['seen']=$now;
         }
-        $dispatch=$calls&&$source==='cron'&&(!isset($row['calls'])||
-            intdiv($now,60)-intdiv($row['calls'],60)>=intdiv($row['seconds'],60));
+        $dispatch=$calls&&$source==='cron'&&vp3_worker_cron_due_v1($row['calls']??0,$now,$row['seconds']);
         if($dispatch)$row['calls']=$now;
         $due=vp3_worker_due_v1($row,$now,$source);
         if($due){
