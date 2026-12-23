@@ -136,8 +136,9 @@ function vp3_stoneward_media_cache_recent_v1(array $plays): array
 
 /** The existing leased connection worker is the only proactive remote reader. */
 function vp3_stoneward_media_scan_v1(PDO $pdo,array $user,DateTimeImmutable $now,array $target,
-    ?callable $transport=null,?callable $commitAuthority=null): array
+    ?callable $transport=null,?callable $commitAuthority=null,?string &$phase=null): array
 {
+    $phase = 'sources';
     $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,'media',true);
     $specialistStamp=vp3_specialist_runtime_stamp_v1($specialistState);
     $current=static function()use($pdo,$user,$specialistStamp):void{
@@ -155,13 +156,17 @@ function vp3_stoneward_media_scan_v1(PDO $pdo,array $user,DateTimeImmutable $now
     $verified = null;
     try {
         $current();
+        $phase = 'tool';
         $history = vp3_stoneward_history_v1($pdo,$owner,$id,7,60,$transport);
+        $phase = 'validation';
         $verified = strtotime($history['asOf']);
         $saved['recent_listening'] = vp3_stoneward_media_cache_recent_v1($history['data']['plays']);
         $candidate = vp3_stoneward_media_repeat_v1($history['data']['plays']);
         if ($candidate !== null) {
             $current();
+            $phase = 'tool';
             $asset = vp3_stoneward_playable_v1($pdo,$owner,$id,['trackId'=>$candidate['id']],$transport);
+            $phase = 'validation';
             $saved['track'] = ['id'=>$candidate['id'],'title'=>$asset['title'],'artist'=>$asset['artist'],
                 'sessions'=>$candidate['sessions']];
         }
@@ -177,6 +182,7 @@ function vp3_stoneward_media_scan_v1(PDO $pdo,array $user,DateTimeImmutable $now
             $state = $error->getCode()===403?'authorization_required':'unavailable';
         }
     }
+    $phase = 'commit';
     return agent_commerce_atomic_pa2($pdo,static function()use($pdo,$owner,$id,$target,$now,$saved,$state,$verified,$commitAuthority,$current):array {
         vp3_stoneward_media_lock_owner_v1($pdo,$owner);
         $current();

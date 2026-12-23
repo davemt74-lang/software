@@ -377,7 +377,14 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
             default=>'Connected Sites POS scan',
         },default=>'Private preparation',
     };
-    $phase=match($receipt['failure_phase']??null){
+    // Older site scans recorded "binding" for every exception, even after a successful read.
+    $phase=$tool==='connected-sites.scan'?match($receipt['failure_phase']??null){
+        'binding'=>'Connected site scan (exact phase unavailable)',
+        'site_access'=>'Checking Chat and specialist access','site_lease'=>'Checking the worker lease',
+        'sources'=>'Checking saved site records','tool'=>'Reading the connected site',
+        'validation'=>'Validating the site response','commit'=>'Saving the site report',
+        'site_receipt'=>'Recording scan completion',default=>null,
+    }:match($receipt['failure_phase']??null){
         'binding'=>'Checking Chat access','sources'=>'Checking source records','assessment'=>'Assessing and validating the plan',
         'tool'=>'Running the assigned step','validation'=>'Validating the result','commit'=>'Saving verified work',
         'delivery'=>'Delivering to Agent Chat',default=>null,
@@ -433,6 +440,8 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
     };
     $reasonCode=$reason!==null?$storedError:match($receipt['failure_cause']??null){
         'access_changed','source_changed','conflict','invalid_data','storage_error','context_limit'=>$receipt['failure_cause'],
+        'storage_schema','storage_contention','storage_duplicate','storage_collation'=>
+            $tool==='connected-sites.scan'?$receipt['failure_cause']:'unconfirmed',
         default=>'unconfirmed',
     };
     $reason??=match($reasonCode){
@@ -442,6 +451,10 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         'invalid_data'=>'Data failed validation at the recorded step.',
         'context_limit'=>'The combined plan exceeded 200,000 bytes. VP3 kept the instructions intact and stopped before sending that request.',
         'storage_error'=>'A database operation failed at the recorded step.',
+        'storage_contention'=>'A database lock prevented the operation from completing.',
+        'storage_schema'=>'A required database table or column is missing.',
+        'storage_duplicate'=>'A record with the same unique key already exists.',
+        'storage_collation'=>'The database could not compare text with different collations.',
         default=>($receipt['effect_state']??null)==='tool_result_withheld'
             ?'The tool returned a result, but Initiative could not verify or deliver it.'
             :'The saved failure record does not contain a specific cause.',
