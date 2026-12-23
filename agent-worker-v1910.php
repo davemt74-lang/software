@@ -596,8 +596,12 @@ do{
     try{
         $cycle=agent_worker_runner_cycle_v1910($pdo,$executor,$ownerLimit,static function(array $local)use(&$lock,$started,&$localRecorded,$deliver):void{
             $followups=$local['scheduled_followups']??[];
+            // A partial install can service reminders without the Brain. Check
+            // cached table metadata before recording a complete local pass.
+            // The memory scan and full readiness check stay with the planner.
             $ok=$local['failed']===0&&($followups['state']??'')!=='limited'
-                &&($followups['reason']??'')!=='followup_tick_unavailable';
+                &&($followups['reason']??'')!=='followup_tick_unavailable'
+                &&table_exists('agent_chat_archive')&&table_exists('agent_memory_items');
             vp3_minute_observe_v1($ok?'completed':'limited',$started,background:true);
             $localRecorded=true;
             if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
