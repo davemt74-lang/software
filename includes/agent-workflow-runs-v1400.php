@@ -130,6 +130,13 @@ function agent_workflow_public_json_v1400(string $json,bool $storeInitiativeDraf
             if($storeInitiativeDraft&&is_array($value))$safe[$key]=agent_workflow_initiative_result_v1400($value);
             continue;
         }
+        if($key==='role_reviews_v8'){
+            if($storeInitiativeDraft&&is_array($value)){
+                require_once __DIR__.'/agent-review-decisions-v8.php';
+                $safe[$key]=vp3_review_safe_v8($value);
+            }
+            continue;
+        }
         if($key==='ob1_assignment_run_ids'){
             if($storeInitiativeDraft&&is_array($value)&&array_is_list($value)&&count($value)<=8
                 &&!array_filter($value,static fn(mixed $id):bool=>!is_int($id)||$id<1)

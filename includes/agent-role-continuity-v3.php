@@ -263,8 +263,9 @@ function vp3_role_assessed_v3(PDO $db,array $user,array $policy,int $run,array $
         vp3_role_hash_v3([$versions,$selected,$inspections,$epochs]),'verified',count($versions)+count($selected),$now,$now,$now+86400,$run);
 }
 /** Private read model. No report IDs, Soul text, source references or lease tokens leave the worker. */
-function vp3_role_progress_v3(PDO $db,array $user,array $policy,array $access,int $now):array
+function vp3_role_progress_v3(PDO $db,array $user,array $policy,array $access,int $now,?array &$proof=null):array
 {
+    $proof=[];
     if(empty($policy['enabled'])||!vp3_role_ready_v3($db))return [];
     $scope=vp3_role_scope_v3($user,$policy);$out=[];$epochs=[];
     foreach(['coverage','inspection','report'] as $kind){
@@ -288,12 +289,16 @@ function vp3_role_progress_v3(PDO $db,array $user,array $policy,array $access,in
             else $out[$id]['last_ob1_epoch']=max((int)$row['ob1_epoch'],(int)$out[$id]['last_ob1_epoch']);
         }
     }
-    $q=$db->prepare("SELECT authority,observed_epoch FROM vp3_role_journal_v3 WHERE ".VP3_ROLE_WHERE_V3."
+    $q=$db->prepare("SELECT authority,observed_epoch,run_id FROM vp3_role_journal_v3 WHERE ".VP3_ROLE_WHERE_V3."
         AND kind='assessment' AND role_id='ob1' AND expiry_epoch>? ORDER BY id DESC LIMIT 1");
     $q->execute([...$scope,$now]);
     if($last=$q->fetch(PDO::FETCH_ASSOC)){
         try{
-            if($last['authority']===vp3_role_epoch_v3($user,'ob1'))$out['ob1']=['last_assessment_epoch'=>(int)$last['observed_epoch']];
+            $epochs['ob1']=vp3_role_epoch_v3($user,'ob1');
+            if($last['authority']===$epochs['ob1']){
+                $out['ob1']=['last_assessment_epoch'=>(int)$last['observed_epoch']];
+                $proof=['run'=>(int)$last['run_id'],'epochs'=>$epochs];
+            }
         }catch(RuntimeException $error){$out['ob1']=['report_status'=>'unavailable'];}
     }
     return $out;

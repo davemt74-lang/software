@@ -1,0 +1,669 @@
+{
+  "policies": {
+    "input": {
+      "owner": "signed-in author",
+      "audience": "originating conversation",
+      "channels": "Chat history",
+      "exception": "A user turn never triggers a general alert."
+    },
+    "response": {
+      "owner": "request owner",
+      "audience": "original private thread",
+      "channels": "Chat reply",
+      "exception": "No background alert for an immediate reply."
+    },
+    "mixed": {
+      "owner": "request owner",
+      "audience": "original private thread",
+      "channels": "user turn and agent reply",
+      "exception": "Both sides share SQL. Never fan out a user turn or confirmation."
+    },
+    "internal": {
+      "owner": "originating account",
+      "audience": "private state only",
+      "channels": "history only",
+      "exception": "Draft, placeholder or control state. No alert."
+    },
+    "review": {
+      "owner": "saved source owner",
+      "audience": "bound agent and private thread",
+      "channels": "Chat, optional specialist review",
+      "exception": "Source proof and an explicit notification policy are required before any new alert."
+    },
+    "event": {
+      "owner": "saved source owner",
+      "audience": "bound agent and private thread",
+      "channels": "Chat and eligible subscribed Main Feed push",
+      "exception": "Only an approved event class with current source access. No private preview."
+    },
+    "native": {
+      "owner": "native obligation owner",
+      "audience": "bound recipient and private destination",
+      "channels": "native delivery and Chat receipt",
+      "exception": "Native occurrence controls timing and alerts. No second general alert."
+    },
+    "gmail": {
+      "owner": "mailbox grant owner",
+      "audience": "bound Main Feed",
+      "channels": "Chat and eligible new-mail notification",
+      "exception": "Require new accepted mail and a current mailbox generation. No alert for an empty scan or replay."
+    },
+    "initiative": {
+      "owner": "verified run owner",
+      "audience": "saved agent and private conversation",
+      "channels": "Chat and eligible subscribed push",
+      "exception": "Same run across immediate and deferred delivery shares a message. Private results and revoked work are excluded."
+    },
+    "ecosystem": {
+      "owner": "explicit recipient account",
+      "audience": "recipient conversation selected by helper",
+      "channels": "Chat only pending native policy",
+      "exception": "Context varies by caller. A latest conversation alone cannot authorize a general alert."
+    },
+    "phone": {
+      "owner": "phone or call owner",
+      "audience": "original private conversation or designated Main Feed",
+      "channels": "call status and eligible Main Feed push",
+      "exception": "Reference and original share one call event. Verify current line access."
+    },
+    "paired": {
+      "owner": "paired account",
+      "audience": "authorized paired device and private Chat",
+      "channels": "private relay with opt-in inbound alert",
+      "exception": "A marker alone never qualifies. An approved inbound turn can alert through its dedicated route."
+    },
+    "participant": {
+      "owner": "participant session",
+      "audience": "authorized participants only",
+      "channels": "scoped conversation",
+      "exception": "No private owner alert or general fan-out."
+    },
+    "visitor": {
+      "owner": "site or profile owner",
+      "audience": "authorized owner inbox",
+      "channels": "owner-only handoff and native notification",
+      "exception": "Visitor content never authorizes a general push. Keep visitor replies in their own thread."
+    },
+    "test": {
+      "owner": "test initiator",
+      "audience": "test session",
+      "channels": "explicit test result only",
+      "exception": "Exclude from production notifications and engagement credit."
+    },
+    "specialist": {
+      "owner": "verified event recipient",
+      "audience": "saved private agent and conversation",
+      "channels": "Chat and kind-specific eligible alert",
+      "exception": "Exclude test events. Recheck assignee, source, open decision and current permissions per kind."
+    },
+    "protected": {
+      "owner": "linked owner",
+      "audience": "authorized private device session",
+      "channels": "private history marker only",
+      "exception": "No general alert, preview or independent action."
+    }
+  },
+  "sites": {
+    "api/chat-notifications-brain-v240.php#chat_notifications_v240_present_attention_locked@1": {
+      "event": "Attention item",
+      "policy": "review"
+    },
+    "api/chat-recordings-v242.php#@entry@1": {
+      "event": "Recording request and result",
+      "policy": "input"
+    },
+    "api/chat-recordings-v242.php#@entry@2": {
+      "event": "Recording request and result",
+      "policy": "response"
+    },
+    "api/chat-stream-v121.php#@entry@1": {
+      "event": "Streaming request and unfinished reply",
+      "policy": "input"
+    },
+    "api/chat-stream-v121.php#@entry@2": {
+      "event": "Streaming request and unfinished reply",
+      "policy": "internal"
+    },
+    "api/extension-research-agent-v2230.php#vp3_extension_research_chat_note_v2230@1": {
+      "event": "Extension research request and notes",
+      "policy": "input"
+    },
+    "api/extension-research-agent-v2230.php#vp3_extension_research_chat_note_v2230@2": {
+      "event": "Extension research request and notes",
+      "policy": "response"
+    },
+    "api/stem-agent-v105.php#stem_agent_v131_append_chat@1": {
+      "event": "Stem editing exchange",
+      "policy": "mixed"
+    },
+    "api/video-agent-v90.php#@entry@1": {
+      "event": "Video request and response",
+      "policy": "input"
+    },
+    "api/video-agent-v90.php#@entry@2": {
+      "event": "Video request and response",
+      "policy": "response"
+    },
+    "includes/ad-budget-alerts.php#ad_budget_announce@1": {
+      "event": "Advertising budget threshold",
+      "policy": "event"
+    },
+    "includes/ad-recovery.php#ad_recovery_announce@1": {
+      "event": "Advertising recovery",
+      "policy": "native"
+    },
+    "includes/admin-agent-report-v1.php#vp3_admin_report_send_inner_v1@1": {
+      "event": "Admin report exchange",
+      "policy": "input"
+    },
+    "includes/admin-agent-report-v1.php#vp3_admin_report_send_inner_v1@2": {
+      "event": "Admin report exchange",
+      "policy": "response"
+    },
+    "includes/affiliate-network.php#aff_report@1": {
+      "event": "Affiliate report",
+      "policy": "review"
+    },
+    "includes/agent-casual-checkin-reply-v1.php#vp3_casual_checkin_reply_chat_v1@1": {
+      "event": "Check-in reply and answer",
+      "policy": "input"
+    },
+    "includes/agent-casual-checkin-reply-v1.php#vp3_casual_checkin_reply_chat_v1@2": {
+      "event": "Check-in reply and answer",
+      "policy": "response"
+    },
+    "includes/agent-chat-continuity-v101.php#agent_chat_v101_append_ecosystem_message@1": {
+      "event": "Lead, media, meeting, transcript or cognitive update",
+      "policy": "ecosystem"
+    },
+    "includes/agent-chat-runtime-v2160.php#vp3_agent_chat_followthrough_finish_v2160@1": {
+      "event": "Follow-through result, owner reply, new request and response",
+      "policy": "response"
+    },
+    "includes/agent-chat-runtime-v2160.php#vp3_agent_chat_followthrough_save_user_v2160@1": {
+      "event": "Follow-through result, owner reply, new request and response",
+      "policy": "input"
+    },
+    "includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_inner_v2160@1": {
+      "event": "Follow-through result, owner reply, new request and response",
+      "policy": "input"
+    },
+    "includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_inner_v2160@2": {
+      "event": "Follow-through result, owner reply, new request and response",
+      "policy": "response"
+    },
+    "includes/agent-connection-email-chat-v1.php#agent_connection_email_chat_finish_v1@1": {
+      "event": "Connected email response",
+      "policy": "response"
+    },
+    "includes/agent-connection-email-followup-v1.php#agent_connection_email_followup_deliver_v1@1": {
+      "event": "Connected email follow-up",
+      "policy": "native"
+    },
+    "includes/agent-connection-gmail-inbox-chat-delivery-v1.php#agent_connection_gmail_inbox_chat_deliver_v1@1": {
+      "event": "Initial inbox review and subsequent arrival batch",
+      "policy": "review"
+    },
+    "includes/agent-connection-gmail-inbox-chat-delivery-v1.php#agent_connection_gmail_inbox_update_post_v1@1": {
+      "event": "Initial inbox review and subsequent arrival batch",
+      "policy": "gmail"
+    },
+    "includes/agent-connection-notice-v1.php#agent_connection_notice_present_v1@1": {
+      "event": "Connection notice",
+      "policy": "review"
+    },
+    "includes/agent-coordination-reminders-v1.php#vp3_coordination_post_reminder_v1@1": {
+      "event": "Coordinated reminder",
+      "policy": "native"
+    },
+    "includes/agent-discovery-improvements-v1.php#vp3_improve_pending_v1@1": {
+      "event": "Improvement awaiting review",
+      "policy": "event"
+    },
+    "includes/agent-discovery-monitor-v1.php#vp3_monitor_pending_v1@1": {
+      "event": "Discovery monitor update",
+      "policy": "review"
+    },
+    "includes/agent-email-composer-v1.php#agent_email_composer_change_v1@1": {
+      "event": "Composer creation and edit",
+      "policy": "input"
+    },
+    "includes/agent-email-composer-v1.php#agent_email_composer_create_v1@1": {
+      "event": "Composer creation and edit",
+      "policy": "input"
+    },
+    "includes/agent-email-followthrough-notice-v1.php#agent_email_followthrough_notice_v1@1": {
+      "event": "Email follow-through notice",
+      "policy": "native"
+    },
+    "includes/agent-email-followthrough-v1.php#agent_email_followthrough_update_v1@1": {
+      "event": "Email follow-through edit",
+      "policy": "input"
+    },
+    "includes/agent-eyes-photoshoot.php#vp3_shoot_action@1": {
+      "event": "Photo session result",
+      "policy": "review"
+    },
+    "includes/agent-github-specialist-v1.php#vp3_github_chat_milestone_v1@1": {
+      "event": "GitHub milestone",
+      "policy": "review"
+    },
+    "includes/agent-gmail-capture-chat-v1.php#vp3_agent_gmail_capture_send_v1@1": {
+      "event": "Owner Gmail capture",
+      "policy": "input"
+    },
+    "includes/agent-image-generation-v1.php#vp3_image_execute_v1@1": {
+      "event": "Generated image result",
+      "policy": "review"
+    },
+    "includes/agent-initiative-v1.php#vp3_initiative_report_v1@1": {
+      "event": "Verified Initiative work result",
+      "policy": "initiative"
+    },
+    "includes/agent-learning-activity-v1.php#vp3_learning_post_v1@1": {
+      "event": "Learning activity ready",
+      "policy": "event"
+    },
+    "includes/agent-media-entertainment-v1.php#vp3_media_reply_chat_v1@1": {
+      "event": "Media choice and result",
+      "policy": "input"
+    },
+    "includes/agent-media-entertainment-v1.php#vp3_media_reply_chat_v1@2": {
+      "event": "Media choice and result",
+      "policy": "response"
+    },
+    "includes/agent-meeting-chat-actions-v1.php#vp3_meeting_chat_send_v1@1": {
+      "event": "Meeting instruction and result",
+      "policy": "input"
+    },
+    "includes/agent-meeting-chat-actions-v1.php#vp3_meeting_chat_send_v1@2": {
+      "event": "Meeting instruction and result",
+      "policy": "response"
+    },
+    "includes/agent-morning-brief-v1.php#vp3_morning_brief_v1@1": {
+      "event": "Morning briefing",
+      "policy": "event"
+    },
+    "includes/agent-personal-feed-v1.php#vp3_personal_notices_v1@1": {
+      "event": "Personal feed update",
+      "policy": "review"
+    },
+    "includes/agent-reminders-v1.php#reminder_tick_v1@1": {
+      "event": "Due reminder occurrence",
+      "policy": "native"
+    },
+    "includes/agent-screen-chat-report-v1.php#screen_chat_report_publish_v1@1": {
+      "event": "Screen analysis report",
+      "policy": "review"
+    },
+    "includes/agent-task-controls-v1.php#vp3_task_controls_execute_v1@1": {
+      "event": "Task control choice and acknowledgement",
+      "policy": "mixed"
+    },
+    "includes/agent-try-on-v1.php#vp3_try_on_deliver@1": {
+      "event": "Try-on result",
+      "policy": "review"
+    },
+    "includes/browser-capture-routing-r4.php#capture_r4_send@1": {
+      "event": "Browser capture",
+      "policy": "input"
+    },
+    "includes/call-images-v1.php#vp3_call_image_post_v1@1": {
+      "event": "Call image",
+      "policy": "review"
+    },
+    "includes/call-visuals-v1.php#vp3_call_app_queue_v1@1": {
+      "event": "Call visual proposal and app preparation",
+      "policy": "review"
+    },
+    "includes/call-visuals-v1.php#vp3_call_visual_propose_v1@1": {
+      "event": "Call visual proposal and app preparation",
+      "policy": "review"
+    },
+    "includes/chat-github-watches-v1.php#vp3_chat_github_watch_create_v1@1": {
+      "event": "GitHub watch confirmation",
+      "policy": "response"
+    },
+    "includes/chat-sources-chat-v1.php#vp3_chat_sources_send_v1@1": {
+      "event": "Source request and answer",
+      "policy": "input"
+    },
+    "includes/chat-sources-chat-v1.php#vp3_chat_sources_send_v1@2": {
+      "event": "Source request and answer",
+      "policy": "response"
+    },
+    "includes/coding-canvas-chat-v1.php#vp3_coding_canvas_chat_save_v1@1": {
+      "event": "Coding Canvas result",
+      "policy": "event"
+    },
+    "includes/github-release-coordination-v1.php#vp3_github_linked_alert_v1@1": {
+      "event": "Linked GitHub release",
+      "policy": "review"
+    },
+    "includes/gmail-email-capture-chat-v1.php#gmail_email_capture_chat_ensure_card_v1@1": {
+      "event": "Email capture card",
+      "policy": "input"
+    },
+    "includes/gmail-email-capture-history-v1.php#gmail_email_capture_finding_v1@1": {
+      "event": "Email capture finding",
+      "policy": "input"
+    },
+    "includes/hardware-device-products-v5.php#productNotice@1": {
+      "event": "Hardware product status",
+      "policy": "review"
+    },
+    "includes/hardware-device-v1.php#device@1": {
+      "event": "Device command status",
+      "policy": "review"
+    },
+    "includes/hardware-specialist-v1.php#vp3_hardware_pending_v1@1": {
+      "event": "Hardware specialist review",
+      "policy": "review"
+    },
+    "includes/initiative-product-launch-v1.php#initiative_product_launch_deliver_v1@1": {
+      "event": "Product launch result",
+      "policy": "review"
+    },
+    "includes/initiative-promotion-outcomes-v1.php#initiative_promotion_outcome_deliver_v1@1": {
+      "event": "Promotion outcome",
+      "policy": "review"
+    },
+    "includes/music-folder-v1.php#music_folder_post_v1@1": {
+      "event": "Music folder review",
+      "policy": "event"
+    },
+    "includes/music-history-chat-v1.php#vp3_music_history_chat_query_v1@1": {
+      "event": "Music history query and selection",
+      "policy": "response"
+    },
+    "includes/music-history-chat-v1.php#vp3_music_history_chat_selection_api_v1@1": {
+      "event": "Music history query and selection",
+      "policy": "response"
+    },
+    "includes/music-performance-runtime-v1.php#vp3_music_performance_runtime_persist_v1@1": {
+      "event": "Music performance result",
+      "policy": "review"
+    },
+    "includes/operator-callback-reminders-v1.php#vp3_callback_reminder_tick_v1@1": {
+      "event": "Operator callback due",
+      "policy": "event"
+    },
+    "includes/paired-phone-agent-v1.php#vp3_paired_phone_marker_v1@1": {
+      "event": "Private paired phone turn",
+      "policy": "paired"
+    },
+    "includes/participant-chat-v1.php#vp3_participant_chat_send_v1@1": {
+      "event": "Participant request and response",
+      "policy": "participant"
+    },
+    "includes/participant-chat-v1.php#vp3_participant_chat_send_v1@2": {
+      "event": "Participant request and response",
+      "policy": "participant"
+    },
+    "includes/participant-conversation-v2.php#vp3_participant_confirm_v2@1": {
+      "event": "Participant confirmation",
+      "policy": "participant"
+    },
+    "includes/participant-creative-images-v1.php#vp3_participant_creative_deliver@1": {
+      "event": "Participant image",
+      "policy": "participant"
+    },
+    "includes/phone-test-mode-chat-v1.php#vp3_phone_test_chat_publish_v1@1": {
+      "event": "Phone simulation result",
+      "policy": "test"
+    },
+    "includes/phone-test-mode-native-v1.php#vp3_phone_test_image_queue_v1@1": {
+      "event": "Simulated phone image command",
+      "policy": "test"
+    },
+    "includes/phone-tracking-chat-v1.php#vp3_phone_chat_store_v1@1": {
+      "event": "Private location exchange",
+      "policy": "protected"
+    },
+    "includes/phone-workspace-v1.php#vp3_phone_workspace_delivery_v1@1": {
+      "event": "Call, voicemail or scheduled outcome and optional Main Feed reference",
+      "policy": "phone"
+    },
+    "includes/phone-workspace-v1.php#vp3_phone_workspace_delivery_v1@2": {
+      "event": "Call, voicemail or scheduled outcome and optional Main Feed reference",
+      "policy": "phone"
+    },
+    "includes/profile-agent-handoff-pa3.php#vp3_profile_handoff_delivery_pa3@1": {
+      "event": "Profile conversation handoff",
+      "policy": "visitor"
+    },
+    "includes/profile-attention-pa4b.php#vp3_profile_attention_action_pa4b@1": {
+      "event": "Profile attention action",
+      "policy": "visitor"
+    },
+    "includes/profile-calls-pa3c.php#vp3_profile_call_owner_delivery_pa3c@1": {
+      "event": "Profile call",
+      "policy": "visitor"
+    },
+    "includes/profile-order-announcement-pa5.php#vp3_profile_order_present_pa5@1": {
+      "event": "Profile order",
+      "policy": "visitor"
+    },
+    "includes/profile-visitor-speech-pa4a.php#vp3_profile_speech_delivery_pa4a@1": {
+      "event": "Profile visitor speech",
+      "policy": "visitor"
+    },
+    "includes/shopping-trip-recap-v1.php#vp3_shopping_finish_v1@1": {
+      "event": "Shopping trip recap",
+      "policy": "review"
+    },
+    "includes/specialist-events-v1.php#vp3_specialist_event_chat_v1@1": {
+      "event": "Opportunity, adjustment, assignment, due finding, recovery, budget or test",
+      "policy": "specialist"
+    },
+    "includes/task-list-followthrough-v4.php#vp3_task_ft_deliver_v4@1": {
+      "event": "Task list follow-through",
+      "policy": "native"
+    },
+    "includes/task-list-replacements-v1.php#vp3_replacement_ask_v1@1": {
+      "event": "Task replacement decision",
+      "policy": "native"
+    },
+    "includes/task-reminder-followthrough-v2.php#vp3_task_daily_emit_v2@1": {
+      "event": "Task reminder follow-through",
+      "policy": "native"
+    },
+    "includes/try-on-campaign-test.php#vp3_campaign_test_action@1": {
+      "event": "Campaign test",
+      "policy": "test"
+    },
+    "includes/try-on-sample-ads-v1.php#vp3_sample_ads_card_once@1": {
+      "event": "Sample advertising card",
+      "policy": "review"
+    }
+  },
+  "callers": [
+    "ad_budget_announce <- api/agent-activity-v94.php#@entry *1",
+    "ad_budget_announce <- includes/specialist-events-v1.php#vp3_specialist_event_deliver_v1 *1",
+    "ad_recovery_announce <- api/agent-activity-v94.php#@entry *1",
+    "aff_report <- includes/affiliate-network.php#aff_native_order *1",
+    "aff_report <- includes/affiliate-reporting.php#aff_receive *1",
+    "agent_chat_v101_append_ecosystem_message <- admin/track.php#@entry *1",
+    "agent_chat_v101_append_ecosystem_message <- api/stem-region-note-v101.php#@entry *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/agent-cognitive-loop-v310.php#agent_cognitive_loop_v310_surface *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/agent-meeting-workflows-v1410.php#agent_meeting_workflow_publish_followup_v1410 *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/agent-meeting-workflows-v1410.php#agent_meeting_workflow_publish_prep_v1410 *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/crm-v180.php#crm_v180_notify_new_lead *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/transcription-deeper-chat.php#transcription_deeper_chat_notify_v307 *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/transcription-deeper-items.php#transcription_deeper_execute_action_v307 *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/transcription-intelligence-actions.php#transcription_intelligence_execute_action_v303 *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/video-meetings-intelligence-handoff-v1890.php#video_meeting_intelligence_handoff_v1890 *1",
+    "agent_chat_v101_append_ecosystem_message <- includes/video-meetings-intelligence-v1820.php#video_meeting_intelligence_handoff_v1820 *1",
+    "agent_connection_email_chat_finish_v1 <- includes/agent-connection-email-chat-v1.php#agent_connection_email_chat_send_saved_v1 *1",
+    "agent_connection_email_followup_deliver_v1 <- includes/agent-connection-email-followup-v1.php#agent_connection_email_followup_sweep_v1 *1",
+    "agent_connection_email_followup_deliver_v1 <- includes/agent-email-followthrough-v1.php#agent_email_followthrough_check_v1 *1",
+    "agent_connection_gmail_inbox_chat_deliver_v1 <- api/gmail-inbox-initial-v1.php#@entry *1",
+    "agent_connection_gmail_inbox_update_post_v1 <- includes/agent-connection-gmail-inbox-chat-delivery-v1.php#agent_connection_gmail_inbox_update_deliver_v1 *1",
+    "agent_connection_gmail_inbox_update_post_v1 <- includes/agent-connection-gmail-inbox-v1.php#agent_connection_gmail_inbox_finish_v1 *1",
+    "agent_connection_notice_present_v1 <- api/chat-notifications-brain-v240.php#chat_notifications_v240_present_attention_locked *1",
+    "agent_email_composer_change_v1 <- includes/agent-connection-email-chat-v1.php#agent_connection_email_chat_action_v1 *1",
+    "agent_email_composer_create_v1 <- includes/agent-connection-email-chat-v1.php#agent_connection_email_chat_action_v1 *1",
+    "agent_email_composer_create_v1 <- includes/agent-connection-email-chat-v1.php#agent_connection_email_chat_v1 *1",
+    "agent_email_composer_create_v1 <- includes/agent-gmail-documents-v1.php#agent_gmail_document_action_v1 *1",
+    "agent_email_composer_create_v1 <- includes/contact-email-followup.php#vp3_contact_followup_create *1",
+    "agent_email_composer_create_v1 <- includes/gmail-email-capture-reply-v1.php#gmail_email_capture_reply_prepare_v1 *1",
+    "agent_email_followthrough_notice_v1 <- includes/agent-email-followthrough-v1.php#agent_email_followthrough_observe_v1 *1",
+    "agent_email_followthrough_update_v1 <- api/chat-email-v1.php#@entry *1",
+    "capture_r4_send <- api/extension-capture-routing-r4.php#@entry *1",
+    "chat_notifications_v240_present_attention_locked <- api/chat-notifications-brain-v240.php#chat_notifications_v240_present_attention *2",
+    "device <- includes/hardware-device-http-v1.php#vp3_device_http_v1 *1",
+    "gmail_email_capture_chat_ensure_card_v1 <- includes/agent-gmail-capture-chat-v1.php#vp3_agent_gmail_capture_send_v1 *1",
+    "gmail_email_capture_chat_ensure_card_v1 <- includes/gmail-email-capture-chat-v1.php#gmail_email_capture_chat_finish_action_v1 *1",
+    "gmail_email_capture_chat_ensure_card_v1 <- includes/gmail-email-capture-chat-v1.php#gmail_email_capture_chat_handoff_v1 *2",
+    "gmail_email_capture_chat_ensure_card_v1 <- includes/gmail-email-capture-chat-v1.php#gmail_email_capture_chat_issue_v1 *2",
+    "gmail_email_capture_chat_ensure_card_v1 <- includes/gmail-email-capture-chat-v1.php#gmail_email_capture_chat_link_turn_v1 *2",
+    "gmail_email_capture_chat_ensure_card_v1 <- includes/gmail-email-capture-history-v1.php#gmail_email_capture_finding_v1 *1",
+    "gmail_email_capture_chat_ensure_card_v1 <- includes/gmail-email-capture-reply-v1.php#gmail_email_capture_reply_prepare_v1 *1",
+    "gmail_email_capture_finding_v1 <- api/gmail-email-capture-v1.php#@entry *1",
+    "initiative_product_launch_deliver_v1 <- includes/initiative-product-launch-v1.php#initiative_product_launch_sweep_v1 *1",
+    "initiative_promotion_outcome_deliver_v1 <- includes/initiative-promotion-outcomes-v1.php#initiative_promotion_outcome_sweep_v1 *1",
+    "music_folder_post_v1 <- includes/music-folder-v1.php#music_folder_scan_v1 *2",
+    "productNotice <- includes/hardware-device-products-v5.php#productReport *1",
+    "reminder_tick_v1 <- cron/agent-reminders-v1.php#@entry *1",
+    "reminder_tick_v1 <- includes/agent-initiative-followups-v1.php#vp3_initiative_followup_worker_maintenance_v1 *1",
+    "reminder_tick_v1 <- includes/agent-reminders-v1.php#reminder_chat_v1 *1",
+    "reminder_tick_v1 <- includes/agent-reminders-v1.php#reminder_present_v1 *1",
+    "screen_chat_report_publish_v1 <- includes/agent-screen-chat-report-v1.php#screen_chat_report_share_v1 *1",
+    "screen_chat_report_publish_v1 <- includes/agent-screen-chat-report-v1.php#screen_session_end_v1 *1",
+    "stem_agent_v131_append_chat <- api/stem-agent-v105.php#@entry *2",
+    "vp3_admin_report_send_inner_v1 <- includes/admin-agent-report-v1.php#vp3_admin_report_send_v1 *1",
+    "vp3_agent_chat_followthrough_finish_v2160 <- api/chat-stream-v121.php#@entry *1",
+    "vp3_agent_chat_followthrough_finish_v2160 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_followthrough_recover_v2160 *2",
+    "vp3_agent_chat_followthrough_finish_v2160 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_inner_v2160 *2",
+    "vp3_agent_chat_followthrough_save_user_v2160 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_inner_v2160 *2",
+    "vp3_agent_chat_send_inner_v2160 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_auto_voice_image_send_v2160 *1",
+    "vp3_agent_chat_send_inner_v2160 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_v2160 *4",
+    "vp3_agent_chat_send_inner_v2160 <- includes/agent-gmail-capture-chat-v1.php#vp3_agent_gmail_capture_send_v1 *1",
+    "vp3_agent_gmail_capture_send_v1 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_v2160 *1",
+    "vp3_call_app_queue_v1 <- includes/call-images-v1.php#vp3_call_image_decide_v1 *1",
+    "vp3_call_image_post_v1 <- includes/call-image-followups-v1.php#vp3_call_image_followup_propose_v1 *1",
+    "vp3_call_image_post_v1 <- includes/call-image-review-v1.php#vp3_call_image_review_request_v1 *2",
+    "vp3_call_image_post_v1 <- includes/call-images-v1.php#vp3_call_image_decide_v1 *1",
+    "vp3_call_image_post_v1 <- includes/call-images-v1.php#vp3_call_image_reconcile_v1 *1",
+    "vp3_call_visual_propose_v1 <- includes/agent-operator-participation-v1.php#vp3_operator_participation_decide_v1 *1",
+    "vp3_callback_reminder_tick_v1 <- api/chat-v236.php#@entry *1",
+    "vp3_callback_reminder_tick_v1 <- cron/agent-reminders-v1.php#@entry *1",
+    "vp3_campaign_test_action <- includes/agent-try-on-v1.php#vp3_try_on_action *1",
+    "vp3_casual_checkin_reply_chat_v1 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_v2160 *1",
+    "vp3_chat_github_watch_create_v1 <- api/chat-github-watches-v1.php#@entry *1",
+    "vp3_chat_sources_send_v1 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_v2160 *1",
+    "vp3_coding_canvas_chat_save_v1 <- includes/coding-canvas-jobs-v1.php#vp3_coding_canvas_execute_v1 *1",
+    "vp3_coordination_post_reminder_v1 <- includes/agent-coordination-schedule-v1.php#vp3_coordination_admit_recurring_v1 *1",
+    "vp3_extension_research_chat_note_v2230 <- api/extension-research-agent-v2230.php#@entry *3",
+    "vp3_github_chat_milestone_v1 <- includes/agent-github-specialist-v1.php#vp3_github_milestone_v1 *1",
+    "vp3_github_chat_milestone_v1 <- includes/agent-github-watches-v1.php#vp3_github_watch_retry_chat_v1 *1",
+    "vp3_github_linked_alert_v1 <- includes/github-release-coordination-v1.php#vp3_github_linked_observe_v1 *1",
+    "vp3_hardware_pending_v1 <- includes/agent-initiative-v1.php#vp3_initiative_deliver_pending_scoped_v1 *1",
+    "vp3_image_execute_v1 <- includes/agent-image-generation-v1.php#vp3_image_tick_v1 *1",
+    "vp3_image_execute_v1 <- includes/agent-worker-cloud-v1910.php#agent_worker_cloud_execute_once_v1910 *1",
+    "vp3_image_execute_v1 <- phone-test-mode-worker.php#@entry *1",
+    "vp3_improve_pending_v1 <- includes/agent-learning-activity-v1.php#vp3_learning_pending_v1 *1",
+    "vp3_initiative_report_v1 <- includes/agent-initiative-v1.php#vp3_initiative_deliver_pending_scoped_v1 *1",
+    "vp3_initiative_report_v1 <- includes/agent-initiative-v1.php#vp3_initiative_execute_scoped_v1 *1",
+    "vp3_learning_post_v1 <- includes/agent-discovery-v1.php#vp3_discovery_publish_v1 *1",
+    "vp3_learning_post_v1 <- includes/agent-education-build-v1.php#vp3_education_create_v1 *1",
+    "vp3_learning_post_v1 <- includes/agent-learning-activity-v1.php#vp3_learning_pending_v1 *1",
+    "vp3_media_reply_chat_v1 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_v2160 *1",
+    "vp3_meeting_chat_send_v1 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_v2160 *1",
+    "vp3_monitor_pending_v1 <- includes/agent-learning-activity-v1.php#vp3_learning_pending_v1 *1",
+    "vp3_morning_brief_v1 <- includes/agent-coordination-schedule-v1.php#vp3_coordination_try_morning_brief_v1 *1",
+    "vp3_music_history_chat_query_v1 <- api/music-history-v1.php#@entry *1",
+    "vp3_music_history_chat_selection_api_v1 <- api/music-history-v1.php#@entry *1",
+    "vp3_music_performance_runtime_persist_v1 <- includes/music-performance-runtime-v1.php#vp3_music_performance_runtime_finish_v1 *1",
+    "vp3_music_performance_runtime_persist_v1 <- includes/music-performance-runtime-v1.php#vp3_music_performance_runtime_replay_v1 *2",
+    "vp3_paired_phone_marker_v1 <- includes/paired-phone-agent-v1.php#vp3_paired_phone_chat_v1 *1",
+    "vp3_paired_phone_marker_v1 <- includes/paired-phone-chat-owner-v1.php#vp3_paired_phone_owner_reply_v1 *1",
+    "vp3_paired_phone_marker_v1 <- includes/phone-thread-posts-v1.php#vp3_phone_followup_v1 *1",
+    "vp3_paired_phone_marker_v1 <- includes/phone-thread-posts-v1.php#vp3_phone_list_added_v1 *1",
+    "vp3_participant_chat_send_v1 <- api/chat-stream-v121.php#@entry *1",
+    "vp3_participant_chat_send_v1 <- includes/agent-chat-runtime-v2160.php#vp3_agent_chat_send_inner_v2160 *1",
+    "vp3_participant_confirm_v2 <- api/participant-updates-v1.php#@entry *1",
+    "vp3_participant_creative_deliver <- includes/agent-image-generation-v1.php#vp3_image_execute_v1 *1",
+    "vp3_personal_notices_v1 <- includes/agent-discovery-controls-v1.php#vp3_discovery_controls_v1 *2",
+    "vp3_personal_notices_v1 <- includes/agent-personal-feed-v1.php#vp3_personal_pending_v1 *2",
+    "vp3_phone_chat_store_v1 <- includes/agent-video-specialist-v1.php#vp3_video_specialist_receive_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-assistance-v1.php#vp3_phone_assist_scan_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-camera-chat-v1.php#vp3_phone_camera_chat_receipt_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-camera-recording-v1.php#vp3_phone_record_publish_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-delegation-v1.php#vp3_delegate_notice_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-followup-v1.php#vp3_followup_alert_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-information-exchange-v1.php#vp3_phone_information_announcements_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-media-submission-v1.php#vp3_phone_media_chunk_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-past-stop-v1.php#vp3_place_reminder_observe_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-project-misses-v1.php#vp3_recovery_retry_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-project-routines-v1.php#vp3_project_monitor_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-project-routines-v1.php#vp3_routine_due_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-project-routines-v1.php#vp3_routine_tick_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-projects-v1.php#vp3_project_post_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-tracking-arrival-delivery-v1.php#vp3_phone_arrival_deliver_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-tracking-chat-v1.php#vp3_phone_chat_send_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-tracking-chat-v1.php#vp3_phone_chat_updates_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-tracking-local-approval-v1.php#vp3_phone_local_emit_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-trip-pickup-replies-v1.php#vp3_location_pickup_reply_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-video-scenes-v1.php#vp3_scene_work_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/phone-work-v1.php#vp3_work_publish_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/production-video-review-chat-v1.php#vp3_desk_video_review_chat_flush_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/production-video-revision-chat-v1.php#vp3_desk_video_revision_chat_flush_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/production-workspace-v1.php#vp3_production_event_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/task-place-lists-v1.php#vp3_place_list_deliver_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/trip-checklist-recap-v1.php#vp3_checklist_recap_arrival_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/trip-checklist-recap-v1.php#vp3_checklist_recap_departure_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/trip-list-suggestions-v1.php#vp3_trip_list_offer_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/trip-list-suggestions-v1.php#vp3_trip_list_request_v1 *1",
+    "vp3_phone_chat_store_v1 <- includes/video-export-chat-v1.php#vp3_video_export_chat_flush_v1 *1",
+    "vp3_phone_test_chat_publish_v1 <- includes/phone-test-mode-native-v1.php#vp3_phone_test_callback_v1 *1",
+    "vp3_phone_test_chat_publish_v1 <- includes/phone-test-mode-native-v1.php#vp3_phone_test_execute_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/agent-operator-decision-v1.php#vp3_operator_decision_open_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/agent-operator-outcome-chat-v1.php#vp3_operator_outcome_chat_tick_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/agent-operator-owner-github-v1.php#vp3_operator_owner_github_deliver_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/agent-operator-recording-v1.php#vp3_operator_recording_bind_call_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-browser-v1.php#vp3_phone_browser_action_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-browser-v1.php#vp3_phone_browser_incoming_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-managed-transport-v1.php#vp3_managed_transport_reserve_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-native-dialthrough-v1.php#vp3_native_dialthrough_confirm_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-recording-pipeline-v1.php#vp3_phone_recording_announce_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-recording-pipeline-v1.php#vp3_phone_recording_deliver_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-voicemail-v1.php#vp3_phone_voicemail_post_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-workspace-v1.php#vp3_phone_workspace_chat_updates_v1 *1",
+    "vp3_phone_workspace_delivery_v1 <- includes/phone-workspace-v1.php#vp3_phone_workspace_legacy_incoming_v1 *1",
+    "vp3_profile_attention_action_pa4b <- includes/profile-attention-pa4b.php#vp3_profile_attention_ack_pa4b *1",
+    "vp3_profile_attention_action_pa4b <- includes/profile-attention-pa4b.php#vp3_profile_attention_present_pa4b *1",
+    "vp3_profile_attention_action_pa4b <- includes/profile-attention-pa4b.php#vp3_profile_attention_update_pa4b *1",
+    "vp3_profile_call_owner_delivery_pa3c <- api/profile-calls-pa3c.php#@entry *1",
+    "vp3_profile_handoff_delivery_pa3 <- api/chat-notifications-brain-v240.php#@entry *1",
+    "vp3_profile_order_present_pa5 <- api/chat-notifications-brain-v240.php#chat_notifications_v240_present_attention_locked *1",
+    "vp3_profile_speech_delivery_pa4a <- api/profile-speech-pa4a.php#@entry *1",
+    "vp3_replacement_ask_v1 <- includes/task-list-followthrough-v4.php#vp3_task_ft_holder_locked_v4 *1",
+    "vp3_sample_ads_card_once <- includes/try-on-sample-ads-v1.php#vp3_sample_ads_card *2",
+    "vp3_shoot_action <- api/agent-eyes-photoshoot.php#@entry *1",
+    "vp3_shopping_finish_v1 <- includes/task-list-phone-shares-v3.php#vp3_task_phone_holder_v3 *1",
+    "vp3_specialist_event_chat_v1 <- includes/agent-ob1-commitments-v4.php#vp3_ob1_deliver_v4 *1",
+    "vp3_specialist_event_chat_v1 <- includes/specialist-events-v1.php#vp3_specialist_event_deliver_v1 *4",
+    "vp3_specialist_event_chat_v1 <- includes/specialist-events-v1.php#vp3_specialist_event_recovery_v1 *1",
+    "vp3_specialist_event_record_v1 <- agent-finding-report.php#@entry *1",
+    "vp3_specialist_event_record_v1 <- includes/ad-budgets.php#ad_budget_authorize *2",
+    "vp3_specialist_event_record_v1 <- includes/agent-ob1-commitments-v4.php#vp3_ob1_save_v4 *1",
+    "vp3_specialist_event_record_v1 <- includes/agent-opportunity-board.php#vp3_opportunity_announce *1",
+    "vp3_specialist_event_record_v1 <- includes/phone-recording-pipeline-v1.php#vp3_phone_recording_announce_v1 *1",
+    "vp3_specialist_event_record_v1 <- includes/production-desk-tasks-v1.php#vp3_desk_task_notice_v1 *1",
+    "vp3_specialist_event_record_v1 <- specialist-engagements.php#@entry *1",
+    "vp3_task_controls_execute_v1 <- api/agent-task-controls-v1.php#@entry *1",
+    "vp3_task_controls_execute_v1 <- includes/agent-task-controls-v1.php#vp3_task_controls_post_request_v1 *2",
+    "vp3_task_controls_execute_v1 <- includes/phone-work-v1.php#vp3_work_task_v1 *1",
+    "vp3_task_controls_execute_v1 <- includes/shopping-trip-recap-v1.php#vp3_shopping_recap_owner_v1 *1",
+    "vp3_task_controls_execute_v1 <- includes/specialist-training-first-list-v1.php#vp3_training_first_list_change_v1 *2",
+    "vp3_task_controls_execute_v1 <- includes/task-daily-controls-v2.php#vp3_task_daily_bulk_v2 *1",
+    "vp3_task_controls_execute_v1 <- includes/task-list-replacements-v1.php#vp3_replacement_owner_v1 *1",
+    "vp3_task_controls_execute_v1 <- includes/task-place-lists-v1.php#vp3_place_lists_request_v1 *1",
+    "vp3_task_controls_execute_v1 <- includes/trip-checklist-recap-v1.php#vp3_checklist_recap_request_v1 *1",
+    "vp3_task_daily_emit_v2 <- includes/task-daily-controls-v2.php#vp3_task_daily_execute_v2 *1",
+    "vp3_task_daily_emit_v2 <- includes/task-reminder-followthrough-v2.php#vp3_task_daily_followup_tick_v2 *1",
+    "vp3_task_ft_deliver_v4 <- includes/task-list-followthrough-v4.php#vp3_task_ft_tick_v4 *1",
+    "vp3_try_on_deliver <- includes/agent-image-generation-v1.php#vp3_image_execute_v1 *1"
+  ]
+}

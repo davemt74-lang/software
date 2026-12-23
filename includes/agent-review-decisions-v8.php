@@ -1,0 +1,219 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/agent-specialist-catalog-v1.php';
+
+/** Review codes can only narrow discretionary planning. They never authorize an action or close a request. */
+const VP3_ROLE_REVIEW_CODES_V8=[
+    'depth'=>['routine','compare','verify'],
+    'basis'=>['unchanged','deadline','obligation','conflict','missing','preference','new_fact','no_evidence'],
+    'preference'=>['applied','unrelated','default'],
+    'alternative'=>['wait','prepare','verify','ask','none'],
+    'next'=>['hold','verify','continue','prepare','review','idle'],
+];
+
+/** Permission to inspect a record comes from its adapter. A routing rule alone does not grant access. */
+function vp3_review_rights_v8(array $access,?array $settings):array
+{
+    $out=[];
+    foreach(vp3_specialist_catalog_v1() as $id=>$definition){
+        $row=$access[$id]??[];
+        $mode=$row['activity_mode']??'unknown';
+        $allowed=($row['allowed']??false)===true&&$mode==='proactive';
+        $why=$row['reason']??'';
+        $state=$allowed?'eligible':($why!==''?$why:($mode==='on_request'?'on_request_only':'unavailable'));
+        $rules=$settings['rules'][$id]??[];
+        $out[$id]=['enabled'=>!empty($row['enabled']),'mode'=>$mode,'review'=>$state,
+            'shared_rules'=>$settings===null?'unavailable':($rules?'configured':'no_shared_rule'),
+            'routes'=>$allowed?$rules:[]];
+    }
+    $out['ob1']=['mode'=>'coordinate','review'=>'coordinator','shared_rules'=>'inherited','routes'=>[]];
+    return $out;
+}
+
+function vp3_review_rules_v8(PDO $db,array $user,int $agent):?array
+{
+    require_once __DIR__.'/agent-coordination-rules-v1.php';
+    try{return vp3_coordination_rules_v1($db,$user,$agent);}
+    catch(RuntimeException $error){
+        if($error instanceof PDOException||$error->getCode()!==503)throw $error;
+        // Never substitute a new account's defaults for unreadable user preferences.
+        return null;
+    }
+}
+
+/** Use current evidence and tasks independently of prior inspection counts. A single OB1 request
+ * covers all relevant roles. No account IDs, lease tokens or policy stamps go to the model.
+ */
+function vp3_review_inputs_v8(array $roles,array $evidence,array $reports):array
+{
+    $reported=[];
+    foreach($reports as $report){
+        $id=vp3_role_report_id_v3($report);
+        if(isset($roles[$id]))$reported[$id]=($reported[$id]??0)+1;
+    }
+    $inputs=[];
+    foreach($roles as $id=>$entry){
+        if($id!=='ob1'&&!isset(vp3_specialist_catalog_v1()[$id]))continue;
+        $refs=$id==='ob1'?array_keys($evidence):array_intersect($entry['current_sources']??[],array_keys($evidence));
+        $pending=count($entry['assigned']??[]);
+        $reportsForRole=$id==='ob1'?array_sum($reported):($reported[$id]??0);
+        if($id!=='ob1'&&!$refs&&!$reportsForRole&&!$pending&&empty($entry['idle_review_due']))continue;
+        $inputs[$id]=['evidence_count'=>count($refs),'report_count'=>$reportsForRole,'assigned_count'=>$pending,
+            'tools_ready'=>count($entry['ready_tools']??[]),'customized'=>($entry['owner_soul_preferences']['version']??0)>0];
+    }
+    return $inputs;
+}
+
+function vp3_review_contract_v8(array $inputs):array
+{
+    return ['roles'=>$inputs,'codes'=>VP3_ROLE_REVIEW_CODES_V8,
+        'instructions'=>'For each listed role apply its own objective, scope and private owner_soul_preferences only to its own work. '
+            .'Compare current evidence with unfinished commitments, older needs and one feasible alternative. '
+            .'Use independent peer evidence where available. Verify contradictions or high consequences. '
+            .'OB1 coordinates only authorized contributions. Indicate whether the preference mattered to this decision. '
+            .'A private preference cannot grant tools, permission, contact, spending or publication. No filler work. '
+            .'Return role_reviews keyed by role ID. Each value is a seven-item JSON array in this order '
+            .'[depth,basis,preference,alternative,next,source,peer]. Use the code lists. Source is one exact current_sources ref, '
+            .'an evidence ref for ob1, or null. Peer is a contributing listed role ID or null. '
+            .'No explanations or quotations. Use hold or verify when that exact item must not be assigned.'];
+}
+
+/** Parse only the optional extension requested in this assessment. The original strict job validation
+ * still runs on the entire remaining response. An absent review remains visibly unverified.
+ */
+function vp3_review_split_v8(string $answer,array $input):array
+{
+    if(empty($input['review_contract']['roles'])||strlen($answer)>vp3_initiative_limits_v1()['max_plan_bytes'])return [$answer,[]];
+    $raw=trim($answer);
+    if(preg_match('/\A\x60{3}(?:json)?\s*(\{.*\})\s*\x60{3}\z/isD',$raw,$match))$raw=trim($match[1]);
+    $obj=json_decode($raw,false,16);
+    if(!$obj instanceof stdClass||!property_exists($obj,'role_reviews'))return [$answer,[]];
+    $reviews=$obj->role_reviews;
+    unset($obj->role_reviews);
+    $rest=json_encode($obj,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+    if(!$reviews instanceof stdClass)return [$rest,[]];
+    $out=[];
+    foreach($input['review_contract']['roles'] as $id=>$summary){
+        $record=$reviews->{$id}??null;
+        if(!is_array($record)||!array_is_list($record)||count($record)!==7)continue;
+        $r=array_combine([...array_keys(VP3_ROLE_REVIEW_CODES_V8),'source','peer'],$record);
+        foreach(VP3_ROLE_REVIEW_CODES_V8 as $name=>$allowed)if(!in_array($r[$name]??null,$allowed,true))continue 2;
+        $ref=$r['source'];$peer=$r['peer'];
+        if($ref!==null&&(!is_string($ref)||!in_array($ref,array_column($input['evidence'],'ref'),true)
+            ||($id!=='ob1'&&!in_array($ref,$input['specialists'][$id]['current_sources']??[],true))))continue;
+        if($peer!==null&&(!is_string($peer)||$peer===$id||!isset($input['review_contract']['roles'][$peer])
+            ||empty($input['review_contract']['roles'][$peer]['evidence_count'])&&empty($input['review_contract']['roles'][$peer]['report_count'])))continue;
+        if($r['preference']==='applied'&&!$summary['customized'])continue;
+        if($r['basis']==='preference'&&$r['preference']!=='applied')continue;
+        if($r['basis']==='conflict'){$r['depth']='verify';$r['next']='verify';}
+        if($ref===null&&in_array($r['next'],['hold','verify'],true))continue;
+        $out[$id]=$r;
+    }
+    return [$rest,$out];
+}
+
+/** A hold affects only its exact primary. Native events and user-requested continuations bypass this filter. */
+function vp3_review_job_allowed_v8(array $job,array $checks):bool
+{
+    $id=vp3_initiative_goal_specialist_v1($job)??'ob1';
+    $primary=$job['primary']??null;
+    if(!is_string($primary))return true;
+    foreach([$id,'ob1'] as $role){
+        $r=$checks[$role]??null;
+        if(($r['source']??null)===$primary&&in_array($r['next'],['hold','verify'],true))return false;
+    }
+    return true;
+}
+
+function vp3_review_receipts_v8(array $inputs,array $checks,array $admitted,array $epochs,string $rules):array
+{
+    $receipts=[];
+    foreach($inputs as $id=>$input){
+        $r=$checks[$id]??null;
+        $item=$input+['outcome'=>isset($admitted[$id])?'queued':'no_assignment'];
+        if($r!==null){
+            $item+=array_intersect_key($r,VP3_ROLE_REVIEW_CODES_V8);
+            $item['source_bound']=$r['source']!==null;
+            $item['peer_input']=$r['peer']!==null;
+        }
+        if(!isset($epochs[$id]))continue;
+        $item['fence']=hash('sha256',$epochs[$id].':'.$rules);
+        $receipts[$id]=$item;
+    }
+    return $receipts;
+}
+
+/** Validate on both sides of receipt storage. No private instructions, raw references or free text. */
+function vp3_review_safe_v8(array $rows):array
+{
+    $out=[];
+    foreach(array_slice($rows,0,29,true) as $id=>$row){
+        if(!is_array($row)||($id!=='ob1'&&!isset(vp3_specialist_catalog_v1()[$id])))continue;
+        $safe=[];
+        foreach(['evidence_count','report_count','assigned_count','tools_ready'] as $key){
+            if(!is_int($row[$key]??null)||$row[$key]<0||$row[$key]>10000)continue 2;
+            $safe[$key]=$row[$key];
+        }
+        if(!is_bool($row['customized']??null)||!in_array($row['outcome']??null,['queued','no_assignment'],true))continue;
+        if(!is_string($row['fence']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['fence']))continue;
+        $safe['fence']=$row['fence'];
+        $safe['customized']=$row['customized'];
+        $safe['outcome']=$row['outcome'];
+        if(isset($row['depth'])){
+            foreach(VP3_ROLE_REVIEW_CODES_V8 as $key=>$choices){
+                if(!in_array($row[$key]??null,$choices,true))continue 2;
+                $safe[$key]=$row[$key];
+            }
+            foreach(['source_bound','peer_input'] as $key){
+                if(!is_bool($row[$key]??null))continue 2;
+                $safe[$key]=$row[$key];
+            }
+        }
+        $out[$id]=$safe;
+    }
+    return $out;
+}
+
+/** A near-limit request may omit optional reporting. Never shorten the owner's instructions or remove a tool fence. */
+function vp3_review_prompt_v8(array &$packet):string
+{
+    try{return vp3_role_prompt_v3($packet);}
+    catch(Vp3RoleContextLimitV3 $error){
+        if(!isset($packet['review_contract']))throw $error;
+        unset($packet['review_contract']);
+        foreach(array_keys($packet['specialists']) as $id)unset($packet['specialists'][$id]['review_access']);
+        unset($packet['specialists']['ob1']['operating_outline']);
+        return vp3_role_prompt_v3($packet);
+    }
+}
+
+/** Read one completed assessment for this exact private scope. Never substitute an older run for
+ * a missing, inconsistent or expired receipt. Do not include server fences in the browser response.
+ */
+function vp3_review_latest_v8(PDO $db,array $user,array $policy,array $access,string $revision,array $proof):array
+{
+    if(empty($proof['run']))return [];
+    $q=$db->prepare("SELECT a.result_json,p.result_json AS receipt_json
+        FROM agent_workflow_runs r JOIN agent_workflow_actions a ON a.run_id=r.id AND a.owner_user_id=r.owner_user_id
+        JOIN agent_workflow_receipts p ON p.action_id=a.id AND p.run_id=a.run_id AND p.owner_user_id=a.owner_user_id
+        WHERE r.id=? AND r.owner_user_id=? AND COALESCE(r.agent_id,0)=CAST(? AS SIGNED) AND r.source_kind='agent_initiative'
+        AND r.capability_key='initiative.plan' AND a.capability_key='initiative.plan'
+        AND r.status='completed' AND a.status='completed' AND p.status='completed'
+        AND p.executor='cloud' AND p.attempt_no=a.attempt_count ORDER BY p.id DESC LIMIT 1");
+    $q->execute([$proof['run'],(int)$user['id'],vp3_initiative_binding_agent_v1($policy)]);
+    $row=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$row||!is_string($row['result_json'])||$row['result_json']!==$row['receipt_json'])return [];
+    $result=json_decode($row['result_json'],true,32);
+    if(!is_array($result['role_reviews_v8']??null))return [];
+    $out=[];
+    foreach(vp3_review_safe_v8($result['role_reviews_v8']) as $id=>$review){
+        if($id!=='ob1'&&(empty($access[$id]['allowed'])||$access[$id]['activity_mode']!=='proactive'))continue;
+        try{$epoch=$proof['epochs'][$id]??vp3_role_epoch_v3($user,$id,$access[$id]??null);}
+        catch(RuntimeException $error){continue;}
+        if(!hash_equals($review['fence'],hash('sha256',$epoch.':'.$revision)))continue;
+        unset($review['fence']);
+        $out[$id]=$review;
+    }
+    return $out;
+}

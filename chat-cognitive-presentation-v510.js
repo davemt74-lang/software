@@ -1581,6 +1581,36 @@
     return rows;
   }
 
+  // The planner describes a decision. Only the saved delivery record can prove a Chat post.
+  function reviewDecisionLines(reviews,id) {
+    const access=reviews?.authority?.[id];
+    if(!access)return [];
+    const words=code=>typeof code==='string'&&/^[a-z_]{1,48}$/.test(code)?code.replaceAll('_',' '):'unavailable';
+    const lines=['Background review · '+words(access.review)];
+    if(access.review==='eligible'){
+      const routes=Object.values(access.routes||{});
+      const counts=['ask','report','prepare','watch'].map(action=>[action,routes.filter(value=>value===action).length]);
+      lines.push('Shared rules · '+(routes.length?counts.filter(([,n])=>n).map(([key,n])=>key+' '+n).join(' · '):words(access.shared_rules)));
+    }
+    const record=reviews.decisions?.[id];
+    if(!record){
+      if(access.review==='eligible'||id==='ob1')lines.push(reviews.decisions===null?
+        'Decision receipt unavailable':'No current decision receipt');
+      return lines;
+    }
+    const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'unknown';
+    lines.push('Last assessment · '+count(record.evidence_count)+' sources · '+count(record.report_count)+
+      ' reports · '+count(record.assigned_count)+' prior assignments · '+count(record.tools_ready)+' ready tools');
+    if(record.depth){
+      lines.push('Planner reported · '+words(record.depth)+' · '+words(record.basis)+' · preference '+words(record.preference)+
+        ' · alternative '+words(record.alternative)+' · next '+words(record.next));
+      if(record.source_bound||record.peer_input)lines.push([record.source_bound?'Source matched':'',
+        record.peer_input?'Peer input cited':''].filter(Boolean).join(' · '));
+    }else lines.push('Instruction use unverified');
+    lines.push(record.outcome==='queued'?'Assignment queued':'No new assignment for this role');
+    return lines;
+  }
+
   function debugWorkflowFailures(snapshot) {
     const failures = snapshot?.engagement?.workflow_failures;
     if (!Array.isArray(failures)) return [];
@@ -2545,6 +2575,7 @@
       const read=reportReads.get(id);
       const role=current.snapshot?.engagement?.owner_review?.roles?.[id];
       const parts=[name+': '+(signal?.label||'No activity verified'),'Panel: '+readLabel(read)];
+      parts.push(...reviewDecisionLines(current.snapshot?.engagement?.role_reviews,id));
       if(role&&Object.hasOwn(ownerReviewLabels,role.state)){
         parts.push(ownerReviewLabels[role.state][1]);
         for(const [field,title] of [['attempt','Attempt'],['checked','Completed'],['next','Next review'],['reviewed_by_ob1','OB1 read']]){

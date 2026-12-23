@@ -499,10 +499,16 @@ function vp3_review_handoffs_v2(PDO $pdo,array $user,array $policy):array
 function vp3_review_diagnostics_v2(PDO $pdo,array $user,array $policy,int $now,?array &$projection=null):array
 {
     $state=vp3_review_load_v2($pdo,(int)$user['id'],vp3_initiative_binding_agent_v1($policy));
-    if(!$state||$state['binding_revision']!==$policy['revision'])return [];
+    if(empty($policy['enabled'])||($state&&$state['binding_revision']!==$policy['revision']))return [];
+    require_once __DIR__.'/agent-review-decisions-v8.php';
     $access=vp3_specialist_cycle_access_v1($pdo,$user);
-    $out=['roles'=>[],'oldest_wait_seconds'=>0,'overdue'=>0,'awaiting_ob1'=>0,'invalid'=>0];
-    $progress=vp3_role_progress_v3($pdo,$user,$policy,$access,$now);
+    $rules=vp3_review_rules_v8($pdo,$user,vp3_initiative_binding_agent_v1($policy));
+    $out=['roles'=>[],'oldest_wait_seconds'=>0,'overdue'=>0,'awaiting_ob1'=>0,'invalid'=>0,
+        'authority'=>vp3_review_rights_v8($access,$rules)];
+    if(!$state)return $out;
+    $progress=vp3_role_progress_v3($pdo,$user,$policy,$access,$now,$proof);
+    try{$out['decisions']=vp3_review_latest_v8($pdo,$user,$policy,$access,$rules['revision']??'unavailable',$proof);}
+    catch(PDOException $error){$out['decisions']=null;}
     // This internal bundle is for the owner projection only. Never return it to a client.
     if(func_num_args()>4)$projection=compact('state','access','progress');
     if(isset($progress['ob1']))$out['ob1']=$progress['ob1'];

@@ -1594,11 +1594,11 @@ function vp3_initiative_report_v1(PDO $pdo,array $user,int $cid,string $draft,ar
     }
     $q=$pdo->prepare('SELECT goal FROM agent_workflow_runs WHERE id=? AND owner_user_id=?');$q->execute([$runId,(int)$user['id']]);$reportGoal=json_decode((string)$q->fetchColumn(),true,32,JSON_THROW_ON_ERROR);
     require_once __DIR__.'/agent-owner-decisions-v6.php';
+    require_once __DIR__.'/agent-review-access-v8.php';
+    $role=vp3_review_delivery_access_v8($pdo,$user,$reportGoal,$agentId,$cid);
     if(vp3_owner_ready_v6($pdo)){
-        require_once __DIR__.'/agent-role-continuity-v3.php';
         $binding=vp3_initiative_policy_v1($user,$agentId);
         if(!empty($binding['enabled'])&&($binding['conversation_id']??0)===$cid){
-            $role=vp3_initiative_goal_specialist_v1($reportGoal)??'ob1';
             $state=$role==='ob1'?null:vp3_specialist_runtime_access_v1($pdo,$user,$role);
             if($role==='ob1'||!empty($state['allowed'])){
                 $scope=vp3_role_scope_v3($user,$binding);
@@ -1607,6 +1607,8 @@ function vp3_initiative_report_v1(PDO $pdo,array $user,int $cid,string $draft,ar
                 $context['owner_decision_id']=vp3_owner_record_v6($pdo,$scope,$role,'work',$report,$report,
                     vp3_role_epoch_v3($user,$role,$state),$reviews?'canvas_review':vp3_owner_purpose_v6($reportGoal),'normal',
                     time(),time()+604800,$runId);
+                $previous=vp3_review_existing_post_v8($pdo,$scope,$context['owner_decision_id'],$runId,$draft);
+                if($previous)return $previous;
             }
         }
     }
@@ -2148,6 +2150,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             return array_diff_key($row,['url'=>true,'revision'=>true,'inventory_revision'=>true,'canonical_source_revision'=>true,'brainstorm_context'=>true,'curiosity_context'=>true]);
         },array_values($evidence));
+        $reviewInputs=[];$reviewChecks=[];$routeRevision=null;
         $roleEpochs=[];$readReports=[];$inspections=[];$taskPage=null;$reviews=[];
         $checkLease=static function()use($pdo,&$live,$claim,$specialistRuntime,$run,$payload,&$roleEpochs):void{
             vp3_role_assert_v3($pdo,$live,$payload,$run['action_capability_key'],$roleEpochs);
@@ -2259,7 +2262,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $ob1Inputs=[];
         if($planning){
             $roleCatalog=vp3_initiative_specialist_plan_context_v1($pdo,$live,$binding,$tools,$evidence,
-                is_array($payload['idle_specialist_reviews']??null)?$payload['idle_specialist_reviews']:[],$roleEpochs);
+                is_array($payload['idle_specialist_reviews']??null)?$payload['idle_specialist_reviews']:[],$roleEpochs,$routeRevision);
             if(!$canvasDiscovery){
                 $specialistReports=vp3_role_plan_reports_v3($pdo,$live,$binding,$roleEpochs,$specialistReports,
                     $specialistAuthority,$reportOnly,$readReports);
@@ -2285,6 +2288,10 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $request+=vp3_learning_guidance_v1($direction);
             $request+=vp3_learning_brainstorm_v1(compact('evidence','direction','tools'),vp3_learning_roster_v1($pdo,$live),(int)$binding['conversation_id']);
             $request['specialists']=$roleCatalog;
+            if(!$canvasDiscovery){
+                $reviewInputs=vp3_review_inputs_v8($roleCatalog,$evidence,$specialistReports);
+                $request['review_contract']=vp3_review_contract_v8($reviewInputs);
+            }
             if(!empty($payload['idle_specialist_reviews']))$request['idle_work_review']='Review each due specialist’s current sources, existing assignments and operating outline. '
                 .'Inspection history lists observations in order. Historical results and counts describe prior coverage only. '
                 .'Only use current authorized evidence for decisions. '
@@ -2371,17 +2378,18 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             $assessment=vp3_ai_with_budget_v1(55,static function()use($request,$infer,$verifySources,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback):array{
                 $assess=static function(array $input)use($infer,$evidence,$allowed,$tools,$canvasDiscovery,$creativeFeedback):array{
-                    $answer=$infer(vp3_role_prompt_v3($input),'vp3.initiative-plan.v1');
+                    $answer=$infer(vp3_review_prompt_v8($input),'vp3.initiative-plan.v1');
+                    [$answer,$checks]=vp3_review_split_v8($answer,$input);
                     $answer=vp3_creative_feedback_response_v1($answer,$creativeFeedback,$evidence);
                     try{
                         $plan=vp3_initiative_assessment_v1($answer,$evidence,$allowed,$tools,$input['specialist_reports']??[]);
-                        return $canvasDiscovery?vp3_initiative_canvas_assessment_v1($plan):$plan;
+                        return $canvasDiscovery?vp3_initiative_canvas_assessment_v1($plan):$plan+['review_checks'=>$checks];
                     }catch(InvalidArgumentException|JsonException $error){
                         $rejection=new Vp3InitiativeInvalidAssessmentV1($error,strlen($answer));
                         if($rejection->sourceIssue==='source_policy'){
                             if(!$canvasDiscovery&&isset($input['source_repair'])&&($input['budget']['max_jobs']??0)>0){
                                 $valid=vp3_initiative_repaired_jobs_v1($answer,$evidence,$allowed,$tools);
-                                if($valid!==null)return $valid;
+                                if($valid!==null)return $valid+['review_checks'=>$checks];
                             }
                             // Recheck each entry independently to name only a known
                             // adapter and source category. Never store model text or IDs.
@@ -2442,6 +2450,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     return $assess($request);
                 }
             });
+            $reviewChecks=$assessment['review_checks']??[];
             $jobs=$assessment['jobs'];$opportunities=$assessment['opportunities'];
             $jobs=array_values(array_filter($jobs,static fn(array $job):bool=>vp3_creative_feedback_allows_v1($job,$creativeFeedback,$evidence)));
             $opportunities=array_values(array_filter($opportunities,static fn(array $idea):bool=>vp3_creative_feedback_allows_v1($idea,$creativeFeedback,$evidence)));
@@ -2542,11 +2551,16 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         }elseif(!$planning){
             $stage('Checking the prepared result.',4);
         }
-        $commit=static function()use($reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
+        $commit=static function()use($reviewInputs,$reviewChecks,$routeRevision,$reviews,$taskPage,$roleEpochs,$readReports,$inspections,$changes,$evidence,$cloudProof,$imageSkipped,$pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$discardedJobs,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$direction,$specialistRuntime,&$failurePhase):array{
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
         vp3_role_assert_v3($pdo,$live,$payload,$run['action_capability_key'],$roleEpochs);
+        if($reviewInputs){
+            $currentRules=vp3_review_rules_v8($pdo,$live,$agentId);
+            if(($currentRules['revision']??'unavailable')!==$routeRevision)
+                throw new Vp3InitiativeSourcesChangedV1('specialist_reports','superseded');
+        }
         $original=$evidence;
         $evidence=$reportOnly===null
             ?vp3_initiative_work_sources_v1($pdo,$live,$binding,$payload,changes:$changes,original:$original):[];
@@ -2577,6 +2591,10 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             $fallback=($canvasDiscovery||$changes?->changedAfterRequest())?null:vp3_initiative_transcript_research_fallback_v1($pdo,$live,$binding,$jobs,$evidence,$topicRefs);
             if($fallback!==null)$jobs[]=$fallback;
+            if($reviewChecks){
+                $jobs=array_values(array_filter($jobs,static fn($job)=>vp3_review_job_allowed_v8($job,$reviewChecks)));
+                $opportunities=array_values(array_filter($opportunities,static fn($idea)=>vp3_review_job_allowed_v8($idea,$reviewChecks)));
+            }
             $admitted=0;$admissions=[];$assignedRuns=[];$idleAssignments=[];
             foreach($jobs as $job){
                 $meetingPrep=$evidence[$job['primary']]['meeting_prep']??null;
@@ -2619,6 +2637,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 +$cloudProof
                 +($changes?->receipt()??[])
                 +(!$canvasDiscovery?['ob1_assignment_run_ids'=>$assignedRuns]:[])
+                +($reviewInputs&&!$changes?->changedAfterRequest()
+                    ?['role_reviews_v8'=>vp3_review_receipts_v8($reviewInputs,$reviewChecks,$idleAssignments,$roleEpochs,$routeRevision)]:[])
                 +(isset($evidence[$payload['eyes_visit_ref']??''])?['eyes_visit_ref'=>$payload['eyes_visit_ref']]:[])
                 +($discarded>0?['opportunities_discarded'=>$discarded]:[])
                 +($discardedJobs>0?['jobs_discarded'=>$discardedJobs]:[])

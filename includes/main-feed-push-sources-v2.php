@@ -134,7 +134,7 @@ function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $
         $event=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_specialist_events_v1
             WHERE id=? AND owner_id=? AND agent_id=? AND chat_id=? AND message_id=? AND state IN ('posted','recovered')",
             [$context['specialist_event_id'],$owner,$agent,$cid,$post['id']])->fetch(PDO::FETCH_ASSOC);
-        if(!$event)return null;
+        if(!$event||$event['kind']==='test')return null;
         require_once __DIR__.'/specialist-events-v1.php';
         try{
             vp3_specialist_event_scope_v1($pdo,$event);
@@ -149,23 +149,14 @@ function vp3_main_specialist_caption_v2(PDO $pdo,array $user,array $feed,array $
             'ob1_adjustment'=>'A time-sensitive schedule adjustment needs review.',
             'opportunity'=>$label.' has a high-priority opportunity for you.',
             'assignment'=>'You have a new production assignment.',
-            'test'=>$label.' delivered your test to Chat.',
             'finding_due'=>$label.' has a finding due for review.',
             'budget'=>'An advertising budget needs review.',
             default=>null,
         };
     }
     if($source==='agent_initiative'){
-        $id=$context['initiative_run_id']??null;
-        if(is_int($id)&&schema_metadata_table_exists($pdo,'agent_workflow_runs')){
-            $goal=vp3_phone_sql_v1($pdo,'SELECT goal FROM agent_workflow_runs WHERE id=? AND owner_user_id=?',[$id,$owner])->fetchColumn();
-            $meta=json_decode((string)$goal,true,32);
-            $family=$meta['coordination_route']['specialist']??null;
-            require_once __DIR__.'/agent-specialist-catalog-v1.php';
-            $catalog=vp3_specialist_catalog_v1();
-            if(is_string($family)&&isset($catalog[$family]))return $catalog[$family]['label'].' has an update for you.';
-        }
-        return 'A new agent result is ready in Main Feed.';
+        require_once __DIR__.'/agent-review-access-v8.php';
+        return vp3_review_push_v8($pdo,$user,$feed,$post,$context);
     }
     return match($source){
         'phone_feed_reference'=>'A call update is ready.',

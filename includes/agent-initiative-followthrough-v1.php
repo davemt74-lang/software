@@ -333,6 +333,9 @@ function vp3_initiative_followthrough_load_v1(PDO $pdo,array $user,array $princi
     return vp3_initiative_in_scope_v1($origin['user'],$origin['agent_id'],static function()use($pdo,$origin,$messageId,$forUpdate):array{
         ['user'=>$live,'principal'=>$principal,'agent_id'=>$agent,'conversation_id'=>$cid,'message'=>$message,'context'=>$context,
             'run'=>$run,'goal'=>$goal,'action'=>$action,'result'=>$result,'state'=>$state]=$origin;
+        // An original receipt proves history only. Opening actionable work requires the current grant.
+        require_once __DIR__.'/agent-review-access-v8.php';
+        vp3_review_open_access_v8($pdo,$live,$goal);
         $lock=$forUpdate&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite'?' FOR UPDATE':'';
         $child=null;$childResult=null;
         if(in_array($state['state'],['queued','completed'],true)||($state['continuation_run_id']??0)>0){

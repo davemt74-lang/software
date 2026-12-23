@@ -117,8 +117,10 @@ function vp3_main_push_send_v1(PDO $pdo,array $row,int $now,?callable $exchange=
     $payload=json_encode(['v'=>1,'installation'=>$id,'event'=>$event,'proof'=>$proof,'title'=>$title,'body'=>$body,
         'agent'=>$feed['agent_id'],'conversation'=>$feed['conversation_id'],'message'=>$message]+$route,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     $timed=isset($row['post_epoch'],$row['attempt_epoch'],$row['accepted_epoch']);
-    $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message,$posted,$timed,$preview,$native,$category,$tap):array{
-        [$user,$feed]=vp3_main_push_identity_v1($pdo,$row);
+    $claimed=vp3_phone_transaction_v1($pdo,static function()use($pdo,$row,$id,$cursor,$event,$proof,$now,$cfg,$body,$message,$posted,$timed,$preview,$native,$category,$tap,$title):array{
+        [$user,$feed,$currentTitle]=vp3_main_push_identity_v1($pdo,$row);
+        // A rename during preparation should retry with a fresh title, leaving the same cursor and recipient.
+        if($title!==$currentTitle)return [];
         $liveRow=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_main_push_v1 WHERE installation=?'.vp3_phone_lock_v1($pdo),[$id])->fetch(PDO::FETCH_ASSOC);
         if(!$liveRow||$liveRow['last_event']!==$row['last_event']||!empty($liveRow['allow_preview'])!==$preview)return [];
         if($native){

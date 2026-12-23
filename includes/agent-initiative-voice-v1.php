@@ -327,6 +327,16 @@ function vp3_initiative_voice_live_record_v1(PDO $pdo,array $context,int $run,in
         require_once __DIR__.'/agent-owner-decisions-v6.php';
         if($claim&&vp3_owner_work_hold_v6($pdo,$scope['user'],$proof['goal'],$run,time()))
             throw new Vp3InitiativeVoiceRefusalV1('post_changed','This suggestion is quiet.');
+        if($claim){
+            require_once __DIR__.'/agent-review-access-v8.php';
+            try{
+                vp3_review_delivery_access_v8($pdo,$proof['user'],$proof['goal'],$agent,$cid);
+                vp3_review_alert_route_v8($pdo,$proof);
+            }catch(RuntimeException $error){
+                if($error instanceof PDOException||!in_array($error->getCode(),[403,404,409,410],true))throw $error;
+                throw new Vp3InitiativeVoiceRefusalV1('post_changed','This update is no longer authorized.');
+            }
+        }
         if($claim&&$readOnlyResearch){
             if(($proof['goal']['tool']??null)!==$researchTool)
                 throw new Vp3InitiativeVoiceRefusalV1('post_unverified','The Research post does not match its voice receipt.');

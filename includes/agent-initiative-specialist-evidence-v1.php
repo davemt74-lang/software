@@ -132,7 +132,7 @@ function vp3_initiative_source_specialist_v1(array $source): ?string
 }
 
 /** Supply the planner with current source references and exact, already assigned work. */
-function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $binding,array $tools,array $evidence,array $idleReviews=[],?array &$epochs=null): array
+function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $binding,array $tools,array $evidence,array $idleReviews=[],?array &$epochs=null,?string &$routeRevision=null): array
 {
     require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
     require_once __DIR__.'/agent-initiative-runtime-v1.php';
@@ -180,7 +180,11 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
     }
     require_once __DIR__.'/agent-specialist-operating-outline-v1.php';
     require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+    require_once __DIR__.'/agent-review-decisions-v8.php';
     $permissions=vp3_specialist_cycle_access_v1($pdo,$user);
+    $settings=vp3_review_rules_v8($pdo,$user,vp3_initiative_binding_agent_v1($binding));
+    $routeRevision=$settings['revision']??'unavailable';
+    $rights=vp3_review_rights_v8($permissions,$settings);
     require_once __DIR__.'/agent-discovery-learning-v1.php';
     $guidance=vp3_response_planner_v1($pdo,$user,$binding,$permissions,time());
     foreach(vp3_specialist_catalog_v1() as $id=>$definition){
@@ -192,11 +196,14 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
         if(isset($guidance[$id]))$catalog[$id]['operating_outline']['private_response_style']=$guidance[$id];
         $catalog[$id]['idle_review_due']=in_array($id,$idleReviews,true);
         $catalog[$id]['cooperation']=$outline['cooperation'];
+        $catalog[$id]['review_access']=$rights[$id];
         $profile=vp3_role_profile_v3($user,$id);
         $epochs[$id]=vp3_role_epoch_v3($user,$id,$access,$profile);
         $preferences=vp3_role_preferences_v3($profile);
         if($preferences!==null)$catalog[$id]['owner_soul_preferences']=$preferences;
     }
+    $catalog['ob1']['review_access']=$rights['ob1'];
+    $catalog['ob1']['operating_outline']=['objective'=>'Coordinate independent contributions. Keep commitments and native notices separate. Check open decisions before proposing a new one.'];
     $main=vp3_role_profile_v3($user,'ob1');
     $epochs['ob1']=vp3_role_epoch_v3($user,'ob1',null,$main);
     $preferences=vp3_role_preferences_v3($main);
