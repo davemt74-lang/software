@@ -112,23 +112,47 @@
     }catch{return false;}
   }
   function canCall(){const number=selectedNumber();return !!(!greetingCapture&&!stateError&&number&&enabled(number.voice_enabled)&&enabled(number.browser_enabled)&&state?.readiness?.ready===true&&chatEligible());}
+  let contextLookup=null,waitingForChat=null;
+  const contextAgent=()=>context.agent_id||principal(selectedNumber()?.agent_id);
+  const contextKey=()=>[generation,contextAgent(),selectedNumber()?.id].join('.');
+  const waitingMessage='Open a private Chat with this Agent, then enable browser calls again.';
+  function chatWait(){return waitingForChat?.key===contextKey()&&Date.now()<waitingForChat.until;}
+  async function lookupContext(g,agent,key){
+    const controller=new AbortController();requests.add(controller);
+    const timer=setTimeout(()=>controller.abort(),15000);
+    try{
+      const response=await fetch(contextEndpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
+        headers:{'Content-Type':'application/json','X-VP3-Working-Attention':config.attention_binding},
+        body:JSON.stringify({action:'phone_context',csrf_token:config.csrf,agent_id:agent,create:true})});
+      if(!current(g)||key!==contextKey())return false;
+      if(response.status===401||response.status===403){revoke();return false;}
+      const data=await response.json(),scope=data.context;
+      if(!current(g)||key!==contextKey())return false;
+      if(response.status===503&&data.code==='phone_context_busy'){
+        autoRegisterAfter=Date.now()+3000;
+        say('Phone is busy. Try again shortly.');return false;
+      }
+      if(!response.ok||data.ok!==true||data.owner_user_id!==Number(config.owner_id)||scope?.owner_user_id!==Number(config.owner_id)||scope.agent_id!==agent)throw Error('Phone context could not be confirmed.');
+      if(scope.state==='chat_required'&&scope.conversation_id===0){
+        // Manual enable can retry immediately. Allow a new Chat in another tab
+        // to be discovered without continuously sending binding requests.
+        waitingForChat={key,until:Date.now()+300000};
+        say(waitingMessage);return false;
+      }
+      if(!positive(scope.conversation_id))throw Error('Phone context could not be confirmed.');
+      contextChanged({conversation_id:scope.conversation_id,agent_id:agent,ready:true});await refresh();
+      return context.ready&&context.conversation_id===scope.conversation_id&&context.agent_id===agent?{generation,conversation_id:scope.conversation_id,agent_id:agent}:false;
+    }catch(error){if(current(g)&&key===contextKey())say(error.message||'Phone context could not be confirmed.');return false;}
+    finally{clearTimeout(timer);requests.delete(controller);}
+  }
   async function ensureContext(){
     if(!context.ready)return false;if(positive(context.conversation_id))return {generation,conversation_id:context.conversation_id,agent_id:context.agent_id};
     if(contextEndpoint){
-      const g=generation,agent=context.agent_id||principal(selectedNumber()?.agent_id),controller=new AbortController();requests.add(controller);const timer=setTimeout(()=>controller.abort(),15000);
-      try{
-        const response=await fetch(contextEndpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
-          headers:{'Content-Type':'application/json','X-VP3-Working-Attention':config.attention_binding},
-          body:JSON.stringify({action:'phone_context',csrf_token:config.csrf,agent_id:agent,create:true})});
-        if(!current(g))return false;
-        if(response.status===401||response.status===403){revoke();return false;}
-        const data=await response.json();const scope=data.context;
-        if(!response.ok||data.ok!==true||data.owner_user_id!==Number(config.owner_id)||scope?.owner_user_id!==Number(config.owner_id)||scope.agent_id!==agent||!positive(scope.conversation_id))throw Error('Phone context could not be confirmed. Run Database Upgrade if this is a new installation.');
-        if(!current(g))return false;
-        contextChanged({conversation_id:scope.conversation_id,agent_id:agent,ready:true});await refresh();
-        return context.ready&&context.conversation_id===scope.conversation_id&&context.agent_id===agent?{generation,conversation_id:scope.conversation_id,agent_id:agent}:false;
-      }catch(error){if(current(g))say(error.message||'Phone context could not be confirmed.');return false;}
-      finally{clearTimeout(timer);requests.delete(controller);}
+      const key=contextKey();
+      if(contextLookup?.key===key)return contextLookup.work;
+      const work=lookupContext(generation,contextAgent(),key);
+      contextLookup={key,work};
+      try{return await work;}finally{if(contextLookup?.work===work)contextLookup=null;}
     }
     const chat=window.STONEFELLOW_CHAT_CONTINUITY,agent=context.agent_id;
     if(!chatEligible()||!chat?.ensureConversation){say('Open an owner Chat conversation before calling.');return false;}
@@ -337,12 +361,13 @@
           }
         }
         const savedCalling=next.browser_calling?.available===true;
-        if(!remoteView()&&!deviceSession&&(savedCalling?Date.now()>=autoRegisterAfter:!windowOwner&&restoredGeneration!==g)&&canCall()&&registrationPreference(next.selected_number_id)){
+        if(!remoteView()&&!deviceSession&&!chatWait()&&(savedCalling?Date.now()>=autoRegisterAfter:!windowOwner&&restoredGeneration!==g)&&canCall()&&registrationPreference(next.selected_number_id)){
           restoredGeneration=g;autoRegisterAfter=Date.now()+30000;
           void enableDevice().catch(()=>{});
         }
         if(!deviceSession&&!active){
-          if(!keepCallError||readinessChanged||recovered)say(state.readiness?.ready?(savedCalling?'Connecting browser calls automatically…':'Select a number and enable calls in this browser.'):state.readiness?.reason||'The phone connection is not ready.');
+          if(chatWait())say(waitingMessage);
+          else if(!keepCallError||readinessChanged||recovered)say(state.readiness?.ready?(savedCalling?'Connecting browser calls automatically…':'Select a number and enable calls in this browser.'):state.readiness?.reason||'The phone connection is not ready.');
         }else if(recovered)say(active?'Phone status refreshed.':deviceSession?.phase==='registered'?'Browser ready for incoming calls.':'Connecting browser…');
         if(opened&&activeTab==='contacts'&&phoneContactDraft)await refreshPhoneContactSchedules(phoneContactDraft);
         if(!current(g)||sequence!==requestSequence)return;
@@ -4559,6 +4584,7 @@
     if(normalized.conversation_id===context.conversation_id&&normalized.agent_id===context.agent_id&&normalized.ready===context.ready){deferredContext=null;return;}
     if(windowOwner&&(active||pending.size||callBusy||setupPending)||continuity?.isOwner?.()&&(active||pending.size)){deferredContext=normalized;renderCallBar();if(canvasEntry)renderCanvas();return false;}
     deferredContext=null;
+    waitingForChat=null;contextLookup=null;
     windowReview=null;viewScopeUnavailable=false;clearPlaceDialer();
     clearGreeting();voicemailDraft=null;voicemailBusy=false;voicemailActions.clear();companionDrafts.clear();clearManagedReview();connectedDraft=null;clearOwnerSetup();generation++;requestSequence++;autoRegisterAfter=0;stateError='';for(const request of requests)request.abort();requests.clear();fetching=null;clearAudio();removeAnnouncements();stopDevice('Phone context changed.');state=null;context=normalized;dialDraft='';recordThisCall=false;contactQuery='';initialState=true;localStates.clear();policyDrafts.clear();contactDrafts.clear();autoCallDraft=null;calendarDraft=null;admissionDraft=null;phoneContactDraft=null;render();void refresh();
   }
@@ -4599,7 +4625,7 @@
   }
   function callingChanged(detail){
     if(Number(detail?.owner_id)!==Number(config.owner_id)||typeof detail.enabled!=='boolean'||!Number.isSafeInteger(detail.revision)||detail.revision<callingRevisionFloor)return;
-    callingRevisionFloor=Math.max(callingRevisionFloor,detail.revision);autoRegisterAfter=0;
+    callingRevisionFloor=Math.max(callingRevisionFloor,detail.revision);autoRegisterAfter=0;waitingForChat=null;
     if(!detail.enabled)stopDevice('Browser calls are off.');
     void refresh().then(()=>{if(!disposed)void refresh();});
   }

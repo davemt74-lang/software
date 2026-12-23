@@ -6,6 +6,7 @@ require_once dirname(__DIR__).'/includes/participant-chat-v1.php';
 require_once dirname(__DIR__).'/includes/knowledge-retrieval-v162.php';
 require_once dirname(__DIR__).'/includes/agent-capability-chat-v1.php';
 require_once dirname(__DIR__).'/includes/agent-phone-shell-v1.php';
+require_once dirname(__DIR__).'/includes/request-performance.php';
 header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store, private');header('X-Content-Type-Options: nosniff');
 try{
     if(($_SERVER['REQUEST_METHOD']??'')!=='POST'){http_response_code(405);header('Allow: POST');throw new RuntimeException('Use POST.',405);}
@@ -19,7 +20,24 @@ try{
     if($action==='phone_context'){
         if(!is_bool($input['create']??false))throw new RuntimeException('Invalid context request.',422);
         $aid=vp3_phone_workspace_id_v1($input['agent_id']??0,true);
-        $result=['context'=>vp3_agent_phone_shell_context_v1($pdo,$user,$aid,$input['create']??false)];
+        if(session_status()===PHP_SESSION_ACTIVE){
+            if(!session_write_close())throw new RuntimeException('Session unavailable.',503);
+            if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::stage('released');
+        }
+        try{
+            $result=['context'=>vp3_agent_phone_shell_context_v1($pdo,$user,$aid,$input['create']??false)];
+        }catch(VP3PhoneWorkspaceException $error){
+            if($error->publicCode!=='phone_chat_required')throw $error;
+            // This is a valid, unbound line. No automatic Chat creation.
+            $result=['context'=>['owner_user_id'=>(int)$user['id'],'agent_id'=>$aid,
+                'conversation_id'=>0,'state'=>'chat_required']];
+        }catch(PDOException $error){
+            if(!request_performance_poll_busy_v1($error))throw $error;
+            header('Retry-After: 3');
+            http_response_code(503);
+            echo json_encode(['ok'=>false,'code'=>'phone_context_busy','error'=>'Phone is busy. Try again shortly.']);
+            exit;
+        }
     }elseif($action==='activity'){
         if(array_diff(array_keys($input),['action','csrf_token']))throw new RuntimeException('Invalid activity request.',422);
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();

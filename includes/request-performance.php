@@ -130,7 +130,7 @@ function request_performance_snapshot_v1(): bool
         'api/agent-activity-v94.php'=>['heartbeat','snapshot','voice_health'],
         'api/agent-proactive-v93.php'=>['list','tasks'],
         'api/agent-page-engagement-v1.php'=>['pulse'],
-        'api/agent-phone-shell-v1.php'=>['activity'],
+        'api/agent-phone-shell-v1.php'=>['activity','phone_context'],
         'api/chat-v236.php'=>['activity','list','messages_after','history_findings'],
         'api/chat-notifications-brain-v240.php'=>['doorbell_list','profile_attention_state','state','doorbell_presence'],
         // These actions only write database state. The controllers still check

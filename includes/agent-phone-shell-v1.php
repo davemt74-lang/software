@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/phone-workspace-v1.php';
+require_once __DIR__.'/request-performance.php';
 
 function vp3_agent_phone_shell_ready_v1(PDO $pdo): bool
 {
@@ -23,20 +24,42 @@ function vp3_agent_phone_shell_context_v1(PDO $pdo,array $user,int $aid,bool $cr
 {
     $scope=vp3_phone_workspace_scope_v1($pdo,$user,['agent_id'=>$aid]);
     if(!vp3_agent_phone_shell_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to enable calls across pages.',503);
-    $resolve=static function()use($pdo,$scope,$user,$aid,$create):array{
-        if($create){$q=$pdo->prepare('SELECT id FROM users WHERE id=?'.vp3_phone_workspace_lock_v1($pdo));$q->execute([$scope['owner_user_id']]);
-            $scope=vp3_phone_workspace_scope_v1($pdo,$user,['agent_id'=>$aid]);}
-        $q=$pdo->prepare('SELECT conversation_id FROM phone_browser_contexts_v1 WHERE owner_user_id=? AND agent_id=?');$q->execute([$scope['owner_user_id'],$aid]);$cid=(int)$q->fetchColumn();
+    // Only a binding change needs the owner lock. Resolve a saved context
+    // against the current private Chat, even when a stale mapping still exists.
+    $read=static function(array $scope)use($pdo,$aid):array{
+        $uid=$scope['owner_user_id'];
+        $q=$pdo->prepare('SELECT conversation_id FROM phone_browser_contexts_v1 WHERE owner_user_id=? AND agent_id=?');
+        $q->execute([$uid,$aid]);
+        $cid=(int)$q->fetchColumn();
         $agent=$aid>0?vp3_agent_chat_resolve_agent_v380($pdo,$scope['user'],$aid):null;
-        if($cid>0&&!vp3_agent_chat_conversation_v380($pdo,$cid,$scope['owner_user_id'],$agent))$cid=0;
-        if(!$cid&&$create){
-            $conversation=vp3_agent_chat_existing_conversation_v1($pdo,$scope['user'],$agent);$cid=(int)$conversation['id'];
-            $pdo->prepare('DELETE FROM phone_browser_contexts_v1 WHERE owner_user_id=? AND agent_id=?')->execute([$scope['owner_user_id'],$aid]);
-            $pdo->prepare('INSERT INTO phone_browser_contexts_v1(owner_user_id,agent_id,conversation_id) VALUES(?,?,?)')->execute([$scope['owner_user_id'],$aid,$cid]);
+        if($cid>0){
+            $chat=vp3_agent_chat_conversation_v380($pdo,$cid,$uid,$agent);
+            if(!$chat||!empty($chat['artist_workspace_id'])||!empty($chat['team_workspace_id'])||!empty($chat['is_shared']))$cid=0;
         }
-        return ['owner_user_id'=>$scope['owner_user_id'],'agent_id'=>$aid,'conversation_id'=>$cid];
+        return ['owner_user_id'=>$uid,'agent_id'=>$aid,'conversation_id'=>$cid];
     };
-    return $create?vp3_phone_transaction_v1($pdo,$resolve):$resolve();
+    $existing=$read($scope);
+    if(!$create||$existing['conversation_id']>0)return $existing;
+    $candidate=static function()use($pdo,$scope,$aid):int{
+        $chat=vp3_first_chat_v1($pdo,$scope['owner_user_id'],$aid);
+        if(!$chat)vp3_phone_workspace_error_v1('phone_chat_required',409,'Open a private Chat with this Agent first.');
+        return (int)$chat['id'];
+    };
+    $candidate(); // No write or lock when this agent has no private Chat.
+    $bind=static function()use($pdo,$scope,$user,$aid,$read,$candidate):array{
+        $start=hrtime(true);
+        try{
+            if(!request_performance_poll_owner_v1($pdo,$scope['owner_user_id'],true))vp3_phone_workspace_error_v1('phone_scope_changed');
+        }finally{if(class_exists('Vp3CloudProcessV1',false))Vp3CloudProcessV1::duration('db.phone_owner',$start);}
+        $context=$read(vp3_phone_workspace_scope_v1($pdo,$user,['agent_id'=>$aid]));
+        if($context['conversation_id']>0)return $context;
+        $cid=$candidate();
+        $pdo->prepare('DELETE FROM phone_browser_contexts_v1 WHERE owner_user_id=? AND agent_id=?')->execute([$scope['owner_user_id'],$aid]);
+        $pdo->prepare('INSERT INTO phone_browser_contexts_v1(owner_user_id,agent_id,conversation_id) VALUES(?,?,?)')->execute([$scope['owner_user_id'],$aid,$cid]);
+        $context['conversation_id']=$cid;
+        return $context;
+    };
+    return request_performance_poll_transaction_v1($pdo,static fn()=>vp3_phone_transaction_v1($pdo,$bind));
 }
 
 /** Rehydrate a paired message from its current native source, never the generic

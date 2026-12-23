@@ -19,13 +19,9 @@ function vp3_initiative_tools_scope_v1(PDO $pdo,array $user,array $binding): arr
         ||(function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)){
         throw new RuntimeException('Initiative tool scope is unavailable.',403);
     }
-    try{$agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$aid);}
-    catch(RuntimeException $e){if($e instanceof PDOException)throw $e;throw new RuntimeException('Initiative Agent access changed.',403,$e);}
-    $principal=vp3_agent_chat_principal_v380($user,$agent);
-    $live=vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$cid],null);
-    if(!has_permission('account.access',$live))throw new RuntimeException('Account access changed.',403);
-    // A caller cannot gain authority by selecting a different memory namespace.
-    $live=vp3_initiative_access_v1($pdo,$live,$binding);
+    // One canonical check for this call. It verifies the live owner, Agent,
+    // conversation, permissions and exact saved policy before returning either.
+    $live=vp3_initiative_access_v1($pdo,$user,$binding,$principal);
     return ['user'=>$live,'principal'=>$principal,'agent_id'=>$aid,'conversation_id'=>$cid];
 }
 

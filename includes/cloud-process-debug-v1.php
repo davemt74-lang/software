@@ -8,6 +8,9 @@ final class Vp3CloudProcessV1
     private static int $start=0;
     private static ?string $bufferedTiming=null;
     private static array $clock=[];
+    private static array $durations=[];
+    private const SPANS=['db.owner_lock','db.chat_access','db.review_save','db.find_owners','db.schema',
+        'db.phone_owner','coordination','ob1','followups','inbox','initiative'];
     private static string $prior='';
     private static array $locations=[];
     private static int $startedAt=0;
@@ -40,7 +43,8 @@ final class Vp3CloudProcessV1
             if(!$path||!str_starts_with($path,$root))return;
             $route=substr($path,strlen($root));
             if(!preg_match('~\A(?:(?:api|admin|cron|jobs|scripts)/)?[a-zA-Z0-9_-]{1,92}\.php\z~D',$route))return;
-            if(PHP_SAPI==='cli'&&!preg_match('~(?:worker|^cron/|^scripts/|^jobs/|hardware-store-reservations)~',$route))return;
+            $timerPass=$route==='agent-cloud-timer-v1.php'&&defined('VP3_TIMER_PASS_V1')&&VP3_TIMER_PASS_V1;
+            if(PHP_SAPI==='cli'&&!$timerPass&&!preg_match('~(?:worker|^cron/|^scripts/|^jobs/|hardware-store-reservations)~',$route))return;
             // Schema reports are deliberately read-only, even for diagnostics.
             if(PHP_SAPI==='cli'&&str_starts_with($route,'scripts/music-')&&!in_array('--migrate',$GLOBALS['argv']??[],true))return;
             self::$route=$route;self::$id=bin2hex(random_bytes(8));self::$start=hrtime(true);self::$startedAt=(int)round(microtime(true)*1000);
@@ -52,6 +56,44 @@ final class Vp3CloudProcessV1
         }catch(Throwable){}
     }
     private static function ms():int{return min(86400000,max(0,(int)round((hrtime(true)-self::$start)/1000000)));}
+    // Wall time per operation, including failures. Nested operations overlap.
+    // Keep a bounded aggregate, never identifiers, queries or argument values.
+    private static function validSpan(string $key):bool
+    {
+        if(in_array($key,self::SPANS,true))return true;
+        if(!preg_match('/\A(?:source|review)[.]([a-z0-9-]{1,40})\z/D',$key,$m))return false;
+        if(!function_exists('vp3_specialist_catalog_v1')&&is_file(__DIR__.'/agent-specialist-catalog-v1.php'))
+            require_once __DIR__.'/agent-specialist-catalog-v1.php';
+        return function_exists('vp3_specialist_catalog_v1')&&isset(vp3_specialist_catalog_v1()[$m[1]]);
+    }
+    public static function duration(string $key,int|float $since):void
+    {
+        if(!self::$start)return;
+        try{
+            $us=(int)min(86400000000,max(0,round((hrtime(true)-$since)/1000)));
+            if(!self::validSpan($key))return;
+            [$count,$total,$max]=self::$durations[$key]??[0,0,0];
+            if($count<1000000)self::$durations[$key]=[$count+1,min(86400000000,$total+$us),max($max,$us)];
+        }catch(Throwable){}
+    }
+    private static function durationDetails(mixed $values):array
+    {
+        if(!is_array($values))return [];
+        $details=[];
+        foreach($values as $key=>$v){
+            if(!is_string($key)||!self::validSpan($key)||!is_array($v)||!array_is_list($v)||count($v)!==3)continue;
+            [$count,$total,$max]=$v;
+            if(!is_int($count)||!is_int($total)||!is_int($max)||$count<1||$count>1000000
+                ||$max<0||$max>$total||$total>86400000000)continue;
+            $details[$key]=$v;
+        }
+        uasort($details,static fn($a,$b)=>$b[1]<=>$a[1]);
+        $lines=[];
+        foreach($details as $key=>[$count,$total,$max]){
+            $lines[]=$key.' · '.round($total/1000,2).' ms total · '.$count.' calls · '.round($max/1000,2).' ms longest';
+        }
+        return $lines;
+    }
     public static function stage(string $phase):void
     {
         if(!self::$start)return;
@@ -87,7 +129,7 @@ final class Vp3CloudProcessV1
             if(isset(self::$clock['session']))self::$clock['held']??=max(0,self::ms()-self::$clock['session']);
             return;
         }
-        if(in_array($phase,['session','bootstrap','controller','initiative_work','upgrade_check','followups','inbox','maintenance','initiative','dispatch','complete','busy'],true)){
+        if(in_array($phase,['session','bootstrap','controller','initiative_work','upgrade_check','followups','inbox','maintenance','initiative','initiative_busy','initiative_unavailable','dispatch','complete','busy'],true)){
             self::$clock[$phase]=self::ms();self::$phase=$phase;
         }
     }
@@ -178,6 +220,7 @@ final class Vp3CloudProcessV1
                 'method'=>$cli?'CLI':match($_SERVER['REQUEST_METHOD']??''){'POST'=>'POST','GET'=>'GET','PUT'=>'PUT','PATCH'=>'PATCH','DELETE'=>'DELETE','HEAD'=>'HEAD',default=>'OTHER'},
                 'phase'=>self::$phase,'status'=>$cli?0:(http_response_code()?:200),
                 'issue'=>$fatal?'fatal':self::$issue,'ms'=>self::ms(),'timing'=>self::$clock];
+            if(self::$durations)$item['durations']=self::$durations;
             if(!$cli){
                 $item['started_ms']=self::$startedAt;
                 if(self::$page)$item['build']=self::build();
@@ -192,7 +235,7 @@ final class Vp3CloudProcessV1
             if(!$cli&&(self::$page||$item['ms']>=2000))self::write('navigation',$item);
             self::write($cli?'jobs':'requests',$item);
         }catch(Throwable){} // Never change a response because observation failed.
-        finally{self::$start=0;self::$clock=[];self::$locations=[];self::$prior='';self::$issue='';self::$phase='entry';}
+        finally{self::$start=0;self::$clock=[];self::$durations=[];self::$locations=[];self::$prior='';self::$issue='';self::$phase='entry';}
     }
     private static function write(string $name,array $item):void
     {
@@ -251,12 +294,13 @@ final class Vp3CloudProcessV1
                 }
                 $stages=[];
                 $marks=[];
-                foreach([...self::MARKERS,'controller','followups','inbox','initiative','maintenance','dispatch','complete'] as $stage){
+                foreach([...self::MARKERS,'controller','followups','inbox','initiative','initiative_busy','initiative_unavailable','maintenance','dispatch','complete'] as $stage){
                     $ms=$v['timing'][$stage]??null;
                     if(is_int($ms)&&$ms>=0&&$ms<=$v['ms'])$marks[$stage]=$ms;
                 }
                 asort($marks,SORT_NUMERIC);
                 foreach($marks as $stage=>$ms)$stages[]=$stage.' +'.$ms.' ms';
+                array_push($stages,...self::durationDetails($v['durations']??null));
                 foreach(['annotation','image','initiative'] as $part){
                     $location=$v['locations'][$part]??null;
                     if(is_string($location)&&preg_match('/\A[a-zA-Z0-9_-]{1,92}\.php:[1-9][0-9]{0,6}\z/D',$location))

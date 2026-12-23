@@ -273,8 +273,24 @@ function agent_job_record_result_v1900(PDO $pdo,array $user,int $runId,int $acti
 {
     $uid=(int)($user['id']??0);if($uid<1)throw new RuntimeException('A signed-in account is required.');$receiptKey=agent_job_receipt_key_v1900($uid,$runId,$actionId,$idempotencyKey);$summary=agent_workflow_text_v1400($summary,500);$errorClass=agent_workflow_text_v1400($errorClass,80);$terminal='';$receiptId=0;
     $ownsTransaction=!$pdo->inTransaction();
-    try{if($ownsTransaction)$pdo->beginTransaction();$e=$pdo->prepare('SELECT * FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1 FOR UPDATE');$e->execute([$uid,$receiptKey]);$receipt=$e->fetch();if(is_array($receipt)){if($ownsTransaction)$pdo->commit();$row=agent_workflow_row_v1400($pdo,$uid,$runId);return ['duplicate'=>true,'receipt_id'=>(int)$receipt['id'],'run'=>$row?agent_job_public_run_v1900($pdo,$row,true):null,'build'=>VP3_AGENT_JOB_ENGINE_V1900];}
-        $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if($run)agent_workflow_assert_generic_v1400($run);if(!$run||(string)$run['status']!=='executing'||(int)($run['current_action_id']??0)!==$actionId)throw new RuntimeException('Durable job action is not the active execution.');if(!hash_equals((string)($run['lease_token']??''),$leaseToken))throw new RuntimeException('Durable job lease is invalid.');if(agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)<time())throw new RuntimeException('Durable job lease expired before result commit.');
+    try{
+        if($ownsTransaction)$pdo->beginTransaction();
+        // The run is the existing serialization point for every attempt.
+        // Locking an absent receipt first takes an InnoDB gap lock that can
+        // deadlock unrelated inserts. A fresh, active writer can read the
+        // immutable receipt normally. A replay may be using an older snapshot
+        // after waiting for another writer. Use a current read in that case.
+        $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);
+        $writer=$ownsTransaction&&($run['status']??'')==='executing'
+            &&(int)($run['current_action_id']??0)===$actionId&&hash_equals((string)($run['lease_token']??''),$leaseToken);
+        $e=$pdo->prepare('SELECT * FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1'.($writer?'':' FOR UPDATE'));
+        $e->execute([$uid,$receiptKey]);
+        $receipt=$e->fetch();
+        if(is_array($receipt)){
+            if($ownsTransaction)$pdo->commit();
+            return ['duplicate'=>true,'receipt_id'=>(int)$receipt['id'],'run'=>$run?agent_job_public_run_v1900($pdo,$run,true):null,'build'=>VP3_AGENT_JOB_ENGINE_V1900];
+        }
+        if($run)agent_workflow_assert_generic_v1400($run);if(!$run||(string)$run['status']!=='executing'||(int)($run['current_action_id']??0)!==$actionId)throw new RuntimeException('Durable job action is not the active execution.');if(!hash_equals((string)($run['lease_token']??''),$leaseToken))throw new RuntimeException('Durable job lease is invalid.');if(agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)<time())throw new RuntimeException('Durable job lease expired before result commit.');
         if ($success && ($specialistId=vp3_specialist_native_capability_v1((string)($run['capability_key']??'')))!==null) {
             try { vp3_specialist_native_job_v1($pdo,$user,$specialistId,true,'distributed',(string)$runId)->assertCurrent(); }
             catch (Vp3SpecialistUnavailableV1 $denied) {
